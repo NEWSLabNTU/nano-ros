@@ -60,6 +60,7 @@ user system-toml-expand
 user template
 user test
 user toolchain
+user trace
 user update
 user version
 user ws

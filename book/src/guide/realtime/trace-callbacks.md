@@ -116,6 +116,30 @@ CONFIG_TRACING_BACKEND_CUSTOM_NAME="my_trace_ring"
 The name is the first argument of `TRACING_BACKEND_DEFINE()`. No in-tree
 backend is built.
 
+## Decode a capture from a tool
+
+A decoder needs the marker ids, what each event's `arg` holds, and the rule
+table a violation event names. nano-ros ships them as data, so a tool reads a
+file instead of parsing nano-ros sources:
+
+| File, under the SDK root | Holds |
+| --- | --- |
+| `data/trace-markers.json` | every executor marker by name, with its id, its `arg` layout as bit fields, and the marker it binds to; the reserved id ranges; the entry kind codes of a registration; the contract rules with their wire `code`, the endpoint a violation names, and what `measured` and `declared` mean, with their units; the hash a violation's endpoint is carried as |
+| `data/knobs.json` | every knob: its name under `[image.<id>.knobs]` (`table` and `field`), its environment spelling, its Kconfig symbol, type and default |
+
+Find the SDK root with `nros locate nano-ros`; a build needs no other `nros`
+command. Both files carry an integer `schema` at the top, which changes only
+when a key is removed or renamed, so refuse a number you do not know. Key on
+names: a marker's `name`, a rule's `id` and `code`, a knob's `table` and
+`field`. A rule that reports no endpoint names a fixed `stand_in` string
+(`timer`, `spin`, `stack` or `sched-context`) and the trace carries its FNV-1a
+32 hash like any other endpoint.
+
+The CLI prints the same tables. `nros trace markers --json` prints the
+marker file under `table`. `nros knob list --all --json` gives each knob the
+same spellings as `data/knobs.json`; without `--all` it lists only the knobs
+a project states itself.
+
 ## If it doesn't work
 
 - **No events at all.** The image was built without `trace-callbacks`, or no

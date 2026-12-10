@@ -1,0 +1,5978 @@
+{
+  "schema": 1,
+  "generated_from": "packages/tooling/nros-zephyr-build/knobs.toml and the in-tree packages' nros-knobs.toml (scripts/gen-knob-registry.py)",
+  "knobs": [
+    {
+      "id": "ACTION_INBOX_BYTES",
+      "name": "action.inbox_bytes",
+      "table": "action",
+      "field": "inbox_bytes",
+      "surface": "[image.<id>.knobs.action] inbox_bytes",
+      "env": "NROS_ACTION_INBOX_BYTES",
+      "kconfig": "CONFIG_NROS_ACTION_INBOX_BYTES",
+      "cmake_override": "NROS_OVERRIDE_ACTION_INBOX_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Action inbox slot size (bytes, -1 = derive)"
+    },
+    {
+      "id": "ACTION_INBOX_DEPTH",
+      "name": "action.inbox_depth",
+      "table": "action",
+      "field": "inbox_depth",
+      "surface": "[image.<id>.knobs.action] inbox_depth",
+      "env": "NROS_ACTION_INBOX_DEPTH",
+      "kconfig": "CONFIG_NROS_ACTION_INBOX_DEPTH",
+      "cmake_override": "NROS_OVERRIDE_ACTION_INBOX_DEPTH",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "4",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Action inbox ring depth"
+    },
+    {
+      "id": "ARENA_EXHAUSTION_IS_FATAL",
+      "name": "arena.exhaustion_is_fatal",
+      "table": "arena",
+      "field": "exhaustion_is_fatal",
+      "surface": "[image.<id>.knobs.arena] exhaustion_is_fatal",
+      "env": "NROS_ARENA_EXHAUSTION_IS_FATAL",
+      "kconfig": "CONFIG_NROS_ARENA_EXHAUSTION_IS_FATAL",
+      "cmake_override": "NROS_OVERRIDE_ARENA_EXHAUSTION_IS_FATAL",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "y",
+            "when": "NROS_BOOT_REPORT"
+          },
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Halt through the fatal hook when the executor arena is exhausted"
+    },
+    {
+      "id": "BOOT_REPORT",
+      "name": "boot.report",
+      "table": "boot",
+      "field": "report",
+      "surface": "[image.<id>.knobs.boot] report",
+      "env": "NROS_BOOT_REPORT",
+      "kconfig": "CONFIG_NROS_BOOT_REPORT",
+      "cmake_override": "NROS_OVERRIDE_BOOT_REPORT",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "y",
+            "when": "ARCH_POSIX"
+          },
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Write a boot self-report into RAM"
+    },
+    {
+      "id": "CAPABILITY_LIFECYCLE",
+      "name": "capability.lifecycle",
+      "table": "capability",
+      "field": "lifecycle",
+      "surface": "[image.<id>.knobs.capability] lifecycle",
+      "env": "NROS_CAPABILITY_LIFECYCLE",
+      "kconfig": "CONFIG_NROS_CAPABILITY_LIFECYCLE",
+      "cmake_override": "NROS_OVERRIDE_CAPABILITY_LIFECYCLE",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "The image's bringup declares the lifecycle capability"
+    },
+    {
+      "id": "CAPABILITY_PARAM_SERVICES",
+      "name": "capability.param_services",
+      "table": "capability",
+      "field": "param_services",
+      "surface": "[image.<id>.knobs.capability] param_services",
+      "env": "NROS_CAPABILITY_PARAM_SERVICES",
+      "kconfig": "CONFIG_NROS_CAPABILITY_PARAM_SERVICES",
+      "cmake_override": "NROS_OVERRIDE_CAPABILITY_PARAM_SERVICES",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "The image's bringup declares the param_services capability"
+    },
+    {
+      "id": "CAPABILITY_ROSOUT",
+      "name": "capability.rosout",
+      "table": "capability",
+      "field": "rosout",
+      "surface": "[image.<id>.knobs.capability] rosout",
+      "env": "NROS_CAPABILITY_ROSOUT",
+      "kconfig": "CONFIG_NROS_CAPABILITY_ROSOUT",
+      "cmake_override": "NROS_OVERRIDE_CAPABILITY_ROSOUT",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "The image's bringup declares the rosout capability"
+    },
+    {
+      "id": "CAPABILITY_SIM_TIME",
+      "name": "capability.sim_time",
+      "table": "capability",
+      "field": "sim_time",
+      "surface": "[image.<id>.knobs.capability] sim_time",
+      "env": "NROS_CAPABILITY_SIM_TIME",
+      "kconfig": "CONFIG_NROS_CAPABILITY_SIM_TIME",
+      "cmake_override": "NROS_OVERRIDE_CAPABILITY_SIM_TIME",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "The image's bringup declares the sim_time capability"
+    },
+    {
+      "id": "CLOCK_BOARD_RESYNC_INTERVAL_MS",
+      "name": "clock.board_resync_interval_ms",
+      "table": "clock",
+      "field": "board_resync_interval_ms",
+      "surface": "[image.<id>.knobs.clock] board_resync_interval_ms",
+      "env": "NROS_CLOCK_BOARD_RESYNC_INTERVAL_MS",
+      "kconfig": "CONFIG_NROS_CLOCK_BOARD_RESYNC_INTERVAL_MS",
+      "cmake_override": "NROS_OVERRIDE_CLOCK_BOARD_RESYNC_INTERVAL_MS",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        0,
+        86400000
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "0",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Re-ask the board's wall clock every (ms), 0 for once at boot"
+    },
+    {
+      "id": "CLOCK_BOARD_RESYNC_STACK_BYTES",
+      "name": "clock.board_resync_stack_bytes",
+      "table": "clock",
+      "field": "board_resync_stack_bytes",
+      "surface": "[image.<id>.knobs.clock] board_resync_stack_bytes",
+      "env": "NROS_CLOCK_BOARD_RESYNC_STACK_BYTES",
+      "kconfig": "CONFIG_NROS_CLOCK_BOARD_RESYNC_STACK_BYTES",
+      "cmake_override": "NROS_OVERRIDE_CLOCK_BOARD_RESYNC_STACK_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        1024,
+        1048576
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "8192",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Stack of the board wall-clock re-ask task (bytes)"
+    },
+    {
+      "id": "CLOCK_EPOCH_FAILURE",
+      "name": "clock.epoch_failure",
+      "table": "clock",
+      "field": "epoch_failure",
+      "surface": "[image.<id>.knobs.clock] epoch_failure",
+      "env": "NROS_CLOCK_EPOCH_FAILURE",
+      "kconfig": "CONFIG_NROS_CLOCK_EPOCH_FAILURE",
+      "cmake_override": "NROS_OVERRIDE_CLOCK_EPOCH_FAILURE",
+      "board_key": null,
+      "type": "enum",
+      "range": null,
+      "choices": [
+        "unstamped",
+        "halt"
+      ],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "\"unstamped\"",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "What boot does when no wall-clock source answers"
+    },
+    {
+      "id": "CLOCK_FALLBACK_SETTLE_MS",
+      "name": "clock.fallback_settle_ms",
+      "table": "clock",
+      "field": "fallback_settle_ms",
+      "surface": "[image.<id>.knobs.clock] fallback_settle_ms",
+      "env": "NROS_CLOCK_FALLBACK_SETTLE_MS",
+      "kconfig": "CONFIG_NROS_CLOCK_FALLBACK_SETTLE_MS",
+      "cmake_override": "NROS_OVERRIDE_CLOCK_FALLBACK_SETTLE_MS",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        0,
+        600000
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "10000",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "How long boot waits for each wall-clock source (ms)"
+    },
+    {
+      "id": "CLOCK_HLC_INTERVAL_MS",
+      "name": "clock.hlc_interval_ms",
+      "table": "clock",
+      "field": "hlc_interval_ms",
+      "surface": "[image.<id>.knobs.clock] hlc_interval_ms",
+      "env": "NROS_CLOCK_HLC_INTERVAL_MS",
+      "kconfig": "CONFIG_NROS_CLOCK_HLC_INTERVAL_MS",
+      "cmake_override": "NROS_OVERRIDE_CLOCK_HLC_INTERVAL_MS",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        10,
+        3600000
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "1000",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "kconfig:CONFIG_NROS_EPOCH_FROM_ZENOH_INTERVAL_MS"
+      ],
+      "prompt": "Re-take the epoch from zenoh sample timestamps every (ms)"
+    },
+    {
+      "id": "CLOCK_SNTP_ATTEMPTS",
+      "name": "clock.sntp_attempts",
+      "table": "clock",
+      "field": "sntp_attempts",
+      "surface": "[image.<id>.knobs.clock] sntp_attempts",
+      "env": "NROS_CLOCK_SNTP_ATTEMPTS",
+      "kconfig": "CONFIG_NROS_CLOCK_SNTP_ATTEMPTS",
+      "cmake_override": "NROS_OVERRIDE_CLOCK_SNTP_ATTEMPTS",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        1,
+        100
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "3",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "SNTP queries per boot before the source gives up"
+    },
+    {
+      "id": "CLOCK_SNTP_RESYNC_INTERVAL_MS",
+      "name": "clock.sntp_resync_interval_ms",
+      "table": "clock",
+      "field": "sntp_resync_interval_ms",
+      "surface": "[image.<id>.knobs.clock] sntp_resync_interval_ms",
+      "env": "NROS_CLOCK_SNTP_RESYNC_INTERVAL_MS",
+      "kconfig": "CONFIG_NROS_CLOCK_SNTP_RESYNC_INTERVAL_MS",
+      "cmake_override": "NROS_OVERRIDE_CLOCK_SNTP_RESYNC_INTERVAL_MS",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        0,
+        86400000
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "0",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Re-query the SNTP server every (ms), 0 for once at boot"
+    },
+    {
+      "id": "CLOCK_SNTP_RESYNC_STACK_BYTES",
+      "name": "clock.sntp_resync_stack_bytes",
+      "table": "clock",
+      "field": "sntp_resync_stack_bytes",
+      "surface": "[image.<id>.knobs.clock] sntp_resync_stack_bytes",
+      "env": "NROS_CLOCK_SNTP_RESYNC_STACK_BYTES",
+      "kconfig": "CONFIG_NROS_CLOCK_SNTP_RESYNC_STACK_BYTES",
+      "cmake_override": "NROS_OVERRIDE_CLOCK_SNTP_RESYNC_STACK_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        1024,
+        1048576
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "8192",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Stack of the SNTP re-sync thread (bytes)"
+    },
+    {
+      "id": "CLOCK_SOURCE",
+      "name": "clock.source",
+      "table": "clock",
+      "field": "source",
+      "surface": "[image.<id>.knobs.clock] source",
+      "env": "NROS_CLOCK_SOURCE",
+      "kconfig": "CONFIG_NROS_CLOCK_SOURCE",
+      "cmake_override": "NROS_OVERRIDE_CLOCK_SOURCE",
+      "board_key": null,
+      "type": "enum_list",
+      "range": null,
+      "choices": [
+        "platform",
+        "sntp",
+        "zenoh-hlc",
+        "board"
+      ],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "\"platform\"",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "kconfig:CONFIG_NROS_EPOCH_FROM_ZENOH",
+        "kconfig:CONFIG_NROS_SNTP_EPOCH"
+      ],
+      "prompt": "Wall-clock source, or an ordered fallback list"
+    },
+    {
+      "id": "CLOCK_UPGRADE",
+      "name": "clock.upgrade",
+      "table": "clock",
+      "field": "upgrade",
+      "surface": "[image.<id>.knobs.clock] upgrade",
+      "env": "NROS_CLOCK_UPGRADE",
+      "kconfig": "CONFIG_NROS_CLOCK_UPGRADE",
+      "cmake_override": "NROS_OVERRIDE_CLOCK_UPGRADE",
+      "board_key": null,
+      "type": "enum",
+      "range": null,
+      "choices": [
+        "never",
+        "monotonic"
+      ],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "\"never\"",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Whether a better source may replace the latched one later"
+    },
+    {
+      "id": "CONSOLE_WHOLE_LINES",
+      "name": "console.whole_lines",
+      "table": "console",
+      "field": "whole_lines",
+      "surface": "[image.<id>.knobs.console] whole_lines",
+      "env": "NROS_CONSOLE_WHOLE_LINES",
+      "kconfig": "CONFIG_NROS_CONSOLE_WHOLE_LINES",
+      "cmake_override": "NROS_OVERRIDE_CONSOLE_WHOLE_LINES",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "y",
+            "when": "SMP"
+          },
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Send each C stdout line to printk whole, so cores never split a line"
+    },
+    {
+      "id": "CONSOLE_WHOLE_LINES_BUFFER_BYTES",
+      "name": "console.whole_lines_buffer_bytes",
+      "table": "console",
+      "field": "whole_lines_buffer_bytes",
+      "surface": "[image.<id>.knobs.console] whole_lines_buffer_bytes",
+      "env": "NROS_CONSOLE_WHOLE_LINES_BUFFER_BYTES",
+      "kconfig": "CONFIG_NROS_CONSOLE_WHOLE_LINES_BUFFER_BYTES",
+      "cmake_override": "NROS_OVERRIDE_CONSOLE_WHOLE_LINES_BUFFER_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        16,
+        1024
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "160",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "kconfig:CONFIG_NROS_CONSOLE_WHOLE_LINES_BUFFER"
+      ],
+      "prompt": "Per-thread line buffer for NROS_CONSOLE_WHOLE_LINES (bytes)"
+    },
+    {
+      "id": "CYCLONEDDS_CONFIG_XML",
+      "name": "cyclonedds.config_xml",
+      "table": "cyclonedds",
+      "field": "config_xml",
+      "surface": "[image.<id>.knobs.cyclonedds] config_xml",
+      "env": "NROS_CYCLONEDDS_CONFIG_XML",
+      "kconfig": "CONFIG_NROS_CYCLONEDDS_CONFIG_XML",
+      "cmake_override": "NROS_OVERRIDE_CYCLONEDDS_CONFIG_XML",
+      "board_key": null,
+      "type": "string",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "\"\"",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_cyclonedds",
+      "retired": null,
+      "retired_spellings": [
+        "kconfig:CONFIG_NROS_CYCLONE_CONFIG_XML"
+      ],
+      "prompt": "Cyclone raw config XML (empty = default)"
+    },
+    {
+      "id": "CYCLONEDDS_DOMAIN_ID",
+      "name": "cyclonedds.domain_id",
+      "table": "cyclonedds",
+      "field": "domain_id",
+      "surface": "[image.<id>.knobs.cyclonedds] domain_id",
+      "env": "NROS_CYCLONEDDS_DOMAIN_ID",
+      "kconfig": "CONFIG_NROS_CYCLONEDDS_DOMAIN_ID",
+      "cmake_override": "NROS_OVERRIDE_CYCLONEDDS_DOMAIN_ID",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        0,
+        232
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "NROS_DOMAIN_ID",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_cyclonedds",
+      "retired": null,
+      "retired_spellings": [
+        "kconfig:CONFIG_NROS_CYCLONE_DOMAIN_ID"
+      ],
+      "prompt": "DDS domain ID"
+    },
+    {
+      "id": "CYCLONEDDS_HEAP_BUDGET_BYTES",
+      "name": "cyclonedds.heap_budget_bytes",
+      "table": "cyclonedds",
+      "field": "heap_budget_bytes",
+      "surface": null,
+      "env": "NROS_CYCLONEDDS_HEAP_BUDGET_BYTES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "carrier",
+      "package": "nros_rmw_cyclonedds",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "CYCLONEDDS_MAX_DESCRIPTOR_TYPES",
+      "name": "cyclonedds.max_descriptor_types",
+      "table": "cyclonedds",
+      "field": "max_descriptor_types",
+      "surface": "[image.<id>.knobs.cyclonedds] max_descriptor_types",
+      "env": "NROS_CYCLONEDDS_MAX_DESCRIPTOR_TYPES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_cyclonedds",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "CYCLONEDDS_MAX_FIELDS",
+      "name": "cyclonedds.max_fields",
+      "table": "cyclonedds",
+      "field": "max_fields",
+      "surface": "[image.<id>.knobs.cyclonedds] max_fields",
+      "env": "NROS_CYCLONEDDS_MAX_FIELDS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_cyclonedds",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "CYCLONEDDS_MAX_KINDS",
+      "name": "cyclonedds.max_kinds",
+      "table": "cyclonedds",
+      "field": "max_kinds",
+      "surface": "[image.<id>.knobs.cyclonedds] max_kinds",
+      "env": "NROS_CYCLONEDDS_MAX_KINDS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_cyclonedds",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "CYCLONEDDS_MAX_NESTED_DEPTH",
+      "name": "cyclonedds.max_nested_depth",
+      "table": "cyclonedds",
+      "field": "max_nested_depth",
+      "surface": "[image.<id>.knobs.cyclonedds] max_nested_depth",
+      "env": "NROS_CYCLONEDDS_MAX_NESTED_DEPTH",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_cyclonedds",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "CYCLONEDDS_MAX_TYPES",
+      "name": "cyclonedds.max_types",
+      "table": "cyclonedds",
+      "field": "max_types",
+      "surface": "[image.<id>.knobs.cyclonedds] max_types",
+      "env": "NROS_CYCLONEDDS_MAX_TYPES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_cyclonedds",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "DECLARED_MAX_ARRAY_LEN",
+      "name": "declared.max_array_len",
+      "table": "declared",
+      "field": "max_array_len",
+      "surface": null,
+      "env": "NROS_DECLARED_MAX_ARRAY_LEN",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "carrier",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "DECLARED_MAX_BYTE_ARRAY_LEN",
+      "name": "declared.max_byte_array_len",
+      "table": "declared",
+      "field": "max_byte_array_len",
+      "surface": null,
+      "env": "NROS_DECLARED_MAX_BYTE_ARRAY_LEN",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "carrier",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "DECLARED_MAX_STRING_ARRAY_LEN",
+      "name": "declared.max_string_array_len",
+      "table": "declared",
+      "field": "max_string_array_len",
+      "surface": null,
+      "env": "NROS_DECLARED_MAX_STRING_ARRAY_LEN",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "carrier",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "DECLARED_MAX_STRING_VALUE_LEN",
+      "name": "declared.max_string_value_len",
+      "table": "declared",
+      "field": "max_string_value_len",
+      "surface": null,
+      "env": "NROS_DECLARED_MAX_STRING_VALUE_LEN",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "carrier",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "ENTITY_APP_QUERYABLES",
+      "name": "entity.app_queryables",
+      "table": "entity",
+      "field": "app_queryables",
+      "surface": null,
+      "env": "NROS_ENTITY_APP_QUERYABLES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "carrier",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "ENTITY_DECLARED_DEPTHS",
+      "name": "entity.declared_depths",
+      "table": "entity",
+      "field": "declared_depths",
+      "surface": null,
+      "env": "NROS_ENTITY_DECLARED_DEPTHS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "carrier",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "ENTITY_MAX_LARGE_SUBSCRIBERS",
+      "name": "entity.max_large_subscribers",
+      "table": "entity",
+      "field": "max_large_subscribers",
+      "surface": "[image.<id>.knobs.entity] max_large_subscribers",
+      "env": "NROS_ENTITY_MAX_LARGE_SUBSCRIBERS",
+      "kconfig": "CONFIG_NROS_ENTITY_MAX_LARGE_SUBSCRIBERS",
+      "cmake_override": "NROS_OVERRIDE_ENTITY_MAX_LARGE_SUBSCRIBERS",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_ZENOH_MAX_LARGE_SUBSCRIBERS",
+        "env:NROS_MAX_LARGE_SUBSCRIBERS",
+        "kconfig:CONFIG_NROS_MAX_LARGE_SUBSCRIBERS"
+      ],
+      "prompt": "Subscribers served from the large payload class (-1 = derive)"
+    },
+    {
+      "id": "ENTITY_MAX_LIVELINESS",
+      "name": "entity.max_liveliness",
+      "table": "entity",
+      "field": "max_liveliness",
+      "surface": "[image.<id>.knobs.entity] max_liveliness",
+      "env": "NROS_ENTITY_MAX_LIVELINESS",
+      "kconfig": "CONFIG_NROS_ENTITY_MAX_LIVELINESS",
+      "cmake_override": "NROS_OVERRIDE_ENTITY_MAX_LIVELINESS",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_ZENOH_MAX_LIVELINESS",
+        "env:NROS_MAX_LIVELINESS",
+        "kconfig:CONFIG_NROS_MAX_LIVELINESS"
+      ],
+      "prompt": "Maximum concurrent liveliness tokens (-1 = derive)"
+    },
+    {
+      "id": "ENTITY_MAX_PENDING_GETS",
+      "name": "entity.max_pending_gets",
+      "table": "entity",
+      "field": "max_pending_gets",
+      "surface": "[image.<id>.knobs.entity] max_pending_gets",
+      "env": "NROS_ENTITY_MAX_PENDING_GETS",
+      "kconfig": "CONFIG_NROS_ENTITY_MAX_PENDING_GETS",
+      "cmake_override": "NROS_OVERRIDE_ENTITY_MAX_PENDING_GETS",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "4",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_ZENOH_MAX_PENDING_GETS",
+        "env:NROS_MAX_PENDING_GETS",
+        "kconfig:CONFIG_NROS_MAX_PENDING_GETS"
+      ],
+      "prompt": "Maximum concurrent pending get operations"
+    },
+    {
+      "id": "ENTITY_MAX_PUBLISHERS",
+      "name": "entity.max_publishers",
+      "table": "entity",
+      "field": "max_publishers",
+      "surface": "[image.<id>.knobs.entity] max_publishers",
+      "env": "NROS_ENTITY_MAX_PUBLISHERS",
+      "kconfig": "CONFIG_NROS_ENTITY_MAX_PUBLISHERS",
+      "cmake_override": "NROS_OVERRIDE_ENTITY_MAX_PUBLISHERS",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_ZENOH_MAX_PUBLISHERS",
+        "env:NROS_MAX_PUBLISHERS",
+        "kconfig:CONFIG_NROS_MAX_PUBLISHERS"
+      ],
+      "prompt": "Maximum concurrent publishers (-1 = derive)"
+    },
+    {
+      "id": "ENTITY_MAX_QUERYABLES",
+      "name": "entity.max_queryables",
+      "table": "entity",
+      "field": "max_queryables",
+      "surface": "[image.<id>.knobs.entity] max_queryables",
+      "env": "NROS_ENTITY_MAX_QUERYABLES",
+      "kconfig": "CONFIG_NROS_ENTITY_MAX_QUERYABLES",
+      "cmake_override": "NROS_OVERRIDE_ENTITY_MAX_QUERYABLES",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_ZENOH_MAX_QUERYABLES",
+        "env:NROS_MAX_QUERYABLES",
+        "kconfig:CONFIG_NROS_MAX_QUERYABLES"
+      ],
+      "prompt": "Maximum concurrent queryables (-1 = derive)"
+    },
+    {
+      "id": "ENTITY_MAX_SUBSCRIBERS",
+      "name": "entity.max_subscribers",
+      "table": "entity",
+      "field": "max_subscribers",
+      "surface": "[image.<id>.knobs.entity] max_subscribers",
+      "env": "NROS_ENTITY_MAX_SUBSCRIBERS",
+      "kconfig": "CONFIG_NROS_ENTITY_MAX_SUBSCRIBERS",
+      "cmake_override": "NROS_OVERRIDE_ENTITY_MAX_SUBSCRIBERS",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_ZENOH_MAX_SUBSCRIBERS",
+        "env:NROS_MAX_SUBSCRIBERS",
+        "kconfig:CONFIG_NROS_MAX_SUBSCRIBERS"
+      ],
+      "prompt": "Maximum concurrent subscribers (-1 = derive)"
+    },
+    {
+      "id": "EXECUTOR_ACTION_CLIENTS",
+      "name": "executor.action_clients",
+      "table": "executor",
+      "field": "action_clients",
+      "surface": "[image.<id>.knobs.executor] action_clients",
+      "env": "NROS_EXECUTOR_ACTION_CLIENTS",
+      "kconfig": "CONFIG_NROS_EXECUTOR_ACTION_CLIENTS",
+      "cmake_override": "NROS_OVERRIDE_EXECUTOR_ACTION_CLIENTS",
+      "board_key": "executor.action_clients",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Callback slots to budget at ActionClient size (-1 = derive)"
+    },
+    {
+      "id": "EXECUTOR_ARENA_BYTES",
+      "name": "executor.arena_bytes",
+      "table": "executor",
+      "field": "arena_bytes",
+      "surface": "[image.<id>.knobs.executor] arena_bytes",
+      "env": "NROS_EXECUTOR_ARENA_BYTES",
+      "kconfig": "CONFIG_NROS_EXECUTOR_ARENA_BYTES",
+      "cmake_override": "NROS_OVERRIDE_EXECUTOR_ARENA_BYTES",
+      "board_key": "executor.arena_bytes",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "0",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_EXECUTOR_ARENA_SIZE",
+        "env:NROS_EXECUTOR_ARENA_SIZE",
+        "kconfig:CONFIG_NROS_EXECUTOR_ARENA_SIZE",
+        "toml:executor.arena_size"
+      ],
+      "prompt": "Executor arena size in bytes (0 = derive)"
+    },
+    {
+      "id": "EXECUTOR_BACKING_BYTES",
+      "name": "executor.backing_bytes",
+      "table": "executor",
+      "field": "backing_bytes",
+      "surface": "[image.<id>.knobs.executor] backing_bytes",
+      "env": "NROS_EXECUTOR_BACKING_BYTES",
+      "kconfig": "CONFIG_NROS_EXECUTOR_BACKING_BYTES",
+      "cmake_override": "NROS_OVERRIDE_EXECUTOR_BACKING_BYTES",
+      "board_key": "executor.backing_bytes",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_EXECUTOR_BACKING_U64S",
+        "env:NROS_EXECUTOR_BACKING_U64S",
+        "kconfig:CONFIG_NROS_EXECUTOR_BACKING_U64S",
+        "toml:executor.backing_u64s"
+      ],
+      "prompt": "Executor backing reservation in 64-bit words (-1 = derive, 0 = none)"
+    },
+    {
+      "id": "EXECUTOR_BACKING_SECTION",
+      "name": "executor.backing_section",
+      "table": "executor",
+      "field": "backing_section",
+      "surface": "[image.<id>.knobs.executor] backing_section",
+      "env": "NROS_EXECUTOR_BACKING_SECTION",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "executor.backing_section",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "EXECUTOR_EXTRA_SESSIONS",
+      "name": "executor.extra_sessions",
+      "table": "executor",
+      "field": "extra_sessions",
+      "surface": "[image.<id>.knobs.executor] extra_sessions",
+      "env": "NROS_EXECUTOR_EXTRA_SESSIONS",
+      "kconfig": "CONFIG_NROS_EXECUTOR_EXTRA_SESSIONS",
+      "cmake_override": "NROS_OVERRIDE_EXECUTOR_EXTRA_SESSIONS",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Extra-session slots per executor (-1 = derive)"
+    },
+    {
+      "id": "EXECUTOR_MAX_AGE_MONITORS",
+      "name": "executor.max_age_monitors",
+      "table": "executor",
+      "field": "max_age_monitors",
+      "surface": "[image.<id>.knobs.executor] max_age_monitors",
+      "env": "NROS_EXECUTOR_MAX_AGE_MONITORS",
+      "kconfig": "CONFIG_NROS_EXECUTOR_MAX_AGE_MONITORS",
+      "cmake_override": "NROS_OVERRIDE_EXECUTOR_MAX_AGE_MONITORS",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Contract-monitor age rows per executor (-1 = derive)"
+    },
+    {
+      "id": "EXECUTOR_MAX_CBS",
+      "name": "executor.max_cbs",
+      "table": "executor",
+      "field": "max_cbs",
+      "surface": "[image.<id>.knobs.executor] max_cbs",
+      "env": "NROS_EXECUTOR_MAX_CBS",
+      "kconfig": "CONFIG_NROS_EXECUTOR_MAX_CBS",
+      "cmake_override": "NROS_OVERRIDE_EXECUTOR_MAX_CBS",
+      "board_key": "executor.max_cbs",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Maximum executor callback slots (-1 = derive)"
+    },
+    {
+      "id": "EXECUTOR_MAX_LEVELS",
+      "name": "executor.max_levels",
+      "table": "executor",
+      "field": "max_levels",
+      "surface": "[image.<id>.knobs.executor] max_levels",
+      "env": "NROS_EXECUTOR_MAX_LEVELS",
+      "kconfig": "CONFIG_NROS_EXECUTOR_MAX_LEVELS",
+      "cmake_override": "NROS_OVERRIDE_EXECUTOR_MAX_LEVELS",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        1,
+        32
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "8",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "nano-ros executor preemption levels per core"
+    },
+    {
+      "id": "EXECUTOR_MAX_MONITORS",
+      "name": "executor.max_monitors",
+      "table": "executor",
+      "field": "max_monitors",
+      "surface": "[image.<id>.knobs.executor] max_monitors",
+      "env": "NROS_EXECUTOR_MAX_MONITORS",
+      "kconfig": "CONFIG_NROS_EXECUTOR_MAX_MONITORS",
+      "cmake_override": "NROS_OVERRIDE_EXECUTOR_MAX_MONITORS",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Contract-monitor rate/latency rows per executor (-1 = derive)"
+    },
+    {
+      "id": "EXECUTOR_MAX_NODES",
+      "name": "executor.max_nodes",
+      "table": "executor",
+      "field": "max_nodes",
+      "surface": "[image.<id>.knobs.executor] max_nodes",
+      "env": "NROS_EXECUTOR_MAX_NODES",
+      "kconfig": "CONFIG_NROS_EXECUTOR_MAX_NODES",
+      "cmake_override": "NROS_OVERRIDE_EXECUTOR_MAX_NODES",
+      "board_key": "executor.max_nodes",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Maximum nodes per executor (-1 = derive)"
+    },
+    {
+      "id": "EXECUTOR_MAX_SC",
+      "name": "executor.max_sc",
+      "table": "executor",
+      "field": "max_sc",
+      "surface": "[image.<id>.knobs.executor] max_sc",
+      "env": "NROS_EXECUTOR_MAX_SC",
+      "kconfig": "CONFIG_NROS_EXECUTOR_MAX_SC",
+      "cmake_override": "NROS_OVERRIDE_EXECUTOR_MAX_SC",
+      "board_key": "executor.max_sc",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Maximum scheduling-context slots per executor (-1 = derive)"
+    },
+    {
+      "id": "EXECUTOR_MAX_SHUTDOWN_CBS",
+      "name": "executor.max_shutdown_cbs",
+      "table": "executor",
+      "field": "max_shutdown_cbs",
+      "surface": "[image.<id>.knobs.executor] max_shutdown_cbs",
+      "env": "NROS_EXECUTOR_MAX_SHUTDOWN_CBS",
+      "kconfig": "CONFIG_NROS_EXECUTOR_MAX_SHUTDOWN_CBS",
+      "cmake_override": "NROS_OVERRIDE_EXECUTOR_MAX_SHUTDOWN_CBS",
+      "board_key": "executor.max_shutdown_cbs",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "2",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Shutdown-hook slots per phase"
+    },
+    {
+      "id": "EXECUTOR_MAX_VIOLATIONS",
+      "name": "executor.max_violations",
+      "table": "executor",
+      "field": "max_violations",
+      "surface": "[image.<id>.knobs.executor] max_violations",
+      "env": "NROS_EXECUTOR_MAX_VIOLATIONS",
+      "kconfig": "CONFIG_NROS_EXECUTOR_MAX_VIOLATIONS",
+      "cmake_override": "NROS_OVERRIDE_EXECUTOR_MAX_VIOLATIONS",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        1,
+        256
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "8",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Contract-violation ring depth per executor"
+    },
+    {
+      "id": "EXECUTOR_PARAM_SERVICE_BUFFER_BYTES",
+      "name": "executor.param_service_buffer_bytes",
+      "table": "executor",
+      "field": "param_service_buffer_bytes",
+      "surface": "[image.<id>.knobs.executor] param_service_buffer_bytes",
+      "env": "NROS_EXECUTOR_PARAM_SERVICE_BUFFER_BYTES",
+      "kconfig": "CONFIG_NROS_EXECUTOR_PARAM_SERVICE_BUFFER_BYTES",
+      "cmake_override": "NROS_OVERRIDE_EXECUTOR_PARAM_SERVICE_BUFFER_BYTES",
+      "board_key": "executor.param_service_buffer_bytes",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_PARAM_SERVICE_BUFFER_SIZE",
+        "env:NROS_PARAM_SERVICE_BUFFER_SIZE",
+        "kconfig:CONFIG_NROS_PARAM_SERVICE_BUFFER_SIZE",
+        "toml:executor.param_service_buffer_size"
+      ],
+      "prompt": "Parameter service request/reply buffer size (bytes) (-1 = derive)"
+    },
+    {
+      "id": "EXECUTOR_RUNTIME_REMAPS",
+      "name": "executor.runtime_remaps",
+      "table": "executor",
+      "field": "runtime_remaps",
+      "surface": "[image.<id>.knobs.executor] runtime_remaps",
+      "env": "NROS_EXECUTOR_RUNTIME_REMAPS",
+      "kconfig": "CONFIG_NROS_EXECUTOR_RUNTIME_REMAPS",
+      "cmake_override": "NROS_OVERRIDE_EXECUTOR_RUNTIME_REMAPS",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Runtime remap-table slots per executor (-1 = derive)"
+    },
+    {
+      "id": "EXECUTOR_SUBSCRIPTION_BUFFER_BYTES",
+      "name": "executor.subscription_buffer_bytes",
+      "table": "executor",
+      "field": "subscription_buffer_bytes",
+      "surface": "[image.<id>.knobs.executor] subscription_buffer_bytes",
+      "env": "NROS_EXECUTOR_SUBSCRIPTION_BUFFER_BYTES",
+      "kconfig": "CONFIG_NROS_EXECUTOR_SUBSCRIPTION_BUFFER_BYTES",
+      "cmake_override": "NROS_OVERRIDE_EXECUTOR_SUBSCRIPTION_BUFFER_BYTES",
+      "board_key": "executor.subscription_buffer_bytes",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_SUBSCRIPTION_BUFFER_SIZE",
+        "env:NROS_SUBSCRIPTION_BUFFER_SIZE",
+        "kconfig:CONFIG_NROS_SUBSCRIPTION_BUFFER_SIZE",
+        "toml:executor.subscription_buffer_size"
+      ],
+      "prompt": "Per-subscription receive buffer size in bytes (-1 = derive)"
+    },
+    {
+      "id": "FAULT_LOG",
+      "name": "fault.log",
+      "table": "fault",
+      "field": "log",
+      "surface": "[image.<id>.knobs.fault] log",
+      "env": "NROS_FAULT_LOG",
+      "kconfig": "CONFIG_NROS_FAULT_LOG",
+      "cmake_override": "NROS_OVERRIDE_FAULT_LOG",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Record a post-mortem fault record that survives reset"
+    },
+    {
+      "id": "FAULT_LOG_FLASH",
+      "name": "fault.log_flash",
+      "table": "fault",
+      "field": "log_flash",
+      "surface": "[image.<id>.knobs.fault] log_flash",
+      "env": "NROS_FAULT_LOG_FLASH",
+      "kconfig": "CONFIG_NROS_FAULT_LOG_FLASH",
+      "cmake_override": "NROS_OVERRIDE_FAULT_LOG_FLASH",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "board",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Also persist the fault record to the storage flash partition"
+    },
+    {
+      "id": "FREERTOS_TASK_STACK_GUARD",
+      "name": "freertos.task_stack_guard",
+      "table": "freertos",
+      "field": "task_stack_guard",
+      "surface": "[image.<id>.knobs.freertos] task_stack_guard",
+      "env": "NROS_FREERTOS_TASK_STACK_GUARD",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "board",
+      "class": "public",
+      "package": "nros_platform_freertos",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "FREERTOS_TRACE",
+      "name": "freertos.trace",
+      "table": "freertos",
+      "field": "trace",
+      "surface": null,
+      "env": "NROS_FREERTOS_TRACE",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "internal",
+      "package": "nros_platform_freertos",
+      "retired": null,
+      "retired_spellings": [
+        "env:NROS_TRACE"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "HEAP_EXHAUSTION_IS_FATAL",
+      "name": "heap.exhaustion_is_fatal",
+      "table": "heap",
+      "field": "exhaustion_is_fatal",
+      "surface": "[image.<id>.knobs.heap] exhaustion_is_fatal",
+      "env": "NROS_HEAP_EXHAUSTION_IS_FATAL",
+      "kconfig": "CONFIG_NROS_HEAP_EXHAUSTION_IS_FATAL",
+      "cmake_override": "NROS_OVERRIDE_HEAP_EXHAUSTION_IS_FATAL",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "y",
+            "when": "NROS_BOOT_REPORT"
+          },
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Halt through the fatal hook when the platform heap is exhausted"
+    },
+    {
+      "id": "INIT_DELAY_MS",
+      "name": "init.delay_ms",
+      "table": "init",
+      "field": "delay_ms",
+      "surface": "[image.<id>.knobs.init] delay_ms",
+      "env": "NROS_INIT_DELAY_MS",
+      "kconfig": "CONFIG_NROS_INIT_DELAY_MS",
+      "cmake_override": "NROS_OVERRIDE_INIT_DELAY_MS",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "2000",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Network initialization delay (ms)"
+    },
+    {
+      "id": "LINK_IP",
+      "name": "link.ip",
+      "table": "link",
+      "field": "ip",
+      "surface": null,
+      "env": "NROS_LINK_IP",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "carrier",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "LOG_BUFFER_BYTES",
+      "name": "log.buffer_bytes",
+      "table": "log",
+      "field": "buffer_bytes",
+      "surface": "[image.<id>.knobs.log] buffer_bytes",
+      "env": "NROS_LOG_BUFFER_BYTES",
+      "kconfig": "CONFIG_NROS_LOG_BUFFER_BYTES",
+      "cmake_override": "NROS_OVERRIDE_LOG_BUFFER_BYTES",
+      "board_key": "log.buffer_bytes",
+      "type": "int",
+      "range": [
+        128,
+        4096
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "256",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_LOG_BUFFER_SIZE",
+        "env:NROS_LOG_BUFFER_SIZE",
+        "kconfig:CONFIG_NROS_LOG_BUFFER_SIZE",
+        "toml:log.buffer_size"
+      ],
+      "prompt": "nros-log per-call formatting buffer (bytes)"
+    },
+    {
+      "id": "LOG_DYNAMIC_LOGGERS",
+      "name": "log.dynamic_loggers",
+      "table": "log",
+      "field": "dynamic_loggers",
+      "surface": "[image.<id>.knobs.log] dynamic_loggers",
+      "env": "NROS_LOG_DYNAMIC_LOGGERS",
+      "kconfig": "CONFIG_NROS_LOG_DYNAMIC_LOGGERS",
+      "cmake_override": "NROS_OVERRIDE_LOG_DYNAMIC_LOGGERS",
+      "board_key": "log.dynamic_loggers",
+      "type": "int",
+      "range": [
+        0,
+        1024
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "16",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Loggers nros-log may create at run time"
+    },
+    {
+      "id": "LOG_EARLY_RECORDS",
+      "name": "log.early_records",
+      "table": "log",
+      "field": "early_records",
+      "surface": "[image.<id>.knobs.log] early_records",
+      "env": "NROS_LOG_EARLY_RECORDS",
+      "kconfig": "CONFIG_NROS_LOG_EARLY_RECORDS",
+      "cmake_override": "NROS_OVERRIDE_LOG_EARLY_RECORDS",
+      "board_key": "log.early_records",
+      "type": "int",
+      "range": [
+        0,
+        256
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "4",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "nros-log records held for delivery"
+    },
+    {
+      "id": "LOG_MAX_LEVEL",
+      "name": "log.max_level",
+      "table": "log",
+      "field": "max_level",
+      "surface": "[image.<id>.knobs.log] max_level",
+      "env": "NROS_LOG_MAX_LEVEL",
+      "kconfig": "CONFIG_NROS_LOG_MAX_LEVEL",
+      "cmake_override": "NROS_OVERRIDE_LOG_MAX_LEVEL",
+      "board_key": "log.max_level",
+      "type": "int",
+      "range": [
+        0,
+        6
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "0",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "nros-log compile-time severity ceiling"
+    },
+    {
+      "id": "LOG_ROSOUT_RECORDS",
+      "name": "log.rosout_records",
+      "table": "log",
+      "field": "rosout_records",
+      "surface": "[image.<id>.knobs.log] rosout_records",
+      "env": "NROS_LOG_ROSOUT_RECORDS",
+      "kconfig": "CONFIG_NROS_LOG_ROSOUT_RECORDS",
+      "cmake_override": "NROS_OVERRIDE_LOG_ROSOUT_RECORDS",
+      "board_key": "log.rosout_records",
+      "type": "int",
+      "range": [
+        1,
+        1024
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "16",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "nros-log /rosout queue depth"
+    },
+    {
+      "id": "MEMORY_APP_STACK_BYTES",
+      "name": "memory.app_stack_bytes",
+      "table": "memory",
+      "field": "app_stack_bytes",
+      "surface": "[image.<id>.knobs.memory] app_stack_bytes",
+      "env": "NROS_MEMORY_APP_STACK_BYTES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "memory.app_stack_bytes",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "board",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "env:NROS_BAREMETAL_STACK_KB",
+        "env:NROS_FREERTOS_APP_STACK_KB",
+        "env:NROS_THREADX_APP_STACK_KB",
+        "toml:freertos.app_stack_kb",
+        "toml:threadx.app_stack_kb"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "MEMORY_HEAP_BYTES",
+      "name": "memory.heap_bytes",
+      "table": "memory",
+      "field": "heap_bytes",
+      "surface": "[image.<id>.knobs.memory] heap_bytes",
+      "env": "NROS_MEMORY_HEAP_BYTES",
+      "kconfig": "CONFIG_NROS_MEMORY_HEAP_BYTES",
+      "cmake_override": "NROS_OVERRIDE_MEMORY_HEAP_BYTES",
+      "board_key": "memory.heap_bytes",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "1048576",
+            "when": "NROS_RMW_CYCLONEDDS"
+          },
+          {
+            "value": "-1",
+            "when": "NROS_CAPABILITY_LIFECYCLE"
+          },
+          {
+            "value": "-1",
+            "when": "NROS_CAPABILITY_PARAM_SERVICES"
+          },
+          {
+            "value": "114688",
+            "when": "NROS_PARAMS_STORE"
+          },
+          {
+            "value": "131072",
+            "when": "RUST"
+          },
+          {
+            "value": "65536",
+            "when": null
+          }
+        ]
+      },
+      "scope": "board",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_ZEPHYR_HEAP_SIZE",
+        "env:NROS_FREERTOS_HEAP_KB",
+        "env:NROS_HEAP_SIZE",
+        "env:NROS_ZEPHYR_HEAP_SIZE",
+        "kconfig:CONFIG_NROS_ZEPHYR_HEAP_SIZE",
+        "toml:freertos.heap_kb",
+        "toml:zephyr.heap_size"
+      ],
+      "prompt": "Application heap arena size (bytes)"
+    },
+    {
+      "id": "MONITOR_ARM_GRACE_MS",
+      "name": "monitor.arm_grace_ms",
+      "table": "monitor",
+      "field": "arm_grace_ms",
+      "surface": "[image.<id>.knobs.monitor] arm_grace_ms",
+      "env": "NROS_MONITOR_ARM_GRACE_MS",
+      "kconfig": "CONFIG_NROS_MONITOR_ARM_GRACE_MS",
+      "cmake_override": "NROS_OVERRIDE_MONITOR_ARM_GRACE_MS",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        0,
+        3600000
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "0",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Arm contract monitors anyway this many ms after the first spin (0 = no deadline)"
+    },
+    {
+      "id": "MONITOR_ARM_ON_CALL",
+      "name": "monitor.arm_on_call",
+      "table": "monitor",
+      "field": "arm_on_call",
+      "surface": "[image.<id>.knobs.monitor] arm_on_call",
+      "env": "NROS_MONITOR_ARM_ON_CALL",
+      "kconfig": "CONFIG_NROS_MONITOR_ARM_ON_CALL",
+      "cmake_override": "NROS_OVERRIDE_MONITOR_ARM_ON_CALL",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Arm contract monitors only when the application calls rclc_monitors_arm()"
+    },
+    {
+      "id": "NET_BUFFER_BYTES",
+      "name": "net.buffer_bytes",
+      "table": "net",
+      "field": "buffer_bytes",
+      "surface": "[image.<id>.knobs.net] buffer_bytes",
+      "env": "NROS_NET_BUFFER_BYTES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "net.buffer_bytes",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "board",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "env:NROS_SMOLTCP_BUFFER_SIZE",
+        "env:ZPICO_SMOLTCP_BUFFER_SIZE",
+        "toml:net.buffer_size"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "NET_CONNECT_TIMEOUT_MS",
+      "name": "net.connect_timeout_ms",
+      "table": "net",
+      "field": "connect_timeout_ms",
+      "surface": "[image.<id>.knobs.net] connect_timeout_ms",
+      "env": "NROS_NET_CONNECT_TIMEOUT_MS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "net.connect_timeout_ms",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "board",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "env:NROS_SMOLTCP_CONNECT_TIMEOUT_MS",
+        "env:ZPICO_SMOLTCP_CONNECT_TIMEOUT_MS"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "NET_MAX_SOCKETS",
+      "name": "net.max_sockets",
+      "table": "net",
+      "field": "max_sockets",
+      "surface": "[image.<id>.knobs.net] max_sockets",
+      "env": "NROS_NET_MAX_SOCKETS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "net.max_sockets",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "board",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "env:NROS_SMOLTCP_MAX_SOCKETS",
+        "env:ZPICO_SMOLTCP_MAX_SOCKETS"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "NET_MAX_UDP_SOCKETS",
+      "name": "net.max_udp_sockets",
+      "table": "net",
+      "field": "max_udp_sockets",
+      "surface": "[image.<id>.knobs.net] max_udp_sockets",
+      "env": "NROS_NET_MAX_UDP_SOCKETS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "net.max_udp_sockets",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "board",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "env:NROS_SMOLTCP_MAX_UDP_SOCKETS",
+        "env:ZPICO_SMOLTCP_MAX_UDP_SOCKETS"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "NET_SOCKET_TIMEOUT_MS",
+      "name": "net.socket_timeout_ms",
+      "table": "net",
+      "field": "socket_timeout_ms",
+      "surface": "[image.<id>.knobs.net] socket_timeout_ms",
+      "env": "NROS_NET_SOCKET_TIMEOUT_MS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "net.socket_timeout_ms",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "board",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "env:NROS_SMOLTCP_SOCKET_TIMEOUT_MS",
+        "env:ZPICO_SMOLTCP_SOCKET_TIMEOUT_MS"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "PARAMS_EVENTS_DEPTH",
+      "name": "params.events_depth",
+      "table": "params",
+      "field": "events_depth",
+      "surface": "[image.<id>.knobs.params] events_depth",
+      "env": "NROS_PARAMS_EVENTS_DEPTH",
+      "kconfig": "CONFIG_NROS_PARAMS_EVENTS_DEPTH",
+      "cmake_override": "NROS_OVERRIDE_PARAMS_EVENTS_DEPTH",
+      "board_key": "params.events_depth",
+      "type": "int",
+      "range": [
+        1,
+        1000
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_PARAM_EVENTS_DEPTH",
+        "env:NROS_PARAM_EVENTS_DEPTH",
+        "kconfig:CONFIG_NROS_PARAM_EVENTS_DEPTH",
+        "toml:params.param_events_depth"
+      ],
+      "prompt": "/parameter_events publisher history depth"
+    },
+    {
+      "id": "PARAMS_MAX_ARRAY_LEN",
+      "name": "params.max_array_len",
+      "table": "params",
+      "field": "max_array_len",
+      "surface": "[image.<id>.knobs.params] max_array_len",
+      "env": "NROS_PARAMS_MAX_ARRAY_LEN",
+      "kconfig": "CONFIG_NROS_PARAMS_MAX_ARRAY_LEN",
+      "cmake_override": "NROS_OVERRIDE_PARAMS_MAX_ARRAY_LEN",
+      "board_key": "params.max_array_len",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_MAX_ARRAY_LEN",
+        "env:NROS_MAX_ARRAY_LEN",
+        "kconfig:CONFIG_NROS_MAX_ARRAY_LEN"
+      ],
+      "prompt": "Array parameter capacity in elements (-1 = derive)"
+    },
+    {
+      "id": "PARAMS_MAX_BYTE_ARRAY_BYTES",
+      "name": "params.max_byte_array_bytes",
+      "table": "params",
+      "field": "max_byte_array_bytes",
+      "surface": "[image.<id>.knobs.params] max_byte_array_bytes",
+      "env": "NROS_PARAMS_MAX_BYTE_ARRAY_BYTES",
+      "kconfig": "CONFIG_NROS_PARAMS_MAX_BYTE_ARRAY_BYTES",
+      "cmake_override": "NROS_OVERRIDE_PARAMS_MAX_BYTE_ARRAY_BYTES",
+      "board_key": "params.max_byte_array_bytes",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_MAX_BYTE_ARRAY_LEN",
+        "env:NROS_MAX_BYTE_ARRAY_LEN",
+        "kconfig:CONFIG_NROS_MAX_BYTE_ARRAY_LEN",
+        "toml:params.max_byte_array_len"
+      ],
+      "prompt": "Byte-array parameter capacity in bytes (-1 = derive)"
+    },
+    {
+      "id": "PARAMS_MAX_CONSTRAINTS_BYTES",
+      "name": "params.max_constraints_bytes",
+      "table": "params",
+      "field": "max_constraints_bytes",
+      "surface": "[image.<id>.knobs.params] max_constraints_bytes",
+      "env": "NROS_PARAMS_MAX_CONSTRAINTS_BYTES",
+      "kconfig": "CONFIG_NROS_PARAMS_MAX_CONSTRAINTS_BYTES",
+      "cmake_override": "NROS_OVERRIDE_PARAMS_MAX_CONSTRAINTS_BYTES",
+      "board_key": "params.max_constraints_bytes",
+      "type": "int",
+      "range": [
+        0,
+        256
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "0",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_MAX_PARAM_CONSTRAINTS_LEN",
+        "env:NROS_MAX_PARAM_CONSTRAINTS_LEN",
+        "kconfig:CONFIG_NROS_MAX_PARAM_CONSTRAINTS_LEN",
+        "toml:params.max_param_constraints_len"
+      ],
+      "prompt": "Parameter additional_constraints capacity in bytes"
+    },
+    {
+      "id": "PARAMS_MAX_DESCRIPTION_BYTES",
+      "name": "params.max_description_bytes",
+      "table": "params",
+      "field": "max_description_bytes",
+      "surface": "[image.<id>.knobs.params] max_description_bytes",
+      "env": "NROS_PARAMS_MAX_DESCRIPTION_BYTES",
+      "kconfig": "CONFIG_NROS_PARAMS_MAX_DESCRIPTION_BYTES",
+      "cmake_override": "NROS_OVERRIDE_PARAMS_MAX_DESCRIPTION_BYTES",
+      "board_key": "params.max_description_bytes",
+      "type": "int",
+      "range": [
+        0,
+        256
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "256",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_MAX_PARAM_DESCRIPTION_LEN",
+        "env:NROS_MAX_PARAM_DESCRIPTION_LEN",
+        "kconfig:CONFIG_NROS_MAX_PARAM_DESCRIPTION_LEN",
+        "toml:params.max_param_description_len"
+      ],
+      "prompt": "Parameter description capacity in bytes"
+    },
+    {
+      "id": "PARAMS_MAX_NAME_BYTES",
+      "name": "params.max_name_bytes",
+      "table": "params",
+      "field": "max_name_bytes",
+      "surface": "[image.<id>.knobs.params] max_name_bytes",
+      "env": "NROS_PARAMS_MAX_NAME_BYTES",
+      "kconfig": "CONFIG_NROS_PARAMS_MAX_NAME_BYTES",
+      "cmake_override": "NROS_OVERRIDE_PARAMS_MAX_NAME_BYTES",
+      "board_key": "params.max_name_bytes",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_MAX_PARAM_NAME_LEN",
+        "env:NROS_MAX_PARAM_NAME_LEN",
+        "kconfig:CONFIG_NROS_MAX_PARAM_NAME_LEN",
+        "toml:params.max_param_name_len"
+      ],
+      "prompt": "Longest parameter name in bytes (-1 = derive)"
+    },
+    {
+      "id": "PARAMS_MAX_PARAMETERS",
+      "name": "params.max_parameters",
+      "table": "params",
+      "field": "max_parameters",
+      "surface": "[image.<id>.knobs.params] max_parameters",
+      "env": "NROS_PARAMS_MAX_PARAMETERS",
+      "kconfig": "CONFIG_NROS_PARAMS_MAX_PARAMETERS",
+      "cmake_override": "NROS_OVERRIDE_PARAMS_MAX_PARAMETERS",
+      "board_key": "params.max_parameters",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_MAX_PARAMETERS",
+        "env:NROS_MAX_PARAMETERS",
+        "kconfig:CONFIG_NROS_MAX_PARAMETERS"
+      ],
+      "prompt": "Maximum declared parameters per image (-1 = derive)"
+    },
+    {
+      "id": "PARAMS_MAX_STRING_ARRAY_LEN",
+      "name": "params.max_string_array_len",
+      "table": "params",
+      "field": "max_string_array_len",
+      "surface": "[image.<id>.knobs.params] max_string_array_len",
+      "env": "NROS_PARAMS_MAX_STRING_ARRAY_LEN",
+      "kconfig": "CONFIG_NROS_PARAMS_MAX_STRING_ARRAY_LEN",
+      "cmake_override": "NROS_OVERRIDE_PARAMS_MAX_STRING_ARRAY_LEN",
+      "board_key": "params.max_string_array_len",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_MAX_STRING_ARRAY_LEN",
+        "env:NROS_MAX_STRING_ARRAY_LEN",
+        "kconfig:CONFIG_NROS_MAX_STRING_ARRAY_LEN"
+      ],
+      "prompt": "String-array parameter capacity in elements (-1 = derive)"
+    },
+    {
+      "id": "PARAMS_MAX_STRING_VALUE_BYTES",
+      "name": "params.max_string_value_bytes",
+      "table": "params",
+      "field": "max_string_value_bytes",
+      "surface": "[image.<id>.knobs.params] max_string_value_bytes",
+      "env": "NROS_PARAMS_MAX_STRING_VALUE_BYTES",
+      "kconfig": "CONFIG_NROS_PARAMS_MAX_STRING_VALUE_BYTES",
+      "cmake_override": "NROS_OVERRIDE_PARAMS_MAX_STRING_VALUE_BYTES",
+      "board_key": "params.max_string_value_bytes",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_MAX_STRING_VALUE_LEN",
+        "env:NROS_MAX_STRING_VALUE_LEN",
+        "kconfig:CONFIG_NROS_MAX_STRING_VALUE_LEN",
+        "toml:params.max_string_value_len"
+      ],
+      "prompt": "String parameter capacity in bytes (-1 = derive)"
+    },
+    {
+      "id": "PARAMS_SERVICE_INBOX_BYTES",
+      "name": "params.service_inbox_bytes",
+      "table": "params",
+      "field": "service_inbox_bytes",
+      "surface": "[image.<id>.knobs.params] service_inbox_bytes",
+      "env": "NROS_PARAMS_SERVICE_INBOX_BYTES",
+      "kconfig": "CONFIG_NROS_PARAMS_SERVICE_INBOX_BYTES",
+      "cmake_override": "NROS_OVERRIDE_PARAMS_SERVICE_INBOX_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_PARAM_SERVICE_INBOX_BYTES",
+        "env:NROS_PARAM_SERVICE_INBOX_BYTES",
+        "kconfig:CONFIG_NROS_PARAM_SERVICE_INBOX_BYTES",
+        "toml:param.service_inbox_bytes"
+      ],
+      "prompt": "Parameter/lifecycle service inbox slot size (bytes, -1 = derive)"
+    },
+    {
+      "id": "PARAMS_SERVICE_INBOX_DEPTH",
+      "name": "params.service_inbox_depth",
+      "table": "params",
+      "field": "service_inbox_depth",
+      "surface": "[image.<id>.knobs.params] service_inbox_depth",
+      "env": "NROS_PARAMS_SERVICE_INBOX_DEPTH",
+      "kconfig": "CONFIG_NROS_PARAMS_SERVICE_INBOX_DEPTH",
+      "cmake_override": "NROS_OVERRIDE_PARAMS_SERVICE_INBOX_DEPTH",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_PARAM_SERVICE_INBOX_DEPTH",
+        "env:NROS_PARAM_SERVICE_INBOX_DEPTH",
+        "kconfig:CONFIG_NROS_PARAM_SERVICE_INBOX_DEPTH",
+        "toml:param.service_inbox_depth"
+      ],
+      "prompt": "Parameter/lifecycle service inbox ring depth"
+    },
+    {
+      "id": "PARAMS_STORE",
+      "name": "params.store",
+      "table": "params",
+      "field": "store",
+      "surface": "[image.<id>.knobs.params] store",
+      "env": "NROS_PARAMS_STORE",
+      "kconfig": "CONFIG_NROS_PARAMS_STORE",
+      "cmake_override": "NROS_OVERRIDE_PARAMS_STORE",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "env:NROS_PARAM_STORE",
+        "kconfig:CONFIG_NROS_PARAM_STORE"
+      ],
+      "prompt": "The image's launch file seeds a parameter"
+    },
+    {
+      "id": "PUBSUB_QOS_DEPTH",
+      "name": "pubsub.qos_depth",
+      "table": "pubsub",
+      "field": "qos_depth",
+      "surface": "[image.<id>.knobs.pubsub] qos_depth",
+      "env": "NROS_PUBSUB_QOS_DEPTH",
+      "kconfig": "CONFIG_NROS_PUBSUB_QOS_DEPTH",
+      "cmake_override": "NROS_OVERRIDE_PUBSUB_QOS_DEPTH",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "10",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "QoS history depth the arena budgets per subscription"
+    },
+    {
+      "id": "RMW_LOCAL_QUERYABLE",
+      "name": "rmw.local_queryable",
+      "table": "rmw",
+      "field": "local_queryable",
+      "surface": "[image.<id>.knobs.rmw] local_queryable",
+      "env": "NROS_RMW_LOCAL_QUERYABLE",
+      "kconfig": "CONFIG_NROS_RMW_LOCAL_QUERYABLE",
+      "cmake_override": "NROS_OVERRIDE_RMW_LOCAL_QUERYABLE",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        -1,
+        1
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Same-session query delivery (-1 = derive, 0 = off, 1 = on)"
+    },
+    {
+      "id": "RMW_MATCHED_ONLY_WIRE",
+      "name": "rmw.matched_only_wire",
+      "table": "rmw",
+      "field": "matched_only_wire",
+      "surface": "[image.<id>.knobs.rmw] matched_only_wire",
+      "env": "NROS_RMW_MATCHED_ONLY_WIRE",
+      "kconfig": "CONFIG_NROS_RMW_MATCHED_ONLY_WIRE",
+      "cmake_override": "NROS_OVERRIDE_RMW_MATCHED_ONLY_WIRE",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Publish on the wire only while a remote subscriber is matched"
+    },
+    {
+      "id": "RMW_MAX_BACKENDS",
+      "name": "rmw.max_backends",
+      "table": "rmw",
+      "field": "max_backends",
+      "surface": "[image.<id>.knobs.rmw] max_backends",
+      "env": "NROS_RMW_MAX_BACKENDS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "rmw.max_backends",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "RMW_MAX_NODES",
+      "name": "rmw.max_nodes",
+      "table": "rmw",
+      "field": "max_nodes",
+      "surface": "[image.<id>.knobs.rmw] max_nodes",
+      "env": "NROS_RMW_MAX_NODES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "rmw.max_nodes",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "RMW_MESSAGE_INFO_SLOTS",
+      "name": "rmw.message_info_slots",
+      "table": "rmw",
+      "field": "message_info_slots",
+      "surface": "[image.<id>.knobs.rmw] message_info_slots",
+      "env": "NROS_RMW_MESSAGE_INFO_SLOTS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "rmw.message_info_slots",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "RMW_SUBSCRIBER_SLOTS",
+      "name": "rmw.subscriber_slots",
+      "table": "rmw",
+      "field": "subscriber_slots",
+      "surface": "[image.<id>.knobs.rmw] subscriber_slots",
+      "env": "NROS_RMW_SUBSCRIBER_SLOTS",
+      "kconfig": "CONFIG_NROS_RMW_SUBSCRIBER_SLOTS",
+      "cmake_override": "NROS_OVERRIDE_RMW_SUBSCRIBER_SLOTS",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Static subscription-handle slots (no_std targets) (-1 = derive)"
+    },
+    {
+      "id": "RMW_SUBSCRIBER_SLOT_BYTES",
+      "name": "rmw.subscriber_slot_bytes",
+      "table": "rmw",
+      "field": "subscriber_slot_bytes",
+      "surface": "[image.<id>.knobs.rmw] subscriber_slot_bytes",
+      "env": "NROS_RMW_SUBSCRIBER_SLOT_BYTES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "rmw.subscriber_slot_bytes",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "RUNTIME_COMPONENT_SLOT_BYTES",
+      "name": "runtime.component_slot_bytes",
+      "table": "runtime",
+      "field": "component_slot_bytes",
+      "surface": "[image.<id>.knobs.runtime] component_slot_bytes",
+      "env": "NROS_RUNTIME_COMPONENT_SLOT_BYTES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "runtime.component_slot_bytes",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "RUNTIME_LET_BUFFER_SIZE",
+      "name": "runtime.let_buffer_size",
+      "table": "runtime",
+      "field": "let_buffer_size",
+      "surface": null,
+      "env": "NROS_RUNTIME_LET_BUFFER_SIZE",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "retired",
+      "package": null,
+      "retired": "it sized nothing (no code read the value) -- remove it",
+      "retired_spellings": [
+        "env:NROS_LET_BUFFER_SIZE",
+        "toml:runtime.let_buffer_size"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "RUNTIME_MAX_CELL_ENTITIES",
+      "name": "runtime.max_cell_entities",
+      "table": "runtime",
+      "field": "max_cell_entities",
+      "surface": "[image.<id>.knobs.runtime] max_cell_entities",
+      "env": "NROS_RUNTIME_MAX_CELL_ENTITIES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "runtime.max_cell_entities",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "RUNTIME_MAX_CLASS_INSTANCES",
+      "name": "runtime.max_class_instances",
+      "table": "runtime",
+      "field": "max_class_instances",
+      "surface": "[image.<id>.knobs.runtime] max_class_instances",
+      "env": "NROS_RUNTIME_MAX_CLASS_INSTANCES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "runtime.max_class_instances",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "RUNTIME_MAX_COMPONENTS",
+      "name": "runtime.max_components",
+      "table": "runtime",
+      "field": "max_components",
+      "surface": "[image.<id>.knobs.runtime] max_components",
+      "env": "NROS_RUNTIME_MAX_COMPONENTS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "runtime.max_components",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "SERVICE_INBOX_BYTES",
+      "name": "service.inbox_bytes",
+      "table": "service",
+      "field": "inbox_bytes",
+      "surface": "[image.<id>.knobs.service] inbox_bytes",
+      "env": "NROS_SERVICE_INBOX_BYTES",
+      "kconfig": "CONFIG_NROS_SERVICE_INBOX_BYTES",
+      "cmake_override": "NROS_OVERRIDE_SERVICE_INBOX_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Service inbox slot size (bytes, -1 = derive)"
+    },
+    {
+      "id": "SERVICE_INBOX_DEPTH",
+      "name": "service.inbox_depth",
+      "table": "service",
+      "field": "inbox_depth",
+      "surface": "[image.<id>.knobs.service] inbox_depth",
+      "env": "NROS_SERVICE_INBOX_DEPTH",
+      "kconfig": "CONFIG_NROS_SERVICE_INBOX_DEPTH",
+      "cmake_override": "NROS_OVERRIDE_SERVICE_INBOX_DEPTH",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "4",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Service inbox ring depth"
+    },
+    {
+      "id": "SERVICE_TIMEOUT_MS",
+      "name": "service.timeout_ms",
+      "table": "service",
+      "field": "timeout_ms",
+      "surface": "[image.<id>.knobs.service] timeout_ms",
+      "env": "NROS_SERVICE_TIMEOUT_MS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "service.timeout_ms",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "toml:zenoh.limits.service_timeout_ms"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "SNTP_SERVER",
+      "name": "sntp.server",
+      "table": "sntp",
+      "field": "server",
+      "surface": "[image.<id>.knobs.sntp] server",
+      "env": "NROS_SNTP_SERVER",
+      "kconfig": "CONFIG_NROS_SNTP_SERVER",
+      "cmake_override": "NROS_OVERRIDE_SNTP_SERVER",
+      "board_key": null,
+      "type": "string",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "\"10.0.2.2\"",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "SNTP server (host or IP)"
+    },
+    {
+      "id": "SNTP_TIMEOUT_MS",
+      "name": "sntp.timeout_ms",
+      "table": "sntp",
+      "field": "timeout_ms",
+      "surface": "[image.<id>.knobs.sntp] timeout_ms",
+      "env": "NROS_SNTP_TIMEOUT_MS",
+      "kconfig": "CONFIG_NROS_SNTP_TIMEOUT_MS",
+      "cmake_override": "NROS_OVERRIDE_SNTP_TIMEOUT_MS",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        100,
+        60000
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "3000",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "SNTP reply timeout (ms)"
+    },
+    {
+      "id": "SUBSCRIBER_BUFFER_BYTES",
+      "name": "subscriber.buffer_bytes",
+      "table": "subscriber",
+      "field": "buffer_bytes",
+      "surface": "[image.<id>.knobs.subscriber] buffer_bytes",
+      "env": "NROS_SUBSCRIBER_BUFFER_BYTES",
+      "kconfig": "CONFIG_NROS_SUBSCRIBER_BUFFER_BYTES",
+      "cmake_override": "NROS_OVERRIDE_SUBSCRIBER_BUFFER_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_SUBSCRIBER_BUFFER_SIZE",
+        "env:NROS_SUBSCRIBER_BUFFER_SIZE",
+        "kconfig:CONFIG_NROS_SUBSCRIBER_BUFFER_SIZE",
+        "toml:subscriber.buffer_size"
+      ],
+      "prompt": "Per-subscriber static buffer size (-1 = derive)"
+    },
+    {
+      "id": "THREADX_BYTE_POOL_BYTES",
+      "name": "threadx.byte_pool_bytes",
+      "table": "threadx",
+      "field": "byte_pool_bytes",
+      "surface": null,
+      "env": "NROS_THREADX_BYTE_POOL_BYTES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "board",
+      "class": "carrier",
+      "package": "nros_platform_threadx",
+      "retired": null,
+      "retired_spellings": [
+        "env:NROS_THREADX_BYTE_POOL_KB",
+        "toml:threadx.byte_pool_kb"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "TRACE_CALLBACKS",
+      "name": "trace.callbacks",
+      "table": "trace",
+      "field": "callbacks",
+      "surface": "[image.<id>.knobs.trace] callbacks",
+      "env": "NROS_TRACE_CALLBACKS",
+      "kconfig": "CONFIG_NROS_TRACE_CALLBACKS",
+      "cmake_override": "NROS_OVERRIDE_TRACE_CALLBACKS",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Emit callback register / start / end trace events"
+    },
+    {
+      "id": "TRACE_TAKES",
+      "name": "trace.takes",
+      "table": "trace",
+      "field": "takes",
+      "surface": "[image.<id>.knobs.trace] takes",
+      "env": "NROS_TRACE_TAKES",
+      "kconfig": "CONFIG_NROS_TRACE_TAKES",
+      "cmake_override": "NROS_OVERRIDE_TRACE_TAKES",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Trace every sample a subscription takes (marker 25, stamp 26/27)"
+    },
+    {
+      "id": "TRACE_TIMER_EVERY",
+      "name": "trace.timer_every",
+      "table": "trace",
+      "field": "timer_every",
+      "surface": "[image.<id>.knobs.trace] timer_every",
+      "env": "NROS_TRACE_TIMER_EVERY",
+      "kconfig": "CONFIG_NROS_TRACE_TIMER_EVERY",
+      "cmake_override": "NROS_OVERRIDE_TRACE_TIMER_EVERY",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        0,
+        65534
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Trace one timer tick in N (1 = every tick, 0 = none)"
+    },
+    {
+      "id": "VIOLATION_DRAIN_REPORT",
+      "name": "violation.drain_report",
+      "table": "violation",
+      "field": "drain_report",
+      "surface": "[image.<id>.knobs.violation] drain_report",
+      "env": "NROS_VIOLATION_DRAIN_REPORT",
+      "kconfig": "CONFIG_NROS_VIOLATION_DRAIN_REPORT",
+      "cmake_override": "NROS_OVERRIDE_VIOLATION_DRAIN_REPORT",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Drain the violation ring every spin and log each entry"
+    },
+    {
+      "id": "XRCE_AGENT_ADDR",
+      "name": "xrce.agent_addr",
+      "table": "xrce",
+      "field": "agent_addr",
+      "surface": "[image.<id>.knobs.xrce] agent_addr",
+      "env": "NROS_XRCE_AGENT_ADDR",
+      "kconfig": "CONFIG_NROS_XRCE_AGENT_ADDR",
+      "cmake_override": "NROS_OVERRIDE_XRCE_AGENT_ADDR",
+      "board_key": null,
+      "type": "string",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "\"127.0.0.1\"",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "XRCE-DDS Agent address"
+    },
+    {
+      "id": "XRCE_AGENT_PORT",
+      "name": "xrce.agent_port",
+      "table": "xrce",
+      "field": "agent_port",
+      "surface": "[image.<id>.knobs.xrce] agent_port",
+      "env": "NROS_XRCE_AGENT_PORT",
+      "kconfig": "CONFIG_NROS_XRCE_AGENT_PORT",
+      "cmake_override": "NROS_OVERRIDE_XRCE_AGENT_PORT",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "2018",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "XRCE-DDS Agent port"
+    },
+    {
+      "id": "XRCE_BUFFER_BYTES",
+      "name": "xrce.buffer_bytes",
+      "table": "xrce",
+      "field": "buffer_bytes",
+      "surface": "[image.<id>.knobs.xrce] buffer_bytes",
+      "env": "NROS_XRCE_BUFFER_BYTES",
+      "kconfig": "CONFIG_NROS_XRCE_BUFFER_BYTES",
+      "cmake_override": "NROS_OVERRIDE_XRCE_BUFFER_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "1024",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_XRCE_BUFFER_SIZE",
+        "env:NROS_XRCE_BUFFER_SIZE",
+        "kconfig:CONFIG_NROS_XRCE_BUFFER_SIZE",
+        "toml:xrce.buffer_size"
+      ],
+      "prompt": "Per-slot static buffer size"
+    },
+    {
+      "id": "XRCE_BUILTIN_SERVICE_REQUEST_BUFFER_BYTES",
+      "name": "xrce.builtin_service_request_buffer_bytes",
+      "table": "xrce",
+      "field": "builtin_service_request_buffer_bytes",
+      "surface": "[image.<id>.knobs.xrce] builtin_service_request_buffer_bytes",
+      "env": "NROS_XRCE_BUILTIN_SERVICE_REQUEST_BUFFER_BYTES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [
+        "env:NROS_XRCE_BUILTIN_SERVICE_REQUEST_BUFFER_SIZE",
+        "toml:xrce.builtin_service_request_buffer_size"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "XRCE_BUILTIN_SERVICE_SERVERS",
+      "name": "xrce.builtin_service_servers",
+      "table": "xrce",
+      "field": "builtin_service_servers",
+      "surface": "[image.<id>.knobs.xrce] builtin_service_servers",
+      "env": "NROS_XRCE_BUILTIN_SERVICE_SERVERS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
+      "id": "XRCE_CUSTOM_TRANSPORT_MTU",
+      "name": "xrce.custom_transport_mtu",
+      "table": "xrce",
+      "field": "custom_transport_mtu",
+      "surface": "[image.<id>.knobs.xrce] custom_transport_mtu",
+      "env": "NROS_XRCE_CUSTOM_TRANSPORT_MTU",
+      "kconfig": "CONFIG_NROS_XRCE_CUSTOM_TRANSPORT_MTU",
+      "cmake_override": "NROS_OVERRIDE_XRCE_CUSTOM_TRANSPORT_MTU",
+      "board_key": "xrce.custom_transport_mtu",
+      "type": "int",
+      "range": [
+        128,
+        65535
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "NROS_XRCE_TRANSPORT_MTU",
+            "when": null
+          }
+        ]
+      },
+      "scope": "board",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "XRCE custom-transport MTU"
+    },
+    {
+      "id": "XRCE_GRAPH_RESYNC_MS",
+      "name": "xrce.graph_resync_ms",
+      "table": "xrce",
+      "field": "graph_resync_ms",
+      "surface": "[image.<id>.knobs.xrce] graph_resync_ms",
+      "env": "NROS_XRCE_GRAPH_RESYNC_MS",
+      "kconfig": "CONFIG_NROS_XRCE_GRAPH_RESYNC_MS",
+      "cmake_override": "NROS_OVERRIDE_XRCE_GRAPH_RESYNC_MS",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        0,
+        3600000
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "5000",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Graph re-sync period (ms)"
+    },
+    {
+      "id": "XRCE_MAX_SERVICE_CLIENTS",
+      "name": "xrce.max_service_clients",
+      "table": "xrce",
+      "field": "max_service_clients",
+      "surface": "[image.<id>.knobs.xrce] max_service_clients",
+      "env": "NROS_XRCE_MAX_SERVICE_CLIENTS",
+      "kconfig": "CONFIG_NROS_XRCE_MAX_SERVICE_CLIENTS",
+      "cmake_override": "NROS_OVERRIDE_XRCE_MAX_SERVICE_CLIENTS",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Maximum concurrent service clients"
+    },
+    {
+      "id": "XRCE_MAX_SERVICE_SERVERS",
+      "name": "xrce.max_service_servers",
+      "table": "xrce",
+      "field": "max_service_servers",
+      "surface": "[image.<id>.knobs.xrce] max_service_servers",
+      "env": "NROS_XRCE_MAX_SERVICE_SERVERS",
+      "kconfig": "CONFIG_NROS_XRCE_MAX_SERVICE_SERVERS",
+      "cmake_override": "NROS_OVERRIDE_XRCE_MAX_SERVICE_SERVERS",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Maximum concurrent service servers"
+    },
+    {
+      "id": "XRCE_MAX_SUBSCRIBERS",
+      "name": "xrce.max_subscribers",
+      "table": "xrce",
+      "field": "max_subscribers",
+      "surface": "[image.<id>.knobs.xrce] max_subscribers",
+      "env": "NROS_XRCE_MAX_SUBSCRIBERS",
+      "kconfig": "CONFIG_NROS_XRCE_MAX_SUBSCRIBERS",
+      "cmake_override": "NROS_OVERRIDE_XRCE_MAX_SUBSCRIBERS",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Maximum concurrent subscribers"
+    },
+    {
+      "id": "XRCE_SERVICE_REPLY_BUFFER_BYTES",
+      "name": "xrce.service_reply_buffer_bytes",
+      "table": "xrce",
+      "field": "service_reply_buffer_bytes",
+      "surface": "[image.<id>.knobs.xrce] service_reply_buffer_bytes",
+      "env": "NROS_XRCE_SERVICE_REPLY_BUFFER_BYTES",
+      "kconfig": "CONFIG_NROS_XRCE_SERVICE_REPLY_BUFFER_BYTES",
+      "cmake_override": "NROS_OVERRIDE_XRCE_SERVICE_REPLY_BUFFER_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_XRCE_SERVICE_REPLY_BUFFER_SIZE",
+        "env:NROS_XRCE_SERVICE_REPLY_BUFFER_SIZE",
+        "kconfig:CONFIG_NROS_XRCE_SERVICE_REPLY_BUFFER_SIZE",
+        "toml:xrce.service_reply_buffer_size"
+      ],
+      "prompt": "Service-client reply slot size"
+    },
+    {
+      "id": "XRCE_SERVICE_REQUEST_BUFFER_BYTES",
+      "name": "xrce.service_request_buffer_bytes",
+      "table": "xrce",
+      "field": "service_request_buffer_bytes",
+      "surface": "[image.<id>.knobs.xrce] service_request_buffer_bytes",
+      "env": "NROS_XRCE_SERVICE_REQUEST_BUFFER_BYTES",
+      "kconfig": "CONFIG_NROS_XRCE_SERVICE_REQUEST_BUFFER_BYTES",
+      "cmake_override": "NROS_OVERRIDE_XRCE_SERVICE_REQUEST_BUFFER_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_XRCE_SERVICE_REQUEST_BUFFER_SIZE",
+        "env:NROS_XRCE_SERVICE_REQUEST_BUFFER_SIZE",
+        "kconfig:CONFIG_NROS_XRCE_SERVICE_REQUEST_BUFFER_SIZE",
+        "toml:xrce.service_request_buffer_size"
+      ],
+      "prompt": "Service-server request ring entry size"
+    },
+    {
+      "id": "XRCE_STREAM_HISTORY",
+      "name": "xrce.stream_history",
+      "table": "xrce",
+      "field": "stream_history",
+      "surface": "[image.<id>.knobs.xrce] stream_history",
+      "env": "NROS_XRCE_STREAM_HISTORY",
+      "kconfig": "CONFIG_NROS_XRCE_STREAM_HISTORY",
+      "cmake_override": "NROS_OVERRIDE_XRCE_STREAM_HISTORY",
+      "board_key": "xrce.stream_history",
+      "type": "int",
+      "range": [
+        2,
+        16
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "16",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Reliable stream history depth"
+    },
+    {
+      "id": "XRCE_SUBSCRIBER_BUFFER_BYTES",
+      "name": "xrce.subscriber_buffer_bytes",
+      "table": "xrce",
+      "field": "subscriber_buffer_bytes",
+      "surface": "[image.<id>.knobs.xrce] subscriber_buffer_bytes",
+      "env": "NROS_XRCE_SUBSCRIBER_BUFFER_BYTES",
+      "kconfig": "CONFIG_NROS_XRCE_SUBSCRIBER_BUFFER_BYTES",
+      "cmake_override": "NROS_OVERRIDE_XRCE_SUBSCRIBER_BUFFER_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_XRCE_SUBSCRIBER_BUFFER_SIZE",
+        "env:NROS_XRCE_SUBSCRIBER_BUFFER_SIZE",
+        "kconfig:CONFIG_NROS_XRCE_SUBSCRIBER_BUFFER_SIZE",
+        "toml:xrce.subscriber_buffer_size"
+      ],
+      "prompt": "Subscriber ring entry size"
+    },
+    {
+      "id": "XRCE_SUBSCRIBER_RING_DEPTH",
+      "name": "xrce.subscriber_ring_depth",
+      "table": "xrce",
+      "field": "subscriber_ring_depth",
+      "surface": "[image.<id>.knobs.xrce] subscriber_ring_depth",
+      "env": "NROS_XRCE_SUBSCRIBER_RING_DEPTH",
+      "kconfig": "CONFIG_NROS_XRCE_SUBSCRIBER_RING_DEPTH",
+      "cmake_override": "NROS_OVERRIDE_XRCE_SUBSCRIBER_RING_DEPTH",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        1,
+        1024
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "32",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Queued samples per subscriber"
+    },
+    {
+      "id": "XRCE_TRANSPORT_MTU",
+      "name": "xrce.transport_mtu",
+      "table": "xrce",
+      "field": "transport_mtu",
+      "surface": "[image.<id>.knobs.xrce] transport_mtu",
+      "env": "NROS_XRCE_TRANSPORT_MTU",
+      "kconfig": "CONFIG_NROS_XRCE_TRANSPORT_MTU",
+      "cmake_override": "NROS_OVERRIDE_XRCE_TRANSPORT_MTU",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "512",
+            "when": null
+          }
+        ]
+      },
+      "scope": "board",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "XRCE transport MTU"
+    },
+    {
+      "id": "ZENOH_AUTO_RECONNECT",
+      "name": "zenoh.auto_reconnect",
+      "table": "zenoh",
+      "field": "auto_reconnect",
+      "surface": "[image.<id>.knobs.zenoh] auto_reconnect",
+      "env": "NROS_ZENOH_AUTO_RECONNECT",
+      "kconfig": "CONFIG_NROS_ZENOH_AUTO_RECONNECT",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_AUTO_RECONNECT",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "y",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "zenoh-pico reopens the session automatically when the transport fails"
+    },
+    {
+      "id": "ZENOH_BATCH_MULTICAST_BYTES",
+      "name": "zenoh.batch_multicast_bytes",
+      "table": "zenoh",
+      "field": "batch_multicast_bytes",
+      "surface": "[image.<id>.knobs.zenoh] batch_multicast_bytes",
+      "env": "NROS_ZENOH_BATCH_MULTICAST_BYTES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "zenoh.batch_multicast_bytes",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "board",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:NROS_ZENOH_BATCH_MULTICAST_SIZE",
+        "env:ZPICO_BATCH_MULTICAST_SIZE",
+        "toml:zenoh.wire.batch_multicast_size"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_BATCH_UNICAST_BYTES",
+      "name": "zenoh.batch_unicast_bytes",
+      "table": "zenoh",
+      "field": "batch_unicast_bytes",
+      "surface": "[image.<id>.knobs.zenoh] batch_unicast_bytes",
+      "env": "NROS_ZENOH_BATCH_UNICAST_BYTES",
+      "kconfig": "CONFIG_NROS_ZENOH_BATCH_UNICAST_BYTES",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_BATCH_UNICAST_BYTES",
+      "board_key": "zenoh.batch_unicast_bytes",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "1024",
+            "when": null
+          }
+        ]
+      },
+      "scope": "board",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_ZENOH_BATCH_UNICAST_SIZE",
+        "env:NROS_ZENOH_BATCH_UNICAST_SIZE",
+        "env:ZPICO_BATCH_UNICAST_SIZE",
+        "kconfig:CONFIG_NROS_BATCH_UNICAST_SIZE",
+        "toml:zenoh.wire.batch_unicast_size"
+      ],
+      "prompt": "Maximum unicast batch size"
+    },
+    {
+      "id": "ZENOH_CONNECT_FOREVER",
+      "name": "zenoh.connect_forever",
+      "table": "zenoh",
+      "field": "connect_forever",
+      "surface": "[image.<id>.knobs.zenoh] connect_forever",
+      "env": "NROS_ZENOH_CONNECT_FOREVER",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "zenoh.connect_forever",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "toml:zenoh.limits.connect_forever"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_CONNECT_TIMEOUT_MS",
+      "name": "zenoh.connect_timeout_ms",
+      "table": "zenoh",
+      "field": "connect_timeout_ms",
+      "surface": "[image.<id>.knobs.zenoh] connect_timeout_ms",
+      "env": "NROS_ZENOH_CONNECT_TIMEOUT_MS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "zenoh.connect_timeout_ms",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "toml:zenoh.limits.connect_timeout_ms"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_DEBUG",
+      "name": "zenoh.debug",
+      "table": "zenoh",
+      "field": "debug",
+      "surface": null,
+      "env": "NROS_ZENOH_DEBUG",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "internal",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:NROS_ZPICO_DEBUG"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_FRAG_MAX_BYTES",
+      "name": "zenoh.frag_max_bytes",
+      "table": "zenoh",
+      "field": "frag_max_bytes",
+      "surface": "[image.<id>.knobs.zenoh] frag_max_bytes",
+      "env": "NROS_ZENOH_FRAG_MAX_BYTES",
+      "kconfig": "CONFIG_NROS_ZENOH_FRAG_MAX_BYTES",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_FRAG_MAX_BYTES",
+      "board_key": "zenoh.frag_max_bytes",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "2048",
+            "when": null
+          }
+        ]
+      },
+      "scope": "board",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_ZENOH_FRAG_MAX_SIZE",
+        "env:NROS_ZENOH_FRAG_MAX_SIZE",
+        "env:ZPICO_FRAG_MAX_SIZE",
+        "kconfig:CONFIG_NROS_FRAG_MAX_SIZE",
+        "toml:zenoh.wire.frag_max_size"
+      ],
+      "prompt": "Maximum reassembled message size"
+    },
+    {
+      "id": "ZENOH_GET_POLL_INTERVAL_MS",
+      "name": "zenoh.get_poll_interval_ms",
+      "table": "zenoh",
+      "field": "get_poll_interval_ms",
+      "surface": "[image.<id>.knobs.zenoh] get_poll_interval_ms",
+      "env": "NROS_ZENOH_GET_POLL_INTERVAL_MS",
+      "kconfig": "CONFIG_NROS_ZENOH_GET_POLL_INTERVAL_MS",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_GET_POLL_INTERVAL_MS",
+      "board_key": "zenoh.get_poll_interval_ms",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "10",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_GET_POLL_INTERVAL_MS",
+        "kconfig:CONFIG_NROS_GET_POLL_INTERVAL_MS",
+        "toml:zenoh.wire.get_poll_interval_ms"
+      ],
+      "prompt": "Get poll interval (ms)"
+    },
+    {
+      "id": "ZENOH_GET_REPLY_BUFFER_BYTES",
+      "name": "zenoh.get_reply_buffer_bytes",
+      "table": "zenoh",
+      "field": "get_reply_buffer_bytes",
+      "surface": "[image.<id>.knobs.zenoh] get_reply_buffer_bytes",
+      "env": "NROS_ZENOH_GET_REPLY_BUFFER_BYTES",
+      "kconfig": "CONFIG_NROS_ZENOH_GET_REPLY_BUFFER_BYTES",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_GET_REPLY_BUFFER_BYTES",
+      "board_key": "zenoh.get_reply_buffer_bytes",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "4096",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_ZENOH_GET_REPLY_BUF_SIZE",
+        "env:NROS_ZENOH_GET_REPLY_BUF_SIZE",
+        "env:ZPICO_GET_REPLY_BUF_SIZE",
+        "kconfig:CONFIG_NROS_GET_REPLY_BUF_SIZE",
+        "toml:zenoh.wire.get_reply_buf_size"
+      ],
+      "prompt": "Get reply buffer size"
+    },
+    {
+      "id": "ZENOH_GRAPH_CACHE_BYTES",
+      "name": "zenoh.graph_cache_bytes",
+      "table": "zenoh",
+      "field": "graph_cache_bytes",
+      "surface": "[image.<id>.knobs.zenoh] graph_cache_bytes",
+      "env": "NROS_ZENOH_GRAPH_CACHE_BYTES",
+      "kconfig": "CONFIG_NROS_ZENOH_GRAPH_CACHE_BYTES",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_GRAPH_CACHE_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "65536",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_ZENOH_GRAPH_CACHE_SIZE",
+        "env:NROS_ZENOH_GRAPH_CACHE_SIZE",
+        "env:ZPICO_GRAPH_CACHE_SIZE",
+        "kconfig:CONFIG_NROS_GRAPH_CACHE_SIZE",
+        "toml:zenoh.graph_cache_size"
+      ],
+      "prompt": "Graph liveliness cache size"
+    },
+    {
+      "id": "ZENOH_GRAPH_DISCOVERY",
+      "name": "zenoh.graph_discovery",
+      "table": "zenoh",
+      "field": "graph_discovery",
+      "surface": "[image.<id>.knobs.zenoh] graph_discovery",
+      "env": "NROS_ZENOH_GRAPH_DISCOVERY",
+      "kconfig": "CONFIG_NROS_ZENOH_GRAPH_DISCOVERY",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_GRAPH_DISCOVERY",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": "(NROS_ZENOH_LINK_SERIAL || NROS_ZENOH_LINK_CAN || NROS_ZENOH_LINK_ISOTP) && !NROS_ZENOH_LINK_TCP && !NROS_ZENOH_LINK_UDP_UNICAST && !NROS_ZENOH_LINK_UDP_MULTICAST && !NROS_ZENOH_LINK_WS && !NROS_ZENOH_RAWETH_TRANSPORT"
+          },
+          {
+            "value": "y",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_GRAPH_DISCOVERY"
+      ],
+      "prompt": "Keep a graph cache (liveliness subscriber on the whole domain)"
+    },
+    {
+      "id": "ZENOH_GRAPH_MAX_ENTITIES",
+      "name": "zenoh.graph_max_entities",
+      "table": "zenoh",
+      "field": "graph_max_entities",
+      "surface": "[image.<id>.knobs.zenoh] graph_max_entities",
+      "env": "NROS_ZENOH_GRAPH_MAX_ENTITIES",
+      "kconfig": "CONFIG_NROS_ZENOH_GRAPH_MAX_ENTITIES",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_GRAPH_MAX_ENTITIES",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "0",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_GRAPH_MAX_ENTITIES",
+        "env:NROS_GRAPH_MAX_ENTITIES",
+        "kconfig:CONFIG_NROS_GRAPH_MAX_ENTITIES",
+        "toml:graph.max_entities"
+      ],
+      "prompt": "Entities you expect on this ROS 2 domain (0 = state the bytes instead)"
+    },
+    {
+      "id": "ZENOH_KEYEXPR_STRING_BYTES",
+      "name": "zenoh.keyexpr_string_bytes",
+      "table": "zenoh",
+      "field": "keyexpr_string_bytes",
+      "surface": "[image.<id>.knobs.zenoh] keyexpr_string_bytes",
+      "env": "NROS_ZENOH_KEYEXPR_STRING_BYTES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": "zenoh.keyexpr_string_bytes",
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "ladder"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:NROS_KEYEXPR_STRING_SIZE",
+        "toml:zenoh.limits.keyexpr_string_size"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_LEASE_FACTOR",
+      "name": "zenoh.lease_factor",
+      "table": "zenoh",
+      "field": "lease_factor",
+      "surface": "[image.<id>.knobs.zenoh] lease_factor",
+      "env": "NROS_ZENOH_LEASE_FACTOR",
+      "kconfig": "CONFIG_NROS_ZENOH_LEASE_FACTOR",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_LEASE_FACTOR",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "3",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "zenoh-pico lease expire factor"
+    },
+    {
+      "id": "ZENOH_LEASE_MS",
+      "name": "zenoh.lease_ms",
+      "table": "zenoh",
+      "field": "lease_ms",
+      "surface": "[image.<id>.knobs.zenoh] lease_ms",
+      "env": "NROS_ZENOH_LEASE_MS",
+      "kconfig": "CONFIG_NROS_ZENOH_LEASE_MS",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_LEASE_MS",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "60000",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "zenoh-pico transport lease (ms)"
+    },
+    {
+      "id": "ZENOH_LEASE_PRIORITY",
+      "name": "zenoh.lease_priority",
+      "table": "zenoh",
+      "field": "lease_priority",
+      "surface": null,
+      "env": "NROS_ZENOH_LEASE_PRIORITY",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "retired",
+      "package": "nros_rmw_zenoh",
+      "retired": "zenoh-pico 1.10 runs the lease and keep-alive on its executor thread, so there is no lease task to prioritise -- remove it, and set NROS_ZENOH_READ_PRIORITY, which now prioritises that thread",
+      "retired_spellings": [
+        "env:ZPICO_LEASE_TASK_PRIORITY"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_LINK_CAN",
+      "name": "zenoh.link_can",
+      "table": "zenoh",
+      "field": "link_can",
+      "surface": "[image.<id>.knobs.zenoh] link_can",
+      "env": "NROS_ZENOH_LINK_CAN",
+      "kconfig": "CONFIG_NROS_ZENOH_LINK_CAN",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_LINK_CAN",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "CAN / CAN FD link"
+    },
+    {
+      "id": "ZENOH_LINK_ISOTP",
+      "name": "zenoh.link_isotp",
+      "table": "zenoh",
+      "field": "link_isotp",
+      "surface": "[image.<id>.knobs.zenoh] link_isotp",
+      "env": "NROS_ZENOH_LINK_ISOTP",
+      "kconfig": "CONFIG_NROS_ZENOH_LINK_ISOTP",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_LINK_ISOTP",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "CAN unicast over ISO-TP"
+    },
+    {
+      "id": "ZENOH_LINK_SERIAL",
+      "name": "zenoh.link_serial",
+      "table": "zenoh",
+      "field": "link_serial",
+      "surface": "[image.<id>.knobs.zenoh] link_serial",
+      "env": "NROS_ZENOH_LINK_SERIAL",
+      "kconfig": "CONFIG_NROS_ZENOH_LINK_SERIAL",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_LINK_SERIAL",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "kconfig:CONFIG_NROS_TRANSPORT_SERIAL"
+      ],
+      "prompt": "Serial/UART link"
+    },
+    {
+      "id": "ZENOH_LINK_TCP",
+      "name": "zenoh.link_tcp",
+      "table": "zenoh",
+      "field": "link_tcp",
+      "surface": "[image.<id>.knobs.zenoh] link_tcp",
+      "env": "NROS_ZENOH_LINK_TCP",
+      "kconfig": "CONFIG_NROS_ZENOH_LINK_TCP",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_LINK_TCP",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "y",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "TCP link"
+    },
+    {
+      "id": "ZENOH_LINK_UDP_MULTICAST",
+      "name": "zenoh.link_udp_multicast",
+      "table": "zenoh",
+      "field": "link_udp_multicast",
+      "surface": "[image.<id>.knobs.zenoh] link_udp_multicast",
+      "env": "NROS_ZENOH_LINK_UDP_MULTICAST",
+      "kconfig": "CONFIG_NROS_ZENOH_LINK_UDP_MULTICAST",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_LINK_UDP_MULTICAST",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "UDP multicast link"
+    },
+    {
+      "id": "ZENOH_LINK_UDP_UNICAST",
+      "name": "zenoh.link_udp_unicast",
+      "table": "zenoh",
+      "field": "link_udp_unicast",
+      "surface": "[image.<id>.knobs.zenoh] link_udp_unicast",
+      "env": "NROS_ZENOH_LINK_UDP_UNICAST",
+      "kconfig": "CONFIG_NROS_ZENOH_LINK_UDP_UNICAST",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_LINK_UDP_UNICAST",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "UDP unicast link"
+    },
+    {
+      "id": "ZENOH_LINK_WS",
+      "name": "zenoh.link_ws",
+      "table": "zenoh",
+      "field": "link_ws",
+      "surface": "[image.<id>.knobs.zenoh] link_ws",
+      "env": "NROS_ZENOH_LINK_WS",
+      "kconfig": "CONFIG_NROS_ZENOH_LINK_WS",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_LINK_WS",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "WebSocket link"
+    },
+    {
+      "id": "ZENOH_MAX_LARGE_SUBSCRIBERS",
+      "name": "zenoh.max_large_subscribers",
+      "table": "zenoh",
+      "field": "max_large_subscribers",
+      "surface": null,
+      "env": "NROS_ZENOH_MAX_LARGE_SUBSCRIBERS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "carrier",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_MAX_LARGE_SUBSCRIBERS"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_MAX_LIVELINESS",
+      "name": "zenoh.max_liveliness",
+      "table": "zenoh",
+      "field": "max_liveliness",
+      "surface": null,
+      "env": "NROS_ZENOH_MAX_LIVELINESS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "carrier",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_MAX_LIVELINESS"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_MAX_PENDING_GETS",
+      "name": "zenoh.max_pending_gets",
+      "table": "zenoh",
+      "field": "max_pending_gets",
+      "surface": null,
+      "env": "NROS_ZENOH_MAX_PENDING_GETS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "carrier",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_MAX_PENDING_GETS"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_MAX_PUBLISHERS",
+      "name": "zenoh.max_publishers",
+      "table": "zenoh",
+      "field": "max_publishers",
+      "surface": null,
+      "env": "NROS_ZENOH_MAX_PUBLISHERS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "carrier",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_MAX_PUBLISHERS"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_MAX_QUERYABLES",
+      "name": "zenoh.max_queryables",
+      "table": "zenoh",
+      "field": "max_queryables",
+      "surface": null,
+      "env": "NROS_ZENOH_MAX_QUERYABLES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "carrier",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_MAX_QUERYABLES"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_MAX_SESSIONS",
+      "name": "zenoh.max_sessions",
+      "table": "zenoh",
+      "field": "max_sessions",
+      "surface": "[image.<id>.knobs.zenoh] max_sessions",
+      "env": "NROS_ZENOH_MAX_SESSIONS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_MAX_SESSIONS"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_MAX_SUBSCRIBERS",
+      "name": "zenoh.max_subscribers",
+      "table": "zenoh",
+      "field": "max_subscribers",
+      "surface": null,
+      "env": "NROS_ZENOH_MAX_SUBSCRIBERS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "carrier",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_MAX_SUBSCRIBERS"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_MAX_TL_PUBLISHERS",
+      "name": "zenoh.max_tl_publishers",
+      "table": "zenoh",
+      "field": "max_tl_publishers",
+      "surface": "[image.<id>.knobs.zenoh] max_tl_publishers",
+      "env": "NROS_ZENOH_MAX_TL_PUBLISHERS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_MAX_TL_PUBLISHERS"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_MULTICAST_TRANSPORT",
+      "name": "zenoh.multicast_transport",
+      "table": "zenoh",
+      "field": "multicast_transport",
+      "surface": "[image.<id>.knobs.zenoh] multicast_transport",
+      "env": "NROS_ZENOH_MULTICAST_TRANSPORT",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_MULTICAST_TRANSPORT"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_MULTI_THREAD",
+      "name": "zenoh.multi_thread",
+      "table": "zenoh",
+      "field": "multi_thread",
+      "surface": "[image.<id>.knobs.zenoh] multi_thread",
+      "env": "NROS_ZENOH_MULTI_THREAD",
+      "kconfig": "CONFIG_NROS_ZENOH_MULTI_THREAD",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_MULTI_THREAD",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "y",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Zenoh-pico multithreading"
+    },
+    {
+      "id": "ZENOH_NO_SMOLTCP",
+      "name": "zenoh.no_smoltcp",
+      "table": "zenoh",
+      "field": "no_smoltcp",
+      "surface": null,
+      "env": "NROS_ZENOH_NO_SMOLTCP",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "carrier",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_NO_SMOLTCP"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_PUBLICATION",
+      "name": "zenoh.publication",
+      "table": "zenoh",
+      "field": "publication",
+      "surface": "[image.<id>.knobs.zenoh] publication",
+      "env": "NROS_ZENOH_PUBLICATION",
+      "kconfig": "CONFIG_NROS_ZENOH_PUBLICATION",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_PUBLICATION",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "y",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Publication support"
+    },
+    {
+      "id": "ZENOH_PUBLISHER_TX_BUFFER_BYTES",
+      "name": "zenoh.publisher_tx_buffer_bytes",
+      "table": "zenoh",
+      "field": "publisher_tx_buffer_bytes",
+      "surface": "[image.<id>.knobs.zenoh] publisher_tx_buffer_bytes",
+      "env": "NROS_ZENOH_PUBLISHER_TX_BUFFER_BYTES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:NROS_ZENOH_PUBLISHER_TX_BUFFER_SIZE",
+        "env:ZPICO_PUBLISHER_TX_BUFFER_SIZE",
+        "toml:zenoh.publisher_tx_buffer_size"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_QUERY",
+      "name": "zenoh.query",
+      "table": "zenoh",
+      "field": "query",
+      "surface": "[image.<id>.knobs.zenoh] query",
+      "env": "NROS_ZENOH_QUERY",
+      "kconfig": "CONFIG_NROS_ZENOH_QUERY",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_QUERY",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "y",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Query support (service client)"
+    },
+    {
+      "id": "ZENOH_QUERYABLE",
+      "name": "zenoh.queryable",
+      "table": "zenoh",
+      "field": "queryable",
+      "surface": "[image.<id>.knobs.zenoh] queryable",
+      "env": "NROS_ZENOH_QUERYABLE",
+      "kconfig": "CONFIG_NROS_ZENOH_QUERYABLE",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_QUERYABLE",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "y",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Queryable support (service server)"
+    },
+    {
+      "id": "ZENOH_RAWETH_TRANSPORT",
+      "name": "zenoh.raweth_transport",
+      "table": "zenoh",
+      "field": "raweth_transport",
+      "surface": "[image.<id>.knobs.zenoh] raweth_transport",
+      "env": "NROS_ZENOH_RAWETH_TRANSPORT",
+      "kconfig": "CONFIG_NROS_ZENOH_RAWETH_TRANSPORT",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_RAWETH_TRANSPORT",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Raw Ethernet transport"
+    },
+    {
+      "id": "ZENOH_READ_PRIORITY",
+      "name": "zenoh.read_priority",
+      "table": "zenoh",
+      "field": "read_priority",
+      "surface": "[image.<id>.knobs.zenoh] read_priority",
+      "env": "NROS_ZENOH_READ_PRIORITY",
+      "kconfig": "CONFIG_NROS_ZENOH_READ_PRIORITY",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_READ_PRIORITY",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "200",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_READ_TASK_PRIORITY"
+      ],
+      "prompt": "zenoh-pico read task priority (normalised band, 0-255)"
+    },
+    {
+      "id": "ZENOH_RX_TASK_BUDGET_FRAMES",
+      "name": "zenoh.rx_task_budget_frames",
+      "table": "zenoh",
+      "field": "rx_task_budget_frames",
+      "surface": "[image.<id>.knobs.zenoh] rx_task_budget_frames",
+      "env": "NROS_ZENOH_RX_TASK_BUDGET_FRAMES",
+      "kconfig": "CONFIG_NROS_ZENOH_RX_TASK_BUDGET_FRAMES",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_RX_TASK_BUDGET_FRAMES",
+      "board_key": "zenoh.rx_task_budget_frames",
+      "type": "int",
+      "range": [
+        -1,
+        65535
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "toml:zenoh.wire.rx_task_budget_frames"
+      ],
+      "prompt": "zenoh read task frame budget (-1 = derive, else unbounded)"
+    },
+    {
+      "id": "ZENOH_RX_TASK_BUDGET_REST_US",
+      "name": "zenoh.rx_task_budget_rest_us",
+      "table": "zenoh",
+      "field": "rx_task_budget_rest_us",
+      "surface": "[image.<id>.knobs.zenoh] rx_task_budget_rest_us",
+      "env": "NROS_ZENOH_RX_TASK_BUDGET_REST_US",
+      "kconfig": "CONFIG_NROS_ZENOH_RX_TASK_BUDGET_REST_US",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_RX_TASK_BUDGET_REST_US",
+      "board_key": "zenoh.rx_task_budget_rest_us",
+      "type": "int",
+      "range": [
+        -1,
+        1000000
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "toml:zenoh.wire.rx_task_budget_rest_us"
+      ],
+      "prompt": "zenoh read task rest after a full budget (us, -1 = derive)"
+    },
+    {
+      "id": "ZENOH_SCOUTING",
+      "name": "zenoh.scouting",
+      "table": "zenoh",
+      "field": "scouting",
+      "surface": "[image.<id>.knobs.zenoh] scouting",
+      "env": "NROS_ZENOH_SCOUTING",
+      "kconfig": "CONFIG_NROS_ZENOH_SCOUTING",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_SCOUTING",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Scouting (UDP discovery)"
+    },
+    {
+      "id": "ZENOH_SERIAL_FIFO_RXWATER",
+      "name": "zenoh.serial_fifo_rxwater",
+      "table": "zenoh",
+      "field": "serial_fifo_rxwater",
+      "surface": "[image.<id>.knobs.zenoh] serial_fifo_rxwater",
+      "env": "NROS_ZENOH_SERIAL_FIFO_RXWATER",
+      "kconfig": "CONFIG_NROS_ZENOH_SERIAL_FIFO_RXWATER",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_SERIAL_FIFO_RXWATER",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        0,
+        3
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "board",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Serial link: LPUART RX FIFO watermark"
+    },
+    {
+      "id": "ZENOH_SERIAL_FIFO_WATERMARK",
+      "name": "zenoh.serial_fifo_watermark",
+      "table": "zenoh",
+      "field": "serial_fifo_watermark",
+      "surface": "[image.<id>.knobs.zenoh] serial_fifo_watermark",
+      "env": "NROS_ZENOH_SERIAL_FIFO_WATERMARK",
+      "kconfig": "CONFIG_NROS_ZENOH_SERIAL_FIFO_WATERMARK",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_SERIAL_FIFO_WATERMARK",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "board",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Serial link: NXP LPUART FIFO watermarks, one interrupt per FIFO"
+    },
+    {
+      "id": "ZENOH_SERIAL_ISR_STATS",
+      "name": "zenoh.serial_isr_stats",
+      "table": "zenoh",
+      "field": "serial_isr_stats",
+      "surface": "[image.<id>.knobs.zenoh] serial_isr_stats",
+      "env": "NROS_ZENOH_SERIAL_ISR_STATS",
+      "kconfig": "CONFIG_NROS_ZENOH_SERIAL_ISR_STATS",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_SERIAL_ISR_STATS",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Serial link: count the serial ISR's cycles and calls"
+    },
+    {
+      "id": "ZENOH_SERIAL_RX_RING_BYTES",
+      "name": "zenoh.serial_rx_ring_bytes",
+      "table": "zenoh",
+      "field": "serial_rx_ring_bytes",
+      "surface": "[image.<id>.knobs.zenoh] serial_rx_ring_bytes",
+      "env": "NROS_ZENOH_SERIAL_RX_RING_BYTES",
+      "kconfig": "CONFIG_NROS_ZENOH_SERIAL_RX_RING_BYTES",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_SERIAL_RX_RING_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        64,
+        16384
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "1024",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Serial link: receive ring between the UART ISR and the read task (bytes)"
+    },
+    {
+      "id": "ZENOH_SERIAL_TCM",
+      "name": "zenoh.serial_tcm",
+      "table": "zenoh",
+      "field": "serial_tcm",
+      "surface": "[image.<id>.knobs.zenoh] serial_tcm",
+      "env": "NROS_ZENOH_SERIAL_TCM",
+      "kconfig": "CONFIG_NROS_ZENOH_SERIAL_TCM",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_SERIAL_TCM",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "board",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Serial link: zenoh-pico's Zephyr UART link in ITCM, its buffers in DTCM"
+    },
+    {
+      "id": "ZENOH_SERIAL_TX_RING_BYTES",
+      "name": "zenoh.serial_tx_ring_bytes",
+      "table": "zenoh",
+      "field": "serial_tx_ring_bytes",
+      "surface": "[image.<id>.knobs.zenoh] serial_tx_ring_bytes",
+      "env": "NROS_ZENOH_SERIAL_TX_RING_BYTES",
+      "kconfig": "CONFIG_NROS_ZENOH_SERIAL_TX_RING_BYTES",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_SERIAL_TX_RING_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        32,
+        16384
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "2048",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Serial link: transmit ring between the sending thread and the UART ISR (bytes)"
+    },
+    {
+      "id": "ZENOH_SERIAL_UART_ASYNC",
+      "name": "zenoh.serial_uart_async",
+      "table": "zenoh",
+      "field": "serial_uart_async",
+      "surface": "[image.<id>.knobs.zenoh] serial_uart_async",
+      "env": "NROS_ZENOH_SERIAL_UART_ASYNC",
+      "kconfig": "CONFIG_NROS_ZENOH_SERIAL_UART_ASYNC",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_SERIAL_UART_ASYNC",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "board",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Serial link: RX and TX by DMA (Zephyr async UART API)"
+    },
+    {
+      "id": "ZENOH_SERIAL_UART_ASYNC_RX_TIMEOUT_US",
+      "name": "zenoh.serial_uart_async_rx_timeout_us",
+      "table": "zenoh",
+      "field": "serial_uart_async_rx_timeout_us",
+      "surface": "[image.<id>.knobs.zenoh] serial_uart_async_rx_timeout_us",
+      "env": "NROS_ZENOH_SERIAL_UART_ASYNC_RX_TIMEOUT_US",
+      "kconfig": "CONFIG_NROS_ZENOH_SERIAL_UART_ASYNC_RX_TIMEOUT_US",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_SERIAL_UART_ASYNC_RX_TIMEOUT_US",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        1,
+        100000
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "25",
+            "when": null
+          }
+        ]
+      },
+      "scope": "board",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Serial link: async RX idle timeout (us)"
+    },
+    {
+      "id": "ZENOH_SERVICE_BUFFER_BYTES",
+      "name": "zenoh.service_buffer_bytes",
+      "table": "zenoh",
+      "field": "service_buffer_bytes",
+      "surface": null,
+      "env": "NROS_ZENOH_SERVICE_BUFFER_BYTES",
+      "kconfig": "CONFIG_NROS_ZENOH_SERVICE_BUFFER_BYTES",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_SERVICE_BUFFER_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "1024",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "carrier",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_ZENOH_SERVICE_BUFFER_SIZE",
+        "env:NROS_ZENOH_SERVICE_BUFFER_SIZE",
+        "env:ZPICO_SERVICE_BUFFER_SIZE",
+        "kconfig:CONFIG_NROS_SERVICE_BUFFER_SIZE",
+        "toml:zenoh.service_buffer_size"
+      ],
+      "prompt": "Per-service static buffer size (bytes; the default of NROS_SERVICE_INBOX_BYTES)"
+    },
+    {
+      "id": "ZENOH_SOCKET_TIMEOUT_MS",
+      "name": "zenoh.socket_timeout_ms",
+      "table": "zenoh",
+      "field": "socket_timeout_ms",
+      "surface": "[image.<id>.knobs.zenoh] socket_timeout_ms",
+      "env": "NROS_ZENOH_SOCKET_TIMEOUT_MS",
+      "kconfig": "CONFIG_NROS_ZENOH_SOCKET_TIMEOUT_MS",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_SOCKET_TIMEOUT_MS",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "100",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "zenoh-pico socket recv timeout (ms)"
+    },
+    {
+      "id": "ZENOH_SUBSCRIBER_LARGE_BYTES",
+      "name": "zenoh.subscriber_large_bytes",
+      "table": "zenoh",
+      "field": "subscriber_large_bytes",
+      "surface": "[image.<id>.knobs.zenoh] subscriber_large_bytes",
+      "env": "NROS_ZENOH_SUBSCRIBER_LARGE_BYTES",
+      "kconfig": "CONFIG_NROS_ZENOH_SUBSCRIBER_LARGE_BYTES",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_SUBSCRIBER_LARGE_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_ZENOH_SUBSCRIBER_LARGE_SIZE",
+        "env:NROS_ZENOH_SUBSCRIBER_LARGE_SIZE",
+        "env:ZPICO_SUBSCRIBER_LARGE_SIZE",
+        "kconfig:CONFIG_NROS_SUBSCRIBER_LARGE_SIZE",
+        "toml:zenoh.subscriber_large_size"
+      ],
+      "prompt": "Large-class payload buffer size (-1 = derive)"
+    },
+    {
+      "id": "ZENOH_SUBSCRIBER_LARGE_THRESHOLD_BYTES",
+      "name": "zenoh.subscriber_large_threshold_bytes",
+      "table": "zenoh",
+      "field": "subscriber_large_threshold_bytes",
+      "surface": "[image.<id>.knobs.zenoh] subscriber_large_threshold_bytes",
+      "env": "NROS_ZENOH_SUBSCRIBER_LARGE_THRESHOLD_BYTES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:NROS_ZENOH_SUBSCRIBER_SIZE_THRESHOLD",
+        "env:ZPICO_SUBSCRIBER_SIZE_THRESHOLD",
+        "toml:zenoh.subscriber_size_threshold"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_SUBSCRIBER_RING_DEPTH",
+      "name": "zenoh.subscriber_ring_depth",
+      "table": "zenoh",
+      "field": "subscriber_ring_depth",
+      "surface": "[image.<id>.knobs.zenoh] subscriber_ring_depth",
+      "env": "NROS_ZENOH_SUBSCRIBER_RING_DEPTH",
+      "kconfig": "CONFIG_NROS_ZENOH_SUBSCRIBER_RING_DEPTH",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_SUBSCRIBER_RING_DEPTH",
+      "board_key": "zenoh.subscriber_ring_depth",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "4",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_SUBSCRIBER_RING_DEPTH",
+        "kconfig:CONFIG_NROS_SUBSCRIBER_RING_DEPTH",
+        "toml:zenoh.limits.subscriber_ring_depth"
+      ],
+      "prompt": "Receive ring depth per subscriber"
+    },
+    {
+      "id": "ZENOH_SUBSCRIPTION",
+      "name": "zenoh.subscription",
+      "table": "zenoh",
+      "field": "subscription",
+      "surface": "[image.<id>.knobs.zenoh] subscription",
+      "env": "NROS_ZENOH_SUBSCRIPTION",
+      "kconfig": "CONFIG_NROS_ZENOH_SUBSCRIPTION",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_SUBSCRIPTION",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "y",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Subscription support"
+    },
+    {
+      "id": "ZENOH_TL_RETAIN_BYTES",
+      "name": "zenoh.tl_retain_bytes",
+      "table": "zenoh",
+      "field": "tl_retain_bytes",
+      "surface": "[image.<id>.knobs.zenoh] tl_retain_bytes",
+      "env": "NROS_ZENOH_TL_RETAIN_BYTES",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_TL_RETAIN_BYTES"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_TL_RETAIN_DEPTH",
+      "name": "zenoh.tl_retain_depth",
+      "table": "zenoh",
+      "field": "tl_retain_depth",
+      "surface": "[image.<id>.knobs.zenoh] tl_retain_depth",
+      "env": "NROS_ZENOH_TL_RETAIN_DEPTH",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_TL_RETAIN_DEPTH"
+      ],
+      "prompt": null
+    },
+    {
+      "id": "ZENOH_TX_BATCH",
+      "name": "zenoh.tx_batch",
+      "table": "zenoh",
+      "field": "tx_batch",
+      "surface": "[image.<id>.knobs.zenoh] tx_batch",
+      "env": "NROS_ZENOH_TX_BATCH",
+      "kconfig": "CONFIG_NROS_ZENOH_TX_BATCH",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_TX_BATCH",
+      "board_key": "zenoh.tx_batch",
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "y",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_TX_BATCH",
+        "toml:zenoh.tx.batch"
+      ],
+      "prompt": "zenoh-pico tx batching (one send per executor spin)"
+    },
+    {
+      "id": "ZENOH_TX_BATCH_FLUSH_MS",
+      "name": "zenoh.tx_batch_flush_ms",
+      "table": "zenoh",
+      "field": "tx_batch_flush_ms",
+      "surface": "[image.<id>.knobs.zenoh] tx_batch_flush_ms",
+      "env": "NROS_ZENOH_TX_BATCH_FLUSH_MS",
+      "kconfig": "CONFIG_NROS_ZENOH_TX_BATCH_FLUSH_MS",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_TX_BATCH_FLUSH_MS",
+      "board_key": "zenoh.tx_batch_flush_ms",
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "50",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_TX_BATCH_FLUSH_MS",
+        "toml:zenoh.tx.flush_ms"
+      ],
+      "prompt": "zenoh-pico tx batch flush cadence (ms)"
+    },
+    {
+      "id": "ZENOH_TX_SPLIT_LOCK",
+      "name": "zenoh.tx_split_lock",
+      "table": "zenoh",
+      "field": "tx_split_lock",
+      "surface": "[image.<id>.knobs.zenoh] tx_split_lock",
+      "env": "NROS_ZENOH_TX_SPLIT_LOCK",
+      "kconfig": "CONFIG_NROS_ZENOH_TX_SPLIT_LOCK",
+      "cmake_override": "NROS_OVERRIDE_ZENOH_TX_SPLIT_LOCK",
+      "board_key": "zenoh.tx_split_lock",
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "y",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_zenoh",
+      "retired": null,
+      "retired_spellings": [
+        "env:ZPICO_TX_SPLIT_LOCK",
+        "toml:zenoh.tx.split_lock"
+      ],
+      "prompt": "zenoh-pico split tx locking (append while sending)"
+    },
+    {
+      "id": "ZEPHYR_EDMA_WARM_RESET_QUIESCE",
+      "name": "zephyr.edma_warm_reset_quiesce",
+      "table": "zephyr",
+      "field": "edma_warm_reset_quiesce",
+      "surface": "[image.<id>.knobs.zephyr] edma_warm_reset_quiesce",
+      "env": "NROS_ZEPHYR_EDMA_WARM_RESET_QUIESCE",
+      "kconfig": "CONFIG_NROS_ZEPHYR_EDMA_WARM_RESET_QUIESCE",
+      "cmake_override": "NROS_OVERRIDE_ZEPHYR_EDMA_WARM_RESET_QUIESCE",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "y",
+            "when": null
+          }
+        ]
+      },
+      "scope": "board",
+      "class": "public",
+      "package": "nros_platform_zephyr",
+      "retired": null,
+      "retired_spellings": [
+        "kconfig:CONFIG_NROS_EDMA_WARM_RESET_QUIESCE"
+      ],
+      "prompt": "Quiesce eDMA v3 channels a warm reset left running"
+    },
+    {
+      "id": "ZEPHYR_LEVEL_WORKER_FRAME_BYTES",
+      "name": "zephyr.level_worker_frame_bytes",
+      "table": "zephyr",
+      "field": "level_worker_frame_bytes",
+      "surface": "[image.<id>.knobs.zephyr] level_worker_frame_bytes",
+      "env": "NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES",
+      "kconfig": "CONFIG_NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES",
+      "cmake_override": "NROS_OVERRIDE_ZEPHYR_LEVEL_WORKER_FRAME_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        0,
+        1048576
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "13312",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_platform_zephyr",
+      "retired": null,
+      "retired_spellings": [
+        "kconfig:CONFIG_NROS_ZEPHYR_LEVEL_WORKER_FRAME"
+      ],
+      "prompt": "nano-ros level worker frame (bytes)"
+    },
+    {
+      "id": "ZEPHYR_LOG_SINK_BUFFERS",
+      "name": "zephyr.log_sink_buffers",
+      "table": "zephyr",
+      "field": "log_sink_buffers",
+      "surface": "[image.<id>.knobs.zephyr] log_sink_buffers",
+      "env": "NROS_ZEPHYR_LOG_SINK_BUFFERS",
+      "kconfig": "CONFIG_NROS_ZEPHYR_LOG_SINK_BUFFERS",
+      "cmake_override": "NROS_OVERRIDE_ZEPHYR_LOG_SINK_BUFFERS",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        0,
+        32
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "16",
+            "when": "MP_MAX_NUM_CPUS >= 8"
+          },
+          {
+            "value": "8",
+            "when": "MP_MAX_NUM_CPUS >= 4"
+          },
+          {
+            "value": "4",
+            "when": "MP_MAX_NUM_CPUS >= 2"
+          },
+          {
+            "value": "2",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_platform_zephyr",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Log sink buffers (records formatted at once)"
+    },
+    {
+      "id": "ZEPHYR_MAX_SCHED_TASKS",
+      "name": "zephyr.max_sched_tasks",
+      "table": "zephyr",
+      "field": "max_sched_tasks",
+      "surface": "[image.<id>.knobs.zephyr] max_sched_tasks",
+      "env": "NROS_ZEPHYR_MAX_SCHED_TASKS",
+      "kconfig": "CONFIG_NROS_ZEPHYR_MAX_SCHED_TASKS",
+      "cmake_override": "NROS_OVERRIDE_ZEPHYR_MAX_SCHED_TASKS",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        1,
+        64
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "4",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_platform_zephyr",
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_ZEPHYR_MAX_TIERS",
+        "env:NROS_ZEPHYR_MAX_TIERS",
+        "kconfig:CONFIG_NROS_ZEPHYR_MAX_TIERS",
+        "toml:zephyr.max_tiers"
+      ],
+      "prompt": "nano-ros Zephyr sched task thread slots"
+    },
+    {
+      "id": "ZEPHYR_SCHED_TASK_STACKS_IN_DTCM",
+      "name": "zephyr.sched_task_stacks_in_dtcm",
+      "table": "zephyr",
+      "field": "sched_task_stacks_in_dtcm",
+      "surface": "[image.<id>.knobs.zephyr] sched_task_stacks_in_dtcm",
+      "env": "NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM",
+      "kconfig": "CONFIG_NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM",
+      "cmake_override": "NROS_OVERRIDE_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "NROS_ZEPHYR_STACKS_IN_DTCM",
+            "when": null
+          }
+        ]
+      },
+      "scope": "board",
+      "class": "public",
+      "package": "nros_platform_zephyr",
+      "retired": null,
+      "retired_spellings": [
+        "cmake:NROS_OVERRIDE_ZEPHYR_TIER_STACKS_IN_DTCM",
+        "env:NROS_ZEPHYR_TIER_STACKS_IN_DTCM",
+        "kconfig:CONFIG_NROS_ZEPHYR_TIER_STACKS_IN_DTCM",
+        "toml:zephyr.tier_stacks_in_dtcm"
+      ],
+      "prompt": "Place nano-ros sched task (level) stacks in DTCM"
+    },
+    {
+      "id": "ZEPHYR_SCHED_TASK_STACK_BYTES",
+      "name": "zephyr.sched_task_stack_bytes",
+      "table": "zephyr",
+      "field": "sched_task_stack_bytes",
+      "surface": "[image.<id>.knobs.zephyr] sched_task_stack_bytes",
+      "env": "NROS_ZEPHYR_SCHED_TASK_STACK_BYTES",
+      "kconfig": "CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_BYTES",
+      "cmake_override": "NROS_OVERRIDE_ZEPHYR_SCHED_TASK_STACK_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        512,
+        16777216
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "16384",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_platform_zephyr",
+      "retired": null,
+      "retired_spellings": [
+        "kconfig:CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_SIZE",
+        "kconfig:CONFIG_NROS_ZEPHYR_TIER_STACK_SIZE"
+      ],
+      "prompt": "nano-ros Zephyr level thread stack size when no member states one (bytes)"
+    },
+    {
+      "id": "ZEPHYR_STACKS_IN_DTCM",
+      "name": "zephyr.stacks_in_dtcm",
+      "table": "zephyr",
+      "field": "stacks_in_dtcm",
+      "surface": "[image.<id>.knobs.zephyr] stacks_in_dtcm",
+      "env": "NROS_ZEPHYR_STACKS_IN_DTCM",
+      "kconfig": "CONFIG_NROS_ZEPHYR_STACKS_IN_DTCM",
+      "cmake_override": "NROS_OVERRIDE_ZEPHYR_STACKS_IN_DTCM",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "board",
+      "class": "public",
+      "package": "nros_platform_zephyr",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Place nano-ros task stacks in DTCM"
+    },
+    {
+      "id": "ZEPHYR_TASK_SLOTS",
+      "name": "zephyr.task_slots",
+      "table": "zephyr",
+      "field": "task_slots",
+      "surface": "[image.<id>.knobs.zephyr] task_slots",
+      "env": "NROS_ZEPHYR_TASK_SLOTS",
+      "kconfig": "CONFIG_NROS_ZEPHYR_TASK_SLOTS",
+      "cmake_override": "NROS_OVERRIDE_ZEPHYR_TASK_SLOTS",
+      "board_key": null,
+      "type": "int",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "2",
+            "when": "NROS_RMW_ZENOH && NROS_ZENOH_TX_BATCH"
+          },
+          {
+            "value": "1",
+            "when": "NROS_RMW_ZENOH"
+          },
+          {
+            "value": "4",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_platform_zephyr",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "nano-ros Zephyr task stack slots"
+    },
+    {
+      "id": "ZEPHYR_TASK_STACK_BYTES",
+      "name": "zephyr.task_stack_bytes",
+      "table": "zephyr",
+      "field": "task_stack_bytes",
+      "surface": "[image.<id>.knobs.zephyr] task_stack_bytes",
+      "env": "NROS_ZEPHYR_TASK_STACK_BYTES",
+      "kconfig": "CONFIG_NROS_ZEPHYR_TASK_STACK_BYTES",
+      "cmake_override": "NROS_OVERRIDE_ZEPHYR_TASK_STACK_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        1024,
+        1048576
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "16384",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_platform_zephyr",
+      "retired": null,
+      "retired_spellings": [
+        "kconfig:CONFIG_NROS_ZEPHYR_TASK_STACK_SIZE"
+      ],
+      "prompt": "nano-ros Zephyr task stack size (bytes)"
+    }
+  ]
+}

@@ -81,6 +81,7 @@ Find what nano-ros offers:
   interface    Generate message bindings, list the interfaces the workspace can reach, or show one interface's definition
   template     List the node roles `nros new --template` scaffolds, or show one
   code         List the diagnostic codes a refusal prints, or show one: what it reports and how to fix it
+  trace        List the trace markers the executor emits: each id, what its argument holds, and the contract rules a violation marker names
 
 Inspect:
   doctor       Health-check the workspace (SDK paths, toolchains, env)
@@ -1630,6 +1631,7 @@ Options:
       --platform <PLATFORM>  Resolve each knob's value for this platform, and say which rung of the platform/board ladder set it (`builtin`, `platform`, `board`, `env`). A knob that ladder does not resolve shows its default, set by `-`
       --board-toml <FILE>    With `--platform`: the board's `nros-board.toml`, for its rung
       --workspace <DIR>      The workspace whose packages are searched for their knobs (and, with `--platform`, its platform packages). Default: the current directory
+      --all                  Every knob, not only the ones a project states: also those a build derives or carries, and the retired ones
   -h, --help                 Print help
   -V, --version              Print version
 ```
@@ -1916,6 +1918,35 @@ Arguments:
 
 Options:
       --json     Print one JSON object instead of text
+  -h, --help     Print help
+  -V, --version  Print version
+```
+
+### `nros trace`
+
+```text
+List the trace markers the executor emits: each id, what its argument holds, and the contract rules a violation marker names
+
+Usage: nros trace <COMMAND>
+
+Commands:
+  markers  List the executor's trace markers: each id, what its argument holds, and the contract rules a violation marker names
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+```
+
+#### `nros trace markers`
+
+```text
+List the executor's trace markers: each id, what its argument holds, and the contract rules a violation marker names
+
+Usage: nros trace markers [OPTIONS]
+
+Options:
+      --json     Print one JSON object instead of tables
   -h, --help     Print help
   -V, --version  Print version
 ```
