@@ -1,6 +1,6 @@
 # Phase 601 — RTOS real-time foundation
 
-**Status (2026-12-10). OPEN: the RFC is drafted (W1), the code inventory is done (W2) and S1 and S2 are written (W3, in review); W4 to W6 start once W3 is reviewed.**
+**Status (2026-12-10). OPEN: the RFC is on main (W1), the code inventory is done (W2), and the rules of every step except S4 to S6 are written (S1, S2, S3, S7, S8, and the composition theorem). S4 to S6 are drafted and reviewed (W6). No step is implemented against its rules yet: W4 to W9 do that.**
 Implements [RFC-0150](../design/0150-rtos-realtime-foundation.md). Tracking issue:
 [#6051](https://github.com/NEWSLabNTU/nano-ros/issues/6051); each work item below is a sub-issue of it.
 
@@ -94,11 +94,16 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W7 — S7: response-time analysis for RTOS dispatch
 
-- **Status:** OPEN (after W6)
+- **Status:** OPEN (rules drafted 2026-12-10 in RFC-0150 sections 3.3 and 3.7, with S3, because the two form one
+  fixed point; the implementation follows W6)
 - **Owner:** nros 241. **Issue:** [#6059](https://github.com/NEWSLabNTU/nano-ros/issues/6059).
 - Response-time analysis for fixed priority between levels and run-to-completion within a level, citing the
   published ROS 2 executor analyses. Per-callback bounds feed ros-launch-manifest's chain composition. Every
   verdict carries its evidence (execution times measured or missing).
+- S3 (arrival models propagated along topics, and the hop model, #6066) is written and implemented here too: S3
+  needs S7's response times for output jitter, and S7 needs S3's arrival curves (holistic analysis).
+- Two executor facts for W4 to confirm, as with group exclusion: whether a level collects ready work once per pass
+  (S7 adds one pass per step until confirmed), and whether the executor lock is held per callback (#6077).
 - **Acceptance:** the analysis is implemented with its lemmas cited and tested, and its verdicts carry evidence.
 
 ### W8 — Predictions validated on targets
@@ -112,7 +117,7 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W9 — S8: the assurance plan
 
-- **Status:** OPEN (after W7)
+- **Status:** OPEN (rules drafted 2026-12-10 in RFC-0150 section 3.8; the implementation follows W7)
 - **Owner:** nros 241. **Issue:** [#6061](https://github.com/NEWSLabNTU/nano-ros/issues/6061).
 - Every requirement gets its assurance mode (enforced by construction, enforced at run time, or monitored) with
   its mechanism and evidence. A safety image refuses a requirement with none.
