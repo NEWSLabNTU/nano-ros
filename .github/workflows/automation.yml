@@ -6,6 +6,7 @@
 #   job            from                 runs on
 #   arm            arm-auto-merge.yml   workflow_run of `gate`; schedule every 10 min; dispatch job=enqueue
 #   notify         queue-notify.yml     workflow_run of `gate` and `queue`
+#   advisory-streak (#6158)             workflow_run of `queue`
 #   sweep          pr-verdicts.yml      schedule 09:00 + 21:00; dispatch job=pr-verdicts
 #   audit          roadmap-audit.yml    schedule 07:00 on the 1st; dispatch job=roadmap-audit
 #   triage         nightly-report.yml   workflow_run of `nightly`; dispatch job=nightly-report
@@ -1066,6 +1067,41 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 scripts/ci/issue-needs-triage.py --event "$GITHUB_EVENT_PATH" --repo "$GITHUB_REPOSITORY"
+
+  # #6158 -- an advisory job's red STREAK, said once. `queue`'s jobs are
+  # advisory (no required context), and its per-run notice (`notify` above,
+  # `queue-l3-advisory.sh`) lands on each PR of each red merge group: on
+  # 2026-12-09 that was about 20 comments over 10 hours and nobody joined them
+  # up. This posts one comment to a single tracking issue (label
+  # `advisory-streak`) when a job has failed on 2 consecutive completed runs,
+  # and one when it is green again: one write per state change, its reads
+  # bounded to the run that completed. Every completed run, not only a failed
+  # one, because a recovery is a state change too. One at a time, so two runs
+  # finishing together cannot both post the same transition.
+  advisory-streak:
+    if: >-
+      ${{ github.event_name == 'workflow_run'
+          && github.event.workflow_run.name == 'queue'
+          && github.event.workflow_run.event == 'merge_group'
+          && contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion) }}
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    concurrency:
+      group: advisory-streak
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Report a red streak or its recovery, once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NROS_ADVISORY_REPO: ${{ github.repository }}
+        run: python3 scripts/ci/advisory-streak.py --workflow queue.yml
 
   # phase-405 / check-interlock-visibility: board-status is interlocked on
   # vars.NROS_BOARD_NUMBER (no board until W11j creates one). Say so in the
