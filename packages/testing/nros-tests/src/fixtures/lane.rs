@@ -508,7 +508,7 @@ pub fn require_west_leaf_in_lane(build_name: &str, label: &str) -> TestResult<()
 /// `None` when it is in (or the manifest does not model it: fail closed, run).
 ///
 /// The decision behind [`require_west_leaf_in_lane`], without the skip, for a
-/// test that AUDITS rows (issue 6225): one out-of-lane row must not skip the
+/// test that AUDITS rows (#6225): one out-of-lane row must not skip the
 /// whole loop, and a loop that scoped a west row through [`manifest_rows`],
 /// which drops west rows, read every unbuilt leaf as an UNMET red. Keyed on the
 /// LINE and the COORDINATE only, never on whether an artifact exists, so an
@@ -1276,7 +1276,7 @@ mod tests {
         assert!(off_line_reason("build-unmodelled", "4.4", &t).is_none());
     }
 
-    /// Issue 6225: the non-skipping west-leaf scope answers by LINE and by
+    /// #6225: the non-skipping west-leaf scope answers by LINE and by
     /// COORDINATE, and by nothing else. An unscoped run, an in-lane leaf and
     /// an unmodelled leaf all run (`None`), so an in-lane leaf whose build is
     /// missing still reaches the caller's unmet/fail path.
