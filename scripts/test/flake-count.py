@@ -53,6 +53,15 @@ def entries(text: str) -> set[tuple[str, str]]:
             for e in data.get("quarantined", []) if isinstance(e, dict)}
 
 
+def partial_clone(repo) -> bool:
+    """A filtered clone fetches each commit's tree from the remote on demand,
+    so walking a file's history costs a round trip per commit (the hosted
+    fast job's checkout: killed at 120 s where a full clone takes 0.2 s)."""
+    r = subprocess.run(["git", "config", "--get", "extensions.partialclone"], cwd=repo,
+                       capture_output=True, text=True)
+    return r.returncode == 0 and bool(r.stdout.strip())
+
+
 def history(repo, path=FILE):
     """[(date, sha, set of entries after)] oldest first, for each commit on
     HEAD's first-parent line that touched `path`."""
@@ -130,6 +139,11 @@ def self_test(quiet: bool = False) -> int:
             ("--since leaves earlier weeks out",
              set(count(history(repo), datetime.date(2026, 12, 7))[0]) == {(2026, 50)}),
         ]
+        not_partial = not partial_clone(repo)
+        subprocess.run(["git", "config", "extensions.partialclone", "origin"], cwd=repo, check=True)
+        checks.append(("a partial clone is recognised (its history would be fetched per commit)",
+                       not_partial and partial_clone(repo)))
+        subprocess.run(["git", "config", "--unset", "extensions.partialclone"], cwd=repo, check=True)
         commit("2026-12-11", None)
         checks.append(("a deleted file unquarantines everything in it",
                        count(history(repo))[1] == set()))
@@ -154,6 +168,10 @@ def main(argv):
     since = None
     if "--since" in argv:
         since = datetime.date.fromisoformat(argv[argv.index("--since") + 1])
+    if partial_clone(ROOT):
+        print("flake-count: this is a partial (filtered) clone, so the quarantine's history "
+              "would be fetched one commit at a time. Run it in a full clone.", file=sys.stderr)
+        return 1
     weeks, live = count(history(ROOT), since)
     print(report(weeks, live))
     return 0
