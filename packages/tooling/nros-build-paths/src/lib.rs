@@ -2047,7 +2047,10 @@ pub mod locate {
                 // A contributor's edit outranks the store, and the build says
                 // so: building the edit is right, building it unannounced
                 // makes "why does my image differ" unanswerable.
-                if a.rung == Rung::LocalEdit && interop.is_none() {
+                // GitHub #6100 -- and so does a project's `[sources]` row: the
+                // project rung is how an installed SDK's user patches a
+                // vendored tree, and that build must say whose tree it is.
+                if matches!(a.rung, Rung::LocalEdit | Rung::Project) && interop.is_none() {
                     if let Some(s) = a.trace.last() {
                         println!("cargo:warning={name}: {} — {}", s.rung, s.saw);
                     }

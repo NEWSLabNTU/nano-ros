@@ -291,6 +291,23 @@ Locations, first match wins:
 Every road gets this order by READING `resolved.toml` (image builds) or by
 calling the one resolver (D4) — never by implementing it.
 
+*(Amended 2026-12-10, GitHub #6100.)* The nano-ros SDK root itself is a
+location too, and until this amendment it had no project rung: its ladder
+(`orchestration::nano_ros_root`) was `--nano-ros-path` > a checkout enclosing
+the workspace > the toolchain's own root, so a project built from an
+INSTALLED SDK could not patch nano-ros, and `[sources] nano-ros` was read by
+nothing. It now sits between the explicit path and the walk-up, as rung 3
+does here, and every consumer of that ladder follows it: the cargo
+`[patch.crates-io]` rows, cmake's `-Dnano_ros_ROOT`, west's
+`ZEPHYR_EXTRA_MODULES`, and the codegen version guard, which measures the
+overriding tree. Only the source moves; the CLI stays the pinned toolchain.
+The project rung for `[source.*]` rows was already in the resolver but not
+on every road: cmake's one `nros locate --all` now names the project
+(`-DNROS_WORKSPACE_ROOT`, else the walk from `CMAKE_SOURCE_DIR`), and the
+cmake road hands Corrosion's cargo `NROS_WORKSPACE_ROOT` when the project
+states `[sources]`. A build that uses a project row announces it, as a local
+edit does.
+
 **Board facts and `force`** (corrected by phase-484 W2b). A value a board must
 own — its RTOS port, its `FreeRTOSConfig.h` / `tx_user.h` dir — is stated ONCE,
 in its `nros-board.toml`, and reaches the compile through the generated cargo

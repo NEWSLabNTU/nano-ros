@@ -640,6 +640,24 @@ pub fn qemu_nic(args: QemuNicArgs) -> Result<()> {
     Ok(())
 }
 
+/// Does `dir/system.toml` state a `[sources]` row? Its own text, like the
+/// reader of those rows (`nros_build_paths::locate::project_entry`): an
+/// included fragment may not set machine paths.
+fn states_sources(dir: &std::path::Path) -> bool {
+    let Ok(text) = nros_system_include::read_own_text(dir.join("system.toml")) else {
+        return false;
+    };
+    let mut inside = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            inside = line == "[sources]";
+        } else if inside && line.contains('=') && !line.starts_with('#') {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn run(args: LeafSystemArgs) -> Result<()> {
     let dir = args
         .path
@@ -898,6 +916,21 @@ pub fn run(args: LeafSystemArgs) -> Result<()> {
             )
         }
     };
+    // GitHub #6100 -- on the cmake road, a project that states `[sources]`
+    // names itself to the cargo commands Corrosion spawns, so a build script
+    // that locates a source row (zpico-sys: `zenoh-pico`) reads its project
+    // rung. The cargo road writes the same row into `nros-cargo.toml`; the
+    // west road passes `-DNROS_WORKSPACE_ROOT`. Only when there is a
+    // `[sources]` row to read, so every other image keeps a byte-identical
+    // cargo command.
+    let env_rows = if kconfig.is_none() && states_sources(&dir) {
+        let mut rows = env_rows;
+        rows.entry("NROS_WORKSPACE_ROOT".to_string())
+            .or_insert_with(|| dir.display().to_string());
+        rows
+    } else {
+        env_rows
+    };
     // Phase-568 W2c -- a platform-only knob stated for another platform's
     // image is refused. Not under `--board` (a build for ANOTHER board, the
     // host census): the image's own platform is the one it states knobs for.
@@ -1076,6 +1109,20 @@ pub fn run(args: LeafSystemArgs) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GitHub #6100 -- only a `[sources]` table with a row counts; a commented
+    /// row, an empty table or another table's keys do not.
+    #[test]
+    fn states_sources_reads_only_a_sources_row() {
+        let td = tempfile::tempdir().unwrap();
+        let w = |t: &str| std::fs::write(td.path().join("system.toml"), t).unwrap();
+        w("[system]\nname = \"x\"\n");
+        assert!(!states_sources(td.path()));
+        w("[sources]\n# nano-ros = \"../n\"\n[tools]\nx = \"y\"\n");
+        assert!(!states_sources(td.path()));
+        w("[sources]\nzenoh-pico = \"../zp\"\n");
+        assert!(states_sources(td.path()));
+    }
 
     /// GitHub #5405 -- which images a native workspace configure could be
     /// building: a board-only bringup has none, so its per-image rows are not

@@ -158,6 +158,8 @@ pub fn find_monorepo_root(start: &Path) -> Option<PathBuf> {
 ///
 /// Order, most-specific first:
 ///
+/// 0. The project's `[sources] nano-ros` (GitHub #6100): the tree the build
+///    links instead of the SDK root, so the one this guard must measure.
 /// 1. A nano-ros tree ABOVE the consumer. In-tree examples, fixtures and
 ///    workspaces link the runtime they sit inside, whatever language they are
 ///    written in — this is the arm that covers a C or C++ consumer with no
@@ -173,7 +175,12 @@ pub fn find_monorepo_root(start: &Path) -> Option<PathBuf> {
 ///    sit between the two is gone: an exported path is what a linked worktree
 ///    inherits from its parent.
 pub fn runtime_root(start: &Path) -> Option<PathBuf> {
-    find_monorepo_root(start).or_else(nros_launcher::checkout::own_sdk_root)
+    // GitHub #6100 -- a project's `[sources] nano-ros` is the runtime it will
+    // link, so it is the tree whose accepted range this binary must satisfy.
+    crate::orchestration::nano_ros_root::project_override(start)
+        .map(|(tree, _)| tree)
+        .or_else(|| find_monorepo_root(start))
+        .or_else(nros_launcher::checkout::own_sdk_root)
 }
 
 /// Read a runtime tree's accepted codegen-version range out of its own
@@ -508,6 +515,31 @@ mod tests {
         std::fs::create_dir_all(&consumer).unwrap();
         std::fs::write(consumer.join("package.xml"), "<package/>\n").unwrap();
         assert_eq!(runtime_root(&consumer).as_deref(), Some(tmp.as_path()));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// GitHub #6100 -- a project that builds against its own nano-ros tree is
+    /// measured against THAT tree's range, so a patched tree this binary
+    /// cannot emit for refuses, naming it.
+    #[test]
+    fn a_projects_source_override_is_the_tree_the_guard_measures() {
+        let tmp = tempdir_path("project_override");
+        let tree = tmp.join("vendor/nano-ros");
+        write_runtime_tree(&tree, EMITTED_VERSION + 5, EMITTED_VERSION + 9);
+        let project = tmp.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            project.join("system.toml"),
+            "[sources]\nnano-ros = \"../vendor/nano-ros\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            runtime_root(&project),
+            Some(std::fs::canonicalize(&tree).unwrap())
+        );
+        let err = check_workspace(&project, Verb::Build)
+            .expect_err("the overridden tree rejects this binary's emissions");
+        assert!(format!("{err}").contains("ABI version mismatch"), "{err}");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

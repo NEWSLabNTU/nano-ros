@@ -2925,7 +2925,7 @@ fn own_sdk_root_index() -> Option<(PathBuf, IndexWhence)> {
     let whence = match rung {
         Rung::OwnShipped => IndexWhence::Store(IndexOrigin::Shipped),
         Rung::OwnCheckout => IndexWhence::Checkout,
-        Rung::Explicit | Rung::Workspace => return None,
+        Rung::Explicit | Rung::Project | Rung::Workspace => return None,
     };
     let index = root.join(INDEX_FILE);
     index.is_file().then_some((index, whence))

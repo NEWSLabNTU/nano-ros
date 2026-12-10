@@ -317,6 +317,32 @@ registry row's board key where it has one (`executor.max_cbs`); otherwise the
 or an out-of-range value stops `nros build`, naming the key. The image rung
 sits above the board and below an exported variable.
 
+## `[sources]`: build against your own copy of a tree
+
+`[sources]` names a directory on this machine to build against instead of
+the copy `nros setup` provisioned. A relative path is relative to the
+directory holding this `system.toml`, never to where you run `nros`. Rows are
+read from the bringup's own file; an included fragment may not set them.
+
+```toml
+[sources]
+nano-ros = "../vendor/nano-ros"       # nano-ros itself, for this project only
+zenoh-pico = "../vendor/zenoh-pico"   # any vendored source tree, by its name
+```
+
+- `nano-ros` replaces the SDK root this toolchain ships: the runtime crates
+  every cargo build patches in, the `nano_ros` package a cmake build finds,
+  and the Zephyr module a west build loads. It must be a nano-ros checkout or
+  an unpacked SDK root. The `nros` you run is still the pinned toolchain, so
+  a tree whose runtime does not accept the code this `nros` generates is
+  refused, naming both versions.
+- Any other name is a vendored source tree; `nros locate --all` lists them.
+
+Every build that uses a row says so on stderr, with the tree's commit when it
+is a git checkout. `nros locate <name> --why` prints which rung answered.
+`--nano-ros-path`, or an exported variable for a tree that has one, still
+wins over a row.
+
 ## Standalone `config.toml`
 
 | Table | Keys |

@@ -6,9 +6,30 @@
 //! the runtime crates a user's project compiles against). The ladder:
 //!
 //! ```text
-//! --nano-ros-path / -DNROS_REPO_DIR  ->  a walk-up from the workspace
+//! --nano-ros-path / -DNROS_REPO_DIR  ->  the project's `[sources] nano-ros`
+//!                                    ->  a walk-up from the workspace
 //!                                    ->  the binary's own SDK root
 //! ```
+//!
+//! ## The project rung (GitHub #6100)
+//!
+//! RFC-0103 D3's location order is arg > env > project `[sources]` > local
+//! edit > store. Every `[source.*]` row already had the project rung; the SDK
+//! root did not, so a project built from an INSTALLED SDK had no way to patch
+//! nano-ros itself, and `[sources] nano-ros = "<path>"` was read by nothing.
+//! It is a rung here now, between the explicit path and the walk-up, so every
+//! road that asks this ladder follows it — the cargo `[patch.crates-io]` rows,
+//! the cmake `-Dnano_ros_ROOT`, the west `ZEPHYR_EXTRA_MODULES`, and the
+//! codegen version guard ([`crate::abi_guard::runtime_root`]).
+//!
+//! The project is the nearest ancestor of the workspace holding a
+//! `system.toml` (the rule `nros locate` uses for its project rung), and a
+//! relative path resolves against THAT directory, never the working directory.
+//! Only the SOURCE moves: the CLI stays the pinned toolchain, so the codegen
+//! version guard still refuses a tree whose runtime does not accept what this
+//! binary emits. The override is announced once per process on stderr, with
+//! its commit when the tree is a git checkout, because building a patched
+//! nano-ros unannounced makes "why does my image differ" unanswerable.
 //!
 //! ## The binary's own root, and why nothing is exported any more
 //!
@@ -91,6 +112,8 @@ pub struct Rungs<'a> {
 pub enum Rung {
     /// `--nano-ros-path` / `-DNROS_REPO_DIR`.
     Explicit,
+    /// The project's `system.toml` `[sources] nano-ros` (GitHub #6100).
+    Project,
     /// The checkout enclosing the workspace.
     Workspace,
     /// A released binary's own `<prefix>/share/nano-ros`.
@@ -105,6 +128,7 @@ impl Rung {
     pub fn describe(self) -> &'static str {
         match self {
             Rung::Explicit => "--nano-ros-path",
+            Rung::Project => "the project's `[sources] nano-ros`",
             Rung::Workspace => "the nano-ros checkout enclosing the workspace",
             Rung::OwnShipped => "this toolchain's own share/nano-ros",
             Rung::OwnCheckout => "the nano-ros checkout this `nros` was built in",
@@ -126,6 +150,10 @@ pub fn resolve_explained_from(rungs: Rungs<'_>) -> Option<(PathBuf, Rung)> {
     if let Some(p) = rungs.explicit {
         return Some((std::fs::canonicalize(&p).unwrap_or(p), Rung::Explicit));
     }
+    if let Some((p, toml)) = rungs.workspace.and_then(project_override) {
+        announce_override(&p, &toml);
+        return Some((p, Rung::Project));
+    }
     if let Some(p) = rungs
         .workspace
         .and_then(crate::cmd::ws::autodetect_nano_ros_path)
@@ -140,6 +168,75 @@ pub fn resolve_explained_from(rungs: Rungs<'_>) -> Option<(PathBuf, Rung)> {
     }
     nros_launcher::checkout::own_checkout_of(exe, rungs.built_in.as_deref())
         .map(|p| (p, Rung::OwnCheckout))
+}
+
+/// The key in a project's `system.toml` `[sources]` that names a nano-ros
+/// source tree to build against instead of the SDK root (GitHub #6100).
+pub const SOURCES_KEY: &str = "nano-ros";
+
+/// The project's `[sources] nano-ros` override, as `(tree, system.toml)`.
+///
+/// The project is the nearest ancestor of `start` (itself included) holding a
+/// `system.toml`; a relative value resolves against that directory, never the
+/// working directory (`nros_build_paths::locate::project_source`, the reader
+/// every other `[sources]` row goes through). The physical spelling, like
+/// every other rung (issue 0849); a path that does not exist is passed on as
+/// written, for the caller's own "not a nano-ros root" error.
+#[must_use]
+pub fn project_override(start: &Path) -> Option<(PathBuf, PathBuf)> {
+    let dir = start
+        .ancestors()
+        .find(|d| d.join("system.toml").is_file())?;
+    let p = nros_build_paths::locate::project_source(dir, SOURCES_KEY)?;
+    Some((
+        std::fs::canonicalize(&p).unwrap_or(p),
+        dir.join("system.toml"),
+    ))
+}
+
+/// One stderr line per process naming the override, its commit when the tree
+/// is a git checkout, and whether it is a nano-ros root at all.
+fn announce_override(tree: &Path, toml: &Path) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let what = if !is_root(tree) {
+            " -- NOT a nano-ros source tree (no root marker), so the build will fail".to_string()
+        } else if is_checkout(tree) {
+            git_state(tree)
+                .map(|s| format!(" at {s}"))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        eprintln!(
+            "nano-ros: building against {}{what} ([sources] {SOURCES_KEY} in {}), not this \
+             toolchain's own SDK root",
+            tree.display(),
+            toml.display()
+        );
+    });
+}
+
+/// `<short commit>` plus ` (dirty)` for a tree with uncommitted edits.
+fn git_state(tree: &Path) -> Option<String> {
+    let run = |args: &[&str]| {
+        nros_build_paths::git_env::nros_git_command("git")
+            .arg("-C")
+            .arg(tree)
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let head = run(&["rev-parse", "--short=10", "HEAD"])?;
+    let dirty =
+        run(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
+    Some(if dirty {
+        format!("{head} (dirty)")
+    } else {
+        head
+    })
 }
 
 /// [`resolve_explained_from`] without the attribution.
@@ -172,7 +269,8 @@ pub fn resolve(explicit: Option<PathBuf>, workspace: &Path) -> Option<PathBuf> {
 #[must_use]
 pub fn not_found_help() -> String {
     "no nano-ros SDK root found, so board ids cannot be resolved. Resolved in \
-     order: --nano-ros-path, a walk-up from the workspace, then this `nros` \
+     order: --nano-ros-path, the project's `[sources] nano-ros`, a walk-up from \
+     the workspace, then this `nros` \
      binary's own SDK root (share/nano-ros beside a released `nros`, or the \
      checkout an in-tree `nros` was built in). Pass --nano-ros-path <root> to \
      name one explicitly."
@@ -388,6 +486,72 @@ mod tests {
         let exe = tmp.path().join("bin/nros");
         std::fs::write(&exe, "").unwrap();
         assert_eq!(shipped_beside(&exe), None);
+    }
+
+    /// GitHub #6100 -- a project's `[sources] nano-ros` outranks both the
+    /// checkout walk-up and the toolchain's own shipped root, and a RELATIVE
+    /// value resolves against the project directory, never the working
+    /// directory (this test's cwd is the crate dir, nowhere near the project).
+    #[test]
+    fn a_projects_sources_row_outranks_the_walk_up_and_the_shipped_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = staged_prefix(tmp.path());
+        // The project sits INSIDE a checkout, so the walk-up would answer too.
+        let checkout = fake_checkout(&tmp.path().join("checkout"));
+        let project = checkout.join("island/diag");
+        std::fs::create_dir_all(project.join("src")).unwrap();
+        let patched = fake_checkout(&project.join("vendor/nano-ros"));
+        std::fs::write(
+            project.join("system.toml"),
+            "[system]\nname = \"diag\"\n\n[sources]\nnano-ros = \"vendor/nano-ros\"\n",
+        )
+        .unwrap();
+        assert_ne!(std::env::current_dir().unwrap(), project);
+
+        // Asked from a subdirectory of the project, as a build of one of its
+        // packages would be.
+        let got = resolve_explained_from(Rungs {
+            workspace: Some(&project.join("src")),
+            exe: Some(exe.clone()),
+            ..Rungs::default()
+        });
+        assert_eq!(
+            got,
+            Some((std::fs::canonicalize(&patched).unwrap(), Rung::Project))
+        );
+
+        // --nano-ros-path still outranks it.
+        let got = resolve_explained_from(Rungs {
+            explicit: Some(checkout.clone()),
+            workspace: Some(&project),
+            exe: Some(exe),
+            built_in: None,
+        });
+        assert_eq!(got.map(|(_, r)| r), Some(Rung::Explicit));
+    }
+
+    /// The negative control: a project with no `[sources] nano-ros` (here, a
+    /// `[sources]` table naming another row) resolves exactly as before.
+    #[test]
+    fn a_project_without_the_row_still_resolves_the_shipped_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = staged_prefix(tmp.path());
+        let project = tmp.path().join("users/project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            project.join("system.toml"),
+            "[system]\nname = \"p\"\n\n[sources]\nzenoh-pico = \"../zp\"\n",
+        )
+        .unwrap();
+        assert_eq!(project_override(&project), None);
+        assert_eq!(
+            resolve_explained_from(Rungs {
+                workspace: Some(&project),
+                exe: Some(exe),
+                ..Rungs::default()
+            }),
+            Some((tmp.path().join(SHIPPED_SUBDIR), Rung::OwnShipped))
+        );
     }
 
     /// The help text names the explicit override and no longer points at a
