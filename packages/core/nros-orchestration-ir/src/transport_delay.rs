@@ -23,7 +23,7 @@
 //! | server, task | Rmin | R | (∞, R) |
 //! | server, executor-polled | Rmin(io) | P + R(io) | (∞, P + R(io)) |
 //! | fragment | 0 | 0: it sets the frame count k | (∞, 0) |
-//! | link, point-to-point | typical wire bytes / B | FIFO busy period over every flow on the link | sole flow only |
+//! | link, point-to-point | least wire bytes / B | FIFO busy period over every flow on the link | sole flow only |
 //! | retransmit | 0 | Σ of the lost rounds' times (the final attempt is the link stage) | (∞, δmax) |
 //! | relay | 0 | stated turnaround under load | (∞, turnaround) |
 //! | black box | stated min | stated max | (∞, max) |
@@ -134,8 +134,12 @@ pub enum Stage {
     Link {
         /// Payload-free byte rate B: bandwidth over the bits a byte costs.
         byte_rate: Option<u64>,
+        /// The most wire bytes a frame of a given payload can take.
         worst: Option<Framing>,
-        typical: Option<Framing>,
+        /// The LEAST wire bytes a frame of a given payload can take: it feeds
+        /// δmin, which must be a lower bound, because S3.R3 turns
+        /// δmax − δmin into jitter. Unstated: δmin is 0.
+        min: Option<Framing>,
         /// The most consecutive frames the link loses; `None`: unstated.
         max_consecutive_loss: Option<u64>,
         /// Every OTHER flow on the link: the session's other topics and its
@@ -229,6 +233,9 @@ pub struct HopInput {
 
 /// The FIFO busy period of every flow on a link, in µs: the least t with
 /// `Σ_f η_f(t)·W_f / B ≤ t`. Every message queued in it is sent within it.
+/// Assumes the link is work-conserving and serves its frames in FIFO order
+/// across flows (one transmit queue, as one XRCE session or one zenoh
+/// transport has); a link that orders by priority needs its own analysis.
 fn busy_period_us(flows: &[(u64, Arrival)], byte_rate: u64) -> Option<u64> {
     const HORIZON_US: u64 = 3_600_000_000;
     let mut t: u64 = flows.iter().map(|(w, _)| wire_us(*w, byte_rate)).sum();
@@ -265,6 +272,7 @@ pub fn hop_bound(input: &HopInput, stages: &[Stage]) -> HopBound {
         } => Some(*max_consecutive_loss),
         _ => None,
     });
+    let has_retransmit = stages.iter().any(|s| matches!(s, Stage::Retransmit { .. }));
     let mut out = Vec::new();
     for (i, s) in stages.iter().enumerate() {
         // The δmax of the next server: the window a queue must hold.
@@ -278,10 +286,14 @@ pub fn hop_bound(input: &HopInput, stages: &[Stage]) -> HopBound {
         out.push(stage_bound(
             input,
             s,
-            &fr,
-            k,
-            link_loss.flatten(),
-            link_loss.is_some(),
+            &HopFacts {
+                frames: &fr,
+                k,
+                payload,
+                link_loss: link_loss.flatten(),
+                has_link: link_loss.is_some(),
+                has_retransmit,
+            },
             next_server,
         ));
     }
@@ -301,15 +313,26 @@ pub fn hop_bound(input: &HopInput, stages: &[Stage]) -> HopBound {
     }
 }
 
+/// What a stage's rule reads of the rest of the hop.
+struct HopFacts<'a> {
+    /// This message's frame payloads.
+    frames: &'a [u64],
+    k: u64,
+    /// The fragment stage's payload a frame, which cuts EVERY flow on the
+    /// link, not this message only.
+    payload: Option<u64>,
+    link_loss: Option<u64>,
+    has_link: bool,
+    has_retransmit: bool,
+}
+
 fn stage_bound(
     input: &HopInput,
     s: &Stage,
-    fr: &[u64],
-    k: u64,
-    link_loss: Option<u64>,
-    has_link: bool,
+    h: &HopFacts<'_>,
     next_server: Option<Option<u64>>,
 ) -> StageBound {
+    let (fr, k, link_loss, has_link) = (h.frames, h.k, h.link_loss, h.has_link);
     let kind = s.kind();
     let mut findings = Vec::new();
     let delay = |us: u64| {
@@ -390,12 +413,19 @@ fn stage_bound(
         Stage::Link {
             byte_rate,
             worst,
-            typical,
+            min,
             max_consecutive_loss,
             others,
         } => {
-            let loss = if input.reliable {
-                // A retransmit stage answers for it.
+            if input.reliable && !h.has_retransmit {
+                findings.push(
+                    "a reliable endpoint, but no retransmit stage serves this hop: \
+                     its loss is the link's, as for best effort"
+                        .into(),
+                );
+            }
+            let loss = if input.reliable && h.has_retransmit {
+                // The retransmit stage answers for it.
                 Loss::None
             } else {
                 match max_consecutive_loss {
@@ -415,13 +445,10 @@ fn stage_bound(
             match (byte_rate, worst) {
                 (Some(b), Some(w)) => {
                     let wire_worst: u64 = fr.iter().map(|p| w.wire(*p)).sum();
-                    let wire_typ: u64 = fr.iter().map(|p| typical.unwrap_or(*w).wire(*p)).sum();
+                    let wire_min: Option<u64> = min.map(|m| fr.iter().map(|p| m.wire(*p)).sum());
                     let mut flows: Vec<(u64, Arrival)> = vec![(wire_worst, input.arrival)];
                     for f in others {
-                        let wf = frames(f.bytes, if k > 1 { Some(fr[0]) } else { None })
-                            .iter()
-                            .map(|p| w.wire(*p))
-                            .sum();
+                        let wf = frames(f.bytes, h.payload).iter().map(|p| w.wire(*p)).sum();
                         flows.push((wf, f.arrival));
                     }
                     let dmax = match busy_period_us(&flows, *b) {
@@ -442,7 +469,7 @@ fn stage_bound(
                             latency_us: wire_us(w.wire(p_max), *b),
                         }
                     });
-                    (wire_us(wire_typ, *b), dmax, loss, curve)
+                    (wire_min.map_or(0, |m| wire_us(m, *b)), dmax, loss, curve)
                 }
                 _ => (
                     0,
@@ -534,16 +561,16 @@ mod tests {
     use super::*;
 
     const B_115200_8N1: u64 = 11_520; // 115200 baud, 10 bits a byte
-    // The XRCE stream-framed serial link: worst 2p + 29, typical p + 15
+    // The XRCE stream-framed serial link: worst 2p + 29, least p + 15
     // (8 bytes of message header and FRAGMENT subheader in c).
     const XRCE_WORST: Framing = Framing { w: 2, c: 29 };
-    const XRCE_TYPICAL: Framing = Framing { w: 1, c: 15 };
+    const XRCE_MIN: Framing = Framing { w: 1, c: 15 };
 
     fn xrce_link(others: Vec<Flow>, loss: Option<u64>) -> Stage {
         Stage::Link {
             byte_rate: Some(B_115200_8N1),
             worst: Some(XRCE_WORST),
-            typical: Some(XRCE_TYPICAL),
+            min: Some(XRCE_MIN),
             max_consecutive_loss: loss,
             others,
         }
@@ -571,7 +598,7 @@ mod tests {
     // Golden, computed by hand: one 300-byte sample over XRCE's framed serial
     // at 115200 8N1, MTU 128, so 120 payload bytes a frame: k = 3 frames of
     // 120, 120, 60. Worst wire bytes 269 + 269 + 149 = 687, at 11,520 B/s
-    // 59,636 µs (687 / 11520 s = 59.6354 ms, rounded up). Typical
+    // 59,636 µs (687 / 11520 s = 59.6354 ms, rounded up). Least
     // 135 + 135 + 75 = 345 bytes, 29,948 µs.
     #[test]
     fn golden_the_link_stage_of_one_xrce_sample() {
@@ -702,6 +729,53 @@ mod tests {
             h.stages[1].curve, None,
             "a shared link offers no per-flow curve"
         );
+    }
+
+    // RFC owner's review (2026-12-10): every flow on the link is cut at the
+    // fragment stage's payload, not this sample's. A 50-byte sample fits one
+    // frame (2 x 50 + 29 = 129 wire bytes) beside a 300-byte topic at 1 Hz,
+    // which still takes three frames (687 bytes). By hand: the busy period
+    // starts at 11,198 + 59,636 = 70,834 µs; in it 1 of each arrives, 816
+    // bytes = 70,834 µs, so it holds. Charging the large topic as one frame
+    // (629 bytes) would have given 65,799 µs, too short.
+    #[test]
+    fn every_flow_is_cut_at_the_link_payload_not_the_samples() {
+        let other = Flow {
+            bytes: 300,
+            arrival: Arrival {
+                period_us: 1_000_000,
+                jitter_us: 0,
+            },
+        };
+        let h = hop_bound(
+            &input(50),
+            &[
+                Stage::Fragment { payload: 120 },
+                xrce_link(vec![other], Some(1)),
+            ],
+        );
+        assert_eq!(h.stages[1].dmax, Bound::Us(70_834));
+    }
+
+    #[test]
+    fn a_reliable_endpoint_with_no_retransmit_stage_is_a_finding() {
+        let h = hop_bound(&input(300), &[xrce_link(vec![], Some(2))]);
+        assert!(h.stages[0].findings[0].contains("no retransmit stage"));
+        assert!(matches!(h.loss[0], Loss::Lossy { messages: 2, .. }));
+    }
+
+    #[test]
+    fn an_unstated_minimum_framing_gives_no_lower_bound() {
+        let link = Stage::Link {
+            byte_rate: Some(B_115200_8N1),
+            worst: Some(XRCE_WORST),
+            min: None,
+            max_consecutive_loss: Some(0),
+            others: vec![],
+        };
+        let h = hop_bound(&input(300), &[Stage::Fragment { payload: 120 }, link]);
+        assert_eq!(h.dmin_us, 0, "a worst framing is not a lower bound");
+        assert_eq!(h.dmax, Bound::Us(59_636));
     }
 
     #[test]

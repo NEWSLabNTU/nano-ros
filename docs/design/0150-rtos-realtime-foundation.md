@@ -786,13 +786,13 @@ Each white-box kind of 6.3 has one rule from a message of b bytes arriving as η
 | server, task | Rmin | R from S7, which covers its own backlog through the busy period | (∞, R) | S7 gives no R |
 | server, executor-polled | Rmin(io) | P + R(io): a message landing just after a poll waits a spin period P, then the io pseudo-callback's response, measured from its periodic release. Assumes η_in(P + R(io)) ≤ n, the messages one poll drains | (∞, P + R(io)) | P or R(io) is unknown |
 | fragment | 0 | 0: it sets k | (∞, 0) | – |
-| link, point-to-point | typical wire bytes / B | the FIFO busy period over every flow the link carries: the session's other topics and its control frames, not this hop alone | sole flow only: R = B·b / (w·b + k·c), L = (w·p_max + c) / B, for worst wire bytes w·p + c a frame | bandwidth or worst overhead is unstated, or the flows need more than B |
+| link, point-to-point | least wire bytes / B (0 when the least framing is unstated) | the FIFO busy period over every flow the link carries: the session's other topics and its control frames, not this hop alone, each cut at the fragment stage's payload; assumes one FIFO transmit queue | sole flow only: R = B·b / (w·b + k·c), L = (w·p_max + c) / B, for worst wire bytes w·p + c a frame | bandwidth or worst overhead is unstated, or the flows need more than B |
 | link, shared | the medium's analysis (6.5) | | none: the hop keeps the per-stage sum | no background traffic is stated |
 | retransmit | 0 | the lost rounds' time: n rounds of the round time (the timeout or heartbeat period, the control frames each way, the receiver's processing and the resend), or Σ_{i<n} RTO_i under backoff; the final, successful attempt is the link stage, listed after it once | (∞, δmax) | the link states no max_consecutive_loss n |
 | relay | 0 | its stated turnaround under load | (∞, turnaround) | the turnaround is unstated |
 | black box | stated δmin | stated δmax | (∞, δmax) | δmax is unstated |
 
-The link's curve charges the framing per message, so a burst of several messages is never served faster than the wire carries it. The hop's δmax is the stages' sum (S3); S3.R8 composes their curves when every stage states one.
+The link's curve charges the framing per message, so a burst of several messages is never served faster than the wire carries it. A reliable endpoint on a hop with no retransmit stage is a finding, and its loss is the link's, as for best effort. δmin must be a lower bound, because S3.R3 turns δmax − δmin into jitter, so a link states its least framing (`overhead.min`) for it. The hop's δmax is the stages' sum (S3); S3.R8 composes their curves when every stage states one.
 
 ### 6.8 How the derivation uses it
 
