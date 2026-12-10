@@ -14,7 +14,7 @@ superseded-by: null
 # RFC-0150 — The RTOS real-time foundation
 
 **Status:** Draft (2026-12-10). The scope, goals and units (sections 0 to 2) are agreed with the user; the
-transport design (section 6) is ruled in its three central points and proposed in the rest; the resolutions in
+transport design (section 6) is ruled, its component model and evidence levels accepted for now; the resolutions in
 section 7 are proposed. The rules of S1, S2, S3, S7 and S8 are written (section 3); S4 to S6 are written under
 phase-601 W6.
 
@@ -602,7 +602,9 @@ Each degradation names which of A1 to A3, P-group or P-lock it weakens, and ever
 
 ## 6. Transport: what the system guarantees end to end, over any RMW and link
 
-> **Ruled (2026-12-10, user):** three views, with guarantees resting only on the realization (6.2); a conformance status per QoS policy and link class, checked at build time (6.4); and every RMW parameter below QoS treated as system configuration, read from the build now (6.6). The component model, the treatment of shared media, relays and loss, and the evidence levels (6.3, 6.5, 6.7) are proposed and not yet ruled.
+> **Ruled (2026-12-10, user):** three views, with guarantees resting only on the realization (6.2); a conformance status per QoS policy and link class, checked at build time (6.4); and every RMW parameter below QoS treated as system configuration, read from the build now (6.6). Shared media, relays and loss (6.5) were ruled the same day, with lossy best-effort over a link that states n > 0. The component model (6.3) and the evidence levels (6.7) were accepted for now, to be revisited when the first shipped profiles and the conformance kit have been used against them.
+>
+> History (2026-12-10): the user ruled 6.5, with lossy best-effort over a link that states n > 0; then accepted 6.3 and 6.7 for now.
 
 ### 6.1 The problem
 
@@ -630,7 +632,7 @@ The same node, asking for `RELIABLE, KEEP_LAST(5)`, is realized differently on t
 
 The application code and the contract are the same in all three. The verdicts differ, and that is correct.
 
-### 6.3 Components: one interface for every RMW and link (proposed)
+### 6.3 Components: one interface for every RMW and link (accepted for now)
 
 Every element on a hop, whether a stage of a shipped backend, a link, a relay, a user's RMW or a user's link, is a component with one timing interface, in the sense of compositional performance analysis (Henia et al. 2005; Richter et al. 2002) and real-time calculus (Thiele et al. 2000):
 
@@ -688,7 +690,7 @@ This extends what exists: each backend already states the policies it honours (`
 
 **Two checks, deliberately separate.** QoS conformance protects the node author's expectation that the policy they asked for holds. The end-to-end check (S3, S7, S8) protects the system's requirements, and depends only on the realization, not on whether QoS was honoured literally: a `drop` requirement can hold over a link the integrator states is loss-free even with best-effort QoS, and fail over a lossy link even with reliable QoS.
 
-### 6.5 Shared media, relays and loss (proposed)
+### 6.5 Shared media, relays and loss (ruled)
 
 - **A shared medium is one resource.** A CAN bus or an Ethernet segment carries many hops, some from other images, and their frames interfere. The link component takes its kind's arbitration analysis (for CAN, response-time analysis over every frame identifier, Davis, Burns, Bril and Lukkien 2007; for switched Ethernet, network calculus) over every flow the system declares on that medium, plus background traffic the integrator states as an arrival curve. With no statement of background traffic, the medium is unbounded. So transport analysis runs at system scope, across images, which the system build already resolves.
 - **Relays are unbounded unless stated.** The zenoh router and the XRCE agent are outside the analysis; a hop through one is bounded only when the deployment states the relay's facts.
@@ -698,7 +700,7 @@ This extends what exists: each backend already states the policies it honours (`
 
 What lies below QoS (heartbeat period, retransmission rounds, batching, history sizes, socket timeouts, a backend task's placement in the transport band) is RMW configuration that belongs to the system, not to the node. The derivation reads it from the image's resolved build configuration, never from a copy in the profile: the profile names the knob, and the value comes from the build. For example, zenoh-pico's socket timeout sets the drain period of its single-threaded mode, so a restated value could only drift. A later step may let the derivation choose these values to meet the end-to-end requirements (synthesis); for now they are facts.
 
-### 6.7 Evidence and conformance tests (proposed)
+### 6.7 Evidence and conformance tests (accepted for now)
 
 Every claim in a profile carries its evidence: **declared** (the author states it), **tested** (a conformance test passes on QEMU) or **measured** (checked on the target board). One generic harness drives any component through its interface: it measures the largest delay under load, the loss under injected link loss, and each task's cost. User transports earn evidence the same way shipped ones do. A safety image accepts only tested or measured claims; elsewhere a declared claim is used and every verdict resting on it is tagged (P3).
 
