@@ -837,7 +837,10 @@ mod tests {
         assert!(e.contains("capability `param_services` is enabled"), "{e}");
         assert!(e.contains("`rcl_interfaces`"), "{e}");
         assert!(e.contains("`cyclonedds` RMW"), "{e}");
-        assert!(e.contains("node_interfaces = \"none\""), "{e}");
+        // The remedy names both spellings that switch the axis off: a list of
+        // the interfaces to keep, or "none".
+        assert!(e.contains("`node_interfaces = [...]`"), "{e}");
+        assert!(e.contains("`\"none\"`"), "{e}");
         for id in ["issue", "RFC-", "phase-", "#"] {
             assert!(!e.contains(id), "no tracker id in a user message: {e}");
         }
