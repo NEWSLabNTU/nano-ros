@@ -363,37 +363,6 @@ pub fn node_periods_us(input: &MapperInput) -> BTreeMap<String, u64> {
         .collect()
 }
 
-/// Dense per-node rank from the ranking order: nodes sharing a `fine_group`
-/// (segment) share a rank; a node's rank is the highest (lowest index) of its
-/// items. Returns `name → dense_rank` (0 = most urgent) and the rank count.
-fn dense_node_ranks(ranked: &RankedPlan) -> (BTreeMap<&str, usize>, usize) {
-    let mut group_rank: BTreeMap<usize, usize> = BTreeMap::new();
-    let mut next = 0usize;
-    // First appearance of each fine_group defines its dense rank (order-
-    // preserving; a simplification of the posix band-scarcity collapse —
-    // adequate until a board's priority count is exceeded, a later refinement).
-    for it in &ranked.items {
-        group_rank.entry(it.fine_group).or_insert_with(|| {
-            let r = next;
-            next += 1;
-            r
-        });
-    }
-    let mut node_rank: BTreeMap<&str, usize> = BTreeMap::new();
-    for it in &ranked.items {
-        let r = group_rank[&it.fine_group];
-        node_rank
-            .entry(it.node.as_str())
-            .and_modify(|cur| {
-                if r < *cur {
-                    *cur = r;
-                }
-            })
-            .or_insert(r);
-    }
-    (node_rank, next.max(1))
-}
-
 /// What a plan can offer one dense rank (issue 1427).
 ///
 /// Three outcomes, not two, because "the pool is narrower than the ranking"
@@ -459,13 +428,30 @@ pub fn realize_rtos(
     caps: &SchedCaps,
     plan: &PriorityPlan,
 ) -> RtosPlan {
+    realize_rtos_ranked(
+        &crate::callback_rank::plan_node_ranks(ranked),
+        input,
+        caps,
+        plan,
+    )
+}
+
+/// [`realize_rtos`] over stated node ranks: the runtime-bound rank of each
+/// node (RFC-0150 S4, [`crate::callback_rank::runtime_bound_ranks`]),
+/// dense, 0 the most urgent. A node with no entry gets no derived task.
+pub fn realize_rtos_ranked(
+    node_rank: &BTreeMap<String, usize>,
+    input: &MapperInput,
+    caps: &SchedCaps,
+    plan: &PriorityPlan,
+) -> RtosPlan {
     let facts = node_facts(input);
-    let (node_rank, _rank_count) = dense_node_ranks(ranked);
 
     let mut nodes: Vec<RealizedNode> = Vec::new();
     let mut degradations: Vec<Degradation> = Vec::new();
 
-    for (name, rank) in &node_rank {
+    for (name, rank) in node_rank {
+        let name = name.as_str();
         let f = facts.get(name);
         let pool = || {
             format!(
