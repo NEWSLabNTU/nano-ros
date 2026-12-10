@@ -68,6 +68,15 @@ pub struct TopicInfo<'a> {
     /// cffi session reports it through the `*_mark_runtime_created` slots
     /// right after the create ([`Session::mark_publisher_runtime_created`]).
     pub runtime_created: bool,
+    /// The name as the code WROTE it, before expansion and remapping
+    /// (`chatter`, `~/x`), when the caller still has it. `None` means the
+    /// caller states no other spelling than [`Self::name`].
+    ///
+    /// Read by the recording backend only, which reports what a component
+    /// declares and so must keep a relative or private spelling relative or
+    /// private. Every transport ignores it: the wire name is always
+    /// [`Self::name`].
+    pub source_name: Option<&'a str>,
 }
 
 impl<'a> TopicInfo<'a> {
@@ -85,6 +94,7 @@ impl<'a> TopicInfo<'a> {
             tx_express: false,
             on_demand: false,
             runtime_created: false,
+            source_name: None,
         }
     }
 
@@ -141,6 +151,12 @@ impl<'a> TopicInfo<'a> {
         self.namespace = namespace;
         self
     }
+
+    /// State the name as the code wrote it: see [`Self::source_name`].
+    pub const fn with_source_name(mut self, source_name: &'a str) -> Self {
+        self.source_name = Some(source_name);
+        self
+    }
 }
 
 /// Service information for service client/server
@@ -164,6 +180,15 @@ pub struct ServiceInfo<'a> {
     /// twin of [`TopicInfo::runtime_created`], with the same rule: who made
     /// it, never what it is called.
     pub runtime_created: bool,
+    /// The name as the code WROTE it, before expansion and remapping
+    /// (`chatter`, `~/x`), when the caller still has it. `None` means the
+    /// caller states no other spelling than [`Self::name`].
+    ///
+    /// Read by the recording backend only, which reports what a component
+    /// declares and so must keep a relative or private spelling relative or
+    /// private. Every transport ignores it: the wire name is always
+    /// [`Self::name`].
+    pub source_name: Option<&'a str>,
 }
 
 /// The REP-2011 hash each of an action's five endpoints is keyed
@@ -303,6 +328,7 @@ impl<'a> ServiceInfo<'a> {
             node_name: None,
             namespace: "/",
             runtime_created: false,
+            source_name: None,
         }
     }
 
@@ -328,6 +354,12 @@ impl<'a> ServiceInfo<'a> {
     /// [`Self::runtime_created`].
     pub const fn with_runtime_created(mut self, runtime_created: bool) -> Self {
         self.runtime_created = runtime_created;
+        self
+    }
+
+    /// State the name as the code wrote it: see [`Self::source_name`].
+    pub const fn with_source_name(mut self, source_name: &'a str) -> Self {
+        self.source_name = Some(source_name);
         self
     }
 }

@@ -1168,3 +1168,280 @@ mod census_lifecycle_tests {
         );
     }
 }
+
+/// A relative or private name reaches the census AS WRITTEN, on the C and the
+/// C++ road, while the wire still gets the resolved name.
+///
+/// Both roads resolve a name against the node before the RMW sees it, and the
+/// recording backend used to file what it was handed: a relative `chatter` on
+/// a node in `/ns` became `{"value":"/ns/chatter","kind":"absolute"}`, so a
+/// consumer that re-resolves a written name against its own namespace and
+/// remaps read an absolute name it must not touch. The Rust road records the
+/// written spelling itself and is not driven here.
+///
+/// Each entity kind is driven through the API's real entry point, both the
+/// sites that build the endpoint's info themselves and the ones that hand a
+/// registration to the executor. An action is five endpoints under
+/// `<action>/_action/<x>`; each keeps the written action name in front.
+#[cfg(all(
+    test,
+    feature = "metadata-mode",
+    feature = "param-services",
+    feature = "rmw-cffi"
+))]
+mod census_written_names {
+    use alloc::{boxed::Box, format, string::String};
+    use core::{ffi::c_void, mem::MaybeUninit};
+
+    /// What the sidecar writes for a written name, under `key`.
+    fn written(key: &str, value: &str, kind: &str) -> String {
+        format!("\"{key}\":{{\"value\":\"{value}\",\"kind\":\"{kind}\"}}")
+    }
+
+    /// Every way a resolved name could have leaked in as the recorded one.
+    fn assert_no_resolved_name(json: &str) {
+        assert!(
+            !json.contains("\"value\":\"/ns/"),
+            "a name recorded as resolved against `/ns`: {json}"
+        );
+    }
+
+    unsafe extern "C" fn raw_noop(_data: *const u8, _len: usize, _context: *mut c_void) {}
+
+    #[repr(C, align(16))]
+    struct ExecutorStorage([u64; crate::CPP_EXECUTOR_OPAQUE_U64S]);
+
+    #[test]
+    fn census_keeps_the_cpp_written_names() {
+        use crate::{
+            NROS_CPP_RET_OK, nros_cpp_fini, nros_cpp_init_rmw, nros_cpp_node_create_ex,
+            nros_cpp_node_options_t, nros_cpp_node_t,
+        };
+        nros::metadata_mode::reset();
+
+        let mut storage = Box::new(MaybeUninit::<ExecutorStorage>::uninit());
+        let exec = storage.as_mut_ptr().cast::<c_void>();
+        let rc = unsafe {
+            nros_cpp_init_rmw(
+                c"metadata".as_ptr(),
+                core::ptr::null(),
+                0,
+                c"cpp_ns_node".as_ptr(),
+                c"/".as_ptr(),
+                exec,
+            )
+        };
+        assert_eq!(rc, NROS_CPP_RET_OK, "the metadata backend must open");
+
+        let mut opts = nros_cpp_node_options_t::default();
+        opts.namespace[..3].copy_from_slice(b"/ns");
+        opts.namespace_len = 3;
+        let mut node = MaybeUninit::<nros_cpp_node_t>::uninit();
+        let rc = unsafe {
+            nros_cpp_node_create_ex(exec, c"cpp_ns_node".as_ptr(), &opts, node.as_mut_ptr())
+        };
+        assert_eq!(rc, NROS_CPP_RET_OK);
+        let node = node.as_mut_ptr().cast_const();
+        let qos = crate::nros_cpp_qos_t {
+            reliability: crate::nros_cpp_qos_reliability_t::NROS_CPP_QOS_RELIABLE,
+            durability: crate::nros_cpp_qos_durability_t::NROS_CPP_QOS_VOLATILE,
+            history: crate::nros_cpp_qos_history_t::NROS_CPP_QOS_KEEP_LAST,
+            liveliness_kind: crate::nros_cpp_qos_liveliness_t::NROS_CPP_QOS_LIVELINESS_NONE,
+            depth: 10,
+            deadline_ms: 0,
+            lifespan_ms: 0,
+            liveliness_lease_ms: 0,
+            avoid_ros_namespace_conventions: 0,
+            tx_express: 0,
+        };
+
+        // A publisher: the binding builds its info itself.
+        let mut publisher = Box::new(MaybeUninit::<crate::publisher::CppPublisher>::uninit());
+        let rc = unsafe {
+            crate::publisher::nros_cpp_publisher_create(
+                node,
+                c"chatter".as_ptr(),
+                c"std_msgs::msg::dds_::String_".as_ptr(),
+                c"".as_ptr(),
+                qos,
+                publisher.as_mut_ptr().cast::<c_void>(),
+            )
+        };
+        assert_eq!(rc, NROS_CPP_RET_OK);
+
+        // A private subscription, through the executor's registration.
+        let sub_opts = crate::subscription::nros_cpp_subscription_options_t::default();
+        let mut sub_handle = 0usize;
+        let rc = unsafe {
+            crate::subscription::nros_cpp_subscription_register(
+                node,
+                c"~/x".as_ptr(),
+                c"std_msgs::msg::dds_::String_".as_ptr(),
+                c"".as_ptr(),
+                qos,
+                raw_noop,
+                core::ptr::null_mut(),
+                &mut sub_handle,
+                &sub_opts,
+            )
+        };
+        assert_eq!(rc, NROS_CPP_RET_OK);
+
+        // A service server: info built by the binding.
+        let mut service = Box::new(MaybeUninit::<nros::internals::RmwServiceServer>::uninit());
+        let rc = unsafe {
+            crate::service::nros_cpp_service_server_create(
+                node,
+                c"add".as_ptr(),
+                c"example_interfaces::srv::dds_::AddTwoInts_".as_ptr(),
+                c"".as_ptr(),
+                qos,
+                service.as_mut_ptr().cast::<c_void>(),
+            )
+        };
+        assert_eq!(rc, NROS_CPP_RET_OK);
+
+        // An action client: the executor creates its five endpoints.
+        let mut action = Box::new(MaybeUninit::<crate::action::CppActionClient>::uninit());
+        let rc = unsafe {
+            crate::action::nros_cpp_action_client_create(
+                node,
+                c"fib".as_ptr(),
+                c"example_interfaces::action::dds_::Fibonacci_".as_ptr(),
+                c"".as_ptr(),
+                core::ptr::null(),
+                qos,
+                action.as_mut_ptr().cast::<c_void>(),
+            )
+        };
+        assert_eq!(rc, NROS_CPP_RET_OK);
+
+        let export =
+            nros::node_metadata::SourceMetadataExport::new("pkg", "cpp_ns_node").language("cpp");
+        let json = nros::metadata_mode::to_json(&export).expect("serialize");
+        let rc = unsafe { nros_cpp_fini(exec) };
+        assert_eq!(rc, NROS_CPP_RET_OK);
+        nros::metadata_mode::reset();
+
+        for needle in [
+            written("unresolved_topic", "chatter", "relative"),
+            written("unresolved_topic", "~/x", "private"),
+            written("unresolved_name", "add", "relative"),
+            written("unresolved_name", "fib/_action/send_goal", "relative"),
+        ] {
+            assert!(json.contains(&needle), "{needle} missing: {json}");
+        }
+        assert_no_resolved_name(&json);
+        // The registration's own fact still joins onto the written row.
+        assert!(
+            json.contains("\"in_place\":true"),
+            "the registration observer found the `~/x` row: {json}"
+        );
+    }
+
+    #[test]
+    fn census_keeps_the_c_written_names() {
+        use nros_c::*;
+        nros::metadata_mode::reset();
+        let _ = nros_rmw_metadata::nros_rmw_metadata_register();
+
+        let mut support = Box::new(rclc_support_get_zero_initialized());
+        let rc = unsafe {
+            rclc_support_init_rmw(
+                &mut *support,
+                core::ptr::null(),
+                0,
+                c"census_c_ns".as_ptr(),
+                c"metadata".as_ptr(),
+            )
+        };
+        assert_eq!(rc, RCL_RET_OK, "the metadata backend must open");
+        let mut executor = Box::new(rclc_executor_get_zero_initialized_executor());
+        let rc = unsafe {
+            rclc_executor_init(&mut *executor, &mut support.context, 8, core::ptr::null())
+        };
+        assert_eq!(rc, RCL_RET_OK);
+
+        let mut options = rcl_node_get_default_options();
+        options.namespace[..3].copy_from_slice(b"/ns");
+        options.namespace_len = 3;
+        let mut node = Box::new(rcl_get_zero_initialized_node());
+        let rc = unsafe {
+            rclc_executor_node_init(&mut *executor, &mut *node, c"c_ns_node".as_ptr(), &options)
+        };
+        assert_eq!(rc, RCL_RET_OK);
+
+        let mut msg_type: rclc_message_type_t = unsafe { core::mem::zeroed() };
+        msg_type.type_name = c"std_msgs::msg::dds_::String_".as_ptr();
+        msg_type.type_hash = c"".as_ptr();
+        msg_type.serialized_size_max = 64;
+        msg_type.message_size = 64;
+
+        // A publisher and a polling subscription: info built by the binding.
+        let mut publisher = Box::new(rcl_get_zero_initialized_publisher());
+        let rc = unsafe {
+            rclc_publisher_init_default(&mut *publisher, &*node, &msg_type, c"chatter".as_ptr())
+        };
+        assert_eq!(rc, RCL_RET_OK);
+        let mut polled = Box::new(rclc_get_zero_initialized_polling_subscription());
+        let rc = unsafe {
+            rclc_polling_subscription_init(&mut *polled, &*node, &msg_type, c"~/x".as_ptr())
+        };
+        assert_eq!(rc, RCL_RET_OK);
+
+        // A callback subscription, created by the executor's registration.
+        let mut sub = Box::new(rcl_get_zero_initialized_subscription());
+        let rc = unsafe {
+            rclc_subscription_init_default(&mut *sub, &*node, &msg_type, c"heard".as_ptr())
+        };
+        assert_eq!(rc, RCL_RET_OK);
+        let rc = unsafe {
+            rclc_executor_add_subscription_raw(
+                &mut *executor,
+                &mut *sub,
+                Some(raw_noop),
+                core::ptr::null_mut(),
+                rclc_executor_handle_invocation_t::ON_NEW_DATA,
+            )
+        };
+        assert_eq!(rc, RCL_RET_OK);
+
+        // A polling service server.
+        let mut svc_type: rclc_service_type_t = unsafe { core::mem::zeroed() };
+        svc_type.type_name = c"example_interfaces::srv::dds_::AddTwoInts_".as_ptr();
+        svc_type.type_hash = c"".as_ptr();
+        let mut service = Box::new(rclc_get_zero_initialized_polling_service());
+        let rc =
+            unsafe { rclc_polling_service_init(&mut *service, &*node, &svc_type, c"add".as_ptr()) };
+        assert_eq!(rc, RCL_RET_OK);
+
+        // A polling action server: five endpoints under the resolved name.
+        let mut act_type: rclc_action_type_t = unsafe { core::mem::zeroed() };
+        act_type.type_name = c"example_interfaces::action::dds_::Fibonacci_".as_ptr();
+        act_type.type_hash = c"".as_ptr();
+        act_type.goal_serialized_size_max = 64;
+        act_type.result_serialized_size_max = 64;
+        act_type.feedback_serialized_size_max = 64;
+        let mut action = Box::new(rclc_get_zero_initialized_polling_action_server());
+        let rc = unsafe {
+            rclc_polling_action_server_init(&mut *action, &*node, &act_type, c"fib".as_ptr())
+        };
+        assert_eq!(rc, RCL_RET_OK);
+
+        let export =
+            nros::node_metadata::SourceMetadataExport::new("c_pkg", "c_ns_node").language("c");
+        let json = nros::metadata_mode::to_json(&export).expect("serialize");
+        nros::metadata_mode::reset();
+
+        for needle in [
+            written("unresolved_topic", "chatter", "relative"),
+            written("unresolved_topic", "~/x", "private"),
+            written("unresolved_topic", "heard", "relative"),
+            written("unresolved_name", "add", "relative"),
+            written("unresolved_name", "fib/_action/send_goal", "relative"),
+        ] {
+            assert!(json.contains(&needle), "{needle} missing: {json}");
+        }
+        assert_no_resolved_name(&json);
+    }
+}

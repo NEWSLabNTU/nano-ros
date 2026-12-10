@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 19
+reason = "Tests only: two census tests drive the C and C++ entity entry points (extern \"C\" functions, each call an unsafe block) against the recording backend, plus one no-op extern \"C\" callback they register."
+
+[[change]]
+crate = "nros-cpp"
+kind = "extern"
+from = 471
+delta = 1
+reason = "Tests only: two census tests drive the C and C++ entity entry points (extern \"C\" functions, each call an unsafe block) against the recording backend, plus one no-op extern \"C\" callback they register."

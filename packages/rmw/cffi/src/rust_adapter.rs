@@ -906,8 +906,10 @@ unsafe extern "C" fn create_publisher_trampoline<R: RustBackend>(
     };
     let node_name = unsafe { node_name_of(node) };
     let namespace = unsafe { node_namespace_of(node) };
+    let name = unsafe { cstr_to_str(topic_name) };
+    let mut written_buf = [0u8; crate::written_name::LOOKUP_LEN];
     let topic = TopicInfo {
-        name: unsafe { cstr_to_str(topic_name) },
+        name,
         type_name: unsafe { cstr_to_str(type_name) },
         type_hash: unsafe { cstr_to_str(type_hash) },
         domain_id,
@@ -924,6 +926,9 @@ unsafe extern "C" fn create_publisher_trampoline<R: RustBackend>(
         // Not in the create call: the runtime reports its own entities
         // through `publisher_mark_runtime_created` right after this returns.
         runtime_created: false,
+        // The written spelling a binding staged, for a recording backend;
+        // see `written_name`.
+        source_name: crate::written_name::lookup(name, &mut written_buf),
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_publisher(s, &topic, qos_settings) {
@@ -1118,8 +1123,10 @@ unsafe extern "C" fn create_subscription_trampoline<R: RustBackend>(
     let namespace = unsafe { node_namespace_of(node) };
     // The NULLable options struct, read once for both of its fields.
     let opts = unsafe { options.as_ref() };
+    let name = unsafe { cstr_to_str(topic_name) };
+    let mut written_buf = [0u8; crate::written_name::LOOKUP_LEN];
     let topic = TopicInfo {
-        name: unsafe { cstr_to_str(topic_name) },
+        name,
         type_name: unsafe { cstr_to_str(type_name) },
         type_hash: unsafe { cstr_to_str(type_hash) },
         domain_id,
@@ -1136,6 +1143,9 @@ unsafe extern "C" fn create_subscription_trampoline<R: RustBackend>(
         on_demand: false,
         // See the publisher trampoline.
         runtime_created: false,
+        // The written spelling a binding staged, for a recording backend;
+        // see `written_name`.
+        source_name: crate::written_name::lookup(name, &mut written_buf),
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_subscription(s, &topic, qos_settings) {
@@ -1405,8 +1415,10 @@ unsafe extern "C" fn create_service_trampoline<R: RustBackend>(
     };
     let node_name = unsafe { node_name_of(node) };
     let namespace = unsafe { node_namespace_of(node) };
+    let name = unsafe { cstr_to_str(service_name) };
+    let mut written_buf = [0u8; crate::written_name::LOOKUP_LEN];
     let info = nros_rmw::ServiceInfo {
-        name: unsafe { cstr_to_str(service_name) },
+        name,
         type_name: unsafe { cstr_to_str(type_name) },
         type_hash: unsafe { cstr_to_str(type_hash) },
         domain_id,
@@ -1414,6 +1426,8 @@ unsafe extern "C" fn create_service_trampoline<R: RustBackend>(
         namespace,
         // See the publisher trampoline.
         runtime_created: false,
+        // See `create_publisher_trampoline`.
+        source_name: crate::written_name::lookup(name, &mut written_buf),
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_service(s, &info, qos_settings) {
@@ -1581,8 +1595,10 @@ unsafe extern "C" fn create_client_trampoline<R: RustBackend>(
     };
     let node_name = unsafe { node_name_of(node) };
     let namespace = unsafe { node_namespace_of(node) };
+    let name = unsafe { cstr_to_str(service_name) };
+    let mut written_buf = [0u8; crate::written_name::LOOKUP_LEN];
     let info = nros_rmw::ServiceInfo {
-        name: unsafe { cstr_to_str(service_name) },
+        name,
         type_name: unsafe { cstr_to_str(type_name) },
         type_hash: unsafe { cstr_to_str(type_hash) },
         domain_id,
@@ -1590,6 +1606,8 @@ unsafe extern "C" fn create_client_trampoline<R: RustBackend>(
         namespace,
         // See the publisher trampoline.
         runtime_created: false,
+        // See `create_publisher_trampoline`.
+        source_name: crate::written_name::lookup(name, &mut written_buf),
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_client(s, &info, qos_settings) {

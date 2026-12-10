@@ -1,0 +1,1 @@
+The entity census of a C or C++ component records a relative or private topic, service or action name as the code wrote it (`chatter`, `~/x`), instead of the name resolved against the node's namespace, which it used to report as absolute. The name on the wire is unchanged.
