@@ -1,0 +1,67 @@
+name: Feature request
+description: Something nano-ros does not do yet, or could do better.
+title: "feature: "
+labels: ["needs-triage", "C-feature"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. A maintainer replies within one working day,
+        adds area and priority labels, and routes it to an owner or a
+        roadmap phase. See CONTRIBUTING.md, "Reporting an issue".
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: The part of nano-ros this is about. Triage maps it to an `A-` label.
+      options:
+        - build (A-build)
+        - cli / codegen (A-cli)
+        - runtime / executor / API (A-runtime)
+        - platform port (A-platform)
+        - Zephyr (A-zephyr)
+        - FreeRTOS (A-freertos)
+        - NuttX (A-nuttx)
+        - ThreadX (A-threadx)
+        - RMW zenoh (A-rmw-zenoh)
+        - RMW XRCE-DDS (A-rmw-xrce)
+        - RMW Cyclone DDS (A-rmw-cyclonedds)
+        - docs / book (A-docs)
+        - testing (A-testing)
+        - CI (A-ci)
+        - release / install (A-release)
+        - not sure
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform and board
+      description: Where you want it, e.g. "NuttX on a Pixhawk 6X", or "any".
+  - type: dropdown
+    id: rmw
+    attributes:
+      label: RMW
+      options:
+        - zenoh
+        - XRCE-DDS
+        - Cyclone DDS
+        - any
+        - not sure
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: The behaviour or API you have in mind. Upstream ROS 2 equivalents help.
+  - type: textarea
+    id: steps
+    attributes:
+      label: How you would try it
+      description: The steps or a short program that would show it working.

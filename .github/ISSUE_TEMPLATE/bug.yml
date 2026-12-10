@@ -1,0 +1,81 @@
+name: Bug report
+description: Something in nano-ros does not work as documented.
+title: "bug: "
+labels: ["needs-triage", "C-bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. A maintainer replies within one working day,
+        adds area and priority labels, and routes the issue to an owner or a
+        roadmap phase. See CONTRIBUTING.md, "Reporting an issue".
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: The part of nano-ros this is about. Triage maps it to an `A-` label.
+      options:
+        - build (A-build)
+        - cli / codegen (A-cli)
+        - runtime / executor / API (A-runtime)
+        - platform port (A-platform)
+        - Zephyr (A-zephyr)
+        - FreeRTOS (A-freertos)
+        - NuttX (A-nuttx)
+        - ThreadX (A-threadx)
+        - RMW zenoh (A-rmw-zenoh)
+        - RMW XRCE-DDS (A-rmw-xrce)
+        - RMW Cyclone DDS (A-rmw-cyclonedds)
+        - docs / book (A-docs)
+        - testing (A-testing)
+        - CI (A-ci)
+        - release / install (A-release)
+        - not sure
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform and board
+      description: The RTOS or host, and the board, e.g. "Zephyr 3.7, native_sim" or "FreeRTOS, mps2-an385 (QEMU)".
+    validations:
+      required: true
+  - type: dropdown
+    id: rmw
+    attributes:
+      label: RMW
+      options:
+        - zenoh
+        - XRCE-DDS
+        - Cyclone DDS
+        - not applicable
+        - not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: nano-ros version
+      description: "`nros --version`, a release tag, or a commit."
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The commands you ran, from a clean checkout or project if you can.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and what happened
+      description: Paste the error or the output that differs. Logs go in a code block.
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: The ROS 2 edition on the other side, a host OS, or what you have already tried.

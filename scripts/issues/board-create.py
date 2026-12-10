@@ -85,11 +85,13 @@ VIEWS = {
     "Release blockers": ("label:R-blocker", "Release", None),
     "Held": ("status:Held", "Parent issue", None),
     "By owner": ("is:open", None, "Owner"),
+    # phase-596 W12: the triage queue, newest first is the UI's default sort.
+    "Untriaged": ("label:needs-triage is:open", None, None),
 }
 
 # GitHub's built-in project workflows D3 relies on: name -> what to set in it.
 WORKFLOWS = {
-    "Auto-add to project": f"repository {REPO}, filter `is:issue label:C-tracking,C-work-item`",
+    "Auto-add to project": f"repository {REPO}, filter `is:issue label:C-tracking,C-work-item,needs-triage`",
     "Item added to project": "set Status to Todo",
     "Item closed": "set Status to Done",
 }
@@ -454,10 +456,10 @@ def self_test() -> int:
     wrong["fields"]["Phase"]["type"] = "TEXT"
     _, _, wrong_probs = plan(wrong)
     checks = [
-        ("no board: create, link, then 3 fields, 5 views with their filters",
+        ("no board: create, link, then 3 fields, 6 views with their filters",
          kinds[:2] == ["create-board", "link-repo"]
-         and kinds.count("create-field") == 3 and kinds.count("create-view") == 5
-         and kinds.count("set-filter") == 5),
+         and kinds.count("create-field") == 3 and kinds.count("create-view") == len(VIEWS) == 6
+         and kinds.count("set-filter") == 6),
         ("no board: the built-in Status gets D3's five options",
          ("set-options", "Status", STATUS) in fresh_acts),
         ("no board: the checklist holds 4 group-bys, 1 sort and 3 workflows",

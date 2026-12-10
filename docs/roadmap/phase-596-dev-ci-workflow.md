@@ -752,3 +752,20 @@ OPEN (still to port).
   mirror, offline like every other filter.
 - **Acceptance:** `just issues --remaining 596` lists phase-596's open items with their Status
   and Owner, with the network down.
+
+### W12 — An issue triage loop for outside contributors
+
+- **Issue:** [#6089](https://github.com/NEWSLabNTU/nano-ros/issues/6089)
+- **Owner:** nros 118 (the tooling); nros 241 manager does the triage itself, from its CI check.
+- Bug and feature issue forms (`.github/ISSUE_TEMPLATE/`) ask for the area, platform and
+  board, RMW and repro steps, and apply `needs-triage`. Blank issues stay allowed:
+  `automation.yml`'s `needs-triage` job (`scripts/ci/issue-needs-triage.py`) labels a new
+  issue with no `A-`/`C-` label whose author has no write access.
+- Board 21 has an "Untriaged" view (`label:needs-triage is:open`), and its Auto-add filter
+  takes `needs-triage` as well as `C-tracking,C-work-item`.
+- `just issues --untriaged` lists the queue from the mirror, with no API call.
+- `CONTRIBUTING.md` "Reporting an issue" promises a first reply within one working day and
+  says what triage does.
+- **Acceptance:** a new issue from a non-maintainer, through either form or blank, carries
+  `needs-triage`, is on board 21 in "Untriaged", and is listed by `just issues --untriaged`;
+  a maintainer's issue with an `A-`/`C-` label is not.
