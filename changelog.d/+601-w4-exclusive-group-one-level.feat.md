@@ -1,0 +1,1 @@
+A build that pins one member of a mutually exclusive callback group to a different dispatch level or core than its siblings is now refused, naming the group and its callbacks: the members of such a group must share one level and one core, or they could run at the same time. Every refusal of the real-time derivation now also states its reason in one line.
