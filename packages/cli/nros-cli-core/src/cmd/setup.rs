@@ -907,6 +907,7 @@ fn run_setup(args: Args) -> Result<()> {
         &[(board.to_string(), args.rmw.clone())],
         &args,
         &sudo_rerun_line(&rerun),
+        None,
     )
 }
 
@@ -914,12 +915,16 @@ fn run_setup(args: Args) -> Result<()> {
 /// `(board, rmw)`'s package set, resolved once, fetched once (phase-517 W4 —
 /// `nros setup` in a workspace installs every image's boards together, the way
 /// `nros setup <board>` installs one).
+///
+/// `ws` is the workspace whose board packages the boards may come from
+/// ([`setup_catalog`]); `None` is the current directory's.
 fn provision_boards(
     index: &SdkIndex,
     index_path: &Path,
     boards: &[(String, Option<String>)],
     args: &Args,
     sudo_rerun: &str,
+    ws: Option<&Path>,
 ) -> Result<()> {
     let mut packages: Vec<&str> = Vec::new();
     for (board, rmw) in boards {
@@ -1033,7 +1038,7 @@ fn provision_boards(
     // phase-517 W10 — and the target each board's images cross-compile for,
     // read off the board descriptors that provision through these keys: the
     // one fact `nros build`'s preflight refuses on, installed here instead.
-    let mut needs = board_rust_needs(&workspace, index, boards);
+    let mut needs = board_rust_needs(&workspace, ws, index, boards);
     // Issue 2326 — the components the index declares for the default toolchain
     // (`[rust.toolchain.<rustup's>].components`), which the bootstrap's
     // `--profile minimal` leaves out: `llvm-tools` is what the book's static
@@ -1087,7 +1092,7 @@ fn provision_boards(
     // bin dirs fold onto its PATH in PLAN order (RFC-0099 D7).
     if !args.dry_run {
         for (b, _) in boards {
-            if let Err(e) = emit_board_cmake_preset(b, &workspace, &bin_dirs) {
+            if let Err(e) = emit_board_cmake_preset(b, &workspace, ws, &bin_dirs) {
                 eprintln!("nros setup: CMakePreset not written for {b}: {e:#}");
             }
         }
@@ -1158,11 +1163,12 @@ fn also_on_the_pinned_build_toolchain(
 
 fn board_rust_needs(
     sdk_root: &Path,
+    ws: Option<&Path>,
     index: &SdkIndex,
     boards: &[(String, Option<String>)],
 ) -> Vec<(Option<String>, crate::builder::preflight::RustNeed)> {
     use crate::orchestration::board_descriptor::Toolchain;
-    let Ok(catalog) = crate::orchestration::board_descriptor::BoardCatalog::load(sdk_root) else {
+    let Ok(Some(catalog)) = setup_catalog(sdk_root, ws) else {
         return Vec::new();
     };
     let is_key = |k: &str| index.board.contains_key(k);
@@ -1254,7 +1260,12 @@ pub(crate) fn missing_prereqs(index: &SdkIndex, keys: &[String]) -> Vec<String> 
 /// Resolve the board's `[board.cmake] toolchain_file` and write
 /// `~/.nros/presets/<board>.json`. Skips boards that have no preset shape (e.g.
 /// Zephyr, which uses `west build`, not `cmake --preset`).
-fn emit_board_cmake_preset(board: &str, workspace: &Path, bin_dirs: &[PathBuf]) -> Result<()> {
+fn emit_board_cmake_preset(
+    board: &str,
+    workspace: &Path,
+    ws: Option<&Path>,
+    bin_dirs: &[PathBuf],
+) -> Result<()> {
     use crate::orchestration::{
         board_descriptor::{BoardCatalog, PlatformKind},
         cmake_preset,
@@ -1267,8 +1278,12 @@ fn emit_board_cmake_preset(board: &str, workspace: &Path, bin_dirs: &[PathBuf]) 
         std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
     let workspace = workspace_abs.as_path();
 
-    let catalog =
-        BoardCatalog::load(workspace).map_err(|e| eyre::eyre!("load board catalog: {e}"))?;
+    let catalog = match setup_catalog(workspace, ws)? {
+        Some(c) => c,
+        None => {
+            BoardCatalog::load(workspace).map_err(|e| eyre::eyre!("load board catalog: {e}"))?
+        }
+    };
     let Some(desc) = catalog.descriptors().iter().find(|d| d.answers_to(board)) else {
         // Not a board descriptor (tool-only setup, alias mismatch) — no preset.
         return Ok(());
@@ -1618,8 +1633,15 @@ fn run_board(args: BoardSetupArgs) -> Result<()> {
     //    which read `[package.metadata.nros.board]` if a Cargo.toml carried one
     //    and fell back to parsing `board.cmake`: two faces of the same facts,
     //    one of which had zero producers in the whole tree.
-    let catalog = crate::orchestration::board_descriptor::BoardCatalog::load(&root)
-        .map_err(|e| eyre::eyre!("load board catalog: {e}"))?;
+    //
+    //    #6094 -- through the catalog `nros build` reads for the workspace the
+    //    current directory is in, so a board package that workspace carries
+    //    resolves here too.
+    let catalog = match setup_catalog(&root, Some(&cwd))? {
+        Some(c) => c,
+        None => crate::orchestration::board_descriptor::BoardCatalog::load(&root)
+            .map_err(|e| eyre::eyre!("load board catalog: {e}"))?,
+    };
     let board = catalog
         .descriptors()
         .iter()
@@ -2260,7 +2282,7 @@ fn ensure_tools_from(board: &str, index_path: Option<PathBuf>) -> Result<Vec<Pat
     // skipped: the board did state its needs, and one of them is wrong.
     let mut board = board.to_string();
     if !index.board.contains_key(&board)
-        && let Ok(catalog) = crate::orchestration::board_descriptor::BoardCatalog::load(&ws)
+        && let Ok(Some(catalog)) = setup_catalog(&ws, None)
         && let Some(key) = adopt_declared_board(&mut index, &catalog, &board)?
     {
         board = key;
@@ -3319,11 +3341,25 @@ pub fn canonical_setup_board(
     sdk_root: Option<&std::path::Path>,
     word: &str,
 ) -> Result<String> {
-    use crate::orchestration::board_descriptor::{BoardCatalog, SetupBoard};
+    canonical_setup_board_in(index, sdk_root, None, word)
+}
+
+/// [`canonical_setup_board`] for the workspace `dir` is in ([`setup_catalog`];
+/// `None` is the current directory's).
+fn canonical_setup_board_in(
+    index: &mut SdkIndex,
+    sdk_root: Option<&std::path::Path>,
+    dir: Option<&std::path::Path>,
+    word: &str,
+) -> Result<String> {
+    use crate::orchestration::board_descriptor::SetupBoard;
     if index.board.contains_key(word) {
         return Ok(word.to_string());
     }
-    let Some(catalog) = sdk_root.and_then(|r| BoardCatalog::load(r).ok()) else {
+    let Some(catalog) = (match sdk_root {
+        Some(r) => setup_catalog(r, dir)?,
+        None => None,
+    }) else {
         return Ok(word.to_string());
     };
     if let Some(key) = adopt_declared_board(index, &catalog, word)? {
@@ -3350,6 +3386,46 @@ pub fn canonical_setup_board(
             known.sort_unstable();
             bail!("nros setup: {why}. Index boards: {}.", known.join(", "))
         }
+    }
+}
+
+/// The board catalog `nros setup` resolves a board against: the one `nros
+/// build` resolves against for the workspace `dir` sits in
+/// ([`crate::cmd::board::catalog_for_dir`]) -- the SDK's boards,
+/// `$NROS_EXTRA_BOARD_PATH`, and the board packages the workspace carries --
+/// so a board a workspace builds on is a board setup can provision (#6094).
+/// `dir` is the workspace `--workspace` names, else the current directory.
+///
+/// `Ok(None)` when the SDK's own catalog does not load (an index outside any
+/// SDK root): callers then pass the word through, as before.
+///
+/// # Errors
+///
+/// A board package in the workspace that does not load, which `nros build`
+/// refuses too: provisioning around it would answer for a board that is not
+/// the one the build reads.
+fn setup_catalog(
+    sdk_root: &Path,
+    dir: Option<&Path>,
+) -> Result<Option<crate::orchestration::board_descriptor::BoardCatalog>> {
+    let here;
+    let dir = match dir {
+        Some(d) => d,
+        None => {
+            here = std::env::current_dir().wrap_err("nros setup: resolve the current directory")?;
+            here.as_path()
+        }
+    };
+    match crate::cmd::image_facts::workspace_root_from(dir) {
+        Some(ws) => crate::cmd::board::workspace_catalog(sdk_root, &ws)
+            .map(Some)
+            .wrap_err_with(|| {
+                format!(
+                    "nros setup: the board packages of the workspace at {}",
+                    ws.display()
+                )
+            }),
+        None => Ok(crate::orchestration::board_descriptor::BoardCatalog::load(sdk_root).ok()),
     }
 }
 
@@ -7344,13 +7420,15 @@ mod probe_kind_tests {
 /// `[image_defaults]`'s (the shape of an owned entry's images, several images
 /// sharing one board) planned nothing, so neither its board's nor the census
 /// host's sources were fetched.
+///
+/// #6094 -- a board with no index row that states `[board.provisioning]
+/// tools` is added to `index` ([`adopt_declared_board`]), as `nros setup
+/// <board>` adds it: a workspace's own board package is usually one.
 fn workspace_boards(
-    index: &SdkIndex,
+    index: &mut SdkIndex,
     packages: &[cargo_nano_ros::provider_scan::WorkspacePackage],
-    sdk_root: Option<&std::path::Path>,
+    catalog: Option<&crate::orchestration::board_descriptor::BoardCatalog>,
 ) -> (Vec<(String, Option<String>)>, Vec<String>) {
-    let catalog =
-        sdk_root.and_then(|r| crate::orchestration::board_descriptor::BoardCatalog::load(r).ok());
     let mut boards: Vec<(String, Option<String>)> = Vec::new();
     let mut problems = Vec::new();
     for pkg in packages {
@@ -7360,7 +7438,7 @@ fn workspace_boards(
         }
         let targets = match nros_system_include::read_to_string(&sys_path)
             .map_err(|e| e.to_string())
-            .and_then(|sys| deploy_targets(&sys, catalog.as_ref()))
+            .and_then(|sys| deploy_targets(&sys, catalog))
         {
             Ok(t) => t,
             Err(why) => {
@@ -7381,9 +7459,14 @@ fn workspace_boards(
             }
             let key = if index.board.contains_key(&word) {
                 Ok(word.clone())
-            } else if let Some(cat) = &catalog {
-                cat.setup_board(&word, &|k| index.board.contains_key(k))
-                    .map(|b| b.key().to_string())
+            } else if let Some(cat) = catalog {
+                match adopt_declared_board(index, cat, &word) {
+                    Ok(Some(k)) => Ok(k),
+                    Ok(None) => cat
+                        .setup_board(&word, &|k| index.board.contains_key(k))
+                        .map(|b| b.key().to_string()),
+                    Err(e) => Err(format!("{e:#}")),
+                }
             } else {
                 Err(format!(
                     "`{word}` is not an index board key and no board catalog was found"
@@ -7438,22 +7521,32 @@ fn run_workspace_install(
     ws: &std::path::Path,
     args: &Args,
 ) -> Result<()> {
+    // Owned: a workspace board that declares its own tools adds an index row
+    // (`workspace_boards`), which every later step reads.
+    let mut index = index.clone();
+    let index = &mut index;
     let root = index_path.parent().map(std::path::Path::to_path_buf);
-    let mut keys = run_workspace_scan(index, ws, root.as_deref())?;
+    // The nano-ros root by `nros build`'s own ladder: the index may be a fetched
+    // copy whose directory holds no SDK.
+    let nano_ros_root = crate::orchestration::nano_ros_root::resolve(None, ws);
+    // #6094 -- the catalog `nros build` resolves this workspace's boards
+    // against, its own board packages included, read once for every step.
+    let catalog = match nano_ros_root.as_deref().or(root.as_deref()) {
+        Some(r) => setup_catalog(r, Some(ws))?,
+        None => None,
+    };
+    let mut keys = run_workspace_scan(index, ws, root.as_deref(), catalog.as_ref())?;
     // phase-517 W4 — every `<depend>` resolves through the ladder `nros build`
     // refuses on, so a name `nros setup` cannot provision stops HERE, before
     // anything is fetched, and not at the first build. One ladder: a second
     // spelling of it is what issue 1509 rules out.
     let found = crate::builder::discover::discover(ws, &[]).map_err(|e| eyre::eyre!("{e}"))?;
-    // The nano-ros root by `nros build`'s own ladder: the index may be a fetched
-    // copy whose directory holds no SDK.
-    let nano_ros_root = crate::orchestration::nano_ros_root::resolve(None, ws);
     crate::cmd::build::check_declared_depends(ws, &[], &found.packages, nano_ros_root.as_deref())
         .map_err(|e| eyre::eyre!("nros setup: {e}"))?;
     if args.check {
         return Ok(());
     }
-    let (boards, problems) = workspace_boards(index, &found.packages, root.as_deref());
+    let (boards, problems) = workspace_boards(index, &found.packages, catalog.as_ref());
     if !problems.is_empty() {
         bail!(
             "nros setup: {} image(s) in {} cannot be provisioned:\n  {}",
@@ -7462,11 +7555,9 @@ fn run_workspace_install(
             problems.join("\n  ")
         );
     }
-    // The SDK root, not the index's directory: under `NROS_INDEX_URL` the
-    // index is a fetched copy beside no board catalog.
     keys.extend(rust_image_prereqs(
         index,
-        nano_ros_root.as_deref(),
+        catalog.as_ref(),
         &boards,
         &found.packages,
     ));
@@ -7488,6 +7579,7 @@ fn run_workspace_install(
             &plan,
             args,
             &sudo_rerun_line(&["--workspace", &ws_arg]),
+            Some(ws),
         )?;
     }
     if boards
@@ -7565,7 +7657,7 @@ fn census_host_plan(
 /// holds a Rust package, so a C-only Zephyr workspace is asked for nothing new.
 fn rust_image_prereqs(
     index: &SdkIndex,
-    sdk_root: Option<&Path>,
+    catalog: Option<&crate::orchestration::board_descriptor::BoardCatalog>,
     boards: &[(String, Option<String>)],
     packages: &[cargo_nano_ros::provider_scan::WorkspacePackage],
 ) -> std::collections::BTreeSet<String> {
@@ -7576,9 +7668,7 @@ fn rust_image_prereqs(
     {
         return out;
     }
-    let Some(catalog) =
-        sdk_root.and_then(|r| crate::orchestration::board_descriptor::BoardCatalog::load(r).ok())
-    else {
+    let Some(catalog) = catalog else {
         return out;
     };
     let is_key = |k: &str| index.board.contains_key(k);
@@ -7687,6 +7777,7 @@ fn run_workspace_scan(
     index: &SdkIndex,
     ws: &std::path::Path,
     repo_root: Option<&std::path::Path>,
+    catalog: Option<&crate::orchestration::board_descriptor::BoardCatalog>,
 ) -> Result<std::collections::BTreeSet<String>> {
     use crate::orchestration::{prereq_resolve as pr, sdk_index::PrereqRole};
 
@@ -7709,8 +7800,6 @@ fn run_workspace_scan(
     let mut deps: BTreeMap<String, usize> = BTreeMap::new();
     // The deploy token is derived from the board through the catalog; without
     // one (no checkout found) the board passes through verbatim.
-    let catalog =
-        repo_root.and_then(|r| crate::orchestration::board_descriptor::BoardCatalog::load(r).ok());
 
     for f in &files {
         let Ok(text) = std::fs::read_to_string(f) else {
@@ -7731,7 +7820,7 @@ fn run_workspace_scan(
             .and_then(|p| nros_system_include::read_to_string(p).ok())
         {
             // A refused file is reported by the install below, which stops on it.
-            for t in deploy_targets(&sys, catalog.as_ref()).unwrap_or_default() {
+            for t in deploy_targets(&sys, catalog).unwrap_or_default() {
                 *targets.entry(t).or_default() += 1;
             }
         }
@@ -8074,10 +8163,12 @@ mod workspace_scan_tests {
             .ancestors()
             .nth(3)
             .expect("repo root");
-        let index = SdkIndex::load(&root.join("nros-sdk-index.toml")).expect("index");
+        let mut index = SdkIndex::load(&root.join("nros-sdk-index.toml")).expect("index");
         let found = crate::builder::discover::discover(&root.join("examples/workspaces/c"), &[])
             .expect("discover");
-        let (boards, problems) = workspace_boards(&index, &found.packages, Some(root));
+        let catalog =
+            crate::orchestration::board_descriptor::BoardCatalog::load(root).expect("catalog");
+        let (boards, problems) = workspace_boards(&mut index, &found.packages, Some(&catalog));
         assert!(problems.is_empty(), "unplannable images: {problems:?}");
         assert!(!boards.is_empty(), "the C workspace declares images");
         for (key, _) in &boards {
@@ -8102,8 +8193,15 @@ mod workspace_scan_tests {
             .nth(3)
             .expect("repo root");
         let index = SdkIndex::load(&root.join("nros-sdk-index.toml")).expect("index");
-        let keys = run_workspace_scan(&index, &root.join("examples/workspaces/c"), Some(root))
-            .expect("scan");
+        let catalog =
+            crate::orchestration::board_descriptor::BoardCatalog::load(root).expect("catalog");
+        let keys = run_workspace_scan(
+            &index,
+            &root.join("examples/workspaces/c"),
+            Some(root),
+            Some(&catalog),
+        )
+        .expect("scan");
         assert!(
             keys.contains("cmake"),
             "an ament_cmake workspace names cmake: {keys:?}"
@@ -8210,7 +8308,7 @@ mod workspace_scan_tests {
             .ancestors()
             .nth(3)
             .expect("repo root");
-        let index = SdkIndex::load(&root.join("nros-sdk-index.toml")).expect("index");
+        let mut index = SdkIndex::load(&root.join("nros-sdk-index.toml")).expect("index");
         let ws = crate::test_support::scratch_dir("setup-3154-owned-test-entry");
         let pkg_xml = |name: &str| {
             format!(
@@ -8240,7 +8338,9 @@ mod workspace_scan_tests {
         .unwrap();
 
         let found = crate::builder::discover::discover(&ws, &[]).expect("discover");
-        let (boards, problems) = workspace_boards(&index, &found.packages, Some(root));
+        let catalog =
+            crate::orchestration::board_descriptor::BoardCatalog::load(root).expect("catalog");
+        let (boards, problems) = workspace_boards(&mut index, &found.packages, Some(&catalog));
         assert!(problems.is_empty(), "unplannable images: {problems:?}");
         assert_eq!(
             boards,
@@ -8792,8 +8892,12 @@ mod zephyr_runtime_setup_tests {
             Some(nightly.clone()),
             "the index and the file name one nightly"
         );
-        let needs =
-            super::board_rust_needs(&root, &index, &[("nucleo-f767zi-zephyr".to_string(), None)]);
+        let needs = super::board_rust_needs(
+            &root,
+            None,
+            &index,
+            &[("nucleo-f767zi-zephyr".to_string(), None)],
+        );
         for n in [
             RustNeed::Component("cargo".into()),
             RustNeed::Component("rust-src".into()),
@@ -8814,8 +8918,12 @@ mod zephyr_runtime_setup_tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let index = super::SdkIndex::load(&root.join("nros-sdk-index.toml")).expect("index");
         let pin = index.rust.toolchain["stable"].channel.clone();
-        let mut needs =
-            super::board_rust_needs(&root, &index, &[("rv-virt-threadx".to_string(), None)]);
+        let mut needs = super::board_rust_needs(
+            &root,
+            None,
+            &index,
+            &[("rv-virt-threadx".to_string(), None)],
+        );
         needs.extend(super::default_toolchain_components(&index));
         let needs = super::also_on_the_pinned_build_toolchain(needs, &index);
         for n in [
@@ -9137,5 +9245,127 @@ mod zephyr_ws_init_tests {
             );
             assert!(root.join(file).is_file(), "{file} is not at the repo root");
         }
+    }
+}
+
+/// #6094 -- a board package the WORKSPACE carries is provisionable by every
+/// `nros setup` road that resolves a board, as it is buildable by `nros build`,
+/// with no `$NROS_EXTRA_BOARD_PATH`.
+#[cfg(test)]
+mod workspace_board_package_tests {
+    use super::{canonical_setup_board_in, setup_catalog, workspace_boards};
+    use crate::orchestration::{board_descriptor::BoardCatalog, sdk_index::SdkIndex};
+    use std::path::{Path, PathBuf};
+
+    fn root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+    }
+
+    fn package_xml(name: &str, export: &str) -> String {
+        format!(
+            "<?xml version=\"1.0\"?>\n<package format=\"3\">\n  <name>{name}</name>\n  \
+             <version>0.0.0</version>\n  <description>t</description>\n  \
+             <maintainer email=\"t@example.com\">t</maintainer>\n  \
+             <license>Apache-2.0</license>\n  <export>\n    \
+             <build_type>nros_cmake</build_type>\n{export}  </export>\n</package>\n"
+        )
+    }
+
+    /// A workspace holding two board packages and a bringup whose images
+    /// name both: `acme-r5f` (no index row; declares its tools) and
+    /// `acme-zephyr` (reaches the `zephyr` index key through its platform).
+    fn workspace() -> tempfile::TempDir {
+        let ws = tempfile::tempdir().unwrap();
+        let src = ws.path().join("src");
+        for (pkg, name, descriptor) in [
+            (
+                "acme_r5f_board",
+                "acme-r5f",
+                "[[board]]\nnames = [\"acme-r5f\"]\nplatform = \"freertos\"\n\
+                 toolchain = \"stable\"\nentry_kind = \"board-run\"\n\n\
+                 [board.provisioning]\ntools = [\"freertos-kernel\"]\n",
+            ),
+            (
+                "acme_zephyr_board",
+                "acme-zephyr",
+                "[[board]]\nnames = [\"acme-zephyr\"]\nplatform = \"zephyr\"\n\
+                 toolchain = \"stable\"\nentry_kind = \"zephyr-staticlib\"\n\
+                 supported_netstacks = []\n\n[board.zephyr]\nwest_board = \"qemu_cortex_m3\"\n",
+            ),
+        ] {
+            let dir = src.join(pkg);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("nros-board.toml"), descriptor).unwrap();
+            std::fs::write(
+                dir.join("package.xml"),
+                package_xml(
+                    pkg,
+                    &format!("    <nano_ros_provides kind=\"board\" name=\"{name}\"/>\n"),
+                ),
+            )
+            .unwrap();
+        }
+        let bringup = src.join("acme_bringup");
+        std::fs::create_dir_all(&bringup).unwrap();
+        std::fs::write(bringup.join("package.xml"), package_xml("acme_bringup", "")).unwrap();
+        std::fs::write(
+            bringup.join("system.toml"),
+            "[system]\nname = \"t\"\nrmw = \"zenoh\"\ndomain_id = 0\n\n\
+             [image.r5f]\nboard = \"acme-r5f\"\n\n[image.z]\nboard = \"acme-zephyr\"\n",
+        )
+        .unwrap();
+        ws
+    }
+
+    #[test]
+    fn setup_board_resolves_a_workspace_board_package() {
+        let ws = workspace();
+        let bringup = ws.path().join("src/acme_bringup");
+        let mut index = SdkIndex::load(&root().join("nros-sdk-index.toml")).expect("index");
+
+        // The SDK's catalog alone does not have them: the case this guards.
+        let sdk = BoardCatalog::load_with_extra(&root(), &[]).expect("catalog");
+        let why = sdk
+            .setup_board("acme-zephyr", &|k| index.board.contains_key(k))
+            .unwrap_err();
+        assert!(why.contains("neither an index board key"), "{why}");
+
+        // From the workspace root and from inside a package alike.
+        for dir in [ws.path(), bringup.as_path()] {
+            let catalog = setup_catalog(&root(), Some(dir))
+                .expect("loads")
+                .expect("a catalog");
+            assert!(
+                catalog
+                    .descriptors()
+                    .iter()
+                    .any(|d| d.answers_to("acme-r5f")),
+                "{}",
+                dir.display()
+            );
+        }
+        let key =
+            canonical_setup_board_in(&mut index, Some(&root()), Some(&bringup), "acme-zephyr")
+                .expect("resolves");
+        assert_eq!(key, "zephyr");
+        let key = canonical_setup_board_in(&mut index, Some(&root()), Some(&bringup), "acme-r5f")
+            .expect("adopted");
+        assert_eq!(key, "acme-r5f");
+        assert_eq!(index.board["acme-r5f"].packages, ["freertos-kernel"]);
+    }
+
+    #[test]
+    fn setup_workspace_plans_a_workspace_board_package() {
+        let ws = workspace();
+        let mut index = SdkIndex::load(&root().join("nros-sdk-index.toml")).expect("index");
+        let catalog = setup_catalog(&root(), Some(ws.path()))
+            .expect("loads")
+            .expect("a catalog");
+        let found = crate::builder::discover::discover(ws.path(), &[]).expect("discover");
+        let (boards, problems) = workspace_boards(&mut index, &found.packages, Some(&catalog));
+        assert!(problems.is_empty(), "unplannable images: {problems:?}");
+        let keys: Vec<&str> = boards.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["acme-r5f", "zephyr"]);
+        assert_eq!(index.board["acme-r5f"].packages, ["freertos-kernel"]);
     }
 }
