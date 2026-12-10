@@ -133,8 +133,13 @@ def migrate_issue_file(text: str, number: int, repo_url: str = REPO_URL) -> str:
     return fm + text[fm_end:]
 
 
-def plan_docs(plan: list[dict], phases: dict[int, int]) -> tuple[dict[str, int], list[str]]:
-    """({doc path: tracking number}, problems)."""
+def plan_docs(plan: list[dict], phases: dict[int, int],
+              root: Path = ROOT) -> tuple[dict[str, int], list[str]]:
+    """({doc path: tracking number}, problems).
+
+    A phase the plan names no doc for is fine when its doc already carries
+    that `**Tracking:** #N` line: migrate-plan skips a mapped doc, so every
+    later sweep sees only the phases it has not mapped yet."""
     docs, problems = {}, []
     by_phase = {}
     for r in plan:
@@ -142,6 +147,9 @@ def plan_docs(plan: list[dict], phases: dict[int, int]) -> tuple[dict[str, int],
             by_phase.setdefault(int(r["phase"]), []).append(r.get("source"))
     for phase, number in sorted(phases.items()):
         srcs = [s for s in by_phase.get(phase, []) if s]
+        if not srcs and any(number in [int(n) for n in TRACKING.findall(d.read_text())]
+                            for d in (root / "docs" / "roadmap").glob(f"phase-{phase}-*.md")):
+            continue
         if not srcs:
             problems.append(f"MIGRATED.jsonl maps phase {phase} to #{number}, and the plan "
                             f"names no doc for it")
@@ -152,7 +160,7 @@ def plan_docs(plan: list[dict], phases: dict[int, int]) -> tuple[dict[str, int],
 
 def run(plan: list[dict], apply: bool, root: Path = ROOT, git_mv=None) -> int:
     issues, phases = read_migrated(root / "docs" / "issues" / "MIGRATED.jsonl")
-    docs, problems = plan_docs(plan, phases)
+    docs, problems = plan_docs(plan, phases, root)
     moves = []
     for r in plan:
         if r.get("kind") != "issue":
@@ -167,6 +175,17 @@ def run(plan: list[dict], apply: bool, root: Path = ROOT, git_mv=None) -> int:
                 problems.append(f"issue {old}: neither {r.get('source')} nor its archived copy exists")
             continue
         moves.append((src, issues[old]))
+    # Every other migrated file still live: one FOLDED into a work item (its
+    # MIGRATED.jsonl line has both `old` and `item`), whose record the plan
+    # holds as a work item, or not at all once its phase doc is mapped. On
+    # 2026-12-10 seven such files (2428, 2543, 2633, 2658, 2693, 2845, 2852)
+    # stayed open in docs/issues/ after their issues existed. MIGRATED.jsonl
+    # is the record, so it decides, not the plan.
+    planned = {src for src, _ in moves}
+    for old, number in sorted(issues.items()):
+        for src in sorted((root / "docs" / "issues").glob(f"{old}-*.md")):
+            if src not in planned:
+                moves.append((src, number))
     rewrites = []
     for rel, number in sorted(docs.items()):
         p = root / rel
@@ -257,11 +276,15 @@ def self_test() -> int:
         (root / "docs/roadmap").mkdir(parents=True)
         (root / f"{_ISS}/0901-x.md").write_text(issue)
         (root / f"{_ISS}/0902-y.md").write_text(issue.replace("0901", "0902"))
+        # Folded into a work item: MIGRATED has `old` AND `item`, and the plan
+        # does not name the file (its phase doc may be mapped already).
+        (root / f"{_ISS}/0903-z.md").write_text(issue.replace("0901", "0903"))
         (root / f"{_MAP}/phase-901-x.md").write_text(doc)
         (root / "docs/issues/MIGRATED.jsonl").write_text(
             '{"old": "0901", "number": 5301, "title": "t"}\n'
             '{"phase": 901, "number": 5302, "title": "T"}\n'
-            '{"phase": 901, "item": "W1", "number": 5303, "title": "w"}\n')
+            '{"phase": 901, "item": "W1", "number": 5303, "title": "w"}\n'
+            '{"phase": 901, "item": "W1a", "old": "0903", "number": 5304, "title": "z"}\n')
         plan = [{"kind": "issue", "old_id": 901, "source": f"{_ISS}/0901-x.md"},
                 {"kind": "issue", "old_id": 902, "source": f"{_ISS}/0902-y.md"},
                 {"kind": "tracking", "phase": 901, "source": f"{_MAP}/phase-901-x.md"}]
@@ -270,13 +293,16 @@ def self_test() -> int:
         old = sys.stdout, sys.stderr
         sys.stdout = sys.stderr = quiet
         try:
+            rc_nodoc = run(plan[:2], False, root, mv)
             rc_dry = run(plan, False, root, mv)
             dry_untouched = (root / f"{_ISS}/0901-x.md").is_file()
             rc1 = run(plan, True, root, mv)
             after1 = (root / f"{_MAP}/phase-901-x.md").read_text()
             rc2 = run(plan, True, root, mv)
             after2 = (root / f"{_MAP}/phase-901-x.md").read_text()
-            rc_nodoc = run(plan[:2], False, root, mv)
+            # Mapped now (the doc carries its Tracking line): a later plan
+            # omits it, as migrate-plan skips a mapped doc, and that is fine.
+            rc_mapped = run(plan[:2], False, root, mv)
         finally:
             sys.stdout, sys.stderr = old
             quiet.close()
@@ -289,7 +315,13 @@ def self_test() -> int:
             ("--apply rewrites the phase doc from the tracking line, not the work item's",
              "**Tracking:** #5302" in after1 and "- **Status:** DONE" not in after1),
             ("a second --apply changes nothing", rc2 == 0 and after2 == after1),
+            ("a file folded into a work item is archived too, from MIGRATED.jsonl alone",
+             (root / f"{_ISS}/archived/0903-z.md").is_file()
+             and "issues/5304" in (root / f"{_ISS}/archived/0903-z.md").read_text()
+             and not (root / f"{_ISS}/0903-z.md").exists()),
             ("a tracking line the plan has no doc for is refused", rc_nodoc == 1),
+            ("a phase whose doc is mapped already is not a problem when the plan omits it",
+             rc_mapped == 0),
         ]
     bad = [n for n, ok in checks if not ok]
     for n, ok in checks:

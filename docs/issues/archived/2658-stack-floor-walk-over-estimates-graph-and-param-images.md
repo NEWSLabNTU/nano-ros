@@ -1,17 +1,18 @@
 ---
 id: 2658
 title: "The stack-floor walk refuses an image that queries the graph or declares a parameter, asking 3-10x the stack it uses"
-status: open
+status: migrated
 type: limitation
 area: build, stack-floor, zephyr
 severity: medium
 found: 2026-11-16
 related: [issue-2360, issue-2202, issue-2402, issue-2784, phase-557, phase-592]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/6013
 ---
 
 **Remaining (2026-12-05):** per-task rooting of the stack-floor walk, moved here from issue 2784.
 
-**Home: [phase-557](../roadmap/phase-557-stack-floor-measured-frames.md).** The
+**Home: [phase-557](../../roadmap/phase-557-stack-floor-measured-frames.md).** The
 walk binds an indirect call to every function its type allows, so a path it
 cannot follow becomes a chain of every candidate. This
 issue is measured evidence for the stack-floor redesign being weighed, from two
@@ -72,7 +73,7 @@ twin measures them in under two minutes each.
 ## Two narrowings, measured before building either (2026-11-20)
 
 Two narrowings were proposed that do not need the parked binding work of
-[issue 2550](archived/2550-stack-walk-order-dependent-under-cycles.md):
+[issue 2550](2550-stack-walk-order-dependent-under-cycles.md):
 
 - **(a) thread entries.** A function whose address is handed to a thread
   spawn runs on its own stack, so drop it as an indirect callee and walk it

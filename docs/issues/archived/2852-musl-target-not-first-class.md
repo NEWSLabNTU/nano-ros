@@ -1,12 +1,13 @@
 ---
 id: 2852
 title: "A musl Linux target is not first-class: no SDK index entry, no toolchain target, no board, and cc-rs's flags break a zig cross compiler"
-status: open
+status: migrated
 type: limitation
 severity: medium
 area: [boards, sdk, toolchain, build]
 related: [phase-589, issue-2844]
 found: 2026-11-23
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/6003
 ---
 
 **Remaining (2026-12-05):** the first-class items still open in the 2026-11-25 progress (nros 175); the cross board landed in 9ac180307e.
@@ -46,7 +47,7 @@ target.
 
 The user ruled the shape: a cross board `linux-aarch64-musl`, a QEMU
 user-mode run kind for the on-host stage
-([RFC-0118 D4b](../design/0118-target-execution-model.md)), and zig as an SDK
+([RFC-0118 D4b](../../design/0118-target-execution-model.md)), and zig as an SDK
 dist. The board landed with:
 
 - the descriptor (`packages/boards/linux-aarch64-musl`), on
