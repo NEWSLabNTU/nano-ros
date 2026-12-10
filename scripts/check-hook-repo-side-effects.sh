@@ -943,6 +943,12 @@ probe_args() {
         # only `git init` is the self-test's, which `--self-test` runs alone
         # (and which asserts it lists no path outside the repo it was given).
         scripts/maint/disk-sweep.py) echo "--self-test" ;;
+        # Phase-596 W7's flake count. Its normal path reads the REAL checkout's
+        # history of .config/flake-quarantine.toml (`git log`, then a `git
+        # show` per commit): 0.19 s on a full clone, but killed at the 120 s
+        # budget on the hosted fast job, where a filtered clone fetches each
+        # commit's tree lazily. Its only `git init` is the self-test's.
+        scripts/test/flake-count.py) echo "--self-test" ;;
         *) echo "" ;;
     esac
 }
