@@ -1,5 +1,14 @@
 # nano-ros Issues
 
+> **Frozen history (phase-596 W11e, 2026-12-10).** Every open issue now lives on
+> GitHub: <https://github.com/NEWSLabNTU/nano-ros/issues>, with work items on
+> project board 21. No issue is open in this directory any more; each file
+> here is archived, and a migrated one carries `status: migrated` and
+> `migrated_to:` with its GitHub issue. `MIGRATED.jsonl` maps every old id to
+> its GitHub number, and `just issues <old id>` still finds it. File a new
+> issue on GitHub (the forms ask for what triage needs), never as a file here.
+> The conventions below describe the files as they were kept until then.
+
 This directory tracks nano-ros bugs, limitations, and tech-debt — one file
 per issue, mirroring the repo's numbered-RFC convention
 (`docs/design/NNNN-*.md`) and the roadmap `archived/` pattern. Each file

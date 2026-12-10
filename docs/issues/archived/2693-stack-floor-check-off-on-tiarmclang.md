@@ -1,12 +1,13 @@
 ---
 id: 2693
 title: "The stack-floor check is OFF for images TI Arm Clang builds"
-status: open
+status: migrated
 type: limitation
 severity: medium
 area: [build, toolchain, stack]
 related: [phase-575, issue-2400, phase-557]
 found: 2026-11-18
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5894
 ---
 
 **Remaining (2026-12-05):** the stack-floor check for images TI Arm Clang builds; it stays off (8421ddb298 restricted the cargo road to GCC).
