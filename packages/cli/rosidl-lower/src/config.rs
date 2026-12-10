@@ -548,8 +548,13 @@ impl CapacityResolver {
     /// app) wins over ancestors (the workspace). Missing files are skipped; an
     /// absent chain yields an empty resolver (built-in defaults).
     pub fn discover(start_dir: &Path, stop_dir: Option<&Path>) -> Result<Self, ConfigError> {
-        // Collect candidate dirs from start upward, then reverse so the
-        // root-most is merged first and the closest file wins.
+        Self::from_files(&Self::discover_files(start_dir, stop_dir))
+    }
+
+    /// The files [`Self::discover`] reads, in merge order (root-most first).
+    /// A record of what generation was configured by hashes exactly these, so
+    /// it cannot cover a different chain from the one generation read.
+    pub fn discover_files(start_dir: &Path, stop_dir: Option<&Path>) -> Vec<PathBuf> {
         let mut dirs: Vec<&Path> = Vec::new();
         let mut cur = Some(start_dir);
         while let Some(dir) = cur {
@@ -559,13 +564,29 @@ impl CapacityResolver {
             }
             cur = dir.parent();
         }
+        dirs.into_iter()
+            .rev()
+            .map(|d| d.join(CODEGEN_CONFIG_FILENAME))
+            .filter(|c| c.is_file())
+            .collect()
+    }
 
+    /// The files [`Self::resolve_for`] reads, in merge order.
+    pub fn resolve_for_files(
+        explicit: Option<&Path>,
+        start_dir: &Path,
+        stop_dir: Option<&Path>,
+    ) -> Vec<PathBuf> {
+        let mut files = Self::discover_files(start_dir, stop_dir);
+        files.extend(explicit.map(Path::to_path_buf));
+        files
+    }
+
+    /// Merge `files` in order, each over the ones before it.
+    pub fn from_files(files: &[PathBuf]) -> Result<Self, ConfigError> {
         let mut resolver = Self::empty();
-        for dir in dirs.into_iter().rev() {
-            let candidate = dir.join(CODEGEN_CONFIG_FILENAME);
-            if candidate.is_file() {
-                resolver = resolver.merged_with(Self::from_file(&candidate)?);
-            }
+        for f in files {
+            resolver = resolver.merged_with(Self::from_file(f)?);
         }
         Ok(resolver)
     }
@@ -578,11 +599,7 @@ impl CapacityResolver {
         start_dir: &Path,
         stop_dir: Option<&Path>,
     ) -> Result<Self, ConfigError> {
-        let mut resolver = Self::discover(start_dir, stop_dir)?;
-        if let Some(path) = explicit {
-            resolver = resolver.merged_with(Self::from_file(path)?);
-        }
-        Ok(resolver)
+        Self::from_files(&Self::resolve_for_files(explicit, start_dir, stop_dir))
     }
 
     /// Merge another config on top of this one; `over` (e.g. the app file) wins
