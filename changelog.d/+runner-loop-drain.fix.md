@@ -1,0 +1,1 @@
+A runner loop can now be stopped without failing a job: `scripts/ci/runner-drain.sh` asks the loop to exit before it registers again, and takes an idle runner off GitHub first, so no job is handed to it in the meantime.
