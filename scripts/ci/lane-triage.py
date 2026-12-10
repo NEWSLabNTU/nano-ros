@@ -67,7 +67,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 WF = ROOT / ".github" / "workflows"
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
-from issue_roles import ROLES  # noqa: E402
+from issue_roles import ROLES, defaults_in  # noqa: E402
 
 
 def _load(name, path):
@@ -304,8 +304,7 @@ def issue_body(lane, job, kind, why, run, attempt, release=True, legs=None, solo
 # A FLAKE (the job's red tests all passed when re-run solo) is labelled C-flake,
 # so phase-596 W7's flakes-per-week count can read it off the issues; a DEFECT,
 # and a verdict red with no solo report, stay C-bug.
-FLAKE_LABEL = (ROLES.flake, "c5def5",
-               "Category: flaky test (failed under load, passed when re-run solo)")
+FLAKE_LABEL_LOOK = ("c5def5", "Category: flaky test (failed under load, passed when re-run solo)")
 
 
 def labels_for(kind, why="", solo=""):
@@ -313,19 +312,19 @@ def labels_for(kind, why="", solo=""):
     if kind == "no-verdict" and not preflight(kind, why):
         return [ROLES.ci, ROLES.infra]
     if kind == "verdict" and solo == "flake":
-        return [ROLES.ci, FLAKE_LABEL[0]]
+        return [ROLES.ci, ROLES.flake]
     return [ROLES.ci, ROLES.bug]
 
 
 def ensure_label(repo, label, dry):
-    """Create FLAKE_LABEL on first use; every other label already exists."""
-    if label != FLAKE_LABEL[0] or dry:
+    """Create the flake label on first use; every other label already exists."""
+    if label != ROLES.flake or dry:
         return
     have = gh(["label", "list", "--repo", repo, "--search", label, "--json", "name",
                "--jq", ".[].name"], dry)
     if label not in have.split():
-        gh(["label", "create", label, "--repo", repo, "--color", FLAKE_LABEL[1],
-            "--description", FLAKE_LABEL[2]], dry, mutate=True)
+        gh(["label", "create", label, "--repo", repo, "--color", FLAKE_LABEL_LOOK[0],
+            "--description", FLAKE_LABEL_LOOK[1]], dry, mutate=True)
 
 
 def gh(args, dry, mutate=False):
@@ -528,6 +527,11 @@ def tree_problems(wf_dir=WF):
 
 
 def self_test():
+    with defaults_in(globals()):
+        return _self_test()
+
+
+def _self_test():
     nv = lambda j: (j, "no-verdict", "Set up Zephyr")  # noqa: E731
     vd = lambda j: (j, "verdict", "just ci tier1 run")  # noqa: E731
     ok = lambda j: (j, "pass", "")  # noqa: E731

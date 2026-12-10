@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import os
 import re
+from contextlib import contextmanager
 import sys
 import tempfile
 from dataclasses import dataclass, fields, replace
@@ -141,6 +142,22 @@ def load(root: Path | None = None, env: dict | None = None) -> Roles:
 
 
 ROLES = load()
+
+
+@contextmanager
+def defaults_in(namespace: dict):
+    """Run a tool's self-test against the DEFAULT roles: `with defaults_in(globals()):`.
+
+    A tool reads `ROLES` from its module globals at call time, and its
+    self-test asserts nano-ros's names, so in a repository with a map the
+    self-test (which runs on the normal path) would fail on that repository's
+    names instead of testing the rules."""
+    saved = namespace["ROLES"]
+    namespace["ROLES"] = Roles()
+    try:
+        yield
+    finally:
+        namespace["ROLES"] = saved
 # The names the first version exported, kept for their importers.
 NO_CLAIM = ROLES.no_claim
 HELD = ROLES.held
@@ -172,7 +189,13 @@ def self_test() -> int:
         except SystemExit:
             missing_env_refused = True
 
+    ns = {"ROLES": mapped}
+    with defaults_in(ns):
+        inside = ns["ROLES"]
+    swapped = inside == d and ns["ROLES"] is mapped
+
     checks = [
+        ("defaults_in runs a self-test on the defaults and restores the map", swapped),
         ("the defaults are nano-ros's labels",
          d.no_claim == ("S-held", "S-parked", "S-deferred", "S-needs-ruling")
          and d.held == d.no_claim + ("S-blocked",) and d.release == r"^R-(nros\d+)$"

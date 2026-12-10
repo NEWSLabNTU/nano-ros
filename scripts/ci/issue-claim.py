@@ -9,7 +9,7 @@ two commands:
                  repository (the comment's `author_association`);
               2. the issue is open;
               3. it has no assignee;
-              4. it carries none of the labels in HOLD_LABELS;
+              4. it carries none of the `no_claim` labels (scripts/lib/issue_roles.py);
               5. no OPEN pull request is linked to it.
             Otherwise it replies naming every reason that failed: which
             assignee, which label, which pull request.
@@ -61,10 +61,8 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-from issue_roles import ROLES  # noqa: E402
+from issue_roles import ROLES, defaults_in  # noqa: E402
 
-# RFC-0149 D3's `no_claim` role (scripts/lib/issue_roles.py, #6210).
-HOLD_LABELS = ROLES.no_claim
 # The comment's `author_association` values that may claim. Anything else,
 # including an absent value, refuses: the rule fails closed.
 CLAIM_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
@@ -151,7 +149,7 @@ def decide(body: str, actor: str, state: dict[str, Any],
                 reasons.append(f"it is already assigned to {_who(assignees)}")
         # GitHub label names are unique case-insensitively.
         have = {x.casefold(): x for x in labels}
-        for lab in HOLD_LABELS:
+        for lab in ROLES.no_claim:
             if lab.casefold() in have:
                 reasons.append(f"it carries the label `{have[lab.casefold()]}`")
         for pr in state.get("linked_prs", []):
@@ -161,7 +159,7 @@ def decide(body: str, actor: str, state: dict[str, Any],
             return {"action": "assign", "login": actor}
         tail = ("A claim needs a repository owner, member or collaborator, an open "
                 "issue, no assignee, none of the labels "
-                + ", ".join(f"`{x}`" for x in HOLD_LABELS)
+                + ", ".join(f"`{x}`" for x in ROLES.no_claim)
                 + ", and no open linked pull request.")
     else:
         if actor in assignees:
@@ -285,6 +283,11 @@ def run(repo: str, issue: int, comment_id: int, body: str, actor: str,
 
 
 def self_test(quiet: bool = False) -> int:
+    with defaults_in(globals()):
+        return _self_test(quiet)
+
+
+def _self_test(quiet: bool = False) -> int:
     fails: list[str] = []
 
     def chk(name: str, ok: bool) -> None:
@@ -358,7 +361,7 @@ def self_test(quiet: bool = False) -> int:
         d["action"] == "refuse" and "already assigned to you" in d.get("reasons", [""])[0])
 
     # Refusal: each hold label, alone. The list is spelled out here rather
-    # than read from HOLD_LABELS, so dropping one from the rule fails a case.
+    # than read from ROLES, so dropping one from the rule fails a case.
     for lab in ("S-held", "S-parked", "S-deferred", "S-needs-ruling"):
         d = decide("/claim", "a", st(labels=["bug", lab]))
         chk(f"label {lab} refuses, naming it",
@@ -472,7 +475,7 @@ def main(argv: list[str]) -> int:
     if self_test(quiet=True):
         return 1
     if a.gate:
-        print(f"issue-claim OK: {len(HOLD_LABELS)} hold labels, commands {', '.join(COMMANDS)}")
+        print(f"issue-claim OK: {len(ROLES.no_claim)} hold labels, commands {', '.join(COMMANDS)}")
         return 0
     if a.decide:
         with open(a.decide, encoding="utf-8") as f:

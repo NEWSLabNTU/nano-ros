@@ -64,12 +64,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 from board_gql import board_gql, board_owner, owner_project, project_of  # noqa: E402
-from issue_roles import ROLES  # noqa: E402
+from issue_roles import ROLES, defaults_in  # noqa: E402
 
 # RFC-0149 D3's `held` role (scripts/lib/issue_roles.py, #6210).
-HOLD = ROLES.held
-# Group 1 is the Release value (`nros14`); the label map may name another pattern.
-RELEASE = re.compile(ROLES.release)
 OWNER_MAX = 64
 
 
@@ -88,7 +85,7 @@ def want(issue: dict) -> dict:
     labels = {x.casefold() for x in issue.get("labels", [])}
     if issue.get("state") == "CLOSED":
         status = "Done"
-    elif any(h.casefold() in labels for h in HOLD):
+    elif any(h.casefold() in labels for h in ROLES.held):
         status = "Held"
     elif issue.get("open_prs"):
         status = "In review"
@@ -96,7 +93,9 @@ def want(issue: dict) -> dict:
         status = "In progress"
     else:
         status = "Todo"
-    rel = sorted((m.group(1) for x in issue.get("labels", []) if (m := RELEASE.match(x))),
+    # Group 1 of the Release pattern is the value (`nros14`).
+    release = re.compile(ROLES.release)
+    rel = sorted((m.group(1) for x in issue.get("labels", []) if (m := release.match(x))),
                  key=release_order)
     return {"Status": status, "Release": rel[-1] if rel else None}
 
@@ -344,6 +343,11 @@ def sweep(repo: str, owner_login: str, number: int) -> int:
 # --------------------------------------------------------------- self-test
 
 def self_test() -> int:
+    with defaults_in(globals()):
+        return _self_test()
+
+
+def _self_test() -> int:
     def st(**kw):
         base = {"state": "OPEN", "labels": [], "assignees": [], "open_prs": 0}
         base.update(kw)
@@ -357,7 +361,7 @@ def self_test() -> int:
          want(st(assignees=["a"], open_prs=1))["Status"] == "In review"),
         ("an unassigned item with an open PR is In review too",
          want(st(open_prs=1))["Status"] == "In review"),
-        # Spelled out rather than read from HOLD, so dropping one fails a case.
+        # Spelled out rather than read from ROLES, so dropping one fails a case.
         ("each held label: Held, whatever else holds",
          all(want(st(labels=[h], assignees=["a"], open_prs=1))["Status"] == "Held"
              for h in ("S-held", "S-parked", "S-deferred", "S-needs-ruling", "S-blocked"))),
