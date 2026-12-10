@@ -45,10 +45,23 @@ of the same system. An agent or maintainer starting work is required to check
 both the claim refs and the issue's assignee, so an assignment genuinely
 protects you from someone landing the same fix while you are working.
 
-The same applies to filing: `just issue-new <slug>` pushes to origin and will
-fail for you. Open a GitHub issue instead and a maintainer will reserve the id.
-This is not bureaucracy — id reservation by "read the highest number and add
-one" has collided seven times in this repo, twice in the same afternoon.
+### Reporting an issue
+
+Bugs and feature requests are GitHub issues. Pick the **Bug report** or
+**Feature request** form: it asks for the area, the platform and board, the
+RMW and the steps to reproduce, which is what a maintainer needs to act on it.
+A blank issue is fine too.
+
+Every new issue from outside the maintainer team is labelled `needs-triage`.
+Within one working day a maintainer:
+
+- replies, asking for anything missing;
+- adds an area (`A-…`), a class (`C-…`) and a priority (`P-…`) label;
+- routes it to an owner or to a roadmap phase, where it shows on the
+  project board; and
+- removes `needs-triage`.
+
+A question about how to do something is welcome as an issue as well.
 
 ## 1. Set up
 
