@@ -5885,8 +5885,10 @@ gate-host-lock:
 # guideline: none -- a self-test of one CI tool's verdict, not a general rule
 # `just ci rebase-replay`: a head whose intermediate commit conflicts with the
 # base is CONFLICT even though a one-step merge of it applies (the control), a
-# clean branch is CLEAN with its count, nothing is left in the repository, and
-# an unknown ref is a setup failure, never a verdict. Throwaway repo, ~1 s.
+# commit already on the base is DUPLICATE where a plain rebase drops it (the
+# control), a clean branch is CLEAN with its count, nothing is left in the
+# repository, and no argument or an unknown ref is a setup failure, never a
+# verdict. Throwaway repo, ~1 s.
 [private]
 queue-rebase-replay:
     @bash tests/queue-rebase-replay-tests.sh

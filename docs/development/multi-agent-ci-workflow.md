@@ -589,9 +589,11 @@ commit by commit, so every commit must apply to the base; a local gate that
 merges the head in one step only needs the final tree to. A branch whose
 intermediate commit conflicts therefore passes the gate and then sits
 unmergeable in the queue (2026-12-10: two pull requests did, each after a full
-gate). Before gating a head, run `just ci rebase-replay <head>`: `CLEAN`, or
-`CONFLICT <commit> <files>`, in which case the gate is not run and the owner
-rebases.
+gate). The queue also ejects a branch carrying a commit that is already on
+the base, where a plain `git rebase` would silently drop it. Before gating a
+head, run `just ci rebase-replay <head>`: `CLEAN`, or `CONFLICT <commit>
+<files>` or `DUPLICATE <commit>`, in which case the gate is not run and the
+owner rebases.
 
 ## Flake quarantine is a prerequisite, not a follow-up
 
