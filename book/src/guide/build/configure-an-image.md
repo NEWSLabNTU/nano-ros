@@ -251,8 +251,9 @@ The floor is the least the image needs, from what it declares. The build
 checks it twice:
 
 - **At link:** `the RAM this image leaves free is below its heap floor of N
-  bytes`. The board has less free RAM than the image needs. Lower the
-  image's statics, or state a heap that fits (below).
+  bytes`. The free RAM is `nros_heap_free_bytes` (hex) in the failed
+  link's `zephyr/zephyr_pre0.map`. Lower the statics, or state a heap
+  below it.
 - **After link:** `the heap is the RAM above this image ... which the heap
   would overwrite`. Something was placed in the RAM above the image, such
   as a `noinit` block. Move it below `_end`, or state a heap.
