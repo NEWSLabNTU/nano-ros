@@ -1,11 +1,12 @@
 ---
 id: 3157
 title: "census-prepass: `wait -n -p` reaped no take once under load, and `set -u` hid the diagnostic"
-status: open
+status: migrated
 type: bug
 severity: low
 area: [build, testing]
 found: 2026-12-08
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/6090
 ---
 ## Seen
 

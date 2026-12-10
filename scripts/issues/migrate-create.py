@@ -180,6 +180,13 @@ def read_done(path: Path) -> dict[str, dict]:
             if ln.strip():
                 d = json.loads(ln)
                 done[line_key(d)] = d
+                # An issue file folded into a work item is done under BOTH
+                # names: once its phase doc is mapped, the planner sees the
+                # file alone and plans it as a plain issue, which would file
+                # it twice (seven did in the 2026-12-10 sweep's dry run) or
+                # rename the work item it was folded into (2633 -> #4012).
+                if "item" in d and "old" in d:
+                    done.setdefault(f"issue {int(d['old']):04d}", d)
     return done
 
 
@@ -978,6 +985,15 @@ def _self_test_work_items() -> list[str]:
         ("an Owner assigns the account, a Done item does not",
          assign_account(plan[1]) and not assign_account(plan[2]) and not assign_account(plan[3])),
     ]
+    # A folded issue file is done as its work item AND as itself, so a later
+    # plan that sees the file alone neither files it again nor renames the item.
+    with tempfile.TemporaryDirectory() as d2:
+        fold = Path(d2) / "m.jsonl"
+        fold.write_text('{"item": "W9", "number": 4012, "old": "2633", "phase": 560, "title": "w"}\n')
+        fdone = read_done(fold)
+        checks.append(("a folded issue file is done under its work item and under its own id",
+                       fdone.get("phase 560 W9", {}).get("number") == 4012
+                       and fdone.get("issue 2633", {}).get("number") == 4012))
     for n, ok in checks:
         if not ok:
             bad.append(n)
