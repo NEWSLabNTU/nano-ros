@@ -1,0 +1,5 @@
+{
+  "key": "rust:NAME_MAX",
+  "verdict": "extension",
+  "why": "the longest callback name the executor trace markers carry, which the trace decoder must agree with to split name chunks; published so both sides read one value. rclrs has no executor trace markers."
+}

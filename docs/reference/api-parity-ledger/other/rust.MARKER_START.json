@@ -1,0 +1,5 @@
+{
+  "key": "rust:MARKER_START",
+  "verdict": "extension",
+  "why": "the executor trace marker id for a callback start, published so the trace decoder reads the id from one place instead of a copied table. rclrs has no executor trace markers."
+}
