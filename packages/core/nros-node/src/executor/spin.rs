@@ -952,7 +952,7 @@ impl<'cfg> SessionSpec<'cfg> {
 /// [`Executor::session_handle`]) must not live inline in its owner. A pointer
 /// into the owner is a child of the owner's reference, so the owner's next
 /// `&mut self` write disables it and every borrower reads through a dead
-/// pointer. So an owning executor's session is `Carved`: written into a slot
+/// pointer. So an owning executor's session is carved (`Ownership::Carved`): written into a slot
 /// of the caller-supplied backing, reached through a raw pointer derived from
 /// the backing, and the owner and its borrowers reach it as equals. `Owned`
 /// (inline) is left only for an owner whose sizing carved no slot, and
@@ -960,18 +960,35 @@ impl<'cfg> SessionSpec<'cfg> {
 // Phase-573 W3 put a shared owned session on the heap under `alloc`; W6
 // (issue 2845) carves it from the backing in every build, and the heap store
 // is gone (user ruling 2026-11-27).
+//
+// Two variants, not three: `Carved` and `Borrowed` are one `Shared` variant
+// with its `Ownership` beside the pointer. Two pointer-carrying variants next
+// to the inline session cost the enum a tag of its own, 8 bytes on every
+// target measured (536 -> 544 on x86_64), and every `Executor` carries one
+// store. One pointer variant keeps the inline session's niche as the tag, so
+// the store is the session's size, as it was before the carve (#5929).
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum SessionStore {
-    /// The owner's session in its backing's slot, written at open and dropped
-    /// in place when the store drops.
-    Carved(core::ptr::NonNull<session::ConcreteSession>),
+    /// Held inline: an owner whose sizing carved no slot. Never shared.
     Owned(session::ConcreteSession),
-    Borrowed(*mut session::ConcreteSession),
+    /// Behind a raw pointer: this executor's own session, in its backing's
+    /// slot (`Ownership::Carved`, written at open and dropped in place when
+    /// the store drops), or another executor's (`Ownership::Borrowed`).
+    Shared(*mut session::ConcreteSession, Ownership),
+}
+
+/// Whose session a [`SessionStore::Shared`] pointer reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ownership {
+    /// This executor's own, in its backing's slot; it drops the session.
+    Carved,
+    /// Another executor's; this one never drops it.
+    Borrowed,
 }
 
 impl SessionStore {
     /// The store for a session this executor owns: written into `slot` when
-    /// its sizing carved one (`Carved`), else held inline and never shared.
+    /// its sizing carved one (`Ownership::Carved`), else held inline and never shared.
     ///
     /// # Safety
     /// `slot`, when `Some`, points at an uninitialised, suitably aligned
@@ -988,8 +1005,7 @@ impl SessionStore {
                 let p = slot.as_ptr() as *mut session::ConcreteSession;
                 // SAFETY: the caller's contract above.
                 unsafe { p.write(session) };
-                // SAFETY: `slot` is non-null.
-                SessionStore::Carved(unsafe { core::ptr::NonNull::new_unchecked(p) })
+                SessionStore::Shared(p, Ownership::Carved)
             }
             None => SessionStore::Owned(session),
         }
@@ -998,15 +1014,14 @@ impl SessionStore {
     /// Whether this executor owns the session (closes it when it drops).
     #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
     pub(crate) fn is_owned(&self) -> bool {
-        !matches!(self, SessionStore::Borrowed(_))
+        !matches!(self, SessionStore::Shared(_, Ownership::Borrowed))
     }
 
     /// The session as a pointer another executor may share, or `None` for a
     /// session held inline (see the type's doc).
     fn shareable_ptr(&mut self) -> Option<*mut session::ConcreteSession> {
         match self {
-            SessionStore::Carved(p) => Some(p.as_ptr()),
-            SessionStore::Borrowed(p) => Some(*p),
+            SessionStore::Shared(p, _) => Some(*p),
             SessionStore::Owned(_) => None,
         }
     }
@@ -1016,10 +1031,10 @@ impl Drop for SessionStore {
     fn drop(&mut self) {
         // Keyed on the variant, never on the sizing: a borrowing executor whose
         // backing happens to carry a slot never wrote it.
-        if let SessionStore::Carved(p) = *self {
+        if let SessionStore::Shared(p, Ownership::Carved) = *self {
             // SAFETY: `owned` wrote the session there and nothing else drops
             // it; borrowers outlive no owner (`session_handle`'s contract).
-            unsafe { core::ptr::drop_in_place(p.as_ptr()) };
+            unsafe { core::ptr::drop_in_place(p) };
         }
     }
 }
@@ -1028,10 +1043,10 @@ impl core::ops::Deref for SessionStore {
     type Target = session::ConcreteSession;
     fn deref(&self) -> &session::ConcreteSession {
         match self {
-            // SAFETY: the slot lives until this store drops.
-            SessionStore::Carved(p) => unsafe { p.as_ref() },
             SessionStore::Owned(s) => s,
-            SessionStore::Borrowed(ptr) => unsafe { &**ptr },
+            // SAFETY: a carved slot lives until this store drops, and a
+            // borrowed session outlives its borrower (`session_handle`).
+            SessionStore::Shared(ptr, _) => unsafe { &**ptr },
         }
     }
 }
@@ -1039,10 +1054,9 @@ impl core::ops::Deref for SessionStore {
 impl core::ops::DerefMut for SessionStore {
     fn deref_mut(&mut self) -> &mut session::ConcreteSession {
         match self {
-            // SAFETY: as `deref`.
-            SessionStore::Carved(p) => unsafe { p.as_mut() },
             SessionStore::Owned(s) => s,
-            SessionStore::Borrowed(ptr) => unsafe { &mut **ptr },
+            // SAFETY: as `deref`.
+            SessionStore::Shared(ptr, _) => unsafe { &mut **ptr },
         }
     }
 }
@@ -3320,7 +3334,10 @@ impl<'s> Executor<'s> {
         sizing: super::storage::ExecutorSizing,
     ) -> Self {
         let slices = unsafe { super::storage::carve(backing, sizing) };
-        Self::assemble(SessionStore::Borrowed(session_ptr), slices)
+        Self::assemble(
+            SessionStore::Shared(session_ptr, Ownership::Borrowed),
+            slices,
+        )
     }
 }
 

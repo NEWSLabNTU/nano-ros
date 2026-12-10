@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = -3
+reason = "SessionStore folds Carved and Borrowed into one Shared variant, so the NonNull construction and the per-variant unsafe arms go (#5929)."
