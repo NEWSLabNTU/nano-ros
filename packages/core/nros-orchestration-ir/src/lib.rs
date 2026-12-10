@@ -651,6 +651,19 @@ pub const BOARD_PATHS: &[(&str, &str, bool)] = &[
         "::nros_board_freertos_posix::FreertosPosix",
         false,
     ),
+    // #6203 — the MPS3-AN536 (Cortex-R52) twin, both of its descriptor names.
+    // Until then the keys were C/C++-only: the board crate implemented none of
+    // the board traits, so a Rust image on it failed in the generated entry.
+    (
+        "mps3-an536-freertos",
+        "::nros_board_mps3_an536_freertos::Mps3An536",
+        false,
+    ),
+    (
+        "an536",
+        "::nros_board_mps3_an536_freertos::Mps3An536",
+        false,
+    ),
     // issue 1759 — `false` although it builds for the HOST triple: the entry is
     // `#![no_std]` + `#![no_main]` (descriptor `entry_kind = "board-run"`), glibc's
     // crt0 calls the C-ABI `main` the macro emits, and nothing links libstd. The

@@ -174,6 +174,11 @@ fn rust_zst_family() -> BTreeMap<&'static str, Option<BoardFamily>> {
             "::nros_board_freertos_posix::FreertosPosix",
             Some(BoardFamily::Freertos),
         ),
+        // #6203 — the MPS3-AN536 Cortex-R52 twin.
+        (
+            "::nros_board_mps3_an536_freertos::Mps3An536",
+            Some(BoardFamily::Freertos),
+        ),
         (
             "::nros_board_threadx_linux::ThreadxLinux",
             Some(BoardFamily::Threadx),
@@ -245,11 +250,9 @@ fn family_keys_without_a_rust_board_are_exactly_these() {
     assert_eq!(
         c_cpp_only,
         BTreeSet::from([
-            "an536",
             // phase-553 W4 -- descriptor aliases of the bare-metal board.
             "bare-metal",
             "baremetal",
-            "mps3-an536-freertos",
             "s32z270",
             "s32z270-freertos",
             // Issue 2632 -- the NXP RTD variant, C/C++ only like its base.

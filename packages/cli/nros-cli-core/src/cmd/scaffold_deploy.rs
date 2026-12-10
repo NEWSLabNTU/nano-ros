@@ -324,12 +324,12 @@ mod component_board_tests {
     #[test]
     fn an_image_board_is_checked_against_each_components_language() {
         let rust = ws_with("Cargo.toml");
-        let e = refuse_components_on_board(&doc(), rust.path(), "mps3-an536-freertos").unwrap_err();
+        let e = refuse_components_on_board(&doc(), rust.path(), "s32z270-freertos").unwrap_err();
         let e = format!("{e:#}");
         assert!(e.contains("talker_node") && e.contains("--lang cpp"), "{e}");
         refuse_components_on_board(&doc(), rust.path(), "linux").unwrap();
         let cpp = ws_with("CMakeLists.txt");
-        refuse_components_on_board(&doc(), cpp.path(), "mps3-an536-freertos").unwrap();
+        refuse_components_on_board(&doc(), cpp.path(), "s32z270-freertos").unwrap();
     }
 }
 

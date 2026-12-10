@@ -1320,8 +1320,8 @@ pub(crate) fn has_rust_entry(
 }
 
 /// Issue 3040 — the mirror of [`refuse_c_family_without_entry`]: a Rust node
-/// needs `nros::main!` to know the board. `mps3-an536-freertos` and
-/// `s32z270-freertos` have only a C/C++ road, yet `nros new --board <b>`
+/// needs `nros::main!` to know the board. `s32z270-freertos` has only a
+/// C/C++ road (as `mps3-an536-freertos` did until #6203), yet `nros new --board <b>`
 /// (Rust by default) wrote a workspace whose first build failed with
 /// `nros::main!: unknown board`. Refused before anything is written, naming
 /// the language that does build there.
@@ -1794,15 +1794,21 @@ mod rust_entry_tests {
             }
         }
         refused.sort();
-        // The two measured on 2026-11-29 (`nros::main!: unknown board`). A
-        // board gaining a Rust entry leaves this list; one losing it joins.
-        for want in ["mps3-an536-freertos", "s32z270-freertos"] {
+        // Measured on 2026-11-29 (`nros::main!: unknown board`). A board
+        // gaining a Rust entry leaves this list (`mps3-an536-freertos`, #6203);
+        // one losing it joins.
+        for want in ["s32z270-freertos"] {
             assert!(
                 refused.iter().any(|r| r == want),
                 "{want} not refused: {refused:?}"
             );
         }
-        for host in ["linux", "mps2-an385-freertos", "zephyr"] {
+        for host in [
+            "linux",
+            "mps2-an385-freertos",
+            "mps3-an536-freertos",
+            "zephyr",
+        ] {
             assert!(!refused.iter().any(|r| r == host), "{host} refused");
         }
     }
