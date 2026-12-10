@@ -29,7 +29,7 @@ use serde_json::Value;
 
 fn temp_root(tag: &str) -> PathBuf {
     let stamp = common::unique_stamp();
-    let dir = std::env::temp_dir().join(format!(
+    let dir = common::scratch_base().join(format!(
         "phase-212-mf17-{tag}-{}-{stamp}",
         std::process::id()
     ));

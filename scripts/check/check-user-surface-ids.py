@@ -2422,7 +2422,8 @@ def rendered_hits(cli: str) -> list[str]:
     # frame around them, both forms.
     # `toolchain list` is pointed at an empty store: the host's real one can
     # hold hundreds of GB, which it sizes, and its entries are not ours.
-    empty_store = tempfile.mkdtemp(prefix="nros-store-")
+    store = tempfile.TemporaryDirectory(prefix="nros-store-")  # removed on return
+    empty_store = store.name
     for verb in (["interface", "list"], ["toolchain", "list", "--root", empty_store]):
         label = "nros " + " ".join(verb[:2])
         check(label, run(cli, verb))

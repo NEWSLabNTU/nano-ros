@@ -233,7 +233,7 @@ remaps = []
 
 fn temp_workspace(name: &str) -> PathBuf {
     let stamp = common::unique_stamp();
-    let dir = std::env::temp_dir().join(format!("{name}-{}-{stamp}", std::process::id()));
+    let dir = common::scratch_base().join(format!("{name}-{}-{stamp}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     dir
 }

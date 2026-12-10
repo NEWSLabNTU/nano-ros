@@ -1,0 +1,30 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-launcher"
+kind = "block"
+from = 0
+delta = 1
+reason = "A test binary's per-process scratch root is removed at process exit through the C library's atexit (one extern declaration and one call per crate); libtest has no teardown hook, and these roots outlived every run that made them."
+
+[[change]]
+crate = "nros-launcher"
+kind = "extern"
+from = 0
+delta = 1
+reason = "A test binary's per-process scratch root is removed at process exit through the C library's atexit (one extern declaration and one call per crate); libtest has no teardown hook, and these roots outlived every run that made them."
+
+[[change]]
+crate = "nros-tests"
+kind = "block"
+from = 47
+delta = 1
+reason = "A test binary's per-process scratch root is removed at process exit through the C library's atexit (one extern declaration and one call per crate); libtest has no teardown hook, and these roots outlived every run that made them."
+
+[[change]]
+crate = "nros-tests"
+kind = "extern"
+from = 0
+delta = 1
+reason = "A test binary's per-process scratch root is removed at process exit through the C library's atexit (one extern declaration and one call per crate); libtest has no teardown hook, and these roots outlived every run that made them."

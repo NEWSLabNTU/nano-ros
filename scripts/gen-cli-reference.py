@@ -101,7 +101,9 @@ def subcommands(help_text: str) -> list[str]:
 class Cli:
     def __init__(self, path: str):
         self.path = path
-        self.tmp = tempfile.mkdtemp(prefix="nros-help-")
+        # Removed when this object is collected (or at exit).
+        self._scratch = tempfile.TemporaryDirectory(prefix="nros-help-")
+        self.tmp = self._scratch.name
 
     def help(self, args: list[str]) -> str:
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.tmp,

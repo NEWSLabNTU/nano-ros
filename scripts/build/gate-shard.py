@@ -30,6 +30,7 @@ Usage:
     gate-shard.py --self-test
 """
 
+import os
 import statistics
 import sys
 
@@ -112,9 +113,11 @@ def self_test():
     assert "a" in first[1] and "extra" not in first[0], first
     # A `#` inside a name is part of it; only a whole line is a comment.
     import tempfile
-    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
-        f.write("# comment\nbuild::x#case 7\n")
-    assert read_weights(f.name) == {"build::x#case": 7}
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "weights.txt")
+        with open(p, "w") as f:
+            f.write("# comment\nbuild::x#case 7\n")
+        assert read_weights(p) == {"build::x#case": 7}
     print("gate-shard: self-test OK")
 
 

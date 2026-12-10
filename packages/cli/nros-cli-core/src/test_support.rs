@@ -43,12 +43,17 @@ use std::{
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// This PROCESS's scratch root. Everything a run creates lives under here, so
-/// a `remove_dir_all` can only ever clear our own tree.
+/// a `remove_dir_all` can only ever clear our own tree. The whole root is
+/// removed when the process exits: keyed on the pid, it otherwise outlived
+/// every run that made it.
 fn scratch_root() -> PathBuf {
-    std::env::var_os("CARGO_TARGET_TMPDIR")
+    let root = std::env::var_os("CARGO_TARGET_TMPDIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join(format!("nros-cli-core-tests-{}", std::process::id()))
+        .join(format!("nros-cli-core-tests-{}", std::process::id()));
+    static REGISTER: std::sync::Once = std::sync::Once::new();
+    REGISTER.call_once(|| nros_launcher::test_support::remove_at_exit(root.clone()));
+    root
 }
 
 /// A unique scratch path that does NOT exist. Nothing is created — for the
@@ -131,7 +136,7 @@ pub fn isolate_model_discovery() {
     use std::sync::Once;
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        let dir = std::env::temp_dir().join(format!("nros-cli-core-outdir-{}", std::process::id()));
+        let dir = scratch_root().join("outdir");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch OUT_DIR");
         // SAFETY: once, before any test body reads the environment; every
