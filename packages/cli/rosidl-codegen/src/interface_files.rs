@@ -103,7 +103,25 @@ fn is_adapter_generated_idl(path: &Path) -> bool {
 pub fn interface_dirs(pkg_dir: &Path) -> io::Result<Vec<(InterfaceKind, PathBuf)>> {
     let mut out = Vec::new();
     let mut visited = BTreeSet::new();
-    walk(pkg_dir, true, &mut visited, &mut out)?;
+    if pkg_dir.join("package.xml").is_file() {
+        walk(pkg_dir, true, &mut visited, &mut out)?;
+    } else {
+        // Not a package (no `package.xml`): only the flat layout, never a
+        // walk. Index loaders hand this every CHILD of a search root, and a
+        // walk below a non-package child (a checkout's `third-party/`,
+        // `build/`) visited 25,000 directories for `nros interface list`
+        // (#6218). An installed share dir and a source package both carry
+        // `package.xml`, so both still get the group-folder walk.
+        if !pkg_dir.is_dir() {
+            return Ok(out);
+        }
+        for kind in ["msg", "srv", "action"] {
+            let sub = pkg_dir.join(kind);
+            if sub.is_dir() {
+                walk(&sub, false, &mut visited, &mut out)?;
+            }
+        }
+    }
     out.sort_by(|a, b| a.1.cmp(&b.1));
     Ok(out)
 }
@@ -278,6 +296,7 @@ mod tests {
     #[test]
     fn a_group_folder_is_read_and_the_real_path_kept() {
         let d = tempfile::tempdir().unwrap();
+        write(&d.path().join("package.xml"), "<package/>");
         let foo = d.path().join("system/msg/Foo.msg");
         write(&foo, "uint8 state\n");
         write(&d.path().join("operation/srv/Bar.srv"), "---\n");
@@ -301,9 +320,27 @@ mod tests {
         assert!(!has_interface_files(d.path()));
     }
 
+    /// #6218 -- a directory with no `package.xml` is read flat only. Index
+    /// loaders hand every child of a search root to this helper, and a walk
+    /// below a non-package child (a checkout's `third-party/`) visited 25,000
+    /// directories for `nros interface list`.
+    #[test]
+    fn a_non_package_directory_is_read_flat_and_never_walked() {
+        let d = tempfile::tempdir().unwrap();
+        write(&d.path().join("msg/Flat.msg"), "uint8 a\n");
+        write(&d.path().join("deep/tree/msg/Hidden.msg"), "uint8 b\n");
+        let names: Vec<String> = interface_files(d.path())
+            .unwrap()
+            .into_iter()
+            .map(|f| f.name)
+            .collect();
+        assert_eq!(names, vec!["Flat".to_string()]);
+    }
+
     #[test]
     fn a_name_defined_twice_is_refused_naming_both() {
         let d = tempfile::tempdir().unwrap();
+        write(&d.path().join("package.xml"), "<package/>");
         write(&d.path().join("a/msg/Foo.msg"), "uint8 a\n");
         write(&d.path().join("b/msg/Foo.msg"), "uint8 b\n");
         let err = interface_files(d.path()).unwrap_err().to_string();

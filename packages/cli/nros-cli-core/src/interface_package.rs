@@ -72,6 +72,7 @@ mod tests {
         let d = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir_all(d.path().join("system/msg")).expect("mkdir");
         std::fs::write(d.path().join("system/msg/Foo.msg"), "uint8 state\n").expect("write");
+        std::fs::write(d.path().join("package.xml"), "<package format=\"3\"/>").expect("write");
         assert!(is_interface_package(d.path(), "<package format=\"3\"/>"));
     }
 
