@@ -156,7 +156,7 @@ static inline bool nros_test_domain_busy(uint32_t domain) {
 /// have bound nothing yet when each probes the other's choice, so stepping
 /// alone lets them converge (measured in the Rust assigner: two slots, one
 /// domain). An exclusive non-blocking `flock` on
-/// `${TMPDIR:-/tmp}/nros-test-domain-claims/<d>.lock` — the SAME files the Rust
+/// `${NROS_HOST_TMPDIR:-${TMPDIR:-/tmp}}/nros-test-domain-claims/<d>.lock` — the SAME files the Rust
 /// and shell assigners lock — breaks the tie. The descriptor is deliberately
 /// never closed: the claim lasts as long as the process can be on the bus, and
 /// the kernel drops it on exit however the process ends.
@@ -164,7 +164,12 @@ static inline bool nros_test_domain_busy(uint32_t domain) {
 /// Answers "claimed" when no claim can be MADE (no writable temp dir): what
 /// cannot be seen must not be invented, the probe's own rule.
 static inline bool nros_test_domain_claim(uint32_t domain) {
-    const char *tmp = std::getenv("TMPDIR");
+    // NROS_HOST_TMPDIR first: a gate's private TMPDIR is not shared with
+    // the other processes the claim must be visible to.
+    const char *tmp = std::getenv("NROS_HOST_TMPDIR");
+    if (tmp == nullptr || *tmp == '\0') {
+        tmp = std::getenv("TMPDIR");
+    }
     if (tmp == nullptr || *tmp == '\0') {
         tmp = "/tmp";
     }

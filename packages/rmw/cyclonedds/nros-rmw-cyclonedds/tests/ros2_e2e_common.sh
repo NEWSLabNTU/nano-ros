@@ -167,7 +167,7 @@ nros_ros2_wait_up() {
 # bound nothing yet when each probes the other's choice, so stepping alone lets
 # them converge: the Rust assigner measured it, slots 0 and 1 both landing on 9.
 # A candidate is returned only once this shell holds an exclusive `flock` on
-# `${TMPDIR:-/tmp}/nros-test-domain-claims/<d>.lock` -- the SAME files the Rust
+# `${NROS_HOST_TMPDIR:-${TMPDIR:-/tmp}}/nros-test-domain-claims/<d>.lock` -- the SAME files the Rust
 # (`nros_tests::unique_ros_domain_id`) and C++ (`nros_test_domain()`) assigners
 # lock, so a claim in one language is seen by all three. The descriptor stays
 # open in this shell (and is inherited by what it starts) until the script
@@ -176,7 +176,9 @@ nros_ros2_wait_up() {
 # Answers "claimed" when no claim can be MADE (no `flock(1)`, no writable temp
 # dir): what cannot be seen must not be invented, the probes' own rule.
 nros_claim_domain() {
-    local domain="$1" dir="${TMPDIR:-/tmp}/nros-test-domain-claims" fd
+    # NROS_HOST_TMPDIR first: a gate's private TMPDIR is not shared with
+    # the other processes the claim must be visible to.
+    local domain="$1" dir="${NROS_HOST_TMPDIR:-${TMPDIR:-/tmp}}/nros-test-domain-claims" fd
     command -v flock >/dev/null 2>&1 || return 0
     mkdir -p "$dir" 2>/dev/null || return 0
     exec {fd}>>"$dir/$domain.lock" || return 0

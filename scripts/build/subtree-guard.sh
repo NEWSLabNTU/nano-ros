@@ -85,7 +85,7 @@ _nros_guard_tree_key() {
 # which is a thing it legitimately wants to do.
 _nros_guard_lock_path() {
     local name="$1" root tree
-    root="${NROS_GUARD_LOCK_DIR:-${TMPDIR:-/tmp}/nros-build-guards}"
+    root="${NROS_GUARD_LOCK_DIR:-${NROS_HOST_TMPDIR:-${TMPDIR:-/tmp}}/nros-build-guards}"
     tree="$(_nros_guard_tree_key "$(_nros_guard_tree_root)")"
     mkdir -p "$root/$tree" 2>/dev/null || true
     printf '%s/%s/%s.pgid\n' "$root" "$tree" "$name"
