@@ -46,6 +46,12 @@ struct Nested {
     fingerprint_corpus::msg::Shapes one = {};
     rclcpp::FixedSequence<fingerprint_corpus::msg::Shapes, 64> many = {};
 
+    // rosidl's member type aliases (`Msg::_<field>_type`), which ported code
+    // names directly (#5497). `decltype` of the member, so the alias is the
+    // exact storage type this header declares, fixed arrays included.
+    using _one_type = decltype(one);
+    using _many_type = decltype(many);
+
     // rosidl's field-wise equality (phase-488).
     bool operator==(const Nested& other) const {
         return true

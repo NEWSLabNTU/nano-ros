@@ -1466,6 +1466,44 @@ mod tests {
         );
     }
 
+    /// #5497 — rosidl's `Msg::_<field>_type` member aliases, which ported
+    /// rclcpp code names directly.
+    #[test]
+    fn test_cpp_field_type_aliases() {
+        let msg = parse_message("uint8 behavior\nint32[3] xs\nstring label\n").unwrap();
+        let pkg = generate_cpp_message_package(
+            "my_msgs",
+            "MrmState",
+            &msg,
+            "h",
+            &crate::config::CapacityResolver::empty(),
+        )
+        .unwrap();
+        for field in ["behavior", "xs", "label"] {
+            let alias = format!("using _{field}_type = decltype({field});");
+            assert!(pkg.header.contains(&alias), "no {alias}:\n{}", pkg.header);
+        }
+        let srv = rosidl_parser::parse_service("int64 a\n---\nint64 sum\n").unwrap();
+        let svc = generate_cpp_service_package(
+            "my_msgs",
+            "AddTwo",
+            &srv,
+            "h",
+            &crate::config::CapacityResolver::empty(),
+        )
+        .unwrap();
+        assert!(
+            svc.header.contains("using _a_type = decltype(a);"),
+            "{}",
+            svc.header
+        );
+        assert!(
+            svc.header.contains("using _sum_type = decltype(sum);"),
+            "{}",
+            svc.header
+        );
+    }
+
     #[test]
     fn test_cpp_heap_string() {
         // RFC-0033 mode = "heap" on a string → rclcpp::HeapString + nros_cpp_heap_str_t FFI repr.
