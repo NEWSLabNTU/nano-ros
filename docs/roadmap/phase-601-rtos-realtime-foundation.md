@@ -175,6 +175,20 @@ The owners are the manager's assignment of 2026-12-10.
   on a shared medium.
 - **Acceptance:** filed on ros-launch-manifest, outcome recorded here.
 
+### W15 — The endpoint inventory
+
+- **Tracking:** [#6173](https://github.com/NEWSLabNTU/nano-ros/issues/6173). Owners: the manager's assignment.
+- RFC-0150 section 3.1, "S1 input: the endpoint inventory", ruled 2026-12-10. The contract declares a finite
+  inventory per node instance, with `created: deferred` for endpoints created after the first spin, `count`, and
+  `one_of` for a run-time choice from a finite set; unbounded names and counts are refused.
+- [#6169](https://github.com/NEWSLabNTU/nano-ros/issues/6169) contract keys, proposed to ros-launch-manifest; [#6170](https://github.com/NEWSLabNTU/nano-ros/issues/6170) the build-time join in both directions,
+  resolved per node instance (S1.R11 to S1.R14); [#6171](https://github.com/NEWSLabNTU/nano-ros/issues/6171) the run-time refusal and the first-spin seal, with
+  deadline, liveliness and lifespan checked too (S1.R16, S1.R17); [#6172](https://github.com/NEWSLabNTU/nano-ros/issues/6172) callbacks for deferred, counted and
+  one-of endpoints (S1.R15).
+- **Acceptance:** an image whose contract declares endpoints builds only when the probe's rows and the inventory
+  agree in both directions, and on the target every registration outside the inventory, and every missing init
+  endpoint at the first spin, fails with a named error.
+
 ## Designed options and deferred work
 
 RFC-0150 9.16 designs three options that cost an executor mechanism. None is a work item: each becomes one when
