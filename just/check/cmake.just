@@ -890,6 +890,40 @@ zephyr-kconfig-stamp:
     fi
     ./tests/zephyr-kconfig-stamp-tests.sh
 
+# guideline: GL-0121
+# #6107 -- a board package's Kconfig fragments merge AHEAD of the
+# application's conf files (`zephyr/cmake/nros_board_conf_first.cmake` takes
+# Zephyr's `pre_dt_board` step), so the application overrides its board. As
+# EXTRA_CONF_FILE entries they merged after it and won: an application's
+# `MAIN_STACK_SIZE=16384` built with the board's 131072. Buildless (`cmake -P`):
+# the merge, the board's own `pre_dt_board.cmake` still chained, and the two
+# fail-closed refusals. The real-Zephyr half is `zephyr-board-conf-order`.
+board-conf-first:
+    @./tests/board-conf-first-cmake-tests.sh
+
+# guideline: GL-0121
+# #6107 -- the merged `.config` of a real Zephyr configure (hello-world,
+# native_sim) where the application's `boards/<board>.conf` and a board
+# package's `prj.conf` set the same symbols: the application's value lands, a
+# board-only symbol still lands, an image fragment beats both, a re-configure
+# keeps it, and a control with the board file as an EXTRA_CONF_FILE entry
+# reproduces the defect. `NROS_ZEPHYR_VERSION` picks the line (default 3.7).
+[group('needs:zephyr')]
+[metadata("tier", "exempt", "runs real Zephyr configures (~1 min) and needs a provisioned Zephyr workspace; nightly.yml's dual-line Zephyr job runs it on 3.7 and 4.4")]
+zephyr-board-conf-order:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # The test's own answer (the shared resolver), so the skip below asks
+    # about the same workspace the test would use.
+    _ws="$(./tests/zephyr-board-conf-order-tests.sh --print-workspace)"
+    if [ ! -d "$_ws/zephyr" ] || ! command -v ninja >/dev/null 2>&1; then
+        # shellcheck source=scripts/build/check-skip.sh
+        source scripts/build/check-skip.sh
+        nros_check_skip zephyr-board-conf-order "no Zephyr workspace at $_ws (or no ninja)"
+        exit 0
+    fi
+    ./tests/zephyr-board-conf-order-tests.sh
+
 # Root-workspace rustfmt. `check-example-fmt` and `check-cli-fmt` already sit in
 # the fast tier; the ROOT workspace's `fmt --check` was the one left in the build
 # tier, so an unformatted file you just wrote survived `check-fast` — which is

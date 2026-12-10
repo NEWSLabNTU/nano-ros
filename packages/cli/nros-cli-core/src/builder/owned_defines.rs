@@ -64,6 +64,10 @@ pub const OWNED: &[OwnedDefine] = &[
     exact("EXTRA_DTC_OVERLAY_FILE", "the image's devicetree overlays"),
     exact("FILE_SUFFIX", "the west road's build-type suffix"),
     exact(
+        "NROS_BOARD_CONF_FILE",
+        "the board package's conf files, merged ahead of the application's",
+    ),
+    exact(
         "NROS_BOARD_HEAP_BUDGET_BYTES",
         "the board heap, resolved at stage 4",
     ),
@@ -499,6 +503,7 @@ mod tests {
             &crate::builder::zephyr::ZephyrOverlays {
                 application_config_dir: Some(p.into()),
                 extra_conf_file: vec![p.into()],
+                board_conf_file: vec![p.into()],
                 extra_dtc_overlay_file: vec![p.into()],
                 build_type: Some("debug".into()),
                 ..Default::default()

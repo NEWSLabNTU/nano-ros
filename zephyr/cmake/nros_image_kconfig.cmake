@@ -622,6 +622,13 @@ function(nros_image_kconfig_hook)
     endif()
 
     _nros_image_kconfig_merge_snippets("${_board_snippets}" "${_image}")
+    # #6107 -- the board package's conf files go AHEAD of the
+    # application's CONF_FILE (the module's `pre_dt_board` step,
+    # nros_board_conf_first.cmake), never into EXTRA_CONF_FILE, where they
+    # merged after the leaf's own `prj.conf` / `boards/<board>.conf` and won.
+    if(NOT _board_conf STREQUAL "")
+        set(NROS_BOARD_CONF_FILE "${_board_conf}" PARENT_SCOPE)
+    endif()
     _nros_image_kconfig_merge_overlays("${_board_overlays}" "${_image}")
 
     _nros_image_kconfig_named_confs(_named)
@@ -630,7 +637,7 @@ function(nros_image_kconfig_hook)
     # and where the value belongs. The files the build names, the image's own
     # `os_config`, and Zephyr's default `prj.conf` when no CONF_FILE is given; a
     # board fragment or a snippet still meets Kconfig's error as the backstop.
-    set(_scan ${_named} ${_user} ${_image_conf})
+    set(_scan ${_named} ${_user} ${_board_conf} ${_image_conf})
     if(NOT DEFINED CACHE{CONF_FILE} AND NOT DEFINED CONF_FILE)
         if(DEFINED APPLICATION_CONFIG_DIR AND NOT APPLICATION_CONFIG_DIR STREQUAL "")
             list(APPEND _scan "${APPLICATION_CONFIG_DIR}/prj.conf")
@@ -921,6 +928,7 @@ function(_nros_image_kconfig_leaf_rows _out _dir _image _west_board)
     set(_envcfg "")
     set(_keys "")
     set(_image_conf "")
+    set(_board_conf "")
     set(_board_snippets "")
     set(_board_overlays "")
     set(_ros_edition "")
@@ -940,6 +948,10 @@ function(_nros_image_kconfig_leaf_rows _out _dir _image _west_board)
             set(_envcfg "${CMAKE_MATCH_1}")
         elseif(_l MATCHES "^NROS_LEAF_CONF=(.*)$")
             set(_image_conf "${CMAKE_MATCH_1}")
+        elseif(_l MATCHES "^NROS_LEAF_BOARD_CONF=(.*)$")
+            # #6107 -- the board package's own fragments, merged ahead of
+            # the application's CONF_FILE (nros_board_conf_first.cmake).
+            set(_board_conf "${CMAKE_MATCH_1}")
         elseif(_l MATCHES "^NROS_LEAF_SNIPPET=(.*)$")
             set(_board_snippets "${CMAKE_MATCH_1}")
         elseif(_l MATCHES "^NROS_LEAF_DTC_OVERLAY=(.*)$")
@@ -978,17 +990,25 @@ function(_nros_image_kconfig_leaf_rows _out _dir _image _west_board)
     # checked each one exists; a fragment of a path here means the list was
     # mangled on the way, and a mangled list is a conf file silently missing
     # from the image.
-    foreach(_c IN LISTS _image_conf)
-        if(NOT IS_ABSOLUTE "${_c}" OR NOT EXISTS "${_c}" OR IS_DIRECTORY "${_c}")
-            message(FATAL_ERROR
-                "nano-ros: ${_dir}/system.toml [image.${_image}]: NROS_LEAF_CONF names "
-                "`${_c}`, which is not an existing conf file (full value: ${_image_conf}). "
-                "Correct the name, or create the file.")
+    foreach(_row IN ITEMS NROS_LEAF_CONF NROS_LEAF_BOARD_CONF)
+        if(_row STREQUAL "NROS_LEAF_CONF")
+            set(_list "${_image_conf}")
+        else()
+            set(_list "${_board_conf}")
         endif()
+        foreach(_c IN LISTS _list)
+            if(NOT IS_ABSOLUTE "${_c}" OR NOT EXISTS "${_c}" OR IS_DIRECTORY "${_c}")
+                message(FATAL_ERROR
+                    "nano-ros: ${_dir}/system.toml [image.${_image}]: ${_row} names "
+                    "`${_c}`, which is not an existing conf file (full value: ${_list}). "
+                    "Correct the name, or create the file.")
+            endif()
+        endforeach()
     endforeach()
     set(_kconfig "${_kconfig}" PARENT_SCOPE)
     set(_envcfg "${_envcfg}" PARENT_SCOPE)
     set(_image_conf "${_image_conf}" PARENT_SCOPE)
+    set(_board_conf "${_board_conf}" PARENT_SCOPE)
     set(_board_snippets "${_board_snippets}" PARENT_SCOPE)
     set(_board_overlays "${_board_overlays}" PARENT_SCOPE)
     set(_ros_edition "${_ros_edition}" PARENT_SCOPE)

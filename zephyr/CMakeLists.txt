@@ -20,6 +20,11 @@
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/nros_discovered_config.cmake)
 nros_discovered_config_post()
 
+# #6107 -- the board package's conf files reached CONF_FILE ahead of the
+# application's (`modules/modules.cmake` installed the step), or stop here.
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/nros_board_conf_first.cmake)
+nros_board_conf_first_check()
+
 # phase-484 W8 — refuse a retired `NANO_ROS_*` name the application set.
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/NanoRosRetiredNames.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/NanoRosArtifactLayout.cmake)  # issue 1852

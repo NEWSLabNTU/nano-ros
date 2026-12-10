@@ -187,11 +187,10 @@ board = "fvp-aemv8r-smp"
 # configure (phase-477; unseen since 2026-08-30 because the FVP lanes skipped
 # as "license-gated").
 rmw = "cyclonedds"
-# `prj.conf` is listed although Zephyr already reads it as CONF_FILE: CONF_FILE
-# merges BEFORE the board package's fragments, and this one's `CONFIG_RUST=n`
-# must land AFTER the board's `CONFIG_RUST=y`. The hand-written application
-# re-appended it for the same reason.
-os_config = ["prj.conf", "prj-cyclonedds.conf"]
+# `prj.conf` is not listed: Zephyr reads it as CONF_FILE, which merges after
+# the board package's fragments, so its `CONFIG_RUST=n` beats the board's
+# `CONFIG_RUST=y`.
+os_config = ["prj-cyclonedds.conf"]
 
 [image.linux]
 board = "linux"

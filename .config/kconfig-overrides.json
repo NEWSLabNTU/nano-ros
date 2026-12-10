@@ -42,18 +42,8 @@
       "symbol": "CONFIG_NET_LOG"
     },
     {
-      "beaten_by": "packages/boards/nros-board-nucleo-f767zi-zephyr/prj.conf",
-      "dead_in": "examples/zephyr/c/talker/src/nros_zephyr_talker_c_bringup/boards/nucleo_f767zi/prj.conf",
-      "dead_value": "y",
-      "live_value": "n",
-      "rows": [
-        "build-nucleo-f767zi-c-talker-serial"
-      ],
-      "symbol": "CONFIG_NETWORKING"
-    },
-    {
       "beaten_by": "cmake/zephyr/mps2-an385-serial.conf",
-      "dead_in": "packages/boards/nros-board-mps2-an385-zephyr/prj.conf",
+      "dead_in": "examples/zephyr/rust/talker/src/zephyr_talker_node_bringup/boards/mps2_an385/prj.conf",
       "dead_value": "y",
       "live_value": "n",
       "rows": [

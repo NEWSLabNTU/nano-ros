@@ -7,6 +7,8 @@ source: []
 gate:
 - kconfig-overridden-values
 - nsos-single-source
+- board-conf-first
+- zephyr-board-conf-order
 nets: []
 incidents:
 - 876
@@ -29,6 +31,12 @@ Zephyr merges fragments last-wins, so a leaf value a later fragment also
 sets is dead (issue 0876). Whether a leaf's `boards/` file merges at all depends
 on the road: only when `CONF_FILE` is unset. A fix in the wrong file changes
 nothing.
+
+The order on every road is: the board package's `prj.conf` and
+`boards/<board>.conf` first, then the application's `prj.conf` and its
+`boards/<board>.conf`, then the image's `os_config` fragments. So the
+application overrides its board, and an image fragment overrides both
+(#6107: the board package used to merge after the application and win).
 
 ## How to apply
 

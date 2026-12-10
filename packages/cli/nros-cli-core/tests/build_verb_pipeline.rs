@@ -629,12 +629,19 @@ fn a_generated_west_application_gets_the_board_packages_files() {
         line.find(&needle.display().to_string())
             .unwrap_or_else(|| panic!("{} missing from: {line}", needle.display()))
     };
+    // #6107 -- the board package's files ride NROS_BOARD_CONF_FILE (the
+    // module merges them AHEAD of the application's CONF_FILE, so the
+    // bringup's `prj.conf` overrides its board); the image's own fragment is
+    // the extra, which overrides both.
     let base = pos(&board_dir.join("prj.conf"));
     let per_board = pos(&board_dir.join("boards/fvp_baser_aemv8r_fvp_aemv8r_aarch64_smp.conf"));
     let image_conf = pos(&bd.join("prj-image.conf"));
+    let board_arg = pos(Path::new("-DNROS_BOARD_CONF_FILE="));
+    let extra_arg = pos(Path::new("-DEXTRA_CONF_FILE="));
     assert!(
-        line.contains("-DEXTRA_CONF_FILE=") && base < per_board && per_board < image_conf,
-        "board base, then per-board, then the image's own fragment: {line}"
+        board_arg < base && base < per_board && per_board < extra_arg && extra_arg < image_conf,
+        "the board's base and per-board files on NROS_BOARD_CONF_FILE, the image's own \
+         fragment on EXTRA_CONF_FILE: {line}"
     );
     assert!(
         line.contains(&format!(

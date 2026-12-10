@@ -190,24 +190,27 @@ def image_conf_files(bringup, image, west_board, board_dir):
     The same composition `cmd/build.rs` hands Zephyr, minus the generated
     image rendering (merged last, and owned by nobody to edit):
 
-    1. the bringup's per-board `prj.conf` — `<bringup>/boards/<west board>/`
+    1. the board package's own `prj.conf` and `boards/<flat>.conf`
+       (`board_projection::board_files`), passed as `NROS_BOARD_CONF_FILE`,
+       which the nano-ros module merges AHEAD of the application's CONF_FILE
+       (#6107, `zephyr/cmake/nros_board_conf_first.cmake`);
+    2. the bringup's per-board `prj.conf` -- `<bringup>/boards/<west board>/`
        is `APPLICATION_CONFIG_DIR` (`builder::zephyr::resolve_in`), so its
-       `prj.conf` is Zephyr's CONF_FILE and merges before every extra;
-    2. the board package's own `prj.conf` and `boards/<flat>.conf`
-       (`board_projection::board_files`), ahead of the image's fragments;
+       `prj.conf` is Zephyr's CONF_FILE: it overrides the board package;
     3. the image's `os_config` fragments, each looked up in the per-board
-       directory, then the bringup (`resolve_fragment`).
+       directory, then the bringup (`resolve_fragment`) -- EXTRA_CONF_FILE,
+       merged last.
     """
     config_dir = os.path.join(bringup, "boards", west_board.replace("/", "_"))
     files = []
-    base = os.path.join(config_dir, "prj.conf")
-    if not os.path.isdir(config_dir):
-        base = os.path.join(bringup, "prj.conf")
-    files.append(base)
     if board_dir:
         flat = re.sub(r"[/@.]", "_", west_board)
         files.append(os.path.join(board_dir, "prj.conf"))
         files.append(os.path.join(board_dir, "boards", f"{flat}.conf"))
+    base = os.path.join(config_dir, "prj.conf")
+    if not os.path.isdir(config_dir):
+        base = os.path.join(bringup, "prj.conf")
+    files.append(base)
     for name in image.get("os_config") or []:
         if name.endswith(".toml") or name.endswith(DTS_EXTENSIONS):
             continue
@@ -419,24 +422,30 @@ def selftest(verbose=False):
         board = os.path.join(tmp, "board")
         os.makedirs(cfg)
         os.makedirs(os.path.join(board, "boards"))
-        for path, text in ((os.path.join(cfg, "prj.conf"), "CONFIG_NET_LOG=y\n"),
+        for path, text in ((os.path.join(cfg, "prj.conf"),
+                            "CONFIG_NET_LOG=y\nCONFIG_MAIN_STACK_SIZE=16384\n"),
                            (os.path.join(bringup, "prj-zenoh.conf"), "CONFIG_X=1\n"),
-                           (os.path.join(board, "prj.conf"), "CONFIG_X=2\n"),
+                           (os.path.join(board, "prj.conf"),
+                            "CONFIG_X=2\nCONFIG_MAIN_STACK_SIZE=131072\n"),
                            (os.path.join(tmp, "quiet.conf"), "CONFIG_NET_LOG=n\n")):
             with open(path, "w", encoding="utf8") as fh:
                 fh.write(text)
         image = {"os_config": ["prj-zenoh.conf", "../quiet.conf", "x.overlay", "k.toml"]}
         files = image_conf_files(bringup, image, "mps2/an385", board)
-        chk("a workspace image merges per-board prj.conf, board package, then os_config",
+        chk("a workspace image merges the board package, per-board prj.conf, then os_config",
             [rel(f, tmp) for f in files] == [
-                "bringup/boards/mps2_an385/prj.conf", "board/prj.conf",
-                "board/boards/mps2_an385.conf", "bringup/prj-zenoh.conf", "quiet.conf"])
+                "board/prj.conf", "board/boards/mps2_an385.conf",
+                "bringup/boards/mps2_an385/prj.conf", "bringup/prj-zenoh.conf", "quiet.conf"])
         found = {(d["symbol"], d["dead_in"], d["beaten_by"])
                  for d in overrides([("ws", bringup, files)], root=tmp)}
         chk("an image fragment overriding the per-board prj.conf is found",
             ("CONFIG_NET_LOG", "bringup/boards/mps2_an385/prj.conf", "quiet.conf") in found)
         chk("an image fragment overriding the BOARD package is found, the board losing",
             ("CONFIG_X", "board/prj.conf", "bringup/prj-zenoh.conf") in found)
+        # #6107 -- the application's per-board prj.conf beats its board.
+        chk("the per-board prj.conf overrides the BOARD package, the board losing",
+            ("CONFIG_MAIN_STACK_SIZE", "board/prj.conf",
+             "bringup/boards/mps2_an385/prj.conf") in found)
         chk("devicetree and .toml entries are not Kconfig fragments",
             not any(f.endswith((".overlay", ".toml")) for f in files))
 
