@@ -33,8 +33,14 @@
 //! and repays it as debt.
 //!
 //! No bound is computed from an absent number: a missing C, release or
-//! deadline makes the verdict unanalysable, and an unstated backend or
-//! kernel overhead is reported on the verdict as a gap.
+//! deadline makes the verdict unanalysable. An unstated backend or kernel
+//! overhead is left out of the bound and reported on the verdict as a gap,
+//! so a `Meets` with gaps is not shown: whoever reads the verdict for a
+//! safety image treats it as unanalysed.
+//!
+//! Preconditions the caller checks first, because a `Core` carries no lock
+//! facts: P-group and P-lock hold (a lock shared with less urgent work adds
+//! blocking this analysis does not see).
 
 use serde::Serialize;
 
@@ -193,32 +199,47 @@ impl Load {
     }
 }
 
+/// A server budget `q` per `p` that is one: `0 < q <= p`.
+fn bad_budget(q: u64, p: u64) -> Option<String> {
+    (q == 0 || p == 0 || q > p)
+        .then(|| format!("the server's budget {q} µs per {p} µs is not a budget"))
+}
+
 /// What a task costs the others, with the kernel's overhead per release.
-fn load_of(t: &Task, os: u64) -> Option<Load> {
-    let c = t.c_us?;
+/// `Err` says why it cannot be counted.
+fn load_of(t: &Task, os: u64) -> Result<Load, String> {
+    let no = |what: &str| format!("`{}` interferes and {what}", t.name);
+    let c = t.c_us.ok_or_else(|| no("states no C"))?;
     match t.service {
-        Service::Direct => Some(Load {
-            c: c + os,
-            arrival: t.arrival?,
-            carry_in: 0,
-        }),
-        Service::KernelServer { q, p } => Some(Load {
-            c: q + os,
-            arrival: Arrival {
-                period_us: p,
-                jitter_us: 0,
-            },
-            carry_in: 0,
-        }),
-        // S7.R2b: in any k periods at most k·Q + C.
-        Service::ExecutorServer { q, p } => Some(Load {
-            c: q + os,
-            arrival: Arrival {
-                period_us: p,
-                jitter_us: 0,
-            },
-            carry_in: c,
-        }),
+        Service::Direct => {
+            let arrival = t.arrival.ok_or_else(|| no("states no release"))?;
+            if arrival.period_us == 0 {
+                return Err(no("states a zero period"));
+            }
+            Ok(Load {
+                c: c + os,
+                arrival,
+                carry_in: 0,
+            })
+        }
+        Service::KernelServer { q, p } | Service::ExecutorServer { q, p } => {
+            if let Some(why) = bad_budget(q, p) {
+                return Err(no(&format!("has a bad server: {why}")));
+            }
+            Ok(Load {
+                c: q + os,
+                arrival: Arrival {
+                    period_us: p,
+                    jitter_us: 0,
+                },
+                // S7.R2b: in any k periods at most k·Q + C.
+                carry_in: if matches!(t.service, Service::ExecutorServer { .. }) {
+                    c
+                } else {
+                    0
+                },
+            })
+        }
     }
 }
 
@@ -283,9 +304,9 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         if !ahead && !blocks {
             continue;
         }
-        let Some(load) = load_of(o, os) else {
-            let reason = format!("`{}` interferes and states no C or release", o.name);
-            return unanalysable(reason, "S7.R5", gaps);
+        let load = match load_of(o, os) {
+            Ok(l) => l,
+            Err(reason) => return unanalysable(reason, "S7.R5", gaps),
         };
         evidence = evidence.min(o.evidence);
         if blocks {
@@ -299,6 +320,10 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         }
     }
     for b in backend.iter().filter(|b| b.level <= me.level) {
+        if b.arrival.period_us == 0 {
+            let reason = format!("backend task `{}` states a zero period", b.name);
+            return unanalysable(reason, "S7.R5", gaps);
+        }
         evidence = evidence.min(b.evidence);
         let load = Load {
             c: b.c_us + os,
@@ -309,37 +334,54 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         preempt.push(load);
     }
 
+    // One more pass of its level: every other member once, as work that
+    // runs before its job starts, so that more urgent levels preempt it
+    // inside the same fixed point (adding it after the fixed point missed
+    // that preemption: 133's review of #6211).
+    let mut pass = 0u64;
+    if me.extra_pass {
+        if matches!(me.service, Service::KernelServer { .. }) {
+            let reason = "a callback behind the kernel's server that waits one more pass \
+                          has no rule yet"
+                .to_string();
+            return unanalysable(reason, "S7.R5", gaps);
+        }
+        for o in core
+            .tasks
+            .iter()
+            .filter(|o| o.level == me.level && o.name != me.name)
+        {
+            let Some(oc) = o.c_us else {
+                let reason = format!("`{}` is in its pass and states no C", o.name);
+                return unanalysable(reason, "S7.R5", gaps);
+            };
+            pass += oc + os;
+        }
+    }
+    // Its own release jitter, on every path: R is measured from the nominal
+    // release, as S7.R1 measures it.
+    let jitter = me.arrival.map_or(0, |a| a.jitter_us);
+
     let (rule, outcome) = match me.service {
         Service::Direct => (
             "S7.R1",
-            busy_period_response(me.arrival.unwrap(), c + os, d, blocking, &before, &preempt),
+            busy_period_response(
+                me.arrival.unwrap(),
+                c + os,
+                d,
+                blocking + pass,
+                &before,
+                &preempt,
+            ),
         ),
         Service::KernelServer { q, p } => (
             "S7.R2",
-            kernel_server(c, d, q, p, os, blocking, &before, &preempt),
+            kernel_server(c, d, q, p, os, jitter, blocking, &before, &preempt),
         ),
-        Service::ExecutorServer { q, p } => {
-            ("S7.R2b", executor_server(c, d, q, p, blocking, &preempt))
-        }
-    };
-    let outcome = match (outcome, me.extra_pass) {
-        // One more pass of its level: every member once.
-        (Outcome::Meets { r_us }, true)
-        | (
-            Outcome::Misses {
-                r_us: Some(r_us), ..
-            },
-            true,
-        ) => {
-            let pass: u64 = core
-                .tasks
-                .iter()
-                .filter(|o| o.level == me.level)
-                .map(|o| o.c_us.unwrap_or(0) + os)
-                .sum();
-            settle(r_us + pass, d)
-        }
-        (o, _) => o,
+        Service::ExecutorServer { q, p } => (
+            "S7.R2b",
+            executor_server(c, d, q, p, os, jitter, blocking + pass, &before, &preempt),
+        ),
     };
     Verdict {
         callback: me.name.clone(),
@@ -386,7 +428,7 @@ fn busy_period_response(
     let util = c as f64 / me.period_us as f64
         + before
             .iter()
-            .map(|l| l.c as f64 / l.arrival.period_us.max(1) as f64)
+            .map(|l| l.c as f64 / l.arrival.period_us as f64)
             .sum::<f64>();
     if util > 1.0 {
         return never_lets_up();
@@ -456,38 +498,67 @@ fn kernel_server(
     q: u64,
     p: u64,
     os: u64,
+    jitter: u64,
     blocking: u64,
     before: &[Load],
     preempt: &[Load],
 ) -> Outcome {
-    if q == 0 || p == 0 || q > p {
-        return Outcome::Unanalysable {
-            reason: format!("the server's budget {q} µs per {p} µs is not a budget"),
-        };
+    match server_schedulable(q, p, os, blocking, before, preempt) {
+        Ok(()) => settle(2 * (p - q) + c.div_ceil(q) * p + jitter, d),
+        Err(o) => o,
+    }
+}
+
+/// The server itself, as the periodic task (Q + overhead, P) with D = P,
+/// against everything ahead of the callback (same-level work included):
+/// only then does every period really supply Q.
+fn server_schedulable(
+    q: u64,
+    p: u64,
+    os: u64,
+    blocking: u64,
+    before: &[Load],
+    preempt: &[Load],
+) -> Result<(), Outcome> {
+    if let Some(reason) = bad_budget(q, p) {
+        return Err(Outcome::Unanalysable { reason });
     }
     let server = Arrival {
         period_us: p,
         jitter_us: 0,
     };
     match busy_period_response(server, q + os, p, blocking, before, preempt) {
-        Outcome::Meets { .. } => settle(2 * (p - q) + c.div_ceil(q) * p, d),
-        Outcome::Misses { why, .. } => Outcome::Misses {
+        Outcome::Meets { .. } => Ok(()),
+        Outcome::Misses { why, .. } => Err(Outcome::Misses {
             r_us: None,
             why: format!("its server (Q = {q} µs, P = {p} µs) is not schedulable: {why}"),
-        },
-        u => u,
+        }),
+        u => Err(u),
     }
 }
 
 /// S7.R2b: a callback alone behind the executor's cooperative server.
-/// R ≤ P + ⌈C/Q⌉·P + C (up to one period to the next refill, the repayment
-/// of a previous job's debt, then its own run), plus one blocking job and
-/// the interference of more urgent levels while it waits and runs.
-fn executor_server(c: u64, d: u64, q: u64, p: u64, blocking: u64, preempt: &[Load]) -> Outcome {
-    if q == 0 || p == 0 || q > p {
-        return Outcome::Unanalysable {
-            reason: format!("the server's budget {q} µs per {p} µs is not a budget"),
-        };
+/// First the server itself must be schedulable as (Q, P) with D = P against
+/// everything ahead of it, same-level work included: a cooperative server is
+/// only dispatched when the worker picks it, so work ahead of it at its own
+/// level can starve it. Then R ≤ P + ⌈C/Q⌉·P + C (up to one period to the
+/// next refill, the repayment of a previous job's debt, then its own run),
+/// plus one blocking job and the interference of more urgent levels while it
+/// waits and runs, plus its own release jitter.
+#[allow(clippy::too_many_arguments)]
+fn executor_server(
+    c: u64,
+    d: u64,
+    q: u64,
+    p: u64,
+    os: u64,
+    jitter: u64,
+    blocking: u64,
+    before: &[Load],
+    preempt: &[Load],
+) -> Outcome {
+    if let Err(o) = server_schedulable(q, p, os, blocking, before, preempt) {
+        return o;
     }
     let base = p + c.div_ceil(q) * p + c + blocking;
     let mut r = base + preempt.iter().map(|l| l.c + l.carry_in).sum::<u64>();
@@ -501,7 +572,7 @@ fn executor_server(c: u64, d: u64, q: u64, p: u64, blocking: u64, preempt: &[Loa
         }
         r = next;
     }
-    settle(r, d)
+    settle(r + jitter, d)
 }
 
 #[cfg(test)]
@@ -721,9 +792,102 @@ mod tests {
         let mut b = task("B", 0, 1, 2, 12, 12);
         b.extra_pass = true;
         // Without: blocked by nothing, A ahead: R = 1 + 2 = 3. With one more
-        // pass of the level (1 + 2): 6.
+        // pass of the level, every OTHER member once (A, 1) before it starts:
+        // s = 1 + 1 = 2, R = 2 + 2 = 4. (It read 6 when the pass was added
+        // after the fixed point and counted B's own C a second time.)
         let v = analyse(&core(vec![task("A", 0, 0, 1, 12, 12), b]));
-        assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 6 });
+        assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 4 });
+    }
+
+    // 133's review of #6211, item 1: the extra pass is preempted by more
+    // urgent levels like any work before the job starts. Level 0: A (C 5,
+    // T 6). Level 1: `me` (rank 0, C 1, D 20, extra pass) and three members
+    // of C 1 behind it. A real trace runs `me` at 23–24 (level 1 only gets
+    // one µs in every six), so R = 24 > 20; adding the pass after the fixed
+    // point gave Meets(16). Inside it: blocking 1 + pass 3, s = 4 + 5·⌊s/6+1⌋
+    // → 29, f = 30.
+    #[test]
+    fn the_extra_pass_is_preempted_by_more_urgent_levels() {
+        let mut me = task("me", 1, 0, 1, 100, 20);
+        me.extra_pass = true;
+        let v = analyse(&core(vec![
+            task("A", 0, 0, 5, 6, 6),
+            me,
+            task("B", 1, 1, 1, 100, 100),
+            task("C2", 1, 2, 1, 100, 100),
+            task("C3", 1, 3, 1, 100, 100),
+        ]));
+        match r_of(&v, "me") {
+            Outcome::Misses { r_us: Some(r), .. } => assert!(r >= 24, "R = {r} is below the trace"),
+            o => panic!("the traced response is 24 > D = 20, got {o:?}"),
+        }
+    }
+
+    // 133's review of #6211, item 2: work ahead of an executor server at its
+    // own level can starve it. A (rank 0, C 10, T 10) fills level 1, so κ
+    // (rank 1, 2 µs per 10 µs) never runs; the bound alone said Meets(22).
+    #[test]
+    fn an_executor_server_starved_at_its_own_level_is_not_met() {
+        let mut k = task("k", 1, 1, 2, 10, 30);
+        k.service = Service::ExecutorServer { q: 2, p: 10 };
+        k.arrival = None;
+        let v = analyse(&core(vec![task("A", 1, 0, 10, 10, 10), k]));
+        assert!(
+            matches!(r_of(&v, "k"), Outcome::Misses { r_us: None, .. }),
+            "{:?}",
+            r_of(&v, "k")
+        );
+    }
+
+    // 133's review of #6211, item 3: a served callback's own release jitter
+    // (where a transport delay enters) is part of its response, as on S7.R1.
+    // Kernel server Q 2, P 10, C 2, J 50: 2(10 − 2) + 10 + 50 = 76 > 30.
+    #[test]
+    fn a_served_callback_counts_its_own_release_jitter() {
+        let jittered = Some(Arrival {
+            period_us: 100,
+            jitter_us: 50,
+        });
+        let mut k = task("k", 0, 0, 2, 100, 30);
+        k.service = Service::KernelServer { q: 2, p: 10 };
+        k.arrival = jittered;
+        assert_eq!(
+            analyse(&core(vec![k]))[0].outcome,
+            Outcome::Misses {
+                r_us: Some(76),
+                why: "R = 76 µs exceeds D = 30 µs".into()
+            }
+        );
+        // Executor server, same numbers: 10 + 10 + 2 + 50 = 72.
+        let mut e = task("e", 0, 0, 2, 100, 100);
+        e.service = Service::ExecutorServer { q: 2, p: 10 };
+        e.arrival = jittered;
+        assert_eq!(
+            analyse(&core(vec![e]))[0].outcome,
+            Outcome::Meets { r_us: 72 }
+        );
+    }
+
+    // 133's review of #6211, item 4: a zero period or a bad server on an
+    // INTERFERING callback is refused, naming it, rather than dividing by
+    // zero.
+    #[test]
+    fn a_zero_period_on_an_interferer_is_unanalysable() {
+        let mut z = task("zero", 0, 0, 1, 4, 4);
+        z.arrival = Some(Arrival {
+            period_us: 0,
+            jitter_us: 0,
+        });
+        let v = analyse(&core(vec![z, task("B", 1, 0, 2, 6, 6)]));
+        assert!(
+            matches!(r_of(&v, "B"), Outcome::Unanalysable { reason } if reason.contains("`zero`"))
+        );
+        let mut s = task("srv", 0, 0, 1, 4, 4);
+        s.service = Service::ExecutorServer { q: 1, p: 0 };
+        let v = analyse(&core(vec![s, task("B", 1, 0, 2, 6, 6)]));
+        assert!(
+            matches!(r_of(&v, "B"), Outcome::Unanalysable { reason } if reason.contains("`srv`"))
+        );
     }
 
     #[test]
