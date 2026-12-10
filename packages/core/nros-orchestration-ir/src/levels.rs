@@ -26,7 +26,7 @@
 //!    `CONFIG_NROS_EXECUTOR_MAX_LEVELS` when its `.config` is in hand
 //!    ([`crate::priority_plan::PriorityPlan::max_levels`]), else the
 //!    platform's default ([`default_max_levels`](crate::levels::default_max_levels)).
-//! 5. **Report:** one `level-budget` degradation per member that loses its
+//! 5. **Report:** one `level-cap` degradation per member that loses its
 //!    rank, naming the cap, the rank it would have had and the band it
 //!    shares.
 //! 6. **Authored sched tasks are pins:** each is one band at its own priority, and
@@ -184,7 +184,7 @@ pub struct LevelPlan {
     pub cap_source: &'static str,
     pub method: LevelMethod,
     pub levels: Vec<Level>,
-    /// The `level-budget`, `level` and `feasibility` reports.
+    /// The `level-cap`, `level` and `feasibility` reports.
     #[serde(skip)]
     pub degradations: Vec<Degradation>,
 }
@@ -489,7 +489,7 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
     if input.pinned.len() + segments > cap {
         degradations.push(Degradation {
             node: format!("max_levels = {}", input.max_levels),
-            dim: "level-budget",
+            dim: "level-cap",
             // RFC-0108 D4 rule 6.
             reason: format!(
                 "the cap of {} level(s) cannot be met: {} authored sched task(s) are pins \
@@ -605,7 +605,7 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
                     .collect();
                 degradations.push(Degradation {
                     node: holder.to_string(),
-                    dim: "level-budget",
+                    dim: "level-cap",
                     // RFC-0108 D4 rule 3.
                     reason: format!(
                         "max_levels = {} forces a merge into the band holding this node's \
@@ -741,7 +741,7 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
             };
             degradations.push(Degradation {
                 node: m.node.clone(),
-                dim: "level-budget",
+                dim: "level-cap",
                 // RFC-0108 D4 rule 5.
                 reason: format!(
                     "{why}: it would have had rank {} at priority {} and its own level; it \
@@ -855,7 +855,7 @@ mod tests {
     fn level_budget(plan: &LevelPlan) -> Vec<&str> {
         plan.degradations
             .iter()
-            .filter(|d| d.dim == "level-budget")
+            .filter(|d| d.dim == "level-cap")
             .map(|d| d.node.as_str())
             .collect()
     }
@@ -1058,7 +1058,7 @@ mod tests {
         assert!(
             plan.degradations
                 .iter()
-                .any(|d| d.dim == "level-budget" && d.reason.contains("cannot be met")),
+                .any(|d| d.dim == "level-cap" && d.reason.contains("cannot be met")),
             "{:?}",
             plan.degradations
         );
