@@ -9,7 +9,8 @@
 # from nano-ros, and reached only through what a user has:
 #   NROS_EXTRA_BOARD_PATH  -> the copied boards/ directory
 #   FIXTURE_R5F_SDK_ROOT   -> the copied SDK root (the package's own variable)
-# Then `nros build fixture-r5f-freertos` runs in each of the package's three
+# The copy sits outside the nano-ros checkout (#6202). Then
+# `nros build fixture-r5f-freertos` runs in each of the package's three
 # examples, and every image ELF must say
 #   Tag_ABI_VFP_args: VFP registers   (floats cross calls in VFP registers)
 #   Tag_FP_arch: VFPv3-D16            (the R5F's FPU)
@@ -38,8 +39,14 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../lib/grep-q.sh
 source "$repo/scripts/lib/grep-q.sh"
 fixture="$repo/packages/testing/nros-tests/fixtures/out-of-tree-r5f"
-mkdir -p "$repo/tmp"
-work="$(mktemp -d "$repo/tmp/out-of-tree-board.XXXXXX")"
+# #6202 -- the copy goes OUTSIDE the checkout. Under "$repo/tmp" a board
+# crate's build script found nano-ros by walking up from its own directory,
+# which no user's repository can do, so the check passed while every real
+# out-of-tree board crate failed to build.
+work="$(mktemp -d "${TMPDIR:-/tmp}/nros-out-of-tree-board.XXXXXX")"
+case "$work/" in
+    "$repo"/*) echo "check-out-of-tree-board-images: the scratch dir $work is inside the checkout" >&2; exit 1 ;;
+esac
 trap 'rm -rf "$work"' EXIT
 say() { echo "check-out-of-tree-board-images: $*"; }
 
