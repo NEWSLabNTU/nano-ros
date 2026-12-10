@@ -1,0 +1,30 @@
+# phase-601 W13 (RFC-0150 §6.3, §6.5): the CAN FD medium, as every CAN frame
+# driver here presents it (`<nros/platform_can.h>`: SocketCAN, Zephyr, the
+# mock). Written once for the medium, so it serves zenoh-pico over CAN and any
+# custom RMW over CAN alike; what a protocol puts inside a frame (zenoh-pico's
+# 1-byte length prefix, its fragment headers) is that protocol's profile.
+#
+# A CAN bus is one resource shared by every node on it, so a hop's delay is
+# not this file's to state: the analysis takes the deployment's `[bus.<name>]`
+# table of kind `can` (its two bit rates, identifier width, controller queue
+# order, error model and the background traffic other ECUs put on it) and runs
+# response-time analysis over every frame identifier on the bus. Which table
+# a hop uses is the deployment's (the hop's locator, `can/can0#...`, or the
+# board's interface), never this file's.
+#
+# Loss is the bus's, not the driver's: the `[bus.<name>]` error model states
+# it, so `max_consecutive_loss` is not stated here.
+[link]
+class = "frame"
+medium = "shared"
+bus = "can"
+# A CAN FD frame carries at most 64 data bytes. Classic CAN (8) is not this
+# profile: zenoh-pico's CAN link refuses a classic interface at open
+# (RFC-0080 §4.1).
+mtu = { expr = "64" }
+# The data bytes a frame takes on the wire: a payload is padded up to the next
+# CAN FD length (0..8, 12, 16, 20, 24, 32, 48, 64), so at most 64 and at least
+# the payload itself. The bits around them (arbitration, control, CRC, stuff
+# bits at the two rates) are the bus analysis's, from the `[bus.<name>]`
+# table, not a byte count here.
+overhead = { worst = { expr = "64" }, min = { expr = "frame.payload" } }
