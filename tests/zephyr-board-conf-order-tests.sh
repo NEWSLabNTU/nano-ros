@@ -144,6 +144,12 @@ value() { # <build> <symbol>
 }
 # How many times the merge list names <file>: Zephyr records it in the
 # checksum input it writes beside .config.
+# Zephyr's "too late to make changes" warning, which its watch on CONF_FILE
+# prints for a set after configuration_files.cmake. The step's own set is
+# used (Kconfig has not read it yet), so the warning would be false.
+no_too_late() {
+    ! grep -q -- 'This is too late to make changes' <<<"$STEP_OUT"
+}
 merged_once() { # <build> <file>
     [ "$(grep -c -- "Merged configuration '$2'" <<<"$STEP_OUT")" -eq 1 ]
 }
@@ -160,11 +166,11 @@ fi
 if [ "$(value "$B" MAIN_STACK_SIZE)" = "16384" ] \
    && [ "$(value "$B" ISR_STACK_SIZE)" = "4096" ] \
    && [ "$(value "$B" HEAP_MEM_POOL_SIZE)" = "4096" ] \
-   && merged_once "$B" "$BOARD_CONF"; then
+   && merged_once "$B" "$BOARD_CONF" && no_too_late; then
     log_success "the application's MAIN_STACK_SIZE beat the board's, the board's ISR_STACK_SIZE landed, the image fragment beat both"
 else
     fail "want MAIN_STACK_SIZE=16384 (application), ISR_STACK_SIZE=4096 (board only), \
-HEAP_MEM_POOL_SIZE=4096 (image fragment), board file merged once; got \
+HEAP_MEM_POOL_SIZE=4096 (image fragment), board file merged once, no \"too late\" warning; got \
 $(value "$B" MAIN_STACK_SIZE), $(value "$B" ISR_STACK_SIZE), $(value "$B" HEAP_MEM_POOL_SIZE):
 $STEP_OUT"
 fi
