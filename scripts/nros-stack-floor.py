@@ -4668,8 +4668,13 @@ def unmeasured_refusal_warning(args: argparse.Namespace, stacks: dict[str, int],
     """What an unmeasured image whose walk was refused is told (issue 2818).
     Ruling (A)(2) keeps it a warning, so the warning carries what the build
     knows: which image, which rmw, the stack it ships with, that nothing
-    checked it, and the LOWER bound the walk reached before it refused.
-    `lower` maps a role to (path, root, [(fn, frame), ...] deepest first)."""
+    checked it, and how deep the walk got before it refused.
+    `lower` maps a role to (path, root, [(fn, frame), ...] deepest first,
+    upper_bound_edge or None). Counting missing frames as 0 makes the depth a
+    lower bound only for a path the code can take: when the path crosses an
+    indirect call bound looser than a vtable slot (`upper_bound_edge`), the
+    path may not run at all, so the depth is said to be an upper-bound path,
+    never "at least", and never a certain overflow (issue 2982, GitHub #5777)."""
     who = (f"image `{getattr(args, 'image', None) or '?'}` "
            f"(rmw {getattr(args, 'rmw', None) or 'none'}, "
            f"{getattr(args, 'target', None) or 'host'})")
@@ -4682,13 +4687,21 @@ def unmeasured_refusal_warning(args: argparse.Namespace, stacks: dict[str, int],
         if got is None:
             lines.append(f"  {role}: stated stack {stack} B; the walk stated no depth at all.")
             continue
-        path, root, frames = got
-        lines.append(f"  {role}: stated stack {stack} B; the walk reached at least "
-                     f"{path.depth} B from `{root}` before it refused (every missing frame "
-                     "counted as 0).")
-        if path.depth > stack:
-            lines.append(f"  {role}: that is already MORE than the stack: this image WILL "
-                         "overflow it.")
+        path, root, frames, ub = got
+        if ub is not None:
+            lines.append(f"  {role}: stated stack {stack} B; before it refused, the walk "
+                         f"summed a {path.depth} B path from `{root}` (every missing frame "
+                         f"counted as 0), but that path crosses `{ub[0]} -> {ub[1]}`, an "
+                         f"indirect call bound by {ub[2]} that the code may never make: an "
+                         "UPPER-BOUND path, so it shows neither that the stack is enough "
+                         "nor that it overflows.")
+        else:
+            lines.append(f"  {role}: stated stack {stack} B; the walk reached at least "
+                         f"{path.depth} B from `{root}` before it refused (every missing "
+                         "frame counted as 0).")
+            if path.depth > stack:
+                lines.append(f"  {role}: that is already MORE than the stack: this image "
+                             "WILL overflow it.")
         if frames:
             lines.append(f"  {role}: deepest frames on that path: "
                          + ", ".join(f"{fn} ({n} B)" for fn, n in frames))
@@ -4715,13 +4728,16 @@ def refused(args: argparse.Namespace, doc, refusals: list[str],
 
 
 def write_report(path: str, args: argparse.Namespace, results: dict, stacks: dict[str, int],
-                 refusals: list[str], raises: list[dict] | None = None) -> None:
+                 refusals: list[str], raises: list[dict] | None = None,
+                 lower: dict | None = None) -> None:
     """What this build measured, for a reader that is not a person: the twin
     lane (`scripts/stack-floor-twin.py`) compares a twin's peak with the
     static walk and the allowance THIS build used, so it reads them here
     rather than parsing a message. Written before the CHECK, so a failing
     build still says what it measured. The path list is left out; the
-    walk's own output prints it."""
+    walk's own output prints it. A REFUSED role keeps its path
+    (`refused_roles`), because no output prints it and reading it otherwise
+    takes a re-run with `--external` (issue 2982, GitHub #5777)."""
     doc = {
         "schema": 1,
         "image": args.image, "target": args.target, "rmw": args.rmw,
@@ -4729,6 +4745,14 @@ def write_report(path: str, args: argparse.Namespace, results: dict, stacks: dic
                   for role, r in results.items()},
         "stacks": stacks,
         "refused": refusals,
+        # issue 2982: how far each refused role's walk got, path included.
+        # `upper_bound_through` set: the path crosses a call bound looser than
+        # a vtable slot, so `depth` is an upper-bound path, not a lower bound.
+        "refused_roles": {
+            role: {"root": root, "depth": lp.depth, "path": lp.chain,
+                   "deepest_frames": [[fn, n] for fn, n in frames],
+                   "upper_bound_through": list(ub) if ub else None}
+            for role, (lp, root, frames, ub) in (lower or {}).items()},
         # issue 3027: how the image-held functions were found, and every
         # word that matched an address with no relocation behind it
         "image_held": dict(IMAGE_HELD_EVIDENCE),
@@ -5408,7 +5432,7 @@ def run(args: argparse.Namespace) -> int:
                                        or lp.depth > lower[role.upper()][0].depth):
                     frames = sorted(((fn, g.frames.get(fn, 0)) for fn in lp.chain
                                      if g.frames.get(fn, 0)), key=lambda x: -x[1])[:3]
-                    lower[role.upper()] = (lp, root, frames)
+                    lower[role.upper()] = (lp, root, frames, upper_bound_edge(g, lp.chain))
                 continue
             if best is None or p.depth > best.depth:
                 best, best_root = p, root
@@ -5544,7 +5568,7 @@ def run(args: argparse.Namespace) -> int:
                                          raise_=args.raise_,
                                          knobs=getattr(args, "role_knobs", None))
     if args.report:
-        write_report(args.report, args, results, stacks, refusals, raises)
+        write_report(args.report, args, results, stacks, refusals, raises, lower)
     if refusals:
         return refused(args, doc, refusals, lower)
     if stacks:
@@ -5846,15 +5870,34 @@ def self_test() -> int:
               str(back) == str(e) and back.path == e.path)
         ns = argparse.Namespace(image="demo@b", rmw="cyclonedds", target="armv8r-none-eabihf")
         w = unmeasured_refusal_warning(ns, {"OPEN": 65536},
-                                       {"OPEN": (e.path, "root", [("big", 70000)])})
+                                       {"OPEN": (e.path, "root", [("big", 70000)], None)})
         check("an unmeasured refusal names the image, rmw and stack, and says NOT CHECKED",
               "demo@b" in w and "cyclonedds" in w and "65536 B" in w and "NOT CHECKED" in w)
         check("a lower bound over the stack is called a certain overflow",
               "WILL overflow" in w and "big (70000 B)" in w)
         w2 = unmeasured_refusal_warning(ns, {"OPEN": 131072},
-                                        {"OPEN": (e.path, "root", [("big", 70000)])})
+                                        {"OPEN": (e.path, "root", [("big", 70000)], None)})
         check("a lower bound under the stack is not called an overflow",
               "WILL overflow" not in w2 and "at least 70100 B" in w2)
+        # issue 2982: a path through a type-bound indirect call may not run,
+        # so its depth over the stack is neither "at least" nor an overflow
+        w3 = unmeasured_refusal_warning(ns, {"OPEN": 65536},
+                                        {"OPEN": (e.path, "root", [("big", 70000)],
+                                                  ("root", "big", "type"))})
+        check("a refused path through a type-bound call is an upper-bound path",
+              "WILL overflow" not in w3 and "at least" not in w3
+              and "UPPER-BOUND path" in w3 and "`root -> big`" in w3
+              and "bound by type" in w3 and "70100 B" in w3)
+        import tempfile as _tf
+        with _tf.TemporaryDirectory() as _td:
+            _rp = os.path.join(_td, "report.json")
+            write_report(_rp, ns, {}, {"OPEN": 65536}, ["OPEN: refused"], None,
+                         {"OPEN": (e.path, "root", [("big", 70000)], ("root", "big", "type"))})
+            _rr = json.loads(Path(_rp).read_text())["refused_roles"]["OPEN"]
+            check("a refused role's path is kept in report.json",
+                  _rr["path"] == ["root", "big"] and _rr["depth"] == 70100
+                  and _rr["root"] == "root" and _rr["deepest_frames"] == [["big", 70000]]
+                  and _rr["upper_bound_through"] == ["root", "big", "type"])
     # ... unless declared external
     p = worst_path(g2, "root", indirect_charge=None, recursion_allowance=None,
                    externals={"ghost"})
