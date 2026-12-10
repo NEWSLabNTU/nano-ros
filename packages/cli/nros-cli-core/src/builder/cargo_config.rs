@@ -194,15 +194,18 @@ pub fn render(spec: &CargoConfigSpec, config_path: &Path) -> Result<String, Stri
     // by [`write`].
     let zig_link = rel(&zig_link_path(config_path))?;
     let mut doc: DocumentMut = match &spec.cargo_config {
-        Some(raw) => raw
-            .replace(ZIG_LINK_TOKEN, &zig_link)
+        Some(raw) => {
+            expand_env_tokens(&raw.replace(ZIG_LINK_TOKEN, &zig_link), &spec.board, |n| {
+                std::env::var(n).ok()
+            })?
             .parse()
             .map_err(|e| {
                 format!(
                     "board `{}`: its descriptor's `cargo_config` does not parse: {e}",
                     spec.board
                 )
-            })?,
+            })?
+        }
         None => DocumentMut::new(),
     };
 
@@ -492,6 +495,68 @@ fn write_zig_link(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("making {} executable: {e}", path.display()))
 }
 
+/// #6044 -- the `${env:NAME}` token in a board descriptor's `cargo_config`.
+const ENV_TOKEN_PREFIX: &str = "${env:";
+
+/// #6044 -- replace every `${env:NAME}` in a descriptor's `cargo_config` with
+/// the value of the environment variable `NAME`, as `lookup` reads it.
+///
+/// It is how a board over a vendor SDK the USER installs (TI's Processor SDK,
+/// named by `TI_PSDK_RTOS_ROOT`) points cargo's side of the build at that SDK:
+/// `${board_dir}` reaches only the board package and `${workspace}` only the
+/// nano-ros tree. Resolved here, when an image's cargo settings are written,
+/// and not when the catalog reads the descriptor: `nros board info` on a host
+/// without the SDK must still load the board.
+///
+/// An unset or empty variable is REFUSED, naming it and the board, never
+/// written as an empty string a build script would read as a path. The value
+/// is escaped for a TOML basic string, as `${board_dir}`'s is: write the token
+/// inside double quotes.
+fn expand_env_tokens(
+    text: &str,
+    board: &str,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<String, String> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(ENV_TOKEN_PREFIX) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + ENV_TOKEN_PREFIX.len()..];
+        let Some(close) = after.find('}') else {
+            return Err(format!(
+                "board `{board}`: its descriptor's `cargo_config` has `{ENV_TOKEN_PREFIX}` with no \
+                 closing `}}`. Write `${{env:NAME}}`."
+            ));
+        };
+        let name = &after[..close];
+        let valid = name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid {
+            return Err(format!(
+                "board `{board}`: its descriptor's `cargo_config` names `${{env:{name}}}`, which \
+                 is not an environment variable name (letters, digits and `_`, not starting \
+                 with a digit)."
+            ));
+        }
+        match lookup(name).filter(|v| !v.is_empty()) {
+            Some(value) => out.push_str(&value.replace('\\', "\\\\").replace('"', "\\\"")),
+            None => {
+                return Err(format!(
+                    "board `{board}`: its descriptor's `cargo_config` names `${{env:{name}}}`, \
+                     and `{name}` is not set in this environment. Set it (the board needs it to \
+                     find what it builds against, such as an SDK you installed) and build again."
+                ));
+            }
+        }
+        rest = &after[close + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
 /// `${workspace}/x` → `<nano_ros_root>/x`.
 fn expand(s: &str, nano_ros_root: &Path) -> PathBuf {
     match s.strip_prefix("${workspace}/") {
@@ -640,6 +705,56 @@ build-std = ["core", "alloc"]
             build_hint: None,
             forced_env: BTreeMap::new(),
         }
+    }
+
+    /// #6044 -- `${env:NAME}` reaches an SDK the user installed: the value is
+    /// written where the token was, escaped for the TOML string it sits in.
+    #[test]
+    fn an_env_token_is_replaced_by_the_variable() {
+        let text = "[env]\nFREERTOS_DIR = \"${env:TI_PSDK_RTOS_ROOT}/freertos\"\n";
+        let got = expand_env_tokens(text, "j784s4", |n| {
+            (n == "TI_PSDK_RTOS_ROOT").then(|| r#"/opt/ti/psdk "rtos""#.to_string())
+        })
+        .unwrap();
+        let v: toml::Value = toml::from_str(&got).unwrap();
+        assert_eq!(
+            v["env"]["FREERTOS_DIR"].as_str(),
+            Some(r#"/opt/ti/psdk "rtos"/freertos"#)
+        );
+        // No token, no change.
+        assert_eq!(expand_env_tokens(ESP32, "b", |_| None).unwrap(), ESP32);
+    }
+
+    /// #6044 -- an unset (or empty) variable is refused with its name, never
+    /// written as an empty path.
+    #[test]
+    fn an_unset_env_token_is_refused_naming_the_variable() {
+        let text = "[env]\nFREERTOS_DIR = \"${env:TI_PSDK_RTOS_ROOT}/freertos\"\n";
+        for lookup in [None, Some(String::new())] {
+            let err = expand_env_tokens(text, "j784s4", |_| lookup.clone()).unwrap_err();
+            assert!(
+                err.contains("`TI_PSDK_RTOS_ROOT` is not set") && err.contains("`j784s4`"),
+                "{err}"
+            );
+        }
+        let err = expand_env_tokens("A = \"${env:1BAD}\"", "b", |_| Some("x".into())).unwrap_err();
+        assert!(err.contains("not an environment variable name"), "{err}");
+        let err = expand_env_tokens("A = \"${env:OPEN", "b", |_| Some("x".into())).unwrap_err();
+        assert!(err.contains("no closing"), "{err}");
+    }
+
+    /// #6044 -- `render` expands the token in the descriptor's text.
+    #[test]
+    fn render_expands_an_env_token_in_the_descriptor() {
+        // A variable every test process has.
+        let path = std::env::var("PATH").expect("PATH is set");
+        let mut s = spec();
+        s.cargo_config = Some(ESP32.replace(
+            "ESP_LOG = \"info\"\n",
+            "ESP_LOG = \"info\"\nSDK_PATHS = \"${env:PATH}\"\n",
+        ));
+        let v = parsed(&render(&s, &cfg_path()).unwrap());
+        assert_eq!(v["env"]["SDK_PATHS"].as_str(), Some(path.as_str()));
     }
 
     #[test]

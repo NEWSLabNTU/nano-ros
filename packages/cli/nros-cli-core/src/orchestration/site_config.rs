@@ -50,7 +50,9 @@ pub struct SiteConfig {
     pub netstack: Option<String>,
 
     /// SDK roots by name — `freertos`, `lwip`, `cube`, `threadx`, `netxduo`,
-    /// `nuttx`, `idf`, `px4`. Values may interpolate `{env:VAR}`.
+    /// `nuttx`, `idf`, `px4`. Values may interpolate `{env:VAR}`. (A board
+    /// descriptor's `cargo_config` spells the same thing `${env:VAR}`, #6044;
+    /// each file keeps its own, so neither breaks what users already wrote.)
     ///
     /// Machine paths, which is why they are env-interpolated rather than
     /// written literally: the DECISION (which stack, which board) is worth

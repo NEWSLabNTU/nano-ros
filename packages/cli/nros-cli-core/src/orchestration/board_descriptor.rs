@@ -697,6 +697,14 @@ pub struct BoardDescriptor {
     /// beside its definition, which `${workspace}` (the nano-ros tree) cannot
     /// reach. It is resolved when the catalog reads the definition, to an
     /// absolute path, so every consumer of this text sees it resolved.
+    ///
+    /// `${env:NAME}` names an environment variable the user sets, such as the
+    /// root of a vendor SDK they installed (#6044). It is NOT resolved here:
+    /// `builder::cargo_config::render` resolves it when an image's cargo
+    /// settings are written, and refuses an unset variable by name, so a host
+    /// without the SDK can still load and list the board. A project's site
+    /// config (`[board_config.<board>]`) spells the same thing `{env:NAME}`;
+    /// each file keeps its own spelling.
     #[serde(default)]
     pub cargo_config: Option<String>,
     /// Generated entry-point pieces; `None` for hosted boards that emit the
