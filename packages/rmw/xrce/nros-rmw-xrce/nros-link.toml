@@ -13,9 +13,10 @@
 # for a frame carrying `frame.payload` bytes of a sample:
 #
 #   worst   = 1 + 2 * (1 + 1 + 2 + (frame.payload + 8) + 2) = 2 * frame.payload + 29
-#   typical = 1 + (1 + 1 + 2 + (frame.payload + 8) + 2)     = frame.payload + 15
+#   min     = 1 + (1 + 1 + 2 + (frame.payload + 8) + 2)     = frame.payload + 15
 #
-# A delay uses `worst` only (§6.3). The line's loss is the deployment's fact,
+# δmax uses `worst`; δmin uses `min`, the frame with no byte escaped, which
+# is the least a frame can take, so it is a lower bound (§6.3). The line's loss is the deployment's fact,
 # so `max_consecutive_loss` is not stated here, and a reliable hop over it is
 # unbounded in time until it is.
 [link]
@@ -24,4 +25,4 @@ medium = "point-to-point"
 describes = { submodule = "packages/rmw/xrce/xrce-sys/micro-xrce-dds-client", pin = "bdfa28090efc8c0e89aa5c95cdf0878c8289a18b" }
 bandwidth = { board = "serial.baudrate" }
 mtu = { knob = "xrce.custom_transport_mtu" }
-overhead = { worst = { expr = "2 * frame.payload + 29" }, typical = { expr = "frame.payload + 15" } }
+overhead = { worst = { expr = "2 * frame.payload + 29" }, min = { expr = "frame.payload + 15" } }
