@@ -1,0 +1,5 @@
+{
+  "key": "rust:MARKER_NAME_LEGACY",
+  "verdict": "extension",
+  "why": "the retired executor trace marker id for a callback name chunk without its handle, kept so the decoder can still read captures taken before names carried their handle. rclrs has no executor trace markers."
+}
