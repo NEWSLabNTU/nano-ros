@@ -145,12 +145,16 @@ reset; rm -f "$t/reap.tsv"
 mkdir -p "$root/jobs/done/repo"; head -c 4096 /dev/zero > "$root/jobs/done/repo/f"
 store --drop-job done >/dev/null
 [ ! -e "$root/jobs/done" ] && ok "a drop moves the job dir aside at once" || bad "jobs/done still there after the drop"
-for _ in $(seq 100); do
-    [ -z "$(find "$root/trash" -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null)" ] && [ -s "$t/reap.tsv" ] && break
+# Wait for the entry LINE, not a non-empty log: the reaper writes the log's
+# header first, so under load a non-empty log was read before the line (#6268).
+reaped_line=$'^[^\t]+\tdone\.[^\t]+\t[0-9]+\t[0-9]+\tremoved$'
+for _ in $(seq 300); do
+    [ -z "$(find "$root/trash" -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null)" ] \
+        && grep -qE "$reaped_line" "$t/reap.tsv" 2>/dev/null && break
     sleep 0.1
 done
 [ -z "$(find "$root/trash" -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null)" ] \
-    && grep -qE $'^[^\t]+\tdone\.[^\t]+\t[0-9]+\t[0-9]+\tremoved$' "$t/reap.tsv" \
+    && grep -qE "$reaped_line" "$t/reap.tsv" \
     && ok "the background reaper empties the trash and logs the entry's size" \
     || bad "trash: $(ls -A "$root/trash" 2>&1); log: $(cat "$t/reap.tsv" 2>&1)"
 
