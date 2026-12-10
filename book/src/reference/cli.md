@@ -1229,10 +1229,12 @@ List the workspace's images, or show one: what it declares and what the build re
 Usage: nros image <COMMAND>
 
 Commands:
-  list   List the workspace's images, as its bringups declare them
-  show   Show one image: what it declares, and what the build resolves for it
-  check  Check a built image. `--no-alloc` reports every allocation symbol it links, and exits 1 when there is one
-  help   Print this message or the help of the given subcommand(s)
+  list         List the workspace's images, as its bringups declare them
+  show         Show one image: what it declares, and what the build resolves for it
+  check        Check a built image: `--no-alloc` its allocation symbols, `--knobs` that every resolved knob reached the compile, `--priority-plan` its priorities against the plan derived for it. Exits 1 when the check fails, 2 when it cannot run
+  boot-report  Decode the boot report a target wrote into RAM, from a memory dump and the image's ELF. `--addr-only` prints the address and size to dump
+  violations   Decode the contract-violation record a target wrote into RAM, from a memory dump and the image's ELF. `--addr-only` prints the address and size to dump
+  help         Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help     Print help
@@ -1276,9 +1278,9 @@ Options:
 #### `nros image check`
 
 ```text
-Check a built image. `--no-alloc` reports every allocation symbol it links, and exits 1 when there is one
+Check a built image: `--no-alloc` its allocation symbols, `--knobs` that every resolved knob reached the compile, `--priority-plan` its priorities against the plan derived for it. Exits 1 when the check fails, 2 when it cannot run
 
-Usage: nros image check [OPTIONS] --no-alloc [IMAGE]
+Usage: nros image check [OPTIONS] <--no-alloc|--knobs|--priority-plan> [IMAGE]
 
 Arguments:
   [IMAGE]
@@ -1287,6 +1289,15 @@ Arguments:
 Options:
       --no-alloc
           Report every allocation symbol the image links, by family: the C heap, the Rust allocator, C++ `operator new`, an RTOS heap
+
+      --knobs
+          Check that every knob the build resolved reached the compile with the value it resolved. Reads a configured CMake or west build dir
+
+      --priority-plan
+          Check a Zephyr image against the priority plan its entry codegen recorded (`nros_priority_plan.json`): the bands it resolves from its `.config`, and the task priorities the generated entry runs
+
+      --build-dir <DIR>
+          With `--knobs` or `--priority-plan`: read this build dir instead of the one `nros build` made, for a build `nros build` did not drive
 
       --tier <TIER>
           What the image is held to
@@ -1320,6 +1331,42 @@ Options:
 
   -V, --version
           Print version
+```
+
+#### `nros image boot-report`
+
+```text
+Decode the boot report a target wrote into RAM, from a memory dump and the image's ELF. `--addr-only` prints the address and size to dump
+
+Usage: nros image boot-report [OPTIONS] <ELF> [DUMP]
+
+Arguments:
+  <ELF>   The linked image the target is running (its symbol table names the record's address and size)
+  [DUMP]  The record's bytes, dumped from the target (`savemem`, `pmemsave`, `sysbus ReadBytes`)
+
+Options:
+      --addr-only  Print `<ADDR> <LEN>` for the dump command, and stop
+      --alloc      Decode the subscriber payload-class record instead of the boot report
+  -h, --help       Print help
+  -V, --version    Print version
+```
+
+#### `nros image violations`
+
+```text
+Decode the contract-violation record a target wrote into RAM, from a memory dump and the image's ELF. `--addr-only` prints the address and size to dump
+
+Usage: nros image violations [OPTIONS] <ELF> [DUMP]
+
+Arguments:
+  <ELF>   The linked image the target is running (its symbol table names the record, its rodata the endpoint names)
+  [DUMP]  The record's bytes, dumped from the target
+
+Options:
+      --addr-only  Print `<ADDR> <LEN>` for the dump command, and stop
+      --json       Print the record as one JSON object (schema `nros.image.violations.v1`): the header, then the stored violations newest first
+  -h, --help       Print help
+  -V, --version    Print version
 ```
 
 ### `nros graph`

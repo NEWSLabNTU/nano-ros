@@ -48,6 +48,9 @@ pub mod generate;
 pub mod graph;
 pub mod image_entity_facts;
 pub mod image_facts;
+/// Issue #6096 -- `nros image check --knobs | --priority-plan`, `nros image
+/// boot-report`, `nros image violations`.
+pub mod image_post_build;
 pub mod image_verb;
 pub mod init;
 pub mod interface;

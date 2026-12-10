@@ -250,17 +250,32 @@ on its own about a minute after it resumes. Keep halted reads short.
    peak and capacity, samples dropped as too large, the domain and the rung
    that decided it, and a count of `ERROR` and `FATAL` records with the
    first one's file and line. After the run, halt the core and save it, with
-   the address and size from the image's own symbol table:
+   the address and size from the image's own symbol table, then decode it:
 
    ```console
-   read ADDR LEN <<< "$(arm-none-eabi-nm -S build/zephyr/zephyr.elf \
-       | awk '$4=="NROS_BOOT_REPORT"{print "0x"$1, "0x"$2}')"
+   read -r ADDR LEN < <(nros image boot-report --addr-only build/zephyr/zephyr.elf)
    pyocd commander -t <target> -c halt -c "savemem $ADDR $LEN report.bin"
+   nros image boot-report build/zephyr/zephyr.elf report.bin
    ```
 
-   The `nros` CLI has no command that decodes the bytes yet. The record is
+   On an emulator the dump is the monitor's: QEMU's `pmemsave $ADDR $LEN
+   report.bin`, or Renode's `sysbus ReadBytes $ADDR $LEN`. The record is
    off by default, and an image without it is byte-identical to one built
    before the feature existed.
+
+   With the boot report on, the image also keeps the contract-violation
+   record, `NROS_VIOLATION_RECORD`: the latest violations the executor's
+   monitors stored, with the running total. It is read without a halt:
+
+   ```console
+   read -r ADDR LEN < <(nros image violations --addr-only build/zephyr/zephyr.elf)
+   pyocd commander -t <target> -c "savemem $ADDR $LEN violations.bin"
+   nros image violations build/zephyr/zephyr.elf violations.bin
+   ```
+
+   `--json` prints the record as one object for a script to read: the header
+   and the violations newest first, each with its rule, endpoint, measured
+   and declared value.
 
 2. **Read the fault record.** `CONFIG_NROS_FAULT_LOG=y` replaces Zephyr's
    fatal-error handler with one that writes the reason, the faulting PC, LR
