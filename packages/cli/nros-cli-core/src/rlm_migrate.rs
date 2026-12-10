@@ -64,6 +64,11 @@ pub struct FileMigration {
     /// Places a rewrite applies but cannot edit safely. rlm leaves these for
     /// a hand edit.
     pub skipped: Vec<String>,
+    /// What rlm moved out of a contract for the target's platform file
+    /// (`contract-realization`, issue #6232): one line per entry, naming
+    /// the platform files it was written into, or the entry to write when
+    /// the contract has none beside it.
+    pub moved: Vec<String>,
 }
 
 impl FileMigration {
@@ -93,9 +98,29 @@ fn is_system_toml(name: &str) -> bool {
 /// rewrite would leave text that no longer parses). A later pass's refusal
 /// keeps the passes before it.
 pub fn migrate_text(name: &str, src: &str) -> Result<(String, Vec<AppliedEdit>, Vec<String>)> {
+    let (text, edits, skipped, _) = migrate_text_moving(name, src)?;
+    Ok((text, edits, skipped))
+}
+
+/// A migrated text, its edits, the places left for a hand edit, and what
+/// rlm moved out of a contract for the target's platform file.
+pub type Migrated = (String, Vec<AppliedEdit>, Vec<String>, Vec<migrate::PlatformEntry>);
+
+/// [`migrate_text`], with the entries rlm moved out of a contract for the
+/// target's platform file (`fault_reaction.mechanism` and the other keys a
+/// contract may no longer state; issue #6232).
+///
+/// # Errors
+///
+/// As [`migrate_text`].
+pub fn migrate_text_moving(
+    name: &str,
+    src: &str,
+) -> Result<Migrated> {
     let mut text = src.to_string();
     let mut edits = Vec::new();
     let mut skipped = Vec::new();
+    let mut moved = Vec::new();
     for pass in 0..MAX_PASSES {
         let migrated: std::result::Result<Migration, _> = if is_system_toml(name) {
             ros_launch_manifest_model::system_config::migrate_system_toml_str(&text)
@@ -116,6 +141,7 @@ pub fn migrate_text(name: &str, src: &str) -> Result<(String, Vec<AppliedEdit>, 
             rewrite: e.rewrite,
             path: e.path.clone(),
         }));
+        moved.extend(m.platform.iter().cloned());
         text = m.output;
     }
     // One rewrite can edit a key and its value: report the key once.
@@ -126,7 +152,79 @@ pub fn migrate_text(name: &str, src: &str) -> Result<(String, Vec<AppliedEdit>, 
         edits.extend(knob_edits);
         skipped.extend(knob_skipped);
     }
-    Ok((text, edits, skipped))
+    Ok((text, edits, skipped, moved))
+}
+
+/// The platform files beside a contract: `<stem>.system.<target>.yaml` for
+/// `<stem>.contract.yaml`, one per target the resolver reads.
+fn platform_files_beside(contract: &Path) -> Vec<PathBuf> {
+    let Some(name) = contract.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        return Vec::new();
+    };
+    let Some(stem) = name.strip_suffix(".contract.yaml") else {
+        return Vec::new();
+    };
+    let prefix = format!("{stem}.system.");
+    let dir = contract.parent().unwrap_or(Path::new("."));
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with(&prefix) && n.ends_with(".yaml")
+        })
+        .map(|e| e.path())
+        .collect();
+    out.sort();
+    out
+}
+
+/// Write the entries moved out of `contract` into every platform file
+/// beside it, and say what happened to each, one line per entry.
+fn place_moved(contract: &Path, moved: &[migrate::PlatformEntry]) -> Result<Vec<String>> {
+    if moved.is_empty() {
+        return Ok(Vec::new());
+    }
+    let platforms = platform_files_beside(contract);
+    if platforms.is_empty() {
+        return Ok(moved
+            .iter()
+            .map(|e| {
+                format!(
+                    "moved out of `{}`; no platform file beside the contract, so write it in \
+                     each target's: {}",
+                    e.contract_path,
+                    e.as_flow()
+                )
+            })
+            .collect());
+    }
+    let mut written = Vec::new();
+    for pf in &platforms {
+        let src =
+            std::fs::read_to_string(pf).wrap_err_with(|| format!("reading {}", pf.display()))?;
+        match migrate::merge_platform_entries(&src, moved) {
+            Ok((text, changed)) => {
+                if changed {
+                    std::fs::write(pf, text)
+                        .wrap_err_with(|| format!("writing {}", pf.display()))?;
+                }
+                written.push(pf.file_name().unwrap_or_default().to_string_lossy().into_owned());
+            }
+            Err(e) => eyre::bail!("{}: {}", pf.display(), e.0),
+        }
+    }
+    Ok(moved
+        .iter()
+        .map(|e| {
+            format!(
+                "moved `{}` into {}",
+                e.contract_path,
+                written.join(", ")
+            )
+        })
+        .collect())
 }
 
 /// Every contract and `system.toml` under `root`, skipping build output,
@@ -195,11 +293,15 @@ pub fn migrate_tree(root: &Path) -> Result<Vec<FileMigration>> {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let (output, edits, skipped) = migrate_text(&name, &src)
+        let (output, edits, skipped, moved) = migrate_text_moving(&name, &src)
             .wrap_err_with(|| format!("{REMEDY}: cannot migrate {}", file.display()))?;
         if edits.is_empty() && skipped.is_empty() {
             continue;
         }
+        // The platform files first: a conflict there stops before the
+        // contract loses the entry.
+        let moved = place_moved(&file, &moved)
+            .wrap_err_with(|| format!("{REMEDY}: cannot migrate {}", file.display()))?;
         if output != src {
             std::fs::write(&file, &output)
                 .wrap_err_with(|| format!("writing {}", file.display()))?;
@@ -209,6 +311,7 @@ pub fn migrate_tree(root: &Path) -> Result<Vec<FileMigration>> {
             output,
             edits,
             skipped,
+            moved,
         });
     }
     Ok(done)
@@ -358,6 +461,50 @@ topics:
         );
         // A second run finds nothing left.
         assert!(migrate_tree(dir.path()).unwrap().is_empty());
+    }
+
+    /// Issue #6232: a detection mechanism leaves the contract, which then
+    /// parses, and lands in every platform file beside it; with none beside
+    /// it, the entry to write is reported.
+    #[test]
+    fn a_mechanism_moves_into_each_platform_file_beside_the_contract() {
+        const C: &str = "version: 1\nnodes:\n  h:\n    sub:\n      scan: { fault_reaction: \
+            { on: omission, reaction: stop, mechanism: diagnostics } }\n";
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = dir.path().join("src/app_bringup/launch");
+        std::fs::create_dir_all(&pkg).unwrap();
+        let contract = pkg.join("app.contract.yaml");
+        std::fs::write(&contract, C).unwrap();
+        let a = pkg.join("app.system.nucleo.yaml");
+        let b = pkg.join("app.system.qemu.yaml");
+        std::fs::write(&a, "priority_assignment: manual\n").unwrap();
+        std::fs::write(&b, "priority_assignment: manual\n").unwrap();
+        let done = migrate_tree(dir.path()).unwrap();
+        assert_eq!(done.len(), 1, "{done:?}");
+        assert_eq!(done[0].moved.len(), 1, "{:?}", done[0].moved);
+        assert!(done[0].moved[0].contains("app.system.nucleo.yaml"), "{:?}", done[0].moved);
+        let text = std::fs::read_to_string(&contract).unwrap();
+        assert!(!text.contains("mechanism"), "{text}");
+        ros_launch_manifest_types::parse_manifest_str(&text).unwrap();
+        for p in [&a, &b] {
+            assert!(
+                std::fs::read_to_string(p)
+                    .unwrap()
+                    .contains("      fault_reaction:\n        scan:\n          mechanism: diagnostics\n")
+            );
+        }
+        assert!(migrate_tree(dir.path()).unwrap().is_empty());
+
+        // No platform file beside it: the entry to write is reported.
+        let lone = dir.path().join("src/other/lone.contract.yaml");
+        std::fs::create_dir_all(lone.parent().unwrap()).unwrap();
+        std::fs::write(&lone, C).unwrap();
+        let done = migrate_tree(dir.path()).unwrap();
+        assert!(
+            done[0].moved[0].contains("realization: { nodes: { h: { fault_reaction:"),
+            "{:?}",
+            done[0].moved
+        );
     }
 
     /// The walk rewrites a `system.toml`'s retired knob spellings, which rlm
