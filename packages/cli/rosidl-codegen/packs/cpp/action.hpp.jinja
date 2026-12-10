@@ -51,6 +51,9 @@ struct {{ action_name }} {
 {%- if not has_goal_fields %}
         uint8_t _dummy;
 {%- endif %}
+{%- for field in goal_fields %}
+        using _{{ field.name }}_type = decltype({{ field.name }});  // rosidl alias (#5497)
+{%- endfor %}
 {%- if goal_constants %}
 
         // Message constants (rosidl C++ convention: `Action::Goal::CONSTANT`)
@@ -85,6 +88,9 @@ struct {{ action_name }} {
 {%- if not has_result_fields %}
         uint8_t _dummy;
 {%- endif %}
+{%- for field in result_fields %}
+        using _{{ field.name }}_type = decltype({{ field.name }});  // rosidl alias (#5497)
+{%- endfor %}
 {%- if result_constants %}
 
         // Message constants (rosidl C++ convention: `Action::Result::CONSTANT`)
@@ -119,6 +125,9 @@ struct {{ action_name }} {
 {%- if not has_feedback_fields %}
         uint8_t _dummy;
 {%- endif %}
+{%- for field in feedback_fields %}
+        using _{{ field.name }}_type = decltype({{ field.name }});  // rosidl alias (#5497)
+{%- endfor %}
 {%- if feedback_constants %}
 
         // Message constants (rosidl C++ convention: `Action::Feedback::CONSTANT`)

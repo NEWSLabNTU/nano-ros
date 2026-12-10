@@ -46,6 +46,13 @@ struct Capped {
     rclcpp::FixedSequence<int64_t, 6> samples = {};
     rclcpp::FixedSequence<rclcpp::FixedString<8>, 4> tags = {};
 
+    // rosidl's member type aliases (`Msg::_<field>_type`), which ported code
+    // names directly (#5497). `decltype` of the member, so the alias is the
+    // exact storage type this header declares, fixed arrays included.
+    using _label_type = decltype(label);
+    using _samples_type = decltype(samples);
+    using _tags_type = decltype(tags);
+
     // rosidl's field-wise equality (phase-488).
     bool operator==(const Capped& other) const {
         return true

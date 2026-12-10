@@ -60,6 +60,27 @@ struct Shapes {
     rclcpp::FixedSequence<int32_t, 4> seq_bounded = {};
     rclcpp::FixedString<8> str_bounded = {};
 
+    // rosidl's member type aliases (`Msg::_<field>_type`), which ported code
+    // names directly (#5497). `decltype` of the member, so the alias is the
+    // exact storage type this header declares, fixed arrays included.
+    using _flag_type = decltype(flag);
+    using _i8_v_type = decltype(i8_v);
+    using _u8_v_type = decltype(u8_v);
+    using _i16_v_type = decltype(i16_v);
+    using _u16_v_type = decltype(u16_v);
+    using _i32_v_type = decltype(i32_v);
+    using _u32_v_type = decltype(u32_v);
+    using _i64_v_type = decltype(i64_v);
+    using _u64_v_type = decltype(u64_v);
+    using _f32_v_type = decltype(f32_v);
+    using _f64_v_type = decltype(f64_v);
+    using _text_type = decltype(text);
+    using _seq_prim_type = decltype(seq_prim);
+    using _seq_string_type = decltype(seq_string);
+    using _arr_fixed_type = decltype(arr_fixed);
+    using _seq_bounded_type = decltype(seq_bounded);
+    using _str_bounded_type = decltype(str_bounded);
+
     // rosidl's field-wise equality (phase-488).
     bool operator==(const Shapes& other) const {
         return true

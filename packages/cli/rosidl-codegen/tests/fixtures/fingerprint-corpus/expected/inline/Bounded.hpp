@@ -50,6 +50,17 @@ struct Bounded {
     int32_t fixed[4] = {};
     rclcpp::FixedSequence<rclcpp::FixedString<8>, 4> labels = {};
 
+    // rosidl's member type aliases (`Msg::_<field>_type`), which ported code
+    // names directly (#5497). `decltype` of the member, so the alias is the
+    // exact storage type this header declares, fixed arrays included.
+    using _flag_type = decltype(flag);
+    using _wide_type = decltype(wide);
+    using _narrow_type = decltype(narrow);
+    using _d_type = decltype(d);
+    using _label_type = decltype(label);
+    using _fixed_type = decltype(fixed);
+    using _labels_type = decltype(labels);
+
     // rosidl's field-wise equality (phase-488).
     bool operator==(const Bounded& other) const {
         return true
