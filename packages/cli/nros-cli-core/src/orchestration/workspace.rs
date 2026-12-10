@@ -898,6 +898,10 @@ fn discover_cmake_node_metadata(root: &Path, package_name: &str) -> Result<Vec<C
     let text = fs::read_to_string(&cmakelists)
         .wrap_err_with(|| format!("read {}", cmakelists.display()))?;
     let stripped = strip_cmake_comments(&text);
+    // A target the package names as `${PROJECT_NAME}` (the ament idiom) is that
+    // name only inside the package's own project. Copied verbatim into the probe,
+    // it named the PROBE's project instead (issue 5498).
+    let project = cmake_project_name(&stripped).unwrap_or_else(|| package_name.to_string());
     let mut out = Vec::new();
     for call in extract_cmake_calls(&stripped, VERB_NODE_REGISTER) {
         let Some(args) = parse_cmake_kwargs(&call) else {
@@ -924,6 +928,7 @@ fn discover_cmake_node_metadata(root: &Path, package_name: &str) -> Result<Vec<C
             // target. So it is the one spelling that is always linkable. Issue 0939.
             library_target: args
                 .single("TARGET")
+                .map(|t| expand_project_name(&t, &project))
                 .or_else(|| Some(component_library_target(package_name, &name))),
             executable: name,
             manifest_path: cmakelists.clone(),
@@ -950,12 +955,12 @@ fn discover_cmake_node_metadata(root: &Path, package_name: &str) -> Result<Vec<C
         let toks = tokenize_cmake_body(&call);
         let mut it = toks.into_iter().filter(|t| t != "STATIC" && t != "SHARED");
         if let Some(lib) = it.next() {
-            lib_sources.insert(lib, it.collect());
+            lib_sources.insert(expand_project_name(&lib, &project), it.collect());
         }
     }
     for call in extract_cmake_calls(&stripped, VERB_REGISTER_NODE) {
         let Some(summary) =
-            parse_register_node_call(&call, package_name, &cmakelists, &lib_sources)
+            parse_register_node_call(&call, package_name, &project, &cmakelists, &lib_sources)
         else {
             continue;
         };
@@ -971,6 +976,7 @@ fn discover_cmake_node_metadata(root: &Path, package_name: &str) -> Result<Vec<C
 fn parse_register_node_call(
     body: &str,
     package_name: &str,
+    project: &str,
     cmakelists: &Path,
     lib_sources: &std::collections::HashMap<String, Vec<String>>,
 ) -> Option<CmakeNodeSummary> {
@@ -1027,7 +1033,7 @@ fn parse_register_node_call(
             Some("DEPLOY") => deploy.push(tok),
             _ => {
                 if target.is_none() {
-                    target = Some(tok);
+                    target = Some(expand_project_name(&tok, project));
                 }
             }
         }
@@ -1061,6 +1067,21 @@ fn parse_register_node_call(
 /// call body. The first non-keyword token is the node name; `CLASS` takes one
 /// value; `TYPED` is a bare flag; `DEPLOY` takes values; every other bare token is
 /// a source. Language is inferred from source extensions, else the CLASS.
+/// The name in a CMakeLists' first `project(<name> …)` call.
+fn cmake_project_name(stripped: &str) -> Option<String> {
+    let call = extract_cmake_calls(stripped, "project")
+        .into_iter()
+        .next()?;
+    tokenize_cmake_body(&call).into_iter().next()
+}
+
+/// `${PROJECT_NAME}` in a token, replaced by the package's project name. The
+/// metadata probe is a CMake project of its own, so a target written with the
+/// variable must be resolved before it is copied there.
+fn expand_project_name(token: &str, project: &str) -> String {
+    token.replace("${PROJECT_NAME}", project)
+}
+
 /// The CMake library a registered component builds into.
 ///
 /// `NanoRosNodeRegister.cmake` names it `${PROJECT_NAME}_${NAME}_component`, and
@@ -3541,5 +3562,40 @@ type = "std_msgs/msg/Int32"
             Some("autoware::mrm_handler::MrmHandler")
         );
         assert!(matches!(meta[0].language, ComponentLanguage::Cpp));
+    }
+
+    #[test]
+    fn a_project_name_target_is_resolved_before_the_probe_links_it() {
+        // Issue 5498: the ament idiom names the library `${PROJECT_NAME}`. The
+        // metadata probe is a project of its own, so a target copied verbatim
+        // linked the probe to itself. It is resolved to the package's project.
+        let s = Scratch::new("i5498");
+        s.write(
+            "src/x_pkg/package.xml",
+            "<package format=\"3\"><name>x_pkg</name><version>0.1.0</version>\
+             <description>t</description><maintainer email=\"x@x\">x</maintainer>\
+             <license>Apache-2.0</license></package>",
+        );
+        s.write(
+            "src/x_pkg/CMakeLists.txt",
+            "cmake_minimum_required(VERSION 3.22)\n\
+             project(x_pkg CXX)\n\
+             nano_ros_auto_add_library(${PROJECT_NAME} SHARED src/x.cpp)\n\
+             nros_components_register_node(${PROJECT_NAME}\n\
+                 PLUGIN ns::X EXECUTABLE x HEADER ns/x.hpp)\n\
+             nano_ros_node_register(NAME y CLASS ns::Y TARGET ${PROJECT_NAME}_y)\n",
+        );
+        let ws = Workspace::discover(&s.0).unwrap();
+        let meta = &ws.packages[0].cmake_component_metadata;
+        let target = |c: &str| {
+            meta.iter()
+                .find(|m| m.component == c)
+                .and_then(|m| m.library_target.clone())
+        };
+        assert_eq!(target("x").as_deref(), Some("x_pkg"));
+        assert_eq!(target("y").as_deref(), Some("x_pkg_y"));
+        // The library's sources were found under the resolved name too.
+        let x = meta.iter().find(|m| m.component == "x").unwrap();
+        assert!(matches!(x.language, ComponentLanguage::Cpp));
     }
 }
