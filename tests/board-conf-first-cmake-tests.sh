@@ -19,6 +19,9 @@
 #   B7  the module wires both calls (modules.cmake installs, CMakeLists checks)
 #   B8  Zephyr's "too late" watch stays quiet for the step's own set and still
 #       fires for any other
+#   B9  the board's devicetree overlay goes ahead of the application's
+#       discovered DTC_OVERLAY_FILE (#6121), and a list that never got there
+#       stops the configure
 #
 # Usage: ./tests/board-conf-first-cmake-tests.sh
 
@@ -204,6 +207,30 @@ endif()
 EOF
 run_ok "B8 the watch is quiet for the step's own set and still fires for others" "$WORK/b8.cmake"
 
+PKG_OVERLAY="$WORK/pkg.overlay"
+: > "$PKG_OVERLAY"
+{
+    zephyr_shape "$WORK/noboard"
+    printf 'set(NROS_BOARD_DTC_OVERLAY_FILE "%s")\n' "$PKG_OVERLAY"
+    printf 'set(DTC_OVERLAY_FILE "%s/app.overlay")\n' "$WORK"
+    zephyr_include_step
+    cat <<EOF
+if(NOT DTC_OVERLAY_FILE STREQUAL "$PKG_OVERLAY;$WORK/app.overlay")
+    message(FATAL_ERROR "DTC_OVERLAY_FILE: [\${DTC_OVERLAY_FILE}]")
+endif()
+nros_board_conf_first_check()
+EOF
+} > "$WORK/b9.cmake"
+run_ok "B9 the board overlay goes ahead of the application's" "$WORK/b9.cmake"
+{
+    zephyr_shape "$WORK/noboard"
+    printf 'set(NROS_BOARD_CONF_FILE "")\n'
+    printf 'set(NROS_BOARD_DTC_OVERLAY_FILE "%s")\n' "$PKG_OVERLAY"
+    printf 'nros_board_conf_first_check()\n'
+} > "$WORK/b9b.cmake"
+run_refused "B9 an overlay list that never reached DTC_OVERLAY_FILE stops the configure" \
+    "$WORK/b9b.cmake" "was not applied ahead of the"
+
 # B7 -- the two calls are where the module runs them.
 nros_grep_q -F 'nros_board_conf_first_install()' "$ROOT/zephyr/modules/modules.cmake"
 m=$?
@@ -221,4 +248,4 @@ if [ "$fail" -ne 0 ]; then
     echo "check-board-conf-first: FAILED" >&2
     exit 1
 fi
-echo "check-board-conf-first: OK (board files merge first, the board's own step chained, fail-closed)"
+echo "check-board-conf-first: OK (board conf and overlay go first, the board's own step chained, fail-closed)"

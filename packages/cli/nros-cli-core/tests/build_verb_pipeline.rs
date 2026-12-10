@@ -645,7 +645,7 @@ fn a_generated_west_application_gets_the_board_packages_files() {
     );
     assert!(
         line.contains(&format!(
-            "-DEXTRA_DTC_OVERLAY_FILE={}",
+            "-DNROS_BOARD_DTC_OVERLAY_FILE={}",
             board_dir
                 .join("boards/fvp_baser_aemv8r_fvp_aemv8r_aarch64_smp.overlay")
                 .display()

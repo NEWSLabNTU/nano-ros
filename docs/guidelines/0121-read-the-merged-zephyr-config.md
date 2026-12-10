@@ -37,6 +37,9 @@ The order on every road is: the board package's `prj.conf` and
 `boards/<board>.conf`, then the image's `os_config` fragments. So the
 application overrides its board, and an image fragment overrides both
 (#6107: the board package used to merge after the application and win).
+Devicetree overlays follow the same order (#6121): the board package's
+overlay, then the application's `boards/<board>.overlay` or `app.overlay`,
+then the image's own overlays.
 
 ## How to apply
 

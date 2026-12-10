@@ -917,7 +917,9 @@ board-conf-first:
 # package's `prj.conf` set the same symbols: the application's value lands, a
 # board-only symbol still lands, an image fragment beats both, a re-configure
 # keeps it, and a control with the board file as an EXTRA_CONF_FILE entry
-# reproduces the defect. `NROS_ZEPHYR_VERSION` picks the line (default 3.7).
+# reproduces the defect. The same for devicetree (#6121): the merged
+# `zephyr.dts` takes the application's overlay over the board package's.
+# `NROS_ZEPHYR_VERSION` picks the line (default 3.7).
 [group('needs:zephyr')]
 [metadata("tier", "exempt", "runs real Zephyr configures (~1 min) and needs a provisioned Zephyr workspace; nightly.yml's dual-line Zephyr job runs it on 3.7 and 4.4")]
 zephyr-board-conf-order:

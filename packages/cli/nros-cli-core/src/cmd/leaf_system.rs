@@ -417,8 +417,9 @@ pub fn board_conf_paths(
 
 /// phase-524 W3 -- the devicetree overlay the leaf's BOARD PACKAGE carries
 /// (`boards/<flat>.overlay` beside its `nros-board.toml`), printed as
-/// `NROS_LEAF_DTC_OVERLAY` for the module hook to add to
-/// `EXTRA_DTC_OVERLAY_FILE`. Answers nothing exactly where
+/// `NROS_LEAF_DTC_OVERLAY`. The module applies it ahead of the application's
+/// own overlays, so the application overrides its board. Answers nothing
+/// exactly where
 /// [`board_conf_paths`] does.
 ///
 /// Issue 1782 gave a leaf its board's Kconfig and stopped there, so a board

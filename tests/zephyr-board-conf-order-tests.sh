@@ -129,6 +129,20 @@ printf 'CONFIG_MAIN_STACK_SIZE=131072\nCONFIG_HEAP_MEM_POOL_SIZE=8192\nCONFIG_IS
 IMAGE_CONF="$TEST_TMPDIR/image.conf"
 printf 'CONFIG_HEAP_MEM_POOL_SIZE=4096\n' > "$IMAGE_CONF"
 
+# The devicetree half (#6121): the same three layers as overlays. The
+# application's discovered `boards/<board>.overlay` and the board package's
+# overlay both set the root `model`; only the board sets a `chosen` property;
+# the image's own overlay (EXTRA_DTC_OVERLAY_FILE) sets a second chosen
+# property both of the others set too.
+APP_BOARD_OVERLAY="${APP_BOARD_CONF%.conf}.overlay"
+printf '/ {\n\tmodel = "app";\n\tchosen {\n\t\tnros,layer = "app";\n\t};\n};\n' \
+    > "$APP_BOARD_OVERLAY"
+BOARD_OVERLAY="$PKG/board.overlay"
+printf '/ {\n\tmodel = "board";\n\tchosen {\n\t\tnros,board-only = "board";\n\t\tnros,layer = "board";\n\t};\n};\n' \
+    > "$BOARD_OVERLAY"
+IMAGE_OVERLAY="$TEST_TMPDIR/image.overlay"
+printf '/ {\n\tchosen {\n\t\tnros,layer = "image";\n\t};\n};\n' > "$IMAGE_OVERLAY"
+
 configure_clean() { # <build> [-D...]
     local b="$1"; shift
     STEP_OUT="$(cd "$ZEPHYR_WS" && "${NROS_DEADLINE[@]}" 900 cmake -G Ninja -S "$APP" -B "$b" \
@@ -150,13 +164,20 @@ value() { # <build> <symbol>
 no_too_late() {
     ! grep -q -- 'This is too late to make changes' <<<"$STEP_OUT"
 }
+# A string property of the merged devicetree (`zephyr/zephyr.dts`), by name:
+# the first `<name> = "<value>";` line. 4.x appends a `/* in <file>:<line> */`
+# comment to each line; 3.7 does not.
+dts() { # <build> <property>
+    sed -n "s/^[[:space:]]*$2 = \"\\([^\"]*\\)\";.*\$/\\1/p" "$1/zephyr/zephyr.dts" | head -1
+}
 merged_once() { # <build> <file>
     [ "$(grep -c -- "Merged configuration '$2'" <<<"$STEP_OUT")" -eq 1 ]
 }
 
 B="$TEST_TMPDIR/build"
 log_header "1. the board package's file merges first"
-configure_clean "$B" -DNROS_BOARD_CONF_FILE="$BOARD_CONF" -DEXTRA_CONF_FILE="$IMAGE_CONF"
+configure_clean "$B" -DNROS_BOARD_CONF_FILE="$BOARD_CONF" -DEXTRA_CONF_FILE="$IMAGE_CONF" \
+    -DNROS_BOARD_DTC_OVERLAY_FILE="$BOARD_OVERLAY" -DEXTRA_DTC_OVERLAY_FILE="$IMAGE_OVERLAY"
 check
 if [ "$STEP_RC" -ne 0 ]; then
     fail "configure failed (rc=$STEP_RC):
@@ -174,22 +195,33 @@ HEAP_MEM_POOL_SIZE=4096 (image fragment), board file merged once, no \"too late\
 $(value "$B" MAIN_STACK_SIZE), $(value "$B" ISR_STACK_SIZE), $(value "$B" HEAP_MEM_POOL_SIZE):
 $STEP_OUT"
 fi
+check
+if [ "$(dts "$B" model)" = "app" ] && [ "$(dts "$B" nros,board-only)" = "board" ] \
+   && [ "$(dts "$B" nros,layer)" = "image" ]; then
+    log_success "devicetree: the application's model beat the board overlay's, the board-only property landed, the image overlay beat both"
+else
+    fail "devicetree: want model=app (application), nros,board-only=board, nros,layer=image; got \
+$(dts "$B" model), $(dts "$B" nros,board-only), $(dts "$B" nros,layer):
+$STEP_OUT"
+fi
 
 log_header "2. a re-configure keeps the order"
 reconfigure "$B"
 check
 if [ "$STEP_RC" -eq 0 ] && [ "$(value "$B" MAIN_STACK_SIZE)" = "16384" ] \
-   && [ "$(value "$B" ISR_STACK_SIZE)" = "4096" ]; then
+   && [ "$(value "$B" ISR_STACK_SIZE)" = "4096" ] \
+   && [ "$(dts "$B" model)" = "app" ] && [ "$(dts "$B" nros,board-only)" = "board" ]; then
     log_success "re-configure: the application still wins and the board still applies"
 else
-    fail "re-configure: want MAIN_STACK_SIZE=16384 and ISR_STACK_SIZE=4096; got rc=$STEP_RC, \
-$(value "$B" MAIN_STACK_SIZE), $(value "$B" ISR_STACK_SIZE):
+    fail "re-configure: want MAIN_STACK_SIZE=16384, ISR_STACK_SIZE=4096, model=app, \
+nros,board-only=board; got rc=$STEP_RC, $(value "$B" MAIN_STACK_SIZE), $(value "$B" ISR_STACK_SIZE), \
+$(dts "$B" model), $(dts "$B" nros,board-only):
 $STEP_OUT"
 fi
 
 log_header "3. control: the board file as an extra wins over the application"
 C="$TEST_TMPDIR/control"
-configure_clean "$C" -DEXTRA_CONF_FILE="$BOARD_CONF"
+configure_clean "$C" -DEXTRA_CONF_FILE="$BOARD_CONF" -DEXTRA_DTC_OVERLAY_FILE="$BOARD_OVERLAY"
 check
 if [ "$STEP_RC" -eq 0 ] && [ "$(value "$C" MAIN_STACK_SIZE)" = "131072" ] \
    && [ "$(value "$C" HEAP_MEM_POOL_SIZE)" = "8192" ]; then
@@ -197,6 +229,14 @@ if [ "$STEP_RC" -eq 0 ] && [ "$(value "$C" MAIN_STACK_SIZE)" = "131072" ] \
 else
     fail "the control did not reproduce #6107, so case 1 proves nothing \
 (rc=$STEP_RC, MAIN_STACK_SIZE $(value "$C" MAIN_STACK_SIZE), HEAP_MEM_POOL_SIZE $(value "$C" HEAP_MEM_POOL_SIZE)):
+$STEP_OUT"
+fi
+check
+if [ "$STEP_RC" -eq 0 ] && [ "$(dts "$C" model)" = "board" ]; then
+    log_success "control: as EXTRA_DTC_OVERLAY_FILE the board overlay beats the application's (#6121 is visible here)"
+else
+    fail "the control did not reproduce #6121, so the devicetree half of case 1 proves nothing \
+(rc=$STEP_RC, model $(dts "$C" model)):
 $STEP_OUT"
 fi
 

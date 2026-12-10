@@ -3252,8 +3252,11 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                         let files =
                             crate::orchestration::board_projection::board_files(&west_board, &dir);
                         overlays.board_conf_file = files.conf_files();
+                        // #6121 -- and its devicetree overlay, on its own
+                        // variable: applied ahead of the application's
+                        // overlays, not as the head of the extras.
                         if let Some(o) = files.board_overlay {
-                            overlays.extra_dtc_overlay_file.insert(0, o);
+                            overlays.board_dtc_overlay_file = vec![o];
                         }
                     }
                 }

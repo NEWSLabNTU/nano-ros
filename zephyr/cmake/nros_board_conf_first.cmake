@@ -35,9 +35,17 @@
 #   * `nano_ros_use_board()` sets it in the application's scope;
 #   * the module hook sets it for a standalone leaf (`NROS_LEAF_BOARD_CONF`).
 #
-# Fail closed: a board conf list that never reached CONF_FILE is a configure
-# error (`nros_board_conf_first_check()`, from the module's CMakeLists.txt,
-# after Kconfig), never an image silently built without its board.
+# The board package's devicetree overlay goes the same way (#6121):
+# `NROS_BOARD_DTC_OVERLAY_FILE`, prepended to the DTC_OVERLAY_FILE that
+# configuration_files.cmake discovered (the application's `boards/<board>.overlay`
+# or `app.overlay`), which dts.cmake applies before EXTRA_DTC_OVERLAY_FILE. The
+# step runs before dts.cmake as well as kconfig.cmake. Same three roads, same
+# variable shape.
+#
+# Fail closed: a board conf or overlay list that never reached Zephyr is a
+# configure error (`nros_board_conf_first_check()`, from the module's
+# CMakeLists.txt, after Kconfig), never an image silently built without its
+# board.
 include_guard(GLOBAL)
 
 set(_NROS_BOARD_CONF_FIRST_DIR "${CMAKE_CURRENT_LIST_DIR}" CACHE INTERNAL
@@ -48,12 +56,12 @@ set(_NROS_BOARD_CONF_FIRST_DIR "${CMAKE_CURRENT_LIST_DIR}" CACHE INTERNAL
 macro(nros_board_conf_first_install)
     if(NOT DEFINED pre_dt_board)
         # A Zephyr line without the hook: say so if a board conf needs it.
-        if(NOT "${NROS_BOARD_CONF_FILE}" STREQUAL "")
+        if(NOT "${NROS_BOARD_CONF_FILE}${NROS_BOARD_DTC_OVERLAY_FILE}" STREQUAL "")
             message(FATAL_ERROR
                 "nano-ros: this Zephyr has no `pre_dt_board` step, so the board "
-                "package's conf files (${NROS_BOARD_CONF_FILE}) cannot be merged "
-                "ahead of the application's. Pass them as the first entries of "
-                "-DCONF_FILE instead.")
+                "package's files (${NROS_BOARD_CONF_FILE} ${NROS_BOARD_DTC_OVERLAY_FILE}) "
+                "cannot be merged ahead of the application's. Pass them as the first "
+                "entries of -DCONF_FILE / -DDTC_OVERLAY_FILE instead.")
         endif()
     elseif(NOT "${pre_dt_board}" MATCHES "nros_board_conf_first_apply\\.cmake")
         set(NROS_ZEPHYR_PRE_DT_BOARD "${pre_dt_board}")
@@ -103,15 +111,24 @@ endfunction()
 
 # Called from the module's CMakeLists.txt, after Kconfig.
 function(nros_board_conf_first_check)
-    if("${NROS_BOARD_CONF_FILE}" STREQUAL "")
-        return()
+    if(NOT "${NROS_BOARD_CONF_FILE}" STREQUAL "")
+        get_property(_applied GLOBAL PROPERTY NROS_BOARD_CONF_FIRST_APPLIED)
+        if(NOT _applied STREQUAL "${NROS_BOARD_CONF_FILE}")
+            message(FATAL_ERROR
+                "nano-ros: the board package's conf files (${NROS_BOARD_CONF_FILE}) "
+                "were not merged ahead of the application's CONF_FILE (merged: "
+                "`${_applied}`). Something replaced Zephyr's `pre_dt_board` step "
+                "after the nano-ros module set it.")
+        endif()
     endif()
-    get_property(_applied GLOBAL PROPERTY NROS_BOARD_CONF_FIRST_APPLIED)
-    if(NOT _applied STREQUAL "${NROS_BOARD_CONF_FILE}")
-        message(FATAL_ERROR
-            "nano-ros: the board package's conf files (${NROS_BOARD_CONF_FILE}) "
-            "were not merged ahead of the application's CONF_FILE (merged: "
-            "`${_applied}`). Something replaced Zephyr's `pre_dt_board` step "
-            "after the nano-ros module set it.")
+    if(NOT "${NROS_BOARD_DTC_OVERLAY_FILE}" STREQUAL "")
+        get_property(_applied GLOBAL PROPERTY NROS_BOARD_DTC_OVERLAY_FIRST_APPLIED)
+        if(NOT _applied STREQUAL "${NROS_BOARD_DTC_OVERLAY_FILE}")
+            message(FATAL_ERROR
+                "nano-ros: the board package's devicetree overlay "
+                "(${NROS_BOARD_DTC_OVERLAY_FILE}) was not applied ahead of the "
+                "application's DTC_OVERLAY_FILE (applied: `${_applied}`). Something "
+                "replaced Zephyr's `pre_dt_board` step after the nano-ros module set it.")
+        endif()
     endif()
 endfunction()

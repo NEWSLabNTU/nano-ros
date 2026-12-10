@@ -141,32 +141,25 @@ function(nano_ros_use_board NAME)
     cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
         CALL _nano_ros_use_board_check_merged)
 
-    # 6. DTC_OVERLAY_FILE — append per-board DTS overlay.
+    # 6. The per-board DTS overlay, applied AHEAD of the application's own
+    # overlays (#6121), so the application overrides its board. The module
+    # prepends NROS_BOARD_DTC_OVERLAY_FILE to the DTC_OVERLAY_FILE Zephyr
+    # discovered (cmake/nros_board_conf_first.cmake), so this no longer sets
+    # DTC_OVERLAY_FILE at all.
     #
-    # phase-292 W2 (ASI wall #2) — setting DTC_OVERLAY_FILE DISABLES Zephyr's
-    # automatic discovery of the APP's own overlays (`<app>/boards/<board>.
-    # overlay`, `<app>/app.overlay`) — Zephyr only auto-discovers when the
-    # variable is unset. The FVP board crate deliberately leaves ethernet to
-    # the app overlay ("users override at the example-app level"), so
-    # swallowing the app overlay silently killed the consumer's NIC
-    # (`net_if: There is no network interface`, ASI phase-3 W3 first boot).
-    # Replicate Zephyr's app-overlay convention here BEFORE appending ours,
-    # only when the consumer has not already curated the list.
-    if(NOT DTC_OVERLAY_FILE)
-        # Issue 2631 -- Zephyr's own stem: the revision (`board@rev/...`) is
-        # dropped, not flattened in place (its build-string rule puts it last).
-        string(REGEX REPLACE "^([^/@]*)@[^/]*" "\\1" _nros_board_norm "${NROS_BOARD_ZEPHYR_ID}")
-        string(REPLACE "/" "_" _nros_board_norm "${_nros_board_norm}")
-        foreach(_app_ovl
-                "${CMAKE_CURRENT_SOURCE_DIR}/boards/${_nros_board_norm}.overlay"
-                "${CMAKE_CURRENT_SOURCE_DIR}/app.overlay")
-            if(EXISTS "${_app_ovl}")
-                list(APPEND DTC_OVERLAY_FILE "${_app_ovl}")
-            endif()
-        endforeach()
+    # It used to: it APPENDED the board's overlay to DTC_OVERLAY_FILE, which put
+    # the board after the application's and let it win, and setting the
+    # variable switches off Zephyr's discovery of the application's own
+    # `boards/<board>.overlay` / `app.overlay` (phase-292 W2, ASI wall #2: an
+    # FVP consumer lost its NIC), so it replicated that discovery by hand.
+    # Leaving the variable alone gives Zephyr's own discovery back, and a
+    # DTC_OVERLAY_FILE the consumer chose is applied exactly as Zephyr
+    # documents, after the board's.
+    if(NOT "${NROS_BOARD_BOARD_OVERLAY}" STREQUAL ""
+       AND NOT NROS_BOARD_BOARD_OVERLAY IN_LIST NROS_BOARD_DTC_OVERLAY_FILE)
+        list(APPEND NROS_BOARD_DTC_OVERLAY_FILE "${NROS_BOARD_BOARD_OVERLAY}")
     endif()
-    list(APPEND DTC_OVERLAY_FILE "${NROS_BOARD_BOARD_OVERLAY}")
-    set(DTC_OVERLAY_FILE "${DTC_OVERLAY_FILE}" PARENT_SCOPE)
+    set(NROS_BOARD_DTC_OVERLAY_FILE "${NROS_BOARD_DTC_OVERLAY_FILE}" PARENT_SCOPE)
 
     # 7. NROS_RMW — board's default if the consumer didn't pin one.
     if(NOT DEFINED NROS_RMW)
