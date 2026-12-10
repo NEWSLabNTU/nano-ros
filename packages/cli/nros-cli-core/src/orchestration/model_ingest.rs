@@ -323,6 +323,14 @@ pub fn derive_execution_in_plan(
     // afterwards, and a verdict that exists only in scrollback cannot be
     // audited.
     // issue 2432 - the derived table, in the line every road prints.
+    // A safety image whose schedule cannot back its guarantee stops here,
+    // before the bringup is written.
+    if !derived.refusals.is_empty() {
+        bail!(
+            "{}",
+            nros_orchestration_ir::derive::refusal_message("codegen-system", &derived.refusals)
+        );
+    }
     for line in nros_orchestration_ir::entry_groups::derived_lines(&derived, target_rtos) {
         eprintln!("codegen-system: {line}");
     }
@@ -1409,6 +1417,45 @@ mod tests {
             system.node_overrides[0].callback_groups[0].sched_task,
             "derived-ctrl"
         );
+    }
+
+    /// A safety image (a path supervises its deadline) with a callback whose
+    /// arrivals nothing bounds stops the bake, naming the callback, and
+    /// writes nothing into the bringup.
+    #[test]
+    fn a_safety_image_with_an_unbounded_callback_stops_the_bake() {
+        let mut system: SystemToml =
+            toml::from_str("[system]\nname = \"t\"\nrmw = \"zenoh\"\ndomain_id = 0\n").unwrap();
+        let mut model = contract_model();
+        model.contracts.node_paths.insert(
+            "/ctrl/event".to_string(),
+            ros_launch_manifest_model::PathContract {
+                input: vec![],
+                output: vec!["/ctrl/cmd".to_string()],
+                trigger: None,
+                ..Default::default()
+            },
+        );
+        model
+            .contracts
+            .node_paths
+            .get_mut("/ctrl/loop")
+            .unwrap()
+            .supervise = Some(ros_launch_manifest_model::SuperviseContract {
+            route_deadline_ms: 5.0,
+            reaction: "stop".into(),
+            mechanism: ros_launch_manifest_model::SuperviseMechanism::Timer,
+        });
+        let err = derive_execution_from_contracts(&mut system, &model, "zephyr", &ctrl_groups())
+            .expect_err("the bake stops")
+            .to_string();
+        assert!(
+            err.starts_with("codegen-system: this image supervises a deadline")
+                && err.contains("/ctrl/event [unbounded arrivals]"),
+            "{err}"
+        );
+        assert!(system.sched_tasks.is_empty());
+        assert!(system.node_overrides.is_empty());
     }
 
     #[test]

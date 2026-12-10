@@ -805,6 +805,14 @@ fn derive_entry_sched_tasks(
             callback_groups,
         ),
     };
+    // A safety image whose schedule cannot back its guarantee stops here,
+    // before anything is emitted.
+    if !derived.refusals.is_empty() {
+        bail!(
+            "{}",
+            nros_orchestration_ir::derive::refusal_message("codegen entry", &derived.refusals)
+        );
+    }
     for line in nros_orchestration_ir::entry_groups::derived_lines(&derived, target_rtos) {
         eprintln!("codegen entry: {line}");
     }

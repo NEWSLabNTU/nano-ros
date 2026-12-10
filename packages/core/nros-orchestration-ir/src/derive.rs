@@ -99,6 +99,50 @@ pub struct DerivedSchedule {
     /// dimension, and the safety refusals (S6). Report only: the caller
     /// surfaces `realization.refusals` and `realization.reports`.
     pub realization: crate::realization::Realization,
+    /// Why this build must not proceed. Every road that derives a schedule
+    /// stops on a non-empty list, printing [`refusal_message`].
+    pub refusals: Vec<BuildRefusal>,
+}
+
+/// One reason the derivation refuses a build.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuildRefusal {
+    /// What is refused: a callback id, or a level.
+    pub subject: String,
+    pub kind: RefusalKind,
+    /// Why, in one line.
+    pub reason: String,
+}
+
+/// The kinds of [`BuildRefusal`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefusalKind {
+    /// On an image that supervises a deadline: a callback whose arrivals
+    /// nothing bounds, so no response time can be stated for it.
+    Unanalysable,
+    /// On an image that supervises a deadline: a level whose urgency,
+    /// deadline or budget the port does not realize as asked, on a core that
+    /// runs a protected callback.
+    UnrealizedBound,
+}
+
+/// The one message every road prints when it stops on `refusals`, `who` the
+/// road's prefix (`nros::main!`, `codegen entry`, ...).
+#[must_use]
+pub fn refusal_message(who: &str, refusals: &[BuildRefusal]) -> String {
+    let mut out = format!(
+        "{who}: this image supervises a deadline, and its derived schedule cannot \
+         back that guarantee, so the build stops ({} reason(s)):",
+        refusals.len()
+    );
+    for r in refusals {
+        let what = match r.kind {
+            RefusalKind::Unanalysable => "unbounded arrivals",
+            RefusalKind::UnrealizedBound => "unrealized bound",
+        };
+        out.push_str(&format!("\n  - {} [{what}]: {}", r.subject, r.reason));
+    }
+    out
 }
 
 /// The node FQNs whose contract supervises a deadline: a node path
@@ -484,28 +528,29 @@ fn derive_sched_tasks_with_caps(
     let callback_records = crate::callback_record::callback_records(model, wcet);
     let m1 = crate::callback_record::s1(model, wcet);
     // On a safety image an unanalysable callback refuses the build (S1/S2);
-    // elsewhere it is reported. #6264 - the refusal does not stop the build
-    // yet, so it is printed as one that would.
-    let unanalysable = if supervised_nodes(model).is_empty() {
-        crate::callback_record::unanalysable_degradations(&callback_records)
-    } else {
-        crate::dispatch::safety_refusals(&m1)
-            .into_iter()
-            .map(|r| Degradation {
-                node: r.callback.clone(),
-                dim: "safety",
-                reason: format!(
-                    "would refuse this build: {}{} (enforcement not wired yet)",
-                    r.reason,
-                    if r.missing_keys.is_empty() {
-                        String::new()
-                    } else {
-                        format!("; state {} to bound it", r.missing_keys.join(" or "))
-                    }
-                ),
-            })
-            .collect()
-    };
+    // elsewhere it is reported.
+    let mut refusals: Vec<BuildRefusal> = Vec::new();
+    let unanalysable =
+        if supervised_nodes(model).is_empty() {
+            crate::callback_record::unanalysable_degradations(&callback_records)
+        } else {
+            refusals.extend(crate::dispatch::safety_refusals(&m1).into_iter().map(|r| {
+                BuildRefusal {
+                    subject: r.callback.clone(),
+                    kind: RefusalKind::Unanalysable,
+                    reason: format!(
+                        "{}{}",
+                        r.reason,
+                        if r.missing_keys.is_empty() {
+                            String::new()
+                        } else {
+                            format!("; state {} to bound it", r.missing_keys.join(" or "))
+                        }
+                    ),
+                }
+            }));
+            Vec::new()
+        };
     let ranked = chain_aware_rank(input);
     // RFC-0150 S4: the callbacks' urgency, projected from the path ranking,
     // and the one rank per node the runtime binds today.
@@ -515,6 +560,7 @@ fn derive_sched_tasks_with_caps(
     if node_ranks.is_empty() {
         return DerivedSchedule {
             degradations: unanalysable,
+            refusals,
             callback_records,
             callback_ranks,
             budget_requests,
@@ -600,6 +646,7 @@ fn derive_sched_tasks_with_caps(
     plan.degradations.extend(unanalysable);
     let mut out = DerivedSchedule {
         degradations: plan.degradations.clone(),
+        refusals,
         realized: plan.nodes.clone(),
         above_transport,
         supervisor_priority,
@@ -846,23 +893,21 @@ fn derive_sched_tasks_with_caps(
         out.levels.push(levels);
     }
 
-    // RFC-0150 S6 - every level's outcome per dimension. A safety refusal
-    // also goes into the degradations, which every road prints. #6264 - it
-    // does not stop the build yet, so it is printed as one that would.
+    // RFC-0150 S6 - every level's outcome per dimension, and the levels whose
+    // degraded bound refuses a safety image (S6.R8).
     let protected = crate::budget_request::protected_callbacks(&m1, model);
     let facts = crate::realization::level_facts(&out.levels, &m1, &out.budget_requests, &protected);
     out.realization = crate::realization::realize(&facts, caps, !supervised.is_empty());
     for r in &out.realization.refusals {
-        out.degradations.push(Degradation {
-            node: match r.core {
-                Some(c) => format!("[core {c} level {}]", r.level),
-                None => format!("[level {}]", r.level),
+        out.refusals.push(BuildRefusal {
+            subject: match r.core {
+                Some(c) => format!("level {} on core {c}", r.level),
+                None => format!("level {}", r.level),
             },
-            dim: "realization",
+            kind: RefusalKind::UnrealizedBound,
             reason: format!(
-                "would refuse this build: {} is not realized as asked ({}), and this \
-                 core runs protected callbacks whose bound depends on it: {} \
-                 (enforcement not wired yet)",
+                "its {} is not realized as asked ({}), and this core runs protected \
+                 callbacks whose bound depends on it: {}",
                 r.dim.as_str(),
                 r.reason,
                 r.protected.join(", ")
@@ -1424,11 +1469,9 @@ mod tests {
     }
 
     /// RFC-0150 S1/S2 - on a safety image an unanalysable callback refuses
-    /// the build. Until that refusal stops a build it is printed as one that
-    /// would, never as a degradation that reads like a pass; on an image
-    /// that supervises nothing the same callback is only reported.
+    /// the build; on an image that supervises nothing it does not.
     #[test]
-    fn an_unanalysable_callback_on_a_safety_image_is_printed_as_a_refusal() {
+    fn an_unanalysable_callback_on_a_safety_image_refuses_the_build() {
         let mut m = contract_model();
         m.contracts.node_paths.insert(
             "/telem_node/event".to_string(),
@@ -1439,26 +1482,21 @@ mod tests {
                 ..Default::default()
             },
         );
-        let refusals = |d: &DerivedSchedule| -> Vec<String> {
-            d.degradations
-                .iter()
-                .filter(|x| x.dim == "safety")
-                .map(|x| format!("{}: {}", x.node, x.reason))
-                .collect()
-        };
         let plain = derive_sched_tasks_in_plan(&m, "zephyr", &groups(), &island_plan());
-        assert!(refusals(&plain).is_empty(), "{:?}", plain.degradations);
+        assert!(plain.refusals.is_empty(), "{:?}", plain.refusals);
 
         supervise(&mut m, "/control_node/loop");
         let safety = derive_sched_tasks_in_plan(&m, "zephyr", &groups(), &island_plan());
-        let lines = refusals(&safety);
-        assert_eq!(lines.len(), 1, "{:?}", safety.degradations);
+        assert_eq!(safety.refusals.len(), 1, "{:?}", safety.refusals);
+        let r = &safety.refusals[0];
+        assert_eq!(r.subject, "/telem_node/event");
+        assert_eq!(r.kind, RefusalKind::Unanalysable);
+        let msg = refusal_message("codegen entry", &safety.refusals);
         assert!(
-            lines[0].contains("would refuse this build")
-                && lines[0].contains("enforcement not wired yet"),
-            "{lines:?}"
+            msg.starts_with("codegen entry: this image supervises a deadline")
+                && msg.contains("- /telem_node/event [unbounded arrivals]: "),
+            "{msg}"
         );
-        assert!(lines[0].starts_with("/telem_node/event"), "{lines:?}");
     }
 
     /// The island's shape: one allocated sched task, three members, the most
