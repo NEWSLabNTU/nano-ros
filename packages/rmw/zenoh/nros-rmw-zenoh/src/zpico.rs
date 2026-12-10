@@ -315,6 +315,64 @@ fn acquire_session_slot() -> Result<*mut zpico_sys::zpico_session_t> {
     Ok(handle)
 }
 
+/// #6132 -- one entity pool of this session is full. `ZpicoError::Full` from a
+/// declare is a COMPILE-TIME capacity, and it reaches the caller as
+/// `InvalidConfig`, which names neither the pool nor the knob that sizes it.
+/// The session pool already says both (`zpico_session_acquire` above); the
+/// three entity pools say them here, once per refusal, in two records short
+/// enough for a small log buffer.
+///
+/// `pool` is the pool's size and `env` its env spelling; `knob` is the entity
+/// demand an image states in `system.toml`, which the pool is derived from.
+#[derive(Clone, Copy)]
+struct EntityPool {
+    kind: &'static str,
+    pool: usize,
+    env: &'static str,
+    knob: &'static str,
+}
+
+const PUBLISHER_POOL: EntityPool = EntityPool {
+    kind: "publisher",
+    pool: ZPICO_MAX_PUBLISHERS,
+    env: "NROS_ZENOH_MAX_PUBLISHERS",
+    knob: "max_publishers",
+};
+const SUBSCRIBER_POOL: EntityPool = EntityPool {
+    kind: "subscriber",
+    pool: ZPICO_MAX_SUBSCRIBERS,
+    env: "NROS_ZENOH_MAX_SUBSCRIBERS",
+    knob: "max_subscribers",
+};
+const QUERYABLE_POOL: EntityPool = EntityPool {
+    kind: "queryable",
+    pool: ZPICO_MAX_QUERYABLES,
+    env: "NROS_ZENOH_MAX_QUERYABLES",
+    knob: "max_queryables",
+};
+
+/// [`ZpicoError::from_code`] for an entity declare, reporting a full pool
+/// first (#6132).
+fn declare_error(code: i32, pool: EntityPool) -> ZpicoError {
+    let err = ZpicoError::from_code(code);
+    if err == ZpicoError::Full {
+        let logger = nros_log::get_logger("nros_rmw_zenoh");
+        nros_log::log_error!(
+            logger,
+            "{} pool full: all {} slot(s) in use ({}).",
+            pool.kind,
+            pool.pool,
+            pool.env
+        );
+        nros_log::log_error!(
+            logger,
+            "Raise it with `[image.<id>.knobs.entity] {} = <n>` in system.toml.",
+            pool.knob
+        );
+    }
+    err
+}
+
 /// zenoh-pico's platform sleep — on every platform, ThreadX included.
 ///
 /// phase-517 W15: ThreadX used to be cfg'd out of this on the belief that it
@@ -668,7 +726,7 @@ impl Context {
             )
         });
         if handle < 0 {
-            return Err(ZpicoError::from_code(handle));
+            return Err(declare_error(handle, PUBLISHER_POOL));
         }
         // Issue 2493 -- the declaring holder is the first user.
         if let Some(users) = publisher_users(self.handle, handle) {
@@ -730,7 +788,7 @@ impl Context {
             zpico_declare_subscriber(self.handle, keyexpr.as_ptr().cast(), callback, ctx)
         });
         if handle < 0 {
-            return Err(ZpicoError::from_code(handle));
+            return Err(declare_error(handle, SUBSCRIBER_POOL));
         }
 
         Ok(Subscriber {
@@ -769,7 +827,7 @@ impl Context {
             )
         });
         if handle < 0 {
-            return Err(ZpicoError::from_code(handle));
+            return Err(declare_error(handle, SUBSCRIBER_POOL));
         }
 
         Ok(Subscriber {
@@ -810,7 +868,7 @@ impl Context {
             )
         });
         if handle < 0 {
-            return Err(ZpicoError::from_code(handle));
+            return Err(declare_error(handle, SUBSCRIBER_POOL));
         }
 
         Ok(Subscriber {
@@ -841,7 +899,7 @@ impl Context {
             zpico_declare_subscriber_ring(self.handle, keyexpr.as_ptr().cast(), desc, callback, ctx)
         });
         if handle < 0 {
-            return Err(ZpicoError::from_code(handle));
+            return Err(declare_error(handle, SUBSCRIBER_POOL));
         }
         Ok(Subscriber {
             session: self.handle,
@@ -982,7 +1040,7 @@ impl Context {
             zpico_declare_queryable(self.handle, keyexpr.as_ptr().cast(), callback, ctx)
         });
         if handle < 0 {
-            return Err(ZpicoError::from_code(handle));
+            return Err(declare_error(handle, QUERYABLE_POOL));
         }
 
         Ok(Queryable {

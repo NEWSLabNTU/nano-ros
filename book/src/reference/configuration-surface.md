@@ -684,9 +684,13 @@ author declares: a declared action server is one entity that costs three
 queryables and two publishers, and an action client one subscription.
 Those multipliers live beside the calls that decide them.
 
-NOT counted, because a feature enables them and the inventory cannot see
-it: the parameter (6) and lifecycle (5) service families. An image
-carrying either must state this knob.
+The runtime's own writers take no slot here, so no feature family adds
+to this pool: each node's /parameter_events and /rosout writer and each
+lifecycle machine's transition_event writer are on-demand puts that
+hold no zenoh publisher (each costs a liveliness token, counted in
+zenoh.max_liveliness). A one-publisher image with parameter services
+needs one slot. When the pool is full, the boot log names the pool and
+this knob.
 
 ### `entity.max_queryables`
 

@@ -340,3 +340,78 @@ fn an_on_demand_publisher_holds_no_zenoh_publisher_and_still_delivers() {
     drop(subscriber);
     session.close().expect("close the session");
 }
+
+// ============================================================================
+// #6132 -- the runtime's on-demand writers take no publisher-pool slot
+// ============================================================================
+
+/// #6132 -- an image whose user publishers fill `ZPICO_MAX_PUBLISHERS` still
+/// brings up an on-demand writer, which is how the runtime creates each node's
+/// `/parameter_events` (and `/rosout`, `transition_event`) publisher. So the
+/// derived `max_publishers`, which counts the declared publishers only, is the
+/// whole pool: a one-publisher image with parameter services needs one slot.
+/// One more USER publisher is refused as `InvalidConfig`, the pool-exhaustion
+/// error, which is what the refusal in the report was.
+#[test]
+fn on_demand_writers_take_no_slot_of_a_full_publisher_pool() {
+    use nros_rmw::{Session as _, TopicInfo};
+    use nros_rmw_zenoh::zpico::ZPICO_MAX_PUBLISHERS;
+    let router = router();
+    let locator = router.locator();
+    let config = TransportConfig {
+        locator: Some(locator.as_str()),
+        mode: SessionMode::Client,
+        properties: &[("multicast_scouting", "false")],
+        node_name: "pool_writer",
+        namespace: "",
+        domain_id: 0,
+    };
+    let _turn = support::session_turn();
+    let mut session = ZenohTransport::open(&config).expect("open zenoh session");
+    let qos = QoSProfile::default();
+    const TYPE: &str = "std_msgs::msg::dds_::String_";
+
+    // Fill the pool with user publishers, one topic each.
+    let names: Vec<String> = (0..=ZPICO_MAX_PUBLISHERS)
+        .map(|i| format!("/pool_writer/user_{i}"))
+        .collect();
+    let mut held = Vec::new();
+    for name in &names[..ZPICO_MAX_PUBLISHERS] {
+        let topic =
+            TopicInfo::new(name, TYPE, "TypeHashNotSupported").with_node_name("pool_writer");
+        held.push(
+            session
+                .create_publisher(&topic, qos)
+                .unwrap_or_else(|e| panic!("user publisher {name} within the pool: {e:?}")),
+        );
+    }
+
+    // The runtime's writer, as `/parameter_events` is created.
+    let events = TopicInfo::new(
+        "/parameter_events",
+        "rcl_interfaces::msg::dds_::ParameterEvent_",
+        "TypeHashNotSupported",
+    )
+    .with_node_name("pool_writer")
+    .with_on_demand(true);
+    let writer = session
+        .create_publisher(&events, qos)
+        .expect("an on-demand writer is created with the publisher pool full");
+    assert!(writer.is_on_demand());
+
+    // One more user publisher is the pool's refusal.
+    let over = TopicInfo::new(&names[ZPICO_MAX_PUBLISHERS], TYPE, "TypeHashNotSupported")
+        .with_node_name("pool_writer");
+    assert!(
+        matches!(
+            session.create_publisher(&over, qos),
+            Err(nros_rmw::TransportError::InvalidConfig)
+        ),
+        "publisher {} past a pool of {ZPICO_MAX_PUBLISHERS} is refused as InvalidConfig",
+        names[ZPICO_MAX_PUBLISHERS]
+    );
+
+    drop(writer);
+    drop(held);
+    session.close().expect("close the session");
+}
