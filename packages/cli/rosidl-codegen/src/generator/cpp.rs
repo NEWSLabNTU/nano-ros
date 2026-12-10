@@ -215,13 +215,28 @@ struct FfiRenderSpec<'a> {
     deserialize_fn: &'a str,
     ffi_fields: &'a [CppFfiField],
     seq_structs: &'a [SequenceStructDef],
+    /// The stack buffer the FFI publish serializes into (and the heap path's
+    /// base): the same number the header states as `SERIALIZED_SIZE_MAX`.
+    serialized_size_max: usize,
+}
+
+/// #6209 — the in-header `SERIALIZED_SIZE_MAX`, and the stack buffer the FFI
+/// publish serializes into. `compute_serialized_size_max` ESTIMATES (a flat 512
+/// bytes per nested message), which UNDER-sizes a nested type whose own bound
+/// is larger: a publish of such a message failed to serialize, and a buffer a
+/// user stacked on the constant was too small to receive it. Where the type
+/// states a DERIVED bound (`derive_message_bound`, the size rule the runtime
+/// uses) the constant is never below its receive half; it never shrinks, so a
+/// type the estimate already covered keeps its number.
+fn cpp_size_max(estimate: usize, bound: &super::common::DerivedBound) -> usize {
+    bound.rx.map_or(estimate, |rx| rx.max(estimate))
 }
 
 /// Generate the split Rust FFI glue pair for a message-like struct
 /// (phase-306 W1, issue 0253): TYPES half + EXPORTS half.
 fn render_ffi_rs(spec: FfiRenderSpec<'_>) -> Result<GeneratedFfiRs, GeneratorError> {
     let has_fields = !spec.ffi_fields.is_empty();
-    let serialized_size_max = compute_serialized_size_max(spec.ffi_fields);
+    let serialized_size_max = spec.serialized_size_max;
     let has_heap = spec.ffi_fields.iter().any(|f| f.is_heap);
     let has_heap_string = spec.ffi_fields.iter().any(|f| f.is_heap && f.is_string);
     let has_view = spec.ffi_fields.iter().any(|f| f.is_view);
@@ -367,7 +382,7 @@ pub fn generate_cpp_message_package_with_lookup(
     let intra_package_includes = extract_intra_package_includes(&message.fields, package_name);
     let has_fields = !cpp_fields.is_empty();
     let has_view = cpp_fields.iter().any(|f| f.is_view);
-    let serialized_size_max = compute_serialized_size_max(&ffi_fields);
+    let estimate = compute_serialized_size_max(&ffi_fields);
 
     // phase-408 W1 — the DERIVED bound, from the same
     // `generator::common::derive_message_bound` the C pack calls. The poison
@@ -381,6 +396,7 @@ pub fn generate_cpp_message_package_with_lookup(
         resolver,
         lookup,
     )?;
+    let serialized_size_max = cpp_size_max(estimate, &bound);
     let unbounded_message = bound.reason.as_ref().map(|reason| {
         cpp_string_literal_body(&format!(
             "{package_name}/{message_name} states no serialized-size bound -- {reason}.              A bound must EXIST before a buffer can be sized from it: bound the field in              the .msg (`string<=64`, `int32[<=8]`), or give it an INLINE `cap` in              nros-codegen.toml. To size this subscription by hand instead, pass an              explicit byte count: rclcpp::bind_subscription_sized<M, C, Method>(node, topic,              self, qos, rx_bytes). If the reason says a nested type could NOT BE RESOLVED,              that is a search-path problem and not a property of the message."
@@ -428,6 +444,7 @@ pub fn generate_cpp_message_package_with_lookup(
         deserialize_fn: &deserialize_fn,
         ffi_fields: &ffi_fields,
         seq_structs: &seq_structs,
+        serialized_size_max,
     })?;
 
     Ok(GeneratedCppPackage {
@@ -478,7 +495,17 @@ pub fn generate_cpp_service_package(
         resolver,
     )?;
     let req_constants = build_constants(&service.request.constants);
-    let req_serialized_size = compute_serialized_size_max(&req_ffi_fields);
+    let req_serialized_size = cpp_size_max(
+        compute_serialized_size_max(&req_ffi_fields),
+        &super::common::derive_message_bound(
+            package_name,
+            &format!("{service_name}_Request"),
+            &service.request,
+            &format!("{c_pkg_name}_srv_{srv_snake}_request"),
+            resolver,
+            &|_| None,
+        )?,
+    );
 
     // Response
     let resp_struct = format!("{}_srv_{}_response_t", c_pkg_name, srv_snake);
@@ -505,7 +532,17 @@ pub fn generate_cpp_service_package(
         resolver,
     )?;
     let resp_constants = build_constants(&service.response.constants);
-    let resp_serialized_size = compute_serialized_size_max(&resp_ffi_fields);
+    let resp_serialized_size = cpp_size_max(
+        compute_serialized_size_max(&resp_ffi_fields),
+        &super::common::derive_message_bound(
+            package_name,
+            &format!("{service_name}_Response"),
+            &service.response,
+            &format!("{c_pkg_name}_srv_{srv_snake}_response"),
+            resolver,
+            &|_| None,
+        )?,
+    );
 
     let dependencies = {
         let mut deps = extract_deps(&service.request.fields);
@@ -568,6 +605,7 @@ pub fn generate_cpp_service_package(
         deserialize_fn: &req_deser_fn_inner,
         ffi_fields: &req_ffi_fields,
         seq_structs: &req_seq_structs,
+        serialized_size_max: req_serialized_size,
     })?;
 
     let response_ffi = render_ffi_rs(FfiRenderSpec {
@@ -582,6 +620,7 @@ pub fn generate_cpp_service_package(
         deserialize_fn: &resp_deser_fn_inner,
         ffi_fields: &resp_ffi_fields,
         seq_structs: &resp_seq_structs,
+        serialized_size_max: resp_serialized_size,
     })?;
 
     Ok(GeneratedCppServicePackage {
@@ -652,7 +691,17 @@ pub fn generate_cpp_action_package(
                 resolver,
             )?;
             let constants = build_constants(&msg.constants);
-            let size = compute_serialized_size_max(&ffi_f);
+            let size = cpp_size_max(
+                compute_serialized_size_max(&ffi_f),
+                &super::common::derive_message_bound(
+                    package_name,
+                    &format!("{action_name}_{key_part}"),
+                    msg,
+                    &format!("{c_pkg_name}_action_{act_snake}_{part_name}"),
+                    resolver,
+                    &|_| None,
+                )?,
+            );
             Ok(ActionPart {
                 publish_fn: format!(
                     "nros_cpp_publish_{}_action_{}_{}",
@@ -773,6 +822,7 @@ pub fn generate_cpp_action_package(
         deserialize_fn: &goal.deser_fn_inner,
         ffi_fields: &goal.ffi_fields,
         seq_structs: &goal.seq_structs,
+        serialized_size_max: goal.size,
     })?;
 
     let result_ffi = render_ffi_rs(FfiRenderSpec {
@@ -787,6 +837,7 @@ pub fn generate_cpp_action_package(
         deserialize_fn: &result.deser_fn_inner,
         ffi_fields: &result.ffi_fields,
         seq_structs: &result.seq_structs,
+        serialized_size_max: result.size,
     })?;
 
     let feedback_ffi = render_ffi_rs(FfiRenderSpec {
@@ -801,6 +852,7 @@ pub fn generate_cpp_action_package(
         deserialize_fn: &feedback.deser_fn_inner,
         ffi_fields: &feedback.ffi_fields,
         seq_structs: &feedback.seq_structs,
+        serialized_size_max: feedback.size,
     })?;
 
     Ok(GeneratedCppActionPackage {
