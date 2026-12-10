@@ -373,9 +373,13 @@ pub enum Medium {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Overhead {
+    /// The most wire bytes a frame of a given payload can take: feeds δmax.
     pub worst: Param,
+    /// The LEAST wire bytes a frame of a given payload can take: feeds δmin,
+    /// which must be a lower bound, because δmax − δmin is the jitter the
+    /// rules charge (RFC-0150 §6.7a). Never an average.
     #[serde(default)]
-    pub typical: Option<Param>,
+    pub min: Option<Param>,
 }
 
 /// `[link]` in `nros-link.toml`, beside a link driver (or the custom-transport
@@ -1066,6 +1070,21 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
             let err = link(bad).unwrap_err();
             assert!(err.contains("dotted key"), "{bad}: {err}");
         }
+    }
+
+    #[test]
+    fn a_link_overhead_states_a_bound_not_an_average() {
+        let link = |o: &str| {
+            parse_link_profile(
+                &format!(
+                    "[link]\nclass = \"serial\"\nmedium = \"point-to-point\"\noverhead = {o}\n"
+                ),
+                "x",
+            )
+        };
+        let l = link("{ worst = { expr = \"2 * frame.payload + 4\" }, min = { expr = \"frame.payload + 4\" } }").unwrap();
+        assert!(l.overhead.unwrap().min.is_some());
+        assert!(link("{ worst = { expr = \"2 * frame.payload + 4\" }, typical = { expr = \"frame.payload\" } }").is_err());
     }
 
     #[test]
