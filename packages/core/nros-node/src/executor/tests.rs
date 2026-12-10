@@ -12350,6 +12350,98 @@ fn detaching_a_raw_action_client_clears_the_callbacks_that_read_its_context() {
     let _ = owner_storage;
 }
 
+/// Issue 2982 (GitHub #5777) — the raw client's dispatch splices the feedback
+/// and the result IN PLACE, in the frames the receive just filled, rather than
+/// into two stack arrays (16 KiB of one frame on the S32Z image). What the C
+/// callbacks are handed must not change: the enclosing message's CDR header,
+/// then the fields, with the goal id and the status read before the splice.
+#[test]
+fn a_raw_action_client_hands_its_callbacks_header_framed_fields() {
+    use super::{action::RawActionClientSpec, arena::ActionClientRawArenaEntry};
+    use std::sync::Mutex;
+
+    const B: usize = crate::config::DEFAULT_RX_BUF_SIZE;
+    static FEEDBACK: Mutex<Option<(u8, Vec<u8>)>> = Mutex::new(None);
+    static RESULT: Mutex<Option<(u8, nros_core::GoalStatusCode, Vec<u8>)>> = Mutex::new(None);
+
+    unsafe extern "C" fn on_feedback(
+        id: *const nros_core::GoalUuid,
+        data: *const u8,
+        len: usize,
+        _ctx: *mut core::ffi::c_void,
+    ) {
+        let bytes = unsafe { core::slice::from_raw_parts(data, len) }.to_vec();
+        *FEEDBACK.lock().unwrap() = Some((unsafe { (*id).uuid[0] }, bytes));
+    }
+    unsafe extern "C" fn on_result(
+        id: *const nros_core::GoalUuid,
+        status: nros_core::GoalStatusCode,
+        data: *const u8,
+        len: usize,
+        _ctx: *mut core::ffi::c_void,
+    ) {
+        let bytes = unsafe { core::slice::from_raw_parts(data, len) }.to_vec();
+        *RESULT.lock().unwrap() = Some((unsafe { (*id).uuid[0] }, status, bytes));
+    }
+
+    let mut executor = executor_with_clock(MockSession::new());
+    let handle = executor
+        .register_action_client_raw(RawActionClientSpec {
+            node_id: None,
+            action_name: "/verb",
+            type_name: "test_msgs/action/Fibonacci",
+            type_hash: "RIHS01_0000",
+            hashes: nros_rmw::ActionEndpointHashes::uniform("RIHS01_0000"),
+            goal_response_callback: None,
+            feedback_callback: Some(on_feedback),
+            result_callback: Some(on_result),
+            cancel_response_callback: None,
+            context: core::ptr::null_mut(),
+        })
+        .expect("the mock session registers a raw action client");
+    let offset = executor.entries[handle.entry_index()]
+        .as_ref()
+        .expect("the slot is live")
+        .offset;
+    let entry_ptr = unsafe { (executor.arena.as_mut_ptr() as *mut u8).add(offset) };
+    let core = || unsafe { &mut (*(entry_ptr as *mut ActionClientRawArenaEntry<B, B, B>)).core };
+
+    // Feedback: [encap][GoalUuid 16][fields].
+    let mut fb = [0u8; 256];
+    fb[0..4].copy_from_slice(&[0, 1, 0, 0]);
+    fb[4] = 0x2A;
+    fb[20..23].copy_from_slice(&[0xAA, 0xBB, 0xCC]);
+    core().feedback_subscriber.load(fb, 23);
+    executor.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(
+        FEEDBACK.lock().unwrap().take(),
+        Some((0x2A, alloc::vec![0, 1, 0, 0, 0xAA, 0xBB, 0xCC])),
+        "the feedback callback gets the goal id and [encap][fields]"
+    );
+
+    // Result: [encap][status][pad 3][fields], for a goal whose result was asked.
+    let mut goal = nros_core::GoalUuid::default();
+    goal.uuid[0] = 0x2B;
+    core().send_get_result_request(&goal).unwrap();
+    let mut rs = [0u8; 256];
+    rs[0..4].copy_from_slice(&[0, 1, 0, 0]);
+    rs[4] = 4; // Succeeded
+    rs[5..8].copy_from_slice(&[0xEE; 3]);
+    rs[8..10].copy_from_slice(&[0x11, 0x22]);
+    core().get_result_client.load_reply(rs, 10);
+    executor.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(
+        RESULT.lock().unwrap().take(),
+        Some((
+            0x2B,
+            nros_core::GoalStatusCode::Succeeded,
+            alloc::vec![0, 1, 0, 0, 0x11, 0x22]
+        )),
+        "the result callback gets the goal, the status read before the splice, and \
+         [encap][fields]"
+    );
+}
+
 unsafe extern "C" fn no_op_goal_response(
     _goal_id: *const nros_core::GoalUuid,
     _accepted: bool,

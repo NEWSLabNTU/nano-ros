@@ -180,9 +180,60 @@ pub fn splice_goal_request(req: &[u8], out: &mut [u8]) -> Option<usize> {
     splice(req, goal_request_fields(req)?, out)
 }
 
+/// [`splice`] without a second buffer: the frame's header is copied over the
+/// `CDR_HEADER_LEN` bytes just before its fields, and the header-framed
+/// fields are returned as a sub-slice of `frame` itself. Those bytes held the
+/// goal id or the status and its pad, so read them first. Issue 2982 (GitHub
+/// #5777): a dispatch that spliced into a stack copy held one result-sized
+/// and one feedback-sized array in a single frame (16 KiB at 8 KiB each).
+fn splice_in_place(frame: &mut [u8], fields_at: usize) -> Option<&[u8]> {
+    if fields_at < 2 * CDR_HEADER_LEN || frame.len() < fields_at {
+        return None;
+    }
+    frame.copy_within(..CDR_HEADER_LEN, fields_at - CDR_HEADER_LEN);
+    Some(&frame[fields_at - CDR_HEADER_LEN..])
+}
+
+/// [`splice_result`] in place (see [`splice_in_place`]): overwrites the
+/// status and its pad, so take [`result_status`] first.
+pub fn splice_result_in_place(reply: &mut [u8]) -> Option<&[u8]> {
+    result_fields(reply)?;
+    splice_in_place(reply, RESULT_PAYLOAD_OFFSET)
+}
+
+/// [`splice_feedback`] in place (see [`splice_in_place`]): overwrites the
+/// end of the goal id, so take [`feedback_goal_id`] first.
+pub fn splice_feedback_in_place(msg: &mut [u8]) -> Option<&[u8]> {
+    feedback_fields(msg)?;
+    splice_in_place(msg, FEEDBACK_PAYLOAD_OFFSET)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_in_place_splice_matches_the_copying_one() {
+        let reply = [0, 1, 0, 0, 4, 0xEE, 0xEE, 0xEE, 0xAA, 0xBB];
+        let mut out = [0u8; 16];
+        let n = splice_result(&reply, &mut out).unwrap();
+        let mut inplace = reply;
+        assert_eq!(splice_result_in_place(&mut inplace), Some(&out[..n]));
+
+        let mut msg = [0u8; FEEDBACK_PAYLOAD_OFFSET + 3];
+        msg[..4].copy_from_slice(&[0, 1, 0, 0]);
+        msg[4..FEEDBACK_PAYLOAD_OFFSET].fill(0x55);
+        msg[FEEDBACK_PAYLOAD_OFFSET..].copy_from_slice(&[1, 2, 3]);
+        let n = splice_feedback(&msg, &mut out).unwrap();
+        let mut inplace = msg;
+        assert_eq!(splice_feedback_in_place(&mut inplace), Some(&out[..n]));
+
+        // no fields: nothing is delivered, as before
+        let mut short = [0u8; FEEDBACK_PAYLOAD_OFFSET];
+        assert_eq!(splice_feedback_in_place(&mut short), None);
+        let mut short = [0u8; RESULT_PAYLOAD_OFFSET - 1];
+        assert_eq!(splice_result_in_place(&mut short), None);
+    }
 
     #[test]
     fn result_payload_starts_after_the_alignment_pad() {

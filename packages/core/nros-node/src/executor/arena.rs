@@ -3659,16 +3659,19 @@ pub(crate) unsafe fn action_client_raw_try_process<
             // splice the enclosing message's encap unconditionally. This used
             // to branch on an encap SNIFF, which mis-fires on a body whose
             // first word is 0x00010000 (see the retired helper).
-            let mut spliced = [0u8; FEEDBACK_BUF];
-            if let Some(n) = crate::action_frame::splice_feedback(
-                &core.feedback_buffer[..total_len],
-                &mut spliced,
+            //
+            // Issue 2982 (GitHub #5777) — spliced in place, in the frame the
+            // receive just filled and nothing reads again: a stack copy here
+            // and another for the result held FEEDBACK_BUF + RESULT_BUF of
+            // stack in this one frame (16 KiB on the S32Z image).
+            if let Some(spliced) = crate::action_frame::splice_feedback_in_place(
+                &mut core.feedback_buffer[..total_len],
             ) {
                 // Phase 8 — a DISTINCT callback from the goal-response one,
                 // with its own pair. Hooked inside the guard: a short
                 // payload runs no user code and must emit nothing.
                 trace_cb_start(desc_idx);
-                unsafe { cb(&goal_id, spliced.as_ptr(), n, *context) };
+                unsafe { cb(&goal_id, spliced.as_ptr(), spliced.len(), *context) };
                 trace_cb_end(desc_idx);
             }
         }
@@ -3695,16 +3698,17 @@ pub(crate) unsafe fn action_client_raw_try_process<
             // unconditionally. It used to branch on an encap SNIFF, which a
             // leading `int32` of 256 (`00 01 00 00`) defeats — see the retired
             // `payload_has_cdr_encap`.
-            let reply = &core.result_buffer[..total_len];
-            let mut spliced = [0u8; RESULT_BUF];
-            if let (Some(status), Some(n)) = (
-                crate::action_frame::result_status(reply),
-                crate::action_frame::splice_result(reply, &mut spliced),
-            ) {
+            //
+            // Issue 2982 (GitHub #5777) — spliced in place, like the feedback
+            // above; the status is read before the splice overwrites it.
+            let reply = &mut core.result_buffer[..total_len];
+            if let Some(status) = crate::action_frame::result_status(reply)
+                && let Some(spliced) = crate::action_frame::splice_result_in_place(reply)
+            {
                 // Phase 8 — the third distinct callback on this entry, its
                 // own pair. Inside the guard, which can skip the call entirely.
                 trace_cb_start(desc_idx);
-                unsafe { cb(&goal_id, status, spliced.as_ptr(), n, *context) };
+                unsafe { cb(&goal_id, status, spliced.as_ptr(), spliced.len(), *context) };
                 trace_cb_end(desc_idx);
             }
         }
