@@ -135,6 +135,8 @@ pub mod callback_rank;
 /// The callback record per callback, and the
 /// refusal of an unanalysable input on a safety image.
 pub mod callback_record;
+// phase-601 W13 (RFC-0150 §6.5): a CAN bus as one shared resource.
+pub mod can_bus;
 // RFC-0150 S2: callbacks to groups, sched tasks and cores, and the
 // exclusion and non-preemption relations.
 pub mod dispatch;
