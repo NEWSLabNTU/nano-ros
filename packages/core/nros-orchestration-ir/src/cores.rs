@@ -14,13 +14,13 @@
 //! - the build states MORE: the kernel is configured for cores the board
 //!   does not have, which is a defective image whatever its contract (on
 //!   Zephyr, SMP start-up waits for every configured core). It is refused
-//!   ([`check_cores`]); a derivation that meets it reports it and uses the
+//!   ([`crate::cores::check_cores`]); a derivation that meets it reports it and uses the
 //!   board's count.
 //!
 //! An emulator's run facts (QEMU `-smp`, an FVP's core count) are never a
 //! source. They are a consistency check: an emulator offering fewer cores
 //! than the board states would not exercise a placement
-//! ([`emulator_offers_fewer`]).
+//! ([`crate::cores::emulator_offers_fewer`]).
 //!
 //! Gaps: the build's count is read for Zephyr only. NuttX
 //! (`CONFIG_SMP_NCPUS`, 1 when `CONFIG_SMP` is unset), FreeRTOS SMP
