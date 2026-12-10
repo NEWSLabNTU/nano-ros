@@ -857,8 +857,19 @@ pub fn render(
     }
     out.push_str(")\n");
 
-    for e in &spec.entries {
+    if !spec.entries.is_empty() {
         let bringup_rel = super::paths::relative_or_err(manifest_dir, &spec.bringup_dir)?;
+        // #5500: collapsed by cmake, LEXICALLY, before anything opens it. This
+        // file sits in `build/<coord>/`, and `build/` may be a symlink to
+        // another disk: the OS resolves `<src>/../../src/<bringup>` against
+        // the symlink's TARGET, so the raw spelling named a directory that
+        // does not exist. `get_filename_component(ABSOLUTE)` drops the `..`
+        // against the path as written, which is the workspace the user means.
+        out.push_str(&format!(
+            "\nget_filename_component(_nros_bringup_dir \"{bringup_rel}\" ABSOLUTE)\n"
+        ));
+    }
+    for e in &spec.entries {
         // History: phase-383 W4.b.
         out.push_str("\n# GENERATED entry — the package this replaces was\n");
         out.push_str("# three files, and only this call carried information. `SOURCES` is\n");
@@ -872,9 +883,7 @@ pub fn render(
         if let Some(b) = &spec.board {
             out.push_str(&format!("    BOARD   {b}\n"));
         }
-        out.push_str(&format!(
-            "    BRINGUP \"${{CMAKE_CURRENT_SOURCE_DIR}}/{bringup_rel}\"\n"
-        ));
+        out.push_str("    BRINGUP \"${_nros_bringup_dir}\"\n");
         out.push_str(&format!("    IMAGE   {}\n", e.image));
         out.push_str(&format!("    LAUNCH  {}\n", e.launch));
         for (k, v) in &e.args {
@@ -1523,9 +1532,15 @@ mod tests {
         }];
         let body = render(&d, &root.join("build/posix"), &sp).expect("renders");
         assert!(
-            body.contains("BRINGUP \"${CMAKE_CURRENT_SOURCE_DIR}/../../peers/demo_bringup\""),
+            body.contains(
+                "get_filename_component(_nros_bringup_dir \"../../peers/demo_bringup\" ABSOLUTE)"
+            ),
             "{body}"
         );
+        // #5500: never the raw `<src>/../..` spelling, which a symlinked
+        // `build/` resolves against the link's target.
+        assert!(body.contains("BRINGUP \"${_nros_bringup_dir}\""), "{body}");
+        assert!(!body.contains("${CMAKE_CURRENT_SOURCE_DIR}/.."), "{body}");
     }
 
     #[test]

@@ -1,0 +1,1 @@
+`nros build` works when the workspace's `build/` directory is a symlink to another disk. Before, the generated build root passed the entry its bringup as `<build dir>/../../src/<bringup>`, which the operating system resolved against the symlink's target, so configure failed with "No such file or directory".
