@@ -136,7 +136,7 @@ The owners are the manager's assignment of 2026-12-10.
 ### W11 — Transport profile schema, the QoS lowering table and the build-time conformance check
 
 - **Status:** OPEN
-- **Issue:** [#6112](https://github.com/NEWSLabNTU/nano-ros/issues/6112). Owner to be assigned.
+- **Issue:** [#6112](https://github.com/NEWSLabNTU/nano-ros/issues/6112). **Owner:** nros 118 (frees up as W4, W7 and W12 land).
 - `[rmw.realtime]` in `nros-rmw.toml` and a link profile beside each link driver and the custom-transport
   vtable (RFC-0150 6.3, 6.4): component kinds, the lowering table per QoS policy and link class, tasks and
   locks, and knob references read from the build (6.6). The build-time check of every endpoint's requested QoS
@@ -147,7 +147,7 @@ The owners are the manager's assignment of 2026-12-10.
 ### W12 — Transport conformance kit
 
 - **Status:** OPEN
-- **Issue:** [#6113](https://github.com/NEWSLabNTU/nano-ros/issues/6113). Owner to be assigned.
+- **Issue:** [#6113](https://github.com/NEWSLabNTU/nano-ros/issues/6113). **Owner:** nros 175, after G10 (pairs with W8).
 - One harness that drives any transport component through its interface and records evidence per claim
   (declared, tested, measured; RFC-0150 6.7).
 - **Acceptance:** it runs against one shipped RMW and one custom transport on the vtable.
@@ -155,7 +155,7 @@ The owners are the manager's assignment of 2026-12-10.
 ### W13 — First transport profiles
 
 - **Status:** OPEN (after W11 and W12)
-- **Issue:** [#6114](https://github.com/NEWSLabNTU/nano-ros/issues/6114). Owner to be assigned.
+- **Issue:** [#6114](https://github.com/NEWSLabNTU/nano-ros/issues/6114). **Owner:** nros 133, after W5.
 - XRCE-DDS over serial first (polled by the executor, the simplest), then zenoh-pico over CAN (fragmentation
   and the shared-medium analysis).
 - **Acceptance:** both pass the conformance kit at least at the tested level; golden hop and shared-bus bounds
@@ -164,7 +164,7 @@ The owners are the manager's assignment of 2026-12-10.
 ### W14 — Contract keys the transport needs
 
 - **Status:** OPEN
-- **Issue:** [#6115](https://github.com/NEWSLabNTU/nano-ros/issues/6115). Owner to be assigned.
+- **Issue:** [#6115](https://github.com/NEWSLabNTU/nano-ros/issues/6115). **Owner:** nros 241.
 - Proposals to ros-launch-manifest: a link's most consecutive losses, a relay's facts, and background traffic
   on a shared medium.
 - **Acceptance:** filed on ros-launch-manifest, outcome recorded here.
