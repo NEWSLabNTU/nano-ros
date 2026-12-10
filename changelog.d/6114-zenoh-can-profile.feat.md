@@ -1,0 +1,1 @@
+The zenoh backend now states its real-time profile for a CAN FD link, and a CAN FD link profile ships with the CAN frame drivers. Over CAN, reliable QoS is unsupported (zenoh-pico never retransmits) and best effort is native. A publication waiting in the tx batch has no delay bound. zenoh's own JOIN and KEEPALIVE frames are stated, so the bus analysis can count them.

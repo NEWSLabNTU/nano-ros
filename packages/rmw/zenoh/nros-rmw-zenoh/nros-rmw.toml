@@ -537,9 +537,158 @@ retired = "rmw/zenoh.conf"
 [rmw.needs]
 heap = true
 
-# phase-601 W11 (RFC-0150 §6.3, §6.4): how this backend realizes each QoS
-# policy per link class, and the components a hop runs. Not written yet, so
-# the build-time QoS conformance check reports every endpoint on this backend
-# as a finding, never as conforming. The tables are phase-601 W13 (#6114).
+# phase-601 W13 (RFC-0150 §6.3, §6.4): the components a publication meets
+# on its way through zenoh-pico, and how each QoS policy lowers onto a link
+# class. Read against zenoh-pico at the pin this tree records
+# (packages/rmw/zenoh/zpico-sys/zenoh-pico, f307c74c) and the shim in
+# zpico-sys/c/zpico/zpico.c. Only the `frame` class (CAN FD, the multicast
+# transport) has lowering rows so far: an endpoint over any other class is
+# still a finding.
 [rmw.realtime]
-status = "unprofiled"
+status = "profiled"
+
+# tx[0] -- the write batch. With tx batching on, a publication is encoded
+# into the transport's batch and leaves when the batch is flushed: by the
+# `zpico_flush` task every `zenoh.tx_batch_flush_ms` on a multi-threaded,
+# non-ThreadX build, otherwise on the executor spin, rate-limited to the same
+# period. The flush is a TRY (issue 2614): a link busy with another writer's
+# fragment train is left alone and the batch waits for the next pass, and
+# nothing bounds how many passes in a row can find the link busy. So the
+# stage's delay is unbounded (`delay_max` absent, RFC-0150 P2); an image that
+# needs a bound turns batching off or declares the publisher express, which
+# bypasses the batch (as do service and query traffic). `endpoint.tx_express`
+# is unstated until the check states it, which counts the stage for δmax and
+# not for δmin -- the conservative reading.
+[[rmw.realtime.tx]]
+kind = "black-box"
+when = "knob.zenoh.tx_batch == 1 and endpoint.tx_express == 0"
+delay_min = { expr = "0" }
+
+# tx[1] -- fragmentation. zenoh's transport cuts a message larger than one
+# datagram into fragments; the datagram is min(link MTU, batch size) =
+# min(63, Z_BATCH_MULTICAST_SIZE 2048) = 63 bytes on the CAN link (zenoh-pico
+# `_Z_CAN_FD_MTU_SIZE`: a 64-byte CAN FD frame less its 1-byte length
+# prefix). Each fragment carries a header of 1 byte, the sequence number as a
+# z-int (28-bit resolution, `Z_SN_RESOLUTION 0x02`: at most 4 bytes) and, on
+# the first fragment only, the 1-byte FIRST extension
+# (`_z_transport_tx_fragment_count`): at most 6 bytes, so at least 57 bytes of
+# the message per frame. `mtu` is that least.
+#
+# `envelope` is what zenoh adds to each MESSAGE before it cuts, at most, for
+# a publication the shim makes (`zpico_publish*` -> `z_publisher_put`), read
+# off the encoders (`_z_push_encode`, `_z_push_body_encode`,
+# `_z_source_info_encode_ext`):
+#   PUSH header                                   1
+#   wire key expression: the declared id, a z-int
+#     of a u16, no suffix                         3
+#   QoS extension (non-default priority or
+#     congestion control): header + value        2
+#   PUT header                                    1
+#   source info extension (a source-stamping
+#     publisher): header 1 + length 1 + flags 1
+#     + ZID 16 + entity id z-int 5 + SN z-int 5  29
+#   attachment extension: header 1 + length 1
+#     + the rmw attachment (seq 8, timestamp 8,
+#     GID length 1, GID 16) + the safety CRC 4   39
+#   payload length z-int (a payload under
+#     2^21 bytes)                                 3
+#   total                                        78
+# Neither an encoding nor a zenoh timestamp is set on a put the shim makes,
+# so neither appears.
+[[rmw.realtime.tx]]
+kind = "fragment"
+mtu = { expr = "57" }
+envelope = { expr = "78" }
+
+[[rmw.realtime.tx]]
+kind = "link"
+
+# rx[0] -- the link. rx[1] -- the read path. On a multi-threaded build one
+# task, `zpico_exec`, runs the read path, the lease, the keep-alive and every
+# zenoh callback (zenoh-pico 1.10's executor thread). Without it the read
+# runs inside `zpico_spin_once`, an `io` pseudo-callback of the executor.
+# Defragmentation happens on this path: a sequence-number gap drops the
+# partial message (`src/transport/multicast/rx.c`), so one lost frame loses
+# one message and never more.
+[[rmw.realtime.rx]]
+kind = "link"
+
+[[rmw.realtime.rx]]
+kind = "server"
+when = "knob.zenoh.multi_thread == 1"
+drive = "task"
+task = "zpico_exec"
+
+[[rmw.realtime.rx]]
+kind = "server"
+when = "knob.zenoh.multi_thread == 0"
+drive = "executor-polled"
+cost = { board = "zenoh.drive_io_cost" }
+
+# rx[3] -- the subscriber's receive ring (`shim/subscriber.rs`): a full ring
+# keeps the NEWEST samples (issue 1979), evicting the oldest. Slots are the
+# small payload class; a subscriber of the large class has
+# `zenoh.subscriber_large_bytes` slots instead.
+[[rmw.realtime.rx]]
+kind = "queue"
+depth = { knob = "zenoh.subscriber_ring_depth" }
+slot = { knob = "subscriber.buffer_bytes" }
+on_full = "overwrite-oldest"
+
+[[rmw.realtime.tasks]]
+name = "zpico_exec"
+priority = { knob = "zenoh.read_priority" }
+
+# The flush task takes the read task's placement
+# (`zpico_flush_task_follows_read`).
+[[rmw.realtime.tasks]]
+name = "zpico_flush"
+priority = { knob = "zenoh.read_priority" }
+
+# `_mutex_tx` covers encoding a message and reserving its sequence numbers;
+# the link mutex covers writing a batch or a whole fragment train to the
+# link, so a train of k frames holds it for the bus time of k frames. A
+# callback that publishes takes both.
+[[rmw.realtime.locks]]
+name = "zenoh-tx"
+shared_with_callbacks = true
+
+[[rmw.realtime.locks]]
+name = "zenoh-link-tx"
+shared_with_callbacks = true
+
+# The multicast transport's own frames (`src/transport/multicast/lease.c`).
+# A JOIN every `Z_JOIN_INTERVAL` (2500 ms), never fragmented, so it fits one
+# datagram: 63 bytes bounds it (31 measured with a 16-byte ZID, RFC-0080
+# §4.1). A KEEPALIVE (its 1-byte header) every min(peer leases) / lease
+# factor, sent only when nothing else went out since the last one; this
+# image's own lease stands for the minimum, which holds while no peer
+# announces a shorter lease than this image's.
+[[rmw.realtime.control]]
+name = "join"
+when = "knob.zenoh.multicast_transport == 1"
+period = { expr = "2500" }
+bytes = { expr = "63" }
+
+[[rmw.realtime.control]]
+name = "keepalive"
+when = "knob.zenoh.multicast_transport == 1"
+period = { expr = "knob.zenoh.lease_ms / knob.zenoh.lease_factor" }
+bytes = { expr = "1" }
+
+# zenoh-pico retransmits nothing: the reliable channel orders messages and
+# drops on a gap, and a frame link is lossy (RFC-0150 §6.4's own example).
+[rmw.realtime.lowering."reliability.reliable"]
+frame = { status = "unsupported" }
+
+[rmw.realtime.lowering."reliability.best_effort"]
+frame = { status = "native" }
+
+[rmw.realtime.lowering."durability.volatile"]
+frame = { status = "native" }
+
+[rmw.realtime.lowering."history.keep_last"]
+frame = { status = "approximated", semantics = "the receive ring holds zenoh.subscriber_ring_depth samples whatever depth the endpoint asks for, and keeps the newest when full" }
+
+[rmw.realtime.lowering."history.keep_all"]
+frame = { status = "approximated", semantics = "KEEP_LAST(zenoh.subscriber_ring_depth): the static receive ring evicts its oldest sample when full" }
