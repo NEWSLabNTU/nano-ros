@@ -54,6 +54,10 @@ Modes:
   disk-reclaim.py --apply --to-gib N   delete biggest first, only until N GiB are free
   disk-reclaim.py --report             what is using the disk (the floor's refusal prints this)
   disk-reclaim.py --measure-mount      refresh the cached sizes of the mount's top-level dirs
+                                       and of each worktree's build output (the weekly timer)
+  --budget-s N                         seconds of `du` one run may spend (default 60): trees are
+                                       visited biggest first by the cached sizes, and with
+                                       --to-gib the listing stops once enough is found
   disk-reclaim.py --keep <path>        mark <path> kept warm; --unkeep <path> removes the mark
   disk-reclaim.py --self-test
 
@@ -95,6 +99,41 @@ MOUNT_CACHE = "disk-usage-mount.json"
 # A kept-warm tree's cargo target dirs lose what no build used in this many
 # days (`--days N`): what 241 ran by hand on g-warm.
 SWEEP_DAYS = 7
+# Seconds of `du` one run may spend sizing (`--budget-s N`). A bare walk of
+# every worktree's build dirs did not finish in 600 s on a 48-worktree gate
+# host, and the disk floor's pre-gate reclaim runs on exactly those hosts.
+BUDGET_S = 60
+
+
+class Sizer:
+    """`du` under one deadline: each call gets what time is left, and once it
+    is spent a dir is reported unsized (None) without running `du` at all."""
+
+    def __init__(self, budget_s: float, du=None):
+        self.deadline = time.monotonic() + budget_s
+        self.du = du or _du
+        self.spent = False
+
+    def __call__(self, d) -> int | None:
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            self.spent = True
+            return None
+        n, timed_out = self.du(d, min(left, 300))
+        if timed_out:
+            self.spent = True
+        return n
+
+
+def cached_worktree_bytes() -> dict[str, int]:
+    """Each worktree's build-output bytes as the last `--measure-mount` found
+    them (the weekly timer), so a run can visit the biggest first."""
+    cache = _state_dir() / MOUNT_CACHE
+    try:
+        data = json.loads(cache.read_text())
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in (data.get("worktrees") or {}).items() if isinstance(v, int)}
 
 
 # ----------------------------------------------------------------- the rules
@@ -185,24 +224,45 @@ def free_gib(path) -> int | None:
 
 
 def reclaim(rows, apply: bool, to_gib: int | None, repo: str, days: int = SWEEP_DAYS,
-            sweeper=None) -> int:
+            sweeper=None, sizer=None, cached=None) -> int:
+    sizer = sizer or Sizer(BUDGET_S)
+    cached = cached_worktree_bytes() if cached is None else cached
+    # Biggest first by the cached measurement, so a run that stops early has
+    # seen the trees that matter; trees never measured go last, in order.
+    rows = sorted(rows, key=lambda r: -cached.get(str(r[0]), -1))
+    free0 = free_gib(repo)
+    need = None
+    if to_gib is not None and free0 is not None:
+        need = max(0, to_gib - free0) * 1024**3
     sized, sweeps = [], []
+    found = 0
+    unlisted = 0
     for path, verdict, dirs, action in rows:
+        if need is not None and found >= need and action:
+            unlisted += 1
+            continue
         print(f"{path}: {verdict}")
         for d in dirs:
-            n, _ = wp.size_of(d)
+            n = sizer(d)
             print(f"  {wp.human(n)}\t{d}")
             (sized if action == "delete" else sweeps).append((n or 0, path, d))
+            if action == "delete":
+                found += n or 0
+    if unlisted:
+        print(f"disk-reclaim: {wp.human(found)} found, enough for the {to_gib} GiB target; "
+              f"{unlisted} more worktree(s) not sized")
+    if sizer.spent:
+        print(f"disk-reclaim: the sizing budget ran out (`--budget-s`); dirs shown `?` "
+              "were not sized, and `--apply` still reclaims them")
     if not apply:
         total = sum(n for n, _, _ in sized)
-        print(f"disk-reclaim: dry run, {wp.human(total)} would be deleted, and {len(sweeps)} "
-              f"kept-warm target dir(s) swept of what is unused for {days} days. "
-              "`--apply` does it.")
+        print(f"disk-reclaim: dry run, at least {wp.human(total)} would be deleted, and "
+              f"{len(sweeps)} kept-warm target dir(s) swept of what is unused for {days} "
+              "days. `--apply` does it.")
         return 0
     sized.sort(key=lambda r: -r[0])
     before = {}
     rc = freed = 0
-    free0 = free_gib(repo)
     for n, path, d in sized:
         if to_gib is not None:
             now = free_gib(repo)
@@ -297,8 +357,16 @@ def measure_mount(repo: str, timeout_s: int = 600) -> int:
         if os.access(e.path, os.R_OK | os.X_OK):
             n, _ = _du(e.path, timeout_s)
         rows.append({"dir": e.path, "owner": owner, "bytes": n})
+    # Each worktree's build output too, which `reclaim` and `--report` read
+    # instead of walking every tree live.
+    trees = {}
+    for item in wp.worktrees(repo):
+        path = item["worktree"]
+        if os.path.isdir(path) and mount_of(path) == mnt:
+            sizes = [_du(d, timeout_s)[0] for d in candidates(Path(path))]
+            trees[path] = sum(n or 0 for n in sizes)
     out = {"mount": mnt, "measured": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-           "dirs": rows}
+           "dirs": rows, "worktrees": trees}
     _state_dir().mkdir(parents=True, exist_ok=True)
     (_state_dir() / MOUNT_CACHE).write_text(json.dumps(out, indent=1) + "\n")
     print(f"disk-reclaim: measured {len(rows)} top-level dir(s) of {mnt}")
@@ -316,17 +384,22 @@ def _du(path, timeout_s):
         return None, False
 
 
-def report(repo: str, me: str, prs: dict) -> int:
+def report(repo: str, me: str, prs: dict, sizer=None) -> int:
+    sizer = sizer or Sizer(BUDGET_S / 2)
+    cached = cached_worktree_bytes()
     u = shutil.disk_usage(repo)
     print(f"  {mount_of(repo)}: {u.free // 1024**3} GiB free of {u.total // 1024**3} GiB")
-    print("  Worktrees of this repository, biggest build output first:")
+    print("  Worktrees of this repository, biggest build output first "
+          "(sizes from the weekly measurement where it has one):")
     rows = []
     for item in wp.worktrees(repo):
         path = Path(item["worktree"])
         if not path.is_dir():
             continue
-        dirs = candidates(path)
-        n = sum((wp.size_of(d)[0] or 0) for d in dirs)
+        if str(path) in cached:
+            n = cached[str(path)]
+        else:
+            n = sum((sizer(d) or 0) for d in candidates(path))
         owner = wp.owner_of(str(path)) or "(no marker)"
         branch = str(item.get("branch", "")).removeprefix("refs/heads/")
         if kept_warm(path):
@@ -460,7 +533,8 @@ def _self_test(quiet: bool) -> int:
                    if r[0].name in ("mine", "warm")]
             swept = []
             rc = _quiet(reclaim, sel, True, None, str(root), 7,
-                        lambda p, d, days: swept.append((p.name, str(d.relative_to(p)), days)) or 0)
+                        lambda p, d, days: swept.append((p.name, str(d.relative_to(p)), days)) or 0,
+                        cached={})
             checks += [
                 ("--apply deletes the build dirs and keeps the scratch, the nested repo and "
                  "every tracked file",
@@ -480,6 +554,7 @@ def _self_test(quiet: bool) -> int:
             ]
             _quiet(mark, str(wt["warm"]), False)
             checks.append(("--unkeep removes the mark", not kept_warm(wt["warm"])))
+            checks += _bounded_checks(str(root))
         finally:
             os.environ.pop("NROS_WORKTREE_OWNER", None)
     for name, ok in checks:
@@ -493,6 +568,36 @@ def _self_test(quiet: bool) -> int:
     if not quiet:
         print(f"disk-reclaim self-test: OK ({len(checks)} checks)")
     return 0
+
+
+def _bounded_checks(repo: str) -> list:
+    """The sizing is bounded: a spent budget runs no `du`, trees go biggest
+    first by the cache, and a dry run with a target stops once enough is
+    found (a 48-worktree host never finished the unbounded walk in 600 s)."""
+    ran = []
+    spent = Sizer(0, du=lambda d, t: ran.append(d) or (1, False))
+    spent_ok = spent("x") is None and spent.spent and ran == []
+    sizes = {"/a": 10 * 1024**3, "/b": 30 * 1024**3, "/c": 20 * 1024**3}
+    seen = []
+
+    def du(d, t):
+        seen.append(str(d).split("/")[1])
+        return sizes["/" + str(d).split("/")[1]], False
+
+    rows = [(Path(p), "reclaim (merged)", [Path(p) / "target"], "delete") for p in ("/a", "/b", "/c")]
+    import io
+    import contextlib
+    buf = io.StringIO()
+    free = free_gib(repo) or 0
+    with contextlib.redirect_stdout(buf):
+        reclaim(rows, False, free + 25, repo, sizer=Sizer(60, du=du), cached=sizes)
+    return [
+        ("a spent sizing budget runs no du and reports the dir unsized", spent_ok),
+        ("trees are sized biggest first by the cached measurement, and a target stops "
+         "the listing once enough is found",
+         seen == ["b"] and "1 more" not in buf.getvalue() and "2 more worktree(s) not sized"
+         in buf.getvalue()),
+    ]
 
 
 def _quiet(fn, *a, **k):
@@ -520,7 +625,8 @@ def main(argv: list[str]) -> int:
     me = wp.caller_id()
     prs = wp.merged_prs()
     if "--report" in argv:
-        return report(repo, me, prs)
+        budget = float(argv[argv.index("--budget-s") + 1]) if "--budget-s" in argv else BUDGET_S / 2
+        return report(repo, me, prs, sizer=Sizer(budget))
     to_gib = int(argv[argv.index("--to-gib") + 1]) if "--to-gib" in argv else None
     if to_gib is not None:
         now = free_gib(repo)
@@ -528,7 +634,9 @@ def main(argv: list[str]) -> int:
             print(f"disk-reclaim: {now} GiB free, at or above {to_gib} GiB; nothing to do")
             return 0
     days = int(argv[argv.index("--days") + 1]) if "--days" in argv else SWEEP_DAYS
-    return reclaim(assess(repo, me, prs), "--apply" in argv, to_gib, repo, days)
+    budget = float(argv[argv.index("--budget-s") + 1]) if "--budget-s" in argv else BUDGET_S
+    return reclaim(assess(repo, me, prs), "--apply" in argv, to_gib, repo, days,
+                   sizer=Sizer(budget))
 
 
 if __name__ == "__main__":
