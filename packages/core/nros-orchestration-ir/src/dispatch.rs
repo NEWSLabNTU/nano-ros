@@ -379,6 +379,24 @@ pub struct Refusal {
     pub missing_keys: Vec<String>,
 }
 
+/// Every unanalysable callback of `m1`, as the refusal a safety image (a
+/// path carries `supervise:`) makes of it: the rule, the reason and the
+/// contract keys that would bound it.
+#[must_use]
+pub fn safety_refusals(m1: &M1) -> Vec<Refusal> {
+    m1.callbacks
+        .iter()
+        .filter(|r| r.release == ReleaseKind::Unanalysable)
+        .map(|r| Refusal {
+            callback: r.callback.clone(),
+            kind: r.kind,
+            rule: r.release_rule.unwrap_or(r.rule),
+            reason: unanalysable_reason(r),
+            missing_keys: crate::callback_record::missing_keys(m1, r),
+        })
+        .collect()
+}
+
 /// The reason an unanalysable callback is refused on a safety image.
 fn unanalysable_reason(r: &CallbackRecord) -> String {
     match r.release_rule.unwrap_or(r.rule) {
@@ -558,18 +576,9 @@ pub fn outcome_with_levels(
     let m1 = crate::callback_record::s1(model, wcet);
     let supervised = crate::derive::supervised_nodes(model);
     if !supervised.is_empty() {
-        let refusals: Vec<Refusal> = m1
-            .callbacks
-            .iter()
-            .filter(|r| r.release == ReleaseKind::Unanalysable)
-            .map(|r| Refusal {
-                callback: r.callback.clone(),
-                kind: r.kind,
-                rule: r.release_rule.unwrap_or(r.rule),
-                reason: unanalysable_reason(r),
-                missing_keys: crate::callback_record::missing_keys(&m1, r),
-            })
-            .collect();
+        // #6264 - a build road does not call this yet, so the refusal does
+        // not stop a build; `derive` prints it as "would refuse this build".
+        let refusals = safety_refusals(&m1);
         if !refusals.is_empty() {
             return Outcome::Refused {
                 supervised,
