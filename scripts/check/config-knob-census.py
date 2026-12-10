@@ -535,6 +535,9 @@ KNOB_CLASS = {
     "NROS_BOARD_TOOLCHAIN": ("infra", "board descriptor fact"),
     "NROS_BOARD_RUNNER": ("infra", "board descriptor fact"),
     "NROS_BOARD_RUST_TARGETS": ("infra", "board descriptor fact"),
+    # #6046: the board's C defines and include dirs, for a cc-rs compile.
+    "NROS_DEFINES": ("infra", "board descriptor fact"),
+    "NROS_INCLUDE_DIRS": ("infra", "board descriptor path"),
     "NROS_BOARD_GATED_PKGS": ("infra", "board descriptor fact"),
     "NROS_BOARD_PRJ_CONF": ("infra", "board descriptor path"),
     "NROS_BOARD_BOARD_CONF": ("infra", "board descriptor path"),
@@ -853,6 +856,9 @@ READ_CALLEES = {
     # variable (re-rooted, issue 1280); the ladder's project rung reads
     # `NROS_WORKSPACE_ROOT` through it.
     "env_path",
+    # #6046 -- the same, for a list with a given separator (the board's C
+    # include dirs, `nros_cc_flags::board_c_flags`).
+    "env_path_list_sep",
     "env", "env_get", "env_bool", "env_usize", "env_usize_min",
     "env_usize_compat", "env_or_repo_path", "env_path_or", "flag", "knob",
     "knob_usize", "knob_bool", "req", "list", "var", "var_os",

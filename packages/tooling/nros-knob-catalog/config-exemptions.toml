@@ -652,6 +652,16 @@ reason = "an example application's own variable, read by user code under `exampl
 
 [[exempt]]
 list = "read"
+name = "NROS_DEFINES"
+reason = "build plumbing, not a setting: the board's and the project's C defines (`[board.c] defines`, `[board_config.<board>] defines`), written by `nros dev image board-facts` and read by nros-cc-flags so a cc-rs compile sees what the image's CMake targets see (#6046); the setting is the descriptor field, never this variable"
+
+[[exempt]]
+list = "read"
+name = "NROS_INCLUDE_DIRS"
+reason = "a resource location (RFC-0103 D6), not a setting: the board's and the project's C include directories (`[board.c] include_dirs`, `[board_config.<board>] include_dirs`), written by `nros dev image board-facts` and read by nros-cc-flags (#6046); the setting is the descriptor field, never this variable"
+
+[[exempt]]
+list = "read"
 name = "NROS_SUBSCRIBED_TYPE_BOUNDS"
 reason = "build plumbing, not a setting: the bounds of the subscribed message types, from the image's inventory, computed by `nros` or cmake and handed to a build script, never stated by a user"
 
