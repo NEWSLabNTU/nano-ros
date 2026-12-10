@@ -55,6 +55,18 @@
 #     make on PATH by the same helper `nros build` reads caches with
 #     (`nros dev jobserver repair-makes`); see `nros_cmake_guard_stale_make`.
 #
+#  6. STALE LAUNCHER (#5672). CMake reads the `CMAKE_<LANG>_COMPILER_LAUNCHER`
+#     ENVIRONMENT variable only to initialize a NEW cache; a reconfigure with
+#     the variable empty, or unset, keeps the cached launcher. The justfile
+#     exports it (#5203) exactly when an sccache resolves, so a dir configured
+#     while one did keeps `sccache-no-jobserver` after the pin moves past every
+#     store copy, and every compile then fails with rc 127. Rule 6 is not a
+#     guard: `nros_cmake_launcher_defs` turns a SET environment value, empty
+#     included, into the explicit `-D` the configure passes, so the cache
+#     follows the environment. Unset stays unset (the cache's answer stands),
+#     and a caller's own `-D` wins. `nros build` applies the same rule
+#     (`cmake_configure::with_explicit_launchers`).
+#
 # Rules 1 and 2 WIPE rather than reconfigure, because neither a pinned compiler nor
 # a cached probe result can be moved by re-running cmake.
 
@@ -288,4 +300,23 @@ nros_cmake_guard_stale_make() {
         echo "   unit it runs may stop on 'invalid --jobserver-auth', issue 2421)" >&2
     fi
     return 0
+}
+
+# Rule 6 (#5672) — the launcher `-D`s a configure of "$@" must pass, in the
+# global array NROS_CMAKE_LAUNCHER_DEFS (an array, not printed lines, so a
+# caller needs no process substitution and a launcher path keeps its spaces).
+# One entry per language whose environment variable is SET (empty included)
+# and which "$@" does not already define.
+nros_cmake_launcher_defs() {
+    NROS_CMAKE_LAUNCHER_DEFS=()
+    local lang var a given
+    for lang in C CXX; do
+        var="CMAKE_${lang}_COMPILER_LAUNCHER"
+        [ -n "${!var+set}" ] || continue
+        given=0
+        for a in "$@"; do
+            case "$a" in "-D$var="* | "-D$var:"*) given=1 ;; esac
+        done
+        [ "$given" -eq 1 ] || NROS_CMAKE_LAUNCHER_DEFS+=("-D$var=${!var}")
+    done
 }

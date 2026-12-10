@@ -813,8 +813,10 @@ build_cmake_fixture() {
     # Passing it explicitly keeps the fixture at the coordinate the tests
     # expect while the committed template serves users the daemonless default.
     nros_cmake_guard_stale_make "$bld"
+    # #5672 — the persistent dir follows the exported compiler launcher.
+    nros_cmake_launcher_defs
     cmake -S "$repo_root/$src" -B "$bld" "-DNROS_CLI_BIN=$NROS_CLI_BIN" "-DNROS_BIN=$NROS_CLI_BIN" \
-        "-DNROS_RMW=zenoh"
+        "-DNROS_RMW=zenoh" "${NROS_CMAKE_LAUNCHER_DEFS[@]}"
     # Issue 0466 — how a cmake fixture gets its parallelism.
     #
     # These templates configure with the DEFAULT generator ("Unix Makefiles"),

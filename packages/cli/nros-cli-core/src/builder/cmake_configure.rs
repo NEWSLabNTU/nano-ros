@@ -201,6 +201,62 @@ impl ConfigureStamp {
     }
 }
 
+/// The compiler launchers a configure states explicitly (#5672).
+const LAUNCHER_VARS: &[&str] = &["CMAKE_C_COMPILER_LAUNCHER", "CMAKE_CXX_COMPILER_LAUNCHER"];
+
+/// `cfg` with each `CMAKE_<LANG>_COMPILER_LAUNCHER` the environment SETS (empty
+/// included) passed as an explicit `-D`, unless `cfg` already defines it.
+///
+/// #5672: CMake reads the environment variable only to initialize a NEW cache.
+/// A reconfigure with it empty or unset keeps the cached launcher, so a dir
+/// configured while the justfile exported `sccache-no-jobserver` (#5203) kept
+/// it after no sccache resolved any more, and every compile failed with rc 127.
+/// An explicit `-D` overwrites the cache, so the dir follows the environment.
+/// Unset stays unset: the cache's answer stands. The handoff's own `env` is
+/// what the child sees first, so it is asked before the process `env`. The
+/// shell roads apply the same rule (`nros_cmake_launcher_defs`,
+/// `scripts/build/cmake-cache-guard.sh`). Not a `cmake -S -B` configure:
+/// returned unchanged.
+#[must_use]
+pub fn with_explicit_launchers<I>(cfg: &Handoff, env: I) -> Handoff
+where
+    I: IntoIterator<Item = (OsString, OsString)>,
+{
+    let mut out = cfg.clone();
+    if cfg.program != "cmake"
+        || !cfg.args.iter().any(|a| a == "-S")
+        || cfg.args.iter().any(|a| a == "--build")
+    {
+        return out;
+    }
+    let process: Vec<(OsString, OsString)> = env.into_iter().collect();
+    for var in LAUNCHER_VARS {
+        let given = cfg.args.iter().any(|a| {
+            a.to_str().is_some_and(|a| {
+                a.strip_prefix("-D")
+                    .and_then(|d| d.strip_prefix(var))
+                    .is_some_and(|rest| rest.starts_with('=') || rest.starts_with(':'))
+            })
+        });
+        if given {
+            continue;
+        }
+        let value = cfg
+            .env
+            .iter()
+            .rev()
+            .chain(process.iter())
+            .find(|(k, _)| k == var)
+            .map(|(_, v)| v);
+        if let Some(v) = value {
+            let mut def = OsString::from(format!("-D{var}="));
+            def.push(v);
+            out.args.push(def);
+        }
+    }
+    out
+}
+
 /// The stamp `NanoRosLocate.cmake` writes beside the cache: the `nros` it
 /// asked, the index and project it asked about, then the answers verbatim.
 pub const LOCATE_STAMP_NAME: &str = "nros-locate.stamp";
@@ -305,6 +361,51 @@ mod tests {
         std::fs::create_dir_all(&b).unwrap();
         std::fs::write(b.join("CMakeCache.txt"), "").unwrap();
         std::fs::write(b.join("build.ninja"), "").unwrap();
+    }
+
+    fn launcher_args(cfg: &Handoff, env: &[(&str, &str)]) -> Vec<String> {
+        with_explicit_launchers(
+            cfg,
+            env.iter()
+                .map(|(k, v)| (OsString::from(k), OsString::from(v))),
+        )
+        .args
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .filter(|a| a.contains("COMPILER_LAUNCHER"))
+        .collect()
+    }
+
+    /// #5672: a SET launcher variable, empty included, becomes an explicit
+    /// `-D`; unset adds nothing; a caller's own `-D` wins.
+    #[test]
+    fn a_set_launcher_environment_is_passed_explicitly() {
+        let t = tempfile::tempdir().unwrap();
+        let c = cfg(t.path(), &[]);
+        assert_eq!(
+            launcher_args(&c, &[("CMAKE_C_COMPILER_LAUNCHER", "")]),
+            ["-DCMAKE_C_COMPILER_LAUNCHER="],
+            "empty clears a cached launcher, so it must reach cmake"
+        );
+        assert_eq!(
+            launcher_args(&c, &[("CMAKE_CXX_COMPILER_LAUNCHER", "/l")]),
+            ["-DCMAKE_CXX_COMPILER_LAUNCHER=/l"]
+        );
+        assert!(launcher_args(&c, &[]).is_empty(), "unset keeps the cache");
+        let own = cfg(t.path(), &["-DCMAKE_C_COMPILER_LAUNCHER:STRING=/mine"]);
+        assert_eq!(
+            launcher_args(&own, &[("CMAKE_C_COMPILER_LAUNCHER", "/env")]),
+            ["-DCMAKE_C_COMPILER_LAUNCHER:STRING=/mine"]
+        );
+        let mut h = cfg(t.path(), &[]);
+        h.env.push(("CMAKE_C_COMPILER_LAUNCHER".into(), "".into()));
+        assert_eq!(
+            launcher_args(&h, &[("CMAKE_C_COMPILER_LAUNCHER", "/env")]),
+            ["-DCMAKE_C_COMPILER_LAUNCHER="],
+            "the handoff's own env is what the child sees"
+        );
+        let build = Handoff::new("cmake", ["--build", "b"]);
+        assert!(launcher_args(&build, &[("CMAKE_C_COMPILER_LAUNCHER", "")]).is_empty());
     }
 
     #[test]
