@@ -1,0 +1,1 @@
+A C or C++ action client's dispatch no longer holds a result-sized and a feedback-sized buffer on the stack. It splices the feedback and the result in place, in the frames the receive already filled, so an image with an action client needs `FEEDBACK_BUF + RESULT_BUF` less stack while its callbacks run (16 KiB at 8 KiB each). The bytes handed to the callbacks are unchanged.

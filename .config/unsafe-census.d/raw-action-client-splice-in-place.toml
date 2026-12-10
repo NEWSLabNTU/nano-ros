@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 6
+reason = "The test that drives feedback and a result through a registered raw action client (issue 2982, GitHub #5777): two extern \"C\" callbacks it registers, and the unsafe blocks that read their raw pointers and reach the entry in the arena, as the neighbouring raw-client tests do."
+
+[[change]]
+crate = "nros-node"
+kind = "extern"
+from = 204
+delta = 2
+reason = "The test that drives feedback and a result through a registered raw action client (issue 2982, GitHub #5777): two extern \"C\" callbacks it registers, and the unsafe blocks that read their raw pointers and reach the entry in the arena, as the neighbouring raw-client tests do."
