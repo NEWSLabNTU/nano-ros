@@ -298,6 +298,10 @@ pub fn render(spec: &CargoConfigSpec, config_path: &Path) -> Result<String, Stri
     let mut src = InlineTable::new();
     src.insert("value", rel(&spec.nano_ros_root)?.into());
     src.insert("relative", true.into());
+    // Forced: `nros build` knows the tree, and an inherited value (a shell set
+    // up for the CMake road, naming a sibling checkout or an older SDK) must
+    // not win — no checkout sits above the crate to re-root it onto.
+    src.insert("force", true.into());
     env.insert("NROS_SOURCE_DIR", Item::Value(Value::InlineTable(src)));
     // phase-581 W3 (RFC-0140 D5) — the merged configuration catalog `nros
     // configure` wrote for this workspace, so the knob ladder answers an
@@ -901,6 +905,7 @@ build-std = ["core", "alloc"]
         let v = parsed(&render(&spec(), &cfg_path()).unwrap());
         let row = &v["env"]["NROS_SOURCE_DIR"];
         assert_eq!(row["relative"].as_bool(), Some(true));
+        assert_eq!(row["force"].as_bool(), Some(true));
         let base = cfg_path().parent().unwrap().parent().unwrap().to_path_buf();
         assert_eq!(
             crate::builder::paths::lexical_normalize(&base.join(row["value"].as_str().unwrap())),
@@ -1046,7 +1051,16 @@ build-std = ["core", "alloc"]
         let body = render(&spec(), &cfg_path()).unwrap();
         let v = parsed(&body);
         assert_eq!(v["env"]["NROS_EXECUTOR_MAX_NODES"].as_str(), Some("2"));
-        assert!(!body.contains("force = true"), "{body}");
+        // The one forced row is the nano-ros tree (#6202), which `nros build`
+        // knows better than any inherited value; no derived row is forced.
+        let forced: Vec<&str> = body
+            .lines()
+            .filter(|l| l.contains("force = true"))
+            .collect();
+        assert!(
+            forced.iter().all(|l| l.starts_with("NROS_SOURCE_DIR ")),
+            "{body}"
+        );
     }
 
     #[test]
