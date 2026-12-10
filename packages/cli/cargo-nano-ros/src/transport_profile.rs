@@ -1728,4 +1728,163 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
         }
         assert_eq!(seen.len(), 4);
     }
+
+    // phase-601 W13 -- the in-tree profiles, read as the files they are.
+    fn in_tree(rel: &str) -> (std::path::PathBuf, String) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(rel);
+        let text = std::fs::read_to_string(&path).unwrap();
+        (path, text)
+    }
+
+    /// Every knob a profile names, as a `{ knob = }` parameter or a `knob.`
+    /// fact in an expression, with where.
+    fn every_knob(p: &RealtimeProfile) -> Vec<(String, String)> {
+        let mut out = knob_refs(p);
+        let mut exprs: Vec<(String, &Expr)> = Vec::new();
+        for (dir, list) in [("tx", &p.tx), ("rx", &p.rx)] {
+            for (i, c) in list.iter().enumerate() {
+                if let Some(w) = c.when() {
+                    exprs.push((format!("{dir}[{i}].when"), w));
+                }
+                for (field, param) in c.params() {
+                    if let Param::Expr(e) = param {
+                        exprs.push((format!("{dir}[{i}].{field}"), e));
+                    }
+                }
+            }
+        }
+        for c in &p.control {
+            if let Some(w) = &c.when {
+                exprs.push((format!("control.{}.when", c.name), w));
+            }
+            for (field, param) in [("period", &c.period), ("bytes", &c.bytes)] {
+                if let Param::Expr(e) = param {
+                    exprs.push((format!("control.{}.{field}", c.name), e));
+                }
+            }
+        }
+        for (at, e) in exprs {
+            for f in e.facts() {
+                if let Some(k) = f.strip_prefix("knob.") {
+                    out.push((k.to_string(), at.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    /// The registry keys of the knob catalogs a backend's profile may name:
+    /// its own `nros-knobs.toml` and the shared one.
+    fn registry_keys(own: &str) -> std::collections::BTreeSet<String> {
+        let mut keys = std::collections::BTreeSet::new();
+        for rel in [own, "tooling/nros-zephyr-build/knobs.toml"] {
+            let (_, text) = in_tree(rel);
+            let doc: toml::Value = toml::from_str(&text).unwrap();
+            for k in doc["knob"].as_array().unwrap() {
+                if let Some(key) = k.get("key").and_then(|v| v.as_str()) {
+                    keys.insert(key.to_string());
+                }
+            }
+        }
+        keys
+    }
+
+    /// The zenoh-pico profile states what zenoh-pico does over a frame link
+    /// (its multicast CAN transport): no retransmission, so reliable is
+    /// unsupported and best effort native (RFC-0150 §6.4's own example);
+    /// stages a knob switches carry a `when`; the protocol's JOIN and
+    /// KEEPALIVE frames are control rows a shared-bus analysis counts.
+    #[test]
+    fn the_zenoh_profile_states_its_frame_link_behaviour() {
+        let (path, text) = in_tree("rmw/zenoh/nros-rmw-zenoh/nros-rmw.toml");
+        let p = parse_rmw_realtime(&text, &path.display().to_string())
+            .unwrap()
+            .unwrap();
+        assert_eq!(p.status, ProfileStatus::Profiled);
+        let row = |policy: &str| &p.lowering[policy]["frame"];
+        assert_eq!(row("reliability.reliable").status, Status::Unsupported);
+        assert_eq!(row("reliability.best_effort").status, Status::Native);
+        assert_eq!(row("durability.volatile").status, Status::Native);
+        assert_eq!(row("history.keep_all").status, Status::Approximated);
+        let kinds: Vec<&str> = p.tx.iter().map(|c| c.kind()).collect();
+        assert_eq!(kinds, ["black-box", "fragment", "link"]);
+        // zenoh's per-message envelope is stated, so it is a claim the kit
+        // can measure.
+        assert!(matches!(
+            &p.tx[1],
+            Component::Fragment {
+                envelope: Some(_),
+                ..
+            }
+        ));
+        assert!(realtime_claims(&p).contains(&"tx/1.fragment.envelope".to_string()));
+        // The batch stage is present only while batching is on, and states
+        // no upper bound: a try-flush can be deferred without limit.
+        assert!(p.tx[0].when().is_some());
+        assert!(matches!(
+            &p.tx[0],
+            Component::BlackBox {
+                delay_max: None,
+                ..
+            }
+        ));
+        // The two read paths are exclusive, one per threading mode.
+        let servers: Vec<&Component> = p.rx.iter().filter(|c| c.kind() == "server").collect();
+        assert_eq!(servers.len(), 2);
+        assert!(servers.iter().all(|c| c.when().is_some()));
+        let control: Vec<&str> = p.control.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(control, ["join", "keepalive"]);
+    }
+
+    /// Every knob the zenoh profile names exists in a knob registry, so a
+    /// typo is a test failure rather than a fact no resolver ever states
+    /// (which would read as "unstated" and quietly take the conservative
+    /// branch forever).
+    #[test]
+    fn every_knob_the_zenoh_profile_names_is_registered() {
+        let (path, text) = in_tree("rmw/zenoh/nros-rmw-zenoh/nros-rmw.toml");
+        let p = parse_rmw_realtime(&text, &path.display().to_string())
+            .unwrap()
+            .unwrap();
+        let keys = registry_keys("rmw/zenoh/nros-rmw-zenoh/nros-knobs.toml");
+        let named = every_knob(&p);
+        assert!(named.len() >= 8, "the walk found the knobs: {named:?}");
+        let unknown: Vec<_> = named.iter().filter(|(k, _)| !keys.contains(k)).collect();
+        assert!(
+            unknown.is_empty(),
+            "knobs no registry declares: {unknown:?}"
+        );
+    }
+
+    /// The registry check is not vacuous: a misspelt knob is caught.
+    #[test]
+    fn the_knob_registry_check_catches_a_misspelt_knob() {
+        let p = parse_rmw_realtime(
+            "[rmw.realtime]\nstatus = \"profiled\"\n[[rmw.realtime.tx]]\nkind = \"link\"\n\
+             when = \"knob.zenoh.tx_bacth == 1\"\n",
+            "x",
+        )
+        .unwrap()
+        .unwrap();
+        let keys = registry_keys("rmw/zenoh/nros-rmw-zenoh/nros-knobs.toml");
+        let named = every_knob(&p);
+        assert_eq!(named.len(), 1);
+        assert!(!keys.contains(&named[0].0));
+    }
+
+    /// The CAN FD medium's profile: one shared medium, analysed with a bus
+    /// table of kind `can`, stating no loss of its own (the bus's error
+    /// model does).
+    #[test]
+    fn the_can_link_profile_is_a_shared_frame_medium() {
+        let (path, text) = in_tree("drivers/can/nros-link.toml");
+        let l = parse_link_profile(&text, &path.display().to_string()).unwrap();
+        assert_eq!(l.class, "frame");
+        assert_eq!(l.medium, Medium::Shared);
+        assert_eq!(l.bus.as_deref(), Some("can"));
+        assert!(l.max_consecutive_loss.is_none());
+        assert!(l.overhead.as_ref().is_some_and(|o| o.min.is_some()));
+    }
 }
