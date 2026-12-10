@@ -455,6 +455,10 @@ Measured before R1 and after R4. Each item says which metric it moves.
   failure. A test that passes solo enters `.config/flake-quarantine.toml` within the hour, with
   the solo pass as evidence, an expiry and an issue, and is fixed as a start race. The red
   verdict always stands.
+- PASSED SOLO means "not reproduced alone", not "harmless". GitHub #6090 passed solo every
+  time and was a real race (bash 5.1's `wait -n` losing an ended child, 1 in 2,400 rounds at
+  8-way load; fixed in #6141). A test that touches processes or timing gets a loaded repro,
+  many copies in parallel, before it is quarantined.
 - **Acceptance:**
   - a planted start-race test is red in the lane and passes solo, and gets its quarantine entry;
   - a quarantine entry without evidence, an expiry or an issue is refused;
