@@ -17,6 +17,8 @@
 #   B5  a conf list that never reached CONF_FILE stops the configure
 #   B6  a NROS_BOARD_CONF_FILE entry that is not a file stops the configure
 #   B7  the module wires both calls (modules.cmake installs, CMakeLists checks)
+#   B8  Zephyr's "too late" watch stays quiet for the step's own set and still
+#       fires for any other
 #
 # Usage: ./tests/board-conf-first-cmake-tests.sh
 
@@ -178,6 +180,29 @@ run_refused "B5 a conf list that never reached CONF_FILE stops the configure" \
     zephyr_include_step
 } > "$WORK/b6.cmake"
 run_refused "B6 a missing board conf stops the configure" "$WORK/b6.cmake" "no-such.conf"
+
+cat > "$WORK/b8.cmake" <<EOF
+cmake_minimum_required(VERSION 3.20)
+include("$STEP")
+# Zephyr's shape: a callback, and a watch on the variable.
+function(zephyr_variable_set_too_late variable access value current_list_file)
+    if(access STREQUAL "MODIFIED_ACCESS")
+        set_property(GLOBAL APPEND PROPERTY WARNED "\${value}")
+    endif()
+endfunction()
+variable_watch(CONF_FILE zephyr_variable_set_too_late)
+_nros_board_conf_first_wrap_watch()
+_nros_board_conf_first_wrap_watch()
+set(NROS_BOARD_CONF_FIRST_SETTING TRUE)
+set(CONF_FILE "ours.conf")
+unset(NROS_BOARD_CONF_FIRST_SETTING)
+set(CONF_FILE "theirs.conf")
+get_property(w GLOBAL PROPERTY WARNED)
+if(NOT w STREQUAL "theirs.conf")
+    message(FATAL_ERROR "want only the other set warned about; got [\${w}]")
+endif()
+EOF
+run_ok "B8 the watch is quiet for the step's own set and still fires for others" "$WORK/b8.cmake"
 
 # B7 -- the two calls are where the module runs them.
 nros_grep_q -F 'nros_board_conf_first_install()' "$ROOT/zephyr/modules/modules.cmake"

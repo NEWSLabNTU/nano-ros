@@ -76,6 +76,31 @@ function(_nros_board_conf_first_merge _out _board _conf)
     set(${_out} ${_head} ${_conf} PARENT_SCOPE)
 endfunction()
 
+# Zephyr watches CONF_FILE (and DTC_OVERLAY_FILE) once configuration_files.cmake
+# has set it (`zephyr_boilerplate_watch`) and prints "This is too late to make
+# changes! The change was ignored." on any later set. That is true for a set
+# from the application's CMakeLists after find_package(Zephyr), and FALSE for
+# this step's: kconfig.cmake (and dts.cmake) have not read the variable yet,
+# so the change is used. A warning that says the board's files were ignored
+# while they were not is worse than none, so the step quiets the watch for its
+# own set only (`NROS_BOARD_CONF_FIRST_SETTING`) and hands every other set to
+# Zephyr's callback unchanged.
+function(_nros_board_conf_first_wrap_watch)
+    get_property(_done GLOBAL PROPERTY NROS_BOARD_CONF_FIRST_WATCH_WRAPPED)
+    if(_done OR NOT COMMAND zephyr_variable_set_too_late)
+        return()
+    endif()
+    set_property(GLOBAL PROPERTY NROS_BOARD_CONF_FIRST_WATCH_WRAPPED TRUE)
+    # Redefining a command keeps the previous one as `_<name>`.
+    function(zephyr_variable_set_too_late variable access value current_list_file)
+        if(NROS_BOARD_CONF_FIRST_SETTING)
+            return()
+        endif()
+        _zephyr_variable_set_too_late("${variable}" "${access}" "${value}"
+            "${current_list_file}")
+    endfunction()
+endfunction()
+
 # Called from the module's CMakeLists.txt, after Kconfig.
 function(nros_board_conf_first_check)
     if("${NROS_BOARD_CONF_FILE}" STREQUAL "")
