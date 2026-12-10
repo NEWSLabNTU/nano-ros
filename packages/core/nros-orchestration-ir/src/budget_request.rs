@@ -1,4 +1,4 @@
-//! Each callback's budget request, β(κ) (RFC-0150 S5.R13 to S5.R15).
+//! Each callback's budget request, β(κ) (S5.R13 to S5.R15).
 //!
 //! The one per-callback budget. A served input asks for its reservation; a
 //! protected periodic or sporadic callback with a known cost asks for that

@@ -1,4 +1,4 @@
-//! Callback urgency from the path ranking (RFC-0150 S4).
+//! Callback urgency from the path ranking (S4).
 //!
 //! rlm ranks PATHS (`chain_aware_rank`), because a path is the causal unit
 //! a chain drains toward its sink. The executor dispatches CALLBACKS. This
@@ -144,7 +144,7 @@ fn slots(ranked: &RankedPlan, input: &MapperInput) -> Slots {
     }
 }
 
-/// u(κ) for every callback of M1 (RFC-0150 S4.R1 to S4.R4).
+/// u(κ) for every callback of M1 (S4.R1 to S4.R4).
 ///
 /// `input` is the mapper input `ranked` was computed from; it supplies the
 /// criticality and the budgets rlm's non-chain order sorts by. The result is
