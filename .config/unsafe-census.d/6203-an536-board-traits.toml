@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-board-mps3-an536-freertos"
+kind = "block"
+from = 0
+delta = 5
+reason = "mps3-an536-freertos gained the Rust board traits (#6203): extern calls to the family C console hook and nros_platform_register_log_writer, from_raw_parts over the log writer's C slices, and the A32 semihosting exit trap. The same set nros-board-mps2-an385-freertos carries."
+
+[[change]]
+crate = "nros-board-mps3-an536-freertos"
+kind = "extern"
+from = 0
+delta = 2
+reason = "mps3-an536-freertos gained the Rust board traits (#6203): extern calls to the family C console hook and nros_platform_register_log_writer, from_raw_parts over the log writer's C slices, and the A32 semihosting exit trap. The same set nros-board-mps2-an385-freertos carries."

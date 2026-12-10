@@ -139,6 +139,11 @@ SURFACES = {
                 "FreeRTOS board boot task census (c/freertos_task_glue.c), "
                 "board-local (no ABI header)"
             ),
+            "nros_board_freertos_console_write": (
+                "FreeRTOS family console hook (nros-board-freertos/c/"
+                "freertos_hooks.c), board-local (no ABI header); the an536 "
+                "board's Rust println reaches it (#6203)"
+            ),
             "nros_board_can_set_image_device": (
                 "the image's CAN frame device store (RFC-0132 D4, "
                 "nros-board-common/c/nros_board_can_image.h), board-internal: "
