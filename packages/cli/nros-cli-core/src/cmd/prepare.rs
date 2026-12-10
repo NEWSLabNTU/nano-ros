@@ -314,10 +314,7 @@ mod tests {
     }
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("nros-prepare-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        crate::test_support::scratch_dir(&format!("nros-prepare-{name}"))
     }
 
     /// phase-529 W1 acceptance: a `say` / `wait_for = "port:<tmp>"` pair. The

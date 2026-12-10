@@ -300,7 +300,7 @@ _sweep_processes() {
     # "a build is genuinely running" from "the launcher is gone and this is
     # debris", and that decision is subtle enough that a second implementation
     # here would be a second answer.
-    local lock_dir="${NROS_GUARD_LOCK_DIR:-${TMPDIR:-/tmp}/nros-build-guards}"
+    local lock_dir="${NROS_GUARD_LOCK_DIR:-${NROS_HOST_TMPDIR:-${TMPDIR:-/tmp}}/nros-build-guards}"
     if [ -d "$lock_dir" ] && [ -r "$repo_root/scripts/build/subtree-guard.sh" ]; then
         # shellcheck source=/dev/null
         . "$repo_root/scripts/build/subtree-guard.sh" 2>/dev/null || true
