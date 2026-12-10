@@ -3,6 +3,7 @@
 # Keep an EPHEMERAL CONTAINED runner available: fresh container, one job, repeat.
 #
 #   NROS_RUNNER_NAME=<unique> scripts/ci/runner-loop-container.sh <labels> [--once] [--max N] [--check]
+#   (to stop it without killing a job: scripts/ci/runner-drain.sh, below)
 #   (the name is REQUIRED — it is the GitHub registration; scripts/lib/runner-name.sh)
 #
 # This is `runner-loop.sh` for the contained path, and the two differ in exactly
@@ -60,6 +61,7 @@ done
 . "$REPO_ROOT/scripts/lib/runner-name.sh"
 . "$REPO_ROOT/scripts/lib/deadline.sh"
 NAME="$(nros_require_runner_name runner-loop-container)"
+DRAIN_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/nano-ros/runner-drain-$NAME"
 [ -n "$LABELS" ] || { echo "runner-loop-container: need <labels>" >&2; exit 2; }
 LABELS="${LABELS// /,}"
 
@@ -99,6 +101,7 @@ if [ "$CHECK" -eq 1 ]; then
     echo "  on a failed mint or exit 75 (token refused): mint again, $MAX_MINT_ROUNDS rounds"
     echo "  on exit 78 (labels not true): runner-bootstrap.sh $LABELS once, then retry"
     echo "  stops on a second exit 78 in a row or $MAX_CONSECUTIVE_FAILURES failures in a row"
+    echo "  stops before registering when $DRAIN_FILE exists (runner-drain.sh)"
     exit 0
 fi
 
@@ -114,6 +117,16 @@ if ! "$ENGINE" volume inspect nros-runner-src >/dev/null 2>&1; then
 fi
 
 stop() { say "stopping after $N job(s)"; exit "${1:-0}"; }
+
+# DRAIN. Stopping the loop from outside by "check idle, then kill" races a job
+# pickup: an idle runner can be handed a job in the seconds between the check
+# and the kill, and the kill then fails that job (2026-12-10: a merge-group L3
+# run died this way at 17:03:58Z, four seconds after the idle check). So the
+# loop stops ITSELF: when this file exists at the top of an iteration, it exits
+# before registering another runner, and a job already running finishes first.
+# `scripts/ci/runner-drain.sh` writes it, and also takes an IDLE runner's
+# registration away on GitHub, so no job can be assigned to it meanwhile.
+# (DRAIN_FILE is set beside NAME, above: the --check plan prints it.)
 
 # #5203 acceptance: disk use on the runner host stays FLAT across consecutive
 # jobs. One line per finished job: the store root's size (everything the
@@ -137,6 +150,11 @@ trap 'stop 0' INT TERM
 say "repo=$REPO labels=$LABELS  (Ctrl-C to stop; each iteration is one job)"
 
 while :; do
+    if [ -e "$DRAIN_FILE" ]; then
+        rm -f "$DRAIN_FILE"
+        say "drain requested: not registering another runner"
+        stop 0
+    fi
     # A container of this name left behind by a previous run — a `-d` start, or
     # a kill that outran `--rm` — makes `docker run` fail on the NAME, which
     # reads like a runner problem and is not one. `-v` removes ITS anonymous

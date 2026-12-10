@@ -1116,11 +1116,14 @@ fixture-tree-persistence:
 # is not ephemeral, another runner is inconclusive, a warm fixture tree is a
 # leak. Plus `runner-store.sh --retire`: earlier designs' stores go once unused,
 # and only after the user's one-time OK.
+# Plus the race-free stop (runner-drain.sh): the loop exits at its drain
+# check before registering, and only an IDLE runner's registration is deleted.
 [group("checks")]
 runner-fresh-workspace:
     @python3 scripts/check-runner-fresh-workspace.py
     @python3 scripts/ci/runner-isolation-probe.py --self-test 2>/dev/null
     @bash tests/runner-store-retire-tests.sh
+    @bash tests/runner-drain-tests.sh
 
 [group("checks")]
 workflow-setup-spelling:

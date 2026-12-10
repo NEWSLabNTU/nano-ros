@@ -274,10 +274,18 @@ every iteration, so neither may change under it:
 2. Build into a SEPARATE tag from a SEPARATE checkout:
    `NROS_RUNNER_IMAGE=nano-ros-runner:next scripts/ci/runner-container.sh <labels> --build`,
    run in a fresh worktree of `origin/main`, never in the loop's own checkout.
-3. Wait until the runner is idle (`busy=false`, no `Runner.Worker` in the
-   container), then stop the loop's bash process with `kill -TERM`, and
-   `docker stop` the idle container. If idle does not come within your cap,
-   leave the runner unchanged rather than down.
+3. Drain the loop: `NROS_RUNNER_NAME=<name> scripts/ci/runner-drain.sh --wait`.
+   It writes the loop's drain file, so the loop exits at the top of its next
+   iteration instead of registering another runner, and a running job
+   finishes first. If the runner is idle, the script also deletes its
+   registration on GitHub, so no job can be assigned to it. GitHub refuses to
+   delete a busy runner, so that step cannot fail a job. **Never stop a loop by
+   "wait until idle, then `kill`"**: an idle runner can be handed a job between
+   the check and the kill. On 2026-12-10 that killed a merge-group L3 run on
+   host 241, which was picked up four seconds after the idle check. If the
+   drain does not finish within your cap, delete the drain file
+   (`~/.local/state/nano-ros/runner-drain-<name>`) and leave the runner
+   unchanged rather than down.
 4. Fast-forward the loop's checkout to the commit the image was built from,
    and only then retag `:next` as `:local`.
 5. Edit the env file's changed lines only (for #5203, `SCCACHE_BASEDIRS`).
@@ -288,7 +296,9 @@ every iteration, so neither may change under it:
    first clean tier-1 job hit the 10 GiB disk floor at 67 GiB of fixtures,
    with the retired 97 GiB warm tree still on the disk.
 7. Restart the loop with the same environment, and check there is exactly one
-   loop process. The entrypoint's runner-doctor must say OK; then dispatch
+   loop process. Where the loop is a persistent user unit (host 241,
+   `nros-runner-loop{,-queue}.service`), that is `systemctl --user start <unit>`;
+   `systemd-run --unit` refuses a name that has a unit file. The entrypoint's runner-doctor must say OK; then dispatch
    `runner-isolation-probe.yml` for the host.
 
 Rollback: stop the loop, check out the recorded HEAD, retag `:pre-<change>`
