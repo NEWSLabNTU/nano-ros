@@ -28,8 +28,8 @@ pub fn repo_root() -> PathBuf {
             "nros-build-paths: could not locate a nano-ros root ({CHECKOUT_MARKER}) walking up from {start}, \
              and ${SOURCE_DIR_ENV} names none. A crate outside the nano-ros tree (an out-of-tree board \
              crate) is built through `nros build`, whose cargo settings set ${SOURCE_DIR_ENV}; a bare \
-             `cargo build` must set it to the nano-ros tree (a checkout or an installed SDK's \
-             share/nano-ros)."
+             `cargo build` must set it to a nano-ros tree: a directory holding {CHECKOUT_MARKER}, which \
+             a checkout and an installed SDK root (`share/nano-ros`, staged with `packages/` whole) both do."
         )
     })
 }
