@@ -562,6 +562,17 @@ Components come in two reusable layers. A **protocol** component (an RMW, shippe
 
 ### 6.4 The RMW profile is a lowering table, and QoS conformance is checked at build time (ruled)
 
+**Link classes.** A link profile names exactly one class, and the lowering table is keyed by class, so an RMW states its behaviour once per class rather than once per driver:
+
+| Class | What the link gives | Examples |
+|---|---|---|
+| `stream` | ordered and reliable at the link | TCP |
+| `datagram` | unordered and lossy | UDP |
+| `serial` | a byte stream with no link reliability; the RMW frames it | UART |
+| `frame` | a small MTU on an arbitrated bus, possibly shared | CAN, CAN FD |
+| `shm-ipc` | shared memory between cores or virtual machines | IVC, RPMsg |
+| `custom` | whatever the custom-transport vtable's profile states, as class facts | a user's link |
+
 For each QoS policy and each link class, an RMW's profile states how the policy is realized, with one of four statuses:
 
 | Status | Meaning | Example |
@@ -575,6 +586,15 @@ This extends what exists: each backend already states the policies it honours (`
 
 - Native, or Conditional with its condition met: conforms.
 - Conditional with its condition unmet, Approximated or Unsupported: a build-time finding naming the node, the policy, the RMW and the link, so the integrator learns before deploying, not when a node fails to start.
+
+**Strictness.** A conformance finding is a warning by default. It fails the build on a safety image (one whose contract supervises a deadline, the same definition S1 and S8 use: a path carrying `supervise:`), and on any image that opts in with `[image.<id>] qos_conformance = "strict"` in `system.toml` (values `warn`, the default, and `strict`).
+
+**Profile shape.** The schema is W11's; it holds to these rules:
+- A hop's components are an ordered list in hop order, one list per direction.
+- Component kinds are those of 6.3: `queue`, `server` (a task, or polled by the executor), `link`, `retransmit`, `fragment`, `relay`, and the black box.
+- A parameter is a reference, never a value: a build knob by its name in the knob registry, a board fact by `board = "<key>"`. A literal value is a parse error (6.6).
+- A Conditional status carries its condition as a boolean expression over facts, with conjunction and simple arithmetic, for example `ceil(max_message / fragment.mtu) <= queue.depth`.
+- A `link` on a shared medium says `medium = "shared"` and names the bus facts table it is analysed with (6.5).
 
 **Two checks, deliberately separate.** QoS conformance protects the node author's expectation that the policy they asked for holds. The end-to-end check (S3, S7, S8) protects the system's requirements, and depends only on the realization, not on whether QoS was honoured literally: a `drop` requirement can hold over a link the integrator states is loss-free even with best-effort QoS, and fail over a lossy link even with reliable QoS.
 
