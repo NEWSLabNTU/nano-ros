@@ -395,11 +395,34 @@ function(nros_freertos_build_kernel)
     if(NOT _NFBK_HEAP)
         set(_NFBK_HEAP heap_4)
     endif()
+    # #6050 -- the contract this function hands upstream is V11's: a
+    # `freertos_config` INTERFACE target and the `A_CUSTOM_PORT` hook. A
+    # V10.5.x tree has a CMakeLists.txt too, but it asks for
+    # FREERTOS_CONFIG_FILE_DIRECTORY and always defines its own port, so the
+    # presence of the file is not the test; the two contract words are.
+    set(_nfbk_kernel_needs
+        "nano-ros builds the kernel with upstream FreeRTOS-Kernel's own CMake, "
+        "and needs the contract FreeRTOS-Kernel V11 ships: the `freertos_config` "
+        "INTERFACE target and the `A_CUSTOM_PORT` hook. Point FREERTOS_DIR at a "
+        "V11 tree, or, on a vendor SDK with an older kernel, have the board's "
+        "CMake module build the kernel and its port itself as a library "
+        "target named `freertos_kernel` (with a `freertos_config` INTERFACE "
+        "target for FreeRTOSConfig.h) and leave this call out; the platform "
+        "links whatever `freertos_kernel` the board declares (book: Add a "
+        "board).")
+    string(CONCAT _nfbk_kernel_needs ${_nfbk_kernel_needs})
     if(NOT EXISTS "${FREERTOS_DIR}/CMakeLists.txt")
         message(FATAL_ERROR
             "nros_freertos_build_kernel: ${FREERTOS_DIR} has no CMakeLists.txt. "
-            "nano-ros builds the kernel with upstream FreeRTOS-Kernel's own CMake, "
-            "which it has shipped since V10.5.0; point FREERTOS_DIR at such a tree.")
+            "${_nfbk_kernel_needs}")
+    endif()
+    file(READ "${FREERTOS_DIR}/CMakeLists.txt" _nfbk_upstream)
+    if(NOT _nfbk_upstream MATCHES "freertos_config"
+       OR NOT _nfbk_upstream MATCHES "A_CUSTOM_PORT")
+        message(FATAL_ERROR
+            "nros_freertos_build_kernel: ${FREERTOS_DIR}/CMakeLists.txt is an "
+            "older FreeRTOS-Kernel CMake (no `freertos_config` target or no "
+            "`A_CUSTOM_PORT` hook). ${_nfbk_kernel_needs}")
     endif()
 
     _nros_freertos_resolve_port("${FREERTOS_DIR}" "${_NFBK_PORT}" _enum _port_path)
