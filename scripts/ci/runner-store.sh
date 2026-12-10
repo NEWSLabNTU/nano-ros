@@ -26,6 +26,7 @@
 #   scripts/ci/runner-store.sh --ensure        # create dirs + ACLs + volumes
 #   scripts/ci/runner-store.sh --reset <name>  # wipe ONE store's contents
 #   scripts/ci/runner-store.sh --reset-all     # wipe every store's contents
+#   scripts/ci/runner-store.sh --reap          # delete what --drop-job put aside
 #
 # `--ensure` is idempotent and is what `runner-container.sh` calls before it
 # starts anything, so the storage a container needs is never a manual step
@@ -89,6 +90,7 @@ report() {
         docker volume inspect "nros-runner-$s" >/dev/null 2>&1 && vol="nros-runner-$s"
         printf '  %-10s %-8s %-46s %s\n' "$s" "$size" "$p" "$vol"
     done
+    [ -d "$ROOT/trash" ] && printf '  %-10s %-8s %-46s %s\n' trash "$(du -sh "$ROOT/trash" 2>/dev/null | cut -f1)" "$ROOT/trash" "dropped job dirs the reaper has not deleted yet"
     [ -d "$ROOT/jobs" ] && printf '  %-10s %-8s %-46s %s\n' jobs "$(du -sh "$ROOT/jobs" 2>/dev/null | cut -f1)" "$ROOT/jobs" "nros-runner-job-<name> (one per container)"
     echo
     df -h "$ROOT" 2>/dev/null | tail -1 | sed 's/^/  backing disk: /'
@@ -167,6 +169,16 @@ remove_tree() {
 # --drop-job <name>: remove a container's `_work` volume and its directory.
 # Idempotent; refuses while a container of that name is running, since that is
 # a live job's checkout.
+#
+# #6193 -- the drop is on the path between "job finished" and "next runner
+# registered", and on a slow disk an `rm -rf` of a job tree sat in disk wait
+# for minutes while the merge queue's only runner was unregistered. So the dir
+# is RENAMED aside into `$ROOT/trash/` (same filesystem: instant) and deleted
+# by a detached, low-priority reaper. `NROS_RUNNER_REAP=sync` deletes in the
+# foreground instead (the tests, and an operator who wants the status).
+TRASH="$ROOT/trash"
+REAP_LOG="${NROS_RUNNER_REAP_LOG:-${XDG_STATE_HOME:-$HOME/.local/state}/nano-ros/runner-reap.tsv}"
+
 drop_job() {
     local name="$1" p="$ROOT/jobs/$1"
     case "$name" in ''|*/*|.*) die "bad container name '$name'" ;; esac
@@ -176,7 +188,63 @@ drop_job() {
         *$'\n'"$name"$'\n'*) die "container $name is running; its _work is a live job's checkout" ;;
     esac
     docker volume rm -f "$(job_vol "$name")" >/dev/null 2>&1 || true
-    remove_tree "$p"
+    [ -e "$p" ] || return 0
+    mkdir -p "$TRASH"
+    local aside; aside="$TRASH/$name.$(date -u +%Y%m%dT%H%M%SZ).$$"
+    # A rename that fails (it should not: same root) falls back to deleting in
+    # place, which is slow but never leaves the job dir behind.
+    mv -T "$p" "$aside" 2>/dev/null || { remove_tree "$p"; return; }
+    start_reaper
+}
+
+# Delete the trash: detached from the caller, so the loop does not wait on it
+# and a loop restart does not kill it. Leftovers of a killed reaper stay in
+# the trash; the next drop's reaper, or `--retire`'s, takes them.
+start_reaper() {
+    if [ "${NROS_RUNNER_REAP:-}" = sync ]; then
+        reap
+    else
+        setsid nohup "${BASH_SOURCE[0]}" --reap >/dev/null 2>&1 < /dev/null &
+    fi
+}
+
+# --reap: delete everything in the trash, one entry at a time, at the lowest
+# CPU and I/O priority. One reaper per store root (a lock); a reaper that
+# finds the lock held exits, since the holder loops until the trash is empty.
+# Logs each entry's size and delete time (#6193: how big a job's `_work` gets).
+reap() {
+    [ -d "$TRASH" ] || return 0
+    local rc=0 d bytes t0 res left=" " more
+    while :; do
+        exec 9>"$TRASH/.reap.lock"
+        flock -n 9 || return 0
+        command -v ionice >/dev/null 2>&1 && { ionice -c 3 -p $$ >/dev/null 2>&1 || true; }
+        renice -n 19 -p $$ >/dev/null 2>&1 || true
+        mkdir -p "$(dirname "$REAP_LOG")" 2>/dev/null || true
+        [ -s "$REAP_LOG" ] || printf 'time\tentry\tbytes\tseconds\tresult\n' > "$REAP_LOG" 2>/dev/null || true
+        for d in "$TRASH"/*/; do
+            [ -d "$d" ] || continue
+            d="${d%/}"
+            # A dir that could not be removed is reported once (remove_tree
+            # names it) and not retried in this run.
+            case "$left" in *" $d "*) continue ;; esac
+            bytes="$(du -sb "$d" 2>/dev/null | cut -f1)" || bytes=""
+            t0="$(date +%s)"
+            if remove_tree "$d"; then res=removed; else res=left; rc=1; left+="$d "; fi
+            printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$(basename "$d")" \
+                "${bytes:-?}" "$(( $(date +%s) - t0 ))" "$res" >> "$REAP_LOG" 2>/dev/null || true
+        done
+        # Release, then look once more: an entry a drop added while this held
+        # the lock found it held and left it to this reaper.
+        exec 9>&-
+        more=0
+        for d in "$TRASH"/*/; do
+            [ -d "$d" ] || continue
+            case "$left" in *" ${d%/} "*) ;; *) more=1 ;; esac
+        done
+        [ "$more" -eq 1 ] || break
+    done
+    return "$rc"
 }
 
 # --retire [--check]: remove what earlier runner designs left on this host, so
@@ -258,6 +326,11 @@ retire() {
             echo "runner-store: dropped the orphaned job dir $d (no container named $name)"
         fi
     done
+    # #6193 -- what a killed reaper left in the trash: reaped in the
+    # background like any drop, never waited on here.
+    if [ "$check" != --check ] && [ -n "$(find "$TRASH" -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null)" ]; then
+        start_reaper
+    fi
 }
 
 # --fresh-job <name>: an EMPTY `_work` for the container about to start, on the
@@ -324,9 +397,10 @@ case "${1:-}" in
     --ensure)    ensure ;;
     --fresh-job) fresh_job "${2:?--fresh-job needs the container name}" ;;
     --drop-job)  drop_job "${2:?--drop-job needs the container name}" ;;
+    --reap)      reap ;;
     --retire)    retire "${2:-}" ;;
     --reset)     reset_one "${2:?--reset needs a store name (${STORES[*]})}" ;;
     --reset-all) running && die "a runner container ($IMAGE) is running — stop it first"
                  for s in "${STORES[@]}"; do reset_one "$s"; done ;;
-    *)           die "unknown argument '$1' (--report | --ensure | --fresh-job <name> | --drop-job <name> | --retire [--check] | --reset <name> | --reset-all)" ;;
+    *)           die "unknown argument '$1' (--report | --ensure | --fresh-job <name> | --drop-job <name> | --reap | --retire [--check] | --reset <name> | --reset-all)" ;;
 esac
