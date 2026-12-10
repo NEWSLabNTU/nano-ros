@@ -143,10 +143,9 @@ Write `docs/development/audit-findings-<YYYY-MM-DD>.md`:
 
 ### 5. File issues
 
-For each confirmed **P1/P2** finding that is not already tracked: reserve the
-id with `just issue-new <slug>` — never by reading the highest number, which
-races parallel sessions (seven collisions) — then fill in the file it creates
-(frontmatter per `docs/issues/README.md`) and link the finding. Do NOT edit an
+For each confirmed **P1/P2** finding that is not already tracked: open a
+GitHub issue for it (GitHub numbers it, so no two sessions can take one id)
+and link the finding. Do NOT edit an
 issue index: `docs/issues/open.md` is a generated, gitignored artifact (issue
 0884). **P3 findings stay in the findings doc** — do not file.
 

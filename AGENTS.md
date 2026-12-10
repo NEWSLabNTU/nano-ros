@@ -351,14 +351,13 @@ That is not a misconfiguration and there is no override — `bypass_actors` is
 empty, admins included. **The flow is now:**
 
 ```
-just claim issue-NNNN                  # so two agents do not do one job
+# comment `/claim` on issue #NNNN       # so two agents do not do one job
 git switch -c fix/NNNN-<slug>
 # ... work ...
 just ci quick                          # the tier the diff earns (GL-0058)
 git push -u origin fix/NNNN-<slug>
 gh pr create --base main --fill        # ready once hosted CI is green at the head
 gh pr merge --auto --rebase            # fire and forget; the queue lands it
-just claim-release issue-NNNN
 ```
 
 `gh pr merge` prints *"The merge strategy for main is set by the merge queue"* —
@@ -438,9 +437,9 @@ queue rules are independent, which is the point.
 
 Branch rulesets target `refs/heads/**`, so the custom refs the coordination
 primitives depend on are unaffected — **verified by pushing and deleting
-`refs/issue-ids/9999` under the active ruleset**, both rc 0. So `just issue-new`
-and `just claim` keep working, and a `deletion` rule on `main` does not stop a
-claim being released.
+`refs/issue-ids/9999` under the active ruleset**, both rc 0. (Issue ids and claims
+no longer use refs: GitHub numbers an issue, and a `/claim` comment on it is the
+claim. The phase, RFC, guideline and code reservations still do, and keep working.)
 
 Agent branches are also untouched: the ruleset targets `refs/heads/main`, NOT
 `~ALL`. Force-pushing your own `fix/<id>` branch while rebasing is still fine,
@@ -554,8 +553,8 @@ automatically, and B queues with only its own changes.
 
 **Simplest of all: do not stack.** Land A, rebase B onto the new `main`, then
 open B. It costs one queue cycle and has no failure mode. Stack only when B is
-genuinely blocked on A's code, which is rarer than it feels — `just claim` exists
-so two agents do not need the same work in flight.
+genuinely blocked on A's code, which is rarer than it feels — a `/claim` on the
+issue exists so two agents do not need the same work in flight.
 
 ### What stacking costs, measured 2026-09-07
 

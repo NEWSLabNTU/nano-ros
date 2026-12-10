@@ -17,9 +17,9 @@ since: 2026-12
 
 ## Rule
 
-An issue, phase, RFC or guideline number is taken only with its reserving
-recipe (`just issue-new`, `just phase-new`, `just rfc-new`, `just
-guideline-new`), never by reading the highest number in the tree. The generated
+A phase, RFC or guideline number is taken only with its reserving recipe
+(`just phase-new`, `just rfc-new`, `just guideline-new`), never by reading
+the highest number in the tree. An issue is opened on GitHub, which numbers it. The generated
 `docs/issues/open.md` is never `git add`ed.
 
 ## Why

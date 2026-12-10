@@ -37,12 +37,15 @@ export GIT_CEILING_DIRECTORIES="$t"
 g() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main "$@"; }
 
 # A checkout shaped like this one where the hook looks: the hook and the one
-# file it sources. No `scripts/ci/issue-ids-check.sh`, so a hook that gets past
-# the copy check exits 0 there -- every verdict below is the copy check's.
+# file it sources, plus a justfile whose `check` recipe does nothing. None of
+# the hook's other checks has its script here, and the fast tier is that stub,
+# so a hook that gets past the copy check passes -- every verdict below is the
+# copy check's.
 lay_out() {  # <dir>
     mkdir -p "$1/.githooks" "$1/scripts/lib"
     cp "$REPO_ROOT/.githooks/pre-push" "$1/.githooks/pre-push"
     cp "$REPO_ROOT/scripts/lib/git-hook-env.sh" "$1/scripts/lib/git-hook-env.sh"
+    printf '%s\n' 'check *args:' '    @true' > "$1/justfile"
 }
 
 g init -q --bare "$t/remote.git"
