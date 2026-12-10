@@ -783,10 +783,13 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
     }
 
     // A necessary condition on every analysable callback of the final
-    // levels: C + B <= D, B its level's blocking. Interference only adds,
-    // so a callback that fails it misses its deadline under any priorities,
-    // pin or threshold. A member whose C is unknown blocks nothing here,
-    // which biases the check toward silence: it stops nothing, it reports.
+    // levels: C + B <= D. Interference only adds, so a callback that fails
+    // it misses its deadline under any priorities, pin or threshold. Here B
+    // also counts an EQUAL-rank member (a sibling started just before the
+    // release): the analysis charges it as interference, which this check
+    // does not count, so leaving it out would lose a real delay. A member
+    // whose C is unknown blocks nothing here, which biases the check toward
+    // silence: it stops nothing, it reports.
     for l in &levels {
         let nodes: BTreeMap<&str, u8> = l
             .members
@@ -805,7 +808,11 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
             continue;
         };
         for (i, j) in jobs.iter().enumerate() {
-            let b = blocking(&jobs, i, top, bottom);
+            let b = np_set(&jobs, i, top, bottom)
+                .filter(|o| o.rank >= j.rank)
+                .map(|o| o.c)
+                .max()
+                .unwrap_or(0);
             if j.c.saturating_add(b) > j.d {
                 degradations.push(Degradation {
                     node: j.callback.clone(),
@@ -813,8 +820,8 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
                     reason: format!(
                         "execution + blocking exceeds the deadline before any \
                          interference is considered: C={}us + B={b}us > D={}us, B the \
-                         longest less urgent callback of its level. No priority, core \
-                         pin or preemption threshold can recover this.",
+                         longest callback of its level that is not more urgent. No \
+                         priority, core pin or preemption threshold can recover this.",
                         j.c, j.d
                     ),
                 });
@@ -1259,6 +1266,25 @@ mod tests {
             ..input(&free, &[], &records, 8)
         });
         assert!(feasibility(&apart).is_empty(), "{:?}", apart.degradations);
+    }
+
+    /// A sibling on the same node has the same rank: the analysis charges it
+    /// as interference, which the necessary check does not count, so the
+    /// check counts it as the delay it is.
+    #[test]
+    fn an_equal_rank_sibling_counts_in_the_necessary_check() {
+        let free = [node("/n", 5)];
+        let mut sibling = timed("/n", 5_000, 50_000);
+        sibling.callback = "/n/other".to_string();
+        let records = [timed("/n", 6_000, 10_000), sibling];
+        let plan = derive_levels(&LevelInput {
+            floating_interference: true,
+            ..input(&free, &[], &records, 8)
+        });
+        let found = feasibility(&plan);
+        assert_eq!(found.len(), 1, "{:?}", plan.degradations);
+        assert_eq!(found[0].0, "/n/tick");
+        assert!(found[0].1.contains("B=5000us"), "{}", found[0].1);
     }
 
     /// A callback whose own C exceeds D is infeasible with nothing to block
