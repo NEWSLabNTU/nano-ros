@@ -486,15 +486,33 @@ fn derive_sched_tasks_with_caps(
     // image that supervises nothing. Before the rank, so an image with
     // nothing to rank still reports an unbounded input.
     let callback_records = crate::callback_record::callback_records(model, wcet);
+    let m1 = crate::callback_record::s1(model, wcet);
+    // On a safety image an unanalysable callback refuses the build (S1/S2);
+    // elsewhere it is reported. #6264 - the refusal does not stop the build
+    // yet, so it is printed as one that would.
     let unanalysable = if supervised_nodes(model).is_empty() {
         crate::callback_record::unanalysable_degradations(&callback_records)
     } else {
-        Vec::new()
+        crate::dispatch::safety_refusals(&m1)
+            .into_iter()
+            .map(|r| Degradation {
+                node: r.callback.clone(),
+                dim: "safety",
+                reason: format!(
+                    "would refuse this build: {}{} (enforcement not wired yet)",
+                    r.reason,
+                    if r.missing_keys.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; state {} to bound it", r.missing_keys.join(" or "))
+                    }
+                ),
+            })
+            .collect()
     };
     let ranked = chain_aware_rank(input);
     // RFC-0150 S4: the callbacks' urgency, projected from the path ranking,
     // and the one rank per node the runtime binds today.
-    let m1 = crate::callback_record::s1(model, wcet);
     let callback_ranks = crate::callback_rank::callback_ranks(&ranked, input, &m1);
     let budget_requests = crate::budget_request::budget_requests(&m1, model);
     let node_ranks = crate::callback_rank::runtime_bound_ranks(&callback_ranks);
@@ -841,7 +859,8 @@ fn derive_sched_tasks_with_caps(
     }
 
     // RFC-0150 S6 - every level's outcome per dimension. A safety refusal
-    // also goes into the degradations, which every road prints.
+    // also goes into the degradations, which every road prints. #6264 - it
+    // does not stop the build yet, so it is printed as one that would.
     let protected = crate::budget_request::protected_callbacks(&m1, model);
     let facts = crate::realization::level_facts(&out.levels, &m1, &out.budget_requests, &protected);
     out.realization = crate::realization::realize(&facts, caps, !supervised.is_empty());
@@ -853,8 +872,9 @@ fn derive_sched_tasks_with_caps(
             },
             dim: "realization",
             reason: format!(
-                "{} is not realized as asked ({}), and this core runs protected \
-                 callbacks whose bound depends on it: {}",
+                "would refuse this build: {} is not realized as asked ({}), and this \
+                 core runs protected callbacks whose bound depends on it: {} \
+                 (enforcement not wired yet)",
                 r.dim.as_str(),
                 r.reason,
                 r.protected.join(", ")
@@ -1413,6 +1433,44 @@ mod tests {
             "{:?}",
             d.degradations
         );
+    }
+
+    /// RFC-0150 S1/S2 - on a safety image an unanalysable callback refuses
+    /// the build. Until that refusal stops a build it is printed as one that
+    /// would, never as a degradation that reads like a pass; on an image
+    /// that supervises nothing the same callback is only reported.
+    #[test]
+    fn an_unanalysable_callback_on_a_safety_image_is_printed_as_a_refusal() {
+        let mut m = contract_model();
+        m.contracts.node_paths.insert(
+            "/telem_node/event".to_string(),
+            PathContract {
+                input: vec![],
+                output: vec!["/telem_node/status".into()],
+                trigger: None,
+                ..Default::default()
+            },
+        );
+        let refusals = |d: &DerivedSchedule| -> Vec<String> {
+            d.degradations
+                .iter()
+                .filter(|x| x.dim == "safety")
+                .map(|x| format!("{}: {}", x.node, x.reason))
+                .collect()
+        };
+        let plain = derive_sched_tasks_in_plan(&m, "zephyr", &groups(), &island_plan());
+        assert!(refusals(&plain).is_empty(), "{:?}", plain.degradations);
+
+        supervise(&mut m, "/control_node/loop");
+        let safety = derive_sched_tasks_in_plan(&m, "zephyr", &groups(), &island_plan());
+        let lines = refusals(&safety);
+        assert_eq!(lines.len(), 1, "{:?}", safety.degradations);
+        assert!(
+            lines[0].contains("would refuse this build")
+                && lines[0].contains("enforcement not wired yet"),
+            "{lines:?}"
+        );
+        assert!(lines[0].starts_with("/telem_node/event"), "{lines:?}");
     }
 
     /// The island's shape: one allocated sched task, three members, the most
