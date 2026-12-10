@@ -97,6 +97,13 @@ impl ExecLock {
         }
     }
 
+    /// Whether this lock carries the port's thread identity
+    /// ([`Self::with_thread_id`]). Without it a pass holds the lock for the
+    /// whole pass, so a runner that opens a second level refuses such a lock.
+    pub fn has_thread_identity(&self) -> bool {
+        self.thread_id.is_some()
+    }
+
     /// Whether a pass may release this lock around a callback: only when it
     /// can tell the callback's own thread from the others.
     #[cfg(any(has_rmw, test))]

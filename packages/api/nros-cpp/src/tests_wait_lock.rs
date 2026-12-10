@@ -180,7 +180,7 @@ unsafe extern "C" fn stub_readiness(
     NROS_RMW_RET_OK
 }
 
-static VTABLE: NrosRmwVtable = NrosRmwVtable {
+pub(crate) static VTABLE: NrosRmwVtable = NrosRmwVtable {
     create_session: Some(stub_open),
     destroy_session: Some(stub_close),
     drive_io: Some(stub_drive_io),
@@ -212,12 +212,12 @@ const STUB: &str = "cpp_wait_lock_stub";
 /// A recursive lock with an owner, as the port's priority-inheriting mutex
 /// is: the executor takes it for each entry and gives it for each callback's
 /// window, and a callback that calls back in takes it again.
-struct RecursiveLock {
+pub(crate) struct RecursiveLock {
     state: Mutex<(usize, usize)>, // (owner thread id, depth)
     free: Condvar,
 }
 
-static LOCK: RecursiveLock = RecursiveLock {
+pub(crate) static LOCK: RecursiveLock = RecursiveLock {
     state: Mutex::new((0, 0)),
     free: Condvar::new(),
 };
@@ -228,7 +228,7 @@ fn this_thread() -> usize {
     ID.with(|id| *id)
 }
 
-unsafe extern "C" fn lock_take(_: *mut c_void) -> i8 {
+pub(crate) unsafe extern "C" fn lock_take(_: *mut c_void) -> i8 {
     let me = this_thread();
     let mut s = LOCK.state.lock().unwrap();
     while s.1 > 0 && s.0 != me {
@@ -239,7 +239,7 @@ unsafe extern "C" fn lock_take(_: *mut c_void) -> i8 {
     0
 }
 
-unsafe extern "C" fn lock_give(_: *mut c_void) -> i8 {
+pub(crate) unsafe extern "C" fn lock_give(_: *mut c_void) -> i8 {
     let mut s = LOCK.state.lock().unwrap();
     assert!(
         s.1 > 0 && s.0 == this_thread(),
@@ -253,7 +253,7 @@ unsafe extern "C" fn lock_give(_: *mut c_void) -> i8 {
     0
 }
 
-unsafe extern "C" fn thread_id() -> usize {
+pub(crate) unsafe extern "C" fn thread_id() -> usize {
     this_thread()
 }
 
