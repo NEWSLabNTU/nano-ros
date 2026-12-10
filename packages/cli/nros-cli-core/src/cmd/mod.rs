@@ -99,6 +99,7 @@ pub mod template_verb;
 pub mod test;
 /// phase-440 W6 — `nros toolchain uninstall` (RFC-0095 D11).
 pub mod toolchain;
+pub mod trace;
 pub mod update;
 pub mod user;
 pub mod version;
@@ -441,6 +442,12 @@ pub enum Cmd {
     /// reports and how to fix it
     #[command(subcommand)]
     Code(code_verb::Args),
+
+    /// List the trace markers the executor emits: each id, what its argument
+    /// holds, and the contract rules a violation marker names
+    // #6097: the same table the SDK root ships as `data/trace-markers.json`.
+    #[command(subcommand)]
+    Trace(trace::Args),
 
     /// List the platforms boards build on, or show one: its boards and
     /// capabilities

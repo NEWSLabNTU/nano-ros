@@ -1482,6 +1482,7 @@ dependencies = [
  "nros-zephyr-build",
  "portable-atomic",
  "portable-atomic-util",
+ "serde_json",
 ]
 
 [[package]]

@@ -35,6 +35,79 @@ pub const APP_MARKER_FIRST: u32 = 1;
 /// Last application marker id. Ids from 16 up belong to the executor.
 pub const APP_MARKER_LAST: u32 = 15;
 
+// The executor's own marker ids. They were defined in `callback_trace`, which
+// builds only with `trace-callbacks`; here they build in every configuration,
+// so the marker table shipped as data (`data/trace-markers.json`, #6097) is
+// checked against them in every lane. `callback_trace` re-exports them. The
+// violation ids (21-24) sit beside the rule table in `monitor`.
+//
+// Never renumber: captured traces carry these ids, and a decoder keys on them.
+
+/// Callback registration, once per callback: `handle << 8 | kind`
+/// ([`wire_kind`]). Followed by its name chunks ([`MARKER_NAME`]).
+pub const MARKER_REGISTER: u32 = 16;
+/// Legacy untagged name chunk: 4 bytes, bound to the register event it
+/// FOLLOWED. Never emitted any more, and reserved rather than reused so a
+/// decoder can still read a capture taken before names carried their handle.
+#[allow(dead_code)]
+pub const MARKER_NAME_LEGACY: u32 = 17;
+/// Callback start, immediately before the callback is invoked: `handle`.
+pub const MARKER_START: u32 = 18;
+/// Callback end, immediately after it returns: `handle`.
+pub const MARKER_END: u32 = 19;
+/// Name chunk, `handle << 24 | 3 bytes`.
+///
+/// A NEW id rather than a new payload under the old one. Redefining what 17
+/// means would silently reinterpret every capture already taken with it --
+/// precisely the failure this instrumentation exists to prevent, and the same
+/// reason the application marker enum reserves its retired values.
+pub const MARKER_NAME: u32 = 20;
+/// One sample taken for a subscription:
+/// `handle << 24 | take seq` (seq image-wide, low 24 bits).
+pub const MARKER_TAKE: u32 = 25;
+/// The taken sample's `stamp.sec`, after a [`MARKER_TAKE`].
+pub const MARKER_TAKE_STAMP_SEC: u32 = 26;
+/// The taken sample's `stamp.nanosec`, after a
+/// [`MARKER_TAKE_STAMP_SEC`].
+pub const MARKER_TAKE_STAMP_NSEC: u32 = 27;
+
+/// Callback names longer than this are truncated. Matches the decoder's
+/// CB_NAME_MAX; both sides must agree or the tail of a long name is read as a
+/// chunk of the next registration's.
+pub const NAME_MAX: usize = 64;
+
+// The application's block sits below every executor id.
+const _: () = assert!(APP_MARKER_LAST < MARKER_REGISTER);
+
+/// The `kind` byte of a [`MARKER_REGISTER`] event.
+///
+/// The design's table is `0` timer, `1` subscription, `2` service, `3`
+/// action. `EntryKind` has more variants than four: clients fold onto their
+/// server's kind (a service client is still service traffic, an action client
+/// still action traffic), which loses nothing the handle does not already
+/// distinguish.
+///
+/// `GuardCondition` is the one that does not fit the four-kind framing. It
+/// gets `4` rather than being squeezed into a wrong bucket or dropped from the
+/// registration sweep; a decoder's kind table falls back to a literal `kind 4`
+/// label for anything it does not know, so this degrades to a readable row
+/// rather than a misattribution.
+#[cfg(any(test, all(has_rmw, feature = "trace-callbacks")))]
+#[inline]
+pub(crate) fn wire_kind(kind: super::arena::EntryKind) -> u32 {
+    use super::arena::EntryKind;
+    match kind {
+        EntryKind::Timer => 0,
+        EntryKind::Subscription => 1,
+        EntryKind::Service | EntryKind::ServiceClient => 2,
+        EntryKind::ActionServer | EntryKind::ActionClient => 3,
+        EntryKind::GuardCondition => 4,
+        // A device's continuation (phase 579). Appended after the guard, and
+        // read the same way by a decoder that predates it: `kind 5`.
+        EntryKind::Device => 5,
+    }
+}
+
 /// An application marker id outside
 /// [`APP_MARKER_FIRST`]..=[`APP_MARKER_LAST`]. Carries the refused id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,5 +174,291 @@ mod tests {
             emit_app_marker(u32::MAX, 0),
             Err(AppMarkerIdOutOfRange(u32::MAX))
         );
+    }
+}
+
+// #6097 -- the marker and rule table a user project reads as DATA
+// (`data/trace-markers.json`, shipped in the SDK root and printed by
+// `nros trace markers --json`) against the code, in both directions: every
+// executor marker const is a row with its id, every row is a const, every rule
+// in `RULE_IDS` is a row with code = index + 1 and nothing else is, and the
+// register event's kind codes are `wire_kind`'s.
+#[cfg(test)]
+mod shipped_table {
+    use super::{
+        super::{arena::EntryKind, monitor},
+        *,
+    };
+    use std::{
+        collections::BTreeMap,
+        format,
+        string::{String, ToString},
+        vec::Vec,
+    };
+
+    const TABLE: &str = include_str!("../../../../../data/trace-markers.json");
+
+    fn table() -> serde_json::Value {
+        serde_json::from_str(TABLE).expect("data/trace-markers.json is JSON")
+    }
+
+    /// Every `pub const MARKER_<X>: u32 = <n>;` in the files that define or
+    /// emit executor marker ids, read from their source so a NEW const is seen
+    /// without anyone adding it to a list here (`callback_trace` is read even
+    /// in a build without its feature).
+    fn consts_in_source() -> BTreeMap<String, u32> {
+        let mut out = BTreeMap::new();
+        for src in [
+            include_str!("trace_marker.rs"),
+            include_str!("monitor.rs"),
+            include_str!("callback_trace.rs"),
+        ] {
+            for line in src.lines() {
+                let Some(rest) = line.trim_start().strip_prefix("pub const MARKER_") else {
+                    continue;
+                };
+                let Some((name, value)) = rest.split_once(": u32 = ") else {
+                    continue;
+                };
+                let value = value.trim_end_matches(';').trim();
+                let id: u32 = value
+                    .parse()
+                    .unwrap_or_else(|_| panic!("MARKER_{name} = {value} is not a literal"));
+                assert!(
+                    out.insert(format!("MARKER_{name}"), id).is_none(),
+                    "MARKER_{name} is defined twice"
+                );
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_schema_is_one() {
+        assert_eq!(table()["schema"], 1);
+    }
+
+    #[test]
+    fn every_marker_const_is_a_row_and_every_row_a_const() {
+        let consts = consts_in_source();
+        // The source scan read what the compiler compiled.
+        let compiled = [
+            ("MARKER_REGISTER", MARKER_REGISTER),
+            ("MARKER_NAME_LEGACY", MARKER_NAME_LEGACY),
+            ("MARKER_START", MARKER_START),
+            ("MARKER_END", MARKER_END),
+            ("MARKER_NAME", MARKER_NAME),
+            ("MARKER_VIOLATION", monitor::MARKER_VIOLATION),
+            ("MARKER_VIOLATION_FQN", monitor::MARKER_VIOLATION_FQN),
+            (
+                "MARKER_VIOLATION_MEASURED",
+                monitor::MARKER_VIOLATION_MEASURED,
+            ),
+            (
+                "MARKER_VIOLATION_DECLARED",
+                monitor::MARKER_VIOLATION_DECLARED,
+            ),
+            ("MARKER_TAKE", MARKER_TAKE),
+            ("MARKER_TAKE_STAMP_SEC", MARKER_TAKE_STAMP_SEC),
+            ("MARKER_TAKE_STAMP_NSEC", MARKER_TAKE_STAMP_NSEC),
+        ];
+        for (name, id) in compiled {
+            assert_eq!(consts.get(name), Some(&id), "{name}");
+        }
+        assert_eq!(consts.len(), compiled.len(), "{consts:?}");
+
+        let rows: BTreeMap<String, u32> = table()["markers"]
+            .as_array()
+            .expect("`markers` is a list")
+            .iter()
+            .map(|m| {
+                (
+                    m["name"].as_str().expect("a marker `name`").to_string(),
+                    m["id"].as_u64().expect("a marker `id`") as u32,
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows, consts,
+            "data/trace-markers.json `markers` and the MARKER_* consts differ: \
+             add, renumber or remove the row with the const"
+        );
+        for m in table()["markers"].as_array().unwrap() {
+            let id = m["id"].as_u64().unwrap() as u32;
+            assert!(!is_app_marker(id), "{m}");
+            if let Some(to) = m["binds_to"].as_str() {
+                assert!(
+                    consts.contains_key(to),
+                    "{} binds to unknown {to}",
+                    m["name"]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_application_block_and_name_limit_are_the_codes() {
+        let t = table();
+        let app = t["reserved_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["owner"] == "application")
+            .expect("an application row in `reserved_ids`");
+        assert_eq!(app["first"], APP_MARKER_FIRST);
+        assert_eq!(app["last"], APP_MARKER_LAST);
+        let exec = t["reserved_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["owner"] == "executor")
+            .unwrap();
+        assert_eq!(exec["first"], MARKER_REGISTER);
+        let name = t["markers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["name"] == "MARKER_NAME")
+            .unwrap();
+        assert!(
+            name["meaning"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("truncated at {NAME_MAX} bytes")),
+            "{name}"
+        );
+    }
+
+    #[test]
+    fn every_rule_is_a_row_with_its_wire_code() {
+        let t = table();
+        let rows = t["rules"].as_array().expect("`rules` is a list");
+        let ids: Vec<&str> = rows.iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!(
+            ids,
+            monitor::RULE_IDS,
+            "data/trace-markers.json `rules` and RULE_IDS differ (order is the wire code)"
+        );
+        let endpoints: Vec<&str> = t["endpoints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["endpoint"].as_str().unwrap())
+            .collect();
+        for (i, r) in rows.iter().enumerate() {
+            let id = r["id"].as_str().unwrap();
+            assert_eq!(r["code"], i as u64 + 1, "{id}");
+            assert_eq!(r["code"], monitor::rule_code(id), "{id}");
+            let ep = r["endpoint"].as_str().unwrap();
+            assert!(endpoints.contains(&ep), "{id}: endpoint `{ep}`");
+            assert_eq!(
+                ep == "stand-in",
+                r["stand_in"].is_string(),
+                "{id}: `stand_in` is stated exactly when `endpoint` is `stand-in`"
+            );
+            for side in ["measured", "declared"] {
+                assert!(r[side]["meaning"].is_string(), "{id}.{side}");
+                assert!(
+                    r[side]["unit"].is_string() || r[side]["unit"].is_null(),
+                    "{id}.{side}"
+                );
+            }
+        }
+    }
+
+    /// The stand-in strings are the ones the rules report, and their hash is
+    /// the shipped algorithm's.
+    #[test]
+    fn the_stand_ins_and_the_hash_are_the_codes() {
+        let t = table();
+        let h = &t["fqn_hash"];
+        assert_eq!(h["algorithm"], "fnv1a-32");
+        assert_eq!(h["offset_basis"], 0x811c_9dc5u32);
+        assert_eq!(h["prime"], 0x0100_0193u32);
+        let stand_in = |rule: &str| -> String {
+            t["rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["id"] == rule)
+                .and_then(|r| r["stand_in"].as_str())
+                .unwrap_or_else(|| panic!("{rule} has no stand-in"))
+                .to_string()
+        };
+        let mut overrun = 0;
+        let v = monitor::check_timer_overrun(3, &mut overrun, 0).unwrap();
+        assert_eq!(v.fqn, stand_in(v.rule));
+        let mut jitter = 0;
+        let v = monitor::check_release_jitter(2_000, &mut jitter, 1_000).unwrap();
+        assert_eq!(v.fqn, stand_in(v.rule));
+        let mut worst = usize::MAX;
+        let v = monitor::check_stack_headroom(10, 100, &mut worst).unwrap();
+        assert_eq!(v.fqn, stand_in(v.rule));
+        let mut alive = monitor::AliveState::default();
+        assert!(monitor::check_alive(1_000, 0, &mut alive, 0).is_none());
+        let v =
+            monitor::check_alive(1_000, 0, &mut alive, monitor::RATE_CHECK_INTERVAL_US).unwrap();
+        assert_eq!(v.fqn, stand_in(v.rule));
+        // `deadline-miss-runtime` is reported from the spin loop
+        // (`check_deadline_miss`, private there): read its literal.
+        let spin = include_str!("spin.rs");
+        let at = spin
+            .find("rule: \"deadline-miss-runtime\",")
+            .expect("spin.rs reports deadline-miss-runtime");
+        let fqn = spin[at..]
+            .lines()
+            .take(4)
+            .find_map(|l| l.trim().strip_prefix("fqn: \""))
+            .and_then(|l| l.strip_suffix("\","))
+            .expect("a literal `fqn` beside the deadline-miss rule");
+        assert_eq!(stand_in("deadline-miss-runtime"), fqn);
+        assert_eq!(stand_in("timer-overrun-runtime"), "timer");
+        assert_eq!(stand_in("release-jitter-runtime"), "spin");
+        assert_eq!(monitor::fqn_hash("timer"), fnv1a32(b"timer"));
+    }
+
+    fn fnv1a32(b: &[u8]) -> u32 {
+        b.iter().fold(0x811c_9dc5u32, |h, c| {
+            (h ^ *c as u32).wrapping_mul(0x0100_0193)
+        })
+    }
+
+    #[test]
+    fn the_entry_kind_codes_are_wire_kind() {
+        let word = |k: EntryKind| match k {
+            EntryKind::Timer => "timer",
+            EntryKind::Subscription => "subscription",
+            EntryKind::Service => "service",
+            EntryKind::ServiceClient => "service-client",
+            EntryKind::ActionServer => "action-server",
+            EntryKind::ActionClient => "action-client",
+            EntryKind::GuardCondition => "guard-condition",
+            EntryKind::Device => "device",
+        };
+        let all = [
+            EntryKind::Timer,
+            EntryKind::Subscription,
+            EntryKind::Service,
+            EntryKind::ServiceClient,
+            EntryKind::ActionServer,
+            EntryKind::ActionClient,
+            EntryKind::GuardCondition,
+            EntryKind::Device,
+        ];
+        let mut rows = BTreeMap::new();
+        for r in table()["entry_kinds"].as_array().unwrap() {
+            for k in r["kinds"].as_array().unwrap() {
+                rows.insert(k.as_str().unwrap().to_string(), r["code"].as_u64().unwrap());
+            }
+        }
+        assert_eq!(rows.len(), all.len(), "{rows:?}");
+        for k in all {
+            assert_eq!(
+                rows.get(word(k)),
+                Some(&(wire_kind(k) as u64)),
+                "{}",
+                word(k)
+            );
+        }
     }
 }

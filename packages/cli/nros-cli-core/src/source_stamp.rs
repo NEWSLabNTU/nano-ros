@@ -142,6 +142,11 @@ fn is_cli_input(rel: &str) -> bool {
         // this file with `include_str!`, so a version bump edits no `.rs` at
         // all. Named exactly, for the `.tsv` reason above.
         || rel == CODEGEN_RANGE_FILE
+        // #6097 -- `cmd/trace.rs` embeds the shipped trace marker table with
+        // `include_str!`, so a table edit changes what `nros trace markers`
+        // prints while touching no `.rs`. Named exactly, for the `.tsv` reason
+        // above (its sibling `data/knobs.json` is no CLI input).
+        || rel == TRACE_MARKERS_FILE
         // phase-517 W12 — a TEMPLATE TREE is consumed whole by `include_str!`,
         // whatever the file's extension: `nros new`'s role templates
         // (`cargo-nano-ros/templates/roles/*.{rs,c,cpp,hpp}`) and the workspace
@@ -638,6 +643,10 @@ const KNOB_ROAD_COVERAGE_FILE: &str =
 /// The codegen accepted range the emitter's version is compiled from
 /// (`include_str!` in `codegen_version.rs`), watched by name in [`is_cli_input`].
 const CODEGEN_RANGE_FILE: &str = "packages/core/nros-core/src/codegen_version.range";
+
+/// The trace marker table `cmd/trace.rs` embeds (`include_str!`), watched by
+/// name in [`is_cli_input`].
+const TRACE_MARKERS_FILE: &str = "data/trace-markers.json";
 
 /// `path` is `prefix` or lies under it (a component boundary, not a string
 /// prefix: `nros-cli` must not cover `nros-cli-core`).

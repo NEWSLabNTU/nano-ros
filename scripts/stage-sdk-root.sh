@@ -120,6 +120,15 @@
 #                       `$(nros dev sdk root)/integrations/…` (phase-517 W2), which
 #                       without this line names a directory only a checkout
 #                       has. 276 KB.
+#   data/              tables a USER'S tools read as data instead of parsing
+#                       nano-ros sources: `trace-markers.json` (the executor's
+#                       trace marker ids, their argument layouts and the
+#                       contract rule codes) and `knobs.json` (every knob's
+#                       env, Kconfig and `[image.<id>.knobs]` spellings,
+#                       generated with the knob registry). A project finds them
+#                       through `nros locate nano-ros`, with no CLI run at
+#                       build time (#6097). The paths are stable; each file
+#                       carries an integer `schema`.
 #   west.yml           the Zephyr line manifests, one per line (3.7, 4.4).
 #   west-4.4.yml       `nros setup board --init` creates a user's west
 #                       workspace from the board's line's manifest, and
@@ -214,6 +223,7 @@ root="$prefix/$SHIPPED_SUBDIR"
 PATHS=".nros-ignore
 cmake
 config
+data
 locks
 packages
 zephyr
@@ -311,6 +321,8 @@ need -f Cargo.lock "the resolution this release was built on"
 need -f locks/cargo-registry.lock "the registry pin set a user leaf lock is seeded from (RFC-0104 D3)"
 need -f zephyr/cmake/nros_cargo_build.cmake \
     "the authored knob inventory NanoRosSharedCargoDir reads on EVERY C/C++ configure"
+need -f data/trace-markers.json "the trace marker and rule table a user's trace decoder reads"
+need -f data/knobs.json "every knob's spellings, for a user's tool that maps a knob to its Kconfig symbol"
 need -f config/rust-targets.txt "the stage-3 preflight's rustup-target-vs-build-std list"
 need -d packages/boards "the board catalog BoardCatalog::load_with_packages reads"
 need -d packages/interfaces "the pre-generated msg packages core crates need before codegen runs"
