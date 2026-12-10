@@ -534,9 +534,16 @@ fn domain_avoiding_busy(
 /// Where the per-domain claim files live: ONE directory shared by the three
 /// assigners (this one, `nros_test_domain.h`'s C++ `nros_test_domain()` and
 /// `ros2_e2e_common.sh`'s `nros_unique_ros_domain_id`), so a claim taken in
-/// any language is seen by the other two. `$TMPDIR`, else `/tmp`.
+/// any language is seen by the other two. `$NROS_HOST_TMPDIR`, else `$TMPDIR`,
+/// else `/tmp`: the gate harness gives each gate a private `TMPDIR`, and a
+/// claim only works where every concurrent process can see it, so the harness
+/// names the host's shared temp dir in `NROS_HOST_TMPDIR`.
 fn domain_claim_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join("nros-test-domain-claims")
+    std::env::var_os("NROS_HOST_TMPDIR")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("nros-test-domain-claims")
 }
 
 /// Issue 1762 — claim `domain` for the rest of this process, or report that

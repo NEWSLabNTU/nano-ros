@@ -3708,7 +3708,8 @@ cpp-headers:
     # Nothing it does needs this lane's cargo build: it parses and measures the
     # COMMITTED `_nuttx` sizes header. Issue 1225.
     echo "  - -nostdinc++ header parse (ThreadX shim)"
-    _nostd_tu="$(mktemp -d)/nostdincxx_probe.cpp"
+    _nostd_dir="$(mktemp -d)"
+    _nostd_tu="$_nostd_dir/nostdincxx_probe.cpp"
     _threadx_shim=packages/boards/nros-board-threadx-qemu-riscv64/cxx-compat
     test -d "$_threadx_shim" || { echo "check-cpp: $_threadx_shim is MISSING — this lane would pass on absence" >&2; exit 1; }
     for hdr in $(git ls-files 'packages/api/nros-cpp/include/*.hpp'); do
@@ -3725,6 +3726,7 @@ cpp-headers:
             -Ipackages/platform/nros-platform-api/include \
             "$_nostd_tu" || { echo "check-cpp: $(basename "$hdr") does not parse -nostdinc++ against the ThreadX shim" >&2; exit 1; }
     done
+    rm -rf "$_nostd_dir"
     # phase-438 W4 — `rclcpp::Node`'s UNCONDITIONAL surface, INSTANTIATED.
     #
     # The loop above only PARSES, and every other ported-surface probe passes
