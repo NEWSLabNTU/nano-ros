@@ -186,8 +186,12 @@ def check(root: Path) -> int:
 
 
 def self_test() -> int:
+    # One scratch root for every tree below, removed when it is collected
+    # (or at exit).
+    scratch = tempfile.TemporaryDirectory(prefix="ignored-owned-")
+
     def tree(listed: list[str]) -> Path:
-        d = Path(tempfile.mkdtemp(prefix="ignored-owned-"))
+        d = Path(tempfile.mkdtemp(dir=scratch.name))
         (d / ".config").mkdir()
         (d / "crate" / "tests").mkdir(parents=True)
         (d / "crate" / "build.rs").write_text(

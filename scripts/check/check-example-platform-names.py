@@ -181,7 +181,8 @@ def check(root: Path, files: list[str] | None = None) -> list[str]:
 
 def self_test() -> int:
     import tempfile
-    t = Path(tempfile.mkdtemp(prefix="example-platform-names-"))
+    scratch = tempfile.TemporaryDirectory(prefix="example-platform-names-")  # removed on return
+    t = Path(scratch.name)
     (t / "examples/linux").mkdir(parents=True)
     (t / "examples/fixtures.toml").write_text('[[fixture]]\nplatform = "baremetal"\n')
     (t / "packages/boards").mkdir(parents=True)

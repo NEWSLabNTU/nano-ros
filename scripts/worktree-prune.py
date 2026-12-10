@@ -466,9 +466,10 @@ def quiet(fn, *a, **k):
 
 
 def self_test():
+    home = tempfile.TemporaryDirectory()  # removed when the self-test returns
     env = nros_clear_inherited_git_env(dict(os.environ))
     env.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
-               GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_NOSYSTEM="1", HOME=tempfile.mkdtemp())
+               GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_NOSYSTEM="1", HOME=home.name)
     saved = dict(os.environ)
     os.environ.clear()
     os.environ.update(env)

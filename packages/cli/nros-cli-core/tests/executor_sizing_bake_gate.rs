@@ -28,7 +28,7 @@ use nros_cli_core::cmd::codegen_system::{self, Args};
 fn temp_root(tag: &str) -> PathBuf {
     let stamp = common::unique_stamp();
     let dir =
-        std::env::temp_dir().join(format!("nros-307-w6-{tag}-{}-{stamp}", std::process::id()));
+        common::scratch_base().join(format!("nros-307-w6-{tag}-{}-{stamp}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir

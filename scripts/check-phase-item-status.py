@@ -163,8 +163,12 @@ def judge(root, mirror="load"):
 
 
 def self_test():
+    # One scratch root for every tree below, removed when it is collected
+    # (or at exit, if an assertion ends the run first).
+    scratch = tempfile.TemporaryDirectory(prefix="phase-status-selftest-")
+
     def tree(files):
-        d = tempfile.mkdtemp(prefix="phase-status-selftest-")
+        d = tempfile.mkdtemp(dir=scratch.name)
         for rel, text in files.items():
             p = os.path.join(d, rel)
             os.makedirs(os.path.dirname(p), exist_ok=True)
