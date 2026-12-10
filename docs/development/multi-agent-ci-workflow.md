@@ -584,6 +584,15 @@ This directly fixes the reported problem. Agents stop running the expensive
 tiers locally, and no agent's green is invalidated by another's push, because
 the queue tests the speculated trunk.
 
+**The queue rebases; a local gate merges.** The queue applies a pull request
+commit by commit, so every commit must apply to the base; a local gate that
+merges the head in one step only needs the final tree to. A branch whose
+intermediate commit conflicts therefore passes the gate and then sits
+unmergeable in the queue (2026-12-10: two pull requests did, each after a full
+gate). Before gating a head, run `just ci rebase-replay <head>`: `CLEAN`, or
+`CONFLICT <commit> <files>`, in which case the gate is not run and the owner
+rebases.
+
 ## Flake quarantine is a prerequisite, not a follow-up
 
 A batch red is ambiguous between a real defect and a flake, and bisection
