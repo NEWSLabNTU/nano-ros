@@ -500,7 +500,7 @@ S4.R5 is what S5 and S7 use while the runtime binds one rank per node. Analysing
  ───────────────────────────────────────────────────────  [S5.R2]   (D4 rule 1)
   start: one band per distinct rank
 
-  no pin on c,  every derived callback on c analysable with C and D,  no floating interference
+  no pin on c,  every callback in c's analysable bands has C and D,  no floating interference
  ───────────────────────────────────────────────────────  [S5.R3]   (D4 rule 2)
   bands = the fewest contiguous bands in which every member meets its S7.R1 bound R(κ) ≤ D(κ)
           (ties: the largest least slack (D − R) / D);  none feasible ⇒ S5.R12
@@ -508,7 +508,9 @@ S4.R5 is what S5 and S7 use while the runtime binds one rank per node. Analysing
   |bands| > max_levels
  ───────────────────────────────────────────────────────  [S5.R4]   (D4 rule 3)
   merge the least urgent adjacent pair whose more urgent band is unprotected
-  (protected: a member states a deadline or runs a supervised path);  none unprotected ⇒ a forced merge, reported
+  (protected: a member states a deadline or runs a supervised path);  none unprotected ⇒ a forced merge, reported;
+  the level of S5.R8 is never in a pair, unless the cap leaves no other merge:
+  then the analysable members merged into it lose their verdicts, and the report names them
 
   an authored task t on c (S2.R3)
  ───────────────────────────────────────────────────────  [S5.R5]   (D4 rules 4 and 6)
@@ -534,6 +536,7 @@ S4.R5 is what S5 and S7 use while the runtime binds one rank per node. Analysing
   S7 reports a miss with the chain-aware level order
  ───────────────────────────────────────────────────────  [S5.R12]
   order the levels by Audsley's assignment, lowest priority first:
+    (the level of S5.R8 stays at the bottom and is not searched)
     at each position, among the unplaced levels whose members all meet their deadlines
     with every other unplaced level above them, place the one the chain-aware order ranks least urgent;
   if some position has no candidate, the set is unschedulable for these levels: S7's misses stand
@@ -563,7 +566,7 @@ The blocking S5.R3 charges is S2's single term, B(κ) = max { C(κ') : NP(κ, κ
 
 - **L5.1 Order is kept.** If κ is more urgent than κ' on one core, its level is at least as urgent as the level of κ'.
 - **L5.2 The cap.** A core runs at most max_levels derived levels, unless only a merge of a protected band would meet the cap; that merge is reported.
-- **L5.3 The analysed merge is sound.** When S5.R3 applies, every analysable member meets its deadline under A1 and A2 and the provisos of L2.3. No unanalysable callback shares its level (S5.R8), so no member's blocking includes an unknown C.
+- **L5.3 The analysed merge is sound.** When S5.R3 applies, every analysable member meets its deadline under A1 and A2 and the provisos of L2.3. No unanalysable callback shares its level (S5.R8, kept apart by S5.R4 and S5.R12), so no member's blocking includes an unknown C; a member the cap forces into that level has no verdict.
 - **L5.4 One budget meaning.** β is the only per-callback budget. The report about the level count is named `level-cap`, not `level-budget`, and the node-level `budget_us` (the largest path cost) and `blocking_us` (the longest sibling) are retired in favour of β(κ) and B(κ).
 
 **Evidence.** L5.1 and L5.2: property tests over generated configurations. L5.3: the existing exact-value test of the analysed merge, and a property test that every band S5.R3 returns passes the S7.R1 bound. The analysis is Wang and Saksena (1999); S5.R12 is Audsley's assignment (Audsley 2001; Davis and Burns 2011), section 9.15.
