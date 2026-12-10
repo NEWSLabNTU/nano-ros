@@ -2701,7 +2701,10 @@ test-failed verbose="":
     echo ""
     cargo_nextest_args=($(nros_cargo_nextest_args))
     nextest_run_profile_args=($(nros_nextest_run_profile_args))
-    args=(--workspace "${nextest_run_profile_args[@]}" --no-fail-fast -E "$filterset")
+    # #6196 -- the failing binaries only, not `--workspace`: see
+    # `retest-failures-solo`.
+    targets=($(python3 scripts/test/failed-filterset.py "$junit" --cargo-args))
+    args=("${targets[@]}" "${nextest_run_profile_args[@]}" --no-fail-fast -E "$filterset")
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output immediate)
     fi
@@ -3782,8 +3785,12 @@ retest-failures-solo junit="":
     # --test-threads=1 is the point: the hypothesis under test is CONTENTION,
     # so a solo re-run that keeps the parallelism proves nothing.
     source scripts/build/cargo.sh
+    # #6196 -- build only the binaries that failed. `-E` alone makes nextest
+    # build every test target in the workspace, and a lane that provisions only
+    # its own sources (QemuBaremetal: no cyclonedds) failed to build the re-run.
+    targets="$(python3 scripts/test/failed-filterset.py "$red" --cargo-args)"
     set +e
-    NROS_NEXTEST_FILTER="$filter" just _nextest-tolerant --no-fail-fast --test-threads=1
+    NROS_NEXTEST_FILTER="$filter" just _nextest-tolerant $targets --no-fail-fast --test-threads=1
     rc=$?
     set -e
     echo
@@ -3797,14 +3804,9 @@ retest-failures-solo junit="":
     python3 scripts/test/flake-triage.py "$red" "$solo" \
         --lane "${NROS_TRIAGE_LANE:-local}" --run "${NROS_TRIAGE_RUN:-}" \
         | tee "$(dirname "$red")/flake-triage.md"
-    if [ $rc -eq 0 ]; then
-        echo "PASSED SOLO. That is the flake evidence: same tests, no contention."
-        echo "  Record the MARGIN (solo duration vs the lane's timeout) in the"
-        echo "  entry's \`evidence\` — a 16x margin means starved, a 1.2x margin"
-        echo "  means the budget is simply too tight and quarantine is the wrong fix."
-    else
-        echo "FAILED SOLO TOO — this is a DEFECT, not a flake. Do not quarantine it."
-    fi
+    # #6196 -- no banner keyed on $rc here: the report's verdict lines come
+    # from each test's solo result, and a re-run that failed to build exits
+    # non-zero without having run anything.
     exit $rc
 
 # Claim a unit of work — `refs/claims/<id>` — ATOMICALLY across parallel agents
