@@ -65,7 +65,38 @@ else
     bad "left behind: $(git -C "$t/r" worktree list) / $(git -C "$t/r" status --porcelain)"
 fi
 
-# 4. An unknown head is a setup failure, never a verdict.
+# 4. A branch carrying a commit that is already on the base (a cherry-pick of
+# it) is DUPLICATE, never CLEAN: the queue ejects it rather than dropping the
+# commit by patch id. Control: a plain rebase drops it and succeeds.
+g checkout -q -b dup main
+printf 'landed\n' > "$t/r/h"; g add h; g commit -qm landed
+landed="$(g rev-parse HEAD)"
+printf 'own\n' > "$t/r/i"; g add i; g commit -qm own
+g checkout -q main
+# main moves first, so the cherry-pick is a DIFFERENT commit with the same
+# patch (on the same parent, at the same second, git would mint the same id).
+printf 'other\n' > "$t/r/j"; g add j; g commit -qm other
+g cherry-pick "$landed" >/dev/null
+g branch -q dup-control dup
+if g rebase -q main dup-control >/dev/null 2>&1 && [ "$(g rev-list --count main..dup-control)" = 1 ]; then
+    ok "control: a plain rebase drops the duplicate and succeeds"
+else
+    bad "control: a plain rebase did not drop the duplicate, so the case proves nothing"
+    g rebase --abort >/dev/null 2>&1
+fi
+g checkout -q main
+out="$(cd "$t/r" && bash "$replay" dup main 2>&1)"; rc=$?
+if [ "$rc" = 1 ] && nros_grep_q '^DUPLICATE [0-9a-f]* ' <<<"$out"; then
+    ok "a commit already on the base is DUPLICATE, not CLEAN"
+else
+    bad "duplicate commit: rc=$rc, $out"
+fi
+
+# 5. No argument is a usage failure (2), never a CONFLICT verdict (1).
+out="$(cd "$t/r" && bash "$replay" 2>&1)"; rc=$?
+[ "$rc" = 2 ] && ok "no argument exits 2" || bad "no argument: rc=$rc"
+
+# 6. An unknown head is a setup failure, never a verdict.
 out="$(cd "$t/r" && bash "$replay" no-such-ref main 2>&1)"; rc=$?
 [ "$rc" = 2 ] && ok "an unknown head exits 2, no verdict" || bad "unknown head: rc=$rc, $out"
 

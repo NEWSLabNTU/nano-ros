@@ -12,17 +12,25 @@
 # did, after a full gate each). Run this before a gate: it replays <head> onto
 # <base> in a throwaway worktree and says whether every commit applies.
 #
+# A commit whose change is already on the base is NOT dropped: the queue ejects
+# such a branch rather than skipping the commit by patch id, so the replay uses
+# --reapply-cherry-picks --empty=ask (git 2.34 spells "stop" as "ask") and
+# reports it.
+#
 # A throwaway worktree, not `git merge-tree --write-tree`: that needs git 2.38,
 # and the gate hosts run older ones.
 #
 # Prints one line and exits:
 #   0  CLEAN <n> commit(s)
 #   1  CONFLICT <commit> <file>...     the first commit that does not apply
+#   1  DUPLICATE <commit>              the first commit already on the base
 #   2  a usage or setup failure (no verdict)
 set -uo pipefail
 
+usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; }
 case "${1:-}" in
-    ""|-h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; [ -n "${1:-}" ]; exit $? ;;
+    -h|--help) usage; exit 0 ;;
+    "") usage >&2; exit 2 ;;
 esac
 HEAD_REF="$1"
 BASE_REF="${2:-origin/main}"
@@ -36,9 +44,11 @@ base="$(git -C "$REPO" rev-parse --verify --quiet "$BASE_REF^{commit}")" \
 tmp="$(mktemp -d)"
 wt="$tmp/replay"
 cleanup() {
-    git -C "$REPO" worktree remove --force "$wt" >/dev/null 2>&1
+    # `worktree remove` unregisters the replay worktree; a prune only if that
+    # failed, since a prune acts on every worktree entry of the shared repo.
+    git -C "$REPO" worktree remove --force "$wt" >/dev/null 2>&1 \
+        || { rm -rf "$wt"; git -C "$REPO" worktree prune >/dev/null 2>&1; }
     rm -rf "$tmp"
-    git -C "$REPO" worktree prune >/dev/null 2>&1
 }
 trap cleanup EXIT
 
@@ -50,12 +60,21 @@ if ! git -C "$REPO" worktree add -q --detach "$wt" "$head" >/dev/null 2>&1; then
 fi
 n="$(git -C "$REPO" rev-list --count "$base..$head")"
 if git -C "$wt" -c user.name=queue-rebase-replay -c user.email=replay@localhost \
-        -c core.hooksPath=/dev/null rebase -q "$base" >/dev/null 2>&1; then
+        -c core.hooksPath=/dev/null rebase -q --reapply-cherry-picks --empty=ask \
+        "$base" >/dev/null 2>&1; then
     echo "CLEAN $n commit(s)"
     exit 0
 fi
-commit="$(git -C "$wt" rev-parse --short=10 REBASE_HEAD 2>/dev/null || echo '?')"
+commit="$(git -C "$wt" rev-parse --verify --quiet --short=10 REBASE_HEAD 2>/dev/null)"
 files="$(git -C "$wt" diff --name-only --diff-filter=U | tr '\n' ' ')"
 git -C "$wt" rebase --abort >/dev/null 2>&1
-echo "CONFLICT $commit ${files% }"
+if [ -z "$commit" ]; then
+    echo "queue-rebase-replay: the rebase failed without stopping on a commit" >&2
+    exit 2
+fi
+if [ -n "$files" ]; then
+    echo "CONFLICT $commit ${files% }"
+else
+    echo "DUPLICATE $commit (already on the base)"
+fi
 exit 1

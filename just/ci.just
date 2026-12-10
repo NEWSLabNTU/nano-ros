@@ -168,6 +168,15 @@ _gate-housekeeping:
 [group("main")]
 l1: gate
 
+# Would the merge queue be able to apply <head>? The queue REBASES commit by
+# commit, a gate MERGES in one step, so a branch whose intermediate commit
+# conflicts passes a gate and then sits unmergeable in the queue. Run this
+# before gating somebody's head: CLEAN, or CONFLICT / DUPLICATE naming the
+# commit (a commit already on the base is ejected by the queue, not dropped).
+[group("main")]
+rebase-replay head base="origin/main":
+    @bash scripts/ci/queue-rebase-replay.sh "{{ head }}" "{{ base }}"
+
 # #5199 — the local tier before a push, chosen by the DIFF. The merge
 # queue's batch run is the full verdict; this is the cheapest run that can
 # still catch what the diff could break. `scripts/ci/quick-scope.py` says which
@@ -187,14 +196,6 @@ l1: gate
 # parent's own files are in the diff. <base> must be an ancestor of HEAD
 # (else `full`), and it is the caller's claim that <base> itself already
 # passed its gate: the diff below it is not looked at.
-# Would the merge queue be able to apply <head>? The queue REBASES commit by
-# commit, a gate MERGES in one step, so a branch whose intermediate commit
-# conflicts passes a gate and then sits unmergeable in the queue. Run this
-# before gating somebody's head: CLEAN, or CONFLICT naming the commit and file.
-[group("main")]
-rebase-replay head base="origin/main":
-    @bash scripts/ci/queue-rebase-replay.sh "{{ head }}" "{{ base }}"
-
 # Diff-chosen pre-push tier: docs, quick (rdeps) or the full gate.
 [group("main")]
 quick base="":
