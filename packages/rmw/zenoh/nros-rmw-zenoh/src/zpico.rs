@@ -353,24 +353,39 @@ const QUERYABLE_POOL: EntityPool = EntityPool {
 
 /// [`ZpicoError::from_code`] for an entity declare, reporting a full pool
 /// first (#6132).
+#[inline]
 fn declare_error(code: i32, pool: EntityPool) -> ZpicoError {
     let err = ZpicoError::from_code(code);
     if err == ZpicoError::Full {
-        let logger = nros_log::get_logger("nros_rmw_zenoh");
-        nros_log::log_error!(
-            logger,
-            "{} pool full: all {} slot(s) in use ({}).",
-            pool.kind,
-            pool.pool,
-            pool.env
-        );
-        nros_log::log_error!(
-            logger,
-            "Raise it with `[image.<id>.knobs.entity] {} = <n>` in system.toml.",
-            pool.knob
-        );
+        report_full_pool(pool);
     }
     err
+}
+
+/// The two records of [`declare_error`], in a frame of their own.
+///
+/// Each record formats into a log buffer on the stack. Inlined into a
+/// declare, both buffers sat in that declare's frame, under every call the
+/// declare makes. Out of line, they sit beside those calls instead, on the
+/// path that is refusing anyway.
+// #6132: inlined, they added about 344 B to the static stack walk of
+// talker/c/zenoh@mps2-an385-freertos.
+#[cold]
+#[inline(never)]
+fn report_full_pool(pool: EntityPool) {
+    let logger = nros_log::get_logger("nros_rmw_zenoh");
+    nros_log::log_error!(
+        logger,
+        "{} pool full: all {} slot(s) in use ({}).",
+        pool.kind,
+        pool.pool,
+        pool.env
+    );
+    nros_log::log_error!(
+        logger,
+        "Raise it with `[image.<id>.knobs.entity] {} = <n>` in system.toml.",
+        pool.knob
+    );
 }
 
 /// zenoh-pico's platform sleep — on every platform, ThreadX included.
