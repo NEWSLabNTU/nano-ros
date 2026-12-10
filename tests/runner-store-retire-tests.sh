@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #5203 -- `runner-store.sh --retire`: earlier runner designs' stores and
+# #5203 -- `runner-store.sh --retire` (and #6193's `--drop-job` / `--reap`): earlier runner designs' stores and
 # orphaned job dirs are removed automatically once nothing mounts them, and
 # only after the user's one-time OK for the earlier designs' data.
 #
@@ -71,10 +71,13 @@ reset() {
     echo old-queue-runner > "$t/users/nros-runner-work-queue"       # still mounted
     : > "$t/containers/live"
 }
-run() {
+store() {
     STUB_STATE="$t" PATH="$t/bin:$PATH" NROS_RUNNER_STORE_ROOT="$root" NROS_RUNNER_UID=4242 \
-        NROS_RUNNER_RETIRE_OK_FILE="$t/retire-ok" bash "$here/scripts/ci/runner-store.sh" --retire "$@" 2>&1
+        NROS_RUNNER_RETIRE_OK_FILE="$t/retire-ok" NROS_RUNNER_REAP_LOG="$t/reap.tsv" \
+        bash "$here/scripts/ci/runner-store.sh" "$@" 2>&1
 }
+# The retire cases reap in the foreground, so what they assert is settled.
+run() { NROS_RUNNER_REAP=sync store --retire "$@"; }
 
 # 1. Without the user's OK: listed, nothing of an earlier design removed.
 reset; rm -f "$t/retire-ok"
@@ -124,8 +127,9 @@ out="$(run)"
     && ok "a job dir the host cannot empty is removed as the container uid" || bad "locked job dir: $out"
 reset; plant_locked "$root/jobs/gone"
 out="$(STUB_RUN=fail run)"
-[ -e "$root/jobs/gone" ] && [[ "$out" == *"could not remove all of $root/jobs/gone"* ]] \
-    && ok "a dir neither can remove is reported by path, not passed off as removed" || bad "unremovable job dir: $out"
+left="$(find "$root/trash" -mindepth 1 -maxdepth 1 -name 'gone.*' -print -quit 2>/dev/null)"
+[ -n "$left" ] && [[ "$out" == *"could not remove all of $left"* ]] && grep -q $'\tleft$' "$t/reap.tsv" \
+    && ok "a dir neither can remove is reported by path and logged, not passed off as removed" || bad "unremovable job dir: $out"
 
 # 6. Retiring an earlier store the host cannot empty goes the same way, and a
 #    size that `du` could not read whole is labelled, on one line.
@@ -133,5 +137,27 @@ reset; : > "$t/retire-ok"; plant_locked "$root/work/x"
 out="$(run)"
 [ ! -e "$root/work" ] && [[ "$out" == *"retired work ("*"removed"* ]] \
     && ok "an earlier store the host cannot empty is retired as the container uid" || bad "locked store: $out"
+
+# 7. #6193 -- a drop returns without waiting for the delete: the job dir is
+#    gone from jobs/ at once, a background reaper empties the trash, and its
+#    log names the entry's size.
+reset; rm -f "$t/reap.tsv"
+mkdir -p "$root/jobs/done/repo"; head -c 4096 /dev/zero > "$root/jobs/done/repo/f"
+store --drop-job done >/dev/null
+[ ! -e "$root/jobs/done" ] && ok "a drop moves the job dir aside at once" || bad "jobs/done still there after the drop"
+for _ in $(seq 100); do
+    [ -z "$(find "$root/trash" -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null)" ] && [ -s "$t/reap.tsv" ] && break
+    sleep 0.1
+done
+[ -z "$(find "$root/trash" -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null)" ] \
+    && grep -qE $'^[^\t]+\tdone\.[^\t]+\t[0-9]+\t[0-9]+\tremoved$' "$t/reap.tsv" \
+    && ok "the background reaper empties the trash and logs the entry's size" \
+    || bad "trash: $(ls -A "$root/trash" 2>&1); log: $(cat "$t/reap.tsv" 2>&1)"
+
+# 8. A reaper killed partway left an entry in the trash: --retire reaps it.
+reset; rm -f "$t/reap.tsv"
+mkdir -p "$root/trash/old.20261210T000000Z.1/x"
+run >/dev/null
+[ ! -e "$root/trash/old.20261210T000000Z.1" ] && ok "--retire reaps what a killed reaper left" || bad "trash leftover kept"
 
 [ "$fail" -eq 0 ] && echo "runner-store retire tests: OK" || { echo "runner-store retire tests: FAILED" >&2; exit 1; }

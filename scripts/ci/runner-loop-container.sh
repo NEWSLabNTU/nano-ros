@@ -63,7 +63,9 @@ NAME="$(nros_require_runner_name runner-loop-container)"
 [ -n "$LABELS" ] || { echo "runner-loop-container: need <labels>" >&2; exit 2; }
 LABELS="${LABELS// /,}"
 
-say() { echo "runner-loop-container: $*"; }
+# #6193 -- timestamped, so a gap between "job finished" and the next
+# registration can be split by step from the loop's log.
+say() { echo "runner-loop-container: $(date -u +%FT%TZ) $*"; }
 
 # The repo, resolved the way `runner-up.sh` resolves it: from the ORIGIN remote,
 # never a hardcoded default, so a fork's operator does not silently attach a
@@ -121,6 +123,10 @@ DISK_LOG="${XDG_STATE_HOME:-$HOME/.local/state}/nano-ros/runner-disk-$NAME.tsv"
 record_disk() {
     local root="${NROS_RUNNER_STORE_ROOT:-$HOME/nros-runner}" used free
     mkdir -p "$(dirname "$DISK_LOG")" 2>/dev/null || return 0
+    # It runs in the background (#6193); one at a time, so a slow disk does
+    # not stack `du`s. A measurement skipped is a missing row, never a stall.
+    exec 8>"$DISK_LOG.lock"
+    flock -n 8 || return 0
     used="$("${NROS_DEADLINE[@]}" 900 nice -n 19 du -sb "$root" 2>/dev/null | cut -f1)" || used=""
     free="$(df -B1 --output=avail "$root" 2>/dev/null | tail -1 | tr -d ' ')" || free=""
     [ -s "$DISK_LOG" ] || printf 'time\tjob\tstore_bytes\tfree_bytes\n' > "$DISK_LOG"
@@ -172,7 +178,11 @@ while :; do
             # and never reached the disk the jobs fill.
             GH_REPO="$REPO" "$REPO_ROOT/scripts/ci/runner-container.sh" "$LABELS" --sweep \
                 || say "(sweep reported a problem — continuing)"
-            record_disk
+            # #6193 -- a measurement, not a precondition of the next job: the
+            # `du` of the whole store root ran up to its 900 s deadline in
+            # line, with no runner registered meanwhile.
+            record_disk &
+            say "job $N swept; registering the next runner"
             ;;
         75)
             # EX_TEMPFAIL: the entrypoint refused the token's SHAPE before
