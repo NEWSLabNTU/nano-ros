@@ -134,6 +134,45 @@ struct ProbeEntity {
     /// same rule as `in_place`: nobody observed it.
     #[serde(default)]
     buffered: Option<String>,
+    /// The QoS the call site asked for (sidecar schema v2 on every endpoint
+    /// kind). Read for the endpoint join's QoS check only; the counts above
+    /// never depend on it.
+    #[serde(default)]
+    qos: Option<ProbeEntityQos>,
+}
+
+/// The QoS fields of a probe row the endpoint join compares with the contract.
+/// Lenient on purpose: a spelling this reader does not know leaves the policy
+/// as "no opinion", which the declared-QoS rule never refuses on.
+#[derive(Debug, Deserialize)]
+struct ProbeEntityQos {
+    #[serde(default)]
+    reliability: Option<String>,
+    #[serde(default)]
+    durability: Option<String>,
+    #[serde(default)]
+    depth: Option<u32>,
+}
+
+impl ProbeEntityQos {
+    fn facts(&self) -> Option<crate::entity_inventory::ProbeQos> {
+        use nros_orchestration_ir::qos_override::{
+            QoSDurabilityPolicy, QoSReliabilityPolicy, parse_durability, parse_reliability,
+        };
+        Some(crate::entity_inventory::ProbeQos {
+            reliability: self
+                .reliability
+                .as_deref()
+                .and_then(parse_reliability)
+                .unwrap_or(QoSReliabilityPolicy::SystemDefault),
+            durability: self
+                .durability
+                .as_deref()
+                .and_then(parse_durability)
+                .unwrap_or(QoSDurabilityPolicy::SystemDefault),
+            depth: self.depth?,
+        })
+    }
 }
 
 impl ProbeEntity {
@@ -159,6 +198,11 @@ struct ProbeDoc {
     package: Option<String>,
     #[serde(default)]
     component: Option<String>,
+    /// The language the component is written in (`rust` / `c` / `cpp`).
+    /// Whether a row's name is the one the source wrote depends on it -- see
+    /// `contract_join::probe_records_written_names`.
+    #[serde(default)]
+    language: Option<nros_lang::Language>,
     #[serde(default)]
     nodes: Vec<ProbeNode>,
 }
@@ -198,10 +242,11 @@ pub fn declaration_from_probe(doc_json: &str) -> Result<(String, String, Declara
                         ));
                     }
                 };
-                // No QoS at all on this road: the leaf probe reports what the
-                // code CREATES, and a `create_subscription(qos)` argument is a
-                // runtime value this metadata never carried. The contract file
-                // is the QoS surface (RFC-0100 D3).
+                // No QoS in the row's SIZING columns: the contract file is the
+                // QoS surface (RFC-0100 D3), and a row's depth and policies are
+                // what the build reserves for. The QoS the call site asked for
+                // travels separately, in `probe`, only so the endpoint join can
+                // check the declaration against it.
                 //
                 // phase-454 W12 -- but the WRITTEN TOPIC does travel, beside
                 // `id` rather than in it. `id` is the entity's identity as the
@@ -223,10 +268,15 @@ pub fn declaration_from_probe(doc_json: &str) -> Result<(String, String, Declara
                     .buffered
                     .as_deref()
                     .and_then(crate::entity_inventory::ObservedBufferedRow::parse);
+                let probe = Some(crate::entity_inventory::ProbeFacts {
+                    language: doc.language,
+                    qos: ent.qos.as_ref().and_then(ProbeEntityQos::facts),
+                });
                 decls.push(EntityDecl {
                     source_topic,
                     in_place_capable,
                     observed_buffered_row,
+                    probe,
                     ..EntityDecl::bare(
                         *kind,
                         ent.interface.as_ref().and_then(qualified_type),

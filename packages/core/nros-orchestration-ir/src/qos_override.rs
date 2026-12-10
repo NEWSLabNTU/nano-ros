@@ -30,6 +30,10 @@ use nros_rmw::{qos_override_policy, qos_override_role};
 // Re-exported so a consumer of the lowering can name the codes it produced
 // without depping `nros-rmw` itself (the CLI does not).
 pub use nros_rmw::{qos_override_policy as policy, qos_override_role as role};
+// The declared-QoS rule the executor applies at registration, re-exported for
+// the same reason: the build-time endpoint join applies it to the probe's
+// recorded QoS, and must reach the executor's own spelling of it.
+pub use nros_rmw::declared_qos_rule;
 
 /// The parameter-name prefix that marks a QoS override.
 pub const QOS_OVERRIDE_PREFIX: &str = "qos_overrides.";

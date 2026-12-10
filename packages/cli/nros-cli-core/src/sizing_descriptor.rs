@@ -2259,6 +2259,11 @@ pub fn write_for_leaf(
                     leaf.file_name().unwrap_or_default().to_string_lossy()
                 );
             }
+            // RFC-0150 S1.R11 to S1.R14: an image whose contract declares
+            // endpoints is built only when the code creates exactly those.
+            joined
+                .check()
+                .map_err(|e| eyre::eyre!("{who}: {}: {e}", leaf.display()))?;
             Some(joined.inventory)
         }
         (inv, _) => inv,

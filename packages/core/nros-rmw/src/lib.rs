@@ -38,6 +38,9 @@ extern crate alloc;
 
 pub mod correlation;
 pub mod custom_transport;
+// The declared-QoS rule, shared by the executor and the build-time endpoint
+// join so the two cannot disagree about which registration is refused.
+pub mod declared_qos_rule;
 pub mod event;
 // issue 1551 — the one spelling of a fallible `Box::new` (`Box::try_new` is
 // unstable) for entity-creation paths that have an error return.
