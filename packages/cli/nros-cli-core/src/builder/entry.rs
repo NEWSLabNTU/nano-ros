@@ -1272,12 +1272,22 @@ mod tests {
             macro_board_crate(&c).as_deref(),
             Some("nros-board-freertos-posix")
         );
+        // The `freertos` platform word is the mps2 board's alias: it must not
+        // answer for another FreeRTOS board. mps3 has its own crate (#6203);
+        // s32z270 has none, so nothing answers.
         let mps3: Vec<String> = vec!["mps3-an536-freertos".into()];
         let c = deploy_candidates("mps3-an536-freertos", "freertos", "freertos", &mps3);
         assert_eq!(
+            macro_board_crate(&c).as_deref(),
+            Some("nros-board-mps3-an536-freertos"),
+            "the mps2 alias must not answer for mps3"
+        );
+        let s32z: Vec<String> = vec!["s32z270-freertos".into(), "s32z270".into()];
+        let c = deploy_candidates("s32z270-freertos", "freertos", "freertos", &s32z);
+        assert_eq!(
             macro_board_crate(&c),
             None,
-            "the mps2 alias must not answer for mps3"
+            "the mps2 alias must not answer for s32z270"
         );
         // An alias the board is written by still finds the key another alias is.
         let threadx: Vec<String> = vec!["threadx".into(), "threadx-linux".into()];
