@@ -66,9 +66,10 @@ impl StockAxes {
     }
 
     /// Parse the list form. An axis outside [`STOCK`] is refused with the
-    /// remedy; so is `sim_time` without `param_services`, because
-    /// `use_sim_time` is a parameter: with no parameter services nothing can
-    /// set it, and the `/clock` subscription it reserves would never open.
+    /// remedy. `sim_time` needs no parameter SERVICES: a launch-time override
+    /// (`params_files`, `-p use_sim_time:=true`) reaches it through the
+    /// parameter store, so `["sim_time"]` beside the `params` feature fixes
+    /// sim time at launch with no services served.
     pub fn parse<S: AsRef<str>>(names: &[S]) -> Result<Self, String> {
         let mut bits = 0u8;
         for n in names {
@@ -83,16 +84,7 @@ impl StockAxes {
             };
             bits |= 1 << i;
         }
-        let set = StockAxes(bits);
-        if set.contains("sim_time") && !set.contains("param_services") {
-            return Err(format!(
-                "`{KEY}` keeps \"sim_time\" without \"param_services\": `use_sim_time` is a \
-                 parameter, so without the parameter services nothing can set it and the \
-                 `/clock` subscription it reserves never opens. Add \"param_services\" or \
-                 drop \"sim_time\""
-            ));
-        }
-        Ok(set)
+        Ok(StockAxes(bits))
     }
 }
 
@@ -473,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn a_list_refuses_an_unknown_axis_and_sim_time_without_parameters() {
+    fn a_list_refuses_an_unknown_axis() {
         let e = NodeInterfaces::parse_list(&["rosout", "parameters"]).unwrap_err();
         assert!(e.contains("\"parameters\""), "{e}");
         assert!(
@@ -482,9 +474,23 @@ mod tests {
         );
         let e = NodeInterfaces::parse_list(&["lifecycle"]).unwrap_err();
         assert!(e.contains("`features`"), "{e}");
-        let e = NodeInterfaces::parse_list(&["sim_time"]).unwrap_err();
-        assert!(e.contains("Add \"param_services\""), "{e}");
-        assert!(NodeInterfaces::parse_list(&["rosout", "sim_time"]).is_err());
+    }
+
+    /// `sim_time` stands without the parameter services: a launch override
+    /// sets `use_sim_time` through the store (the `params` feature).
+    #[test]
+    fn sim_time_alone_is_a_valid_list() {
+        let sim = NodeInterfaces::parse_list(&["sim_time"]).unwrap();
+        assert_eq!(
+            effective_features(&["params", "param_services"], Some(sim)),
+            vec!["params", "sim_time"]
+        );
+        assert_eq!(sim.to_toml(), "[\"sim_time\"]");
+        let both = NodeInterfaces::parse_list(&["rosout", "sim_time"]).unwrap();
+        assert_eq!(
+            effective_features::<&str>(&[], Some(both)),
+            vec!["rosout", "sim_time"]
+        );
     }
 
     #[test]

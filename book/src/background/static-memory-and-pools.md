@@ -113,8 +113,10 @@ it names and removes the others: `node_interfaces = ["rosout"]` keeps the
 subscriber, no queryable) and gives back the six queryables per node, the
 `/clock` subscription and the parameter store. On zenoh the POSIX condition
 variable pool is the subscriber count plus the queryable count plus a fixed
-part, so such an image needs as many as a `"none"` image. `"sim_time"` is
-refused without `"param_services"`. It can be stated in
+part, so such an image needs as many as a `"none"` image. `"sim_time"`
+stands alone too: beside the `params` feature (the store without the
+services), a launch override sets `use_sim_time`, and the image pays the
+`/clock` subscription and none of the six queryables. It can be stated in
 `[system]`, `[image_defaults]` or `[image.<id>]`, and the most specific table
 wins. The pools, the sizing descriptor's `infra_families` and the C/C++ and
 Zephyr capability settings all follow the result, so turning the interfaces
