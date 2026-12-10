@@ -504,6 +504,10 @@ pub(super) fn cases() -> Vec<(&'static str, Plan, Emitter)> {
         ),
         Emitter::CRanked,
     ));
+    // `fast` declares a callback group, so the row also shows a group's rank
+    // seeded beside its node's (`nros_cpp_bind_group_rank`): today the node's.
+    let mut fast = typed_node("fast_pkg", "fast");
+    fast.callback_groups = vec!["ctrl".into()];
     out.push((
         "cpp_native_ranked",
         plan(
@@ -511,7 +515,7 @@ pub(super) fn cases() -> Vec<(&'static str, Plan, Emitter)> {
             vec![
                 typed_node("slow_pkg", "slow"),
                 typed_node("mid_pkg", "mid"),
-                typed_node("fast_pkg", "fast"),
+                fast,
             ],
         ),
         Emitter::CppRanked,

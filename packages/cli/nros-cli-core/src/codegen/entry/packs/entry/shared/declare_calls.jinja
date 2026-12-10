@@ -51,6 +51,15 @@
             if (rrc != NROS_CPP_RET_OK) return (int32_t)rrc;
         }
 {%- endif %}
+{#- The rank of each declared callback group: a callback dispatches at its
+    group's rank, since a mutually exclusive group runs on one level. Today
+    each carries the node's rank. #}
+{%- for g in n.group_ranks %}
+        {
+            nros_cpp_ret_t grc = nros_cpp_bind_group_rank({{ dexec }}, "{{ n.name | c_str }}", "{{ n.namespace | c_str }}", "{{ g[0] | c_str }}", {{ g[1] }}u);
+            if (grc != NROS_CPP_RET_OK) return (int32_t)grc;
+        }
+{%- endfor %}
 {%- for p in n.params %}
         {
             nros_cpp_ret_t prc = nros_cpp_declare_node_param({{ dexec }}, "{{ n.name | c_str }}", "{{ p[0] | c_str }}", "{{ p[1] | c_str }}");

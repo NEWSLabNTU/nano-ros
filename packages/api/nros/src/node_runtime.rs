@@ -3714,6 +3714,10 @@ fn capability_reason(e: &nros_node::NodeError) -> &'static str {
              line above names the policy, the topic and both values; an incompatible-QoS \
              match never delivers)"
         }
+        NodeError::CallbackGroupSplit { .. } => {
+            "CallbackGroupSplit (a binding would move one callback of a callback group to \
+             another priority than the rest of its group; move the whole group instead)"
+        }
     }
 }
 

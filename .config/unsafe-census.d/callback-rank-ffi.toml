@@ -1,0 +1,23 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 8
+reason = "Two C++ FFI entry points (nros_cpp_bind_callback_rank, nros_cpp_bind_group_rank) with their context and C-string reads, their null-argument tests, and one test that loads a mock subscriber through the arena pointer like its neighbours."
+
+[[change]]
+crate = "nros-cpp"
+kind = "extern"
+from = 471
+delta = 2
+reason = "Two C++ FFI entry points (nros_cpp_bind_callback_rank, nros_cpp_bind_group_rank) with their context and C-string reads, their null-argument tests, and one test that loads a mock subscriber through the arena pointer like its neighbours."
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 1
+reason = "Two C++ FFI entry points (nros_cpp_bind_callback_rank, nros_cpp_bind_group_rank) with their context and C-string reads, their null-argument tests, and one test that loads a mock subscriber through the arena pointer like its neighbours."

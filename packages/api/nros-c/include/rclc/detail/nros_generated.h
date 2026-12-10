@@ -7462,7 +7462,10 @@ rcl_ret_t rclc_executor_create_sched_context(struct rclc_executor_t *executor,
  * auto-created default Fifo SC).
  *
  * Returns `RCL_RET_INVALID_ARGUMENT` for an out-of-range handle, an
- * empty entry slot, or an unknown `sc_id`.
+ * empty entry slot, or an unknown `sc_id`, and for a context whose
+ * priority would move the callback to another level than the rest of its
+ * callback group (a group's callbacks share one level, which is what keeps
+ * them from running at the same time). The log line names the reason.
  *
  * # Safety
  * `executor` must be a valid pointer to an initialized executor.

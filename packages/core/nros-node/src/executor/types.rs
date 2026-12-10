@@ -900,6 +900,18 @@ pub enum NodeError {
     /// services would be `//get_state`, which no `ros2 lifecycle` command
     /// reaches.
     LifecycleNodeUnnamed,
+    /// A binding asked to move ONE callback of a callback group to another
+    /// rank or dispatch level than the rest of its group
+    /// (`Executor::bind_callback_rank`,
+    /// `Executor::bind_handle_to_sched_context`). A group's callbacks share
+    /// one level, which is what keeps them from running at the same time, so
+    /// the binding is refused and nothing changed. Move the whole group
+    /// instead (`Executor::bind_group_rank`, `Executor::bind_group_sched`).
+    CallbackGroupSplit {
+        /// The group's name; empty for the node's default group (the
+        /// callbacks it created without a group).
+        group: heapless::String<32>,
+    },
 }
 
 // phase-427 W10 — `Display` + `core::error::Error`, so a ported rclrs `main`
@@ -961,6 +973,17 @@ impl core::fmt::Display for NodeError {
             NodeError::LifecycleNodeUnnamed => f.write_str(
                 "a lifecycle state machine needs a declared node: this image declares none \
                  and the executor has no name, so its services would be `//get_state`",
+            ),
+            NodeError::CallbackGroupSplit { group } if group.is_empty() => f.write_str(
+                "refused: the binding would move one callback of its node's default callback \
+                 group to another priority than the rest of the group, letting them run at \
+                 the same time; move the whole group instead",
+            ),
+            NodeError::CallbackGroupSplit { group } => write!(
+                f,
+                "refused: the binding would move one callback of callback group `{group}` to \
+                 another priority than the rest of the group, letting them run at the same \
+                 time; move the whole group instead"
             ),
         }
     }
@@ -1136,10 +1159,26 @@ pub(crate) struct SlotTag {
     /// touches it now; the atomic stays, so a preemption level's worker
     /// (RFC-0108, phase-509 P9) can take the same byte.
     flags: portable_atomic::AtomicU8,
+    /// The node whose callback group the occupant belongs to, biased by one:
+    /// 0 = no group (registered without a node), `n` = node table index
+    /// `n - 1`. Set at registration (`apply_node_default_sched`), separate
+    /// from [`owner`](Self::owner), which only the C++ seam records.
+    pub(crate) group_node: u8,
+    /// The occupant's callback group on [`group_node`](Self::group_node): 0 =
+    /// the node's default group (every entity created without a group),
+    /// `g` = entry `g - 1` of the executor's group table, where the group's
+    /// name is interned. Every member of one group shares one rank and one
+    /// dispatch level (`Executor::group_split_guard`).
+    pub(crate) group: u8,
 }
 
 #[cfg(any(has_rmw, test))]
 impl SlotTag {
+    /// No callback group: an occupant registered without a node.
+    pub(crate) const NO_GROUP_NODE: u8 = 0;
+    /// The node's default callback group.
+    pub(crate) const DEFAULT_GROUP: u8 = 0;
+
     /// The occupant's callback is running now ON THE SPIN THREAD. A release
     /// requested while this is set (by the callback itself, or by anything it
     /// calls) is DEFERRED to the moment the callback returns: dropping the
@@ -1168,6 +1207,8 @@ impl SlotTag {
             rank: 0,
             level: 0,
             flags: portable_atomic::AtomicU8::new(0),
+            group_node: 0,
+            group: 0,
         }
     }
 

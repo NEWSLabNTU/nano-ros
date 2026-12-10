@@ -4056,8 +4056,9 @@ impl<'s> Executor<'s> {
     /// `(name, namespace)` before it is built: 0 is the most urgent, as codegen
     /// normalises the derivation's ranks. Every callback the node registers
     /// then dispatches at that rank inside its sched context's bucket
-    /// ([`Priority::dispatch_level`](super::sched_context::Priority::dispatch_level)).
-    /// A node with no seeded rank holds 0.
+    /// ([`Priority::dispatch_level`](super::sched_context::Priority::dispatch_level)),
+    /// except in a callback group that seeds its own
+    /// ([`Self::bind_group_rank`]). A node with no seeded rank holds 0.
     ///
     /// Shares the node-name table with [`Self::bind_node_name_sched`]: one entry
     /// per node carries both, so neither call disturbs the other's half. Same
@@ -4132,15 +4133,20 @@ impl<'s> Executor<'s> {
     // Phase 273 (RFC-0047) — per-callback-group → sched-context table
     // =========================================================================
 
-    /// Seed a config-resolved sched task binding by `(name, namespace, group)` before
-    /// entities are registered. `apply_node_default_sched` consults this table
-    /// first (group table > node default > `SchedContextId(0)`).
+    /// Seed a config-resolved sched task binding by `(name, namespace, group)`
+    /// for the group's entities. `apply_node_default_sched` consults this
+    /// table first (group table > node default > `SchedContextId(0)`) when an
+    /// entity of the group registers.
     ///
-    /// Call BEFORE entity creation. An existing entry for the same
-    /// `(name, namespace, group)` key is overwritten (last-write wins). Overflow
-    /// past `MAX_CBS` is an `Err`, never a dropped binding. An
-    /// empty `namespace` is normalised to
-    /// `"/"` to match `NodeBuilder::build`. Mirror of `bind_node_name_sched`.
+    /// Call BEFORE entity creation to seed. Called after some of the group's
+    /// entities registered, it also moves every one of them to `sc`, together:
+    /// a whole group may change level, one member alone may not (see
+    /// [`Self::bind_handle_to_sched_context`]). An `sc` that names no sched
+    /// context moves nothing, as at registration. An existing entry for the
+    /// same `(name, namespace, group)` key is overwritten (last-write wins).
+    /// Overflow past `MAX_CBS` is an `Err`, never a dropped binding. An empty
+    /// `namespace` is normalised to `"/"` to match `NodeBuilder::build`.
+    /// Mirror of `bind_node_name_sched`.
     pub fn bind_group_sched(
         &mut self,
         name: &str,
@@ -4148,16 +4154,72 @@ impl<'s> Executor<'s> {
         group: &str,
         sc: super::sched_context::SchedContextId,
     ) -> Result<(), super::types::BindError> {
-        let norm_ns = nros_rmw::canonical_namespace(namespace);
-        // Overwrite if there is already an entry for this (name, ns, group).
-        for entry in self.group_sched_table.iter_mut() {
-            if entry.0.as_str() == name && entry.1.as_str() == norm_ns && entry.2.as_str() == group
-            {
-                entry.3 = sc;
-                return Ok(());
+        let i = self.group_entry(name, namespace, group)?;
+        self.group_sched_table[i].3 = Some(sc);
+        let sc_idx = sc.0 as usize;
+        if sc_idx < self.sched_contexts.len() && self.sched_contexts[sc_idx].is_some() {
+            let gid = Self::group_id_of_entry(i);
+            for slot in 0..self.entries.len() {
+                if self.in_named_group(slot, gid) {
+                    self.sched_context_bindings[slot] = sc;
+                }
             }
         }
-        // Same contract as the two above.
+        Ok(())
+    }
+
+    /// Seed the contract rank of the callback group `(name, namespace,
+    /// group)`: every callback the group registers dispatches at `rank` (0 is
+    /// the most urgent) inside its sched context's bucket. A group with no
+    /// seeded rank takes its node's ([`Self::bind_node_rank`]), which is also
+    /// the rank of the node's default group.
+    ///
+    /// A mutually exclusive group runs on one level, so this is the unit a
+    /// per-callback rank can actually be bound at: the group's rank is the
+    /// most urgent rank among its members.
+    ///
+    /// Called after some of the group's entities registered, it also moves
+    /// every one of them to `rank`, together (a single member is moved with
+    /// [`Self::bind_callback_rank`], which refuses to split its group). Same
+    /// table and error contract as [`Self::bind_group_sched`].
+    pub fn bind_group_rank(
+        &mut self,
+        name: &str,
+        namespace: &str,
+        group: &str,
+        rank: u8,
+    ) -> Result<(), super::types::BindError> {
+        let i = self.group_entry(name, namespace, group)?;
+        self.group_sched_table[i].4 = Some(rank);
+        let gid = Self::group_id_of_entry(i);
+        for slot in 0..self.entries.len() {
+            if self.in_named_group(slot, gid) {
+                self.slot_tags[slot].rank = rank;
+            }
+        }
+        Ok(())
+    }
+
+    /// The group table's entry for `(name, namespace, group)`, made when there
+    /// is none (with no binding seeded). The table both seeds group bindings
+    /// and interns the group names registered entities carry.
+    fn group_entry(
+        &mut self,
+        name: &str,
+        namespace: &str,
+        group: &str,
+    ) -> Result<usize, super::types::BindError> {
+        let found = self.group_sched_table.iter().position(|e| {
+            e.0.as_str() == name
+                && nros_rmw::same_namespace(e.1.as_str(), namespace)
+                && e.2.as_str() == group
+        });
+        if let Some(i) = found {
+            return Ok(i);
+        }
+        let norm_ns = nros_rmw::canonical_namespace(namespace);
+        // Same contract as the node-name table: too long, or table full, is an
+        // ERROR the caller surfaces, never a dropped binding.
         let mut name_s = heapless::String::<64>::new();
         let mut ns_s = heapless::String::<64>::new();
         let mut grp_s = heapless::String::<32>::new();
@@ -4170,28 +4232,25 @@ impl<'s> Executor<'s> {
             .push_str(group)
             .map_err(|_| super::types::BindError::NameTooLong)?;
         self.group_sched_table
-            .push((name_s, ns_s, grp_s, sc))
+            .push((name_s, ns_s, grp_s, None, None))
             .map_err(|_| super::types::BindError::TableFull)?;
-        Ok(())
+        Ok(self.group_sched_table.len() - 1)
     }
 
-    /// Look up the seeded sched-context for `(name, namespace, group)`. Returns
-    /// `None` when the table has no entry for this triple.
-    fn lookup_group_sched(
-        &self,
-        name: &str,
-        namespace: &str,
-        group: &str,
-    ) -> Option<super::sched_context::SchedContextId> {
-        for entry in self.group_sched_table.iter() {
-            if entry.0.as_str() == name
-                && nros_rmw::same_namespace(entry.1.as_str(), namespace)
-                && entry.2.as_str() == group
-            {
-                return Some(entry.3);
-            }
-        }
-        None
+    /// The `SlotTag::group` id of group-table entry `i` (ids start at 1; 0 is
+    /// the node's default group). The table holds at most `MAX_CBS <= 64`
+    /// entries, so the id fits.
+    fn group_id_of_entry(i: usize) -> u8 {
+        u8::try_from(i + 1).unwrap_or(u8::MAX)
+    }
+
+    /// Whether `slot` holds a live entity of the NAMED group `gid`.
+    fn in_named_group(&self, slot: usize, gid: u8) -> bool {
+        gid != super::types::SlotTag::DEFAULT_GROUP
+            && self.entries.get(slot).is_some_and(|e| e.is_some())
+            && self.slot_tags.get(slot).is_some_and(|t| {
+                t.group_node != super::types::SlotTag::NO_GROUP_NODE && t.group == gid
+            })
     }
 
     // =========================================================================
@@ -4823,14 +4882,20 @@ impl<'s> Executor<'s> {
 
     /// phase-509 P9b item 2 -- the dispatch level of `slot`'s occupant: its
     /// sched context's bucket, and inside `Normal` its rank.
-    fn slot_level(&self, slot: usize) -> u8 {
-        let sc_idx = self.sched_context_bindings[slot].0 as usize;
+    pub(super) fn slot_level(&self, slot: usize) -> u8 {
+        let rank = self.slot_tags.get(slot).map_or(0, |t| t.rank);
+        self.level_of(self.sched_context_bindings[slot], rank)
+    }
+
+    /// The dispatch level a callback bound to `sc` at `rank` runs at: `sc`'s
+    /// bucket, and inside `Normal` the rank. A context that does not exist
+    /// counts as the default (`Normal`).
+    fn level_of(&self, sc: super::sched_context::SchedContextId, rank: u8) -> u8 {
         let priority = self
             .sched_contexts
-            .get(sc_idx)
+            .get(sc.0 as usize)
             .and_then(|s| s.as_ref())
             .map_or(super::sched_context::Priority::Normal, |sc| sc.priority);
-        let rank = self.slot_tags.get(slot).map_or(0, |t| t.rank);
         priority.dispatch_level(rank)
     }
 
@@ -6371,6 +6436,15 @@ impl<'s> Executor<'s> {
     /// Bind a registered callback to a scheduling context. The next
     /// `spin_once` cycle dispatches the callback through that SC's
     /// queue (FIFO bitmap or EDF heap).
+    ///
+    /// A callback of a callback group runs on the same dispatch level as the
+    /// rest of its group, because sharing one level, and so one worker, is
+    /// what keeps a mutually exclusive group's callbacks from running at the
+    /// same time. A context whose priority would move this callback to
+    /// another level than its group's other members is refused with
+    /// [`NodeError::CallbackGroupSplit`] and changes nothing; move the whole
+    /// group with [`Self::bind_group_sched`] instead. Another context of the
+    /// same priority (an EDF deadline, a budget) is accepted.
     pub fn bind_handle_to_sched_context(
         &mut self,
         handle: HandleId,
@@ -6387,8 +6461,105 @@ impl<'s> Executor<'s> {
         if sc_idx >= self.sched_contexts.len() || self.sched_contexts[sc_idx].is_none() {
             return Err(NodeError::InvalidSchedContextBinding);
         }
+        let rank = self.slot_tags.get(i).map_or(0, |t| t.rank);
+        self.group_split_guard(i, rank, sc_id)?;
         self.sched_context_bindings[i] = sc_id;
         Ok(())
+    }
+
+    /// Bind the contract rank of one registered callback: it then dispatches
+    /// at `rank` (0 is the most urgent) inside its sched context's bucket.
+    /// Registration gives a callback its group's rank (or its node's); this
+    /// changes one callback afterwards.
+    ///
+    /// Every member of a callback group shares one rank, so that the group
+    /// stays on one dispatch level and one worker (which is what makes a
+    /// mutually exclusive group exclusive). A rank that differs from the rank
+    /// of the callback's group siblings is refused with
+    /// [`NodeError::CallbackGroupSplit`] and changes nothing: move the whole
+    /// group with [`Self::bind_group_rank`]. A callback alone in its group, or
+    /// registered without a node, takes any rank.
+    ///
+    /// [`NodeError::InvalidSchedContextBinding`] for a handle that names no
+    /// live callback.
+    pub fn bind_callback_rank(&mut self, handle: HandleId, rank: u8) -> Result<(), NodeError> {
+        let i = self.live_slot(handle);
+        if self.entries.get(i).is_none_or(|e| e.is_none()) {
+            return Err(NodeError::InvalidSchedContextBinding);
+        }
+        let sc = self.sched_context_bindings[i];
+        self.group_split_guard(i, rank, sc)?;
+        self.slot_tags[i].rank = rank;
+        Ok(())
+    }
+
+    // RFC-0150 S2.R12 -- every member of a mutually exclusive callback group
+    // takes one level (and one core: one executor's workers share no group,
+    // so the level is the whole question here). The executor does not check a
+    // group when it dispatches: a group is exclusive only because its members
+    // share one level and so one worker. v1 treats EVERY group as mutually
+    // exclusive (a declared Reentrant type is recorded, not enforced), and an
+    // entity created without a group is in its node's default group, which is
+    // mutually exclusive too.
+    //
+    // The invariant this guard keeps: all registered members of one group hold
+    // the same RANK and the same dispatch LEVEL. Rank too, not just level: a
+    // Critical or BestEffort context ignores rank, so members could otherwise
+    // drift apart in rank there and split the moment the group is moved to
+    // Normal. How a group gets its level, whatever order its members register
+    // in, is `apply_node_default_sched`'s merge (the most urgent wins). The
+    // ONE guard for both per-callback binds (`bind_callback_rank`,
+    // `bind_handle_to_sched_context`): a change to ONE member that would leave
+    // it at another rank or level than any sibling is refused, never applied
+    // and never propagated to the siblings behind the caller's back. Moving a
+    // whole group is `bind_group_rank` / `bind_group_sched`.
+    fn group_split_guard(
+        &self,
+        slot: usize,
+        rank: u8,
+        sc: super::sched_context::SchedContextId,
+    ) -> Result<(), NodeError> {
+        let Some(tag) = self.slot_tags.get(slot) else {
+            return Ok(());
+        };
+        if tag.group_node == super::types::SlotTag::NO_GROUP_NODE {
+            return Ok(());
+        }
+        let level = self.level_of(sc, rank);
+        for j in 0..self.entries.len() {
+            if j == slot || !self.same_group(j, tag.group_node, tag.group) {
+                continue;
+            }
+            if self.slot_tags[j].rank != rank || self.slot_level(j) != level {
+                return Err(NodeError::CallbackGroupSplit {
+                    group: self.group_name(tag.group),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `slot` holds a live entity of group `group` on node
+    /// `group_node` (both as `SlotTag` holds them).
+    fn same_group(&self, slot: usize, group_node: u8, group: u8) -> bool {
+        group_node != super::types::SlotTag::NO_GROUP_NODE
+            && self.entries.get(slot).is_some_and(|e| e.is_some())
+            && self
+                .slot_tags
+                .get(slot)
+                .is_some_and(|t| t.group_node == group_node && t.group == group)
+    }
+
+    /// The name of group id `group` (`SlotTag::group`); empty for a node's
+    /// default group.
+    fn group_name(&self, group: u8) -> heapless::String<32> {
+        if group == super::types::SlotTag::DEFAULT_GROUP {
+            return heapless::String::new();
+        }
+        self.group_sched_table
+            .get(group as usize - 1)
+            .map(|e| e.2.clone())
+            .unwrap_or_default()
     }
 
     /// Enable time-triggered dispatch by setting the
@@ -7168,11 +7339,19 @@ impl<'s> Executor<'s> {
     /// Precedence: **group table > node default > no binding** (SC 0).
     /// When `group` is `Some(g)`, consults `group_sched_table` first;
     /// if no entry exists for `(name, namespace, g)` falls back to the
-    /// node's `default_sched`. When `group` is `None` the group table
-    /// is not consulted (unchanged phase-272 path).
+    /// node's `default_sched`. When `group` is `None` the entity is in the
+    /// node's default group and the group table is not consulted.
+    ///
+    /// The rank follows the same precedence: the group's seeded rank
+    /// (`bind_group_rank`), else the node's (`bind_node_rank`).
+    ///
+    /// The slot also records its group (`SlotTag::group_node` / `group`),
+    /// interning a named group in the group table, and then joins the group's
+    /// level (below).
     ///
     /// Handles can still override per-call via
-    /// `bind_handle_to_sched_context(handle, sc_id)` post-register.
+    /// `bind_handle_to_sched_context(handle, sc_id)` post-register, within
+    /// the group rule.
     pub(crate) fn apply_node_default_sched(
         &mut self,
         slot: usize,
@@ -7181,9 +7360,9 @@ impl<'s> Executor<'s> {
     ) {
         let Some(id) = node_id else { return };
         // Copy name, namespace, and default_sched out so the borrow on
-        // `self.nodes` is released before the immutable `lookup_group_sched`
-        // borrow and the mutable `sched_context_bindings` write below.
-        let (name, namespace, node_sc, rank) = {
+        // `self.nodes` is released before the group-table borrows and the
+        // mutable `sched_context_bindings` write below.
+        let (name, namespace, node_sc, node_rank) = {
             let Some(rec) = self.nodes.get(id.index()) else {
                 return;
             };
@@ -7194,29 +7373,106 @@ impl<'s> Executor<'s> {
                 rec.rank,
             )
         };
-        // phase-509 P2 -- the entry dispatches at its node's rank, whatever
-        // sched context it ends up bound to.
-        if let Some(tag) = self.slot_tags.get_mut(slot) {
-            tag.rank = rank;
-        }
-        // Phase 273: group table > node default.
-        let sc = match group {
-            Some(g) => self
-                .lookup_group_sched(name.as_str(), namespace.as_str(), g)
-                .unwrap_or(node_sc),
-            None => node_sc,
-        };
-        if sc.0 == 0 {
-            return;
-        }
         if slot >= self.entries.len() {
             return;
         }
-        let sc_idx = sc.0 as usize;
-        if sc_idx >= self.sched_contexts.len() || self.sched_contexts[sc_idx].is_none() {
-            return;
+        // The slot's group. A named group is interned in the group table; if
+        // the table cannot take it (full, or a name past its 32 bytes) the
+        // entity is counted in its node's DEFAULT group instead. That can
+        // only over-constrain (two groups treated as one), never let a group
+        // split, and such a group is unseeded by construction (a seeded one is
+        // already in the table), so its seed is the node's, as the default
+        // group's is.
+        let gid = match group {
+            Some(g) => self
+                .group_entry(name.as_str(), namespace.as_str(), g)
+                .map_or(
+                    super::types::SlotTag::DEFAULT_GROUP,
+                    Self::group_id_of_entry,
+                ),
+            None => super::types::SlotTag::DEFAULT_GROUP,
+        };
+        // Phase 273: group table > node default, for both halves.
+        let (group_sc, group_rank) = if gid == super::types::SlotTag::DEFAULT_GROUP {
+            (None, None)
+        } else {
+            let e = &self.group_sched_table[gid as usize - 1];
+            (e.3, e.4)
+        };
+        let sc = group_sc.unwrap_or(node_sc);
+        let rank = group_rank.unwrap_or(node_rank);
+        let group_node =
+            u8::try_from(id.index() + 1).unwrap_or(super::types::SlotTag::NO_GROUP_NODE);
+        if let Some(tag) = self.slot_tags.get_mut(slot) {
+            // phase-509 P2 -- the entry dispatches at its group's rank (its
+            // node's, unless the group seeded one), whatever sched context it
+            // ends up bound to.
+            tag.rank = rank;
+            tag.group_node = group_node;
+            tag.group = gid;
         }
-        self.sched_context_bindings[slot] = sc;
+        let sc_idx = sc.0 as usize;
+        if sc.0 != 0 && sc_idx < self.sched_contexts.len() && self.sched_contexts[sc_idx].is_some()
+        {
+            self.sched_context_bindings[slot] = sc;
+        }
+        self.join_group_level(slot);
+    }
+
+    // RFC-0150 S2.R12 -- how a group's level is decided when its members
+    // register at different times. Every registered member of a group holds
+    // one rank and one level (see `group_split_guard`). A member registering
+    // into a group that already has members takes the MORE URGENT of its own
+    // seed and the group's, and the group follows it:
+    //
+    // * rank: the group's rank becomes min(newcomer's rank, group's rank),
+    //   applied to every member -- "the most urgent rank among them";
+    // * level: with the rank unified, if the newcomer's sched context puts it
+    //   on a more urgent level than the group's, every member is rebound to
+    //   the newcomer's context; otherwise the newcomer adopts a member's.
+    //
+    // So no order of registration fixes the group at its first member's
+    // level, and none splits it. A registration moving its whole group is the
+    // allowed kind of move (all members together); a bind that names ONE
+    // member is refused instead (`group_split_guard`), because a caller who
+    // named one callback did not ask for its siblings to move. In practice
+    // seeds are group-wide, so members register with equal seeds and this
+    // only acts after a runtime bind moved a lone first member.
+    fn join_group_level(&mut self, slot: usize) {
+        let (group_node, group) = match self.slot_tags.get(slot) {
+            Some(t) if t.group_node != super::types::SlotTag::NO_GROUP_NODE => {
+                (t.group_node, t.group)
+            }
+            _ => return,
+        };
+        let Some(sibling) =
+            (0..self.entries.len()).find(|&j| j != slot && self.same_group(j, group_node, group))
+        else {
+            return;
+        };
+        let mine = self.slot_tags[slot].rank;
+        let theirs = self.slot_tags[sibling].rank;
+        let rank = mine.min(theirs);
+        self.slot_tags[slot].rank = rank;
+        if rank < theirs {
+            for j in 0..self.entries.len() {
+                if self.same_group(j, group_node, group) {
+                    self.slot_tags[j].rank = rank;
+                }
+            }
+        }
+        let my_level = self.slot_level(slot);
+        let group_level = self.slot_level(sibling);
+        if my_level < group_level {
+            let sc = self.sched_context_bindings[slot];
+            for j in 0..self.entries.len() {
+                if self.same_group(j, group_node, group) {
+                    self.sched_context_bindings[j] = sc;
+                }
+            }
+        } else if my_level > group_level {
+            self.sched_context_bindings[slot] = self.sched_context_bindings[sibling];
+        }
     }
 
     /// Scoped Node-handle access. The closure
@@ -8743,6 +8999,8 @@ impl<'s> Executor<'s> {
         if let Some(tag) = self.slot_tags.get_mut(index) {
             tag.owner = 0;
             tag.rank = 0;
+            tag.group_node = super::types::SlotTag::NO_GROUP_NODE;
+            tag.group = super::types::SlotTag::DEFAULT_GROUP;
             tag.reset_flags();
         }
         true
@@ -9106,6 +9364,10 @@ impl<'s> Executor<'s> {
             tag.generation = tag.next_generation();
             tag.owner = 0;
             tag.rank = 0;
+            // No callback group until a node registration names one
+            // (`apply_node_default_sched`).
+            tag.group_node = super::types::SlotTag::NO_GROUP_NODE;
+            tag.group = super::types::SlotTag::DEFAULT_GROUP;
             // phase-509 P9b item 4 -- the level being set up owns it.
             tag.level = self.worker.registering_level;
             tag.reset_flags();

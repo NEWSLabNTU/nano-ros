@@ -2871,6 +2871,47 @@ nros_cpp_ret_t nros_cpp_bind_node_rank(void *handle,
                                        uint8_t rank);
 
 /**
+ * Bind the contract rank of one registered callback (0 is the most urgent):
+ * it then dispatches at `rank` inside its sched context's priority bucket.
+ * `callback_handle` is the handle a previous `add_*` / register call
+ * returned.
+ *
+ * Every callback of one callback group shares one rank, so the group runs on
+ * one level and its callbacks never run at the same time. A rank that differs
+ * from the rest of the callback's group is refused with
+ * `NROS_CPP_RET_INVALID_ARGUMENT` and changes nothing (the diagnostic names
+ * the group); move the whole group with `nros_cpp_bind_group_rank`.
+ * `NROS_CPP_RET_INVALID_ARGUMENT` too for a handle that names no live
+ * callback.
+ *
+ * # Safety
+ * `handle` must be a context returned by `nros_cpp_init`.
+ */
+nros_cpp_ret_t nros_cpp_bind_callback_rank(void *handle, size_t callback_handle, uint8_t rank);
+
+/**
+ * Seed the contract rank of callback group `group` of the node
+ * `(name, namespace)`: every callback the group registers dispatches at
+ * `rank` (0 is the most urgent). A group with no call takes its node's rank
+ * (`nros_cpp_bind_node_rank`). The entry codegen emits one call per declared
+ * group, before the node is created.
+ *
+ * Called after some of the group's callbacks registered, it moves all of them
+ * together.
+ *
+ * # Safety
+ * `handle` must be a context returned by `nros_cpp_init`.
+ * `name` and `group` must be valid null-terminated UTF-8 strings.
+ * `namespace_` may be NULL (defaults to `"/"`), otherwise must be a valid
+ * null-terminated UTF-8 string.
+ */
+nros_cpp_ret_t nros_cpp_bind_group_rank(void *handle,
+                                        const char *name,
+                                        const char *namespace_,
+                                        const char *group,
+                                        uint8_t rank);
+
+/**
  * Seed the group → sched-context table for a specific
  * callback group of a named node. Call BEFORE the node is constructed (before
  * `nros_cpp_node_create`) so that the group's entities pick up the binding at

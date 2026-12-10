@@ -51,9 +51,19 @@ static int32_t __nros_entry_setup() {
             nros_cpp_ret_t rrc = nros_cpp_bind_node_rank(::rclcpp::global_handle(), "fast", "/", 0u);
             if (rrc != NROS_CPP_RET_OK) return (int32_t)rrc;
         }
+        {
+            nros_cpp_ret_t grc = nros_cpp_bind_group_rank(::rclcpp::global_handle(), "fast", "/", "ctrl", 0u);
+            if (grc != NROS_CPP_RET_OK) return (int32_t)grc;
+        }
         ::rclcpp::Result r = ::rclcpp::create_node(__nros_node_2, "fast", "/");
         if (!r.ok()) return static_cast<int32_t>(r.raw());
+        /* phase-459 W6 -- the registration's CALLBACK_GROUPS, held against the code. */
+        ::rclcpp::detail::DeclaredCallbackGroups __nros_groups_2{"|ctrl|", 0u};
+        ::rclcpp::detail::declared_callback_groups_scope() = &__nros_groups_2;
         r = __nros_comp_2.configure(__nros_node_2);
+        ::rclcpp::detail::declared_callback_groups_scope() = nullptr;
+        ::rclcpp::detail::finish_declared_callback_groups(__nros_node_2, __nros_groups_2);
+        if (!__nros_node_2.ok()) return __nros_node_2.error_code();
         if (!r.ok()) return static_cast<int32_t>(r.raw());
     }
     return 0;

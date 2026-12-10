@@ -1,0 +1,6 @@
+{
+  "key": "rust:Executor::bind_callback_rank",
+  "bucket": "ours-only",
+  "verdict": "extension",
+  "why": "#6075 / RFC-0150 S2.R12 -- bind the contract rank of ONE registered callback, the per-callback form of `bind_node_rank`. rclcpp and rclrs have no rank and no rank-ordered dispatch. Refused with `NodeError::CallbackGroupSplit` when it would leave the callback at another rank than the rest of its callback group, since a group is mutually exclusive only because its members share one dispatch level. FFI `nros_cpp_bind_callback_rank`."
+}

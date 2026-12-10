@@ -1,0 +1,6 @@
+{
+  "key": "rust:Executor::bind_group_rank",
+  "bucket": "ours-only",
+  "verdict": "extension",
+  "why": "#6075 / RFC-0150 S2.R12 -- seed (or move, for already-registered members) the contract rank of one callback group of a named node, the group-level sibling of `bind_node_rank` and the rank twin of `bind_group_sched` in the same group table. A mutually exclusive group runs on one level, so the group is the unit a per-callback rank is bound at. The entry codegen emits it (FFI `nros_cpp_bind_group_rank`) per declared group. No ROS 2 counterpart."
+}
