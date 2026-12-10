@@ -31,6 +31,7 @@ Precedence, highest first: a command-line or build flag, `[image.<id>]`,
 | --- | --- |
 | `board` | nano-ros board id, resolved through the board catalog. Never a framework's own board string |
 | `framework` | The entry framework the image boots with (`owned-spin`, `rtic`). Absent: the board's first listed framework. `zephyr` is refused: a Zephyr board decides its entry shape |
+| `zephyr_line` | The Zephyr line this image builds on, such as `"4.4"`: one of its board's `[board.zephyr] lines`. `nros configure` and `nros build` both take that line's store workspace (`$NROS_HOME/workspaces/zephyr/<line>`) and the SDK it pins, so a build dir stays on one tree from one verb to the next. Absent: `$NROS_ZEPHYR_VERSION`, else the board's default line, as before. Refused: a line the board does not list, a board that lists none, a non-Zephyr board, an exported `NROS_ZEPHYR_VERSION` on another line, and a Zephyr tree named by `--zephyr-workspace`, `$ZEPHYR_BASE` or `$NROS_ZEPHYR_WORKSPACE` (or the project's own west workspace) that is on another line |
 | `link` | `"static"` (the default) or `"dynamic"`, on a cross Linux board (`linux-aarch64-musl`). A static image is one self-contained ELF that needs nothing on the device. A dynamic one is linked against the device's C library and loaded by its dynamic loader, which an image that links a vendor's shared libraries needs. The Rust runtime and the C/C++ link switch together. After the link, the build reads the ELF: a static image that names a program interpreter or needs a library is refused, naming `link = "dynamic"`. A dynamic image's libraries are looked up in the sysroot where the device's loader would look, and each symbol it needs must be exported by one of them. One the device's C library is too old for, or a library missing from the sysroot, stops the build. A sysroot with no device C library is reported "not verified". A dynamic image needs the device's sysroot, stated as `[sources] sysroot-linux-aarch64-musl = "<dir>"` in the bringup's `system.toml` or as `$NROS_SYSROOT_LINUX_AARCH64_MUSL`. The build refuses one that states neither. The link searches the sysroot's `lib/` and `usr/lib/`, and the C/C++ compile its `usr/include` after the C library's own headers, so a node can include a vendor header and name a vendor library in its own `CMakeLists.txt`. Refused on every other board, whose images link one way only |
 | `launch` | Launch file, relative to the bringup. Absent: `[system] default_launch` |
 | `args` | Launch arguments bound at resolve time, such as `{ host = "robot1" }` |
@@ -63,7 +64,7 @@ Retired and refused by name: `ip`, `gateway`, `netmask`, `transport`,
 
 | Kind of key | How a specific block folds over the defaults |
 | --- | --- |
-| scalars (`board`, `rmw`, `profile`, …) | replaced |
+| scalars (`board`, `rmw`, `profile`, `zephyr_line`, …) | replaced |
 | `node_features` | replaced as a whole when the image states it |
 | `args` | merged |
 | `no_inventory`, `runs_nano_ros` | never folded: each image states its own |

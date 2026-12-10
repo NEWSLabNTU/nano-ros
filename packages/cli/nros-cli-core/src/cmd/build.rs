@@ -1133,10 +1133,18 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
         // (a 3.7-only board in `examples/workspaces/cpp` stopped every 4.4
         // setup). An image NAMED on a line its board lacks is still refused
         // below.
+        // Issue #6092 -- an image's own `zephyr_line` is an image fact: one
+        // that names a line its board lacks is refused below, never left
+        // out; one the exported line disagrees with is left out like a board
+        // that lacks it.
         if args.all
             && descriptor.platform.kebab() == "zephyr"
-            && let Err(why) =
-                board_zephyr_line(std::env::var("NROS_ZEPHYR_VERSION").ok(), descriptor)
+            && image_zephyr_line(None, image.zephyr_line.as_deref(), descriptor).is_ok()
+            && let Err(why) = image_zephyr_line(
+                std::env::var("NROS_ZEPHYR_VERSION").ok(),
+                image.zephyr_line.as_deref(),
+                descriptor,
+            )
         {
             eprintln!("nros build: --all leaves out `{qual}`: {why}");
             off_line.push(format!("`{qual}`: {why}"));
@@ -1313,12 +1321,43 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
             compat_memory(&mut compat, &board, descriptor, sizing.as_deref());
         }
 
-        // The Zephyr line comes from the board: an exported
-        // NROS_ZEPHYR_VERSION naming a line the board does not build on is
-        // refused here, before any workspace is resolved against it.
+        // The Zephyr line comes from the image's `zephyr_line`, else the
+        // board: an exported NROS_ZEPHYR_VERSION naming a line the board does
+        // not build on, or one the image does not state, is refused here,
+        // before any workspace is resolved against it.
         if platform == "zephyr" {
-            board_zephyr_line(std::env::var("NROS_ZEPHYR_VERSION").ok(), descriptor)
-                .map_err(|e| eyre::eyre!("`{qual}` cannot be built: {e}"))?;
+            image_zephyr_line(
+                std::env::var("NROS_ZEPHYR_VERSION").ok(),
+                image.zephyr_line.as_deref(),
+                descriptor,
+            )
+            .map_err(|e| eyre::eyre!("`{qual}` cannot be built: {e}"))?;
+            // Issue #6092 -- and a tree the user named (or the project's own
+            // west workspace) on another line than the image states is
+            // refused: it would win the ladder and build the image there.
+            if let Some(want) = image.zephyr_line.as_deref()
+                && let Some((tree, rung, _)) = zephyr_base_rung(
+                    &root,
+                    args.zephyr_workspace.as_deref(),
+                    descriptor,
+                    Some(want),
+                )
+                && let Some(why) = zephyr_tree_line_refusal(
+                    &image_id,
+                    want,
+                    &tree,
+                    &rung,
+                    &named_tree_source(args.zephyr_workspace.as_deref()),
+                )
+            {
+                eyre::bail!("`{qual}` cannot be built: {why}");
+            }
+        } else if let Some(want) = image.zephyr_line.as_deref() {
+            eyre::bail!(
+                "`{qual}` cannot be built: the image states `zephyr_line = \"{want}\"`, \
+                 but its board `{board}` is a {platform} board. `zephyr_line` picks a \
+                 Zephyr line; drop it from this image."
+            );
         }
 
         // ---- stage 3 ----------------------------------------------------
@@ -1354,11 +1393,16 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
             ));
             // Issue 2358 — the module a Rust image compiles through, refused
             // here by name rather than as a Kconfig warning inside west.
-            let zbase = zephyr_base(&root, args.zephyr_workspace.as_deref(), descriptor);
+            let zbase = zephyr_base(
+                &root,
+                args.zephyr_workspace.as_deref(),
+                descriptor,
+                image.zephyr_line.as_deref(),
+            );
             missing.extend(crate::builder::preflight::check_zephyr_lang_rust(
                 descriptor,
                 zbase.as_deref(),
-                &zephyr_runtime_remedy(descriptor, zbase.as_deref()),
+                &zephyr_runtime_remedy(descriptor, zbase.as_deref(), image.zephyr_line.as_deref()),
             ));
         }
         // Issue 2312 — a C/C++ image on an embedded Zephyr triple builds its
@@ -1374,7 +1418,14 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 nano_ros_root.as_deref(),
                 &zephyr_runtime_remedy(
                     descriptor,
-                    zephyr_base(&root, args.zephyr_workspace.as_deref(), descriptor).as_deref(),
+                    zephyr_base(
+                        &root,
+                        args.zephyr_workspace.as_deref(),
+                        descriptor,
+                        image.zephyr_line.as_deref(),
+                    )
+                    .as_deref(),
+                    image.zephyr_line.as_deref(),
                 ),
             ));
         }
@@ -1393,7 +1444,13 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
         // the stamp on every run.
         if planning == Planning::Preflight
             && driver == Driver::West
-            && zephyr_base(&root, args.zephyr_workspace.as_deref(), descriptor).is_none()
+            && zephyr_base(
+                &root,
+                args.zephyr_workspace.as_deref(),
+                descriptor,
+                image.zephyr_line.as_deref(),
+            )
+            .is_none()
         {
             return Err(crate::builder::preflight::ZephyrAbsent(format!(
                 "no Zephyr found, so `west build` cannot be run for `{image_id}`"
@@ -3481,7 +3538,13 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 if let Some(nr) = nano_ros_root.as_deref() {
                     ensure_store_zephyr_patchset(
                         nr,
-                        zephyr_base(&root, args.zephyr_workspace.as_deref(), descriptor).as_deref(),
+                        zephyr_base(
+                            &root,
+                            args.zephyr_workspace.as_deref(),
+                            descriptor,
+                            image.zephyr_line.as_deref(),
+                        )
+                        .as_deref(),
                     )
                     .map_err(|e| eyre::eyre!("`{qual}`: {e:#}"))?;
                 }
@@ -3506,8 +3569,13 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                         board_zephyr_modules(
                             descriptor,
                             &board,
-                            zephyr_base(&root, args.zephyr_workspace.as_deref(), descriptor)
-                                .as_deref(),
+                            zephyr_base(
+                                &root,
+                                args.zephyr_workspace.as_deref(),
+                                descriptor,
+                                image.zephyr_line.as_deref(),
+                            )
+                            .as_deref(),
                         )
                         .map_err(|e| eyre::eyre!("`{qual}`: {e}"))?,
                     );
@@ -3568,7 +3636,12 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // there withholds the very command the message tells the user
                 // to run. `plan_builds` is also how the pipeline tests assert
                 // driver selection, which needs no workspace either.
-                let zbase = zephyr_base(&root, args.zephyr_workspace.as_deref(), descriptor);
+                let zbase = zephyr_base(
+                    &root,
+                    args.zephyr_workspace.as_deref(),
+                    descriptor,
+                    image.zephyr_line.as_deref(),
+                );
                 if zbase.is_none() && !args.dry_run {
                     let opts = crate::builder::zephyr::west_args(&overlays);
                     let line = format!(
@@ -3598,9 +3671,10 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                          $NROS_HOME/workspaces/zephyr/<line>, \
                          <workspace>/zephyr-workspace, \
                          ../nano-ros-workspace[-4.4]; <line> is {zline}, \
-                         the board's)",
-                        zline = board_zephyr_line(
+                         the image's `zephyr_line` or the board's)",
+                        zline = image_zephyr_line(
                             std::env::var("NROS_ZEPHYR_VERSION").ok(),
+                            image.zephyr_line.as_deref(),
                             descriptor
                         )
                         .unwrap_or_else(|_| zephyr_line(None))
@@ -4802,8 +4876,18 @@ fn print_next_steps(args: &Args, plans: &[ResolvedBuild]) {
         };
         // Issue 2809 — the Zephyr tree this build used, which a printed west
         // line needs outside the west workspace. Only a Zephyr board asks.
+        // Issue #6092 -- the tree the build dir was configured with first: an
+        // image's `zephyr_line` may have chosen another line than the board's.
         let zbase = (d.platform == crate::orchestration::board_descriptor::PlatformKind::Zephyr)
-            .then(|| zephyr_base(&root, args.zephyr_workspace.as_deref(), d))
+            .then(|| {
+                let configured = match &p.output {
+                    Some(crate::cmd::build_next::BuildOutput::West {
+                        build_dir: Some(dir),
+                    }) => crate::cmd::run_plan::west_build_zephyr_base(dir),
+                    _ => None,
+                };
+                configured.or_else(|| zephyr_base(&root, args.zephyr_workspace.as_deref(), d, None))
+            })
             .flatten();
         let steps = crate::cmd::build_next::next_steps(p, d, &qemu, zbase.as_deref());
         let budget = d.memory.map(|m| crate::cmd::build_size::Budget {
@@ -11411,12 +11495,33 @@ fn zephyr_base(
     root: &std::path::Path,
     flag: Option<&std::path::Path>,
     descriptor: &crate::orchestration::board_descriptor::BoardDescriptor,
+    image_line: Option<&str>,
 ) -> Option<PathBuf> {
-    // A line the board does not list was refused at planning
-    // ([`board_zephyr_line`]); falling back to the env's here only keeps a
-    // caller that skipped that check answering as before.
+    let (base, rung, store) = zephyr_base_rung(root, flag, descriptor, image_line)?;
+    if let ZephyrRung::Project { topdir } = &rung {
+        // Issue 2877 -- the rung a user did not type decided the tree, so say
+        // which one, once per process (the build asks more than once).
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| eprintln!("{}", project_rung_line(&base, topdir, &store)));
+    }
+    Some(base)
+}
+
+/// [`zephyr_base`]'s tree, with the rung that decided it and the store
+/// workspace of the line it resolved on.
+fn zephyr_base_rung(
+    root: &std::path::Path,
+    flag: Option<&std::path::Path>,
+    descriptor: &crate::orchestration::board_descriptor::BoardDescriptor,
+    image_line: Option<&str>,
+) -> Option<(PathBuf, ZephyrRung, PathBuf)> {
+    // A line the board does not list, or one the image's `zephyr_line`
+    // disagrees with, was refused at planning ([`image_zephyr_line`]);
+    // falling back to the env's here only keeps a caller that skipped that
+    // check answering as before.
     let env = std::env::var("NROS_ZEPHYR_VERSION").ok();
-    let line = board_zephyr_line(env.clone(), descriptor).unwrap_or_else(|_| zephyr_line(env));
+    let line =
+        image_zephyr_line(env.clone(), image_line, descriptor).unwrap_or_else(|_| zephyr_line(env));
     let store = zephyr_store_workspace(&crate::orchestration::store::root(), &line);
     let (base, rung) = zephyr_base_rung_with(
         flag,
@@ -11426,13 +11531,59 @@ fn zephyr_base(
         &line,
         root,
     )?;
-    if let ZephyrRung::Project { topdir } = &rung {
-        // Issue 2877 -- the rung a user did not type decided the tree, so say
-        // which one, once per process (the build asks more than once).
-        static SAID: std::sync::Once = std::sync::Once::new();
-        SAID.call_once(|| eprintln!("{}", project_rung_line(&base, topdir, &store)));
-    }
-    Some(base)
+    Some((base, rung, store))
+}
+
+/// Issue #6092 -- the refusal for an image whose `zephyr_line` is `want` when
+/// a tree the user named (`source`), or the west workspace the project sits
+/// in, is on another line. `None` when they agree, when the store or a
+/// checkout tree decided (those are per line already), or when the tree does
+/// not say its line.
+fn zephyr_tree_line_refusal(
+    image_id: &str,
+    want: &str,
+    tree: &std::path::Path,
+    rung: &ZephyrRung,
+    source: &str,
+) -> Option<String> {
+    let source = match rung {
+        ZephyrRung::Fallback => return None,
+        ZephyrRung::Named => source.to_string(),
+        ZephyrRung::Project { topdir } => {
+            format!(
+                "the west workspace this project is in ({})",
+                topdir.display()
+            )
+        }
+    };
+    let have = zephyr_tree_line(tree)?;
+    (have != want).then(|| {
+        format!(
+            "image `{image_id}` states `zephyr_line = \"{want}\"`, but the Zephyr tree \
+             {source} names is on {have}:\n\n    {}\n\n\
+             Building on would configure the image against another line than it \
+             states. Name a {want} tree, or drop the tree and let the line pick \
+             the store's {want} workspace, or change `zephyr_line` to \"{have}\".",
+            tree.display()
+        )
+    })
+}
+
+/// The Zephyr line (`major.minor`) of the Zephyr tree `tree`, from its
+/// `VERSION` file, or `None` when it does not say.
+fn zephyr_tree_line(tree: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(tree.join("VERSION")).ok()?;
+    let field = |key: &str| {
+        text.lines().find_map(|l| {
+            let (k, v) = l.split_once('=')?;
+            (k.trim() == key).then(|| v.trim().to_string())
+        })
+    };
+    Some(format!(
+        "{}.{}",
+        field("VERSION_MAJOR")?,
+        field("VERSION_MINOR")?
+    ))
 }
 
 /// Which rung of [`zephyr_base_with`]'s ladder decided the tree.
@@ -11539,6 +11690,7 @@ pub(crate) fn west_config_value(text: &str, section: &str, key: &str) -> Option<
 fn zephyr_runtime_remedy(
     board: &crate::orchestration::board_descriptor::BoardDescriptor,
     zephyr_base: Option<&std::path::Path>,
+    image_line: Option<&str>,
 ) -> String {
     // With no tree found, name the store's workspace for the board's own
     // line: that is where `nros setup board` installs it.
@@ -11546,7 +11698,7 @@ fn zephyr_runtime_remedy(
         .and_then(std::path::Path::parent)
         .map(std::path::Path::to_path_buf)
         .or_else(|| {
-            board_zephyr_line(std::env::var("NROS_ZEPHYR_VERSION").ok(), board)
+            image_zephyr_line(std::env::var("NROS_ZEPHYR_VERSION").ok(), image_line, board)
                 .ok()
                 .map(|line| zephyr_store_workspace(&crate::orchestration::store::root(), &line))
         })
@@ -11612,6 +11764,75 @@ fn board_zephyr_line_with(
             })
         }
     }
+}
+
+/// Issue #6092 -- the Zephyr line an IMAGE builds on: its `[image.<id>]
+/// zephyr_line` when it states one, else [`board_zephyr_line`]'s answer.
+///
+/// The stated line must be one of the board's `[board.zephyr] lines` (a board
+/// that lists none gives the image nothing to choose from), and an exported
+/// `NROS_ZEPHYR_VERSION` naming another line is refused rather than silently
+/// overridden: the shell asked for one tree and the image states another.
+fn image_zephyr_line(
+    env: Option<String>,
+    image_line: Option<&str>,
+    descriptor: &crate::orchestration::board_descriptor::BoardDescriptor,
+) -> Result<String, String> {
+    let Some(want) = image_line else {
+        return board_zephyr_line(env, descriptor);
+    };
+    let lines: &[String] = descriptor.zephyr.as_ref().map_or(&[], |z| &z.lines);
+    image_zephyr_line_with(env, Some(want), descriptor.canonical_name(), lines)
+}
+
+/// [`image_zephyr_line`] over the board's name and lines, for tests.
+fn image_zephyr_line_with(
+    env: Option<String>,
+    image_line: Option<&str>,
+    board: &str,
+    lines: &[String],
+) -> Result<String, String> {
+    let Some(want) = image_line else {
+        return board_zephyr_line_with(env, board, lines);
+    };
+    if lines.is_empty() {
+        return Err(format!(
+            "the image states `zephyr_line = \"{want}\"`, but board `{board}` declares no \
+             `[board.zephyr] lines` to choose from. Add the lines the board builds on to \
+             its descriptor, or drop `zephyr_line` from the image."
+        ));
+    }
+    if !lines.iter().any(|l| l == want) {
+        return Err(format!(
+            "the image states `zephyr_line = \"{want}\"`, but board `{board}` builds only \
+             on {} (its `[board.zephyr] lines`). Set `zephyr_line` to one of those, or \
+             drop it to take the board's line.",
+            lines.join(", ")
+        ));
+    }
+    match env.filter(|v| !v.is_empty()) {
+        Some(v) if v != want => Err(format!(
+            "NROS_ZEPHYR_VERSION={v} asks for Zephyr {v}, but the image states \
+             `zephyr_line = \"{want}\"`. Unset NROS_ZEPHYR_VERSION (the image's line \
+             decides), or set it to {want}."
+        )),
+        _ => Ok(want.to_string()),
+    }
+}
+
+/// Which setting named the tree a [`ZephyrRung::Named`] rung took, for a
+/// message: the flag outranks `$ZEPHYR_BASE`, which outranks
+/// `$NROS_ZEPHYR_WORKSPACE` ([`zephyr_base_rung_with`]).
+fn named_tree_source(flag: Option<&std::path::Path>) -> String {
+    if let Some(f) = flag
+        && (f.join("zephyr").is_dir() || is_zephyr_tree(f))
+    {
+        return format!("`--zephyr-workspace {}`", f.display());
+    }
+    if std::env::var_os("ZEPHYR_BASE").is_some_and(|b| !b.is_empty() && PathBuf::from(b).is_dir()) {
+        return "`$ZEPHYR_BASE`".to_string();
+    }
+    "`$NROS_ZEPHYR_WORKSPACE`".to_string()
 }
 
 /// `<store>/workspaces/zephyr/<line>` — `nros_zephyr_ws_store_dir`'s answer
@@ -13620,6 +13841,187 @@ mod zephyr_base_tests {
         );
     }
 
+    /// Issue #6092 -- an image's `zephyr_line` picks among its board's lines;
+    /// absent, the board's rule answers exactly as before. A line the board
+    /// does not list, a board that lists none, and an exported
+    /// NROS_ZEPHYR_VERSION naming another line are refused, each with its
+    /// remedy.
+    #[test]
+    fn an_images_zephyr_line_picks_among_the_boards_lines() {
+        let both = ["3.7".to_string(), "4.4".to_string()];
+        let only_37 = ["3.7".to_string()];
+        // Absent: the board's rule, unchanged.
+        for env in [None, Some("4.4".to_string()), Some("3.7".to_string())] {
+            assert_eq!(
+                image_zephyr_line_with(env.clone(), None, "b", &both),
+                board_zephyr_line_with(env, "b", &both)
+            );
+        }
+        assert_eq!(
+            image_zephyr_line_with(None, None, "b", &[]),
+            board_zephyr_line_with(None, "b", &[])
+        );
+        // Stated: it wins over the board's default line.
+        assert_eq!(
+            image_zephyr_line_with(None, Some("4.4"), "b", &both).unwrap(),
+            "4.4"
+        );
+        assert_eq!(
+            image_zephyr_line_with(Some(String::new()), Some("4.4"), "b", &both).unwrap(),
+            "4.4"
+        );
+        assert_eq!(
+            image_zephyr_line_with(Some("4.4".into()), Some("4.4"), "b", &both).unwrap(),
+            "4.4"
+        );
+        // Not one of the board's lines.
+        let err = image_zephyr_line_with(None, Some("4.4"), "b", &only_37).unwrap_err();
+        assert!(
+            err.contains("zephyr_line = \"4.4\"")
+                && err.contains("`b` builds only on 3.7")
+                && err.contains("Set `zephyr_line` to one of those"),
+            "{err}"
+        );
+        let err = image_zephyr_line_with(None, Some("5.0"), "b", &both).unwrap_err();
+        assert!(err.contains("3.7, 4.4"), "{err}");
+        // A board with no lines gives nothing to pick from.
+        let err = image_zephyr_line_with(None, Some("4.4"), "b", &[]).unwrap_err();
+        assert!(err.contains("declares no `[board.zephyr] lines`"), "{err}");
+        // The shell asks for another line.
+        let err = image_zephyr_line_with(Some("3.7".into()), Some("4.4"), "b", &both).unwrap_err();
+        assert!(
+            err.contains("NROS_ZEPHYR_VERSION=3.7")
+                && err.contains("zephyr_line = \"4.4\"")
+                && err.contains("Unset NROS_ZEPHYR_VERSION"),
+            "{err}"
+        );
+    }
+
+    fn zephyr_version_file(tree: &std::path::Path, major: u32, minor: u32) {
+        std::fs::create_dir_all(tree).unwrap();
+        std::fs::write(
+            tree.join("VERSION"),
+            format!("VERSION_MAJOR = {major}\nVERSION_MINOR = {minor}\nPATCHLEVEL = 0\n"),
+        )
+        .unwrap();
+    }
+
+    /// Issue #6092 -- a tree named with `--zephyr-workspace` (or the env, or
+    /// the project's west workspace) on another line than the image's
+    /// `zephyr_line` is refused naming both lines and the tree; the same line,
+    /// a tree with no VERSION, and the store's per-line rung are not.
+    #[test]
+    fn a_named_tree_on_another_line_than_the_image_states_is_refused() {
+        let t = tempfile::tempdir().unwrap();
+        let z37 = t.path().join("ws37/zephyr");
+        let z44 = t.path().join("ws44/zephyr");
+        zephyr_version_file(&z37, 3, 7);
+        zephyr_version_file(&z44, 4, 4);
+        assert_eq!(zephyr_tree_line(&z37).as_deref(), Some("3.7"));
+        assert_eq!(zephyr_tree_line(&z44).as_deref(), Some("4.4"));
+
+        let src = "`--zephyr-workspace /ws37`";
+        let why = zephyr_tree_line_refusal("qemu", "4.4", &z37, &ZephyrRung::Named, src)
+            .expect("refused");
+        assert!(
+            why.contains("image `qemu` states `zephyr_line = \"4.4\"`")
+                && why.contains(src)
+                && why.contains("is on 3.7")
+                && why.contains(&z37.display().to_string()),
+            "{why}"
+        );
+        assert_eq!(
+            zephyr_tree_line_refusal("qemu", "4.4", &z44, &ZephyrRung::Named, src),
+            None
+        );
+        let project = ZephyrRung::Project {
+            topdir: t.path().join("ws37"),
+        };
+        let why = zephyr_tree_line_refusal("qemu", "4.4", &z37, &project, src).expect("refused");
+        assert!(
+            why.contains("the west workspace this project is in"),
+            "{why}"
+        );
+        assert_eq!(
+            zephyr_tree_line_refusal("qemu", "4.4", &z37, &ZephyrRung::Fallback, src),
+            None
+        );
+        let bare = t.path().join("bare/zephyr");
+        std::fs::create_dir_all(&bare).unwrap();
+        assert_eq!(
+            zephyr_tree_line_refusal("qemu", "4.4", &bare, &ZephyrRung::Named, src),
+            None,
+            "a tree that does not say its line is not refused"
+        );
+    }
+
+    /// Issue #6092 -- the round trip that failed: `nros build --zephyr-workspace
+    /// <store 4.4>` configures the build dir on 4.4, and the next `nros
+    /// configure` (no flag) resolved the board's default line, 3.7, and
+    /// refused the dir as "a different Zephyr tree". With the image stating
+    /// `zephyr_line = "4.4"`, configure, build and configure again all
+    /// resolve the same tree, with or without the flag, and the cache check
+    /// passes. Without the key the old refusal still stands.
+    #[test]
+    fn configure_build_configure_keeps_the_images_line() {
+        let t = tempfile::tempdir().unwrap();
+        let store = t.path().join("store");
+        for l in ["3.7", "4.4"] {
+            let ws = zephyr_store_workspace(&store, l);
+            std::fs::create_dir_all(ws.join("zephyr")).unwrap();
+            std::fs::create_dir_all(ws.join(".west")).unwrap();
+        }
+        let ws44 = zephyr_store_workspace(&store, "4.4");
+        let project = t.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let both = ["3.7".to_string(), "4.4".to_string()];
+        // Each verb resolves the tree the same way: the line, then the ladder.
+        let resolve = |flag: Option<&std::path::Path>, image_line: Option<&str>| {
+            let line =
+                image_zephyr_line_with(None, image_line, "mps2-an385-zephyr", &both).expect("line");
+            zephyr_base_with(
+                flag,
+                None,
+                None,
+                Some(zephyr_store_workspace(&store, &line)),
+                &line,
+                &project,
+            )
+            .expect("a tree")
+        };
+        let build_dir = t.path().join("build/qemu");
+        std::fs::create_dir_all(&build_dir).unwrap();
+        let configure_cache = |z: &std::path::Path| {
+            std::fs::write(
+                build_dir.join("CMakeCache.txt"),
+                format!("ZEPHYR_BASE:PATH={}\n", z.display()),
+            )
+            .unwrap();
+        };
+
+        // Today's failure: no key, so configure takes 3.7 after a 4.4 build.
+        let built = resolve(Some(ws44.as_path()), None);
+        configure_cache(&built);
+        assert_eq!(
+            west_cache_other_zephyr_base(&build_dir, &resolve(None, None)),
+            Some(ws44.join("zephyr")),
+            "without the key the later configure is refused"
+        );
+
+        // With the key: configure, build (with and without the flag),
+        // configure again -- one tree throughout.
+        let first = resolve(None, Some("4.4"));
+        assert_eq!(first, ws44.join("zephyr"));
+        configure_cache(&first);
+        for flag in [None, Some(ws44.as_path())] {
+            let build = resolve(flag, Some("4.4"));
+            assert_eq!(west_cache_other_zephyr_base(&build_dir, &build), None);
+            configure_cache(&build);
+            let again = resolve(None, Some("4.4"));
+            assert_eq!(west_cache_other_zephyr_base(&build_dir, &again), None);
+        }
+    }
+
     /// An out-of-tree board that declares only Zephyr 4.4 resolves the
     /// store's 4.4 workspace with nothing exported, though the 3.7 one is
     /// installed too, and its runtime remedy names that workspace.
@@ -13680,7 +14082,7 @@ lines = ["4.4"]
             &project,
         );
         assert_eq!(base, Some(ws44.join("zephyr")));
-        let remedy = zephyr_runtime_remedy(d, base.as_deref());
+        let remedy = zephyr_runtime_remedy(d, base.as_deref(), None);
         assert!(
             remedy.ends_with(&format!("--zephyr-workspace {}", ws44.display())),
             "{remedy}"
