@@ -1186,3 +1186,21 @@ zephyr-sdk-dir:
         exit 0
     fi
     ./tests/cmake-zephyr-sdk-dir-tests.sh
+
+# #6218 -- where a package keeps its interface files, the one CMake rule
+# (`cmake/NanoRosInterfaceFiles.cmake`): a group folder (`system/msg/Foo.msg`)
+# is read, the kind is the immediate parent folder, nested packages and build
+# output are not entered, and one name defined twice stops the configure.
+# `project(NONE)` configures, no compiler; seconds.
+# guideline: none -- rosidl's interface-file layout rule (#6218); no guideline states it yet
+[group('needs:cmake')]
+interface-files:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v cmake >/dev/null 2>&1; then
+        # shellcheck source=scripts/build/check-skip.sh
+        source scripts/build/check-skip.sh
+        nros_check_skip interface-files "missing host tool(s): cmake"
+        exit 0
+    fi
+    ./tests/cmake-interface-files-tests.sh

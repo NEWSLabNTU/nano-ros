@@ -22,11 +22,14 @@ use std::path::Path;
 
 /// True iff `pkg_dir` (whose `package.xml` body is `manifest_body`) declares
 /// message, service or action schemas.
+///
+/// The file probe is the one interface-file rule (#6218): a definition in any
+/// `msg`/`srv`/`action` folder, so a package that groups its files
+/// (`system/msg/Foo.msg`) counts, and an empty `msg/` folder — or a Rust
+/// node's `src/msg/` module — does not.
 pub fn is_interface_package(pkg_dir: &Path, manifest_body: &str) -> bool {
     manifest_body.contains("rosidl_interface_packages")
-        || pkg_dir.join("msg").is_dir()
-        || pkg_dir.join("srv").is_dir()
-        || pkg_dir.join("action").is_dir()
+        || rosidl_codegen::interface_files::has_interface_files(pkg_dir)
 }
 
 /// The same question when only the directory is in hand — reads `package.xml`
@@ -51,15 +54,25 @@ mod tests {
     }
 
     #[test]
-    fn a_schema_directory_is_enough_without_the_marker() {
+    fn a_schema_file_is_enough_without_the_marker() {
         for sub in ["msg", "srv", "action"] {
             let d = tempfile::tempdir().expect("tempdir");
             std::fs::create_dir(d.path().join(sub)).expect("mkdir");
+            std::fs::write(d.path().join(sub).join(format!("Foo.{sub}")), "").expect("write");
             assert!(
                 is_interface_package(d.path(), "<package format=\"3\"/>"),
-                "a {sub}/ directory must count"
+                "a {sub}/ definition must count"
             );
         }
+    }
+
+    /// #6218 — a definition in a group folder counts too.
+    #[test]
+    fn a_schema_file_in_a_group_folder_is_enough() {
+        let d = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(d.path().join("system/msg")).expect("mkdir");
+        std::fs::write(d.path().join("system/msg/Foo.msg"), "uint8 state\n").expect("write");
+        assert!(is_interface_package(d.path(), "<package format=\"3\"/>"));
     }
 
     #[test]

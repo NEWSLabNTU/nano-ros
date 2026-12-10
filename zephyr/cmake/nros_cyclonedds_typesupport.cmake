@@ -14,6 +14,8 @@
 #
 # Both are no-ops unless `CONFIG_NROS_RMW_CYCLONEDDS`.
 
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosInterfaceFiles.cmake")  # #6218
+
 # _nros_zephyr_cyclonedds_typesupport(<pkg> INTERFACE_FILES <files…> DEPENDENCIES <pkgs…>)
 #
 # phase-292 W2 (ASI wall #8) — Cyclone topic descriptors for ONE interface
@@ -230,10 +232,8 @@ function(nros_zephyr_interface_typesupport)
     endif()
     set(_files "")
     if(_dirs)
-      file(GLOB _msg CONFIGURE_DEPENDS "${_dirs}/msg/*.msg")
-      file(GLOB _srv CONFIGURE_DEPENDS "${_dirs}/srv/*.srv")
-      file(GLOB _act CONFIGURE_DEPENDS "${_dirs}/action/*.action")
-      list(APPEND _files ${_msg} ${_srv} ${_act})
+      # #6218 — the one interface-file rule (any msg/srv/action folder).
+      _nros_package_interface_files("${_dirs}" _files)
     endif()
     if(NOT _files)
       message(STATUS

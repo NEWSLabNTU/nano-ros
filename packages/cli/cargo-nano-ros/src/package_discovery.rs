@@ -222,9 +222,8 @@ pub fn discover_interface_packages_from_workspace(
             }
 
             // Check if package has interface files
-            let has_interfaces = share_dir.join("msg").exists()
-                || share_dir.join("srv").exists()
-                || share_dir.join("action").exists();
+            // #6218 — the one interface-file rule, not three fixed folders.
+            let has_interfaces = rosidl_codegen::interface_files::has_interface_files(&share_dir);
 
             if has_interfaces {
                 packages.insert(package_name, share_dir);

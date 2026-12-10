@@ -1,0 +1,355 @@
+//! Where a package keeps its interface definitions — ONE rule for every road
+//! (#6218).
+//!
+//! rosidl accepts any relative path in `rosidl_generate_interfaces(...)`, and
+//! the generated type takes its KIND from the file's IMMEDIATE parent folder:
+//! `system/msg/MrmState.msg` is `<pkg>/msg/MrmState`, the `system/` group
+//! folder dropped. Every reader here used to look only at `<pkg>/msg`,
+//! `<pkg>/srv` and `<pkg>/action`, so a package that groups its files (the
+//! Autoware AD API packages do) generated NOTHING — an empty module and a C++
+//! consumer failing on a header that was never written. An INSTALLED share dir
+//! is already flat, so only source packages were affected; the rule below
+//! finds both shapes.
+//!
+//! The rule: a file `X.<kind>` (or a hand-written `X.idl`) whose immediate
+//! parent directory is named `<kind>` — `msg`, `srv` or `action` — at any depth
+//! under the package dir. The walk never enters a hidden directory, build
+//! output (`build`, `install`, `log`, `target`, or any directory holding a
+//! `CMakeCache.txt`), a directory carrying a `COLCON_IGNORE`/`AMENT_IGNORE`
+//! marker, or a subdirectory that is a package
+//! of its own (has a `package.xml`). One name found twice for one kind is an
+//! ERROR naming both files: rosidl would generate one type from two
+//! definitions, and picking one silently is how the other goes missing.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsStr,
+    io,
+    path::{Path, PathBuf},
+};
+
+/// What an interface file declares — named by the folder it sits in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum InterfaceKind {
+    Msg,
+    Srv,
+    Action,
+}
+
+impl InterfaceKind {
+    /// Every kind, in the order generators have always walked them.
+    pub const ALL: [InterfaceKind; 3] = [
+        InterfaceKind::Msg,
+        InterfaceKind::Srv,
+        InterfaceKind::Action,
+    ];
+
+    /// The folder name that declares this kind — also its native extension.
+    pub fn dir_name(self) -> &'static str {
+        match self {
+            InterfaceKind::Msg => "msg",
+            InterfaceKind::Srv => "srv",
+            InterfaceKind::Action => "action",
+        }
+    }
+
+    /// The kind a folder named `name` declares, if any.
+    pub fn from_dir_name(name: &OsStr) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| name == k.dir_name())
+    }
+}
+
+/// How an interface file is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum InterfaceFormat {
+    /// `.msg` / `.srv` / `.action` — the extension equals the kind.
+    Native,
+    /// A hand-written `.idl` (one `rosidl_adapter` generated from a native
+    /// file is not a definition of its own and is never returned).
+    Idl,
+}
+
+/// One interface definition found in a package.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct InterfaceFile {
+    pub kind: InterfaceKind,
+    pub format: InterfaceFormat,
+    /// The type name — the file stem (`MrmState`).
+    pub name: String,
+    /// Where the file really is.
+    pub path: PathBuf,
+}
+
+/// Directory names a walk never enters (anything starting with `.` is skipped
+/// too): build output a colcon/cargo workspace writes beside its sources.
+const SKIPPED_DIRS: [&str; 4] = ["build", "install", "log", "target"];
+
+/// Markers that put a directory outside the package's sources: colcon/ament's
+/// ignore markers, and a CMake build tree (whatever it is named).
+const IGNORE_MARKERS: [&str; 3] = ["COLCON_IGNORE", "AMENT_IGNORE", "CMakeCache.txt"];
+
+/// True for an `.idl` `rosidl_adapter` generated from a native file.
+fn is_adapter_generated_idl(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|c| {
+        c.trim_start()
+            .starts_with("// generated from rosidl_adapter")
+    })
+}
+
+/// Every interface-kind directory under `pkg_dir` that holds at least one
+/// interface file (native or `.idl`), sorted. The SET of directories the
+/// definitions live in — for a reader that fingerprints or watches whole
+/// folders rather than single definitions.
+pub fn interface_dirs(pkg_dir: &Path) -> io::Result<Vec<(InterfaceKind, PathBuf)>> {
+    let mut out = Vec::new();
+    let mut visited = BTreeSet::new();
+    walk(pkg_dir, true, &mut visited, &mut out)?;
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    Ok(out)
+}
+
+fn walk(
+    dir: &Path,
+    is_root: bool,
+    visited: &mut BTreeSet<PathBuf>,
+    out: &mut Vec<(InterfaceKind, PathBuf)>,
+) -> io::Result<()> {
+    // Canonical, so a symlinked directory (colcon --symlink-install) is
+    // followed once and a symlink cycle ends.
+    let Ok(canon) = dir.canonicalize() else {
+        return Ok(());
+    };
+    if !visited.insert(canon) {
+        return Ok(());
+    }
+    if !is_root
+        && (dir.join("package.xml").is_file()
+            || IGNORE_MARKERS.iter().any(|m| dir.join(m).exists()))
+    {
+        return Ok(());
+    }
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        // The root must be readable when it exists; a subfolder that vanished
+        // or is unreadable holds nothing we could generate from.
+        Err(e) if is_root && e.kind() != io::ErrorKind::NotFound => return Err(e),
+        Err(_) => return Ok(()),
+    };
+    let kind = if is_root {
+        None
+    } else {
+        dir.file_name().and_then(InterfaceKind::from_dir_name)
+    };
+    let mut holds_interface = false;
+    let mut subdirs = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        // `metadata` follows symlinks: a linked file or folder counts as one.
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with('.') || SKIPPED_DIRS.contains(&name.as_ref()) {
+                continue;
+            }
+            subdirs.push(path);
+        } else if let Some(kind) = kind
+            && meta.is_file()
+            && format_of(&path, kind).is_some()
+        {
+            holds_interface = true;
+        }
+    }
+    if let Some(kind) = kind
+        && holds_interface
+    {
+        out.push((kind, dir.to_path_buf()));
+    }
+    subdirs.sort();
+    for sub in subdirs {
+        walk(&sub, false, visited, out)?;
+    }
+    Ok(())
+}
+
+/// The format of `path` as a `kind` definition, or `None` if it is not one.
+fn format_of(path: &Path, kind: InterfaceKind) -> Option<InterfaceFormat> {
+    let ext = path.extension()?;
+    if ext == kind.dir_name() {
+        Some(InterfaceFormat::Native)
+    } else if ext == "idl" {
+        Some(InterfaceFormat::Idl)
+    } else {
+        None
+    }
+}
+
+/// Every interface definition in the package at `pkg_dir`, sorted by
+/// (kind, format, name). Errors when one name is defined twice for one kind
+/// and format, naming both files.
+pub fn interface_files(pkg_dir: &Path) -> io::Result<Vec<InterfaceFile>> {
+    let mut found: BTreeMap<(InterfaceKind, InterfaceFormat, String), PathBuf> = BTreeMap::new();
+    for (kind, dir) in interface_dirs(pkg_dir)? {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.is_file())
+            .collect();
+        files.sort();
+        for path in files {
+            let Some(format) = format_of(&path, kind) else {
+                continue;
+            };
+            if format == InterfaceFormat::Idl && is_adapter_generated_idl(&path) {
+                continue;
+            }
+            let Some(name) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+                continue;
+            };
+            let key = (kind, format, name);
+            if let Some(first) = found.get(&key) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "interface `{}/{}` is defined twice in {}: {} and {} \
+                         (rosidl names a type by its folder kind and file stem, \
+                         so a group folder does not make the names distinct)",
+                        kind.dir_name(),
+                        key.2,
+                        pkg_dir.display(),
+                        first.display(),
+                        path.display()
+                    ),
+                ));
+            }
+            found.insert(key, path);
+        }
+    }
+    Ok(found
+        .into_iter()
+        .map(|((kind, format, name), path)| InterfaceFile {
+            kind,
+            format,
+            name,
+            path,
+        })
+        .collect())
+}
+
+/// True iff the package at `pkg_dir` holds at least one interface definition
+/// — the one "is this an interface package by its files" probe.
+pub fn has_interface_files(pkg_dir: &Path) -> bool {
+    interface_dirs(pkg_dir).is_ok_and(|d| !d.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn write(p: &Path, body: &str) {
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, body).unwrap();
+    }
+
+    #[test]
+    fn a_flat_package_reads_as_before() {
+        let d = tempfile::tempdir().unwrap();
+        write(&d.path().join("msg/Point.msg"), "float64 x\n");
+        write(&d.path().join("srv/Get.srv"), "---\n");
+        write(&d.path().join("action/Go.action"), "---\n---\n");
+        let names: Vec<_> = interface_files(d.path())
+            .unwrap()
+            .into_iter()
+            .map(|f| (f.kind, f.name))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                (InterfaceKind::Msg, "Point".to_string()),
+                (InterfaceKind::Srv, "Get".to_string()),
+                (InterfaceKind::Action, "Go".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_group_folder_is_read_and_the_real_path_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let foo = d.path().join("system/msg/Foo.msg");
+        write(&foo, "uint8 state\n");
+        write(&d.path().join("operation/srv/Bar.srv"), "---\n");
+        let files = interface_files(d.path()).unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].kind, InterfaceKind::Msg);
+        assert_eq!(files[0].name, "Foo");
+        assert_eq!(files[0].path, foo);
+        assert_eq!(files[1].kind, InterfaceKind::Srv);
+        assert!(has_interface_files(d.path()));
+    }
+
+    #[test]
+    fn the_kind_comes_from_the_immediate_parent_only() {
+        let d = tempfile::tempdir().unwrap();
+        // A `.msg` under `msg/versioned/` is not in a `msg` folder.
+        write(&d.path().join("msg/versioned/Old.msg"), "uint8 a\n");
+        // A Rust node's `src/msg/` module is not an interface folder.
+        write(&d.path().join("src/msg/mod.rs"), "\n");
+        assert!(interface_files(d.path()).unwrap().is_empty());
+        assert!(!has_interface_files(d.path()));
+    }
+
+    #[test]
+    fn a_name_defined_twice_is_refused_naming_both() {
+        let d = tempfile::tempdir().unwrap();
+        write(&d.path().join("a/msg/Foo.msg"), "uint8 a\n");
+        write(&d.path().join("b/msg/Foo.msg"), "uint8 b\n");
+        let err = interface_files(d.path()).unwrap_err().to_string();
+        assert!(err.contains("a/msg/Foo.msg"), "{err}");
+        assert!(err.contains("b/msg/Foo.msg"), "{err}");
+    }
+
+    #[test]
+    fn nested_packages_build_output_and_hidden_dirs_are_not_entered() {
+        let d = tempfile::tempdir().unwrap();
+        write(&d.path().join("msg/Foo.msg"), "uint8 a\n");
+        write(&d.path().join("inner/package.xml"), "<package/>");
+        write(&d.path().join("inner/msg/Foo.msg"), "uint8 b\n");
+        for skipped in ["build", "install", "log", "target", ".git", "ign", "b"] {
+            write(&d.path().join(skipped).join("msg/Foo.msg"), "uint8 c\n");
+        }
+        write(&d.path().join("ign/COLCON_IGNORE"), "");
+        write(&d.path().join("b/CMakeCache.txt"), "");
+        let files = interface_files(d.path()).unwrap();
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(files[0].path, d.path().join("msg/Foo.msg"));
+    }
+
+    #[test]
+    fn an_adapter_generated_idl_is_not_a_definition() {
+        let d = tempfile::tempdir().unwrap();
+        write(&d.path().join("msg/Foo.msg"), "uint8 a\n");
+        write(
+            &d.path().join("msg/Foo.idl"),
+            "// generated from rosidl_adapter/resource/msg.idl.em\n",
+        );
+        write(&d.path().join("msg/Bar.idl"), "module x {};\n");
+        let files = interface_files(d.path()).unwrap();
+        let got: Vec<_> = files.iter().map(|f| (f.format, f.name.as_str())).collect();
+        assert_eq!(
+            got,
+            vec![
+                (InterfaceFormat::Native, "Foo"),
+                (InterfaceFormat::Idl, "Bar")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_missing_package_dir_holds_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(interface_files(&d.path().join("nope")).unwrap().is_empty());
+    }
+}

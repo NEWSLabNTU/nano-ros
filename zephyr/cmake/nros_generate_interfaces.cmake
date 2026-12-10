@@ -6,6 +6,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosRustToolchain.cmake")  # i
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosBoardFacts.cmake")
 # Issue 1547 — the one edition resolver, at FILE scope for the same reason.
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosRosEdition.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosInterfaceFiles.cmake")  # #6218
 
 nros_generate_interfaces (Zephyr)
 ---------------------------------
@@ -207,20 +208,17 @@ function(nros_generate_interfaces target)
     # a sibling file. Unlike the vendored ThreadX/Cyclone source globs, these
     # name USER content that changes with no submodule bump to reconfigure
     # behind it.
-    # Auto-discover from local directories
-    file(GLOB _local_msg CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/msg/*.msg")
-    file(GLOB _local_srv CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/srv/*.srv")
-    file(GLOB _local_action CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/action/*.action")
-    list(APPEND _interface_files ${_local_msg} ${_local_srv} ${_local_action})
+    # Auto-discover from local directories — grouped (`system/msg/`) or not
+    # (#6218, the helper globs with CONFIGURE_DEPENDS).
+    _nros_package_interface_files("${CMAKE_CURRENT_SOURCE_DIR}" _local_files)
+    list(APPEND _interface_files ${_local_files})
 
     # Fall back to ament index
     if(NOT _interface_files AND DEFINED ENV{AMENT_PREFIX_PATH})
       string(REPLACE ":" ";" _ament_paths "$ENV{AMENT_PREFIX_PATH}")
       foreach(_prefix ${_ament_paths})
-        file(GLOB _ament_msg CONFIGURE_DEPENDS "${_prefix}/share/${target}/msg/*.msg")
-        file(GLOB _ament_srv CONFIGURE_DEPENDS "${_prefix}/share/${target}/srv/*.srv")
-        file(GLOB _ament_action CONFIGURE_DEPENDS "${_prefix}/share/${target}/action/*.action")
-        list(APPEND _interface_files ${_ament_msg} ${_ament_srv} ${_ament_action})
+        _nros_package_interface_files("${_prefix}/share/${target}" _ament_files)
+        list(APPEND _interface_files ${_ament_files})
       endforeach()
     endif()
 
