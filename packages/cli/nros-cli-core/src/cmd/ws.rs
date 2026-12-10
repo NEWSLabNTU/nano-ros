@@ -8654,11 +8654,9 @@ fn check_freshness(
             continue;
         }
         let cargo_mt = std::fs::metadata(&cargo)?.modified()?;
-        for subdir in &["msg", "srv", "action"] {
-            let d = pkg.dir.join(subdir);
-            if !d.is_dir() {
-                continue;
-            }
+        // #6218 — every interface folder, at whatever depth the package
+        // groups them (`system/msg/`), not only `<pkg>/{msg,srv,action}`.
+        for (_, d) in rosidl_codegen::interface_files::interface_dirs(&pkg.dir)? {
             for entry in std::fs::read_dir(d)? {
                 let entry = entry?;
                 if !entry.file_type()?.is_file() {
@@ -8900,11 +8898,8 @@ fn run_status(args: StatusArgs) -> Result<()> {
             }
         };
         let mut pkg_stale = false;
-        for subdir in &["msg", "srv", "action"] {
-            let d = pkg.dir.join(subdir);
-            if !d.is_dir() {
-                continue;
-            }
+        // #6218 — the same interface folders `sync --check` reads.
+        for (_, d) in rosidl_codegen::interface_files::interface_dirs(&pkg.dir)? {
             for e in std::fs::read_dir(d)?.flatten() {
                 if e.file_type().map(|t| t.is_file()).unwrap_or(false)
                     && let Ok(mt) = e.metadata().and_then(|m| m.modified())
@@ -9010,9 +9005,7 @@ fn run_doctor(args: DoctorArgs) -> Result<()> {
         };
         // (b) msg pkg without member_of_group=rosidl_interface_packages
         let has_iface_group = body.contains("rosidl_interface_packages");
-        let has_msg_dirs = pkg.dir.join("msg").is_dir()
-            || pkg.dir.join("srv").is_dir()
-            || pkg.dir.join("action").is_dir();
+        let has_msg_dirs = rosidl_codegen::interface_files::has_interface_files(&pkg.dir);
         if has_msg_dirs && !has_iface_group {
             eprintln!(
                 "  ⚠ {}: has msg/srv/action dirs but pkg.xml lacks \
@@ -12442,6 +12435,74 @@ mod host_tick_remedy_tests {
             Some("/b/launch/bringup.system.zephyr.yaml")
         );
         assert_eq!(resolver_platform_file("SystemModel: out.yaml"), None);
+    }
+}
+
+#[cfg(test)]
+mod interface_group_folder_tests {
+    use super::*;
+
+    /// #6218 — the issue's minimal repro on the sync road: a source interface
+    /// package listing `system/msg/Foo.msg` in `rosidl_generate_interfaces`
+    /// is an interface package, and `nros sync`'s codegen emits `Foo` for it.
+    /// Before, the scan read only `<pkg>/msg/` and the crate came out empty.
+    #[test]
+    fn sync_generates_a_message_kept_in_a_group_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let pkg = t.path().join("ext/grouped_msgs");
+        std::fs::create_dir_all(pkg.join("system/msg")).unwrap();
+        std::fs::write(
+            pkg.join("package.xml"),
+            "<?xml version=\"1.0\"?>\n<package format=\"3\">\n  <name>grouped_msgs</name>\n  \
+             <version>1.0.0</version>\n  \
+             <member_of_group>rosidl_interface_packages</member_of_group>\n</package>\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pkg.join("CMakeLists.txt"),
+            "rosidl_generate_interfaces(${PROJECT_NAME} system/msg/Foo.msg)\n",
+        )
+        .unwrap();
+        std::fs::write(pkg.join("system/msg/Foo.msg"), "uint8 state\n").unwrap();
+
+        let ws_pkg = ws_pkg_at(&pkg).unwrap().expect("a package");
+        assert!(ws_pkg.is_msg_pkg);
+        let out = t.path().join("generated");
+        let scan = vec![ws_pkg.clone()];
+        codegen_workspace_pkg(&ws_pkg, &scan, None, &out, RosEdition::Humble, false).unwrap();
+
+        let crate_root = out.join("grouped_msgs");
+        let foo = crate_root.join("src/msg/foo.rs");
+        assert!(foo.is_file(), "no {}", foo.display());
+        let module = std::fs::read_to_string(crate_root.join("src/msg/mod.rs")).unwrap();
+        assert!(
+            module.contains("Foo"),
+            "src/msg/mod.rs names no Foo:\n{module}"
+        );
+    }
+
+    /// The same package on the freshness walk: an edit to the grouped file
+    /// reads as stale.
+    #[test]
+    fn a_group_folder_file_is_a_freshness_input() {
+        let t = tempfile::tempdir().unwrap();
+        let pkg = t.path().join("src/grouped_msgs");
+        std::fs::create_dir_all(pkg.join("system/msg")).unwrap();
+        std::fs::write(
+            pkg.join("package.xml"),
+            "<package format=\"3\"><name>grouped_msgs</name></package>",
+        )
+        .unwrap();
+        let build = t.path().join("generated");
+        std::fs::create_dir_all(build.join("grouped_msgs")).unwrap();
+        std::fs::write(build.join("grouped_msgs/Cargo.toml"), "").unwrap();
+        // Written after the crate, so newer than it.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(pkg.join("system/msg/Foo.msg"), "uint8 state\n").unwrap();
+        let scan = vec![ws_pkg_at(&pkg).unwrap().unwrap()];
+        let err = check_freshness(t.path(), &build, &scan, &["grouped_msgs".to_string()])
+            .expect_err("the grouped file is newer than the crate");
+        assert!(format!("{err:#}").contains("stale"), "{err:#}");
     }
 }
 

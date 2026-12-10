@@ -40,6 +40,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/../NanoRosPackageXml.cmake")
 # Issue 2278 — the bundled-interfaces opt-in and refusal. Included here, ahead
 # of the stub emission below, because the generators are loaded later.
 include("${CMAKE_CURRENT_LIST_DIR}/../NanoRosBundledInterfaces.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../NanoRosInterfaceFiles.cmake")  # #6218
 
 # --- workspace-pkg Find-stub emission ----------------------------------------
 #
@@ -175,14 +176,14 @@ function(_nros_emit_workspace_find_stubs)
             endif()
             string(REGEX REPLACE ".*<name>[ \t\r\n]*([A-Za-z0-9_-]+)[ \t\r\n]*</name>.*" "\\1" _pname "${_pxbody}")
             # Heuristic: emit a stub iff the pkg looks like a msg pkg —
-            # member_of_group=rosidl_interface_packages OR has msg/srv/action
-            # dirs. Non-msg pkgs (consumer apps) DON'T get a stub; find_package
+            # member_of_group=rosidl_interface_packages OR holds a definition in
+            # any msg/srv/action folder, grouped or not (#6218). Non-msg pkgs (consumer apps) DON'T get a stub; find_package
             # for them goes through cmake's normal resolution.
             set(_is_msg_pkg FALSE)
             if(_pxbody MATCHES "<member_of_group>[ \t\r\n]*rosidl_interface_packages[ \t\r\n]*</member_of_group>")
                 set(_is_msg_pkg TRUE)
-            elseif(IS_DIRECTORY "${_pxdir}/msg" OR IS_DIRECTORY "${_pxdir}/srv" OR IS_DIRECTORY "${_pxdir}/action")
-                set(_is_msg_pkg TRUE)
+            else()
+                _nros_dir_has_interfaces("${_pxdir}" _is_msg_pkg)
             endif()
             if(NOT _is_msg_pkg)
                 if(_pxbody MATCHES "<buildtool_depend>[ \t\r\n]*ament_cmake")
@@ -220,6 +221,10 @@ function(_nros_emit_ament_find_stubs)
     foreach(_prefix IN LISTS _ament_paths)
         file(GLOB _shares LIST_DIRECTORIES true "${_prefix}/share/*")
         foreach(_share IN LISTS _shares)
+            # An INSTALLED share dir is flat (`share/<pkg>/msg/`) whatever group
+            # folders its source used, so the three-folder probe is the whole
+            # rule here; the recursive helper (#6218) would re-glob every
+            # share dir of the install on every build.
             if(NOT IS_DIRECTORY "${_share}/msg" AND NOT IS_DIRECTORY "${_share}/srv"
                AND NOT IS_DIRECTORY "${_share}/action")
                 continue()
@@ -307,7 +312,8 @@ function(_nros_find_msg_package_root pkg out_var)
             # AMENT install layout may also drop the IDLs directly in
             # `<prefix>/share/<pkg>/{msg,srv,action}/` without a package.xml
             # (some installers strip it). Synthesize the candidate dir so
-            # the caller can still glob IDLs out of it.
+            # the caller can still glob IDLs out of it. Installed, so flat
+            # (#6218 concerns source packages only).
             if(EXISTS "${_share_root}/msg" OR EXISTS "${_share_root}/srv" OR EXISTS "${_share_root}/action")
                 set(${out_var} "${_share_root}" PARENT_SCOPE)
                 return()
@@ -482,14 +488,12 @@ function(_nros_find_ros_msg_package pkg)
         return()
     endif()
 
-    # Glob IDLs out of the resolved root. Standard ROS layout:
-    # <root>/{msg,srv,action}/*.{msg,srv,action}.
+    # Every definition in the resolved root: `<root>/msg/*.msg`, or a source
+    # package's group folders (`<root>/system/msg/*.msg`, #6218).
     # phase-363 W2 — same rule as `nros_generate_interfaces()`: a new .msg in a
-    # resolved package must force the reconfigure that regenerates for it.
-    file(GLOB _msgs CONFIGURE_DEPENDS "${_pkg_root}/msg/*.msg")
-    file(GLOB _srvs CONFIGURE_DEPENDS "${_pkg_root}/srv/*.srv")
-    file(GLOB _acts CONFIGURE_DEPENDS "${_pkg_root}/action/*.action")
-    set(_ifaces ${_msgs} ${_srvs} ${_acts})
+    # resolved package must force the reconfigure that regenerates for it
+    # (the helper globs with CONFIGURE_DEPENDS).
+    _nros_package_interface_files("${_pkg_root}" _ifaces)
 
     if(NOT _ifaces)
         # No IDLs — pkg exists but is meta-only (e.g. `rcl_interfaces` umbrella).

@@ -1039,9 +1039,12 @@ fn filter_interface_packages(
 
     for pkg_name in packages {
         if let Some(package) = index.find_package(pkg_name) {
-            let has_msg = package.share_dir.join("msg").exists();
-            let has_srv = package.share_dir.join("srv").exists();
-            let has_action = package.share_dir.join("action").exists();
+            // #6218 — counted from the files the package really holds, at
+            // whatever depth it groups them, not from three fixed folders.
+            let i = &package.interfaces;
+            let has_msg = !i.messages.is_empty() || !i.idl_messages.is_empty();
+            let has_srv = !i.services.is_empty() || !i.idl_services.is_empty();
+            let has_action = !i.actions.is_empty() || !i.idl_actions.is_empty();
 
             if has_msg || has_srv || has_action {
                 interface_packages.push((pkg_name.clone(), package.clone()));
@@ -1586,25 +1589,10 @@ pub fn generate_c_from_package_xml(config: GenerateCStandaloneConfig) -> Result<
             continue;
         }
 
-        // Collect interface files from the package's share directory
-        let mut interface_files = Vec::new();
-        for subdir in &["msg", "srv", "action"] {
-            let dir = package.share_dir.join(subdir);
-            if dir.exists() {
-                let mut entries: Vec<_> = std::fs::read_dir(&dir)?
-                    .filter_map(|e| e.ok())
-                    .map(|e| e.path())
-                    .filter(|p| {
-                        p.extension()
-                            .and_then(|e| e.to_str())
-                            .map(|e| e == "msg" || e == "srv" || e == "action")
-                            .unwrap_or(false)
-                    })
-                    .collect();
-                entries.sort();
-                interface_files.extend(entries);
-            }
-        }
+        // Collect interface files from the package's share directory — the
+        // one collector, so a grouped source package (#6218) and the derived
+        // `srv/*_Request.msg` siblings read the same on both C paths.
+        let interface_files = collect_interface_files(&package.share_dir)?;
 
         if interface_files.is_empty() {
             continue;
@@ -1944,23 +1932,13 @@ pub struct ResolvedPackage {
 pub fn collect_interface_files(share_dir: &Path) -> Result<Vec<PathBuf>> {
     const DERIVED_SUFFIXES: [&str; 3] = ["_Request", "_Response", "_Event"];
 
-    let mut files = Vec::new();
-    for subdir in &["msg", "srv", "action"] {
-        let dir = share_dir.join(subdir);
-        if dir.exists() {
-            let mut entries: Vec<_> = std::fs::read_dir(&dir)?
-                .filter_map(|e| e.ok())
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.extension()
-                        .and_then(|e| e.to_str())
-                        .is_some_and(|e| e == "msg" || e == "srv" || e == "action")
-                })
-                .collect();
-            entries.sort();
-            files.extend(entries);
-        }
-    }
+    // #6218 — every native definition wherever the package keeps it
+    // (`msg/Foo.msg` or `system/msg/Foo.msg`), kind by folder, sorted.
+    let mut files: Vec<PathBuf> = rosidl_codegen::interface_files::interface_files(share_dir)?
+        .into_iter()
+        .filter(|f| f.format == rosidl_codegen::interface_files::InterfaceFormat::Native)
+        .map(|f| f.path)
+        .collect();
 
     let srv_stems: HashSet<String> = files
         .iter()

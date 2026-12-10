@@ -12,6 +12,8 @@ pub mod filters;
 pub mod fingerprint;
 pub mod generator;
 pub mod idl_generator;
+/// #6218 — where a package keeps its interface files: one rule, every road.
+pub mod interface_files;
 /// phase-304 W1 (RFC-0056) — REP-2011 RIHS01 type-hash engine. Relocated to the
 /// `rosidl-resolve` crate (RFC-0068 Stage 1 / phase-335 W1.a); re-exported here
 /// so `rosidl_codegen::rihs::…` paths (incl. rosidl-bindgen's) are unchanged.
