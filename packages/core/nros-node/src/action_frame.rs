@@ -194,14 +194,14 @@ fn splice_in_place(frame: &mut [u8], fields_at: usize) -> Option<&[u8]> {
     Some(&frame[fields_at - CDR_HEADER_LEN..])
 }
 
-/// [`splice_result`] in place (see [`splice_in_place`]): overwrites the
+/// [`splice_result`] in place (see `splice_in_place`): overwrites the
 /// status and its pad, so take [`result_status`] first.
 pub fn splice_result_in_place(reply: &mut [u8]) -> Option<&[u8]> {
     result_fields(reply)?;
     splice_in_place(reply, RESULT_PAYLOAD_OFFSET)
 }
 
-/// [`splice_feedback`] in place (see [`splice_in_place`]): overwrites the
+/// [`splice_feedback`] in place (see `splice_in_place`): overwrites the
 /// end of the goal id, so take [`feedback_goal_id`] first.
 pub fn splice_feedback_in_place(msg: &mut [u8]) -> Option<&[u8]> {
     feedback_fields(msg)?;
