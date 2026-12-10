@@ -3,7 +3,9 @@
 //! by the rule id.
 
 mod fixtures;
+mod generators;
 mod golden;
+mod props;
 mod s1_rules;
 mod s2_rules;
 mod spec;
