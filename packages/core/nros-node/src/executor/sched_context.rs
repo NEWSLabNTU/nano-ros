@@ -289,6 +289,12 @@ pub struct SchedContext {
 /// transition is non-breaking.
 pub struct AtomicSporadicState {
     pub budget_remaining_us: portable_atomic::AtomicU32,
+    // #5786.
+    /// Run time charged beyond the remaining budget, still owed.
+    /// Each refill repays it before it restores any budget, so an overrun
+    /// costs later periods instead of being forgotten; see
+    /// [`SporadicState::debt_us`] for why the long-run share then holds.
+    pub debt_us: portable_atomic::AtomicU32,
     /// Wraps every ~50 days at ms resolution; saturates per
     /// `tick`'s monotonic-clock contract. portable-atomic provides
     /// AtomicU32 even on RISC-V `riscv32imc` / Cortex-M0+ that lack
@@ -337,6 +343,7 @@ impl AtomicSporadicState {
     pub const fn new(budget_us: u32, period_us: u32) -> Self {
         Self {
             budget_remaining_us: portable_atomic::AtomicU32::new(budget_us),
+            debt_us: portable_atomic::AtomicU32::new(0),
             last_refill_ms: portable_atomic::AtomicU32::new(0),
             budget_capacity_us: budget_us,
             period_us,
@@ -392,8 +399,9 @@ impl AtomicSporadicState {
             > 0
     }
 
-    /// Saturating subtract — used by spin_once after dispatching a
-    /// callback bound to this SC.
+    // #5786.
+    /// Charge a dispatch's measured run time: from the remaining budget
+    /// first, and whatever exceeds it as debt.
     pub fn consume(&self, us: u32) {
         let mut cur = self
             .budget_remaining_us
@@ -406,16 +414,56 @@ impl AtomicSporadicState {
                 portable_atomic::Ordering::Release,
                 portable_atomic::Ordering::Acquire,
             ) {
-                Ok(_) => return,
+                Ok(_) => {
+                    let over = us.saturating_sub(cur);
+                    if over > 0 {
+                        let mut d = self.debt_us.load(portable_atomic::Ordering::Acquire);
+                        loop {
+                            match self.debt_us.compare_exchange_weak(
+                                d,
+                                d.saturating_add(over),
+                                portable_atomic::Ordering::Release,
+                                portable_atomic::Ordering::Acquire,
+                            ) {
+                                Ok(_) => break,
+                                Err(observed) => d = observed,
+                            }
+                        }
+                    }
+                    return;
+                }
                 Err(observed) => cur = observed,
+            }
+        }
+    }
+
+    /// One period's refill: repay debt first, then restore what is left of
+    /// the capacity. Called once per period by the refill timer.
+    pub fn refill_one_period(&self) {
+        let cap = self.budget_capacity_us;
+        let mut d = self.debt_us.load(portable_atomic::Ordering::Acquire);
+        loop {
+            let repaid = d.min(cap);
+            match self.debt_us.compare_exchange_weak(
+                d,
+                d - repaid,
+                portable_atomic::Ordering::Release,
+                portable_atomic::Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    self.budget_remaining_us
+                        .store(cap - repaid, portable_atomic::Ordering::Release);
+                    return;
+                }
+                Err(observed) => d = observed,
             }
         }
     }
 }
 
 /// C-callable refill thunk that `PlatformTimer::create_periodic`
-/// invokes from the platform's timer context. Single atomic store —
-/// safe in any thread / ISR context.
+/// invokes from the platform's timer context, once per period. Lock-free
+/// atomics only, so safe in any thread or ISR context.
 ///
 /// # Safety
 /// `user_data` must point at a live `AtomicSporadicState`; the caller
@@ -425,9 +473,7 @@ pub extern "C" fn atomic_sporadic_refill_thunk(user_data: *mut core::ffi::c_void
         return;
     }
     let state = unsafe { &*(user_data as *const AtomicSporadicState) };
-    state
-        .budget_remaining_us
-        .store(state.budget_capacity_us, portable_atomic::Ordering::Release);
+    state.refill_one_period();
 }
 
 /// User-space sporadic-server runtime state.
@@ -446,6 +492,20 @@ pub extern "C" fn atomic_sporadic_refill_thunk(user_data: *mut core::ffi::c_void
 #[derive(Debug, Clone, Copy)]
 pub struct SporadicState {
     pub budget_remaining_us: u32,
+    // #5786.
+    /// Run time charged beyond the remaining budget, still owed.
+    ///
+    /// A cooperative server cannot stop a callback mid-run, so one dispatch
+    /// can cost more than the budget left. That excess used to vanish: the
+    /// charge saturated at 0 and the next refill restored the full capacity,
+    /// so a callback of 80 ms against 2 ms per 10 ms ran on every release
+    /// (measured at about 80 % of the CPU against a declared 20 %). Now the
+    /// excess is debt, and every refill repays debt before it restores
+    /// budget. Over any run of k periods the SC therefore consumes at most
+    /// k times its capacity plus one callback's run time: a dispatch starts
+    /// only while budget remains, so the total can pass the credit only by
+    /// the one callback that crossed it.
+    pub debt_us: u32,
     pub budget_capacity_us: u32,
     pub period_us: u32,
     pub last_refill_ms: u64,
@@ -488,6 +548,7 @@ impl SporadicState {
     pub const fn new(budget_us: u32, period_us: u32) -> Self {
         Self {
             budget_remaining_us: budget_us,
+            debt_us: 0,
             budget_capacity_us: budget_us,
             period_us,
             last_refill_ms: 0,
@@ -515,10 +576,23 @@ impl SporadicState {
     /// standing in for per-callback measurement. That measurement now exists
     /// and runs on every flavour, so consumption belongs to
     /// [`Self::consume`], called with what the callback actually cost.
+    ///
+    /// A refill credits one capacity for EVERY period boundary passed since
+    /// the last one, repays debt from that credit first, and restores at
+    /// most one capacity of budget. Crediting each elapsed period
+    /// keeps the repayment in step with real time when spins are sparse.
+    // #5786: credit every elapsed period, repay debt first.
     pub fn refill(&mut self, now_ms: u64) -> bool {
-        // Refill at period boundaries — coarse but correct.
-        if now_ms.saturating_sub(self.last_refill_ms) >= self.period_us as u64 / 1000 {
-            self.budget_remaining_us = self.budget_capacity_us;
+        let period_ms = self.period_us as u64 / 1000;
+        let elapsed = now_ms.saturating_sub(self.last_refill_ms);
+        // Refill at period boundaries — coarse but correct. A period under
+        // 1 ms refills on every call, as it always has.
+        if elapsed >= period_ms {
+            let periods = elapsed.checked_div(period_ms).unwrap_or(1);
+            let credit = (self.budget_capacity_us as u64).saturating_mul(periods);
+            let repaid = credit.min(self.debt_us as u64);
+            self.debt_us -= repaid as u32;
+            self.budget_remaining_us = (credit - repaid).min(self.budget_capacity_us as u64) as u32;
             self.last_refill_ms = now_ms;
         }
         self.budget_remaining_us > 0
@@ -532,6 +606,10 @@ impl SporadicState {
     /// this crate's own tests, nothing does. Every shipped image runs THIS
     /// path, so it is the one that has to be right.
     pub fn consume(&mut self, us: u32) {
+        // What the remaining budget cannot cover is owed, not forgiven (#5786).
+        self.debt_us = self
+            .debt_us
+            .saturating_add(us.saturating_sub(self.budget_remaining_us));
         self.budget_remaining_us = self.budget_remaining_us.saturating_sub(us);
         self.consecutive_budget_skips = 0;
         self.window_dispatches = self.window_dispatches.saturating_add(1);
@@ -973,5 +1051,91 @@ mod exec_high_water_tests {
             0
         );
         assert_eq!(st.overrun_count.load(portable_atomic::Ordering::Relaxed), 0);
+    }
+}
+
+/// #5786: an overrun is owed, not forgiven, so the long-run share holds.
+#[cfg(test)]
+mod budget_debt_tests {
+    use super::*;
+
+    /// The measured case: 80 ms per dispatch against 2 ms per 10 ms. Before
+    /// the fix it ran on every period (about 80 % of the CPU). Over 1000
+    /// periods its consumption must stay within the credit plus one callback.
+    #[test]
+    fn overrunning_callback_is_held_to_its_declared_share() {
+        let (budget, period_ms, cost) = (2_000u32, 10u64, 80_000u32);
+        let mut st = SporadicState::new(budget, (period_ms * 1000) as u32);
+        let periods = 1000u64;
+        let mut consumed = 0u64;
+        for k in 0..periods {
+            if st.refill(k * period_ms) {
+                st.consume(cost);
+                consumed += cost as u64;
+            }
+        }
+        let credit = budget as u64 * periods;
+        assert!(
+            consumed <= credit + cost as u64,
+            "consumed {consumed} us against a credit of {credit} us plus one callback"
+        );
+        // And it still runs: the share is held, not starved.
+        assert!(
+            consumed >= credit - cost as u64,
+            "consumed only {consumed} us"
+        );
+    }
+
+    #[test]
+    fn overrun_becomes_debt_and_refills_repay_it_first() {
+        let mut st = SporadicState::new(2_000, 10_000);
+        st.consume(8_000);
+        assert_eq!((st.budget_remaining_us, st.debt_us), (0, 6_000));
+        assert!(!st.refill(10));
+        assert_eq!(st.debt_us, 4_000);
+        assert!(!st.refill(20));
+        assert!(!st.refill(30));
+        assert_eq!(st.debt_us, 0);
+        assert!(st.refill(40));
+        assert_eq!(st.budget_remaining_us, 2_000);
+    }
+
+    /// Sparse spins: a refill credits every period boundary passed, so the
+    /// debt is repaid in step with real time, and budget never exceeds one
+    /// capacity.
+    #[test]
+    fn a_late_refill_credits_every_elapsed_period() {
+        let mut st = SporadicState::new(2_000, 10_000);
+        st.consume(8_000);
+        assert!(st.refill(40));
+        assert_eq!((st.budget_remaining_us, st.debt_us), (2_000, 0));
+        assert!(st.refill(1_000));
+        assert_eq!(st.budget_remaining_us, 2_000);
+    }
+
+    #[test]
+    fn a_dispatch_within_budget_owes_nothing() {
+        let mut st = SporadicState::new(2_000, 10_000);
+        st.consume(1_500);
+        assert_eq!((st.budget_remaining_us, st.debt_us), (500, 0));
+        assert!(st.refill(10));
+        assert_eq!(st.budget_remaining_us, 2_000);
+    }
+
+    #[test]
+    fn atomic_state_carries_the_same_debt() {
+        use portable_atomic::Ordering::Acquire;
+        let st = AtomicSporadicState::new(2_000, 10_000);
+        st.consume(8_000);
+        assert_eq!(st.budget_remaining_us.load(Acquire), 0);
+        assert_eq!(st.debt_us.load(Acquire), 6_000);
+        for owed in [4_000, 2_000, 0] {
+            atomic_sporadic_refill_thunk(&st as *const _ as *mut core::ffi::c_void);
+            assert_eq!(st.debt_us.load(Acquire), owed);
+            assert!(!st.has_budget());
+        }
+        atomic_sporadic_refill_thunk(&st as *const _ as *mut core::ffi::c_void);
+        assert!(st.has_budget());
+        assert_eq!(st.budget_remaining_us.load(Acquire), 2_000);
     }
 }
