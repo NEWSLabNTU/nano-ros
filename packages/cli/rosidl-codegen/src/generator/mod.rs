@@ -1415,6 +1415,57 @@ mod tests {
         assert!(!pkg.ffi.combined().contains("[u8; 256]"));
     }
 
+    /// #6209 — a nested message whose own capped bound exceeds the old 512 B
+    /// per-nested estimate. `SERIALIZED_SIZE_MAX` (and the FFI publish buffer,
+    /// which serializes into a stack array of that size) must hold the largest
+    /// encoding; with the estimate a full `Inner` failed to serialize.
+    #[test]
+    fn test_cpp_size_max_covers_a_capped_nested_message() {
+        let inner = parse_message("string text\n").unwrap();
+        let outer = parse_message("Inner inner\n").unwrap();
+        let resolver = crate::config::CapacityResolver::from_toml_str(
+            r#"
+            [fields]
+            "my_msgs/Inner.text" = 2000
+            "#,
+        )
+        .unwrap();
+        let lookup = |name: &str| -> Option<rosidl_parser::Message> {
+            matches!(name, "my_msgs/Inner" | "my_msgs/msg/Inner").then(|| inner.clone())
+        };
+        let pkg = generate_cpp_message_package_with_lookup(
+            "my_msgs", "Outer", &outer, "h", &resolver, &lookup,
+        )
+        .unwrap();
+        let num = |key: &str| -> usize {
+            let line = pkg
+                .header
+                .lines()
+                .find(|l| l.contains(key))
+                .unwrap_or_else(|| panic!("no {key}:\n{}", pkg.header));
+            line.rsplit('=')
+                .next()
+                .unwrap()
+                .trim()
+                .trim_end_matches(';')
+                .parse()
+                .unwrap()
+        };
+        let rx = num("size_t RX_MAX_SERIALIZED_SIZE =");
+        let size_max = num("size_t SERIALIZED_SIZE_MAX =");
+        // The capped string alone is 2000 bytes: the derived bound sees it.
+        assert!(rx > 2000, "derived rx bound {rx}");
+        assert!(
+            size_max >= rx,
+            "SERIALIZED_SIZE_MAX {size_max} < derived rx {rx}"
+        );
+        assert!(
+            pkg.ffi.combined().contains(&format!("[0u8; {size_max}]")),
+            "FFI publish buffer is not SERIALIZED_SIZE_MAX:\n{}",
+            pkg.ffi.combined()
+        );
+    }
+
     #[test]
     fn test_cpp_heap_string() {
         // RFC-0033 mode = "heap" on a string → rclcpp::HeapString + nros_cpp_heap_str_t FFI repr.

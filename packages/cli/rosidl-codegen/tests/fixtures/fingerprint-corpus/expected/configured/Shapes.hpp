@@ -98,13 +98,14 @@ struct Shapes {
     // Type metadata
     static constexpr const char* TYPE_NAME = "fingerprint-corpus::msg::dds_::Shapes_";
     static constexpr const char* TYPE_HASH = "h";
-    /// ESTIMATE, not a bound — `rosidl_codegen::types::compute_serialized_size_max`
-    /// charges a flat 512 bytes per nested message and a flat default capacity
-    /// per string, and always returns a value, so it can never say "unbounded"
-    /// and can be SMALLER than the real bound (issue 0964). Kept because
-    /// `Subscription<M>`, `Client<Svc>` and the action sched tasks all stack buffers
-    /// on it. Anything sizing a RECEIVE buffer wants RX_MAX_SERIALIZED_SIZE
-    /// below.
+    /// Buffer size for one serialized message: never below RX_MAX_SERIALIZED_SIZE
+    /// when this type states one (#6209). Where it states none (an unbounded
+    /// member), this is the `compute_serialized_size_max` ESTIMATE — a flat 512
+    /// bytes per nested message and a default capacity per string — which can be
+    /// SMALLER than what a peer sends (issue 0964). Kept because
+    /// `Subscription<M>`, `Client<Svc>` and the action sched tasks all stack
+    /// buffers on it. Anything sizing a RECEIVE buffer wants
+    /// RX_MAX_SERIALIZED_SIZE below.
     static constexpr size_t SERIALIZED_SIZE_MAX = 18137;
 
     /// Marker: this type states DERIVED bounds, so `rclcpp::rx_size_bound<M>`
