@@ -21,7 +21,7 @@ use crate::{
     CallbackGroupDecl, CallbackGroupOverride, NodeOverride, SchedTaskDef, SchedTaskRtosSpec,
     mapper_input::mapper_input_from_model,
     priority_plan::PriorityPlan,
-    rtos_realizer::{Degradation, SchedCaps, realize_rtos, sched_caps_for},
+    rtos_realizer::{Degradation, SchedCaps, realize_rtos_ranked, sched_caps_for},
 };
 
 /// The outcome of deriving a schedule from the contract layer.
@@ -77,6 +77,12 @@ pub struct DerivedSchedule {
     /// on one that supervises a deadline it is refused before this runs
     /// ([`crate::callback_record::check_model`]).
     pub callback_records: Vec<crate::callback_record::CallbackRecord>,
+    /// u(κ) of every callback of S1's M1, in callback id order (RFC-0150
+    /// S4): `callback_records` and the `once` / `aperiodic` callbacks it
+    /// leaves out, which are background unless a ranked path runs on them.
+    /// The realizer binds each node at its least u
+    /// ([`crate::callback_rank::runtime_bound_ranks`]).
+    pub callback_ranks: Vec<crate::callback_rank::CallbackRank>,
     /// The preemption levels, one plan per
     /// core: the derived nodes banded under the image's cap, the authored
     /// sched tasks as pins. The realizer's core placement partitions the nodes
@@ -475,10 +481,19 @@ fn derive_sched_tasks_with_caps(
         Vec::new()
     };
     let ranked = chain_aware_rank(input);
-    if ranked.items.is_empty() {
+    // RFC-0150 S4: the callbacks' urgency, projected from the path ranking,
+    // and the one rank per node the runtime binds today.
+    let callback_ranks = crate::callback_rank::callback_ranks(
+        &ranked,
+        input,
+        &crate::callback_record::s1(model, wcet),
+    );
+    let node_ranks = crate::callback_rank::runtime_bound_ranks(&callback_ranks);
+    if node_ranks.is_empty() {
         return DerivedSchedule {
             degradations: unanalysable,
             callback_records,
+            callback_ranks,
             ..Default::default()
         };
     }
@@ -509,7 +524,7 @@ fn derive_sched_tasks_with_caps(
     // address plan, not read off the rank. Issue 1508 - the plan is the
     // caller's: `derive_sched_tasks_from_contracts` passes the sched task key's projection,
     // a road holding the image's `.config` passes the image's own.
-    let mut plan = realize_rtos(&ranked, input, caps, priority_plan);
+    let mut plan = realize_rtos_ranked(&node_ranks, input, caps, priority_plan);
     // RFC-0079 section 6 - a sched task that names the transport band is
     // allocated above it; nothing else crosses (issue 1967).
     let mut lift = std::collections::BTreeSet::new();
@@ -565,6 +580,7 @@ fn derive_sched_tasks_with_caps(
         above_transport,
         supervisor_priority,
         callback_records,
+        callback_ranks,
         ..Default::default()
     };
 
