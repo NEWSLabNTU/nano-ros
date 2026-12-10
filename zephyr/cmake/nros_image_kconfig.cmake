@@ -630,6 +630,9 @@ function(nros_image_kconfig_hook)
         set(NROS_BOARD_CONF_FILE "${_board_conf}" PARENT_SCOPE)
     endif()
     _nros_image_kconfig_merge_overlays("${_board_overlays}" "${_image}")
+    if(NOT _board_overlays STREQUAL "")
+        set(NROS_BOARD_DTC_OVERLAY_FILE "${_board_overlays}" PARENT_SCOPE)
+    endif()
 
     _nros_image_kconfig_named_confs(_named)
     # phase-484 W5b -- a knob assigned in a conf file this image merges is a
@@ -1415,44 +1418,44 @@ function(_nros_image_kconfig_named_confs _out)
     set(${_out} "${_abs}" PARENT_SCOPE)
 endfunction()
 
-# phase-524 W3 -- add the BOARD package's devicetree overlay (what
-# `nros dev image leaf-system` printed as `NROS_LEAF_DTC_OVERLAY`) to
-# EXTRA_DTC_OVERLAY_FILE, ahead of the caller's own extras so theirs still win.
-# EXTRA_, not DTC_OVERLAY_FILE: setting the latter would switch off Zephyr's
-# discovery of the application's own `boards/<board>.overlay`. The entries the
-# hook added last time are dropped first (`NROS_IMAGE_DTC_OVERLAYS`), so a
-# board that stops carrying one, or an image on another board, stops getting
-# it with no pristine build -- the rule the snippet merge follows (issue 2179).
+# phase-524 W3 -- the BOARD package's devicetree overlay (what
+# `nros dev image leaf-system` printed as `NROS_LEAF_DTC_OVERLAY`). #6121: it
+# goes AHEAD of the application's discovered overlays, as
+# NROS_BOARD_DTC_OVERLAY_FILE (the hook exports it; the module's `pre_dt_board`
+# step prepends it to DTC_OVERLAY_FILE, nros_board_conf_first.cmake), so the
+# application overrides its board. It used to head EXTRA_DTC_OVERLAY_FILE,
+# which dts.cmake applies AFTER the application's overlays, so the board won.
+# This drops what an earlier configure added to the cache value
+# (`NROS_IMAGE_DTC_OVERLAYS`), so an existing build dir stops applying the
+# board overlay twice, with no pristine build -- the rule the snippet merge
+# follows (issue 2179).
 function(_nros_image_kconfig_merge_overlays _mo_board _mo_image)
     set(_mo_prev "")
     if(DEFINED CACHE{NROS_IMAGE_DTC_OVERLAYS})
         set(_mo_prev "$CACHE{NROS_IMAGE_DTC_OVERLAYS}")
     endif()
-    set(_mo_user "")
-    if(DEFINED CACHE{EXTRA_DTC_OVERLAY_FILE})
-        foreach(_mo_f IN LISTS CACHE{EXTRA_DTC_OVERLAY_FILE})
-            if(NOT _mo_f IN_LIST _mo_prev)
-                list(APPEND _mo_user "${_mo_f}")
-            endif()
-        endforeach()
-    endif()
-    set(_mo_new ${_mo_board} ${_mo_user})
-    set(NROS_IMAGE_DTC_OVERLAYS "${_mo_board}" CACHE INTERNAL
-        "phase-524 W3: the board overlays the module hook added to EXTRA_DTC_OVERLAY_FILE")
-    if(_mo_prev STREQUAL "" AND _mo_board STREQUAL "")
-        return()
-    endif()
-    if(_mo_new STREQUAL "")
-        unset(EXTRA_DTC_OVERLAY_FILE CACHE)
-    else()
-        set(EXTRA_DTC_OVERLAY_FILE "${_mo_new}" CACHE STRING
-            "Extra devicetree overlays; nano-ros adds the image's board package overlay first"
-            FORCE)
+    set(NROS_IMAGE_DTC_OVERLAYS "" CACHE INTERNAL
+        "phase-524 W3: the board overlays the module hook added to EXTRA_DTC_OVERLAY_FILE (none since #6121)")
+    if(NOT _mo_prev STREQUAL "")
+        set(_mo_user "")
+        if(DEFINED CACHE{EXTRA_DTC_OVERLAY_FILE})
+            foreach(_mo_f IN LISTS CACHE{EXTRA_DTC_OVERLAY_FILE})
+                if(NOT _mo_f IN_LIST _mo_prev)
+                    list(APPEND _mo_user "${_mo_f}")
+                endif()
+            endforeach()
+        endif()
+        if(_mo_user STREQUAL "")
+            unset(EXTRA_DTC_OVERLAY_FILE CACHE)
+        else()
+            set(EXTRA_DTC_OVERLAY_FILE "${_mo_user}" CACHE STRING
+                "Extra devicetree overlays" FORCE)
+        endif()
     endif()
     if(NOT _mo_board STREQUAL "")
         message(STATUS
             "nano-ros: image `${_mo_image}` board overlay -> ${_mo_board} "
-            "(head of EXTRA_DTC_OVERLAY_FILE)")
+            "(ahead of the application's overlays)")
     endif()
 endfunction()
 

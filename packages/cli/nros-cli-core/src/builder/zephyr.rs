@@ -73,6 +73,12 @@ pub struct ZephyrOverlays {
     /// `prj.conf` and `boards/<board>.conf` override its board. As extras they
     /// merged after the application and won.
     pub board_conf_file: Vec<PathBuf>,
+    /// `-DNROS_BOARD_DTC_OVERLAY_FILE=…` — the board package's devicetree
+    /// overlay (`boards/<flat>.overlay`). The nano-ros module applies it AHEAD
+    /// of the application's own overlays, so the application overrides its
+    /// board; as an `EXTRA_DTC_OVERLAY_FILE` entry it was applied after them
+    /// and won.
+    pub board_dtc_overlay_file: Vec<PathBuf>,
     /// `-DEXTRA_DTC_OVERLAY_FILE=…` — devicetree overlays, in order.
     pub extra_dtc_overlay_file: Vec<PathBuf>,
     /// `-DFILE_SUFFIX=…` from the image's `variant`, which drives Zephyr's own
@@ -295,6 +301,12 @@ pub fn west_args(o: &ZephyrOverlays) -> Vec<String> {
         a.push(format!(
             "-DEXTRA_CONF_FILE={}",
             join_semi(&o.extra_conf_file)
+        ));
+    }
+    if !o.board_dtc_overlay_file.is_empty() {
+        a.push(format!(
+            "-DNROS_BOARD_DTC_OVERLAY_FILE={}",
+            join_semi(&o.board_dtc_overlay_file)
         ));
     }
     if !o.extra_dtc_overlay_file.is_empty() {

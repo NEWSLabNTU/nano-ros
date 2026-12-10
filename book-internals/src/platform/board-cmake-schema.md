@@ -142,9 +142,11 @@ Absolute path to the per-board DTS overlay under the board crate's
 
 - Format: absolute path. Use
   `${CMAKE_CURRENT_LIST_DIR}/boards/<hwv2-id>.overlay`.
-- Consumed by: `nano_ros_use_board()` step 6 — `list(APPEND
-  DTC_OVERLAY_FILE …)` so Zephyr layers it on top of the consumer's
-  own DTS overlay.
+- Consumed by: `nano_ros_use_board()` step 6 — added to
+  `NROS_BOARD_DTC_OVERLAY_FILE`, which the nano-ros Zephyr module applies
+  AHEAD of the consumer's own overlays (its `boards/<board>.overlay` or
+  `app.overlay`, which Zephyr still discovers), so the consumer overrides
+  the board. `nros build` and a standalone leaf pass it the same way.
 
 ## Provisioning contract (Phase 215.J)
 
