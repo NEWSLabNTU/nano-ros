@@ -52,6 +52,17 @@ int gethostname(char *name, size_t len) {
  *
  * Any other clock is refused with EINVAL, as POSIX says, rather than answered
  * with one of the two above. */
+/* #6048 -- TI Arm Clang's C library declares `clockid_t` and no clock ids.
+ * This TU is compiled for every RMW on a bare-metal image, so it must build
+ * there: such a library's callers cannot spell CLOCK_REALTIME either, and the
+ * number below only has to agree with what this file compares against. 0 is
+ * Linux's and the value a board on that library already defines by hand. */
+#if defined(CLOCK_REALTIME)
+#define NROS_COMPAT_CLOCK_REALTIME CLOCK_REALTIME
+#else
+#define NROS_COMPAT_CLOCK_REALTIME ((clockid_t) 0)
+#endif
+
 #if defined(CLOCK_MONOTONIC)
 #define NROS_COMPAT_CLOCK_MONOTONIC CLOCK_MONOTONIC
 #elif defined(__NEWLIB__)
@@ -83,7 +94,7 @@ int clock_gettime(clockid_t clock_id, struct timespec *ts) {
     }
 
     uint64_t now_ns;
-    if (clock_id == CLOCK_REALTIME) {
+    if (clock_id == NROS_COMPAT_CLOCK_REALTIME) {
         now_ns = nros_platform_time_now_ns();
 #if defined(NROS_COMPAT_CLOCK_MONOTONIC)
     } else if (clock_id == NROS_COMPAT_CLOCK_MONOTONIC) {
