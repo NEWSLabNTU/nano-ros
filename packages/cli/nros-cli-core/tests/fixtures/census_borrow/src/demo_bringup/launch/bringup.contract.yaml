@@ -1,0 +1,217 @@
+# Phase 93 -- contract_budget_sources with two supervised budgets.
+#
+#   handler.call_mrm   110 ms, measured, `supervise: { reaction: brake_now,
+#                      mechanism: timer }`: detection = tick 1 + switch
+#                      0.05; brake_now requests the emergency stop, whose
+#                      operator acts on its 30 Hz tick.
+#   planner.follow     300 ms, measured (work 250 x 1.2), `supervise: {
+#                      reaction: stop_now, mechanism: executor }`: detection
+#                      = tick 1 + the planner's longest callback (follow's
+#                      work, 300); stop_now runs on the same executor, so it
+#                      covers slowness, not a hang.
+#
+# Every overrun case fits its hazard's interval (`supervised-fit` info);
+# both budgets lower to route monitors with their reactions; stop_now is
+# measured and nothing supervises it (`measured-unsupervised`, warning).
+version: 1
+use:
+  vehicle.braking: "^1"
+  iso26262: "^1"
+
+# supervision: in bringup.system.zephyr.yaml (the board), none for posix
+
+
+capabilities:
+  hpc_alive: [/availability]
+  hpc_in_odd:
+    of: [/availability]
+    when: { field: autonomous, equals: false }
+  driver_took_over:
+    of: [/control_mode]
+    when: { field: mode, not_equals: MANUAL }
+
+hazards:
+  odd_exit:
+    integrity: ASIL_B
+    monitors: [/availability]
+    on: reported
+    when: { field: autonomous, equals: false }
+    entry_speed: 8.33 m/s
+    ftti: { duration: 30s, source: requirement }
+    leaves: engaged
+  hpc_loss:
+    integrity: ASIL_D
+    monitors: [/availability]
+    on: omission
+    entry_speed: 3.0 m/s
+    ftti: { duration: 3s, source: requirement }
+    leaves: engaged
+
+modes:
+  engaged:
+    requires: [hpc_alive, hpc_in_odd]
+    fallback: [takeover, comfortable, estop]
+  takeover:
+    requires: [hpc_alive]
+    reaction: sys.tor
+    dwell: { min: 10s, param: handler.takeover_timeout, source: requirement }
+    transitions: [{ to: manual, guard: { holds: driver_took_over } }]
+  comfortable:
+    requires: [hpc_alive]
+    reaction: sys.comfortable
+  estop:
+    requires: []
+    reaction: sys.estop
+  manual:
+    requires: []
+
+event_chains:
+  sys.tor:
+    trigger: { input: [/availability] }
+    output: [/tor_state]
+  sys.comfortable:
+    trigger: { input: [/availability] }
+    output: [/planner_cmd]
+  sys.estop:
+    trigger: { input: [/availability] }
+    output: [/estop_cmd]
+
+nodes:
+  gate:
+    pub:
+      availability: {}
+    paths:
+      report:
+        trigger: { timer: { rate: 10Hz } }
+        output: [availability]
+        max_latency: { duration: 20ms, source: analysed }
+
+  handler:
+    params:
+      takeover_timeout: { type: double }
+    sub:
+      availability:
+        qos: { lease_duration: 500ms }
+        fault_reaction: { on: [omission, reported], reaction: call_mrm }
+      control_mode: {}
+    pub:
+      tor_state: {}
+    cli:
+      comfort_operate: {}
+      estop_operate: {}
+    paths:
+      # Phase 84: the handler holds the request on its tick and reads the
+      # deadline there, so the rung below's first hop (call_mrm, 110 ms =
+      # the 100 ms tick + a 10 ms call) is where the late notice is charged
+      # (`dwell-expiry`).
+      on_timer:
+        trigger: { timer: { rate: 10Hz } }
+        output: [tor_state]
+        max_latency: 100ms
+      call_mrm:
+        trigger: { input: [availability] }
+        output: [tor_state, comfort_operate, estop_operate]
+        max_latency:
+          duration: 110ms
+          source: { measured: { margin: 0.2, terms: { tick: { period: 100ms, max: 5ms, n: 600 }, work: { max: 3.2ms, n: 12 } } } }
+          supervise: { reaction: brake_now }
+      # Phase 93: what a call_mrm overrun starts, on a timer independent of
+      # the executor: the emergency stop's request, straight away.
+      brake_now:
+        trigger: aperiodic
+        output: [estop_operate]
+        max_latency: { duration: 5ms, source: analysed }
+      driver_exit:
+        trigger: { input: [control_mode] }
+        output: [tor_state]
+        max_latency: 100ms
+
+  comfort_op:
+    params:
+      min_acceleration: { type: double }
+      min_jerk: { type: double }
+    srv:
+      operate: {}
+    pub:
+      velocity_limit: {}
+    paths:
+      # A service callback that publishes (brief D F3): the walk continues
+      # through it, and its safe state is carried to the planner's command.
+      operate:
+        trigger: { input: [operate] }
+        output: [velocity_limit]
+        safe_state:
+          emits: velocity_limit
+          settle: { decel: min_acceleration, jerk: min_jerk }
+
+  planner:
+    sub:
+      velocity_limit: {}
+    pub:
+      cmd: {}
+    paths:
+      follow:
+        trigger: { input: [velocity_limit] }
+        output: [cmd]
+        max_latency:
+          duration: 300ms
+          source: { measured: { margin: 0.2, terms: { work: { max: 250ms, n: 5 } } } }
+          supervise: { reaction: stop_now }
+      # Phase 93: the planner's own stop, on its own executor: an overrun of
+      # `follow` is caught once the callback returns (slowness, not a hang).
+      stop_now:
+        trigger: aperiodic
+        output: [cmd]
+        max_latency: { duration: 5ms, source: { measured: { margin: 0.2, terms: { work: { max: 4ms, n: 20 } } } } }
+
+  estop_op:
+    params:
+      target_acceleration: { type: double }
+      target_jerk: { type: double }
+    srv:
+      operate: {}
+    pub:
+      cmd: {}
+    paths:
+      on_timer:
+        trigger: { timer: { rate: 30Hz } }
+        output: [cmd]
+        safe_state:
+          emits: cmd
+          settle: { decel: target_acceleration, jerk: target_jerk }
+
+topics:
+  /availability:
+    type: demo_msgs/msg/Availability
+    pub: [gate/availability]
+    sub: [handler/availability]
+  /control_mode:
+    type: demo_msgs/msg/ControlMode
+    external: pub
+    sub: [handler/control_mode]
+  /tor_state:
+    type: std_msgs/msg/Bool
+    external: sub
+    pub: [handler/tor_state]
+  /velocity_limit:
+    type: std_msgs/msg/Float64
+    pub: [comfort_op/velocity_limit]
+    sub: [planner/velocity_limit]
+  /planner_cmd:
+    type: std_msgs/msg/Float64
+    external: sub
+    pub: [planner/cmd]
+  /estop_cmd:
+    type: std_msgs/msg/Float64
+    external: sub
+    pub: [estop_op/cmd]
+
+services:
+  /comfort/operate:
+    type: std_srvs/srv/Trigger
+    server: [comfort_op/operate]
+    client: [handler/comfort_operate]
+  /estop/operate:
+    type: std_srvs/srv/Trigger
+    server: [estop_op/operate]
+    client: [handler/estop_operate]

@@ -1,0 +1,15 @@
+# A host image beside a board image of the same launch and arguments: the
+# host image is the census producer. The contract supervises budgets whose
+# terms only the board's platform file states.
+
+[system]
+name = "demo"
+rmw = "zenoh"
+domain_id = 0
+default_launch = "bringup.launch.xml"
+
+[image.linux]
+board = "linux"
+
+[image.zephyr]
+board = "zephyr"

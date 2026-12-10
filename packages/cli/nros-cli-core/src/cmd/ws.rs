@@ -2769,28 +2769,36 @@ fn system_toml_beside_code_warnings(dirs: &[&Path]) -> Vec<String> {
 /// where it is the census producer and runs no monitor at all.
 ///
 /// Empty unless the refusal is that one, for the host target.
-pub(crate) fn host_tick_remedy(stderr: &str, target: Option<&str>, beside_cross: bool) -> String {
+///
+/// `beside_cross` names the cross target whose platform file `nros configure`
+/// also resolved the census model against ([`census_borrow_target`]); when
+/// this text is shown, that resolve was refused as well.
+pub(crate) fn host_tick_remedy(
+    stderr: &str,
+    target: Option<&str>,
+    beside_cross: Option<&str>,
+) -> String {
     let host = nros_orchestration_ir::model_location::HOST_SCHED_TARGET;
     let is_host = target.is_none_or(|t| t == host);
-    let tick_refusal = stderr.contains("[supervised-fit]")
-        && stderr.contains("the detection delay is unknown")
-        && stderr.contains("supervision: { tick }");
-    if !is_host || !tick_refusal {
+    if !is_host || !is_tick_refusal(stderr) {
         return String::new();
     }
     let common = "\nnano-ros: this model is resolved for the host (`posix`), and the refusal \
                   above asks its platform file for a supervision tick. nano-ros implements no \
                   supervision timer on the host, so no tick there is a measured fact: a \
                   `<stem>.system.posix.yaml` that states one only quiets the check.";
-    if beside_cross {
+    if let Some(cross) = beside_cross {
         format!(
             "{common} Here the host image shares its launch and arguments with cross images, \
              so it is the census producer: the census runs each component once and never runs \
-             a monitor. Options: (1) keep the host image and state the cross board's tick in \
-             `<stem>.system.posix.yaml`, knowing it is not a host measurement; (2) remove the \
-             host image and set `[census] on_missing = \"warn\"`, so the cross images build \
-             without a census check of their contracts; (3) supervise these budgets with \
-             `mechanism: executor` and an analysed bound for every callback, which needs no tick."
+             a monitor. Its model is therefore also resolved against the `{cross}` board's \
+             platform file (`<stem>.system.{cross}.yaml`) for its supervision terms, and that \
+             resolve was refused too. Options: (1) state the board's supervision tick and \
+             switch, and the mechanism of each supervised budget (`realization:`), in \
+             `<stem>.system.{cross}.yaml`; (2) remove the host image and set \
+             `[census] on_missing = \"warn\"`, so the cross images build without a census \
+             check of their contracts; (3) supervise these budgets with `mechanism: executor` \
+             and an analysed bound for every callback, which needs no tick."
         )
     } else {
         format!(
@@ -2800,6 +2808,68 @@ pub(crate) fn host_tick_remedy(stderr: &str, target: Option<&str>, beside_cross:
              `supervise:` from the budgets this host image runs."
         )
     }
+}
+
+/// Whether `stderr` is the resolver's `supervised-fit` refusal for want of a
+/// supervision tick in the target's platform file.
+fn is_tick_refusal(stderr: &str) -> bool {
+    stderr.contains("[supervised-fit]")
+        && stderr.contains("the detection delay is unknown")
+        && stderr.contains("supervision: { tick }")
+}
+
+/// Whether `stderr` refuses a model because its target's platform file states
+/// no supervision terms: no tick (`supervised-fit`), or no mechanism for a
+/// supervised budget (`realization-unstated`).
+fn is_supervision_terms_refusal(stderr: &str) -> bool {
+    is_tick_refusal(stderr) || stderr.contains("realization-unstated")
+}
+
+// #6091 -- the census producer's model borrows a cross board's platform file.
+/// The cross target whose platform file a refused HOST resolve is retried
+/// against, or `None` when no retry applies.
+///
+/// A retry applies only to a host model whose images share their launch and
+/// arguments with cross images (`first_cross` is then the first cross target,
+/// sorted, of that model), and only when the host resolve was refused for
+/// want of supervision terms. The host image there is the census producer: it
+/// runs each component once and never a monitor, so the host has no
+/// supervision terms to state. Every cross model is resolved and
+/// supervision-checked against its own platform file anyway, so borrowing one
+/// board's terms for the census model checks nothing twice and hides nothing.
+pub(crate) fn census_borrow_target<'a>(
+    stderr: &str,
+    sched_target: Option<&str>,
+    first_cross: Option<&'a str>,
+) -> Option<&'a str> {
+    let host = nros_orchestration_ir::model_location::HOST_SCHED_TARGET;
+    let cross = first_cross?;
+    (sched_target == Some(host) && cross != host && is_supervision_terms_refusal(stderr))
+        .then_some(cross)
+}
+
+/// For a model whose images span several targets (`by_target`, keyed by
+/// target), the cross target a refused census resolve borrows its supervision
+/// terms from: the first cross target in sorted order, so the choice is the
+/// same on every run. `None` unless one of the targets is the host's.
+fn census_borrow_candidate(
+    by_target: &std::collections::BTreeMap<String, Vec<String>>,
+) -> Option<&str> {
+    let host = nros_orchestration_ir::model_location::HOST_SCHED_TARGET;
+    if !by_target.contains_key(host) {
+        return None;
+    }
+    by_target.keys().map(String::as_str).find(|t| *t != host)
+}
+
+/// The platform file the resolver says it read (`Scheduling platform file
+/// [<channel>]: <path>` on its stderr), if it named one.
+fn resolver_platform_file(stderr: &str) -> Option<String> {
+    stderr.lines().find_map(|l| {
+        let rest = l.trim().strip_prefix("Scheduling platform file [")?;
+        let (_, path) = rest.split_once("]: ")?;
+        Some(path.trim().to_string()).filter(|p| !p.is_empty())
+    })
 }
 
 /// The line put AHEAD of the resolver's output when the contract checker
@@ -3643,8 +3713,11 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
         // Issue 3093 -- the host models that sit beside cross images of the
         // same (launch, args): the host image there is the census producer,
         // and a supervised-fit refusal of its model needs its own remedy.
-        let mut host_beside_cross: std::collections::BTreeSet<std::path::PathBuf> =
-            std::collections::BTreeSet::new();
+        // #6091 -- each maps to the first cross target (sorted), whose
+        // platform file such a refused resolve is retried against
+        // (`census_borrow_target`).
+        let mut host_beside_cross: std::collections::BTreeMap<std::path::PathBuf, String> =
+            std::collections::BTreeMap::new();
         for (launch, model) in targets {
             let model_name = model.file_name().and_then(|s| s.to_str()).unwrap_or("");
             let wanted: Vec<String> =
@@ -3659,8 +3732,8 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
                     }
                     Targets::Several(by_target) => {
                         let host = nros_orchestration_ir::model_location::HOST_SCHED_TARGET;
-                        if by_target.contains_key(host) {
-                            host_beside_cross.insert(model.clone());
+                        if let Some(first) = census_borrow_candidate(&by_target) {
+                            host_beside_cross.insert(model.clone(), first.to_string());
                         }
                         resolved.push((
                             launch.clone(),
@@ -3732,11 +3805,6 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
             let dest_dir = model.parent().unwrap_or(&cfg_dir).to_path_buf();
             std::fs::create_dir_all(&dest_dir)
                 .wrap_err_with(|| format!("sync: create {}", dest_dir.display()))?;
-            let mut cmd = std::process::Command::new(pl);
-            if let Some((_, prefix)) = &ament {
-                cmd.env("AMENT_PREFIX_PATH", prefix);
-            }
-            cmd.arg(&launch);
             // phase-326 (issue 0364) — replay the exact binding the committed
             // model records, so a variant model refreshes as ITSELF rather
             // than as the default configuration.
@@ -3770,9 +3838,6 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
             } else {
                 declared_args
             };
-            for (k, v) in args {
-                cmd.arg(format!("{k}:={v}"));
-            }
             // Issue 0320 — state the bringup package root explicitly so
             // `meta.inputs[].path` are recorded relative to it structurally,
             // rather than the resolver inferring it as the launch file's
@@ -3791,26 +3856,66 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
                 } else {
                     (pkg.dir.clone(), system_toml.clone())
                 };
-            cmd.arg("--bringup-root").arg(&input_root);
-            // Issue 2601 -- resolve for the target the model's images run on,
-            // so its `<stem>.system.<target>.yaml` platform file is read. The
-            // resolver's default is `posix`, which a Zephyr image is not.
-            if let Some(target) = &sched_target {
-                cmd.arg("--target").arg(target);
-            }
-            if resolve_system.is_file() {
-                cmd.arg("--system").arg(&resolve_system);
-            }
             // phase-330 W5.a — the issue-0380 dim-loss refusal is RETIRED: it
             // protected a COMMITTED model from destructive regeneration, and
             // committed models no longer exist (W4.a). Dims live in the
             // resolver INPUTS (system.toml), so a re-resolve cannot lose them;
             // the staged write remains for atomicity only.
             let staged = staged_model_path(&model);
-            cmd.arg("-o").arg(&staged);
-            let out = cmd
-                .output()
-                .wrap_err_with(|| format!("sync: spawn nros-launch-resolve for {}", pkg.name))?;
+            let resolve = |target: Option<&str>| {
+                let mut cmd = std::process::Command::new(pl);
+                if let Some((_, prefix)) = &ament {
+                    cmd.env("AMENT_PREFIX_PATH", prefix);
+                }
+                cmd.arg(&launch);
+                for (k, v) in &args {
+                    cmd.arg(format!("{k}:={v}"));
+                }
+                cmd.arg("--bringup-root").arg(&input_root);
+                // Issue 2601 -- resolve for the target the model's images run
+                // on, so its `<stem>.system.<target>.yaml` platform file is
+                // read. The resolver's default is `posix`, which a Zephyr
+                // image is not.
+                if let Some(target) = target {
+                    cmd.arg("--target").arg(target);
+                }
+                if resolve_system.is_file() {
+                    cmd.arg("--system").arg(&resolve_system);
+                }
+                cmd.arg("-o").arg(&staged);
+                cmd.output()
+                    .wrap_err_with(|| format!("sync: spawn nros-launch-resolve for {}", pkg.name))
+            };
+            let mut out = resolve(sched_target.as_deref())?;
+            // #6091 -- the census producer's model, refused on the host for
+            // want of supervision terms, is resolved once more against the
+            // first cross target's platform file, the way that target's own
+            // split model is (`--target <cross>`, so both read the same file,
+            // and the file lands in `meta.inputs` for provenance).
+            let first_cross = host_beside_cross.get(&model).map(String::as_str);
+            let mut borrowed: Option<(String, Option<String>)> = None;
+            let mut retry_refusal = String::new();
+            if !out.status.success()
+                && let Some(cross) = census_borrow_target(
+                    &String::from_utf8_lossy(&out.stderr),
+                    sched_target.as_deref(),
+                    first_cross,
+                )
+            {
+                let _ = std::fs::remove_file(&staged);
+                let retry = resolve(Some(cross))?;
+                let retry_err = String::from_utf8_lossy(&retry.stderr).into_owned();
+                if retry.status.success() {
+                    borrowed = Some((cross.to_string(), resolver_platform_file(&retry_err)));
+                    out = retry;
+                } else {
+                    retry_refusal = format!(
+                        "\nnano-ros: this host model's images share their launch and arguments \
+                         with cross images, so it was also resolved against the `{cross}` \
+                         platform file; that resolve was refused too:\n{retry_err}"
+                    );
+                }
+            }
             if !out.status.success() {
                 let _ = std::fs::remove_file(&staged);
                 // The checker names `play_launch migrate` for a spelling it
@@ -3820,13 +3925,9 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
                 let raw = String::from_utf8_lossy(&out.stderr);
                 let remedy = migration_remedy(&raw, &pkg.dir);
                 let stderr = format!(
-                    "{remedy}{}{}",
+                    "{remedy}{}{retry_refusal}{}",
                     crate::rlm_migrate::name_nros_remedy(&raw),
-                    host_tick_remedy(
-                        &raw,
-                        sched_target.as_deref(),
-                        host_beside_cross.contains(&model),
-                    )
+                    host_tick_remedy(&raw, sched_target.as_deref(), first_cross)
                 );
                 // phase-460 W1 (issue 1420) -- QUARANTINE. The previous model
                 // was intact by every check it would ever meet (its recorded
@@ -3902,6 +4003,15 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
                         .and_then(|s| s.to_str())
                         .unwrap_or("launch"),
                     model.strip_prefix(&pkg.dir).unwrap_or(&model).display()
+                );
+            }
+            if let Some((cross, file)) = &borrowed {
+                eprintln!(
+                    "sync: {}: the host image is this launch's census producer and runs no \
+                     monitor; resolved against {cross}'s platform file ({}) for its \
+                     supervision terms",
+                    model.strip_prefix(&pkg.dir).unwrap_or(&model).display(),
+                    file.as_deref().unwrap_or("none named by the resolver")
                 );
             }
             // Issue 1372 -- the resolver's WARNINGS reach the author. A
@@ -11872,7 +11982,9 @@ mod target_split_tests {
 
 #[cfg(test)]
 mod host_tick_remedy_tests {
-    use super::host_tick_remedy;
+    use super::{
+        census_borrow_candidate, census_borrow_target, host_tick_remedy, resolver_platform_file,
+    };
 
     // Issue 3093 -- the resolver's refusal, as the island measured it.
     const REFUSAL: &str = "error: [supervised-fit] error: safety_island.contract.yaml:946: \
@@ -11883,13 +11995,20 @@ mod host_tick_remedy_tests {
 
     #[test]
     fn a_census_producer_is_told_it_runs_no_monitor() {
-        let note = host_tick_remedy(REFUSAL, Some("posix"), true);
+        let note = host_tick_remedy(REFUSAL, Some("posix"), Some("zephyr"));
         assert!(
             note.contains("implements no supervision timer on the host"),
             "{note}"
         );
         assert!(note.contains("census producer"), "{note}");
         assert!(note.contains("on_missing = \"warn\""), "{note}");
+        // #6091 -- configure already resolved it against the board's file,
+        // so the remedy names that file, never a hand-written posix one.
+        assert!(note.contains("<stem>.system.zephyr.yaml"), "{note}");
+        assert!(
+            !note.contains("state the cross board's tick in"),
+            "the old by-hand option is gone: {note}"
+        );
         // The quarantine marker records the first line naming `refusing` or
         // `error`: the note must not become that line.
         assert!(
@@ -11901,7 +12020,7 @@ mod host_tick_remedy_tests {
     #[test]
     fn a_host_image_alone_gets_the_options_without_the_census() {
         for target in [None, Some("posix")] {
-            let note = host_tick_remedy(REFUSAL, target, false);
+            let note = host_tick_remedy(REFUSAL, target, None);
             assert!(note.contains("implements no supervision timer"), "{note}");
             assert!(!note.contains("census producer"), "{note}");
             assert!(note.contains("mechanism: executor"), "{note}");
@@ -11912,15 +12031,93 @@ mod host_tick_remedy_tests {
     fn a_cross_target_or_another_refusal_gets_nothing() {
         // A cross board's platform file can state a real tick: the resolver's
         // own remedy is right there.
-        assert_eq!(host_tick_remedy(REFUSAL, Some("zephyr"), true), "");
+        assert_eq!(
+            host_tick_remedy(REFUSAL, Some("zephyr"), Some("zephyr")),
+            ""
+        );
         assert_eq!(
             host_tick_remedy(
                 "error: [qos-depth] something else\nError: refusing to emit a SystemModel",
                 Some("posix"),
-                true
+                Some("zephyr")
             ),
             ""
         );
+    }
+
+    // #6091 -- the census model's retry against a cross platform file.
+    const UNSTATED: &str = "error [bringup.contract.yaml]: [realization-unstated] error: \
+        bringup.contract.yaml: `nodes.handler.paths.call_mrm.max_latency` is supervised, and \
+        neither the contract nor the target's platform file states its mechanism\n\
+        Error: refusing to emit a SystemModel: 1 contract error(s)";
+
+    #[test]
+    fn a_refused_census_model_borrows_the_first_cross_target() {
+        assert_eq!(
+            census_borrow_target(REFUSAL, Some("posix"), Some("freertos")),
+            Some("freertos")
+        );
+        // The other half of the same want: no mechanism for a supervised
+        // budget, which the host platform file has no reason to state either.
+        assert_eq!(
+            census_borrow_target(UNSTATED, Some("posix"), Some("zephyr")),
+            Some("zephyr")
+        );
+    }
+
+    #[test]
+    fn no_retry_without_a_cross_image_or_for_another_refusal() {
+        // A host-only launch: there is no board to borrow from, and the
+        // existing remedy stays.
+        assert_eq!(census_borrow_target(REFUSAL, Some("posix"), None), None);
+        // A cross model is resolved against its own file already.
+        assert_eq!(
+            census_borrow_target(REFUSAL, Some("zephyr"), Some("zephyr")),
+            None
+        );
+        assert_eq!(census_borrow_target(REFUSAL, None, Some("zephyr")), None);
+        // Any other refusal is the host model's own to answer.
+        assert_eq!(
+            census_borrow_target(
+                "error: [qos-depth] something else\nError: refusing to emit a SystemModel",
+                Some("posix"),
+                Some("zephyr")
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn the_borrowed_target_is_the_first_cross_target_sorted() {
+        let by = |ts: &[&str]| -> std::collections::BTreeMap<String, Vec<String>> {
+            ts.iter()
+                .map(|t| (t.to_string(), vec![format!("img_{t}")]))
+                .collect()
+        };
+        assert_eq!(
+            census_borrow_candidate(&by(&["zephyr", "posix", "freertos", "nuttx"])),
+            Some("freertos")
+        );
+        assert_eq!(
+            census_borrow_candidate(&by(&["posix", "zephyr"])),
+            Some("zephyr")
+        );
+        // No host image: no census producer to resolve.
+        assert_eq!(census_borrow_candidate(&by(&["freertos", "zephyr"])), None);
+        assert_eq!(census_borrow_candidate(&by(&["posix"])), None);
+    }
+
+    #[test]
+    fn the_platform_file_is_read_off_the_resolver_stderr() {
+        assert_eq!(
+            resolver_platform_file(
+                "Scheduling platform file [provider]: /b/launch/bringup.system.zephyr.yaml\n\
+                 SystemModel: out.yaml (2 nodes)"
+            )
+            .as_deref(),
+            Some("/b/launch/bringup.system.zephyr.yaml")
+        );
+        assert_eq!(resolver_platform_file("SystemModel: out.yaml"), None);
     }
 }
 
