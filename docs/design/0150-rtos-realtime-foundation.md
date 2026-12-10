@@ -95,7 +95,7 @@ A requirement with none of the three is a finding. On a safety image (one whose 
 
 ## 2. Decided structure: paths are ranked, callbacks are dispatched
 
-The unit of causality and the unit of dispatch are different, and the derivation keeps both.
+The unit of causality and the unit of dispatch are different, and the derivation keeps both. Why each structural choice beats its alternatives is argued in section 9.
 
 - **A path is the ranking unit.** A path is one causal step, from its trigger to its outputs. Chains are sequences of paths, so ranking per path preserves chain causality: rlm's `chain_aware_rank` drains a chain toward its sink, which only works on the causal unit. This is kept as is.
 - **A callback is the dispatch unit.** The executor dispatches callbacks: one per timer, subscription, service server, client response and action endpoint. A path with a timer trigger, or with a single input, belongs to exactly one callback: the callback of its trigger. One callback may carry several paths, when one trigger feeds several outputs. A path triggered by several inputs is the case S1 must settle: with `sync:` the synchronizer's callback is the one callback; without it, each input's callback releases the path, so the path maps to several callbacks (open question 5).
@@ -654,3 +654,147 @@ Related work: compositional performance analysis and SymTA/S (Henia et al. 2005;
 2. Contract keys the transport needs that rlm does not have yet: a link's most consecutive losses, a relay's facts, and background traffic on a shared medium. These are proposals to rlm.
 3. How task and component costs are measured and recorded per board, beside the callbacks' C (the same `[wcet]` profile, or one per component).
 4. The analysis of each medium kind beyond CAN and switched Ethernet (serial, IVC, RPMsg), and of a medium shared with traffic outside the system.
+
+## 9. Design rationale
+
+Each decision below states what was chosen, the alternatives, the argument that the choice is better (a proof, a counterexample against each alternative, or a dominance result from the literature), and the cost accepted. A decision whose argument is weaker than the others says so; those are the places a better design may still exist.
+
+### 9.1 Rank paths, not callbacks or nodes
+
+**Chosen.** rlm ranks paths; a callback takes the most urgent rank among the paths it carries (S4).
+
+**Alternatives.** (a) Rank nodes, as the code does today. (b) Rank callbacks directly.
+
+**Argument.**
+1. *Requirements live on paths.* A `max_latency`, a `supervise:` and a chain's membership are all stated per path in the contract. Ranking anything coarser has to invent a rule for combining them first, and ranking callbacks directly has to rebuild the path-to-callback map the contract already implies. Starting from paths reads the facts where they are written.
+2. *Chain-aware ranking needs the causal unit.* A chain is a sequence of paths; chain-aware priority assignment orders work by its position in a chain and the chain's slack (Choi et al. 2021; Teper et al. 2022). One callback can carry paths of two chains (7.1), so a callback does not have one position in one chain; only a path does.
+3. *The projection is the least-interference sound choice.* Soundness requires u(κ) ≤ r(p) for every path p that κ carries: a callback must not run less urgently than any work it performs, or that path's analysis is wrong. Among all values satisfying that, u(κ) = min r(p) is the largest, that is the least urgent. So it is sound, and any other sound choice is more urgent, which only adds interference to everything below it. It is the unique optimum of "sound and least intrusive".
+4. *Counterexample to (a).* A node with a 1 kHz control path and a 1 Hz logging path. Node ranking gives both callbacks the control rank, so the logging callback, which may run for tens of milliseconds, preempts every less urgent node and blocks the control callback whenever it is already running. Path ranking puts the logging callback at its own low rank. Node ranking is never better: by lemma L4.3, the node's most urgent callback keeps the node's rank, and every other callback can only become less urgent.
+5. *Why not dispatch paths.* A path is not executable on its own: the executor runs a callback, which is the user's function, and a callback cannot be split without rewriting the user's code (7.1). So paths are ranked and callbacks are dispatched; the projection is the only bridge, and it is explicit.
+
+**Cost accepted.** Two chains sharing a callback are coupled: the less urgent chain's callback runs at the more urgent chain's rank. The analysis stays sound (each chain uses the callback's real response time); only optimality is lost, and the coupling is reported.
+
+### 9.2 Model callback groups
+
+**Chosen.** S2 models each callback's group and type, derives exclusion from mutually exclusive groups, and requires (S2.R12) that a mutually exclusive group lies on one level and one core, or refuses.
+
+**Alternatives.** (a) Ignore groups: treat callbacks as independent. (b) Treat a whole node as one group. (c) Enforce exclusion at dispatch with a lock per group.
+
+**Argument.**
+1. *A group is the only fact the author gives about shared state.* ROS defines a mutually exclusive group as "no two of these callbacks run at the same time", and node authors rely on it to protect data their callbacks share without locks. It is a correctness requirement of the user's code, not a performance hint.
+2. *Against (a).* If the derivation ignores groups and places two callbacks of one exclusive group on different levels, they can run concurrently: preemption between levels on one core, or two cores. The user's unlocked shared data is then raced. That is a functional failure the timing analysis cannot see. And if the executor does enforce exclusion some other way, ignoring it makes the blocking term too small, so the response-time bound is unsound. Either way (a) is wrong.
+3. *Against (b).* Treating a node as one group is sound but over-serialises: a node that declares a reentrant group, or two exclusive groups, for independent work loses the concurrency its author asked for, and every callback of the node blocks every other. It is strictly more pessimistic than modelling the declared groups.
+4. *Against (c), for now.* A lock per group checked at dispatch lets members sit on different levels, but a lock shared across priority levels needs a resource protocol to bound blocking and avoid priority inversion: the stack resource policy (Baker 1991) or priority ceilings. The executor implements neither (W4 confirmed it never checks exclusion at dispatch, #6055). Keeping a group on one level gets exclusion with no new mechanism, because one worker runs a level and runs callbacks to completion. Its blocking term is exactly the preemption-threshold one, which is already analysed. So S2.R12 is the smallest construction that is correct today.
+
+**Cost accepted.** All members of a group run at its most urgent member's rank, which promotes the less urgent members and adds interference to other work. (c) with a ceiling protocol would remove that cost, at the price of implementing the protocol in the executor; it is the natural refinement if measurements show the promotion matters.
+
+### 9.3 Preemption levels: preemption threshold, not one task per callback or one task for all
+
+**Chosen.** Callbacks are grouped into levels; levels preempt each other by priority, and inside a level callbacks run to completion on one worker (RFC-0108, S5).
+
+**Alternatives.** (a) One task per callback, fully preemptive fixed priority. (b) One task for everything, non-preemptive (a single-threaded executor).
+
+**Argument.**
+1. *Dominance.* Preemption-threshold scheduling contains both alternatives as special cases: thresholds equal to priorities give (a), thresholds at the top give (b). So any callback set schedulable under (a) or (b) with some priority order is schedulable under preemption thresholds with the same order, and there are sets schedulable only under preemption thresholds (Wang and Saksena 1999).
+2. *Memory.* (a) needs a stack per callback. Measured on in-tree FreeRTOS images, the worst stack peak of the application task was 36,152 bytes; one such stack per callback is beyond the RAM of the boards nano-ros targets, and kernels limit the number of priorities too (`configMAX_PRIORITIES`). Preemption thresholds were introduced to reduce the number of threads while keeping schedulability (Saksena and Wang 2000).
+3. *Against (b).* Under (b) every callback can be blocked by the longest callback anywhere in the image, so one long callback makes every short deadline infeasible.
+4. *Fewest levels.* S5 merges bands only where every member still meets its deadline, by a dynamic program over band boundaries, so it finds the fewest levels that keep the set schedulable for the given order.
+
+**Cost accepted.** Within a level a callback can be blocked by one less urgent member's whole execution. That is the price of sharing a stack, and it is counted.
+
+### 9.4 Fixed priority between levels, EDF only inside one
+
+**Chosen.** Fixed priority between levels; EDF only as an option inside a level where the kernel or executor provides it.
+
+**Alternative.** EDF across the whole image.
+
+**Argument.** EDF has a better utilisation bound on one processor, but nano-ros must ground every assumption in a kernel construct (G5). Every supported kernel provides fixed task priorities; only Zephyr provides deadline ordering, and only among equal priorities. Global EDF would have to be built in the executor, which then gives up kernel preemption between callbacks. Fixed priority also has a mature, sustainable response-time analysis with blocking (9.5), and degrades predictably under overload: the least urgent work misses first, which is what a safety argument wants.
+
+**Cost accepted.** Some callback sets that EDF could schedule are refused. **This argument is weaker than the others**: it rests on what kernels provide today. If a target offers native EDF, analysing an EDF level (S7.R3) becomes worthwhile, and it is listed as work.
+
+### 9.5 Response-time analysis over the whole busy period
+
+**Chosen.** Exact response-time analysis for fixed priority with preemption thresholds, examining every job of the level-i busy period (S7.R1).
+
+**Alternatives.** (a) Utilisation tests. (b) Response-time analysis of the first job only. (c) Measurement on the target.
+
+**Argument.** (a) Utilisation tests are sufficient only, and for deadlines shorter than periods and for blocking they are very pessimistic or do not apply. (b) For non-preemptive work, the first job is not always the worst: Davis, Burns, Bril and Lukkien (2007) showed the first-job analysis of CAN was optimistic for exactly this reason, so (b) is unsound. (c) Measurement observes behaviour; it never bounds it, and it cannot cover phasings it did not see. It is evidence (W8), not the verdict.
+
+**Cost accepted.** Analysis time grows with the busy period; S7 caps it and reports a callback it could not bound.
+
+### 9.6 Arrival curves propagated along topics
+
+**Chosen.** A subscriber's arrivals are derived from its publishers (S3), and S3 and S7 are solved together as one fixed point.
+
+**Alternatives.** (a) Require a rate key on every input. (b) Treat every input without a key as unanalysable.
+
+**Argument.** The rate of a topic published by a timer path is already a fact of the system. (a) makes the author restate it, which breaks P2 (facts come from the system, never restated) and drifts the first time a timer changes. (b) needlessly refuses analysable systems on safety images. Arrival curves compose by addition at a topic and shift by jitter across a hop (real-time calculus), so derivation is mechanical. The fixed point is monotone in the jitters, so it converges or passes a bound and refuses (Tindell and Clark 1994).
+
+**Cost accepted.** Holistic analysis ignores the offsets between related releases, so it is pessimistic. Offset-based analysis or compositional performance analysis with event-model correlation is tighter, and can replace it without changing the interface.
+
+### 9.7 Chain composition belongs to ros-launch-manifest
+
+**Chosen.** nano-ros produces the per-step facts (R, δ, T, J); rlm composes reaction time and data age (S7.R6).
+
+**Alternative.** nano-ros composes chains itself.
+
+**Argument.** A chain may cross a Linux host (play_launch) and an RTOS image (nano-ros). With one composition rule in rlm, both runtimes supply facts and the chain bound is computed once, by one definition. Two composition implementations would be two definitions of the same contract key, which is the inconsistency the contract semantics work exists to remove.
+
+### 9.8 Total steps: build, degrade or refuse
+
+**Chosen.** Every step is a total function, and every input reaches a rule that builds, degrades with a report, or refuses naming the missing fact.
+
+**Alternative.** Best effort, with defaults for missing facts.
+
+**Argument.** The theorem (section 4) holds only if every premise of every analysis is true. A default for a missing number makes a premise false while the verdict still reads as proven. Totality makes the set of premises explicit, and refusing exactly when a premise is missing preserves soundness without losing completeness on inputs that state their facts. This repository's own history shows the failure mode of defaults: an absent number counted as zero has produced optimistic results more than once.
+
+### 9.9 Three assurance modes, not static proof alone
+
+**Chosen.** Each requirement is assured by construction, at run time, or by monitoring (S8).
+
+**Alternative.** Accept only requirements proven statically.
+
+**Argument.** Static proof needs A1, a true bound on execution time, and on microcontrollers that is usually measured rather than proven. Run-time enforcement (a budget gate, a deadline policy) makes a bound hold even when C was underestimated, at a stated sacrifice. Monitoring detects what neither can prevent, and functional safety standards require detection and reaction within a fault-tolerant time interval regardless of how a bound was argued. Static proof alone would either refuse most real images or accept bounds resting on unverified C.
+
+### 9.10 Guarantees rest on the realization, not on QoS
+
+**Chosen.** Section 6: nodes state QoS, the integrator states requirements, and every guarantee rests on the derived realization.
+
+**Alternative.** Derive guarantees from the requested QoS.
+
+**Argument, by two counterexamples.** RELIABLE over TCP on a lossy link promises eventual delivery but no delivery time: a QoS-based guarantee would be unsound. BEST_EFFORT over a loss-free shared-memory link loses nothing: a QoS-based check would refuse a system that meets its `drop` requirement. So guarantees from QoS are neither sound nor complete, while the realization decides both cases correctly.
+
+### 9.11 A transport is a composition of components
+
+**Chosen.** Every element on a hop has one assume–guarantee interface; shipped and user transports are white or black boxes of the same kind (6.3).
+
+**Alternatives.** (a) One delay formula per backend. (b) Backend code evaluated at build time.
+
+**Argument.** (a) is a separate unchecked argument per backend, and cannot describe a user's transport that the authors never saw. (b) makes the derivation's soundness depend on arbitrary code. Components with event-model interfaces are the established way to analyse heterogeneous systems compositionally (Henia et al. 2005; Thiele et al. 2000): each kind has one proven transfer rule, composition is checked at every interface, and a black box enters with only what it states. It is the only one of the three that is both checkable and open to transports nobody here wrote.
+
+### 9.12 Loss as (m, K)
+
+**Chosen.** Every loss model is a weakly-hard constraint: at most m losses in any K messages.
+
+**Alternative.** A loss rate.
+
+**Argument.** A rate says nothing about consecutive losses, which is what a control loop is sensitive to: 1 % loss as one burst of ten is not 1 % loss spread out. (m, K) bounds bursts, and composes with deadline misses by one rule, since a lost message and a missed deadline are the same event to the consumer (Bernat, Burns and Llamosí 2001).
+
+### 9.13 Partitioned cores
+
+**Chosen.** Each callback is placed on one core; each core is analysed as a uniprocessor.
+
+**Alternative.** Global scheduling across cores.
+
+**Argument.** Global fixed-priority analysis is far more pessimistic and less mature, and nano-ros runs one executor per core (RFC-0108 D5) on kernels whose multicore support is per-task affinity. Partitioning matches the construct and reduces analysis to the uniprocessor case, which is exact.
+
+**Cost accepted.** Partitioning can waste capacity. **There is no placement algorithm yet**: S2 takes placement from the authored task's core. A bin-packing heuristic guided by the analysis is open work.
+
+### 9.14 Where the argument is weakest
+
+1. **The order comes from a heuristic.** rlm's chain-aware ranking is a heuristic, not an optimal priority assignment. S5 merges levels for feasibility but never reorders them, so a set that some other order could schedule may be reported as missing. A search over priority orders (Audsley's optimal priority assignment, where the test permits it) when the chain-aware order fails would close this gap.
+2. **Promotion by group (9.2)** costs interference that a ceiling protocol could avoid.
+3. **Holistic jitter (9.6)** and **summing hop delays** (6.8) are pessimistic.
+4. **EDF levels have no verdict (9.4)**, and **placement is authored, not derived (9.13)**.
+
+Each of these is a loss of optimality, never of soundness: the design refuses or over-estimates, and never under-estimates.
