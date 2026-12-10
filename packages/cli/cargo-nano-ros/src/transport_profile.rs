@@ -1321,7 +1321,7 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
             // flag + (src, dst, len 2, header 8 + payload, crc 2)
             let inner = 1.0 + 1.0 + 2.0 + (payload + 8.0) + 2.0;
             assert_eq!(eval(&o.worst, payload), 1.0 + 2.0 * inner);
-            assert_eq!(eval(o.typical.as_ref().unwrap(), payload), 1.0 + inner);
+            assert_eq!(eval(o.min.as_ref().unwrap(), payload), 1.0 + inner);
         }
     }
 
