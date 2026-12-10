@@ -482,6 +482,19 @@ fn locate_nano_ros(
             return Err(msg);
         }
     }
+    // GitHub #6100 -- a `[sources] nano-ros` that names no nano-ros tree is a
+    // typo or a half-copied tree; say so here, naming the key, rather than
+    // leaving every road to fail later on a missing crate or cmake file.
+    if matches!(rung, nano_ros_root::Rung::Project) && !nano_ros_root::is_root(&root) {
+        return Err(format!(
+            "nano-ros: `[sources] {}` names {}, which is not a nano-ros source tree \
+             (no `{}` at its root). Point it at a nano-ros checkout or an unpacked SDK \
+             root, or remove the row to build against this toolchain's own.",
+            nano_ros_root::SOURCES_KEY,
+            root.display(),
+            nros_launcher::checkout::MONOREPO_MARKER
+        ));
+    }
     let mut trace = vec![locate::Step {
         rung: "root",
         saw: format!("{} (via {})", root.display(), rung.describe()),
@@ -1971,6 +1984,55 @@ fn select_nuttx_board<'a>(
              project in the app's Make.defs (`NROS_PROJECTS += <dir>`) to choose one.",
             label(many)
         )),
+    }
+}
+
+/// GitHub #6100 -- `nros locate nano-ros` answers a project's `[sources]
+/// nano-ros` at the project rung, relative to the project, and refuses a row
+/// that names no nano-ros tree, naming the key.
+#[cfg(test)]
+mod project_nano_ros_tests {
+    use super::locate_nano_ros;
+
+    fn project_with(tmp: &std::path::Path, row: &str) -> std::path::PathBuf {
+        let project = tmp.join("island/diag");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            project.join("system.toml"),
+            format!("[system]\nname = \"diag\"\n\n[sources]\nnano-ros = \"{row}\"\n"),
+        )
+        .unwrap();
+        project
+    }
+
+    #[test]
+    fn a_projects_nano_ros_row_is_the_located_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tree = tmp.path().join("island/vendor/nano-ros");
+        std::fs::create_dir_all(tree.join("packages/core/nros-core")).unwrap();
+        std::fs::write(tree.join(nros_launcher::checkout::MONOREPO_MARKER), "").unwrap();
+        let project = project_with(tmp.path(), "../vendor/nano-ros");
+
+        let (root, trace) = locate_nano_ros(Some(&project)).expect("the row answers");
+        assert_eq!(
+            root,
+            nros_build_paths::canonical(&std::fs::canonicalize(&tree).unwrap())
+        );
+        assert!(
+            trace[0].saw.contains("[sources] nano-ros"),
+            "the trace names the rung: {}",
+            trace[0].saw
+        );
+    }
+
+    #[test]
+    fn a_row_naming_no_nano_ros_tree_is_refused_naming_the_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("island/vendor/empty")).unwrap();
+        let project = project_with(tmp.path(), "../vendor/empty");
+        let err = locate_nano_ros(Some(&project)).expect_err("not a nano-ros tree");
+        assert!(err.contains("[sources] nano-ros"), "{err}");
+        assert!(err.contains("not a nano-ros source tree"), "{err}");
     }
 }
 

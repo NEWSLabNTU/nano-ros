@@ -54,8 +54,20 @@ function(_nros_locate_load)
     # register it as a configure input (issue 1018), like every configure-time
     # call of the tool.
     nros_codegen_tool_reconfigure("${_nros}")
+    # GitHub #6100 -- the project whose `[sources]` is rung 3. The west road
+    # names it (`-DNROS_WORKSPACE_ROOT`); otherwise the walk up starts at the
+    # project's own source dir, never wherever cmake happened to be run from,
+    # so a `[sources] zenoh-pico` row holds on every road rather than by luck
+    # of the working directory.
+    if(DEFINED NROS_WORKSPACE_ROOT AND NOT NROS_WORKSPACE_ROOT STREQUAL "")
+        set(_nros_locate_project --project "${NROS_WORKSPACE_ROOT}")
+    else()
+        set(_nros_locate_project "")
+    endif()
     execute_process(
         COMMAND "${_nros}" locate --all --format cmake --index "${_NROS_LOCATE_INDEX}"
+                ${_nros_locate_project}
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         OUTPUT_VARIABLE _out
         ERROR_VARIABLE _err
         RESULT_VARIABLE _rc)

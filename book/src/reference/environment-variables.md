@@ -143,7 +143,9 @@ store, and every build locates it through one ladder: this
 variable, then the project's `[sources]` row in `system.toml`, then a checkout
 submodule you are editing, then the store, then the checkout's own copy.
 `nros locate <name> --why` prints which rung answered. Set a variable only to
-build against a tree of your own.
+build against a tree of your own; to do that for one project, a `[sources]`
+row is the per-project form (it can also replace nano-ros itself — see
+[`[sources]`](system-toml.md#sources-build-against-your-own-copy-of-a-tree)).
 
 | Variable                 | Tree                         |
 |--------------------------|------------------------------|
