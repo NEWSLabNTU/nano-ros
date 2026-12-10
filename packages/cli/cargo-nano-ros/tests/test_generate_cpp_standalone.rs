@@ -135,3 +135,134 @@ fn standalone_cpp_is_byte_identical_to_the_args_file_road() {
         );
     }
 }
+
+/// A workspace interface package at `dir`, with the given depends and
+/// message files.
+fn ws_msg_pkg(dir: &Path, name: &str, deps: &[&str], msgs: &[(&str, &str)]) {
+    fs::create_dir_all(dir.join("msg")).unwrap();
+    let depends: String = deps
+        .iter()
+        .map(|d| format!("  <depend>{d}</depend>\n"))
+        .collect();
+    fs::write(
+        dir.join("package.xml"),
+        format!(
+            "<?xml version=\"1.0\"?>\n<package format=\"3\">\n  <name>{name}</name>\n  \
+             <version>0.1.0</version>\n  <description>d</description>\n  \
+             <maintainer email=\"dev@example.com\">dev</maintainer>\n  \
+             <license>MIT</license>\n{depends}  \
+             <member_of_group>rosidl_interface_packages</member_of_group>\n</package>\n"
+        ),
+    )
+    .unwrap();
+    for (file, body) in msgs {
+        fs::write(dir.join("msg").join(file), body).unwrap();
+    }
+}
+
+/// #5793 -- an in-process caller hands the generator its workspace's search
+/// path (`nros-cli-core`'s message-bound seed does), and a message that nests
+/// a type from ANOTHER of the workspace's own message packages is bounded.
+/// The nested-type lookup read a process-wide index built from the
+/// environment, which `nros configure` never exports, so the nested type read
+/// as unresolved and the message got no bound.
+#[test]
+fn a_nested_type_from_another_workspace_package_is_bounded_through_the_given_search_path() {
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path().join("ws");
+    ws_msg_pkg(
+        &ws.join("w5793_inner_msgs"),
+        "w5793_inner_msgs",
+        &[],
+        &[("Inner.msg", "int32 x\nint32 y\n")],
+    );
+    ws_msg_pkg(
+        &ws.join("w5793_outer_msgs"),
+        "w5793_outer_msgs",
+        &["w5793_inner_msgs"],
+        &[("Outer.msg", "w5793_inner_msgs/Inner inner\nint32 z\n")],
+    );
+    let leaf = tmp.path().join("leaf");
+    fs::create_dir_all(&leaf).unwrap();
+    write_manifest(&leaf, &["w5793_outer_msgs"]);
+    let out = tmp.path().join("generated");
+    generate_cpp_from_package_xml(GenerateCStandaloneConfig {
+        manifest_path: leaf.join("package.xml"),
+        output_dir: out.clone(),
+        force: true,
+        verbose: false,
+        ros_edition: "humble".to_string(),
+        codegen_config: None,
+        interface_search_path: Some(ws.display().to_string()),
+    })
+    .expect("standalone C++ generation over the workspace");
+
+    let inv: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(out.join("w5793_outer_msgs/nros_message_bounds.json")).unwrap(),
+    )
+    .unwrap();
+    let outer = inv["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["type_name"] == "w5793_outer_msgs/msg/Outer")
+        .unwrap_or_else(|| panic!("Outer in the inventory: {inv:#}"));
+    assert_eq!(outer["state"], "bounded", "{outer:#}");
+    assert!(
+        outer["tx_max_serialized_size"].as_u64().unwrap() >= 12,
+        "{outer:#}"
+    );
+}
+
+/// The `package.xml` C++ road records what ITS generation read: the manifest
+/// dir's `nros-codegen.toml` chain and the caller's search path. The shared
+/// C++ emitter used to record the CMake road's inputs instead (the chain
+/// walked up from the output dir, and the environment's index), so this
+/// road's record named a config nobody read and a closure resolved somewhere
+/// else, and it read as moved, or as current, for the wrong reasons.
+#[test]
+fn the_package_xml_cpp_record_names_the_inputs_its_generation_read() {
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path().join("ws");
+    ws_msg_pkg(
+        &ws.join("w5793_inner_msgs"),
+        "w5793_inner_msgs",
+        &[],
+        &[("Inner.msg", "int32 x\nint32 y\n")],
+    );
+    ws_msg_pkg(
+        &ws.join("w5793_outer_msgs"),
+        "w5793_outer_msgs",
+        &["w5793_inner_msgs"],
+        &[("Outer.msg", "w5793_inner_msgs/Inner inner\nint32 z\n")],
+    );
+    let leaf = tmp.path().join("leaf");
+    fs::create_dir_all(&leaf).unwrap();
+    write_manifest(&leaf, &["w5793_outer_msgs"]);
+    let config = leaf.join("nros-codegen.toml");
+    fs::write(&config, "").unwrap();
+    let out = tmp.path().join("generated");
+    generate_cpp_from_package_xml(GenerateCStandaloneConfig {
+        manifest_path: leaf.join("package.xml"),
+        output_dir: out.clone(),
+        force: true,
+        verbose: false,
+        ros_edition: "humble".to_string(),
+        codegen_config: None,
+        interface_search_path: Some(ws.display().to_string()),
+    })
+    .expect("standalone C++ generation over the workspace");
+
+    use rosidl_codegen::ament_stamp::Stamp;
+    let pkgs = ws.clone();
+    let lookup = move |n: &str| Some(pkgs.join(n)).filter(|d| d.join("package.xml").is_file());
+    let expected = Stamp::current(
+        "w5793_outer_msgs",
+        &ws.join("w5793_outer_msgs"),
+        std::slice::from_ref(&config),
+        &lookup,
+    )
+    .unwrap();
+    let f = expected.freshness_against(&Stamp::path_in(&out.join("w5793_outer_msgs")));
+    assert!(f.is_fresh(), "{}", expected.moved_reason(&f));
+}
