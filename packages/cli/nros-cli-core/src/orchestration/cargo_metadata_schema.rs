@@ -1936,7 +1936,7 @@ pub struct SystemHeader {
     /// deprecated). Absent ⇒ empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<String>,
-    /// phase-556 W13 -- `node_interfaces = "stock" | "none"`, the switch every
+    /// phase-556 W13 -- `node_interfaces = "stock" | "none" | [<axis>, ...]`, the switch every
     /// image without its own falls back to. Read only through
     /// [`SystemToml::capability_enabled`], which applies it with
     /// `nros_orchestration_ir::node_interfaces::effective_features`.

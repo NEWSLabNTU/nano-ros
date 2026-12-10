@@ -466,8 +466,9 @@ pub fn runtime_interface_types_refusal(
                     "is enabled (by the image's stock node interfaces, or declared in its \
                      features)",
                     format!(
-                        "set `node_interfaces = \"none\"` (or drop `{axis}` from the \
-                         features if you declared it)"
+                        "list the node interfaces to keep without `{axis}` (`node_interfaces = \
+                         [...]`, or `\"none\"`), or drop `{axis}` from the features if you \
+                         declared it"
                     ),
                 )
             } else {

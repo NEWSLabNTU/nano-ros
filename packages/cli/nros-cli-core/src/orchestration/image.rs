@@ -411,9 +411,9 @@ pub struct ImageBlock {
     #[serde(default, skip_serializing_if = "ImageBuild::is_empty")]
     pub build: ImageBuild,
 
-    /// phase-556 W13 -- `node_interfaces = "stock" | "none"`: add or remove
-    /// the stock node interfaces (parameter services, `/rosout`) for this
-    /// image, over `[image_defaults]` and `[system]`. Applied only through
+    /// phase-556 W13 -- `node_interfaces = "stock" | "none" | [<axis>, ...]`: add,
+    /// remove or keep a subset of the stock node interfaces (parameter
+    /// services, `/rosout`, `sim_time`) for this image, over `[image_defaults]` and `[system]`. Applied only through
     /// `nros_orchestration_ir::node_interfaces::effective_features`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_interfaces: Option<nros_orchestration_ir::node_interfaces::NodeInterfaces>,
