@@ -1630,6 +1630,43 @@ typedef struct nros_rmw_vtable_t {
         const char *topic_name, uint32_t domain_id,
         rmw_byte_span_t payload);
 
+    /** Mark an entity just created as one the RUNTIME created for its own
+     *  use, rather than the application.
+     *
+     *  Optional, appended; one slot per entity kind, like the
+     *  `*_get_actual_qos` family. No upstream counterpart: rcl creates its
+     *  parameter services, `/rosout` writer and action endpoints through the
+     *  same `rmw_create_*` calls as an application's, and nothing below rcl
+     *  can tell them apart. Here the runtime's own endpoints (parameter
+     *  services, `/parameter_events`, `/rosout`, lifecycle services and
+     *  `~/transition_event`, the services and topics an action is built from)
+     *  are named, so a build-time recorder can exempt them from a check of the
+     *  application's code against its contract.
+     *
+     *  The runtime calls it at most once per entity, right after the
+     *  `create_*` call that produced @p publisher (resp. @p subscription,
+     *  @p service, @p client) returned `NROS_RMW_RET_OK`, on the same thread,
+     *  and only for an entity the runtime created. The entity is identified
+     *  by its handle, so the fact attaches to exactly the entity it names.
+     *  A transport has no use for it and leaves every slot NULL.
+     *
+     *  A non-OK return is reported and otherwise ignored: the entity exists,
+     *  and reads as the application's.
+     *
+     *  NULL slot: no entity of that kind is ever marked, i.e. every one reads
+     *  as created by the application. */
+    rmw_ret_t (*publisher_mark_runtime_created)(const rmw_session_t *session,
+        const rmw_publisher_t *publisher);
+    /** See `publisher_mark_runtime_created`. */
+    rmw_ret_t (*subscription_mark_runtime_created)(const rmw_session_t *session,
+        const rmw_subscription_t *subscription);
+    /** See `publisher_mark_runtime_created`. */
+    rmw_ret_t (*service_mark_runtime_created)(const rmw_session_t *session,
+        const rmw_service_t *service);
+    /** See `publisher_mark_runtime_created`. */
+    rmw_ret_t (*client_mark_runtime_created)(const rmw_session_t *session,
+        const rmw_client_t *client);
+
 } nros_rmw_vtable_t;
 
 /** Values of `readiness_source`'s `*out_kind`. */

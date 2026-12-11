@@ -1017,6 +1017,22 @@ impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usi
         false
     }
 
+    /// Mark the endpoint row at `slot` as created by the RUNTIME for its own
+    /// use ([`EntityMetadata::runtime_created`]). `false` when no row is there.
+    ///
+    /// By slot, the identity [`Self::push_entity`] gave the row, never by name:
+    /// an application endpoint that shares a runtime endpoint's name is
+    /// another row.
+    pub fn mark_runtime_created(&mut self, slot: EntitySlot) -> bool {
+        match self.entities.get_mut(slot.index()) {
+            Some(entity) => {
+                entity.runtime_created = true;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Emit source metadata JSON ([`SOURCE_METADATA_SCHEMA_VERSION`]) without
     /// opening transport.
     #[cfg(feature = "alloc")]

@@ -573,6 +573,12 @@ const nros_rmw_vtable_t kVtable = {
     /* Issue 2956 -- NULL: this backend holds a writer for every publisher, so
      * the runtime never asks it for an on-demand one. */
     /*publish_on_demand*/ nullptr,
+    /* No entity is the runtime's to this backend: every one reads as the
+     * application's. */
+    /*publisher_mark_runtime_created*/ nullptr,
+    /*subscription_mark_runtime_created*/ nullptr,
+    /*service_mark_runtime_created*/ nullptr,
+    /*client_mark_runtime_created*/ nullptr,
 };
 
 } // namespace

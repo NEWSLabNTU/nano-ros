@@ -60,10 +60,6 @@ pub use rust_adapter::{RustBackend, RustBackendAdapter};
 mod entity_wake;
 use entity_wake::{WakerSlot, runtime_entity_wake};
 
-// Who created an endpoint, carried from the session to the adapter across the
-// vtable without a field in the C ABI.
-mod runtime_creator;
-
 // Issue 2410 — the one spelling of "a status on a path with no error channel".
 mod status_report;
 use status_report::{StatusSite, status_ok};
@@ -339,6 +335,10 @@ pub const EMPTY_VTABLE: NrosRmwVtable = NrosRmwVtable {
     take_response_with_info: None,
     readiness_source: None,
     publish_on_demand: None,
+    publisher_mark_runtime_created: None,
+    subscription_mark_runtime_created: None,
+    service_mark_runtime_created: None,
+    client_mark_runtime_created: None,
 };
 
 /// Compat alias for the generated `rmw_service_t`.
@@ -3227,8 +3227,6 @@ impl Session for CffiSession {
         // at it.
         let mut session_view = self.make_view();
         let node_view = self.node_slot(topic.node_name, topic.namespace, &mut session_view)?;
-        // Held across the call: the adapter reads it while rebuilding `topic`.
-        let _creator = runtime_creator::mark(topic.runtime_created, topic_ptr);
         let ret = unsafe {
             (self
                 .vtable
@@ -3301,6 +3299,19 @@ impl Session for CffiSession {
             pub_state.actual_qos =
                 unsafe { granted_qos_of("publisher", topic.name, &qos_struct, &v, slot) };
             let _ = &mut v;
+        }
+        // Who created it, on the entity it names: the create call carries no
+        // such field, so the runtime's own entities are reported here, once,
+        // right after their create. A NULL slot leaves every entity the
+        // application's; a failed mark is reported and the entity stands.
+        if topic.runtime_created
+            && let Some(slot) = pub_state.vtable.publisher_mark_runtime_created
+        {
+            let session_view = self.view_shared();
+            let entity_view = pub_state.make_view();
+            static SITE: StatusSite = StatusSite::new("publisher_mark_runtime_created");
+            // SAFETY: both views describe live entities of this session.
+            let _ = status_ok(unsafe { slot(&session_view, &entity_view) }, &SITE);
         }
         Ok(pub_state)
     }
@@ -3407,8 +3418,6 @@ impl Session for CffiSession {
         // at it.
         let mut session_view = self.make_view();
         let node_view = self.node_slot(topic.node_name, topic.namespace, &mut session_view)?;
-        // See `create_publisher`.
-        let _creator = runtime_creator::mark(topic.runtime_created, topic_ptr);
         let ret = unsafe {
             (self
                 .vtable
@@ -3480,6 +3489,16 @@ impl Session for CffiSession {
                 }
                 None => false,
             };
+        // See `create_publisher`.
+        if topic.runtime_created
+            && let Some(slot) = sub_state.vtable.subscription_mark_runtime_created
+        {
+            let session_view = self.view_shared();
+            let entity_view = sub_state.make_view();
+            static SITE: StatusSite = StatusSite::new("subscription_mark_runtime_created");
+            // SAFETY: both views describe live entities of this session.
+            let _ = status_ok(unsafe { slot(&session_view, &entity_view) }, &SITE);
+        }
         Ok(sub_state)
     }
 
@@ -3524,8 +3543,6 @@ impl Session for CffiSession {
         // Phase 376 W5/B1 — see `create_publisher`.
         let mut session_view = self.make_view();
         let node_view = self.node_slot(service.node_name, service.namespace, &mut session_view)?;
-        // See `create_publisher`.
-        let _creator = runtime_creator::mark(service.runtime_created, svc_ptr);
         let ret = unsafe {
             (self
                 .vtable
@@ -3584,6 +3601,16 @@ impl Session for CffiSession {
             }
             let _ = &mut v;
         }
+        // See `create_publisher`.
+        if service.runtime_created
+            && let Some(slot) = srv_state.vtable.service_mark_runtime_created
+        {
+            let session_view = self.view_shared();
+            let entity_view = srv_state.make_view();
+            static SITE: StatusSite = StatusSite::new("service_mark_runtime_created");
+            // SAFETY: both views describe live entities of this session.
+            let _ = status_ok(unsafe { slot(&session_view, &entity_view) }, &SITE);
+        }
         Ok(srv_state)
     }
 
@@ -3628,8 +3655,6 @@ impl Session for CffiSession {
         // Phase 376 W5/B1 — see `create_publisher`.
         let mut session_view = self.make_view();
         let node_view = self.node_slot(service.node_name, service.namespace, &mut session_view)?;
-        // See `create_publisher`.
-        let _creator = runtime_creator::mark(service.runtime_created, svc_ptr);
         let ret = unsafe {
             (self
                 .vtable
@@ -3682,6 +3707,16 @@ impl Session for CffiSession {
                 );
             }
             let _ = &mut v;
+        }
+        // See `create_publisher`.
+        if service.runtime_created
+            && let Some(slot) = cli_state.vtable.client_mark_runtime_created
+        {
+            let session_view = self.view_shared();
+            let entity_view = cli_state.make_view();
+            static SITE: StatusSite = StatusSite::new("client_mark_runtime_created");
+            // SAFETY: both views describe live entities of this session.
+            let _ = status_ok(unsafe { slot(&session_view, &entity_view) }, &SITE);
         }
         Ok(cli_state)
     }
