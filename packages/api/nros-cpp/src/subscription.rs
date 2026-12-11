@@ -215,8 +215,18 @@ pub unsafe extern "C" fn nros_cpp_subscription_create(
     // phase-519 W3b (RFC-0074) — the declared arrival rate, as the executor's
     // registration hands it on.
     let topic_info = nros_node::declared_qos::with_declared_arrival_rate(topic_info);
+    // The declared endpoint inventory, as the executor's registration holds
+    // it; refused (and logged) before anything exists.
+    let claim = match nros_node::declared_inventory::admit(
+        nros_node::declared_inventory::InventoryKind::Subscription,
+        &topic_info,
+    ) {
+        Ok(c) => c,
+        Err(e) => return crate::node_error_to_cpp_ret(e),
+    };
     match session.create_subscription(&topic_info, qos_settings) {
         Ok(handle) => {
+            claim.keep();
             unsafe {
                 core::ptr::write(storage as *mut nros::internals::RmwSubscriber, handle);
             }

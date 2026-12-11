@@ -2831,6 +2831,12 @@ pub struct Executor<'s> {
     /// passing alone.
     #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
     pub(crate) sim_time_stated: bool,
+    /// The `use_sim_time` reconciliation is creating the `/clock`
+    /// subscription right now: the runtime's own endpoint, which
+    /// `open_subscription` marks as runtime-created. Not set by an
+    /// application's own `install_ros_time_source`.
+    #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
+    pub(crate) sim_time_installing: bool,
     /// phase-430 W1 — the one-shot that says "`use_sim_time` is on and `/clock`
     /// has never spoken", so a MISCONFIGURED image is distinguishable from a
     /// merely PAUSED one. Armed when the source attaches, disarmed by the first
@@ -2838,6 +2844,13 @@ pub struct Executor<'s> {
     /// in [`crate::time_source::SilenceWatch`].
     #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
     pub(crate) sim_time_silence: crate::time_source::SilenceWatch,
+    /// This executor's first spin has sealed its nodes' rows of the declared
+    /// endpoint inventory (`Executor::seal_inventory`).
+    pub(crate) inventory_sealed: bool,
+    /// The `init` row that first spin found with fewer registrations than its
+    /// count; every later `spin`, `spin_some` and `spin_period` returns it too,
+    /// since the endpoint can no longer be created.
+    pub(crate) inventory_missing: Option<crate::declared_inventory::InventoryEntryRef>,
     /// RFC-0128 D1 (phase-554 W1): one REP-2002 state machine PER managed
     /// node, keyed by the node it is served under. A heap table, so the
     /// `Executor` value holds one `Vec` header whatever the node count (the
@@ -3205,6 +3218,10 @@ impl<'s> Executor<'s> {
             sim_time_requested: false,
             #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
             sim_time_stated: false,
+            #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
+            sim_time_installing: false,
+            inventory_sealed: false,
+            inventory_missing: None,
             #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
             sim_time_silence: crate::time_source::SilenceWatch::new(),
             #[cfg(feature = "lifecycle-services")]
@@ -7162,6 +7179,15 @@ impl<'s> Executor<'s> {
         // validation so a policy the contract raises this publisher to is one
         // the backend is asked about. See `declared_qos::honour_publisher`.
         let qos = crate::declared_qos::honour_publisher(topic.type_name, topic.name, qos)?;
+        // The declared endpoint inventory: a publisher its node's contract
+        // does not allow is refused here, before anything exists. Every
+        // executor publisher path, and so every C and C++ executor publisher,
+        // comes through this function; the runtime's own writers pass
+        // `ProfileOrigin::Runtime` above and are exempt.
+        let claim = crate::declared_inventory::admit(
+            crate::declared_inventory::InventoryKind::Publisher,
+            &topic,
+        )?;
         let session = self
             .session_at_mut(session_idx)
             .ok_or(NodeError::BackendMismatch)?;
@@ -7171,14 +7197,16 @@ impl<'s> Executor<'s> {
             "publisher",
             topic_name,
         )?;
-        session.create_publisher(&topic, qos).map_err(|e| {
+        let handle = session.create_publisher(&topic, qos).map_err(|e| {
             super::node::creation_refused(
                 "publisher",
                 topic.name,
                 e,
                 TransportError::PublisherCreationFailed,
             )
-        })
+        })?;
+        claim.keep();
+        Ok(handle)
     }
 
     /// Phase 124.B.1 — install the executor's wake callback onto the
@@ -9848,6 +9876,13 @@ impl<'s> Executor<'s> {
         if !node_name.is_empty() {
             topic = topic.with_node_name(&node_name);
         }
+        // The `/clock` subscription the `use_sim_time` reconciliation installs
+        // is the runtime's own, so it says so, and the declared inventory
+        // below exempts it.
+        #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
+        if self.sim_time_installing {
+            topic = topic.with_runtime_created(true);
+        }
         // Phase 231 (RFC-0038) / phase-402 W2 — hand the backend a
         // receive-buffer size so it can size-class its receive storage
         // (zenoh-pico: small vs large). Only when the caller actually stated
@@ -9879,6 +9914,13 @@ impl<'s> Executor<'s> {
         // `rate_hz x rx_buffer_hint` bytes a second). Unchanged when nothing
         // was declared.
         let topic = crate::declared_qos::with_declared_arrival_rate(topic);
+        // The declared endpoint inventory, at the one prologue every
+        // subscription registration that builds its own subscriber shares,
+        // in every language. Kept once the backend has created it.
+        let claim = crate::declared_inventory::admit(
+            crate::declared_inventory::InventoryKind::Subscription,
+            &topic,
+        )?;
         let age_table = self.age_table;
         let (handle, deadline_row) = {
             let session = self
@@ -9898,6 +9940,7 @@ impl<'s> Executor<'s> {
                 .map_err(NodeError::Transport)?;
             (handle, deadline_row)
         };
+        claim.keep();
         if let Some(row) = deadline_row {
             row.cell
                 .deadline_slot
@@ -13548,6 +13591,41 @@ impl<'s> Executor<'s> {
         self.spin_once_capturing(timeout, &mut discarded)
     }
 
+    /// The first spin of this executor seals its nodes' rows of the declared
+    /// endpoint inventory: an `init` endpoint of theirs is refused from now
+    /// on, and one that was never created fails this spin, naming its row.
+    ///
+    /// Runs once; the verdict is kept, so every later call returns the same
+    /// error. `Ok` in an image with no declared inventory. The nodes are the
+    /// executor's node table plus its own identity.
+    pub(crate) fn seal_inventory(&mut self) -> Result<(), NodeError> {
+        if !self.inventory_sealed {
+            self.inventory_sealed = true;
+            let (own_name, own_ns) = (self.node_name.as_str(), self.namespace.as_str());
+            let nodes = &self.nodes;
+            self.inventory_missing = crate::declared_inventory::seal(|fqn| {
+                crate::declared_inventory::node_is(fqn, own_name, own_ns)
+                    || nodes
+                        .iter()
+                        .any(|r| crate::declared_inventory::node_is(fqn, &r.name, &r.namespace))
+            });
+            if let Some(entry) = self.inventory_missing {
+                let err = NodeError::InventoryRefused {
+                    entry: Some(entry),
+                    reason: crate::declared_inventory::InventoryRefusal::InitMissing,
+                };
+                nros_log::log_error!(nros_log::get_logger("nros"), "spin: {}", err);
+            }
+        }
+        match self.inventory_missing {
+            Some(entry) => Err(NodeError::InventoryRefused {
+                entry: Some(entry),
+                reason: crate::declared_inventory::InventoryRefusal::InitMissing,
+            }),
+            None => Ok(()),
+        }
+    }
+
     // RFC-0108 D9, issue 2675.
     /// [`spin_once`](Self::spin_once) through a raw pointer, for a caller
     /// whose callbacks may call back into this executor.
@@ -14076,6 +14154,14 @@ impl<'s> Executor<'s> {
                     *first_error = Some(t);
                 }
             }
+        }
+        // The declared endpoint inventory's first-spin check, before any
+        // callback can run. `spin`, `spin_some` and `spin_period` ran it
+        // already and returned its error; a bare `spin_once` (and every C and
+        // C++ spin, which come through here) gets it logged by
+        // `seal_inventory` and counted, once.
+        if !s.inventory_sealed && s.seal_inventory().is_err() {
+            result.setup_errors += 1;
         }
         // phase-509 P2 (RFC-0108 D2) -- the FIFO half is ordered by dispatch
         // level: a bucket's reserved level, or `1 + rank` inside `Normal`, the
@@ -15420,6 +15506,8 @@ impl<'s> Executor<'s> {
 
         // TEMPORARY (phase-554 W3 slice C deletes it) -- as in `spin`.
         self.open_pending_on_configured_name()?;
+        // The declared endpoint inventory's first-spin check, returned.
+        self.seal_inventory()?;
 
         // No `enter_spin_loop` here, deliberately: `is_spinning` answers "a
         // blocking loop is running that a peer's `cancel()` has to reach", and
@@ -19170,6 +19258,9 @@ impl<'s> Executor<'s> {
         // TEMPORARY (phase-554 W3 slice C deletes it) -- a zero-node image's
         // waiting executor-level open, returned rather than counted.
         self.open_pending_on_configured_name()?;
+        // The declared endpoint inventory's first-spin check: an `init`
+        // endpoint that was never created fails this spin, naming its row.
+        self.seal_inventory()?;
 
         // phase-417 W4.c — clears the cancel flag AND raises `is_spinning`. The
         // clear is the pre-existing behaviour (a cancel requested before this
@@ -19290,6 +19381,8 @@ impl<'s> Executor<'s> {
         // returns an error never spun, and must not report that it did. (This
         // also moved the cancel-flag clear past the guard, which is the same
         // correction.)
+        // The declared endpoint inventory's first-spin check, returned.
+        self.seal_inventory()?;
         self.enter_spin_loop();
         let mut next_us = Some(start_us + period_us);
 
@@ -20435,10 +20528,13 @@ impl<'s> Executor<'s> {
             if self.nodes.is_empty() {
                 return;
             }
-            if let Ok(handle) = self.install_ros_time_source(
+            self.sim_time_installing = true;
+            let installed = self.install_ros_time_source(
                 super::node_record::NodeId::PRIMARY,
                 crate::time_source::CLOCK_TOPIC,
-            ) {
+            );
+            self.sim_time_installing = false;
+            if let Ok(handle) = installed {
                 self.sim_time_source = Some(handle);
                 // phase-430 W1 — the interval starts HERE, at attach, and not
                 // at construction: before the subscription exists there is

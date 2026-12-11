@@ -1694,8 +1694,13 @@ fn emit_declared_inventory(out_dir: &str, desc: Option<&nros_sizing_descriptor::
          `(node, kind, type, topic)`. Empty unless \
          [`DECLARED_INVENTORY_COMPLETE`].\n\
          pub static DECLARED_INVENTORY: &[crate::declared_inventory::InventoryEntry] = \
-         &[{}];\n",
-        items.join(", ")
+         &[{}];\n\
+         \n\
+         /// The number of rows in [`DECLARED_INVENTORY`], as a constant: it sizes \
+         the per-row registration counters.\n\
+         pub const DECLARED_INVENTORY_LEN: usize = {};\n",
+        items.join(", "),
+        items.len()
     );
     std::fs::write(
         Path::new(out_dir).join("nros_declared_inventory.rs"),

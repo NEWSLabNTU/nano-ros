@@ -482,6 +482,11 @@ impl<'a> NodeHandle<'a> {
         // validation, so a policy the contract raises this publisher to is
         // one the backend is asked whether it can honour.
         let qos = crate::declared_qos::honour_publisher(topic.type_name, topic.name, qos)?;
+        // The declared endpoint inventory, before anything exists.
+        let claim = crate::declared_inventory::admit(
+            crate::declared_inventory::InventoryKind::Publisher,
+            &topic,
+        )?;
         validate_qos_or_report(
             &qos,
             nros_rmw::Session::supported_qos_policies(self.session),
@@ -496,6 +501,7 @@ impl<'a> NodeHandle<'a> {
                 TransportError::PublisherCreationFailed,
             )
         })?;
+        claim.keep();
         // RFC-0052 W3b.4 — attach the contracted endpoint's counter cell
         // (exact topic-name match against the baked table; None = free).
         let monitor = self
@@ -552,6 +558,10 @@ impl<'a> NodeHandle<'a> {
         );
         // issue 1608 -- see `create_publisher_with_qos`.
         let qos = crate::declared_qos::honour_publisher(topic.type_name, topic.name, qos)?;
+        let claim = crate::declared_inventory::admit(
+            crate::declared_inventory::InventoryKind::Publisher,
+            &topic,
+        )?;
         validate_qos_or_report(
             &qos,
             nros_rmw::Session::supported_qos_policies(self.session),
@@ -566,6 +576,7 @@ impl<'a> NodeHandle<'a> {
                 TransportError::PublisherCreationFailed,
             )
         })?;
+        claim.keep();
         Ok(crate::executor::handles::EmbeddedRawPublisher {
             handle,
             gate: self.publisher_gate(),
@@ -648,10 +659,16 @@ impl<'a> NodeHandle<'a> {
         let qos = crate::declared_qos::honour(topic.type_name, topic.name, qos)?;
         // phase-519 W3b — and the declared arrival rate, likewise.
         let topic = crate::declared_qos::with_declared_arrival_rate(topic);
+        // The declared endpoint inventory, before anything exists.
+        let claim = crate::declared_inventory::admit(
+            crate::declared_inventory::InventoryKind::Subscription,
+            &topic,
+        )?;
         let handle = self
             .session
             .create_subscription(&topic, qos)
             .map_err(NodeError::Transport)?;
+        claim.keep();
         // W3b.5 — attach the contracted endpoint's age cell (stamped
         // types only). Issue 2215: with no epoch source the take is still
         // recorded, unaged.
@@ -722,10 +739,16 @@ impl<'a> NodeHandle<'a> {
         let qos = crate::declared_qos::honour(topic.type_name, topic.name, qos)?;
         // phase-519 W3b — and the declared arrival rate, likewise.
         let topic = crate::declared_qos::with_declared_arrival_rate(topic);
+        // The declared endpoint inventory, before anything exists.
+        let claim = crate::declared_inventory::admit(
+            crate::declared_inventory::InventoryKind::Subscription,
+            &topic,
+        )?;
         let handle = self
             .session
             .create_subscription(&topic, qos)
             .map_err(NodeError::Transport)?;
+        claim.keep();
         Ok(crate::executor::handles::RawSubscription {
             handle,
             buffer: [0u8; RX_BUF],

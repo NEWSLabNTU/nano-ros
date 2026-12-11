@@ -100,6 +100,7 @@ pub unsafe extern "C" fn nros_cpp_publisher_create(
             type_hash,
             qos.to_qos_settings(),
             false,
+            false,
             storage,
         )
     }
@@ -112,8 +113,13 @@ pub unsafe extern "C" fn nros_cpp_publisher_create(
 /// that one is fitted to what the backend honours instead of being refused.
 /// Overrides and the declared contract folded on afterwards stay requests.
 ///
+/// `runtime_created` says the RUNTIME is creating this publisher for its own
+/// use (`/rosout`), whatever profile it was given: the declared endpoint
+/// inventory exempts it, and the metadata recorder is told.
+///
 /// # Safety
 /// As [`nros_cpp_publisher_create`].
+#[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn publisher_create(
     node: *const nros_cpp_node_t,
     topic: *const c_char,
@@ -121,6 +127,7 @@ pub(crate) unsafe fn publisher_create(
     type_hash: *const c_char,
     base_qos: nros_node::QoSProfile,
     runtime_profile: bool,
+    runtime_created: bool,
     storage: *mut c_void,
 ) -> nros_cpp_ret_t {
     if node.is_null()
@@ -178,7 +185,8 @@ pub(crate) unsafe fn publisher_create(
         .with_namespace(ns_str)
         // The name as written, for a recording backend; the wire name is the
         // resolved one.
-        .with_source_name(topic_str);
+        .with_source_name(topic_str)
+        .with_runtime_created(runtime_created);
     let topic_info = match node_name_str {
         Some(name) if !name.is_empty() => topic_info.with_node_name(name),
         _ => topic_info,
@@ -234,9 +242,19 @@ pub(crate) unsafe fn publisher_create(
         Ok(q) => q,
         Err(_) => return crate::NROS_CPP_RET_DECLARED_DEPTH_MISMATCH,
     };
+    // The declared endpoint inventory: refused (and logged) before anything
+    // exists.
+    let claim = match nros_node::declared_inventory::admit(
+        nros_node::declared_inventory::InventoryKind::Publisher,
+        &topic_info,
+    ) {
+        Ok(c) => c,
+        Err(e) => return crate::node_error_to_cpp_ret(e),
+    };
 
     match session.create_publisher(&topic_info, qos_settings) {
         Ok(handle) => {
+            claim.keep();
             // phase-462 W1 -- attach the contracted endpoint's counter cell by
             // exact match on the SOURCE topic spelling, the rule
             // `NodeHandle::create_publisher` applies (the model's wiring
