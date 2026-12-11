@@ -49,7 +49,6 @@ alive=(bash -c 'trap "kill \$!; exit 0" TERM; sleep 30 & wait')
 alive143=(bash -c 'exec sleep 30')
 deaf=(bash -c 'trap "" TERM; exec sleep 30')
 early=(bash -c 'exit 0')
-crashes=(bash -c 'trap "kill \$!; kill -ABRT \$\$" TERM; sleep 30 & wait')
 # The ordered `crashes`: started with SIGTERM blocked (see term_blocked); its
 # handler aborts, and only then is SIGTERM unblocked.
 crashes_ordered=(python3 -S -c '
@@ -123,8 +122,19 @@ verdict "the image layout (zenohd.sh beside deadline.sh) finds the stop helper" 
 rm -rf "$img"
 
 # Negative control: the old check, `timeout`'s 124, passes the crashing one.
+#
+# #6433 -- the control's stand-in crashes on SIGUSR1, a fatal signal that
+# dumps no core. What the control guards is only that `timeout` answers 124
+# for a child that died of a non-TERM signal after the deadline, and any
+# fatal signal shows that. A SIGABRT death goes through the host's
+# core_pattern pipe (apport here) even at RLIMIT_CORE 0: measured +1.06 s on
+# an idle host, and under load ~13 past the 3 s grace, so `timeout` SIGKILLed
+# it and answered 137 (#6431's gate). The core-dump case belongs to the probe
+# (issue 3105's CoreDumping check above), not to this control. #5243 ordered
+# the probe's stand-in and left this one as it was.
+crashes_nodump=(bash -c 'trap "kill \$!; kill -USR1 \$\$" TERM; sleep 30 & wait')
 rc=0
-"${NROS_DEADLINE[@]}" 1 "${crashes[@]}" 2>/dev/null || rc=$?
+"${NROS_DEADLINE[@]}" 1 "${crashes_nodump[@]}" 2>/dev/null || rc=$?
 if [ "$rc" -eq 124 ]; then
     ok "control: timeout's 124 reads the crashing process as running"
 else
