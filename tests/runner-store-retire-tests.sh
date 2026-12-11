@@ -57,6 +57,17 @@ for a in "$@"; do
 done
 exec /bin/rm "$@"
 STUB
+# #6268 -- the reaper stamps each log line with `date -u +%FT%TZ` AFTER the
+# delete. STUB_REAP_DELAY holds that call, so a test can widen the window in
+# which the trash is already empty but the entry's line is not yet written
+# (the window a loaded host hit).
+real_date="$(command -v date)"
+cat > "$t/bin/date" <<STUB
+#!/usr/bin/env bash
+if [ -n "\${STUB_REAP_DELAY:-}" ] && [ "\$*" = "-u +%FT%TZ" ]; then sleep "\$STUB_REAP_DELAY"; fi
+exec "$real_date" "\$@"
+STUB
+chmod +x "$t/bin/date"
 chmod +x "$t/bin/rm"
 
 root="$t/root"
@@ -141,18 +152,36 @@ out="$(run)"
 # 7. #6193 -- a drop returns without waiting for the delete: the job dir is
 #    gone from jobs/ at once, a background reaper empties the trash, and its
 #    log names the entry's size.
-reset; rm -f "$t/reap.tsv"
-mkdir -p "$root/jobs/done/repo"; head -c 4096 /dev/zero > "$root/jobs/done/repo/f"
-store --drop-job done >/dev/null
-[ ! -e "$root/jobs/done" ] && ok "a drop moves the job dir aside at once" || bad "jobs/done still there after the drop"
-for _ in $(seq 100); do
-    [ -z "$(find "$root/trash" -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null)" ] && [ -s "$t/reap.tsv" ] && break
-    sleep 0.1
-done
-[ -z "$(find "$root/trash" -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null)" ] \
-    && grep -qE $'^[^\t]+\tdone\.[^\t]+\t[0-9]+\t[0-9]+\tremoved$' "$t/reap.tsv" \
-    && ok "the background reaper empties the trash and logs the entry's size" \
-    || bad "trash: $(ls -A "$root/trash" 2>&1); log: $(cat "$t/reap.tsv" 2>&1)"
+#
+# #6268 -- wait for the ENTRY's line, not for a non-empty log: the reaper
+# writes the header first and the entry's line only after the delete, so a
+# loaded host could see an empty trash and a header-only log in between.
+reaped() {
+    [ -z "$(find "$root/trash" -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null)" ] \
+        && grep -qE $'^[^\t]+\tdone\.[^\t]+\t[0-9]+\t[0-9]+\tremoved$' "$t/reap.tsv" 2>/dev/null
+}
+drop_and_wait() {
+    reset; rm -f "$t/reap.tsv"
+    mkdir -p "$root/jobs/done/repo"; head -c 4096 /dev/zero > "$root/jobs/done/repo/f"
+    store --drop-job done >/dev/null
+    [ ! -e "$root/jobs/done" ] || return 2
+    for _ in $(seq 200); do reaped && break; sleep 0.1; done
+    # Judged apart from the wait, so a wait that stops early fails here.
+    [ -z "$(find "$root/trash" -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null)" ] \
+        && grep -qE $'^[^\t]+\tdone\.[^\t]+\t[0-9]+\t[0-9]+\tremoved$' "$t/reap.tsv"
+}
+drop_and_wait; rc=$?
+case "$rc" in
+    0) ok "a drop moves the job dir aside at once; the background reaper empties the trash and logs the entry's size" ;;
+    2) bad "jobs/done still there after the drop" ;;
+    *) bad "trash: $(ls -A "$root/trash" 2>&1); log: $(cat "$t/reap.tsv" 2>&1)" ;;
+esac
+
+# 7b. #6268 -- the same with the reaper held between the delete and its log
+#     line: the wait must see the entry, not stop at the header.
+STUB_REAP_DELAY=1.5 drop_and_wait; rc=$?
+[ "$rc" -eq 0 ] && ok "a reaper slow to log its entry is waited for, not read at the header" \
+    || bad "delayed reaper (rc $rc): trash: $(ls -A "$root/trash" 2>&1); log: $(cat "$t/reap.tsv" 2>&1)"
 
 # 8. A reaper killed partway left an entry in the trash: --retire reaps it.
 reset; rm -f "$t/reap.tsv"
