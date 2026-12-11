@@ -129,17 +129,17 @@ install-corrosion:
 install-sccache:
     #!/usr/bin/env bash
     set -uo pipefail
-    if command -v sccache >/dev/null 2>&1; then
-        echo "[sccache] already on PATH ($(command -v sccache)) — skipping"
-        exit 0
-    fi
+    # #5202: never skip because SOME sccache is on PATH. Only the pin's keys
+    # honour SCCACHE_BASEDIRS, and a host copy (or an older pin) skipped here
+    # left every worktree at ~0 % Rust hits. `nros setup` is a no-op when the
+    # pin is already in the store.
     source scripts/build/cargo.sh
     nros_bin="$(nros_cli_bin 2>/dev/null || true)"
     if [ -z "${nros_bin:-}" ]; then
         echo "[sccache] nros CLI not built yet — run 'just setup-cli', then 'just workspace install-sccache'"
         exit 0
     fi
-    echo "[sccache] provisioning via 'nros setup --tool sccache' (source build, one-time)..."
+    echo "[sccache] provisioning the pin via 'nros setup --tool sccache'..."
     "$nros_bin" setup --tool sccache \
         || echo "[sccache] provisioning failed (optional cache) — install manually for faster builds"
 

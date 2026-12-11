@@ -67,8 +67,9 @@ claims = ["cli", "cmake", "cc", "arm-gcc-any", "bindgen", "ros2", "colcon", "sou
 # gates job ran this lane as well until issue 2141 removed it as a duplicate.
 # Same image as `fast`, without the sparse Zephyr header clone.
 tiers = ["fast", "build"]
-# Issue 3063: `sccache` is baked into ci-base, so the hosted lanes claim it;
-# `dev`/`ci` do not, since a worktree's setup does not install it (opt-in).
+# Issue 3063: `sccache` is baked into ci-base, so the hosted lanes claim it
+# (`ci = false`: a CI job's image provides it; nothing installs it there).
+# `dev` claims it too since #5202, and `just setup-worktree` installs it.
 # Issue 2413: `arm-gcc` is provisioned by `scripts/ci/provision-gate-lane.sh
 # build` for the FreeRTOS C++ copy-out units, which refuse the distro 10.3.
 claims = ["cli", "cmake", "cc", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history", "arm-gcc", "arm-gcc-any", "sccache", "rsync"]
@@ -81,7 +82,10 @@ claims = ["cli", "cmake", "cc", "bindgen", "ros2", "colcon", "sources", "submodu
 # setup, so `px4-uorb-nuttx-compile` runs in `fast` and `build`, and by name
 # (`just check px4-uorb-nuttx-compile`) where one is installed.
 tiers = ["fast", "build"]
-claims = ["cli", "cmake", "cc", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history", "rsync"]
+# #5202 (phase-596 W6): `sccache` too, so `just setup-worktree` puts the
+# pinned, basedirs-aware sccache in every host's store; a new pin reaches each
+# host on its next setup, not when someone remembers to install it.
+claims = ["cli", "cmake", "cc", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history", "rsync", "sccache"]
 # phase-565 W4: no CI job runs this lane; a contributor's worktree does
 # (`just check lane dev`, and the pre-push hook's `check fast`).
 local = "a developer worktree: `just check lane dev` and the pre-push `check fast`; provisioned by `just setup-worktree`"
@@ -137,7 +141,7 @@ local = "`just check pristine-checkout`, a step of `just ci gate`, in a clone it
 # only through scripts/lib/lane_provision.py; `lane_provision.py --check` (gate
 # `lane-claims-provisioned`) refuses a capability with no entry.
 [provision]
-order = ["submodules", "git-history", "zephyr-tree", "cli", "sources", "arm-gcc"]
+order = ["submodules", "git-history", "zephyr-tree", "cli", "sources", "arm-gcc", "sccache"]
 
 [provision.claim]
 cli = { provisioner = "cli", ci = false, remedy = "just setup-cli && just setup-launch-resolve" }
@@ -160,7 +164,7 @@ freertos-kernel = { remedy = "nros setup --source freertos-kernel" }
 build-tree = { remedy = "just build-test-fixtures" }
 zsh = { remedy = "install zsh (apt install zsh; the CI images carry it)" }
 fish = { remedy = "install fish (apt install fish; the CI images carry it)" }
-sccache = { remedy = "nros setup --tool sccache" }
+sccache = { provisioner = "sccache", ci = false, remedy = "nros setup --tool sccache" }
 rsync = { remedy = "install rsync (apt install rsync; the CI images get it from ci/docker/apt-packages.txt)" }
 
 # What the `submodules` claim provisions: the submodules the gate tiers read,
