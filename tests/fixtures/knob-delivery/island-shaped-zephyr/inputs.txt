@@ -79,6 +79,7 @@ cmake/NanoRosSupportLibrary.cmake
 cmake/NanoRosSysroot.cmake
 cmake/NanoRosSystemInclude.cmake
 cmake/NanoRosVerbs.cmake
+cmake/NanoRosZephyrPrograms.cmake
 cmake/cpp_ffi_Cargo.toml.in
 cmake/ffi_lib_rs.in
 cmake/find/Findstd_msgs.cmake

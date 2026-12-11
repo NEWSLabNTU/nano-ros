@@ -202,3 +202,60 @@ fn a_nested_bringup_s_owned_west_entry_is_sized_by_its_census() -> nros_tests::T
         "src/test_bringup/talker_bringup",
     )
 }
+
+/// One `KEY:TYPE=value` entry of a CMake cache, by key.
+fn cache_value(cache: &str, key: &str) -> Option<String> {
+    cache.lines().find_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        (k.split_once(':').map_or(k, |(n, _)| n) == key).then(|| v.to_string())
+    })
+}
+
+/// #6000 -- an owned west entry that builds two programs is a sysbuild
+/// build, one image per program, and EVERY nano-ros setting `nros build`
+/// passes reaches BOTH images. Sysbuild hands an image its variables only
+/// through `zephyr_get`, so without the module's import none did: in the
+/// first prototype the images even disagreed on the C or C++ API.
+#[test]
+fn both_images_of_a_two_program_entry_get_every_setting() -> nros_tests::TestResult<()> {
+    let row = "west_owned_entry_two_programs";
+    let top = nros_tests::fixtures::require_west_fixture(row, "CMakeCache.txt")?;
+    let dir = top.parent().expect("west fixture build dir");
+    let top = read(&top);
+    let listed = cache_value(&top, "NROS_SYSBUILD_CARRIERS").expect("the run lists its carriers");
+    let carriers: Vec<&str> = listed.split(';').collect();
+    for must in [
+        "NROS_IMAGE",
+        "NROS_IMAGE_LANGUAGE",
+        "NROS_IMAGE_SYSTEM_DIR",
+        "NROS_OWNED_ENTRY",
+    ] {
+        assert!(
+            carriers.contains(&must),
+            "`{must}` is not among the carriers: {listed}"
+        );
+    }
+    // The default image is the package dir's; the second is the program's.
+    let mut configs = Vec::new();
+    for (image, program) in [("two_prog", "prog_small"), ("prog_large", "prog_large")] {
+        let cache = read(&dir.join(image).join("CMakeCache.txt"));
+        assert_eq!(
+            cache_value(&cache, "NROS_ZEPHYR_PROGRAM").as_deref(),
+            Some(program),
+            "image `{image}` builds the wrong program"
+        );
+        for var in &carriers {
+            assert_eq!(
+                cache_value(&cache, var),
+                cache_value(&top, var),
+                "image `{image}` did not get `{var}` as the build passed it"
+            );
+        }
+        configs.push(read(&dir.join(image).join("zephyr/.config")));
+    }
+    assert_eq!(
+        configs[0], configs[1],
+        "the two images of one owned entry configured different Kconfig"
+    );
+    Ok(())
+}

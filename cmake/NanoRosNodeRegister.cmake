@@ -66,6 +66,9 @@
 # lives in `NanoRosEntry.cmake`.
 
 # issue 0326 — `_nros_is_zephyr()` lives here.
+# #6000 -- the Zephyr program selector (`nros_zephyr_program_selected`).
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosZephyrPrograms.cmake")
+
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCodegenCore.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosPackageXml.cmake")  # nros_package_symbol
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosHostBoard.cmake")  # phase-500 W1
@@ -654,6 +657,13 @@ function(_nros_carrier_claim _var _road _target)
         return()
     endif()
     if(_road STREQUAL "zephyr")
+        # #6000 -- an image of a several-program sysbuild build builds ONE
+        # program; the package's others are other images' (not a second here).
+        nros_zephyr_program_selected("${_NRC_NAME}" _nrc_selected)
+        if(NOT _nrc_selected)
+            set(${_var} FALSE PARENT_SCOPE)
+            return()
+        endif()
         get_property(_prev DIRECTORY PROPERTY _NROS_CARRIER_CLAIM)
         if(_prev AND NOT _NRC_DEPLOY)
             set(${_var} FALSE PARENT_SCOPE)
@@ -666,8 +676,8 @@ function(_nros_carrier_claim _var _road _target)
                 "A Zephyr build makes ONE program per package, so the second would have "
                 "no image to go in. Split the package: put each program in its own "
                 "package, or compose the components in a bringup whose image uses a "
-                "generated entry. Building several programs from one Zephyr package, "
-                "each as its own image, is planned.")
+                "generated entry. `nros build` builds an owned entry's several "
+                "programs as one sysbuild image each; a plain `west build` cannot.")
         endif()
         if(TARGET ${_target})
             set(${_var} FALSE PARENT_SCOPE)

@@ -140,6 +140,7 @@ fn output_for(d: &BoardDescriptor) -> BuildOutput {
     if d.platform == PlatformKind::Zephyr {
         BuildOutput::West {
             build_dir: Some("/ws/build/zephyr/img".into()),
+            programs: Vec::new(),
         }
     } else {
         BuildOutput::Cargo {

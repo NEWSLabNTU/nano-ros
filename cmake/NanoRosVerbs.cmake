@@ -21,6 +21,9 @@
 # the compat find-stubs) and validates the dependency; the generation itself is
 # driven here from `package.xml`, so C and C++ leaves stay byte-identical.
 
+# #6000 -- the Zephyr program selector (`nros_zephyr_program_selected`).
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosZephyrPrograms.cmake")
+
 include_guard(GLOBAL)
 
 # issue 0326 — `_nros_is_zephyr()` lives here.
@@ -126,6 +129,12 @@ endfunction()
 # `nano_ros_entry(...)` call.
 # ---------------------------------------------------------------------------
 function(nano_ros_add_executable name)
+    # #6000 -- an image of a several-program Zephyr sysbuild build builds one
+    # program; the package's others belong to other images.
+    nros_zephyr_program_selected("${name}" _nre_selected)
+    if(NOT _nre_selected)
+        return()
+    endif()
     # phase-405 W1 — LOCATOR and ARGS dropped in lockstep with
     # `nano_ros_entry`. A verb that still accepted them would forward keywords
     # the callee no longer parses, which lands them in SOURCES.

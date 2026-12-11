@@ -22,6 +22,10 @@ name: nros
 build:
   cmake: zephyr
   kconfig: zephyr/Kconfig
+  # #6000 -- several programs from one owned-entry package, one sysbuild image
+  # each. A strict no-op unless `nros build` names the programs
+  # (cmake/NanoRosZephyrPrograms.cmake).
+  sysbuild-cmake: zephyr/sysbuild
   settings:
     # Phase 180.C — module-contributed snippets (Zephyr 3.7 and 4.x; issue
     # 2157 measured 3.7, whose `scripts/snippets.py` and module schema both

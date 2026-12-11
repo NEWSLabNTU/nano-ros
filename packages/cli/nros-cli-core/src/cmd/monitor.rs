@@ -36,6 +36,11 @@ pub struct Args {
     /// one attached device matching the board).
     #[arg(long)]
     pub port: Option<String>,
+    /// The program, when the image's owned entry builds several (one image
+    /// each), as `nros run --exec` takes it. Omitted: the one the bringup's
+    /// launch file names, or the entry's only program.
+    #[arg(long = "exec", value_name = "NAME")]
+    pub program: Option<String>,
     /// The serial baud rate (else the board's).
     #[arg(long)]
     pub baud: Option<u32>,
@@ -179,7 +184,7 @@ fn resolve_plan(args: &Args) -> RunPlan {
             bench: &bench,
             invocation: &invocation,
             // phase-583 W2 -- the launch's choice of program, as `nros run`'s.
-            exec: one.launch_exec.as_deref(),
+            exec: args.program.as_deref().or(one.launch_exec.as_deref()),
         },
     )
     .unwrap_or_else(|e| unresolved(&e.to_string()))

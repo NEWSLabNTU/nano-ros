@@ -1869,13 +1869,18 @@ mod stack_floor_key_tests {
         );
         let west = BuildOutput::West {
             build_dir: Some("/w/build/z".into()),
+            programs: Vec::new(),
         };
         assert_eq!(
             west.stack_floor_dir(),
             Some("/w/build/z/nros/stack-floor".into())
         );
         assert_eq!(
-            BuildOutput::West { build_dir: None }.stack_floor_dir(),
+            BuildOutput::West {
+                build_dir: None,
+                programs: Vec::new()
+            }
+            .stack_floor_dir(),
             None
         );
         let cargo = BuildOutput::Cargo {
