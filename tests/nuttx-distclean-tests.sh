@@ -93,6 +93,43 @@ else
     ok "own_makedefs refuses a dangling link"
 fi
 
+# 6. The second leg (243's m596 tree): an UNKEYED export holding foreign
+#    objects, beside a tree marker that still matches. It must be found, and
+#    finding it must lead to the distclean that recovers the tree.
+fake_check="$t/check"
+printf '#!/bin/sh\n[ -e "$1/FOREIGN" ] && exit 1\nexit 0\n' >"$fake_check"; chmod +x "$fake_check"
+export NROS_NUTTX_EXPORT_CHECK="$fake_check"
+exp="$t/export-riscv"; mkdir -p "$exp"; touch "$exp/FOREIGN"   # no .nros-export-key
+if nros_nuttx_export_foreign "$exp" riscv; then
+    ok "an unkeyed export holding foreign objects is found"
+else
+    bad "an unkeyed poisoned export was not found"
+fi
+d="$t/tree6"; mktree "$d" yes
+ln -s "$d/boards/arm/qemu/qemu-armv7a/scripts/Make.defs" "$d/Make.defs"
+if nros_nuttx_export_foreign "$exp" riscv && (cd "$d" && nros_nuttx_distclean >/dev/null 2>&1) \
+    && [ -f "$d/distclean.ran" ] && [ ! -e "$d/arm.o" ]; then
+    ok "a found poisoned export leads to the distclean that recovers the tree"
+else
+    bad "poisoned export did not lead to a distclean"
+fi
+rm -f "$exp/FOREIGN"
+nros_nuttx_export_foreign "$exp" riscv && bad "a clean export read as foreign" || ok "a clean export is not foreign"
+nros_nuttx_export_foreign "$t/no-such-export" riscv && bad "a missing export read as foreign" \
+    || ok "a missing export is not foreign"
+
+# 7. A refused export drops the tree marker, so the next run reconfigures.
+marker="$t/build-head-riscv"; echo key >"$marker"; touch "$exp/FOREIGN"
+if ! nros_nuttx_accept_export "$exp" riscv "$marker" && [ ! -e "$marker" ]; then
+    ok "a refused export drops the tree marker"
+else
+    bad "refused export: marker $([ -e "$marker" ] && echo kept || echo dropped)"
+fi
+rm -f "$exp/FOREIGN"; echo key >"$marker"
+nros_nuttx_accept_export "$exp" riscv "$marker" && [ -e "$marker" ] \
+    && ok "an accepted export keeps the marker" || bad "accepted export lost its marker"
+unset NROS_NUTTX_EXPORT_CHECK
+
 if [ "$fails" -ne 0 ]; then
     echo "nuttx-distclean tests: $fails FAILED" >&2
     exit 1

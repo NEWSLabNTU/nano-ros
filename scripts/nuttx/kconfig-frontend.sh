@@ -126,3 +126,33 @@ nros_nuttx_distclean() {
         return 1
     fi
 }
+
+# #6443 -- the export machine check, the one spelling build-nuttx.sh's two
+# decisions use. NROS_NUTTX_EXPORT_CHECK replaces the checker (tests only: a
+# real check needs cross-built archives).
+_nros_nuttx_export_check() { # <export-dir> <arch>
+    if [ -n "${NROS_NUTTX_EXPORT_CHECK:-}" ]; then
+        "$NROS_NUTTX_EXPORT_CHECK" "$@"
+    else
+        python3 "$PROJECT_ROOT/scripts/nuttx/check-export-machine.py" "$@"
+    fi
+}
+
+# nros_nuttx_export_foreign <export-dir> <arch>
+#   0 when an export EXISTS and holds another machine's object, keyed or not.
+#   A refused export never gets a key, so a check that ran only for a keyed
+#   export never re-examined a poisoned one (#6443, 243's m596 tree).
+nros_nuttx_export_foreign() {
+    [ -d "$1" ] || return 1
+    ! _nros_nuttx_export_check "$1" "$2" 2>/dev/null
+}
+
+# nros_nuttx_accept_export <export-dir> <arch> <tree-marker>
+#   0 when the export holds only <arch> objects. Otherwise the check's verdict
+#   is printed, the tree marker is dropped so the next build reconfigures and
+#   distcleans instead of rebuilding over the same objects, and 1 is returned.
+nros_nuttx_accept_export() {
+    _nros_nuttx_export_check "$1" "$2" && return 0
+    rm -f "$3"
+    return 1
+}
