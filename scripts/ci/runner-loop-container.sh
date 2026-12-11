@@ -61,7 +61,7 @@ done
 . "$REPO_ROOT/scripts/lib/runner-name.sh"
 . "$REPO_ROOT/scripts/lib/deadline.sh"
 NAME="$(nros_require_runner_name runner-loop-container)"
-DRAIN_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/nano-ros/runner-drain-$NAME"
+DRAIN_FILE="$(nros_runner_drain_file "$NAME")"
 [ -n "$LABELS" ] || { echo "runner-loop-container: need <labels>" >&2; exit 2; }
 LABELS="${LABELS// /,}"
 
@@ -148,6 +148,13 @@ record_disk() {
 trap 'stop 0' INT TERM
 
 say "repo=$REPO labels=$LABELS  (Ctrl-C to stop; each iteration is one job)"
+# A drain file that is already there was written before this loop started:
+# usually a leftover. It is honoured (a drain is an operator's intent), but
+# said aloud, since otherwise a fresh loop just stops and looks broken.
+if [ -e "$DRAIN_FILE" ]; then
+    say "a drain file from before this loop started exists ($DRAIN_FILE):"
+    say "  this loop stops at once; delete the file and start again if it is stale"
+fi
 
 while :; do
     if [ -e "$DRAIN_FILE" ]; then

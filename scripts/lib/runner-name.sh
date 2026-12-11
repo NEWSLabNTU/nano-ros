@@ -30,3 +30,14 @@ nros_require_runner_name() {
     fi
     printf '%s\n' "$value"
 }
+
+# The drain file of a runner loop: the one path `runner-loop-container.sh`
+# checks and `runner-drain.sh` writes. Pass the LOOP's own XDG_STATE_HOME and
+# HOME (runner-drain.sh reads them from the loop's environment), because a
+# systemd user unit and an interactive shell need not agree on either.
+#
+#   nros_runner_drain_file <name> [<xdg_state_home> [<home>]]
+nros_runner_drain_file() {
+    local name="$1" state="${2-${XDG_STATE_HOME:-}}" home="${3:-$HOME}"
+    printf '%s/nano-ros/runner-drain-%s\n' "${state:-$home/.local/state}" "$name"
+}

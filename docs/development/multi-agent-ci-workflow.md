@@ -283,9 +283,32 @@ every iteration, so neither may change under it:
    "wait until idle, then `kill`"**: an idle runner can be handed a job between
    the check and the kill. On 2026-12-10 that killed a merge-group L3 run on
    host 241, which was picked up four seconds after the idle check. If the
-   drain does not finish within your cap, delete the drain file
-   (`~/.local/state/nano-ros/runner-drain-<name>`) and leave the runner
-   unchanged rather than down.
+   drain does not finish within your cap, delete the drain file (the script
+   prints its path, taken from the loop's own environment) and leave the
+   runner unchanged rather than down. The script exits 1 at once, printing
+   GitHub's reason, if it cannot read the runner list or cannot delete an
+   idle runner: such a loop would stop only after its next job, so there is
+   nothing to wait for. With no loop running it writes nothing, and names a
+   leftover drain file if there is one, because that file would stop the next
+   loop as soon as it starts.
+
+   **The first drain of a loop started before the drain existed** (any loop
+   older than the drain check in `runner-loop-container.sh`) needs one manual
+   switch: that loop has already read its `while` body, so it never checks
+   the drain file, even after the script on disk changes.
+   1. Run `runner-drain.sh` without `--wait`. It deletes the IDLE runner's
+      registration. A busy runner is left alone: run the script again once
+      its job ends.
+   2. Watch the loop's log (`journalctl --user -u <unit> -f`) for
+      `container exited <rc> (failure 1 of …)`. The old loop then sleeps
+      15 s before registering a new runner.
+   3. Within those 15 s, stop the unit (`systemctl --user stop <unit>`). No
+      job can be running, because the registration is gone. If you miss the
+      window, the old loop registers a fresh, idle runner; go back to step 1.
+   4. Delete the drain file the old loop never read; the script printed its
+      path. Otherwise the new loop stops as soon as it starts.
+   5. Continue with step 4 below. From then on, `--wait` is the whole
+      procedure.
 4. Fast-forward the loop's checkout to the commit the image was built from,
    and only then retag `:next` as `:local`.
 5. Edit the env file's changed lines only (for #5203, `SCCACHE_BASEDIRS`).
