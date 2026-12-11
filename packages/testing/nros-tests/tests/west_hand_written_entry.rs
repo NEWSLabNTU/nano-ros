@@ -224,7 +224,10 @@ fn both_images_of_a_two_program_entry_get_every_setting() -> nros_tests::TestRes
     let top = read(&top);
     let listed = cache_value(&top, "NROS_SYSBUILD_CARRIERS").expect("the run lists its carriers");
     let carriers: Vec<&str> = listed.split(';').collect();
+    // #6351 -- each image checks its platform against the board's, so
+    // the declared platform must reach every image too.
     for must in [
+        "NROS_DECLARED_PLATFORM",
         "NROS_IMAGE",
         "NROS_IMAGE_LANGUAGE",
         "NROS_IMAGE_SYSTEM_DIR",
