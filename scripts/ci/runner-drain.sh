@@ -113,8 +113,13 @@ else
         say "runner $id was idle ($status): registration deleted, so no job can be assigned to it"
     else
         why="$(tr '\n' ' ' < "$errf")"
-        now="$(runner_row || true)"
-        if [ "$(awk '{print $2}' <<<"$now")" = true ]; then
+        if ! now="$(runner_row)"; then
+            say "deleting runner $id failed (${why:-no reason given}), and the list cannot be read again: $(tr '\n' ' ' < "$errf")"
+            exit 1
+        elif [ -z "$now" ]; then
+            # GitHub can apply a delete and still answer with an error (a 502).
+            say "deleting runner $id reported an error (${why:-no reason given}), but the registration is gone: no job can be assigned to it"
+        elif [ "$(awk '{print $2}' <<<"$now")" = true ]; then
             say "deleting runner $id was refused because a job was assigned meanwhile: the loop stops after it"
         else
             say "deleting runner $id failed and it is still idle: ${why:-no reason given}"
