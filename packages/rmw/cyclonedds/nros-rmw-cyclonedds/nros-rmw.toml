@@ -158,6 +158,11 @@ type-descriptors = "needs-type-descriptors"   # -> nros-node cfg(rmw_needs_type_
 # timestamp.
 [rmw.facts]
 request_source_timestamp = true
+# #6319 -- `arrival_waits_a_pass`: does a callback's arrival wait one more
+# pass of its executor level (RFC-0150 S7.R2b, "executor read points")? This
+# backend queues an arrival where the level's worker, which re-picks after
+# every callback, finds it in the same pass, so no extra pass is charged.
+arrival_waits_a_pass = false
 
 # RFC-0109 D8 (phase-514 W3) — this backend's own configuration file, found by
 # convention beside a `system.toml`: the XML `CYCLONEDDS_URI` names. Its bytes

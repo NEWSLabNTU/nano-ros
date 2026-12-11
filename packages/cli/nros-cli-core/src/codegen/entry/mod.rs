@@ -792,19 +792,30 @@ fn derive_entry_sched_tasks(
 
     // Issue 1508 - the image's own plan when the caller read its `.config`
     // (`codegen entry --dotconfig`), the sched task key's projection otherwise.
-    let derived = match priority_plan {
-        Some(pp) => nros_orchestration_ir::derive::derive_sched_tasks_in_plan(
-            &model,
-            target_rtos,
-            callback_groups,
-            pp,
-        ),
-        None => nros_orchestration_ir::derive::derive_sched_tasks_from_contracts(
-            &model,
-            target_rtos,
-            callback_groups,
-        ),
+    // #6319 -- this road knows the image's RMW only from the model (the baked
+    // session's `execution.deploy.<fqn>.rmw`), and its backend's dispatch
+    // fact from the descriptor index.
+    let rmws = crate::orchestration::rmw_index::for_dir(
+        plan.launch_file
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new(".")),
+    )?;
+    let facts = crate::orchestration::image_facts::image_facts(&rmws, plan.session.rmw.as_deref());
+    let projected;
+    let pp = match priority_plan {
+        Some(pp) => pp,
+        None => {
+            projected = nros_orchestration_ir::priority_plan::PriorityPlan::for_target(target_rtos);
+            &projected
+        }
     };
+    let derived = nros_orchestration_ir::derive::derive_sched_tasks_in_plan_with_facts(
+        &model,
+        target_rtos,
+        callback_groups,
+        pp,
+        &facts,
+    );
     // A safety image whose schedule cannot back its guarantee stops here,
     // before anything is emitted.
     if !derived.refusals.is_empty() {

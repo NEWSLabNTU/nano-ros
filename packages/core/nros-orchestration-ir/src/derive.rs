@@ -506,6 +506,44 @@ pub fn derive_sched_tasks_with_wcet(
         wcet,
         &mapper_input_from_model(model),
         &sched_caps_for(target_rtos),
+        &ImageFacts::default(),
+    )
+}
+
+// #6319 -- RFC-0071: a core crate names no backend, so the road resolves these.
+/// Facts about the image that the model does not carry and a core crate may
+/// not look up by itself, because looking them up means naming a backend. A
+/// road that can resolve them (it has the image's RMW and the backend
+/// descriptors) states them; every field left `None` is unknown, and the
+/// analysis reports it as a gap rather than assuming either answer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImageFacts {
+    // RFC-0150 S7.R2b ("executor read points").
+    /// Whether the image's RMW makes a callback's arrival wait one more pass
+    /// of its level: the backend's `[rmw.facts] arrival_waits_a_pass`.
+    pub arrival_waits_a_pass: Option<bool>,
+}
+
+/// [`derive_sched_tasks_in_plan`] with the facts the calling road resolved
+/// about the image ([`ImageFacts`]). The entry and system roads call this; the
+/// other entry points state no facts.
+pub fn derive_sched_tasks_in_plan_with_facts(
+    model: &SystemModel,
+    target_rtos: &str,
+    callback_groups: &BTreeMap<String, Vec<CallbackGroupDecl>>,
+    priority_plan: &PriorityPlan,
+    facts: &ImageFacts,
+) -> DerivedSchedule {
+    derive_sched_tasks_with_caps(
+        model,
+        target_rtos,
+        callback_groups,
+        priority_plan,
+        &sched_tasks_named_above_transport(model, target_rtos),
+        None,
+        &mapper_input_from_model(model),
+        &sched_caps_for(target_rtos),
+        facts,
     )
 }
 
@@ -525,6 +563,7 @@ fn derive_sched_tasks_with_caps(
     wcet: Option<&crate::wcet::WcetProfile>,
     input: &ros_launch_manifest_sched::MapperInput,
     caps: &SchedCaps,
+    facts: &ImageFacts,
 ) -> DerivedSchedule {
     // phase-509 P4 (RFC-0108 D1) - the callback record, and its report on an
     // image that supervises nothing. Before the rank, so an image with
@@ -856,6 +895,8 @@ fn derive_sched_tasks_with_caps(
                 time_slicing: crate::levels::time_slices_equal_priorities(target_rtos),
                 ranked_priorities: &ranked_priorities,
                 budget_native: caps.reservation,
+                // #6319 -- the road's answer, never a lookup here (RFC-0071).
+                slot_rmw: facts.arrival_waits_a_pass,
             },
         );
         out.degradations.extend(p.degradations);
@@ -1800,6 +1841,7 @@ mod tests {
             Some(&profile),
             &input,
             &caps,
+            &ImageFacts::default(),
         );
 
         let core_of = |node: &str| {
@@ -1981,6 +2023,7 @@ mod tests {
             with_wcet.then_some(&profile),
             &mapper_input_from_model(&m),
             &caps,
+            &ImageFacts::default(),
         )
     }
 
@@ -2022,6 +2065,52 @@ mod tests {
             "/a and /d in one level do miss: {:#?}",
             one.degradations
         );
+    }
+
+    /// #6319: the road's `arrival_waits_a_pass` reaches the placement
+    /// trials. Stated (either way), no verdict carries the "RMW is not known"
+    /// gap; unstated, every placement report names it.
+    #[test]
+    fn the_roads_rmw_fact_closes_the_rmw_slot_gap() {
+        let nodes = [("a", 100.0, 0.3), ("b", 50.0, 0.3)];
+        let run = |waits: Option<bool>| {
+            let (m, g, profile) = rate_nodes(&nodes);
+            let caps = SchedCaps {
+                n_cores: Some(2),
+                ..sched_caps_for("zephyr")
+            };
+            let mut plan = island_plan();
+            plan.max_levels = Some(1);
+            derive_sched_tasks_with_caps(
+                &m,
+                "zephyr",
+                &g,
+                &plan,
+                &BTreeSet::new(),
+                Some(&profile),
+                &mapper_input_from_model(&m),
+                &caps,
+                &ImageFacts {
+                    arrival_waits_a_pass: waits,
+                },
+            )
+        };
+        let names_gap = |d: &DerivedSchedule| {
+            d.degradations
+                .iter()
+                .any(|x| x.dim == "placement" && x.reason.contains("RMW is not known"))
+        };
+        let unknown = run(None);
+        assert!(names_gap(&unknown), "{:#?}", unknown.degradations);
+        for stated in [false, true] {
+            let d = run(Some(stated));
+            assert!(
+                d.degradations.iter().any(|x| x.dim == "placement"),
+                "the other gaps are still reported: {:#?}",
+                d.degradations
+            );
+            assert!(!names_gap(&d), "{stated}: {:#?}", d.degradations);
+        }
     }
 
     /// RFC-0150 S2.R13 acceptance: no placement exists for three nodes of
@@ -2090,6 +2179,7 @@ mod tests {
             Some(&profile),
             &mapper_input_from_model(&m),
             &caps,
+            &ImageFacts::default(),
         );
         let core = |n: &str| d.realized.iter().find(|r| r.name == n).and_then(|r| r.core);
         assert_eq!(core("/a"), None, "{:?}", cores_of(&d));

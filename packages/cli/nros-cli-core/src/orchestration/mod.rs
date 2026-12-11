@@ -88,6 +88,7 @@ pub mod rust_toolchain;
 pub use nros_orchestration_ir::rtos_realizer;
 /// phase-447 D1 (RFC-0099 D5) — is this host at or above a dist's floor?
 pub mod host_floor;
+pub mod image_facts;
 pub mod sched_task_resolver;
 pub mod schema;
 pub mod sdk_index;
