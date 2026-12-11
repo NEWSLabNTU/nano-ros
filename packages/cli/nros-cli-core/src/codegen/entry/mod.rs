@@ -801,21 +801,20 @@ fn derive_entry_sched_tasks(
             .unwrap_or_else(|| std::path::Path::new(".")),
     )?;
     let facts = crate::orchestration::image_facts::image_facts(&rmws, plan.session.rmw.as_deref());
-    let projected;
-    let pp = match priority_plan {
-        Some(pp) => pp,
-        None => {
-            projected = nros_orchestration_ir::priority_plan::PriorityPlan::for_target(target_rtos);
-            &projected
-        }
-    };
-    let derived = nros_orchestration_ir::derive::derive_sched_tasks_in_plan_with_facts(
-        &model,
-        target_rtos,
-        callback_groups,
-        pp,
-        &facts,
-    );
+    // RFC-0151 D6 -- the one driver; this road only renders its result.
+    let derived = nros_rt_driver::compile(
+        &nros_rt_driver::Inputs {
+            model: &model,
+            callback_groups,
+            facts: &facts,
+        },
+        &nros_rt_driver::Target {
+            rtos: target_rtos,
+            priority_plan,
+        },
+        &nros_rt_driver::Options::default(),
+    )
+    .schedule;
     // A safety image whose schedule cannot back its guarantee stops here,
     // before anything is emitted.
     if !derived.refusals.is_empty() {

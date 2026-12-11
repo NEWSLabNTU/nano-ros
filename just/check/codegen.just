@@ -1012,3 +1012,12 @@ node-interface-readers:
 [private]
 tracked-generated-codegen-version:
     @python3 scripts/check/check-tracked-generated-codegen-version.py
+
+# RFC-0151 D6 / M1 (#6326) -- no build road calls the real-time derivation
+# directly: the C/C++ entry road, the system bake and `nros::main!` call
+# `nros_rt_driver::compile` and only render its `Compilation`, so they cannot
+# derive one image two ways. Buildless (`git ls-files` + a read), self-test on
+# the normal path.
+# guideline: GL-0050
+rt-driver-roads:
+    @python3 scripts/check-rt-driver-roads.py

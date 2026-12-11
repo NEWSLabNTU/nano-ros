@@ -1368,13 +1368,19 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             // codegen-system uses (`nros-orchestration-ir::derive`), so a
             // pure-cargo Rust entry gets an identical table. A contract-less
             // model derives nothing and stays as it was.
-            let mut derived = nros_orchestration_ir::derive::derive_sched_tasks_in_plan_with_facts(
-                &model,
-                &rtos,
-                &node_groups,
-                &nros_orchestration_ir::priority_plan::PriorityPlan::for_target(&rtos),
-                &facts,
-            );
+            let mut derived = nros_rt_driver::compile(
+                &nros_rt_driver::Inputs {
+                    model: &model,
+                    callback_groups: &node_groups,
+                    facts: &facts,
+                },
+                &nros_rt_driver::Target {
+                    rtos: &rtos,
+                    priority_plan: None,
+                },
+                &nros_rt_driver::Options::default(),
+            )
+            .schedule;
             // Issue 1537 - `derive_sched_tasks_from_contracts` allocates out of the
             // sched task key's projection, which for Zephyr is the Kconfig DEFAULTS
             // (pool.app [5, 14]). An image with a different band gets a table
@@ -1392,13 +1398,19 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                     &mut tracked,
                     &mut track_dotconfig_env,
                 )? {
-                    derived = nros_orchestration_ir::derive::derive_sched_tasks_in_plan_with_facts(
-                        &model,
-                        &rtos,
-                        &node_groups,
-                        &plan,
-                        &facts,
-                    );
+                    derived = nros_rt_driver::compile(
+                        &nros_rt_driver::Inputs {
+                            model: &model,
+                            callback_groups: &node_groups,
+                            facts: &facts,
+                        },
+                        &nros_rt_driver::Target {
+                            rtos: &rtos,
+                            priority_plan: Some(&plan),
+                        },
+                        &nros_rt_driver::Options::default(),
+                    )
+                    .schedule;
                 }
             }
             // phase-562 W10 -- an RTIC image has no RTOS sched-task key, so the
@@ -1408,13 +1420,19 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             if matches!(framework, Framework::Rtic)
                 && let Some(spec) = board_type.as_deref().and_then(rtic_board_spec_for)
             {
-                derived = nros_orchestration_ir::derive::derive_sched_tasks_in_plan_with_facts(
-                    &model,
-                    &rtos,
-                    &node_groups,
-                    &rtic_priority_plan(&spec),
-                    &facts,
-                );
+                derived = nros_rt_driver::compile(
+                    &nros_rt_driver::Inputs {
+                        model: &model,
+                        callback_groups: &node_groups,
+                        facts: &facts,
+                    },
+                    &nros_rt_driver::Target {
+                        rtos: &rtos,
+                        priority_plan: Some(&rtic_priority_plan(&spec)),
+                    },
+                    &nros_rt_driver::Options::default(),
+                )
+                .schedule;
             }
             // A safety image whose schedule cannot back its guarantee does
             // not expand.

@@ -1480,6 +1480,7 @@ dependencies = [
  "nros-entry-lower",
  "nros-orchestration-ir",
  "nros-pkg-index",
+ "nros-rt-driver",
  "nros-sizing-descriptor",
  "nros-system-include",
  "proc-macro2",
@@ -1792,6 +1793,13 @@ dependencies = [
  "nros-core",
  "nros-rcl-interfaces",
  "nros-serdes",
+]
+
+[[package]]
+name = "nros-rt-driver"
+version = "0.6.0"
+dependencies = [
+ "nros-orchestration-ir",
 ]
 
 [[package]]

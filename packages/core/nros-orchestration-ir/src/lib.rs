@@ -40,6 +40,9 @@ mod test_scratch;
 // `nros_cli_core::orchestration::{mapper_input, rtos_realizer}` location.
 /// Refuse a blocking call to a level that
 /// cannot preempt the client.
+// RFC-0151 D6: the driver (`nros-rt-driver`) names the model type through this crate,
+// so the ros-launch-manifest tag is stated once.
+pub use ros_launch_manifest_model;
 pub mod blocking_calls;
 pub mod image_facts;
 pub mod type_descriptor_sizing;

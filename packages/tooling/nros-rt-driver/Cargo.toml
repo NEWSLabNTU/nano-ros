@@ -1,0 +1,19 @@
+[package]
+name = "nros-rt-driver"
+version.workspace = true
+edition = "2024"
+license = "Apache-2.0"
+description = "RFC-0151 D6: the real-time compiler's one driver, `compile()`, which every build road calls and only renders."
+
+[package.metadata.nros]
+host-only = true
+host-only-reason = "build-time real-time derivation driver, runs on the host (CLI and the nros::main! proc macro)"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+nros-orchestration-ir = { path = "../../core/nros-orchestration-ir" }
+
+[lints]
+workspace = true
