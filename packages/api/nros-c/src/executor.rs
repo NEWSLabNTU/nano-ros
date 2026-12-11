@@ -91,13 +91,49 @@ pub(crate) unsafe fn get_executor<'a>(executor: *mut rclc_executor_t) -> CExecRe
 /// asks this function rather than reading `in_dispatch` itself, so the set of
 /// refusing calls is the set of callers (`check-ffi-executor-derive`).
 ///
+/// #5771 -- "in a callback" is asked PER THREAD and under the executor's
+/// lock: the calling thread is in one when the executor has it running user
+/// code (a callback window on a level's band pass, or a parameter, lifecycle
+/// or tick callback; `Executor::calling_thread_in_user_code`), or when the
+/// header's `in_dispatch` flag is set (an owned pass, which
+/// `rclc_executor_spin_*` brackets and which opens no window). A multi-level
+/// image's level passes set no flag, so the flag alone missed every callback
+/// on a level thread; and as the only source it was executor-wide, read
+/// unlocked.
+///
 /// # Safety
-/// `executor` is a live, initialised executor header. The flag is read
-/// through a raw place, creating no reference to the header.
+/// `executor` is a live executor header. Its executor is consulted only
+/// while the header says it is initialised (a detach can arrive after
+/// `rclc_executor_fini`); the flag is read through a raw place.
 #[inline]
-pub(crate) unsafe fn refuse_in_dispatch(executor: *const rclc_executor_t) -> Result<(), rcl_ret_t> {
-    // SAFETY: the caller's contract.
-    if unsafe { core::ptr::read(core::ptr::addr_of!((*executor).in_dispatch)) } {
+pub(crate) unsafe fn refuse_in_dispatch(executor: *mut rclc_executor_t) -> Result<(), rcl_ret_t> {
+    // SAFETY: the caller's contract; a raw read.
+    let state = unsafe { core::ptr::read(core::ptr::addr_of!((*executor).state)) };
+    let live = !matches!(
+        state,
+        rclc_executor_state_t::RCLC_EXECUTOR_STATE_UNINITIALIZED
+            | rclc_executor_state_t::RCLC_EXECUTOR_STATE_SHUTDOWN
+    );
+    let in_callback = if live {
+        // Do NOT drop this lock take as redundant: it is what makes the answer
+        // right. Another thread's owned pass holds the lock across its
+        // callbacks, so waiting here means the flag below reads that pass as
+        // over, not as ours; and the window list is read only under the lock.
+        // It cannot deadlock: the lock is recursive, and every caller of this
+        // function goes on to take it anyway.
+        // SAFETY: the header is initialised, so `_opaque` holds the executor;
+        // `get_executor` takes its lock before any reference exists, and only
+        // the raw pointer is used while the lock is held.
+        let locked = unsafe { get_executor(executor) };
+        // SAFETY: as above; the flag is read after the lock is taken.
+        let flag = unsafe { core::ptr::read(core::ptr::addr_of!((*executor).in_dispatch)) };
+        // SAFETY: the lock is held while `locked` lives.
+        flag || unsafe { CExecutor::calling_thread_in_user_code(locked.as_ptr()) }
+    } else {
+        // SAFETY: the caller's contract.
+        unsafe { core::ptr::read(core::ptr::addr_of!((*executor).in_dispatch)) }
+    };
+    if in_callback {
         Err(RCLC_RET_REENTRANT)
     } else {
         Ok(())

@@ -608,8 +608,9 @@ pub unsafe extern "C" fn rclc_action_send_goal(
 
     // Reentrancy guard: this function spins the executor internally,
     // so it must not be called from inside a dispatch callback.
-    let exec_ref = &*executor;
-    if let Err(ret) = unsafe { crate::executor::refuse_in_dispatch(exec_ref) } {
+    // #5771 -- the raw header: the refusal takes the executor's lock and
+    // builds no reference to it.
+    if let Err(ret) = unsafe { crate::executor::refuse_in_dispatch(executor) } {
         return ret;
     }
 
@@ -730,8 +731,9 @@ pub unsafe extern "C" fn rclc_action_get_result(
 
     // Reentrancy guard: this function spins the executor internally,
     // so it must not be called from inside a dispatch callback.
-    let exec_ref = &*executor;
-    if let Err(ret) = unsafe { crate::executor::refuse_in_dispatch(exec_ref) } {
+    // #5771 -- the raw header: the refusal takes the executor's lock and
+    // builds no reference to it.
+    if let Err(ret) = unsafe { crate::executor::refuse_in_dispatch(executor) } {
         return ret;
     }
 

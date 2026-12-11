@@ -1267,7 +1267,8 @@ pub unsafe extern "C" fn nros_cpp_service_client_wait_for_service(
         // `nros_cpp_spin_once` does, so a callback it dispatches that spins
         // or waits again is refused rather than nesting a pass.
         // SAFETY: the tag proved the context; the lock serialises the flag.
-        let Some(_dispatch) = (unsafe { crate::RawDispatchGuard::enter(ctx.in_dispatch_ptr()) })
+        let Some(_dispatch) =
+            (unsafe { crate::RawDispatchGuard::enter(ctx.in_dispatch_ptr(), ctx.exec_ptr()) })
         else {
             return crate::NROS_CPP_RET_REENTRANT;
         };
