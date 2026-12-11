@@ -33,6 +33,19 @@ const INPUT_NAMES: &[&str] = &[
     // packages decides what configure resolves, as one outside it does.
     "nros-board.toml",
     "nros-platform.toml",
+    // #6346 — the workspace's `nros.toml` decides what configure discovers and
+    // resolves (`[workspace] package_paths`, `[workspace.overrides]`), and a
+    // package's own `nros.toml` states its component. Neither was an input, so
+    // an edit read "up to date". (`package_paths` alone moved the digest only
+    // incidentally, through the derived interface search path.)
+    "nros.toml",
+    // #6346 — the discovery markers: a package under one is not discovered,
+    // so adding or removing one changes the package set as surely as a
+    // `package.xml` does. They are empty files; their PRESENCE is the input.
+    "COLCON_IGNORE",
+    "AMENT_IGNORE",
+    "NROS_IGNORE",
+    ".nros-ignore",
 ];
 /// Interface definition extensions.
 const INTERFACE_EXTS: &[&str] = &["msg", "srv", "action"];
@@ -496,6 +509,14 @@ pub(crate) enum Search {
     Platforms,
     /// `<root>/**/nros-board.toml` — `BoardCatalog`'s recursive search.
     Boards,
+    /// #6346 — a source root OUTSIDE the project (`nros.toml [workspace]
+    /// package_paths` or `--base-paths` naming `../vendor`): the project walk
+    /// never reaches it, so the packages discovered there were not an input,
+    /// and one added later read "up to date". Its digest covers every file
+    /// the project walk would count there (`input_files`), by content, so an
+    /// added package, an edited `package.xml` and a new ignore marker all
+    /// move it.
+    Packages,
 }
 
 /// The digest prefix that marks an [`Stamp::external`] entry as a search
@@ -503,13 +524,14 @@ pub(crate) enum Search {
 const LISTING_PREFIX: &str = "listing:";
 
 impl Search {
-    const ALL: [Search; 2] = [Search::Platforms, Search::Boards];
+    const ALL: [Search; 3] = [Search::Platforms, Search::Boards, Search::Packages];
 
     /// The two path components the key appends to the root.
     fn pattern(self) -> (&'static str, &'static str) {
         match self {
             Search::Platforms => ("*", "nros-platform.toml"),
             Search::Boards => ("**", "nros-board.toml"),
+            Search::Packages => ("**", "package.xml"),
         }
     }
 
@@ -545,6 +567,12 @@ impl Search {
                 .ok()?;
                 dirs
             }
+            Search::Packages => {
+                if !root.is_dir() {
+                    return None;
+                }
+                return Some(input_files(root));
+            }
         };
         let mut rel: Vec<PathBuf> = dirs
             .iter()
@@ -557,6 +585,18 @@ impl Search {
     fn digest(self, root: &Path) -> String {
         match self.listing(root) {
             None => format!("{LISTING_PREFIX}absent"),
+            // A package root's files count by content, not by name alone.
+            Some(files) if self == Search::Packages => {
+                let mut h = Sha256::new();
+                for rel in &files {
+                    let bytes = std::fs::read(root.join(rel)).unwrap_or_default();
+                    h.update(rel.to_string_lossy().as_bytes());
+                    h.update([0]);
+                    h.update((bytes.len() as u64).to_le_bytes());
+                    h.update(&bytes);
+                }
+                format!("{LISTING_PREFIX}sha256:{:x}", h.finalize())
+            }
             Some(dirs) => {
                 let joined = dirs
                     .iter()
@@ -2252,6 +2292,103 @@ mod tests {
             "img",
             &p.join("build/nros/models/c/m.census.json")
         ));
+    }
+
+    /// #6346 — `nros.toml` is an input: a `[workspace.overrides]` edit, which
+    /// moves no other input, stales the digest.
+    #[test]
+    fn digest_moves_on_a_workspace_nros_toml_edit() {
+        let p = tmp("digest-nros-toml");
+        std::fs::write(p.join("system.toml"), "[system]\n").unwrap();
+        std::fs::write(
+            p.join("nros.toml"),
+            "[workspace]\npackage_paths = [\"extra\"]\n",
+        )
+        .unwrap();
+        let before = input_digest(&p).unwrap();
+        std::fs::write(
+            p.join("nros.toml"),
+            "[workspace]\npackage_paths = [\"extra\"]\n[workspace.overrides]\nfoo = \"extra/foo\"\n",
+        )
+        .unwrap();
+        assert_ne!(before, input_digest(&p).unwrap());
+    }
+
+    /// #6346 — a discovery marker decides whether a package is discovered, so
+    /// adding or removing one stales the digest, each of the four spellings.
+    #[test]
+    fn digest_moves_when_a_discovery_marker_appears() {
+        for marker in [
+            "COLCON_IGNORE",
+            "AMENT_IGNORE",
+            "NROS_IGNORE",
+            ".nros-ignore",
+        ] {
+            let p = tmp(&format!("digest-marker-{}", marker.trim_start_matches('.')));
+            std::fs::create_dir_all(p.join("src/pkg")).unwrap();
+            std::fs::write(p.join("src/pkg/package.xml"), "<package/>\n").unwrap();
+            let before = input_digest(&p).unwrap();
+            std::fs::write(p.join("src/pkg").join(marker), "").unwrap();
+            let marked = input_digest(&p).unwrap();
+            assert_ne!(before, marked, "{marker}");
+            std::fs::remove_file(p.join("src/pkg").join(marker)).unwrap();
+            assert_eq!(before, input_digest(&p).unwrap(), "{marker}");
+        }
+    }
+
+    /// #6346 — a `package_paths` root OUTSIDE the project is beyond the
+    /// project walk, so the source-root composition records it as a search:
+    /// a package added there later, or an edit to one, stales the stamp.
+    #[test]
+    fn a_package_root_outside_the_project_is_a_stamp_input() {
+        let p = tmp("outside-root");
+        std::fs::write(p.join("system.toml"), "[system]\n").unwrap();
+        let vendor = tmp("outside-root-vendor");
+        std::fs::create_dir_all(vendor.join("a_pkg")).unwrap();
+        std::fs::write(vendor.join("a_pkg/package.xml"), "<package>a</package>\n").unwrap();
+        std::fs::write(
+            p.join("nros.toml"),
+            format!("[workspace]\npackage_paths = [\"{}\"]\n", vendor.display()),
+        )
+        .unwrap();
+        begin_external_reads();
+        crate::cmd::ws::source_roots(&p, &[]).unwrap();
+        let mut stamp = stamp_for(&p);
+        stamp.external = external_reads(&p);
+        assert_eq!(
+            locate_listings_of(&stamp),
+            [Search::Packages.key(&vendor)],
+            "the outside root is recorded as a search: {:?}",
+            stamp.external
+        );
+        record(&p, "img", &stamp).unwrap();
+        assert!(matches!(
+            is_current_with(&p, "img", &real_env(), None).unwrap(),
+            Currency::Current
+        ));
+        // A package added under the outside root.
+        std::fs::create_dir_all(vendor.join("b_pkg")).unwrap();
+        std::fs::write(vendor.join("b_pkg/package.xml"), "<package>b</package>\n").unwrap();
+        assert!(matches!(
+            is_current_with(&p, "img", &real_env(), None).unwrap(),
+            Currency::Stale(_)
+        ));
+        std::fs::remove_dir_all(vendor.join("b_pkg")).unwrap();
+        // An edit to a package there.
+        std::fs::write(vendor.join("a_pkg/package.xml"), "<package>a2</package>\n").unwrap();
+        assert!(matches!(
+            is_current_with(&p, "img", &real_env(), None).unwrap(),
+            Currency::Stale(_)
+        ));
+    }
+
+    fn locate_listings_of(stamp: &Stamp) -> Vec<PathBuf> {
+        stamp
+            .external
+            .iter()
+            .filter(|(_, d)| d.starts_with(LISTING_PREFIX))
+            .map(|(p, _)| p.clone())
+            .collect()
     }
 
     /// Issue 2957: a file only a search read (every descriptor a board
