@@ -110,6 +110,22 @@ Put the definition in a source file the image already links, for example
 the file with your network hooks. A definition alone in a static library is
 not pulled in to replace the weak default.
 
+## Link Rust images with the vendor's linker
+
+A Rust image is normally linked by `rustc`. If your SDK's image must be
+linked by the vendor's linker instead (TI's `tiarmlnk` with its command
+file, for example), state that in the descriptor:
+
+```toml
+link_kind = "cmake"
+```
+
+Every image on the board then builds through CMake, a Rust-only one
+included: its Rust components go into the image's Rust library, and your
+board's CMake toolchain links the image. A single-package Rust project on
+such a board is refused with a message that points you at a workspace,
+because rustc would link it.
+
 ## Check it worked
 
 `nros build` for an image on your board finishes, with the SDK read only

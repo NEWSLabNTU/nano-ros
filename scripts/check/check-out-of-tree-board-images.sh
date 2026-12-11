@@ -236,5 +236,48 @@ selftest() {
 }
 selftest || fail=1
 
+# #6204 -- a board whose image its CMake toolchain links (`link_kind = "cmake"`,
+# a vendor linker's board such as `fixture-r5f-tiarmclang`) builds a PURE-RUST
+# image on the CMake road: its component goes into the image's Rust staticlib
+# and the generated entry runs it. TI Arm Clang is licence-gated, so the same
+# fact is stated here on the GCC twin, in a second copy of the package, and the
+# Rust example must come out of the CMake road as an R5F hard-float image with
+# its component registered.
+cmk="$work/cmake-linked"
+mkdir -p "$cmk"
+cp -r "$fixture/boards" "$fixture/sdk" "$cmk/"
+cmk_toml="$cmk/boards/nros-board-fixture-r5f-freertos/nros-board.toml"
+sed -i '/^names = \["fixture-r5f-freertos"\]$/a link_kind = "cmake"' "$cmk_toml"
+cmk_ex="$cmk/boards/nros-board-fixture-r5f-freertos/examples/rust-talker"
+rm -rf "${cmk_ex:?}/build" "${cmk_ex:?}/generated" "${cmk_ex:?}/.cargo"
+if ! nros_grep_q -x 'link_kind = "cmake"' "$cmk_toml"; then
+    say "cmake-linked: could not state link_kind = \"cmake\" on the twin ($cmk_toml)"; fail=1
+elif ! (cd "$cmk_ex" && NROS_EXTRA_BOARD_PATH="$cmk/boards" FIXTURE_R5F_SDK_ROOT="$cmk/sdk" \
+        "$nros" build fixture-r5f-freertos) > "$work/rust-cmake.log" 2>&1; then
+    say "cmake-linked: \`nros build fixture-r5f-freertos\` of the Rust example failed:"
+    grep -E -i '(^|[[:space:]])error|FATAL|undefined' "$work/rust-cmake.log" | head -12 | sed 's/^/    /'
+    fail=1
+elif ! nros_grep_q -F 'driver cmake' "$work/rust-cmake.log"; then
+    say "cmake-linked: the pure-Rust image did not take the CMake road (log: $work/rust-cmake.log)"; fail=1
+else
+    elf=""
+    for cand in "$cmk_ex"/build/*/cmake/fixture_r5f_freertos_entry; do
+        [ -f "$cand" ] && elf="$cand"
+    done
+    if [ -z "$elf" ]; then
+        say "cmake-linked: no CMake-road image (cmake/fixture_r5f_freertos_entry) under $cmk_ex/build"; fail=1
+    else
+        why="$(abi_problem "$elf")"
+        [ -z "$why" ] || { say "cmake-linked: $why ($elf)"; fail=1; }
+        # Captured, not piped: under pipefail a `grep -q` that stops at the
+        # first match SIGPIPEs nm and the pipeline reads as "absent".
+        if ! syms="$("${readelf%readelf}nm" "$elf")"; then
+            say "cmake-linked: nm could not read $elf"; fail=1
+        elif ! nros_grep_q -E ' T __nros_component_freertos_rs_talker_install$' <<<"$syms"; then
+            say "cmake-linked: the Rust component is not registered in $elf"; fail=1
+        fi
+    fi
+fi
+
 [ "$fail" -eq 0 ] || exit 1
-say "OK — the board package's own knob reached its build script; C, C++ and Rust images from the out-of-tree board package (copied, reached by NROS_EXTRA_BOARD_PATH and FIXTURE_R5F_SDK_ROOT) all carry Tag_ABI_VFP_args: VFP registers and Tag_FP_arch: VFPv3-D16, and every member of every target archive is R-profile with that FPU, and every member stating a calling convention uses VFP registers; a user CFLAGS is merged and reported; selftest: a softfp object, an archive with an M-profile member and one with a softfp member are refused, an archive with a hard-float assembly member passes"
+say "OK — a pure-Rust image on the twin with link_kind = \"cmake\" takes the CMake road, R5F hard-float, its component registered; the board package's own knob reached its build script; C, C++ and Rust images from the out-of-tree board package (copied, reached by NROS_EXTRA_BOARD_PATH and FIXTURE_R5F_SDK_ROOT) all carry Tag_ABI_VFP_args: VFP registers and Tag_FP_arch: VFPv3-D16, and every member of every target archive is R-profile with that FPU, and every member stating a calling convention uses VFP registers; a user CFLAGS is merged and reported; selftest: a softfp object, an archive with an M-profile member and one with a softfp member are refused, an archive with a hard-float assembly member passes"

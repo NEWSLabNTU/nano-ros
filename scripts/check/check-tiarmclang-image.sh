@@ -145,7 +145,7 @@ export NROS_EXTRA_BOARD_PATH="$work/boards"
 export FIXTURE_R5F_SDK_ROOT="$work/sdk"
 export TI_ARM_CLANG_ROOT="$ti"
 
-for lang in c cpp; do
+for lang in c cpp rust; do
     ex="$work/boards/nros-board-fixture-r5f-freertos/examples/$lang-talker"
     if ! (cd "$ex" && "$nros" build fixture-r5f-tiarmclang) > "$work/$lang.log" 2>&1; then
         say "$lang: \`nros build fixture-r5f-tiarmclang\` failed:"
@@ -170,4 +170,4 @@ for lang in c cpp; do
 done
 
 [ "$fail" -eq 0 ] || exit 1
-say "OK — C and C++ images for fixture-r5f-tiarmclang: C by tiarmclang, Rust by rustc, linked by tiarmlnk against TI's libc, cortex-r5 / VFPv3-D16 / VFP registers; weak board hooks resolve as on GNU ld (A default, B pulled, C error, D strong); selftest: a softfp object is refused"
+say "OK — C, C++ and pure-Rust images for fixture-r5f-tiarmclang (the Rust one on the CMake road, link_kind = \"cmake\"): C by tiarmclang, Rust by rustc, linked by tiarmlnk against TI's libc, cortex-r5 / VFPv3-D16 / VFP registers; weak board hooks resolve as on GNU ld (A default, B pulled, C error, D strong); selftest: a softfp object is refused"

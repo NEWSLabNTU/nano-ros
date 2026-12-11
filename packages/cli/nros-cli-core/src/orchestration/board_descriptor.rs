@@ -354,6 +354,13 @@ pub enum LinkKind {
     None,
     /// NuttX staging-archive group-link + dramboot linker script.
     NuttxStaging,
+    /// The board's CMake toolchain links the image (a vendor linker such as
+    /// TI Arm Clang's `tiarmlnk`, with the vendor's command file), and rustc
+    /// never does. Every image on the board takes the CMake road, a pure-Rust
+    /// one included; a cargo leaf on it is refused. No platform derives it: it
+    /// is a fact about the board's toolchain, so a board states it.
+    // #6204.
+    Cmake,
 }
 
 /// Shape of the generated package's entry point.
@@ -1203,6 +1210,17 @@ impl BoardDescriptor {
             .unwrap_or_else(|| self.platform.link_kind())
     }
 
+    /// Is this board's image linked by its CMake toolchain, never by rustc
+    /// (`link_kind = "cmake"`)? The one reader of that fact: the driver choice
+    /// and the cargo leaf's refusal both ask here.
+    #[must_use]
+    pub fn cmake_links_image(&self) -> bool {
+        match self.link_kind() {
+            LinkKind::Cmake => true,
+            LinkKind::None | LinkKind::NuttxStaging => false,
+        }
+    }
+
     /// Does this board answer to `key`?
     ///
     /// Its declared `names`, its `cmake_module` (its setup key, phase-517 W2),
@@ -1657,6 +1675,18 @@ fn path_for_template(path: &Path) -> String {
     path.to_string_lossy()
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
+}
+
+/// One descriptor parsed from `nros-board.toml` text, for tests in other
+/// modules (the file type is private to this one).
+#[cfg(test)]
+pub(crate) fn parse_one_for_test(text: &str) -> BoardDescriptor {
+    BoardFile::parse(text)
+        .expect("a test descriptor parses")
+        .boards
+        .into_iter()
+        .next()
+        .expect("one [[board]]")
 }
 
 /// `deny_unknown_fields` here too: the file level is where a whole MISPLACED
@@ -3503,6 +3533,22 @@ mod tests {
                 .all(|d| !d.source.as_deref().unwrap_or("").starts_with('/')),
             "in-tree sources stay workspace-relative"
         );
+    }
+
+    /// #6204 -- `link_kind = "cmake"` is a stated board fact: it parses, the
+    /// one accessor reports it, and a value the enum does not know is refused
+    /// at catalog load rather than read as some other road.
+    #[test]
+    fn link_kind_cmake_is_the_one_cmake_links_fact() {
+        let with = |lk: &str| {
+            STM32_TOML.replacen("link_kind = \"none\"", &format!("link_kind = \"{lk}\""), 1)
+        };
+        let d = parse_one_for_test(&with("cmake"));
+        assert_eq!(d.link_kind(), LinkKind::Cmake);
+        assert!(d.cmake_links_image());
+        assert!(!parse_one_for_test(STM32_TOML).cmake_links_image());
+        let err = BoardFile::parse(&with("tiarmlnk")).expect_err("an unknown link_kind");
+        assert!(err.to_string().contains("tiarmlnk"), "{err}");
     }
 
     const STM32_TOML: &str = r##"

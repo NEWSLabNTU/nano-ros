@@ -25,3 +25,12 @@ uart_rx_slots = 3
 
 [board_config."fixture-r5f-freertos"]
 netstack = "lwip"
+
+# The same image, built with TI Arm Clang and linked by tiarmlnk: the board
+# states `link_kind = "cmake"`, so this pure-Rust image takes the CMake road.
+[image.fixture-r5f-tiarmclang]
+board = "fixture-r5f-tiarmclang"
+locator = "tcp/192.0.3.1:7447"
+
+[board_config."fixture-r5f-tiarmclang"]
+netstack = "lwip"
