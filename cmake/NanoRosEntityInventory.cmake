@@ -221,7 +221,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosSchemaReader.cmake")
 # phase-462 W6c -- `_nros_board_rx_cost_args`, the board's `[board.rx]`.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosBoardRxCost.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosResolved.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue #6364
 
 # The inventory schema this reader understands --
 # `nros_cli_core::entity_inventory::ENTITY_INVENTORY_SCHEMA_VERSION`. A fragment
@@ -671,7 +671,7 @@ function(nros_derive_entity_inventory_knobs)
             # component claiming NONE beside real entities -- not an absent one, and
             # the CLI's message names the component. That is a configuration error
             # and it is fatal, the same way a malformed message-bound fragment is.
-            # RFC-0098 D8. Issue 6364: an exec failure has no stderr, so the
+            # RFC-0098 D8. Issue #6364: an exec failure has no stderr, so the
             # result is printed and the cause is only claimed when it says so.
             nros_cli_failure(_why "${_rc}" "${_err}")
             message(FATAL_ERROR

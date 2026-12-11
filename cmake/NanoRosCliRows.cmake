@@ -88,7 +88,7 @@ function(nros_cli_rows _ncr_prefix _ncr_text)
     set(${_ncr_prefix}_INDICES "${_ncr_indices}" PARENT_SCOPE)
 endfunction()
 
-# nros_cli_failure(<out_var> <result> <stderr>)  (issue 6364)
+# nros_cli_failure(<out_var> <result> <stderr>)  (issue #6364)
 #
 # The text a configure prints when an `execute_process()` of the CLI failed.
 # `RESULT_VARIABLE` is NOT always an exit code: when the program could not be

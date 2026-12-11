@@ -41,7 +41,7 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosBoardFacts.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosImageEnv.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosDiagnostics.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue #6364
 
 # nros_log_max_level_export(<umbrella-target>)
 #

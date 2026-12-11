@@ -57,7 +57,7 @@
 include_guard(GLOBAL)
 
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosDiagnostics.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue #6364
 
 # nros_census_step(CLI <nros> LEAF <leaf-dir>)
 # nros_census_step(CLI <nros> MODEL <model> WORKSPACE <ws-root>)

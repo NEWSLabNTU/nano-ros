@@ -235,7 +235,7 @@ function(nros_rmw_dispatch rmw)
     if(NOT _rc EQUAL 0)
         # RFC-0071 D5 / RFC-0094 D5. The CLI's own text says WHY (an unknown
         # name lists the names this search path announces); this message must
-        # not claim a cause the exit status cannot carry. Issue 6364: an exec
+        # not claim a cause the exit status cannot carry. Issue #6364: an exec
         # failure under gate load (empty stderr) printed "no provider
         # announces rmw 'zenoh'" and was read as a discovery race.
         nros_cli_failure(_why "${_rc}" "${_err}")
@@ -401,7 +401,7 @@ function(nros_rmw_is_known name out_var)
         set(${out_var} TRUE PARENT_SCOPE)
         set(${out_var}_WHY "" PARENT_SCOPE)
     else()
-        # Issue 6364: the result too, or an exec failure (empty stderr) leaves
+        # Issue #6364: the result too, or an exec failure (empty stderr) leaves
         # the caller's "does not resolve" with no reason at all.
         nros_cli_failure(_why "${_rc}" "${_err}")
         set(${out_var} FALSE PARENT_SCOPE)

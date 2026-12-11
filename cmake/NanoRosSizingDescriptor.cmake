@@ -358,7 +358,7 @@ function(nros_sizing_descriptor_from_model _out_var)
         RESULT_VARIABLE _rc
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _rc EQUAL 0)
-        nros_cli_failure(_why "${_rc}" "${_err}")  # issue 6364
+        nros_cli_failure(_why "${_rc}" "${_err}")  # issue #6364
         string(REGEX REPLACE "\n+" " " _why "${_why}")
         # History: RFC-0100 D6.
         message(STATUS
@@ -499,7 +499,7 @@ function(nros_sizing_descriptor_from_leaf _out_var)
                 "nano-ros: ${_nsl_LEAF}/system.toml sizes from its census, and "
                 "`nros dev image sizing-descriptor --from-leaf` failed, ${_nsl_why}")
         endif()
-        nros_cli_failure(_why "${_rc}" "${_err}")  # issue 6364
+        nros_cli_failure(_why "${_rc}" "${_err}")  # issue #6364
         string(REGEX REPLACE "\n+" " " _why "${_why}")
         string(SUBSTRING "${_why}" 0 200 _why)
         # History: RFC-0100 D6.
@@ -634,7 +634,7 @@ function(_nros_sizing_descriptor_runtime _out_var)
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     set(_path "")
     if(NOT _rc EQUAL 0)
-        nros_cli_failure(_why "${_rc}" "${_err}")  # issue 6364
+        nros_cli_failure(_why "${_rc}" "${_err}")  # issue #6364
         string(REGEX REPLACE "\n+" " " _why "${_why}")
         # History: RFC-0100 D6.
         message(STATUS
@@ -1221,9 +1221,9 @@ function(nros_sizing_descriptor_read _descriptor)
             set(_cfg "`nros configure`")
         endif()
         message(FATAL_ERROR
-            "nano-ros: the sizing descriptor ${_descriptor} exists and reading it with "
-            "`nros dev image sizing-descriptor --descriptor` failed -- ${_why}\n"
-            "If it says the file cannot be read: it is a generated artifact, so re-run "
+            "nano-ros: the sizing descriptor ${_descriptor} exists and could not be read "
+            "(`nros dev image sizing-descriptor --descriptor`) -- ${_why}\n"
+            "It is a generated artifact, so re-run "
             "${_cfg} rather than editing it, then "
             "${_again}.")
     endif()
