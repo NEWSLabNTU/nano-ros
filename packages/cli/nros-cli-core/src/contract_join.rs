@@ -1573,6 +1573,105 @@ mod tests {
         );
     }
 
+    /// The listener's census document as the recorder writes it: the
+    /// application's subscription and, when `with_rosout`, the node's
+    /// `/rosout` writer, which the census creates before it writes and marks
+    /// as the runtime's.
+    fn listener_census(with_rosout: bool) -> EntityInventory {
+        let rosout = if with_rosout {
+            r#"{"id":"/rosout#2","declaration_slot":1,
+                "unresolved_topic":{"value":"/rosout","kind":"absolute"},
+                "interface":{"package":"rcl_interfaces","name":"msg/Log","kind":"message"},
+                "creator":"runtime"}"#
+        } else {
+            ""
+        };
+        let doc = format!(
+            r#"{{"version":8,"package":"demo","component":"listener","language":"rust",
+                "nodes":[{{"id":"listener",
+                  "subscribers":[{{"id":"on_chatter","declaration_slot":0,
+                    "unresolved_topic":{{"value":"/chatter","kind":"absolute"}},
+                    "interface":{{"package":"std_msgs","name":"msg/String","kind":"message"}}}}],
+                  "publishers":[{rosout}]}}]}}"#
+        );
+        let (pkg, component, declaration) =
+            crate::leaf_entity_env::declaration_from_probe(&doc).expect("the census parses");
+        let mut inv = EntityInventory::new("metadata");
+        inv.insert(ComponentEntities {
+            pkg,
+            component: component.clone(),
+            class: component,
+            declaration,
+        });
+        inv
+    }
+
+    /// The listener's contract declaring its `/chatter` subscription and
+    /// the `/rosout` writer.
+    fn listener_contract_declaring_rosout() -> SystemModel {
+        let text = "meta:\n\
+                    \x20 version: 1\n\
+                    structure:\n\
+                    \x20 nodes:\n\
+                    \x20   /listener:\n\
+                    \x20     scope: system.launch.xml\n\
+                    \x20     pkg: demo\n\
+                    \x20     exec: listener\n\
+                    \x20     node_name: listener\n\
+                    \x20 topics:\n\
+                    \x20   /chatter:\n\
+                    \x20     type: std_msgs/msg/String\n\
+                    \x20     sub:\n\
+                    \x20     - /listener/ep\n\
+                    \x20   /rosout:\n\
+                    \x20     type: rcl_interfaces/msg/Log\n\
+                    \x20     pub:\n\
+                    \x20     - /listener/log\n";
+        SystemModel::from_yaml_str(text).expect("fixture model parses")
+    }
+
+    /// A census that records the node's `/rosout` writer as the runtime's:
+    /// a contract that declares `/rosout` is accepted, with a note, and one
+    /// that leaves it out refuses nothing.
+    #[test]
+    fn a_census_with_the_runtime_rosout_row_accepts_a_contract_either_way() {
+        let declared = join(
+            &listener_census(true),
+            &loaded(&listener_contract_declaring_rosout()),
+        );
+        assert!(declared.refusals.is_empty(), "{:?}", declared.refusals);
+        assert!(declared.check().is_ok());
+        assert!(
+            declared
+                .notes
+                .iter()
+                .any(|n| n.contains("which the runtime creates") && n.contains("/rosout")),
+            "{:?}",
+            declared.notes
+        );
+
+        let m = model_yaml("listener", "/chatter", "std_msgs/msg/String", "");
+        let omitted = join(&listener_census(true), &loaded(&m));
+        assert!(omitted.refusals.is_empty(), "{:?}", omitted.refusals);
+        assert!(omitted.check().is_ok());
+    }
+
+    /// Without the row (a census taken before the runtime's writer existed),
+    /// the same declaration is a contract endpoint nothing creates.
+    #[test]
+    fn a_census_without_the_rosout_row_refuses_a_declared_rosout() {
+        let j = join(
+            &listener_census(false),
+            &loaded(&listener_contract_declaring_rosout()),
+        );
+        assert!(
+            j.refusals.iter().any(|r| r.contains("/rosout")),
+            "{:?}",
+            j.refusals
+        );
+        assert!(j.check().is_err());
+    }
+
     /// The same for the TYPE half of the key.
     #[test]
     fn a_row_of_a_different_type_is_an_undeclared_endpoint() {

@@ -5234,7 +5234,7 @@ pub unsafe extern "C" fn rclc_executor_spin_some(
 ) -> rcl_ret_t {
     validate_not_null!(executor);
     // Issue 1556 item 2 — a census run writes and exits here, instead of spinning.
-    crate::census::finish_if_armed();
+    crate::census::finish_if_armed(executor);
 
     // RFC-0108 D9 (issue 2675) -- a callback this spin runs may call back
     // into the executor through `executor` (a timer cancel, a graph query),
@@ -5286,7 +5286,7 @@ pub unsafe extern "C" fn rclc_executor_spin_some(
 pub unsafe extern "C" fn rclc_executor_spin(executor: *mut rclc_executor_t) -> rcl_ret_t {
     validate_not_null!(executor);
     // Issue 1556 item 2 — a census run writes and exits here, instead of spinning.
-    crate::census::finish_if_armed();
+    crate::census::finish_if_armed(executor);
 
     let mut executor_ref = &mut *executor;
 
@@ -5376,7 +5376,7 @@ pub unsafe extern "C" fn rclc_executor_spin_period(
 ) -> rcl_ret_t {
     validate_not_null!(executor);
     // Issue 1556 item 2 — a census run writes and exits here, instead of spinning.
-    crate::census::finish_if_armed();
+    crate::census::finish_if_armed(executor);
 
     if period_ns == 0 {
         return RCL_RET_INVALID_ARGUMENT;
@@ -5475,7 +5475,7 @@ pub unsafe extern "C" fn rclc_executor_spin_one_period(
 ) -> rcl_ret_t {
     validate_not_null!(executor);
     // Issue 1556 item 2 — a census run writes and exits here, instead of spinning.
-    crate::census::finish_if_armed();
+    crate::census::finish_if_armed(executor);
 
     if period_ns == 0 {
         return RCL_RET_INVALID_ARGUMENT;

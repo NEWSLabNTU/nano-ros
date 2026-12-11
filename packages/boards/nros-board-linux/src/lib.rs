@@ -686,6 +686,12 @@ impl LinuxBoard {
         // which every declaration is complete. Written whether or not `setup`
         // succeeded; see `census_finish`.
         if let Some(path) = census {
+            // The endpoints the first spin would create for the runtime's own
+            // use (each node's `/rosout` writer, the `use_sim_time` `/clock`
+            // source) are created now, so the census records them.
+            if let Some(crt) = crt_real.as_mut() {
+                crt.executor_mut().create_runtime_endpoints();
+            }
             let session = deploy.node_name.unwrap_or("node");
             census_finish(&path, session, result.is_ok());
         }
@@ -904,6 +910,9 @@ impl LinuxBoard {
             if let Err(e) = &result {
                 <Self as BoardPrint>::println(format_args!("nros: application error: {e:?}"));
             }
+            // As the single-executor census: what the first spin would create
+            // for the runtime's own use is created now, and recorded.
+            boot_crt.executor_mut().create_runtime_endpoints();
             census_finish(&path, deploy.node_name.unwrap_or("node"), result.is_ok());
         }
 

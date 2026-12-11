@@ -78,16 +78,9 @@ pub(crate) fn write_metadata(
     language: Option<&str>,
     out_path: &str,
 ) -> i32 {
-    if nros::metadata_mode::entity_count() == 0 {
-        return -2;
-    }
-    let mut export = nros::node_metadata::SourceMetadataExport::new(package, component)
-        .language(language.unwrap_or("cpp"));
-    if let Some(exe) = executable {
-        export = export.executable(exe);
-    }
-    let Ok(json) = nros::metadata_mode::to_json(&export) else {
-        return -3;
+    let json = match render_metadata(package, component, executable, language) {
+        Ok(json) => json,
+        Err(rc) => return rc,
     };
     // phase-359 W10 stage C — the file is written through the C library
     // (`nros::env::write_file`): a filesystem is a property of the hosted
@@ -98,6 +91,29 @@ pub(crate) fn write_metadata(
         return -3;
     }
     0
+}
+
+/// The sidecar [`write_metadata`] writes, as JSON: `Err(-2)` when nothing was
+/// recorded, `Err(-3)` when it cannot be rendered.
+fn render_metadata(
+    package: &str,
+    component: &str,
+    executable: Option<&str>,
+    language: Option<&str>,
+) -> Result<alloc::string::String, i32> {
+    // The census and the probe both exit before the first spin, which is
+    // where the runtime creates some of its own endpoints; create them now.
+    #[cfg(feature = "rmw-cffi")]
+    crate::create_recorded_runtime_endpoints();
+    if nros::metadata_mode::entity_count() == 0 {
+        return Err(-2);
+    }
+    let mut export = nros::node_metadata::SourceMetadataExport::new(package, component)
+        .language(language.unwrap_or("cpp"));
+    if let Some(exe) = executable {
+        export = export.executable(exe);
+    }
+    nros::metadata_mode::to_json(&export).map_err(|_| -3)
 }
 
 /// phase-463 W1 -- the census of a fixture component that creates one of
@@ -1166,5 +1182,96 @@ mod census_lifecycle_tests {
             !json.contains("\"creator\""),
             "no slot, so nothing is the runtime's: {json}"
         );
+    }
+}
+
+/// The census and the metadata probe write their document before the first
+/// spin, and the head of that spin is where the executor creates each node's
+/// `/rosout` writer. The writer goes through the document's writer
+/// (`write_metadata`), which creates those endpoints first: one runtime
+/// `/rosout` row for each node that has a writer, none for a node that turned
+/// it off.
+#[cfg(all(
+    test,
+    feature = "metadata-mode",
+    feature = "rosout",
+    feature = "rmw-cffi"
+))]
+mod census_runtime_endpoint_tests {
+    extern crate std;
+
+    use core::{ffi::c_void, mem::MaybeUninit};
+
+    use crate::{
+        NROS_CPP_RET_OK, nros_cpp_fini, nros_cpp_init_rmw, nros_cpp_node_create_ex,
+        nros_cpp_node_options_t, nros_cpp_node_t,
+    };
+
+    #[repr(C, align(16))]
+    struct ExecutorStorage([u64; crate::CPP_EXECUTOR_OPAQUE_U64S]);
+
+    #[test]
+    fn census_records_a_runtime_rosout_row_for_each_node_that_has_a_writer() {
+        nros::metadata_mode::reset();
+        let _ = nros_rmw_metadata::nros_rmw_metadata_register();
+
+        let mut storage = MaybeUninit::<ExecutorStorage>::uninit();
+        let exec = storage.as_mut_ptr().cast::<c_void>();
+        let rc = unsafe {
+            nros_cpp_init_rmw(
+                c"metadata".as_ptr(),
+                core::ptr::null(),
+                0,
+                c"census_rosout".as_ptr(),
+                c"/".as_ptr(),
+                exec,
+            )
+        };
+        assert_eq!(rc, NROS_CPP_RET_OK, "the metadata backend must open");
+
+        let opts = nros_cpp_node_options_t::default();
+        let mut nodes = [const { MaybeUninit::<nros_cpp_node_t>::uninit() }; 3];
+        for (slot, name) in nodes.iter_mut().zip([c"logs_a", c"quiet_b", c"logs_c"]) {
+            let rc =
+                unsafe { nros_cpp_node_create_ex(exec, name.as_ptr(), &opts, slot.as_mut_ptr()) };
+            assert_eq!(rc, NROS_CPP_RET_OK);
+        }
+        // `quiet_b` turns its `/rosout` off, before anything has spun.
+        {
+            let quiet = crate::node_id_opt(unsafe { nodes[1].assume_init_ref() })
+                .expect("quiet_b is in the node table");
+            let mut ctx = unsafe { crate::cpp_ctx_checked(exec) }.expect("the open context");
+            ctx.executor.disable_rosout_on(quiet);
+        }
+
+        // The JSON `write_metadata` writes, without the file: the runtime's
+        // endpoints are created on this path, before rendering.
+        let json = super::render_metadata("pkg", "census_rosout", None, Some("cpp"))
+            .expect("the census renders");
+        let rc = unsafe { nros_cpp_fini(exec) };
+        assert_eq!(rc, NROS_CPP_RET_OK);
+        nros::metadata_mode::reset();
+
+        // Each node's row, from its own `id` to the next node's.
+        let at = |id: &str| {
+            json.find(&alloc::format!("{{\"id\":\"{id}\",\"declaration_slot\""))
+                .unwrap_or_else(|| panic!("no node row {id}: {json}"))
+        };
+        let (a, b, c) = (at("logs_a"), at("quiet_b"), at("logs_c"));
+        let rows = [
+            ("logs_a", &json[a..b]),
+            ("quiet_b", &json[b..c]),
+            ("logs_c", &json[c..]),
+        ];
+        for (node, row) in rows {
+            let runtime = row.matches("\"creator\":\"runtime\"").count();
+            if node == "quiet_b" {
+                assert!(!row.contains("/rosout"), "{node} turned it off: {json}");
+                assert_eq!(runtime, 0, "{node}: {json}");
+            } else {
+                assert!(row.contains("\"/rosout\""), "{node}'s writer: {json}");
+                assert_eq!(runtime, 1, "{node}'s one runtime row: {json}");
+            }
+        }
     }
 }

@@ -23855,6 +23855,81 @@ mod runtime_created_endpoints {
         assert!(executor.session().created_by_runtime("/rosout"));
     }
 
+    /// A census writes what the code created and exits before any spin, so it
+    /// asks for the runtime's lazily created endpoints ahead of it. Each node
+    /// that would get a `/rosout` writer on the spin gets it now, marked as
+    /// the runtime's; a node that turned it off gets none, and the spin that
+    /// follows creates nothing more.
+    #[cfg(feature = "rosout")]
+    #[test]
+    fn create_runtime_endpoints_creates_each_rosout_writer_the_spin_would() {
+        let mut executor = executor_with_clock(MockSession::new());
+        let on_a = executor.node_builder("census_on_a").build().expect("node");
+        let off = executor.node_builder("census_off").build().expect("node");
+        let on_b = executor.node_builder("census_on_b").build().expect("node");
+        executor.disable_rosout_on(off);
+        executor.create_runtime_endpoints();
+        assert!(executor.rosout_writer_is_up(on_a));
+        assert!(executor.rosout_writer_is_up(on_b));
+        assert!(!executor.rosout_writer_is_up(off), "turned off, so none");
+        let rosout_nodes = |executor: &Executor<'_>| {
+            executor
+                .session()
+                .created_on
+                .borrow()
+                .iter()
+                .filter(|(topic, _)| topic == "/rosout")
+                .map(|(_, node)| node.clone())
+                .collect::<std::vec::Vec<_>>()
+        };
+        assert_eq!(rosout_nodes(&executor), ["census_on_a", "census_on_b"]);
+        assert!(executor.session().created_by_runtime("/rosout"));
+        let _ = executor.spin_once(core::time::Duration::from_millis(0));
+        assert_eq!(
+            rosout_nodes(&executor),
+            ["census_on_a", "census_on_b"],
+            "the spin finds nothing left to create"
+        );
+    }
+
+    /// The `/clock` subscription `use_sim_time` asks for is the runtime's,
+    /// and is created ahead of the spin the same way. The application's own
+    /// explicit time source on the same topic is not the runtime's.
+    #[cfg(all(feature = "sim-time", feature = "param-store"))]
+    #[test]
+    fn the_use_sim_time_clock_source_is_runtime_created_and_made_ahead_of_the_spin() {
+        let _sim_time = SimTimeGuard::acquire();
+        let mut executor = executor_with_clock(MockSession::new());
+        assert!(
+            executor.declare_parameter("use_sim_time", nros_params::ParameterValue::Bool(true))
+        );
+        let _ = executor.create_node("sim_census").expect("node");
+        executor.create_runtime_endpoints();
+        assert!(executor.ros_time_source_installed(), "made before any spin");
+        assert!(
+            executor.session().created_by_runtime("/clock"),
+            "{:?}",
+            executor.session().runtime_created.borrow()
+        );
+
+        // Nobody stated `use_sim_time`: nothing is subscribed.
+        let mut quiet = executor_with_clock(MockSession::new());
+        let _ = quiet.create_node("no_sim_time").expect("node");
+        quiet.create_runtime_endpoints();
+        assert!(!quiet.ros_time_source_installed());
+
+        let mut explicit = executor_with_clock(MockSession::new());
+        {
+            let mut node = explicit.create_node("own_clock").expect("node");
+            node.install_ros_time_source().expect("install");
+        }
+        assert!(explicit.session().created_node("/clock").is_some());
+        assert!(
+            !explicit.session().created_by_runtime("/clock"),
+            "the application's own subscription"
+        );
+    }
+
     #[test]
     fn an_actions_endpoints_are_runtime_created() {
         use super::super::action::RawActionServerSpec;
