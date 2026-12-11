@@ -115,6 +115,18 @@ pub enum Suspension {
     Unbounded,
 }
 
+/// The queue a callback reads its samples from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Queue {
+    /// It reads no sample queue (a timer, a one-shot path).
+    NotAQueue,
+    /// A KEEP_LAST queue of this depth: a sample that arrives when it is
+    /// full overwrites the oldest unread one.
+    KeepLast { depth: u32 },
+    /// A subscription whose depth nobody states (a gap).
+    Unstated,
+}
+
 /// One callback on the core, every parameter resolved. `None` is a fact
 /// nobody stated.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -128,6 +140,8 @@ pub struct Task {
     pub c_us: Option<u64>,
     /// Whether it waits mid-run; `None` when nobody states it (a gap).
     pub suspension: Option<Suspension>,
+    /// The queue it reads from, held to S3.R7.
+    pub queue: Queue,
     pub evidence: Evidence,
     /// Its release; `None` when unanalysable (the reason is `unanalysable`).
     pub arrival: Option<Arrival>,
@@ -232,6 +246,15 @@ pub struct RmwLock {
     pub users: Vec<LockUse>,
 }
 
+/// A loss the analysis found, keyed by its dimension like a gap: unlike a
+/// gap it is not a missing fact but a shown consequence (a queue that
+/// overwrites unread samples).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Finding {
+    pub dim: &'static str,
+    pub reason: String,
+}
+
 /// A fact the bound left out because nobody stated it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Gap {
@@ -262,6 +285,8 @@ pub struct Verdict {
     pub evidence: Evidence,
     /// Facts the bound left out because nobody stated them.
     pub gaps: Vec<Gap>,
+    /// Losses the analysis shows (S3.R7's queue overwrite).
+    pub findings: Vec<Finding>,
 }
 
 /// Most jobs of one busy period examined before the analysis calls it
@@ -412,6 +437,12 @@ pub(crate) fn core_from_levels(
                     c_us: r.exec_us,
                     // Nothing states it yet: a gap on every verdict.
                     suspension: None,
+                    // Nor a subscription's depth: a gap on each subscription.
+                    queue: if r.kind == crate::callback_record::CallbackKind::Subscription {
+                        Queue::Unstated
+                    } else {
+                        Queue::NotAQueue
+                    },
                     evidence: Evidence::Declared,
                     arrival,
                     d_us: r.deadline_us,
@@ -437,7 +468,65 @@ pub(crate) fn core_from_levels(
 
 /// The analysis of every callback on one core.
 pub fn analyse(core: &Core) -> Vec<Verdict> {
-    core.tasks.iter().map(|t| verdict_of(core, t)).collect()
+    core.tasks
+        .iter()
+        .map(|t| {
+            let mut v = verdict_of(core, t);
+            queue_holds_its_backlog(t, &mut v);
+            v
+        })
+        .collect()
+}
+
+/// S3.R7: a KEEP_LAST(d) queue never overwrites an unread sample iff
+/// η(R) ≤ d, the samples that can arrive while one is served. An overflow
+/// is a finding (its excess is lost in a row: the m of (m, K)); a queue
+/// whose depth, arrivals or R is not known is a gap.
+fn queue_holds_its_backlog(me: &Task, v: &mut Verdict) {
+    let depth = match me.queue {
+        Queue::NotAQueue => return,
+        Queue::Unstated => {
+            v.gaps.push(gap(
+                "queue-depth",
+                "its queue's depth is not stated, so whether a burst overwrites unread \
+                 samples is not checked",
+            ));
+            return;
+        }
+        Queue::KeepLast { depth } => u64::from(depth),
+    };
+    let r = match &v.outcome {
+        Outcome::Meets { r_us }
+        | Outcome::Misses {
+            r_us: Some(r_us), ..
+        } => *r_us,
+        _ => {
+            v.gaps.push(gap(
+                "queue-depth",
+                "it has no response bound, so the backlog its queue must hold is not bounded",
+            ));
+            return;
+        }
+    };
+    let Some(arrival) = me.arrival else {
+        v.gaps.push(gap(
+            "queue-depth",
+            "its arrivals are not stated, so the backlog its queue must hold is not bounded",
+        ));
+        return;
+    };
+    let backlog = arrival.eta(r);
+    if backlog > depth {
+        v.findings.push(Finding {
+            dim: "queue-depth",
+            reason: format!(
+                "up to {backlog} sample(s) arrive within its response time of {r} µs against \
+                 a KEEP_LAST depth of {depth}: up to {} unread sample(s) in a row are \
+                 overwritten",
+                backlog - depth
+            ),
+        });
+    }
 }
 
 fn verdict_of(core: &Core, me: &Task) -> Verdict {
@@ -512,6 +601,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         outcome: Outcome::Unanalysable { reason },
         evidence: me.evidence,
         gaps,
+        findings: Vec::new(),
     };
     if order == LevelOrder::Edf {
         return unanalysable("EDF level analysis not implemented".into(), "S7.R3", gaps);
@@ -706,6 +796,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         outcome,
         evidence,
         gaps,
+        findings: Vec::new(),
     }
 }
 
@@ -1048,6 +1139,7 @@ mod tests {
             rank,
             c_us: Some(c),
             suspension: Some(Suspension::None),
+            queue: Queue::NotAQueue,
             evidence: Evidence::Measured,
             arrival: Some(Arrival {
                 period_us: t,
@@ -1113,6 +1205,65 @@ mod tests {
         ]));
         assert_eq!(r_of(&v, "t4"), Outcome::Meets { r_us: 5_100 });
         assert_eq!(r_of(&v, "t3"), Outcome::Meets { r_us: 5_100 });
+    }
+
+    // #6304: a subscription whose depth nobody states is a typed gap.
+    #[test]
+    fn an_unstated_queue_depth_is_a_typed_gap() {
+        let mut k = task("sub", 0, 0, 1, 10, 10);
+        k.queue = Queue::Unstated;
+        let v = analyse(&core(vec![k]));
+        assert_eq!(v[0].outcome, Outcome::Meets { r_us: 1 });
+        assert!(
+            v[0].gaps.iter().any(|g| g.dim == "queue-depth"),
+            "{:?}",
+            v[0].gaps
+        );
+        assert!(v[0].findings.is_empty());
+    }
+
+    // #6304, S3.R7: a KEEP_LAST(d) queue holds its backlog iff η(R) ≤ d.
+    // `sub` (C 1, every 4) sits below `hi` (C 6, every 10), so its response
+    // spans several of its own arrivals. At d = η(R) nothing is lost; at
+    // d = η(R) − 1 one sample is overwritten, and the finding says so.
+    #[test]
+    fn a_keep_last_queue_shallower_than_its_backlog_is_a_finding() {
+        let run = |depth: u32| {
+            let mut sub = task("sub", 1, 0, 1, 4, 100);
+            sub.queue = Queue::KeepLast { depth };
+            let v = analyse(&core(vec![task("hi", 0, 0, 6, 10, 10), sub]));
+            v.into_iter().find(|x| x.callback == "sub").unwrap()
+        };
+        let Outcome::Meets { r_us } = run(64).outcome else {
+            panic!("sub has a bound")
+        };
+        // ⌈R / 4⌉ with no jitter.
+        let eta = r_us.div_ceil(4) as u32;
+        assert!(eta > 1, "R = {r_us} spans more than one arrival");
+        assert!(run(eta).findings.is_empty(), "depth η(R) holds the backlog");
+        let short = run(eta - 1);
+        assert_eq!(short.findings.len(), 1, "{:?}", short.findings);
+        assert_eq!(short.findings[0].dim, "queue-depth");
+        assert!(
+            short.findings[0]
+                .reason
+                .contains("up to 1 unread sample(s)"),
+            "{}",
+            short.findings[0].reason
+        );
+    }
+
+    // #6304: with no response bound the backlog is not bounded: a gap, not
+    // a finding.
+    #[test]
+    fn a_queue_with_no_response_bound_is_a_gap() {
+        let mut k = task("sub", 0, 0, 1, 10, 10);
+        k.c_us = None;
+        k.queue = Queue::KeepLast { depth: 4 };
+        let v = analyse(&core(vec![k]));
+        assert!(matches!(v[0].outcome, Outcome::Unanalysable { .. }));
+        assert!(v[0].gaps.iter().any(|g| g.dim == "queue-depth"));
+        assert!(v[0].findings.is_empty());
     }
 
     fn irq(name: &str, c: u64, period: Option<u64>) -> IrqSource {
