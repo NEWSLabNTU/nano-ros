@@ -511,18 +511,7 @@ pub fn derive_sched_tasks_with_wcet(
 }
 
 // #6319 -- RFC-0071: a core crate names no backend, so the road resolves these.
-/// Facts about the image that the model does not carry and a core crate may
-/// not look up by itself, because looking them up means naming a backend. A
-/// road that can resolve them (it has the image's RMW and the backend
-/// descriptors) states them; every field left `None` is unknown, and the
-/// analysis reports it as a gap rather than assuming either answer.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ImageFacts {
-    // RFC-0150 S7.R2b ("executor read points").
-    /// Whether the image's RMW makes a callback's arrival wait one more pass
-    /// of its level: the backend's `[rmw.facts] arrival_waits_a_pass`.
-    pub arrival_waits_a_pass: Option<bool>,
-}
+pub use crate::image_facts::ImageFacts;
 
 /// [`derive_sched_tasks_in_plan`] with the facts the calling road resolved
 /// about the image ([`ImageFacts`]). The entry and system roads call this; the
