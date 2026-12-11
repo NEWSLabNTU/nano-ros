@@ -12176,7 +12176,7 @@ mod callback_rank_ffi_tests {
     #[test]
     fn a_group_split_refusal_is_an_invalid_argument() {
         let err = nros_node::NodeError::CallbackGroupSplit {
-            group: "ctrl".try_into().unwrap(),
+            group: nros_node::CallbackGroupRef::DEFAULT,
         };
         assert_eq!(node_error_to_cpp_ret(err), NROS_CPP_RET_INVALID_ARGUMENT);
     }

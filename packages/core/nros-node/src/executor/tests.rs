@@ -11249,13 +11249,15 @@ fn a_rank_that_splits_a_callback_group_is_refused() {
         .unwrap();
 
     let err = executor.bind_callback_rank(a, 0).unwrap_err();
-    assert_eq!(
-        err,
-        NodeError::CallbackGroupSplit {
-            group: heapless::String::try_from("ctrl").unwrap()
-        }
+    let NodeError::CallbackGroupSplit { group } = err.clone() else {
+        panic!("not a group-split refusal: {err:?}");
+    };
+    assert!(!group.is_default(), "{err:?}");
+    assert_eq!(executor.callback_group_name(group), "ctrl");
+    assert!(
+        alloc::format!("{err}").contains("named callback group"),
+        "{err}"
     );
-    assert!(alloc::format!("{err}").contains("`ctrl`"), "{err}");
     assert_eq!(
         executor.slot_tags[a.slot()].rank,
         2,
@@ -11288,10 +11290,11 @@ fn a_rank_that_splits_a_callback_group_is_refused() {
     assert_eq!(
         err,
         NodeError::CallbackGroupSplit {
-            group: heapless::String::new()
+            group: CallbackGroupRef::DEFAULT
         },
-        "the node's default group is named by an empty name"
+        "the refusal names the node's default group"
     );
+    assert_eq!(executor.callback_group_name(CallbackGroupRef::DEFAULT), "");
     assert!(
         alloc::format!("{err}").contains("default callback group"),
         "{err}"
