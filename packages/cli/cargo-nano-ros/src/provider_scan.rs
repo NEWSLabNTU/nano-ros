@@ -73,6 +73,27 @@ pub fn is_pruned_dir(name: &str) -> bool {
     PRUNED_DIRS.contains(&name) || nros_pkg_index::is_build_output_dir(name)
 }
 
+/// Whether a walk that starts above `dir` prunes it: the ONE rule for which
+/// directories package discovery enters, shared by every walk that must see
+/// what discovery sees (the configure stamp's input walk, #6399). A hidden
+/// directory (`.git`, `.cargo`, ...), build output or a vendored tree
+/// ([`is_pruned_dir`]), a directory under an ignore marker, or another
+/// workspace (`.colcon_workspace`). Asked of a directory BELOW the root the
+/// caller named, never of the root itself: a marker prunes descendants (see
+/// [`walk_packages`]). A nested repository is NOT pruned: `vcs import`
+/// clones each package, so a package directory holds its own `.git`.
+#[must_use]
+pub fn walk_prunes(dir: &Path) -> bool {
+    let name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    name.starts_with('.')
+        || is_pruned_dir(name.as_ref())
+        || is_ignored_dir(dir)
+        || dir.join(nros_pkg_index::COLCON_WORKSPACE_MARKER).exists()
+}
+
 // The marker list has one home, `nros-pkg-index` (the leaf crate every walk can
 // reach). Re-exported so the board walk and the tests keep their paths.
 pub use nros_pkg_index::{IGNORE_MARKERS, is_ignored_dir};
@@ -829,9 +850,7 @@ fn walk_packages(
     // as one of nano-ros's knobs. The root itself is exempt, as above.
     let mut stack = vec![(root.to_path_buf(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
-        if depth > 0
-            && (is_ignored_dir(&dir) || dir.join(nros_pkg_index::COLCON_WORKSPACE_MARKER).exists())
-        {
+        if depth > 0 && walk_prunes(&dir) {
             continue;
         }
 
@@ -869,11 +888,6 @@ fn walk_packages(
             // so a link pointing at an ancestor cannot make the walk loop.
             let Ok(ft) = entry.file_type() else { continue };
             if !ft.is_dir() {
-                continue;
-            }
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with('.') || is_pruned_dir(name.as_ref()) {
                 continue;
             }
             stack.push((path, depth + 1));
