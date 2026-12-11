@@ -103,6 +103,23 @@ def is_outline_atomics(member: str) -> bool:
     return bool(_OUTLINE_ATOMICS.match(Path(member).name))
 
 
+# compiler-rt's 32-bit Arm integer division (`__udivmodsi4`, `__udivsi3`,
+# `__divsi3`, ...), as compiler_builtins bundles it for every Arm target
+# (#5777). As with the outline atomics above, its build script assembles each
+# from compiler-rt's `arm/*.S` into its own C object named
+# `<16 hex>-udivmodsi4.o`, with no `.su` and no stack-size section, so the
+# frame is what the instructions push (measured, rustc 1.99.0 armv7r dist
+# rlib: `__udivmodsi4` 0, `__udivsi3` 8, `__divsi3` 12). Named by exactly that
+# family, hash prefix required, so an ordinary cc-built C object still
+# refuses.
+_ARM_INT_DIVISION = re.compile(
+    r"^[0-9a-f]{16}-(?:u?div(?:mod)?si[34]|u?modsi3|aeabi_div0)\.o$")
+
+
+def is_arm_int_division(member: str) -> bool:
+    return bool(_ARM_INT_DIVISION.match(Path(member).name))
+
+
 def runtime_member_checks() -> list[tuple[str, bool]]:
     """The toolchain-runtime member names (issue 2514), held to examples."""
     yes = ["libc_a-memchr.o", "libm_a-s_frexp.o", "_bswapsi2.o", "trunctfdf2.o", "addtf3.o",
@@ -116,7 +133,16 @@ def runtime_member_checks() -> list[tuple[str, bool]]:
     atomics_no = ["f3303dbae3554673-zpico.o", "f3303dbae3554673-lse_cas3_acq.o",
                   "f3303dbae3554673-lse_ldadd16_rel.o", "f3303dbae3554673-lse_cas1_seq.o",
                   "lse.o", "f3303dbae3554673-aarch64.o"]
-    return [(f"toolchain runtime member `{m}`", is_toolchain_c_runtime(m)) for m in yes] + \
+    # #5777: the cc-built members of 1.99.0's armv7r-none-eabihf compiler_builtins
+    division_yes = ["63f8a0b8a638da8c-udivmodsi4.o", "63f8a0b8a638da8c-udivsi3.o",
+                    "63f8a0b8a638da8c-divsi3.o", "63f8a0b8a638da8c-divmodsi4.o",
+                    "63f8a0b8a638da8c-modsi3.o", "63f8a0b8a638da8c-umodsi3.o",
+                    "63f8a0b8a638da8c-aeabi_div0.o"]
+    division_no = ["udivmodsi4.o", "63f8a0b8a638da8c-udivmoddi4.o", "63f8a0b8a638da8c-zpico.o",
+                   "63f8a0b8a638da8c-divsc3.o", "63f8a0b8a638da8c-divdc3.o"]
+    return [(f"arm division member `{m}`", is_linked_runtime(m)) for m in division_yes] + \
+        [(f"not an arm division member `{m}`", not is_arm_int_division(m)) for m in division_no] + \
+        [(f"toolchain runtime member `{m}`", is_toolchain_c_runtime(m)) for m in yes] + \
         [(f"not a toolchain runtime member `{m}`", not is_toolchain_c_runtime(m)) for m in no] + \
         [(f"outline-atomics member `{m}`", is_linked_runtime(m)) for m in atomics_yes] + \
         [(f"not an outline-atomics member `{m}`", not is_outline_atomics(m)) for m in atomics_no]
@@ -124,10 +150,10 @@ def runtime_member_checks() -> list[tuple[str, bool]]:
 
 def is_linked_runtime(member: str) -> bool:
     """What the linked-objects road measures: compiler_builtins, and the
-    toolchain's C runtime, including compiler-rt's outline atomics that
-    compiler_builtins bundles (issue 3100)."""
+    toolchain's C runtime, including compiler-rt's outline atomics (issue
+    3100) and Arm integer division (#5777) that compiler_builtins bundles."""
     return (is_compiler_builtins(member) or is_toolchain_c_runtime(member)
-            or is_outline_atomics(member))
+            or is_outline_atomics(member) or is_arm_int_division(member))
 
 
 # CMake (and so Zephyr's build) names an object after its source, extension
