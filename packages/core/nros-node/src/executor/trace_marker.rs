@@ -44,7 +44,7 @@ pub const APP_MARKER_LAST: u32 = 15;
 // Never renumber: captured traces carry these ids, and a decoder keys on them.
 
 /// Callback registration, once per callback: `handle << 8 | kind`
-/// ([`wire_kind`]). Followed by its name chunks ([`MARKER_NAME`]).
+/// (`wire_kind`). Followed by its name chunks ([`MARKER_NAME`]).
 pub const MARKER_REGISTER: u32 = 16;
 /// Legacy untagged name chunk: 4 bytes, bound to the register event it
 /// FOLLOWED. Never emitted any more, and reserved rather than reused so a
