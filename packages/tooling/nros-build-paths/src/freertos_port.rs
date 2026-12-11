@@ -237,7 +237,10 @@ target_include_directories(freertos_kernel_port_headers INTERFACE
     #[test]
     fn an_absolute_vendor_port_outside_the_kernel_is_its_own_directory() {
         let (k, t) = kernel("outside");
-        let vendor = k.join("../ti-pdk-r5f-port-outside");
+        // The vendor tree is a scratch dir of its own, so it sits outside
+        // the kernel and is still removed on drop.
+        let outside = crate::test_scratch::Scratch::new("port-vendor-outside");
+        let vendor = outside.join("ti-pdk-r5f-port");
         let vendor = vendor.as_path();
         std::fs::create_dir_all(vendor).unwrap();
         std::fs::write(vendor.join("port_r5f.c"), "").unwrap();
@@ -247,7 +250,7 @@ target_include_directories(freertos_kernel_port_headers INTERFACE
         assert_eq!(r.rel, spelled);
         assert_eq!(r.deprecated_alias_of, None);
 
-        let empty = k.join("../ti-pdk-empty-port-outside");
+        let empty = outside.join("ti-pdk-empty-port");
         std::fs::create_dir_all(&empty).unwrap();
         let e = resolve_in(k.as_path(), empty.to_str().unwrap(), &t).unwrap_err();
         assert!(e.contains("no .c file"), "{e}");
