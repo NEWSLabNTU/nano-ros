@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 2
+reason = "#5771 review ask: the parameter on-set test reads the per-thread predicate through the executor's raw pointer from inside the callback and from the test body, as the tick test does."

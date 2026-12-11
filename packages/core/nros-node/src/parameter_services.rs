@@ -2217,6 +2217,25 @@ pub(crate) fn encode_parameter_event(
     Some(w.position())
 }
 
+/// #5771 -- queue one `set_parameters` request (`name` = the integer `value`)
+/// on `set`'s mock server, for an executor-level test that drives the
+/// request through a pass. The server handle is this module's alone.
+#[cfg(all(test, not(feature = "rmw-cffi")))]
+pub(crate) fn queue_set_integer(set: &ParameterServiceServers, name: &str, value: i64) {
+    use nros_core::Serialize;
+    let mut request = Box::new(SetParametersRequest::default());
+    let mut p = nros_rcl_interfaces::msg::Parameter::default();
+    p.name.push_str(name).expect("name fits the wire message");
+    p.value.type_ = 2; // PARAMETER_INTEGER
+    p.value.integer_value = value;
+    request.parameters.push(p).expect("one parameter fits");
+    let mut buf = [0u8; 256];
+    let mut w = CdrWriter::new_with_header(&mut buf).unwrap();
+    request.serialize(&mut w).unwrap();
+    let len = w.position();
+    set.set_parameters.handle.load(buf, len);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
