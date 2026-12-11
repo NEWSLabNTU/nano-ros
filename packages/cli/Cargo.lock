@@ -994,6 +994,7 @@ dependencies = [
  "nros-params",
  "nros-pkg-index",
  "nros-qemu-ladder",
+ "nros-rt-driver",
  "nros-sizing-descriptor",
  "nros-system-include",
  "nros-zenoh-session-config",
@@ -1155,6 +1156,13 @@ dependencies = [
  "heapless",
  "nros-core",
  "nros-serdes",
+]
+
+[[package]]
+name = "nros-rt-driver"
+version = "0.6.0"
+dependencies = [
+ "nros-orchestration-ir",
 ]
 
 [[package]]

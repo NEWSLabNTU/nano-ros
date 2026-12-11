@@ -104,6 +104,8 @@ ros-launch-manifest-sched = { git = "https://github.com/NEWSLabNTU/ros-launch-ma
 # `nros::main!()` proc-macro consumes, so sched task resolution can't drift between
 # the CLI bake path and the codegen path.
 nros-orchestration-ir = { path = "../../core/nros-orchestration-ir" }
+# RFC-0151 D6: the one real-time driver every road renders.
+nros-rt-driver = { path = "../../tooling/nros-rt-driver" }
 # Issue 2927 -- ROS name expansion, the one spelling the runtime uses too.
 nros-core = { path = "../../core/nros-core", default-features = false }
 # Issue 2829 -- the device's own reading of a launch parameter's baked text

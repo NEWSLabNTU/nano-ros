@@ -314,21 +314,20 @@ pub fn derive_execution_in_plan(
     // stderr and mutates the bringup `SystemToml` — behavior-identical to the
     // pre-relocation inline version.
     // #6319 -- the image facts this road resolved (the RMW's dispatch).
-    let projected;
-    let pp = match priority_plan {
-        Some(pp) => pp,
-        None => {
-            projected = nros_orchestration_ir::priority_plan::PriorityPlan::for_target(target_rtos);
-            &projected
-        }
-    };
-    let derived = nros_orchestration_ir::derive::derive_sched_tasks_in_plan_with_facts(
-        model,
-        target_rtos,
-        callback_groups,
-        pp,
-        facts,
-    );
+    // RFC-0151 D6 -- the one driver; this road only renders its result.
+    let derived = nros_rt_driver::compile(
+        &nros_rt_driver::Inputs {
+            model,
+            callback_groups,
+            facts,
+        },
+        &nros_rt_driver::Target {
+            rtos: target_rtos,
+            priority_plan,
+        },
+        &nros_rt_driver::Options::default(),
+    )
+    .schedule;
     // Issue 0259 — surface on stderr AND carry into the plan. stderr is for the
     // person watching this bake; the plan is for everyone who reads the system
     // afterwards, and a verdict that exists only in scrollback cannot be

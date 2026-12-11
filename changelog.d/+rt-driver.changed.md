@@ -1,0 +1,1 @@
+Internal: every build road (the C/C++ entry build, the system build and `nros::main!`) now derives an image's schedule through one driver, `nros_rt_driver::compile`, and a gate keeps them there. No generated output changes.

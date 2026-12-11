@@ -458,6 +458,7 @@ dependencies = [
  "nros-entry-lower",
  "nros-orchestration-ir",
  "nros-pkg-index",
+ "nros-rt-driver",
  "nros-sizing-descriptor",
  "nros-system-include",
  "proc-macro2",
@@ -616,6 +617,13 @@ dependencies = [
  "portable-atomic",
  "zpico-platform-custom",
  "zpico-sys",
+]
+
+[[package]]
+name = "nros-rt-driver"
+version = "0.6.0"
+dependencies = [
+ "nros-orchestration-ir",
 ]
 
 [[package]]
