@@ -15,6 +15,7 @@
 # configure with the CLI's message, naming the file at fault.
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCli.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
 
 function(nros_system_toml_expanded system_toml out_var who)
     set(${out_var} "${system_toml}" PARENT_SCOPE)
@@ -40,8 +41,8 @@ function(nros_system_toml_expanded system_toml out_var who)
         ERROR_VARIABLE _nsi_err
         RESULT_VARIABLE _nsi_rc)
     if(NOT _nsi_rc EQUAL 0)
-        string(STRIP "${_nsi_err}" _nsi_err)
-        message(FATAL_ERROR "${who}: ${_nsi_err}")
+        nros_cli_failure(_nsi_why "${_nsi_rc}" "${_nsi_err}")
+        message(FATAL_ERROR "${who}: `nros dev image system-toml` failed, ${_nsi_why}")
     endif()
     file(STRINGS "${_nsi_files}" _nsi_inputs)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_nsi_inputs})

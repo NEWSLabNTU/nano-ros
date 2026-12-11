@@ -57,6 +57,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosLinkAppDependency.cmake")  # phase-518
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosEntryAgreement.cmake")  # issue 1894
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosDiagnostics.cmake")  # issue 2332
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCensusStep.cmake")  # phase-530 W6, Ruling R42
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
 # Shared helpers (nros_resolve_cli — issue 0219). include_guard'd.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCodegenCore.cmake")
 # `nros_panic_policy_feature` — the ONE policy->feature mapping, shared with the
@@ -258,10 +259,12 @@ function(_nros_entry_require_fresh_census)
         OUTPUT_VARIABLE  _rfc_out
         ERROR_VARIABLE   _rfc_err)
     if(NOT _rfc_rc EQUAL 0)
+        nros_cli_failure(_rfc_why "${_rfc_rc}" "${_rfc_err}")
         message(FATAL_ERROR
-            "nano_ros_entry(${_RFC_NAME}): the census and the contract disagree, "
-            "or the census no longer describes the code.\n"
-            "${_rfc_out}${_rfc_err}")
+            "nano_ros_entry(${_RFC_NAME}): `nros ws entity-census check` failed, "
+            "${_rfc_why}\n${_rfc_out}\n"
+            "If it says so: the census and the contract disagree, or the census no "
+            "longer describes the code.")
     endif()
     string(STRIP "${_rfc_out}" _rfc_out)
     if(_rfc_out MATCHES "\\(WARNING, \\[census\\]")
@@ -617,9 +620,10 @@ function(nano_ros_entry)
                 RESULT_VARIABLE _nra_mp_rc
                 ERROR_VARIABLE _nra_mp_err)
             if(NOT _nra_mp_rc EQUAL 0)
+                nros_cli_failure(_nra_mp_why "${_nra_mp_rc}" "${_nra_mp_err}")
                 message(FATAL_ERROR
                     "nano_ros_entry: `nros dev image model-path` failed for LAUNCH "
-                    "'${_NRA_LAUNCH}' (bringup ${_NRA_BRINGUP}):\n${_nra_mp_err}")
+                    "'${_NRA_LAUNCH}' (bringup ${_NRA_BRINGUP}), ${_nra_mp_why}")
             endif()
             # Issue 1575 -- `nros dev image model-path` NAMES where the model belongs; it
             # does not say one is there. Before `nros configure` it answers with the

@@ -481,9 +481,10 @@ function(_nros_west_leaf_sizing)
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _rc EQUAL 0)
         # History: issue 1662.
+        nros_cli_failure(_why "${_rc}" "${_err}")
         message(FATAL_ERROR
-            "nros: `nros dev image west-leaf-sizing` failed for ${APPLICATION_SOURCE_DIR}:\n"
-            "${_err}")
+            "nros: `nros dev image west-leaf-sizing` failed for ${APPLICATION_SOURCE_DIR}, "
+            "${_why}")
     endif()
     if(NOT _err STREQUAL "")
         message(STATUS "nros: west-leaf-sizing: ${_err}")

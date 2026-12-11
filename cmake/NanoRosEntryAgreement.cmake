@@ -22,6 +22,8 @@
 # this check: it compares only what a CMakeLists AUTHORED.
 include_guard(GLOBAL)
 
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
+
 # nros_entry_keywords_agree(<who> [DEPLOY <token>…] [BOARD <board>])
 #
 # <who> is the call as the user wrote it, e.g. `nano_ros_add_executable(app)`.
@@ -126,9 +128,10 @@ function(nros_entry_axes_agree who)
         RESULT_VARIABLE _rc)
     if(NOT _rc EQUAL 0)
         # issue 2557.
+        nros_cli_failure(_why "${_rc}" "${_err}")
         message(FATAL_ERROR
             "${who}: could not read the capability axes of BRINGUP `${_bringup}` "
-            "to compare with this configure's SYSTEM `${_ws_system}`:\n${_err}")
+            "to compare with this configure's SYSTEM `${_ws_system}`, ${_why}")
     endif()
     set(_declared "")
     if(_out MATCHES "set\\(NROS_FEATURES \"([^\"]*)\"")

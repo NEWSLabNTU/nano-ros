@@ -29,6 +29,7 @@
 
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosSysroot.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
 
 function(nano_ros_device_link_libraries target)
     cmake_parse_arguments(_A "" "" "INCLUDE_DIRS" ${ARGN})
@@ -114,9 +115,10 @@ function(_nros_device_stub target lib so)
             COMMAND "${_NANO_ROS_CODEGEN_TOOL}" ws device-stub "${so}" --out-dir "${_out}"
             RESULT_VARIABLE _rc ERROR_VARIABLE _err OUTPUT_QUIET)
         if(NOT _rc EQUAL 0)
+            nros_cli_failure(_why "${_rc}" "${_err}")
             message(FATAL_ERROR
                 "nano_ros_device_link_libraries: generating the host stub for ${so} "
-                "failed:\n${_err}")
+                "failed, ${_why}")
         endif()
         set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY
             CMAKE_CONFIGURE_DEPENDS "${so}")

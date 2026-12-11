@@ -44,6 +44,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosLeafCensus.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosEntityInventory.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosPromise.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosSystemInclude.cmake")  # issue 2587
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
 
 # Issue 2043 — the program a HOST census build of a leaf runs, written as
 # `<build>/nros/census-program.txt` at generate time:
@@ -321,10 +322,11 @@ function(nros_record_owned_entity_facts)
             RESULT_VARIABLE _rc
             ERROR_VARIABLE _err)
         if(NOT _rc EQUAL 0)
+            nros_cli_failure(_why "${_rc}" "${_err}")
             message(FATAL_ERROR
                 "nano-ros: `${_bringup_name}:${_o_IMAGE}` builds the owned entry "
                 "`${_pkg_name}`, which is sized by its census, and the census could not "
-                "be taken:\n${_err}")
+                "be taken, ${_why}")
         endif()
     endif()
     set(_census "${_o_WORKSPACE}/build/nros/census/owned/${_bringup_name}/${_o_IMAGE}.census.json")

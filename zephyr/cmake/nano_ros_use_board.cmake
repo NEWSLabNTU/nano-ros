@@ -22,6 +22,8 @@ if(NOT DEFINED NROS_REPO_DIR)
         "nano-ros repo root (parent of zephyr/ module dir)")
 endif()
 
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosCliRows.cmake")  # issue 6364
+
 # #6107 -- run at the end of the top-level directory: the board's conf
 # files must have reached CONF_FILE through the nano-ros module.
 function(_nano_ros_use_board_check_merged)
@@ -103,9 +105,10 @@ function(nano_ros_use_board NAME)
         ERROR_VARIABLE _err
         OUTPUT_VARIABLE _out)
     if(NOT _rc EQUAL 0)
+        nros_cli_failure(_why "${_rc}" "${_err}")
         message(FATAL_ERROR
             "nano_ros_use_board(${NAME}): could not project the board "
-            "descriptor.\n${_err}${_out}")
+            "descriptor, ${_why}\n${_out}")
     endif()
 
     include("${_board_vars}")

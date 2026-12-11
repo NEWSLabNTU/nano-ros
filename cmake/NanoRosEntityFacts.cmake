@@ -526,7 +526,8 @@ function(nros_entity_facts_env _target)
     # the configure that asked.
     nros_codegen_tool_reconfigure("${_nros}")
     if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "${_err}")
+        nros_cli_failure(_why "${_rc}" "${_err}")
+        message(FATAL_ERROR "nano-ros: `nros dev image entity-facts` failed, ${_why}")
     endif()
     # Line by line, never through a cmake list (`nros_cli_rows`). The answer
     # IS a list (one `KEY=VALUE` entry each, for `corrosion_set_env_vars`), so

@@ -57,6 +57,7 @@
 include_guard(GLOBAL)
 
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosDiagnostics.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
 
 # nros_census_step(CLI <nros> LEAF <leaf-dir>)
 # nros_census_step(CLI <nros> MODEL <model> WORKSPACE <ws-root>)
@@ -89,11 +90,12 @@ function(nros_census_step)
         RESULT_VARIABLE _rc
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _rc EQUAL 0 OR "${_digest}" STREQUAL "")
+        nros_cli_failure(_why "${_rc}" "${_err}")
         message(FATAL_ERROR
             "nano-ros: ${_leaf} is sized from its census, and `nros dev image "
-            "entity-census path --digest` cannot say where its digest is "
-            "(a CLI older than this checkout? rebuild it: ./scripts/bootstrap.sh "
-            "(contributors: just setup-cli)):\n${_err}")
+            "entity-census path --digest` cannot say where its digest is, ${_why}\n"
+            "If it does not know the verb or flag, the CLI is older than this "
+            "checkout; rebuild it: ./scripts/bootstrap.sh (contributors: just setup-cli)")
     endif()
     set_property(GLOBAL PROPERTY NROS_CENSUS_STEP_ADDED_${_key} TRUE)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_digest}")

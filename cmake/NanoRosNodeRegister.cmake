@@ -70,6 +70,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCodegenCore.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosPackageXml.cmake")  # nros_package_symbol
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosHostBoard.cmake")  # phase-500 W1
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosArtifactLayout.cmake")  # issue 1852
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
 
 # issue 1467 — `nros_link_runtime_umbrella()`: the ONE decision about which
 # runtime umbrella a target links, and whether the consumer wants one.
@@ -1946,10 +1947,10 @@ function(_nros_emit_declared_qos_header _pkg _component _dir)
         # image-wide lane makes it fatal. The difference from "no CLI" above is
         # the difference between "you have not declared" and "what you declared
         # is wrong", and they license different actions.
+        nros_cli_failure(_nrq_why "${_nrq_rc}" "${_nrq_err}")
         message(FATAL_ERROR
             "nros: could not render the declared QoS depths of "
-            "${_pkg}::${_component}.\n"
-            "  ${_nrq_err}\n"
+            "${_pkg}::${_component}, ${_nrq_why}\n"
             "  Usually the contract sidecar beside the launch file is wrong -- a "
             "`qos: { depth: 0 }`, or a subscriber endpoint no topic wires up.\n"
             "  FATAL and not skipped on purpose: a component whose table is missing "
