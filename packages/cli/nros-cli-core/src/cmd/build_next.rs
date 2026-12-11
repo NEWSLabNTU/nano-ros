@@ -201,7 +201,7 @@ impl BuildOutput {
         match exec {
             None => Err(format!(
                 "the owned entry builds {} programs ({}), one Zephyr image each, and an \
-                 image runs one. Name it with `nros run <image> --exec <name>`, or in the \
+                 image runs one. Name it with `--exec <name>` (`nros run`, `nros flash` and `nros monitor` take it), or in the \
                  bringup's launch file as `<node pkg=\"…\" exec=\"<name>\">`",
                 programs.len(),
                 names()
