@@ -545,6 +545,8 @@ Written by phase-601 W6 (S4: path ranking to callback urgency; S5: preemption le
  ───────────────────────────────────────────────────────  [S7.R3]
   R(κ) by non-preemptive EDF analysis of the level, inside the supply the more urgent levels leave;
   until implemented: Unanalysable("EDF level analysis not implemented")    (a FIFO bound is not sound under EDF)
+  starting point: Bell, Teper, Günzel, Gill and Chen, arXiv 2512.16926 (2025), fixed-priority and EDF schedules for
+  ROS 2 graphs on one processor; it needs an ordered event queue and newest-first delivery, which S7.R3 must check
 
   R(κ) computed
  ───────────────────────────────────────────────────────  [S7.R4]
@@ -581,7 +583,7 @@ The bound counts the server's supply once (#6290). Release κ's job at the later
 
 History (2026-12-11): S7.R2 and S7.R2b gained the premise that the server itself is schedulable, and J(κ) in the bound; the extra pass (below) moved into the start of the job. A review of the first implementation found that each omission admitted a response time that was not a bound.
 
-S7.R6 is the line between this document and rlm. rlm owns the composition of a chain: how reaction time and data age add up over input-triggered and timer-triggered steps (for timer boundaries the standard result is a period plus a response time per step: Davare et al. 2007; Dürr et al. 2019). nano-ros supplies only the per-step facts, measured on the RTOS. Becker et al. 2016 give the same terms for data age.
+S7.R6 is the line between this document and rlm. rlm owns the composition of a chain: how reaction time and data age add up over input-triggered and timer-triggered steps (for timer boundaries the standard result is a period plus a response time per step: Davare et al. 2007; Dürr et al. 2019). nano-ros supplies only the per-step facts, measured on the RTOS. Becker et al. 2016 give the same terms for data age. Günzel, Teper, Chen, von der Brüggen and Chen (ECRTS 2023) prove the maximum reaction time and the maximum data age of a cause-effect chain equal under almost any scheduler, so rlm computes one and reports it as both; their compositional analysis of unsynchronised distributed chains (ACM TECS 22(4), 2023) is the reference for chains across images whose clocks are not synchronised (#6308).
 
 **Executor read points.** A message that arrives just after a level's worker has collected its ready work may wait for the next collection (Casini et al. 2019; Tang et al. 2020). W4 confirmed the nano-ros semantics in the executor (#6055). Under the defaults (direct semantics, trigger "any"), the worker re-picks after each callback, so an attributed arrival joins the pass it arrives in, and no extra pass is added. A step adds one pass of its level when the arrival cannot join mid-pass:
 - an XRCE or uORB slot, unless `reprobe_each_callback` is on (default off);
@@ -901,7 +903,7 @@ Each decision below states what was chosen, the alternatives, the argument that 
 
 **Argument.** EDF has a better utilisation bound on one processor, but nano-ros must ground every assumption in a kernel construct (G5). Every supported kernel provides fixed task priorities; only Zephyr provides deadline ordering, and only among equal priorities. Global EDF would have to be built in the executor, which then gives up kernel preemption between callbacks. Fixed priority also has a mature, sustainable response-time analysis with blocking (9.5), and degrades predictably under overload: the least urgent work misses first, which is what a safety argument wants.
 
-**Cost accepted.** Some callback sets that EDF could schedule are refused. **This argument is weaker than the others**: it rests on what kernels provide today. If a target offers native EDF, analysing an EDF level (S7.R3) becomes worthwhile, and it is listed as work.
+**Cost accepted.** Some callback sets that EDF could schedule are refused. **This argument is weaker than the others**: it rests on what kernels provide today. If a target offers native EDF, analysing an EDF level (S7.R3) becomes worthwhile, and it is listed as work. The closest prior analysis is Bell et al. 2025 (arXiv 2512.16926), on ROS 2's events executor; it assumes a Linux executor with an ordered event queue, so it is a starting point to adapt, not a bound to reuse.
 
 ### 9.5 Response-time analysis over the whole busy period
 
