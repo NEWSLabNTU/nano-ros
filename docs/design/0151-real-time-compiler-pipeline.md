@@ -518,6 +518,17 @@ al. 2021). It is the reference implementation to check our arithmetic against. O
 these protocols, so a protocol other than `SameLevel` and `Inheritance` is implemented by the executor
 (Option A's system ceiling), and is adopted only when a worked example needs it (Q7).
 
+**What a resource is not.** Scheduling theory separates three things that all delay a callback, and D13 holds
+only the first:
+
+| Primitive | What it is | Charged | Here |
+| --- | --- | --- | --- |
+| Shared resource (critical sections under a protocol) | a lock or exclusive object | blocking, bounded by the protocol | D13: groups, the executor lock, RMW and driver mutexes, data shared across cores |
+| Non-preemptive region | code some work cannot preempt | blocking, at most one region | the level worker's run-to-completion (preemption thresholds; Wang and Saksena show a threshold is an SRP pseudo-resource) |
+| Interference | work that preempts | on every release in the window | transport tasks (D18), interrupts and kernel overheads (D8, D9) |
+
+A queue's depth is none of these: it bounds a backlog, and decides loss (RFC-0150 §6).
+
 ### D14 — Scheduler clusters
 
 A **cluster** is a set of cores scheduled by one scheduler instance with one policy, as in RTEMS's clustered
@@ -593,6 +604,69 @@ For us it does two things:
 
 It also gives the assurance plan (S8) its evidence trail: each verdict names the rules it used, and each rule
 names its test.
+
+### D18 — The RMW's own work, in either threading mode
+
+The middleware is the largest gap a whole-system view finds in ROS: internal threads and locks, queues, and no
+stated delay. nano-ros controls its RMW's threading, so both modes are kept and both are made analysable.
+
+- **Executor-polled** (`Z_FEATURE_MULTI_THREAD=0`, today's bare metal). The read path, the lease and the
+  keep-alive run as an `io` pseudo-callback of the executor, with a stated cost. No RMW lock is contended across
+  priorities, and two task stacks are saved. The costs: a message waits for the next pass of that level, the
+  session's lease depends on spins arriving often enough, and without a readiness form the executor polls rather
+  than blocks.
+- **Task-driven** (`zpico_exec` and `zpico_flush`, today's RTOS ports). It is analysable when four facts are
+  stated:
+  1. the tasks are servers in the transport band, released by the lease and keep-alive periods and by
+     message arrivals bounded by S3's arrival curves;
+  2. a measured cost per message;
+  3. every RMW mutex is a D13 resource with protocol `Inheritance`, created as an inheritance mutex by the
+     platform port (POSIX needs `PTHREAD_PRIO_INHERIT`);
+  4. bounded critical sections: no socket I/O under a lock an application callback also takes.
+
+Which mode a board class should use is measured, not assumed: latency, throughput, CPU, RAM and the callback
+length that starves the lease, in both modes on one board (#6456). The descriptor already states each mode's
+receive stage (`[rmw.realtime.rx]`, `drive = "executor-polled"` or `drive = "task"`), so the analysis reads the
+mode as a realization fact. Related work: Kronauer et al. 2021 measured that the hand-off from the middleware to
+the client library dominates small-message latency, and the Sant'Anna analysis of DDS models a middleware as
+chains of internal threads, which is the task-driven case.
+
+### D19 — An action is five endpoints and the author's own work
+
+A ROS 2 action is three services and two topics:
+
+| Part | Kind | Release (server side) |
+| --- | --- | --- |
+| `send_goal` | service | sporadic: the action's goal `min_interarrival` |
+| `cancel_goal` | service | sporadic: its own key, else the goal's |
+| `get_result` | service | inherited: one request per accepted goal |
+| `feedback` | topic, published | an output of whichever callback publishes it |
+| `status` | topic, published, transient local | an output of whichever callback changes a goal's state |
+
+The goal's execution is not an action callback. The author runs it in their own callbacks, typically a timer
+that steps each active goal, publishes feedback and completes the goal. Those callbacks are analysed like any
+other. The result's response is sent from the callback that completes the goal, so its delay is that callback's
+response time.
+
+So an action needs no new analysis, only release keys: a goal `min_interarrival` (or `max_rate`), an optional
+cancel rate, and a bound on a goal's duration for the end-to-end chain send_goal → steps → result. That is a
+grammar proposal to ros-launch-manifest (Q9). The client side mirrors it: the goal and result responses inherit
+their requests' spacing, and the feedback subscription takes the server's feedback rate. Until the keys exist an
+action is unanalysable (#6069), as today.
+
+### D20 — The other gaps ROS leaves, and their direction
+
+| Gap in ROS | Direction | Tracked |
+| --- | --- | --- |
+| 1. No timing facts in the API (arrival, execution time, response deadline; QoS `deadline` is a liveness check) | the contract states them; each execution time carries its evidence level, and a safety verdict needs a strong one | #6457 |
+| 2. Endpoints created at run time | the declared inventory, checked at build time and enforced at run time; D15 is the analysable profile | RFC-0150 §9.18 |
+| 3. An executor without real-time semantics | our own executor (levels, run to completion); the starvation counterexample against multi-threaded executors (Teper et al., EMSOFT 2024) as a regression test; Option A's ceiling when an example needs it | #6459 |
+| 4. The middleware is a black box | D18 | #6456, #6303 |
+| 5. No end-to-end concept | rlm composes chains; maximum reaction time equals maximum data age (Günzel et al. 2023), so a chain has one number; logical execution time (Option B) for deterministic chains | rlm |
+| 6. Services and actions have no timing model | services as sporadic requests with inherited responses; actions by D19; a synchronous call in a callback is a self-suspension (Chen et al. 2019), charged suspension-obliviously or refused in the profile | #6069, #6302 |
+| 7. No overload handling | budgets (sporadic server; NuttX `SCHED_SPORADIC`), mixed criticality (Option C), modes (D16, Real and Crespo 2004), and weakly-hard deadlines | #6458, #6309 |
+| 8. No placement or memory determinism | placement derived (S2.R13), memory sized from the declarations; interference between cores through shared hardware (bandwidth regulation, MemGuard) on Cortex-A and R boards | #6306, #6307 |
+| 9. No time base across devices | Günzel's compositional analysis bounds a chain without synchronised clocks, as the default; a stated gPTP bound ε per crossing as the tighter option | #6308 |
 
 ## Relationship to other RFCs
 
@@ -950,6 +1024,9 @@ level, so the move is mechanical.
   An executor protocol needs a composition proof, worth paying for only against a real miss.
 - **Q8 — The default level of the analysable profile** (D15). (a) `deny` on safety images, `warn` elsewhere.
   (b) `deny` everywhere. Recommended: (a). It matches Q3, and a prototype should build.
+- **Q9 — Action release keys** (D19). Propose to ros-launch-manifest a goal `min_interarrival` (or
+  `max_rate`), an optional cancel rate and a goal-duration bound on an action endpoint. Recommended: yes. Without
+  them every action stays unanalysable, and the user wants actions kept.
 
 ## Design background
 
@@ -995,6 +1072,9 @@ level, so the move is mechanical.
 
 ## Changelog
 
+- 2026-12-12: D13 now separates resources from non-preemptive regions and interference. Added D18 (the RMW in
+  either threading mode, both kept and made analysable), D19 (an action as five endpoints plus the author's own
+  work) and D20 (the other gaps ROS leaves), and Q9, on the user's direction of the same day.
 - 2026-12-12: Design background gained the TU Dortmund work on ROS 2 executors, cause-effect chains and
   multiprocessor locking, on the user's direction to check it for relevance.
 - 2026-12-11: drafted, from the user's direction of the same day. The user approved the direction the same day.
