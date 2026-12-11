@@ -168,11 +168,13 @@ def is_assembled(member: str) -> bool:
     return bool(_ASSEMBLED.search(member))
 
 
-# The architectures whose assembled objects the linked-objects road decodes.
-# aarch64 only so far (issue 2897): an arm (Cortex-M/R) image's assembly is
-# also frameless, and decoding it moves those images' floors, which is its
-# own measured change.
-ASSEMBLED_ARCHES = ("aarch64",)
+# The architectures whose assembled objects the linked-objects road decodes:
+# aarch64 (issue 2897) and arm, Cortex-M and Cortex-R (#6368). Measured when
+# arm joined: on every Arm row of config/stack-floors.toml the walk did not
+# move, because the assembly decoded there is Zephyr's exception and reset
+# vectors (`z_arm_pendsv`, `z_arm_svc`, `z_arm_reset`, ...), which the bind
+# walk treats as entered, never called, so none is on a thread's path.
+ASSEMBLED_ARCHES = ("aarch64", "arm")
 
 
 _AR_SKIP = (b"/", b"/SYM64/", b"__.SYMDEF", b"__.SYMDEF SORTED")
