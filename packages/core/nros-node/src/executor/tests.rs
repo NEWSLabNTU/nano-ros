@@ -19499,6 +19499,65 @@ mod p9b_windows {
         );
     }
 
+    #[cfg(feature = "param-services")]
+    static ON_SET_SAW_USER_CODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+    #[cfg(feature = "param-services")]
+    fn user_code_on_set(
+        _node: nros_params::NodeKey,
+        _name: &str,
+        _old: Option<&nros_params::ParameterValue>,
+        _new: Option<&nros_params::ParameterValue>,
+        ctx: nros_params::OnSetContext,
+    ) -> bool {
+        // SAFETY: an on-set callback runs on the pass's thread with the lock
+        // held, and `ctx.a` is the live executor.
+        let inside =
+            unsafe { Executor::calling_thread_in_user_code(ctx.a as *const Executor<'static>) };
+        ON_SET_SAW_USER_CODE.store(
+            if inside { 1 } else { 2 },
+            std::sync::atomic::Ordering::SeqCst,
+        );
+        true
+    }
+
+    /// #5771 -- a parameter on-set callback runs inside the pass's parameter
+    /// service block, holding the lock with no window, and on a multi-level
+    /// executor no header flag is set. The pass marks its thread around that
+    /// block, so an in-callback refusal asked from the callback holds. The
+    /// lifecycle transitions share the block.
+    #[cfg(feature = "param-services")]
+    #[test]
+    fn a_parameter_on_set_callback_is_user_code_to_the_in_callback_question() {
+        let mut executor = executor_with_clock(MockSession::new());
+        install_lock(&mut executor);
+        executor.node_builder("tuned").build().expect("a node");
+        assert!(executor.declare_parameter("gain", nros_params::ParameterValue::Integer(1)));
+        let exec_ptr = &mut executor as *mut Executor<'static> as usize;
+        executor
+            .add_on_set_parameters_callback(
+                user_code_on_set,
+                nros_params::OnSetContext::new(exec_ptr),
+            )
+            .expect("an on-set slot");
+        executor
+            .register_parameter_services()
+            .expect("the six parameter services");
+        let shared = Shared(&mut executor);
+        {
+            // SAFETY: no pass is running; the executor is this test's.
+            let s = unsafe { &*shared.ptr() };
+            let set = &s.params.as_deref().expect("a parameter store").services[0];
+            crate::parameter_services::queue_set_integer(set, "gain", 2);
+        }
+        shared.spin_shared();
+        assert_eq!(
+            ON_SET_SAW_USER_CODE.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "inside an on-set callback the pass's thread must read as in user code"
+        );
+    }
+
     /// Issue 2020, test 1 -- on an executor whose levels own their slots
     /// (a level runner), a component ticks on the pass of the level that
     /// registered it: a band pass ticks only its level's, the executor's own
