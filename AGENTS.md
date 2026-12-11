@@ -361,12 +361,22 @@ files from before the migration, frozen: never write a new one.
   The creation run enforces the same rule: two issues carrying one migration
   marker stop it before anything is written, naming both numbers, until all
   but one are closed.
-- **A phase** keeps its design in `docs/roadmap/`. `just phase-new <slug>`
-  reserves the number. Open the phase's `C-tracking` issue and put its
-  `**Tracking:** #N` line in the doc before the first item starts.
-- **A work item** is a sub-issue of its phase's tracking issue, titled
-  `phase-NNN Wn — <title>` and labelled `C-work-item`. A lettered item (W11c)
-  is a sub-issue of its numbered item (W11).
+- **A design's work is a GitHub tracking issue** (user ruling, 2026-12-11).
+  The design itself stays an RFC in `docs/design/`. Its implementation is ONE
+  `C-tracking` issue, titled by the RFC (for example `RFC-0151 — the
+  real-time compiler`), whose sub-issues are the work items. The RFC's
+  frontmatter names it: `tracked-by: ["#N"]`. There are no new phase
+  documents and no new phase numbers
+  ([GL-0084](docs/guidelines/0084-reserve-numbers-with-new-recipes.md)).
+- **A work item** is a sub-issue of that tracking issue, labelled
+  `C-work-item`, titled by what it delivers (no `phase-NNN Wn` prefix), and
+  carrying its own acceptance in its body. A large item may have sub-issues of
+  its own.
+- **Existing phase documents are frozen history.** `docs/roadmap/phase-*.md`
+  and `archived/` stay, and so do the phase links in older RFCs; nobody adds
+  a phase doc (`check-rfc-phase-tracking` refuses a new one). Work still open
+  under an old phase continues as the sub-issues of its existing tracking
+  issue. `just phase-new` is retired.
 - **Take work** with a `/claim <session name>` comment on the issue, for
   example `/claim nros 118`. It assigns the issue and sets the board's Owner.
   It refuses held, parked, assigned or in-PR work, and names the reason.
@@ -380,7 +390,9 @@ files from before the migration, frozen: never write a new one.
     review once a closing PR is open, and Done on close. It reads Held while
     `S-held`, `S-parked` or `S-blocked` is set. A 10-minute sweep recomputes it
     from the issue's state, so set the state, never the field;
-  - **Phase**, the phase number;
+  - **Phase**, the phase number, kept for the work filed under a phase
+    document; new work leaves it empty and is found through its tracking
+    issue;
   - **Release**, from the issue's `R-nrosN` label (the highest, if several);
   - **Owner**, the session name `/claim <session name>` wrote; `/release`
     clears it.
@@ -401,8 +413,8 @@ files from before the migration, frozen: never write a new one.
   ```
   just issues zenoh router              # free text
   just issues --status "In review"      # by board Status
-  just issues --phase 596               # every item of a phase
-  just issues --remaining 596           # a phase's items not yet Done
+  just issues --phase 596               # every item of an old phase (history)
+  just issues --remaining 596           # an old phase's items not yet Done
   ```
 
 ### DIRECT PUSH TO `main` NO LONGER WORKS (live since 2026-08-28)
@@ -508,7 +520,7 @@ queue rules are independent, which is the point.
 Branch rulesets target `refs/heads/**`, so the custom refs the coordination
 primitives depend on are unaffected — **verified by pushing and deleting
 `refs/issue-ids/9999` under the active ruleset**, both rc 0. So the reservation
-refs `just phase-new` and its siblings push keep working, and a `deletion` rule on
+refs the reservation recipes push keep working, and a `deletion` rule on
 `main` does not stop a reservation being released.
 
 Agent branches are also untouched: the ruleset targets `refs/heads/main`, NOT

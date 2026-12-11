@@ -4,7 +4,7 @@ title: "RFC template — copy me"
 status: Draft
 since: YYYY-MM
 last-reviewed: YYYY-MM
-implements-tracked-by: []   # phase doc slugs that carry the work breakdown, e.g. [phase-206]
+tracked-by: []             # the GitHub tracking issue(s) carrying the work, e.g. ["#6300"]
 supersedes: []             # rfc numbers this replaces (rare, hard reversals only)
 superseded-by: null        # set when this RFC is itself retired
 ---
@@ -14,7 +14,9 @@ superseded-by: null        # set when this RFC is itself retired
 > **How to use this template.** Copy to `docs/design/NNNN-slug.md` with the next free
 > number (see [README index](README.md)). Fill the frontmatter. Delete this blockquote.
 > RFCs are **living docs**: edit in place, flip `status` as the shape settles, and append
-> to the Changelog. Design rationale lives here, never only in a phase doc.
+> to the Changelog. Design rationale lives here, never only in an issue. The work lives in
+> one GitHub `C-tracking` issue whose sub-issues are the work items; name it in
+> `tracked-by`.
 
 ## Status meaning
 

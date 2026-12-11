@@ -80,7 +80,8 @@ same rule text restated outside its file is refused.
 - **Reservation:** a new `guideline-new <slug>` recipe reserves the next number
   atomically on origin, as `refs/guideline-ids/NNNN`. It is
   `scripts/reserve-guideline-id.sh` over the shared `scripts/lib/reserve-ref.sh`,
-  exactly as `just rfc-new` and `just phase-new` do. With no reservation there
+  exactly as `just rfc-new` does (and `just phase-new` did, until phase docs
+  were frozen). With no reservation there
   is no number, and there is no local fallback.
 - **Index:** `docs/guidelines/README.md` explains the series and holds the
   audit method (D4). It is authored.

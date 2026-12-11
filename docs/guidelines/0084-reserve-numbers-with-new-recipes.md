@@ -17,9 +17,10 @@ since: 2026-12
 
 ## Rule
 
-A phase, RFC or guideline number is taken only with its reserving recipe
-(`just phase-new`, `just rfc-new`, `just guideline-new`), never by reading the
-highest number in the tree. An issue is a GitHub issue, and its number is the
+An RFC or guideline number is taken only with its reserving recipe
+(`just rfc-new`, `just guideline-new`), never by reading the highest number in
+the tree. No phase number is taken at all: phase documents are frozen history,
+and a design's work is a GitHub tracking issue with sub-issues (#6323). An issue is a GitHub issue, and its number is the
 one GitHub gives it (RFC-0149 D3); no file in `docs/issues/` is written for it.
 
 ## Why
