@@ -95,6 +95,9 @@ pub mod action_frame;
 pub mod boot_report;
 pub mod c_waker;
 pub mod config;
+/// The endpoint inventory the contract declares, per node instance: the
+/// table registrations will be held to.
+pub mod declared_inventory;
 /// The DECLARED QoS history depth, and the registration check
 /// over it. Rust's half of what C++ does with `NROS_SUBSCRIBE`'s
 /// `static_assert` and C with `NROS_ASSERT_DECLARED_DEPTH`.
