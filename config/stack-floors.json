@@ -273,6 +273,21 @@
     },
     {
       "kind": "external",
+      "name": "arch_cpu_idle",
+      "reason": "Zephyr cortex_a_r/cpu_idle.S: `wfi; cpsie i; isb; bx lr`, a leaf. With CONFIG_TRACING or CONFIG_ARM_ON_ENTER_CPU_IDLE_HOOK it pushes 8 B and calls out, which this row would understate; neither is set by nano-ros"
+    },
+    {
+      "kind": "external",
+      "name": "z_arm_cortex_r_svc",
+      "reason": "Zephyr cortex_a_r/swap_helper.S: `svc #_SVC_CALL_CONTEXT_SWITCH; bx lr`, a leaf on the calling thread's stack; the SVC handler it traps to runs on the banked SVC-mode stack, not the thread's"
+    },
+    {
+      "kind": "external",
+      "name": "z_arm_int_exit",
+      "reason": "Zephyr cortex_a_r/exc_exit.S: exception-exit code that runs in SVC/IRQ mode on that mode's banked stack, reached only by address from isr_wrapper.S; it puts nothing on a thread stack"
+    },
+    {
+      "kind": "external",
       "name": "vPortDisableInterrupts",
       "reason": "FreeRTOS Cortex-R port hand assembly (portASM.S), no .su and no CFI: `cpsid i; dsb; isb; bx lr`, so no frame on the task stack. Read from the disassembly of the mps3-an536 image (issue 2818)",
       "target": "armv8r-none-eabihf"
