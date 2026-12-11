@@ -22,7 +22,7 @@
 # this check: it compares only what a CMakeLists AUTHORED.
 include_guard(GLOBAL)
 
-include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue #6364
 
 # nros_entry_keywords_agree(<who> [DEPLOY <token>…] [BOARD <board>])
 #

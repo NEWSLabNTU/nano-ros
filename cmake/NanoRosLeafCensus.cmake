@@ -7,7 +7,7 @@ include_guard(GLOBAL)
 # phase-530 W6 -- `nros_census_step`, the build edge that keeps a leaf census
 # current; FILE scope, like every include a function here relies on.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCensusStep.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue #6364
 
 # nros_leaf_census_source(<out-var> <cli> <leaf-dir>)
 #

@@ -66,7 +66,7 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosBoardRxCost.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosPromise.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCli.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue #6364
 
 # nros_configured_locate(<project> <image>)
 #

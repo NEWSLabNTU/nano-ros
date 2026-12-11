@@ -44,7 +44,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosLeafCensus.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosEntityInventory.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosPromise.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosSystemInclude.cmake")  # issue 2587
-include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue #6364
 
 # Issue 2043 — the program a HOST census build of a leaf runs, written as
 # `<build>/nros/census-program.txt` at generate time:

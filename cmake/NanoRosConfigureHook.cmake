@@ -64,7 +64,7 @@ include_guard(GLOBAL)
 
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCli.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosResolved.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue #6364
 
 # The checkout this module lives in, captured at FILE scope (inside a function
 # `CMAKE_CURRENT_LIST_DIR` names the caller's file) and CACHE INTERNAL, so a

@@ -36,7 +36,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosStackFloor.cmake")
 # `_NROS_ENTRY_DIR` class in CLAUDE.md). Only the function definitions would
 # survive, and relying on that is how that pitfall bites the next reader.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCodegenCore.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue #6364
 
 function(nros_resolve_cargo_profile)
     # Resolved earlier in THIS configure, for the same profile. Issue 2318:

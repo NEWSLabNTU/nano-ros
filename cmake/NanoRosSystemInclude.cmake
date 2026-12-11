@@ -15,7 +15,7 @@
 # configure with the CLI's message, naming the file at fault.
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCli.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue #6364
 
 function(nros_system_toml_expanded system_toml out_var who)
     set(${out_var} "${system_toml}" PARENT_SCOPE)

@@ -29,7 +29,7 @@
 
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosSysroot.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue #6364
 
 function(nano_ros_device_link_libraries target)
     cmake_parse_arguments(_A "" "" "INCLUDE_DIRS" ${ARGN})
