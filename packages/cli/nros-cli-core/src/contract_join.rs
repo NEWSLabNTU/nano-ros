@@ -40,6 +40,18 @@
 //! with the join exact no accepted row counts toward `undeclared_endpoints`
 //! for want of an attribution.
 //!
+//! # The runtime's own endpoints
+//!
+//! A row the probe recorded as created BY THE RUNTIME for its own use
+//! ([`crate::entity_inventory::ProbeFacts::runtime_created`]: parameter
+//! services, `/parameter_events`, `/rosout`, lifecycle services and
+//! `~/transition_event`, an action's internal endpoints) is exempt from S1.R11:
+//! the application's contract need not declare it. It stays unattributed, with
+//! the reason on the row. A contract that does declare one is accepted, with a
+//! note, and the declaration is checked like any other. The exemption follows
+//! who created the row, never its name or type: an application endpoint on
+//! `/rosout` is checked like every other application endpoint.
+//!
 //! # What it cannot check yet, and leaves soft
 //!
 //! Some rows cannot be resolved with certainty. They are not attributed: the
@@ -613,7 +625,25 @@ fn join_instance(
             }
         };
         let key: Key = (row.kind, ty.to_string(), resolved.clone());
+        let runtime_created = row.probe.is_some_and(|p| p.runtime_created);
         let Some(ei) = matching_entry(entries, &key) else {
+            if runtime_created {
+                // Exempt from S1.R11: the RUNTIME created this endpoint for
+                // its own use (parameter services, `/rosout`, lifecycle
+                // services, an action's internals), so the application's
+                // contract need not declare it. Keyed on who created it, as
+                // the probe recorded, never on the name. Left unattributed,
+                // so it keeps the code's QoS and its worst case.
+                out.push(marked(
+                    row,
+                    format!(
+                        "node `{}`: the runtime creates this {} of `{ty}` on `{resolved}` for                          its own use, and the contract does not declare it, so it keeps the                          runtime's own QoS",
+                        inst.fqn,
+                        row.kind.tag(),
+                    ),
+                ));
+                continue;
+            }
             // RFC-0150 S1.R11: a created endpoint the contract does not declare.
             let why = format!(
                 "node `{}` creates a {} of `{ty}` on `{resolved}` (probe row {}), and its \
@@ -630,6 +660,17 @@ fn join_instance(
         };
         matched[ei].push(i);
         let entry = &entries[ei];
+        if runtime_created {
+            // Accepted: a contract may declare the runtime's endpoints, and
+            // the declaration is then held to them like any other. Said once,
+            // because the contract need not have.
+            notes.push(format!(
+                "node `{}`: the contract declares {}, which the runtime creates for its own                  use (probe row {}); accepted, and checked like any declared endpoint, though                  a contract need not declare the runtime's endpoints",
+                inst.fqn,
+                describe_entry(entry),
+                row_id(row),
+            ));
+        }
         refusals.extend(qos_refusals(row, entry, inst, &resolved));
         let c = &entry.decl;
         out.push(EntityDecl {
@@ -1327,7 +1368,11 @@ mod tests {
         qos: Option<crate::entity_inventory::ProbeQos>,
     ) -> EntityDecl {
         EntityDecl {
-            probe: Some(crate::entity_inventory::ProbeFacts { language, qos }),
+            probe: Some(crate::entity_inventory::ProbeFacts {
+                language,
+                qos,
+                runtime_created: false,
+            }),
             ..row
         }
     }
@@ -1392,6 +1437,140 @@ mod tests {
             j.refusals
         );
         assert!(j.check().is_err(), "the build fails");
+    }
+
+    /// A Rust probe row of `kind` on `written`, created by the runtime or by
+    /// the application.
+    fn probe_row(
+        kind: EntityKind,
+        ty: &str,
+        id: &str,
+        written: &str,
+        runtime_created: bool,
+    ) -> EntityDecl {
+        EntityDecl {
+            source_topic: Some(written.into()),
+            probe: Some(crate::entity_inventory::ProbeFacts {
+                language: Some(nros_lang::Language::Rust),
+                qos: None,
+                runtime_created,
+            }),
+            ..EntityDecl::bare(kind, Some(ty.into()), Some(id.into()))
+        }
+    }
+
+    /// The listener's own subscription plus two endpoints with runtime names:
+    /// a `/rosout` publisher and a `get_parameters` service.
+    fn listener_with_runtime_names(runtime_created: bool) -> EntityInventory {
+        probe(
+            "listener",
+            vec![
+                rust_sub("on_chatter", "/chatter", default_qos()),
+                probe_row(
+                    EntityKind::Publisher,
+                    "rcl_interfaces/msg/Log",
+                    "rosout",
+                    "/rosout",
+                    runtime_created,
+                ),
+                probe_row(
+                    EntityKind::ServiceServer,
+                    "rcl_interfaces/srv/GetParameters",
+                    "get_parameters",
+                    "~/get_parameters",
+                    runtime_created,
+                ),
+            ],
+        )
+    }
+
+    /// The runtime's own endpoints are exempt from S1.R11: a contract that
+    /// declares only the application's subscription refuses nothing, and the
+    /// runtime rows stay unattributed with the reason on the row.
+    #[test]
+    fn a_runtime_created_row_the_contract_omits_refuses_nothing() {
+        let m = model_yaml("listener", "/chatter", "std_msgs/msg/String", "");
+        let j = join(&listener_with_runtime_names(true), &loaded(&m));
+        assert!(j.refusals.is_empty(), "{:?}", j.refusals);
+        assert!(j.check().is_ok());
+        let rows = rows_of(&j.inventory);
+        assert_eq!(rows[0].depth, Some(1), "the application row still joins");
+        for row in &rows[1..] {
+            assert_eq!(row.depth, None, "nothing attributed to {row:?}");
+            let why = row.contract_refusal.as_deref().expect("the row says why");
+            assert!(why.contains("the runtime creates"), "{why}");
+        }
+    }
+
+    /// The exemption follows who created the row, never its name: the same
+    /// two names created by the APPLICATION are undeclared endpoints.
+    #[test]
+    fn an_application_row_on_a_runtime_name_still_refuses() {
+        let m = model_yaml("listener", "/chatter", "std_msgs/msg/String", "");
+        let j = join(&listener_with_runtime_names(false), &loaded(&m));
+        let r11: Vec<&String> = j
+            .refusals
+            .iter()
+            .filter(|r| r.contains("declares no such endpoint"))
+            .collect();
+        assert_eq!(r11.len(), 2, "{:?}", j.refusals);
+        assert!(r11.iter().any(|r| r.contains("/rosout")), "{r11:?}");
+        assert!(
+            r11.iter().any(|r| r.contains("/listener/get_parameters")),
+            "{r11:?}"
+        );
+        assert!(j.check().is_err());
+    }
+
+    /// A contract MAY declare a runtime endpoint: the row is accepted and
+    /// attributed like any other, and the join says so in a note rather than
+    /// refusing.
+    #[test]
+    fn a_contract_that_declares_a_runtime_row_is_accepted_with_a_note() {
+        let text = "meta:\n\
+                    \x20 version: 1\n\
+                    structure:\n\
+                    \x20 nodes:\n\
+                    \x20   /listener:\n\
+                    \x20     scope: system.launch.xml\n\
+                    \x20     pkg: demo\n\
+                    \x20     exec: listener\n\
+                    \x20     node_name: listener\n\
+                    \x20 topics:\n\
+                    \x20   /chatter:\n\
+                    \x20     type: std_msgs/msg/String\n\
+                    \x20     sub:\n\
+                    \x20     - /listener/ep\n\
+                    \x20   /rosout:\n\
+                    \x20     type: rcl_interfaces/msg/Log\n\
+                    \x20     pub:\n\
+                    \x20     - /listener/log\n";
+        let m = SystemModel::from_yaml_str(text).expect("fixture model parses");
+        let p = probe(
+            "listener",
+            vec![
+                rust_sub("on_chatter", "/chatter", default_qos()),
+                probe_row(
+                    EntityKind::Publisher,
+                    "rcl_interfaces/msg/Log",
+                    "rosout",
+                    "/rosout",
+                    true,
+                ),
+            ],
+        );
+        let j = join(&p, &loaded(&m));
+        assert!(j.refusals.is_empty(), "{:?}", j.refusals);
+        let rosout = &rows_of(&j.inventory)[1];
+        assert_eq!(rosout.contract_refusal, None, "attributed: {rosout:?}");
+        assert_eq!(rosout.source_topic.as_deref(), Some("/rosout"));
+        assert!(
+            j.notes
+                .iter()
+                .any(|n| n.contains("which the runtime creates") && n.contains("/rosout")),
+            "{:?}",
+            j.notes
+        );
     }
 
     /// The same for the TYPE half of the key.
