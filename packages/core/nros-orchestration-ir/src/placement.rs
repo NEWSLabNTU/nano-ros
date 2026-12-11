@@ -212,6 +212,27 @@ pub(crate) fn place_by_analysis(
         a.m1.iter()
             .map(|r| (r.callback.as_str(), r.node.as_str()))
             .collect();
+    // A callback served by a stated budget whose own release is not stated:
+    // its load on the other callbacks is bounded (k·Q + C), so a trial can
+    // judge THEM; its own response is not, because its jobs can queue. That
+    // is a gap of this placement, not a reason to refuse the core.
+    // #6445: #6421 made that own verdict Unanalysable, which left every image
+    // with such a callback with no placement.
+    let served_unstated: std::collections::BTreeSet<&str> =
+        a.m1.iter()
+            .filter(|r| {
+                // Only a budget the server can be, 0 < Q <= P: a bad one
+                // is refused as before, and so is a server that is not
+                // schedulable (a miss, not this gap).
+                r.release == ReleaseKind::Served
+                    && r.period_us.is_none()
+                    && matches!(
+                        (r.budget_us, r.budget_period_us),
+                        (Some(q), Some(p)) if q > 0 && q <= p
+                    )
+            })
+            .map(|r| r.callback.as_str())
+            .collect();
     // The gaps of every trial (for a unit no core accepts) and of the
     // accepted ones (for the placement made).
     let mut tried_gaps: std::collections::BTreeSet<String> = Default::default();
@@ -264,6 +285,11 @@ pub(crate) fn place_by_analysis(
             .filter(|v| judged(&v.callback))
             .filter_map(|v| match &v.outcome {
                 crate::rta::Outcome::Misses { why, .. } => Some(format!("`{}`: {why}", v.callback)),
+                crate::rta::Outcome::Unanalysable { .. }
+                    if served_unstated.contains(v.callback.as_str()) =>
+                {
+                    None
+                }
                 crate::rta::Outcome::Unanalysable { reason } => {
                     Some(format!("`{}`: not bounded: {reason}", v.callback))
                 }
@@ -275,6 +301,17 @@ pub(crate) fn place_by_analysis(
             .filter(|v| judged(&v.callback))
             .flat_map(|v| v.gaps.iter().cloned())
             .collect();
+        for v in verdicts.iter().filter(|v| {
+            judged(&v.callback)
+                && served_unstated.contains(v.callback.as_str())
+                && matches!(v.outcome, crate::rta::Outcome::Unanalysable { .. })
+        }) {
+            gaps.push(format!(
+                "`{}` is served by a budget and states no release of its own, so its own \
+                 response is not bounded (its load on the others is)",
+                v.callback
+            ));
+        }
         if floating {
             gaps.push(floating_gap.clone());
         }
@@ -428,6 +465,68 @@ mod tests {
             },
         );
         assert_eq!(seen, ["/a", "/b", "/z"]);
+    }
+
+    /// A node whose one callback is served by the executor's budget (no
+    /// stated release of its own) is still placed: its own bound is a gap,
+    /// and its load on others is counted.
+    #[test]
+    fn a_budget_served_callback_is_placed() {
+        use crate::callback_record::{
+            CallbackKind, CallbackRecord, ReleaseKind, ReleaseSource, Rule,
+        };
+        let served = CallbackRecord {
+            callback: "/s/in".into(),
+            node: "/s".into(),
+            kind: CallbackKind::Subscription,
+            rule: Rule::S1R2,
+            release_rule: Some(Rule::S1R3),
+            release: ReleaseKind::Served,
+            source: ReleaseSource::Budget,
+            reason: None,
+            period_us: None,
+            jitter_us: None,
+            deadline_us: Some(1_000_000),
+            deadline_stated: true,
+            exec_us: Some(1_000),
+            budget_us: Some(2_000),
+            budget_period_us: Some(100_000),
+            inherited_from: vec![],
+        };
+        let free = [crate::levels::LevelNode {
+            node: "/s".into(),
+            priority: 5,
+            protected: None,
+        }];
+        let a = Analysis {
+            m1: std::slice::from_ref(&served),
+            max_levels: 8,
+            cap_source: "test",
+            low_number_is_high: false,
+            time_slicing: false,
+            ranked_priorities: &[5],
+            budget_native: false,
+            slot_rmw: Some(false),
+        };
+        let p = place_by_analysis(&free, &[], 2, &a);
+        assert_eq!(p.cores.get("/s"), Some(&0), "{:#?}", p.degradations);
+        // Its own bound is reported as a gap of the placement, never as met.
+        assert!(
+            p.degradations.iter().any(|d| d
+                .reason
+                .contains("served by a budget and states no release")),
+            "{:#?}",
+            p.degradations
+        );
+        // A budget the server cannot be (Q > P) still refuses the core.
+        let mut starved = served.clone();
+        starved.budget_us = Some(200_000);
+        let a = Analysis {
+            m1: std::slice::from_ref(&starved),
+            ..a
+        };
+        let p = place_by_analysis(&free, &[], 2, &a);
+        assert!(p.cores.is_empty(), "{:#?}", p.degradations);
     }
 
     #[test]
