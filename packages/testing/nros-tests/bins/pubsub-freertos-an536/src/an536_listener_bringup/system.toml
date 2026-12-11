@@ -1,0 +1,23 @@
+# The Rust listener of the mps3-an536-freertos pub/sub cell (issue #6315): the
+# board's own `nros new --template listener` node, in an image that dials the
+# test router on `alloc::FREERTOS_AN536_PUBSUB_PORT` (= 8120) through QEMU's
+# user-mode network, where the host is 10.0.2.2.
+#
+# The board has no coordinate of its own in the test matrix (issue #6439), so
+# the cell sits on FreertosMps2's; this file is what makes it an AN536 cell.
+
+[system]
+name = "an536_listener"
+rmw = "zenoh"
+ros_edition = "humble"
+domain_id = 0
+
+[[component]]
+pkg = "listener_node"
+class = "listener_node::Listener"
+name = "listener_node"
+
+[image.an536_listener]
+board = "mps3-an536-freertos"
+locator = "tcp/10.0.2.2:8120"
+stack_floor_image = "listener/rust/zenoh@mps3-an536-freertos"

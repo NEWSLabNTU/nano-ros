@@ -1780,6 +1780,9 @@ pub fn consumer_of(cell: &Cell) -> Option<Consumer> {
         (P::FreertosMps2, L::Cpp, R::Cyclonedds, W::EntryPubsub, K::Workspace) => {
             Some(FreertosQemu)
         }
+        // Issue #6315 — the mps3-an536 Rust pair, on a free FreeRTOS coordinate
+        // because the board has no axis of its own (issue #6439).
+        (P::FreertosMps2, L::Rust, R::Zenoh, W::Pubsub, K::Workspace) => Some(FreertosQemu),
         (P::Px4, L::Rust, R::Xrce, W::Pubsub, K::Example) => Some(Px4Xrce),
         (P::Px4, L::Cpp, R::Uorb, W::Pubsub, K::Example) => Some(Px4Sitl),
         (P::Linux, _, _, W::Pubsub, K::Example) => Some(LinuxExamplePubsub),

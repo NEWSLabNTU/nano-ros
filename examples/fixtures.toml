@@ -3983,6 +3983,33 @@ image = "mps2-an385-freertos"
 target_dir = "target-fixtures"
 target = "thumbv7m-none-eabi"
 
+# Issue #6315 — the Rust road of mps3-an536-freertos (Cortex-R52 on QEMU):
+# the board's own `nros new` talker and listener nodes, one image per bringup,
+# each dialling `alloc::FREERTOS_AN536_PUBSUB_PORT`. Consumed by
+# `tests/freertos_qemu.rs`. The coordinate is the `freertos` family's, as the
+# board's C++ rows are (no board axis yet, issue #6439).
+[[workspace_fixture]]
+id = "freertos-rust-zenoh-an536-talker"
+platform = "freertos"
+lang = "rust"
+rmw = "zenoh"
+dir = "packages/testing/nros-tests/bins/pubsub-freertos-an536"
+bringup = "src/an536_talker_bringup"
+image = "an536_talker"
+target_dir = "target"
+target = "armv8r-none-eabihf"
+
+[[workspace_fixture]]
+id = "freertos-rust-zenoh-an536-listener"
+platform = "freertos"
+lang = "rust"
+rmw = "zenoh"
+dir = "packages/testing/nros-tests/bins/pubsub-freertos-an536"
+bringup = "src/an536_listener_bringup"
+image = "an536_listener"
+target_dir = "target"
+target = "armv8r-none-eabihf"
+
 [[workspace_fixture]]
 id = "freertos-logging-smoke-mps2"
 platform = "freertos"

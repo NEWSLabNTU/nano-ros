@@ -41,7 +41,7 @@
 //! | [`CiLane::Tier2`] | 1-wise p, l, r, k, config + the violation-channel cell | 20 | 14 | 23 % |
 //! | [`CiLane::Tier2Nightly`] | pairwise p × l × r × k + platform × config + every realtime-tiers cell | 55 | 42 | 75 % |
 //! | [`CiLane::Merge`] | every zenoh Example cell, Rust/C/C++, on each host witness board (not a cover) | 54 | 9 | 16 % |
-//! | tier 3 | everything | 302 | 57 | 100 % |
+//! | tier 3 | everything | 303 | 57 | 100 % |
 //!
 //! Added 2026-11-12 (phase-535 W8, RFC-0122 D8): the merge lane. It is not
 //! a rung of the ladder below: it is the set a per-merge cadence on the host
@@ -58,6 +58,11 @@
 //! Re-measured 2026-12-04 (phase-581 W18): the FreeRTOS POSIX Rust runtime
 //! cell joined, at a coordinate of its own (freertos-posix, Rust). The lane
 //! rows are unchanged; tier 3 went 301 -> 302 cells and 56 -> 57 coordinates.
+//!
+//! Re-measured 2026-12-12 (issue #6315): the mps3-an536 Rust pub/sub cell
+//! joined at an existing coordinate (freertos, Rust, zenoh; the board has no
+//! axis of its own, issue #6439). The lane rows and coordinates are unchanged;
+//! tier 3 went 302 -> 303 cells over the same 57.
 //!
 //! Re-measured 2026-12-04 (phase-556 W16/W17): the `ros2` CLI parity cells
 //! joined on Cyclone DDS and XRCE (Linux, Rust), at existing coordinates. The
@@ -1515,8 +1520,8 @@ _tier-build:
         // tier-3 row was only ever checked for its coordinates.
         let total_cells = all_runtime_cells().count();
         assert_eq!(
-            total_cells, 302,
-            "the table's tier-3 cell count (302) is stale; recomputed {total_cells}"
+            total_cells, 303,
+            "the table's tier-3 cell count (303) is stale; recomputed {total_cells}"
         );
         assert_eq!(
             total_coords, 57,

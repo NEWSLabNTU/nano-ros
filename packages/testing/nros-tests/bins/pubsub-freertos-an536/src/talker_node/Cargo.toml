@@ -1,0 +1,33 @@
+[package]
+name = "talker_node"
+version = "0.1.0"
+edition = "2024"
+
+# Node pkg shape — a library, with no binary target. `nros::node!()` exports the
+# register / init / dispatch trampolines; an Entry pkg brings up the executor and
+# spin loop via `nros::main!()`.
+[lib]
+path = "src/lib.rs"
+
+# Platform/RMW-AGNOSTIC. The concrete backend is linked by the board crate the
+# sibling Entry pkg deps, never named here; `rmw-cffi` is the vtable seam only.
+[package.metadata.nros.node]
+class = "talker_node::Talker"
+name = "talker_node"
+
+# A reusable component is a library (rlib); the deployed system links it.
+# nano-ros crates are not published to crates.io — `version = "*"` is
+# only the patched left-hand side. Run `nros configure` to write the nros-managed
+# [patch.crates-io] block redirecting `nros` to your nano-ros SDK, then
+# `cargo build`. `nros` finds the SDK itself; `--nano-ros-path` names one.
+[dependencies]
+nros = { version = "*", default-features = false, features = [
+    "alloc",
+    "rmw-cffi",
+    "macros",
+] }
+nros-log = { version = "*", default-features = false }
+std_msgs = { path = "../../generated/std_msgs", default-features = false }  # nros-managed
+# Message crates come from package.xml: each <depend> on a message package
+# becomes a `# nros-managed` path row below when you run `nros configure` (or
+# `nros build`). Edit package.xml, not this table.

@@ -25,10 +25,14 @@
 //! Run with: `just test-freertos`
 //! Or: `cargo nextest run -p nros-tests --test freertos_qemu`
 
-use nros_tests::fixtures::{
-    QemuProcess, RequireFixture, build_freertos_workspace_cpp_an536_entry,
-    freertos::{is_arm_gcc_available, is_freertos_available, is_lwip_available},
-    is_qemu_available,
+use nros_tests::{
+    fixtures::{
+        QemuProcess, RequireFixture, ZenohRouter, build_freertos_rust_an536_listener,
+        build_freertos_rust_an536_talker, build_freertos_workspace_cpp_an536_entry,
+        freertos::{is_arm_gcc_available, is_freertos_available, is_lwip_available},
+        is_qemu_available, or_unmet,
+    },
+    wait_for_port,
 };
 use std::time::Duration;
 
@@ -169,6 +173,53 @@ fn an536_cyclonedds_cpp_entry_delivers_within_the_dds_heap_default() {
     );
 }
 
+/// Issue #6315 — the mps3-an536 (Cortex-R52) RUST road delivers: the board's
+/// own `nros new` talker and listener nodes, each its own image, booted as two
+/// QEMU guests on separate user-mode networks that meet only at a router on
+/// the host. The listener must print what the talker published.
+///
+/// The cell sits on a `FreertosMps2` coordinate (`Pubsub/Workspace`) because
+/// the board has no axis of its own (issue #6439); the images are AN536 ones.
+#[test]
+fn an536_rust_zenoh_talker_reaches_listener() {
+    require_freertos();
+    if !is_qemu_available() {
+        nros_tests::unmet!("qemu-system-arm not found");
+    }
+    let talker = build_freertos_rust_an536_talker().require("mps3-an536 Rust talker");
+    let listener = build_freertos_rust_an536_listener().require("mps3-an536 Rust listener");
+    let port = nros_tests::alloc::FREERTOS_AN536_PUBSUB_PORT;
+    let _zenohd = or_unmet(ZenohRouter::start_slirp(port));
+    assert!(
+        wait_for_port(port, Duration::from_secs(5)),
+        "zenohd not reachable on the AN536 pub/sub port {port}"
+    );
+
+    let mut sub = QemuProcess::start_mps3_an536_user(listener).expect("spawn the AN536 listener");
+    let ready = sub.collect_until(
+        nros_tests::output::LISTENER_READY_MARKER,
+        Duration::from_secs(60),
+    );
+    let mut publ = QemuProcess::start_mps3_an536_user(talker).expect("spawn the AN536 talker");
+    let heard = nros_tests::output::LISTENER_LOG_PREFIX;
+    let out = sub.collect_until_count(heard, 3, Duration::from_secs(90));
+    let sub_cmd = sub.command_line().to_string();
+    let pub_out = publ.collect_until(
+        nros_tests::output::TALKER_LOG_PREFIX,
+        Duration::from_secs(1),
+    );
+    sub.kill();
+    publ.kill();
+
+    let received = out.matches(heard).count();
+    assert!(
+        received >= 3,
+        "the AN536 Rust listener heard {received} `{heard}` lines from the AN536 Rust \
+         talker (want >= 3).\nlistener qemu: {sub_cmd}\nlistener boot:\n{ready}\n\
+         listener output:\n{out}\ntalker output (tail):\n{pub_out}"
+    );
+}
+
 /// RFC-0051 §7c (phase-511) — the cases this file runs are exactly the
 /// cells `matrix::consumer_of` assigns to it. Fixture-free: a cell added,
 /// retiered or reassigned without this list moving is a red here.
@@ -180,12 +231,16 @@ fn cases_bound_to_matrix_cells() {
     };
     assert_consumer_cases(
         Consumer::FreertosQemu,
-        &[(
-            P::FreertosMps2,
-            L::Cpp,
-            R::Cyclonedds,
-            W::EntryPubsub,
-            K::Workspace,
-        )],
+        &[
+            (
+                P::FreertosMps2,
+                L::Cpp,
+                R::Cyclonedds,
+                W::EntryPubsub,
+                K::Workspace,
+            ),
+            // Issue #6315 — the AN536 Rust pair (no board axis, issue #6439).
+            (P::FreertosMps2, L::Rust, R::Zenoh, W::Pubsub, K::Workspace),
+        ],
     );
 }
