@@ -66,6 +66,7 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosBoardRxCost.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosPromise.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCli.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
 
 # nros_configured_locate(<project> <image>)
 #
@@ -107,9 +108,10 @@ function(nros_configured_locate _project _image)
         OUTPUT_VARIABLE _out ERROR_VARIABLE _err RESULT_VARIABLE _rc
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _rc EQUAL 0)
+        nros_cli_failure(_why "${_rc}" "${_err}")
         message(FATAL_ERROR
             "nano-ros: `nros locate configured --project ${_project} --image ${_image}` "
-            "failed:\n${_err}")
+            "failed, ${_why}")
     endif()
     # Ruling R38 -- the files the stamp's digest covered (`;`-separated).
     if(_out MATCHES "set\\(NROS_LOCATE_INPUTS \"([^\"]*)\"\\)")

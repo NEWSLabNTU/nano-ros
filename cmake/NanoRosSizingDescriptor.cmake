@@ -358,7 +358,8 @@ function(nros_sizing_descriptor_from_model _out_var)
         RESULT_VARIABLE _rc
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _rc EQUAL 0)
-        string(REGEX REPLACE "\n+" " " _why "${_err}")
+        nros_cli_failure(_why "${_rc}" "${_err}")  # issue 6364
+        string(REGEX REPLACE "\n+" " " _why "${_why}")
         # History: RFC-0100 D6.
         message(STATUS
             "nano-ros: no sizing descriptor written for `${_nsw_ENTRY}` -- ${_why}. "
@@ -493,11 +494,13 @@ function(nros_sizing_descriptor_from_leaf _out_var)
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _rc EQUAL 0)
         if(_nsl_REQUIRED)
+            nros_cli_failure(_nsl_why "${_rc}" "${_err}")
             message(FATAL_ERROR
-                "nano-ros: ${_nsl_LEAF}/system.toml sizes from its census, and the census "
-                "cannot answer:\n${_err}")
+                "nano-ros: ${_nsl_LEAF}/system.toml sizes from its census, and "
+                "`nros dev image sizing-descriptor --from-leaf` failed, ${_nsl_why}")
         endif()
-        string(REGEX REPLACE "\n+" " " _why "${_err}")
+        nros_cli_failure(_why "${_rc}" "${_err}")  # issue 6364
+        string(REGEX REPLACE "\n+" " " _why "${_why}")
         string(SUBSTRING "${_why}" 0 200 _why)
         # History: RFC-0100 D6.
         message(STATUS
@@ -631,7 +634,8 @@ function(_nros_sizing_descriptor_runtime _out_var)
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     set(_path "")
     if(NOT _rc EQUAL 0)
-        string(REGEX REPLACE "\n+" " " _why "${_err}")
+        nros_cli_failure(_why "${_rc}" "${_err}")  # issue 6364
+        string(REGEX REPLACE "\n+" " " _why "${_why}")
         # History: RFC-0100 D6.
         message(STATUS
             "nano-ros: no runtime sizing descriptor written -- ${_why}. Every consumer "
@@ -837,12 +841,14 @@ function(nros_sizing_descriptor_west_decide _resolved _leaf)
         execute_process(
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                     "${NROS_RESOLVED_SIZING_DESCRIPTOR}" "${_cargo_file}"
+            ERROR_VARIABLE _copy_err
             RESULT_VARIABLE _copy_rc)
         # Issue 2233 -- the copy is what names the resolve's descriptor to cargo.
         if(NOT _copy_rc EQUAL 0)
+            nros_cli_failure(_copy_why "${_copy_rc}" "${_copy_err}")
             message(FATAL_ERROR
                 "nano-ros: could not copy the sizing descriptor "
-                "${NROS_RESOLVED_SIZING_DESCRIPTOR} to ${_cargo_file}")
+                "${NROS_RESOLVED_SIZING_DESCRIPTOR} to ${_cargo_file}, ${_copy_why}")
         endif()
         set(_named TRUE)
         message(STATUS "nros: sizing descriptor decided by the resolve phase "
@@ -958,12 +964,15 @@ function(nros_sizing_descriptor_record_for_west)
     if(NOT _path STREQUAL "" AND EXISTS "${_path}")
         execute_process(
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_path}" "${_cargo_file}"
+            ERROR_VARIABLE _copy_err
             RESULT_VARIABLE _copy_rc)
         if(NOT _copy_rc EQUAL 0)
             # phase-439 W6.
+            nros_cli_failure(_copy_why "${_copy_rc}" "${_copy_err}")
             message(FATAL_ERROR
                 "nano-ros: could not copy the sizing descriptor ${_path} to "
-                "${_cargo_file}. Check that the build directory is writable.")
+                "${_cargo_file}, ${_copy_why}\n"
+                "If it says permission denied: check that the build directory is writable.")
         endif()
         set(_named TRUE)
     elseif(EXISTS "${_cargo_file}")
@@ -1205,16 +1214,17 @@ function(nros_sizing_descriptor_read _descriptor)
         ERROR_VARIABLE _err
         RESULT_VARIABLE _rc)
     if(NOT _rc EQUAL 0)
-        string(REGEX REPLACE "\n+" " " _why "${_err}")
+        nros_cli_failure(_why "${_rc}" "${_err}")
         # Ruling R53: a command that re-runs cmake on this dir.
         nros_reconfigure_remedy(_cfg _again)
         if("${_cfg}" STREQUAL "")
             set(_cfg "`nros configure`")
         endif()
         message(FATAL_ERROR
-            "nano-ros: the sizing descriptor ${_descriptor} exists and could not be read "
-            "-- ${_why}\n"
-            "It is a generated artifact: re-run ${_cfg} rather than editing it, then "
+            "nano-ros: the sizing descriptor ${_descriptor} exists and reading it with "
+            "`nros dev image sizing-descriptor --descriptor` failed -- ${_why}\n"
+            "If it says the file cannot be read: it is a generated artifact, so re-run "
+            "${_cfg} rather than editing it, then "
             "${_again}.")
     endif()
 

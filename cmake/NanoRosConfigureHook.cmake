@@ -64,6 +64,7 @@ include_guard(GLOBAL)
 
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCli.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosResolved.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
 
 # The checkout this module lives in, captured at FILE scope (inside a function
 # `CMAKE_CURRENT_LIST_DIR` names the caller's file) and CACHE INTERNAL, so a
@@ -151,7 +152,8 @@ function(nros_configure_hook)
             nros_codegen_tool_reconfigure("${_nros}")
         endif()
         if(NOT _rc EQUAL 0)
-            message(FATAL_ERROR "nano-ros: ${_dir}/system.toml: ${_err}\n"
+            nros_cli_failure(_why "${_rc}" "${_err}")
+            message(FATAL_ERROR "nano-ros: ${_dir}/system.toml: ${_why}\n"
                 "(a leaf with several images builds the one `-DNROS_IMAGE=<id>` names)")
         endif()
         set(_images "")
@@ -252,9 +254,10 @@ function(_nros_configure_hook_run _nros _project _image _road)
     string(TIMESTAMP _t1 "%s" UTC)
     math(EXPR _s "${_t1} - ${_t0}")
     if(NOT _rc EQUAL 0)
+        nros_cli_failure(_why "${_rc}" "${_err}")
         message(FATAL_ERROR
             "nano-ros: `nros configure ${_what}` failed "
-            "(${_road} runs it before anything else):\n${_err}\n${_out}")
+            "(${_road} runs it before anything else), ${_why}\n${_out}")
     endif()
     set(_said "configured")
     if(_out MATCHES "(^|\n)(configure: [^\n]*)")

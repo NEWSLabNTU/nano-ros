@@ -349,8 +349,9 @@ function(nano_ros_workspace)
                     nros_codegen_tool_reconfigure("${_nrw_nros}")
                 endif()
                 if(NOT _nrw_hi_rc EQUAL 0)
+                    nros_cli_failure(_nrw_hi_why "${_nrw_hi_rc}" "${_nrw_hi_err}")
                     message(FATAL_ERROR "nano_ros_workspace: src/${_NRW_SYSTEM}/system.toml: "
-                        "${_nrw_hi_err}")
+                        "${_nrw_hi_why}")
                 endif()
                 set(_nrw_all_images "")
                 set(_nrw_host_images "")
@@ -475,9 +476,10 @@ function(nano_ros_workspace)
         if(NOT _caps_rc EQUAL 0)
             # Fail loudly. A capability that silently fails to resolve is the
             # defect this wave closes, and a warning here would recreate it.
+            nros_cli_failure(_caps_why "${_caps_rc}" "${_caps_err}")
             message(FATAL_ERROR
                 "nano_ros_workspace: could not resolve the capability axes of "
-                "SYSTEM '${_NRW_SYSTEM}':\n${_caps_err}")
+                "SYSTEM '${_NRW_SYSTEM}', ${_caps_why}")
         endif()
         include("${_caps_cmake}")
         # Issue 0745 — LOWER the axes too: `nros_lower_system_features` was

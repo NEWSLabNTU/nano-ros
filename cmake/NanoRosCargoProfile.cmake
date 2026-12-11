@@ -36,6 +36,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosStackFloor.cmake")
 # `_NROS_ENTRY_DIR` class in CLAUDE.md). Only the function definitions would
 # survive, and relying on that is how that pitfall bites the next reader.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCodegenCore.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
 
 function(nros_resolve_cargo_profile)
     # Resolved earlier in THIS configure, for the same profile. Issue 2318:
@@ -89,20 +90,25 @@ function(nros_resolve_cargo_profile)
             # An unmapped CMAKE_BUILD_TYPE is fatal on purpose: guessing a
             # profile here would silently build at an optimization level the
             # user did not ask for, which is the behaviour this phase removes.
-            message(FATAL_ERROR "nano-ros: ${_err}")
+            nros_cli_failure(_why "${_rc}" "${_err}")
+            message(FATAL_ERROR "nano-ros: `nros dev profile resolve` failed, ${_why}")
         endif()
     endif()
 
     execute_process(COMMAND "${_nros}" dev profile dir "${_profile}"
-        OUTPUT_VARIABLE _dir RESULT_VARIABLE _rc OUTPUT_STRIP_TRAILING_WHITESPACE)
+        OUTPUT_VARIABLE _dir ERROR_VARIABLE _dir_err RESULT_VARIABLE _rc
+        OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "nano-ros: `nros dev profile dir ${_profile}` failed")
+        nros_cli_failure(_why "${_rc}" "${_dir_err}")
+        message(FATAL_ERROR "nano-ros: `nros dev profile dir ${_profile}` failed, ${_why}")
     endif()
 
     execute_process(COMMAND "${_nros}" dev profile env "${_profile}" --cmake
-        OUTPUT_VARIABLE _env RESULT_VARIABLE _rc OUTPUT_STRIP_TRAILING_WHITESPACE)
+        OUTPUT_VARIABLE _env ERROR_VARIABLE _env_err RESULT_VARIABLE _rc
+        OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "nano-ros: `nros dev profile env ${_profile}` failed")
+        nros_cli_failure(_why "${_rc}" "${_env_err}")
+        message(FATAL_ERROR "nano-ros: `nros dev profile env ${_profile}` failed, ${_why}")
     endif()
 
     set(NROS_CARGO_PROFILE "${_profile}" CACHE STRING
@@ -135,17 +141,22 @@ function(nros_resolve_carve_out_profile _name _prefix)
         OUTPUT_VARIABLE _profile ERROR_VARIABLE _err RESULT_VARIABLE _rc
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "nano-ros: ${_err}")
+        nros_cli_failure(_why "${_rc}" "${_err}")
+        message(FATAL_ERROR "nano-ros: `nros dev profile carve-out ${_name}` failed, ${_why}")
     endif()
     execute_process(COMMAND "${_NANO_ROS_CODEGEN_TOOL}" dev profile dir "${_profile}"
-        OUTPUT_VARIABLE _dir RESULT_VARIABLE _rc OUTPUT_STRIP_TRAILING_WHITESPACE)
+        OUTPUT_VARIABLE _dir ERROR_VARIABLE _dir_err RESULT_VARIABLE _rc
+        OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "nano-ros: `nros dev profile dir ${_profile}` failed")
+        nros_cli_failure(_why "${_rc}" "${_dir_err}")
+        message(FATAL_ERROR "nano-ros: `nros dev profile dir ${_profile}` failed, ${_why}")
     endif()
     execute_process(COMMAND "${_NANO_ROS_CODEGEN_TOOL}" dev profile env "${_profile}" --cmake
-        OUTPUT_VARIABLE _env RESULT_VARIABLE _rc OUTPUT_STRIP_TRAILING_WHITESPACE)
+        OUTPUT_VARIABLE _env ERROR_VARIABLE _env_err RESULT_VARIABLE _rc
+        OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "nano-ros: `nros dev profile env ${_profile}` failed")
+        nros_cli_failure(_why "${_rc}" "${_env_err}")
+        message(FATAL_ERROR "nano-ros: `nros dev profile env ${_profile}` failed, ${_why}")
     endif()
     set(${_prefix}_PROFILE "${_profile}" PARENT_SCOPE)
     set(${_prefix}_DIR "${_dir}" PARENT_SCOPE)

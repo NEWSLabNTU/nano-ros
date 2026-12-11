@@ -255,9 +255,10 @@ function(nros_resolve_board_facts)
         if(_nros_bf_host_build)
             string(APPEND _nros_bf_asked " --host-build")
         endif()
+        nros_cli_failure(_nros_bf_why "${_rc}" "${_err}")
         message(FATAL_ERROR
             "nano-ros: board facts for ${_ws}${_nros_bf_asked} could not be "
-            "resolved (`nros dev image board-facts`):\n${_err}")
+            "resolved (`nros dev image board-facts`), ${_nros_bf_why}")
     endif()
     if(_out STREQUAL "")
         string(REGEX REPLACE "\n+" " " _why "${_err}")
@@ -494,7 +495,9 @@ function(nros_check_zephyr_rust_target)
         ERROR_VARIABLE _err
         RESULT_VARIABLE _rc)
     if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "nano-ros: ${_err}")
+        nros_cli_failure(_why "${_rc}" "${_err}")
+        message(FATAL_ERROR
+            "nano-ros: the board-facts check of Rust target ${RUST_TARGET} failed, ${_why}")
     endif()
 endfunction()
 

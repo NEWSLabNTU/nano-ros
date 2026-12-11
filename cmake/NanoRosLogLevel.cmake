@@ -41,6 +41,7 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosBoardFacts.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosImageEnv.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosDiagnostics.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
 
 # nros_log_max_level_export(<umbrella-target>)
 #
@@ -118,9 +119,10 @@ function(nros_log_max_level_export _target)
             OUTPUT_STRIP_TRAILING_WHITESPACE)
         if(NOT _rc EQUAL 0 OR NOT _level MATCHES "^[0-6]$")
             # Issue 2952.
+            nros_cli_failure(_why "${_rc}" "${_err}")
             message(FATAL_ERROR
                 "nano-ros: could not resolve the image's log level for platform "
-                "${_platform} (`nros config explain --get log.max_level`):\n${_level}\n${_err}")
+                "${_platform} (`nros config explain --get log.max_level`):\n${_level}\n${_why}")
         endif()
         # Issue 1018 -- this configure ran the CLI and read these files.
         nros_codegen_tool_reconfigure("${_nros}")

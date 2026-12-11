@@ -398,7 +398,8 @@ function(nros_image_kconfig_hook)
             OUTPUT_VARIABLE _out ERROR_VARIABLE _err RESULT_VARIABLE _rc
             OUTPUT_STRIP_TRAILING_WHITESPACE)
         if(NOT _rc EQUAL 0)
-            message(FATAL_ERROR "nano-ros: ${_dir}/system.toml: ${_err}\n"
+            nros_cli_failure(_why "${_rc}" "${_err}")
+            message(FATAL_ERROR "nano-ros: ${_dir}/system.toml: ${_why}\n"
                 "(a leaf with several images builds the one `-DNROS_IMAGE=<id>` names)")
         endif()
         if(_out MATCHES "(^|\n)NROS_LEAF_IMAGE=([^\n]*)")
@@ -542,7 +543,8 @@ function(nros_image_kconfig_hook)
     nros_system_toml_watch("${_dir}/system.toml" nros_image_kconfig)
     nros_codegen_tool_reconfigure("${_nros}")
     if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "nano-ros: ${_dir}/system.toml [image.${_image}]: ${_err}")
+        nros_cli_failure(_why "${_rc}" "${_err}")
+        message(FATAL_ERROR "nano-ros: ${_dir}/system.toml [image.${_image}]: ${_why}")
     endif()
     # The zenoh POSIX pools, from the counts configure resolved above, beside
     # the knob file (`zephyr/Kconfig` sources both before its own defaults).
@@ -770,7 +772,10 @@ function(_nros_image_kconfig_workspace _out_ws _out_qualified _out_err _nros _di
         endif()
     endif()
     string(STRIP "${_e}" _e)
-    if(_ws STREQUAL "" AND _e STREQUAL "")
+    if(NOT _rc EQUAL 0)
+        # Issue 6364: an exec failure has no stderr; say the result.
+        nros_cli_failure(_e "${_rc}" "${_e}")
+    elseif(_ws STREQUAL "" AND _e STREQUAL "")
         set(_e "the image facts named no workspace")
     endif()
     set(${_out_ws} "${_ws}" PARENT_SCOPE)
@@ -844,9 +849,10 @@ function(_nros_image_kconfig_leaf_counts _out _cli _leaf _image _nros_dir)
         OUTPUT_VARIABLE _o ERROR_VARIABLE _e RESULT_VARIABLE _rc
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _rc EQUAL 0)
+        nros_cli_failure(_why "${_rc}" "${_e}")
         message(FATAL_ERROR
             "nano-ros: `nros dev image west-leaf-sizing` failed for ${_leaf} [image.${_image}], "
-            "which the zenoh pthread pool defaults are derived from:\n${_e}")
+            "which the zenoh pthread pool defaults are derived from, ${_why}")
     endif()
     set(_basis "")
     nros_cli_rows(_row "${_o}")
@@ -1078,9 +1084,10 @@ macro(_nros_image_kconfig_add_module _am_root _am_image)
             WORKING_DIRECTORY ${ZEPHYR_BASE}
             ERROR_VARIABLE _am_err RESULT_VARIABLE _am_rc)
         if(NOT _am_rc EQUAL 0)
+            nros_cli_failure(_am_why "${_am_rc}" "${_am_err}")
             message(FATAL_ERROR
                 "nano-ros: image `${_am_image}`: Zephyr could not take ${_am_root} as a "
-                "module (the RMW package's `[rmw.zephyr] module`):\n${_am_err}")
+                "module (the RMW package's `[rmw.zephyr] module`), ${_am_why}")
         endif()
         file(STRINGS ${cmake_modules_file} zephyr_modules_txt ENCODING UTF-8)
         set(ZEPHYR_MODULE_NAMES "")

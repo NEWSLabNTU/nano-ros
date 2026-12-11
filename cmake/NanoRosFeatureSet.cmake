@@ -154,9 +154,9 @@ function(nros_feature_set out_var)
         if(NOT _fs_rmw_known)
             nros_rmw_known(_fs_known_names)
             message(FATAL_ERROR
-                "nros_feature_set: RMW '${_FS_RMW}' does not resolve "
+                "nros_feature_set: resolving RMW '${_FS_RMW}' failed "
                 "(announced by a provider: ${_fs_known_names}; or 'none'). "
-                "The provider scan says:\n${_fs_rmw_known_WHY}")
+                "`nros dev rmw dispatch ${_FS_RMW}`: ${_fs_rmw_known_WHY}")
         endif()
         nros_rmw_dispatch("${_FS_RMW}")
         # RFC-0071 D9 (phase-506 W4d) — neither API crate names a backend, so

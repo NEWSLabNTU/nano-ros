@@ -7,6 +7,7 @@ include_guard(GLOBAL)
 # phase-530 W6 -- `nros_census_step`, the build edge that keeps a leaf census
 # current; FILE scope, like every include a function here relies on.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCensusStep.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 6364
 
 # nros_leaf_census_source(<out-var> <cli> <leaf-dir>)
 #
@@ -29,8 +30,9 @@ function(nros_leaf_census_source _out _nros _dir)
         RESULT_VARIABLE _rc
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _rc EQUAL 0)
+        nros_cli_failure(_why "${_rc}" "${_err}")
         message(FATAL_ERROR
-            "nano-ros: cannot tell where ${_dir}'s entity counts come from:\n${_err}")
+            "nano-ros: cannot tell where ${_dir}'s entity counts come from, ${_why}")
     endif()
     if(_word STREQUAL "")
         set(_word "unstated")
@@ -80,9 +82,11 @@ function(nros_leaf_census_take _nros _dir)
         RESULT_VARIABLE _nros_take_rc
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _nros_take_rc EQUAL 0)
+        # stdout and stderr share one variable here, so the output is the reason.
+        nros_cli_failure(_nros_take_why "${_nros_take_rc}" "${_nros_take_out}")
         message(FATAL_ERROR
             "nano-ros: ${_dir} is sized from its census, and taking the census "
-            "failed:\n${_nros_take_out}")
+            "failed, ${_nros_take_why}")
     endif()
     # The verb's last line says what it did: `fresh -> <census>` or the
     # census it wrote.
