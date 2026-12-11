@@ -479,8 +479,11 @@ test-bridge-ros2:
     # Reap what a SIGKILLed earlier run left (issue 1896: a PX4 daemon's rcS
     # and px4-param outlive it; the test records the group, this sweeps it).
     cargo run -q -p nros-tests --bin nros-peer-sweep 2>/dev/null || true
-    cd packages/testing/nros-px4-sitl-test
-    cargo nextest run "${cargo_nextest_args[@]}" --test px4_bridge_ros2_e2e
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it. The
+    # crate is out of the root workspace, so it is named by `--manifest-path`
+    # (gate-nextest then uses that workspace's nextest config, not the root's).
+    bash scripts/test/gate-nextest.sh px4-bridge-ros2 --manifest-path packages/testing/nros-px4-sitl-test/Cargo.toml \
+        "${cargo_nextest_args[@]}" --test px4_bridge_ros2_e2e
 
 # Issue 1896 — the same bridge on XRCE, in ONE image with PX4's own
 # `uxrce_dds_client`: both clients reach a ROS 2 (rmw_fastrtps_cpp) subscriber
@@ -498,8 +501,11 @@ test-bridge-xrce-ros2:
     # Reap what a SIGKILLed earlier run left (issue 1896: a PX4 daemon's rcS
     # and px4-param outlive it; the test records the group, this sweeps it).
     cargo run -q -p nros-tests --bin nros-peer-sweep 2>/dev/null || true
-    cd packages/testing/nros-px4-sitl-test
-    cargo nextest run "${cargo_nextest_args[@]}" --test px4_bridge_xrce_ros2_e2e
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it. The
+    # crate is out of the root workspace, so it is named by `--manifest-path`
+    # (gate-nextest then uses that workspace's nextest config, not the root's).
+    bash scripts/test/gate-nextest.sh px4-bridge-xrce-ros2 --manifest-path packages/testing/nros-px4-sitl-test/Cargo.toml \
+        "${cargo_nextest_args[@]}" --test px4_bridge_xrce_ros2_e2e
 
 # Build PX4 examples. (phase-277 W7: the former `build-sitl` recipe pointed
 # EXTERNAL_MODULES_LOCATION at the README-only `examples/px4/rust/uorb/`
@@ -607,12 +613,14 @@ test-sitl: build-sitl-cpp build-fixtures
     #!/usr/bin/env bash
     # Phase 208.D.3 — these SITL tests live in the out-of-workspace
     # `nros-px4-sitl-test` crate so the root workspace doesn't try to
-    # resolve `px4-rs` on a fresh clone. Run them from their own dir.
+    # resolve `px4-rs` on a fresh clone. They run against its own manifest.
     set -e
     source scripts/build/cargo.sh
     cargo_nextest_args=($(nros_cargo_nextest_args_unlocked))
-    cd packages/testing/nros-px4-sitl-test
-    cargo nextest run "${cargo_nextest_args[@]}" --test px4_xrce_e2e
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it; the
+    # crate is named by `--manifest-path` rather than `cd`ed into.
+    bash scripts/test/gate-nextest.sh px4-sitl-xrce --manifest-path packages/testing/nros-px4-sitl-test/Cargo.toml \
+        "${cargo_nextest_args[@]}" --test px4_xrce_e2e
 
 # Combined CI: build the C++ uORB integration (SITL gated separately via
 # test-sitl).

@@ -393,7 +393,8 @@ test-all verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh qemu-baremetal-all "${cargo_nextest_args[@]}" "${args[@]}"
 
 # Check if QEMU is installed
 check:

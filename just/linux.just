@@ -597,7 +597,8 @@ test verbose="": build-fixtures
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh linux-test "${cargo_nextest_args[@]}" "${args[@]}"
 
 # Run all native tests (integration + ROS 2 interop + large_msg + C/C++ API)
 [group("full-matrix")]
@@ -634,7 +635,8 @@ test-large-msg verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh linux-large-msg "${cargo_nextest_args[@]}" "${args[@]}"
 
 [group("debug")]
 test-ros2 verbose="":
@@ -646,7 +648,8 @@ test-ros2 verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh linux-ros2 "${cargo_nextest_args[@]}" "${args[@]}"
 
 # Run ROS 2 parameter interop tests.
 # Needs the distro's `rmw_zenoh_cpp` (`ros-<distro>-rmw-zenoh-cpp` from apt).
@@ -663,7 +666,8 @@ test-ros2-params verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh linux-ros2-params "${cargo_nextest_args[@]}" "${args[@]}"
 
 # Run the PER-NODE ROS 2 parameter interop cell (phase-426 W6).
 # Its sibling above drives a ONE-node image, which is the shape the phase-426
@@ -687,7 +691,8 @@ test-ros2-params-per-node verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh linux-ros2-params-per-node "${cargo_nextest_args[@]}" "${args[@]}"
 
 # Run the ROS 2 CLI parity cells (phase-556): the same `ros2` query asked of a
 # nano-ros node and of a stock node declaring the same interface, and the
@@ -707,7 +712,8 @@ test-ros2-cli-parity verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh linux-ros2-cli-parity "${cargo_nextest_args[@]}" "${args[@]}"
 
 # Run the ROS 2 CLI parity queries on Cyclone DDS and XRCE-DDS (phase-556 W16,
 # W17): the same questions as `test-ros2-cli-parity`, each side alone on a ROS
@@ -728,7 +734,8 @@ test-ros2-cli-parity-dds verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh linux-ros2-cli-parity-dds "${cargo_nextest_args[@]}" "${args[@]}"
 
 # Run the C parameter-server interop cell (phase-491 W6, RFC-0105): the
 # `c-parameters` image, built only on rclc's `rclc_parameter_server_t` API,
@@ -746,7 +753,8 @@ test-ros2-c-param-server verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh linux-ros2-c-param-server "${cargo_nextest_args[@]}" "${args[@]}"
 
 # Run the lifecycle-pair interop cells (phase-554 W9): two managed nodes in
 # one image, in C (`c-lifecycle-pair`) and in C++ (`cpp-lifecycle-pair`).
@@ -763,7 +771,8 @@ test-ros2-lifecycle-pair verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh linux-ros2-lifecycle-pair "${cargo_nextest_args[@]}" "${args[@]}"
 
 # Run the C lifecycle interop cell (issue 2828): the `c-lifecycle-node`
 # image, one node bound with `rclc_executor_node_init` and the REP-2002
@@ -781,7 +790,8 @@ test-ros2-c-lifecycle verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh linux-ros2-c-lifecycle "${cargo_nextest_args[@]}" "${args[@]}"
 
 # Run the `ros2 lifecycle …` interop test against an nros lifecycle-node.
 # Needs the distro's `rmw_zenoh_cpp` (`ros-<distro>-rmw-zenoh-cpp` from apt).
@@ -798,7 +808,8 @@ test-ros2-lifecycle verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh linux-ros2-lifecycle "${cargo_nextest_args[@]}" "${args[@]}"
 
 # phase-433 / issue 1127 — the focused live-peer lanes below. Each aims at ONE
 # `interop::CELLS` Runtime cell's binary; a sweep reaches the same binaries but
@@ -1073,7 +1084,8 @@ test-linux-api verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh linux-api "${cargo_nextest_args[@]}" "${args[@]}"
 
 # Run all C tests (integration + codegen)
 [group("debug")]
@@ -1088,7 +1100,8 @@ test-c verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh linux-c "${cargo_nextest_args[@]}" "${args[@]}"
     just linux _test-c-codegen {{verbose}}
 
 # C++ API integration tests (needs cmake + zenohd)
@@ -1103,7 +1116,8 @@ test-cpp verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh linux-cpp "${cargo_nextest_args[@]}" "${args[@]}"
 
 # C XRCE-DDS API integration tests (needs cmake + XRCE Agent)
 [group("debug")]
@@ -1116,7 +1130,8 @@ test-c-xrce verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh linux-c-xrce "${cargo_nextest_args[@]}" "${args[@]}"
 
 # Run executor fairness benchmark (requires zenohd)
 # `--release` is deliberate and stays literal: a benchmark wants the

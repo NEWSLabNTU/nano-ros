@@ -285,8 +285,13 @@ _quick-inner tier scope="":
         echo "--- ci quick: nextest -E '$filter' ($ws) ---"
         # A change to a package with no tests and no dependents selects none,
         # which is a fine answer, hence `--no-tests=pass`.
+        # #6381: through gate-nextest.sh, so the flake quarantine reaches it
+        # (it supplies `--no-fail-fast`). One gate name per workspace, so each
+        # gets its own junit: `ci-quick-root`, `ci-quick-packages-cli`, ...
+        gate="ci-quick-root"
+        [ "$ws" = "." ] || gate="ci-quick-$(printf '%s' "$ws" | tr -c 'A-Za-z0-9_-' '-')"
         trc=0
-        cargo nextest run "${manifest[@]}" --workspace "${nx[@]}" --no-fail-fast \
+        bash scripts/test/gate-nextest.sh "$gate" "${manifest[@]}" --workspace "${nx[@]}" \
             -E "$filter" --no-tests=pass || trc=$?
         [ "$trc" -eq 0 ] || rc=1
     done <<<"{{scope}}"
