@@ -93,7 +93,7 @@ pub struct MetadataClient {
     row: Option<RowSlot>,
 }
 
-type RowSlot = nros::node_metadata::EntitySlot;
+type RowSlot = nros::metadata_mode::RecordedRow;
 
 /// Mark the row a handle's creation wrote, or say why not.
 fn mark(row: Option<RowSlot>) -> Result<(), TransportError> {

@@ -245,10 +245,16 @@ pub fn record(rec: EntityRecord<'_>) -> bool {
     record_row(rec).is_some()
 }
 
-/// [`record`], answering WHICH row it wrote: the slot a later
+/// The row a [`record_row`] call wrote, as an opaque handle: an adapter holds
+/// it to name that row later ([`mark_runtime_created`]) without learning the
+/// recorder's slot arithmetic, which stays in `node_metadata`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordedRow(crate::node_metadata::EntitySlot);
+
+/// [`record`], answering WHICH row it wrote: the handle a later
 /// [`mark_runtime_created`] names. `None` where [`record`] answers `false`.
 #[must_use]
-pub fn record_row(rec: EntityRecord<'_>) -> Option<crate::node_metadata::EntitySlot> {
+pub fn record_row(rec: EntityRecord<'_>) -> Option<RecordedRow> {
     state().with(|st| {
         let owned = rec
             .owner
@@ -277,18 +283,18 @@ pub fn record_row(rec: EntityRecord<'_>) -> Option<crate::node_metadata::EntityS
         }
         let slot = crate::node_metadata::EntitySlot::new(st.recorder.entities().len());
         st.recorder.push_entity(entity).ok()?;
-        Some(slot)
+        Some(RecordedRow(slot))
     })
 }
 
-/// Mark the row at `slot` (from [`record_row`]) as an endpoint the RUNTIME
+/// Mark the row `row` (from [`record_row`]) names as an endpoint the RUNTIME
 /// created for its own use. The recording RMW backend calls this when the
 /// runtime reports its own entity through the C vtable's
 /// `*_mark_runtime_created` slots, right after creating it. `false` when no
 /// row is there.
 #[must_use]
-pub fn mark_runtime_created(slot: crate::node_metadata::EntitySlot) -> bool {
-    state().with(|st| st.recorder.mark_runtime_created(slot))
+pub fn mark_runtime_created(row: RecordedRow) -> bool {
+    state().with(|st| st.recorder.mark_runtime_created(row.0))
 }
 
 /// Record a parameter the current node DECLARED, with the
