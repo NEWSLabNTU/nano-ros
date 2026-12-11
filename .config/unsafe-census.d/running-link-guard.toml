@@ -5,12 +5,12 @@
 crate = "nros-node"
 kind = "block"
 from = 952
-delta = 5
-reason = "#6379: the running-list records are linked and unlinked by a guard (RunningLink) whose Drop unlinks, so an unwind or early return cannot leave a dangling entry. The link and the unlink moved into the guard (raw-place writes, under the lock); the window and user-code sites take and release it; three tests drive panics and an early return through raw executor pointers."
+delta = 7
+reason = "#6379: the running-list records are linked and unlinked by a guard (RunningLink) whose Drop unlinks, so an unwind or early return cannot leave a dangling entry. The link and the unlink moved into the guard (raw-place writes, under the lock); the window and user-code sites take and release it, the parameter and lifecycle marks through the pass's root pointer with the reference derived afresh after (two re-derives); three tests drive panics and an early return through raw executor pointers."
 
 [[change]]
 crate = "nros-node"
 kind = "fn"
 from = 290
 delta = 1
-reason = "#6379: the running-list records are linked and unlinked by a guard (RunningLink) whose Drop unlinks, so an unwind or early return cannot leave a dangling entry. The link and the unlink moved into the guard (raw-place writes, under the lock); the window and user-code sites take and release it; three tests drive panics and an early return through raw executor pointers."
+reason = "#6379: the running-list records are linked and unlinked by a guard (RunningLink) whose Drop unlinks, so an unwind or early return cannot leave a dangling entry. The link and the unlink moved into the guard (raw-place writes, under the lock); the window and user-code sites take and release it, the parameter and lifecycle marks through the pass's root pointer with the reference derived afresh after (two re-derives); three tests drive panics and an early return through raw executor pointers."
