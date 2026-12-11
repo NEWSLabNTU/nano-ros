@@ -136,7 +136,7 @@ endfunction()
 # _nros_search_root_package_xmls(<root> <out_var>)
 #   `<child>/package.xml` (relative to <root>) for every immediate child of a
 #   search-path entry that is a package and carries no ignore marker: the
-#   packages `nros sync` and `nros interface list` see there. CONFIGURE_DEPENDS:
+#   packages `nros configure` and `nros interface list` see there. CONFIGURE_DEPENDS:
 #   a package appearing under a scanned root is an input. Adding or removing a
 #   marker in an existing package is not seen until the next configure.
 function(_nros_search_root_package_xmls root out_var)

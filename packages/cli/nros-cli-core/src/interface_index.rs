@@ -94,7 +94,7 @@ mod tests {
     }
     /// A workspace whose interface packages are reached only through
     /// `nros.toml [workspace] package_paths`, with no `src/`: the verbs see
-    /// what `nros sync` and `nros build` find there.
+    /// what `nros configure` and `nros build` find there.
     #[test]
     fn package_paths_reach_the_interface_verbs_without_a_src_dir() {
         let ws = tempfile::tempdir().unwrap();

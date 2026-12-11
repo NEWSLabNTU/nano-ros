@@ -261,7 +261,7 @@ impl AmentIndex {
     /// to work without a ROS 2 environment, and for every interface search-path
     /// entry. A subdirectory carrying an ignore marker
     /// ([`nros_pkg_index::is_ignored_dir`]) is not a package here, as it is not
-    /// one to `nros sync`'s workspace scan. `dir` itself is never asked: a root
+    /// one to `nros configure`'s workspace scan. `dir` itself is never asked: a root
     /// on the search path is one somebody named.
     pub fn from_directory(dir: &Path) -> Result<Self> {
         let mut packages = HashMap::new();
