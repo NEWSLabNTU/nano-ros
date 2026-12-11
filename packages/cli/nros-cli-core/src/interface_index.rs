@@ -119,4 +119,59 @@ mod tests {
                 .collect::<Vec<_>>()
         );
     }
+
+    /// An out-of-workspace `package_paths` root holding vcs-cloned message
+    /// packages (each with its own `.git`): a package under any ignore marker,
+    /// on itself or on a directory above it, is not listed, while its
+    /// unmarked siblings are.
+    #[test]
+    fn ignored_packages_under_a_package_paths_root_are_not_listed() {
+        let ws = tempfile::tempdir().unwrap();
+        std::fs::write(
+            ws.path().join("nros.toml"),
+            "[workspace]\npackage_paths = [\"external\"]\n",
+        )
+        .unwrap();
+        let msgs = |pkg: &Path, name: &str, marker: Option<&str>| {
+            crate::cmd::ws::interface_search_roots_test_pkg(pkg, name, true);
+            std::fs::create_dir_all(pkg.join("msg")).unwrap();
+            std::fs::write(pkg.join("msg/Ping.msg"), "int32 seq\n").unwrap();
+            std::fs::create_dir_all(pkg.join(".git")).unwrap();
+            if let Some(m) = marker {
+                std::fs::write(pkg.join(m), "").unwrap();
+            }
+        };
+        let clone = ws.path().join("external/tier4_autoware_msgs");
+        std::fs::create_dir_all(clone.join(".git")).unwrap();
+        msgs(
+            &clone.join("tier4_v2x_msgs"),
+            "tier4_v2x_msgs",
+            Some("COLCON_IGNORE"),
+        );
+        msgs(
+            &clone.join("tier4_hmi_msgs"),
+            "tier4_hmi_msgs",
+            Some(".nros-ignore"),
+        );
+        msgs(
+            &clone.join("tier4_planning_msgs"),
+            "tier4_planning_msgs",
+            None,
+        );
+        // A marker on a parent prunes every package below it.
+        let parked = ws.path().join("external/parked");
+        std::fs::create_dir_all(&parked).unwrap();
+        std::fs::write(parked.join("AMENT_IGNORE"), "").unwrap();
+        msgs(&parked.join("tier4_debug_msgs"), "tier4_debug_msgs", None);
+
+        let index = load(Some(ws.path())).unwrap();
+        let mut tier4: Vec<&str> = index
+            .packages()
+            .keys()
+            .map(String::as_str)
+            .filter(|n| n.starts_with("tier4_"))
+            .collect();
+        tier4.sort_unstable();
+        assert_eq!(tier4, ["tier4_planning_msgs"]);
+    }
 }

@@ -1613,6 +1613,7 @@ dependencies = [
  "clap",
  "eyre",
  "nros-launcher",
+ "nros-pkg-index",
  "pathdiff",
  "rosidl-codegen",
  "rosidl-parser",

@@ -14,7 +14,12 @@
 #      nor is a node's `src/msg/` module): not an interface package;
 #   4. a nested package, build output (by name or by `CMakeCache.txt`), a
 #      hidden folder and a COLCON_IGNOREd folder are not entered;
-#   5. one name defined twice stops the configure, naming both files.
+#   5. one name defined twice stops the configure, naming both files;
+#   7. a search-path entry's package under any ignore marker is not one of its
+#      packages (`_nros_search_root_package_xmls`), while an entry that itself
+#      carries a marker is still read;
+#   8. the find-stub layer skips it too: no `Find<pkg>.cmake` is written for
+#      it, and the package-root lookup does not resolve it.
 # A throwaway `project(NONE)` configure per case (CONFIGURE_DEPENDS is refused
 # in script mode); no compiler, seconds.
 set -euo pipefail
@@ -111,6 +116,59 @@ check "5. one name defined twice stops the configure, naming both files" \
     "$([ "$rc" -ne 0 ] && nros_cmake_says "$out" 'is defined twice' \
         && nros_cmake_says "$out" "$p/a/msg/Foo.msg" \
         && nros_cmake_says "$out" "$p/b/msg/Foo.msg"; echo $?)"
+
+# run_root <root> -> rc, out (PXS=<rel package.xml paths> STUBS=<Find*.cmake>
+# KEPT=<root lookup of kept_msgs> IGN=<root lookup of an ignored package>)
+run_root() {
+    local d="$tmp/proj"
+    rm -rf "$d"
+    mkdir -p "$d"
+    printf '%s\n' \
+        'cmake_minimum_required(VERSION 3.22)' \
+        'project(search_root_probe NONE)' \
+        "include(\"$root/cmake/NanoRosInterfaceFiles.cmake\")" \
+        "set(_root \"$1\")" \
+        '_nros_search_root_package_xmls("${_root}" _pxs)' \
+        'message(STATUS "PXS=${_pxs}")' \
+        'set(NROS_INTERFACE_SEARCH_PATH "${_root}")' \
+        "include(\"$root/cmake/find/_NrosFindRosMsgPackage.cmake\")" \
+        'file(GLOB _stubs RELATIVE "${CMAKE_BINARY_DIR}/nros-find-stubs" "${CMAKE_BINARY_DIR}/nros-find-stubs/Find*.cmake")' \
+        'list(SORT _stubs)' \
+        'message(STATUS "STUBS=${_stubs}")' \
+        '_nros_find_msg_package_root(kept_msgs _k)' \
+        'message(STATUS "KEPT=${_k}")' \
+        '_nros_find_msg_package_root(v2x_msgs _i)' \
+        'message(STATUS "IGN=${_i}")' \
+        >"$d/CMakeLists.txt"
+    rc=0
+    out="$(env -u AMENT_PREFIX_PATH -u NROS_INTERFACE_SEARCH_PATH cmake -S "$d" -B "$d/b" 2>&1)" || rc=$?
+}
+
+r="$tmp/external/tier4_autoware_msgs"
+mkdir -p "$r/.git"
+i=0
+for marker in COLCON_IGNORE AMENT_IGNORE NROS_IGNORE .nros-ignore; do
+    name=ign${i}_msgs
+    [ "$i" -eq 0 ] && name=v2x_msgs
+    put "$r/$name/package.xml" "<package format=\"3\"><name>$name</name></package>"
+    put "$r/$name/msg/Ping.msg" 'int32 seq'
+    put "$r/$name/$marker" ''
+    mkdir -p "$r/$name/.git"
+    i=$((i + 1))
+done
+put "$r/kept_msgs/package.xml" '<package format="3"><name>kept_msgs</name></package>'
+put "$r/kept_msgs/msg/Ping.msg" 'int32 seq'
+run_root "$r"
+check "7. a package under any ignore marker is not one of an entry's packages" \
+    "$([ "$rc" -eq 0 ] && grep -q -- '-- PXS=kept_msgs/package.xml$' <<<"$out"; echo $?)"
+check "8. no Find stub is written for an ignored package, and the lookup misses it" \
+    "$([ "$rc" -eq 0 ] && grep -q -- '-- STUBS=Findkept_msgs.cmake$' <<<"$out" \
+        && grep -q -- "-- KEPT=$r/kept_msgs\$" <<<"$out" \
+        && grep -q -- '-- IGN=NOTFOUND$' <<<"$out"; echo $?)"
+put "$r/COLCON_IGNORE" ''
+run_root "$r"
+check "7. an entry that itself carries a marker is still read" \
+    "$([ "$rc" -eq 0 ] && grep -q -- '-- PXS=kept_msgs/package.xml$' <<<"$out"; echo $?)"
 
 [ "$fail" -eq 0 ] || exit 1
 echo "cmake-interface-files: OK"
