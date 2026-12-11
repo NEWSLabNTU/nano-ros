@@ -12,8 +12,8 @@
 //! image that never reads it, and an image without a contract carries an
 //! empty table and `complete() == false`.
 //!
-//! [`complete`] is `true` ONLY when the descriptor states an inventory. A
-//! table that is not complete says nothing about which endpoints may exist,
+//! [`complete()`](fn@crate::declared_inventory::complete) is `true` ONLY when the descriptor
+//! states an inventory. A table that is not complete says nothing about which endpoints may exist,
 //! so a reader must not treat a registration missing from it as undeclared.
 //!
 //! Nothing at run time reads this yet: the registrations are still checked
