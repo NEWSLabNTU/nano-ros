@@ -198,6 +198,35 @@ rows() {
         if(DEFINED CACHE{c_NROS_ZEPHYR_PROGRAM} OR DEFINED CACHE{c_NROS_X})
             message(FATAL_ERROR "the dropped image kept its entries")
         endif()' "$m"
+    row "per-image: a value the user set for one image is kept, then and on reconfigure" accept '
+        set(APP_DIR /app)
+        set(NROS_ZEPHYR_PROGRAMS "a;b")
+        set(NROS_SYSBUILD_CARRIERS "")
+        set(EXTRA_CONF_FILE global.conf)
+        set(b_EXTRA_CONF_FILE user.conf CACHE STRING "-D by hand")
+        nros_sysbuild_add_programs(pkg)
+        want("first configure" "$CACHE{b_EXTRA_CONF_FILE}" user.conf)
+        nros_sysbuild_add_programs(pkg)
+        want("reconfigure" "$CACHE{b_EXTRA_CONF_FILE}" user.conf)' "$m"
+    row "per-image: a -D that replaces one of our copies later is kept" accept '
+        set(APP_DIR /app)
+        set(NROS_ZEPHYR_PROGRAMS "a;b")
+        set(NROS_SYSBUILD_CARRIERS NROS_X)
+        set(NROS_X x)
+        nros_sysbuild_add_programs(pkg)
+        want("ours" "$CACHE{b_NROS_X}" x)
+        set(b_NROS_X user CACHE STRING "-D by hand" FORCE)
+        nros_sysbuild_add_programs(pkg)
+        want("the user replaced ours" "$CACHE{b_NROS_X}" user)' "$m"
+    row "per-image: our own copy still follows a changed value" accept '
+        set(APP_DIR /app)
+        set(NROS_ZEPHYR_PROGRAMS "a;b")
+        set(NROS_SYSBUILD_CARRIERS NROS_X)
+        set(NROS_X x)
+        nros_sysbuild_add_programs(pkg)
+        set(NROS_X y)
+        nros_sysbuild_add_programs(pkg)
+        want("ours, updated" "$CACHE{b_NROS_X}" y)' "$m"
     row "reuse: a dropped carrier and an emptied one, then no program" accept '
         set(SYSBUILD TRUE)
         set(STUB_IMAGE b)
@@ -267,4 +296,4 @@ if [ "$fail" -ne 0 ]; then
     echo "check-zephyr-programs: FAIL" >&2
     exit 1
 fi
-echo "check-zephyr-programs: OK (15 rows over NanoRosZephyrPrograms.cmake)"
+echo "check-zephyr-programs: OK (18 rows over NanoRosZephyrPrograms.cmake)"

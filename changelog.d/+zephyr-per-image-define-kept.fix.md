@@ -1,0 +1,1 @@
+In a Zephyr build of an owned entry's several programs, a setting passed by hand for one program's image (for example `-Dprog_large_EXTRA_CONF_FILE=extra.conf`) is now kept, on the first configure and on every reconfigure, instead of being overwritten with the value every image gets.

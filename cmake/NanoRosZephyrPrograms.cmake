@@ -55,9 +55,24 @@ endfunction()
 # first unsets what the last one wrote: a list that shrank or emptied must not
 # leave `<image>_NROS_ZEPHYR_PROGRAM` behind, or the default image would still
 # select one program and skip the rest.
+#
+# #6366 -- a `<image>_<var>` the user set by hand (`-Dprog_large_EXTRA_CONF_FILE=
+# extra.conf`) is theirs: the hook neither overwrites it nor unsets it later.
+# Each copy the hook writes records its value (`_NROS_SB_VALUE_<name>`), and
+# the clean-up removes a name only while the cache still holds that value, so
+# a `-D` that replaced one of ours on a later configure survives too. Whatever
+# is left in the cache after the clean-up is the user's, and the write skips
+# it. `<image>_NROS_ZEPHYR_PROGRAM` and the carrier list are always ours.
 function(nros_sysbuild_add_programs _default)
     foreach(_name IN LISTS _NROS_SYSBUILD_WRITTEN)
-        unset(${_name} CACHE)
+        if(DEFINED CACHE{_NROS_SB_VALUE_${_name}})
+            if("$CACHE{${_name}}" STREQUAL "$CACHE{_NROS_SB_VALUE_${_name}}")
+                unset(${_name} CACHE)
+            endif()
+            unset(_NROS_SB_VALUE_${_name} CACHE)
+        else()
+            unset(${_name} CACHE)
+        endif()
     endforeach()
     if(NOT DEFINED NROS_ZEPHYR_PROGRAMS OR "${NROS_ZEPHYR_PROGRAMS}" STREQUAL "")
         if(DEFINED CACHE{_NROS_SYSBUILD_WRITTEN})
@@ -90,9 +105,15 @@ function(nros_sysbuild_add_programs _default)
             "nano-ros: the program this image builds" FORCE)
         list(APPEND _written ${_prog}_NROS_ZEPHYR_PROGRAM)
         foreach(_var IN LISTS NROS_SYSBUILD_CARRIERS _NROS_SYSBUILD_ZEPHYR_PER_IMAGE)
+            if(DEFINED CACHE{${_prog}_${_var}})
+                # The user's (the clean-up above removed every copy of ours).
+                continue()
+            endif()
             if(DEFINED ${_var})
                 set(${_prog}_${_var} "${${_var}}" CACHE STRING
                     "nano-ros: ${_var}, handed to the image `${_prog}`" FORCE)
+                set(_NROS_SB_VALUE_${_prog}_${_var} "${${_var}}" CACHE INTERNAL
+                    "nano-ros: the value the hook wrote to ${_prog}_${_var}")
                 list(APPEND _written ${_prog}_${_var})
             endif()
         endforeach()
