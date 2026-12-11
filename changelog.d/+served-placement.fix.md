@@ -1,0 +1,1 @@
+On a multicore board, an image with a callback served by the executor's budget is placed on cores again. Its own response time, which is not bounded because it states no release, is reported as a gap of the placement instead of refusing every core.
