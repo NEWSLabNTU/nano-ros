@@ -23,6 +23,18 @@ void busy_ms(int ms) {
     }
 #endif
 }
+// A point on a fine monotonic clock, in microseconds, for the per-publish
+// cost line below. On Zephyr it is the cycle counter: the kernel tick the
+// portable clocks fall back to on mps2/an385 is far coarser than one publish.
+uint32_t now_us() {
+#if defined(__ZEPHYR__)
+    return static_cast<uint32_t>(k_cyc_to_us_floor64(k_cycle_get_32()));
+#else
+    return static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count());
+#endif
+}
 constexpr int RUN_AT_TICK = 3;
 constexpr int OVERRUN_AT_TICK = 6;
 // phase10-B3: the take of the sample this tick publishes on /t4/avail does
@@ -43,12 +55,23 @@ void Handler::on_timer() {
     tick_++;
     std_msgs::msg::Int32 msg;
     msg.data = tick_;
+    const uint32_t t0 = now_us();
     (void)pub_.publish(msg);
+    const uint32_t t1 = now_us();
     // phase10-B3: the route's output (the answer to the last take of
     // /t4/avail), then this tick's sample of /t4/avail, which the handler
     // takes itself (same session, local delivery).
     (void)answer_.publish(msg);
+    const uint32_t t2 = now_us();
     (void)avail_.publish(msg);
+    const uint32_t t3 = now_us();
+    // What each publish cost this tick: a remote-only one, another, and the
+    // one the handler also takes (local delivery). Read under a fixed QEMU
+    // icount, where guest time counts instructions, this is a series a test
+    // can hold a ceiling on.
+    std::printf("[handler] publish cost tick=%d state=%u answer=%u avail=%u us\n", tick_,
+                static_cast<unsigned>(t1 - t0), static_cast<unsigned>(t2 - t1),
+                static_cast<unsigned>(t3 - t2));
     if (tick_ == 1) {
         busy_ms(80); // INIT: start-up work over the budget, before arming
     }
