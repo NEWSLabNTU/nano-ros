@@ -484,7 +484,18 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         ),
         Service::ExecutorServer { q, p } => (
             "S7.R2b",
-            executor_server(c, d, q, p, os, jitter, blocking + pass, &before, &preempt),
+            executor_server(
+                c,
+                d,
+                q,
+                p,
+                os,
+                jitter,
+                me.arrival.map(|a| a.period_us),
+                blocking + pass,
+                &before,
+                &preempt,
+            ),
         ),
     };
     Verdict {
@@ -642,13 +653,25 @@ fn server_schedulable(
 }
 
 /// S7.R2b: a callback alone behind the executor's cooperative server.
-/// First the server itself must be schedulable as (Q, P) with D = P against
+///
+/// The server itself must first be schedulable as (Q, P) with D = P against
 /// everything ahead of it, same-level work included: a cooperative server is
-/// only dispatched when the worker picks it, so work ahead of it at its own
-/// level can starve it. Then R ≤ P + ⌈C/Q⌉·P + C (up to one period to the
-/// next refill, the repayment of a previous job's debt, then its own run),
-/// plus one blocking job and the interference of more urgent levels while it
-/// waits and runs, plus its own release jitter.
+/// dispatched only when the worker picks it, so work ahead of it at its own
+/// level can starve it. Then, with the job released at the later of its
+/// arrival and the refill that makes the budget positive again:
+///
+/// - the budget is positive after at most ⌈C/Q⌉ refills (one previous job's
+///   debt is below C), the first within P of the arrival;
+/// - from that release the server, a sporadic task (Q, P) with D = P, gets Q
+///   units within P, and it runs only κ, so κ has its first min(C, Q) units
+///   by then;
+/// - κ is cooperative, so the rest, C − Q, is preempted only by more urgent
+///   levels: T(C − Q), with T(0) = 0.
+///
+/// R ≤ ⌈C/Q⌉·P + P + T(max(C − Q, 0)) + J. The debt term covers ONE previous
+/// job, so a known period must not be shorter than R: a κ whose jobs overlap
+/// is refused rather than given that bound.
+// #6290 -- 133's review of the bound's argument (issue comment, 2026-12-12).
 #[allow(clippy::too_many_arguments)]
 fn executor_server(
     c: u64,
@@ -657,6 +680,7 @@ fn executor_server(
     p: u64,
     os: u64,
     jitter: u64,
+    period: Option<u64>,
     blocking: u64,
     before: &[Load],
     preempt: &[Load],
@@ -664,19 +688,66 @@ fn executor_server(
     if let Err(o) = server_schedulable(q, p, os, blocking, before, preempt) {
         return o;
     }
+    let Some(tail) = preempted_run(c.saturating_sub(q), preempt) else {
+        return never_lets_up();
+    };
+    let r = c.div_ceil(q) * p + p + tail + jitter;
+    if let Some(t) = period
+        && r > t
+    {
+        return Outcome::Unanalysable {
+            reason: format!(
+                "its bound R = {r} µs exceeds its period T = {t} µs, so a job can arrive \
+                 before the previous one's debt is repaid; the one-job bound (S7.R2b) does \
+                 not apply"
+            ),
+        };
+    }
+    settle(r, d)
+}
+
+/// T(x): the time `x` of cooperative work takes once started, preempted only
+/// by more urgent levels. T(0) = 0: no work left is no window, and the
+/// carry-in that `in_window` adds would otherwise make the fixed point
+/// non-zero. `None` when it never lets up.
+fn preempted_run(x: u64, preempt: &[Load]) -> Option<u64> {
+    if x == 0 {
+        return Some(0);
+    }
+    let mut r = x + preempt.iter().map(|l| l.c + l.carry_in).sum::<u64>();
+    loop {
+        let next = x + preempt.iter().map(|l| l.in_window(r)).sum::<u64>();
+        if next == r {
+            return Some(r);
+        }
+        if next > HORIZON_US {
+            return None;
+        }
+        r = next;
+    }
+}
+
+/// The S7.R2b bound before #6290, kept for the test that the current bound
+/// is never looser: P + ⌈C/Q⌉·P + C + B, with the more urgent levels'
+/// interference over that whole window.
+#[cfg(test)]
+fn executor_server_before_6290(
+    c: u64,
+    q: u64,
+    p: u64,
+    jitter: u64,
+    blocking: u64,
+    preempt: &[Load],
+) -> u64 {
     let base = p + c.div_ceil(q) * p + c + blocking;
     let mut r = base + preempt.iter().map(|l| l.c + l.carry_in).sum::<u64>();
     loop {
         let next = base + preempt.iter().map(|l| l.in_window(r)).sum::<u64>();
         if next == r {
-            break;
-        }
-        if next > HORIZON_US {
-            return never_lets_up();
+            return r + jitter;
         }
         r = next;
     }
-    settle(r + jitter, d)
 }
 
 #[cfg(test)]
@@ -827,8 +898,10 @@ mod tests {
         s.arrival = None;
         let v = analyse(&core(vec![s, task("low", 1, 0, 1_000, 100_000, 200_000)]));
         assert_eq!(r_of(&v, "low"), Outcome::Meets { r_us: 103_000 });
-        // Its own bound: P + ⌈80/2⌉·P + C = 10 + 400 + 80 = 490 ms.
-        assert_eq!(r_of(&v, "served"), Outcome::Meets { r_us: 490_000 });
+        // Its own bound (#6290): ⌈80/2⌉·P + P + T(80 − 2) = 400 + 10 + 78
+        // = 488 ms; the bound before was P + ⌈80/2⌉·P + C = 490 ms. A trace
+        // reaches at most 400 + 80 = 480 (forty refills, then the run).
+        assert_eq!(r_of(&v, "served"), Outcome::Meets { r_us: 488_000 });
         // A kernel server would cost only (Q, P): ⌈t/10⌉·2 + 1 → R = 3 ms.
         let mut k = task("served", 0, 0, 80_000, 10_000, 1_000_000);
         k.service = Service::KernelServer {
@@ -945,6 +1018,78 @@ mod tests {
         );
     }
 
+    // #6290, 133's review, test 1: the bound is never looser than the one
+    // before, on the golden case, both review cases' shapes and a preempted
+    // one. Values printed so a reviewer reads them, not only the verdict.
+    #[test]
+    fn the_s7r2b_bound_is_never_looser_than_before() {
+        let hp = |c, t| Load {
+            c,
+            arrival: Arrival {
+                period_us: t,
+                jitter_us: 0,
+            },
+            carry_in: 0,
+        };
+        // (C, Q, P, J, B, more urgent levels)
+        let cases: Vec<(u64, u64, u64, u64, u64, Vec<Load>)> = vec![
+            (80_000, 2_000, 10_000, 0, 0, vec![]),
+            (2, 2, 10, 0, 0, vec![]),
+            (5, 2, 10, 0, 1, vec![hp(1, 6)]),
+            (30, 4, 20, 3, 2, vec![hp(2, 7), hp(1, 11)]),
+        ];
+        for (c, q, p, j, b, pre) in cases {
+            let new = match executor_server(c, u64::MAX, q, p, 0, j, None, b, &[], &pre) {
+                Outcome::Meets { r_us } => r_us,
+                o => panic!("C {c}: {o:?}"),
+            };
+            let old = executor_server_before_6290(c, q, p, j, b, &pre);
+            println!("S7.R2b C={c} Q={q} P={p}: before {old} µs, now {new} µs");
+            assert!(new <= old, "C {c}: now {new} > before {old}");
+        }
+    }
+
+    // #6290, test 2: C ≤ Q is exactly 2P + J, more urgent levels or not:
+    // T(0) is 0, not the carry-in the fixed point would start from.
+    #[test]
+    fn a_served_callback_within_its_budget_is_two_periods() {
+        let hp = Load {
+            c: 3,
+            arrival: Arrival {
+                period_us: 7,
+                jitter_us: 0,
+            },
+            carry_in: 2,
+        };
+        assert_eq!(
+            executor_server(2, 1_000, 2, 10, 0, 5, None, 0, &[], &[hp]),
+            Outcome::Meets { r_us: 25 }
+        );
+    }
+
+    // #6290, test 3: the debt term covers one previous job. A κ whose period
+    // is at least ⌈C/Q⌉·P (here 30) but shorter than its bound
+    // (30 + 10 + 3 = 43) can arrive before the previous debt is repaid, and
+    // is refused rather than given the one-job bound.
+    #[test]
+    fn a_served_callback_whose_jobs_overlap_is_refused() {
+        let mut k = task("k", 0, 0, 5, 40, 1_000);
+        k.service = Service::ExecutorServer { q: 2, p: 10 };
+        let v = analyse(&core(vec![k]));
+        match r_of(&v, "k") {
+            Outcome::Unanalysable { reason } => {
+                assert!(reason.contains("exceeds its period"), "{reason}")
+            }
+            o => panic!("a κ with R > T was admitted: {o:?}"),
+        }
+        let mut k = task("k", 0, 0, 5, 43, 1_000);
+        k.service = Service::ExecutorServer { q: 2, p: 10 };
+        assert_eq!(
+            r_of(&analyse(&core(vec![k])), "k"),
+            Outcome::Meets { r_us: 43 }
+        );
+    }
+
     // 133's review of #6211, item 3: a served callback's own release jitter
     // (where a transport delay enters) is part of its response, as on S7.R1.
     // Kernel server Q 2, P 10, C 2, J 50: 2(10 − 2) + 10 + 50 = 76 > 30.
@@ -964,13 +1109,14 @@ mod tests {
                 why: "R = 76 µs exceeds D = 30 µs".into()
             }
         );
-        // Executor server, same numbers: 10 + 10 + 2 + 50 = 72.
+        // Executor server, same numbers (#6290): ⌈2/2⌉·10 + 10 + T(0) + 50
+        // = 70; the jitter is counted, as before (was 10 + 10 + 2 + 50 = 72).
         let mut e = task("e", 0, 0, 2, 100, 100);
         e.service = Service::ExecutorServer { q: 2, p: 10 };
         e.arrival = jittered;
         assert_eq!(
             analyse(&core(vec![e]))[0].outcome,
-            Outcome::Meets { r_us: 72 }
+            Outcome::Meets { r_us: 70 }
         );
     }
 
