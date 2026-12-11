@@ -1308,6 +1308,16 @@ nuttx-links-snapshot:
 nuttx-export-machine:
     @python3 scripts/nuttx/check-export-machine.py
 
+# #6443 -- the guard above refuses a poisoned export; this keeps the clean
+# that should prevent one from being skipped. `nros_nuttx_distclean` ran only
+# when Make.defs was a regular file, and a configured tree's Make.defs is a
+# link into build/nuttx-configure/, so clearing build/ made an arch switch skip
+# the distclean and export the old arch's objects. Drives the distclean and
+# `nros_nuttx_own_makedefs` over a fake tree. Buildless, about 1 s.
+[private]
+nuttx-distclean:
+    @bash tests/nuttx-distclean-tests.sh
+
 # Issues 2914 / 2915 — `build-nuttx.sh` takes the board Make.defs from the
 # defconfig's CONFIG_ARCH/CHIP/BOARD (an override for another arch is refused;
 # it used to default to qemu-arm whatever the defconfig said), and reads a

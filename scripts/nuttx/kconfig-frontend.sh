@@ -59,5 +59,70 @@ nros_nuttx_configure() {
         cd "$nuttx_dir" || exit 1
         rm -f .config Make.defs defconfig
         tools/configure.sh -a "$apps_rel" "$stage"
-    )
+    ) || return 1
+    nros_nuttx_own_makedefs "$nuttx_dir"
+}
+
+# nros_nuttx_own_makedefs <nuttx-dir>
+#
+# #6443 -- NuttX's configure.sh LINKS the tree's Make.defs to its source, and
+# ours is the stage dir under `build/nuttx-configure/<id>/`, itself a link to
+# the board's file. So the configured tree depended on a build dir that may
+# go away (an operator clearing `build/`, a moved checkout, or a pre-1840
+# tree linking into ANOTHER checkout). With the link dangling, the distclean
+# below skipped as "nothing configured" while `.config` and every object of
+# the old arch remained, and an arch switch exported them. The tree now owns
+# a COPY: its Make.defs names nothing outside it.
+nros_nuttx_own_makedefs() {
+    local mk="$1/Make.defs" src
+    [ -L "$mk" ] || return 0
+    if ! src="$(readlink -e "$mk")"; then
+        echo "ERROR: $mk is a dangling link ($(readlink "$mk")); reconfigure the tree" >&2
+        return 1
+    fi
+    cp --remove-destination "$src" "$mk"
+}
+
+# nros_nuttx_distclean  (in the NuttX tree, $PWD)
+#
+# `make distclean`, which removes the configured build: every object, the
+# archives, `.config` and `Make.defs`. Issues 2773/2807: a half-done one
+# leaves the previous arch's objects, so a failure is fatal.
+#
+# #6443 -- it is keyed on `.config` alone. A tree with `.config` but no usable
+# Make.defs (a dangling link, see nros_nuttx_own_makedefs) IS configured and
+# holds objects; NuttX's make cannot run without Make.defs, so it is restored
+# from the board `.config` names (`nros_nuttx_board_makedefs`, the rule the
+# configure used) and the distclean then runs. If it cannot be derived, the
+# clean REFUSES: skipping it is how an arch switch exported the old arch.
+nros_nuttx_distclean() {
+    local log rc=0 mk
+    if [ ! -f .config ]; then
+        echo "  (no .config in $PWD: no configured build to distclean)"
+        return 0
+    fi
+    if [ ! -f Make.defs ]; then
+        if ! declare -F nros_nuttx_board_makedefs >/dev/null \
+            || ! mk="$(nros_nuttx_board_makedefs "$PWD" .config)"; then
+            echo "build-nuttx.sh: $PWD has a .config but no usable Make.defs" \
+                "($(readlink Make.defs 2>/dev/null || echo absent)), and the board's" \
+                "cannot be derived from .config; refusing to skip the distclean," \
+                "since the configured build's objects would reach the next one." >&2
+            return 1
+        fi
+        echo "  Make.defs unusable ($(readlink Make.defs 2>/dev/null || echo absent));" \
+            "restored from .config's board: $mk"
+        cp --remove-destination "$mk" Make.defs
+    fi
+    log="${PROJECT_ROOT:-$PWD}/build/nuttx-configure/distclean.log"
+    mkdir -p "$(dirname "$log")"
+    make distclean >"$log" 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        # Issues 2773/2807: a half-done distclean leaves the previous arch's objects.
+        echo "build-nuttx.sh: 'make distclean' failed (rc $rc) in $PWD; the previous" \
+            "configuration's objects would reach this build." >&2
+        echo "  full output: $log" >&2
+        tail -n 20 "$log" | sed 's/^/  | /' >&2
+        return 1
+    fi
 }
