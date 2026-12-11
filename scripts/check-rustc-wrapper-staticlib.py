@@ -69,7 +69,8 @@ def _exe(path: Path, body: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
-def route(args, *, with_sccache=True, cache_config=None) -> str:
+def route(args, *, with_sccache=True, cache_config=None, extra_env=None,
+          report_env=False) -> str:
     """Run the shim on `args` and return which of the fakes ran.
 
     HERMETIC: the shim sources the host's shared-cache config
@@ -78,20 +79,26 @@ def route(args, *, with_sccache=True, cache_config=None) -> str:
     with a config went red here and every host without one stayed green.
     XDG_CONFIG_HOME and XDG_CACHE_HOME point into the sandbox, and the cache
     variables are dropped; `cache_config` writes a config there, so the
-    configured path is a case of its own."""
+    configured path is a case of its own.
+
+    `report_env` returns, instead of which fake ran, the target-dir variables
+    that fake was handed (#6071)."""
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
         log = t / "ran"
+        envlog = t / "env"
+        seen = (f'echo "${{CARGO_TARGET_DIR-<unset>}} ${{CARGO_BUILD_TARGET_DIR-<unset>}}"'
+                f' >> "{envlog}"\n')
         bindir = t / "bin"
         bindir.mkdir()
         if with_sccache:
             _exe(bindir / "sccache",
-                 f'#!/bin/sh\necho "sccache${{SCCACHE_SERVER_PORT:+ port}}" >> "{log}"\n')
+                 f'#!/bin/sh\necho "sccache${{SCCACHE_SERVER_PORT:+ port}}" >> "{log}"\n' + seen)
         conf = t / "config"
         (conf / "nano-ros").mkdir(parents=True)
         if cache_config is not None:
             (conf / "nano-ros" / "shared-cache.env").write_text(cache_config)
-        _exe(t / "rustc", f'#!/bin/sh\necho direct >> "{log}"\n')
+        _exe(t / "rustc", f'#!/bin/sh\necho direct >> "{log}"\n' + seen)
         # PATH holds ONLY the fakes plus the tools the shim itself runs. It
         # used to end in `/usr/bin:/bin`, so on a host that installs sccache
         # system-wide (`/usr/bin/sccache`, Arch's package) the "no sccache"
@@ -113,9 +120,11 @@ def route(args, *, with_sccache=True, cache_config=None) -> str:
         env["XDG_CACHE_HOME"] = str(t / "cache")
         # The shim's own dir first: it must skip ITSELF and find the fake.
         env["PATH"] = os.pathsep.join([str(SHIM.parent), str(bindir), str(tools)])
+        env.update(extra_env or {})
         argv = [str(t / "rustc") if a == "RUSTC" else a for a in args]
         subprocess.run([str(SHIM), *argv], env=env, check=True, cwd=tmp)
-        return log.read_text().strip() if log.exists() else ""
+        out = envlog if report_env else log
+        return out.read_text().strip() if out.exists() else ""
 
 
 def self_test() -> list[str]:
@@ -161,6 +170,25 @@ def self_test() -> list[str]:
             print(f"  FAIL {cases_bad}", file=sys.stderr)
             bad_conf.append(cases_bad)
     bad = list(bad_conf)
+    # #6071 — the target dir is not a compile input, and an absolute one keys
+    # every registry crate to the checkout that built it (sccache hashes every
+    # inherited CARGO_* value). The cached path drops it; the direct path, and a
+    # host with no sccache, hand rustc the environment untouched.
+    tdirs = {"CARGO_TARGET_DIR": "/w/a/target", "CARGO_BUILD_TARGET_DIR": "/w/a/t2"}
+    for args, with_sccache, cfg, want in (
+            (["RUSTC", "--crate-type", "lib"], True, None, "<unset> <unset>"),
+            (["RUSTC", "--crate-type", "lib"], True, conf, "<unset> <unset>"),
+            (["cc", "-c", "x.c"], True, None, "<unset> <unset>"),
+            (["RUSTC", "--crate-type", "staticlib"], True, None, "/w/a/target /w/a/t2"),
+            (["RUSTC", "--crate-type", "lib"], False, None, "/w/a/target /w/a/t2")):
+        try:
+            got = route(args, with_sccache=with_sccache, cache_config=cfg,
+                        extra_env=tdirs, report_env=True)
+        except subprocess.CalledProcessError as e:
+            got = f"rc={e.returncode}"
+        if got != want:
+            bad.append(f"shim handed {args!r} (sccache={'yes' if with_sccache else 'no'}, "
+                       f"config={'yes' if cfg else 'no'}) target dirs {got!r}, want {want!r}")
     for args, with_sccache, want in cases:
         try:
             got = route(args, with_sccache=with_sccache)

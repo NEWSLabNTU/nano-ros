@@ -162,6 +162,19 @@ if [ -n "$real" ]; then
         && ! (exec 3<>"/dev/tcp/127.0.0.1/${SCCACHE_SERVER_PORT:-4226}") 2>/dev/null; then
         env -u MAKEFLAGS -u MFLAGS -u CARGO_MAKEFLAGS "$real" --start-server >/dev/null 2>&1 || true
     fi
+    # #6071 — sccache hashes every inherited `CARGO_*` value into a Rust key,
+    # and a recipe's exported absolute `CARGO_TARGET_DIR` names the checkout
+    # (`SCCACHE_BASEDIRS` strips only the directory ABOVE the worktrees, so the
+    # worktree's own name stays). Every registry crate therefore re-keyed per
+    # worktree path: measured on two worktrees of one commit, 0 of 25 registry
+    # crates hit, and 25 of 25 with these two unset. Neither is a compile
+    # input: rustc does not read them, cargo passes the target dir as
+    # `--out-dir`/`-L` (which sccache leaves out of the key), and no crate we
+    # build reads them through `env!`/`option_env!` (zerocopy's own tests do,
+    # and are never built here). Build scripts are run by cargo, not through
+    # this wrapper, so they still see them. Only the cached path drops them;
+    # the direct path above hands rustc the environment untouched.
+    unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR
     exec "$real" "$@"
 fi
 exec "$@"
