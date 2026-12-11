@@ -1,0 +1,1 @@
+The response-time bound for a callback served by the executor's cooperative budget is tighter: interference from more urgent levels is counted once, so fewer such callbacks are refused. A served callback whose period is shorter than its bound is now reported as unanalysable instead of being given a bound that assumed its jobs do not overlap.

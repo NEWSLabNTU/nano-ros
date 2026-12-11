@@ -537,7 +537,9 @@ Written by phase-601 W6 (S4: path ranking to callback urgency; S5: preemption le
  ───────────────────────────────────────────────────────  [S7.R2b]
   to every other callback:  in any k periods κ consumes at most k·Q + C(κ)
       — the periodic task (Q, P) plus one carried-in job of C(κ)
-  R(κ) ≤ P + ⌈C(κ)/Q⌉ · P + C(κ) + B(κ) + J(κ),  plus S7.R1's interference from more urgent levels while it waits and runs
+  R(κ) ≤ ⌈C(κ)/Q⌉ · P + P + T(max(C(κ) − Q, 0)) + J(κ),  T(x) = x + I_hp(T(x)),  T(0) = 0
+      (the budget back, the server's first Q units, the rest preempted only by more urgent levels)
+  and R(κ) ≤ T(κ) where κ's period is known, else Unanalysable    (the debt term covers one previous job)
 
   κ at a level dispatched by EDF (Native or Backfill deadline order)
  ───────────────────────────────────────────────────────  [S7.R3]
@@ -574,6 +576,8 @@ Written by phase-601 W6 (S4: path ranking to callback urgency; S5: preemption le
 ```
 
 S7.R2b is the bound the executor's server enforces. A cooperative server cannot stop a callback mid-run, so a dispatch may cost more than the budget left; the server records the excess as debt and repays it from later refills before it restores any budget, and a refill credits every period that has passed. A dispatch starts only while budget remains, so over any k periods the total can exceed k·Q by at most the one callback that crossed the budget: that is the C(κ) term. κ's own bound waits out a previous job's debt (at most ⌈C(κ)/Q⌉ periods of repayment, after up to one period to the next refill) and then runs C(κ). Before the debt rule an overrun was forgiven at the next refill, and no bound of this shape held: an 80 ms callback on a 2 ms per 10 ms server ran on every release.
+
+The bound counts the server's supply once (#6290). Release κ's job at the later of its arrival and the refill that makes the budget positive again. Only κ's previous job can have crossed the budget, so the debt at arrival is below C(κ), and the budget is positive after at most ⌈C(κ)/Q⌉ refills, the first within P: that is the first term. From that release the server, checked as a sporadic task (Q, P) with D = P and no jitter by the busy-period analysis of S7.R1, receives Q units within P against everything ahead of κ (B(κ), the extra pass, κ's own level, the more urgent levels). It runs nothing but κ, so κ has its first min(C(κ), Q) units by then. κ is cooperative, so once started no member of its level runs until it ends, and the remaining C(κ) − Q units are preempted only by more urgent levels: T(C(κ) − Q). T(0) is 0, not the carry-in a fixed point would start from, so a κ within its budget is bounded by 2P + J(κ). The budget gates only the start, so a refill that leaves less than Q never enters κ's timeline. The debt term covers one previous job; a κ with a known period below its bound can arrive before that debt is repaid and is refused (Unanalysable) until the busy-period form exists. The previous form, P + ⌈C(κ)/Q⌉·P + C(κ) + B(κ) with more urgent interference over the whole window, was sound but counted that interference twice, and is never tighter: its extra P is what absorbed the start delay that the second term now states.
 
 History (2026-12-11): S7.R2 and S7.R2b gained the premise that the server itself is schedulable, and J(κ) in the bound; the extra pass (below) moved into the start of the job. A review of the first implementation found that each omission admitted a response time that was not a bound.
 
