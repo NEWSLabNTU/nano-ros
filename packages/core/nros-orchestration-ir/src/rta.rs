@@ -38,9 +38,15 @@
 //! so a `Meets` with gaps is not shown: whoever reads the verdict for a
 //! safety image treats it as unanalysed.
 //!
-//! Preconditions the caller checks first, because a `Core` carries no lock
-//! facts: P-group and P-lock hold (a lock shared with less urgent work adds
-//! blocking this analysis does not see).
+//! A gap is typed by its dimension ([`Gap::dim`]), so a reader can hold a
+//! safety image to a gap it would accept on a plain one. On a plain image a
+//! `Meets` with a gap is not a guarantee.
+//!
+//! Locks: the executor's own lock is held for one callback at a time
+//! (P-lock). Locks inside the RMW library are stated on the [`Core`] with the
+//! protocol that realizes each ([`RmwLock`]). Unstated, they are a gap; a
+//! stated lock with no protocol has no bound on the inversion it allows.
+//! P-group is still the caller's precondition.
 
 use serde::Serialize;
 
@@ -158,6 +164,50 @@ pub struct Core {
     /// Whether the RMW's slots make an arrival wait a pass is not stated
     /// (the caller does not know the image's RMW): a gap.
     pub slot_rmw_unstated: bool,
+    /// The locks inside the RMW library; `None` when nobody states them (a
+    /// gap: blocking through them is not in the bound).
+    pub rmw_locks: Option<Vec<RmwLock>>,
+}
+
+/// The protocol that realizes a lock, which decides its blocking term.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum LockProtocol {
+    /// Priority inheritance: blocked at most once per lock, by its longest
+    /// less urgent critical section.
+    Inheritance,
+    /// A ceiling protocol (immediate or original ceiling, or the stack
+    /// resource policy for run-to-completion work): blocked at most once in
+    /// all, by the longest less urgent critical section of a lock whose
+    /// ceiling reaches its level.
+    Ceiling,
+}
+
+/// One holder of an RMW lock: a callback or a backend task, by name, and its
+/// longest critical section on that lock.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LockUse {
+    pub holder: String,
+    pub cs_us: u64,
+}
+
+/// A lock inside the RMW library (a session mutex, a DDS internal lock),
+/// taken by callbacks and backend tasks that may run at different levels.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RmwLock {
+    pub name: String,
+    /// `None`: nobody stated how it is realized (a plain mutex, say), so the
+    /// inversion it allows has no bound.
+    pub protocol: Option<LockProtocol>,
+    pub users: Vec<LockUse>,
+}
+
+/// A fact the bound left out because nobody stated it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Gap {
+    /// Which fact: one name per kind of gap, so each can be held to its own
+    /// level (warn on a plain image, deny on a safety one).
+    pub dim: &'static str,
+    pub reason: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -180,7 +230,7 @@ pub struct Verdict {
     /// The weakest evidence among the execution times the bound used.
     pub evidence: Evidence,
     /// Facts the bound left out because nobody stated them.
-    pub gaps: Vec<String>,
+    pub gaps: Vec<Gap>,
 }
 
 /// Most jobs of one busy period examined before the analysis calls it
@@ -330,6 +380,7 @@ pub(crate) fn core_from_levels(
         os_per_release_us: None,
         pass_facts_unstated: true,
         slot_rmw_unstated: slot_rmw.is_none(),
+        rmw_locks: None,
     }
 }
 
@@ -343,37 +394,50 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
     let os = match core.os_per_release_us {
         Some(o) => o,
         None => {
-            gaps.push("the board states no kernel overhead per release".to_string());
+            gaps.push(gap(
+                "kernel-overhead",
+                "the board states no kernel overhead per release",
+            ));
             0
         }
     };
     let backend: &[BackendTask] = match &core.backend {
         Some(b) => b,
         None => {
-            gaps.push("the RMW backend's own work is not stated".to_string());
+            gaps.push(gap(
+                "rmw-backend",
+                "the RMW backend's own work is not stated",
+            ));
             &[]
         }
     };
     if core.pass_facts_unstated {
-        gaps.push(
+        gaps.push(gap(
+            "pass-facts",
             "whether an arrival waits one more pass of its level is not stated for every \
-             callback (logical execution time, a narrow or gated trigger)"
-                .to_string(),
-        );
+             callback (logical execution time, a narrow or gated trigger)",
+        ));
     }
     if core.slot_rmw_unstated {
-        gaps.push(
+        gaps.push(gap(
+            "slot-rmw",
             "the image's RMW is not known here, so whether its slots make an arrival \
-             wait one more pass (XRCE, uORB) is not stated"
-                .to_string(),
-        );
+             wait one more pass (XRCE, uORB) is not stated",
+        ));
+    }
+    if core.rmw_locks.is_none() {
+        gaps.push(gap(
+            "rmw-locks",
+            "the locks inside the RMW library are not stated, so blocking through them \
+             (priority inversion) is not in the bound",
+        ));
     }
     let order = core
         .level_order
         .get(me.level)
         .copied()
         .unwrap_or(LevelOrder::FixedPriority);
-    let unanalysable = |reason: String, rule: &'static str, gaps: Vec<String>| Verdict {
+    let unanalysable = |reason: String, rule: &'static str, gaps: Vec<Gap>| Verdict {
         callback: me.name.clone(),
         rule,
         outcome: Outcome::Unanalysable { reason },
@@ -437,6 +501,21 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         before.push(load.clone());
         preempt.push(load);
     }
+
+    // Blocking through the RMW library's locks.
+    let lock_blocking = match rmw_lock_blocking(core, me) {
+        Ok(b) => b,
+        Err(reason) => {
+            // The dim travels with the refusal, so a reader keys on it and
+            // never on the reason's text.
+            gaps.push(Gap {
+                dim: "rmw-locks",
+                reason: reason.clone(),
+            });
+            return unanalysable(reason, "S7.R1", gaps);
+        }
+    };
+    blocking += lock_blocking;
 
     // One more pass of its level: every other member once, as work that
     // runs before its job starts, so that more urgent levels preempt it
@@ -505,6 +584,81 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         evidence,
         gaps,
     }
+}
+
+fn gap(dim: &'static str, reason: &str) -> Gap {
+    Gap {
+        dim,
+        reason: reason.to_string(),
+    }
+}
+
+/// The level a lock holder runs at: a callback's level, or a backend task's.
+fn holder_level(core: &Core, holder: &str) -> Option<usize> {
+    core.tasks
+        .iter()
+        .find(|t| t.name == holder)
+        .map(|t| t.level)
+        .or_else(|| {
+            core.backend
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .find(|b| b.name == holder)
+                .map(|b| b.level)
+        })
+}
+
+/// S7.R1's blocking through the RMW library's locks, for `me`.
+///
+/// A lock can block `me` only when a holder at `me`'s level or more urgent
+/// takes it (its ceiling reaches `me`; under inheritance, the push-through
+/// case) and a holder of a less urgent level takes it too. A less urgent
+/// member of `me`'s own level is already one full blocking job, so only less
+/// urgent LEVELS count here. Under a ceiling protocol `me` is blocked once in
+/// all, by the longest such critical section; under inheritance once per
+/// lock, by each lock's longest. The two are added to the run-to-completion
+/// blocking rather than maxed with it: a plain RMW mutex is not realized by
+/// the stack resource policy, so both can be in progress when `me` arrives.
+/// A lock with no stated protocol allows unbounded inversion: no bound.
+fn rmw_lock_blocking(core: &Core, me: &Task) -> Result<u64, String> {
+    let Some(locks) = &core.rmw_locks else {
+        return Ok(0);
+    };
+    let mut ceiling_max = 0u64;
+    let mut inherit_sum = 0u64;
+    for lock in locks {
+        let mut reaches = false;
+        let mut lower_cs = 0u64;
+        for u in &lock.users {
+            let Some(level) = holder_level(core, &u.holder) else {
+                return Err(format!(
+                    "RMW lock `{}` names a holder `{}` that is not on this core",
+                    lock.name, u.holder
+                ));
+            };
+            if level <= me.level {
+                reaches = true;
+            } else {
+                lower_cs = lower_cs.max(u.cs_us);
+            }
+        }
+        if !reaches || lower_cs == 0 {
+            continue;
+        }
+        match lock.protocol {
+            None => {
+                return Err(format!(
+                    "RMW lock `{}` is taken at its level and at a less urgent one, and states \
+                     no protocol, so the priority inversion it allows has no bound",
+                    lock.name
+                ));
+            }
+            Some(LockProtocol::Ceiling) => ceiling_max = ceiling_max.max(lower_cs),
+            Some(LockProtocol::Inheritance) => inherit_sum += lower_cs,
+        }
+    }
+    Ok(ceiling_max + inherit_sum)
 }
 
 fn settle(r: u64, d: u64) -> Outcome {
@@ -791,6 +945,7 @@ mod tests {
             os_per_release_us: Some(0),
             pass_facts_unstated: false,
             slot_rmw_unstated: false,
+            rmw_locks: Some(vec![]),
         }
     }
 
@@ -817,6 +972,148 @@ mod tests {
         assert_eq!(r_of(&v, "A"), Outcome::Meets { r_us: 1 });
         assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 3 });
         assert_eq!(r_of(&v, "C"), Outcome::Meets { r_us: 10 });
+    }
+
+    // #6303: a lock inside the RMW library, by its users and protocol.
+    fn lock(name: &str, protocol: Option<LockProtocol>, users: &[(&str, u64)]) -> RmwLock {
+        RmwLock {
+            name: name.into(),
+            protocol,
+            users: users
+                .iter()
+                .map(|(h, cs)| LockUse {
+                    holder: (*h).into(),
+                    cs_us: *cs,
+                })
+                .collect(),
+        }
+    }
+
+    // #6303: unstated RMW locks are a gap typed `rmw-locks`; the bound is
+    // the one without them, and the verdict says so.
+    #[test]
+    fn unstated_rmw_locks_are_a_typed_gap() {
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 10, 10),
+            task("lo", 1, 0, 5, 50, 50),
+        ]);
+        c.rmw_locks = None;
+        let v = analyse(&c);
+        let hi = v.iter().find(|x| x.callback == "hi").unwrap();
+        assert_eq!(hi.outcome, Outcome::Meets { r_us: 1 });
+        assert!(
+            hi.gaps.iter().any(|g| g.dim == "rmw-locks"),
+            "{:?}",
+            hi.gaps
+        );
+    }
+
+    // #6303: under a ceiling protocol a lock shared with a less urgent level
+    // blocks once, by that level's longest critical section: hi R = 1 + 3.
+    // Under inheritance two such locks each block once: 1 + 3 + 2.
+    #[test]
+    fn an_rmw_lock_shared_with_a_less_urgent_level_blocks() {
+        let tasks = vec![task("hi", 0, 0, 1, 10, 10), task("lo", 1, 0, 5, 50, 50)];
+        let mut c = core(tasks.clone());
+        c.rmw_locks = Some(vec![
+            lock(
+                "session",
+                Some(LockProtocol::Ceiling),
+                &[("hi", 1), ("lo", 3)],
+            ),
+            lock("tx", Some(LockProtocol::Ceiling), &[("hi", 1), ("lo", 2)]),
+        ]);
+        assert_eq!(r_of(&analyse(&c), "hi"), Outcome::Meets { r_us: 4 });
+        let mut c = core(tasks);
+        c.rmw_locks = Some(vec![
+            lock(
+                "session",
+                Some(LockProtocol::Inheritance),
+                &[("hi", 1), ("lo", 3)],
+            ),
+            lock(
+                "tx",
+                Some(LockProtocol::Inheritance),
+                &[("hi", 1), ("lo", 2)],
+            ),
+        ]);
+        assert_eq!(r_of(&analyse(&c), "hi"), Outcome::Meets { r_us: 6 });
+    }
+
+    // #6303: a lock no holder at or above `me`'s level takes cannot block
+    // it, and the least urgent level is never blocked by a lock.
+    #[test]
+    fn an_rmw_lock_only_less_urgent_work_takes_does_not_block() {
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 10, 10),
+            task("mid", 1, 0, 2, 20, 20),
+            task("lo", 2, 0, 5, 50, 50),
+        ]);
+        c.rmw_locks = Some(vec![lock(
+            "session",
+            Some(LockProtocol::Ceiling),
+            &[("mid", 1), ("lo", 4)],
+        )]);
+        let v = analyse(&c);
+        assert_eq!(r_of(&v, "hi"), Outcome::Meets { r_us: 1 });
+        // mid: blocked once by lo's 4, then hi preempts: 2 + 4 + 1 = 7.
+        assert_eq!(r_of(&v, "mid"), Outcome::Meets { r_us: 7 });
+        // lo: least urgent, no lock blocking; hi and mid preempt: 5 + 1 + 2.
+        assert_eq!(r_of(&v, "lo"), Outcome::Meets { r_us: 8 });
+    }
+
+    // #6303: a backend task can hold a lock, and blocks like a callback.
+    #[test]
+    fn a_backend_task_holding_an_rmw_lock_blocks() {
+        let mut c = core(vec![task("hi", 0, 0, 1, 10, 10)]);
+        c.backend = Some(vec![BackendTask {
+            name: "rx".into(),
+            level: 1,
+            c_us: 4,
+            evidence: Evidence::Measured,
+            arrival: Arrival {
+                period_us: 100,
+                jitter_us: 0,
+            },
+        }]);
+        c.rmw_locks = Some(vec![lock(
+            "session",
+            Some(LockProtocol::Inheritance),
+            &[("hi", 1), ("rx", 3)],
+        )]);
+        assert_eq!(r_of(&analyse(&c), "hi"), Outcome::Meets { r_us: 4 });
+    }
+
+    // #6303: a lock with no stated protocol, shared across levels, allows
+    // unbounded inversion: no bound, with the dim on the verdict. A holder
+    // not on the core is no bound either.
+    #[test]
+    fn an_rmw_lock_with_no_protocol_has_no_bound() {
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 10, 10),
+            task("lo", 1, 0, 5, 50, 50),
+        ]);
+        c.rmw_locks = Some(vec![lock("session", None, &[("hi", 1), ("lo", 3)])]);
+        let v = analyse(&c);
+        let hi = v.iter().find(|x| x.callback == "hi").unwrap();
+        assert!(
+            matches!(&hi.outcome, Outcome::Unanalysable { reason } if reason.contains("no protocol")),
+            "{:?}",
+            hi.outcome
+        );
+        assert!(hi.gaps.iter().any(|g| g.dim == "rmw-locks"));
+        // lo is the least urgent level: nothing less urgent can block it.
+        assert_eq!(r_of(&v, "lo"), Outcome::Meets { r_us: 6 });
+        let mut c = core(vec![task("hi", 0, 0, 1, 10, 10)]);
+        c.rmw_locks = Some(vec![lock(
+            "session",
+            Some(LockProtocol::Ceiling),
+            &[("hi", 1), ("ghost", 3)],
+        )]);
+        assert!(matches!(
+            r_of(&analyse(&c), "hi"),
+            Outcome::Unanalysable { .. }
+        ));
     }
 
     // Golden: the same three in ONE level, rank order A < B < C. A is
@@ -1345,7 +1642,10 @@ mod tests {
                 "RMW is not known",
                 "logical execution time",
             ] {
-                assert!(gaps.iter().any(|g| g.contains(want)), "{want}: {gaps:?}");
+                assert!(
+                    gaps.iter().any(|g| g.reason.contains(want)),
+                    "{want}: {gaps:?}"
+                );
             }
             let slot = core_from_levels(&plan(), &m1(), &|_| false, Some(true));
             assert!(slot.tasks.iter().all(|t| t.extra_pass));
@@ -1353,7 +1653,7 @@ mod tests {
                 !analyse(&slot)[0]
                     .gaps
                     .iter()
-                    .any(|g| g.contains("RMW is not known"))
+                    .any(|g| g.reason.contains("RMW is not known"))
             );
         }
     }
