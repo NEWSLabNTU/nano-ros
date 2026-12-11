@@ -1,0 +1,1 @@
+Draining a runner loop now reports a failure at once, with GitHub's reason, instead of waiting out its three-hour cap; writes the drain file where the running loop looks for it; and leaves no drain file when no loop is running. The runbook describes the one manual switch for a loop started before draining existed.
