@@ -70,7 +70,7 @@ def _exe(path: Path, body: str) -> None:
 
 
 def route(args, *, with_sccache=True, cache_config=None, extra_env=None,
-          report_env=False) -> str:
+          report_env=False, report_tmpdir=False) -> str:
     """Run the shim on `args` and return which of the fakes ran.
 
     HERMETIC: the shim sources the host's shared-cache config
@@ -82,13 +82,16 @@ def route(args, *, with_sccache=True, cache_config=None, extra_env=None,
     configured path is a case of its own.
 
     `report_env` returns, instead of which fake ran, the target-dir variables
-    that fake was handed (#6071)."""
+    that fake was handed (#6071). `report_tmpdir` returns the TMPDIR it was
+    handed (#6452)."""
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
         log = t / "ran"
         envlog = t / "env"
+        tmplog = t / "tmpdir"
         seen = (f'echo "${{CARGO_TARGET_DIR-<unset>}} ${{CARGO_BUILD_TARGET_DIR-<unset>}}"'
-                f' >> "{envlog}"\n')
+                f' >> "{envlog}"\n'
+                f'echo "${{TMPDIR-<unset>}}" >> "{tmplog}"\n')
         bindir = t / "bin"
         bindir.mkdir()
         if with_sccache:
@@ -108,7 +111,7 @@ def route(args, *, with_sccache=True, cache_config=None, extra_env=None,
         # shebang resolves and `dirname` are symlinked in one by one instead.
         tools = t / "tools"
         tools.mkdir()
-        for tool in ("bash", "dirname"):
+        for tool in ("bash", "dirname", "mkdir"):
             found = shutil.which(tool)
             if not found:
                 raise SystemExit(f"check-rustc-wrapper-staticlib: `{tool}` not on PATH; "
@@ -123,8 +126,10 @@ def route(args, *, with_sccache=True, cache_config=None, extra_env=None,
         env.update(extra_env or {})
         argv = [str(t / "rustc") if a == "RUSTC" else a for a in args]
         subprocess.run([str(SHIM), *argv], env=env, check=True, cwd=tmp)
-        out = envlog if report_env else log
-        return out.read_text().strip() if out.exists() else ""
+        out = tmplog if report_tmpdir else envlog if report_env else log
+        got = out.read_text().strip() if out.exists() else ""
+        # A path inside this sandbox reads as `<t>/...`, so a case can name it.
+        return got.replace(str(t), "<t>")
 
 
 def self_test() -> list[str]:
@@ -189,6 +194,23 @@ def self_test() -> list[str]:
         if got != want:
             bad.append(f"shim handed {args!r} (sccache={'yes' if with_sccache else 'no'}, "
                        f"config={'yes' if cfg else 'no'}) target dirs {got!r}, want {want!r}")
+    # #6452 -- every cached compile runs sccache with a TMPDIR beside the cache
+    # dir, never the caller's: a server sccache starts keeps the TMPDIR it was
+    # given, and a gate's own TMPDIR is removed when the gate ends. The direct
+    # path hands rustc the caller's TMPDIR untouched.
+    gate_tmp = {"TMPDIR": "/tmp/nros-gate-tmp-12345"}
+    for args, with_sccache, cfg, want in (
+            (["RUSTC", "--crate-type", "lib"], True, None, "<t>/cache/sccache.server-tmp"),
+            (["RUSTC", "--crate-type", "lib"], True, conf, "<t>/cache/sccache-nano-ros.server-tmp"),
+            (["RUSTC", "--crate-type", "staticlib"], True, None, "/tmp/nros-gate-tmp-12345")):
+        try:
+            got = route(args, with_sccache=with_sccache, cache_config=cfg,
+                        extra_env=gate_tmp, report_tmpdir=True)
+        except subprocess.CalledProcessError as e:
+            got = f"rc={e.returncode}"
+        if got != want:
+            bad.append(f"shim handed {args!r} (config={'yes' if cfg else 'no'}) "
+                       f"TMPDIR {got!r}, want {want!r}")
     for args, with_sccache, want in cases:
         try:
             got = route(args, with_sccache=with_sccache)
