@@ -237,6 +237,10 @@ pub(crate) fn place_by_analysis(
     // accepted ones (for the placement made).
     let mut tried_gaps: std::collections::BTreeSet<crate::rta::Gap> = Default::default();
     let mut accepted_gaps: std::collections::BTreeSet<crate::rta::Gap> = Default::default();
+    // Losses the analysis shows on an accepted core (a queue that overwrites):
+    // reported, never a reason to refuse the core, because a loss is not a
+    // missed deadline.
+    let mut accepted_findings: std::collections::BTreeSet<crate::rta::Finding> = Default::default();
     let floating_gap = crate::rta::Gap {
         dim: "floating-work",
         reason: "authored work with no core runs on every core here, as interference; its \
@@ -324,6 +328,12 @@ pub(crate) fn place_by_analysis(
         tried_gaps.extend(gaps.iter().cloned());
         if refusals.is_empty() {
             accepted_gaps.extend(gaps);
+            accepted_findings.extend(
+                verdicts
+                    .iter()
+                    .filter(|v| judged(&v.callback))
+                    .flat_map(|v| v.findings.iter().cloned()),
+            );
             Ok(())
         } else {
             Err(refusals.join("; "))
@@ -379,6 +389,22 @@ pub(crate) fn place_by_analysis(
                 dim,
                 reason: format!(
                     "the placement's response-time analysis left this out: {}",
+                    reasons.join("; ")
+                ),
+            });
+        }
+    }
+    if !p.cores.is_empty() {
+        let mut dims: BTreeMap<&'static str, Vec<&str>> = BTreeMap::new();
+        for f in &accepted_findings {
+            dims.entry(f.dim).or_default().push(f.reason.as_str());
+        }
+        for (dim, reasons) in dims {
+            out.degradations.push(Degradation {
+                node: "<system>".to_string(),
+                dim,
+                reason: format!(
+                    "the placement's response-time analysis shows a loss: {}",
                     reasons.join("; ")
                 ),
             });

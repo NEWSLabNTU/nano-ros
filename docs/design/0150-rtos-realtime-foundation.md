@@ -496,6 +496,8 @@ S3.R1 refines S1's release of a subscription callback when the contract states n
 - **L3.2 The fixed point is sound.** The least fixed point of S3 and S7 upper-bounds every response time and jitter; stopping early at the bound refuses or degrades, and never reports a bound that was not reached.
 - **L3.3 Overwrite loss.** Under L3.1, a KEEP_LAST(d) queue on a callback that meets S3.R7 never overwrites an unread sample.
 
+**S3.R7 in the analysis (#6304).** The check runs with S7, which holds both of its inputs: η_κ is the callback's arrival and R(κ) its bound. A queue whose depth is stated and fails η_κ(R(κ)) ≤ d is a finding with the dim `queue-depth`: up to η_κ(R(κ)) − d unread samples in a row are overwritten, which is the m of the drop requirement's (m, K) that S7.R9 reads. A finding is not a refusal and does not change the verdict on R: the deadline can be met while samples are lost. A subscription whose depth, arrivals or R is unknown is a gap of the same dim, never a silent pass. On a plain image the gap is reported; a safety image holds both the gap and the finding to deny. RMW read and write buffers are the same check one stage earlier (section 6.7a's queue row) and are not yet wired to an image.
+
 **Evidence.** L3.1 and L3.2: holistic analysis (Tindell and Clark 1994) and arrival curves from real-time calculus (Thiele, Chakraborty and Naedele 2000). L3.3 is direct from L3.1. Property tests over generated topic graphs, including cycles (W4). Golden examples with a publisher, a subscriber and a hop, computed by hand (W5).
 
 **Code.** None yet. The subscriber release is in `callback_record` (S1.R2 to S1.R6). A new `arrival` module in `nros-orchestration-ir` holds S3 and its fixed point with S7.
