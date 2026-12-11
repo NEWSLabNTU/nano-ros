@@ -130,6 +130,11 @@ pub(crate) struct SubscriptionRequest<'a> {
     /// someone wrote rather than a question nobody asked — which is exactly
     /// what the C path was before W8.
     pub(crate) in_place_capable: bool,
+    /// The RUNTIME creates this subscription for its own use (the
+    /// `use_sim_time` `/clock` source), not the application. Carried to the
+    /// backend as `TopicInfo::runtime_created`, so the metadata recorder can
+    /// tell the two apart; `false` at every application call site.
+    pub(crate) runtime_created: bool,
 }
 
 /// The result of `Executor::open_subscription`: a claimed slot, a live backend
@@ -10081,7 +10086,8 @@ impl<'s> Executor<'s> {
         let (node_name, ns, session_idx) = self.entity_identity(req.node_id)?;
         let mut topic = TopicInfo::new(req.topic_name, req.type_name, req.type_hash)
             .with_domain(self.domain_id)
-            .with_namespace(&ns);
+            .with_namespace(&ns)
+            .with_runtime_created(req.runtime_created);
         if !node_name.is_empty() {
             topic = topic.with_node_name(&node_name);
         }
@@ -10229,6 +10235,7 @@ impl<'s> Executor<'s> {
     /// (rustc 1.97.1), so the sibling `register_subscription_with_info_sized_inner`
     /// / `..._with_safety_sized_inner`, whose entries really do hold
     /// `[u8; RX_BUF]`, still need `nros::rx_buffer_for!` at the call site.
+    #[inline]
     pub(crate) fn register_subscription_buffered_on<M, F, const RX_BUF: usize>(
         &mut self,
         node_id: super::node_record::NodeId,
@@ -10237,6 +10244,29 @@ impl<'s> Executor<'s> {
         callback: F,
         group: Option<&str>,
         rx_bytes: Option<usize>,
+    ) -> Result<HandleId, NodeError>
+    where
+        M: crate::rmw_type_registry::MessageForRmw + 'static,
+        F: FnMut(&M) + 'static,
+    {
+        self.register_subscription_buffered_by::<M, F, RX_BUF>(
+            node_id, topic_name, qos, callback, group, rx_bytes, false,
+        )
+    }
+
+    /// [`register_subscription_buffered_on`](Self::register_subscription_buffered_on),
+    /// saying who creates the subscription: `runtime_created` is `true` only
+    /// for the runtime's own (the `use_sim_time` `/clock` source).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn register_subscription_buffered_by<M, F, const RX_BUF: usize>(
+        &mut self,
+        node_id: super::node_record::NodeId,
+        topic_name: &str,
+        qos: QoSProfile,
+        callback: F,
+        group: Option<&str>,
+        rx_bytes: Option<usize>,
+        runtime_created: bool,
     ) -> Result<HandleId, NodeError>
     where
         M: crate::rmw_type_registry::MessageForRmw + 'static,
@@ -10269,6 +10299,7 @@ impl<'s> Executor<'s> {
         let slot_bytes = crate::rmw_type_registry::subscription_slot_bytes::<M>(rx_bytes, RX_BUF);
 
         let open = self.open_subscription(&SubscriptionRequest {
+            runtime_created,
             node_id: Some(node_id),
             topic_name,
             type_name: <M as RosMessage>::TYPE_NAME,
@@ -10434,6 +10465,7 @@ impl<'s> Executor<'s> {
             in_place,
             slot_bytes,
         } = self.open_subscription(&SubscriptionRequest {
+            runtime_created: false,
             node_id: Some(node_id),
             topic_name,
             type_name,
@@ -10541,6 +10573,7 @@ impl<'s> Executor<'s> {
 
         let SubscriptionOpen { slot, handle, .. } =
             self.open_subscription(&SubscriptionRequest {
+                runtime_created: false,
                 node_id: Some(node_id),
                 topic_name,
                 type_name: <B as ViewableMessage>::TYPE_NAME,
@@ -10654,6 +10687,7 @@ impl<'s> Executor<'s> {
             slot_bytes,
             ..
         } = self.open_subscription(&SubscriptionRequest {
+            runtime_created: false,
             node_id: Some(node_id),
             topic_name,
             type_name,
@@ -10743,6 +10777,7 @@ impl<'s> Executor<'s> {
             slot_bytes,
             ..
         } = self.open_subscription(&SubscriptionRequest {
+            runtime_created: false,
             node_id: Some(node_id),
             topic_name,
             type_name,
@@ -10932,6 +10967,7 @@ impl<'s> Executor<'s> {
             slot_bytes,
             ..
         } = self.open_subscription(&SubscriptionRequest {
+            runtime_created: false,
             node_id,
             topic_name,
             type_name: <M as RosMessage>::TYPE_NAME,
@@ -11013,6 +11049,7 @@ impl<'s> Executor<'s> {
             slot_bytes,
             ..
         } = self.open_subscription(&SubscriptionRequest {
+            runtime_created: false,
             node_id,
             topic_name,
             type_name: <M as RosMessage>::TYPE_NAME,
@@ -11848,6 +11885,7 @@ impl<'s> Executor<'s> {
             in_place,
             slot_bytes,
         } = self.open_subscription(&SubscriptionRequest {
+            runtime_created: false,
             node_id,
             topic_name,
             type_name,
@@ -12026,6 +12064,7 @@ impl<'s> Executor<'s> {
             slot_bytes: rx_bytes,
             ..
         } = self.open_subscription(&SubscriptionRequest {
+            runtime_created: false,
             node_id,
             topic_name,
             type_name,
@@ -12219,6 +12258,7 @@ impl<'s> Executor<'s> {
             slot_bytes: rx_bytes,
             ..
         } = self.open_subscription(&SubscriptionRequest {
+            runtime_created: false,
             node_id,
             topic_name,
             type_name,
@@ -12313,6 +12353,7 @@ impl<'s> Executor<'s> {
             slot_bytes: rx_bytes,
             ..
         } = self.open_subscription(&SubscriptionRequest {
+            runtime_created: false,
             node_id,
             topic_name,
             type_name,
@@ -12420,6 +12461,7 @@ impl<'s> Executor<'s> {
             slot_bytes: rx_bytes,
             ..
         } = self.open_subscription(&SubscriptionRequest {
+            runtime_created: false,
             node_id,
             topic_name,
             type_name,
@@ -15905,6 +15947,40 @@ impl<'s> Executor<'s> {
         SpinPeriodPollingResult {
             work: result,
             remaining_ms: period_ms.saturating_sub(elapsed_ms),
+        }
+    }
+}
+
+// ============================================================================
+// The runtime's own endpoints, created ahead of the spin for a census
+// ============================================================================
+
+impl<'s> Executor<'s> {
+    /// Create now the endpoints the head of the next spin would create for
+    /// the runtime's own use: each node's `/rosout` writer (with `rosout`),
+    /// and the `/clock` subscription `use_sim_time` asks for (with
+    /// `sim-time`). The same reconciliations, under the same conditions, so a
+    /// node that turned `/rosout` off gets no writer and an executor nobody
+    /// told about `use_sim_time` subscribes to nothing.
+    ///
+    /// For a metadata census, which writes what the code created and exits
+    /// before any spin: without this, an endpoint the runtime creates lazily
+    /// is in no census, so the inventory never lists it and a contract that
+    /// declares it reads as declaring an endpoint nothing creates. The spin
+    /// itself does not call this; a later spin finds nothing left to do.
+    ///
+    /// A failure is reported by the reconciliation that hit it, as on the
+    /// spin, and does not stop the rest.
+    pub fn create_runtime_endpoints(&mut self) {
+        #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
+        {
+            #[cfg(feature = "param-store")]
+            self.settle_builder_reserved_parameters();
+            self.reconcile_ros_time_source();
+        }
+        #[cfg(feature = "rosout")]
+        if self.rosout_pending() {
+            self.reconcile_rosout();
         }
     }
 }
@@ -20860,10 +20936,13 @@ impl<'s> Executor<'s> {
             if self.nodes.is_empty() {
                 return;
             }
+            // The runtime's own subscription, created because `use_sim_time`
+            // asked for it: marked as such, as the `/rosout` writer is.
             self.sim_time_installing = true;
             let installed = self.install_ros_time_source(
                 super::node_record::NodeId::PRIMARY,
                 crate::time_source::CLOCK_TOPIC,
+                true,
             );
             self.sim_time_installing = false;
             if let Ok(handle) = installed {
@@ -21025,13 +21104,18 @@ impl<'s> Executor<'s> {
     /// [`Node::install_ros_time_source`](super::node::Node::install_ros_time_source)
     /// and behind the `use_sim_time` reconciliation, so both spell the QoS and
     /// the conversion exactly once.
+    ///
+    /// `runtime_created` says who asked: `true` for the reconciliation, which
+    /// installs it for `use_sim_time`, and `false` for the application's
+    /// explicit call.
     #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
     pub(crate) fn install_ros_time_source(
         &mut self,
         node_id: super::node_record::NodeId,
         topic: &str,
+        runtime_created: bool,
     ) -> Result<HandleId, NodeError> {
-        let handle = create_clock_sub(self, node_id, topic)?;
+        let handle = create_clock_sub(self, node_id, topic, runtime_created)?;
         Ok(handle)
     }
 }
@@ -21058,8 +21142,9 @@ fn create_clock_sub(
     exec: &mut Executor<'_>,
     node_id: super::node_record::NodeId,
     topic: &str,
+    runtime_created: bool,
 ) -> Result<HandleId, NodeError> {
-    exec.register_subscription_buffered_on::<
+    exec.register_subscription_buffered_by::<
             nros_rosgraph_msgs::msg::Clock,
             _,
             { crate::config::DEFAULT_RX_BUF_SIZE },
@@ -21083,6 +21168,7 @@ fn create_clock_sub(
             },
             None, // no group — node default
             None, // the configured default RX buffer, unchanged
+            runtime_created,
         )
 }
 
