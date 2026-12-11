@@ -443,8 +443,7 @@ fn write_cbindgen_header_atomically(output_path: &Path, content: &str) -> bool {
 /// **A shared destination is written atomically; an `OUT_DIR` destination is
 /// not.** The distinction is who else can be writing:
 ///
-/// * `$CARGO_TARGET_DIR/nros-{c,cpp}-generated/…`, `$CORROSION_BUILD_DIR/…`
-///   and the committed in-tree headers are reachable by more than one crate's
+/// * the committed in-tree headers are reachable by more than one crate's
 ///   build script and by parallel fixture lanes sharing a workspace build dir.
 ///   These go through [`write_atomic`] (or
 ///   [`write_cbindgen_header_atomically`]): temp file in the same directory,
@@ -678,17 +677,6 @@ fn disagreeing_defines(a: &str, b: &str) -> String {
         }
     }
     lines.join("\n")
-}
-
-pub fn write_header_to_corrosion(filename: &str, contents: &str) {
-    let Ok(corrosion_dir) = env::var("CORROSION_BUILD_DIR") else {
-        return;
-    };
-    let dest = PathBuf::from(corrosion_dir).join(filename);
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).expect("create corrosion header dir");
-    }
-    write_atomic(&dest, contents);
 }
 
 /// Write a generated header atomically: temp file in the SAME directory, then
