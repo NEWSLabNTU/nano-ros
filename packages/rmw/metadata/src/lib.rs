@@ -72,16 +72,36 @@ pub struct MetadataRmw;
 #[derive(Debug, Default)]
 pub struct MetadataSession;
 
-/// Entity handles carry no state: nothing is ever sent or received through
-/// them, and the recording already happened at creation time.
+/// Entity handles carry one thing: the recorder row their creation wrote.
+/// Nothing is ever sent or received through them. The row is what the C
+/// vtable's `*_mark_runtime_created` slots, called with the handle right after
+/// the create, mark as the runtime's own -- by row, never by name.
 #[derive(Debug, Default)]
-pub struct MetadataPublisher;
+pub struct MetadataPublisher {
+    row: Option<RowSlot>,
+}
 #[derive(Debug, Default)]
-pub struct MetadataSubscription;
+pub struct MetadataSubscription {
+    row: Option<RowSlot>,
+}
 #[derive(Debug, Default)]
-pub struct MetadataService;
+pub struct MetadataService {
+    row: Option<RowSlot>,
+}
 #[derive(Debug, Default)]
-pub struct MetadataClient;
+pub struct MetadataClient {
+    row: Option<RowSlot>,
+}
+
+type RowSlot = nros::node_metadata::EntitySlot;
+
+/// Mark the row a handle's creation wrote, or say why not.
+fn mark(row: Option<RowSlot>) -> Result<(), TransportError> {
+    match row {
+        Some(slot) if nros::metadata_mode::mark_runtime_created(slot) => Ok(()),
+        _ => Err(TransportError::InvalidArgument),
+    }
+}
 
 impl Rmw for MetadataRmw {
     type Session = MetadataSession;
@@ -117,7 +137,7 @@ fn record(
     qos: nros_rmw::QoSProfile,
     owner: Option<&str>,
     runtime_created: bool,
-) -> Result<(), TransportError> {
+) -> Result<RowSlot, TransportError> {
     // Issue 2518 -- the seam names the node the entity is created on (it is
     // what the other backends key liveliness on), so the census files it
     // there rather than on the node opened last.
@@ -129,11 +149,7 @@ fn record(
         runtime_created,
         ..nros::metadata_mode::EntityRecord::new(kind, name, type_name)
     };
-    if nros::metadata_mode::record(rec) {
-        Ok(())
-    } else {
-        Err(TransportError::PublisherCreationFailed)
-    }
+    nros::metadata_mode::record_row(rec).ok_or(TransportError::PublisherCreationFailed)
 }
 
 impl Session for MetadataSession {
@@ -162,7 +178,7 @@ impl Session for MetadataSession {
         topic: &TopicInfo<'_>,
         qos: nros_rmw::QoSProfile,
     ) -> Result<Self::PublisherHandle, Self::Error> {
-        record(
+        let row = record(
             EntityKind::Publisher,
             topic.name,
             topic.type_name,
@@ -170,7 +186,7 @@ impl Session for MetadataSession {
             topic.node_name,
             topic.runtime_created,
         )?;
-        Ok(MetadataPublisher)
+        Ok(MetadataPublisher { row: Some(row) })
     }
 
     fn create_subscription(
@@ -178,7 +194,7 @@ impl Session for MetadataSession {
         topic: &TopicInfo<'_>,
         qos: nros_rmw::QoSProfile,
     ) -> Result<Self::SubscriptionHandle, Self::Error> {
-        record(
+        let row = record(
             EntityKind::Subscription,
             topic.name,
             topic.type_name,
@@ -186,7 +202,7 @@ impl Session for MetadataSession {
             topic.node_name,
             topic.runtime_created,
         )?;
-        Ok(MetadataSubscription)
+        Ok(MetadataSubscription { row: Some(row) })
     }
 
     fn create_service(
@@ -194,7 +210,7 @@ impl Session for MetadataSession {
         service: &ServiceInfo<'_>,
         qos: nros_rmw::QoSProfile,
     ) -> Result<Self::ServiceHandle, Self::Error> {
-        record(
+        let row = record(
             EntityKind::ServiceServer,
             service.name,
             service.type_name,
@@ -202,7 +218,7 @@ impl Session for MetadataSession {
             service.node_name,
             service.runtime_created,
         )?;
-        Ok(MetadataService)
+        Ok(MetadataService { row: Some(row) })
     }
 
     fn create_client(
@@ -210,7 +226,7 @@ impl Session for MetadataSession {
         service: &ServiceInfo<'_>,
         qos: nros_rmw::QoSProfile,
     ) -> Result<Self::ClientHandle, Self::Error> {
-        record(
+        let row = record(
             EntityKind::ServiceClient,
             service.name,
             service.type_name,
@@ -218,11 +234,37 @@ impl Session for MetadataSession {
             service.node_name,
             service.runtime_created,
         )?;
-        Ok(MetadataClient)
+        Ok(MetadataClient { row: Some(row) })
     }
 
     fn close(&mut self) -> Result<(), Self::Error> {
         Ok(())
+    }
+
+    // Reached through the C vtable: the cffi session calls the slot with the
+    // handle right after the create that produced it, for the runtime's own
+    // entities only. A session reached directly reads `runtime_created` off
+    // the info at creation instead.
+    fn mark_publisher_runtime_created(
+        &self,
+        publisher: &MetadataPublisher,
+    ) -> Result<(), Self::Error> {
+        mark(publisher.row)
+    }
+
+    fn mark_subscription_runtime_created(
+        &self,
+        subscription: &MetadataSubscription,
+    ) -> Result<(), Self::Error> {
+        mark(subscription.row)
+    }
+
+    fn mark_service_runtime_created(&self, service: &MetadataService) -> Result<(), Self::Error> {
+        mark(service.row)
+    }
+
+    fn mark_client_runtime_created(&self, client: &MetadataClient) -> Result<(), Self::Error> {
+        mark(client.row)
     }
 
     fn drive_io(&mut self, _timeout_ms: i32) -> Result<(), Self::Error> {

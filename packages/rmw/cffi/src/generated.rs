@@ -979,6 +979,34 @@ pub struct nros_rmw_vtable_t {
             payload: rmw_byte_span_t,
         ) -> rmw_ret_t,
     >,
+    #[doc = " Mark an entity just created as one the RUNTIME created for its own\n  use, rather than the application.\n\n  Optional, appended; one slot per entity kind, like the\n  `*_get_actual_qos` family. No upstream counterpart: rcl creates its\n  parameter services, `/rosout` writer and action endpoints through the\n  same `rmw_create_*` calls as an application's, and nothing below rcl\n  can tell them apart. Here the runtime's own endpoints (parameter\n  services, `/parameter_events`, `/rosout`, lifecycle services and\n  `~/transition_event`, the services and topics an action is built from)\n  are named, so a build-time recorder can exempt them from a check of the\n  application's code against its contract.\n\n  The runtime calls it at most once per entity, right after the\n  `create_*` call that produced @p publisher (resp. @p subscription,\n  @p service, @p client) returned `NROS_RMW_RET_OK`, on the same thread,\n  and only for an entity the runtime created. The entity is identified\n  by its handle, so the fact attaches to exactly the entity it names.\n  A transport has no use for it and leaves every slot NULL.\n\n  A non-OK return is reported and otherwise ignored: the entity exists,\n  and reads as the application's.\n\n  NULL slot: no entity of that kind is ever marked, i.e. every one reads\n  as created by the application."]
+    pub publisher_mark_runtime_created: ::core::option::Option<
+        unsafe extern "C" fn(
+            session: *const rmw_session_t,
+            publisher: *const rmw_publisher_t,
+        ) -> rmw_ret_t,
+    >,
+    #[doc = " See `publisher_mark_runtime_created`."]
+    pub subscription_mark_runtime_created: ::core::option::Option<
+        unsafe extern "C" fn(
+            session: *const rmw_session_t,
+            subscription: *const rmw_subscription_t,
+        ) -> rmw_ret_t,
+    >,
+    #[doc = " See `publisher_mark_runtime_created`."]
+    pub service_mark_runtime_created: ::core::option::Option<
+        unsafe extern "C" fn(
+            session: *const rmw_session_t,
+            service: *const rmw_service_t,
+        ) -> rmw_ret_t,
+    >,
+    #[doc = " See `publisher_mark_runtime_created`."]
+    pub client_mark_runtime_created: ::core::option::Option<
+        unsafe extern "C" fn(
+            session: *const rmw_session_t,
+            client: *const rmw_client_t,
+        ) -> rmw_ret_t,
+    >,
 }
 #[doc = " Runtime-pluggable custom transport. The runtime never\n dereferences `user_data`; it's the caller's per-transport\n context, threaded back into every callback's first argument.\n\n THIS declaration is the ABI single source of truth: Rust\n consumes the committed bindgen output of this header, and\n `nros_rmw::NrosTransportOps` is the hand-written Rust-side view kept in\n lockstep with it — not the other way round. The previous wording had that\n backwards. Layout equivalence is asserted on both sides: see\n `nros_transport_ops_t` in `nros-rmw-cffi/tests/c_stubs/abi_layout_check.c`\n and the `const _` size/align block beside\n `nros_rmw_cffi_set_custom_transport` in `nros-rmw-cffi/src/lib.rs`. Same\n layout, same threading contract, same return codes."]
 #[repr(C)]

@@ -1,0 +1,23 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 5
+reason = "The four *_mark_runtime_created vtable slots: one trampoline per entity kind in the Rust adapter (session and entity handle deref), one guarded slot call per create in the cffi session, and nros-cpp census tests that drive the C ABI (node create, lifecycle registration, a no-creator-slot vtable registration)."
+
+[[change]]
+crate = "nros-rmw-cffi"
+kind = "block"
+from = 414
+delta = 12
+reason = "The four *_mark_runtime_created vtable slots: one trampoline per entity kind in the Rust adapter (session and entity handle deref), one guarded slot call per create in the cffi session, and nros-cpp census tests that drive the C ABI (node create, lifecycle registration, a no-creator-slot vtable registration)."
+
+[[change]]
+crate = "nros-rmw-cffi"
+kind = "extern"
+from = 235
+delta = 8
+reason = "The four *_mark_runtime_created vtable slots: one trampoline per entity kind in the Rust adapter (session and entity handle deref), one guarded slot call per create in the cffi session, and nros-cpp census tests that drive the C ABI (node create, lifecycle registration, a no-creator-slot vtable registration)."

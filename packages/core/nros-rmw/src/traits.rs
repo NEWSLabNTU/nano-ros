@@ -64,9 +64,9 @@ pub struct TopicInfo<'a> {
     ///
     /// Transports ignore it. The metadata recorder reads it, so a build-time
     /// check of the code against a contract can tell the runtime's endpoints
-    /// from the application's. It does not cross the C ABI as a field; the
-    /// cffi session and adapter carry it between them (see
-    /// `nros-rmw-cffi`'s `runtime_creator`).
+    /// from the application's. It does not cross the C ABI as a field: the
+    /// cffi session reports it through the `*_mark_runtime_created` slots
+    /// right after the create ([`Session::mark_publisher_runtime_created`]).
     pub runtime_created: bool,
 }
 
@@ -2136,6 +2136,47 @@ pub trait Session {
     {
         let _ = topic;
         publisher.publish_raw(data)
+    }
+
+    /// Mark `publisher`, just created, as one the RUNTIME created for its own
+    /// use. The C ABI's `publisher_mark_runtime_created` slot.
+    ///
+    /// A session reached directly is told at creation instead, through
+    /// [`TopicInfo::runtime_created`]. Across the C vtable the create call
+    /// carries no such field, so the cffi adapter calls this right after the
+    /// create that produced the handle, and only for an entity the runtime
+    /// created. Only a recorder has a use for it; the default does nothing,
+    /// which leaves every entity the application's.
+    fn mark_publisher_runtime_created(
+        &self,
+        publisher: &Self::PublisherHandle,
+    ) -> Result<(), Self::Error> {
+        let _ = publisher;
+        Ok(())
+    }
+
+    /// [`Self::mark_publisher_runtime_created`] for a subscription.
+    fn mark_subscription_runtime_created(
+        &self,
+        subscription: &Self::SubscriptionHandle,
+    ) -> Result<(), Self::Error> {
+        let _ = subscription;
+        Ok(())
+    }
+
+    /// [`Self::mark_publisher_runtime_created`] for a service server.
+    fn mark_service_runtime_created(
+        &self,
+        service: &Self::ServiceHandle,
+    ) -> Result<(), Self::Error> {
+        let _ = service;
+        Ok(())
+    }
+
+    /// [`Self::mark_publisher_runtime_created`] for a service client.
+    fn mark_client_runtime_created(&self, client: &Self::ClientHandle) -> Result<(), Self::Error> {
+        let _ = client;
+        Ok(())
     }
 
     /// Close the session, releasing transport resources. All entity

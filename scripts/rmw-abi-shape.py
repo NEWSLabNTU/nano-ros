@@ -346,6 +346,34 @@ ADDED = {
             "upstream's publisher is always a held writer"
         ),
     ),
+    "publisher_mark_runtime_created": Added(
+        ret="rmw_ret_t",
+        args=("const rmw_session_t *", "const rmw_publisher_t *"),
+        why=(
+            "the runtime creates endpoints for its own use (parameter services, "
+            "`/rosout`, lifecycle services, an action's internal endpoints) through "
+            "the same create slots as the application's, and a build-time recorder "
+            "must tell them apart to exempt them from the check of the code against "
+            "its contract. Keyed on the entity handle right after its create, so the "
+            "fact is deterministic and names one entity. Upstream has no counterpart: "
+            "rcl calls `rmw_create_*` for both and nothing below rcl asks"
+        ),
+    ),
+    "subscription_mark_runtime_created": Added(
+        ret="rmw_ret_t",
+        args=("const rmw_session_t *", "const rmw_subscription_t *"),
+        why="see `publisher_mark_runtime_created`",
+    ),
+    "service_mark_runtime_created": Added(
+        ret="rmw_ret_t",
+        args=("const rmw_session_t *", "const rmw_service_t *"),
+        why="see `publisher_mark_runtime_created`",
+    ),
+    "client_mark_runtime_created": Added(
+        ret="rmw_ret_t",
+        args=("const rmw_session_t *", "const rmw_client_t *"),
+        why="see `publisher_mark_runtime_created`",
+    ),
     "ping_session": Added(
         ret="rmw_ret_t",
         args=("rmw_session_t *", "int32_t"),

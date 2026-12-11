@@ -213,6 +213,8 @@ static const nros_rmw_vtable_t kVtable = {
     .readiness_source = xrce_readiness_source,
     /* Issue 2956 -- `publish_on_demand` stays NULL: an XRCE publisher is a
      * DDS writer on the agent, so every publisher holds one. */
+    /* The `*_mark_runtime_created` slots stay NULL: a transport has no use
+     * for who created an entity. */
 
     /* Phase 124.A — zero-copy ABI. XRCE-DDS-Client uses micro-CDR
      * with caller-provided staging buffers; loan/borrow would
