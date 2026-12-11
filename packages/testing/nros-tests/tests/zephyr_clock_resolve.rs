@@ -440,6 +440,15 @@ fn zephyr_sntp_resync_follows_a_step_of_the_server_time() {
         boot.contains("nros: SNTP re-sync every 500 ms"),
         "the image states its re-query interval at boot. Output:\n{boot}"
     );
+    // The boot answer states its own timing, so a stale boot stamp on a slow
+    // target can be told apart from a slow guest clock.
+    let first = format!("{}1: call ", nros_tests::output::SNTP_ANSWER_PREFIX);
+    assert!(
+        boot.lines()
+            .any(|l| l.contains(&first) && l.contains(nros_tests::output::SNTP_FIRST_INSTALL)),
+        "the boot SNTP answer prints its timing ({first}... {}). Output:\n{boot}",
+        nros_tests::output::SNTP_FIRST_INSTALL
+    );
     server.step(STEP_S);
     let stepped_at = Instant::now();
     let threshold = host_unix_ns() + (STEP_S - 10) * 1_000_000_000;

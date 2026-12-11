@@ -128,12 +128,40 @@ nros_wall_clock_state_t nros_platform_wall_clock_state(void) {
 }
 
 #ifdef CONFIG_SNTP
+/* The first answers' timing, printed so a stale boot stamp can be told
+ * apart from a slow guest clock: `call` is the whole sntp_simple() on the
+ * guest's monotonic clock (resolver, retries and the one exchange that
+ * answered), `server` and `guest` are the two clocks the offset is taken
+ * from, and `step` is how far this answer moved the installed offset. If
+ * the first re-sync steps the offset by about what boot stamps were behind
+ * while boot's `call` was short, the boot answer was not delayed and the
+ * guest clock ran slow; if boot's `call` was long, the delay is the cause.
+ * Only the first NROS_SNTP_TRACE_ANSWERS answers, so a re-sync every few
+ * seconds does not fill the console. */
+#define NROS_SNTP_TRACE_ANSWERS 4u
+static void nros_zephyr_sntp_trace(uint64_t call_us, uint64_t server_us, uint64_t guest_us,
+                                   uint64_t before_us, uint64_t after_us) {
+    static uint32_t answers;
+    if (answers >= NROS_SNTP_TRACE_ANSWERS) {
+        return;
+    }
+    answers++;
+    /* Split into seconds + micros: printk may lack 64-bit integer support. */
+    long long step_us = before_us == 0ULL ? 0LL : (long long)(after_us - before_us);
+    long step_ms = (long)(step_us / 1000LL);
+    printk("nros: SNTP answer %u: call %u us, server %u.%06u s, guest %u.%06u s, step %ld ms%s\n",
+           (unsigned)answers, (unsigned)call_us, (unsigned)(server_us / 1000000ULL),
+           (unsigned)(server_us % 1000000ULL), (unsigned)(guest_us / 1000000ULL),
+           (unsigned)(guest_us % 1000000ULL), step_ms, before_us == 0ULL ? " (first install)" : "");
+}
+
 int nros_platform_epoch_acquire_sntp(const char* server, uint32_t timeout_ms);
 int nros_platform_epoch_acquire_sntp(const char* server, uint32_t timeout_ms) {
     if (server == NULL || server[0] == '\0') {
         return -EINVAL;
     }
     struct sntp_time ts;
+    uint64_t call_start_us = nros_platform_clock_ns() / 1000ULL;
     int rc = sntp_simple(server, timeout_ms, &ts);
     if (rc != 0) {
         /* Leave the offset unset: the caller keeps getting 0 and keeps
@@ -146,7 +174,10 @@ int nros_platform_epoch_acquire_sntp(const char* server, uint32_t timeout_ms) {
     uint64_t frac_us = ((uint64_t)ts.fraction * 1000000ULL) >> 32;
     uint64_t now_us = ts.seconds * 1000000ULL + frac_us;
     uint64_t mono_us = nros_platform_clock_ns() / 1000ULL;
+    uint64_t before_us = nros_clock_epoch_offset_us();
     nros_clock_set_epoch_offset_us(now_us - mono_us, NROS_WALL_CLOCK_SOURCE_SNTP);
+    nros_zephyr_sntp_trace(mono_us - call_start_us, now_us, mono_us, before_us,
+                           nros_clock_epoch_offset_us());
     return 0;
 }
 #endif /* CONFIG_SNTP */
