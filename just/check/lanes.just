@@ -4953,7 +4953,7 @@ node-std-tests:
     # hooks, lives in a `#[cfg(feature = "param-services")]` impl block.
     # phase-488 -- `lifecycle-services` joined: its mock-session tests (the
     # per-node naming one among them) were behind a feature no lane enabled.
-    bash scripts/test/gate-nextest.sh node-std-lib -p nros-node --lib --features alloc,log,sim-time,param-services,lifecycle-services
+    bash scripts/test/gate-nextest.sh node-std-lib -p nros-node --lib --features alloc,log,sim-time,param-services,lifecycle-services,rosout
     # Issue 2727 -- `GuardCondition`'s lifetime is its soundness: a handle that
     # outlives the backing its executor borrowed is a use-after-free in safe
     # code. The proof is a `compile_fail` doctest and its compiling twin, and no

@@ -167,6 +167,10 @@ reason = "the parameter service servers; their lib unit tests compile only with 
 class = "harness"
 reason = "the parameter store and `-p` override path; its lib unit tests compile only with it"
 
+[feature.rosout]
+class = "harness"
+reason = "the executor's per-node `/rosout` writer; its lib unit tests compile only with it"
+
 [feature.safety-e2e]
 class = "harness"
 reason = "the E2E safety header (CRC + sequence) a publisher writes and a subscriber validates; its unit tests compile only with it"
@@ -614,7 +618,7 @@ targets = ["can_socketcan_probe"]
 runner = "node-std-tests"
 generated = false
 crate = "nros-node"
-features = ["alloc", "log", "sim-time", "param-services", "lifecycle-services"]
+features = ["alloc", "log", "sim-time", "param-services", "lifecycle-services", "rosout"]
 lib = true
 
 [[lane]]
