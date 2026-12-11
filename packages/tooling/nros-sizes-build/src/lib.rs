@@ -469,6 +469,14 @@ fn find_dep_rlib_isolated(
     // build changes, and a `--config` outranks the `CARGO_PROFILE_*` env that
     // defines the preset.
     cmd.arg("--config").arg(probe_lto_off_config(&profile));
+    // Issue #6178 -- the probe reads sizes, and no debuginfo setting changes a
+    // size, so its own build emits none. Tier 1 builds ~110 probes (one per
+    // key) and each carried a full debug build's debuginfo, host build scripts
+    // and proc-macros included: ~19.5 GiB peak on runner 118. Incremental
+    // state is likewise only a probe's cost: a probe dir is built once per key.
+    for flag in probe_lean_configs(&profile) {
+        cmd.arg("--config").arg(flag);
+    }
 
     // NuttX build-std targets (`*-nuttx-*`) have NO precompiled `std`/`core`
     // shipped with the toolchain, so — unlike host or the tier-2 embedded
@@ -1782,6 +1790,21 @@ fn profile_dir_name() -> Option<String> {
 /// profile whose artifacts land in `profile_dir` (issue 2064).
 ///
 /// A target dir is named after its profile except `dev`, whose dir is `debug`.
+/// `--config` values that keep the probe's own build small: no debuginfo (for
+/// the probed graph and for its build scripts and proc-macros) and no
+/// incremental state. Neither changes a size the probe reads (issue #6178).
+fn probe_lean_configs(profile_dir: &str) -> [String; 3] {
+    let profile = match profile_dir {
+        "debug" => "dev",
+        other => other,
+    };
+    [
+        format!("profile.{profile}.debug=false"),
+        format!("profile.{profile}.build-override.debug=false"),
+        format!("profile.{profile}.incremental=false"),
+    ]
+}
+
 fn probe_lto_off_config(profile_dir: &str) -> String {
     let profile = match profile_dir {
         "debug" => "dev",
@@ -1922,6 +1945,26 @@ mod tests {
     fn env_lock() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// issue #6178 — the probe's own build emits no debuginfo (build scripts
+    /// and proc-macros included) and keeps no incremental state, for the
+    /// profile it builds. Measured: a host rmw-cffi probe 314 -> 172 MiB, its
+    /// 28 size markers and nros-c's generated sizes byte-identical.
+    #[test]
+    fn probe_build_drops_debuginfo_for_its_profile() {
+        assert_eq!(
+            probe_lean_configs("debug"),
+            [
+                "profile.dev.debug=false",
+                "profile.dev.build-override.debug=false",
+                "profile.dev.incremental=false",
+            ]
+        );
+        assert_eq!(
+            probe_lean_configs("nros-relwithdebinfo")[0],
+            "profile.nros-relwithdebinfo.debug=false"
+        );
     }
 
     /// issue 2064 — the probe's own build turns LTO off for the profile it
