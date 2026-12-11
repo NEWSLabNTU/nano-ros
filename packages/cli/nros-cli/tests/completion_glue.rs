@@ -110,6 +110,10 @@ fn every_completer_answers_within_the_budget() {
     const STALL: Duration = Duration::from_secs(2);
 
     /// Run one completion; (exit status, CPU time, wall time) of that child.
+    // The child IS reaped, by `wait4` below, which is the only call that hands
+    // back its rusage. `Child::wait` would reap it first and lose that, and
+    // clippy cannot see a reap through libc.
+    #[allow(clippy::zombie_processes)]
     fn run(words: &[&str]) -> (std::process::ExitStatus, Duration, Duration) {
         let start = Instant::now();
         let child = Command::new(nros())
