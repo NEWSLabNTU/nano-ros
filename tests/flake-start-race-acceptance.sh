@@ -143,17 +143,31 @@ ok "the racer is a FLAKE with one drafted entry; the defect gets none"
 # The drafted entry, as the triage wrote it.
 sed -n '/^```toml$/,/^```$/p' "$t/triage.md" | sed '1d;$d' > "$t/draft.toml"
 
-qcheck() { NROS_QUARANTINE_REGISTRY="$1" python3 "$ROOT/scripts/test/quarantine.py" --check; }
+# The test's OWN issues mirror. The gate refuses an entry whose issue is not
+# open, so an entry naming a real issue made this test's verdict a function of
+# that issue's live state: closing #5204 turned `just check cli-tests` red for
+# every gate. #901 is open and #902 closed here, and nowhere else.
+printf '%s\n' '{"mirror": 1}' '{"number": 901, "state": "OPEN"}' \
+    '{"number": 902, "state": "CLOSED"}' > "$t/issues.jsonl"
+qcheck() {
+    NROS_ISSUES_MIRROR="$t/issues.jsonl" NROS_QUARANTINE_REGISTRY="$1" \
+        python3 "$ROOT/scripts/test/quarantine.py" --check
+}
 
 echo "== the gate on the entry"
 rc=0; qcheck "$t/draft.toml" >"$t/q0.log" 2>&1 || rc=$?
 [ "$rc" -ne 0 ] || fail "the gate accepted a drafted entry with no issue"
 ok "the gate refuses the draft until its issue is filled in"
 
-sed 's/^issue = .*/issue = "#5204"/' "$t/draft.toml" > "$t/filled.toml"
+sed 's/^issue = .*/issue = "#901"/' "$t/draft.toml" > "$t/filled.toml"
 rc=0; qcheck "$t/filled.toml" >"$t/q1.log" 2>&1 || rc=$?
 if [ "$rc" -ne 0 ]; then cat "$t/q1.log" >&2; fail "the gate refused the filled entry"; fi
-ok "the gate accepts the entry with its issue (#5204) filled in"
+ok "the gate accepts the entry with its open issue filled in"
+
+sed 's/^issue = .*/issue = "#902"/' "$t/draft.toml" > "$t/closed.toml"
+rc=0; qcheck "$t/closed.toml" >/dev/null 2>&1 || rc=$?
+[ "$rc" -ne 0 ] || fail "the gate accepted an entry whose issue is closed"
+ok "the gate refuses the same entry once its issue is closed"
 
 for field in evidence expires issue; do
     grep -v "^$field = " "$t/filled.toml" > "$t/no-$field.toml"
