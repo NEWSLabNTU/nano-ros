@@ -266,11 +266,14 @@ _quick-inner tier scope="":
                 continue
             fi
             mapfile -t nx <<<"$nx_out"
-            # `test-unit`'s own exclusions (see its comment in the justfile):
-            # nros-tests needs fixtures, and the xrce-cffi shims need features
-            # a workspace run does not turn on. They are still clipped below.
-            nx+=(--exclude nros-tests --exclude nros-rmw-xrce-cffi
-                 --exclude nros-rmw-xrce-cffi-staticlib)
+            # `test-unit`'s own exclusions, from the list both lanes read
+            # (scripts/ci/unit-excludes.txt). They are still clipped below.
+            source scripts/ci/unit-excludes.sh
+            if ! nros_unit_exclude_args; then
+                rc=1
+                continue
+            fi
+            nx+=("${UNIT_EXCLUDE_ARGS[@]}")
         else
             manifest=(--manifest-path "$ws/Cargo.toml")
             nx=()

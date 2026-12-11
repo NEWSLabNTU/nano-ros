@@ -1356,10 +1356,11 @@ test-unit verbose="":
     # embedded lane still excludes it, derived from the crate's own
     # `host-only = true` (scripts/build/host-only-members.sh), which is where
     # the reason belongs.
-    args=(--workspace --exclude nros-tests \
-          --exclude nros-rmw-xrce-cffi \
-          --exclude nros-rmw-xrce-cffi-staticlib \
-          --no-fail-fast)
+    # The excluded crates and why: scripts/ci/unit-excludes.txt, shared with
+    # `ci quick` so the two lanes cannot disagree.
+    source scripts/ci/unit-excludes.sh
+    nros_unit_exclude_args
+    args=(--workspace "${UNIT_EXCLUDE_ARGS[@]}" --no-fail-fast)
     if [ -z "{{verbose}}" ]; then
         # NROS_TEST_FAILURE_OUTPUT (default `never`) — see `_test-focused`.
         args+=(--failure-output "${NROS_TEST_FAILURE_OUTPUT:-never}")
