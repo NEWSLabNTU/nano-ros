@@ -957,14 +957,29 @@ level, so the move is mechanical.
 - The ROS 2 timing analyses the chain rules must agree with: Casini et al., ECRTS 2019 (response time of
   processing chains); Teper et al., RTSS 2022 (reaction time and data age); the multi-threaded executor
   analysis, arXiv 2408.08440; and the survey by Casini, Chen, Li et al., arXiv 2601.10722.
-- Self-suspension: Chen, Nelissen et al., "Many Suspensions, Many Problems", Real-Time Systems 55(1), 2019.
+- The TU Dortmund line on ROS 2 executors (Chen's group), the closest prior work to the level derivation and core
+  placement: Teper, Betz, Günzel et al., RTAS 2024 (end-to-end analysis and optimisation of multi-executor
+  systems; the baseline to evaluate placement against); Teper, Bell, Günzel, Gill and Chen, arXiv 2408.03696
+  (an events executor that behaves as classical fixed-priority periodic tasks); Bell, Teper, Günzel, Gill and
+  Chen, arXiv 2512.16926 (fixed-priority and EDF schedules for ROS 2 graphs on one processor; the starting point
+  for EDF levels). All target Linux executors, so their models carry over and their scheduling results need
+  adapting to a static RTOS executor.
+- Cause-effect chains: Günzel, Teper, Chen, von der Brüggen and Chen, ECRTS 2023 (maximum reaction time equals
+  maximum data age, so a chain has one end-to-end number); compositional analysis of unsynchronised distributed
+  chains and probabilistic reaction time, both ACM TECS 22(4), 2023; and the tutorial on end-to-end latency of
+  cause-effect chains by Günzel, Teper, von der Brüggen and Chen, 2024.
+- Self-suspension: Chen, Nelissen et al., "Many Suspensions, Many Problems", Real-Time Systems 55(1), 2019, which
+  documents that much of the published analysis of self-suspending tasks is flawed; a suspension analysis is
+  adopted only where that review confirms it, and suspension-oblivious analysis is the default.
 - The views: Cheddar (Singhoff et al.), MAST (Harbour et al.), SimSo (Chéramy et al.), SymTA/S, Inchron
   chronSUITE, Vector TA Tool Suite, Percepio Tracealyzer, Eclipse Trace Compass; network calculus tools RTC
   Toolbox and DiscoDNC; Eclipse APP4MC and its AMALTHEA model; the critical scaling factor, Lehoczky, Sha and
   Ding 1989.
 - RTEMS: MrsP (Burns and Wellings, "A Schedulability Compatible Multiprocessor Resource Sharing Protocol",
   ECRTS 2013) and its RTEMS implementation; Shi, Chen et al., "Supporting Multiprocessor Resource
-  Synchronization Protocols in RTEMS", arXiv 2104.06366; clustered scheduling and the rate monotonic manager
+  Synchronization Protocols in RTEMS", arXiv 2104.06366 (MPCP, DPCP and FMLP in RTEMS); the dependency graph
+  approach to multiprocessor synchronisation (Chen, von der Brüggen, Shi and Ueter, 2018), extended to periodic
+  tasks and nested resources by Shi et al. (RTCSA 2021), an alternative to MrsP for D13; clustered scheduling and the rate monotonic manager
   (RTEMS Classic API Guide); the RTEMS SMP qualification data package for ESA (rtems-qual.io.esa.int).
 - ESA's TASTE toolchain: AADL models, Ocarina code generation for RTEMS, and Cheddar and MAST schedulability
   analysis per modal configuration.
@@ -980,6 +995,8 @@ level, so the move is mechanical.
 
 ## Changelog
 
+- 2026-12-12: Design background gained the TU Dortmund work on ROS 2 executors, cause-effect chains and
+  multiprocessor locking, on the user's direction to check it for relevance.
 - 2026-12-11: drafted, from the user's direction of the same day. The user approved the direction the same day.
 - 2026-12-11: folded in the related work around RTEMS (D13 resources with protocols, D14 clusters, D15 the
   analysable profile, D16 modes, D17 specification items; decomposed and measured overheads in D9; counters and
