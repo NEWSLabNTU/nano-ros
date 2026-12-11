@@ -137,7 +137,7 @@ Notes:
   4. `AMENT_PREFIX_PATH`, in order;
   5. the interface packages nano-ros bundles.
 - **Every road gets it from that producer:**
-  - cargo, inside `nros sync` and `nros build`;
+  - cargo, inside `nros configure` and `nros build`;
   - cmake, through one CLI call at configure time, registered as a
     configure dependency so a moved underlay re-runs it;
   - west, through the Zephyr module's resolver.
