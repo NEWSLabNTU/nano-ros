@@ -288,6 +288,10 @@ def main():
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import lane_suspects
         print("\n".join(lane_suspects.suspects(args.workflow, done["databaseId"])))
+        # Issue #6418: a fix merged after the red's head is invisible to the
+        # suspects (green..red); name what merged since that touches the red.
+        print()
+        print("\n".join(lane_suspects.staleness(done["databaseId"])))
 
     print()
     standing = standing_reds(per_job_history)
