@@ -119,6 +119,11 @@ reason = "build plumbing, not a setting: whether the top-level project builds th
 
 [[exempt]]
 list = "cmake"
+name = "NROS_ZEPHYR_PROGRAM"
+reason = "build plumbing, not a setting: which of an owned entry's programs this sysbuild image builds, set by the module's sysbuild hook (#6000)"
+
+[[exempt]]
+list = "cmake"
 name = "NROS_CARGO_PROFILE"
 reason = "build plumbing, not a setting: the cargo profile the cmake road builds with"
 

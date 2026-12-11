@@ -869,6 +869,9 @@ Options:
       --probe <PROBE>
           The debug probe's serial number
 
+      --exec <NAME>
+          The program, when the image's owned entry builds several (one image each), as `nros run --exec` takes it. Omitted: the one the bringup's launch file names, or the entry's only program
+
       --runner <RUNNER>
           The flash method's own runner (`west flash --runner jlink`)
 
@@ -945,6 +948,9 @@ Options:
 
       --port <PORT>
           The board's serial device (else `NROS_PORT`, the bench file, or the one attached device matching the board)
+
+      --exec <NAME>
+          The program, when the image's owned entry builds several (one image each), as `nros run --exec` takes it. Omitted: the one the bringup's launch file names, or the entry's only program
 
       --baud <BAUD>
           The serial baud rate (else the board's)

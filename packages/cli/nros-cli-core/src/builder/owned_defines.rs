@@ -125,6 +125,11 @@ pub const OWNED: &[OwnedDefine] = &[
         "NROS_SHARED_IMAGE_CRATE_ROOT",
         "the shared image roots of the metadata probe",
     ),
+    // #6000.
+    exact(
+        "NROS_SYSBUILD_CARRIERS",
+        "the nano-ros variables a sysbuild build of several programs hands each image",
+    ),
     // RFC-0144 D3.
     exact(
         "NROS_SYSROOT",
@@ -135,6 +140,11 @@ pub const OWNED: &[OwnedDefine] = &[
         "the west configure's input digest",
     ),
     exact("NROS_WORKSPACE_ROOT", "the workspace root"),
+    // #6000.
+    exact(
+        "NROS_ZEPHYR_PROGRAMS",
+        "an owned entry's programs, one sysbuild image each",
+    ),
     exact("NROS_WS_PREAMBLE", "the workspace's cmake preamble"),
     exact(
         "ZEPHYR_EXTRA_MODULES",

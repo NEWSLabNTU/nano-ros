@@ -472,7 +472,7 @@ fn built_image(root: &Path, name: Option<&str>) -> Result<BuiltImage> {
             d.join(profile_dir)
         }
         BuildOutput::CMake { build_dir, .. } => build_dir.clone(),
-        BuildOutput::West { build_dir } => build_dir
+        BuildOutput::West { build_dir, .. } => build_dir
             .clone()
             .unwrap_or_else(|| elf.parent().unwrap_or(root).to_path_buf()),
     };
@@ -480,7 +480,9 @@ fn built_image(root: &Path, name: Option<&str>) -> Result<BuiltImage> {
     // cargo's target dir has none.
     let linked = match output {
         BuildOutput::CMake { .. } => Some(elf.clone()),
-        BuildOutput::West { build_dir: Some(d) } => Some(d.join("zephyr").join("zephyr.elf")),
+        BuildOutput::West {
+            build_dir: Some(d), ..
+        } => Some(d.join("zephyr").join("zephyr.elf")),
         _ => None,
     };
     Ok(BuiltImage {

@@ -9356,6 +9356,20 @@ west_board = "native_sim/native/64"
 west_nros_image = "demo_bringup:zephyr"
 output = "build.ninja"
 
+# #6000 -- an OWNED west entry that builds TWO programs: `nros build` makes it a
+# sysbuild build, one image per program (the module's sysbuild hook adds the
+# second). Configure-only is enough, because sysbuild configures every image:
+# tests/west_hand_written_entry.rs reads both images' caches and `.config`, and
+# asserts each got every nano-ros setting and its own program.
+[[compile_check_fixture]]
+id = "west_owned_entry_two_programs"
+builder = "west-configure"
+dir = "packages/testing/nros-tests/fixtures/owned_two_programs_zephyr"
+west_subdir = "src/two_prog"
+west_board = "native_sim/native/64"
+west_nros_image = "two_prog_bringup:zephyr_zenoh"
+output = "build.ninja"
+
 # Issue 2862 -- an OWNED C west entry with no model (no launch, no
 # `[[component]]` row), sized by the census of its own program, built by `nros
 # build talker_bringup:zephyr`. Two layouts: the bringup at src/<b> (flat; on

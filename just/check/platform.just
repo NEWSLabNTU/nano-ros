@@ -502,6 +502,15 @@ zephyr-checkout-guard:
 declared-platform:
     @bash scripts/check/check-declared-platform.sh
 
+# #6000 -- several programs from one Zephyr owned-entry package, one sysbuild
+# image each: the program selector, the module's sysbuild hook (a strict no-op
+# without a programs list) and the per-image carrier import (no leak between
+# images, no stale entry), under `cmake -P` with Zephyr's entry points stubbed.
+# guideline: none -- the rows of one cmake module's rules (#6000); no guideline states them
+[group("checks")]
+zephyr-programs:
+    @bash scripts/check/check-zephyr-programs.sh
+
 # The Zephyr patch sets against synthetic workspaces: a C-only one (no
 # zephyr-lang-rust) is set up with every Rust-module patch SAYING it skipped,
 # `zephyr/` stays a hard requirement, and a RELATIVE workspace argument keeps
