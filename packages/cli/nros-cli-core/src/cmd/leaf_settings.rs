@@ -287,9 +287,19 @@ fn leaf_image_from_decl(
         );
     };
     let platform = d.platform.kebab().to_string();
+    // #6204: a board whose image its CMake toolchain links has no cargo road,
+    // and a single-package cargo leaf is nothing but a cargo road. Refused
+    // here, naming the road that does reach the board's linker, rather than
+    // left to fail at rustc's link with no allocator or panic handler.
+    if cargo_leaf_refused(d, want) {
+        bail!(
+            "{}",
+            cargo_leaf_on_cmake_linked_board(decl.origin_path(), &board)
+        );
+    }
     // A board with no road is not a leaf image either, and the workspace road
     // is where its refusal gets reported with the image named.
-    if plan::driver_for_board(&platform, d.entry_kind, false) != Ok(want) {
+    if plan::driver_for_board(&platform, d.entry_kind, d.cmake_links_image(), false) != Ok(want) {
         return Ok(None);
     }
     let image_id = decl.image.clone().unwrap_or_else(|| board.clone());
@@ -319,6 +329,29 @@ fn leaf_image_from_decl(
         rx_cost: d.rx,
         decl,
     }))
+}
+
+/// Is the cargo leaf road refused for board `d`? Only when it is the cargo
+/// road being asked for and the board's CMake toolchain links its image.
+fn cargo_leaf_refused(
+    d: &crate::orchestration::board_descriptor::BoardDescriptor,
+    want: Driver,
+) -> bool {
+    want == Driver::Cargo && d.cmake_links_image()
+}
+
+/// Why a single-package cargo leaf cannot build for a board whose image its
+/// CMake toolchain links (`link_kind = "cmake"`), and what does.
+fn cargo_leaf_on_cmake_linked_board(origin: &Path, board: &str) -> String {
+    format!(
+        "{}: board `{board}` states `link_kind = \"cmake\"`: its image is linked by \
+         the board's CMake toolchain, never by rustc, so it has no cargo road, and a \
+         single-package cargo leaf builds only on the cargo road. Put the node in a \
+         workspace (`nros new <name> --board {board}`) and build it with `nros build`: \
+         the CMake road builds its Rust components into the image's Rust staticlib and \
+         the board's linker links the image.",
+        origin.display()
+    )
 }
 
 /// The command a user retypes, from the directory ABOVE the leaf (see the
@@ -1926,6 +1959,31 @@ fn states_its_own_build_flags(doc: &toml_edit::DocumentMut) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #6204 -- the cargo leaf road refuses a board whose image its CMake
+    /// toolchain links, naming the fact and the CMake road; the same leaf on a
+    /// board rustc links is not refused, and a CMake leaf never is.
+    #[test]
+    fn the_cargo_leaf_road_refuses_a_cmake_linked_board_naming_the_cmake_road() {
+        use crate::orchestration::board_descriptor::parse_one_for_test;
+        let board = |link_kind: &str| {
+            parse_one_for_test(&format!(
+                "[[board]]\nnames = [\"vendor-r5f\"]\nplatform = \"freertos\"\n\
+                 toolchain = \"stable\"\nentry_kind = \"board-run\"\n\
+                 board_crate = \"nros-board-vendor-r5f\"\nlink_kind = \"{link_kind}\"\n"
+            ))
+        };
+        let cmake = board("cmake");
+        assert!(cargo_leaf_refused(&cmake, Driver::Cargo));
+        assert!(!cargo_leaf_refused(&cmake, Driver::CMake));
+        assert!(!cargo_leaf_refused(&board("none"), Driver::Cargo));
+        let msg =
+            cargo_leaf_on_cmake_linked_board(Path::new("/w/talker/system.toml"), "vendor-r5f");
+        assert!(msg.contains("link_kind = \"cmake\""), "{msg}");
+        assert!(msg.contains("CMake road"), "{msg}");
+        assert!(msg.contains("nros new <name> --board vendor-r5f"), "{msg}");
+        assert!(!msg.contains("6204"), "no tracker id in user text: {msg}");
+    }
 
     #[test]
     fn a_workspace_member_leaf_resolves_packages_in_its_workspace() {

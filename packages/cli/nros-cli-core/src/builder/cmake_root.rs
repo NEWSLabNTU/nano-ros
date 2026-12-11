@@ -341,6 +341,32 @@ pub fn root_registered_packages(
     out
 }
 
+/// The generated entry's language for a root over `discovered`: C++ when a
+/// package needs a C++ entry, or when the bringup registers Rust nodes by
+/// derivation (`CARGO_NODES`). The `cpp` entry pack constructs Rust
+/// components and the `c` pack does not, so a Rust component declared only by
+/// its bringup's `[[component]]` row (no `[package.metadata.nros.node]`) needs
+/// C++ as much as one that carries the marker. One rule for both stage-4 sites.
+// #6204: the pure-Rust image on a `link_kind = "cmake"` board was handed the
+// `c` pack and refused.
+pub fn root_entry_lang(
+    discovered: &Discovered,
+    excluded: &BTreeSet<PathBuf>,
+    bringup_dir: &Path,
+) -> nros_lang::Language {
+    let cpp_package = discovered
+        .packages
+        .iter()
+        .any(|p| super::discover::needs_cpp_entry(&p.dir));
+    let rust_nodes =
+        root_cargo_nodes(discovered, excluded, bringup_dir).is_ok_and(|n| !n.is_empty());
+    if cpp_package || rust_nodes {
+        nros_lang::Language::Cpp
+    } else {
+        nros_lang::Language::C
+    }
+}
+
 /// The Rust node packages a root for the bringup at `bringup_dir` registers by
 /// derivation ([`CmakeRootSpec::cargo_nodes`]): the bringup's `[[component]]`
 /// rows over the workspace packages the root does not leave out.
@@ -511,7 +537,11 @@ pub fn render(
             if left_out.len() == 1 { "was" } else { "were" }
         ));
     }
-    if subdirs.is_empty() {
+    // #6204: a root with no subdir still has work when the bringup's Rust
+    // nodes register through `CARGO_NODES`. That is the pure-Rust image on a
+    // board whose CMake toolchain links it (`link_kind = "cmake"`), the only
+    // road that reaches such a board's linker.
+    if subdirs.is_empty() && spec.cargo_nodes.is_empty() {
         return Err(
             // History: phase-383 W3.
             "no cmake packages in this workspace — nothing for a cmake root to \
@@ -1898,6 +1928,39 @@ mod tests {
         let d = discovered(vec![pkg(root, "rust_pkg", false)]);
         let e = render(&d, &root.join("build/posix"), &spec(root)).expect_err("nothing to add");
         assert!(e.contains("cargo root"), "{e}");
+    }
+
+    /// #6204 — the same Rust-only workspace renders once its bringup registers
+    /// a Rust node: the pure-Rust image on a board whose CMake toolchain links
+    /// it (`link_kind = "cmake"`) registers its nodes through `CARGO_NODES`
+    /// and adds no subdir.
+    #[test]
+    fn a_rust_only_root_renders_when_it_registers_cargo_nodes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let d = discovered(vec![pkg(root, "rust_pkg", false)]);
+        let mut s = spec(root);
+        s.cargo_nodes = vec![super::super::cargo_node::CargoNodeRegistration {
+            package: "rust_pkg".into(),
+            dir: root.join("src/rust_pkg"),
+            name: "talker".into(),
+            class: "rust_pkg::Talker".into(),
+        }];
+        let body = render(&d, &root.join("build/posix"), &s).expect("renders");
+        let call = body
+            .split("nano_ros_workspace(")
+            .nth(1)
+            .expect("a nano_ros_workspace call");
+        assert!(call.contains("CARGO_NODES"), "{body}");
+        assert!(call.contains("src/rust_pkg"), "{body}");
+        let subdirs = call
+            .split("SUBDIRS")
+            .nth(1)
+            .unwrap()
+            .split(')')
+            .next()
+            .unwrap();
+        assert!(subdirs.trim().is_empty(), "no subdir to add: {body}");
     }
 
     #[test]

@@ -68,14 +68,17 @@ tools = ["arm-none-eabi-gcc"]
 # The same board, built the way TI's Processor SDK builds an R5F: every C
 # translation unit (nano-ros's, zenoh-pico, lwIP, the FreeRTOS kernel, this
 # package's) by TI Arm Clang, the Rust staticlib by rustc, the image linked by
-# TI's tiarmlnk with `config/fixture_r5f.cmd` (phase-575 W3). C and C++ images;
-# a Rust image's link is rustc's, which this board does not configure.
+# TI's tiarmlnk with `config/fixture_r5f.cmd` (phase-575 W3). `link_kind =
+# "cmake"` says rustc never links this board's image: a Rust image takes the
+# CMake road too, its components built into the image's Rust staticlib and the
+# image linked by tiarmlnk (#6204).
 #
 # TI Arm Clang is licence-gated (`[gated.ti-arm-clang]` in nano-ros's SDK
 # index): it is never fetched, `TI_ARM_CLANG_ROOT` names an install, and its
 # `bin/` must be on PATH for the cargo road's C builds below.
 [[board]]
 names = ["fixture-r5f-tiarmclang"]
+link_kind = "cmake"
 cmake_module = "fixture-r5f-tiarmclang"
 platform = "freertos"
 toolchain = "stable"

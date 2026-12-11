@@ -135,17 +135,26 @@ receive interrupt and no one-shot timer behind a wake object, so an executor on 
 it could not park, and nano-ros does not support a board where it cannot keep its \
 real-time wait promise. C or C++ on an ESP32 never had a road.";
 
-/// [`driver_for`], refined by the BOARD's entry shape.
+/// [`driver_for`], refined by the BOARD.
 ///
 /// Since the esp32 board retired (phase-521 W6) no board's entry shape moves
 /// the answer; the parameter stays so a future board can.
+///
+/// `cmake_links`: the board's image is linked by its CMake toolchain and never
+/// by rustc (a vendor linker such as TI's `tiarmlnk`). Every image on such a
+/// board takes the CMake road, a pure-Rust one included: its Rust components
+/// go into the image's Rust staticlib and the generated entry runs them, the
+/// same path a mixed workspace takes.
 pub fn driver_for_board(
     platform: &str,
     entry_kind: crate::orchestration::board_descriptor::EntryKind,
+    cmake_links: bool,
     has_non_rust: bool,
 ) -> Result<Driver, NoRoad> {
     let _ = entry_kind;
-    driver_for(platform, has_non_rust)
+    // #6204: the cargo road's final link is rustc's, which such a board does
+    // not configure; only the CMake road reaches its linker.
+    driver_for(platform, has_non_rust || cmake_links)
 }
 
 /// An image id qualified by its bringup, for messages and for `--image`.
@@ -681,10 +690,35 @@ mod tests {
         assert_eq!(driver_for("zephyr", false), Ok(Driver::West));
         use crate::orchestration::board_descriptor::EntryKind;
         assert_eq!(
-            driver_for_board("zephyr", EntryKind::ZephyrStaticlib, false),
+            driver_for_board("zephyr", EntryKind::ZephyrStaticlib, false, false),
             Ok(Driver::West)
         );
         assert!(!driver_for("zephyr", false).unwrap().needs_generated_root());
+    }
+
+    /// #6204 -- a board whose CMake toolchain links its image puts every image
+    /// on the CMake road, a pure-Rust one included; it moves no other answer.
+    #[test]
+    fn a_cmake_linked_board_puts_a_pure_rust_image_on_the_cmake_road() {
+        use crate::orchestration::board_descriptor::EntryKind;
+        let k = EntryKind::BoardRun;
+        assert_eq!(
+            driver_for_board("freertos", k, true, false),
+            Ok(Driver::CMake)
+        );
+        assert_eq!(
+            driver_for_board("freertos", k, true, true),
+            Ok(Driver::CMake)
+        );
+        assert_eq!(
+            driver_for_board("freertos", k, false, false),
+            Ok(Driver::Cargo)
+        );
+        assert_eq!(
+            driver_for_board("zephyr", EntryKind::ZephyrStaticlib, true, false),
+            Ok(Driver::West)
+        );
+        assert!(driver_for_board("esp32", k, true, false).is_err());
     }
 
     #[test]
@@ -698,7 +732,7 @@ mod tests {
             EntryKind::ZephyrStaticlib,
         ] {
             for has_non_rust in [false, true] {
-                let e = driver_for_board("esp32", entry_kind, has_non_rust)
+                let e = driver_for_board("esp32", entry_kind, false, has_non_rust)
                     .expect_err("an esp32 image has no road");
                 assert!(e.0.contains("real-time wait promise"), "{e}");
                 assert!(!e.0.contains("1525"), "no tracker id in user text: {e}");

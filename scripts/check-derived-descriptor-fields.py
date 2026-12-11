@@ -202,6 +202,13 @@ ENTRY_DERIVED = {
     "link_kind": entry_link_kind,
 }
 
+# Stated values that are board FACTS rather than restatements of a derivation,
+# per field. A value here may differ from the derived one; any other stated
+# value must still equal it (D1). `link_kind = "cmake"` (#6204): the board's
+# image is linked by its CMake toolchain (a vendor linker), never by rustc. No
+# platform derives it, because it is a property of the board's toolchain.
+KNOWN_OVERRIDES = {"link_kind": {"cmake"}}
+
 # ---------------------------------------------------------------------------
 # Families. A row says where the descriptors are, how to walk their entries,
 # and which fields in each entry are convention.
@@ -365,7 +372,7 @@ def scan(root):
                             "unavailable here — nothing can check it"
                         )
                         rows.append((key, stated, UNAVAILABLE, why))
-                    elif stated != derived:
+                    elif stated != derived and stated not in KNOWN_OVERRIDES.get(field, ()):
                         why = (
                             f"states {stated!r} but convention derives "
                             f"{derived!r}"
@@ -542,6 +549,27 @@ def self_test(quiet=False):
         keys = {k for k, *_ in rows}
         assert f"{multi}@board[1].board_crate" in keys, keys
         assert f"{multi}@board[0].board_crate" not in keys, keys
+
+        # A known override is a board fact, not drift: `link_kind = "cmake"`
+        # on a freertos board (whose derived value is `none`) is accepted,
+        # while a mismatch that is not an override still fails D1.
+        vendor = _board_pkg(
+            td, "nros-board-vendor",
+            '[[board]]\nboard_crate = "nros-board-vendor"\nplatform = "freertos"\n'
+            'link_kind = "cmake"\n',
+            announce=("vendor",), cargo_name="nros-board-vendor",
+        )
+        rows, _c, _n = scan(td)
+        assert f"{vendor}@board[0].link_kind" not in {k for k, *_ in rows}, rows
+        (Path(td) / vendor).write_text(
+            '[[board]]\nboard_crate = "nros-board-vendor"\nplatform = "freertos"\n'
+            'link_kind = "nuttx-staging"\n'
+        )
+        rows, _c, _n = scan(td)
+        assert f"{vendor}@board[0].link_kind" in {k for k, *_ in rows}, rows
+        (Path(td) / vendor).write_text(
+            '[[board]]\nboard_crate = "nros-board-vendor"\nplatform = "freertos"\n'
+        )
 
         # D3 — the ratchet, in both directions.
         rows, _c, _n = scan(td)

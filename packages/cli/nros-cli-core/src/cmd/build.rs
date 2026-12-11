@@ -1062,6 +1062,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 (plan::driver_for_board(
                     d.platform.kebab(),
                     d.entry_kind,
+                    d.cmake_links_image(),
                     image_has_non_rust(img, bd),
                 ) == Ok(Driver::CMake))
                 .then(|| cmake_coordinate(d.platform.kebab(), img, b, id, bd))
@@ -1079,9 +1080,13 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
         .filter_map(|(b, bd, id, img)| {
             let d = crate::orchestration::image::resolve_image_board(&catalog, &id, &img).ok()?;
             let platform = d.platform.kebab().to_string();
-            let driver =
-                plan::driver_for_board(&platform, d.entry_kind, image_has_non_rust(&img, &bd))
-                    .ok()?;
+            let driver = plan::driver_for_board(
+                &platform,
+                d.entry_kind,
+                d.cmake_links_image(),
+                image_has_non_rust(&img, &bd),
+            )
+            .ok()?;
             Some((
                 plan::qualified(&b, &id),
                 generated_outputs(&root, base_paths, &id, &img, &platform, driver, &b, &bd),
@@ -1292,6 +1297,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
             plan::driver_for_board(
                 &platform,
                 descriptor.entry_kind,
+                descriptor.cmake_links_image(),
                 image_has_non_rust(&image, &bringup_dir),
             )
             .map_err(|e| eyre::eyre!("`{qual}` cannot be built: {e}")),
@@ -1697,15 +1703,11 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                         &bringup_dir,
                     );
                     // The root's language, by the rule stage 4 writes it with.
-                    let lang = if found
-                        .packages
-                        .iter()
-                        .any(|p| crate::builder::discover::needs_cpp_entry(&p.dir))
-                    {
-                        nros_lang::Language::Cpp
-                    } else {
-                        nros_lang::Language::C
-                    };
+                    let lang = crate::builder::cmake_root::root_entry_lang(
+                        &found,
+                        &excluded,
+                        &bringup_dir,
+                    );
                     let composed = resolve_coordinate(
                         &root,
                         base_paths,
@@ -2423,10 +2425,11 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // SCOPE differs and stays here: this root serves the whole
                 // workspace, a west application only the node packages one
                 // image's launch file names.
-                let has_cpp = found
-                    .packages
-                    .iter()
-                    .any(|p| crate::builder::discover::needs_cpp_entry(&p.dir));
+                let entry_lang = crate::builder::cmake_root::root_entry_lang(
+                    &found,
+                    &cmake_excluded(),
+                    &bringup_dir,
+                );
                 let cmake_entries = coordinate_members(&bringup, &coord)
                     .into_iter()
                     .filter_map(|(_, bd, id, img)| {
@@ -2462,11 +2465,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                                 .collect(),
                             // The workspace's own language: the generated TU has
                             // to compile against what it links.
-                            lang: if has_cpp {
-                                nros_lang::Language::Cpp
-                            } else {
-                                nros_lang::Language::C
-                            },
+                            lang: entry_lang,
                             // The SAME candidate search the Rust entry uses:
                             // DEPLOY is what the macro looks up, and an image is
                             // not always named after a board.
@@ -4396,7 +4395,13 @@ fn plan_single_package_cmake(
     let link_arms = check_leaf_link_arms(descriptor, &board, &decl, &nros_root)
         .map_err(|e| eyre::eyre!("`{board}` cannot be built: {e}"));
     let platform = descriptor.platform.kebab().to_string();
-    if plan::driver_for_board(&platform, descriptor.entry_kind, true) != Ok(Driver::CMake) {
+    if plan::driver_for_board(
+        &platform,
+        descriptor.entry_kind,
+        descriptor.cmake_links_image(),
+        true,
+    ) != Ok(Driver::CMake)
+    {
         // Not this road's image, so not this road's verdicts: the road that
         // takes it reports them.
         return Ok(None);
@@ -6565,7 +6570,7 @@ fn generate_entry(
     // caller's `image_has_non_rust`, passed rather than re-derived: it reads the
     // discovered package set, which this function does not hold, and a second
     // derivation of "which language is this image" is exactly the drift class
-    // that made `has_cpp` answer for the workspace when the question was about
+    // that made ~~`has_cpp`~~ answer for the workspace when the question was about
     // the image.
     has_non_rust: bool,
     // Issue 2350 -- the front door's answer for a stale model.
@@ -11867,7 +11872,13 @@ fn entry_dirs_where(
         // cannot be built at all, and `plan_builds` says so with the reason.
         // Silently excluding it here would strip that message one stage early.
         if let DeployResolution::Board(d) = catalog.resolve_deploy(&deploy)
-            && plan::driver_for_board(d.platform.kebab(), d.entry_kind, false).is_ok_and(&want)
+            && plan::driver_for_board(
+                d.platform.kebab(),
+                d.entry_kind,
+                d.cmake_links_image(),
+                false,
+            )
+            .is_ok_and(&want)
         {
             out.insert(pkg.dir.clone());
         }
@@ -16547,7 +16558,8 @@ mod per_image_configure_tests {
             return Ok(None);
         };
         let platform = d.platform.kebab();
-        let driver = plan::driver_for_board(platform, d.entry_kind, non_rust);
+        let driver =
+            plan::driver_for_board(platform, d.entry_kind, d.cmake_links_image(), non_rust);
         Ok(driver
             .ok()
             .and_then(|dr| cmake_build_dir_for(dr, platform, &img, &b, &id, &bd)))

@@ -229,7 +229,9 @@ r5f-hard-float-abi:
 # package's own FIXTURE_R5F_SDK_ROOT, runs `nros build` in each example, and
 # requires every ELF to say `Tag_ABI_VFP_args: VFP registers` and
 # `Tag_FP_arch: VFPv3-D16`. Its selftest hands the same check a softfp object
-# and requires a refusal. ~2 min warm: three cross builds.
+# and requires a refusal. Then states `link_kind = "cmake"` on a copy of the
+# board and requires the Rust example to come out of the CMake road (#6204).
+# ~3 min warm: four cross builds.
 [metadata("tier", "build")]
 [group('needs:cli')]
 [group('needs:arm-gcc')]
