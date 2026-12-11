@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 5
+reason = "#6379: the running-list records are linked and unlinked by a guard (RunningLink) whose Drop unlinks, so an unwind or early return cannot leave a dangling entry. The link and the unlink moved into the guard (raw-place writes, under the lock); the window and user-code sites take and release it; three tests drive panics and an early return through raw executor pointers."
+
+[[change]]
+crate = "nros-node"
+kind = "fn"
+from = 290
+delta = 1
+reason = "#6379: the running-list records are linked and unlinked by a guard (RunningLink) whose Drop unlinks, so an unwind or early return cannot leave a dangling entry. The link and the unlink moved into the guard (raw-place writes, under the lock); the window and user-code sites take and release it; three tests drive panics and an early return through raw executor pointers."

@@ -4932,7 +4932,7 @@ impl<'s> Executor<'s> {
     /// Whether the calling thread is inside user code
     /// this executor runs: a callback in an open window, or a parameter,
     /// lifecycle or component-tick callback a pass runs holding the lock
-    /// ([`Self::enter_user_code`]). Per thread, so a thread in no callback is
+    /// ([`Self::mark_user_code`]). Per thread, so a thread in no callback is
     /// never told it is in one, which the executor-wide `in_dispatch` flag of a
     /// C or C++ header cannot say. `false` with no thread identity, where no
     /// record is ever linked; a caller then falls back to that flag, which is
@@ -4970,79 +4970,44 @@ impl<'s> Executor<'s> {
     /// lifecycle transitions, component ticks. `rec` names no slot
     /// ([`super::exec_lock::NOT_A_SLOT`]), so [`Self::running_elsewhere`]
     /// never matches it; only [`Self::calling_thread_in_user_code`] reads it.
-    /// Links nothing without thread identity. Pair with
-    /// [`Self::leave_user_code`].
+    /// Links nothing without thread identity.
+    ///
+    /// #6379 -- the mark is a [`RunningLink`], so it is unlinked however the
+    /// region ends: an early return, or a panic unwinding out of the user
+    /// code, never leaves the list pointing into a dead frame.
     ///
     /// # Safety
-    /// `this` is the live executor, its lock held by the calling thread; `rec`
-    /// stays alive and unmoved until `leave_user_code` unlinks it.
-    unsafe fn enter_user_code(this: *mut Self, rec: &mut super::exec_lock::Running) -> bool {
+    /// `this` is the live executor, its lock held by the calling thread for
+    /// the guard's whole life (it unlinks under that lock when it drops).
+    pub(super) unsafe fn mark_user_code<'r>(
+        this: *mut Self,
+        rec: &'r mut super::exec_lock::Running,
+    ) -> Option<RunningLink<'r, 's>> {
         // SAFETY: the caller's contract; read raw.
         let lock = unsafe { core::ptr::read(core::ptr::addr_of!((*this).exec_lock)) };
-        let Some(me) = lock.and_then(|l| l.current_thread()) else {
-            return false;
-        };
+        let me = lock.and_then(|l| l.current_thread())?;
         rec.slot = super::exec_lock::NOT_A_SLOT;
         rec.thread = me;
-        rec.next = core::ptr::null_mut();
-        // SAFETY: the caller's contract; the list is touched under the lock.
-        unsafe {
-            rec.next = core::ptr::read(core::ptr::addr_of!((*this).running));
-            core::ptr::write(core::ptr::addr_of_mut!((*this).running), rec);
-        }
-        true
-    }
-
-    /// #5771 -- unlink a record [`Self::enter_user_code`] linked (`linked`
-    /// is what it returned).
-    ///
-    /// # Safety
-    /// As [`Self::enter_user_code`].
-    unsafe fn leave_user_code(this: *mut Self, rec: &mut super::exec_lock::Running, linked: bool) {
-        if !linked {
-            return;
-        }
-        let rec: *mut super::exec_lock::Running = rec;
-        // SAFETY: the caller's contract; every linked record is alive.
-        unsafe {
-            let mut at: *mut *mut super::exec_lock::Running =
-                core::ptr::addr_of_mut!((*this).running);
-            while !(*at).is_null() {
-                if *at == rec {
-                    *at = (*rec).next;
-                    return;
-                }
-                at = &mut (**at).next;
-            }
-        }
-    }
-
-    /// phase-509 P9b item 2 -- link `rec` into the open windows.
-    ///
-    /// # Safety
-    /// `rec` stays alive and unmoved until [`Self::unlink_running`] removes
-    /// it, under the lock.
-    unsafe fn link_running(&mut self, rec: *mut super::exec_lock::Running) {
         // SAFETY: the caller's contract.
-        unsafe { (*rec).next = self.running };
-        self.running = rec;
+        Some(unsafe { RunningLink::link(this, rec) })
     }
 
-    /// phase-509 P9b item 2 -- unlink `rec`, linked by
-    /// [`Self::link_running`].
-    fn unlink_running(&mut self, rec: *mut super::exec_lock::Running) {
-        let mut at: *mut *mut super::exec_lock::Running = &mut self.running;
-        // SAFETY: every linked record is alive (`link_running`'s contract),
-        // and the list is touched only under the lock.
-        unsafe {
-            while !(*at).is_null() {
-                if *at == rec {
-                    *at = (*rec).next;
-                    return;
-                }
-                at = &mut (**at).next;
-            }
-        }
+    /// phase-509 P9b item 2 -- link `rec` into the open windows, as the
+    /// record of the callback this thread is about to run in one.
+    ///
+    /// #6379 -- returned as a [`RunningLink`], declared BEFORE the window it
+    /// marks: locals drop in reverse order, so on any exit the window drops
+    /// first, taking the lock back, and the record is unlinked under it.
+    ///
+    /// # Safety
+    /// As [`Self::mark_user_code`]; and the guard is dropped only while the
+    /// lock is held (after the window it marks has closed).
+    pub(super) unsafe fn link_window<'r>(
+        this: *mut Self,
+        rec: &'r mut super::exec_lock::Running,
+    ) -> RunningLink<'r, 's> {
+        // SAFETY: the caller's contract.
+        unsafe { RunningLink::link(this, rec) }
     }
 
     /// phase-509 P9b item 2 -- the dispatch level of `slot`'s occupant: its
@@ -13903,12 +13868,13 @@ impl<'s> Executor<'s> {
                         thread: window_thread,
                         next: core::ptr::null_mut(),
                     };
-                    let window = window_lock.map(|l| {
-                        // SAFETY: `rec` outlives the window and is unlinked
-                        // under the lock right after it.
-                        unsafe { s.link_running(&mut rec) };
-                        super::exec_lock::Window::open(l)
-                    });
+                    // #6379 -- the record's link before the window, so on any
+                    // exit (an unwind out of the callback too) the window
+                    // closes first and the link drops under the lock.
+                    // SAFETY: the pass holds the lock; `s` is not used again
+                    // until it is derived afresh below.
+                    let link = window_lock.map(|_| unsafe { Self::link_window(this, &mut rec) });
+                    let window = window_lock.map(super::exec_lock::Window::open);
                     // phase-463 W7 -- the host profile times this sweep too:
                     // it is the path every timer of a node that also
                     // subscribes takes (see above), so missing it measured
@@ -13931,8 +13897,9 @@ impl<'s> Executor<'s> {
                     // Read before the lock is taken back, so a wait for it
                     // is not counted as the callback's latency.
                     let swept_end_us = start_us.and(lat_clock).map(|c| c());
-                    let windowed = window.is_some();
                     drop(window);
+                    // The lock (if any) is held again: unlink.
+                    drop(link);
                     // RFC-0108 D9 (issue 2675) -- derived again after EVERY
                     // callback, windowed or not: the callback may have called
                     // back into the executor from its own handle, which a
@@ -13941,9 +13908,6 @@ impl<'s> Executor<'s> {
                     // borrowed from the executor before the callback is used
                     // after it.
                     s = unsafe { &mut *this };
-                    if windowed {
-                        s.unlink_running(&mut rec);
-                    }
                     if let (Some(end_us), Some(t0)) = (swept_end_us, start_us) {
                         let elapsed_us = end_us.saturating_sub(t0).min(u32::MAX as u64) as u32;
                         attribute_latency(mon_table, true, &counts_before, elapsed_us);
@@ -13985,8 +13949,10 @@ impl<'s> Executor<'s> {
             // the lock held and no window, so mark this thread as in user
             // code: an in-callback refusal asked from inside one must hold on
             // the band road too, where no `in_dispatch` flag is set.
-            // SAFETY: the pass holds the lock; `user_rec` outlives the mark.
-            let user_linked = unsafe { Self::enter_user_code(&mut *s as *mut Self, &mut user_rec) };
+            // #6379 -- a guard: unlinked on every exit, an unwind too.
+            // SAFETY: the pass holds the lock across the region; `user_rec`
+            // outlives the mark.
+            let user_mark = unsafe { Self::mark_user_code(&mut *s as *mut Self, &mut user_rec) };
 
             // Parameter services live outside the arena and must be processed
             // regardless of trigger state, otherwise ROS 2 param queries time out.
@@ -14036,7 +14002,10 @@ impl<'s> Executor<'s> {
                 let _ = unsafe { lc.state.process(&s.session, s.domain_id) };
             }
             // SAFETY: as at the mark.
-            unsafe { Self::leave_user_code(&mut *s as *mut Self, &mut user_rec, user_linked) };
+            if let Some(m) = user_mark {
+                // SAFETY: the lock is held; a pointer fresh from `s`.
+                unsafe { m.release_via(&mut *s as *mut Self) };
+            }
 
             // phase-474 I7 -- an idle spin is the natural slot for the queued
             // reports.
@@ -14603,24 +14572,20 @@ impl<'s> Executor<'s> {
                     thread: window_thread,
                     next: core::ptr::null_mut(),
                 };
-                let window = window_lock.map(|l| {
-                    // SAFETY: `rec` outlives the window and is unlinked under
-                    // the lock right after it.
-                    unsafe { s.link_running(&mut rec) };
-                    super::exec_lock::Window::open(l)
-                });
+                // #6379 -- link, then window; see the timer sweep above.
+                // SAFETY: the pass holds the lock; `s` is not used again
+                // until it is derived afresh below.
+                let link = window_lock.map(|_| unsafe { Self::link_window(this, &mut rec) });
+                let window = window_lock.map(super::exec_lock::Window::open);
                 dispatch_one(&meta, i, arena_ptr, delta_us, &mut result);
                 let end_us = start_us.map(|_| read_us());
-                let windowed = window.is_some();
                 drop(window);
+                drop(link);
                 // RFC-0108 D9 (issue 2675) -- derived again after EVERY
                 // callback, windowed or not (see the timer sweep above).
                 // SAFETY: the lock (if any) is held again; nothing borrowed
                 // from the executor before the callback is used after it.
                 s = unsafe { &mut *this };
-                if windowed {
-                    s.unlink_running(&mut rec);
-                }
                 let elapsed_us: Option<u32> = start_us
                     .zip(end_us)
                     .map(|(t0, t1)| t1.saturating_sub(t0))
@@ -14715,8 +14680,10 @@ impl<'s> Executor<'s> {
         // the lock held and no window, so mark this thread as in user
         // code: an in-callback refusal asked from inside one must hold on
         // the band road too, where no `in_dispatch` flag is set.
-        // SAFETY: the pass holds the lock; `user_rec` outlives the mark.
-        let user_linked = unsafe { Self::enter_user_code(&mut *s as *mut Self, &mut user_rec) };
+        // #6379 -- a guard: unlinked on every exit, an unwind too.
+        // SAFETY: the pass holds the lock across the region; `user_rec`
+        // outlives the mark.
+        let user_mark = unsafe { Self::mark_user_code(&mut *s as *mut Self, &mut user_rec) };
 
         // Process parameter services (outside the arena)
         #[cfg(feature = "param-store")]
@@ -14759,7 +14726,10 @@ impl<'s> Executor<'s> {
             }
         }
         // SAFETY: as at the mark.
-        unsafe { Self::leave_user_code(&mut *s as *mut Self, &mut user_rec, user_linked) };
+        if let Some(m) = user_mark {
+            // SAFETY: the lock is held; a pointer fresh from `s`.
+            unsafe { m.release_via(&mut *s as *mut Self) };
+        }
 
         // Phase 258 (Track 2, 2a) — executor-owned component tick pass.
         // Mirrors `ExecutorNodeRuntime::run_ticks`: after the transport +
@@ -14811,7 +14781,7 @@ impl<'s> Executor<'s> {
             // expects (enrolled via `enroll_component`); `exec_ctx` is a live
             // `*mut Executor`.
             // #5771 -- a tick is user code the pass runs holding the lock;
-            // mark this thread as in it (see `enter_user_code`).
+            // mark this thread as in it (see `mark_user_code`).
             let mut user_rec = super::exec_lock::Running {
                 slot: super::exec_lock::NOT_A_SLOT,
                 thread: 0,
@@ -14819,10 +14789,11 @@ impl<'s> Executor<'s> {
             };
             // SAFETY: the pass holds the lock; `user_rec` outlives the mark,
             // and `s` is not used again before it is re-derived.
-            let user_linked = unsafe { Self::enter_user_code(this, &mut user_rec) };
+            let user_mark = unsafe { Self::mark_user_code(this, &mut user_rec) };
             unsafe { (slot.tick)(slot.state, exec_ctx) };
-            // SAFETY: as at the mark.
-            unsafe { Self::leave_user_code(this, &mut user_rec, user_linked) };
+            // The lock is held throughout a tick: unlink (on an unwind out
+            // of the tick, the guard's drop does it).
+            drop(user_mark);
         }
     }
 
@@ -19649,6 +19620,83 @@ pub(crate) enum PassMode<'w> {
     Shared,
     /// A band worker's pass ([`Executor::spin_band_once`]).
     Band(&'w mut super::scheduler::BandWorker),
+}
+
+/// #6379 -- a record linked into an executor's `running` list
+/// (`exec_lock::Running`): a callback's window, or user code a pass runs
+/// holding the lock. The record lives in the pass's frame, so it must leave
+/// the list before that frame ends, on EVERY exit. Unlinking by hand after
+/// the user code returned missed two: a panic unwinding out of a callback
+/// (a host build with `panic = unwind`) and any early return a later edit
+/// puts between the two calls. Either left the list pointing into a dead
+/// frame, which the next `running_elsewhere` or
+/// `calling_thread_in_user_code` read.
+///
+/// Dropping it unlinks the record. The lock must be held then: on the
+/// normal path the pass drops it explicitly (after taking the lock back),
+/// and on an unwind the window, declared after it, drops first and takes
+/// the lock back.
+pub(crate) struct RunningLink<'r, 's> {
+    exec: *mut Executor<'s>,
+    rec: *mut super::exec_lock::Running,
+    _rec: core::marker::PhantomData<&'r mut super::exec_lock::Running>,
+}
+
+impl<'r, 's> RunningLink<'r, 's> {
+    /// Link `rec` at the head of `exec`'s list.
+    ///
+    /// # Safety
+    /// `exec` is the live executor, its lock held by the calling thread now
+    /// and whenever the guard drops.
+    unsafe fn link(exec: *mut Executor<'s>, rec: &'r mut super::exec_lock::Running) -> Self {
+        let rec: *mut super::exec_lock::Running = rec;
+        // SAFETY: the caller's contract; the list is touched only under the
+        // lock, and read and written through raw places (a pass up the
+        // stack may hold a reference to the executor).
+        unsafe {
+            (*rec).next = core::ptr::read(core::ptr::addr_of!((*exec).running));
+            core::ptr::write(core::ptr::addr_of_mut!((*exec).running), rec);
+        }
+        Self {
+            exec,
+            rec,
+            _rec: core::marker::PhantomData,
+        }
+    }
+}
+
+impl<'s> RunningLink<'_, 's> {
+    /// Unlink now, through `exec`, a pointer the caller derived just before
+    /// this call. A region that keeps using its own reference to the executor
+    /// between the mark and the unmark releases through a pointer fresh from
+    /// that reference, so the write does not go through one the reference
+    /// has since outlived; the stored pointer serves only an exit that skips
+    /// this call (an unwind, an early return).
+    ///
+    /// # Safety
+    /// `exec` points at the same live executor, its lock held.
+    unsafe fn release_via(mut self, exec: *mut Executor<'s>) {
+        self.exec = exec;
+    }
+}
+
+impl Drop for RunningLink<'_, '_> {
+    fn drop(&mut self) {
+        // SAFETY: `link`'s contract: the executor is live and its lock held;
+        // every linked record is alive (each is unlinked by its own guard
+        // before its frame ends).
+        unsafe {
+            let mut at: *mut *mut super::exec_lock::Running =
+                core::ptr::addr_of_mut!((*self.exec).running);
+            while !(*at).is_null() {
+                if *at == self.rec {
+                    *at = (*self.rec).next;
+                    return;
+                }
+                at = core::ptr::addr_of_mut!((**at).next);
+            }
+        }
+    }
 }
 
 impl<'s> Drop for Executor<'s> {
