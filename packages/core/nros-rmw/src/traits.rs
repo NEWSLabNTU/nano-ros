@@ -54,6 +54,20 @@ pub struct TopicInfo<'a> {
     /// writer as usual, which `publish_on_demand`'s default body publishes
     /// through. Ignored by subscriptions.
     pub on_demand: bool,
+    /// Did the RUNTIME create this endpoint for its own use, rather than the
+    /// application asking for it? Set only by the runtime's own creation
+    /// sites: the parameter services, `/parameter_events`, `/rosout`, the
+    /// lifecycle services and `~/transition_event`, and the endpoints an
+    /// action server or client is built from. It says who made the endpoint,
+    /// never what it is called: an application endpoint that happens to share
+    /// one of those names stays `false`.
+    ///
+    /// Transports ignore it. The metadata recorder reads it, so a build-time
+    /// check of the code against a contract can tell the runtime's endpoints
+    /// from the application's. It does not cross the C ABI as a field; the
+    /// cffi session and adapter carry it between them (see
+    /// `nros-rmw-cffi`'s `runtime_creator`).
+    pub runtime_created: bool,
 }
 
 impl<'a> TopicInfo<'a> {
@@ -70,6 +84,7 @@ impl<'a> TopicInfo<'a> {
             arrival_rate_mhz: 0,
             tx_express: false,
             on_demand: false,
+            runtime_created: false,
         }
     }
 
@@ -108,6 +123,13 @@ impl<'a> TopicInfo<'a> {
         self
     }
 
+    /// Mark the endpoint as created by the runtime for its own use: see
+    /// [`Self::runtime_created`].
+    pub const fn with_runtime_created(mut self, runtime_created: bool) -> Self {
+        self.runtime_created = runtime_created;
+        self
+    }
+
     /// Set the node name for liveliness token generation
     pub const fn with_node_name(mut self, node_name: &'a str) -> Self {
         self.node_name = Some(node_name);
@@ -138,6 +160,10 @@ pub struct ServiceInfo<'a> {
     /// Node namespace for liveliness token generation (default: "/").
     /// In ROS 2, "/" is the root namespace and the standard default.
     pub namespace: &'a str,
+    /// Did the RUNTIME create this endpoint for its own use? The service
+    /// twin of [`TopicInfo::runtime_created`], with the same rule: who made
+    /// it, never what it is called.
+    pub runtime_created: bool,
 }
 
 /// The REP-2011 hash each of an action's five endpoints is keyed
@@ -276,6 +302,7 @@ impl<'a> ServiceInfo<'a> {
             domain_id: 0,
             node_name: None,
             namespace: "/",
+            runtime_created: false,
         }
     }
 
@@ -294,6 +321,13 @@ impl<'a> ServiceInfo<'a> {
     /// Set the node namespace for liveliness token generation
     pub const fn with_namespace(mut self, namespace: &'a str) -> Self {
         self.namespace = namespace;
+        self
+    }
+
+    /// Mark the endpoint as created by the runtime for its own use: see
+    /// [`Self::runtime_created`].
+    pub const fn with_runtime_created(mut self, runtime_created: bool) -> Self {
+        self.runtime_created = runtime_created;
         self
     }
 }

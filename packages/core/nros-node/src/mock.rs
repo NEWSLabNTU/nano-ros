@@ -749,6 +749,10 @@ pub struct MockSession {
     /// `executor_stays_small_enough_to_construct_on_a_stack`.
     #[allow(clippy::type_complexity)]
     pub(crate) created_on: RefCell<std::vec::Vec<(std::string::String, std::string::String)>>,
+    /// The names of the entities this session was told the RUNTIME created
+    /// (`TopicInfo::runtime_created` / `ServiceInfo::runtime_created`), in
+    /// order. Heap-held for the reason `created_on` is.
+    pub(crate) runtime_created: RefCell<std::vec::Vec<std::string::String>>,
     /// Issue 2920 -- the policies this session reports it honours. Every one
     /// by default (`None`, see `supported_qos_policies`); a test that is
     /// ABOUT a backend's mask narrows it with
@@ -762,6 +766,18 @@ impl MockSession {
         self.created_on
             .borrow_mut()
             .push((name.into(), node_name.unwrap_or("").into()));
+    }
+
+    /// Remember `name` when the executor said the runtime created it.
+    fn record_creator(&self, name: &str, runtime_created: bool) {
+        if runtime_created {
+            self.runtime_created.borrow_mut().push(name.into());
+        }
+    }
+
+    /// Was the entity named `name` created with the runtime-created mark?
+    pub fn created_by_runtime(&self, name: &str) -> bool {
+        self.runtime_created.borrow().iter().any(|n| n == name)
     }
 
     /// The node the entity named `name` was created under (`""` = none), if
@@ -812,6 +828,7 @@ impl MockSession {
             subscribers_dispatch_in_place: false,
             created: RefCell::new(heapless::Vec::new()),
             created_on: RefCell::new(std::vec::Vec::new()),
+            runtime_created: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
         }
@@ -850,6 +867,7 @@ impl MockSession {
             subscribers_dispatch_in_place: false,
             created: RefCell::new(heapless::Vec::new()),
             created_on: RefCell::new(std::vec::Vec::new()),
+            runtime_created: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
         }
@@ -895,6 +913,7 @@ impl MockSession {
             subscribers_dispatch_in_place: false,
             created: RefCell::new(heapless::Vec::new()),
             created_on: RefCell::new(std::vec::Vec::new()),
+            runtime_created: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
         }
@@ -918,6 +937,7 @@ impl MockSession {
             subscribers_dispatch_in_place: false,
             created: RefCell::new(heapless::Vec::new()),
             created_on: RefCell::new(std::vec::Vec::new()),
+            runtime_created: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
         }
@@ -1011,6 +1031,7 @@ impl Session for MockSession {
     ) -> Result<MockPublisher, TransportError> {
         self.record_created(topic.name, topic.type_hash, qos);
         self.record_node(topic.name, topic.node_name);
+        self.record_creator(topic.name, topic.runtime_created);
         Ok(MockPublisher::new_named(topic.name))
     }
 
@@ -1024,6 +1045,7 @@ impl Session for MockSession {
         }
         self.record_created(topic.name, topic.type_hash, qos);
         self.record_node(topic.name, topic.node_name);
+        self.record_creator(topic.name, topic.runtime_created);
         let sub = MockSubscriber::new_named(topic.name);
         if let Some(f) = self.endpoint_fault {
             sub.track_live(f.live);
@@ -1045,6 +1067,7 @@ impl Session for MockSession {
         }
         self.record_created(service.name, service.type_hash, qos);
         self.record_node(service.name, service.node_name);
+        self.record_creator(service.name, service.runtime_created);
         Ok(MockServiceServer::new_named(service.name))
     }
 
@@ -1058,6 +1081,7 @@ impl Session for MockSession {
         }
         self.record_created(service.name, service.type_hash, qos);
         self.record_node(service.name, service.node_name);
+        self.record_creator(service.name, service.runtime_created);
         let client = MockServiceClient::new_named(service.name);
         if let Some(f) = self.endpoint_fault {
             client.track_live(f.live);

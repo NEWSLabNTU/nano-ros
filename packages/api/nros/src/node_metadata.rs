@@ -82,13 +82,26 @@ use alloc::{format, string::String as StdString, vec::Vec as StdVec};
 ///   nobody watched**: a consumer may read an empty `parameters` list as "this
 ///   node declares none" only beside `true`.
 ///
+/// Version 8 is additive again:
+///
+/// * a `publishers[]`, `subscribers[]`, `services[]`, `service_clients[]` or
+///   `action_clients[]` row may carry `"creator": "runtime"` -- the RUNTIME
+///   created that endpoint for its own use (parameter services,
+///   `/parameter_events`, `/rosout`, lifecycle services and
+///   `~/transition_event`, an action's internal endpoints)
+///   ([`EntityMetadata::runtime_created`]). Absent means the application
+///   created it. The version moves although no existing key changed because a
+///   v7 sidecar cannot say who created a row, so a consumer that exempts the
+///   runtime's endpoints must not read one as "every row is the
+///   application's": an older census is stale, and is taken again.
+///
 /// Serialised in exactly one place (this module), as the census layer rule
 /// requires: the adapters that feed the recorder contain no JSON.
 ///
 /// A key or version change re-blesses the golden sidecar the CLI parses
 /// strictly: see `the_golden_probe_sidecar_is_what_the_recorder_writes`.
 // Issue 2689.
-pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 7;
+pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 8;
 
 /// The BUFFERED registration row a subscription claimed, as the
 /// registration funnel observed it.
@@ -577,6 +590,17 @@ pub struct EntityMetadata {
     /// (`rmw_type_registry::subscription_rx_hint`). `None` for an unbounded
     /// type and for every other entity kind: "stated nothing", never zero.
     pub rx_bound: Option<usize>,
+    /// The RUNTIME created this endpoint for its own use -- a parameter
+    /// service, `/parameter_events`, `/rosout`, a lifecycle service or
+    /// `~/transition_event`, or one of the endpoints an action is built
+    /// from -- rather than the application. Recorded from what the RMW seam
+    /// was told at creation, never inferred from the name: an application
+    /// endpoint on one of those names stays `false`.
+    ///
+    /// Emitted as `"creator": "runtime"` on an endpoint row, and omitted when
+    /// `false`. A build-time check of the code against its contract exempts a
+    /// runtime endpoint from "the contract does not declare it".
+    pub runtime_created: bool,
     pub source: SourceLocationMetadata,
 }
 
@@ -1614,6 +1638,7 @@ pub fn entity_metadata(spec: EntityMetadataSpec<'_>) -> Result<EntityMetadata, N
         in_place_capable: None,
         buffered_row: None,
         rx_bound: None,
+        runtime_created: false,
         source: SourceLocationMetadata::empty(),
     })
 }
@@ -1635,6 +1660,7 @@ fn write_publisher_json(
     write_interface(out, entity.type_name, "message")?;
     out.write_char(',')?;
     write_qos(out, entity.qos)?;
+    write_creator(out, entity)?;
     write!(out, "}}")
 }
 
@@ -1680,6 +1706,7 @@ fn write_subscriber_json(
     if let Some(row) = entity.buffered_row {
         write!(out, ",\"buffered\":\"{}\"", row.as_str())?;
     }
+    write_creator(out, entity)?;
     write!(out, "}}")
 }
 
@@ -1744,6 +1771,7 @@ fn write_service_json(
     if let Some(callback_slot) = entity.callback_slot {
         write!(out, ",\"callback_slot\":{}", callback_slot.index())?;
     }
+    write_creator(out, entity)?;
     write!(out, "}}")
 }
 
@@ -1776,6 +1804,7 @@ fn write_client_json(
     out.write_char(',')?;
     // phase-463 W1 (schema v2) -- every endpoint kind carries its QoS.
     write_qos(out, entity.qos)?;
+    write_creator(out, entity)?;
     write!(out, "}}")
 }
 
@@ -1922,6 +1951,18 @@ fn write_parameter_default(
         | Some(ParameterDefault::StringArray)
         | None => write!(out, "[]"),
     }
+}
+
+/// `,"creator":"runtime"` on an endpoint the RUNTIME created for its own use
+/// ([`EntityMetadata::runtime_created`]); nothing on the application's, so a
+/// sidecar with no runtime endpoint is byte-identical to one written before
+/// the key existed.
+#[cfg(feature = "alloc")]
+fn write_creator(out: &mut impl core::fmt::Write, entity: &EntityMetadata) -> core::fmt::Result {
+    if entity.runtime_created {
+        write!(out, ",\"creator\":\"runtime\"")?;
+    }
+    Ok(())
 }
 
 #[cfg(feature = "alloc")]
@@ -2750,7 +2791,7 @@ mod tests {
     fn the_golden_probe_sidecar_is_what_the_recorder_writes() {
         extern crate std;
 
-        let mut recorder = MetadataRecorder::<2, 12, 2>::new();
+        let mut recorder = MetadataRecorder::<2, 14, 2>::new();
         recorder
             .push_node(NodeId::new("node_planner"), "planner", "/demo", 0)
             .unwrap();
@@ -2899,6 +2940,27 @@ mod tests {
         recorder.observe_descriptor_text(true, 7);
         // v7 (issue 2964): the probe watched every declaration route.
         recorder.arm_parameter_declarations();
+
+        // v8: endpoints the runtime created for its own use carry
+        // `"creator": "runtime"`; the application's above carry nothing.
+        let mut rosout = entity_metadata(spec(
+            "pub_rosout",
+            EntityKind::Publisher,
+            "/rosout",
+            "rcl_interfaces::msg::dds_::Log_",
+        ))
+        .unwrap();
+        rosout.runtime_created = true;
+        recorder.push_entity(rosout).unwrap();
+        let mut get_params = entity_metadata(spec(
+            "srv_get_parameters",
+            EntityKind::ServiceServer,
+            "/demo/planner/get_parameters",
+            "rcl_interfaces::srv::dds_::GetParameters_",
+        ))
+        .unwrap();
+        get_params.runtime_created = true;
+        recorder.push_entity(get_params).unwrap();
 
         let json = recorder
             .to_source_metadata_json(

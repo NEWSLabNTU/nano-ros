@@ -23653,3 +23653,141 @@ fn a_typed_action_client_failing_at_any_endpoint_drops_the_earlier_ones_and_give
         );
     }
 }
+
+/// The runtime marks the endpoints it creates for its own use as
+/// runtime-created, so the metadata recorder (and the build-time contract
+/// check behind it) can tell them from the application's. The mark follows
+/// who created the endpoint, never its name: an application endpoint on a
+/// runtime endpoint's name is not marked.
+mod runtime_created_endpoints {
+    use super::*;
+
+    #[cfg(feature = "param-services")]
+    #[test]
+    fn parameter_services_and_events_are_runtime_created() {
+        // No node declared: the six services and `/parameter_events` are
+        // served under the executor's own identity.
+        let mut executor = executor_with_clock(MockSession::new());
+        executor.set_node_identity("bare", "/");
+        executor.register_parameter_services().expect("register");
+        let _ = executor.spin_once(core::time::Duration::from_millis(0));
+        let session = executor.session();
+        for name in [
+            "/bare/get_parameters",
+            "/bare/set_parameters",
+            "/parameter_events",
+        ] {
+            assert!(
+                session.created_by_runtime(name),
+                "{name} is the runtime's: {:?}",
+                session.runtime_created.borrow()
+            );
+        }
+
+        // A declared node: `/parameter_events` goes through the node's
+        // publisher path, and is still the runtime's.
+        let mut executor = executor_with_clock(MockSession::new());
+        executor.set_node_identity("nros_app", "/");
+        executor.node_builder("talker").build().expect("node");
+        executor.register_parameter_services().expect("register");
+        let _ = executor.spin_once(core::time::Duration::from_millis(0));
+        let session = executor.session();
+        for name in ["/talker/get_parameters", "/parameter_events"] {
+            assert!(
+                session.created_by_runtime(name),
+                "{name} is the runtime's: {:?}",
+                session.runtime_created.borrow()
+            );
+        }
+    }
+
+    #[cfg(feature = "lifecycle-services")]
+    #[test]
+    fn lifecycle_services_and_transition_event_are_runtime_created() {
+        let mut executor = executor_with_clock(MockSession::new());
+        let node = executor.node_builder("managed").build().expect("node");
+        executor
+            .register_lifecycle_services_on(node)
+            .expect("register");
+        let session = executor.session();
+        for name in [
+            "/managed/change_state",
+            "/managed/get_state",
+            "/managed/transition_event",
+        ] {
+            assert!(
+                session.created_by_runtime(name),
+                "{name} is the runtime's: {:?}",
+                session.runtime_created.borrow()
+            );
+        }
+    }
+
+    #[cfg(feature = "rosout")]
+    #[test]
+    fn the_rosout_writer_is_runtime_created() {
+        let mut executor = executor_with_clock(MockSession::new());
+        let _ = executor.node_builder("logger").build().expect("node");
+        let _ = executor.spin_once(core::time::Duration::from_millis(0));
+        assert!(executor.session().created_by_runtime("/rosout"));
+    }
+
+    #[test]
+    fn an_actions_endpoints_are_runtime_created() {
+        use super::super::action::RawActionServerSpec;
+        let mut executor = executor_with_clock(MockSession::new());
+        executor.set_node_identity("nros_app", "/");
+        executor
+            .register_action_server_raw(RawActionServerSpec {
+                node_id: None,
+                action_name: "/act",
+                type_name: "test_msgs/action/Fibonacci",
+                type_hash: "ACTION",
+                hashes: nros_rmw::ActionEndpointHashes::uniform("H"),
+                qos: nros_rmw::QoSProfile::services_default(),
+                goal_callback: accept_and_record_context,
+                cancel_callback: refuse_every_cancel,
+                accepted_callback: None,
+                context: core::ptr::null_mut(),
+            })
+            .expect("register");
+        let session = executor.session();
+        for endpoint in [
+            "send_goal",
+            "cancel_goal",
+            "get_result",
+            "feedback",
+            "status",
+        ] {
+            let name = alloc::format!("/act/_action/{endpoint}");
+            assert!(
+                session.created_by_runtime(&name),
+                "{name} is the runtime's: {:?}",
+                session.runtime_created.borrow()
+            );
+        }
+    }
+
+    #[test]
+    fn an_application_endpoint_on_a_runtime_name_is_not_runtime_created() {
+        let mut executor = executor_with_clock(MockSession::new());
+        {
+            let mut node = executor.create_node("app").expect("node");
+            let _p = node
+                .create_publisher::<TestMsg>("/rosout")
+                .expect("publisher");
+            node.create_service::<TestService, _>("/app/get_parameters", |_r| TestServiceReply {
+                sum: 0,
+            })
+            .expect("service");
+        }
+        let session = executor.session();
+        assert!(session.created_node("/rosout").is_some(), "created");
+        assert!(session.created_node("/app/get_parameters").is_some());
+        assert!(
+            session.runtime_created.borrow().is_empty(),
+            "the application's endpoints are not the runtime's, whatever their names: {:?}",
+            session.runtime_created.borrow()
+        );
+    }
+}
