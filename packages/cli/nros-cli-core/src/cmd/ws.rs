@@ -1461,8 +1461,19 @@ pub fn source_roots(workspace: &Path, base_paths: &[PathBuf]) -> Result<provider
     } else {
         Vec::new()
     };
-    provider_scan::source_roots(workspace, &package_paths, base_paths)
-        .map_err(|e| eyre::eyre!("{e}"))
+    let roots = provider_scan::source_roots(workspace, &package_paths, base_paths)
+        .map_err(|e| eyre::eyre!("{e}"))?;
+    // #6346 — a root outside the workspace is not under the configure stamp's
+    // walk, so what is discovered there is recorded as a search (a no-op
+    // outside a configure).
+    let ws = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    for root in roots.paths() {
+        let abs = std::fs::canonicalize(&root).unwrap_or(root);
+        if !abs.starts_with(&ws) {
+            crate::configure_stamp::record_search(&abs, crate::configure_stamp::Search::Packages);
+        }
+    }
+    Ok(roots)
 }
 
 /// The directories a lookup of the workspace's OWN packages walks: the
