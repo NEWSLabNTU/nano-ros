@@ -8,8 +8,9 @@ every session. Design rationale lives in RFCs, operational detail in `AGENTS.md`
 **Docs convention — three numbered series, do not mix them:**
 - **Design decision** → an RFC in [`docs/design/`](docs/design/README.md) (`NNNN-slug.md`,
   living docs; `Draft`→`Stable`→`Superseded`). Whole-system view = `ARCHITECTURE.md`.
-- **Planned / in-flight work** → a phase doc in [`docs/roadmap/`](docs/roadmap/) (work items +
-  acceptance; names the RFC it implements; completed → `archived/`).
+- **Planned / in-flight work** → a GitHub `C-tracking` issue titled by the RFC, whose sub-issues
+  are the work items, each with its own acceptance; the RFC names it in `tracked-by: ["#N"]`.
+  `docs/roadmap/` phase docs are frozen history: no new phase docs or phase numbers.
 - **Known bug / limitation / tech-debt** → a GitHub issue (`gh issue create`, with `A-`/`C-`/`P-` labels); `docs/issues/` is frozen history from before the migration
   (`NNNN-slug.md` + frontmatter; `status: open`→`resolved`/`wontfix`; resolved → `archived/`).
   Issues cross-link the RFCs/phases that inform or close them.
@@ -34,7 +35,7 @@ pointer here — never grow CLAUDE.md with design/impl detail.**
 | C/C++ integration shape | AGENTS.md “C/C++ Integration” + RFC-0018/0019 + [docs/reference/c-api-cmake.md](docs/reference/c-api-cmake.md) |
 | User-facing workflow | [book/src/](book/src/) (`just book`). **Before writing or revising a page, read [writing-the-book.md](book-internals/src/orientation/writing-the-book.md)**: the charter checklist, word budgets, code-block rules (Terminal/Output/file/diff/tree fences, no sed/heredoc/`--expect` in Tutorial), page templates |
 | Contributor narrative (how the tree is built, tested, generated) | [book-internals/src/](book-internals/src/) — nano-ros Internals, RFC-0123; which book a page belongs in is `book/page-map.toml`, moved with `scripts/book-move.py` |
-| Phase history / current work items | [docs/roadmap/](docs/roadmap/) (active) + `archived/` |
+| Phase history / current work items | current work: GitHub tracking issues and their sub-issues (the "nano-ros work" board); history: [docs/roadmap/](docs/roadmap/) + `archived/`, frozen |
 | What do I type? | `just` with no args — the ~8 verbs, grouped by when you need them (phase-399). The 207 gates live in `just/check.just` behind `mod check`, so the verb is `just check <name>` and the recipe carries no `check-` prefix: `just check fast`, `just check leaf-lockfiles`. The old flat spelling is gone, with no forwarders. `just --list` is still everything |
 | How an image actually gets BUILT — the three roads, and what carries a knob to the compiler on each | [book-internals/src/pipeline/canonical-build-path.md](book-internals/src/pipeline/canonical-build-path.md) — the map six RFCs each own a slice of. **Every NUMBER is a command, never a table**: `python3 scripts/nros-build-wiring.py`. Three roads, three DIFFERENT carriers, and each carrier produced its own delivery defect (cargo 0491, cmake 0460, west 0460, plus NuttX's committed-snapshot header 1115) — so the question to ask of new wiring is never "is the value right" but **which roads carry it, and how would I know if one did not**. **There were FOUR until 2026-09-28, and the empty carrier cell is what ended the fourth**: `idf.py` was chosen for an esp32 board with a cross-language graph and carried NOTHING — no ESP-IDF component to build (phase-468 W2 deleted it), no project emitted, no knob delivered, no `nros setup` entry — so RFC-0065 D3 deleted it and that combination now REFUSES, naming issue 1525, rather than answering with cmake, a road equally absent. The rule that decided it: **passive accommodation stays, active routing goes** — the `IDF_TARGET` branch in `nros-platform-freertos` is free and correct when reached, and sits on `platform = "freertos"` (⇒ `CMake`), so it could never meet the driver anyway. Gate: `check-build-wiring-roads` (a `Driver` variant with no carrier in the map, both directions) |
 | Where a build finds a source tree, toolchain or artifact | `nros locate <name> --why` — ONE ladder (arg > env > project `[sources]` > local-edit > store > checkout), RFC-0103 D3; per-road front ends in [canonical-build-path.md](book-internals/src/pipeline/canonical-build-path.md) "Where a resource comes from". Never join a tree, tool or artifact path by hand — `check-host-tool-path-literals`, `check-qemu-one-ladder` and `check-artifact-path-literals` refuse it (issues 1850–1852) |
@@ -199,7 +200,7 @@ Each rule lives in its guideline (`docs/guidelines/`, RFC-0147); the line here i
 - [GL-0084](docs/guidelines/0084-reserve-numbers-with-new-recipes.md) numbers are reserved only with the `*-new` recipes
 - [GL-0089](docs/guidelines/0089-log-background-runs-to-files.md) write a background run's full log to a file
 
-- File issues with `gh issue create` (GitHub numbers them; never write a `docs/issues/` file) and reserve phase numbers with `just phase-new <slug>`; a doc joining an existing phase reuses its number. Take work with `/claim <session name>` on the issue, and close it with `closes #N` in the PR.
+- File issues with `gh issue create` (GitHub numbers them; never write a `docs/issues/` file). A design's work is a `C-tracking` issue with sub-issues, named in the RFC's `tracked-by:`; no phase docs or phase numbers. Take work with `/claim <session name>` on the issue, and close it with `closes #N` in the PR.
 
 ### Rust and C
 
