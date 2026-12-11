@@ -299,16 +299,25 @@ every iteration, so neither may change under it:
    1. Run `runner-drain.sh` without `--wait`. It deletes the IDLE runner's
       registration. A busy runner is left alone: run the script again once
       its job ends.
-   2. Watch the loop's log (`journalctl --user -u <unit> -f`) for
-      `container exited <rc> (failure 1 of …)`. The old loop then sleeps
-      15 s before registering a new runner.
-   3. Within those 15 s, stop the loop. No job can be running, because the
-      registration is gone. Where it is a user unit (host 241):
-      `systemctl --user stop <unit>`. Where it is a bare process (host 118):
-      `kill -TERM <pid>` on the loop's own pid, found by its
+   2. Watch the loop's log (`journalctl --user -u <unit> -f`, or the bare
+      process's log file) for either line:
+      - `job N finished; sweeping`. **This is the one seen in practice**
+        (measured on host 118, 2026-12-11): deleting an idle registration
+        makes the ephemeral container exit with status 0, so the old loop
+        treats it as a finished job and runs its sweep. The sweep takes
+        about 40 to 60 s on 118, and no runner is registered during it.
+      - `container exited <rc> (failure 1 of …)`, if the container exits
+        non-zero instead. The old loop then sleeps 15 s before registering
+        a new runner.
+   3. During that window (the sweep, or the 15 s), stop the loop. No job can
+      be running, because the registration is gone. Where it is a user unit
+      (host 241): `systemctl --user stop <unit>`. Where it is a bare process
+      (host 118): `kill -TERM <pid>` on the loop's own pid, found by its
       `NROS_RUNNER_NAME` in `/proc/<pid>/environ`, never by pattern. The loop
-      traps TERM and exits cleanly. If you miss the window, the old loop
-      registers a fresh, idle runner; go back to step 1.
+      traps TERM, and the trap runs once the foreground sweep returns, before
+      the next registration; it logs `stopping after N job(s)`. If you miss
+      the window, the old loop registers a fresh, idle runner; go back to
+      step 1.
    4. Delete the drain file the old loop never read; the script printed its
       path. Otherwise the new loop stops as soon as it starts.
    5. Continue with step 4 below. From then on, `--wait` is the whole
