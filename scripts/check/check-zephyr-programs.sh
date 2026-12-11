@@ -44,6 +44,10 @@ function(zephyr_get var)
         set(${var} "${SB_${STUB_IMAGE}_${var}}" PARENT_SCOPE)
     elseif(STUB_MAIN AND DEFINED SB_${var})
         set(${var} "${SB_${var}}" PARENT_SCOPE)
+    elseif(DEFINED CACHE{${var}})
+        # As Zephyr's does, the lookup falls back to the image's OWN cache,
+        # which a reused build dir carries over from the last configure.
+        set(${var} "$CACHE{${var}}" PARENT_SCOPE)
     endif()
 endfunction()
 macro(want _what _got _expected)
@@ -168,6 +172,60 @@ rows() {
         nros_sysbuild_import_carriers()
         get_cmake_property(after CACHE_VARIABLES)
         want("cache entries" "${after}" "${before}")' "$m"
+    row "reuse: an emptied list unsets what the last configure wrote" accept '
+        set(APP_DIR /app)
+        set(NROS_ZEPHYR_PROGRAMS "a;b")
+        set(NROS_SYSBUILD_CARRIERS NROS_X)
+        set(NROS_X x)
+        nros_sysbuild_add_programs(pkg)
+        set(NROS_ZEPHYR_PROGRAMS "")
+        set(STUB_NO_IMAGES TRUE)
+        nros_sysbuild_add_programs(pkg)
+        foreach(n pkg_NROS_ZEPHYR_PROGRAM b_NROS_ZEPHYR_PROGRAM b_NROS_X b_NROS_SYSBUILD_CARRIERS _NROS_SYSBUILD_WRITTEN)
+            if(DEFINED CACHE{${n}})
+                message(FATAL_ERROR "`${n}` outlived the configure that wrote it")
+            endif()
+        endforeach()' "$m"
+    row "reuse: a shrunk list unsets the dropped image" accept '
+        set(APP_DIR /app)
+        set(NROS_ZEPHYR_PROGRAMS "a;b;c")
+        set(NROS_SYSBUILD_CARRIERS NROS_X)
+        set(NROS_X x)
+        nros_sysbuild_add_programs(pkg)
+        set(NROS_ZEPHYR_PROGRAMS "a;b")
+        nros_sysbuild_add_programs(pkg)
+        want("b program" "$CACHE{b_NROS_ZEPHYR_PROGRAM}" b)
+        if(DEFINED CACHE{c_NROS_ZEPHYR_PROGRAM} OR DEFINED CACHE{c_NROS_X})
+            message(FATAL_ERROR "the dropped image kept its entries")
+        endif()' "$m"
+    row "reuse: a dropped carrier and an emptied one, then no program" accept '
+        set(SYSBUILD TRUE)
+        set(STUB_IMAGE b)
+        set(SB_b_NROS_ZEPHYR_PROGRAM b)
+        set(SB_b_NROS_SYSBUILD_CARRIERS "NROS_KEPT;NROS_DROPPED;NROS_EMPTIED")
+        set(SB_b_NROS_KEPT k)
+        set(SB_b_NROS_DROPPED old)
+        set(SB_b_NROS_EMPTIED filled)
+        nros_sysbuild_import_carriers()
+        want("first run" "$CACHE{NROS_EMPTIED}" filled)
+        # Second configure of the same image: one carrier dropped from the
+        # list, one passed empty (an empty value reaches no image).
+        set(SB_b_NROS_SYSBUILD_CARRIERS "NROS_KEPT;NROS_EMPTIED")
+        unset(SB_b_NROS_EMPTIED)
+        nros_sysbuild_import_carriers()
+        want("kept" "$CACHE{NROS_KEPT}" k)
+        want("emptied" "$CACHE{NROS_EMPTIED}" "")
+        if(DEFINED CACHE{NROS_DROPPED})
+            message(FATAL_ERROR "a carrier dropped from the list kept its old value")
+        endif()
+        # Third: no program named at all.
+        unset(SB_b_NROS_ZEPHYR_PROGRAM)
+        nros_sysbuild_import_carriers()
+        foreach(n NROS_ZEPHYR_PROGRAM NROS_KEPT NROS_EMPTIED _NROS_SYSBUILD_IMPORTED)
+            if(DEFINED CACHE{${n}})
+                message(FATAL_ERROR "`${n}` outlived a configure that names no program")
+            endif()
+        endforeach()' "$m"
     row "import: outside sysbuild, nothing" accept '
         set(STUB_IMAGE b)
         set(SB_b_NROS_ZEPHYR_PROGRAM b)
@@ -209,4 +267,4 @@ if [ "$fail" -ne 0 ]; then
     echo "check-zephyr-programs: FAIL" >&2
     exit 1
 fi
-echo "check-zephyr-programs: OK (12 rows over NanoRosZephyrPrograms.cmake)"
+echo "check-zephyr-programs: OK (15 rows over NanoRosZephyrPrograms.cmake)"

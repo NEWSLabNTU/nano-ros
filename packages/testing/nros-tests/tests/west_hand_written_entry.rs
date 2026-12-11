@@ -259,3 +259,76 @@ fn both_images_of_a_two_program_entry_get_every_setting() -> nros_tests::TestRes
     );
     Ok(())
 }
+
+/// #6000 -- the same two-program entry configured AGAIN in its sysbuild build
+/// dir (`west_owned_entry_two_programs_reconfigured`). Every value the module
+/// writes is a FORCE'd cache entry, and a reused dir keeps both the sysbuild
+/// cache and each image's, so a carrier dropped from the list, a carrier
+/// passed empty and a programs list that emptied must each leave nothing old
+/// behind. A fresh dir cannot show any of these.
+#[test]
+fn a_reconfigured_two_program_entry_keeps_no_stale_setting() -> nros_tests::TestResult<()> {
+    let row = "west_owned_entry_two_programs_reconfigured";
+    let stamp = nros_tests::fixtures::require_compile_check(row)?;
+    let dir = stamp.parent().expect("the row dir");
+    let images = [("two_prog", "prog_small"), ("prog_large", "prog_large")];
+
+    // a: two probe carriers added; both images hold them.
+    for (image, program) in images {
+        let cache = read(&dir.join("a").join(format!("{image}.CMakeCache.txt")));
+        assert_eq!(
+            cache_value(&cache, "NROS_ZEPHYR_PROGRAM").as_deref(),
+            Some(program)
+        );
+        assert_eq!(
+            cache_value(&cache, "NROS_TEST_DROPPED").as_deref(),
+            Some("old"),
+            "{image}"
+        );
+        assert_eq!(
+            cache_value(&cache, "NROS_TEST_EMPTIED").as_deref(),
+            Some("filled"),
+            "{image}"
+        );
+    }
+    // b: one dropped from the list, one passed empty.
+    for (image, program) in images {
+        let cache = read(&dir.join("b").join(format!("{image}.CMakeCache.txt")));
+        assert_eq!(
+            cache_value(&cache, "NROS_ZEPHYR_PROGRAM").as_deref(),
+            Some(program)
+        );
+        assert_eq!(
+            cache_value(&cache, "NROS_TEST_DROPPED"),
+            None,
+            "image `{image}` kept a carrier the reconfigure dropped from the list"
+        );
+        assert_eq!(
+            cache_value(&cache, "NROS_TEST_EMPTIED").as_deref(),
+            Some(""),
+            "image `{image}` kept the old value of a carrier the reconfigure passed empty"
+        );
+    }
+    // c: no programs. No program may survive, in sysbuild's cache or the
+    // default image's, or the default image would build one and skip the rest.
+    let sysbuild = read(&dir.join("c/sysbuild.CMakeCache.txt"));
+    let stale: Vec<&str> = sysbuild
+        .lines()
+        .filter(|l| {
+            l.split(':')
+                .next()
+                .is_some_and(|k| k.ends_with("_NROS_ZEPHYR_PROGRAM"))
+        })
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "the sysbuild cache kept a program: {stale:?}"
+    );
+    let default = read(&dir.join("c/two_prog.CMakeCache.txt"));
+    assert_eq!(
+        cache_value(&default, "NROS_ZEPHYR_PROGRAM"),
+        None,
+        "the default image kept its program after a configure that names none"
+    );
+    Ok(())
+}
