@@ -2642,6 +2642,14 @@ pub const CLOCK_NONE_PREFIX: &str = "nros: no wall-clock source answered (";
 /// the FreeRTOS port's boot point in `nros-platform-freertos`).
 pub const CLOCK_RESOLUTION_TOOK_PREFIX: &str = "nros: clock resolution took ";
 
+/// A Zephyr image's line for each of its first SNTP answers: the guest time
+/// the whole query took, the server and guest clocks the offset was taken
+/// from, and how far it moved the installed offset.
+pub const SNTP_ANSWER_PREFIX: &str = "nros: SNTP answer ";
+
+/// The marker on the answer that installed the first offset.
+pub const SNTP_FIRST_INSTALL: &str = "(first install)";
+
 /// The milliseconds a [`CLOCK_RESOLUTION_TOOK_PREFIX`] line reports, or `None`
 /// when the output holds no such line.
 pub fn clock_resolution_ms(output: &str) -> Option<u64> {
