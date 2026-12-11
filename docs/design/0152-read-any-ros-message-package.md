@@ -260,7 +260,8 @@ Notes:
 |---|---|---|
 | W1: interface list from the declaration (D1) | #6332 | Q1 |
 | W2: one search list to every road (D2) | #6333 | |
-| W3: dependency-driven generation set (D3) | #6334 | W2 |
+| W3: dependency-driven generation set (D3) | #6206 | W2 |
+| COLCON_IGNORE in the cmake scans and the search-path index (D2, Q3) | #6207 | W2 |
 | W4: `.idl`-only packages (D4) | #6335 | |
 | W5: one error for an unreadable package (D6) | #6336 | W2 |
 | W6: the corpus, against ROS (D5) | #6337 | W1, W4 |
