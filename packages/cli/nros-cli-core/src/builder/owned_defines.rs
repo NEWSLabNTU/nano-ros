@@ -82,6 +82,11 @@ pub const OWNED: &[OwnedDefine] = &[
     exact("NROS_BRINGUP_DIR", "the bringup this image is built from"),
     exact("NROS_CARGO_PROFILE", "the image's profile"),
     exact("NROS_CONFIGURED_IMAGE", "which image this configure builds"),
+    // #6351.
+    exact(
+        "NROS_DECLARED_PLATFORM",
+        "the platform the image's board declares, checked against the configure's",
+    ),
     // Issue 2702.
     exact(
         "NROS_FEATURE_IMAGE",
