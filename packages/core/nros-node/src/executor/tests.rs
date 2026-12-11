@@ -19558,6 +19558,129 @@ mod p9b_windows {
         );
     }
 
+    fn running_is_empty(exec: *mut Executor<'static>) -> bool {
+        // SAFETY: the test's own executor, no pass running.
+        unsafe { (*exec).running.is_null() }
+    }
+
+    /// #6379 -- a callback that panics out of its window leaves no record
+    /// in the executor's `running` list: the window closes first (taking
+    /// the lock back), then the record's link unlinks. Unlinked by hand,
+    /// the unwind skipped it and the list pointed into the dead frame.
+    #[test]
+    fn a_callback_panic_leaves_no_running_record() {
+        let mut executor = executor_with_clock(MockSession::new());
+        install_lock(&mut executor);
+        ranked_timer(&mut executor, "boom", 0, |_| panic!("a callback panics"));
+        let shared = Shared(&mut executor);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            for _ in 0..50 {
+                shared.spin_shared();
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }));
+        assert!(
+            unwound.is_err(),
+            "the timer ran and its panic reached the test"
+        );
+        assert!(
+            running_is_empty(shared.ptr()),
+            "a record outlived the window it marked"
+        );
+    }
+
+    #[cfg(feature = "param-services")]
+    fn panicking_on_set(
+        _node: nros_params::NodeKey,
+        _name: &str,
+        _old: Option<&nros_params::ParameterValue>,
+        _new: Option<&nros_params::ParameterValue>,
+        _ctx: nros_params::OnSetContext,
+    ) -> bool {
+        panic!("an on-set callback panics");
+    }
+
+    /// #6379 -- the same for user code a pass runs holding the lock: a
+    /// parameter on-set callback that panics leaves no user-code mark
+    /// behind. (A component tick cannot be the case: it is an `extern "C"`
+    /// function, so a panic in it aborts rather than unwinds.)
+    #[cfg(feature = "param-services")]
+    #[test]
+    fn an_on_set_panic_leaves_no_user_code_mark() {
+        let mut executor = executor_with_clock(MockSession::new());
+        install_lock(&mut executor);
+        executor.node_builder("tuned").build().expect("a node");
+        assert!(executor.declare_parameter("gain", nros_params::ParameterValue::Integer(1)));
+        executor
+            .add_on_set_parameters_callback(panicking_on_set, nros_params::OnSetContext::new(0))
+            .expect("an on-set slot");
+        executor
+            .register_parameter_services()
+            .expect("the six parameter services");
+        let shared = Shared(&mut executor);
+        {
+            // SAFETY: no pass is running; the executor is this test's.
+            let s = unsafe { &*shared.ptr() };
+            let set = &s.params.as_deref().expect("a parameter store").services[0];
+            crate::parameter_services::queue_set_integer(set, "gain", 2);
+        }
+        let unwound =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| shared.spin_shared()));
+        assert!(
+            unwound.is_err(),
+            "the on-set callback ran and its panic reached the test"
+        );
+        assert!(
+            running_is_empty(shared.ptr()),
+            "a user-code mark outlived its region"
+        );
+    }
+
+    /// #6379 -- an early return between the mark and the end of the region
+    /// unlinks too: the guard, not a call after the user code, owns it.
+    #[test]
+    fn an_early_return_unlinks_both_kinds_of_record() {
+        let mut executor = executor_with_clock(MockSession::new());
+        install_lock(&mut executor);
+        let exec: *mut Executor<'static> = &mut executor;
+        fn region(exec: *mut Executor<'static>, bail: bool) -> Option<()> {
+            let _lock = unsafe { crate::executor::exec_lock::ExecGuard::acquire(exec) };
+            let mut window_rec = crate::executor::exec_lock::Running {
+                slot: 0,
+                thread: 0,
+                next: core::ptr::null_mut(),
+            };
+            let mut user_rec = crate::executor::exec_lock::Running {
+                slot: 0,
+                thread: 0,
+                next: core::ptr::null_mut(),
+            };
+            // SAFETY: the lock is held for the whole region.
+            let _window = unsafe { Executor::link_window(exec, &mut window_rec) };
+            // SAFETY: as above.
+            let _mark = unsafe { Executor::mark_user_code(exec, &mut user_rec) };
+            assert!(_mark.is_some(), "the lock carries thread identity");
+            assert!(!running_is_empty(exec), "both records are linked");
+            // SAFETY: the lock is held.
+            assert!(unsafe { Executor::calling_thread_in_user_code(exec) });
+            if bail {
+                return None;
+            }
+            Some(())
+        }
+        assert_eq!(region(exec, true), None);
+        assert!(
+            running_is_empty(exec),
+            "an early return left a record linked"
+        );
+        assert_eq!(region(exec, false), Some(()));
+        assert!(
+            running_is_empty(exec),
+            "the normal path left a record linked"
+        );
+    }
+
     /// Issue 2020, test 1 -- on an executor whose levels own their slots
     /// (a level runner), a component ticks on the pass of the level that
     /// registered it: a band pass ticks only its level's, the executor's own
