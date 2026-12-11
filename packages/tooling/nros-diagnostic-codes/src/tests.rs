@@ -411,3 +411,64 @@ fn a_secondary_location_renders_as_a_note_with_its_own_span_block() {
     assert!(text.starts_with(want), "{text}");
     assert!(!text.contains("fix: nros fix"), "{text}");
 }
+
+// RFC-0151 D4 (#6326): the level resolver's precedence.
+mod lint_levels {
+    use crate::{Entry, Level, Lint, level};
+
+    const fn entry(lint: Option<Lint>) -> Entry {
+        Entry {
+            number: 9999,
+            code: "NROS-9999",
+            name: "Example",
+            title: "t",
+            surfaces: &[],
+            remedy: "r",
+            explanation: "",
+            retired: None,
+            lint,
+        }
+    }
+    const WARN: Entry = entry(Some(Lint {
+        name: "rt-example",
+        default: Level::Warn,
+    }));
+
+    #[test]
+    fn a_lint_is_warn_on_a_plain_image_and_deny_on_a_safety_image() {
+        assert_eq!(level(&WARN, &[], &[]), Level::Warn);
+        assert_eq!(level(&WARN, &[], &["rt-example"]), Level::Deny);
+    }
+
+    #[test]
+    fn the_table_outranks_the_profile() {
+        assert_eq!(
+            level(&WARN, &[("rt-example", Level::Allow)], &["rt-example"]),
+            Level::Allow
+        );
+        assert_eq!(level(&WARN, &[("other", Level::Allow)], &[]), Level::Warn);
+    }
+
+    #[test]
+    fn a_hard_error_and_a_forbid_default_are_not_lowered() {
+        assert_eq!(level(&entry(None), &[], &[]), Level::Forbid);
+        let forbid = entry(Some(Lint {
+            name: "rt-example",
+            default: Level::Forbid,
+        }));
+        assert_eq!(
+            level(&forbid, &[("rt-example", Level::Allow)], &[]),
+            Level::Forbid
+        );
+    }
+
+    #[test]
+    fn levels_parse_and_order() {
+        for l in [Level::Allow, Level::Warn, Level::Deny, Level::Forbid] {
+            assert_eq!(Level::parse(l.as_str()), Some(l));
+        }
+        assert_eq!(Level::parse("error"), None);
+        assert!(Level::Allow < Level::Warn && Level::Deny < Level::Forbid);
+        assert!(Level::Deny.is_error() && !Level::Warn.is_error());
+    }
+}

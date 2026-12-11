@@ -1,0 +1,1 @@
+Internal: a diagnostic code can now be a lint, with a name and a default level (`allow`, `warn`, `deny`, `forbid`). A lint renders as a warning or an error according to the level resolved for the image. No existing code changes level.
