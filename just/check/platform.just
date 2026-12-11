@@ -494,6 +494,14 @@ zephyr-sdk-path-asked:
 zephyr-checkout-guard:
     @bash scripts/check/check-zephyr-checkout-guard.sh
 
+# #6351 -- an image's package must configure as the platform its board
+# declares: a Zephyr image's owned entry without `find_package(Zephyr)` used
+# to configure as a host build, with no error. One row per road, `cmake -P`.
+# guideline: none -- a configure-time refusal's own rows (#6351); no guideline states the rule yet
+[group("checks")]
+declared-platform:
+    @bash scripts/check/check-declared-platform.sh
+
 # The Zephyr patch sets against synthetic workspaces: a C-only one (no
 # zephyr-lang-rust) is set up with every Rust-module patch SAYING it skipped,
 # `zephyr/` stays a hard requirement, and a RELATIVE workspace argument keeps

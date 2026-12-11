@@ -237,6 +237,11 @@ endif()
 include("${NROS_REPO_DIR}/cmake/NanoRosBootstrap.cmake")
 _nros_bootstrap(ROOT "${NROS_REPO_DIR}")
 
+# #6351 -- the platform this configure resolved must be the one the
+# image's board declares (`nros build` passes `-DNROS_DECLARED_PLATFORM`).
+include("${NROS_REPO_DIR}/cmake/NanoRosDeclaredPlatform.cmake")
+nros_check_declared_platform("${NROS_PLATFORM}" "find_package(nano_ros) in `${PROJECT_NAME}`")
+
 # --- 2. find modules + ament verbs -------------------------------------------
 # NanoRosAmentSurface prepends `cmake/find/` to CMAKE_MODULE_PATH so a stock
 # `find_package(std_msgs REQUIRED)` line routes into nano-ros codegen, and defines
