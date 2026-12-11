@@ -74,8 +74,12 @@ exists() {
 
 tag="nros-$version"
 if exists "$tag"; then
-    # The commit the dated tag names (the commits endpoint peels an annotated tag).
-    if ! tagged="$(gh api "repos/$repo/commits/$tag" -q .sha)" || [ -z "$tagged" ]; then
+    # The commit the dated tag names, read by the selector's one reader (#6415)
+    # so the two never disagree; it follows an annotated tag to its commit.
+    # The selector already refuses this night when the tag exists; this is the
+    # backstop for a publish that is reached anyway.
+    if ! tagged="$(python3 "$(dirname "${BASH_SOURCE[0]}")/nightly-select.py" --tag-commit "$repo" "$tag")" \
+        || [ -z "$tagged" ]; then
         echo "publish-nightly: $tag exists but its commit could not be read; refusing rather than replacing assets blind" >&2
         exit 2
     fi
