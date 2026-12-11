@@ -498,16 +498,19 @@ mod proxy {
     }
 
     /// A new pty of `size`: (master, slave).
-    fn open_pty(size: libc::winsize) -> Result<(OwnedFd, OwnedFd), String> {
+    fn open_pty(mut size: libc::winsize) -> Result<(OwnedFd, OwnedFd), String> {
         let (mut m, mut s) = (-1, -1);
         // SAFETY: openpty writes two descriptors; name and termios are NULL.
+        // The termios and winsize pointers are `*mut` because macOS's libc
+        // declares them so (glibc: `*const`, which a `*mut` coerces to);
+        // openpty only reads them.
         let rc = unsafe {
             libc::openpty(
                 &raw mut m,
                 &raw mut s,
                 std::ptr::null_mut(),
-                std::ptr::null(),
-                &raw const size,
+                std::ptr::null_mut(),
+                &raw mut size,
             )
         };
         if rc != 0 {
@@ -571,7 +574,9 @@ mod proxy {
                         // fd 1 is the pty's slave by now: make it this
                         // session's controlling terminal, so a resize
                         // delivers SIGWINCH to the tool.
-                        if libc::ioctl(libc::STDOUT_FILENO, libc::TIOCSCTTY, 0) < 0 {
+                        // `as _`: the request type is c_ulong on glibc and macOS, c_int
+                        // on musl, and macOS's constant is a u32.
+                        if libc::ioctl(libc::STDOUT_FILENO, libc::TIOCSCTTY as _, 0) < 0 {
                             return Err(std::io::Error::last_os_error());
                         }
                         Ok(())
