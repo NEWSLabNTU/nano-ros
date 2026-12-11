@@ -126,7 +126,10 @@ echo "NROS_SHARED_CACHE_REMOTE=nobody@unreachable.invalid:/x" >"$t/cfg/nano-ros/
 echo "NROS_SHARED_CACHE_TIMEOUT=30" >>"$t/cfg/nano-ros/shared-cache.env"
 s0=$(date +%s); sc "$t/a" push; rc=$?; dt=$(( $(date +%s) - s0 ))
 check "an unreachable remote warns and exits 0" '[ $rc -eq 0 ] && has "$t/err" FAILED'
-check "and is bounded (${dt}s <= 40s)" '[ $dt -le 40 ]'
+# The same class as #6383's case below: what is guarded is "bounded by its own
+# 30 s timeout, never a hang", and `timeout --kill-after=30` makes the honest
+# worst case 60 s before any load. 40 s could go red with the mechanism working.
+check "and is bounded by its timeout (${dt}s < 120s; a hang has no bound)" '[ $dt -lt 120 ]'
 : >"$t/calls"; sc "$t/a" pull
 check "a FAILED pull still starts the server on the dedicated dir (241's acceptance run)" 'has "$t/err" FAILED && has "$t/calls" "--start-server dir=$t/a port=4321"'
 echo "NROS_SHARED_CACHE_REMOTE=$t/remote2" >"$t/cfg/nano-ros/shared-cache.env"
