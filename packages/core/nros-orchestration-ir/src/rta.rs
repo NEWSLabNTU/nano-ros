@@ -669,8 +669,9 @@ fn server_schedulable(
 ///   levels: T(C − Q), with T(0) = 0.
 ///
 /// R ≤ ⌈C/Q⌉·P + P + T(max(C − Q, 0)) + J. The debt term covers ONE previous
-/// job, so a known period must not be shorter than R: a κ whose jobs overlap
-/// is refused rather than given that bound.
+/// job, so κ needs a stated period no shorter than R: a κ whose jobs can
+/// overlap, or whose release is unstated, is refused rather than given that
+/// bound.
 // #6290 -- 133's review of the bound's argument (issue comment, 2026-12-12).
 #[allow(clippy::too_many_arguments)]
 fn executor_server(
@@ -692,14 +693,22 @@ fn executor_server(
         return never_lets_up();
     };
     let r = c.div_ceil(q) * p + p + tail + jitter;
-    if let Some(t) = period
-        && r > t
-    {
+    // #6421 review: the one-job debt needs a stated period at least R. An
+    // unstated release can queue jobs behind each other, so its own bound is
+    // refused; its load on others is still charged by the callers.
+    let Some(t) = period else {
+        return Outcome::Unanalysable {
+            reason: format!(
+                "its release is not stated, so its jobs can queue behind each other; the \
+                 bound R = {r} µs assumes one previous job and does not apply"
+            ),
+        };
+    };
+    if r > t {
         return Outcome::Unanalysable {
             reason: format!(
                 "its bound R = {r} µs exceeds its period T = {t} µs, so a job can arrive \
-                 before the previous one's debt is repaid; the one-job bound (S7.R2b) does \
-                 not apply"
+                 before the previous one's debt is repaid; the one-job bound does not apply"
             ),
         };
     }
@@ -714,7 +723,8 @@ fn preempted_run(x: u64, preempt: &[Load]) -> Option<u64> {
     if x == 0 {
         return Some(0);
     }
-    let mut r = x + preempt.iter().map(|l| l.c + l.carry_in).sum::<u64>();
+    // From x, below the least fixed point, so the iteration reaches it.
+    let mut r = x;
     loop {
         let next = x + preempt.iter().map(|l| l.in_window(r)).sum::<u64>();
         if next == r {
@@ -898,10 +908,25 @@ mod tests {
         s.arrival = None;
         let v = analyse(&core(vec![s, task("low", 1, 0, 1_000, 100_000, 200_000)]));
         assert_eq!(r_of(&v, "low"), Outcome::Meets { r_us: 103_000 });
-        // Its own bound (#6290): ⌈80/2⌉·P + P + T(80 − 2) = 400 + 10 + 78
+        // Its own bound needs a stated release (#6421 review): with none, its
+        // jobs can queue, so it is refused while its load above still counts.
+        assert!(
+            matches!(r_of(&v, "served"), Outcome::Unanalysable { .. }),
+            "{:?}",
+            r_of(&v, "served")
+        );
+        // Stated, sporadic at 1 s: ⌈80/2⌉·P + P + T(80 − 2) = 400 + 10 + 78
         // = 488 ms; the bound before was P + ⌈80/2⌉·P + C = 490 ms. A trace
         // reaches at most 400 + 80 = 480 (forty refills, then the run).
-        assert_eq!(r_of(&v, "served"), Outcome::Meets { r_us: 488_000 });
+        let mut st = task("served", 0, 0, 80_000, 1_000_000, 1_000_000);
+        st.service = Service::ExecutorServer {
+            q: 2_000,
+            p: 10_000,
+        };
+        assert_eq!(
+            r_of(&analyse(&core(vec![st])), "served"),
+            Outcome::Meets { r_us: 488_000 }
+        );
         // A kernel server would cost only (Q, P): ⌈t/10⌉·2 + 1 → R = 3 ms.
         let mut k = task("served", 0, 0, 80_000, 10_000, 1_000_000);
         k.service = Service::KernelServer {
@@ -1039,7 +1064,7 @@ mod tests {
             (30, 4, 20, 3, 2, vec![hp(2, 7), hp(1, 11)]),
         ];
         for (c, q, p, j, b, pre) in cases {
-            let new = match executor_server(c, u64::MAX, q, p, 0, j, None, b, &[], &pre) {
+            let new = match executor_server(c, u64::MAX, q, p, 0, j, Some(u64::MAX), b, &[], &pre) {
                 Outcome::Meets { r_us } => r_us,
                 o => panic!("C {c}: {o:?}"),
             };
@@ -1062,7 +1087,7 @@ mod tests {
             carry_in: 2,
         };
         assert_eq!(
-            executor_server(2, 1_000, 2, 10, 0, 5, None, 0, &[], &[hp]),
+            executor_server(2, 1_000, 2, 10, 0, 5, Some(1_000), 0, &[], &[hp]),
             Outcome::Meets { r_us: 25 }
         );
     }
