@@ -47,8 +47,8 @@ your RTOS yet, [add the platform](add-a-platform.md) first.
    what the board lowers to, and a `package.xml` whose
    `<nano_ros_provides kind="board" name="my-board"/>` announces that the
    board exists. nano-ros needs both. For a Zephyr board, add
-   `--west-board <board>/<soc>/<variant>` and `--line <zephyr-line>`; the
-   command then also writes an empty `prj.conf`.
+   `--west-board <board>/<soc>/<variant>` and `--line <zephyr-line>`, which
+   also writes an empty `prj.conf`.
 
 2. Make the board reachable, and check that nano-ros finds it:
 
