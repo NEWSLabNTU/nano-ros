@@ -376,6 +376,14 @@ Measured before R1 and after R4. Each item says which metric it moves.
   - Dry run on the saved listing (2026-12-05): the cap binds, cutoff 2026-12-04 07:12, **414,956
     files, 307.4 GiB** would go (the oldest uploads, mostly the pre-manifest and agent ones);
     822,660 entries stay. The first real prune needs the user's OK.
+- **Every host gets the pin (2026-12-11).** `0.17.0-nros2` (the basedirs patch) was pinned, but
+  nothing installed it on a host: the `dev` lane did not claim `sccache`, and
+  `just workspace install-sccache` skipped whenever ANY sccache was on PATH. 118's store held
+  only `0.17.0-nros1`, so activate put no sccache on PATH and its worktrees compiled uncached.
+  The `dev` lane now claims `sccache` with a provisioner (`claim_sccache`, a no-op when the
+  pin is present), so `just setup-worktree` installs each new pin on every host on its next
+  run; CI lanes keep it as provided by the image (`ci = false`). The install recipe no longer
+  skips on a PATH copy.
 
 ### W6b — Rust keys without the checkout path: a carried sccache patch
 

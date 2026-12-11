@@ -181,6 +181,17 @@ claim_arm_gcc() {
     nros setup --tool arm-none-eabi-gcc
 }
 
+# --- sccache ------------------------------------------------------------------
+# #5202 (phase-596 W6) — the PINNED sccache ([tool.sccache]), whose Rust keys
+# honour SCCACHE_BASEDIRS, so worktrees at different paths share cache
+# entries. Into the store every checkout shares; a no-op (~0.1 s) when the
+# pin is already there. Needs a CLI, so it runs after `cli` ([provision] order).
+claim_sccache() {
+    # shellcheck disable=SC1091
+    source ./activate.sh
+    nros setup --tool sccache
+}
+
 # --- the lane -----------------------------------------------------------------
 lane="${1:?usage: claim-provision.sh <lane> [--ci]}"
 CI_MODE=0
