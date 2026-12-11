@@ -25,6 +25,58 @@
 #   SCCACHE_BASEDIRS     from the config
 #   SCCACHE_CACHE_SIZE   kept if set, else NROS_SHARED_CACHE_SIZE, default 30G
 # Off: nothing is touched, and builds use whatever sccache setup they had.
+# nros_sccache_server_tmpdir -> a TMPDIR for any process that may START an
+# sccache server (#6452).
+#
+# A server outlives whoever started it and keeps the TMPDIR it inherited, and
+# that is where it makes every compile's temp dir. Every gate now runs in its
+# own TMPDIR (#6221), removed when the gate ends, so the first gate to start
+# the server left it pointing at a deleted dir. From then on every compile
+# through it failed with "Failed to create temp dir ... os error 2", naming
+# neither the server nor its TMPDIR (seen on 241, port 4405, 2026-12-12).
+# Sccache's own client starts a server when it finds none, so this applies to
+# every sccache invocation, not only the explicit `--start-server` sites. The
+# dir sits beside the cache dir, which outlives every gate. Builtins only: the
+# wrapper calls this per compile.
+# Also sets NROS_SCCACHE_SERVER_TMPDIR, so a per-compile caller reads it
+# without a `$(...)` fork.
+nros_sccache_server_tmpdir() {
+    local d="${SCCACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/sccache}"
+    d="${d%/}.server-tmp"
+    [ -d "$d" ] || mkdir -p "$d" 2>/dev/null || return 1
+    NROS_SCCACHE_SERVER_TMPDIR="$d"
+    printf '%s\n' "$d"
+}
+
+# nros_sccache_server_tmpdir_gone <port> -> 0 when an sccache server of this
+# user listens on <port> with a TMPDIR that no longer exists (#6452), printing
+# that TMPDIR; 1 otherwise, including when no such server is found.
+nros_sccache_server_tmpdir_gone() {
+    local port="$1" env_file line tmp port_ok server
+    for env_file in /proc/[0-9]*/environ; do
+        # Ours and readable: a setuid process we own has an unreadable environ.
+        [ -O "$env_file" ] && [ -r "$env_file" ] || continue
+        tmp=""; port_ok=0; server=0
+        # sccache runs its server as a process with SCCACHE_START_SERVER=1 in
+        # its environment (both `--start-server` and a client's auto-start).
+        {
+            while IFS= read -r -d '' line; do
+                case "$line" in
+                    SCCACHE_START_SERVER=1) server=1 ;;
+                    SCCACHE_SERVER_PORT="$port") port_ok=1 ;;
+                    TMPDIR=*) tmp="${line#TMPDIR=}" ;;
+                esac
+            done < "$env_file"
+        } 2>/dev/null
+        [ "$server" = 1 ] && [ "$port_ok" = 1 ] || continue
+        if [ -n "$tmp" ] && [ ! -d "$tmp" ]; then
+            printf '%s\n' "$tmp"
+            return 0
+        fi
+    done
+    return 1
+}
+
 nros_shared_cache_env() {
     local conf="${XDG_CONFIG_HOME:-$HOME/.config}/nano-ros/shared-cache.env"
     if [ -f "$conf" ]; then

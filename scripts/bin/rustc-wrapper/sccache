@@ -151,6 +151,15 @@ if [ -n "$real" ]; then
     # shellcheck source=scripts/build/shared-cache-env.sh
     . "$self_dir/../../build/shared-cache-env.sh"
     nros_shared_cache_env
+    # #6452 -- whatever starts a server here (the explicit start below, or
+    # sccache's own client finding none on the exec at the end) hands it the
+    # TMPDIR it was given, and the server keeps it. A gate's own TMPDIR is
+    # removed when the gate ends, so a stable one goes to every sccache call.
+    if nros_sccache_server_tmpdir >/dev/null; then
+        server_tmp="$NROS_SCCACHE_SERVER_TMPDIR"
+    else
+        server_tmp="${TMPDIR:-/tmp}"
+    fi
     # Issue 2284 — the first client to find no server starts one, and that
     # daemon inherits this environment. cargo hands rustc its jobserver
     # (`CARGO_MAKEFLAGS`, and `MAKEFLAGS` under a fixture make), so the server
@@ -160,7 +169,7 @@ if [ -n "$real" ]; then
     # bash socket open in a subshell, so a running server costs one fork.
     if [ -n "${MAKEFLAGS:-}${MFLAGS:-}${CARGO_MAKEFLAGS:-}" ] && [ -z "${SCCACHE_SERVER_UDS:-}" ] \
         && ! (exec 3<>"/dev/tcp/127.0.0.1/${SCCACHE_SERVER_PORT:-4226}") 2>/dev/null; then
-        env -u MAKEFLAGS -u MFLAGS -u CARGO_MAKEFLAGS "$real" --start-server >/dev/null 2>&1 || true
+        TMPDIR="$server_tmp" env -u MAKEFLAGS -u MFLAGS -u CARGO_MAKEFLAGS "$real" --start-server >/dev/null 2>&1 || true
     fi
     # #6071 — sccache hashes every inherited `CARGO_*` value into a Rust key,
     # and a recipe's exported absolute `CARGO_TARGET_DIR` names the checkout
@@ -177,6 +186,6 @@ if [ -n "$real" ]; then
     # this wrapper, so they still see them. Only the cached path drops them;
     # the direct path above hands rustc the environment untouched.
     unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR
-    exec "$real" "$@"
+    TMPDIR="$server_tmp" exec "$real" "$@"
 fi
 exec "$@"

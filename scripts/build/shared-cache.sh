@@ -453,7 +453,9 @@ case "$verb" in
         # in use") means a nano-ros compile started it with the same
         # environment, which is fine.
         if [ "$restart" = 1 ]; then
-            "$sccache" --start-server >/dev/null 2>&1 || true
+            # #6452 -- a stable TMPDIR: the server keeps the one it starts with.
+            TMPDIR="$(nros_sccache_server_tmpdir || echo "${TMPDIR:-/tmp}")" \
+                "$sccache" --start-server >/dev/null 2>&1 || true
         fi
         # A server just started may not answer yet: that read "nothing" on 241.
         loc=""
@@ -574,6 +576,12 @@ case "$verb" in
         ;;
     status)
         say "on: $local_dir <-> $remote (port $SCCACHE_SERVER_PORT, basedirs: ${SCCACHE_BASEDIRS:-unset})"
+        # #6452 -- a server whose TMPDIR is gone fails every compile with "Failed
+        # to create temp dir", which names neither. Say it here, and refuse.
+        if gone="$(nros_sccache_server_tmpdir_gone "$SCCACHE_SERVER_PORT")"; then
+            say "ERROR: the sccache server on port $SCCACHE_SERVER_PORT was started with TMPDIR=$gone, which no longer exists, so every compile through it fails (\"Failed to create temp dir\"). Restart it with no build running: scripts/build/shared-cache.sh stop (the next compile starts a new one with a stable TMPDIR)."
+            exit 1
+        fi
         stats="$("$sccache" --show-stats 2>/dev/null)" || stats=""
         printf '%s\n' "$stats" | grep -E 'Cache hits|Cache misses|Cache location|Cache size|Base directories' || true
         say "scope: Rust objects hit only at the same checkout path (here: $(git rev-parse --show-toplevel 2>/dev/null || pwd)); C/C++ objects hit across paths"

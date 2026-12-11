@@ -313,6 +313,28 @@ check "the shared cache sets a local cap by default (30G)" '[ "$cap" = 30G ]'
 cap="$(env SCCACHE_CACHE_SIZE=99G XDG_CONFIG_HOME="$t/cfg" bash -c '. "$1/scripts/build/shared-cache-env.sh"; nros_shared_cache_env; echo "$SCCACHE_CACHE_SIZE"' _ "$here")"
 check "an explicit SCCACHE_CACHE_SIZE wins" '[ "$cap" = 99G ]'
 
+# #6452 -- a server started with a TMPDIR that is now gone is found and named.
+# Stand-ins: a process whose environment says "sccache server on <port>", with
+# TMPDIR gone, and one on another port. (The detector reads the environment,
+# which is how sccache marks its server: SCCACHE_START_SERVER=1.)
+dead_tmp="$t/gate-tmp-gone"; live_tmp="$t/gate-tmp-live"; mkdir -p "$live_tmp"
+env SCCACHE_START_SERVER=1 SCCACHE_SERVER_PORT=59901 TMPDIR="$dead_tmp" sleep 30 & s_dead=$!
+env SCCACHE_START_SERVER=1 SCCACHE_SERVER_PORT=59902 TMPDIR="$live_tmp" sleep 30 & s_live=$!
+# Wait for each stand-in's exec (its environ is the shell's until then).
+for _ in $(seq 50); do
+    [ "$(cat /proc/$s_dead/comm /proc/$s_live/comm 2>/dev/null)" = $'sleep\nsleep' ] && break
+    sleep 0.1
+done
+gone="$(bash -c '. "$1/scripts/build/shared-cache-env.sh"; nros_sccache_server_tmpdir_gone 59901' _ "$here")"
+check "a server whose TMPDIR is gone is found, and its TMPDIR named" '[ "$gone" = "$dead_tmp" ]'
+check "a server whose TMPDIR exists is not reported" \
+    '! bash -c ". \"\$1/scripts/build/shared-cache-env.sh\"; nros_sccache_server_tmpdir_gone 59902" _ "$here" >/dev/null'
+check "no server on a port is not reported" \
+    '! bash -c ". \"\$1/scripts/build/shared-cache-env.sh\"; nros_sccache_server_tmpdir_gone 59903" _ "$here" >/dev/null'
+kill "$s_dead" "$s_live" 2>/dev/null; wait "$s_dead" "$s_live" 2>/dev/null
+stable="$(SCCACHE_DIR="$t/sc" bash -c '. "$1/scripts/build/shared-cache-env.sh"; nros_sccache_server_tmpdir' _ "$here")"
+check "the server TMPDIR sits beside the cache dir and exists" '[ "$stable" = "$t/sc.server-tmp" ] && [ -d "$stable" ]'
+
 # An inherited setting cannot reach the script under test (see the top).
 leak="$(env NROS_SHARED_CACHE_TIMEOUT=1 NROS_SHARED_CACHE_PULL_TIMEOUT=1 SCCACHE_DIR=/x \
     NROS_SHARED_CACHE_REMOTE=/elsewhere bash "${BASH_SOURCE[0]}" --env-after-scrub)"
