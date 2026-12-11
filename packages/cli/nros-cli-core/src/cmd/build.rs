@@ -2822,6 +2822,8 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // the image's own. `NROS_FEATURE_IMAGE`, which only those
                 // readers take; `NROS_IMAGE` means more on a hand-written root.
                 a.push(format!("-DNROS_FEATURE_IMAGE={image_id}"));
+                // #6351 -- the platform the image's board declares.
+                a.push(declared_platform_arg(descriptor.platform));
                 // RFC-0144 D3 -- a dynamic image's sysroot, located here and
                 // handed to the board's toolchain file. Off the generated root,
                 // which stays machine-independent.
@@ -3421,6 +3423,10 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // renders and locates the answer by identity, exactly as a
                 // plain `west build` does, so the two roads read one answer.
                 let mut resolved_opt: Vec<String> = Vec::new();
+                // #6351 -- the platform the image's board declares, so an
+                // application that is not a Zephyr app is refused at configure
+                // instead of building for the host.
+                resolved_opt.push(declared_platform_arg(descriptor.platform));
                 // Issue 1653's west half -- the board heap, on the same
                 // configure line the cmake arm hands it on. West emits no root
                 // (RFC-0065 D3), but its second argument zone IS a cmake
@@ -4465,6 +4471,8 @@ fn plan_single_package_cmake(
         "-B".to_string(),
         build_dir.clone(),
         format!("-DNROS_IMAGE={image_id}"),
+        // #6351 -- the platform the image's board declares.
+        declared_platform_arg(descriptor.platform),
     ];
     if let Some(c) = &descriptor.cmake {
         a.push(format!(
@@ -9307,6 +9315,14 @@ fn seed_hand_written_west_bounds(
 /// (`leaf_kconfig::package_language`: a `Cargo.toml` entry is Rust, a
 /// `CMakeLists.txt` one is the TYPED carrier, C++); a package with neither
 /// states no language, and the hook then states no API row.
+/// `-DNROS_DECLARED_PLATFORM=<platform>`: the platform the image's board
+/// declares, which the configure checks against the platform it resolves
+/// (`cmake/NanoRosDeclaredPlatform.cmake`, #6351). Every road that builds
+/// an image passes it; the census probe, a host build on purpose, does not.
+fn declared_platform_arg(platform: crate::orchestration::board_descriptor::PlatformKind) -> String {
+    format!("-DNROS_DECLARED_PLATFORM={}", platform.kebab())
+}
+
 fn hand_written_image_args(app: &Path, bringup_dir: &Path, image_id: &str) -> Vec<String> {
     let mut args = vec![
         format!("-DNROS_IMAGE_SYSTEM_DIR={}", bringup_dir.display()),
@@ -12874,8 +12890,39 @@ mod owned_defines_cross_check {
             Path::new("/b"),
             "img",
         ));
-        assert!(args.len() >= 4, "{args:?}");
+        args.push(declared_platform_arg(
+            crate::orchestration::board_descriptor::PlatformKind::Zephyr,
+        ));
+        assert!(args.len() >= 5, "{args:?}");
         crate::builder::owned_defines::assert_all_owned(&args);
+    }
+
+    /// #6351: every platform a board can declare reaches the configure
+    /// in the spelling `cmake/NanoRosDeclaredPlatform.cmake` folds into a
+    /// family the root `CMakeLists.txt` accepts as an `NROS_PLATFORM`.
+    #[test]
+    fn every_declared_platform_names_a_configurable_family() {
+        use crate::orchestration::board_descriptor::PlatformKind as P;
+        for (p, family) in [
+            (P::Posix, "posix"),
+            (P::Freertos, "freertos"),
+            (P::BareMetal, "baremetal"),
+            (P::Nuttx, "nuttx"),
+            (P::Zephyr, "zephyr"),
+            (P::ThreadxLinux, "threadx"),
+            (P::ThreadxRiscv64, "threadx"),
+            (P::Stm32, "baremetal"),
+        ] {
+            let arg = declared_platform_arg(p);
+            let value = arg.strip_prefix("-DNROS_DECLARED_PLATFORM=").expect(&arg);
+            // The cmake fold: `bare-metal`/`stm32` -> `baremetal`, then the
+            // part before the first `-` or `_`.
+            let folded = match value {
+                "bare-metal" | "stm32" => "baremetal",
+                v => v.split(['-', '_']).next().unwrap(),
+            };
+            assert_eq!(folded, family, "{arg}");
+        }
     }
 }
 
