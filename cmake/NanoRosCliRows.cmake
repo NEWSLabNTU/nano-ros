@@ -111,6 +111,11 @@ endfunction()
 #         nros_cli_failure(_why "${_rc}" "${_err}")
 #         message(FATAL_ERROR "<what was being asked>: ${_why}")
 #     endif()
+#
+# Finding a site that does not use it yet:
+#     grep -rn RESULT_VARIABLE cmake zephyr --include='*.cmake'
+# then read each non-zero branch that prints FATAL_ERROR/WARNING/STATUS: it
+# goes through this helper or prints the result variable itself.
 function(nros_cli_failure _ncf_out _ncf_rc _ncf_err)
     string(STRIP "${_ncf_err}" _ncf_e)
     if(_ncf_rc MATCHES "^-?[0-9]+$")
