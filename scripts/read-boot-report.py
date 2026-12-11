@@ -196,6 +196,7 @@ ERR_CLASS = {
     20: "LifecycleAlreadyRegistered",
     21: "LifecycleNodeUnnamed",
     22: "CallbackGroupSplit",
+    23: "InventoryRefused",
 }
 
 # Assigned by `transport_error_class` in the same file.
