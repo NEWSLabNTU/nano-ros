@@ -16,6 +16,8 @@
 //!   and nothing implemented it: the NULL-slot arm answered `Unsupported`
 //!   whatever the caller had asked for.
 
+mod common;
+
 use core::{
     ffi::c_void,
     sync::atomic::{AtomicUsize, Ordering},
@@ -265,6 +267,7 @@ fn manual_qos() -> QoSProfile {
 
 #[test]
 fn a_null_gid_slot_answers_unsupported_and_never_zeros() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"gid_silent".as_ptr(), &SILENT_VTABLE) },
         NROS_RMW_RET_OK,
@@ -304,6 +307,7 @@ fn a_null_gid_slot_answers_unsupported_and_never_zeros() {
 
 #[test]
 fn a_filled_gid_slot_answers_its_own_bytes() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"gid_filled".as_ptr(), &GID_VTABLE) },
         NROS_RMW_RET_OK,
@@ -331,6 +335,7 @@ fn a_filled_gid_slot_answers_its_own_bytes() {
 
 #[test]
 fn a_gid_slot_that_fails_is_not_reported_as_unsupported() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"gid_failing".as_ptr(), &FAILING_GID_VTABLE) },
         NROS_RMW_RET_OK,

@@ -8,6 +8,8 @@
 //! backend's own string when it states one, the registry when it does not, and
 //! two sessions in one image disagreeing when their backends do.
 
+mod common;
+
 use core::{
     ffi::{c_char, c_void},
     sync::atomic::{AtomicUsize, Ordering},
@@ -219,6 +221,7 @@ fn config(node_name: &'static str) -> RmwConfig<'static> {
 
 #[test]
 fn a_stated_name_wins_over_the_registered_name() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"ii_registered_as".as_ptr(), &STATED_VTABLE) },
         NROS_RMW_RET_OK,
@@ -242,6 +245,7 @@ fn a_stated_name_wins_over_the_registered_name() {
 
 #[test]
 fn a_null_slot_answers_the_registered_name() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"ii_silent".as_ptr(), &SILENT_VTABLE) },
         NROS_RMW_RET_OK,
@@ -264,6 +268,7 @@ fn a_null_slot_answers_the_registered_name() {
 
 #[test]
 fn two_sessions_report_their_own_backends_names() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"ii_a".as_ptr(), &STATED_VTABLE) },
         NROS_RMW_RET_OK,

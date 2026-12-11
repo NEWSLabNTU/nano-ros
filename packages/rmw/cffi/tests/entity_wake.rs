@@ -23,6 +23,8 @@
 
 #![cfg(feature = "alloc")]
 
+mod common;
+
 use core::{
     ffi::c_void,
     sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering},
@@ -329,6 +331,7 @@ fn rust_waker_round_trip(kind: &str, slot: &Installed, register: &dyn Fn(&Waker)
 
 #[test]
 fn a_rust_waker_on_every_cffi_entity_fires_on_arrival() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"ew_c".as_ptr(), &WAKING_VTABLE) },
         NROS_RMW_RET_OK
@@ -561,6 +564,7 @@ fn open_wake_session(node: &'static str) -> nros_rmw_cffi::CffiSession {
 
 #[test]
 fn service_and_client_through_the_adapter_wake_a_rust_waker_on_every_arrival() {
+    let _serial = common::serial();
     let mut session = open_wake_session("ew_rust_sc");
     let mut buf = [0u8; 8];
 
@@ -620,6 +624,7 @@ impl Wake for ArriveOnFirstWake {
 
 #[test]
 fn a_sample_landing_during_the_callback_still_wakes() {
+    let _serial = common::serial();
     let mut session = open_wake_session("ew_rust_sub");
     let mut buf = [0u8; 8];
     let mut sub = session
@@ -744,6 +749,7 @@ impl ClientTrait for DeafCli {
 
 #[test]
 fn a_rust_backend_on_the_trait_default_reports_unsupported_through_the_adapter() {
+    let _serial = common::serial();
     // The adapter fills all three slots for EVERY Rust backend; the handle's
     // `register_waker` answer is what decides.
     let vt = &RustBackendAdapter::<DeafRmw>::VTABLE;

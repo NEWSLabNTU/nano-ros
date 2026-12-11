@@ -8,6 +8,8 @@
 //! covers the case upstream never has to: an image with TWO backends.
 #![cfg(feature = "alloc")]
 
+mod common;
+
 use core::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 
 use nros_rmw_cffi::{
@@ -174,6 +176,7 @@ unsafe extern "C" fn b_set(sev: generated::rmw_log_severity_t::Type) -> i32 {
 
 #[test]
 fn severity_maps_onto_upstreams_ladder() {
+    let _serial = common::serial();
     use nros_log::Severity::*;
     // Upstream's values are rcutils' sparse ladder, not a dense 0..N — asserted
     // literally, because renumbering them would silently break a caller that
@@ -190,6 +193,7 @@ fn severity_maps_onto_upstreams_ladder() {
 
 #[test]
 fn the_severity_reaches_every_registered_backend() {
+    let _serial = common::serial();
     static VT_A: NrosRmwVtable = NrosRmwVtable {
         set_log_severity: Some(a_set),
         ..REGISTRABLE
@@ -224,6 +228,7 @@ fn the_severity_reaches_every_registered_backend() {
 
 #[test]
 fn a_backend_without_the_slot_reports_unsupported() {
+    let _serial = common::serial();
     static VT_NONE: NrosRmwVtable = REGISTRABLE;
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"logsev_none".as_ptr(), &VT_NONE) },

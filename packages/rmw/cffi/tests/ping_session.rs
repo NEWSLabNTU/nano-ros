@@ -14,6 +14,8 @@
 //! what's under test.
 #![cfg(feature = "alloc")]
 
+mod common;
+
 use core::{
     ffi::c_void,
     sync::atomic::{AtomicI32, AtomicUsize, Ordering},
@@ -229,6 +231,7 @@ fn open_session(name: &str, vt: &'static NrosRmwVtable) -> nros_rmw_cffi::CffiSe
 
 #[test]
 fn ping_session_ok_when_slot_returns_ok() {
+    let _serial = common::serial();
     PING_CALLS.store(0, Ordering::SeqCst);
     PING_SCRIPT.store(NROS_RMW_RET_OK, Ordering::SeqCst);
     let mut sess = open_session("tb_ping_ok", &VTABLE_WITH_PING);
@@ -239,6 +242,7 @@ fn ping_session_ok_when_slot_returns_ok() {
 
 #[test]
 fn ping_session_timeout_when_slot_returns_timeout() {
+    let _serial = common::serial();
     PING_CALLS.store(0, Ordering::SeqCst);
     PING_SCRIPT.store(NROS_RMW_RET_TIMEOUT, Ordering::SeqCst);
     let mut sess = open_session("tb_ping_timeout", &VTABLE_WITH_PING);
@@ -252,6 +256,7 @@ fn ping_session_timeout_when_slot_returns_timeout() {
 
 #[test]
 fn ping_session_unsupported_when_slot_null() {
+    let _serial = common::serial();
     PING_CALLS.store(0, Ordering::SeqCst);
     let mut sess = open_session("tb_ping_null", &VTABLE_NO_PING);
     match sess.ping_session(10) {

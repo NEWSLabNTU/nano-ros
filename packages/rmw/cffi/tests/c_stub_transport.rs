@@ -26,6 +26,8 @@
 
 #![cfg(feature = "c-stub-test")]
 
+mod common;
+
 use core::ffi::c_void;
 
 use nros_rmw::{
@@ -82,6 +84,7 @@ const _: () = {
 /// each callback and confirm the C-side counters bumped.
 #[test]
 fn c_built_ops_round_trips_and_drives() {
+    let _serial = common::serial();
     force_link();
     unsafe { nros_c_stub_reset_counters() };
 
@@ -133,6 +136,7 @@ fn c_built_ops_round_trips_and_drives() {
 /// surface as `NROS_RMW_RET_INCOMPATIBLE_ABI`.
 #[test]
 fn c_built_ops_with_bogus_abi_version_rejected() {
+    let _serial = common::serial();
     force_link();
     let _ = unsafe { set_custom_transport(None) };
 

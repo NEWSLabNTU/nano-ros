@@ -19,6 +19,8 @@
 
 #![cfg(feature = "lending")]
 
+mod common;
+
 use core::{
     ffi::c_void,
     sync::atomic::{AtomicUsize, Ordering},
@@ -246,6 +248,7 @@ fn publisher_on(locator: &'static str, node: &'static str, topic: &'static str) 
 /// arm can never become available, so it must not borrow that spelling.
 #[test]
 fn a_null_loan_slot_is_a_permanent_error_not_would_block() {
+    let _serial = common::serial();
     let publisher = publisher_on("tcp/127.0.0.1:7451", "lna_node", "/lna");
 
     let outcome = publisher.try_lend_slot(8);
@@ -273,6 +276,7 @@ fn a_null_loan_slot_is_a_permanent_error_not_would_block() {
 /// the identical permanent answer rather than eventually succeeding.
 #[test]
 fn a_null_loan_slot_refusal_is_stable_across_retries() {
+    let _serial = common::serial();
     let publisher = publisher_on("tcp/127.0.0.1:7452", "lna_node2", "/lna2");
 
     for attempt in 0..4 {
@@ -288,6 +292,7 @@ fn a_null_loan_slot_refusal_is_stable_across_retries() {
 /// and falls back to `publish_raw` needs to know the failed loan was inert.
 #[test]
 fn refused_loan_publishes_nothing() {
+    let _serial = common::serial();
     let publisher = publisher_on("tcp/127.0.0.1:7453", "lna_node3", "/lna3");
 
     let before = PUBLISH_CALLS.load(Ordering::SeqCst);

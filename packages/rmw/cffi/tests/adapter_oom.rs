@@ -15,6 +15,8 @@
 
 #![cfg(feature = "alloc")]
 
+mod common;
+
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     sync::atomic::{AtomicUsize, Ordering},
@@ -226,6 +228,7 @@ fn refusing_size<R>(size: usize, f: impl FnOnce() -> R) -> R {
 /// runs a file's tests as threads of one process.
 #[test]
 fn an_exhausted_heap_at_every_create_trampoline_is_bad_alloc_not_an_abort() {
+    let _serial = common::serial();
     let vt = &RustBackendAdapter::<OomRmw>::VTABLE;
     let locator = c"tcp/127.0.0.1:7447";
     let name = c"oom_probe";

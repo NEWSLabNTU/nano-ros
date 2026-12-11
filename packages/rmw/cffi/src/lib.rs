@@ -4167,6 +4167,15 @@ impl Drop for CffiSession {
     fn drop(&mut self) {
         if !self.backend_data.is_null() {
             let mut view = self.make_view();
+            // Issue #6376 -- a session dropped without `close()` must hand its
+            // node slots back too, exactly as `close()` does and in the same
+            // order (nodes before the session). They are keyed by
+            // `backend_data`, an ADDRESS: left claimed, they leak a static
+            // table slot each, and the next session whose `backend_data` lands
+            // at the same address (a reused allocation, or a backend that
+            // hands out one constant) inherits them, so its `close()` calls
+            // `destroy_node` on another session's dead node state.
+            release_session_nodes(self.backend_data as usize, self.vtable, &mut view);
             unsafe {
                 (self
                     .vtable

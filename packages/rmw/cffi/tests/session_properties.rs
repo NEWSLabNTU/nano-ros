@@ -17,6 +17,8 @@
 //! configuration was rejected" — it is "the configuration vanished and the
 //! session reported success".
 
+mod common;
+
 use core::ffi::{CStr, c_char, c_void};
 
 use nros_rmw::TransportError;
@@ -243,6 +245,7 @@ fn open_with(
 
 #[test]
 fn properties_reach_the_backend_in_order() {
+    let _serial = common::serial();
     let props = [
         ("listen", "tcp/0.0.0.0:7448"),
         ("multicast_scouting", "false"),
@@ -262,6 +265,7 @@ fn properties_reach_the_backend_in_order() {
 
 #[test]
 fn no_properties_still_means_a_null_options_pointer() {
+    let _serial = common::serial();
     let (session, seen) = open_with(&[]);
     session.expect("open with no properties");
     assert!(
@@ -272,6 +276,7 @@ fn no_properties_still_means_a_null_options_pointer() {
 
 #[test]
 fn too_many_properties_is_refused_not_truncated() {
+    let _serial = common::serial();
     // One past the ABI bound. The old seam had no bound at all because it
     // carried nothing; the zenoh shim's own `.min()` truncation is the shape
     // being ruled out here.
@@ -298,6 +303,7 @@ fn too_many_properties_is_refused_not_truncated() {
 
 #[test]
 fn an_empty_key_or_value_is_refused() {
+    let _serial = common::serial();
     assert_eq!(
         open_with(&[("", "x")]).0.err(),
         Some(TransportError::InvalidArgument),
@@ -312,6 +318,7 @@ fn an_empty_key_or_value_is_refused() {
 
 #[test]
 fn an_over_long_key_is_refused_not_clipped() {
+    let _serial = common::serial();
     let long = "k".repeat(4096);
     assert_eq!(
         open_with(&[(long.as_str(), "x")]).0.err(),
@@ -327,6 +334,7 @@ fn an_over_long_key_is_refused_not_clipped() {
 /// TLS layer reports as something unrelated to the configuration.
 #[test]
 fn an_over_long_value_reaches_the_backend_whole_or_is_refused() {
+    let _serial = common::serial();
     let long = "/".repeat(4096);
     let (result, seen) = open_with(&[("tls_root_ca_certificate", long.as_str())]);
     if cfg!(feature = "alloc") {
@@ -348,6 +356,7 @@ fn an_over_long_value_reaches_the_backend_whole_or_is_refused() {
 /// heap arm packs it into one block and must not lose or shift a string.
 #[test]
 fn the_most_properties_of_the_longest_strings_reach_the_backend_whole() {
+    let _serial = common::serial();
     let n = nros_rmw_cffi::RMW_SESSION_MAX_PROPERTIES as usize;
     let owned: Vec<(String, String)> = (0..n)
         .map(|i| {
@@ -373,6 +382,7 @@ fn the_most_properties_of_the_longest_strings_reach_the_backend_whole() {
 /// reaches the backend.
 #[test]
 fn the_key_bound_is_exact_and_a_late_bad_row_refuses_the_whole_open() {
+    let _serial = common::serial();
     let ok_key = "k".repeat(255);
     let (session, seen) = open_with(&[(ok_key.as_str(), "v")]);
     session.expect("a 255-byte key fits with its NUL");
@@ -390,6 +400,7 @@ fn the_key_bound_is_exact_and_a_late_bad_row_refuses_the_whole_open() {
 /// or displaced by its neighbour; without one the open is refused as a whole.
 #[test]
 fn over_long_values_among_many_properties_arrive_whole_or_refuse_the_open() {
+    let _serial = common::serial();
     let n = nros_rmw_cffi::RMW_SESSION_MAX_PROPERTIES as usize;
     let owned: Vec<(String, String)> = (0..n)
         .map(|i| {

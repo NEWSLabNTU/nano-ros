@@ -9,6 +9,8 @@
 //! this path.
 #![cfg(feature = "alloc")]
 
+mod common;
+
 use generated::{rmw_client_t, rmw_ret_t};
 use nros_rmw_cffi::{NROS_RMW_RET_OK, generated};
 
@@ -58,6 +60,7 @@ mod backend {
 
 #[test]
 fn a_reply_names_the_request_it_answers() {
+    let _serial = common::serial();
     use core::sync::atomic::Ordering;
 
     // Drive the vtable slots directly: this is an ABI contract test, and going

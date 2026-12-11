@@ -4,6 +4,8 @@
 //! `static` starts fresh — unit tests in `lib.rs` share state and
 //! couldn't assert "registry is empty initially".
 
+mod common;
+
 use core::{ffi::c_char, mem::MaybeUninit, sync::atomic::Ordering};
 
 use nros_rmw_cffi::{
@@ -154,6 +156,7 @@ fn capacity_full_returns_error() {
 
 #[test]
 fn registry_behaviour_is_consistent() {
+    let _serial = common::serial();
     fresh_registry_is_empty();
     null_name_rejected();
     null_vtable_rejected();

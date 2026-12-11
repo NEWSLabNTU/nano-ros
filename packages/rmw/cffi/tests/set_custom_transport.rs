@@ -11,6 +11,8 @@
 //! `nros_rmw_cffi`'s C ABI surface, which is what a non-Rust
 //! consumer would do.
 
+mod common;
+
 use core::ffi::c_void;
 
 use nros_rmw::{NROS_TRANSPORT_OPS_ABI_VERSION_V1, peek_custom_transport, take_custom_transport};
@@ -53,6 +55,7 @@ fn make_ops() -> generated::nros_transport_ops_t {
 
 #[test]
 fn install_v1_then_clear() {
+    let _serial = common::serial();
     // Pre: empty slot.
     let _ = take_custom_transport();
 
@@ -69,6 +72,7 @@ fn install_v1_then_clear() {
 
 #[test]
 fn abi_version_mismatch_rejected() {
+    let _serial = common::serial();
     // Pre: empty slot.
     let _ = take_custom_transport();
 
@@ -82,6 +86,7 @@ fn abi_version_mismatch_rejected() {
 
 #[test]
 fn rejection_preserves_previous_install() {
+    let _serial = common::serial();
     // Install a valid one first.
     let good = make_ops();
     let rc = unsafe { nros_rmw_cffi_set_custom_transport(&good) };
@@ -103,6 +108,7 @@ fn rejection_preserves_previous_install() {
 /// like an ABI mismatch it must not clobber an existing install.
 #[test]
 fn null_callback_slot_rejected() {
+    let _serial = common::serial();
     let good = make_ops();
     let rc = unsafe { nros_rmw_cffi_set_custom_transport(&good) };
     assert_eq!(rc, NROS_RMW_RET_OK);

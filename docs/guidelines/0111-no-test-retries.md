@@ -7,9 +7,11 @@ source: []
 gate:
 - nextest-no-retries
 - gate-tests-nextest
+- cffi-tests-serial
 nets: []
 incidents:
 - 2221
+- 6376
 since: 2026-12
 ---
 

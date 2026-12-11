@@ -7,6 +7,8 @@
 //! if either ever needed a vtable, this file would stop compiling.
 #![cfg(feature = "alloc")]
 
+mod common;
+
 use nros_rmw::QoSProfile;
 use nros_rmw_cffi::{
     NROS_RMW_RET_INVALID_ARGUMENT, NROS_RMW_RET_OK, NrosRmwQos, generated, rmw_compare_gids_equal,
@@ -27,6 +29,7 @@ fn verdict(pubq: NrosRmwQos, subq: NrosRmwQos) -> (i32, u32) {
 
 #[test]
 fn identical_profiles_are_compatible() {
+    let _serial = common::serial();
     let (rc, compat) = verdict(base(), base());
     assert_eq!(rc, NROS_RMW_RET_OK);
     assert_eq!(
@@ -37,6 +40,7 @@ fn identical_profiles_are_compatible() {
 
 #[test]
 fn best_effort_publisher_cannot_serve_a_reliable_subscription() {
+    let _serial = common::serial();
     let mut pubq = base();
     let mut subq = base();
     pubq.reliability = generated::NROS_RMW_RELIABILITY_BEST_EFFORT as u8;
@@ -61,6 +65,7 @@ fn best_effort_publisher_cannot_serve_a_reliable_subscription() {
 
 #[test]
 fn a_slower_publisher_deadline_than_the_subscription_demands_is_incompatible() {
+    let _serial = common::serial();
     let mut pubq = base();
     let mut subq = base();
     pubq.deadline_ms = 100;
@@ -81,6 +86,7 @@ fn a_slower_publisher_deadline_than_the_subscription_demands_is_incompatible() {
 
 #[test]
 fn zero_and_infinite_deadlines_both_mean_no_check() {
+    let _serial = common::serial();
     // 0 = unset and UINT32_MAX = explicit infinite are the SAME thing here, and
     // neither may be compared as a plain number — a naive `<` would call an
     // unset publisher deadline (0) stricter than any real subscription demand.
@@ -107,6 +113,7 @@ fn zero_and_infinite_deadlines_both_mean_no_check() {
 
 #[test]
 fn the_reason_is_written_truncated_and_terminated() {
+    let _serial = common::serial();
     let mut pubq = base();
     let mut subq = base();
     pubq.reliability = generated::NROS_RMW_RELIABILITY_BEST_EFFORT as u8;
@@ -151,6 +158,7 @@ fn the_reason_is_written_truncated_and_terminated() {
 
 #[test]
 fn a_null_verdict_pointer_is_an_invalid_argument() {
+    let _serial = common::serial();
     let rc = unsafe {
         rmw_qos_profile_check_compatible(
             base(),
@@ -172,6 +180,7 @@ fn gid(id: *const core::ffi::c_char, byte: u8) -> generated::rmw_gid_t {
 
 #[test]
 fn gids_compare_by_identifier_and_by_every_byte() {
+    let _serial = common::serial();
     let a = c"zenoh".as_ptr();
     let b = c"cyclonedds".as_ptr();
 
@@ -197,6 +206,7 @@ fn gids_compare_by_identifier_and_by_every_byte() {
 
 #[test]
 fn a_null_gid_is_an_invalid_argument() {
+    let _serial = common::serial();
     let mut eq = true;
     let g = gid(c"zenoh".as_ptr(), 1);
     assert_eq!(
@@ -227,6 +237,7 @@ fn a_null_gid_is_an_invalid_argument() {
 /// Values transcribed from Humble's `rmw/types.h`.
 #[test]
 fn policy_values_match_upstreams_numbering() {
+    let _serial = common::serial();
     use nros_rmw_cffi::generated::{self, rmw_liveliness_kind_t as lk};
 
     // RMW_QOS_POLICY_RELIABILITY_{SYSTEM_DEFAULT,RELIABLE,BEST_EFFORT,UNKNOWN}
@@ -259,6 +270,7 @@ fn policy_values_match_upstreams_numbering() {
 /// written with `as u8` — so the two cannot be checked separately.
 #[test]
 fn the_rust_liveliness_enum_carries_the_abi_values() {
+    let _serial = common::serial();
     use nros_rmw::QoSLivelinessPolicy as P;
     use nros_rmw_cffi::generated::rmw_liveliness_kind_t as lk;
 
@@ -279,6 +291,7 @@ fn the_rust_liveliness_enum_carries_the_abi_values() {
 /// B2 gave the policies an UNKNOWN to report.
 #[test]
 fn an_unknown_policy_warns_but_a_real_clash_still_errors() {
+    let _serial = common::serial();
     use generated::rmw_qos_compatibility_type_t as C;
     use nros_rmw_cffi::{
         NROS_RMW_QOS_PROFILE_DEFAULT, generated, nros_rmw_qos_incompatibility_mask,

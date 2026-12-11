@@ -607,6 +607,16 @@ ignored-build-variant-owned:
 nextest-no-retries:
     @python3 scripts/check/check-nextest-no-retries.py
 
+# guideline: GL-0111
+# Issue #6376 — each nros-rmw-cffi integration test binary shares process-global
+# state (a backend registered by name, file-level call counters) across its
+# tests, and plain `cargo test` runs them on parallel threads: a red that moves
+# between tests and passes alone, invisible to nextest. Every test opens with
+# the crate's one serial guard; this refuses one that does not.
+[group("ci")]
+cffi-tests-serial:
+    @python3 scripts/check/check-cffi-tests-serial.py
+
 # Issue 2004 — a test that runs a matrix of cells in one `#[test]` PASSES over
 # the cells outside the run's coordinates, and its stdout summary is the only
 # record of which cells ran. nextest discards a passing test's output, so every
