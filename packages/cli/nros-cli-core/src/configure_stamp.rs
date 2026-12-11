@@ -89,6 +89,9 @@ pub(crate) struct OutputFlags {
     /// input), and recorded in the stamp so a reader that runs no configure
     /// ([`locate_currency`], the ament check) walks the same roots.
     pub(crate) base_paths: Vec<PathBuf>,
+    /// #6400 — `--generated-base`, as given: where configure writes the
+    /// `generated/<pkg>` trees it records as outputs. Also in `pairs`.
+    pub(crate) generated_base: PathBuf,
 }
 
 impl OutputFlags {
@@ -122,6 +125,7 @@ impl OutputFlags {
             interface_search_path: sync.interface_search_path.clone(),
             zephyr_workspace: sync.zephyr_workspace.clone(),
             base_paths: sync.sources.base_paths.clone(),
+            generated_base: sync.build_dir.clone(),
         }
     }
 
@@ -166,7 +170,10 @@ impl OutputFlags {
 ///   descriptor SEARCH found, and the digest walk covers `nros-board.toml`
 ///   and `nros-platform.toml`. A format-5 stamp recorded neither, so it
 ///   could not vouch that no descriptor had been added since.
-pub(crate) const STAMP_FORMAT: u32 = 6;
+/// * 7 -- #6400: `generated`. Empty means "configure wrote no generated
+///   tree", and also what a format-6 stamp reads, which let a deleted
+///   `generated/<pkg>` of a C/C++ package read "up to date".
+pub(crate) const STAMP_FORMAT: u32 = 7;
 
 /// What a configure recorded about itself.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -262,6 +269,14 @@ pub(crate) struct Stamp {
     /// stamp's digest was taken with, so the format is not bumped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) base_paths: Vec<PathBuf>,
+    /// #6400 — every `generated/<pkg>` tree present under the generated base
+    /// when this configure finished, relative to the project (absolute when
+    /// the base is outside it). Each is an OUTPUT: if one is gone, configure
+    /// again. The input digest cannot see a deleted output, and the older
+    /// check (`missing_output`) reaches only the generated crates a cargo
+    /// member path-depends on, so a C/C++ package's tree was never checked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) generated: Vec<PathBuf>,
 }
 
 /// Whether a recorded stamp still describes the project.
@@ -724,21 +739,15 @@ fn input_files(project: &Path) -> Vec<PathBuf> {
         if e.depth() == 0 || !e.file_type().is_dir() {
             return true;
         }
-        let skipped = e.file_name().to_str().is_some_and(|n| {
-            SKIPPED_DIRS.contains(&n) || cargo_nano_ros::provider_scan::is_pruned_dir(n)
-        });
-        // What package discovery prunes, this walk prunes, so a configure's
-        // inputs are the sources it reads. In particular it does NOT stop at a
-        // nested repository: `vcs import` clones each package, so its
-        // directory holds a `.git`, and stopping there hid every input inside
-        // it — a COLCON_IGNORE added to a cloned package, or an edited
-        // interface, left the configure "up to date". Another workspace is
-        // pruned, as discovery prunes it.
-        let other_workspace = e
-            .path()
-            .join(nros_pkg_index::COLCON_WORKSPACE_MARKER)
-            .exists();
-        !skipped && !other_workspace
+        // A configure's OUTPUTS are not its inputs; everything else is
+        // pruned exactly as package discovery prunes it (one helper, so the
+        // two cannot drift: #6399 was this walk stopping at a nested repo,
+        // which discovery enters).
+        let output = e
+            .file_name()
+            .to_str()
+            .is_some_and(|n| SKIPPED_DIRS.contains(&n));
+        !output && !cargo_nano_ros::provider_scan::walk_prunes(e.path())
     });
     for entry in walk.flatten() {
         if !entry.file_type().is_file() {
@@ -1372,7 +1381,29 @@ pub(crate) fn stamp_now(project: &Path, flags: &OutputFlags) -> Result<Stamp> {
         external: external_reads(project),
         scanned: external_scanned(project),
         base_paths: flags.base_paths.clone(),
+        generated: generated_outputs(project, &flags.generated_base),
     })
+}
+
+/// #6400 — the `generated/<pkg>` trees under `base` (relative to `project`
+/// unless absolute), sorted: what [`Stamp::generated`] records.
+fn generated_outputs(project: &Path, base: &Path) -> Vec<PathBuf> {
+    let dir = project.join(base);
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| {
+            let abs = e.path();
+            abs.strip_prefix(project)
+                .map(Path::to_path_buf)
+                .unwrap_or(abs)
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 /// [`is_current`] with the environment and the currently resolved
@@ -1562,6 +1593,15 @@ pub(crate) fn currency(
     if let Some(what) = missing_output(project, image, model_dir.as_deref())? {
         return Ok(Currency::Stale(format!("configure output missing: {what}")));
     }
+    // #6400 — a generated tree this configure recorded is gone, whatever
+    // language reads it. After the check above, so a cargo crate keeps its
+    // more specific reason.
+    if let Some(gone) = stamp.generated.iter().find(|g| !project.join(g).is_dir()) {
+        return Ok(Currency::Stale(format!(
+            "configure output missing: {}",
+            gone.display()
+        )));
+    }
     // RFC-0120 D7 — the AMENT install's content: `AMENT_PREFIX_PATH`'s value
     // is a digest input, but an `apt` upgrade moves the files under it.
     if let Some(pkg) = ament_moved(project, &stamp.base_paths)?.into_iter().next() {
@@ -1670,6 +1710,7 @@ mod tests {
             external: Default::default(),
             scanned: Default::default(),
             base_paths: Vec::new(),
+            generated: generated_outputs(project, Path::new("generated")),
         }
     }
 
@@ -1941,8 +1982,23 @@ mod tests {
             before, ignored,
             "a marker added to a cloned package is an input"
         );
+        // While ignored, the package is pruned as discovery prunes it, so an
+        // edit inside it is not an input.
         std::fs::write(p.join("src/a_msgs/msg/A.msg"), "int32 y\n").unwrap();
-        assert_ne!(ignored, input_digest(&p).unwrap(), "so is its interface");
+        assert_eq!(
+            ignored,
+            input_digest(&p).unwrap(),
+            "an ignored package is not read"
+        );
+        std::fs::remove_file(p.join("src/a_msgs/COLCON_IGNORE")).unwrap();
+        let back = input_digest(&p).unwrap();
+        assert_ne!(ignored, back, "removing the marker is an input");
+        std::fs::write(p.join("src/a_msgs/msg/A.msg"), "int32 z\n").unwrap();
+        assert_ne!(
+            back,
+            input_digest(&p).unwrap(),
+            "an interface in a cloned package is an input"
+        );
     }
 
     /// Ruling R6: what a configure records is what [`is_current`] compares
@@ -2030,6 +2086,7 @@ mod tests {
             external: Default::default(),
             scanned: Default::default(),
             base_paths: Vec::new(),
+            generated: Vec::new(),
         };
         record(&p, "img", &stamp).unwrap();
         let at = |ament: Option<&str>, resolver: Option<&Path>| {
@@ -2460,6 +2517,38 @@ mod tests {
             ),
             "an interface edit inside a cloned package must reconfigure"
         );
+    }
+
+    #[test]
+    fn a_deleted_generated_tree_of_a_cpp_package_is_stale() {
+        // L4's shape (#6400): a C/C++ package's `generated/<pkg>`, which no
+        // cargo member path-depends on, so only the recorded outputs see it.
+        let p = tmp("generated-gone");
+        std::fs::write(p.join("system.toml"), "[system]\n").unwrap();
+        std::fs::create_dir_all(p.join("generated/tier4_v2x_msgs/include")).unwrap();
+        std::fs::create_dir_all(p.join("generated/tier4_hmi_msgs/include")).unwrap();
+        let stamp = stamp_for(&p);
+        assert_eq!(
+            stamp.generated,
+            [
+                PathBuf::from("generated/tier4_hmi_msgs"),
+                PathBuf::from("generated/tier4_v2x_msgs")
+            ],
+            "each generated tree is recorded"
+        );
+        record(&p, "img", &stamp).unwrap();
+        assert!(matches!(
+            is_current_with(&p, "img", &real_env(), None).unwrap(),
+            Currency::Current
+        ));
+        std::fs::remove_dir_all(p.join("generated/tier4_v2x_msgs")).unwrap();
+        match is_current_with(&p, "img", &real_env(), None).unwrap() {
+            Currency::Stale(why) => assert!(
+                why.contains("generated/tier4_v2x_msgs"),
+                "the reason names the missing tree: {why}"
+            ),
+            other => panic!("a deleted generated tree must be stale, got {other:?}"),
+        }
     }
 
     fn locate_listings_of(stamp: &Stamp) -> Vec<PathBuf> {
