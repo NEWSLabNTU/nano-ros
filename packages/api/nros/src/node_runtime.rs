@@ -3714,6 +3714,13 @@ fn capability_reason(e: &nros_node::NodeError) -> &'static str {
             "CallbackGroupSplit (a binding would move one callback of a callback group to \
              another priority than the rest of its group; move the whole group instead)"
         }
+        // The row and the reason are in the error's Display text and on the
+        // log line above; this string is the class.
+        NodeError::InventoryRefused { .. } => {
+            "InventoryRefused (a publisher or subscription the image's declared endpoint \
+             inventory does not allow, or an init endpoint missing at the first spin -- the \
+             log line above names it)"
+        }
     }
 }
 

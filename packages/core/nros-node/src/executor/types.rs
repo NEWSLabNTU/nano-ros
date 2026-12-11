@@ -916,6 +916,24 @@ pub enum NodeError {
         /// the stack-frame cap.
         group: CallbackGroupRef,
     },
+    /// A publisher or subscription the image's declared endpoint inventory
+    /// does not allow: undeclared, an `init` endpoint after its executor's
+    /// first spin, one past its row's count, or one member too many of a
+    /// choice group -- or, from a first spin, an `init` endpoint that was
+    /// never created. Nothing was created.
+    ///
+    /// The row is named by index into the inventory table
+    /// ([`InventoryEntryRef::entry`](crate::declared_inventory::InventoryEntryRef::entry)),
+    /// not copied in, for [`NodeError::CallbackGroupSplit`]'s reason; the
+    /// `Display` text reads node, kind, type and topic back through it. An
+    /// undeclared registration has no row, and its node, type and topic are on
+    /// the log line written before it was refused.
+    InventoryRefused {
+        /// The row, or `None` when no row matched.
+        entry: Option<crate::declared_inventory::InventoryEntryRef>,
+        /// Why.
+        reason: crate::declared_inventory::InventoryRefusal,
+    },
 }
 
 /// A callback group, as a [`NodeError::CallbackGroupSplit`] refusal names it.
@@ -1025,6 +1043,9 @@ impl core::fmt::Display for NodeError {
                  group instead",
                 group.0
             ),
+            NodeError::InventoryRefused { entry, reason } => {
+                crate::declared_inventory::fmt_refusal(f, *entry, *reason)
+            }
         }
     }
 }

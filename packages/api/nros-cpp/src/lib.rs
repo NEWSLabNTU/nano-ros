@@ -1893,6 +1893,8 @@ fn node_error_class(err: &nros_node::NodeError) -> u32 {
         E::LifecycleNodeUnnamed => 21,
         // RFC-0150 S2.R12. APPENDED.
         E::CallbackGroupSplit { .. } => 22,
+        // APPENDED.
+        E::InventoryRefused { .. } => 23,
     }
 }
 
@@ -2044,6 +2046,9 @@ pub(crate) fn node_error_to_cpp_ret(err: nros_node::NodeError) -> nros_cpp_ret_t
         // RFC-0150 S2.R12 -- a per-callback binding that would
         // split a callback group; the diagnostic above names the group.
         E::CallbackGroupSplit { .. } => NROS_CPP_RET_INVALID_ARGUMENT,
+        // The image contradicting its own declared inventory: the declared-QoS
+        // code, for the reason given there.
+        E::InventoryRefused { .. } => NROS_CPP_RET_DECLARED_DEPTH_MISMATCH,
         // NO wildcard. Every `NodeError` variant is named above, and rustc
         // rejects a `_` arm here as unreachable — which is the property worth
         // keeping: adding a variant to `NodeError` now fails to compile until

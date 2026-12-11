@@ -82,7 +82,7 @@ durability = "volatile"
 
 # The endpoint INVENTORY: what each node instance's contract declares, which
 # `nros_node::declared_inventory` renders into its static table. Stating it is
-# what makes the table COMPLETE; the lane expects the three
+# what makes the table COMPLETE; the lane expects the four
 # `declared_inventory::tests::declared_image` tests on this carrier's step and
 # none on the env step, whose depth-only variable must never make a table
 # complete.

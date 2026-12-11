@@ -68,6 +68,8 @@ pub unsafe extern "C" fn nros_cpp_rosout_publisher_create(
                 hash.as_ptr() as *const c_char,
                 base_qos,
                 runtime_profile,
+                // The runtime's own log writer, whoever chose its profile.
+                true,
                 storage,
             )
         };
