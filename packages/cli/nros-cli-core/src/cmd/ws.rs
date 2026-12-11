@@ -4903,7 +4903,18 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
     // patch authority for the Entry pkg then carries every msg patch
     // the transitive build needs.
     augment_rust_consumer_deps_via_path_deps(&mut scan)?;
-    let msg_pkgs: Vec<&WsPkg> = scan.iter().filter(|p| p.is_msg_pkg).collect();
+    // Only the interface packages some code package here needs. One that
+    // nothing depends on (a vendored message repository's unused half) is
+    // not generated, and a crate an earlier configure generated for it is
+    // retired below with every other orphan.
+    let (msg_pkgs, unneeded) = codegen_set(&scan);
+    if !unneeded.is_empty() {
+        println!(
+            "sync: not generating {} interface package(s) no package here depends on: {}",
+            unneeded.len(),
+            unneeded.join(", ")
+        );
+    }
     let topo = topo_sort_msg_pkgs(&msg_pkgs)?;
 
     if args.verbose || args.dry_run {
@@ -6826,6 +6837,54 @@ fn is_ros_meta_pkg(name: &str) -> bool {
         || name.starts_with("rmw")
         || name.starts_with("launch")
         || name == "catkin"
+}
+
+/// The interface packages of `scan` a configure generates, and the names of
+/// the ones it leaves out.
+///
+/// The roots are the packages that carry code: every package that is not an
+/// interface package, and an interface package that also has a `Cargo.toml`
+/// or a `src/` directory (a node that defines its own messages). The set is
+/// every interface package of `scan` a root reaches through `<*depend>` tags,
+/// transitively, so a message package's own message dependencies come along.
+/// Dependencies outside `scan` (ament, bundled) are not workspace packages
+/// and are handled as before.
+///
+/// With no root at all (a workspace of message packages only) every interface
+/// package is generated, as it always was: nothing here says which ones an
+/// image will use, so dropping any would be a guess.
+fn codegen_set(scan: &[WsPkg]) -> (Vec<&WsPkg>, Vec<String>) {
+    let carries_code = |p: &WsPkg| {
+        // source-root: package-src -- the package's own sources, not a root.
+        !p.is_msg_pkg || p.dir.join("Cargo.toml").is_file() || p.dir.join("src").is_dir()
+    };
+    let all: Vec<&WsPkg> = scan.iter().filter(|p| p.is_msg_pkg).collect();
+    let roots: Vec<&WsPkg> = scan.iter().filter(|p| carries_code(p)).collect();
+    if roots.is_empty() {
+        return (all, Vec::new());
+    }
+    let mut needed: HashSet<&str> = HashSet::new();
+    let mut queue: Vec<&WsPkg> = roots;
+    while let Some(p) = queue.pop() {
+        if p.is_msg_pkg {
+            needed.insert(p.name.as_str());
+        }
+        for d in &p.deps {
+            if needed.contains(d.as_str()) {
+                continue;
+            }
+            if let Some(m) = all.iter().find(|m| &m.name == d) {
+                needed.insert(m.name.as_str());
+                queue.push(m);
+            }
+        }
+    }
+    let (kept, left): (Vec<&WsPkg>, Vec<&WsPkg>) = all
+        .into_iter()
+        .partition(|p| needed.contains(p.name.as_str()));
+    let mut left: Vec<String> = left.into_iter().map(|p| p.name.clone()).collect();
+    left.sort();
+    (kept, left)
 }
 
 fn topo_sort_msg_pkgs(pkgs: &[&WsPkg]) -> Result<Vec<String>> {
@@ -8972,8 +9031,10 @@ fn run_list_colcon(args: &ListArgs) -> Result<()> {
 // --- status -------------------------------------------------------------------
 
 fn run_status(args: StatusArgs) -> Result<()> {
-    let (ws_root, scan, build_root) = scan_for_query(args.workspace.as_deref(), &args.build_dir)?;
-    let msg_pkgs: Vec<&WsPkg> = scan.iter().filter(|p| p.is_msg_pkg).collect();
+    let (ws_root, mut scan, build_root) =
+        scan_for_query(args.workspace.as_deref(), &args.build_dir)?;
+    augment_rust_consumer_deps_via_path_deps(&mut scan)?;
+    let (msg_pkgs, _) = codegen_set(&scan);
     if msg_pkgs.is_empty() {
         println!("ws status: no msg pkgs.");
         return Ok(());
@@ -13002,5 +13063,198 @@ mod ament_codegen_caps_tests {
         let rust = generate(&ws, &share, &t.path().join("out"));
         assert!(!rust.contains("heapless::String<128>"), "{rust}");
         assert!(rust.contains("heapless::String<256>"), "{rust}");
+    }
+}
+
+#[cfg(test)]
+mod codegen_set_tests {
+    use super::*;
+    use std::fs;
+
+    fn interface_pkg(dir: &Path, name: &str, deps: &[&str]) {
+        fs::create_dir_all(dir.join("msg")).unwrap();
+        let deps: String = deps
+            .iter()
+            .map(|d| format!("<depend>{d}</depend>"))
+            .collect();
+        fs::write(
+            dir.join("package.xml"),
+            format!(
+                "<package format=\"3\"><name>{name}</name><version>1.0.0</version>{deps}\
+                 <member_of_group>rosidl_interface_packages</member_of_group></package>\n"
+            ),
+        )
+        .unwrap();
+        fs::write(dir.join("msg/Report.msg"), "int32 value\n").unwrap();
+    }
+
+    fn c_node_pkg(dir: &Path, name: &str, deps: &[&str]) {
+        fs::create_dir_all(dir.join("src")).unwrap();
+        let deps: String = deps
+            .iter()
+            .map(|d| format!("<depend>{d}</depend>"))
+            .collect();
+        fs::write(
+            dir.join("package.xml"),
+            format!(
+                "<package format=\"3\"><name>{name}</name><version>1.0.0</version>{deps}\
+                 </package>\n"
+            ),
+        )
+        .unwrap();
+        fs::write(dir.join("CMakeLists.txt"), "project(x C)\n").unwrap();
+        fs::write(dir.join("src/main.c"), "int main(void) { return 0; }\n").unwrap();
+    }
+
+    /// A workspace vendoring two message repositories through
+    /// `package_paths`, and one node that uses a single control package.
+    fn vendored_workspace(root: &Path) {
+        fs::write(
+            root.join("nros.toml"),
+            "[workspace]\npackage_paths = [\"external\"]\n",
+        )
+        .unwrap();
+        let aw = root.join("external/autoware_msgs");
+        interface_pkg(
+            &aw.join("autoware_common_msgs"),
+            "autoware_common_msgs",
+            &["builtin_interfaces", "std_msgs"],
+        );
+        interface_pkg(
+            &aw.join("autoware_control_msgs"),
+            "autoware_control_msgs",
+            &["autoware_common_msgs", "builtin_interfaces"],
+        );
+        interface_pkg(
+            &aw.join("autoware_perception_msgs"),
+            "autoware_perception_msgs",
+            &["autoware_common_msgs", "std_msgs"],
+        );
+        interface_pkg(
+            &aw.join("autoware_planning_msgs"),
+            "autoware_planning_msgs",
+            &["autoware_perception_msgs", "std_msgs"],
+        );
+        let t4 = root.join("external/tier4_autoware_msgs");
+        interface_pkg(
+            &t4.join("tier4_perception_msgs"),
+            "tier4_perception_msgs",
+            &["autoware_perception_msgs"],
+        );
+        interface_pkg(
+            &t4.join("tier4_debug_msgs"),
+            "tier4_debug_msgs",
+            &["builtin_interfaces"],
+        );
+        c_node_pkg(
+            &root.join("src/controller"),
+            "controller",
+            &["autoware_control_msgs", "std_msgs"],
+        );
+    }
+
+    fn names(pkgs: &[&WsPkg]) -> Vec<String> {
+        let mut v: Vec<String> = pkgs.iter().map(|p| p.name.clone()).collect();
+        v.sort();
+        v
+    }
+
+    /// Only what the node reaches, transitively through message-to-message
+    /// dependencies; the rest of both repositories is left out.
+    #[test]
+    fn only_the_interface_packages_a_node_reaches_are_generated() {
+        let t = tempfile::tempdir().unwrap();
+        vendored_workspace(t.path());
+        let (_, scan, _) = scan_for_query(Some(t.path()), Path::new("generated")).unwrap();
+        assert_eq!(scan.iter().filter(|p| p.is_msg_pkg).count(), 6);
+        let (kept, left) = codegen_set(&scan);
+        assert_eq!(
+            names(&kept),
+            ["autoware_common_msgs", "autoware_control_msgs"]
+        );
+        assert_eq!(
+            left,
+            [
+                "autoware_perception_msgs",
+                "autoware_planning_msgs",
+                "tier4_debug_msgs",
+                "tier4_perception_msgs"
+            ]
+        );
+    }
+
+    /// A node that carries its own messages is a root, so its interface
+    /// package is generated although nothing depends on it.
+    #[test]
+    fn an_interface_package_with_code_is_a_root() {
+        let t = tempfile::tempdir().unwrap();
+        vendored_workspace(t.path());
+        let own = t.path().join("src/own_msgs_node");
+        interface_pkg(&own, "own_msgs_node", &["tier4_debug_msgs"]);
+        fs::create_dir_all(own.join("src")).unwrap();
+        let (_, scan, _) = scan_for_query(Some(t.path()), Path::new("generated")).unwrap();
+        let (kept, _) = codegen_set(&scan);
+        assert_eq!(
+            names(&kept),
+            [
+                "autoware_common_msgs",
+                "autoware_control_msgs",
+                "own_msgs_node",
+                "tier4_debug_msgs"
+            ]
+        );
+    }
+
+    /// A workspace of message packages only names no user of them, so every
+    /// one is generated, as before.
+    #[test]
+    fn a_message_only_workspace_generates_everything() {
+        let t = tempfile::tempdir().unwrap();
+        vendored_workspace(t.path());
+        fs::remove_dir_all(t.path().join("src/controller")).unwrap();
+        interface_pkg(&t.path().join("src/local_msgs"), "local_msgs", &[]);
+        let (_, scan, _) = scan_for_query(Some(t.path()), Path::new("generated")).unwrap();
+        let (kept, left) = codegen_set(&scan);
+        assert_eq!(kept.len(), 7);
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// End to end through configure: the reached packages are generated, and
+    /// a crate an earlier configure generated for a package outside the set
+    /// is retired.
+    #[test]
+    fn configure_generates_the_closure_and_retires_what_left_it() {
+        let t = tempfile::tempdir().unwrap();
+        vendored_workspace(t.path());
+        // What an earlier configure, which generated everything, left behind.
+        let stale = t.path().join("generated/autoware_perception_msgs");
+        fs::create_dir_all(&stale).unwrap();
+        fs::write(
+            stale.join("Cargo.toml"),
+            "[package]\nname = \"autoware_perception_msgs\"\nversion = \"0.0.0\"\n\
+             [package.metadata.nros]\nament_version = \"1.0.0\"\n",
+        )
+        .unwrap();
+        let mut args = crate::cmd::configure::default_sync_args();
+        args.workspace = Some(t.path().to_path_buf());
+        args.no_metadata = true;
+        args.no_provider_index = true;
+        args.offline = true;
+        run_sync(args).unwrap();
+        let generated = t.path().join("generated");
+        for kept in ["autoware_common_msgs", "autoware_control_msgs"] {
+            assert!(
+                is_generated_msg_crate(&generated.join(kept)),
+                "{kept} is generated"
+            );
+        }
+        for left in [
+            "autoware_perception_msgs",
+            "autoware_planning_msgs",
+            "tier4_perception_msgs",
+            "tier4_debug_msgs",
+        ] {
+            assert!(!generated.join(left).exists(), "{left} is not generated");
+        }
     }
 }

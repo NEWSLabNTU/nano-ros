@@ -65,9 +65,15 @@ Before it builds, this will:
 1. Parse `package.xml` to find dependencies
 2. Resolve transitive dependencies through the ament index
 3. Filter to interface packages (those with msg/srv/action)
-4. Generate bindings into the workspace's `generated/` directory. A message
-   package that has left the build (an ignore marker, or it was removed) has
-   its generated crate removed from there, and a line names each one.
+4. Generate bindings into the workspace's `generated/` directory, for the
+   message packages your code packages depend on, directly or through
+   another message package. A message package in the workspace that no code
+   package needs (the unused half of a vendored message repository under
+   `package_paths`, say) is not generated, and a line names each one. A
+   workspace with no code package at all generates every message package
+   it holds. A message package that has left the build (an ignore marker,
+   it was removed, or nothing depends on it any more) has its generated
+   crate removed from there, and a line names each one.
 5. Resolve the bringup's launch file into the system model
 6. Write each image's build settings under `build/`, carrying the board's
    triple and flags, the resolved pool budgets, and the `[patch.crates-io]`
