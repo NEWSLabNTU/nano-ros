@@ -381,6 +381,26 @@ kind = "external"
 name = "__aeabi_read_tp"
 reason = "hand assembly (TLS pointer read), a leaf"
 
+# #5777 (issue 2982) step 1 -- Zephyr's Cortex-R assembly, which has no `.su`
+# and no bitcode, so an S32Z (Cortex-R52) walk refused on it. Read off Zephyr
+# v3.7.0's arch/arm/core/cortex_a_r/*.S: none puts a frame on the THREAD stack
+# the walk sizes. An `external` applies only to a function with no frame, so a
+# walk that already has one (any image whose objects state it) is unchanged.
+[[policy]]
+kind = "external"
+name = "arch_cpu_idle"
+reason = "Zephyr cortex_a_r/cpu_idle.S: `wfi; cpsie i; isb; bx lr`, a leaf. With CONFIG_TRACING or CONFIG_ARM_ON_ENTER_CPU_IDLE_HOOK it pushes 8 B and calls out, which this row would understate; neither is set by nano-ros"
+
+[[policy]]
+kind = "external"
+name = "z_arm_cortex_r_svc"
+reason = "Zephyr cortex_a_r/swap_helper.S: `svc #_SVC_CALL_CONTEXT_SWITCH; bx lr`, a leaf on the calling thread's stack; the SVC handler it traps to runs on the banked SVC-mode stack, not the thread's"
+
+[[policy]]
+kind = "external"
+name = "z_arm_int_exit"
+reason = "Zephyr cortex_a_r/exc_exit.S: exception-exit code that runs in SVC/IRQ mode on that mode's banked stack, reached only by address from isr_wrapper.S; it puts nothing on a thread stack"
+
 [[policy]]
 kind = "external"
 name = "vPortDisableInterrupts"
