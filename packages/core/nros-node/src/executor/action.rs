@@ -266,6 +266,7 @@ impl<'s> Executor<'s> {
             send_goal_type,
             A::SEND_GOAL_SERVICE_HASH,
         )
+        .with_runtime_created(true)
         .with_domain(self.domain_id);
         let send_goal_server = self
             .session
@@ -278,6 +279,7 @@ impl<'s> Executor<'s> {
             "action_msgs::srv::dds_::CancelGoal_",
             A::CANCEL_GOAL_SERVICE_HASH,
         )
+        .with_runtime_created(true)
         .with_domain(self.domain_id);
         let cancel_goal_server = self
             .session
@@ -290,6 +292,7 @@ impl<'s> Executor<'s> {
             get_result_type,
             A::GET_RESULT_SERVICE_HASH,
         )
+        .with_runtime_created(true)
         .with_domain(self.domain_id);
         let get_result_server = self
             .session
@@ -302,6 +305,7 @@ impl<'s> Executor<'s> {
             feedback_type,
             <A::FeedbackMessage as nros_core::RosMessage>::TYPE_HASH,
         )
+        .with_runtime_created(true)
         .with_domain(self.domain_id);
         let feedback_publisher = self
             .session
@@ -314,6 +318,7 @@ impl<'s> Executor<'s> {
             "action_msgs::msg::dds_::GoalStatusArray_",
             A::STATUS_MESSAGE_HASH,
         )
+        .with_runtime_created(true)
         .with_domain(self.domain_id);
         let status_publisher = self
             .session
@@ -805,6 +810,7 @@ impl<'s> Executor<'s> {
                 let send_goal_keyexpr: heapless::String<256> = action_info.send_goal_key();
                 let mut info =
                     ServiceInfo::new(&send_goal_keyexpr, &send_goal_type, hashes.send_goal)
+                        .with_runtime_created(true)
                         .with_namespace(&ns)
                         .with_domain(domain_id);
                 if !node_name.is_empty() {
@@ -822,6 +828,7 @@ impl<'s> Executor<'s> {
                     "action_msgs::srv::dds_::CancelGoal_",
                     hashes.cancel_goal,
                 )
+                .with_runtime_created(true)
                 .with_namespace(&ns)
                 .with_domain(domain_id);
                 if !node_name.is_empty() {
@@ -838,6 +845,7 @@ impl<'s> Executor<'s> {
                 let get_result_keyexpr: heapless::String<256> = action_info.get_result_key();
                 let mut info =
                     ServiceInfo::new(&get_result_keyexpr, &get_result_type, hashes.get_result)
+                        .with_runtime_created(true)
                         .with_namespace(&ns)
                         .with_domain(domain_id);
                 if !node_name.is_empty() {
@@ -853,6 +861,7 @@ impl<'s> Executor<'s> {
                     super::action_core::action_channel_type(type_name, "FeedbackMessage");
                 let feedback_keyexpr: heapless::String<256> = action_info.feedback_key();
                 let mut info = TopicInfo::new(&feedback_keyexpr, &feedback_type, hashes.feedback)
+                    .with_runtime_created(true)
                     .with_namespace(&ns)
                     .with_domain(domain_id);
                 if !node_name.is_empty() {
@@ -870,6 +879,7 @@ impl<'s> Executor<'s> {
                     "action_msgs::msg::dds_::GoalStatusArray_",
                     hashes.status,
                 )
+                .with_runtime_created(true)
                 .with_namespace(&ns)
                 .with_domain(domain_id);
                 if !node_name.is_empty() {
@@ -1643,6 +1653,7 @@ pub(crate) struct ActionClientEndpointCtx<'a> {
 impl ActionClientEndpointCtx<'_> {
     fn service_info<'b>(&'b self, key: &'b str, ty: &'b str, hash: &'b str) -> ServiceInfo<'b> {
         let info = ServiceInfo::new(key, ty, hash)
+            .with_runtime_created(true)
             .with_namespace(self.ns)
             .with_domain(self.domain_id);
         if self.node_name.is_empty() {
@@ -1847,6 +1858,7 @@ impl<'s> Executor<'s> {
             super::action_core::action_channel_type(ctx.type_name, "FeedbackMessage");
         let key: heapless::String<256> = ctx.action_info.feedback_key();
         let mut feedback_topic = TopicInfo::new(&key, &ty, ctx.hashes.feedback)
+            .with_runtime_created(true)
             .with_namespace(ctx.ns)
             .with_domain(ctx.domain_id);
         if !ctx.node_name.is_empty() {

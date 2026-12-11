@@ -121,6 +121,12 @@ pub struct SourcePublisher {
     pub unresolved_topic: SourceName,
     pub interface: InterfaceRef,
     pub qos: QosProfile,
+    /// Schema v8 -- `runtime` when the RUNTIME created this endpoint for its
+    /// own use (parameter services, `/rosout`, lifecycle services, an action's
+    /// internal endpoints); absent when the application did. Declared here
+    /// for the `deny_unknown_fields` reason `in_place` is (issue 0518).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<EndpointCreator>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -159,6 +165,12 @@ pub struct SourceSubscriber {
     /// makes every source-metadata parse fail outright.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub buffered: Option<String>,
+    /// Schema v8 -- `runtime` when the RUNTIME created this endpoint for its
+    /// own use (parameter services, `/rosout`, lifecycle services, an action's
+    /// internal endpoints); absent when the application did. Declared here
+    /// for the `deny_unknown_fields` reason `in_place` is (issue 0518).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<EndpointCreator>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,6 +203,16 @@ pub struct SourceTimer {
     pub callback: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callback_slot: Option<u32>,
+}
+
+/// Schema v8 -- who created an endpoint row, when it was not the
+/// application. The spelling is `nros::node_metadata`'s, which is the one
+/// emitter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndpointCreator {
+    /// The runtime made it for its own use.
+    Runtime,
 }
 
 /// phase-463 W1 -- the `kind` of a `timers[]` row (schema v2). The spellings
@@ -270,6 +292,12 @@ pub struct SourceService {
     pub callback: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callback_slot: Option<u32>,
+    /// Schema v8 -- `runtime` when the RUNTIME created this endpoint for its
+    /// own use (parameter services, `/rosout`, lifecycle services, an action's
+    /// internal endpoints); absent when the application did. Declared here
+    /// for the `deny_unknown_fields` reason `in_place` is (issue 0518).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<EndpointCreator>,
 }
 
 /// issue 0900 — an action or service CLIENT.
@@ -288,6 +316,12 @@ pub struct SourceClient {
     /// phase-463 W1 (schema v2); `None` on a v1 sidecar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qos: Option<QosProfile>,
+    /// Schema v8 -- `runtime` when the RUNTIME created this endpoint for its
+    /// own use (parameter services, `/rosout`, lifecycle services, an action's
+    /// internal endpoints); absent when the application did. Declared here
+    /// for the `deny_unknown_fields` reason `in_place` is (issue 0518).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<EndpointCreator>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -530,6 +564,31 @@ mod tests {
         assert_eq!(parsed.parameter_constraints_max_len, Some(7));
         // v7: the declaration set is stated whole.
         assert_eq!(parsed.parameter_declarations_watched, Some(true));
+        // v8: the runtime's endpoints say who created them; the
+        // application's say nothing.
+        let planner = &parsed.nodes[0];
+        let creator = |id: &str| {
+            planner
+                .publishers
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.creator)
+                .or_else(|| {
+                    planner
+                        .services
+                        .iter()
+                        .find(|s| s.id == id)
+                        .map(|s| s.creator)
+                })
+                .unwrap_or_else(|| panic!("{id} in the golden"))
+        };
+        assert_eq!(creator("pub_rosout"), Some(EndpointCreator::Runtime));
+        assert_eq!(
+            creator("srv_get_parameters"),
+            Some(EndpointCreator::Runtime)
+        );
+        assert_eq!(creator("pub_path"), None);
+        assert_eq!(creator("srv_reset"), None);
 
         // Nothing the producer wrote is dropped or reshaped on the way back.
         // An EMPTY array is the one tolerated difference: the client lists

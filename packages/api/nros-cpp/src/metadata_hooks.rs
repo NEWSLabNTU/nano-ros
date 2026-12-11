@@ -406,6 +406,13 @@ mod census_fixture_tests {
             row("/control/command/control_cmd")
         );
 
+        // Every endpoint here is the application's, so no row names a
+        // creator: the key is written only for the runtime's own.
+        assert!(
+            !json.contains("\"creator\""),
+            "no runtime endpoint in this census: {json}"
+        );
+
         let pubs = array_between(&json, "\"publishers\":");
         assert_eq!(pubs.matches("\"id\":").count(), 1, "one publisher: {pubs}");
         assert!(
@@ -1074,5 +1081,24 @@ mod census_lifecycle_tests {
             !launch_marked.contains("/coded_node/"),
             "nothing of coded_node's on the node opened last: {json}"
         );
+
+        // The machine's endpoints were created by the runtime, and the
+        // recorder says so on each row. The mark crosses the C vtable between
+        // the cffi session and the recording backend.
+        let entity_row = |id_prefix: &str| {
+            let key = alloc::format!("{{\"id\":\"{id_prefix}#");
+            let start = json
+                .find(&key)
+                .unwrap_or_else(|| panic!("no entity row {id_prefix}: {json}"));
+            let rest = &json[start + 1..];
+            let end = rest.find("{\"id\":\"").unwrap_or(rest.len());
+            &json[start..start + 1 + end]
+        };
+        for runtime in ["/coded_node/change_state", "/coded_node/transition_event"] {
+            assert!(
+                entity_row(runtime).contains("\"creator\":\"runtime\""),
+                "{runtime} is the runtime's: {json}"
+            );
+        }
     }
 }

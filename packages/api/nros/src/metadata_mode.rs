@@ -180,6 +180,10 @@ pub struct EntityRecord<'a> {
     /// when it is open. `None` falls back to the current-node cursor, which is
     /// only right while the owner is the node opened last.
     pub owner: Option<&'a str>,
+    /// The RUNTIME created this endpoint for its own use (the RMW seam's
+    /// `TopicInfo::runtime_created` / `ServiceInfo::runtime_created`), rather
+    /// than the application. Emitted as `"creator": "runtime"`.
+    pub runtime_created: bool,
 }
 
 impl<'a> EntityRecord<'a> {
@@ -194,6 +198,7 @@ impl<'a> EntityRecord<'a> {
             qos: None,
             timer_kind: TimerKind::Wall,
             owner: None,
+            runtime_created: false,
         }
     }
 }
@@ -263,6 +268,7 @@ pub fn record(rec: EntityRecord<'_>) -> bool {
         };
         entity.period_ms = rec.period_ms;
         entity.timer_kind = rec.timer_kind;
+        entity.runtime_created = rec.runtime_created;
         if let Some(cb) = rec.callback_id {
             entity.callback_id = crate::node_metadata::metadata_string(cb).ok();
         }

@@ -116,6 +116,7 @@ fn record(
     type_name: &str,
     qos: nros_rmw::QoSProfile,
     owner: Option<&str>,
+    runtime_created: bool,
 ) -> Result<(), TransportError> {
     // Issue 2518 -- the seam names the node the entity is created on (it is
     // what the other backends key liveliness on), so the census files it
@@ -123,6 +124,9 @@ fn record(
     let rec = nros::metadata_mode::EntityRecord {
         qos: Some(qos),
         owner,
+        // Who created it: the runtime for its own use, or the application.
+        // A census checks only the application's against a contract.
+        runtime_created,
         ..nros::metadata_mode::EntityRecord::new(kind, name, type_name)
     };
     if nros::metadata_mode::record(rec) {
@@ -164,6 +168,7 @@ impl Session for MetadataSession {
             topic.type_name,
             qos,
             topic.node_name,
+            topic.runtime_created,
         )?;
         Ok(MetadataPublisher)
     }
@@ -179,6 +184,7 @@ impl Session for MetadataSession {
             topic.type_name,
             qos,
             topic.node_name,
+            topic.runtime_created,
         )?;
         Ok(MetadataSubscription)
     }
@@ -194,6 +200,7 @@ impl Session for MetadataSession {
             service.type_name,
             qos,
             service.node_name,
+            service.runtime_created,
         )?;
         Ok(MetadataService)
     }
@@ -209,6 +216,7 @@ impl Session for MetadataSession {
             service.type_name,
             qos,
             service.node_name,
+            service.runtime_created,
         )?;
         Ok(MetadataClient)
     }
