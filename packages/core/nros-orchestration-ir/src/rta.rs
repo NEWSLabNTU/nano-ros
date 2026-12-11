@@ -103,6 +103,18 @@ pub enum LevelOrder {
     Edf,
 }
 
+/// Whether a callback waits in the middle of its run (a synchronous service
+/// or action call, a blocking read, socket I/O).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Suspension {
+    /// It never waits mid-run.
+    None,
+    /// It waits at most this long in all, per job.
+    Bounded { s_us: u64 },
+    /// It can wait without a bound.
+    Unbounded,
+}
+
 /// One callback on the core, every parameter resolved. `None` is a fact
 /// nobody stated.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -114,6 +126,8 @@ pub struct Task {
     pub rank: usize,
     /// C, the worst-case execution time.
     pub c_us: Option<u64>,
+    /// Whether it waits mid-run; `None` when nobody states it (a gap).
+    pub suspension: Option<Suspension>,
     pub evidence: Evidence,
     /// Its release; `None` when unanalysable (the reason is `unanalysable`).
     pub arrival: Option<Arrival>,
@@ -265,9 +279,26 @@ fn bad_budget(q: u64, p: u64) -> Option<String> {
 
 /// What a task costs the others, with the kernel's overhead per release.
 /// `Err` says why it cannot be counted.
+/// A callback's C with its suspension counted as computation
+/// (suspension-oblivious, which the review of self-suspension analyses
+/// confirms as safe: Chen, Nelissen et al., Real-Time Systems 55(1), 2019,
+/// doi:10.1007/s11241-018-9316-9). A tighter analysis is adopted only where
+/// that review confirms it.
+/// `Ok(None)` when no C is stated; `Err` when it can wait without a bound.
+fn effective_c(t: &Task) -> Result<Option<u64>, String> {
+    match t.suspension {
+        Some(Suspension::Unbounded) => Err(format!(
+            "`{}` waits mid-run with no bound on the wait",
+            t.name
+        )),
+        Some(Suspension::Bounded { s_us }) => Ok(t.c_us.map(|c| c + s_us)),
+        Some(Suspension::None) | None => Ok(t.c_us),
+    }
+}
+
 fn load_of(t: &Task, os: u64) -> Result<Load, String> {
     let no = |what: &str| format!("`{}` interferes and {what}", t.name);
-    let c = t.c_us.ok_or_else(|| no("states no C"))?;
+    let c = effective_c(t)?.ok_or_else(|| no("states no C"))?;
     match t.service {
         Service::Direct => {
             let arrival = t.arrival.ok_or_else(|| no("states no release"))?;
@@ -362,6 +393,8 @@ pub(crate) fn core_from_levels(
                     level: level.index,
                     rank: usize::from(m.rank),
                     c_us: r.exec_us,
+                    // Nothing states it yet: a gap on every verdict.
+                    suspension: None,
                     evidence: Evidence::Declared,
                     arrival,
                     d_us: r.deadline_us,
@@ -425,6 +458,13 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
              wait one more pass (XRCE, uORB) is not stated",
         ));
     }
+    if core.tasks.iter().any(|t| t.suspension.is_none()) {
+        gaps.push(gap(
+            "self-suspension",
+            "whether every callback waits mid-run (a synchronous call, a blocking read) \
+             is not stated, so a wait is not in the bound",
+        ));
+    }
     if core.rmw_locks.is_none() {
         gaps.push(gap(
             "rmw-locks",
@@ -450,7 +490,17 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
     if let Some(r) = &me.unanalysable {
         return unanalysable(r.clone(), "S7.R5", gaps);
     }
-    let (Some(c), Some(d)) = (me.c_us, me.d_us) else {
+    let own_c = match effective_c(me) {
+        Ok(c) => c,
+        Err(reason) => {
+            gaps.push(Gap {
+                dim: "self-suspension",
+                reason: reason.clone(),
+            });
+            return unanalysable(reason, "S7.R5", gaps);
+        }
+    };
+    let (Some(c), Some(d)) = (own_c, me.d_us) else {
         let missing = if me.c_us.is_none() { "C" } else { "D" };
         return unanalysable(format!("{missing} is not stated"), "S7.R5", gaps);
     };
@@ -472,6 +522,18 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         if !ahead && !blocks {
             continue;
         }
+        // Its C with its suspension counted: an interferer that waits with
+        // no bound leaves no bound here either.
+        let oc = match effective_c(o) {
+            Ok(c) => c.unwrap_or(0),
+            Err(reason) => {
+                gaps.push(Gap {
+                    dim: "self-suspension",
+                    reason: reason.clone(),
+                });
+                return unanalysable(reason, "S7.R5", gaps);
+            }
+        };
         let load = match load_of(o, os) {
             Ok(l) => l,
             Err(reason) => return unanalysable(reason, "S7.R5", gaps),
@@ -479,7 +541,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         evidence = evidence.min(o.evidence);
         if blocks {
             // One started job, of at most its full C (a served one too).
-            blocking = blocking.max(o.c_us.unwrap_or(0) + os);
+            blocking = blocking.max(oc + os);
         } else {
             before.push(load.clone());
             if more_urgent_level {
@@ -534,7 +596,10 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             .iter()
             .filter(|o| o.level == me.level && o.name != me.name)
         {
-            let Some(oc) = o.c_us else {
+            // Every member of the level was checked in the loop above
+            // (each is ahead of or blocks `me`), so a suspension without a
+            // bound has already refused.
+            let Ok(Some(oc)) = effective_c(o) else {
                 let reason = format!("`{}` is in its pass and states no C", o.name);
                 return unanalysable(reason, "S7.R5", gaps);
             };
@@ -924,6 +989,7 @@ mod tests {
             level,
             rank,
             c_us: Some(c),
+            suspension: Some(Suspension::None),
             evidence: Evidence::Measured,
             arrival: Some(Arrival {
                 period_us: t,
@@ -972,6 +1038,80 @@ mod tests {
         assert_eq!(r_of(&v, "A"), Outcome::Meets { r_us: 1 });
         assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 3 });
         assert_eq!(r_of(&v, "C"), Outcome::Meets { r_us: 10 });
+    }
+
+    fn suspending(name: &str, level: usize, rank: usize, c: u64, s: Suspension, t: u64) -> Task {
+        let mut k = task(name, level, rank, c, t, t);
+        k.suspension = Some(s);
+        k
+    }
+
+    // #6302: an unstated suspension is a typed gap; the bound is the one
+    // without a wait, and the verdict says so.
+    #[test]
+    fn an_unstated_suspension_is_a_typed_gap() {
+        let mut k = task("k", 0, 0, 2, 10, 10);
+        k.suspension = None;
+        let v = analyse(&core(vec![k]));
+        assert_eq!(v[0].outcome, Outcome::Meets { r_us: 2 });
+        assert!(
+            v[0].gaps.iter().any(|g| g.dim == "self-suspension"),
+            "{:?}",
+            v[0].gaps
+        );
+    }
+
+    // #6302: a bounded wait counts as computation (suspension-oblivious):
+    // in its own response (C 1 + S 3 = 4), as interference on a less urgent
+    // level (lo: 2 + (1 + 2) = 5, where counting C alone gives 3), and in
+    // the blocking job a less urgent member of its level costs (A is
+    // blocked by B's C 2 + S 3, then runs: 6).
+    #[test]
+    fn a_bounded_suspension_counts_as_computation() {
+        let v = analyse(&core(vec![suspending(
+            "k",
+            0,
+            0,
+            1,
+            Suspension::Bounded { s_us: 3 },
+            10,
+        )]));
+        assert_eq!(v[0].outcome, Outcome::Meets { r_us: 4 });
+
+        let v = analyse(&core(vec![
+            suspending("hi", 0, 0, 1, Suspension::Bounded { s_us: 2 }, 10),
+            task("lo", 1, 0, 2, 20, 20),
+        ]));
+        assert_eq!(r_of(&v, "lo"), Outcome::Meets { r_us: 5 });
+
+        let v = analyse(&core(vec![
+            task("A", 0, 0, 1, 100, 100),
+            suspending("B", 0, 1, 2, Suspension::Bounded { s_us: 3 }, 100),
+        ]));
+        assert_eq!(r_of(&v, "A"), Outcome::Meets { r_us: 6 });
+    }
+
+    // #6302: a wait with no bound leaves no bound, for itself and for any
+    // callback it interferes with or blocks, with the dim on the verdict. A
+    // more urgent callback it neither interferes with nor blocks keeps its
+    // bound.
+    #[test]
+    fn an_unbounded_suspension_has_no_bound_where_it_reaches() {
+        let v = analyse(&core(vec![
+            task("hi", 0, 0, 1, 10, 10),
+            suspending("mid", 1, 0, 1, Suspension::Unbounded, 20),
+            task("lo", 2, 0, 1, 40, 40),
+        ]));
+        assert_eq!(r_of(&v, "hi"), Outcome::Meets { r_us: 1 });
+        for name in ["mid", "lo"] {
+            let x = v.iter().find(|x| x.callback == name).unwrap();
+            assert!(
+                matches!(&x.outcome, Outcome::Unanalysable { reason } if reason.contains("no bound on the wait")),
+                "{name}: {:?}",
+                x.outcome
+            );
+            assert!(x.gaps.iter().any(|g| g.dim == "self-suspension"), "{name}");
+        }
     }
 
     // #6303: a lock inside the RMW library, by its users and protocol.
