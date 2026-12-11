@@ -1,0 +1,6 @@
+{
+  "key": "rust:Executor::callback_group_name",
+  "bucket": "ours-only",
+  "verdict": "extension",
+  "why": "#6349 -- the name of the callback group a `NodeError::CallbackGroupSplit` refusal names. The refusal carries a one-byte `CallbackGroupRef` rather than the name itself, so `NodeError` (and every `NodeResult`) stays three words on a 32-bit target; this accessor is how a caller that wants the name gets it back (empty for a node's default group). rclcpp and rclrs have no group-split refusal, so nothing to mirror."
+}

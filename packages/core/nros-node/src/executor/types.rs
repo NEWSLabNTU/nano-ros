@@ -908,11 +908,49 @@ pub enum NodeError {
     /// the binding is refused and nothing changed. Move the whole group
     /// instead (`Executor::bind_group_rank`, `Executor::bind_group_sched`).
     CallbackGroupSplit {
-        /// The group's name; empty for the node's default group (the
-        /// callbacks it created without a group).
-        group: heapless::String<32>,
+        /// Which group: [`Executor::callback_group_name`](crate::Executor::callback_group_name)
+        /// names it. A handle, not the name itself: every `NodeResult` on
+        /// every path is as large as this enum's largest variant, and a
+        /// 32-byte name here made the enum 40 bytes on a 32-bit target
+        /// instead of 12, which pushed a timer declaration's frame over
+        /// the stack-frame cap.
+        group: CallbackGroupRef,
     },
 }
+
+/// A callback group, as a [`NodeError::CallbackGroupSplit`] refusal names it.
+///
+/// Small by design (see that variant). [`CallbackGroupRef::DEFAULT`] is a node's
+/// default group, the callbacks it created without one; any other value is a
+/// named group, whose name
+/// [`Executor::callback_group_name`](crate::Executor::callback_group_name)
+/// returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallbackGroupRef(pub(crate) u8);
+
+impl CallbackGroupRef {
+    /// A node's default callback group: the slot tag's `DEFAULT_GROUP`
+    /// (a named group is its group-table index plus one).
+    pub const DEFAULT: Self = Self(0);
+
+    /// Whether this is a node's default callback group.
+    pub const fn is_default(self) -> bool {
+        self.0 == Self::DEFAULT.0
+    }
+}
+
+#[cfg(any(has_rmw, test))]
+const _: () = assert!(CallbackGroupRef::DEFAULT.0 == SlotTag::DEFAULT_GROUP);
+
+// #6349: every `NodeResult` is as large as `NodeError`, and the declaration
+// paths hold several, so a variant that grows it grows frames across the
+// whole executor. 12 bytes on a 32-bit target, 24 on a 64-bit one, is what
+// it was before a variant carried a 32-byte name; a variant that needs more
+// must carry a handle to it instead.
+const _: () = assert!(
+    core::mem::size_of::<NodeError>() <= 3 * core::mem::size_of::<usize>(),
+    "NodeError grew past three words: carry a handle in the new variant, not the payload"
+);
 
 // phase-427 W10 — `Display` + `core::error::Error`, so a ported rclrs `main`
 // can keep ONE error type.
@@ -974,16 +1012,18 @@ impl core::fmt::Display for NodeError {
                 "a lifecycle state machine needs a declared node: this image declares none \
                  and the executor has no name, so its services would be `//get_state`",
             ),
-            NodeError::CallbackGroupSplit { group } if group.is_empty() => f.write_str(
+            NodeError::CallbackGroupSplit { group } if group.is_default() => f.write_str(
                 "refused: the binding would move one callback of its node's default callback \
                  group to another priority than the rest of the group, letting them run at \
                  the same time; move the whole group instead",
             ),
             NodeError::CallbackGroupSplit { group } => write!(
                 f,
-                "refused: the binding would move one callback of callback group `{group}` to \
-                 another priority than the rest of the group, letting them run at the same \
-                 time; move the whole group instead"
+                "refused: the binding would move one callback of named callback group {} \
+                 (Executor::callback_group_name names it) to another priority than the \
+                 rest of the group, letting them run at the same time; move the whole \
+                 group instead",
+                group.0
             ),
         }
     }
