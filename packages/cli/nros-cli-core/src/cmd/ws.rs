@@ -5002,6 +5002,17 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
         )?;
     }
 
+    // #6405 — a generated message crate no package in this configure needs
+    // any more (the package was ignored, removed or moved out of every root).
+    for line in retire_orphan_generated(
+        &build_root,
+        &ws_root,
+        &emitted,
+        interface_index(search).is_some(),
+    )? {
+        println!("{line}");
+    }
+
     write_generated_edition(&build_root, edition)?;
 
     // phase-517 W8 (RFC-0098 amendment, accepted 2026-10-26) — a message
@@ -6004,6 +6015,58 @@ fn record_generated_stamp(
         .write(&path)
         .wrap_err_with(|| format!("sync: write {}", path.display()))?;
     Ok(())
+}
+
+/// #6405 — the generated message crates under `build_root` that this
+/// configure did not generate or need (`emitted` is everything it generated
+/// or found fresh, the whole dependency closure). Each is removed when
+/// configure owns the directory (the generated base is inside the
+/// workspace) AND the interface index answered, so the closure is complete:
+/// without the index no ament dependency is ever emitted, and a correct
+/// `std_msgs` would read as an orphan. Otherwise each is only reported.
+/// Facade and selection crates are never touched (they are not message
+/// crates). Returns the lines to print.
+fn retire_orphan_generated(
+    build_root: &Path,
+    ws_root: &Path,
+    emitted: &HashSet<String>,
+    closure_complete: bool,
+) -> Result<Vec<String>> {
+    let Ok(entries) = std::fs::read_dir(build_root) else {
+        return Ok(Vec::new());
+    };
+    let mut orphans: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|d| {
+            d.file_name()
+                .is_some_and(|n| !emitted.contains(n.to_string_lossy().as_ref()))
+                && is_generated_msg_crate(d)
+        })
+        .collect();
+    orphans.sort();
+    let owned = closure_complete && build_root.starts_with(ws_root);
+    let mut lines = Vec::new();
+    for dir in orphans {
+        let shown = dir
+            .strip_prefix(ws_root)
+            .unwrap_or(&dir)
+            .display()
+            .to_string();
+        if owned {
+            std::fs::remove_dir_all(&dir)
+                .wrap_err_with(|| format!("sync: remove the orphan {}", dir.display()))?;
+            lines.push(format!(
+                "sync: removed {shown}: no package in this configure needs it any more"
+            ));
+        } else {
+            lines.push(format!(
+                "sync: {shown} is no longer needed by any package here; left in place \
+                 (remove it by hand)"
+            ));
+        }
+    }
+    Ok(lines)
 }
 
 /// Is `dir` a generated MESSAGE crate (as opposed to a facade or selection
@@ -11350,6 +11413,68 @@ mod generated_freshness_tests {
         let (moved, unresolved) = moved_in(t.path(), &scan);
         assert!(moved.is_empty(), "{moved:?}");
         assert_eq!(unresolved, ["zz_nros_issue1780_ghost_msgs"]);
+    }
+
+    /// #6405 — an orphan message crate is removed only where configure owns
+    /// the directory and its closure is complete; a facade crate never.
+    #[test]
+    fn an_orphan_generated_crate_is_retired_only_when_owned_and_complete() {
+        let make = |root: &Path| {
+            for (name, msg) in [
+                ("kept_msgs", true),
+                ("gone_msgs", true),
+                ("ws_facade", false),
+            ] {
+                let d = root.join("generated").join(name);
+                std::fs::create_dir_all(&d).unwrap();
+                let meta = if msg {
+                    "\n[package.metadata.nros]\nament_version = \"1.0.0\"\n"
+                } else {
+                    ""
+                };
+                std::fs::write(
+                    d.join("Cargo.toml"),
+                    format!("[package]\nname = \"{name}\"\nversion = \"0.0.0\"\n{meta}"),
+                )
+                .unwrap();
+            }
+        };
+        let emitted: HashSet<String> = ["kept_msgs".to_string()].into();
+
+        // Owned (inside the workspace) and complete: the orphan goes.
+        let t = tempfile::tempdir().unwrap();
+        make(t.path());
+        let gen_dir = t.path().join("generated");
+        let lines = retire_orphan_generated(&gen_dir, t.path(), &emitted, true).unwrap();
+        assert!(!gen_dir.join("gone_msgs").exists(), "the orphan is removed");
+        assert!(gen_dir.join("kept_msgs").exists(), "a needed crate stays");
+        assert!(
+            gen_dir.join("ws_facade").exists(),
+            "a facade crate is never touched"
+        );
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0].contains("removed generated/gone_msgs"),
+            "{lines:?}"
+        );
+
+        // Closure incomplete (no interface index): reported, kept.
+        let t = tempfile::tempdir().unwrap();
+        make(t.path());
+        let gen_dir = t.path().join("generated");
+        let lines = retire_orphan_generated(&gen_dir, t.path(), &emitted, false).unwrap();
+        assert!(gen_dir.join("gone_msgs").exists());
+        assert!(lines[0].contains("left in place"), "{lines:?}");
+
+        // A generated base outside the workspace: reported, kept.
+        let t = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        make(other.path());
+        let gen_dir = other.path().join("generated");
+        let lines = retire_orphan_generated(&gen_dir, t.path(), &emitted, true).unwrap();
+        assert!(gen_dir.join("gone_msgs").exists());
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("left in place"), "{lines:?}");
     }
 
     #[test]
