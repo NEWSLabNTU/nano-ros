@@ -175,7 +175,7 @@ impl Level {
 /// The derived levels of one core.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LevelPlan {
-    /// The core these levels run on: the realizer's placement of their
+    /// The core these levels run on: the derived placement of their
     /// members, `None` for the nodes it left unpinned.
     pub core: Option<u32>,
     /// The cap the levels were derived against.

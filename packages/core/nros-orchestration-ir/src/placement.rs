@@ -1,0 +1,396 @@
+//! Core placement on a multicore target, gated by the response-time analysis.
+//!
+//! The rule: the units no author placed are taken most urgent first, at equal
+//! urgency largest utilisation first, then by name. Each tries the cores from
+//! least to most utilised and goes to the first one where the analysis still
+//! passes for everything already on that core and for the unit itself. A unit
+//! no core accepts is reported as "no placement found", with each core's
+//! reason, so an integrator can pin it by hand. The heuristic is not complete:
+//! a unit it cannot place may still have a placement.
+//!
+//! Utilisation alone is not enough. A packing that keeps every core under one
+//! processor can still leave a callback past its deadline, because a callback
+//! that runs to completion blocks a more urgent one of its level, and
+//! interference depends on the periods, not only on the totals.
+//!
+//! A unit is a node: the runtime binds one rank per node, so a node's
+//! callbacks run on one core. A mutually exclusive group lies inside one node
+//! today, so it is never split. Authored placements are not units: they are
+//! already on their cores, so they count toward each core's load and the
+//! analysis sees them.
+
+use std::collections::BTreeMap;
+
+/// One node to place.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Unit {
+    pub name: String,
+    /// Urgency, 0 the most urgent.
+    pub urgency: usize,
+    /// Σ C/T over its analysable callbacks.
+    pub utilisation: f64,
+}
+
+/// Why a core refused a unit.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CoreRefusal {
+    pub core: u32,
+    pub reason: String,
+}
+
+/// The outcome of [`place`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Placement {
+    /// The core of every unit placed.
+    pub cores: BTreeMap<String, u32>,
+    /// The units no core accepted, each with every core's reason.
+    pub not_found: Vec<(String, Vec<CoreRefusal>)>,
+}
+
+/// Place `units` on `n_cores` cores. `load` is each core's utilisation from
+/// work already on it (authored placements). `accepts(core, members)` runs the
+/// analysis for that core with `members`, the units already placed there plus
+/// the candidate, last, and says why it fails.
+pub(crate) fn place(
+    mut units: Vec<Unit>,
+    n_cores: u32,
+    mut load: Vec<f64>,
+    mut accepts: impl FnMut(u32, &[&str]) -> Result<(), String>,
+) -> Placement {
+    load.resize(n_cores as usize, 0.0);
+    units.sort_by(|a, b| {
+        a.urgency
+            .cmp(&b.urgency)
+            .then_with(|| {
+                b.utilisation
+                    .partial_cmp(&a.utilisation)
+                    .unwrap_or(core::cmp::Ordering::Equal)
+            })
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let mut on: Vec<Vec<String>> = vec![Vec::new(); n_cores as usize];
+    let mut out = Placement::default();
+    for u in units {
+        let mut order: Vec<u32> = (0..n_cores).collect();
+        order.sort_by(|a, b| {
+            load[*a as usize]
+                .partial_cmp(&load[*b as usize])
+                .unwrap_or(core::cmp::Ordering::Equal)
+                .then_with(|| a.cmp(b))
+        });
+        let mut refusals = Vec::new();
+        let mut placed = false;
+        for core in order {
+            let mut members: Vec<&str> = on[core as usize].iter().map(String::as_str).collect();
+            members.push(&u.name);
+            match accepts(core, &members) {
+                Ok(()) => {
+                    on[core as usize].push(u.name.clone());
+                    load[core as usize] += u.utilisation;
+                    out.cores.insert(u.name.clone(), core);
+                    placed = true;
+                    break;
+                }
+                Err(reason) => refusals.push(CoreRefusal { core, reason }),
+            }
+        }
+        if !placed {
+            refusals.sort_by_key(|r| r.core);
+            out.not_found.push((u.name, refusals));
+        }
+    }
+    out
+}
+
+/// The core facts the analysis-gated placement reads besides the units.
+pub(crate) struct Analysis<'a> {
+    pub m1: &'a [crate::callback_record::CallbackRecord],
+    pub max_levels: u16,
+    pub cap_source: &'static str,
+    pub low_number_is_high: bool,
+    pub time_slicing: bool,
+    pub ranked_priorities: &'a [i64],
+    /// A served callback's budget is the kernel's own server (S6.R4).
+    pub budget_native: bool,
+}
+
+/// What [`place_by_analysis`] decided: each placed node's core, and the
+/// reports.
+#[derive(Debug, Default)]
+pub(crate) struct Placed {
+    pub cores: BTreeMap<String, u32>,
+    pub degradations: Vec<crate::rtos_realizer::Degradation>,
+}
+
+/// RFC-0150 S2.R13: place the free nodes on `n_cores` cores, accepting a core
+/// only when the response-time analysis of its levels finds no miss.
+/// `pinned` are the authored sched tasks with their authored core; one with
+/// no core can run anywhere, so every trial sees it.
+///
+/// Nothing is placed, and the reason is reported, when a free node has a
+/// callback the analysis cannot bound: a placement over a taskset it cannot
+/// see would be a guess.
+pub(crate) fn place_by_analysis(
+    free: &[crate::levels::LevelNode],
+    pinned: &[(Option<u32>, crate::levels::PinnedBand)],
+    n_cores: u32,
+    a: &Analysis<'_>,
+) -> Placed {
+    use crate::{callback_record::ReleaseKind, rtos_realizer::Degradation};
+    let mut out = Placed::default();
+    let report = |reason: String| Degradation {
+        node: "<system>".to_string(),
+        dim: "placement",
+        reason,
+    };
+
+    // Each node's utilisation, and the first callback it cannot bound.
+    let util = |node: &str| -> Result<f64, String> {
+        let mut u = 0.0;
+        for r in a.m1.iter().filter(|r| r.node == node) {
+            let (c, t) = match r.release {
+                ReleaseKind::OneShot => continue,
+                ReleaseKind::Periodic | ReleaseKind::Sporadic => (r.exec_us, r.period_us),
+                ReleaseKind::Served => (r.budget_us, r.budget_period_us),
+                ReleaseKind::Unanalysable => (None, None),
+            };
+            match (c, t, r.deadline_us, r.exec_us) {
+                (Some(c), Some(t), Some(_), Some(_)) if t > 0 => u += c as f64 / t as f64,
+                _ => return Err(r.callback.clone()),
+            }
+        }
+        Ok(u)
+    };
+    let mut units = Vec::new();
+    let mut unbounded = Vec::new();
+    // Urgency: the distinct priorities, most urgent first.
+    let mut prios: Vec<i64> = free.iter().map(|n| n.priority).collect();
+    prios.sort_unstable();
+    prios.dedup();
+    if !a.low_number_is_high {
+        prios.reverse();
+    }
+    for n in free {
+        match util(&n.node) {
+            Ok(utilisation) => units.push(Unit {
+                name: n.node.clone(),
+                urgency: prios.iter().position(|p| *p == n.priority).unwrap_or(0),
+                utilisation,
+            }),
+            Err(cb) => unbounded.push(cb),
+        }
+    }
+    if !unbounded.is_empty() {
+        out.degradations.push(report(format!(
+            "core placement is not derived: the analysis cannot bound {} (no C, period or \
+             deadline), so a placement would be a guess; pin the nodes by hand",
+            unbounded.join(", ")
+        )));
+        return out;
+    }
+
+    // Authored work already on each core.
+    let mut load = vec![0.0; n_cores as usize];
+    for (core, band) in pinned {
+        if let Some(c) = core.filter(|c| *c < n_cores) {
+            for m in &band.members {
+                load[c as usize] += util(&m.node).unwrap_or(0.0);
+            }
+        }
+    }
+    let floating = pinned.iter().any(|(c, _)| c.is_none());
+    // Every gap of every analysis run: the choice of core rests on them all.
+    let mut all_gaps: std::collections::BTreeSet<String> = Default::default();
+    let p = place(units, n_cores, load, |core, members| {
+        let level_nodes: Vec<crate::levels::LevelNode> = free
+            .iter()
+            .filter(|n| members.contains(&n.node.as_str()))
+            .cloned()
+            .collect();
+        let bands: Vec<crate::levels::PinnedBand> = pinned
+            .iter()
+            .filter(|(c, _)| c.is_none() || *c == Some(core))
+            .map(|(_, b)| b.clone())
+            .collect();
+        let plan = crate::levels::derive_levels(&crate::levels::LevelInput {
+            core: Some(core),
+            floating_interference: floating,
+            free: &level_nodes,
+            pinned: &bands,
+            callback_records: a.m1,
+            max_levels: a.max_levels,
+            cap_source: a.cap_source,
+            low_number_is_high: a.low_number_is_high,
+            time_slicing: a.time_slicing,
+            ranked_priorities: a.ranked_priorities,
+        });
+        let input = crate::rta::core_from_levels(&plan, a.m1, &|_| a.budget_native, None);
+        let verdicts = crate::rta::analyse(&input);
+        let misses: Vec<String> = verdicts
+            .iter()
+            .filter_map(|v| match &v.outcome {
+                crate::rta::Outcome::Misses { why, .. } => Some(format!("`{}`: {why}", v.callback)),
+                _ => None,
+            })
+            .collect();
+        all_gaps.extend(verdicts.iter().flat_map(|v| v.gaps.iter().cloned()));
+        if misses.is_empty() {
+            Ok(())
+        } else {
+            Err(misses.join("; "))
+        }
+    });
+    let gaps: Vec<String> = all_gaps.into_iter().collect();
+    let with_gaps = if gaps.is_empty() {
+        String::new()
+    } else {
+        format!(", with gaps ({}), so it is not a proof", gaps.join("; "))
+    };
+    for (unit, refusals) in &p.not_found {
+        out.degradations.push(Degradation {
+            node: unit.clone(),
+            dim: "placement",
+            reason: format!(
+                "no placement found on {n_cores} cores by the response-time analysis{with_gaps}. \
+                 The heuristic is not complete, so a placement may still exist; pin it by \
+                 hand. {}",
+                refusals
+                    .iter()
+                    .map(|r| format!("Core {}: {}.", r.core, r.reason))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ),
+        });
+    }
+    if !p.cores.is_empty() && !gaps.is_empty() {
+        out.degradations.push(report(format!(
+            "{} node(s) placed on {n_cores} cores where the response-time analysis finds no \
+             miss{with_gaps}",
+            p.cores.len()
+        )));
+    }
+    out.cores = p.cores;
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit(name: &str, urgency: usize, utilisation: f64) -> Unit {
+        Unit {
+            name: name.into(),
+            urgency,
+            utilisation,
+        }
+    }
+
+    /// An acceptance test by utilisation alone: a core passes while its
+    /// members' total stays at or under one processor.
+    fn by_total<'a>(
+        u: &'a BTreeMap<&'a str, f64>,
+    ) -> impl FnMut(u32, &[&str]) -> Result<(), String> + 'a {
+        move |_, members| {
+            let t: f64 = members.iter().map(|m| u[m]).sum();
+            if t <= 1.0 {
+                Ok(())
+            } else {
+                Err(format!("total {t:.2}"))
+            }
+        }
+    }
+
+    #[test]
+    fn the_most_urgent_unit_is_placed_first_and_goes_to_the_least_loaded_core() {
+        let u = BTreeMap::from([("/a", 0.5), ("/b", 0.5), ("/c", 0.2)]);
+        let p = place(
+            vec![unit("/c", 2, 0.2), unit("/a", 0, 0.5), unit("/b", 1, 0.5)],
+            2,
+            vec![],
+            by_total(&u),
+        );
+        assert_eq!(
+            p.cores,
+            BTreeMap::from([("/a".into(), 0), ("/b".into(), 1), ("/c".into(), 0)])
+        );
+        assert!(p.not_found.is_empty());
+    }
+
+    #[test]
+    fn authored_load_counts_toward_the_core_order() {
+        let u = BTreeMap::from([("/a", 0.3)]);
+        let p = place(vec![unit("/a", 0, 0.3)], 2, vec![0.6], by_total(&u));
+        assert_eq!(
+            p.cores["/a"], 1,
+            "core 0 already carries 0.6 of authored work"
+        );
+    }
+
+    #[test]
+    fn a_refused_core_is_skipped_for_the_next() {
+        // Core 0 is the least loaded, and the analysis refuses it.
+        let p = place(vec![unit("/a", 0, 0.1)], 2, vec![0.0, 0.5], |core, _| {
+            if core == 0 {
+                Err("misses".into())
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(p.cores["/a"], 1);
+    }
+
+    #[test]
+    fn a_unit_no_core_accepts_is_reported_with_every_cores_reason() {
+        let p = place(vec![unit("/a", 0, 0.1)], 2, vec![], |core, members| {
+            Err(format!("core {core} with {}", members.join(",")))
+        });
+        assert!(p.cores.is_empty());
+        assert_eq!(
+            p.not_found,
+            vec![(
+                "/a".to_string(),
+                vec![
+                    CoreRefusal {
+                        core: 0,
+                        reason: "core 0 with /a".into()
+                    },
+                    CoreRefusal {
+                        core: 1,
+                        reason: "core 1 with /a".into()
+                    },
+                ]
+            )]
+        );
+    }
+
+    #[test]
+    fn equal_urgency_places_the_larger_utilisation_first_then_by_name() {
+        let mut seen = Vec::new();
+        place(
+            vec![unit("/z", 0, 0.1), unit("/b", 0, 0.1), unit("/a", 0, 0.4)],
+            1,
+            vec![],
+            |_, members| {
+                seen.push(members.last().unwrap().to_string());
+                Ok(())
+            },
+        );
+        assert_eq!(seen, ["/a", "/b", "/z"]);
+    }
+
+    #[test]
+    fn identical_inputs_give_an_identical_placement() {
+        let u = BTreeMap::from([("/a", 0.4), ("/b", 0.4), ("/c", 0.4), ("/d", 0.4)]);
+        let units = || {
+            vec![
+                unit("/d", 0, 0.4),
+                unit("/c", 0, 0.4),
+                unit("/b", 0, 0.4),
+                unit("/a", 0, 0.4),
+            ]
+        };
+        let one = place(units(), 3, vec![], by_total(&u));
+        let two = place(units().into_iter().rev().collect(), 3, vec![], by_total(&u));
+        assert_eq!(one, two);
+    }
+}

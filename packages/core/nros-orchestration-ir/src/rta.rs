@@ -150,6 +150,14 @@ pub struct Core {
     /// The kernel's cost per release (tick, context switch); `None` when the
     /// board states none (a gap).
     pub os_per_release_us: Option<u64>,
+    /// Whether an arrival can wait one more pass of its level is not stated
+    /// for every task: `extra_pass` is set only where it is known, and the
+    /// rest (logical execution time, a narrow or gated trigger) is a gap,
+    /// because a `false` that should be `true` turns a miss into a meet.
+    pub pass_facts_unstated: bool,
+    /// Whether the RMW's slots make an arrival wait a pass is not stated
+    /// (the caller does not know the image's RMW): a gap.
+    pub slot_rmw_unstated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -243,6 +251,88 @@ fn load_of(t: &Task, os: u64) -> Result<Load, String> {
     }
 }
 
+/// S7's input for one core, built from that core's levels (S5) and the
+/// callbacks of M1 (S7.R1). The one way to build it: placement and S7's own
+/// wiring both read it.
+///
+/// - One `Task` per callback of every member of every level; a one-shot
+///   callback is out of the steady-state analysis (S1.R9), and an
+///   unanalysable one is kept with its reason, so the analysis reports it.
+/// - Every callback of a node shares the node's rank (first in, first out).
+/// - A served callback is `KernelServer` where S6 realized its level's budget
+///   natively (`budget_native(level index)`), `ExecutorServer` otherwise.
+/// - `slot_rmw`: whether the image's RMW dispatches from slots an arrival
+///   cannot join mid-pass (XRCE, uORB); `Some(true)` sets `extra_pass` on
+///   every callback. `None` (the caller does not know the RMW) and the other
+///   reasons to wait a pass, which M1 does not carry, are a gap, as are the
+///   backend's work and the kernel's overhead.
+pub(crate) fn core_from_levels(
+    plan: &crate::levels::LevelPlan,
+    m1: &[crate::callback_record::CallbackRecord],
+    budget_native: &dyn Fn(usize) -> bool,
+    slot_rmw: Option<bool>,
+) -> Core {
+    use crate::callback_record::ReleaseKind;
+    let mut tasks = Vec::new();
+    for level in &plan.levels {
+        for m in &level.members {
+            for r in m1.iter().filter(|r| r.node == m.node) {
+                let mut unanalysable = None;
+                let (arrival, service) = match r.release {
+                    ReleaseKind::OneShot => continue,
+                    ReleaseKind::Unanalysable => {
+                        unanalysable = Some(
+                            r.reason
+                                .clone()
+                                .unwrap_or_else(|| "its release is unanalysable".into()),
+                        );
+                        (None, Service::Direct)
+                    }
+                    ReleaseKind::Periodic | ReleaseKind::Sporadic => (
+                        r.period_us.map(|t| Arrival {
+                            period_us: t,
+                            jitter_us: r.jitter_us.unwrap_or(0),
+                        }),
+                        Service::Direct,
+                    ),
+                    ReleaseKind::Served => match (r.budget_us, r.budget_period_us) {
+                        (Some(q), Some(p)) if budget_native(level.index) => {
+                            (None, Service::KernelServer { q, p })
+                        }
+                        (Some(q), Some(p)) => (None, Service::ExecutorServer { q, p }),
+                        (q, _) => {
+                            let key = if q.is_none() { "Q" } else { "P" };
+                            unanalysable = Some(format!("a served callback states no {key}"));
+                            (None, Service::Direct)
+                        }
+                    },
+                };
+                tasks.push(Task {
+                    name: r.callback.clone(),
+                    level: level.index,
+                    rank: usize::from(m.rank),
+                    c_us: r.exec_us,
+                    evidence: Evidence::Declared,
+                    arrival,
+                    d_us: r.deadline_us,
+                    service,
+                    unanalysable,
+                    np_with: Vec::new(),
+                    extra_pass: slot_rmw == Some(true),
+                });
+            }
+        }
+    }
+    Core {
+        tasks,
+        level_order: Vec::new(),
+        backend: None,
+        os_per_release_us: None,
+        pass_facts_unstated: true,
+        slot_rmw_unstated: slot_rmw.is_none(),
+    }
+}
+
 /// The analysis of every callback on one core.
 pub fn analyse(core: &Core) -> Vec<Verdict> {
     core.tasks.iter().map(|t| verdict_of(core, t)).collect()
@@ -264,6 +354,20 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             &[]
         }
     };
+    if core.pass_facts_unstated {
+        gaps.push(
+            "whether an arrival waits one more pass of its level is not stated for every \
+             callback (logical execution time, a narrow or gated trigger)"
+                .to_string(),
+        );
+    }
+    if core.slot_rmw_unstated {
+        gaps.push(
+            "the image's RMW is not known here, so whether its slots make an arrival \
+             wait one more pass (XRCE, uORB) is not stated"
+                .to_string(),
+        );
+    }
     let order = core
         .level_order
         .get(me.level)
@@ -604,6 +708,8 @@ mod tests {
             level_order: vec![],
             backend: Some(vec![]),
             os_per_release_us: Some(0),
+            pass_facts_unstated: false,
+            slot_rmw_unstated: false,
         }
     }
 
@@ -935,6 +1041,149 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// The S7 input built from one core's levels and M1.
+    mod from_levels {
+        use super::super::*;
+        use crate::{
+            callback_record::{CallbackKind, CallbackRecord, ReleaseKind, ReleaseSource, Rule},
+            levels::{Level, LevelMember, LevelMethod, LevelPlan},
+        };
+
+        fn record(callback: &str, node: &str, release: ReleaseKind) -> CallbackRecord {
+            CallbackRecord {
+                callback: callback.into(),
+                node: node.into(),
+                kind: CallbackKind::Timer,
+                rule: Rule::S1R1,
+                release_rule: None,
+                release,
+                source: ReleaseSource::TimerRate,
+                reason: None,
+                period_us: Some(10_000),
+                jitter_us: Some(50),
+                deadline_us: Some(10_000),
+                deadline_stated: false,
+                exec_us: Some(1_000),
+                budget_us: None,
+                budget_period_us: None,
+                inherited_from: vec![],
+            }
+        }
+
+        fn plan() -> LevelPlan {
+            let member = |node: &str, rank| LevelMember {
+                node: node.into(),
+                rank,
+                priority: 0,
+                sched_task: None,
+            };
+            let level = |index, members| Level {
+                index,
+                priority: 0,
+                threshold: 0,
+                members,
+                sched_tasks: vec![],
+                best_effort: vec![],
+            };
+            LevelPlan {
+                core: Some(1),
+                max_levels: 4,
+                cap_source: "platform",
+                method: LevelMethod::PerRank,
+                levels: vec![
+                    level(0, vec![member("/a", 0)]),
+                    level(1, vec![member("/b", 1), member("/c", 2)]),
+                ],
+                degradations: vec![],
+            }
+        }
+
+        fn m1() -> Vec<CallbackRecord> {
+            let mut served = record("/b/srv", "/b", ReleaseKind::Served);
+            served.period_us = None;
+            served.jitter_us = None;
+            served.budget_us = Some(500);
+            served.budget_period_us = Some(5_000);
+            let mut lost = record("/c/in", "/c", ReleaseKind::Unanalysable);
+            lost.reason = Some("no rate".into());
+            vec![
+                record("/a/tick", "/a", ReleaseKind::Periodic),
+                record("/a/once", "/a", ReleaseKind::OneShot),
+                served,
+                lost,
+                record("/z/tick", "/z", ReleaseKind::Periodic),
+            ]
+        }
+
+        fn task<'a>(c: &'a Core, name: &str) -> &'a Task {
+            c.tasks.iter().find(|t| t.name == name).unwrap()
+        }
+
+        #[test]
+        fn one_task_per_callback_of_the_cores_members() {
+            let c = core_from_levels(&plan(), &m1(), &|_| false, Some(false));
+            let names: Vec<&str> = c.tasks.iter().map(|t| t.name.as_str()).collect();
+            assert_eq!(
+                names,
+                ["/a/tick", "/b/srv", "/c/in"],
+                "a one-shot and another core's node are out"
+            );
+            let a = task(&c, "/a/tick");
+            assert_eq!(
+                (a.level, a.rank, a.c_us, a.d_us),
+                (0, 0, Some(1_000), Some(10_000))
+            );
+            assert_eq!(
+                a.arrival,
+                Some(Arrival {
+                    period_us: 10_000,
+                    jitter_us: 50
+                })
+            );
+            assert_eq!(task(&c, "/c/in").unanalysable.as_deref(), Some("no rate"));
+            assert_eq!((task(&c, "/b/srv").level, task(&c, "/c/in").rank), (1, 2));
+        }
+
+        #[test]
+        fn a_served_callback_is_the_kernel_server_only_where_s6_made_it_native() {
+            let native = core_from_levels(&plan(), &m1(), &|l| l == 1, None);
+            let srv = task(&native, "/b/srv");
+            assert_eq!(srv.service, Service::KernelServer { q: 500, p: 5_000 });
+            assert_eq!(
+                srv.arrival, None,
+                "a served callback is not released every P"
+            );
+            let backfill = core_from_levels(&plan(), &m1(), &|_| false, None);
+            assert_eq!(
+                task(&backfill, "/b/srv").service,
+                Service::ExecutorServer { q: 500, p: 5_000 }
+            );
+        }
+
+        #[test]
+        fn unstated_facts_are_gaps_and_a_slot_rmw_waits_a_pass() {
+            let c = core_from_levels(&plan(), &m1(), &|_| false, None);
+            assert!(c.tasks.iter().all(|t| !t.extra_pass));
+            let gaps = &analyse(&c)[0].gaps;
+            for want in [
+                "backend",
+                "kernel overhead",
+                "RMW is not known",
+                "logical execution time",
+            ] {
+                assert!(gaps.iter().any(|g| g.contains(want)), "{want}: {gaps:?}");
+            }
+            let slot = core_from_levels(&plan(), &m1(), &|_| false, Some(true));
+            assert!(slot.tasks.iter().all(|t| t.extra_pass));
+            assert!(
+                !analyse(&slot)[0]
+                    .gaps
+                    .iter()
+                    .any(|g| g.contains("RMW is not known"))
+            );
         }
     }
 }
