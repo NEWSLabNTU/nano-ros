@@ -539,6 +539,38 @@ def row_roots(fm, manifest: Path) -> list[tuple[str, dict]]:
     return out
 
 
+# #6359 -- a report from a road no fixture row builds. `cd <bench> && nros build`
+# writes a second report for a leaf a row DOES build, under the leaf's own
+# `build/<road>/...` instead of the row's artifact root, from another profile
+# (`release` where the row builds `nros-relwithdebinfo`). That image has no
+# baseline row, so every frame was judged against the largest row of any
+# image, and the profile difference alone read as a regression (#6349's
+# large-msg half: 6240 B against a 6232 B row the gate's own build met).
+# B34 keeps an UNATTRIBUTABLE report checked, and that stays: this is narrower.
+# A report inside a row's leaf (`dir`) but under none of the rows' artifact
+# roots was built by a road no lane builds, so no baseline can hold it and the
+# only remedy the failure offered (`--write-baseline --merge`) would commit rows
+# for somebody's local build. It is reported UNJUDGED through the skip ledger,
+# never judged and never silently dropped. A report under no leaf at all, or
+# under the Zephyr build root, is not this case and stays checked.
+def unbuilt_road(reports: list[dict], roots: list[tuple[str, dict]]
+                 ) -> tuple[list[dict], list[dict]]:
+    """(the reports kept for judging, the ones a road no fixture row builds wrote)."""
+    def under(where: str, root: str) -> bool:
+        rp, parts = root.split("/"), where.split("/")
+        return len(rp) <= len(parts) and all(a == "*" or a == b for a, b in zip(rp, parts))
+    leaves = {e.get("dir", "").rstrip("/") for _, e in roots if e.get("dir")}
+    keep, unbuilt = [], []
+    for r in reports:
+        where = r.get("_path", "")
+        in_leaf = not where.startswith(("<", "/")) and any(under(where, d) for d in leaves)
+        if in_leaf and not any(under(where, root) for root, _ in roots):
+            unbuilt.append(r)
+        else:
+            keep.append(r)
+    return keep, unbuilt
+
+
 def is_residue(where: str, roots: list[tuple[str, dict]], coords: set, in_coords) -> bool:
     """Whether the report at `where` (as `report_where` spells it) belongs only
     to rows outside `coords`. The longest root containing it decides; no root,
@@ -959,6 +991,24 @@ def self_test(quiet: bool = False) -> int:
         fails.append("a report in a present bin is checked, and fails over the cap")
     if cargo_r not in keep or zeph_r not in keep:
         fails.append("a present cargo leaf, and the Zephyr build root, stay checked")
+    # #6359 -- a report a hand `nros build` left inside a row's leaf, under none
+    # of the rows' artifact roots, is unjudged; the row's own report, a report
+    # under no leaf and the Zephyr build root's are kept, and the row's own still
+    # fails over the cap.
+    road_rows = [("pkgs/bench/target", {"dir": "pkgs/bench", "id": "b"}),
+                 ("<zephyr-builds>/*/build-zz", {"dir": "examples/z", "id": "z"})]
+    stray_r = {"image": "b@x", "_path": "pkgs/bench/build/road/e/target/nros-stack-floor/report.json",
+               "big_frames": big}
+    row_r = {"image": "b@x", "_path": "pkgs/bench/target/nros-stack-floor/report.json",
+             "big_frames": big}
+    loose_r = {"image": "u@x", "_path": "elsewhere/nros-stack-floor/report.json", "big_frames": big}
+    keep6359, unbuilt6359 = unbuilt_road([stray_r, row_r, loose_r, zeph_r], road_rows)
+    if unbuilt6359 != [stray_r]:
+        fails.append("a report a road no row builds left inside the row's leaf is unjudged")
+    if keep6359 != [row_r, loose_r, zeph_r]:
+        fails.append("the row's own report, an unattributable one and the Zephyr root's stay checked")
+    if not compare(offenders([row_r], crates, allow)[0], {}, 4096):
+        fails.append("the row's own report still fails over the cap")
     if source_absent([gone_r], tracked, lambda _d: True)[0] != [gone_r]:
         fails.append("an ignored untracked directory is build output, not an absent leaf")
     # Allow rows, both directions: a row naming live source passes, one whose
@@ -1065,8 +1115,21 @@ def main(argv: list[str]) -> int:
     stamp_text = STAMP.read_text() if STAMP.is_file() else None
     coords, why = lane_coords(stamp_text)
     fm = _manifest()
-    reports, residue = scope(reports, coords, row_roots(fm, ROOT / fm.DEFAULT_MANIFEST),
-                             fm.row_in_coords)
+    roots = row_roots(fm, ROOT / fm.DEFAULT_MANIFEST)
+    reports, unbuilt = unbuilt_road(reports, roots)
+    skip_rc = 0
+    if unbuilt:
+        import check_skip
+        for r in unbuilt:
+            print(f"  unjudged (built by a road no fixture row builds): {r.get('_path')}")
+        skip_rc = check_skip.unverified(
+            "max-frame",
+            f"{len(unbuilt)} stack-floor report(s) inside a fixture row's leaf but under none "
+            "of the rows' artifact roots (a hand `nros build`?) are not judged: no lane builds "
+            "that image, so no baseline row can hold it. Build the row "
+            "(`scripts/build/workspace-fixtures-build.sh <platform> <lang> --id <row>`) to "
+            "judge the leaf, or delete the stray build dir")
+    reports, residue = scope(reports, coords, roots, fm.row_in_coords)
     print(f"check-max-frame: {why}; {len(reports)} report(s) judged, {len(residue)} "
           f"skipped as residue of rows outside the lane, {len(absent)} as residue of "
           "leaves this tree does not hold")
@@ -1104,7 +1167,7 @@ def main(argv: list[str]) -> int:
     print(f"check-max-frame: OK -- {len(reports)} 32-bit ARM image report(s), every "
           f"nros-owned frame over {cap} B is at or under its image's baseline row; "
           f"{len(notes)} not yet measured on their image")
-    return 0
+    return skip_rc
 
 
 if __name__ == "__main__":
