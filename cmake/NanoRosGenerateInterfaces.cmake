@@ -1185,7 +1185,8 @@ function(nros_workspace_interfaces)
     endif()
     # phase-360 W2 — a NEW msg package appearing under a scanned root is an
     # input to this discovery, same as a new `.msg` above.
-    file(GLOB _pxs RELATIVE "${_root}" CONFIGURE_DEPENDS "${_root}/*/package.xml")
+    # A package under an ignore marker is not one of the workspace's.
+    _nros_search_root_package_xmls("${_root}" _pxs)
     foreach(_pxrel ${_pxs})
       get_filename_component(_pxdir "${_root}/${_pxrel}" DIRECTORY)
       nros_read_package_xml_body("${_root}/${_pxrel}" _pxbody)

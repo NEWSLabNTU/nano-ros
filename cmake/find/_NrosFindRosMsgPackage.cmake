@@ -166,7 +166,8 @@ function(_nros_emit_workspace_find_stubs)
         # phase-363 W2 — CONFIGURE_DEPENDS: these roots are the USER's
         # (`NROS_INTERFACE_SEARCH_PATH`), so a newly added msg PACKAGE is
         # invisible until something unrelated forces a reconfigure.
-        file(GLOB _pxs CONFIGURE_DEPENDS RELATIVE "${_root}" "${_root}/*/package.xml")
+        # A package under an ignore marker gets no stub.
+        _nros_search_root_package_xmls("${_root}" _pxs)
         foreach(_pxrel ${_pxs})
             get_filename_component(_pxdir "${_root}/${_pxrel}" DIRECTORY)
             nros_read_package_xml_body("${_root}/${_pxrel}" _pxbody)
@@ -281,15 +282,17 @@ function(_nros_find_msg_package_root pkg out_var)
                 continue()
             endif()
         endif()
-        # Subdir-level match: <root>/<pkg>/package.xml
-        if(EXISTS "${_root}/${pkg}/package.xml")
+        # Subdir-level match: <root>/<pkg>/package.xml. An ignored package is
+        # not here: the lookup goes on to the next root, then AMENT.
+        _nros_is_ignored_dir("${_root}/${pkg}" _nfrm_ignored)
+        if(EXISTS "${_root}/${pkg}/package.xml" AND NOT _nfrm_ignored)
             set(${out_var} "${_root}/${pkg}" PARENT_SCOPE)
             return()
         endif()
         # File-glob fallback: any immediate subdir whose package.xml names <pkg>.
         # Useful when the dir name differs from the pkg name (rare; supported
         # for parity with colcon).
-        file(GLOB _candidates CONFIGURE_DEPENDS RELATIVE "${_root}" "${_root}/*/package.xml")
+        _nros_search_root_package_xmls("${_root}" _candidates)
         foreach(_pxrel ${_candidates})
             get_filename_component(_pxdir "${_root}/${_pxrel}" DIRECTORY)
             nros_read_package_xml_body("${_root}/${_pxrel}" _pxbody)

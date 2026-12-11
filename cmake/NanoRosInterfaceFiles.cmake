@@ -106,3 +106,48 @@ function(_nros_dir_has_interfaces dir out_var)
         set(${out_var} FALSE PARENT_SCOPE)
     endif()
 endfunction()
+
+# --- which packages a search-path entry holds --------------------------------
+#
+# The marker files that take a directory's subtree out of package discovery,
+# as colcon and ament spell them plus nano-ros's own. A hand mirror of
+# `nros_pkg_index::IGNORE_MARKERS`, the one list every Rust walk reads; a unit
+# test there reads this `set()` and fails when the two differ, so edit both.
+set(_NROS_IGNORE_MARKERS
+    COLCON_IGNORE
+    AMENT_IGNORE
+    NROS_IGNORE
+    .nros-ignore
+)
+
+# _nros_is_ignored_dir(<dir> <out_var>)
+#   TRUE iff <dir> carries an ignore marker. The caller decides whether a ROOT
+#   may opt itself out: a search-path entry somebody named is never asked.
+function(_nros_is_ignored_dir dir out_var)
+    foreach(_m IN LISTS _NROS_IGNORE_MARKERS)
+        if(EXISTS "${dir}/${_m}")
+            set(${out_var} TRUE PARENT_SCOPE)
+            return()
+        endif()
+    endforeach()
+    set(${out_var} FALSE PARENT_SCOPE)
+endfunction()
+
+# _nros_search_root_package_xmls(<root> <out_var>)
+#   `<child>/package.xml` (relative to <root>) for every immediate child of a
+#   search-path entry that is a package and carries no ignore marker: the
+#   packages `nros sync` and `nros interface list` see there. CONFIGURE_DEPENDS:
+#   a package appearing under a scanned root is an input. Adding or removing a
+#   marker in an existing package is not seen until the next configure.
+function(_nros_search_root_package_xmls root out_var)
+    file(GLOB _pxs CONFIGURE_DEPENDS RELATIVE "${root}" "${root}/*/package.xml")
+    set(_kept "")
+    foreach(_pxrel IN LISTS _pxs)
+        get_filename_component(_pxdir "${root}/${_pxrel}" DIRECTORY)
+        _nros_is_ignored_dir("${_pxdir}" _ign)
+        if(NOT _ign)
+            list(APPEND _kept "${_pxrel}")
+        endif()
+    endforeach()
+    set(${out_var} "${_kept}" PARENT_SCOPE)
+endfunction()

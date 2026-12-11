@@ -258,7 +258,11 @@ impl AmentIndex {
     /// action/ subdirectories with .msg/.srv/.action files).
     ///
     /// This is used for bundled interfaces that ship with nros, allowing codegen
-    /// to work without a ROS 2 environment.
+    /// to work without a ROS 2 environment, and for every interface search-path
+    /// entry. A subdirectory carrying an ignore marker
+    /// ([`nros_pkg_index::is_ignored_dir`]) is not a package here, as it is not
+    /// one to `nros sync`'s workspace scan. `dir` itself is never asked: a root
+    /// on the search path is one somebody named.
     pub fn from_directory(dir: &Path) -> Result<Self> {
         let mut packages = HashMap::new();
 
@@ -272,6 +276,7 @@ impl AmentIndex {
             let entry = entry?;
             let path = entry.path();
             if path.is_dir()
+                && !nros_pkg_index::is_ignored_dir(&path)
                 && let Ok(package) = Package::from_share_dir(path)
                 && package.has_interfaces()
             {
@@ -622,6 +627,36 @@ mod tests {
         // ...and a source tree of such packages indexes it.
         let index = AmentIndex::from_directory(t.path()).unwrap();
         assert!(index.find_package("grouped_msgs").is_some());
+    }
+
+    /// A search-path entry's child carrying any ignore marker is not indexed;
+    /// the entry itself carrying one still is, since somebody named it.
+    #[test]
+    fn an_ignored_package_is_not_indexed_but_a_named_root_is_read() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("clone");
+        let mut ignored = Vec::new();
+        for (i, marker) in nros_pkg_index::IGNORE_MARKERS.iter().enumerate() {
+            let name = format!("ignored{i}_msgs");
+            let pkg = root.join(&name);
+            fs::create_dir_all(pkg.join("msg")).unwrap();
+            fs::write(pkg.join("msg/Ping.msg"), "int32 seq\n").unwrap();
+            fs::write(pkg.join(marker), "").unwrap();
+            ignored.push(name);
+        }
+        let kept = root.join("kept_msgs");
+        fs::create_dir_all(kept.join("msg")).unwrap();
+        fs::write(kept.join("msg/Ping.msg"), "int32 seq\n").unwrap();
+
+        let index = AmentIndex::from_directory(&root).unwrap();
+        assert!(index.find_package("kept_msgs").is_some());
+        for name in &ignored {
+            assert!(index.find_package(name).is_none(), "{name} was indexed");
+        }
+
+        fs::write(root.join("COLCON_IGNORE"), "").unwrap();
+        let index = AmentIndex::from_directory(&root).unwrap();
+        assert!(index.find_package("kept_msgs").is_some());
     }
 
     #[test]

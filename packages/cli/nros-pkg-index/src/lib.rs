@@ -58,6 +58,10 @@ pub const COLCON_WORKSPACE_MARKER: &str = ".colcon_workspace";
 /// launch trees, boards or crates asks [`is_ignored_dir`]; a walk that spells
 /// its own list drifts from this one, which is how `nros configure` came to
 /// honour no marker at all while the provider scan honoured four.
+///
+/// CMake cannot read a Rust constant, so `cmake/NanoRosInterfaceFiles.cmake`
+/// mirrors it as `_NROS_IGNORE_MARKERS`; a unit test here fails when the two
+/// differ.
 // issue 0809 — `.nros-ignore` is the spelling that EXISTS. `NROS_IGNORE` was
 // the provider walk's guess at nano-ros's marker; issue 0621 then established
 // `.nros-ignore` here and did not sweep the other walks. Both spellings are
@@ -630,6 +634,31 @@ mod worktree_tests {
 
         let idx = build_pkg_index(root).expect("the worktree copy must not collide");
         assert_eq!(idx.resolve_pkg("native_talker").unwrap(), real);
+    }
+
+    /// The CMake mirror of [`IGNORE_MARKERS`] (`_NROS_IGNORE_MARKERS`, the
+    /// list every CMake search-path scan reads) names exactly this list, in
+    /// order. A marker added here and not there would let a configure
+    /// generate a package `nros sync` and `nros interface list` skip.
+    #[test]
+    fn cmake_ignore_marker_mirror_matches() {
+        // packages/cli/nros-pkg-index -> repo root is three levels up.
+        let cmake = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../cmake/NanoRosInterfaceFiles.cmake");
+        let src = std::fs::read_to_string(&cmake)
+            .unwrap_or_else(|e| panic!("read {}: {e}", cmake.display()));
+        let body = src
+            .split("set(_NROS_IGNORE_MARKERS")
+            .nth(1)
+            .and_then(|rest| rest.split(')').next())
+            .unwrap_or_else(|| panic!("{} has no `set(_NROS_IGNORE_MARKERS`", cmake.display()));
+        let mirrored: Vec<&str> = body.split_whitespace().collect();
+        assert_eq!(
+            mirrored,
+            IGNORE_MARKERS,
+            "{}'s `_NROS_IGNORE_MARKERS` differs from IGNORE_MARKERS: edit both",
+            cmake.display()
+        );
     }
 
     /// Every marker in [`IGNORE_MARKERS`] hides a package from the index. This

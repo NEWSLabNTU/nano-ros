@@ -1210,7 +1210,9 @@ zephyr-sdk-dir:
 # #6218 -- where a package keeps its interface files, the one CMake rule
 # (`cmake/NanoRosInterfaceFiles.cmake`): a group folder (`system/msg/Foo.msg`)
 # is read, the kind is the immediate parent folder, nested packages and build
-# output are not entered, and one name defined twice stops the configure.
+# output are not entered, and one name defined twice stops the configure. A
+# search-path entry's package under an ignore marker gets no Find stub and no
+# lookup hit.
 # `project(NONE)` configures, no compiler; seconds.
 # guideline: none -- rosidl's interface-file layout rule (#6218); no guideline states it yet
 [group('needs:cmake')]
