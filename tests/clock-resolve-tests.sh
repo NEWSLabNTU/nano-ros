@@ -301,6 +301,8 @@ int main(void) {
         CHECK("10 one answer (the boot sync): still monotonic pacing",
               nros_sntp_pace_rate(&sp, &r) == NROS_SNTP_PACE_RATE_UNKNOWN &&
                   nros_sntp_pace_due(&sp, 10000, 10000));
+        CHECK("10 one answer: the first gap is a quarter of the interval, not less",
+              !nros_sntp_pace_due(&sp, 2499, 10000) && nros_sntp_pace_due(&sp, 2500, 10000));
         /* A guest racing 10x: 10 s of guest time was 1 s of the server's. */
         nros_sntp_pace_answer(&sp, 11000, 1700000001000ULL);
         CHECK("10 racing guest: rate 0.1", nros_sntp_pace_rate(&sp, &r) == NROS_SNTP_PACE_RATE_OK &&
