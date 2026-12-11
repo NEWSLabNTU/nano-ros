@@ -105,6 +105,59 @@ const OVERRUN_LINE: &str = "[handler] overrun at tick 6";
 /// A healthy run finishes in seconds; this is the cortex-m lane's boot budget.
 const QEMU_BUDGET: Duration = Duration::from_secs(90);
 
+/// The ceilings on the median guest cost of each publish, in microseconds:
+/// `/t4/state`, `/t4/answer`, `/t4/avail` (local delivery). Measured
+/// 2026-12-11 on main bc24d01c0c and again on 342d4effc8, three runs each at
+/// the board's fixed icount:
+/// 159, 159, 430 every run (it counts instructions, so runs agree to the
+/// microsecond), and each ceiling is that plus 5 %. On 2026-11-09
+/// (bf9fccba83) the same publishes cost 148, 148 and 405 (#5775), and the
+/// growth since arrived unseen because nothing held a number. A change that
+/// legitimately costs more re-measures and raises these, saying why.
+const PUBLISH_COST_CEILING_US: [u32; 3] = [167, 167, 452];
+
+/// The handler's per-tick publish-cost line (guest microseconds per publish).
+const PUBLISH_COST: &str = "[handler] publish cost tick=";
+
+/// The ticks whose publishes carry nothing extra: tick 1 runs INIT's work,
+/// tick 3 arms the monitors and tick 6 is the provoked overrun.
+const NOT_ORDINARY: [u32; 3] = [1, 3, 6];
+
+/// The median guest cost of each of the three publishes over the ordinary
+/// ticks of `console`, in microseconds: `/t4/state`, `/t4/answer`, and
+/// `/t4/avail` (which the handler also takes, so local delivery). `None` when
+/// the console has no ordinary tick's line.
+fn publish_cost_medians(console: &str) -> Option<[u32; 3]> {
+    let mut cols: [Vec<u32>; 3] = Default::default();
+    for line in console.lines() {
+        let Some(rest) = line.split(PUBLISH_COST).nth(1) else {
+            continue;
+        };
+        let mut it = rest.split_whitespace();
+        let Some(tick) = it.next().and_then(|t| t.parse::<u32>().ok()) else {
+            continue;
+        };
+        if NOT_ORDINARY.contains(&tick) {
+            continue;
+        }
+        let vals: Vec<u32> = it
+            .filter_map(|f| f.split('=').nth(1).and_then(|v| v.parse().ok()))
+            .collect();
+        if vals.len() == 3 {
+            for (c, v) in cols.iter_mut().zip(vals) {
+                c.push(v);
+            }
+        }
+    }
+    if cols[0].is_empty() {
+        return None;
+    }
+    Some(cols.map(|mut c| {
+        c.sort_unstable();
+        c[c.len() / 2]
+    }))
+}
+
 /// Every drain-hook line (`contract violation #<seq>: <rule> ..`) of `rule`,
 /// with its offset in `console`.
 fn verdicts<'a>(console: &'a str, rule: &str) -> Vec<(usize, &'a str)> {
@@ -338,6 +391,25 @@ fn zephyr_cortex_m_cpp_violation_channel_reports_one_overrun_after_arming() {
     // provoked overrun is the only latency verdict, as on native_sim.
     let (_, line) = assert_provoked_overrun_after_arming(&console, &excerpt);
     eprintln!("mps2/an385 verdict: {line}");
+    let costs = publish_cost_medians(&console)
+        .unwrap_or_else(|| panic!("no ordinary tick printed its publish cost.\n{}", excerpt()));
+    eprintln!(
+        "mps2/an385 publish cost (median over ordinary ticks, guest us): state={} answer={} \
+         avail={}",
+        costs[0], costs[1], costs[2]
+    );
+    for ((name, cost), ceiling) in ["/t4/state", "/t4/answer", "/t4/avail (local delivery)"]
+        .iter()
+        .zip(costs)
+        .zip(PUBLISH_COST_CEILING_US)
+    {
+        assert!(
+            cost <= ceiling,
+            "a {name} publish costs {cost} us of guest time at the fixed icount, over its \
+             {ceiling} us ceiling: the publish path grew. Find what grew it, or re-measure and \
+             raise PUBLISH_COST_CEILING_US with the reason."
+        );
+    }
 }
 
 /// RFC-0051 section 7c (phase-510 W3) -- the cells this file answers are
@@ -439,5 +511,34 @@ mod provoked_overrun_check {
         let c = console(&[ARMED, OVERRUN, &state(1, 152), answer, LAST]);
         let err = check_provoked_overrun(&c).err().expect("/t4/answer");
         assert!(err.contains("only max-latency-runtime verdict"), "{err}");
+    }
+}
+
+/// [`publish_cost_medians`] on synthetic consoles. Fixture-free.
+mod publish_cost_parse {
+    use super::publish_cost_medians;
+
+    fn line(tick: u32, s: u32, a: u32, v: u32) -> String {
+        format!("[handler] publish cost tick={tick} state={s} answer={a} avail={v} us\n")
+    }
+
+    #[test]
+    fn the_medians_skip_init_arming_and_the_overrun() {
+        let mut c = String::new();
+        // Ticks 1, 3 and 6 carry extra work; their huge values must not count.
+        for t in [1, 3, 6] {
+            c += &line(t, 9000, 9000, 9000);
+        }
+        c += &line(2, 150, 151, 400);
+        c += &line(4, 160, 159, 430);
+        c += &line(5, 170, 165, 440);
+        c += "[handler] tick=5\n";
+        assert_eq!(publish_cost_medians(&c), Some([160, 159, 430]));
+    }
+
+    #[test]
+    fn a_console_with_no_ordinary_tick_has_no_medians() {
+        assert_eq!(publish_cost_medians(&line(1, 1, 1, 1)), None);
+        assert_eq!(publish_cost_medians("[handler] tick=2\n"), None);
     }
 }
