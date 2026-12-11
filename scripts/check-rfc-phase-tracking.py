@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Every live RFC names the phase doc that tracks its implementation.
+"""Every live RFC names what tracks its implementation; no new phase doc.
+
+User ruling, 2026-12-11 (#6323): "RFC documents stay in the repository, and
+all tracking moves to a GitHub tracking issue with sub-issues. No more phase
+documents or phase numbers; old phase documents stay as history." So an RFC
+names its tracking issue in `tracked-by: ["#N"]`, an older RFC's phase link
+still counts, and a phase doc outside the frozen list
+(`.config/phase-docs-frozen.txt`) is refused. The rest of this docstring is
+the 2026-11-12 design the gate was built on, which still holds for the RFCs
+that name a phase.
 
 User ruling, 2026-11-12: "Ensure the implementation work for each design is
 always be tracked by phase docs to maintain the progress and acceptance
@@ -15,7 +24,9 @@ had no answer short of reading every phase doc.
 Each RFC in `docs/design/` whose status is not Superseded must:
 
 1. carry frontmatter;
-2. either name at least one phase in `implements-tracked-by:` (`phase-NNN` or
+2. either name a GitHub tracking issue in `tracked-by:` (`#N`; the issue
+   itself is not looked up, since the gate runs offline), or name at least
+   one phase in `implements-tracked-by:` (`phase-NNN` or
    a phase slug), where every named phase exists, active or archived, and
    names the RFC back (`RFC-NNNN`, `RFC NNNN`, or a link to
    `design/NNNN-...`); OR state `implementation: none -- <reason>` for an
@@ -51,6 +62,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
 import phase_doc  # noqa: E402 -- a mapped phase doc's shape (phase-596 W11f)
 BASELINE = os.path.join(".config", "rfc-phase-tracking-baseline.txt")
+# Every phase doc that existed when phase docs were frozen (#6323), by file
+# name, so archiving one (a move) still matches. It may only shrink.
+FROZEN = os.path.join(".config", "phase-docs-frozen.txt")
+ISSUE_REF_RE = re.compile(r"#(\d+)")
 
 FM_RE = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 PHASE_REF_RE = re.compile(r"phase-(\d+)")
@@ -105,9 +120,14 @@ def verdict(num, text, phases):
         if not none.group(1).strip():
             return "`implementation: none` with no reason"
         return None
+    issues = field(fm, "tracked-by")
+    if issues is not None and ISSUE_REF_RE.search(issues):
+        return None
     tracked = field(fm, "implements-tracked-by")
     if tracked is None:
-        return "no `implements-tracked-by:` field"
+        if issues is not None:
+            return "`tracked-by:` names no tracking issue"
+        return "no `tracked-by:` field"
     refs = sorted(set(PHASE_REF_RE.findall(tracked)), key=int)
     if not refs:
         return "`implements-tracked-by:` names no phase"
@@ -136,6 +156,33 @@ def problems(root):
         if why:
             found[num] = why
     return found
+
+
+def phase_docs(root):
+    """File names of every phase doc, active and archived."""
+    out = set()
+    for pat in ("docs/roadmap/phase-*.md", "docs/roadmap/archived/phase-*.md"):
+        out.update(os.path.basename(p) for p in glob.glob(os.path.join(root, pat)))
+    return out
+
+
+def read_frozen(root):
+    path = os.path.join(root, FROZEN)
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf8") as fh:
+        return {l.split("#", 1)[0].strip() for l in fh} - {""}
+
+
+def write_frozen(root, names):
+    with open(os.path.join(root, FROZEN), "w", encoding="utf8") as fh:
+        fh.write(
+            "# Phase docs, frozen as history (scripts/check-rfc-phase-tracking.py).\n"
+            "# No phase doc outside this list may exist: new work is a GitHub\n"
+            "# tracking issue with sub-issues. May only SHRINK (--update).\n"
+        )
+        for n in sorted(names):
+            fh.write(n + "\n")
 
 
 def read_baseline(root):
@@ -172,13 +219,23 @@ def judge(root):
     new = {n: w for n, w in found.items() if n not in base}
     stale = sorted(n for n in base if n not in found)
     lines = []
+    frozen = read_frozen(root)
+    if frozen is not None:
+        added = sorted(phase_docs(root) - frozen)
+        if added:
+            lines.append(f"{len(added)} new phase doc(s); phase docs are frozen history:")
+            lines += [f"  {n}" for n in added]
+            lines.append(
+                "Track the work in a GitHub `C-tracking` issue with sub-issues, "
+                "and name it in the RFC's `tracked-by:`."
+            )
     if new:
         lines.append(f"{len(new)} RFC(s) not tracked by a phase doc:")
         for n in sorted(new):
             lines.append(f"  RFC-{n}: {new[n]}")
         lines.append(
-            "Name the phase that carries the work in `implements-tracked-by:` "
-            "(and make that phase name the RFC), or state "
+            "Name the GitHub tracking issue that carries the work in "
+            "`tracked-by: [\"#N\"]`, or state "
             "`implementation: none -- <reason>` for an RFC with nothing to build."
         )
     if stale:
@@ -186,7 +243,8 @@ def judge(root):
         lines += [f"  RFC-{n}" for n in stale]
     if lines:
         return 1, lines
-    return 0, [f"OK -- {len(rfcs(root)) - len(found)} RFC(s) pass, {len(found)} baselined."]
+    return 0, [f"OK -- {len(rfcs(root)) - len(found)} RFC(s) pass, {len(found)} baselined; "
+               f"no phase doc outside the frozen list."]
 
 
 def self_test():
@@ -236,10 +294,15 @@ def self_test():
          {RFC_PATH: rfc("implements-tracked-by: [phase-901]\n"), PHASE_PATH: phase_status_only_h},
          "does not name RFC-0901 back"),
         ("empty list", {RFC_PATH: rfc("implements-tracked-by: []\n")}, "names no phase"),
-        ("no field", {RFC_PATH: rfc("")}, "no `implements-tracked-by:`"),
+        ("no field", {RFC_PATH: rfc("")}, "no `tracked-by:` field"),
         ("missing phase", {RFC_PATH: rfc("implements-tracked-by: [phase-901]\n")}, "does not exist"),
         ("no back-link", {RFC_PATH: rfc("implements-tracked-by: [phase-901]\n"),
                           PHASE_PATH: phase_silent}, "does not name RFC-0901 back"),
+        ("tracked by an issue", {RFC_PATH: rfc('tracked-by: ["#6300"]\n')}, None),
+        ("an issue beside an old phase link",
+         {RFC_PATH: rfc('tracked-by: ["#6300"]\nimplements-tracked-by: [phase-901]\n'),
+          PHASE_PATH: phase_silent}, None),
+        ("tracked-by empty", {RFC_PATH: rfc("tracked-by: []\n")}, "names no tracking issue"),
         ("none with reason", {RFC_PATH: rfc("implements-tracked-by: []\nimplementation: none -- an analysis\n")}, None),
         ("none without reason", {RFC_PATH: rfc("implementation: none\n")}, "no reason"),
         ("superseded", {RFC_PATH: rfc("implements-tracked-by: []\n", "Superseded")}, None),
@@ -265,7 +328,20 @@ def self_test():
     if judge(d)[0] != 1:
         print("  self-test FAIL: a stale baseline entry passed")
         bad += 1
-    total = len(cases) + 3
+    # The phase-doc freeze: a listed doc passes, an archived move passes, a
+    # new one fails.
+    ok_rfc = {RFC_PATH: rfc("implementation: none -- ref\n")}
+    frozen = "phase-901" + "-x.md\n"
+    if judge(tree(dict(ok_rfc, **{PHASE_PATH: phase_ok, FROZEN: frozen})))[0] != 0:
+        print("  self-test FAIL: a frozen phase doc was refused")
+        bad += 1
+    if judge(tree(dict(ok_rfc, **{ARCHIVED_PATH: phase_ok, FROZEN: frozen})))[0] != 0:
+        print("  self-test FAIL: an archived frozen phase doc was refused")
+        bad += 1
+    if judge(tree(dict(ok_rfc, **{PHASE_PATH: phase_ok, FROZEN: "# none\n"})))[0] != 1:
+        print("  self-test FAIL: a new phase doc passed")
+        bad += 1
+    total = len(cases) + 6
     if bad:
         print(f"check-rfc-phase-tracking self-test: {bad} of {total} case(s) FAILED")
         return 1
@@ -290,7 +366,15 @@ def main(argv):
                   + ", ".join(f"RFC-{n}" for n in grown), file=sys.stderr)
             return 1
         write_baseline(ROOT, found)
-        print(f"check-rfc-phase-tracking: baseline written, {len(found)} RFC(s)")
+        docs = phase_docs(ROOT)
+        frozen = read_frozen(ROOT)
+        if frozen is not None and docs - frozen:
+            print("refusing to GROW the frozen phase-doc list: "
+                  + ", ".join(sorted(docs - frozen)), file=sys.stderr)
+            return 1
+        write_frozen(ROOT, docs)
+        print(f"check-rfc-phase-tracking: baseline written, {len(found)} RFC(s); "
+              f"{len(docs)} frozen phase doc(s)")
         return 0
     rc, lines = judge(ROOT)
     stream = sys.stdout if rc == 0 else sys.stderr

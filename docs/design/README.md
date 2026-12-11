@@ -1,9 +1,9 @@
 # nano-ros design RFCs
 
 This directory is the **design source of truth**. Each file is a numbered, living RFC:
-a design decision record that is edited in place as the shape settles. Phase docs in
-`docs/roadmap/` are *work breakdowns* — they implement RFCs, they do not own design
-rationale. **New design rationale goes in an RFC, never only in a phase doc.**
+a design decision record that is edited in place as the shape settles. The work that
+carries a design out is a GitHub tracking issue and its sub-issues; issues do not own
+design rationale. **New design rationale goes in an RFC, never only in an issue.**
 
 - **Finalized whole-system view:** [ARCHITECTURE.md](ARCHITECTURE.md) — narrates the system
   end-to-end and links into the RFCs below.
@@ -14,16 +14,23 @@ rationale. **New design rationale goes in an RFC, never only in a phase doc.**
   [ARCHITECTURE.md](ARCHITECTURE.md) section in the same commit.
 
 Each RFC carries frontmatter: `rfc`, `title`, `status`, `since`, `last-reviewed`,
-`implements-tracked-by` (phase slugs), `supersedes`, `superseded-by`.
+`tracked-by` (GitHub tracking issues), `supersedes`, `superseded-by`. Older RFCs
+carry `implements-tracked-by` (phase slugs) instead, or as well.
 
-**The implementation work for each design is tracked by phase docs** (user
-ruling, 2026-11-12). An RFC that is not Superseded names, in
-`implements-tracked-by`, at least one phase that exists (active or archived)
-and names the RFC back. An RFC with nothing to build (a reference, an
-analysis) states `implementation: none -- <reason>` instead. The progress and
-acceptance status live in the phase doc, not the RFC. Gate:
-`just check rfc-phase-tracking`, with a baseline of the RFCs untracked on the
-day it landed, which may only shrink.
+**The implementation work for each design is tracked by a GitHub tracking
+issue** (user ruling, 2026-12-11; it replaces the 2026-11-12 ruling that
+tracked it in phase docs). The tracking issue is labelled `C-tracking` and
+titled by the RFC; its sub-issues are the work items, each with its own
+acceptance, and the progress lives there, not in the RFC. An RFC that is not
+Superseded names it in `tracked-by: ["#N"]`. An RFC with nothing to build (a
+reference, an analysis) states `implementation: none -- <reason>` instead.
+
+**Phase docs are frozen history.** No new phase doc is written and no new
+phase number is reserved. An older RFC's `implements-tracked-by` still
+satisfies the gate when the phase it names exists and names the RFC back.
+Gate: `just check rfc-phase-tracking`, which also refuses a phase doc that is
+not in its frozen list, with a baseline of the RFCs untracked on the day it
+landed, which may only shrink.
 
 ## Index
 

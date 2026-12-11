@@ -77,7 +77,6 @@ scripts/nros-reconfigure-stale.sh	1
 scripts/qemu/build-zenoh-pico.sh	2
 scripts/reserve-claim.sh	2
 scripts/reserve-issue-id.sh	2
-scripts/reserve-phase-id.sh	2
 scripts/reserve-rfc-id.sh	2
 scripts/test/nextest-profile.sh	2
 scripts/zephyr/fetch-kconfig-trees.sh	1

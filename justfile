@@ -660,18 +660,13 @@ shared-dir-churn dirs:
 
 
 
-# Two sessions opened `phase-350` for unrelated work on 2026-08-13, neither able
-# to see the other — the same check-then-act race as issue ids, in the third
-# numbered series. (The later one became `phase-352`.)
-#
-# Only for work needing its OWN number: a phase number is NOT unique per file
-# (26 of 342 carry several docs, one effort split across them), so adding a doc
-# to an existing effort reuses that number and skips this.
-#
-# Reserve the next free PHASE number atomically across parallel sessions.
+# `just phase-new` retired with phase docs themselves (#6323, user ruling
+# 2026-12-11): a design's work is a GitHub tracking issue with sub-issues, and
+# GitHub numbers those. `docs/roadmap/phase-*.md` stays as frozen history;
+# `check-rfc-phase-tracking` refuses a new one. The recipe stays only to say so.
 [group("docs")]
 phase-new slug="":
-    @scripts/reserve-phase-id.sh {{slug}}
+    @echo "just phase-new is retired: phase docs are frozen history. Open a GitHub C-tracking issue (gh issue create --label C-tracking), add the work items as its sub-issues, and name it in the RFC's tracked-by field." >&2; exit 1
 
 # phase-375 W2/W9 — scaffold a board package.
 #
