@@ -146,9 +146,9 @@ console is its standard output. A zenoh image's link is the image's
 
 ## Several programs in one package
 
-A package can build more than one program, one `nano_ros_add_executable`
-each, as on any other board
-([Several programs in one package](../port/port-a-cpp-node.md#several-programs-in-one-package)):
+A package can build several programs
+([Several programs in one package](../port/port-a-cpp-node.md#several-programs-in-one-package)).
+Here `my_bringup:zephyr` builds the package `my_pkg`, which adds two:
 
 ```cmake
 nano_ros_add_executable(talker src/talker.c)
@@ -177,21 +177,27 @@ they refuse and list the programs:
 nros run: image `my_bringup:zephyr`: the owned entry builds 2 programs (`talker`, `listener`), one Zephyr image each, and an image runs one. Name it with `--exec <name>` (`nros run`, `nros flash` and `nros monitor` take it), or in the bringup's launch file as `<node pkg="…" exec="<name>">`
 ```
 
-The images are built in one sysbuild directory,
+The images share one sysbuild directory,
 `build/zephyr-<rmw>/<bringup>__<image>_west_sysbuild/`: the first program's
-image takes the package directory's name (`my_pkg/` here), and every other
-program's image takes the program's name (`listener/`). A package with one
-program is a plain west build, exactly as before.
+image is named after the package directory (`my_pkg/`), the others after
+their program (`listener/`). A package with one program is a plain west
+build, as before.
 
-Every setting `nros build` passes reaches every image, so the images agree
-on the RMW, the board's settings and the package's configuration. To change
-a Zephyr setting for one image only, prefix it with that image's name, as
-sysbuild does, after the `--` of `nros build`. The value replaces what the
-other images get, so list everything that image needs; for one more Kconfig
-fragment on `listener` alone:
+Every setting `nros build` passes reaches every image. To change a Zephyr
+setting for one image only, prefix it with the image's name after the `--`
+of `nros build`, as sysbuild does. The value replaces what that image gets,
+and `nros build` chooses part of it (the bringup's `os_config` files and a
+generated fragment), so start from the current value, which the sysbuild
+cache holds:
 
 ```text
-nros build my_bringup:zephyr -- "-Dlistener_EXTRA_CONF_FILE=$PWD/src/my_bringup/prj-zenoh.conf;$PWD/src/my_bringup/prj-zenoh-native-sim.conf;$PWD/src/my_bringup/listener-extra.conf"
+grep '_EXTRA_CONF_FILE\|^EXTRA_CONF_FILE' build/zephyr-zenoh/my_bringup__zephyr_west_sysbuild/CMakeCache.txt
+```
+
+For one more Kconfig fragment on `listener` alone, append yours:
+
+```text
+nros build my_bringup:zephyr -- "-Dlistener_EXTRA_CONF_FILE=<the current value>;$PWD/src/my_bringup/listener-extra.conf"
 ```
 
 A value you set for one image stays set when you build again without it;
