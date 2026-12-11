@@ -95,6 +95,7 @@ pub(crate) fn write_metadata(
 
 /// The sidecar [`write_metadata`] writes, as JSON: `Err(-2)` when nothing was
 /// recorded, `Err(-3)` when it cannot be rendered.
+#[cfg(feature = "metadata-mode")]
 fn render_metadata(
     package: &str,
     component: &str,
