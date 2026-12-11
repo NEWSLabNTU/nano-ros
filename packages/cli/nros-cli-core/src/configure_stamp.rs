@@ -724,14 +724,21 @@ fn input_files(project: &Path) -> Vec<PathBuf> {
         if e.depth() == 0 || !e.file_type().is_dir() {
             return true;
         }
-        let skipped = e
-            .file_name()
-            .to_str()
-            .is_some_and(|n| SKIPPED_DIRS.contains(&n));
-        // A nested repository (worktree or submodule) is somebody else's
-        // tree: `repo_walk.py`'s rule, stop at its `.git`.
-        let nested_repo = e.path().join(".git").exists();
-        !skipped && !nested_repo
+        let skipped = e.file_name().to_str().is_some_and(|n| {
+            SKIPPED_DIRS.contains(&n) || cargo_nano_ros::provider_scan::is_pruned_dir(n)
+        });
+        // What package discovery prunes, this walk prunes, so a configure's
+        // inputs are the sources it reads. In particular it does NOT stop at a
+        // nested repository: `vcs import` clones each package, so its
+        // directory holds a `.git`, and stopping there hid every input inside
+        // it — a COLCON_IGNORE added to a cloned package, or an edited
+        // interface, left the configure "up to date". Another workspace is
+        // pruned, as discovery prunes it.
+        let other_workspace = e
+            .path()
+            .join(nros_pkg_index::COLCON_WORKSPACE_MARKER)
+            .exists();
+        !skipped && !other_workspace
     });
     for entry in walk.flatten() {
         if !entry.file_type().is_file() {
@@ -1902,10 +1909,40 @@ mod tests {
             std::fs::write(p.join(dir).join("package.xml"), "<package/>").unwrap();
             std::fs::write(p.join(dir).join("a.msg"), "int32 x\n").unwrap();
         }
-        // A nested repository is not this project's.
-        std::fs::create_dir_all(p.join("sub/.git")).unwrap();
-        std::fs::write(p.join("sub/Cargo.toml"), "[package]\n").unwrap();
+        // What package discovery prunes: colcon's install and log trees, a
+        // vendored tree, and another workspace.
+        for dir in ["install", "log", "third-party", "other_ws"] {
+            std::fs::create_dir_all(p.join(dir)).unwrap();
+            std::fs::write(p.join(dir).join("package.xml"), "<package/>").unwrap();
+        }
+        std::fs::write(
+            p.join("other_ws")
+                .join(nros_pkg_index::COLCON_WORKSPACE_MARKER),
+            "",
+        )
+        .unwrap();
         assert_eq!(before, input_digest(&p).unwrap());
+    }
+
+    #[test]
+    fn digest_sees_into_a_cloned_package() {
+        // `vcs import` clones each package into the workspace: a `.git`
+        // beside its package.xml. Discovery reads it, so its inputs count.
+        let p = tmp("digest-clone");
+        std::fs::write(p.join("system.toml"), "[system]\n").unwrap();
+        std::fs::create_dir_all(p.join("src/a_msgs/.git")).unwrap();
+        std::fs::create_dir_all(p.join("src/a_msgs/msg")).unwrap();
+        std::fs::write(p.join("src/a_msgs/package.xml"), "<package>a</package>\n").unwrap();
+        std::fs::write(p.join("src/a_msgs/msg/A.msg"), "int32 x\n").unwrap();
+        let before = input_digest(&p).unwrap();
+        std::fs::write(p.join("src/a_msgs/COLCON_IGNORE"), "").unwrap();
+        let ignored = input_digest(&p).unwrap();
+        assert_ne!(
+            before, ignored,
+            "a marker added to a cloned package is an input"
+        );
+        std::fs::write(p.join("src/a_msgs/msg/A.msg"), "int32 y\n").unwrap();
+        assert_ne!(ignored, input_digest(&p).unwrap(), "so is its interface");
     }
 
     /// Ruling R6: what a configure records is what [`is_current`] compares
@@ -2380,6 +2417,49 @@ mod tests {
             is_current_with(&p, "img", &real_env(), None).unwrap(),
             Currency::Stale(_)
         ));
+    }
+
+    #[test]
+    fn a_marker_inside_a_cloned_package_under_an_outside_root_is_seen() {
+        // `vcs import` clones each package: its directory holds a `.git`.
+        let p = tmp("outside-clone");
+        std::fs::write(p.join("system.toml"), "[system]\n").unwrap();
+        let vendor = tmp("outside-clone-vendor");
+        std::fs::create_dir_all(vendor.join("a_msgs/.git")).unwrap();
+        std::fs::write(vendor.join("a_msgs/package.xml"), "<package>a</package>\n").unwrap();
+        std::fs::create_dir_all(vendor.join("a_msgs/msg")).unwrap();
+        std::fs::write(vendor.join("a_msgs/msg/A.msg"), "int32 x\n").unwrap();
+        std::fs::write(
+            p.join("nros.toml"),
+            format!("[workspace]\npackage_paths = [\"{}\"]\n", vendor.display()),
+        )
+        .unwrap();
+        begin_external_reads();
+        crate::cmd::ws::source_roots(&p, &[]).unwrap();
+        let mut stamp = stamp_for(&p);
+        stamp.external = external_reads(&p);
+        record(&p, "img", &stamp).unwrap();
+        assert!(matches!(
+            is_current_with(&p, "img", &real_env(), None).unwrap(),
+            Currency::Current
+        ));
+        std::fs::write(vendor.join("a_msgs/COLCON_IGNORE"), "").unwrap();
+        assert!(
+            matches!(
+                is_current_with(&p, "img", &real_env(), None).unwrap(),
+                Currency::Stale(_)
+            ),
+            "a COLCON_IGNORE inside a cloned package must reconfigure"
+        );
+        std::fs::remove_file(vendor.join("a_msgs/COLCON_IGNORE")).unwrap();
+        std::fs::write(vendor.join("a_msgs/msg/A.msg"), "int32 y\n").unwrap();
+        assert!(
+            matches!(
+                is_current_with(&p, "img", &real_env(), None).unwrap(),
+                Currency::Stale(_)
+            ),
+            "an interface edit inside a cloned package must reconfigure"
+        );
     }
 
     fn locate_listings_of(stamp: &Stamp) -> Vec<PathBuf> {
