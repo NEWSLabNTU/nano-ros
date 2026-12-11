@@ -19,7 +19,10 @@
 #      packages (`_nros_search_root_package_xmls`), while an entry that itself
 #      carries a marker is still read;
 #   8. the find-stub layer skips it too: no `Find<pkg>.cmake` is written for
-#      it, and the package-root lookup does not resolve it.
+#      it, and the package-root lookup does not resolve it;
+#   9. `nros_workspace_interfaces(PACKAGES ...)` builds the named packages
+#      only, in dependency order; without PACKAGES it builds every one found,
+#      and PACKAGES with no names builds none.
 # A throwaway `project(NONE)` configure per case (CONFIGURE_DEPENDS is refused
 # in script mode); no compiler, seconds.
 set -euo pipefail
@@ -175,6 +178,41 @@ put "$r/COLCON_IGNORE" ''
 run_root "$r"
 check "7. an entry that itself carries a marker is still read" \
     "$([ "$rc" -eq 0 ] && grep -q -- '-- PXS=kept_msgs/package.xml$' <<<"$out"; echo $?)"
+
+# run_ws <root> <args> -> rc, out: `nros_workspace_interfaces(PATHS <root>
+# <args>)`. Each package's CMakeLists prints `BUILT=<name>` when it is added.
+run_ws() {
+    local d="$tmp/proj"
+    rm -rf "$d"
+    mkdir -p "$d"
+    printf '%s\n' \
+        'cmake_minimum_required(VERSION 3.22)' \
+        'project(workspace_interfaces_probe NONE)' \
+        "include(\"$root/cmake/NanoRosGenerateInterfaces.cmake\")" \
+        "nros_workspace_interfaces(PATHS \"$1\" $2)" \
+        >"$d/CMakeLists.txt"
+    rc=0
+    out="$(env -u AMENT_PREFIX_PATH -u NROS_INTERFACE_SEARCH_PATH cmake -S "$d" -B "$d/b" \
+        -D_NANO_ROS_CODEGEN_TOOL="$codegen_stub" 2>&1)" || rc=$?
+}
+built() { grep -o -- '-- BUILT=[a-z_]*' <<<"$out" | sed 's/-- BUILT=//' | tr '\n' ' '; }
+w="$tmp/ws_select"
+for name in a_msgs b_msgs c_msgs; do
+    dep=""
+    [ "$name" = a_msgs ] && dep="<depend>c_msgs</depend>"
+    put "$w/$name/package.xml" "<package format=\"3\"><name>$name</name>$dep</package>"
+    put "$w/$name/msg/Ping.msg" 'int32 seq'
+    put "$w/$name/CMakeLists.txt" "message(STATUS \"BUILT=$name\")"
+done
+run_ws "$w" "PACKAGES a_msgs c_msgs"
+check "9. PACKAGES builds the named packages only, dependencies first" \
+    "$([ "$rc" -eq 0 ] && [ "$(built)" = "c_msgs a_msgs " ]; echo $?)"
+run_ws "$w" ""
+check "9. without PACKAGES every package found is built" \
+    "$([ "$rc" -eq 0 ] && [ "$(built)" = "b_msgs c_msgs a_msgs " ]; echo $?)"
+run_ws "$w" "PACKAGES"
+check "9. PACKAGES with no names builds none" \
+    "$([ "$rc" -eq 0 ] && [ "$(built)" = "" ]; echo $?)"
 
 [ "$fail" -eq 0 ] || exit 1
 echo "cmake-interface-files: OK"

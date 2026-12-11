@@ -7013,6 +7013,27 @@ fn codegen_set(scan: &[WsPkg]) -> (Vec<&WsPkg>, Vec<String>) {
     (kept, left)
 }
 
+/// The workspace interface packages a configure of the workspace at `ws`
+/// generates ([`codegen_set`]), sorted. For a CMake project that builds some
+/// of a workspace's packages (the metadata probe), so it builds the messages
+/// the workspace's code uses and not the rest.
+///
+/// Rooted at every package that carries code, not only at the probed ones:
+/// what reads the probe's output reads it for every package an image builds,
+/// and an image's entry package can use a message package none of its nodes
+/// does. Anything narrower than the configure's own set leaves such a reader
+/// without a table the configure would have generated.
+///
+/// `None` when the workspace at `ws` cannot be scanned; the caller then builds
+/// every interface package, as before.
+pub(crate) fn workspace_codegen_set(ws: &Path) -> Option<Vec<String>> {
+    let (_, scan, _) = scan_for_query(Some(ws), Path::new("generated")).ok()?;
+    let (kept, _) = codegen_set(&scan);
+    let mut names: Vec<String> = kept.into_iter().map(|p| p.name.clone()).collect();
+    names.sort();
+    Some(names)
+}
+
 fn topo_sort_msg_pkgs(pkgs: &[&WsPkg]) -> Result<Vec<String>> {
     let names: std::collections::HashSet<&str> = pkgs.iter().map(|p| p.name.as_str()).collect();
     let mut remaining: Vec<&&WsPkg> = pkgs.iter().collect();
@@ -13447,6 +13468,30 @@ mod codegen_set_tests {
                 "own_msgs_node",
                 "tier4_debug_msgs"
             ]
+        );
+    }
+
+    /// The probe's set is the configure's: a message package that only a
+    /// package with no component uses (an image's entry) is in it, and one
+    /// no code uses is not.
+    #[test]
+    fn the_probe_set_is_the_configure_set() {
+        let t = tempfile::tempdir().unwrap();
+        vendored_workspace(t.path());
+        c_node_pkg(
+            &t.path().join("src/entry"),
+            "entry",
+            &["controller", "tier4_debug_msgs"],
+        );
+        let names = workspace_codegen_set(t.path()).unwrap();
+        assert!(names.iter().any(|n| n == "tier4_debug_msgs"), "{names:?}");
+        assert!(
+            names.iter().any(|n| n == "autoware_control_msgs"),
+            "{names:?}"
+        );
+        assert!(
+            !names.iter().any(|n| n == "autoware_planning_msgs"),
+            "{names:?}"
         );
     }
 
