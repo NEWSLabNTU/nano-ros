@@ -6551,7 +6551,7 @@ impl<'s> Executor<'s> {
             for j in (i + 1)..n {
                 if self.same_group(j, group_node, group) && level_after(j) != level {
                     return Err(NodeError::CallbackGroupSplit {
-                        group: self.group_name(group),
+                        group: super::types::CallbackGroupRef(group),
                     });
                 }
             }
