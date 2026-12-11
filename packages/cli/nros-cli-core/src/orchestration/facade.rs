@@ -420,11 +420,13 @@ pub fn write_facade_in(
     std::fs::create_dir_all(dir.join("src")) // source-root: writes
         .wrap_err_with(|| format!("facade: create {}", dir.display()))?;
     if claimants.len() <= 1 {
-        let one = adapter.render(claimants.first().map(String::as_str))?;
+        let claimant = claimants.first().map(String::as_str);
+        let one = adapter.render(claimant)?;
         let changed = write_if_changed(&dir.join("Cargo.toml"), &one.body)?;
         let mut lib = String::from(ADAPTER_LIB_HEADER);
         lib.push_str(&one.items);
         write_if_changed(&dir.join("src/lib.rs"), &lib)?; // source-root: writes
+        write_image_facts(&dir, [(claimant.map(str::to_string), one.facts.clone())])?;
         return Ok(Some(one.into_facade(
             entry_name,
             &dir,
@@ -455,6 +457,12 @@ pub fn write_facade_in(
         )?;
     }
     write_if_changed(&dir.join("src/lib.rs"), &lib)?; // source-root: writes
+    write_image_facts(
+        &dir,
+        per_image
+            .iter()
+            .map(|(id, one)| (Some(id.clone()), one.facts.clone())),
+    )?;
     let Some(building) = building else {
         // No image being built (a sync): the adapter is written for all of
         // them, and there is no one feature to turn on.
@@ -530,6 +538,8 @@ struct ImageAdapter {
     nros_features: Vec<String>,
     board_features: Vec<String>,
     backend_features: Vec<String>,
+    // #6375 -- what the image's RMW states, for `nros::main!` to read.
+    facts: nros_orchestration_ir::image_facts::ImageFacts,
 }
 
 impl ImageAdapter {
@@ -706,6 +716,7 @@ impl AdapterSite<'_> {
             } else {
                 Vec::new()
             },
+            facts: crate::orchestration::image_facts::image_facts(rmws, Some(&declared_rmw)),
         })
     }
 }
@@ -1644,6 +1655,28 @@ fn rel_from(base: &Path, target: &Path) -> String {
 /// on mtimes — a generator that rewrites identical bytes every sync would stale
 /// every fixture on every sync. Atomic (tmp + rename) so a killed sync cannot
 /// leave a half-written manifest that cargo then parses.
+/// #6375 -- the adapter's image-facts file: every image it serves, with the
+/// facts the CLI resolved from that image's RMW descriptor. `nros::main!`
+/// reads it ([`nros_orchestration_ir::image_facts`]), so the macro road states
+/// the same facts as the system and entry roads, from the same producer.
+fn write_image_facts(
+    dir: &Path,
+    images: impl IntoIterator<
+        Item = (
+            Option<String>,
+            nros_orchestration_ir::image_facts::ImageFacts,
+        ),
+    >,
+) -> Result<bool> {
+    let file = nros_orchestration_ir::image_facts::ImageFactsFile {
+        images: images.into_iter().collect(),
+    };
+    write_if_changed(
+        &dir.join(nros_orchestration_ir::image_facts::IMAGE_FACTS_FILE),
+        &file.render(),
+    )
+}
+
 fn write_if_changed(dst: &Path, body: &str) -> Result<bool> {
     // issue 0562 — one spelling. This was one of four private copies of the
     // same skip-if-identical logic; the shared helper now owns it, and the
@@ -2053,6 +2086,69 @@ mod tests {
             .expect("selection");
             case.assert_build(&sel.nros_features);
             case.assert_families(&fx::descriptor_families(&fx::model_for(Some(case.image))));
+        }
+    }
+
+    /// #6375 -- the facts `nros::main!` reads from the adapter are the facts the
+    /// system road resolves for the same image (`image_facts` over
+    /// `resolved_rmw`), for a slot-dispatching RMW and a queueing one. The
+    /// derivation is one function of (model, facts), so equal facts are equal
+    /// placements on every road.
+    #[test]
+    fn the_adapter_states_the_image_facts_the_system_road_resolves() {
+        let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
+        let sdk = cargo_nano_ros::rmw_resolver::test_support::checkout();
+        for (rmw, expected) in [("xrce", Some(true)), ("zenoh", Some(false))] {
+            let ws = tempfile::tempdir().unwrap();
+            let root = ws.path();
+            let bringup = root.join("src/demo_bringup");
+            std::fs::create_dir_all(&bringup).unwrap();
+            let system = format!(
+                "[system]\nname = \"demo\"\nrmw = \"zenoh\"\ndomain_id = 0\n\n\
+                 [image.linux]\nboard = \"linux\"\nrmw = \"{rmw}\"\n"
+            );
+            std::fs::write(bringup.join("system.toml"), &system).unwrap();
+            let sys: SystemToml = toml::from_str(&system).unwrap();
+            let entry = root.join("src/linux_entry");
+            std::fs::create_dir_all(&entry).unwrap();
+            std::fs::write(
+                entry.join("Cargo.toml"),
+                format!(
+                    "[package]\nname = \"linux_entry\"\nversion = \"0.1.0\"\n\n\
+                     [dependencies]\nnros = {{ path = \"{n}\" }}\n\
+                     nros-board-linux = {{ path = \"{b}\" }}\n\
+                     linux_entry_nros_derived = {{ path = \"../../generated/nros-derived/linux_entry\" }}\n",
+                    n = sdk.join("packages/api/nros").display(),
+                    b = sdk.join("packages/boards/nros-board-linux").display(),
+                ),
+            )
+            .unwrap();
+            let f = write_facade_in(
+                &idx,
+                &bringup,
+                &[],
+                "linux_entry",
+                &entry,
+                &entry.join("Cargo.toml"),
+                &bringup,
+                &sys,
+                &root.join("generated"),
+                None,
+                None,
+            )
+            .unwrap()
+            .expect("an entry");
+            let system_road = crate::orchestration::image_facts::image_facts(
+                &idx,
+                Some(&sys.resolved_rmw(Some("linux"), None)),
+            );
+            assert_eq!(system_road.arrival_waits_a_pass, expected, "{rmw}");
+            for image in [Some("linux"), None] {
+                let (macro_road, path) =
+                    nros_orchestration_ir::image_facts::read_in(&f.dir, image).unwrap();
+                assert!(path.is_some(), "{rmw}: the adapter has a facts file");
+                assert_eq!(macro_road, system_road, "{rmw}, read as {image:?}");
+            }
         }
     }
 

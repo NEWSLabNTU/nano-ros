@@ -1,0 +1,1 @@
+A Rust entry built with `nros::main!` now places nodes on cores with the same RMW fact the system and C/C++ entry builds use, so the three no longer disagree for an XRCE or uORB image. `nros` writes the fact into the entry's generated adapter crate (`nros-image-facts.toml`).

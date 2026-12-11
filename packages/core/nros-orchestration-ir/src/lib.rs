@@ -41,6 +41,7 @@ mod test_scratch;
 /// Refuse a blocking call to a level that
 /// cannot preempt the client.
 pub mod blocking_calls;
+pub mod image_facts;
 pub mod type_descriptor_sizing;
 // Issue 2704 -- the runtime's own interface types, one table for both roads.
 pub mod runtime_interface_types;

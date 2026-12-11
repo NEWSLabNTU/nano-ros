@@ -1358,15 +1358,22 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             eprintln!("nros::main!: {why}");
         }
         if declined.is_none() {
+            // #6375 -- the facts the CLI resolved for this image from its RMW's
+            // descriptor, read from the adapter crate it wrote them into: the
+            // system and entry roads state the same ones, from the same producer.
+            let facts = image_facts_from_adapter(&manifest_dir, image.as_deref(), &mut tracked)
+                .map_err(|e| syn::Error::new(model_lit.span(), format!("nros::main!: {e}")))?;
             // phase-296 W5.13 follow-up — an UNAUTHORED placement is DERIVED
             // from the contract layer via the SAME shared core the CLI's
             // codegen-system uses (`nros-orchestration-ir::derive`), so a
             // pure-cargo Rust entry gets an identical table. A contract-less
             // model derives nothing and stays as it was.
-            let mut derived = nros_orchestration_ir::derive::derive_sched_tasks_from_contracts(
+            let mut derived = nros_orchestration_ir::derive::derive_sched_tasks_in_plan_with_facts(
                 &model,
                 &rtos,
                 &node_groups,
+                &nros_orchestration_ir::priority_plan::PriorityPlan::for_target(&rtos),
+                &facts,
             );
             // Issue 1537 - `derive_sched_tasks_from_contracts` allocates out of the
             // sched task key's projection, which for Zephyr is the Kconfig DEFAULTS
@@ -1385,11 +1392,12 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                     &mut tracked,
                     &mut track_dotconfig_env,
                 )? {
-                    derived = nros_orchestration_ir::derive::derive_sched_tasks_in_plan(
+                    derived = nros_orchestration_ir::derive::derive_sched_tasks_in_plan_with_facts(
                         &model,
                         &rtos,
                         &node_groups,
                         &plan,
+                        &facts,
                     );
                 }
             }
@@ -1400,11 +1408,12 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             if matches!(framework, Framework::Rtic)
                 && let Some(spec) = board_type.as_deref().and_then(rtic_board_spec_for)
             {
-                derived = nros_orchestration_ir::derive::derive_sched_tasks_in_plan(
+                derived = nros_orchestration_ir::derive::derive_sched_tasks_in_plan_with_facts(
                     &model,
                     &rtos,
                     &node_groups,
                     &rtic_priority_plan(&spec),
+                    &facts,
                 );
             }
             // A safety image whose schedule cannot back its guarantee does
@@ -3429,6 +3438,27 @@ fn image_registration_call(manifest_dir: &Path) -> proc_macro2::TokenStream {
 
 /// The directory of the adapter crate `adapter` (hyphens folded) as the
 /// entry's manifest path-depends on it, in any dependency table.
+/// #6375 -- the image facts the CLI wrote into this entry's adapter crate
+/// ([`nros_orchestration_ir::image_facts`]), for `image`. The file is a build
+/// input, so it is tracked. An entry with no adapter, or an adapter with no
+/// file, states no facts, and the derivation reports them as unknown.
+fn image_facts_from_adapter(
+    manifest_dir: &Path,
+    image: Option<&str>,
+    tracked: &mut Vec<PathBuf>,
+) -> Result<nros_orchestration_ir::image_facts::ImageFacts, String> {
+    let Some(dir) = entry_adapter_crate(manifest_dir)
+        .and_then(|a| entry_adapter_dir(manifest_dir, &a.to_string()))
+    else {
+        return Ok(Default::default());
+    };
+    let (facts, path) = nros_orchestration_ir::image_facts::read_in(&dir, image)?;
+    if let Some(p) = path {
+        tracked.push(p);
+    }
+    Ok(facts)
+}
+
 fn entry_adapter_dir(manifest_dir: &Path, adapter: &str) -> Option<PathBuf> {
     let raw = std::fs::read_to_string(manifest_dir.join("Cargo.toml")).ok()?;
     let doc: toml::Table = toml::from_str(&raw).ok()?;
