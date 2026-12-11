@@ -249,9 +249,8 @@ whose bringup declares no components), every program's census is taken and
 the image is sized for the larger: each pool is the most any one program
 needs.
 
-One limit applies for now: **Zephyr** builds one program per package,
-because a west build is one Zephyr image. A second program is refused when
-the build configures, naming both programs; give it a package of its own.
+On Zephyr, two or more programs build as one sysbuild image per program; see
+[Zephyr native_sim: Several programs in one package](../platforms/zephyr-native-sim.md#several-programs-in-one-package).
 
 ## What still needs an edit
 

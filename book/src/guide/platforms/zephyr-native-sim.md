@@ -144,6 +144,63 @@ The target is a host process: `nros run` runs the built `zephyr.exe`, and the
 console is its standard output. A zenoh image's link is the image's
 `locator`, and `nros run` starts the router the link needs.
 
+## Several programs in one package
+
+A package can build more than one program, one `nano_ros_add_executable`
+each, as on any other board
+([Several programs in one package](../port/port-a-cpp-node.md#several-programs-in-one-package)):
+
+```cmake
+nano_ros_add_executable(talker src/talker.c)
+nano_ros_add_executable(listener src/listener.c)
+```
+
+A Zephyr image is one program with one `main`, so when the package an image
+builds has two or more programs, `nros build` makes it a sysbuild build with
+one Zephyr image per program. `nros build my_bringup:zephyr` ends by
+printing one run line per program:
+
+```text
+nros build: next for `my_bringup:zephyr`:
+  run `talker`:
+    nros run my_bringup:zephyr --exec talker
+  run `listener`:
+    nros run my_bringup:zephyr --exec listener
+```
+
+`nros run`, `nros flash` and `nros monitor` each act on one of those images:
+name it with `--exec`, or in the bringup's launch file as
+`<node pkg="my_pkg" exec="listener">`. With several programs and neither,
+they refuse and list the programs:
+
+```text
+nros run: image `my_bringup:zephyr`: the owned entry builds 2 programs (`talker`, `listener`), one Zephyr image each, and an image runs one. Name it with `--exec <name>` (`nros run`, `nros flash` and `nros monitor` take it), or in the bringup's launch file as `<node pkg="…" exec="<name>">`
+```
+
+The images are built in one sysbuild directory,
+`build/zephyr-<rmw>/<bringup>__<image>_west_sysbuild/`: the first program's
+image takes the package directory's name (`my_pkg/` here), and every other
+program's image takes the program's name (`listener/`). A package with one
+program is a plain west build, exactly as before.
+
+Every setting `nros build` passes reaches every image, so the images agree
+on the RMW, the board's settings and the package's configuration. To change
+a Zephyr setting for one image only, prefix it with that image's name, as
+sysbuild does, after the `--` of `nros build`. The value replaces what the
+other images get, so list everything that image needs; for one more Kconfig
+fragment on `listener` alone:
+
+```text
+nros build my_bringup:zephyr -- "-Dlistener_EXTRA_CONF_FILE=$PWD/src/my_bringup/prj-zenoh.conf;$PWD/src/my_bringup/prj-zenoh-native-sim.conf;$PWD/src/my_bringup/listener-extra.conf"
+```
+
+A value you set for one image stays set when you build again without it;
+`nros build my_bringup:zephyr -- -Ulistener_EXTRA_CONF_FILE` removes it.
+
+Only `nros build` builds several programs. A plain `west build` of the
+package configures one image, so it refuses the second program and says to
+build it with `nros build`.
+
 ## Drive west yourself
 
 On Zephyr, `nros build` writes a Zephyr application for the image under
@@ -160,7 +217,8 @@ Copy the line to run west yourself. Anything after `--` on the
 west's own flag list, so `nros build -- -p always -DMY_OPT=1` reaches both.
 Two flags are refused, because the image decides them: `-b`, which comes
 from the image's `board`, and `--sysbuild`, which comes from a
-`sysbuild.conf` beside the application.
+`sysbuild.conf` beside the application or from a package with several
+programs.
 
 `nros build` finds your Zephyr through `--zephyr-workspace <dir>`,
 `$ZEPHYR_BASE` or `$NROS_ZEPHYR_WORKSPACE` (the starter exported the last),
