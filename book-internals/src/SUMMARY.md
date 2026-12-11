@@ -17,6 +17,7 @@
 - [nano-ros versioning](./dev-env/versioning.md)
 - [CI conventions for nano-ros](./dev-env/ci-conventions.md)
 - [ROS 2 on a non-Ubuntu host (Arch, Fedora, NixOS …)](./dev-env/ros2-on-non-ubuntu.md)
+- [Working on a Mac](./dev-env/macos-host.md)
 
 # Build Pipeline and Codegen
 

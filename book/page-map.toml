@@ -1735,6 +1735,12 @@ batch = "w7"
 
 [[page]]
 book = "internals"
+path = "dev-env/macos-host.md"
+action = "new macos-host"
+batch = "macos-host"
+
+[[page]]
+book = "internals"
 path = "pipeline/canonical-build-path.md"
 action = "import docs/reference/canonical-build-path.md"
 batch = "w7"
