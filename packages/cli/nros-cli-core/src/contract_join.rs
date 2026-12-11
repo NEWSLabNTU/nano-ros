@@ -72,6 +72,8 @@ use nros_orchestration_ir::qos_override::declared_qos_rule::{
     PolicyVerdict, Role, depth_refused, durability_rank, policy_verdict, reliability_rank,
 };
 
+use nros_sizing_descriptor::{Created, InventoryEntry};
+
 use crate::entity_inventory::{
     ComponentEntities, Declaration, EntityDecl, EntityInventory, EntityKind,
 };
@@ -130,33 +132,25 @@ pub fn probe_records_written_names(language: Option<nros_lang::Language>) -> boo
     )
 }
 
-/// When an entry's endpoints are created. The contract cannot state this yet,
-/// so every entry is [`When::Init`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum When {
-    /// Created before the executor's first spin: exactly `count` times.
-    Init,
-    /// Created later, for example inside a callback: at most `count` times.
-    /// The probe never spins, so it sees at most the ones created at init.
-    #[cfg_attr(not(test), allow(dead_code))]
-    Deferred,
-}
-
-/// How many endpoints one contract entry stands for, and when they are made.
+/// How many endpoints one contract entry stands for, and when they are made:
+/// `created` is [`Created::Init`] (before the executor's first spin, exactly
+/// `count` times) or [`Created::Deferred`] (later, for example inside a
+/// callback, at most `count` times -- the probe never spins, so it sees at
+/// most the ones created at init).
 ///
 /// A OneOf (a choice among several entries, at most `select` of them made)
 /// is a GROUP of entries and would sit beside this, checked after the per-entry
 /// counts; the contract cannot state one yet, so no entry belongs to a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Cardinality {
-    when: When,
+    created: Created,
     count: usize,
 }
 
 impl Cardinality {
     /// What every entry is until the contract can state otherwise.
     const INTERIM: Self = Self {
-        when: When::Init,
+        created: Created::Init,
         count: 1,
     };
 }
@@ -356,6 +350,9 @@ pub fn join(
     // reads as declaring none (no read-task budget, no RFC-0074 board check).
     let mut inventory = probe.with_components(rows_out);
     inventory.adopt_declared_arrival_curve(&contract);
+    // The declaration the executor is held to travels with the joined rows,
+    // whatever the probe saw: it is the contract's, not the code's.
+    inventory.adopt_declared_inventory(&contract);
     Joined {
         inventory,
         contract_seen: true,
@@ -438,6 +435,96 @@ fn matching_entry(entries: &[Entry], key: &Key) -> Option<usize> {
             .iter()
             .position(|e| e.key.1.is_empty() && e.key.0 == key.0 && e.key.2 == key.2)
     })
+}
+
+/// The sizing descriptor's `[[inventory]]` rows for `contract`, the
+/// inventory [`EntityInventory::from_model`] composed from `model`: one row per
+/// endpoint each node instance's contract declares, keyed by the node FQN and
+/// the RESOLVED name, with the entry's shape and its declared QoS.
+///
+/// `None` when the contract declares no endpoint, or lists one
+/// `(kind, type, topic)` twice for a node ([`join`] refuses that contract,
+/// naming it). The rows are the same entries the join holds the probe to, so
+/// the build-time check and the table the executor holds every registration
+/// to cannot describe two different declarations.
+///
+/// Every row is `created: init`, `count: 1` and in no choice group until the
+/// contract can state otherwise ([`Cardinality::INTERIM`]).
+pub fn declared_inventory(
+    contract: &EntityInventory,
+    model: &nros_orchestration_ir::overlay::LoadedModel,
+) -> Option<Vec<InventoryEntry>> {
+    let mut refusals = Vec::new();
+    let entries = contract_entries(contract, model, &mut refusals);
+    if !refusals.is_empty() || entries.values().all(Vec::is_empty) {
+        return None;
+    }
+    let mut rows = Vec::new();
+    for (node, list) in &entries {
+        for e in list {
+            rows.push(inventory_row(node, e)?);
+        }
+    }
+    rows.sort_by(|a, b| {
+        (&a.node, a.kind, &a.type_name, &a.topic).cmp(&(&b.node, b.kind, &b.type_name, &b.topic))
+    });
+    Some(rows)
+}
+
+/// One contract entry of node `node` as an `[[inventory]]` row. `None` for a
+/// kind the descriptor has no row for, which [`contract_entries`] never keeps.
+fn inventory_row(node: &str, e: &Entry) -> Option<InventoryEntry> {
+    use crate::sizing_descriptor::{endpoint_kind, map_durability, map_history, map_reliability};
+    use nros_sizing_descriptor::{Fact, History};
+    let (kind, ty, topic) = &e.key;
+    let count = u32::try_from(e.shape.count).unwrap_or(u32::MAX);
+    let mut row = InventoryEntry::new(
+        node,
+        endpoint_kind(*kind)?,
+        ty,
+        topic,
+        e.shape.created,
+        count,
+    );
+    let d = &e.decl;
+    let history = d.history.and_then(map_history);
+    row.set_history(history)
+        .set_reliability(d.reliability.and_then(map_reliability))
+        .set_durability(d.durability.and_then(map_durability));
+    // A KEEP_ALL queue has no depth to state, whatever the contract wrote.
+    if history != Some(History::KeepAll) {
+        row.set_depth(d.depth);
+    }
+    let t = &d.timing;
+    // Stated carries the value, refused carries the reason, absent stays absent.
+    fn duration(row: &mut InventoryEntry, field: &str, fact: &Fact<u64>) {
+        match fact {
+            Fact::Stated(v) => {
+                match field {
+                    "deadline_us" => row.set_deadline_us(Some(*v)),
+                    "liveliness_lease_us" => row.set_liveliness_lease_us(Some(*v)),
+                    _ => row.set_lifespan_us(Some(*v)),
+                };
+            }
+            Fact::Refused(why) => {
+                row.refuse(field, why.clone());
+            }
+            Fact::Absent => {}
+        }
+    }
+    duration(&mut row, "deadline_us", &t.deadline_us);
+    duration(&mut row, "liveliness_lease_us", &t.liveliness_lease_us);
+    duration(&mut row, "lifespan_us", &t.lifespan_us);
+    match &t.liveliness {
+        Fact::Stated(l) => {
+            row.set_liveliness(Some(*l));
+        }
+        Fact::Refused(why) => {
+            row.refuse("liveliness", why.clone());
+        }
+        Fact::Absent => {}
+    }
+    Some(row)
 }
 
 /// Why a probe row cannot be resolved per instance, or `None` when it can.
@@ -560,6 +647,7 @@ fn join_instance(
             publish_rate: c.publish_rate,
             drain_rate: c.drain_rate,
             arrival_rate: c.arrival_rate,
+            timing: c.timing.clone(),
             contract_refusal: None,
             ..row.clone()
         });
@@ -574,10 +662,10 @@ fn join_instance(
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let refusal = match e.shape.when {
+        let refusal = match e.shape.created {
             // Too many is visible whatever else the component created.
             // RFC-0150 S1.R12, the over-count.
-            When::Init if created > count => Some(format!(
+            Created::Init if created > count => Some(format!(
                 "node `{}`: the contract declares {} created {count} time(s) before the first \
                  spin, and the code creates it {created} time(s): probe rows {}",
                 inst.fqn,
@@ -585,7 +673,7 @@ fn join_instance(
                 named(),
             )),
             // Too few needs every row resolved: an unresolved one could be it.
-            When::Init if created < count && !complete => {
+            Created::Init if created < count && !complete => {
                 notes.push(format!(
                     "node `{}`: {} -- the probe recorded {created} matching row(s) of {count}, \
                      and the shortfall is not checked because some of this component's rows \
@@ -596,7 +684,7 @@ fn join_instance(
                 None
             }
             // RFC-0150 S1.R12, the under-count (zero: declared, never created).
-            When::Init if created < count => Some(format!(
+            Created::Init if created < count => Some(format!(
                 "node `{}`: the contract declares {} created {count} time(s) before the first \
                  spin, and the code creates it {created} time(s){}",
                 inst.fqn,
@@ -608,14 +696,14 @@ fn join_instance(
                 },
             )),
             // RFC-0150 S1.R13.
-            When::Deferred if created > count => Some(format!(
+            Created::Deferred if created > count => Some(format!(
                 "node `{}`: the contract declares {} created at most {count} time(s), and the \
                  code creates it {created} time(s) before the first spin alone: probe rows {}",
                 inst.fqn,
                 describe_entry(e),
                 named(),
             )),
-            When::Init | When::Deferred => None,
+            Created::Init | Created::Deferred => None,
         };
         let Some(why) = refusal else { continue };
         // No row of an entry the count refuses takes its declaration: which of
@@ -1547,6 +1635,145 @@ mod tests {
         );
     }
 
+    /// The `[[inventory]]` rows the descriptor carries: one per node instance
+    /// of a remapped component, each with its RESOLVED topic and its own
+    /// entry's QoS -- the three time-based policies included -- and every row
+    /// `created: init`, `count: 1`, in no choice group until the contract can
+    /// say otherwise.
+    #[test]
+    fn a_remapped_component_run_as_two_instances_writes_two_inventory_rows() {
+        use nros_sizing_descriptor::{EndpointKind, EntrySource, Liveliness};
+        let text = "meta:\n\
+             \x20 version: 1\n\
+             structure:\n\
+             \x20 nodes:\n\
+             \x20   /left/talker:\n\
+             \x20     scope: system.launch.xml\n\
+             \x20     pkg: demo\n\
+             \x20     exec: talker\n\
+             \x20     remaps:\n\
+             \x20     - from: chatter\n\
+             \x20       to: /left_out\n\
+             \x20   /right/talker:\n\
+             \x20     scope: system.launch.xml\n\
+             \x20     pkg: demo\n\
+             \x20     exec: talker\n\
+             \x20 topics:\n\
+             \x20   /left_out:\n\
+             \x20     type: std_msgs/msg/String\n\
+             \x20     pub:\n\
+             \x20     - /left/talker/out\n\
+             \x20   /right/chatter:\n\
+             \x20     type: std_msgs/msg/String\n\
+             \x20     pub:\n\
+             \x20     - /right/talker/out\n\
+             contracts:\n\
+             \x20 pub_endpoints:\n\
+             \x20   /left/talker/out:\n\
+             \x20     qos:\n\
+             \x20       depth: 3\n\
+             \x20       deadline_ms: 12.5\n\
+             \x20       liveliness: manual_by_topic\n\
+             \x20       lease_duration_ms: 400\n\
+             \x20       lifespan_ms: 250\n\
+             \x20   /right/talker/out:\n\
+             \x20     qos:\n\
+             \x20       depth: 4\n\
+             \x20       liveliness: manual_by_node\n";
+        let m = SystemModel::from_yaml_str(text).expect("parses");
+        let p = probe(
+            "talker",
+            vec![with_probe(
+                EntityDecl {
+                    source_topic: Some("chatter".into()),
+                    ..EntityDecl::bare(
+                        EntityKind::Publisher,
+                        Some("std_msgs/msg/String".into()),
+                        Some("chatter".into()),
+                    )
+                },
+                Some(nros_lang::Language::Rust),
+                Some(default_qos().0),
+            )],
+        );
+        let j = join(&p, &loaded(&m));
+        assert!(j.refusals.is_empty(), "{:?}", j.refusals);
+        let desc = crate::sizing_descriptor::build(&crate::sizing_descriptor::DescriptorInputs {
+            entry: "talker".into(),
+            inventory: Some(&j.inventory),
+            ..Default::default()
+        });
+        // Through the writer and the reader, as a build script sees it.
+        let desc = nros_sizing_descriptor::parse(
+            &nros_sizing_descriptor::render(&desc),
+            std::path::Path::new("talker.toml"),
+        )
+        .expect("the written inventory reads back");
+        assert!(desc.states_inventory());
+        let rows: Vec<(&str, &str)> = desc
+            .inventory
+            .iter()
+            .map(|r| (r.node.as_str(), r.topic.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("/left/talker", "/left_out"),
+                ("/right/talker", "/right/chatter")
+            ],
+            "one row per node instance, each on its resolved topic"
+        );
+        for r in &desc.inventory {
+            assert_eq!(r.kind, EndpointKind::Publisher);
+            assert_eq!(r.type_name, "std_msgs/msg/String");
+            assert_eq!(r.created, Created::Init);
+            assert_eq!(r.count, 1);
+            assert_eq!(r.source, EntrySource::Contract);
+            assert_eq!(r.one_of, None);
+        }
+        let (left, right) = (&desc.inventory[0], &desc.inventory[1]);
+        assert_eq!(left.depth().get(), Some(3));
+        assert_eq!(left.deadline_us().get(), Some(12_500));
+        assert_eq!(left.liveliness().get(), Some(Liveliness::ManualByTopic));
+        assert_eq!(left.liveliness_lease_us().get(), Some(400_000));
+        assert_eq!(left.lifespan_us().get(), Some(250_000));
+        assert_eq!(right.depth().get(), Some(4));
+        assert_eq!(right.deadline_us().tag(), "absent");
+        // A liveliness kind the descriptor cannot carry is refused naming it,
+        // never dropped to "nobody said".
+        let why = right.liveliness().refusal().expect("refused").to_string();
+        assert!(why.contains("manual_by_node"), "{why}");
+    }
+
+    /// No contract, no inventory: the descriptor reads as it always did.
+    #[test]
+    fn no_contract_writes_no_inventory() {
+        let p = probe(
+            "listener",
+            vec![probe_sub(
+                "std_msgs/msg/String",
+                "on_chatter",
+                Some("/chatter"),
+            )],
+        );
+        let empty = SystemModel::from_yaml_str(
+            "meta:\n  version: 1\nstructure:\n  nodes:\n    /listener:\n      scope: \
+             system.launch.xml\n      pkg: demo\n      exec: listener\n      node_name: \
+             listener\n",
+        )
+        .expect("fixture model parses");
+        let j = join(&p, &loaded(&empty));
+        assert!(!j.contract_seen);
+        assert!(j.inventory.declared_inventory().is_none());
+        let desc = crate::sizing_descriptor::build(&crate::sizing_descriptor::DescriptorInputs {
+            entry: "listener".into(),
+            inventory: Some(&j.inventory),
+            ..Default::default()
+        });
+        assert!(!desc.states_inventory());
+        assert!(!nros_sizing_descriptor::render(&desc).contains("[[inventory]]"));
+    }
+
     /// S1.R12, the under-count: an entry the code never creates.
     #[test]
     fn a_declared_entry_never_created_refuses() {
@@ -1779,7 +2006,7 @@ mod tests {
             ),
             decl,
             shape: Cardinality {
-                when: When::Deferred,
+                created: Created::Deferred,
                 count: 1,
             },
         };

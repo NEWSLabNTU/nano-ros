@@ -503,6 +503,12 @@ pub fn build(inputs: &DescriptorInputs<'_>) -> SizingDescriptor {
             desc.meta
                 .set_undeclared_endpoints(Some(count_undeclared(&rows)));
             desc.endpoints = rows;
+            // The contract's per-node-instance inventory, where it declares
+            // endpoints: the table every registration of the image is held to.
+            // Absent otherwise, and then the descriptor reads as it always did.
+            if let Some(rows) = inv.declared_inventory() {
+                desc.inventory = rows.to_vec();
+            }
             desc.meta.status = overall_status(&desc);
         }
     }
@@ -519,6 +525,7 @@ pub fn build(inputs: &DescriptorInputs<'_>) -> SizingDescriptor {
     // `[policy]` stays empty. See the module docs: a policy fact is STATED, and
     // nothing states one yet.
     desc.sort_endpoints();
+    desc.sort_inventory();
     desc
 }
 
@@ -645,7 +652,7 @@ fn endpoint_rows(
     rows
 }
 
-fn endpoint_kind(k: EntityKind) -> Option<EndpointKind> {
+pub(crate) fn endpoint_kind(k: EntityKind) -> Option<EndpointKind> {
     Some(match k {
         EntityKind::Publisher => EndpointKind::Publisher,
         EntityKind::Subscription => EndpointKind::Subscription,
@@ -1052,7 +1059,9 @@ fn set_storage_bytes(ep: &mut Endpoint, bound: Option<usize>, target: &Target, k
 /// written out rather than swept into a `_ =>`: if a path ever does deliver
 /// one, it must land on "nobody said" and not on a depth somebody derived a
 /// buffer from.
-fn map_history(h: nros_orchestration_ir::qos_override::QoSHistoryPolicy) -> Option<History> {
+pub(crate) fn map_history(
+    h: nros_orchestration_ir::qos_override::QoSHistoryPolicy,
+) -> Option<History> {
     use nros_orchestration_ir::qos_override::QoSHistoryPolicy as H;
     match h {
         H::SystemDefault => None,
@@ -1062,7 +1071,7 @@ fn map_history(h: nros_orchestration_ir::qos_override::QoSHistoryPolicy) -> Opti
     }
 }
 
-fn map_reliability(
+pub(crate) fn map_reliability(
     r: nros_orchestration_ir::qos_override::QoSReliabilityPolicy,
 ) -> Option<Reliability> {
     use nros_orchestration_ir::qos_override::QoSReliabilityPolicy as R;
@@ -1078,7 +1087,7 @@ fn map_reliability(
     }
 }
 
-fn map_durability(
+pub(crate) fn map_durability(
     v: nros_orchestration_ir::qos_override::QoSDurabilityPolicy,
 ) -> Option<Durability> {
     use nros_orchestration_ir::qos_override::QoSDurabilityPolicy as D;

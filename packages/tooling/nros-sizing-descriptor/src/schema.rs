@@ -42,15 +42,15 @@
 //! the inventories that produce these rows carry all three unconditionally.
 //! Everything else is a [`Fact`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
 use crate::{
     fact::Fact,
     vocabulary::{
-        Basis, CapacityNeed, Durability, EndpointKind, History, InfraFamilies, ParamStore,
-        RegistrationPath, Reliability, Status,
+        Basis, CapacityNeed, Created, Durability, EndpointKind, EntrySource, History,
+        InfraFamilies, Liveliness, ParamStore, RegistrationPath, Reliability, Status,
     },
 };
 
@@ -618,6 +618,342 @@ impl Endpoint {
             ],
         )
     }
+}
+
+/// `[[inventory]]` -- one endpoint a node instance's contract DECLARES: the
+/// table the executor holds every registration to.
+///
+/// Not the `[[endpoint]]` table. Those rows are keyed image-wide on
+/// `(kind, type, topic)` and size buffers; these are keyed per NODE INSTANCE
+/// and say what may exist at all: which endpoints, created when, how many, and
+/// with which QoS.
+///
+/// ```toml
+/// [[inventory]]
+/// node = "/robot/camera"
+/// kind = "subscription"
+/// type = "sensor_msgs/msg/Image"
+/// topic = "/robot/image_raw"
+/// created = "init"
+/// count = 1
+/// source = "contract"
+/// one_of = "transport"
+/// select = 1
+/// reliability = "best_effort"
+/// deadline_us = 100000
+/// ```
+///
+/// # Identity, shape and facts
+///
+/// `node`, `kind`, `type` and `topic` are the row's identity, and no node lists
+/// one `(kind, type, topic)` twice: a resolved registration matches at most one
+/// row. `topic` is the RESOLVED name, after the node's namespace and remaps,
+/// so it is absolute.
+///
+/// `created`, `count`, `one_of` and `select` are the row's SHAPE. They are
+/// always stated: a row whose shape nobody knows is not a declaration.
+/// `count` is at least 1. A `one_of` row is a member of a choice the code makes
+/// at run time: at most `select` members of the node's group of that name are
+/// created, `select` is stated on every member and agrees across them, and
+/// `1 <= select <= members`.
+///
+/// Every QoS policy is a [`Fact`]: stated, refused with a reason, or absent.
+/// The three durations are microseconds, so a contract's fractional
+/// milliseconds survive.
+///
+/// # When the table is stated
+///
+/// Only when the image's contract declares endpoints. An empty table is "no
+/// inventory": the image claims nothing, and nothing is checked against it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InventoryEntry {
+    /// The node instance's fully qualified name, `/ns/name`.
+    pub node: String,
+    pub kind: EndpointKind,
+    /// ROS `pkg/msg/Name`, the spelling `[[endpoint]]` uses.
+    #[serde(rename = "type")]
+    pub type_name: String,
+    /// The RESOLVED topic, service or action name.
+    pub topic: String,
+    pub created: Created,
+    /// The most instances the node creates; exactly this many for `init`.
+    pub count: u32,
+    /// Who declared the row.
+    #[serde(default)]
+    pub source: EntrySource,
+    /// The node's choice group this row is a member of, if any.
+    #[serde(default)]
+    pub one_of: Option<String>,
+    /// How many members of [`Self::one_of`]'s group may be created.
+    #[serde(default)]
+    pub select: Option<u32>,
+    history: Option<History>,
+    depth: Option<u32>,
+    reliability: Option<Reliability>,
+    durability: Option<Durability>,
+    deadline_us: Option<u64>,
+    liveliness: Option<Liveliness>,
+    liveliness_lease_us: Option<u64>,
+    lifespan_us: Option<u64>,
+    #[serde(default)]
+    refused: BTreeMap<String, String>,
+}
+
+impl InventoryEntry {
+    pub(crate) const FIELDS: &'static [&'static str] = &[
+        "history",
+        "depth",
+        "reliability",
+        "durability",
+        "deadline_us",
+        "liveliness",
+        "liveliness_lease_us",
+        "lifespan_us",
+    ];
+
+    /// A row stating its identity and shape, in no choice group, with no QoS.
+    pub fn new(
+        node: impl Into<String>,
+        kind: EndpointKind,
+        type_name: impl Into<String>,
+        topic: impl Into<String>,
+        created: Created,
+        count: u32,
+    ) -> Self {
+        Self {
+            node: node.into(),
+            kind,
+            type_name: type_name.into(),
+            topic: topic.into(),
+            created,
+            count,
+            source: EntrySource::Contract,
+            one_of: None,
+            select: None,
+            history: None,
+            depth: None,
+            reliability: None,
+            durability: None,
+            deadline_us: None,
+            liveliness: None,
+            liveliness_lease_us: None,
+            lifespan_us: None,
+            refused: BTreeMap::new(),
+        }
+    }
+
+    /// Make this row a member of the node's choice group `group`, of which at
+    /// most `select` members are created.
+    pub fn set_one_of(&mut self, group: impl Into<String>, select: u32) -> &mut Self {
+        self.one_of = Some(group.into());
+        self.select = Some(select);
+        self
+    }
+
+    pub fn history(&self) -> Fact<History> {
+        fact(&self.history, "history", &self.refused)
+    }
+    /// The KEEP_LAST depth. Never stated beside `history = keep_all`.
+    pub fn depth(&self) -> Fact<u32> {
+        fact(&self.depth, "depth", &self.refused)
+    }
+    pub fn reliability(&self) -> Fact<Reliability> {
+        fact(&self.reliability, "reliability", &self.refused)
+    }
+    pub fn durability(&self) -> Fact<Durability> {
+        fact(&self.durability, "durability", &self.refused)
+    }
+    /// The QoS deadline, microseconds.
+    pub fn deadline_us(&self) -> Fact<u64> {
+        fact(&self.deadline_us, "deadline_us", &self.refused)
+    }
+    pub fn liveliness(&self) -> Fact<Liveliness> {
+        fact(&self.liveliness, "liveliness", &self.refused)
+    }
+    /// The liveliness lease, microseconds.
+    pub fn liveliness_lease_us(&self) -> Fact<u64> {
+        fact(
+            &self.liveliness_lease_us,
+            "liveliness_lease_us",
+            &self.refused,
+        )
+    }
+    /// The sample lifespan, microseconds.
+    pub fn lifespan_us(&self) -> Fact<u64> {
+        fact(&self.lifespan_us, "lifespan_us", &self.refused)
+    }
+
+    pub fn set_history(&mut self, v: Option<History>) -> &mut Self {
+        self.history = v;
+        self
+    }
+    pub fn set_depth(&mut self, v: Option<u32>) -> &mut Self {
+        self.depth = v;
+        self
+    }
+    pub fn set_reliability(&mut self, v: Option<Reliability>) -> &mut Self {
+        self.reliability = v;
+        self
+    }
+    pub fn set_durability(&mut self, v: Option<Durability>) -> &mut Self {
+        self.durability = v;
+        self
+    }
+    pub fn set_deadline_us(&mut self, v: Option<u64>) -> &mut Self {
+        self.deadline_us = v;
+        self
+    }
+    pub fn set_liveliness(&mut self, v: Option<Liveliness>) -> &mut Self {
+        self.liveliness = v;
+        self
+    }
+    pub fn set_liveliness_lease_us(&mut self, v: Option<u64>) -> &mut Self {
+        self.liveliness_lease_us = v;
+        self
+    }
+    pub fn set_lifespan_us(&mut self, v: Option<u64>) -> &mut Self {
+        self.lifespan_us = v;
+        self
+    }
+
+    /// Record that `field` could not be stated, and why.
+    pub fn refuse(&mut self, field: &str, reason: impl Into<String>) -> &mut Self {
+        debug_assert!(
+            Self::FIELDS.contains(&field),
+            "unknown [[inventory]] field {field}"
+        );
+        self.refused.insert(field.to_string(), reason.into());
+        self
+    }
+
+    pub(crate) fn refusals(&self) -> &BTreeMap<String, String> {
+        &self.refused
+    }
+
+    pub(crate) fn raw_value(&self, field: &str) -> Option<String> {
+        Some(match field {
+            "history" => format!("\"{}\"", self.history?.tag()),
+            "depth" => self.depth?.to_string(),
+            "reliability" => format!("\"{}\"", self.reliability?.tag()),
+            "durability" => format!("\"{}\"", self.durability?.tag()),
+            "deadline_us" => self.deadline_us?.to_string(),
+            "liveliness" => format!("\"{}\"", self.liveliness?.tag()),
+            "liveliness_lease_us" => self.liveliness_lease_us?.to_string(),
+            "lifespan_us" => self.lifespan_us?.to_string(),
+            _ => return None,
+        })
+    }
+
+    /// The canonical order: node, then the `[[endpoint]]` key.
+    fn sort_key(&self) -> (&str, EndpointKind, &str, &str) {
+        (&self.node, self.kind, &self.type_name, &self.topic)
+    }
+
+    /// The rules one row can check alone.
+    fn validate(&self) -> Result<(), String> {
+        let section = format!(
+            "inventory {} {} {} on node {}",
+            self.kind.tag(),
+            self.type_name,
+            self.topic,
+            self.node
+        );
+        if !self.node.starts_with('/') {
+            return Err(format!(
+                "[{section}] names node `{}`, which is not a fully qualified node name \
+                 (`/ns/name`)",
+                self.node
+            ));
+        }
+        if !self.topic.starts_with('/') {
+            return Err(format!(
+                "[{section}] names topic `{}`, which is not resolved: an inventory row holds \
+                 the absolute name the registration resolves to",
+                self.topic
+            ));
+        }
+        if self.count == 0 {
+            return Err(format!(
+                "[{section}] declares count = 0: an entry stands for at least one endpoint. \
+                 Remove the entry instead"
+            ));
+        }
+        match (&self.one_of, self.select) {
+            (Some(_), None) => {
+                return Err(format!(
+                    "[{section}] is a member of a choice group and states no `select`"
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(format!(
+                    "[{section}] states `select` and is in no choice group (`one_of`)"
+                ));
+            }
+            _ => {}
+        }
+        if self.history == Some(History::KeepAll) && self.depth.is_some() {
+            return Err(format!(
+                "[{section}] states a depth beside history = keep_all, which bounds nothing"
+            ));
+        }
+        known_refusals(
+            &section,
+            &self.refused,
+            Self::FIELDS,
+            &[
+                ("history", self.history.is_some()),
+                ("depth", self.depth.is_some()),
+                ("reliability", self.reliability.is_some()),
+                ("durability", self.durability.is_some()),
+                ("deadline_us", self.deadline_us.is_some()),
+                ("liveliness", self.liveliness.is_some()),
+                ("liveliness_lease_us", self.liveliness_lease_us.is_some()),
+                ("lifespan_us", self.lifespan_us.is_some()),
+            ],
+        )
+    }
+}
+
+/// The rules that span rows: no duplicate identity per node, and each choice
+/// group's `select` agreeing across its members and within `1..=members`.
+fn validate_inventory(rows: &[InventoryEntry]) -> Result<(), String> {
+    let mut seen: BTreeSet<(&str, EndpointKind, &str, &str)> = BTreeSet::new();
+    // (node, group) -> (select, members)
+    let mut groups: BTreeMap<(&str, &str), (u32, u32)> = BTreeMap::new();
+    for row in rows {
+        row.validate()?;
+        if !seen.insert(row.sort_key()) {
+            return Err(format!(
+                "[inventory] node {} lists the {} of `{}` on `{}` twice: each (kind, type, \
+                 topic) is one entry of a node, so a registration matches at most one",
+                row.node,
+                row.kind.tag(),
+                row.type_name,
+                row.topic
+            ));
+        }
+        if let (Some(group), Some(select)) = (row.one_of.as_deref(), row.select) {
+            let g = groups.entry((&row.node, group)).or_insert((select, 0));
+            if g.0 != select {
+                return Err(format!(
+                    "[inventory] node {} choice group `{group}` states select = {} on one \
+                     member and {select} on another",
+                    row.node, g.0
+                ));
+            }
+            g.1 += 1;
+        }
+    }
+    for ((node, group), (select, members)) in groups {
+        if select == 0 || select > members {
+            return Err(format!(
+                "[inventory] node {node} choice group `{group}` states select = {select} over \
+                 {members} member(s): select must be between 1 and the number of members"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `[image]` — the counts that are properties of the IMAGE and of no endpoint.
@@ -1829,6 +2165,16 @@ pub struct SizingDescriptor {
     /// mtimes still.
     #[serde(default, rename = "endpoint")]
     pub endpoints: Vec<Endpoint>,
+    /// `[[inventory]]`: what each node instance's contract declares, per
+    /// [`InventoryEntry`]. Empty when the contract declares no endpoints, or
+    /// there is no contract: then the image states no inventory. Sorted by
+    /// `(node, kind, type, topic)`.
+    ///
+    /// ADDITIVE like `[params]` ([`crate::SCHEMA_VERSION`] stays): a
+    /// descriptor written before it has no such rows and states no inventory,
+    /// which is the true answer.
+    #[serde(default, rename = "inventory")]
+    pub inventory: Vec<InventoryEntry>,
     #[serde(default)]
     pub image: Image,
     #[serde(default)]
@@ -1904,6 +2250,7 @@ impl SizingDescriptor {
             },
             target: Target::default(),
             endpoints: Vec::new(),
+            inventory: Vec::new(),
             image: Image::default(),
             types: Types::default(),
             params: Params::default(),
@@ -1923,6 +2270,21 @@ impl SizingDescriptor {
         });
     }
 
+    /// Put the inventory rows in the one canonical order,
+    /// `(node, kind, type, topic)`. Called by the writer, like
+    /// [`Self::sort_endpoints`].
+    pub fn sort_inventory(&mut self) {
+        self.inventory
+            .sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+    }
+
+    /// Does this descriptor state an inventory -- a table every registration
+    /// of the image can be held to? `false` when the contract declared no
+    /// endpoints, or there was none.
+    pub fn states_inventory(&self) -> bool {
+        !self.inventory.is_empty()
+    }
+
     /// Every rule the wire format has, checked in one place.
     pub(crate) fn validate(&self) -> Result<(), String> {
         if self.schema_version != crate::SCHEMA_VERSION {
@@ -1938,6 +2300,7 @@ impl SizingDescriptor {
         for ep in &self.endpoints {
             ep.validate()?;
         }
+        validate_inventory(&self.inventory)?;
         self.image.validate()?;
         self.types.validate()?;
         self.params.validate()?;
@@ -2109,5 +2472,214 @@ mod slot_table_tests {
             "absent"
         );
         assert!(!ep.may_claim_closure_buffer());
+    }
+}
+
+#[cfg(test)]
+mod inventory_tests {
+    use std::path::Path;
+
+    use super::*;
+
+    /// Two instances of one remapped component, a deferred client, and a
+    /// choice group: every shape the table must carry.
+    fn inventory() -> SizingDescriptor {
+        let mut d = SizingDescriptor::new("inv", Status::Derived, Basis::Contract);
+        for node in ["/left/camera", "/right/camera"] {
+            let side = &node[1..node.rfind('/').unwrap()];
+            let mut sub = InventoryEntry::new(
+                node,
+                EndpointKind::Subscription,
+                "sensor_msgs/msg/Image",
+                format!("/{side}/image_raw"),
+                Created::Init,
+                1,
+            );
+            sub.set_history(Some(History::KeepLast))
+                .set_depth(Some(5))
+                .set_reliability(Some(Reliability::BestEffort))
+                .set_durability(Some(Durability::Volatile))
+                .set_deadline_us(Some(33_334))
+                .set_liveliness(Some(Liveliness::Automatic))
+                .set_liveliness_lease_us(Some(1_000_000))
+                .set_lifespan_us(Some(500_000));
+            d.inventory.push(sub);
+        }
+        let mut client = InventoryEntry::new(
+            "/left/camera",
+            EndpointKind::ServiceClient,
+            "std_srvs/srv/Trigger",
+            "/left/reset",
+            Created::Deferred,
+            2,
+        );
+        client.refuse("deadline_us", "the contract's deadline is not a duration");
+        d.inventory.push(client);
+        for (ty, topic) in [
+            ("sensor_msgs/msg/Image", "/left/image"),
+            ("sensor_msgs/msg/CompressedImage", "/left/image/compressed"),
+        ] {
+            let mut m = InventoryEntry::new(
+                "/left/camera",
+                EndpointKind::Subscription,
+                ty,
+                topic,
+                Created::Deferred,
+                1,
+            );
+            m.set_one_of("transport", 1);
+            d.inventory.push(m);
+        }
+        d.sort_inventory();
+        d
+    }
+
+    fn parse_err(text: &str) -> String {
+        crate::parse(text, Path::new("inv.toml"))
+            .unwrap_err()
+            .to_string()
+    }
+
+    #[test]
+    fn an_inventory_round_trips_with_every_shape_and_policy() {
+        let d = inventory();
+        let text = crate::render(&d);
+        assert!(text.contains("created = \"deferred\""), "{text}");
+        assert!(text.contains("one_of = \"transport\""), "{text}");
+        assert!(text.contains("[inventory.refused]"), "{text}");
+        let back = crate::parse(&text, Path::new("inv.toml")).unwrap();
+        assert_eq!(back, d);
+        assert!(back.states_inventory());
+        let sub = back
+            .inventory
+            .iter()
+            .find(|r| r.topic == "/right/image_raw")
+            .unwrap();
+        assert_eq!(sub.node, "/right/camera");
+        assert_eq!(sub.deadline_us().get(), Some(33_334));
+        assert_eq!(sub.liveliness().get(), Some(Liveliness::Automatic));
+        assert_eq!(sub.liveliness_lease_us().get(), Some(1_000_000));
+        assert_eq!(sub.lifespan_us().get(), Some(500_000));
+        assert_eq!(sub.source, EntrySource::Contract);
+        let client = back
+            .inventory
+            .iter()
+            .find(|r| r.kind == EndpointKind::ServiceClient)
+            .unwrap();
+        assert_eq!(client.created, Created::Deferred);
+        assert_eq!(client.count, 2);
+        assert!(client.deadline_us().refusal().is_some());
+        assert_eq!(client.lifespan_us(), Fact::Absent);
+    }
+
+    /// No rows, no section: a descriptor without an inventory renders
+    /// exactly as it did before the table existed, and states none.
+    #[test]
+    fn no_inventory_renders_nothing_and_states_none() {
+        let d = SizingDescriptor::new("bare", Status::Derived, Basis::Contract);
+        let text = crate::render(&d);
+        assert!(!text.contains("[[inventory]]"), "{text}");
+        assert!(
+            !crate::parse(&text, Path::new("b.toml"))
+                .unwrap()
+                .states_inventory()
+        );
+    }
+
+    /// `source` defaults to `contract` when a hand-written row leaves it out.
+    #[test]
+    fn an_absent_source_reads_as_contract() {
+        let text = crate::render(&inventory()).replace("source = \"contract\"\n", "");
+        let back = crate::parse(&text, Path::new("inv.toml")).unwrap();
+        assert!(
+            back.inventory
+                .iter()
+                .all(|r| r.source == EntrySource::Contract)
+        );
+    }
+
+    #[test]
+    fn an_unknown_created_spelling_refuses() {
+        let text =
+            crate::render(&inventory()).replacen("created = \"init\"", "created = \"later\"", 1);
+        let msg = parse_err(&text);
+        assert!(msg.contains("later"), "{msg}");
+        assert!(msg.contains("init, deferred"), "{msg}");
+    }
+
+    #[test]
+    fn a_row_without_created_refuses() {
+        let text = crate::render(&inventory()).replacen("created = \"init\"\n", "", 1);
+        let msg = parse_err(&text);
+        assert!(msg.contains("created"), "{msg}");
+    }
+
+    #[test]
+    fn count_zero_refuses() {
+        let text = crate::render(&inventory()).replacen("count = 1\n", "count = 0\n", 1);
+        let msg = parse_err(&text);
+        assert!(msg.contains("count = 0"), "{msg}");
+    }
+
+    #[test]
+    fn select_out_of_range_refuses() {
+        // Two members: 2 is the most a group of two can select, 3 is over it.
+        for bad in [0u32, 3] {
+            let text =
+                crate::render(&inventory()).replace("select = 1\n", &format!("select = {bad}\n"));
+            let msg = parse_err(&text);
+            assert!(msg.contains(&format!("select = {bad} over 2")), "{msg}");
+        }
+        let two = crate::render(&inventory()).replace("select = 1\n", "select = 2\n");
+        crate::parse(&two, Path::new("inv.toml")).unwrap();
+    }
+
+    #[test]
+    fn members_disagreeing_on_select_refuse() {
+        let text = crate::render(&inventory()).replacen("select = 1\n", "select = 2\n", 1);
+        let msg = parse_err(&text);
+        assert!(msg.contains("on one member"), "{msg}");
+    }
+
+    #[test]
+    fn a_group_without_select_and_a_select_without_group_refuse() {
+        let text = crate::render(&inventory()).replace("select = 1\n", "");
+        assert!(parse_err(&text).contains("states no `select`"));
+        let text = crate::render(&inventory()).replace("one_of = \"transport\"\n", "");
+        assert!(parse_err(&text).contains("in no choice group"));
+    }
+
+    #[test]
+    fn a_duplicate_node_kind_type_topic_refuses() {
+        let mut d = inventory();
+        let dup = d.inventory[0].clone();
+        d.inventory.push(dup);
+        let msg = parse_err(&crate::render(&d));
+        assert!(msg.contains("twice"), "{msg}");
+        // The same (kind, type, topic) on ANOTHER node is two entries.
+        let mut d = inventory();
+        let mut other = d.inventory[0].clone();
+        other.node = "/third/camera".into();
+        d.inventory.push(other);
+        crate::parse(&crate::render(&d), Path::new("inv.toml")).unwrap();
+    }
+
+    #[test]
+    fn an_unresolved_topic_refuses() {
+        let mut d = inventory();
+        d.inventory[0].topic = "image_raw".into();
+        assert!(parse_err(&crate::render(&d)).contains("not resolved"));
+    }
+
+    #[test]
+    fn a_policy_both_stated_and_refused_is_a_contradiction() {
+        let mut d = inventory();
+        let i = d
+            .inventory
+            .iter()
+            .position(|r| r.deadline_us().is_stated())
+            .unwrap();
+        d.inventory[i].refuse("deadline_us", "also refused");
+        assert!(parse_err(&crate::render(&d)).contains("both states and refuses"));
     }
 }

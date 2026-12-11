@@ -631,6 +631,87 @@ pub struct EntityDecl {
     /// instance), and the QoS is what the contract's declared QoS is checked
     /// against (RFC-0150 S1.R14).
     pub probe: Option<ProbeFacts>,
+    /// The deadline, liveliness and lifespan the contract declares for this
+    /// endpoint. Every one is absent on a producer that is not the contract.
+    pub timing: TimingQos,
+}
+
+/// The three time-based QoS policies a contract declares for an endpoint,
+/// each a [`nros_sizing_descriptor::Fact`]: stated, refused with the reason
+/// the declared value cannot be carried, or absent when nobody declared it.
+///
+/// Durations are microseconds, so a contract's fractional milliseconds
+/// survive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimingQos {
+    pub deadline_us: nros_sizing_descriptor::Fact<u64>,
+    pub liveliness: nros_sizing_descriptor::Fact<nros_sizing_descriptor::Liveliness>,
+    pub liveliness_lease_us: nros_sizing_descriptor::Fact<u64>,
+    pub lifespan_us: nros_sizing_descriptor::Fact<u64>,
+}
+
+impl Default for TimingQos {
+    fn default() -> Self {
+        use nros_sizing_descriptor::Fact;
+        Self {
+            deadline_us: Fact::Absent,
+            liveliness: Fact::Absent,
+            liveliness_lease_us: Fact::Absent,
+            lifespan_us: Fact::Absent,
+        }
+    }
+}
+
+impl TimingQos {
+    /// The three policies as the model's `Qos` states them.
+    pub fn from_model_qos(q: Option<&ros_launch_manifest_model::Qos>) -> Self {
+        use nros_sizing_descriptor::Fact;
+        let Some(q) = q else {
+            return Self::default();
+        };
+        let liveliness = match q.liveliness.as_deref() {
+            None => Fact::Absent,
+            Some(s) => match nros_sizing_descriptor::Liveliness::parse(s) {
+                Ok(l) => Fact::Stated(l),
+                Err(e) => Fact::Refused(format!("the contract's liveliness: {e}")),
+            },
+        };
+        Self {
+            deadline_us: millis_f64_to_us("deadline", q.deadline_ms),
+            liveliness,
+            liveliness_lease_us: millis_f64_to_us("lease_duration", q.lease_duration_ms),
+            lifespan_us: match q.lifespan_ms {
+                None => Fact::Absent,
+                Some(0) => Fact::Refused(
+                    "the contract's lifespan is 0 ms, which is not a duration".to_string(),
+                ),
+                Some(ms) => match ms.checked_mul(1000) {
+                    Some(us) => Fact::Stated(us),
+                    None => Fact::Refused(format!(
+                        "the contract's lifespan of {ms} ms does not fit in microseconds"
+                    )),
+                },
+            },
+        }
+    }
+}
+
+/// A contract duration in (possibly fractional) milliseconds, as whole
+/// microseconds. A value that is not a positive finite duration, or rounds to
+/// zero, is refused naming it rather than carried as "no limit".
+fn millis_f64_to_us(what: &str, ms: Option<f64>) -> nros_sizing_descriptor::Fact<u64> {
+    use nros_sizing_descriptor::Fact;
+    let Some(ms) = ms else {
+        return Fact::Absent;
+    };
+    let us = (ms * 1000.0).round();
+    if !ms.is_finite() || us < 1.0 || us > u64::MAX as f64 {
+        return Fact::Refused(format!(
+            "the contract's {what} of {ms} ms is not a positive duration of at least one \
+             microsecond"
+        ));
+    }
+    Fact::Stated(us as u64)
 }
 
 /// What the metadata probe recorded about one endpoint row, beside its name.
@@ -725,6 +806,7 @@ impl EntityDecl {
             // Issue 1648 -- same rule, same producer.
             observed_buffered_row: None,
             probe: None,
+            timing: TimingQos::default(),
         }
     }
 
@@ -1045,6 +1127,13 @@ pub struct EntityInventory {
     /// (`parameter_declarations_watched: true`). Only then is an empty record
     /// a declaration of zero. See [`ParamDeclarations::from_model_observed`].
     recorded_params_whole: bool,
+    /// The contract's per-node-instance endpoint INVENTORY, as the sizing
+    /// descriptor's `[[inventory]]` rows: what every registration of the image
+    /// is held to. `Some` only for an inventory composed from a model whose
+    /// contract declares endpoints ([`Self::from_model`]); `None` for a probe,
+    /// for a model declaring none, and for a shared runtime's union (the table
+    /// belongs to one image).
+    declared_inventory: Option<Vec<nros_sizing_descriptor::InventoryEntry>>,
 }
 
 /// Issue 2768 -- per launched node FQN, the `(name, type)` of each parameter
@@ -3887,7 +3976,21 @@ impl EntityInventory {
             param_prose: ParamProse::NotConsulted,
             recorded_params: None,
             recorded_params_whole: false,
+            declared_inventory: None,
         }
+    }
+
+    /// The contract's per-node-instance endpoint inventory, when this
+    /// inventory was composed from a contract that declares endpoints.
+    pub fn declared_inventory(&self) -> Option<&[nros_sizing_descriptor::InventoryEntry]> {
+        self.declared_inventory.as_deref()
+    }
+
+    /// Adopt `model`'s declared inventory: for a road that joins a model onto
+    /// a probe row by row ([`crate::contract_join::join`]), whose rows never
+    /// saw the contract.
+    pub fn adopt_declared_inventory(&mut self, model: &EntityInventory) {
+        self.declared_inventory = model.declared_inventory.clone();
     }
 
     /// Issue 2871 -- mark this inventory empty BY STATEMENT: its image's
@@ -4525,6 +4628,7 @@ impl EntityInventory {
                     publish_rate,
                     drain_rate: drain_rate_by_node.get(&node_of(ep)).copied(),
                     arrival_rate: sub_arrival_rate_of(ep),
+                    timing: TimingQos::from_model_qos(sub_qos(ep)),
                     ..EntityDecl::bare(
                         EntityKind::Subscription,
                         Some(wiring.msg_type.clone()),
@@ -4542,6 +4646,7 @@ impl EntityInventory {
                     reliability,
                     durability,
                     history,
+                    timing: TimingQos::from_model_qos(pub_qos(ep)),
                     ..EntityDecl::bare(
                         EntityKind::Publisher,
                         Some(wiring.msg_type.clone()),
@@ -4635,6 +4740,7 @@ impl EntityInventory {
                 declaration: Declaration::Stated(entities),
             });
         }
+        inv.declared_inventory = crate::contract_join::declared_inventory(&inv, model);
         Some(inv)
     }
 
@@ -4866,6 +4972,9 @@ impl EntityInventory {
             .map(|(src, _, p)| (src.clone(), p.clone()))
             .collect();
         inv.set_param_declarations(ParamDeclarations::union_over_images(&params));
+        // A runtime shared by several images holds none of their inventories:
+        // each belongs to one image, and the fold above kept the last.
+        inv.declared_inventory = None;
 
         let mut views = Vec::with_capacity(images.len());
         for (i, (src, wiring, _)) in images.iter().enumerate() {
@@ -5167,6 +5276,11 @@ impl EntityInventory {
         // phase-517 W5 -- a contract on either side makes the composition a
         // contract's; otherwise a probe-stated side carries through.
         out.stated_by = self.stated_by.max(model.stated_by);
+        // The declaration is the model side's; a probe side states none.
+        out.declared_inventory = model
+            .declared_inventory
+            .clone()
+            .or_else(|| self.declared_inventory.clone());
         // Issue 2650 -- the probe side's watch, folded with the other side's.
         out.param_prose = self.param_prose.fold(&model.param_prose);
         // Issue 2768 -- the probe side's record; only one side carries one.

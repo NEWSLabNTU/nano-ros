@@ -26,7 +26,8 @@
 //! in. A refusal that names a file names it relative, or names the entry instead.
 
 use crate::schema::{
-    Endpoint, Image, Meta, Params, Policy, SchedTask, SizingDescriptor, Target, Types,
+    Endpoint, Image, InventoryEntry, Meta, Params, Policy, SchedTask, SizingDescriptor, Target,
+    Types,
 };
 
 /// The header every descriptor carries. It lands in the user's build tree, so
@@ -97,6 +98,25 @@ pub fn render(desc: &SizingDescriptor) -> String {
         out.push_str(&format!("topic = \"{}\"\n", escape(&ep.topic)));
         emit_values(&mut out, Endpoint::FIELDS, |f| ep.raw_value(f));
         emit_refusals(&mut out, "endpoint.refused", ep.refusals());
+    }
+
+    // Written only where the contract declares endpoints, so a descriptor
+    // with no inventory reads exactly as it did before the table existed.
+    for row in &desc.inventory {
+        out.push_str("\n[[inventory]]\n");
+        out.push_str(&format!("node = \"{}\"\n", escape(&row.node)));
+        out.push_str(&format!("kind = \"{}\"\n", row.kind.tag()));
+        out.push_str(&format!("type = \"{}\"\n", escape(&row.type_name)));
+        out.push_str(&format!("topic = \"{}\"\n", escape(&row.topic)));
+        out.push_str(&format!("created = \"{}\"\n", row.created.tag()));
+        out.push_str(&format!("count = {}\n", row.count));
+        out.push_str(&format!("source = \"{}\"\n", row.source.tag()));
+        if let (Some(group), Some(select)) = (&row.one_of, row.select) {
+            out.push_str(&format!("one_of = \"{}\"\n", escape(group)));
+            out.push_str(&format!("select = {select}\n"));
+        }
+        emit_values(&mut out, InventoryEntry::FIELDS, |f| row.raw_value(f));
+        emit_refusals(&mut out, "inventory.refused", row.refusals());
     }
 
     out.push_str("\n[image]\n");

@@ -199,6 +199,42 @@ vocabulary! {
 }
 
 vocabulary! {
+    /// `[[inventory]] liveliness` -- the two kinds a contract may declare, in
+    /// the contract's own spelling.
+    Liveliness {
+        Automatic => "automatic",
+        ManualByTopic => "manual_by_topic",
+    }
+}
+
+vocabulary! {
+    /// `[[inventory]] created` -- WHEN a declared endpoint is created.
+    Created {
+        /// Before the executor's first spin, which is where ROS code normally
+        /// creates endpoints (in the node's constructor). Exactly `count` of
+        /// them exist once the first spin starts.
+        Init => "init",
+        /// Later, for example lazily inside a callback. At most `count` of
+        /// them ever exist.
+        Deferred => "deferred",
+    }
+}
+
+vocabulary! {
+    /// `[[inventory]] source` -- who declared an inventory row.
+    ///
+    /// One spelling today: every row is an endpoint a contract declares. The
+    /// runtime's own endpoints (parameter services, `/rosout`, lifecycle,
+    /// action internals) are in no contract; if they are ever listed here,
+    /// they get a spelling of their own so a reader can tell the two apart.
+    #[derive(Default)]
+    EntrySource {
+        #[default]
+        Contract => "contract",
+    }
+}
+
+vocabulary! {
     /// `[[endpoint]] registration_path` — issue 1319, RFC-0100 D1, phase-456 W8.
     ///
     /// **A subscription's SLOT SIZE is a function of this and nothing else can
@@ -602,6 +638,9 @@ mod tests {
         round_trip!(History);
         round_trip!(Reliability);
         round_trip!(Durability);
+        round_trip!(Liveliness);
+        round_trip!(Created);
+        round_trip!(EntrySource);
         round_trip!(RegistrationPath);
         round_trip!(InfraFamilies);
     }

@@ -227,6 +227,36 @@ declared-qos-registration:
            echo "       about delivery, and this lane is a gate that cannot fail." >&2; \
            echo "--- cargo said ---" >&2; echo "$_dqr_without" >&2; exit 1 ;; \
     esac
+    # The endpoint INVENTORY: complete ONLY where the descriptor states one.
+    # Its three declared-image tests exist on the descriptor step alone; the
+    # depth-only variable must never make the table complete, and neither must
+    # nothing at all. Same three target dirs, so these reuse the builds above.
+    _inv_filter="declared_inventory::tests::declared_image"
+    for _inv_step in "env:0" "descriptor:3" "none:0"; do
+        _inv_dir="${_inv_step%%:*}"; _inv_want="${_inv_step##*:}"
+        echo "  - endpoint inventory, $_inv_dir: expect $_inv_want declared-image test(s)"
+        _inv_rc=0
+        case "$_inv_dir" in \
+            env) _inv_out="$(NROS_ENTITY_DECLARED_DEPTHS='std_msgs/msg/Int32|/chatter=1' \
+                     CARGO_TARGET_DIR="$_dqr_dir/env" \
+                     cargo test -p nros-node --lib "$_inv_filter" 2>&1)" || _inv_rc=$? ;; \
+            descriptor) _inv_out="$(NROS_SIZING_DESCRIPTOR="$_dqr_desc" \
+                     CARGO_TARGET_DIR="$_dqr_dir/descriptor" \
+                     cargo test -p nros-node --lib "$_inv_filter" 2>&1)" || _inv_rc=$? ;; \
+            *) _inv_out="$(CARGO_TARGET_DIR="$_dqr_dir/none" \
+                     cargo test -p nros-node --lib "$_inv_filter" 2>&1)" || _inv_rc=$? ;; \
+        esac
+        [ "$_inv_rc" -eq 0 ] || _inv_out="cargo exited $_inv_rc"$'\n'"$_inv_out"
+        case "$_inv_out" in \
+            *"test result: ok. $_inv_want passed;"*) ;; \
+            *) echo "ERROR: the endpoint inventory's declared-image tests ran $_inv_dir" >&2; \
+               echo "       with the wrong count (want $_inv_want). The table must be" >&2; \
+               echo "       complete exactly when the sizing descriptor states an" >&2; \
+               echo "       [[inventory]]: never from the depth-only variable, never" >&2; \
+               echo "       from nothing, and always from the fixture." >&2; \
+               echo "--- cargo said ---" >&2; echo "$_inv_out" >&2; exit 1 ;; \
+        esac
+    done
     echo "Rust declared-QoS registration check OK"
 
 # phase-428 W10 — the named QoS presets are upstream's, field by field.

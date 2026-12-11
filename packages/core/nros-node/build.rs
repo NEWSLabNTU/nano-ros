@@ -1544,6 +1544,10 @@ fn main() {
 
     std::fs::write(Path::new(&out_dir).join("nros_node_config.rs"), contents).unwrap();
 
+    // The contract's endpoint inventory, in a file of its own: a separate
+    // artifact from the declared-QoS tables above, read by nothing yet.
+    emit_declared_inventory(&out_dir, sizing.as_ref());
+
     emit_executor_backing(&out_dir);
 
     // Export via `links = "nros_node"` so dependents (nros-c, nros-cpp)
@@ -1577,6 +1581,129 @@ fn main() {
 /// The generated file is deliberately tiny and carries no arithmetic — the size
 /// is `EXECUTOR_BACKING_U64S`, a `const` in the module, so a reader looking for
 /// "how big is it?" never has to open `OUT_DIR`.
+/// The sizing descriptor's `[[inventory]]` rows, rendered as the static table
+/// `declared_inventory` reads, into `OUT_DIR/nros_declared_inventory.rs`.
+///
+/// `DECLARED_INVENTORY_COMPLETE` is `true` ONLY when the descriptor states an
+/// inventory: the image's contract declared its endpoints, per node instance,
+/// so every endpoint that may exist has a row. Nothing else sets it. In
+/// particular the cmake road's `NROS_ENTITY_DECLARED_DEPTHS` carries
+/// subscription depths alone -- no node, no publishers, no services -- so a
+/// table built from it would read as complete while missing every other
+/// endpoint; it is not read here at all.
+///
+/// With no inventory the file states `false` and an empty table, and
+/// `cfg(nros_declared_inventory)` stays off. An image with no contract
+/// therefore compiles exactly the code it did before the table existed.
+fn emit_declared_inventory(out_dir: &str, desc: Option<&nros_sizing_descriptor::SizingDescriptor>) {
+    use nros_sizing_descriptor::{
+        Created, Durability, EndpointKind, EntrySource, History, Liveliness, Reliability,
+    };
+    println!("cargo:rustc-check-cfg=cfg(nros_declared_inventory)");
+    let rows: &[nros_sizing_descriptor::InventoryEntry] = match desc {
+        Some(d) if d.states_inventory() => &d.inventory,
+        _ => &[],
+    };
+    let complete = !rows.is_empty();
+    if complete {
+        println!("cargo:rustc-cfg=nros_declared_inventory");
+    }
+    let opt = |v: Option<String>| v.map_or_else(|| "None".to_string(), |v| format!("Some({v})"));
+    let mut items: Vec<String> = Vec::with_capacity(rows.len());
+    for r in rows {
+        let kind = match r.kind {
+            EndpointKind::Publisher => "Publisher",
+            EndpointKind::Subscription => "Subscription",
+            EndpointKind::ServiceServer => "ServiceServer",
+            EndpointKind::ServiceClient => "ServiceClient",
+            EndpointKind::ActionServer => "ActionServer",
+            EndpointKind::ActionClient => "ActionClient",
+        };
+        let created = match r.created {
+            Created::Init => "Init",
+            Created::Deferred => "Deferred",
+        };
+        let source = match r.source {
+            EntrySource::Contract => "Contract",
+        };
+        let one_of = match (&r.one_of, r.select) {
+            (Some(group), Some(select)) => format!(
+                "Some(crate::declared_inventory::OneOf {{ group: {group:?}, select: {select} }})"
+            ),
+            _ => "None".to_string(),
+        };
+        let history = r.history().get().map(|h| {
+            match h {
+                History::KeepLast => "::nros_rmw::QoSHistoryPolicy::KeepLast",
+                History::KeepAll => "::nros_rmw::QoSHistoryPolicy::KeepAll",
+            }
+            .to_string()
+        });
+        let reliability = r.reliability().get().map(|v| {
+            match v {
+                Reliability::Reliable => "::nros_rmw::QoSReliabilityPolicy::Reliable",
+                Reliability::BestEffort => "::nros_rmw::QoSReliabilityPolicy::BestEffort",
+            }
+            .to_string()
+        });
+        let durability = r.durability().get().map(|v| {
+            match v {
+                Durability::Volatile => "::nros_rmw::QoSDurabilityPolicy::Volatile",
+                Durability::TransientLocal => "::nros_rmw::QoSDurabilityPolicy::TransientLocal",
+            }
+            .to_string()
+        });
+        let liveliness = r.liveliness().get().map(|v| {
+            match v {
+                Liveliness::Automatic => "::nros_rmw::QoSLivelinessPolicy::Automatic",
+                Liveliness::ManualByTopic => "::nros_rmw::QoSLivelinessPolicy::ManualByTopic",
+            }
+            .to_string()
+        });
+        items.push(format!(
+            "crate::declared_inventory::InventoryEntry {{ node: {:?}, \
+             kind: crate::declared_inventory::InventoryKind::{kind}, type_name: {:?}, \
+             type_name_dds: {:?}, topic: {:?}, \
+             created: crate::declared_inventory::Created::{created}, count: {}, \
+             source: crate::declared_inventory::EntrySource::{source}, one_of: {one_of}, \
+             history: {}, depth: {}, reliability: {}, durability: {}, deadline_us: {}, \
+             liveliness: {}, liveliness_lease_us: {}, lifespan_us: {} }}",
+            r.node,
+            r.type_name,
+            dds_type_name(&r.type_name),
+            r.topic,
+            r.count,
+            opt(history),
+            opt(r.depth().get().map(|v| v.to_string())),
+            opt(reliability),
+            opt(durability),
+            opt(r.deadline_us().get().map(|v| v.to_string())),
+            opt(liveliness),
+            opt(r.liveliness_lease_us().get().map(|v| v.to_string())),
+            opt(r.lifespan_us().get().map(|v| v.to_string())),
+        ));
+    }
+    let contents = format!(
+        "// Generated by nros-node/build.rs from the sizing descriptor's `[[inventory]]`.\n\
+         \n\
+         /// `true` only when this image's sizing descriptor states an endpoint \
+         inventory (its contract declares its endpoints, per node instance).\n\
+         pub const DECLARED_INVENTORY_COMPLETE: bool = {complete};\n\
+         \n\
+         /// One row per endpoint each node instance declares, sorted by \
+         `(node, kind, type, topic)`. Empty unless \
+         [`DECLARED_INVENTORY_COMPLETE`].\n\
+         pub static DECLARED_INVENTORY: &[crate::declared_inventory::InventoryEntry] = \
+         &[{}];\n",
+        items.join(", ")
+    );
+    std::fs::write(
+        Path::new(out_dir).join("nros_declared_inventory.rs"),
+        contents,
+    )
+    .unwrap();
+}
+
 fn emit_executor_backing(out_dir: &str) {
     // Words to reserve. ABSENT means "the crate's own default sizing", which is
     // why this is `env_opt_usize` and not `env_usize` with a number: build.rs

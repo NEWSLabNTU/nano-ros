@@ -79,3 +79,74 @@ kind = "publisher"
 type = "std_msgs/msg/Int32"
 topic = "/plain"
 durability = "volatile"
+
+# The endpoint INVENTORY: what each node instance's contract declares, which
+# `nros_node::declared_inventory` renders into its static table. Stating it is
+# what makes the table COMPLETE; the lane expects the three
+# `declared_inventory::tests::declared_image` tests on this carrier's step and
+# none on the env step, whose depth-only variable must never make a table
+# complete.
+#
+# Two instances of one remapped component (each with its own resolved topic),
+# every QoS policy on one row and a refused deadline on the other, a deferred
+# service client of count 2, and a deferred choice group of two members.
+[[inventory]]
+node = "/left/listener"
+kind = "subscription"
+type = "std_msgs/msg/Int32"
+topic = "/left/chatter"
+created = "init"
+count = 1
+source = "contract"
+history = "keep_last"
+depth = 1
+reliability = "reliable"
+durability = "volatile"
+deadline_us = 100000
+liveliness = "automatic"
+liveliness_lease_us = 1000000
+lifespan_us = 250500
+
+[[inventory]]
+node = "/left/listener"
+kind = "subscription"
+type = "sensor_msgs/msg/CompressedImage"
+topic = "/left/image/compressed"
+created = "deferred"
+count = 1
+source = "contract"
+one_of = "transport"
+select = 1
+
+[[inventory]]
+node = "/left/listener"
+kind = "subscription"
+type = "sensor_msgs/msg/Image"
+topic = "/left/image"
+created = "deferred"
+count = 1
+source = "contract"
+one_of = "transport"
+select = 1
+
+[[inventory]]
+node = "/left/listener"
+kind = "service_client"
+type = "std_srvs/srv/Trigger"
+topic = "/left/reset"
+created = "deferred"
+count = 2
+source = "contract"
+
+[[inventory]]
+node = "/right/listener"
+kind = "subscription"
+type = "std_msgs/msg/Int32"
+topic = "/right/chatter"
+created = "init"
+count = 1
+source = "contract"
+depth = 1
+
+[inventory.refused]
+deadline_us = "the contract's deadline of NaN ms is not a positive duration of at least one microsecond"

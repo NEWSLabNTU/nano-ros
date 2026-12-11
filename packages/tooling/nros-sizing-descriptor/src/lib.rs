@@ -80,11 +80,12 @@ use std::path::{Path, PathBuf};
 pub use fact::Fact;
 pub use render::{portability_violation, render};
 pub use schema::{
-    Endpoint, Image, Meta, Params, Policy, SchedTask, SizingDescriptor, Target, Types,
+    Endpoint, Image, InventoryEntry, Meta, Params, Policy, SchedTask, SizingDescriptor, Target,
+    Types,
 };
 pub use vocabulary::{
-    Basis, CapacityNeed, Durability, EndpointKind, History, InfraFamilies, ParamStore,
-    RegistrationPath, Reliability, Status,
+    Basis, CapacityNeed, Created, Durability, EndpointKind, EntrySource, History, InfraFamilies,
+    Liveliness, ParamStore, RegistrationPath, Reliability, Status,
 };
 
 /// How many TRANSIENT_LOCAL publishers this image declares.
