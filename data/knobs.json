@@ -3563,6 +3563,38 @@
       "prompt": "Graph re-sync period (ms)"
     },
     {
+      "id": "XRCE_HEARTBEAT_MS",
+      "name": "xrce.heartbeat_ms",
+      "table": "xrce",
+      "field": "heartbeat_ms",
+      "surface": "[image.<id>.knobs.xrce] heartbeat_ms",
+      "env": "NROS_XRCE_HEARTBEAT_MS",
+      "kconfig": "CONFIG_NROS_XRCE_HEARTBEAT_MS",
+      "cmake_override": "NROS_OVERRIDE_XRCE_HEARTBEAT_MS",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        1,
+        60000
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "100",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Reliable stream heartbeat period (ms)"
+    },
+    {
       "id": "XRCE_MAX_SERVICE_CLIENTS",
       "name": "xrce.max_service_clients",
       "table": "xrce",
