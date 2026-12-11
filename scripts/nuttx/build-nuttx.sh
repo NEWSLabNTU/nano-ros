@@ -99,26 +99,10 @@ nros_nuttx_kconfig_frontend || exit 1
 # clean that stopped part-way (2807: in the apps pass, before `boards/`) left
 # the previous arch's objects for `ar` to archive into the next arch's
 # libraries, and nothing said why. The one legitimate "nothing to clean" is a
-# tree with no `.config` or `Make.defs`: NuttX's own distclean cannot run
-# there, and there is no configured build to remove.
-nros_nuttx_distclean() {
-    local log rc=0
-    if [ ! -f .config ] || [ ! -f Make.defs ]; then
-        echo "  (no .config/Make.defs in $PWD: no configured build to distclean)"
-        return 0
-    fi
-    log="$PROJECT_ROOT/build/nuttx-configure/distclean.log"
-    mkdir -p "$(dirname "$log")"
-    make distclean >"$log" 2>&1 || rc=$?
-    if [ "$rc" -ne 0 ]; then
-        # Issues 2773/2807: a half-done distclean leaves the previous arch's objects.
-        echo "build-nuttx.sh: 'make distclean' failed (rc $rc) in $PWD; the previous" \
-            "configuration's objects would reach this build." >&2
-        echo "  full output: $log" >&2
-        tail -n 20 "$log" | sed 's/^/  | /' >&2
-        return 1
-    fi
-}
+# tree with no `.config`: there is no configured build to remove.
+# `nros_nuttx_distclean` lives in kconfig-frontend.sh (#6443) beside the
+# configure that writes what it cleans, and it is tested there
+# (tests/nuttx-distclean-tests.sh).
 
 case "${1:-}" in
     --clean)
