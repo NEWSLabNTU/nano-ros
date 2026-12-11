@@ -422,6 +422,24 @@ fn contract_entries(
     out
 }
 
+/// The entry a resolved row matches: the one with its exact (kind, type,
+/// topic), else one on the same kind and topic whose type the declaration
+/// left UNSTATED.
+///
+/// An unstated type is not a declaration of some other type. A launch remap
+/// with no contract behind it reaches the model as an endpoint on the remap's
+/// target with an empty type, and the remapped node's row is its only
+/// instance; refusing it as both "undeclared" and "never created" would read
+/// a missing fact as a contradiction. The exact match is tried first, so a
+/// typed entry is never shadowed by an untyped one beside it.
+fn matching_entry(entries: &[Entry], key: &Key) -> Option<usize> {
+    entries.iter().position(|e| &e.key == key).or_else(|| {
+        entries
+            .iter()
+            .position(|e| e.key.1.is_empty() && e.key.0 == key.0 && e.key.2 == key.2)
+    })
+}
+
 /// Why a probe row cannot be resolved per instance, or `None` when it can.
 fn unattributable(row: &EntityDecl) -> Option<String> {
     if row.kind == EntityKind::Device {
@@ -508,7 +526,7 @@ fn join_instance(
             }
         };
         let key: Key = (row.kind, ty.to_string(), resolved.clone());
-        let Some(ei) = entries.iter().position(|e| e.key == key) else {
+        let Some(ei) = matching_entry(entries, &key) else {
             // RFC-0150 S1.R11: a created endpoint the contract does not declare.
             let why = format!(
                 "node `{}` creates a {} of `{ty}` on `{resolved}` (probe row {}), and its \
@@ -1404,6 +1422,62 @@ mod tests {
     /// namespace on the other -- and joins both instances' contract entries.
     /// MUTATION CONTROL for the per-instance resolution: dropping the remaps
     /// resolves the left row to `/left/chatter`, which no entry declares.
+    #[test]
+    fn a_declaration_with_no_type_matches_the_row_on_its_name() {
+        // The shape of a remap with no contract behind it: the model carries
+        // the remap's target with an EMPTY type. The node's private `~/out`
+        // resolves onto it.
+        let text = "meta:\n\
+             \x20 version: 1\n\
+             structure:\n\
+             \x20 nodes:\n\
+             \x20   /island/remap_talker:\n\
+             \x20     scope: system.launch.xml\n\
+             \x20     pkg: demo\n\
+             \x20     exec: remap_talker\n\
+             \x20     remaps:\n\
+             \x20     - from: ~/out\n\
+             \x20       to: /remapped_out\n\
+             \x20 topics:\n\
+             \x20   /remapped_out:\n\
+             \x20     type: ''\n\
+             \x20     pub:\n\
+             \x20     - /island/remap_talker/out\n";
+        let m = SystemModel::from_yaml_str(text).expect("parses");
+        let row = |ty: &str| {
+            with_probe(
+                EntityDecl {
+                    source_topic: Some("~/out".into()),
+                    ..EntityDecl::bare(EntityKind::Publisher, Some(ty.into()), Some("~/out".into()))
+                },
+                Some(nros_lang::Language::Rust),
+                Some(default_qos().0),
+            )
+        };
+        let j = join(
+            &probe("remap_talker", vec![row("std_msgs/msg/Int32")]),
+            &loaded(&m),
+        );
+        assert!(j.refusals.is_empty(), "{:?}", j.refusals);
+        let topics: Vec<String> = j
+            .inventory
+            .components()
+            .iter()
+            .flat_map(|c| c.declaration.entities().iter())
+            .filter_map(|r| r.source_topic.clone())
+            .collect();
+        assert_eq!(topics, vec!["/remapped_out".to_string()]);
+        // Negative control: two rows on that name are still over its count.
+        let j = join(
+            &probe(
+                "remap_talker",
+                vec![row("std_msgs/msg/Int32"), row("std_msgs/msg/String")],
+            ),
+            &loaded(&m),
+        );
+        assert!(!j.refusals.is_empty(), "two rows matched one untyped entry");
+    }
+
     #[test]
     fn a_remapped_component_run_as_two_instances_joins_each_instance() {
         let text = "meta:\n\
