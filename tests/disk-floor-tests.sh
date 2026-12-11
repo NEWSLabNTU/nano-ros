@@ -22,6 +22,12 @@ run() {  # <expect-rc> <name> <env...> -- <args>
     LAST="$out"
 }
 ev="$(mktemp -d)/incidents.jsonl"; trap 'rm -rf "$(dirname "$ev")"' EXIT
+# The floor reclaims the caller's merged worktrees' build output near the floor
+# (phase-596 W4). Run against "$here", that is the CALLER'S REAL worktrees: on
+# 2026-12-10 the first run of these cases reclaimed 16 of the author's own.
+# Every case on "$here" turns it off; the reclaim path runs on a scratch repo
+# below.
+export NROS_DISK_RECLAIM=0
 # Every refusal below records an incident: none may land in the caller's real file.
 export NROS_DISK_INCIDENTS_FILE="$(dirname "$ev")/others.jsonl"
 run 1 "an impossible floor refuses" NROS_DISK_INCIDENTS_FILE="$ev" -- t "$here" 999999 NROS_T_FLOOR
@@ -36,4 +42,24 @@ blocked="$(dirname "$ev")/file"; : >"$blocked"
 run 1 "an unwritable incident file still refuses" NROS_DISK_INCIDENTS_FILE="$blocked/x.jsonl" -- t "$here" 999999 NROS_T_FLOOR
 run 0 "the knob set to 0 turns it off" NROS_T_FLOOR=0 -- t "$here" 999999 NROS_T_FLOOR
 run 1 "the knob overrides the default" NROS_T_FLOOR=999999 -- t "$here" 1 NROS_T_FLOOR
+# The reclaim path, on a scratch repository and nothing else: near the floor it
+# runs disk-reclaim (which finds no worktree of this owner there), and below
+# it the refusal prints what is using the disk.
+scratch="$(dirname "$ev")/repo"
+git init -q "$scratch" && git -C "$scratch" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$scratch" update-ref refs/remotes/origin/main HEAD
+out="$(cd "$scratch" && env NROS_DISK_RECLAIM=1 NROS_WORKTREE_OWNER=disk-floor-test \
+    NROS_DISK_INCIDENTS_FILE="$(dirname "$ev")/scratch.jsonl" \
+    bash -c 'source "$0/scripts/build/disk-floor.sh"; nros_disk_floor t "$1" 999999 NROS_T_FLOOR' \
+    "$here" "$scratch" 2>&1)"; rc=$?
+case "$out" in *"reclaiming your merged worktrees"*) echo "  ok   near the floor it reclaims first";;
+    *) echo "  FAIL near the floor it reclaims first"; echo "$out" | sed 's/^/       /'; fail=1;; esac
+case "$rc:$out" in 1:*"What is using the disk"*"Worktrees of this repository"*"disk-reclaim --apply"*)
+    echo "  ok   the refusal names what is using the disk";;
+    *) echo "  FAIL the refusal names what is using the disk (rc $rc)"; echo "$out" | sed 's/^/       /'; fail=1;; esac
+out="$(cd "$scratch" && env NROS_DISK_RECLAIM=0 NROS_DISK_INCIDENTS_FILE="$(dirname "$ev")/scratch.jsonl" \
+    bash -c 'source "$0/scripts/build/disk-floor.sh"; nros_disk_floor t "$1" 999999 NROS_T_FLOOR' \
+    "$here" "$scratch" 2>&1)"
+case "$out" in *"reclaiming"*) echo "  FAIL NROS_DISK_RECLAIM=0 still reclaimed"; fail=1;;
+    *) echo "  ok   NROS_DISK_RECLAIM=0 skips the reclaim";; esac
 [ "$fail" -eq 0 ] && echo "disk-floor tests: OK" || { echo "disk-floor tests: FAILED" >&2; exit 1; }

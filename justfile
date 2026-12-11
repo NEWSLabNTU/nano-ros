@@ -4362,6 +4362,16 @@ worktree-prune *flags:
 disk-sweep *flags:
     @python3 scripts/maint/disk-sweep.py {{flags}}
 
+# Phase-596 W4 — delete the build output (cargo target dirs, cmake build dirs,
+# ignored ones only) of YOUR worktrees that are merged at their current HEAD;
+# the worktrees stay. Kept-warm (`--keep <path>`), busy, unmerged and other
+# owners' worktrees are skipped. The disk floor runs it near its threshold.
+# Dry run by default; `--apply` deletes; `--report` says what uses the disk.
+# Reclaim your merged worktrees' build output (dry run; --apply deletes)
+[group("maintenance")]
+disk-reclaim *flags:
+    @python3 scripts/maint/disk-reclaim.py {{flags}}
+
 # #5201 / phase-596 W4 — count disk incidents: entry-floor refusals, during-run
 # guard stops, and sweep runs that lost a tracked or unignored file, per host
 # per ISO week, from this user's own event file. `--hosts` lists where the

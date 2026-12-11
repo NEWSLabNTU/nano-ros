@@ -27,8 +27,8 @@ set -euo pipefail
 # Everything disk-sweep.py loads, in repository layout. tests/disk-sweep-
 # install-tests.sh runs the installed copy's self-test under the unit's PATH,
 # so a new import that is missing here fails there.
-DISK_SWEEP_FILES=(scripts/maint/disk-sweep.py scripts/worktree-prune.py scripts/lib/git_hook_env.py
-                  scripts/lib/disk_incidents.py)
+DISK_SWEEP_FILES=(scripts/maint/disk-sweep.py scripts/maint/disk-reclaim.py scripts/worktree-prune.py
+                  scripts/lib/git_hook_env.py scripts/lib/disk_incidents.py scripts/lib/build_output.py)
 
 owner="${NROS_WORKTREE_OWNER:-${CLAUDE_CODE_SESSION_ID:-}}"
 if [ -z "$owner" ]; then
@@ -81,6 +81,9 @@ WorkingDirectory=$main
 Environment=NROS_WORKTREE_OWNER=%i
 Environment=PATH=$unit_path
 ExecStart=/usr/bin/env python3 $home_dir/scripts/maint/disk-sweep.py --apply
+# The sizes the disk floor's refusal names for the mount's top-level dirs
+# (phase-596 W4): a live du of a shared multi-TB disk takes minutes.
+ExecStart=/usr/bin/env python3 $home_dir/scripts/maint/disk-reclaim.py --measure-mount
 Nice=19
 IOSchedulingClass=idle
 EOF

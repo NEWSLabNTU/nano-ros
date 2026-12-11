@@ -12,9 +12,9 @@ What it may touch, and nothing else:
            (`$NROS_WORKTREE_OWNER`, else `$CLAUDE_CODE_SESSION_ID`). This is
            the same marker and the same rule as `scripts/worktree-prune.py`.
            The main checkout and unmarked worktrees are listed and skipped.
-  IGNORED  only a top-level `target` or `target-*` directory that git says is
-           ignored (`git check-ignore`). A tracked or unignored path is never
-           swept, whatever its name.
+  IGNORED  only a cargo target dir (found by cargo's own marker, anywhere
+           inside a git-IGNORED dir: scripts/lib/build_output.py). A tracked
+           or unignored path is never swept, whatever its name.
   STALE    only what `cargo sweep --time <days>` selects inside it: files of
            a target dir not used in `<days>` days (default 14).
 
@@ -41,6 +41,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
 from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
 import disk_incidents  # noqa: E402
+import build_output  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("worktree_prune",
                                                REPO / "scripts" / "worktree-prune.py")
@@ -49,15 +50,11 @@ _spec.loader.exec_module(wp)
 
 
 def candidates(path: Path) -> list[Path]:
-    """The ignored top-level cargo target dirs of one worktree."""
-    out = []
-    for d in sorted(path.glob("target*")):
-        if not d.is_dir() or not (d.name == "target" or d.name.startswith("target-")):
-            continue
-        r = subprocess.run(["git", "check-ignore", "-q", d.name], cwd=path)
-        if r.returncode == 0:
-            out.append(d)
-    return out
+    """The worktree's ignored cargo target dirs, found by cargo's own marker
+    wherever they are (scripts/lib/build_output.py). A `target*` name glob
+    missed `build/metadata-probe/.shared-target`, 117G on 241's warm tree
+    (phase-596 W4)."""
+    return [d for d in build_output.candidates(path) if build_output.is_cargo_target(d)]
 
 
 def plan(repo: str, me: str):
@@ -191,7 +188,7 @@ def self_test(quiet: bool = False) -> int:
             subprocess.run(a, cwd=cwd, check=True, capture_output=True, env=env)
 
         sh("git", "init", "-q")
-        (root / ".gitignore").write_text("/target*/\n")
+        (root / ".gitignore").write_text("/target*/\n/build/\n")
         (root / "keep").write_text("x")
         sh("git", "add", ".gitignore", "keep")
         sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
@@ -199,13 +196,18 @@ def self_test(quiet: bool = False) -> int:
         for w in (mine, theirs, bare):
             sh("git", "worktree", "add", "-q", "--detach", str(w))
         for w in (mine, theirs, bare):
-            (w / "target").mkdir()
-            (w / "target-x").mkdir()
+            # Cargo target dirs are found by cargo's marker, not by name: a
+            # `target*` dir with none is not one, and one nested under an
+            # ignored build dir is (the metadata probe's, phase-596 W4).
+            for d in ("target", "target-x", "build/probe/.shared-target"):
+                (w / d).mkdir(parents=True)
+                (w / d / ".rustc_info.json").write_text("{}")
             (w / "targetish").mkdir()
         (mine / "target-tracked").mkdir()
         (mine / "target-tracked" / "f").write_text("tracked")
+        (mine / "target-tracked" / ".rustc_info.json").write_text("{}")
         # A tracked target-* dir: un-ignore it, then track it.
-        (mine / ".gitignore").write_text("/target*/\n!/target-tracked/\n")
+        (mine / ".gitignore").write_text("/target*/\n/build/\n!/target-tracked/\n")
         for w, who in ((mine, "me"), (theirs, "other")):
             git_dir = subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=w,
                                      check=True, capture_output=True, text=True,
@@ -228,8 +230,9 @@ def self_test(quiet: bool = False) -> int:
         checks = [
             ("it lists no path outside the repository it was given (#5226 regression)",
              all(Path(p).resolve().is_relative_to(scope) for p in reached) and len(rows) == 3),
-            ("my worktree's ignored target dirs are swept",
-             rows.get("mine") == ("sweep", ["target", "target-x"])),
+            ("my worktree's ignored cargo target dirs are swept, a nested one included, "
+             "and an ignored dir with no cargo marker is not",
+             rows.get("mine") == ("sweep", [".shared-target", "target", "target-x"])),
             ("an unignored target-* dir is never swept",
              "target-tracked" not in rows.get("mine", ("", []))[1]),
             ("another owner's worktree is skipped", rows.get("theirs", ("",))[0] == "skip: not yours"),

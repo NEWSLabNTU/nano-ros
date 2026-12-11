@@ -943,6 +943,11 @@ probe_args() {
         # only `git init` is the self-test's, which `--self-test` runs alone
         # (and which asserts it lists no path outside the repo it was given).
         scripts/maint/disk-sweep.py) echo "--self-test" ;;
+        # Phase-596 W4's reclaim. Its normal path (a dry run) sizes every one
+        # of the caller's worktrees' build dirs, which on a 48-worktree gate
+        # host was killed at the 120 s budget in both shapes. Its only
+        # `git init` is the self-test's.
+        scripts/maint/disk-reclaim.py) echo "--self-test" ;;
         *) echo "" ;;
     esac
 }
