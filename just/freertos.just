@@ -479,13 +479,15 @@ test-all verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh freertos-qemu "${cargo_nextest_args[@]}" "${args[@]}"
     # E2E networking tests (pubsub, service, action across RTOS platforms)
     e2e_args=(-p nros-tests --test rtos_e2e -E 'test(Freertos)' --no-fail-fast)
     if [ -z "{{verbose}}" ]; then
         e2e_args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${e2e_args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh freertos-rtos-e2e "${cargo_nextest_args[@]}" "${e2e_args[@]}"
 
 # phase-441 W3 — an nros publisher on a SECOND KERNEL reaches a stock
 # `ros2 topic echo` subscriber. The FreeRTOS/MPS2-AN385 C workspace entry boots

@@ -544,7 +544,8 @@ test-all verbose="":
     if [ -z "{{verbose}}" ]; then
         e2e_args+=(--failure-output never)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${e2e_args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh nuttx-rtos-e2e "${cargo_nextest_args[@]}" "${e2e_args[@]}"
 
 # CI: check prerequisites + test
 [group("full-matrix")]

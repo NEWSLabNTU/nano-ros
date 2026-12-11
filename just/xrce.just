@@ -135,23 +135,13 @@ test verbose="":
         args+=(--failure-output never)
     fi
     # `nros_tests::lane_skip!` panics with `[SKIPPED:lane]` for an
-    # out-of-scope test, and nextest records those as failures. Phase
-    # 214.R.1 rewrites them to <skipped> + the real-failure tally promotes a
-    # SKIPPED-only run to a pass. An unmet precondition (`unmet!`, e.g. no
-    # XRCE Agent) stays a red (issue 1758).
-    set +e
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
-    rc=$?
-    set -e
-    just _rewrite-skipped-junit || true
-    [ $rc -eq 0 ] && exit 0
-    real="$(just _count-real-failures)"
-    just _test-summary || true
-    if [ "$real" -ne 0 ]; then
-        echo "ERROR: $real real (non-[SKIPPED]) test failure(s)."
-        exit 1
-    fi
-    echo "All failures were [SKIPPED] preconditions — treating as pass."
+    # out-of-scope test, and nextest records those as failures; gate-nextest.sh
+    # rewrites them to <skipped>, so a SKIPPED-only run passes. An unmet
+    # precondition (`unmet!`, e.g. no XRCE Agent) stays a red (issue 1758).
+    # #6381: gate-nextest.sh also applies the flake quarantine, and refuses a
+    # build failure (no junit, exit != 100) that the hand-rolled tally here
+    # used to pass as "0 real failures".
+    bash scripts/test/gate-nextest.sh xrce-test "${cargo_nextest_args[@]}" "${args[@]}"
 
 # XRCE ↔ ROS 2 DDS interop tests (needs XRCE Agent + ROS 2 + rmw_fastrtps)
 [group("debug")]
@@ -164,20 +154,10 @@ test-ros2 verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    set +e
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
-    rc=$?
-    set -e
-    # Phase 214.R.1: SKIPPED → <skipped> + skip-aware tail.
-    just _rewrite-skipped-junit || true
-    [ $rc -eq 0 ] && exit 0
-    real="$(just _count-real-failures)"
-    just _test-summary || true
-    if [ "$real" -ne 0 ]; then
-        echo "ERROR: $real real (non-[SKIPPED]) test failure(s)."
-        exit 1
-    fi
-    echo "All failures were [SKIPPED] preconditions — treating as pass."
+    # #6381: through gate-nextest.sh, which applies the [SKIPPED] rewrite and
+    # the flake quarantine, and refuses a build failure (no junit, exit != 100)
+    # that the hand-rolled tally here used to pass as "0 real failures".
+    bash scripts/test/gate-nextest.sh xrce-ros2 "${cargo_nextest_args[@]}" "${args[@]}"
 
 # C XRCE-DDS API integration tests (needs cmake + XRCE Agent)
 [group("debug")]
@@ -190,20 +170,10 @@ test-c verbose="":
     if [ -z "{{verbose}}" ]; then
         args+=(--failure-output never)
     fi
-    set +e
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
-    rc=$?
-    set -e
-    # Phase 214.R.1: SKIPPED → <skipped> + skip-aware tail.
-    just _rewrite-skipped-junit || true
-    [ $rc -eq 0 ] && exit 0
-    real="$(just _count-real-failures)"
-    just _test-summary || true
-    if [ "$real" -ne 0 ]; then
-        echo "ERROR: $real real (non-[SKIPPED]) test failure(s)."
-        exit 1
-    fi
-    echo "All failures were [SKIPPED] preconditions — treating as pass."
+    # #6381: through gate-nextest.sh, which applies the [SKIPPED] rewrite and
+    # the flake quarantine, and refuses a build failure (no junit, exit != 100)
+    # that the hand-rolled tally here used to pass as "0 real failures".
+    bash scripts/test/gate-nextest.sh xrce-c "${cargo_nextest_args[@]}" "${args[@]}"
 
 # Issue 1097 — the `check-rust-rmw` recipe is GONE. It ran `cargo check` in
 # `packages/rmw/xrce/nros-rmw-xrce`, and that directory has never held a

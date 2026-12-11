@@ -301,7 +301,8 @@ test verbose="": build-fixtures
     else
         args+=(--success-output immediate --failure-output immediate)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh zephyr-test "${cargo_nextest_args[@]}" "${args[@]}"
 
 # Run all Zephyr tests (zenoh + XRCE + C)
 [group("full-matrix")]
@@ -545,7 +546,8 @@ test-xrce verbose="":
     else
         args+=(--success-output immediate --failure-output immediate)
     fi
-    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+    # #6381: through gate-nextest.sh, so the flake quarantine reaches it.
+    bash scripts/test/gate-nextest.sh zephyr-xrce "${cargo_nextest_args[@]}" "${args[@]}"
 
 # An nros zenoh-pico publisher in a Zephyr NATIVE_SIM image reaches a stock
 # `ros2 topic echo`

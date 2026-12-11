@@ -4095,15 +4095,16 @@ sweep-family platform drop="0":
     source scripts/test/nextest-profile.sh
     echo "[sweep-family] testing {{platform}}"
     # `lane_skip!` is a panic, so a BARE nextest run reports skipped cells as
-    # FAILURES — the documented pitfall (CLAUDE.md). `test-all` rewrites them via
-    # the junit pass; mirror that here or every unavailable-toolchain family looks
-    # red. `|| true` on the run, then the rewrite decides.
+    # FAILURES — the documented pitfall (CLAUDE.md). #6381: gate-nextest.sh
+    # applies the `[SKIPPED]` rewrite AND the flake-quarantine demotion, and
+    # answers 0 iff no real failure is left, so a quarantined flake no longer
+    # keeps `drop=1` from freeing the family. The run profile is inherited.
     rc=0
-    cargo nextest run $(nros_nextest_run_profile_args) -E 'binary(~{{platform}})' || rc=$?
-    just _rewrite-skipped-junit || true
+    NROS_GATE_NEXTEST_INHERIT="$(nros_nextest_run_profile_name)" \
+        bash scripts/test/gate-nextest.sh "sweep-family-{{platform}}" -E 'binary(~{{platform}})' || rc=$?
     if [ "$rc" -ne 0 ]; then
-        echo "[sweep-family] {{platform}} had failures (skips are rewritten in the junit;"
-        echo "               read it before treating this as a code red)"
+        echo "[sweep-family] {{platform}} had real failures (skips and quarantined"
+        echo "               flakes are already discounted; read the junit it names)"
     fi
     if [ "{{drop}}" = "1" ] && [ "$rc" -eq 0 ]; then
         bash scripts/build/drop-family-artifacts.sh {{platform}} --confirm
