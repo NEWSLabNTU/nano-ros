@@ -161,7 +161,7 @@ mkdir -p "$t/slow"
 cat >"$t/slow/rsync" <<STUB
 #!/usr/bin/env bash
 case "\$*" in *files-from*)
-    if [ -e "$t/slow/once" ]; then sleep 60; exit 0; fi
+    if [ -e "$t/slow/once" ]; then exec sleep 600; fi
     : >"$t/slow/once" ;;
 esac
 exec $(command -v rsync) "\$@"
@@ -175,7 +175,14 @@ env -u SCCACHE_DIR PATH="$t/slow:$t/idle:$PATH" XDG_CONFIG_HOME="$t/cfg" \
     bash "$here/scripts/build/shared-cache.sh" pull 2>"$t/err"
 dt=$(( $(date +%s) - s0 ))
 check "a pull out of time keeps its finished chunks and reads PARTIAL, not FAILED" 'has "$t/err" "pull PARTIAL: 1 of 3" && [ "$(find "$t/g/n" -type f | wc -l)" -eq 1 ]'
-check "and stays inside its budget (${dt}s <= 25s)" '[ $dt -le 25 ]'
+# Issue #6383 -- what this guards is "the pull's own timeout cut the hung chunk
+# off", not "the host was fast". A 25 s wall budget over the 18 s timeout left
+# 7 s of slack, which a host at load 30 ate (26 s, red twice, green solo). The
+# hung chunk now hangs 600 s, so the two outcomes are 580 s apart: a pull that
+# honours its timeout ends far below 120 s on any host, one that waits out the
+# chunk cannot. And the verdict names the timeout it was cut off by.
+check "cut off by its own 18 s budget (the PARTIAL line names it)" 'has "$t/err" "in the 18 s budget"'
+check "and long before the hung chunk would end (${dt}s < 120s, the chunk hangs 600s)" '[ $dt -lt 120 ]'
 # The push is chunked the same way, each chunk with its own manifest, so a
 # push cut short keeps what it sent and the next one sends only the rest.
 mkdir -p "$t/remote4" "$t/h/p" "$t/stop"
