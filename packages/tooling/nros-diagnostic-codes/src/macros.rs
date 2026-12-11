@@ -62,6 +62,35 @@ macro_rules! diagnostics {
                 remedy: "",
                 explanation: "",
                 retired: Some($succ),
+                lint: None,
+            },
+        ] $($rest)*);
+    };
+
+    // A live row that is a LINT (RFC-0151 D4): it names a lint and the
+    // level it has unless an image's `[lints]` table or integrity profile
+    // says otherwise.
+    (@rows [$($variant:tt)*] [$($row:tt)*]
+        $(#[$meta:meta])*
+        $num:literal $name:ident {
+            title: $title:expr,
+            surfaces: [$($surface:ident),+ $(,)?],
+            remedy: $remedy:expr,
+            lint: ($lint:expr, $level:ident) $(,)?
+        }
+        $($rest:tt)*
+    ) => {
+        $crate::diagnostics!(@rows [$($variant)* $(#[$meta])* $name = $num,] [$($row)*
+            $crate::Entry {
+                number: $num,
+                code: concat!("NROS-", stringify!($num)),
+                name: stringify!($name),
+                title: $title,
+                surfaces: &[$($crate::Surface::$surface),+],
+                remedy: $remedy,
+                explanation: include_str!(concat!("../explain/NROS-", stringify!($num), ".md")),
+                retired: None,
+                lint: Some($crate::Lint { name: $lint, default: $crate::Level::$level }),
             },
         ] $($rest)*);
     };
@@ -86,13 +115,15 @@ macro_rules! diagnostics {
                 remedy: $remedy,
                 explanation: include_str!(concat!("../explain/NROS-", stringify!($num), ".md")),
                 retired: None,
+                lint: None,
             },
         ] $($rest)*);
     };
 
     (@rows [$($variant:tt)*] [$($row:tt)*] $($bad:tt)*) => {
         compile_error!(concat!(
-            "diagnostics!: cannot read this row; expected `NNNN Name { title, surfaces, remedy }` \
+            "diagnostics!: cannot read this row; expected `NNNN Name { title, surfaces, remedy }`, \
+             `NNNN Name { title, surfaces, remedy, lint: (\"name\", Level) }` \
              or `NNNN Retired(Name) => NNNN,`, at: ",
             stringify!($($bad)*)
         ));

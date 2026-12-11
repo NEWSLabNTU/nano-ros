@@ -97,6 +97,92 @@ pub struct Entry {
     pub explanation: &'static str,
     /// For a retired code, the number of the code that replaced it.
     pub retired: Option<u16>,
+    /// The lint this code is, if it is one (RFC-0151 D4). A code that is not
+    /// a lint is a hard error: no `[lints]` table or profile lowers it.
+    pub lint: Option<Lint>,
+}
+
+/// A code's lint: its name in a `[lints]` table and the level it has unless
+/// the image says otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lint {
+    /// The name a `[lints]` table uses, kebab-case (`rt-unanalysable`).
+    pub name: &'static str,
+    /// The level when neither the image's `[lints]` table nor its integrity
+    /// profile states one.
+    pub default: Level,
+}
+
+/// How a finding is reported, as rustc's lint levels.
+///
+/// Ordered from the weakest: `Allow < Warn < Deny < Forbid`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Level {
+    /// Not reported.
+    Allow,
+    /// Reported; the build goes on.
+    Warn,
+    /// Reported as an error; the build stops.
+    Deny,
+    /// As `Deny`, and no later table may lower it.
+    Forbid,
+}
+
+impl Level {
+    /// The spelling a `[lints]` table uses.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Warn => "warn",
+            Self::Deny => "deny",
+            Self::Forbid => "forbid",
+        }
+    }
+
+    /// Parse a `[lints]` table value. `None` for anything else.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "allow" => Some(Self::Allow),
+            "warn" => Some(Self::Warn),
+            "deny" => Some(Self::Deny),
+            "forbid" => Some(Self::Forbid),
+            _ => None,
+        }
+    }
+
+    /// Whether a finding at this level stops the build.
+    #[must_use]
+    pub const fn is_error(self) -> bool {
+        matches!(self, Self::Deny | Self::Forbid)
+    }
+}
+
+/// The level one finding has on one image (RFC-0151 D4), from, in order:
+///
+/// 1. the image's `[lints]` table (`table`, lint name to level);
+/// 2. its integrity profile (`profile_deny`, the lints a safety image raises
+///    to `deny`);
+/// 3. the lint's default.
+///
+/// A code that is not a lint is a hard error, `Forbid`, which nothing lowers,
+/// and neither does anything lower a lint whose default is `Forbid`.
+#[must_use]
+pub fn level(entry: &Entry, table: &[(&str, Level)], profile_deny: &[&str]) -> Level {
+    let Some(lint) = entry.lint else {
+        return Level::Forbid;
+    };
+    if lint.default == Level::Forbid {
+        return Level::Forbid;
+    }
+    if let Some((_, l)) = table.iter().find(|(n, _)| *n == lint.name) {
+        return *l;
+    }
+    if profile_deny.contains(&lint.name) {
+        return Level::Deny.max(lint.default);
+    }
+    lint.default
 }
 
 impl Entry {
@@ -201,6 +287,7 @@ impl Diag {
             help: None,
             note: None,
             verbose: false,
+            warning: false,
         }
     }
 
@@ -243,6 +330,7 @@ pub struct Refusal<'a> {
     help: Option<&'a dyn fmt::Display>,
     note: Option<&'a dyn fmt::Display>,
     verbose: bool,
+    warning: bool,
 }
 
 impl<'a> Refusal<'a> {
@@ -294,6 +382,15 @@ impl<'a> Refusal<'a> {
         self
     }
 
+    /// Render as a warning rather than an error: a lint whose level for this
+    /// image is `warn` (RFC-0151 D4). The level is the caller's to resolve;
+    /// a code that is not a lint is always an error.
+    #[must_use]
+    pub fn warning(mut self, warning: bool) -> Self {
+        self.warning = warning && self.diag.entry().lint.is_some();
+        self
+    }
+
     /// The diagnostic this refusal raises.
     #[must_use]
     pub fn diag(&self) -> Diag {
@@ -319,7 +416,8 @@ impl<'a> Refusal<'a> {
 impl fmt::Display for Refusal<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let e = self.diag.entry();
-        write!(f, "error[{}]: {}", e.code, self.detail)?;
+        let head = if self.warning { "warning" } else { "error" };
+        write!(f, "{head}[{}]: {}", e.code, self.detail)?;
         if let Some(at) = &self.at {
             write_location(f, at)?;
         }
@@ -341,6 +439,13 @@ impl fmt::Display for Refusal<'_> {
             && let Some(n) = self.note
         {
             write!(f, "\n  note: {n}")?;
+        }
+        if let Some(lint) = e.lint {
+            write!(
+                f,
+                "\n  lint: {} (its level is set in system.toml's [lints] table)",
+                lint.name
+            )?;
         }
         write!(f, "\n  explain: nros code show {}", e.code)
     }
