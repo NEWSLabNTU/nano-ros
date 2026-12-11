@@ -258,6 +258,14 @@ impl ProcessGroup {
     /// Stop the whole group: SIGTERM, up to `grace` for it to go, then
     /// SIGKILL; then reap every member. Safe to call twice.
     pub fn teardown(&mut self, grace: Duration) {
+        self.teardown_with_chain_grace(grace, CHAIN_GRACE);
+    }
+
+    /// `teardown`, with the chains' grace given. Issue #6442: a test of the
+    /// WAITING passes a grace no load can outrun, so it asserts the ordering
+    /// (the teardown waited for the chain), not the host's speed against
+    /// [`CHAIN_GRACE`].
+    fn teardown_with_chain_grace(&mut self, grace: Duration, chain_grace: Duration) {
         #[cfg(unix)]
         if let Some(pgid) = self.pgid {
             signal_group(pgid, libc::SIGTERM);
@@ -279,11 +287,11 @@ impl ProcessGroup {
         // The runner is gone now, so each chain's guard has seen its pipe
         // close and is stopping the chain. Wait for that, so the verb does
         // not return while the chain still holds a port or a device.
-        for pgid in stop_chains(&self.chains.take(), CHAIN_GRACE) {
+        for pgid in stop_chains(&self.chains.take(), chain_grace) {
             eprintln!(
                 "nros: process chain {pgid} was still running {:.1} s after its runner \
                  stopped; killed it (SIGKILL)",
-                CHAIN_GRACE.as_secs_f32()
+                chain_grace.as_secs_f32()
             );
         }
     }
@@ -323,8 +331,23 @@ fn stop_chains(chains: &[i32], grace: Duration) -> Vec<i32> {
     for &g in &left {
         signal_group(g, libc::SIGKILL);
     }
+    // Issue #6442 -- a SIGKILL is delivered, not finished: the group's
+    // processes are still listed until the kernel has torn them down, which
+    // under load is not instant. Returning here let the teardown return while
+    // the chain still held its port or device, the thing the caller waits on
+    // the chains to prevent. Wait for the killed groups to go, bounded only
+    // against a process stuck in the kernel (uninterruptible sleep).
+    let killed_by = Instant::now() + KILLED_CHAIN_CAP;
+    while left.iter().any(|&g| !group_members(g).is_empty()) && Instant::now() < killed_by {
+        thread::sleep(Duration::from_millis(20));
+    }
     left
 }
+
+/// How long a SIGKILLed chain may take to leave the process table before the
+/// teardown stops waiting (issue #6442). Not a grace: a SIGKILL cannot be
+/// caught, so only a process blocked in the kernel outlasts it.
+const KILLED_CHAIN_CAP: Duration = Duration::from_secs(10);
 
 #[cfg(unix)]
 fn signal_group(pgid: i32, sig: libc::c_int) {
@@ -1274,15 +1297,22 @@ pub(crate) mod tests {
             mark = mark.display()
         ));
         std::fs::write(&go, b"").unwrap();
+        // Issue #6442 -- what this guards is the ORDER: the teardown waits for
+        // a chain that is stopping by itself, instead of killing it. Under the
+        // real CHAIN_GRACE a loaded host (load ~29) stretched the chain's half
+        // second past 2.5 s, so it was killed and the test read the host's
+        // speed. A grace no load outruns keeps only the ordering in question;
+        // the kill path has its own test (`teardown_kills_a_chain_that_does_not_stop`).
+        let chain_grace = Duration::from_secs(120);
         let t = Instant::now();
-        group.teardown(TEARDOWN_GRACE);
+        group.teardown_with_chain_grace(TEARDOWN_GRACE, chain_grace);
         assert!(group_members(pgid).is_empty(), "teardown returned first");
         assert!(
             mark.exists(),
             "the teardown killed a chain that was stopping"
         );
         assert!(
-            t.elapsed() < CHAIN_GRACE,
+            t.elapsed() < chain_grace,
             "a chain that stops by itself is not killed: {:?}",
             t.elapsed()
         );
@@ -1335,10 +1365,10 @@ pub(crate) mod tests {
         let t = Instant::now();
         group.teardown(TEARDOWN_GRACE);
         let waited = t.elapsed();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while !group_members(pgid).is_empty() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(10));
-        }
+        // Issue #6442 -- asked at once: the teardown waits for the group it
+        // SIGKILLed, so none of it may still be listed when it returns. (This
+        // test used to poll for 2 s here, the same missing wait seen from the
+        // outside.)
         let left = group_members(pgid);
         // Never leave the survivor behind a red test.
         signal_group(pgid, libc::SIGKILL);
