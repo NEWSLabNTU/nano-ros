@@ -22,7 +22,7 @@ if(NOT DEFINED NROS_REPO_DIR)
         "nano-ros repo root (parent of zephyr/ module dir)")
 endif()
 
-include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosCliRows.cmake")  # issue 6364
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosCliRows.cmake")  # issue #6364
 
 # #6107 -- run at the end of the top-level directory: the board's conf
 # files must have reached CONF_FILE through the nano-ros module.
