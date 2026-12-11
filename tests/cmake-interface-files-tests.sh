@@ -141,8 +141,14 @@ run_root() {
         'message(STATUS "IGN=${_i}")' \
         >"$d/CMakeLists.txt"
     rc=0
-    out="$(env -u AMENT_PREFIX_PATH -u NROS_INTERFACE_SEARCH_PATH cmake -S "$d" -B "$d/b" 2>&1)" || rc=$?
+    # The Find module resolves the codegen tool on include. These cases run no
+    # codegen, so a stub stands in: a fresh checkout has no `nros` built yet.
+    out="$(env -u AMENT_PREFIX_PATH -u NROS_INTERFACE_SEARCH_PATH cmake -S "$d" -B "$d/b" \
+        -D_NANO_ROS_CODEGEN_TOOL="$codegen_stub" 2>&1)" || rc=$?
 }
+codegen_stub="$tmp/nros-codegen-stub"
+printf '#!/bin/sh\nexit 0\n' >"$codegen_stub"
+chmod +x "$codegen_stub"
 
 r="$tmp/external/tier4_autoware_msgs"
 mkdir -p "$r/.git"
