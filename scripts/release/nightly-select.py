@@ -88,13 +88,34 @@ def decide(sha, probe, probe_where, gate_ok, gate_where):
     return True, f"{sha[:10]}: the installed probe ({probe_where}) and the queue's ci gate ({gate_where}) passed"
 
 
-def already_published(tag_commit, sha):
-    """Does the night's dated tag already name this commit? Then publishing
-    it again changes nothing, and a selector that says go anyway turns a
-    re-run into a false "missed nightly" (#5474: a re-run of one host-tests
-    job re-fired this workflow at a commit that was already the night's
-    nightly)."""
-    return bool(tag_commit) and tag_commit == sha
+def night_published(tag_commit, sha):
+    """Is this night's dated nightly already published, and at which commit?
+    None when the tag does not exist; "same" when it names `sha` (a re-run,
+    #5474: a re-run of one host-tests job re-fired this workflow at the
+    night's own commit); "other" when it names another commit.
+
+    Either way the night is published and the selector says no: publishing
+    again changes nothing at the same commit, and at another commit
+    publish-nightly.sh would refuse anyway (#6402), so a go there only built
+    both arches to have the publish fail and `watch` report a night that WAS
+    published as missed (#6415)."""
+    if not tag_commit:
+        return None
+    return "same" if tag_commit == sha else "other"
+
+
+def published_refusal(tag, named, sha):
+    """Why the selector says no to a night whose dated tag `tag` already names
+    `named`, or None when the tag does not exist. The caller records it as
+    `already`, which `missed()` does not count: the night IS published."""
+    state = night_published(named, sha)
+    if state == "same":
+        return f"{tag} already names {sha[:10]}: this night is published (a re-run, #5474)"
+    if state == "other":
+        return (f"{tag} already names {named[:10]}, not {sha[:10]}: this night is published "
+                f"at another commit, and its tag is never moved (#6402); the next date's "
+                f"nightly carries {sha[:10]} (#6415)")
+    return None
 
 
 def tag_commit(repo, tag, run=gh_retry.run):
@@ -283,7 +304,9 @@ _STUB_GH = """#!/usr/bin/env bash
 echo "$*" >> "$STUB_LOG"
 case "$1 $2" in
   "release view") [ "$3" = "$STUB_TAG" ] && exit 0; exit 1 ;;
-  "api repos/o/r/commits/$STUB_TAG") echo "$STUB_SHA"; exit 0 ;;
+  "api repos/o/r/git/ref/tags/$STUB_TAG")
+    printf '{"object":{"type":"commit","sha":"%s"}}\n' "$STUB_SHA"; exit 0 ;;
+  "api repos/o/r/git/ref/tags/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
 esac
 exit 0
 """
@@ -332,6 +355,16 @@ def main(argv):
             return 1
         print("check-release-nightly: OK (selector self-test; the probe job, the required `CI` "
               "job and its merge_group trigger and the publisher's refusal are where this reads them)")
+        return 0
+    if argv[:1] == ["--tag-commit"]:
+        # The ONE reader of a dated tag's commit (#6415): publish-nightly.sh
+        # asks here rather than spelling its own `gh api`, so the selector and
+        # the publisher cannot disagree about which commit a tag names.
+        # Prints the commit, or nothing when the tag does not exist.
+        if len(argv) != 3:
+            print("usage: nightly-select.py --tag-commit <owner/repo> <tag>", file=sys.stderr)
+            return 2
+        print(tag_commit(argv[1], argv[2]) or "")
         return 0
     if argv[:1] == ["--watch"]:
         w = argparse.ArgumentParser()
@@ -387,9 +420,9 @@ def main(argv):
     already = False
     if go:
         tag = f"nros-{version}"
-        if already_published(tag_commit(a.repo, tag), sha):
-            go, already = False, True
-            reason = f"{tag} already names {sha[:10]}: this night is published (a re-run, #5474)"
+        refusal = published_refusal(tag, tag_commit(a.repo, tag), sha)
+        if refusal:
+            go, already, reason = False, True, refusal
     with open(a.github_output, "a") as f:
         f.write(f"go={'true' if go else 'false'}\nsha={sha}\nversion={version}\n"
                 f"already={'true' if already else 'false'}\n"
@@ -439,9 +472,17 @@ def self_test():
              missed("", "", "skipped", dt.date(2026, 12, 3), dt.date(2026, 12, 3), "failure"))),
         ("a go night whose publish failed is missed",
          missed("true", "r", "failure", dt.date(2026, 12, 3), dt.date(2026, 12, 3)) != []),
-        ("the night's tag at this commit is already published", already_published(ok, ok)),
-        ("the night's tag at another commit is not", not already_published("b" * 40, ok)),
-        ("no tag is not published", not already_published(None, ok)),
+        ("the night's tag at this commit is published, a re-run", night_published(ok, ok) == "same"),
+        ("the night's tag at another commit is published too (#6415)",
+         night_published("b" * 40, ok) == "other"),
+        ("no tag is not published", night_published(None, ok) is None),
+        ("no tag: the selector does not refuse", published_refusal("t", None, ok) is None),
+        ("a tag at another commit: the selector refuses, naming both commits (#6415)",
+         (lambda r: bool(r) and "b" * 10 in r and ok[:10] in r)(
+             published_refusal("t", "b" * 40, ok))),
+        ("a refusal for a night published at another commit is not missed (#6415)",
+         missed("false", published_refusal("t", "b" * 40, ok), "skipped",
+                dt.date(2026, 12, 4), dt.date(2026, 12, 4), already=True) == []),
         ("a tag that does not exist is None (HTTP 404)",
          tag_commit("o/r", "t", run=lambda a, timeout=None: subprocess.CompletedProcess(
              a, 1, "", "gh: Not Found (HTTP 404)")) is None),
