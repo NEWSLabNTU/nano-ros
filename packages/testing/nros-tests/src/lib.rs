@@ -1480,9 +1480,15 @@ mod tests {
     /// The gate harness gives every gate its own empty TMPDIR. Two processes
     /// that each have a private TMPDIR but name the same NROS_HOST_TMPDIR
     /// must still see each other's claims and take DIFFERENT domains. The
-    /// control runs the same pair without NROS_HOST_TMPDIR: their claims are
-    /// then invisible to each other and they take the SAME domain, which is
-    /// what shows this test can see the failure.
+    /// control runs the same pair without NROS_HOST_TMPDIR and checks WHERE
+    /// each claim went: into the child's own private TMPDIR, out of the
+    /// other's sight, and not into the shared dir. That is the failure this
+    /// test exists to see.
+    ///
+    /// The control asserts the claim files, not that the pair collides on one
+    /// domain. Both start from the same first choice, but the assigner also
+    /// steps past a domain whose ports are busy at the moment it probes, so
+    /// on a loaded host two unshared children can still end up apart.
     #[cfg(unix)]
     #[test]
     fn two_processes_with_private_tmpdirs_take_different_domains() {
@@ -1531,24 +1537,57 @@ mod tests {
             let _ = c.wait();
         };
 
+        let claims = |dir: &std::path::Path| -> std::collections::BTreeSet<String> {
+            std::fs::read_dir(dir.join("nros-test-domain-claims"))
+                .map(|rd| {
+                    rd.map_while(Result::ok)
+                        .map(|e| e.file_name().to_string_lossy().into_owned())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+
         let (a, da) = spawn("a", Some(&host));
         let (b, db) = spawn("b", Some(&host));
         stop(a);
         stop(b);
+        let shared_after_pair = claims(&host);
         let (c, dc) = spawn("c", None);
         let (d, dd) = spawn("d", None);
         stop(c);
         stop(d);
+        let shared_after_control = claims(&host);
+        let (in_c, in_d) = (claims(&base.join("c")), claims(&base.join("d")));
+        let (in_a, in_b) = (claims(&base.join("a")), claims(&base.join("b")));
         let _ = std::fs::remove_dir_all(&base);
 
         assert_ne!(
             da, db,
             "two processes sharing NROS_HOST_TMPDIR took one domain"
         );
+        for (who, domain) in [("a", &da), ("b", &db)] {
+            assert!(
+                shared_after_pair.contains(&format!("{domain}.lock")),
+                "{who}'s claim on {domain} is not in the shared claim dir: {shared_after_pair:?}"
+            );
+        }
+        assert!(
+            in_a.is_empty() && in_b.is_empty(),
+            "a child with NROS_HOST_TMPDIR claimed in its private TMPDIR: {in_a:?} {in_b:?}"
+        );
+        // Control: without NROS_HOST_TMPDIR each claim lands in the child's own
+        // private TMPDIR, where the other cannot see it.
+        for (who, domain, own) in [("c", &dc, &in_c), ("d", &dd, &in_d)] {
+            assert!(
+                own.contains(&format!("{domain}.lock")),
+                "control: {who}'s claim on {domain} is not in its private TMPDIR ({own:?}); \
+                 if the unshared pair can see each other, this test cannot see the failure \
+                 it exists for"
+            );
+        }
         assert_eq!(
-            dc, dd,
-            "control: without a shared claim dir the pair should collide; if it does not, \
-             this test cannot see the failure it exists for"
+            shared_after_control, shared_after_pair,
+            "control: a child without NROS_HOST_TMPDIR claimed in the shared dir"
         );
     }
 
