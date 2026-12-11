@@ -519,6 +519,7 @@ Written by phase-601 W6 (S4: path ranking to callback urgency; S5: preemption le
  ───────────────────────────────────────────────────────  [S7.R1]
   R(κ) = the worst response over every job of κ's level-i busy period, with:
          B(κ)    = max { C(κ') : NP(κ, κ'), κ' less urgent }               (S2 L2.3)
+                 + B_lock(κ)                                               (the RMW library's locks, below)
          I_hp(t) = Σ_{κ' at a more urgent level on c} η_κ'(t) · C(κ')        (interference before start and after)
          I_eq    = the jobs of equal or more urgent rank released before κ's job starts   (run to completion)
          I_tr(t) = Σ_{backend task above κ's level} η_tr(t) · C_tr          (section 6.3; a gap until stated)
@@ -552,9 +553,18 @@ Written by phase-601 W6 (S4: path ranking to callback urgency; S5: preemption le
  ───────────────────────────────────────────────────────  [S7.R4]
   Meets(R) if R ≤ D(κ),  Misses(R) otherwise
 
-  ρ(κ) Unanalysable,  or C(κ) undefined,  or P-lock fails without a bound on a pass
+  ρ(κ) Unanalysable,  or C(κ) undefined,  or P-lock fails without a bound on a pass,
+  or an RMW lock that reaches κ's level and a less urgent level states no protocol
  ───────────────────────────────────────────────────────  [S7.R5]
   Unanalysable(the missing fact)                                           (never a bound from an absent number)
+
+  the RMW library's locks stated:  each lock ℓ with its holders h (callbacks or backend tasks) and
+      their longest critical sections cs_h(ℓ),  and its protocol: Ceiling or Inheritance
+  ℓ reaches κ  ⇔  some holder of ℓ runs at κ's level or a more urgent one
+  cs_lo(ℓ, κ) = max { cs_h(ℓ) : h at a less urgent LEVEL than κ }
+ ───────────────────────────────────────────────────────  [S7.R1-lock]
+  B_lock(κ) =  max { cs_lo(ℓ, κ) : ℓ reaches κ, Ceiling }  +  Σ { cs_lo(ℓ, κ) : ℓ reaches κ, Inheritance }
+  the RMW library's locks not stated:  B_lock(κ) = 0 and the verdict carries the gap `rmw-locks`
 
   a chain ⟨p1 … pn⟩ with a latency requirement
  ───────────────────────────────────────────────────────  [S7.R6]
@@ -580,6 +590,8 @@ Written by phase-601 W6 (S4: path ranking to callback urgency; S5: preemption le
 S7.R2b is the bound the executor's server enforces. A cooperative server cannot stop a callback mid-run, so a dispatch may cost more than the budget left; the server records the excess as debt and repays it from later refills before it restores any budget, and a refill credits every period that has passed. A dispatch starts only while budget remains, so over any k periods the total can exceed k·Q by at most the one callback that crossed the budget: that is the C(κ) term. κ's own bound waits out a previous job's debt (at most ⌈C(κ)/Q⌉ periods of repayment, after up to one period to the next refill) and then runs C(κ). Before the debt rule an overrun was forgiven at the next refill, and no bound of this shape held: an 80 ms callback on a 2 ms per 10 ms server ran on every release.
 
 The bound counts the server's supply once (#6290). Release κ's job at the later of its arrival and the refill that makes the budget positive again. Only κ's previous job can have crossed the budget, so the debt at arrival is below C(κ), and the budget is positive after at most ⌈C(κ)/Q⌉ refills, the first within P: that is the first term. From that release the server, checked as a sporadic task (Q, P) with D = P and no jitter by the busy-period analysis of S7.R1, receives Q units within P against everything ahead of κ (B(κ), the extra pass, κ's own level, the more urgent levels). It runs nothing but κ, so κ has its first min(C(κ), Q) units by then. κ is cooperative, so once started no member of its level runs until it ends, and the remaining C(κ) − Q units are preempted only by more urgent levels: T(C(κ) − Q). T(0) is 0, not the carry-in a fixed point would start from, so a κ within its budget is bounded by 2P + J(κ). The budget gates only the start, so a refill that leaves less than Q never enters κ's timeline. The debt term covers one previous job, so κ needs a stated period no shorter than its bound. A κ whose period is below its bound can arrive before that debt is repaid, and a κ whose release is not stated can queue jobs behind each other; either is refused (Unanalysable) until the busy-period form exists, while its load on other callbacks is still charged. The previous form, P + ⌈C(κ)/Q⌉·P + C(κ) + B(κ) with more urgent interference over the whole window, was sound but counted that interference twice, and is never tighter: its extra P is what absorbed the start delay that the second term now states.
+
+S7.R1-lock is the blocking the RMW library's own locks add (#6303). P-lock covers the executor's lock only; a session mutex in zenoh-pico or an internal lock in Cyclone DDS is taken by callbacks and by the backend's tasks at different levels, and a less urgent holder can block κ. Under a ceiling protocol (immediate or original priority ceiling, or the stack resource policy for run-to-completion work, Baker 1991) a job is blocked at most once in all, by one less urgent critical section of a lock whose ceiling reaches its priority (Sha, Rajkumar and Lehoczky 1990): the max term. Under priority inheritance it is blocked at most once per lock it can be blocked through, by that lock's longest less urgent section (Sha et al. 1990): the sum. "Reaches" is the ceiling condition for both: a lock no holder at κ's level or above takes has a ceiling below κ, so it never blocks κ directly, and under inheritance never pushes a holder above κ. Only less urgent LEVELS count: a less urgent member of κ's own level is already a whole blocking job in B(κ), and its critical section is inside its C. B_lock is added to the run-to-completion term rather than maxed with it, because a plain RMW mutex is not realized by the stack resource policy, so a less urgent level can hold the lock while a less urgent member of κ's level has started. A lock with no stated protocol (a plain mutex) allows inversion with no bound, so the verdict is Unanalysable (S7.R5). Unstated locks leave B_lock out and the verdict carries the gap `rmw-locks`: on a plain image a Meets with a gap is not a guarantee, and a safety image holds the gap to deny.
 
 History (2026-12-11): S7.R2 and S7.R2b gained the premise that the server itself is schedulable, and J(κ) in the bound; the extra pass (below) moved into the start of the job. A review of the first implementation found that each omission admitted a response time that was not a bound.
 

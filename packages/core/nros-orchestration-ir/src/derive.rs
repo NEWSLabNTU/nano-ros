@@ -2091,8 +2091,17 @@ mod tests {
         };
         let unknown = run(None);
         assert!(names_gap(&unknown), "{:#?}", unknown.degradations);
+        // Each kind of gap is also its own record, keyed by its dim (#6303).
+        let has_dim = |d: &DerivedSchedule, dim: &str| d.degradations.iter().any(|x| x.dim == dim);
+        assert!(has_dim(&unknown, "slot-rmw"), "{:#?}", unknown.degradations);
+        assert!(
+            has_dim(&unknown, "rmw-locks"),
+            "{:#?}",
+            unknown.degradations
+        );
         for stated in [false, true] {
             let d = run(Some(stated));
+            assert!(!has_dim(&d, "slot-rmw"), "{stated}: {:#?}", d.degradations);
             assert!(
                 d.degradations.iter().any(|x| x.dim == "placement"),
                 "the other gaps are still reported: {:#?}",

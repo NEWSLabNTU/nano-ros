@@ -235,12 +235,15 @@ pub(crate) fn place_by_analysis(
             .collect();
     // The gaps of every trial (for a unit no core accepts) and of the
     // accepted ones (for the placement made).
-    let mut tried_gaps: std::collections::BTreeSet<String> = Default::default();
-    let mut accepted_gaps: std::collections::BTreeSet<String> = Default::default();
-    let floating_gap = "authored work with no core runs on every core here, as \
-                        interference; its migration cost and the global queue's order are \
-                        not stated, and its own response is not bounded by one core's analysis"
-        .to_string();
+    let mut tried_gaps: std::collections::BTreeSet<crate::rta::Gap> = Default::default();
+    let mut accepted_gaps: std::collections::BTreeSet<crate::rta::Gap> = Default::default();
+    let floating_gap = crate::rta::Gap {
+        dim: "floating-work",
+        reason: "authored work with no core runs on every core here, as interference; its \
+                 migration cost and the global queue's order are not stated, and its own \
+                 response is not bounded by one core's analysis"
+            .to_string(),
+    };
     let p = place(units, n_cores, load, |core, members| {
         let level_nodes: Vec<crate::levels::LevelNode> = free
             .iter()
@@ -296,7 +299,7 @@ pub(crate) fn place_by_analysis(
                 crate::rta::Outcome::Meets { .. } => None,
             })
             .collect();
-        let mut gaps: Vec<String> = verdicts
+        let mut gaps: Vec<crate::rta::Gap> = verdicts
             .iter()
             .filter(|v| judged(&v.callback))
             .flat_map(|v| v.gaps.iter().cloned())
@@ -306,11 +309,14 @@ pub(crate) fn place_by_analysis(
                 && served_unstated.contains(v.callback.as_str())
                 && matches!(v.outcome, crate::rta::Outcome::Unanalysable { .. })
         }) {
-            gaps.push(format!(
-                "`{}` is served by a budget and states no release of its own, so its own \
-                 response is not bounded (its load on the others is)",
-                v.callback
-            ));
+            gaps.push(crate::rta::Gap {
+                dim: "served-release",
+                reason: format!(
+                    "`{}` is served by a budget and states no release of its own, so its own \
+                     response is not bounded (its load on the others is)",
+                    v.callback
+                ),
+            });
         }
         if floating {
             gaps.push(floating_gap.clone());
@@ -323,13 +329,16 @@ pub(crate) fn place_by_analysis(
             Err(refusals.join("; "))
         }
     });
-    let with_gaps = |g: &std::collections::BTreeSet<String>| {
+    let with_gaps = |g: &std::collections::BTreeSet<crate::rta::Gap>| {
         if g.is_empty() {
             String::new()
         } else {
             format!(
                 ", with gaps ({}), so it is not a proof",
-                g.iter().cloned().collect::<Vec<_>>().join("; ")
+                g.iter()
+                    .map(|g| g.reason.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; ")
             )
         }
     };
@@ -357,6 +366,23 @@ pub(crate) fn place_by_analysis(
             p.cores.len(),
             with_gaps(&accepted_gaps)
         )));
+        // One record per kind of gap, keyed by its dim, so a reader can hold
+        // a safety image to a gap a plain image accepts (a plain image's
+        // placement over a gap is not a proof).
+        let mut dims: BTreeMap<&'static str, Vec<&str>> = BTreeMap::new();
+        for g in &accepted_gaps {
+            dims.entry(g.dim).or_default().push(g.reason.as_str());
+        }
+        for (dim, reasons) in dims {
+            out.degradations.push(Degradation {
+                node: "<system>".to_string(),
+                dim,
+                reason: format!(
+                    "the placement's response-time analysis left this out: {}",
+                    reasons.join("; ")
+                ),
+            });
+        }
     }
     out.cores = p.cores;
     out
@@ -515,6 +541,12 @@ mod tests {
             p.degradations.iter().any(|d| d
                 .reason
                 .contains("served by a budget and states no release")),
+            "{:#?}",
+            p.degradations
+        );
+        // ... and as its own record, keyed by its dim (#6303).
+        assert!(
+            p.degradations.iter().any(|d| d.dim == "served-release"),
             "{:#?}",
             p.degradations
         );
