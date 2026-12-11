@@ -158,6 +158,20 @@ pub struct BackendTask {
     pub arrival: Arrival,
 }
 
+/// An interrupt source on the core (Ethernet or CAN receive, DMA
+/// completion, the timer tick): top-priority sporadic work, above every
+/// level.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct IrqSource {
+    pub name: String,
+    /// Its handler's worst-case execution time.
+    pub c_us: u64,
+    pub evidence: Evidence,
+    /// Its minimum inter-arrival, with jitter; `None` when nobody states its
+    /// rate (a receive interrupt whose rate follows the wire): no bound.
+    pub arrival: Option<Arrival>,
+}
+
 /// One core's work, resolved.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Core {
@@ -181,6 +195,9 @@ pub struct Core {
     /// The locks inside the RMW library; `None` when nobody states them (a
     /// gap: blocking through them is not in the bound).
     pub rmw_locks: Option<Vec<RmwLock>>,
+    /// The interrupt sources on this core; `None` when the board states none
+    /// (a gap: interrupt interference is not in the bound).
+    pub interrupts: Option<Vec<IrqSource>>,
 }
 
 /// The protocol that realizes a lock, which decides its blocking term.
@@ -414,6 +431,7 @@ pub(crate) fn core_from_levels(
         pass_facts_unstated: true,
         slot_rmw_unstated: slot_rmw.is_none(),
         rmw_locks: None,
+        interrupts: None,
     }
 }
 
@@ -465,6 +483,17 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
              is not stated, so a wait is not in the bound",
         ));
     }
+    let irqs: &[IrqSource] = match &core.interrupts {
+        Some(i) => i,
+        None => {
+            gaps.push(gap(
+                "interrupts",
+                "the board states no interrupt sources, so their interference is not in \
+                 the bound",
+            ));
+            &[]
+        }
+    };
     if core.rmw_locks.is_none() {
         gaps.push(gap(
             "rmw-locks",
@@ -558,6 +587,35 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         let load = Load {
             c: b.c_us + os,
             arrival: b.arrival,
+            carry_in: 0,
+        };
+        before.push(load.clone());
+        preempt.push(load);
+    }
+    // Interrupt handlers: above every level, before κ starts and while it
+    // runs. No kernel overhead per release is added: a handler is not a
+    // scheduled release.
+    for i in irqs {
+        let arrival = match i.arrival {
+            Some(a) if a.period_us > 0 => a,
+            Some(_) => {
+                let reason = format!("interrupt `{}` states a zero inter-arrival", i.name);
+                gaps.push(gap("interrupts", &reason));
+                return unanalysable(reason, "S7.R5", gaps);
+            }
+            None => {
+                let reason = format!(
+                    "interrupt `{}` states no rate, so its interference has no bound",
+                    i.name
+                );
+                gaps.push(gap("interrupts", &reason));
+                return unanalysable(reason, "S7.R5", gaps);
+            }
+        };
+        evidence = evidence.min(i.evidence);
+        let load = Load {
+            c: i.c_us,
+            arrival,
             carry_in: 0,
         };
         before.push(load.clone());
@@ -1012,6 +1070,7 @@ mod tests {
             pass_facts_unstated: false,
             slot_rmw_unstated: false,
             rmw_locks: Some(vec![]),
+            interrupts: Some(vec![]),
         }
     }
 
@@ -1054,6 +1113,73 @@ mod tests {
         ]));
         assert_eq!(r_of(&v, "t4"), Outcome::Meets { r_us: 5_100 });
         assert_eq!(r_of(&v, "t3"), Outcome::Meets { r_us: 5_100 });
+    }
+
+    fn irq(name: &str, c: u64, period: Option<u64>) -> IrqSource {
+        IrqSource {
+            name: name.into(),
+            c_us: c,
+            evidence: Evidence::Measured,
+            arrival: period.map(|t| Arrival {
+                period_us: t,
+                jitter_us: 0,
+            }),
+        }
+    }
+
+    // #6301: no interrupt sources stated is a typed gap; the bound is the
+    // one without them, and the verdict says so.
+    #[test]
+    fn unstated_interrupts_are_a_typed_gap() {
+        let mut c = core(vec![task("k", 0, 0, 2, 10, 10)]);
+        c.interrupts = None;
+        let v = analyse(&c);
+        assert_eq!(v[0].outcome, Outcome::Meets { r_us: 2 });
+        assert!(
+            v[0].gaps.iter().any(|g| g.dim == "interrupts"),
+            "{:?}",
+            v[0].gaps
+        );
+    }
+
+    // #6301: a stated interrupt is top-priority sporadic work for every
+    // level. hi (C 1) with a handler of C 1 every 4: R = 1 + 1 = 2.
+    // lo (level 1, C 3, T 20) also sees hi: 3 + ⌈t/4⌉ + ⌈t/10⌉ → 3 + 2 + 1
+    // = 6, then ⌈6/4⌉ = 2 still: 6.
+    #[test]
+    fn a_stated_interrupt_interferes_with_every_level() {
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 10, 10),
+            task("lo", 1, 0, 3, 20, 20),
+        ]);
+        c.interrupts = Some(vec![irq("eth-rx", 1, Some(4))]);
+        let v = analyse(&c);
+        assert_eq!(r_of(&v, "hi"), Outcome::Meets { r_us: 2 });
+        assert_eq!(r_of(&v, "lo"), Outcome::Meets { r_us: 6 });
+        assert!(
+            v.iter()
+                .all(|x| x.gaps.iter().all(|g| g.dim != "interrupts"))
+        );
+    }
+
+    // #6301: an interrupt whose rate nobody states (a receive interrupt that
+    // follows the wire) leaves no bound for any callback on the core.
+    #[test]
+    fn an_interrupt_with_no_stated_rate_has_no_bound() {
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 10, 10),
+            task("lo", 1, 0, 3, 20, 20),
+        ]);
+        c.interrupts = Some(vec![irq("eth-rx", 1, None)]);
+        for x in analyse(&c) {
+            assert!(
+                matches!(&x.outcome, Outcome::Unanalysable { reason } if reason.contains("states no rate")),
+                "{}: {:?}",
+                x.callback,
+                x.outcome
+            );
+            assert!(x.gaps.iter().any(|g| g.dim == "interrupts"));
+        }
     }
 
     fn suspending(name: &str, level: usize, rank: usize, c: u64, s: Suspension, t: u64) -> Task {
