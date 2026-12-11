@@ -87,8 +87,8 @@ pub struct DerivedSchedule {
     /// (S5.R13 to S5.R15): the only per-callback budget.
     pub budget_requests: Vec<crate::budget_request::CallbackBudget>,
     /// The core count the image's kernel schedules, resolved from the
-    /// board descriptor and the build (`crate::cores`). Reported only: the
-    /// placement reads it once it is gated by the analysis.
+    /// board descriptor and the build (`crate::cores`). Core placement reads
+    /// it.
     pub cores: crate::cores::ResolvedCores,
     /// The preemption levels, one plan per
     /// core: the derived nodes banded under the image's cap, the authored
@@ -510,11 +510,11 @@ pub fn derive_sched_tasks_with_wcet(
 }
 
 /// [`derive_sched_tasks_with_wcet`] over a stated mapper input and board
-/// capabilities. Every entry point passes `mapper_input_from_model(model)`,
-/// which carries no execution time, and `sched_caps_for(target_rtos)`, whose
-/// `n_cores` is `None` since issue 0951 removed the only input that set it.
-/// So the realizer's core placement, which needs both, fires on no entry
-/// point today; a test states them here to reach it (issue 0259).
+/// capabilities. Every entry point passes `mapper_input_from_model(model)`
+/// and `sched_caps_for(target_rtos)`, whose `n_cores` is `None`: the core
+/// count comes from the priority plan instead (the board descriptor and the
+/// build, `crate::cores`). Core placement needs that count and a C for every
+/// callback (the WCET profile); a test states them here to reach it.
 #[allow(clippy::too_many_arguments)]
 fn derive_sched_tasks_with_caps(
     model: &SystemModel,
@@ -593,7 +593,8 @@ fn derive_sched_tasks_with_caps(
     // an AUTHORING path first (a real table with a real reader), not this
     // plumbing — which is why deleting it is the honest move: keeping it made
     // a knob that does nothing look supported. So `caps.n_cores` is `None`
-    // on every entry point (see `derive_sched_tasks_with_caps`).
+    // on every entry point; the count that authoring path now gives is the
+    // board descriptor's (`crate::cores`), read below.
     // phase-459 W4 (issue 1427) - the priority is ALLOCATED out of the board's
     // address plan, not read off the rank. Issue 1508 - the plan is the
     // caller's: `derive_sched_tasks_from_contracts` passes the sched task key's projection,
@@ -760,11 +761,11 @@ fn derive_sched_tasks_with_caps(
     // phase-509 P5 (RFC-0108 D4) - the levels: the free nodes banded, the
     // authored sched tasks pinned, the cap the image's or the platform's.
     //
-    // Issue 0259 - partition first, then band each core. The realizer's
-    // worst-fit packing (`RealizedNode::core`) is the partition, and one
+    // Issue 0259 - partition first, then band each core. The placement
+    // derived below (RFC-0150 S2.R13) is the partition, and one
     // `derive_levels` call never spans two cores' scheduling domains
     // (RFC-0108 D3). One call over every free node let a merged level carry
-    // members the realizer had put on different cores onto its lead's core,
+    // members placed on different cores onto its lead's core,
     // and counted other cores' nodes as same-core preemption.
     //
     // Unpinned nodes (`core: None`) can run on any core, so they form their
@@ -790,8 +791,85 @@ fn derive_sched_tasks_with_caps(
         priority_plan.cores,
         &pinned_cores,
     ));
+    let (max_levels, cap_source) = match priority_plan.max_levels {
+        Some(n) => (n, "image"),
+        None => (
+            crate::levels::default_max_levels(target_rtos, priority_plan),
+            "platform",
+        ),
+    };
+    let ranked_priorities: Vec<i64> = plan.nodes.iter().map(|n| n.priority).collect();
+    let level_node = |n: &crate::rtos_realizer::RealizedNode| crate::levels::LevelNode {
+        node: n.name.clone(),
+        priority: n.priority,
+        protected: if supervised.contains(&n.name) {
+            Some("supervised")
+        } else if n.deadline_us.is_some() {
+            Some("deadline")
+        } else {
+            None
+        },
+    };
+    let pin_band = |sched_task: &String,
+                    authored: &Option<i64>,
+                    members: &[&crate::rtos_realizer::RealizedNode]| {
+        let priority = authored.or_else(|| most_urgent(&mut members.iter().map(|m| m.priority)))?;
+        Some(crate::levels::PinnedBand {
+            sched_task: sched_task.clone(),
+            priority,
+            members: members
+                .iter()
+                .map(|m| crate::levels::LevelNode {
+                    node: m.name.clone(),
+                    priority: m.priority,
+                    protected: None,
+                })
+                .collect(),
+        })
+    };
+
+    // RFC-0150 S2.R13 - on a multicore target with affinity, the free nodes
+    // are placed core by core, a core accepted only where the response-time
+    // analysis of its levels finds no miss. The core count is the board's and
+    // the build's (`crate::cores`), so an image that states one core, or none,
+    // places nothing.
+    let n_cores = caps.n_cores.or(out.cores.n_cores).unwrap_or(1);
+    let mut placed: BTreeMap<String, u32> = BTreeMap::new();
+    if caps.affinity && n_cores >= 2 && !free.is_empty() {
+        let free_nodes: Vec<crate::levels::LevelNode> =
+            free.iter().map(|(n, _)| level_node(n)).collect();
+        let pinned: Vec<(Option<u32>, crate::levels::PinnedBand)> = pins
+            .iter()
+            .filter_map(|(t, (authored, core, members))| {
+                Some((*core, pin_band(t, authored, members)?))
+            })
+            .collect();
+        let p = crate::placement::place_by_analysis(
+            &free_nodes,
+            &pinned,
+            u32::from(n_cores),
+            &crate::placement::Analysis {
+                m1: &out.callback_records,
+                max_levels,
+                cap_source,
+                low_number_is_high: caps.low_number_is_high,
+                time_slicing: crate::levels::time_slices_equal_priorities(target_rtos),
+                ranked_priorities: &ranked_priorities,
+                budget_native: caps.reservation,
+            },
+        );
+        out.degradations.extend(p.degradations);
+        for r in &mut out.realized {
+            if let Some(c) = p.cores.get(&r.name) {
+                r.core = Some(*c);
+                r.placement_real = crate::rtos_realizer::DimRealization::Native;
+            }
+        }
+        placed = p.cores;
+    }
+    let core_of = |n: &crate::rtos_realizer::RealizedNode| placed.get(&n.name).copied().or(n.core);
     let mut cores: std::collections::BTreeSet<Option<u32>> =
-        free.iter().map(|(n, _)| n.core).collect();
+        free.iter().map(|(n, _)| core_of(n)).collect();
     if !cores.contains(&None) {
         // A pin authored for a core no free node is placed on still needs a
         // plan to be recorded in.
@@ -801,29 +879,11 @@ fn derive_sched_tasks_with_caps(
         cores.insert(None);
     }
     let floating_interference = cores.len() > 1 && cores.contains(&None);
-    let (max_levels, cap_source) = match priority_plan.max_levels {
-        Some(n) => (n, "image"),
-        None => (
-            crate::levels::default_max_levels(target_rtos, priority_plan),
-            "platform",
-        ),
-    };
-    let ranked_priorities: Vec<i64> = plan.nodes.iter().map(|n| n.priority).collect();
     for core in cores {
         let level_nodes: Vec<crate::levels::LevelNode> = free
             .iter()
-            .filter(|(n, _)| n.core == core)
-            .map(|(n, _)| crate::levels::LevelNode {
-                node: n.name.clone(),
-                priority: n.priority,
-                protected: if supervised.contains(&n.name) {
-                    Some("supervised")
-                } else if n.deadline_us.is_some() {
-                    Some("deadline")
-                } else {
-                    None
-                },
-            })
+            .filter(|(n, _)| core_of(n) == core)
+            .map(|(n, _)| level_node(n))
             .collect();
         let pinned: Vec<crate::levels::PinnedBand> = pins
             .iter()
@@ -831,20 +891,7 @@ fn derive_sched_tasks_with_caps(
                 core.is_none() || pin_core.is_none() || *pin_core == core
             })
             .filter_map(|(sched_task, (authored, _, members))| {
-                let priority =
-                    authored.or_else(|| most_urgent(&mut members.iter().map(|m| m.priority)))?;
-                Some(crate::levels::PinnedBand {
-                    sched_task: sched_task.clone(),
-                    priority,
-                    members: members
-                        .iter()
-                        .map(|m| crate::levels::LevelNode {
-                            node: m.name.clone(),
-                            priority: m.priority,
-                            protected: None,
-                        })
-                        .collect(),
-                })
+                pin_band(sched_task, authored, members)
             })
             .collect();
         let levels = crate::levels::derive_levels(&crate::levels::LevelInput {
@@ -1634,14 +1681,47 @@ mod tests {
         m
     }
 
+    /// A WCET profile stating each boundary's C in µs (a 1 MHz clock makes
+    /// a cycle one µs).
+    fn wcet_us<const N: usize>(bounds: &[(String, u64); N]) -> crate::wcet::WcetProfile {
+        crate::wcet::WcetProfile {
+            cpu: "test".into(),
+            clock_hz: Some(1_000_000),
+            profile: "release".into(),
+            measured_at_commit: "0".into(),
+            counter_valid: true,
+            source: "nros.wcet.measurements/1".into(),
+            margin_percent: Some(0.0),
+            coverage: None,
+            boundaries: bounds
+                .iter()
+                .map(|(b, us)| {
+                    (
+                        b.clone(),
+                        crate::wcet::BoundaryWcet {
+                            min_observed_cycles: *us,
+                            max_observed_cycles: *us,
+                            iterations: 1,
+                            bound_cycles: None,
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+
     /// Issue 0259 - partition first, then band each core. Four measured
-    /// periodic nodes on two cores: worst-fit decreasing puts `/a` (U 0.4)
-    /// and `/d` (U 0.1) on core 0, `/b` (U 0.3) and `/c` (U 0.2) on core 1.
-    /// The ranks interleave across the cores (a > b > c > d), and a cap of
-    /// one level per core forces a merge. One `derive_levels` call over all
-    /// four made one level and moved every member onto its lead's core; per
-    /// core, each level holds one core's members and its sched task is pinned
-    /// there.
+    /// periodic nodes on two cores, ranked a > b > c > d, and a cap of one
+    /// level per core, which forces a merge. The analysis-gated placement
+    /// (S2.R13) puts `/a` on core 0 and `/b`, `/c`, `/d` on core 1. One
+    /// `derive_levels` call over all four made one level and moved every
+    /// member onto its lead's core; per core, each level holds one core's
+    /// members and its sched task is pinned there.
+    ///
+    /// Utilisation alone puts `/d` (U 0.1) beside `/a` (U 0.4), the least
+    /// loaded core when `/d` comes. With one level there, `/a` waits for a
+    /// started `/d`: C 4 ms + B 10 ms > D 10 ms. The analysis refuses that
+    /// core and finds core 1, where everything meets.
     #[test]
     fn a_level_never_spans_two_cores() {
         let rates = [("a", 100.0), ("b", 50.0), ("c", 20.0), ("d", 10.0)];
@@ -1707,13 +1787,17 @@ mod tests {
         };
         let mut plan = island_plan();
         plan.max_levels = Some(1);
+        let profile = wcet_us(&rates.map(|(r, hz)| {
+            let u = utilisation.iter().find(|(n, _)| *n == r).unwrap().1;
+            (format!("/{r}/loop"), (u * 1_000_000.0 / hz) as u64)
+        }));
         let d = derive_sched_tasks_with_caps(
             &m,
             "zephyr",
             &g,
             &plan,
             &BTreeSet::new(),
-            None,
+            Some(&profile),
             &input,
             &caps,
         );
@@ -1727,7 +1811,7 @@ mod tests {
         };
         assert_eq!(
             ["/a", "/b", "/c", "/d"].map(core_of),
-            [0, 1, 1, 0],
+            [0, 1, 1, 1],
             "the partition this test is about"
         );
         assert_eq!(
@@ -1751,9 +1835,10 @@ mod tests {
         }
         assert_eq!(
             d.sched_tasks.keys().collect::<Vec<_>>(),
-            ["derived-core0-level-0", "derived-core1-level-0"]
+            ["derived-a", "derived-core1-level-0"],
+            "a level of one node keeps the node's name"
         );
-        assert_eq!(d.sched_tasks["derived-core0-level-0"].core, Some(0));
+        assert_eq!(d.sched_tasks["derived-a"].core, Some(0));
         assert_eq!(d.sched_tasks["derived-core1-level-0"].core, Some(1));
         let bound = |sched_task: &str| -> Vec<&str> {
             d.overrides
@@ -1762,8 +1847,8 @@ mod tests {
                 .map(|o| o.name.as_str())
                 .collect()
         };
-        assert_eq!(bound("derived-core0-level-0"), ["a", "d"]);
-        assert_eq!(bound("derived-core1-level-0"), ["b", "c"]);
+        assert_eq!(bound("derived-a"), ["a"]);
+        assert_eq!(bound("derived-core1-level-0"), ["b", "c", "d"]);
 
         // RFC-0150 S6 - one realization per derived level, each answering
         // every dimension; each level is placed on its own core.
@@ -1785,16 +1870,259 @@ mod tests {
                     construct: format!("affinity mask, core {k}")
                 }
             );
-            assert!(matches!(
-                l.outcomes[&Dim::NonPreemptScope],
-                Outcome::Native { .. }
-            ));
+            // Core 0's level holds one callback: nothing to keep apart.
+            assert_eq!(
+                matches!(l.outcomes[&Dim::NonPreemptScope], Outcome::Native { .. }),
+                k == 1,
+                "{:?}",
+                l.outcomes[&Dim::NonPreemptScope]
+            );
             assert!(matches!(
                 l.outcomes[&Dim::Activation],
                 Outcome::Native { .. }
             ));
         }
         assert!(r.refusals.is_empty(), "{:?}", r.refusals);
+    }
+
+    /// Periodic nodes `(name, rate Hz, utilisation)`, each one timer path
+    /// `/<name>/loop` with an implicit deadline and C = U·T in the WCET
+    /// profile, each bound to the default sched task.
+    fn rate_nodes(
+        nodes: &[(&str, f64, f64)],
+    ) -> (
+        SystemModel,
+        BTreeMap<String, Vec<CallbackGroupDecl>>,
+        crate::wcet::WcetProfile,
+    ) {
+        let mut m = contract_model();
+        m.structure.nodes.clear();
+        m.structure.topics.clear();
+        m.contracts.node_paths.clear();
+        m.contracts.pub_endpoints.clear();
+        let mut g = BTreeMap::new();
+        let mut bounds = Vec::new();
+        for (name, rate_hz, u) in nodes {
+            let node = format!("/{name}");
+            let out = format!("{node}/out");
+            m.structure.nodes.insert(
+                node.clone(),
+                NodeInstance {
+                    scope: "/".into(),
+                    ..Default::default()
+                },
+            );
+            m.structure.topics.insert(
+                format!("/{name}_out"),
+                TopicWiring {
+                    msg_type: "std_msgs/Int32".into(),
+                    publishers: vec![out.clone()],
+                    subscribers: vec![],
+                },
+            );
+            m.contracts.node_paths.insert(
+                format!("{node}/loop"),
+                PathContract {
+                    input: vec![],
+                    output: vec![out.clone()],
+                    trigger: Some(EffectiveTrigger::Timer { rate_hz: *rate_hz }),
+                    max_latency_ms: Some(1000.0 / rate_hz),
+                    ..Default::default()
+                },
+            );
+            m.contracts
+                .pub_endpoints
+                .insert(out, PubContract::default());
+            g.insert(
+                name.to_string(),
+                vec![cbg("main", crate::DEFAULT_SCHED_TASK)],
+            );
+            bounds.push((format!("{node}/loop"), (u * 1_000_000.0 / rate_hz) as u64));
+        }
+        let profile = crate::wcet::WcetProfile {
+            boundaries: bounds
+                .into_iter()
+                .map(|(b, us)| {
+                    (
+                        b,
+                        crate::wcet::BoundaryWcet {
+                            min_observed_cycles: us,
+                            max_observed_cycles: us,
+                            iterations: 1,
+                            bound_cycles: None,
+                        },
+                    )
+                })
+                .collect(),
+            ..wcet_us(&[])
+        };
+        (m, g, profile)
+    }
+
+    fn derive_on(
+        nodes: &[(&str, f64, f64)],
+        n_cores: Option<u16>,
+        max_levels: Option<u16>,
+        with_wcet: bool,
+    ) -> DerivedSchedule {
+        let (m, g, profile) = rate_nodes(nodes);
+        let caps = SchedCaps {
+            n_cores,
+            ..sched_caps_for("zephyr")
+        };
+        let mut plan = island_plan();
+        plan.max_levels = max_levels;
+        derive_sched_tasks_with_caps(
+            &m,
+            "zephyr",
+            &g,
+            &plan,
+            &BTreeSet::new(),
+            with_wcet.then_some(&profile),
+            &mapper_input_from_model(&m),
+            &caps,
+        )
+    }
+
+    fn cores_of(d: &DerivedSchedule) -> Vec<(String, Option<u32>)> {
+        d.realized
+            .iter()
+            .map(|n| (n.name.clone(), n.core))
+            .collect()
+    }
+
+    /// RFC-0150 S2.R13 acceptance: the core utilisation alone would choose is
+    /// unschedulable, and the analysis finds one that is. `/d` comes last,
+    /// when core 0 (`/a`, U 0.4) is less loaded than core 1 (`/b` + `/c`,
+    /// U 0.5). With one level per core, `/a` would wait for a started `/d`:
+    /// C 4 ms + B 10 ms > D 10 ms. Core 0 refuses `/d`; core 1 accepts it.
+    #[test]
+    fn the_analysis_refuses_the_core_utilisation_alone_would_choose() {
+        let four = [
+            ("a", 100.0, 0.4),
+            ("b", 50.0, 0.3),
+            ("c", 20.0, 0.2),
+            ("d", 10.0, 0.1),
+        ];
+        let d = derive_on(&four, Some(2), Some(1), true);
+        let core = |n: &str| d.realized.iter().find(|r| r.name == n).and_then(|r| r.core);
+        assert_eq!(core("/a"), Some(0));
+        assert_eq!(core("/d"), Some(1), "{:?}", cores_of(&d));
+        // The pairing the utilisation rule picks does miss: `/a` and `/d`
+        // alone on one core, under the same cap.
+        let one = derive_on(&[four[0], four[3]], Some(1), Some(1), true);
+        assert!(
+            one.realized.iter().all(|r| r.core.is_none()),
+            "one core: nothing placed"
+        );
+        assert!(
+            one.degradations
+                .iter()
+                .any(|x| x.dim == "feasibility" && x.node == "/a/loop"),
+            "/a and /d in one level do miss: {:#?}",
+            one.degradations
+        );
+    }
+
+    /// RFC-0150 S2.R13 acceptance: no placement exists for three nodes of
+    /// U 0.6 on two cores, and the finding names the unit and each core's
+    /// reason. The two placed first keep their cores.
+    #[test]
+    fn a_unit_no_core_accepts_is_reported_with_each_cores_reason() {
+        let three = [("a", 100.0, 0.6), ("b", 100.0, 0.6), ("c", 100.0, 0.6)];
+        let d = derive_on(&three, Some(2), None, true);
+        let f = d
+            .degradations
+            .iter()
+            .find(|x| x.dim == "placement" && x.node == "/c")
+            .unwrap_or_else(|| panic!("{:#?}", d.degradations));
+        assert!(
+            f.reason.contains("no placement found on 2 cores"),
+            "{}",
+            f.reason
+        );
+        assert!(
+            f.reason.contains("Core 0:") && f.reason.contains("Core 1:"),
+            "{}",
+            f.reason
+        );
+        // Each core's reason names the callback that would miss there.
+        assert!(
+            f.reason.contains("Core 0: `/a/loop`") && f.reason.contains("Core 1: `/b/loop`"),
+            "{}",
+            f.reason
+        );
+        assert!(
+            f.reason.contains("with gaps"),
+            "a safety image must not read it as proven: {}",
+            f.reason
+        );
+        let core = |n: &str| d.realized.iter().find(|r| r.name == n).and_then(|r| r.core);
+        assert_eq!(
+            (core("/a"), core("/b"), core("/c")),
+            (Some(0), Some(1), None)
+        );
+    }
+
+    /// A board or build stating one core, or none, places nothing.
+    #[test]
+    fn one_core_or_an_unstated_count_places_nothing() {
+        let two = [("a", 100.0, 0.1), ("b", 100.0, 0.1)];
+        for n in [None, Some(1)] {
+            let d = derive_on(&two, n, None, true);
+            assert!(
+                d.realized.iter().all(|r| r.core.is_none()),
+                "{n:?}: {:?}",
+                cores_of(&d)
+            );
+            assert!(
+                !d.degradations.iter().any(|x| x.dim == "placement"),
+                "{n:?}"
+            );
+        }
+        let d = derive_on(&two, Some(2), None, true);
+        assert_eq!(
+            cores_of(&d),
+            [("/a".to_string(), Some(0)), ("/b".to_string(), Some(1))],
+            "two cores spread the two"
+        );
+    }
+
+    /// No placement is derived over a callback the analysis cannot bound.
+    #[test]
+    fn an_unbounded_callback_places_nothing_and_says_which() {
+        let d = derive_on(
+            &[("a", 100.0, 0.1), ("b", 100.0, 0.1)],
+            Some(2),
+            None,
+            false,
+        );
+        assert!(d.realized.iter().all(|r| r.core.is_none()));
+        let f = d
+            .degradations
+            .iter()
+            .find(|x| x.dim == "placement")
+            .unwrap_or_else(|| panic!("{:#?}", d.degradations));
+        assert!(
+            f.reason.contains("/a/loop") && f.reason.contains("/b/loop"),
+            "{}",
+            f.reason
+        );
+    }
+
+    /// Identical inputs, identical placement.
+    #[test]
+    fn placement_is_the_same_across_identical_builds() {
+        let four = [
+            ("a", 100.0, 0.4),
+            ("b", 50.0, 0.3),
+            ("c", 20.0, 0.2),
+            ("d", 10.0, 0.1),
+        ];
+        assert_eq!(
+            cores_of(&derive_on(&four, Some(3), None, true)),
+            cores_of(&derive_on(&four, Some(3), None, true))
+        );
     }
 
     /// phase-509 P5 (RFC-0108 D4) - with no sched task authored, the three ranks
