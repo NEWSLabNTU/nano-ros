@@ -2844,13 +2844,14 @@ pub struct Executor<'s> {
     /// in [`crate::time_source::SilenceWatch`].
     #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
     pub(crate) sim_time_silence: crate::time_source::SilenceWatch,
-    /// This executor's first spin has sealed its nodes' rows of the declared
-    /// endpoint inventory (`Executor::seal_inventory`).
-    pub(crate) inventory_sealed: bool,
-    /// The `init` row that first spin found with fewer registrations than its
-    /// count; every later `spin`, `spin_some` and `spin_period` returns it too,
-    /// since the endpoint can no longer be created.
-    pub(crate) inventory_missing: Option<crate::declared_inventory::InventoryEntryRef>,
+    /// The declared endpoint inventory's seal for this executor's nodes
+    /// (`Executor::seal_inventory`): `None` until the first spin seals them,
+    /// then `Some(verdict)`, where the verdict is the `init` row found with
+    /// fewer registrations than its count, if any. Every later `spin`,
+    /// `spin_some` and `spin_period` returns that row too, since the endpoint
+    /// can no longer be created. One field, not a flag beside it: the
+    /// executor's size is budgeted.
+    pub(crate) inventory_seal: Option<Option<crate::declared_inventory::InventoryEntryRef>>,
     /// RFC-0128 D1 (phase-554 W1): one REP-2002 state machine PER managed
     /// node, keyed by the node it is served under. A heap table, so the
     /// `Executor` value holds one `Vec` header whatever the node count (the
@@ -3220,8 +3221,7 @@ impl<'s> Executor<'s> {
             sim_time_stated: false,
             #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
             sim_time_installing: false,
-            inventory_sealed: false,
-            inventory_missing: None,
+            inventory_seal: None,
             #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
             sim_time_silence: crate::time_source::SilenceWatch::new(),
             #[cfg(feature = "lifecycle-services")]
@@ -13599,17 +13599,17 @@ impl<'s> Executor<'s> {
     /// error. `Ok` in an image with no declared inventory. The nodes are the
     /// executor's node table plus its own identity.
     pub(crate) fn seal_inventory(&mut self) -> Result<(), NodeError> {
-        if !self.inventory_sealed {
-            self.inventory_sealed = true;
+        if self.inventory_seal.is_none() {
             let (own_name, own_ns) = (self.node_name.as_str(), self.namespace.as_str());
             let nodes = &self.nodes;
-            self.inventory_missing = crate::declared_inventory::seal(|fqn| {
+            let missing = crate::declared_inventory::seal(|fqn| {
                 crate::declared_inventory::node_is(fqn, own_name, own_ns)
                     || nodes
                         .iter()
                         .any(|r| crate::declared_inventory::node_is(fqn, &r.name, &r.namespace))
             });
-            if let Some(entry) = self.inventory_missing {
+            self.inventory_seal = Some(missing);
+            if let Some(entry) = missing {
                 let err = NodeError::InventoryRefused {
                     entry: Some(entry),
                     reason: crate::declared_inventory::InventoryRefusal::InitMissing,
@@ -13617,7 +13617,7 @@ impl<'s> Executor<'s> {
                 nros_log::log_error!(nros_log::get_logger("nros"), "spin: {}", err);
             }
         }
-        match self.inventory_missing {
+        match self.inventory_seal.flatten() {
             Some(entry) => Err(NodeError::InventoryRefused {
                 entry: Some(entry),
                 reason: crate::declared_inventory::InventoryRefusal::InitMissing,
@@ -14160,7 +14160,7 @@ impl<'s> Executor<'s> {
         // already and returned its error; a bare `spin_once` (and every C and
         // C++ spin, which come through here) gets it logged by
         // `seal_inventory` and counted, once.
-        if !s.inventory_sealed && s.seal_inventory().is_err() {
+        if s.inventory_seal.is_none() && s.seal_inventory().is_err() {
             result.setup_errors += 1;
         }
         // phase-509 P2 (RFC-0108 D2) -- the FIFO half is ordered by dispatch

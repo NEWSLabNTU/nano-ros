@@ -19,8 +19,8 @@
 //! # Held at run time: publishers and subscriptions
 //!
 //! When the inventory is complete, every publisher and subscription the
-//! APPLICATION registers is held to it ([`admit`]), and each executor's first
-//! spin checks that its nodes' `init` rows were all created ([`seal`]):
+//! APPLICATION registers is held to it (`admit`), and each executor's first
+//! spin checks that its nodes' `init` rows were all created (`seal`):
 //!
 //!   * a registration no row of its node declares (node, kind, type and
 //!     resolved topic) is refused;
@@ -362,7 +362,7 @@ fn topic_is(resolved: &str, source: &str, name: &str, namespace: &str) -> bool {
 }
 
 /// A registration's place in the inventory: it gives the count back if the
-/// registration fails after [`admit`], and keeps it once [`keep`](Self::keep)
+/// registration fails after `admit`, and keeps it once [`keep`](Self::keep)
 /// says the endpoint exists.
 #[must_use = "a claim gives its count back when dropped; call `keep` once the endpoint exists"]
 pub struct InventoryClaim(Option<&'static AtomicU32>);
