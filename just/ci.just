@@ -730,6 +730,15 @@ _matrix-build: l3 cmake-smoke
 # complete by `check cmake-toolchain-smoke`. Each smoke is a separate command,
 # and every one runs even after a red, so the summary names every toolchain
 # file that failed rather than the first.
+#
+# Cost, measured 2026-12-12 at 4136d07c62 on a 32-core host (nros 243), fresh
+# worktree after `nros setup nuttx`: COLD 756 s, WARM 281 s, all 7 built.
+# Per smoke cold -> warm: freertos-c-zenoh-talker 79 -> 21, the mps3-an536
+# freertos C++ workspace 284 -> 48, `check r5f-hard-float-abi` 0 -> 0, `check
+# out-of-tree-board-images` 151 -> 140 (it copies its fixture to a scratch dir
+# each run, so it is the largest WARM item), workspace-c-nuttx 126 -> 30, the
+# nuttx riscv realtime workspace 55 -> 3, workspace-c-threadx-riscv64 61 -> 39.
+# `ci matrix build` (l3 + this, warm) took 907 s. The worktree ended at 25 GB.
 [group("ci")]
 cmake-smoke:
     #!/usr/bin/env bash
