@@ -1,7 +1,7 @@
 ---
 rfc: 0152
 title: "Read any ROS 2 message package"
-status: Draft
+status: Accepted
 area: build-toolchain-codegen
 since: 2026-12
 last-reviewed: 2026-12-11
@@ -13,7 +13,7 @@ superseded-by: null
 
 # RFC-0152 — Read any ROS 2 message package
 
-**Status:** Draft, for the user's ruling. Tracking: #6331 and its sub-issues.
+**Status:** Accepted (the user, 2026-12-12; Q1–Q3 ruled, see "Rulings"). Tracking: #6331 and its sub-issues.
 
 ## Summary
 
@@ -100,13 +100,22 @@ Notes:
     `CMakeLists.txt` cannot be right in general.
   - On the cmake road the list already arrives as arguments, because
     nano-ros provides `rosidl_generate_interfaces` there.
-  - The cargo and west roads run a **recording configure**: CMake over the
-    package's own `CMakeLists.txt`, with nano-ros's stand-ins for
-    `ament_cmake` and `rosidl_default_generators`. The stand-in for
-    `rosidl_generate_interfaces` writes its resolved arguments to a file and
-    builds nothing.
+  - The cargo and west roads run a **recording configure**: CMake runs the
+    package's own `CMakeLists.txt`, unchanged, and nothing reads it as text
+    (Q1 ruling: never a static parse). Inside the recording configure only:
+    - `ament_cmake` and `rosidl_default_generators` are nano-ros's stand-ins.
+      The stand-in for `rosidl_generate_interfaces` writes its resolved
+      arguments to a file and builds nothing.
+    - Every other `find_package` resolves as it normally would when the
+      package is found. When it is not found, the call succeeds without
+      defining anything, so a dependency of the package's C++ code
+      (`rclcpp`, a vendor library) does not stop the list being read.
+    - The configure stops once the call is recorded: no generate step and no
+      build, so a target the stubbed packages never defined is never needed.
+  - If the package's CMake still fails to configure, that is a D6 error
+    carrying CMake's own message. It is never a fallback to guessing.
   - The result is cached by the content of `CMakeLists.txt` and the files it
-    names. How far the stand-ins reach is Q1.
+    names.
 - **One reader.** All three roads call one reader (the `nros` CLI) and get
   the same answer. A gate refuses a new glob of `msg/`, `srv/` or `action/`
   anywhere else.
@@ -118,7 +127,8 @@ Notes:
 - **Packages are found the way colcon finds them, at any depth.** From each
   root, the walk recurses until it meets a `package.xml` and does not descend
   below it. It skips `COLCON_IGNORE`, `AMENT_IGNORE`, hidden directories and
-  `build/`, `install/` and `log/`, as colcon does.
+  `build/`, `install/` and `log/`, as colcon does, in the workspace and in
+  every underlay alike (Q3 ruling).
   - Measured by ASI's workspace: today a grouped workspace
     (`src/<group>/<pkg>`) is found only when it adds
     `[workspace] package_paths = ["src/<group>"]`, because a lookup scans one
@@ -179,8 +189,9 @@ Notes:
 
 ### D5 — A corpus of real packages, checked against ROS
 
-- **The corpus.** Pinned interface packages, at one pinned ROS edition that
-  installs type descriptions (Iron or later; Humble installs none):
+- **The corpus.** Pinned interface packages, at a pinned ROS edition of
+  Jazzy or later, the editions that install type descriptions (Q2 ruling;
+  nothing in this check covers Humble):
   - `common_interfaces`, `rcl_interfaces`, `unique_identifier_msgs`,
     `action_msgs` and `test_interface_files`;
   - odd layouts: grouped folders as in the Autoware packages, an `.idl`-only
@@ -209,6 +220,8 @@ Notes:
   - one reason:
     - not found;
     - found, but it declares no interfaces;
+    - the package's own CMake failed in the recording configure, with
+      CMake's message;
     - a parse error, with file, line and what was expected;
     - a construct outside the supported subset;
     - a dependency cycle.
@@ -225,8 +238,8 @@ Notes:
   package meant. It stays as the fallback for a package with no declaration.
 - **Parse `CMakeLists.txt` statically.** This is cheap, and right for a
   literal list. It is wrong for variables, `foreach`-built lists and
-  `<abs>:<rel>` tuples, and it would have to refuse those. Q1 decides
-  whether it comes first, ahead of the recording configure.
+  `<abs>:<rel>` tuples, and it would have to refuse those. Rejected by the
+  Q1 ruling, including as a first pass ahead of the configure.
 - **Require `colcon build` first and read only the install.** That is
   always correct, but it makes a full ROS build a prerequisite of a nano-ros
   build, which is what RFC-0023 exists to avoid.
@@ -234,31 +247,29 @@ Notes:
   for packages it never uses. An unreadable package nobody depends on would
   also stop every build.
 
-## Open questions
+## Rulings
 
-- **Q1: how far the recording configure's stand-ins reach.** An interface
-  package that also builds C++ (it calls `find_package(rclcpp)` and adds a
-  library) cannot configure against stand-ins alone. Choose one:
-  - (a) stand-ins only for `ament_cmake` and `rosidl_*`, refusing the rest
-    with a named error;
-  - (b) a static parse first, with the configure only when the static parse
-    cannot resolve the list;
-  - (c) a `find_package` that never fails, inside the recording configure
-    only.
+The user, 2026-12-12, relayed by the manager session, approved the design and
+ruled the three open questions:
 
-  Recommendation: (b), then (a).
-- **Q2: which ROS edition pins the corpus**, and whether Humble users get a
-  type-list-only check, since Humble installs no type descriptions.
-- **Q3: whether D2's list honours `COLCON_IGNORE` and `AMENT_IGNORE` in
-  underlays** the way colcon does. Recommendation: yes, the same rule as the
-  workspace. (Inside the workspace it is not a question: D2's walker skips
-  them, as colcon does.)
+- **Q1: how a source package's list is read.** By running CMake, the
+  recording configure, and never by static text parsing of `CMakeLists.txt`.
+  The ruling left the stand-ins' reach open between (a) "stand-ins only for
+  ament and rosidl, refuse the rest" and (c) "a `find_package` that never
+  fails". This RFC takes **(c)**, because it is the closest to "the
+  package's own CMake runs": every line of the package runs, dependencies
+  that are installed resolve for real, and only a missing one is stubbed,
+  inside the recording configure alone (D1).
+- **Q2: the edition.** The RIHS01 hash check is Jazzy or later only.
+  Nothing is built for Humble, not even a type-list-only check (D5).
+- **Q3: ignore markers in underlays.** ROS convention: `COLCON_IGNORE` and
+  `AMENT_IGNORE` are honoured in underlays as in the workspace (D2).
 
 ## Roadmap
 
 | Work item | Sub-issue | Depends on |
 |---|---|---|
-| W1: interface list from the declaration (D1) | #6332 | Q1 |
+| W1: interface list from the declaration (D1) | #6332 | |
 | W2: one search list to every road (D2) | #6333 | |
 | W3: dependency-driven generation set (D3) | #6206 | W2 |
 | COLCON_IGNORE in the cmake scans and the search-path index (D2, Q3) | #6207 | W2 |
@@ -269,3 +280,4 @@ Notes:
 ## Changelog
 
 - 2026-12: drafted for the user's ruling.
+- 2026-12-12: Accepted. Q1 (run CMake; the stand-ins take option (c)), Q2 (Jazzy or later only) and Q3 (markers honoured in underlays) are recorded under "Rulings", and D1, D5 and the alternatives follow them.
