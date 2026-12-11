@@ -959,6 +959,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "eyre",
+ "libc",
  "nros-cli-core",
  "nros-launcher",
  "tempfile",

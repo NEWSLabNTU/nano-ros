@@ -39,3 +39,6 @@ tempfile = "3.10"
 # reach — `nros-cli-core` depends on it, so a helper there would be a cycle for
 # the launcher's own tests.
 nros-launcher = { workspace = true }
+# `tests/completion_glue.rs` reads one child's CPU time from `wait4`'s rusage
+# (issue #6410): its budget is work, not wall time on a shared host.
+libc = "0.2"
