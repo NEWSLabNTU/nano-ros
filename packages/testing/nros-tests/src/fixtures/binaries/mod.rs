@@ -4348,6 +4348,37 @@ pub fn build_freertos_workspace_cpp_an536_slirp_entry() -> TestResult<&'static P
         .map(|p| p.as_path())
 }
 
+/// Issue #6315 — the same board's Rust talker: the board's `nros new` talker
+/// node in `an536_talker_bringup`, row `freertos-rust-zenoh-an536-talker`.
+pub fn build_freertos_rust_an536_talker() -> TestResult<&'static Path> {
+    static BINARY: OnceCell<PathBuf> = OnceCell::new();
+    BINARY
+        .get_or_try_init(|| {
+            build_workspace_rust_cross_entry(
+                "freertos-rust-zenoh-an536-talker",
+                "armv8r-none-eabihf",
+                "an536_talker_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+/// Issue #6315 — the Rust listener twin of
+/// [`build_freertos_rust_an536_talker`], row
+/// `freertos-rust-zenoh-an536-listener`.
+pub fn build_freertos_rust_an536_listener() -> TestResult<&'static Path> {
+    static BINARY: OnceCell<PathBuf> = OnceCell::new();
+    BINARY
+        .get_or_try_init(|| {
+            build_workspace_rust_cross_entry(
+                "freertos-rust-zenoh-an536-listener",
+                "armv8r-none-eabihf",
+                "an536_listener_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
 /// phase-441 W6, fragmented leg (issue 0917) — `slirp_bringup`'s second image,
 /// `mps3_an536_slirp_bulk`: a LISTENER for an 8-fragment `std_msgs/String`.
 /// The same bringup, so the same configure as

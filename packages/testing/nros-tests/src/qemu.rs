@@ -560,6 +560,21 @@ impl QemuProcess {
         )
     }
 
+    /// Start QEMU `mps3-an536` on user-mode networking with no forwarded
+    /// port: a zenoh client only dials out, to the host at `10.0.2.2`, so
+    /// nothing on the host has to reach the guest (issue #6315). Each guest gets
+    /// its own user network, so two of them share no LAN and meet only at
+    /// the host's router.
+    pub fn start_mps3_an536_user(binary: &Path) -> TestResult<Self> {
+        let model = MPS3_AN536.nic_model()?;
+        Self::start(
+            binary,
+            MPS3_AN536
+                .boot()?
+                .arg("nic", &format!("user,model={model}")),
+        )
+    }
+
     /// Start QEMU `mps3-an536` with its LAN9118 on a 100 Mbps
     /// [`crate::wire::WireLink`] whose far end is QEMU's user network with
     /// `hostfwd`, so a host peer reaches the guest exactly as through

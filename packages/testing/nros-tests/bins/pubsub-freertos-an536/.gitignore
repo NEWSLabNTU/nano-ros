@@ -1,0 +1,7 @@
+/build/
+/generated/
+/target/
+/.cargo/
+Cargo.lock
+/src/*/metadata/
+/src/*/generated/

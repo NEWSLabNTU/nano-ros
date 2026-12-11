@@ -528,6 +528,19 @@ const CELLS_GENERATED: &[Cell] = &[
     // still built; the cell now has a runtime witness on an emulated twin, so it
     // no longer waits on S32Z270 hardware.
     cell(FreertosMps2, Cpp, Cyclonedds, EntryPubsub, Workspace, Runtime),
+    // Issue #6315 — the mps3-an536 (Cortex-R52) RUST road: the board's own
+    // `nros new` talker and listener nodes, one image each
+    // (`freertos-rust-zenoh-an536-{talker,listener}`), booted as two QEMU guests
+    // that meet at a host router and DELIVER. Answered by `freertos_qemu`.
+    //
+    // This is an AN536 cell, not an mps2 one. The board has no `PlatformId` of
+    // its own (issue #6439: the DDS domain windows are full and a new fixture
+    // token is a lane of plumbing), so it takes a coordinate of the `freertos`
+    // family that no mps2 cell held: `Pubsub/Workspace`. mps2's Rust zenoh
+    // pub/sub cells are `Pubsub/Example` (rtos_e2e) and `EntryPubsub/Workspace`
+    // (bridge_network_e2e); the C++ an536 cell above borrows the family's
+    // coordinate the same way.
+    cell(FreertosMps2, Rust, Zenoh, Pubsub, Workspace, Runtime),
     cell(NuttxArm, C, Zenoh, EntryPubsub, Workspace, Runtime),
     // Corrected during the phase-295 W3.b entry consolidation: the seed
     // table marked the nuttx-arm C++ and all three nuttx-riscv EntryPubsub

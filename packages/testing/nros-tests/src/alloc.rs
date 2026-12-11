@@ -275,6 +275,13 @@ pub const FREERTOS_ISR_WAKE_PORT: u16 = aux_port(PlatformId::FreertosMps2, 0);
 /// executor parks. Its `system.toml` states this port as its locator.
 pub const FREERTOS_C_ISR_WAKE_PORT: u16 = aux_port(PlatformId::FreertosMps2, 1);
 
+/// The mps3-an536-freertos (Cortex-R52) Rust talker/listener pair
+/// (`packages/testing/nros-tests/bins/pubsub-freertos-an536`, issue #6315).
+/// The board has no `PlatformId` of its own (issue #6439), so its pair takes
+/// an auxiliary slot in the FreeRTOS window. Both bringups state this port as
+/// their locator.
+pub const FREERTOS_AN536_PUBSUB_PORT: u16 = aux_port(PlatformId::FreertosMps2, 2);
+
 /// Does this cell's image BAKE its isolation values at build time?
 ///
 /// Native cells are ephemeral (runtime ports, `unique_ros_domain_id`); every
@@ -290,6 +297,25 @@ pub fn is_baked(cell: &Cell) -> bool {
         // (platform, lang, workload) and so its formula port; its image is
         // a different fixture, which carries its own locator.
         && cell.config.is_empty()
+        && !dials_aux_slot(cell)
+}
+
+/// Issue #6315 — a cell whose images state an AUXILIARY-slot locator instead
+/// of the formula port, for the reason a configured cell does: it shares a
+/// (platform, lang, workload) with a cell that holds the formula port.
+///
+/// The one such cell is the mps3-an536 Rust pair
+/// ([`FREERTOS_AN536_PUBSUB_PORT`]). It sits on `FreertosMps2`'s coordinates
+/// because the board has no `PlatformId` (issue #6439), and the port formula
+/// has no kind term, so `Pubsub/Workspace` computes mps2's `Pubsub/Example`
+/// port. A board axis retires this predicate.
+pub fn dials_aux_slot(cell: &Cell) -> bool {
+    use crate::matrix::{Kind, Lang, Workload};
+    cell.platform == PlatformId::FreertosMps2
+        && cell.lang == Lang::Rust
+        && cell.rmw == Rmw::Zenoh
+        && cell.workload == Workload::Pubsub
+        && matches!(cell.kind, Kind::Workspace)
 }
 
 /// The `rmw = "..."` token `examples/fixtures.toml` spells an RMW with.
