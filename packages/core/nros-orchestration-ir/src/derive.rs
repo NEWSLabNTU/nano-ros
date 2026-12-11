@@ -2064,6 +2064,49 @@ mod tests {
         );
     }
 
+    /// A trial whose judged callback cannot be bounded refuses the core: a
+    /// most-urgent authored band with no core (it floats onto every core) and
+    /// no C makes the candidate's verdict unanalysable, and "no miss found"
+    /// over an unbounded interferer is no answer.
+    #[test]
+    fn an_unbounded_floating_band_refuses_every_core() {
+        let (mut m, mut g, mut profile) = rate_nodes(&[("x", 100.0, 0.1), ("a", 100.0, 0.1)]);
+        profile.boundaries.remove("/x/loop");
+        m.execution.tasks.insert(
+            "pin".into(),
+            serde_json::from_value(serde_json::json!({"zephyr": {"priority": 1}})).unwrap(),
+        );
+        g.insert("x".into(), vec![cbg("main", "pin")]);
+        let caps = SchedCaps {
+            n_cores: Some(2),
+            ..sched_caps_for("zephyr")
+        };
+        let d = derive_sched_tasks_with_caps(
+            &m,
+            "zephyr",
+            &g,
+            &island_plan(),
+            &BTreeSet::new(),
+            Some(&profile),
+            &mapper_input_from_model(&m),
+            &caps,
+        );
+        let core = |n: &str| d.realized.iter().find(|r| r.name == n).and_then(|r| r.core);
+        assert_eq!(core("/a"), None, "{:?}", cores_of(&d));
+        let f = d
+            .degradations
+            .iter()
+            .find(|x| x.dim == "placement" && x.node == "/a")
+            .unwrap_or_else(|| panic!("{:#?}", d.degradations));
+        assert!(
+            f.reason.contains("Core 0: `/a/loop`: not bounded")
+                && f.reason.contains("Core 1: `/a/loop`: not bounded"),
+            "{}",
+            f.reason
+        );
+        assert!(f.reason.contains("migration cost"), "{}", f.reason);
+    }
+
     /// A board or build stating one core, or none, places nothing.
     #[test]
     fn one_core_or_an_unstated_count_places_nothing() {
