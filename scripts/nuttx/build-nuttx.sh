@@ -293,11 +293,17 @@ nros_nuttx_write_cargo_cpu_config() {
 # second); a foreign member drops the key and forces the distclean below,
 # since the tree that produced it still holds the objects (an object newer
 # than its source is not recompiled, and `ar` replaces only what it re-adds).
+#
+# #6443 -- checked whether or not the export carries a key. A refused export
+# never gets one (the refusal below exits before writing it), and this check
+# used to run only for a KEYED export. So a poisoned export was never
+# re-examined, the tree's own marker and board still matched, nothing forced a
+# distclean, and every later run rebuilt incrementally over the same foreign
+# objects and was refused again (243's m596 tree, #6440 then #6432).
 FOREIGN_EXPORT=0
-if [ -f "$NUTTX_SNAPSHOT_KEY" ] \
-    && [ "$(cat "$NUTTX_SNAPSHOT_KEY" 2>/dev/null)" = "$CURRENT_KEY" ] \
+if [ -d "$NUTTX_SNAPSHOT" ] \
     && ! python3 "$PROJECT_ROOT/scripts/nuttx/check-export-machine.py" \
-        "$NUTTX_SNAPSHOT" "$NUTTX_ARCH"; then
+        "$NUTTX_SNAPSHOT" "$NUTTX_ARCH" 2>/dev/null; then
     echo "NuttX ${NUTTX_ARCH} export holds another machine's objects — not current; rebuilding."
     rm -f "$NUTTX_SNAPSHOT_KEY"
     FOREIGN_EXPORT=1
@@ -455,8 +461,14 @@ if [ -n "$EXPORT_TAR" ]; then
     # object. `ar` checks no machine type, and the key is what makes the next
     # run skip the build, so a poisoned export recorded here stayed "current"
     # until HEAD, defconfig or board moved. Refused, it is rebuilt next run.
-    python3 "$PROJECT_ROOT/scripts/nuttx/check-export-machine.py" \
-        "$NUTTX_SNAPSHOT" "$NUTTX_ARCH" || exit 1
+    if ! python3 "$PROJECT_ROOT/scripts/nuttx/check-export-machine.py" \
+        "$NUTTX_SNAPSHOT" "$NUTTX_ARCH"; then
+        # #6443 -- the tree that built it still holds the foreign objects, and
+        # its marker says it is configured: drop the marker so the next run
+        # reconfigures and distcleans instead of rebuilding over them.
+        rm -f "$MARKER"
+        exit 1
+    fi
     echo "$CURRENT_KEY" > "$NUTTX_SNAPSHOT_KEY"
     echo "  Export: $NUTTX_SNAPSHOT (arch ${NUTTX_ARCH})"
 else
