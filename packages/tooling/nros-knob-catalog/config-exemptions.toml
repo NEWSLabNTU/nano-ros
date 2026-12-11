@@ -437,11 +437,6 @@ reason = "build plumbing: the NuttX board's cmake hands the application's C++ ma
 
 [[exempt]]
 list = "read"
-name = "CORROSION_BUILD_DIR"
-reason = "a resource location (RFC-0103 D6), not a setting: Corrosion's build directory, which the cmake road hands a build script; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
-
-[[exempt]]
-list = "read"
 name = "DOTCONFIG"
 reason = "another project's name: the path of Zephyr's generated `.config`, which the nano-ros Zephyr module hands cargo (`cmake -E env DOTCONFIG=...`) so a Rust lane reads the image's Kconfig; a resource location, not a setting"
 

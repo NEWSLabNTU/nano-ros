@@ -13,8 +13,7 @@ use nros_build_paths::artifact::Artifact;
 
 use crate::shared::{
     compile_c_stub, dep_usize, generate_cbindgen_header, non_zero_or, probe_nros_sizes,
-    target_pointer_bytes, watch_param_store_shape, write_header_to_corrosion,
-    write_header_to_out_dir,
+    target_pointer_bytes, watch_param_store_shape, write_header_to_out_dir,
 };
 
 // Phase 87.11: `target_pointer_bytes()` and `align_up()` removed —
@@ -79,9 +78,9 @@ pub fn run() {
     // 0.07 s, the same invocation after another leaf's is 7.59 s, and the
     // warm rebuild of one platform was 459 s of almost nothing but that.
     //
-    // The header this script writes into `$CORROSION_BUILD_DIR` is ALSO written
-    // to `$CARGO_TARGET_DIR/nros-{c,cpp}-generated/`, which is leaf-independent
-    // and is what the zephyr lane already consumes. cmake mirrors from there.
+    // Issue #6447: this script no longer writes into `$CORROSION_BUILD_DIR` at
+    // all. Its header lives in `$OUT_DIR` only (issue 1824), read through the
+    // `links` channel or the placer.
 }
 
 /// Generate `nros_cpp_ffi_config.rs` with build-time constants for executor storage.
@@ -402,15 +401,15 @@ static const unsigned char *const nros__cpp_config_variant_anchor =
         codegen_version_min = crate::codegen_version::NROS_CODEGEN_VERSION_MIN,
     );
 
-    // Two locations. `$OUT_DIR` (issue 1824: the only per-build copy — a
-    // cargo dependent reads it through `links`, every other road through the
-    // placer), and `$CORROSION_BUILD_DIR/nros_cpp_config_generated.h`, which
-    // only a Corrosion import has and only its install rule reads.
+    // `$OUT_DIR`, the only per-build copy (issue 1824): a cargo dependent
+    // reads it through `links`, every other road through the placer.
+    // Issue #6447: a second copy went into `$CORROSION_BUILD_DIR` for an
+    // install rule phase-140 removed; nothing read it, and it existed only
+    // when this script happened to re-run.
     write_header_to_out_dir(
         &Artifact::CppConfigHeader.relative(None, "dev"),
         &exact_header,
     );
-    write_header_to_corrosion("nros_cpp_config_generated.h", &exact_header);
 
     // Phase 119.3: also render the nros-c-format header. nros-cpp's user code
     // transitively includes the C-side

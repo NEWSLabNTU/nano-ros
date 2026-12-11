@@ -19,7 +19,7 @@ use nros_build_paths::artifact::Artifact;
 
 use crate::shared::{
     compile_c_stub, dep_usize, generate_cbindgen_header, probe_nros_sizes, watch_param_store_shape,
-    write_header_to_corrosion, write_header_to_out_dir,
+    write_header_to_out_dir,
 };
 
 pub fn run() {
@@ -90,9 +90,9 @@ pub fn run() {
     // 0.07 s, the same invocation after another leaf's is 7.59 s, and the
     // warm rebuild of one platform was 459 s of almost nothing but that.
     //
-    // The header this script writes into `$CORROSION_BUILD_DIR` is ALSO written
-    // to `$CARGO_TARGET_DIR/nros-{c,cpp}-generated/`, which is leaf-independent
-    // and is what the zephyr lane already consumes. cmake mirrors from there.
+    // Issue #6447: this script no longer writes into `$CORROSION_BUILD_DIR` at
+    // all. Its header lives in `$OUT_DIR` only (issue 1824), read through the
+    // `links` channel or the placer.
 }
 
 /// Generate `nros_c_config.rs` with build-time configurable constants.
@@ -419,7 +419,7 @@ fn generate_config(
             &exact_raw_handle_u64s.to_string(),
         )
         // RFC-0090 — the EXACT template is the one written as
-        // `nros_config_generated.h` (see `write_header_to_corrosion` below), so
+        // `nros_config_generated.h` (see `write_header_to_out_dir` below), so
         // the version macros have to be here as well as in the probe template.
         // Missing them here is not silent: generated C hits the fail-closed
         // `#ifndef` and says the config header did not define them.
@@ -479,13 +479,11 @@ fn generate_config(
         .replace("@VARIANT_SLUG@", &crate::shared::variant_slug())
         .replace("@VARIANT_SYMBOL@", &variant_suffix);
 
-    // `$OUT_DIR` (the only per-build copy, issue 1824) and the Corrosion
-    // import's install-rule copy — see `cpp.rs` for both.
+    // `$OUT_DIR`, the only per-build copy (issue 1824; see `cpp.rs`).
     write_header_to_out_dir(
         &Artifact::CConfigHeader.relative(None, "dev"),
         &exact_header,
     );
-    write_header_to_corrosion("nros_config_generated.h", &exact_header);
     Some(variant_suffix)
 }
 
