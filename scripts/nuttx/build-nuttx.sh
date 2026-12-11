@@ -301,9 +301,7 @@ nros_nuttx_write_cargo_cpu_config() {
 # distclean, and every later run rebuilt incrementally over the same foreign
 # objects and was refused again (243's m596 tree, #6440 then #6432).
 FOREIGN_EXPORT=0
-if [ -d "$NUTTX_SNAPSHOT" ] \
-    && ! python3 "$PROJECT_ROOT/scripts/nuttx/check-export-machine.py" \
-        "$NUTTX_SNAPSHOT" "$NUTTX_ARCH" 2>/dev/null; then
+if nros_nuttx_export_foreign "$NUTTX_SNAPSHOT" "$NUTTX_ARCH"; then
     echo "NuttX ${NUTTX_ARCH} export holds another machine's objects — not current; rebuilding."
     rm -f "$NUTTX_SNAPSHOT_KEY"
     FOREIGN_EXPORT=1
@@ -461,14 +459,10 @@ if [ -n "$EXPORT_TAR" ]; then
     # object. `ar` checks no machine type, and the key is what makes the next
     # run skip the build, so a poisoned export recorded here stayed "current"
     # until HEAD, defconfig or board moved. Refused, it is rebuilt next run.
-    if ! python3 "$PROJECT_ROOT/scripts/nuttx/check-export-machine.py" \
-        "$NUTTX_SNAPSHOT" "$NUTTX_ARCH"; then
-        # #6443 -- the tree that built it still holds the foreign objects, and
-        # its marker says it is configured: drop the marker so the next run
-        # reconfigures and distcleans instead of rebuilding over them.
-        rm -f "$MARKER"
-        exit 1
-    fi
+    # #6443 -- a refusal also drops the tree marker: the tree that built it
+    # still holds the foreign objects, so the next run must reconfigure and
+    # distclean instead of rebuilding over them.
+    nros_nuttx_accept_export "$NUTTX_SNAPSHOT" "$NUTTX_ARCH" "$MARKER" || exit 1
     echo "$CURRENT_KEY" > "$NUTTX_SNAPSHOT_KEY"
     echo "  Export: $NUTTX_SNAPSHOT (arch ${NUTTX_ARCH})"
 else
