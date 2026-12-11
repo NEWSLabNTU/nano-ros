@@ -5,6 +5,9 @@
 # tagged `nros-nightly-YYYY-MM-DD`, and the same assets replace those of the
 # rolling prerelease `nros-nightly`. A night that fails either check publishes
 # nothing; the previous nightly stays the newest.
+# A second run on the same UTC date at a DIFFERENT commit is refused by
+# publish-nightly.sh before it uploads anything (#6402): the dated tag keeps
+# naming the commit its assets were built from.
 #
 # WHICH commit, and how each check is read:
 #   * the installed probe is `host-tests.yml`'s `book probe — installed track`
