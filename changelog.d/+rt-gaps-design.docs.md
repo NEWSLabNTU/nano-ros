@@ -1,0 +1,1 @@
+The real-time compiler design now keeps the RMW multi-threaded or single-threaded, each made analysable, treats an action as its five endpoints plus the author's own work, and records a direction for each gap ROS leaves for real time.
