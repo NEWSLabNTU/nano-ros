@@ -1,0 +1,992 @@
+---
+rfc: 0151
+title: "The real-time compiler: layered IRs from launch and contract to RTOS, analyses attached per level, one diagnostic stream"
+status: Draft
+area: build-toolchain-codegen
+since: 2026-12
+last-reviewed: 2026-12-11
+tracked-by: ["#6300"]
+amends: [0129]
+supersedes: []
+superseded-by: null
+---
+
+# RFC-0151 — The real-time compiler
+
+**Status:** Draft (2026-12-11). The direction comes from the user (2026-12-11): build the path from launch
+and contract to RTOS "in a layered or modular manner like compilers", with an IR level at which each
+translation and each analysis attaches, meeting every conventional real-time analysis and folding all of them
+into compile errors and warnings. **The user approved the design direction on 2026-12-11.** The RFC stays
+Draft: Q1 is settled by D12; the other decisions, Q2 to Q6 at the end, are still open.
+
+Work: tracked by [#6300](https://github.com/NEWSLabNTU/nano-ros/issues/6300) and its sub-issues.
+
+## Summary
+
+The build already compiles a system: from launch files, contracts and `system.toml` it produces RTOS sched
+tasks, priorities, monitor rows and sizes, and on the way it checks QoS agreement, fault reactions, FTTI
+budgets, blocking calls, preemption levels, realization and, now, response times. RFC-0150 states WHAT that
+derivation computes, as steps S1 to S8 with artifacts M0 to M8. This RFC states HOW it is organised: as a
+compiler with five explicit intermediate representations, each with its own invariants, a fixed set of
+lowerings between them, analyses registered as passes on the level whose facts they need, and one stream of
+coded diagnostics with source locations, whose severity is a lint level the image can set rather than a
+choice each pass makes. It also places, level by level, the conventional real-time analyses the derivation
+does not yet perform, and the inspection and visualisation views real-time engineers expect (response-time
+tables, worst-case timelines in Perfetto beside the run-time trace, chain waterfalls, arrival curves,
+sensitivity, an AMALTHEA export), all drawn from the same pass results as the verdicts. From RTEMS and the work around it (MrsP, clustered
+scheduling, the rate monotonic manager, ESA's TASTE toolchain and RTEMS qualification), the Ravenscar profile,
+and overhead-aware analysis (LITMUS^RT), it takes shared resources with named protocols, scheduler clusters, an
+analysable profile checked as a lint group, a decomposed and measured overhead model, per-mode analysis,
+run-time counters, and rules traced to generated validation tests (D13 to D17). Every choice is argued against
+its alternatives in "Design rationale".
+
+The model is rustc's: source, AST, HIR, THIR, MIR, LLVM IR, machine code, where name resolution needs the
+HIR, type checking the THIR, the borrow checker the MIR, and optimisation the LLVM IR. Each analysis runs where
+its facts first exist and no earlier; each diagnostic points at the source the user wrote, however many
+lowerings it passed through.
+
+## Motivation
+
+### What exists
+
+The analyses exist, and most are good. They are not organised:
+
+- **One function does everything.** `derive::derive_sched_tasks_with_caps` runs S1 (callback records), S2
+  (dispatch), S4 and S5 (ranks and levels), S6 (realization) and the safety refusals in one body of about
+  1,900 lines. Adding an analysis means editing it, and its order is whatever that body does.
+- **Three roads call it.** `codegen entry`, `codegen-system` (through `derive_execution_in_plan`) and the
+  `nros::main!` macro each call the derivation and each decide what to do with its result. Making the safety
+  refusal stop the build (#6264) needed the same change in all three.
+- **Four diagnostic shapes.** A failure is a `bail!` string, a `Degradation` line, a `refusals` list or a
+  printed warning. Until #6296 one class printed "would refuse this build" and built anyway. Severity is
+  decided by the pass that found the problem, so the same fact is an error on one road and a line of output on
+  another.
+- **Most diagnostics have no source location.** RFC-0129 D7 gave `system.toml` and `nros-board.toml` refusals
+  a location. A finding about a contract, a launch file or a derived level names an identifier
+  (`/control_node/loop`, `level 1 on core 0`) and leaves the user to find where it came from.
+- **The artifacts are invisible.** M1 to M8 exist as Rust values for the length of one call. Nobody can read
+  the derived levels or the response-time table of an image except through a test.
+- **Some analyses are not wired.** `rta::analyse` (S7.R1 to S7.R5) is merged and called by nothing; the
+  arrival model and S7 are not iterated together (the S3/S7 fixed point); chain composition (S7.R6, S7.R7) and
+  the miss and drop rules (S7.R8, S7.R9) are not written.
+
+### What the conventional analyses need that we do not have
+
+A survey of the academic and industrial practice (2026-12-11) found eleven analyses that a real-time build is
+normally expected to perform and that RFC-0150 does not yet state, or states only as an unchecked assumption.
+They are listed in D8 with the level each belongs to. Three can make a "meets" verdict unsafe today:
+interrupt interference, self-suspension, and locks held inside the RMW libraries. One, queue overflow under a
+burst, is the largest hole in the delivery-rate guarantee.
+
+They cannot be added well into the present shape. Each needs facts from a specific point of the lowering (an
+interrupt's rate is a board fact, a lock's protocol is a realization fact, a queue's depth is a QoS fact),
+each must report in the same voice as the rest, and each must stop a safety image's build and only warn on
+other images. That is what a compiler's structure provides.
+
+## Design
+
+### D1 — Five levels of IR
+
+| Level | Name | Analogue in rustc | Content | Produced by |
+| --- | --- | --- | --- | --- |
+| L0 | Source | source and AST | launch files, contracts (ros-launch-manifest YAML), `system.toml`, board descriptors, RMW profiles, WCET profiles | the parsers |
+| L1 | System IR (SIR) | HIR | the resolved SystemModel (RFC-0050): names fully qualified, arguments bound, conditions gone, contracts attached | play_launch's resolver, plus the image's own configuration |
+| L2 | Timing IR (TIR) | THIR | the timing semantics, independent of any kernel: callbacks with release, deadline and C with its evidence; paths and chains; the topic graph; each hop as a list of component kinds with their profiles (RFC-0150 M1 and the platform-agnostic half of M3) | lowering L1 to L2 |
+| L3 | Dispatch IR (DIR) | MIR | the dispatch structure, target-shaped but kernel-agnostic: groups, sched tasks, scheduler clusters (D14), preemption levels, ranks, the NP relation, budgets, shared resources with their protocols and the callbacks that take them (D13), and the points where a callback can suspend (RFC-0150 M2 and M5) | lowering L2 to L3 for one target's capability record |
+| L4 | Realized IR (RIR) | LLVM IR | the kernel-level realization: priorities, scheduling classes, servers, the tick, interrupt sources, the decomposed kernel overheads (D9), caches, shared hardware between cores, clock synchronisation, each RMW component as realized on this board (RFC-0150 M6) | lowering L3 to L4 with the board's and port's facts |
+| L5 | Artifacts | machine code | sched task tables, monitor rows, executor and pool sizes, the sizing descriptor, generated entry code | the code generators |
+
+A level is a set of Rust types in one module, with a validator (D2). The levels are a refinement of RFC-0150's
+artifacts, not new content: M1 becomes TIR, M2 and M5 become DIR, M6 becomes RIR. M7 (verdicts) and M8 (the
+assurance plan) are not levels; they are analysis results, held beside the level that produced them (D3).
+
+Two properties make the layering useful:
+
+- **Each level adds one kind of fact.** TIR adds timing semantics to the system. DIR adds the dispatch
+  decisions. RIR adds the target. An analysis that needs only timing semantics (a chain's latency requirement
+  against the sum of its deadlines) runs on TIR and gives the same answer for every target. One that needs the
+  tick runs on RIR.
+- **Modes are separate lowerings, not a level.** An image with operating modes (lifecycle states, fallback
+  levels, a degraded mode) lowers L2 once per mode and analyses each, plus each transition (D16).
+- **Lowering is a function of the level above plus named inputs.** L2 to L3 takes the target's capability
+  record. L3 to L4 takes the board's facts and the RMW profile. Nothing else enters, so two images that differ
+  only in the board share everything above L3. That is what makes per-level emission (D7) and, later, caching
+  possible.
+
+### D2 — Each level has invariants, checked by a validator
+
+Like MIR validation in rustc, each level has a validator that runs after the lowering that produced it, in
+debug builds and in tests always, and in release builds behind a flag. A failed validation is a bug in the
+compiler, not in the user's system, and is reported as one (an internal compiler error, with its own
+diagnostic code and a request to report it). Examples:
+
+- TIR: every callback has exactly one release, every path's callbacks exist, every chain is a sequence of
+  paths connected by topics, and no C is zero (an absent C is `None`).
+- DIR: every mutually exclusive group lies in one level on one core (P-group), every callback has a level and
+  a rank, and NP is consistent with the levels.
+- RIR: every level has a realized priority, every server's budget satisfies `0 < Q ≤ P`, and every
+  interference source has a rate.
+
+Invariants that RFC-0150 states as preconditions (P-group, P-lock) become validator checks or analyses rather
+than sentences in a module doc. Before the RFC-0150 S7 review, the response-time code said "the caller must
+have checked P-lock"; under this design nothing can call it on an IR where P-lock was not checked.
+
+### D3 — Analyses are passes on a level
+
+An analysis is a pass: a function from one level (and the results of named earlier passes) to a result and a
+list of diagnostics. Passes declare what they read:
+
+```rust
+pub struct Pass {
+    pub name: &'static str,          // "rta", "queue-backlog", "isr-interference"
+    pub level: Level,                // the level whose facts it needs
+    pub needs: &'static [&'static str], // passes whose results it reads
+    pub run: fn(&Ir, &Results, &mut Diagnostics) -> Box<dyn Any>,
+}
+```
+
+A pass manager runs them in dependency order and stores each result. A pass cannot change the IR; only a
+lowering produces a level. That rule keeps every analysis independent of the others' side effects. It is the
+rule that lets a new analysis (one of D8's) be added in one file.
+
+**Fixed points are passes too.** The S3/S7 iteration (arrival jitter needs response times, response times
+need arrivals) is one pass on RIR that runs both computations to their least fixed point. The pass manager
+needs no cycle support: the cycle is inside one pass, which states its bound and stops at it (RFC-0150 L3.2).
+
+**Errors stop lowering, not analysis.** As in rustc, every pass on a level runs, so the user sees every
+problem at that level at once. If any diagnostic at that level is an error, lowering stops there, and the
+levels below are not built. An error at L2 (a chain whose own deadlines exceed its latency) is reported
+without waiting for a target.
+
+A hand-written pass manager is enough: the pass count is in the tens, and the whole compilation takes
+milliseconds. A query system with memoisation and incremental reuse (rustc's, or the `salsa` crate) is a later
+option if `nros check` in an editor needs it (open question Q2).
+
+### D4 — One diagnostic stream, with lint levels
+
+Every pass reports through one type, so every finding has a stable code and `nros explain` text. The type is
+rlm's `ros_launch_manifest_check::Diagnostic`, which play_launch already uses (joint note, section 6), extended
+where it lacks a field below; nano-ros's codes stay defined in RFC-0129's `nros-diagnostics`, with the `NROS-`
+prefix (D12). The fields it needs:
+
+```rust
+pub struct Diagnostic {
+    pub code: Diag,                  // RFC-0129: the definition, its lint name and default level
+    pub message: String,
+    pub primary: Origin,             // D5: where the user wrote the thing this is about
+    pub secondary: Vec<(Origin, String)>, // "the board states this", "the contract requires this"
+    pub notes: Vec<String>,          // the terms of a bound, the trace that misses
+    pub help: Option<String>,        // what to change
+    pub evidence: Option<Evidence>,  // the weakest evidence the finding used (RFC-0150 P3)
+}
+```
+
+**Severity is a lint level, not the pass's choice.** Each diagnostic definition has a lint name and a default
+level, as rustc's lints do: `forbid`, `deny`, `warn` or `allow`. The image's level for each lint comes from, in
+order:
+
+1. a `[lints]` table in the image's `system.toml` (the same shape as Cargo's `[lints]`);
+2. the image's integrity profile (RFC-0150 section 7.3): a safety image raises a defined set of lints to
+   `deny`;
+3. the lint's default.
+
+Some findings are not lints. A response-time bound above a deadline that the contract marks as hard, or a
+safety refusal, is a hard error that no table can lower, as a type error is in rustc. The lints are the
+findings where the user may reasonably accept the risk: an unanalysable callback on an image that supervises
+nothing, a gap in the stated facts, a bound that is met with a small margin.
+
+**The analysable profile is a lint group** (D15): one name for the restrictions under which the analysis is
+sound, so a safety image denies the group instead of listing its lints.
+
+This removes the four shapes listed in the motivation. "Would refuse this build" cannot exist: a finding is an
+error or it is not. And the decision that #6264 had to make three times is made once, by the level.
+
+**Grouping.** Several findings about one thing (a level that misses on two dimensions, a chain whose three
+hops are each unbounded) render as one group, as RFC-0129 D7 already allows.
+
+### D5 — Every IR node carries its origin
+
+A diagnostic is useful only if it points at what the user wrote. Every node at every level carries an `Origin`:
+the source file and key path it came from (`contracts.node_paths./ctrl/loop.max_latency_ms`,
+`system.toml: sched_tasks.pin.priority`), and, for a derived node, the origins it was derived from. A level
+derived from three callbacks has three origins; a hop's delay bound has the origins of its endpoints and of
+the board facts it used.
+
+Locations are resolved only when a diagnostic is printed, as RFC-0129 D7 already does for `system.toml`: the
+CLI keeps each file's text, and `locate(key_path)` re-reads it to find the line and column. The IR structures
+carry key paths, not line numbers, so no serde structure changes and the cost falls only on the error path.
+
+A derived node's diagnostic renders like a macro backtrace in rustc: the primary location is the line the
+user can change, and each lowering step that carried it there is a note ("this callback runs at level 1,
+derived from the rank of `/ctrl/loop` (here) and the group binding (here)").
+
+This needs one thing that does not exist: the SystemModel's contract part must keep the key path and file of
+each contract entry it resolved. That is a proposal to ros-launch-manifest (Q4). Until it lands, contract
+findings carry the key path alone, which is still better than an identifier.
+
+### D6 — One driver
+
+```rust
+pub fn compile(inputs: &Inputs, target: &Target, opts: &Options) -> Compilation;
+
+pub struct Compilation {
+    pub artifacts: Option<Artifacts>,   // None when any level stopped with an error
+    pub diagnostics: Vec<Diagnostic>,
+    pub ir: Dumps,                      // the levels that were built, for --emit
+}
+```
+
+The three roads, `nros check` and the tests call this one function. Each road only renders: the CLI prints
+rustc-style text, the `nros::main!` macro turns each error into a `compile_error!` spanned on the macro's
+argument (with the source location in the message, since a proc macro cannot point into a YAML file), and the
+CMake and west roads print through the CLI they already invoke. No road decides severity, filters a
+diagnostic, or calls a pass.
+
+**One model for analysis and for code.** The artifacts are generated from the same L4 the verdicts were
+computed on, in the same `compile()` call. No view, export or external tool derives its own task set: an
+AMALTHEA, Cheddar or MAST export (D10) is written from RIR, never rebuilt from the source. ESA's TASTE toolchain
+follows the same rule, generating its schedulability models from the AADL model its code generator reads; a
+second derivation is how two answers about one system arise (rlm's design issue 52).
+
+### D7 — Every level can be emitted
+
+`nros build --emit=tir,dir,rir,report` (and the same flag on `nros check`) writes each level as a readable
+text file beside the build, as `rustc --emit=mir` and `-Zunpretty` do. The response-time table, the derived
+levels and the realization are things a reviewer needs to read; today only a test can. The `report` file is
+RFC-0150's M8, the assurance plan, written once per image.
+
+The text format is stable within a release, so a reviewer can diff two builds of one image. It is not an
+interchange format; nothing parses it.
+
+### D8 — Where each analysis attaches
+
+Existing analyses move into passes on the level they need. The missing ones from the 2026-12-11 survey are
+placed where their facts first exist. "Gap" marks an analysis RFC-0150 does not yet state.
+
+| Analysis | Level | Status | Default when it fails | Notes and references |
+| --- | --- | --- | --- | --- |
+| Contract well-formedness, QoS agreement, fault-reaction agreement | L1 | exists (`qos_agreement`, `violation_agreement`) | error | |
+| Endpoint inventory join | L1 | exists (RFC-0150 §9.18) | error | |
+| Release classification (S1) | L2 | exists (`callback_record`) | unanalysable: lint | |
+| Chain well-formedness and necessary latency check (Σ D ≤ L) | L2 | partial | error | |
+| FTTI against declared latencies | L2 | exists in rlm and `ftti_budget` | error | |
+| Utilisation, necessary per core | L3 | partial (`levels` C+B ≤ D) | error | |
+| **Queue backlog against depth** | L2 | **gap** | lint, deny on safety | network calculus backlog bound from arrival curves against KEEP_LAST depth and RMW buffers; an overflow is a loss that must enter (m, K) |
+| Groups, exclusion, levels, ranks (S2, S4, S5) | L3 | exists | | |
+| Blocking from levels B(κ) | L3 | exists (`levels::blocking`) | | |
+| **Blocking from shared resources** | L3 | **gap** | error if a resource has protocol `None` | D13: every resource (RMW-internal mutexes such as the zenoh-pico session and Cyclone, exclusive groups, drivers) with its protocol and a blocking term per resource; today only the executor lock is assumed (P-lock) |
+| **Self-suspension** | L3 | **gap** (refusal only, `blocking_calls`) | lint, deny on safety | a callback that waits on a reply, a read or I/O; classic RTA is unsafe with suspension (Chen, Nelissen et al. 2019) |
+| Level order search (S5.R12, Audsley) | L3 | open (#6152) | | |
+| **Sensitivity and slack** | L4 | **gap** | note | how much each C can grow before a miss; most C are Declared, so this is the number a reviewer needs; standard output of industrial tools |
+| Realization outcomes per dimension (S6) | L4 | exists (`realization`) | refusal on safety | |
+| **Interrupt interference** | L4 | **gap** | unanalysable until stated | each interrupt source as a top-priority sporadic task with its C and rate; a network receive interrupt's rate follows the traffic, not our releases |
+| **Tick granularity** | L4 | **gap** | (adds jitter) | a timer release is rounded to the tick: up to one tick of release jitter, added by the lowering |
+| **Cache-related preemption delay** | L4 | **gap** | (adds to C) | a per-preemption cost on cores with caches; zero on cache-less Cortex-M0/M3/M4 |
+| **Interference between cores** | L4 | **gap** | stated precondition | clusters (D14); shared bus, memory, DMA and cross-core locks (cross-core locks are D13 `MrsP` resources); AMC 20-193 and AC 20-193 require each channel identified and bounded or mitigated |
+| Response time (S7.R1 to S7.R5) | L4 | exists, unwired (`rta`) | miss: error on a hard deadline | |
+| S3/S7 fixed point | L4 | gap in wiring | | RFC-0150 §3.3 |
+| Hop delay and loss (S3, §6.7a) | L4 | exists (`transport_delay`, `can_bus`) | | |
+| **Clock offset between devices** | L4 | **gap** | stated precondition | cross-board data age and cross-board logical execution time assume a bounded offset; the bound is a board or network fact |
+| Chain latency, data age, reaction time (S7.R6, S7.R7) | L4 | not written | error on a stated latency | Casini et al. 2019; Teper et al. 2022 |
+| Miss and drop rules, (m, K) (S7.R8, S7.R9) | L4 | not written | error on a stated requirement | |
+| **Start-up and mode-change horizon** | L4, per mode (D16) | **gap** | note | discovery, session set-up and lifecycle transitions are transients the steady-state analysis does not cover; the guarantee states the time after which it holds |
+| **Fault detection plus reaction within FTTI, with realized latencies** | L4 | partial (`ftti_budget` uses declared latencies) | error | ISO 26262's FTTI with the realized monitor and reaction latencies |
+| Assurance plan (S8) | report | not written | | M8 |
+| Sizing, stack and memory | L5 | exists (sizing descriptor, stack floors) | error | |
+
+Two placements are deliberate. **RTA is at L4, not L3**: its input includes the tick, interrupts and the
+kernel overhead per release, which are realization facts (RFC-0150 S7's input already includes M6).
+**Queue backlog is at L2**: it needs only arrival curves and QoS depth, which are timing facts, so it reports
+the same for every target, and a user sees it before choosing a board.
+
+A missing fact is never zero (RFC-0150 P2). An interference source with no stated rate makes the verdicts that
+depend on it `Unanalysable`, which is a lint at its image's level, not a silent omission.
+
+### D9 — The target is a fact record
+
+L3 to L4 lowering reads one record per target, as rustc reads a target specification: the kernel's
+capabilities (the present `SchedCaps`), its tick and overhead per release, its interrupt sources with their C
+and rate or the rule that derives the rate, its caches and preemption cost, its cores and the hardware they
+share, and the clock synchronisation bound when the image spans devices. Each field is stated, measured or
+absent, with the evidence levels of RFC-0150 §6.7. The board descriptor and the port provide them; nothing in
+a pass hard-codes one.
+
+**Overheads are decomposed, not one number.** Today a board states one "kernel overhead per release". That
+cannot be checked against a measurement, and it hides which mechanism costs what. Following overhead-aware
+analysis (Brandenburg; LITMUS^RT with Feather-Trace), the record states each kernel overhead separately:
+
+| Term | Charged |
+| --- | --- |
+| release (timer or event to ready) | once per job |
+| scheduling decision | once per job, and once per preemption |
+| context switch | twice per preemption (out and back) |
+| tick handler | as a top-level interferer at the tick rate |
+| interrupt entry and exit | once per interrupt, beside the handler's own C |
+| inter-processor interrupt | once per cross-core release |
+| cache-related preemption delay | once per preemption, on cores with caches |
+
+The response-time equation charges each term where it occurs. One number per release over-charges cheap releases
+and under-charges preemption-heavy ones.
+
+**Facts are measured by an in-tree suite, on the board.** Each term has a benchmark in an in-tree timing suite,
+the way RTEMS's validation tests measure its kernel. Running the suite on a board writes that board's timing
+profile, with the run's identity, the build and the load (Q5). A measured overhead holds only under the
+conditions it was measured in, so the profile records them, and a verdict that rests on a measured term names
+the run. RTEMS's qualification makes the same point: a pre-qualified kernel still needs its tests repeated on
+the project's own hardware.
+
+### D10 — Inspection and visualisation, in the views real-time engineers already use
+
+A bound nobody can read is not reviewed. Real-time engineers judge a system from a small set of standard
+views, the ones that tools such as SymTA/S, Inchron chronSUITE, Vector TA Tool Suite, Cheddar, MAST, SimSo,
+Percepio Tracealyzer and Trace Compass all show. The compiler produces each of them from its levels, so a
+reviewer sees the same picture whether the image targets Zephyr or ThreadX, and the picture always agrees
+with the verdicts, because it is drawn from the same pass results.
+
+**The views.** Each is a pass result rendered, not a separate computation:
+
+| View | What it shows | Familiar from | Drawn from |
+| --- | --- | --- | --- |
+| Response-time table | per callback: C (with evidence), T or Tmin, J, D, B, R, slack, the rule that gave R, its verdict | MAST, Cheddar, SymTA/S reports | RIR + `rta` |
+| Priority and level map | per core: levels, their kernel priorities and classes, the callbacks in each, the reserved bands | RFC-0079's address plan; OSEK/AUTOSAR priority tables | DIR + RIR |
+| Utilisation | per core and per level: U, the bound that applies, the headroom | every schedulability tool | DIR + RIR |
+| Worst-case timeline | per core, the critical-instant schedule of the busy period that gives each R: releases, preemptions, blocking, the job that misses | Cheddar and SimSo Gantt charts | `rta`, replayed into a schedule |
+| Chain waterfall | per cause-effect chain: each callback's R and each hop's [δmin, δmax], summed against the latency requirement, plus data age and reaction time | TA Tool Suite and chronSUITE event chains | chain passes (S7.R6, S7.R7) |
+| Arrival and service curves | per hop or queue: the arrival curve, the service curve, the delay and backlog bounds they give, and the queue's depth | network calculus tools (RTC Toolbox, DiscoDNC) | S3 + queue-backlog pass |
+| Sensitivity | per callback, the largest C that keeps every verdict; per core, the critical scaling factor (Lehoczky, Sha and Ding 1989) | SymTA/S sensitivity, breakdown utilisation | sensitivity pass |
+| Assurance plan | per requirement: its modes, mechanisms and evidence, or the finding | safety cases (ISO 26262, DO-178C) | S8 |
+
+**One timeline viewer for prediction and observation.** RFC-0142 already chose Perfetto for the executor's
+run-time trace (`nros trace convert`). The compiler writes its worst-case timeline in the same Perfetto
+`TrackEvent` form, with the same tracks (one per core, one per level, one per callback), so a predicted
+schedule and a recorded one open in the same viewer, side by side or as two tracks of one trace.
+
+**Comparison of bound and observation.** `nros rt compare <trace>` reads a converted trace and, per callback,
+puts the observed maximum response time beside the bound, the way Tracealyzer reports response-time
+statistics. Two outcomes matter:
+
+- an observation **above** a bound is a defect in a fact (a C too small, an interrupt not stated), reported
+  as an error that names the callback and the job, because the bound was not one;
+- the observed maxima are the measurements RFC-0078 records as evidence: comparison feeds the WCET profile,
+  with the run's identity, and never replaces a bound with an observation.
+
+**Counters, for when there is no trace.** A full trace is the best evidence and the most expensive. The
+executor also keeps, per callback, the statistics RTEMS's rate monotonic manager keeps per period: the job count,
+the missed-deadline count, and the minimum, maximum and mean of execution time and response time. They are a few
+words of static memory per callback, read over the existing monitor channel. `nros rt compare` accepts them in
+place of a trace. An observed maximum response above its bound is the same error with or without a trace, and
+the counters reach images that cannot afford tracing.
+
+**Formats.** Each view has a human form and a machine form:
+
+- **a self-contained HTML report** (`nros rt report`, one file with no network access, the tables and charts
+  above, and the diagnostics with their origins), for review and for attaching to a pull request;
+- **text** (`--emit`, D7), for diffs;
+- **JSON** with a versioned schema, for scripts and for the editor (D11);
+- **Perfetto** for timelines;
+- **Graphviz DOT** for the topic graph, the chain graph and the level graph;
+- **an AMALTHEA model** (Eclipse APP4MC), the open exchange format the automotive timing tools read, so a
+  team with SymTA/S, chronSUITE or TA Tool Suite can check our bounds with their own tool. Exported data is
+  the RIR's: tasks, runnables, priorities, activations, event chains and the target's cores;
+- **Cheddar and MAST models**, the two open schedulability analysers that TASTE integrates. They give an
+  independent check of our response times (the design evaluation uses it), and a model an academic reviewer
+  can open.
+
+**The verbs.** One family, `nros rt`, over the same driver (D6), never a second analysis:
+
+```
+nros rt report   [<image>] [--open]                 # the HTML report
+nros rt table    [<image>] [--core N] [--json]      # response-time table
+nros rt timeline [<image>] --callback <id> -o t.pftrace   # worst-case schedule as Perfetto
+nros rt chains   [<image>] [--chain <id>]           # chain waterfalls
+nros rt curves   [<image>] --hop <id>               # arrival and service curves
+nros rt why      <callback|chain|code>              # the derivation behind one number or finding
+nros rt export   [<image>] --format amalthea|cheddar|mast|dot|json
+nros rt compare  [<image>] <trace.pftrace|counters>  # observed against bound
+```
+
+`nros rt why` is the inspection counterpart of `nros explain`: for one number it prints the terms that made
+it (every interfering callback with its count and C, the blocking callback, each hop stage), with each term's
+origin (D5), the way `rustc --explain` and a borrow checker's notes walk a user to the cause.
+
+### D11 — The editor sees the same diagnostics
+
+Every diagnostic has an origin in a file the user edits (D5), so the same stream can be served to an editor
+as language-server diagnostics on `system.toml` and on contract YAML, with hover showing the `nros rt why`
+text. This is the last step of the roadmap and needs incremental results (Q2); nothing before it depends on
+it.
+
+### D12 — The division between ros-launch-manifest, nano-ros and play_launch
+
+Three repositories compile the same contracts. ros-launch-manifest (rlm) is runtime- and platform-agnostic;
+nano-ros realizes a system on an RTOS; play_launch realizes it on Linux. The levels split along that line, so
+an analysis that needs no runtime is written once, and the two realizers differ only where their platforms
+do. The user ruled every point below on 2026-12-11, taking the recommendation in each case.
+
+| Piece | Owner | Notes |
+| --- | --- | --- |
+| L0 source, L1 System IR | rlm | as today |
+| L2 Timing IR | rlm, as a shared type | holds no executor and no kernel; each realizer lowers it into its own L3 |
+| Response-time arithmetic, chain composition, queue backlog | rlm `sched::rta` (play_launch's host-model design) | incubated in nano-ros first (below) |
+| `Diagnostic` and origins | rlm | the contract between levels; both realizers report contract findings |
+| Pass manager and driver | each realizer | cheap to own twice, costly to coordinate |
+| L3 Dispatch IR, L4 Realized IR | each realizer | nano-ros: static executor, levels, kernel servers, tick, interrupts. play_launch: threads, containers, `SCHED_FIFO`, fair server, PREEMPT_RT |
+| Target facts | a shared term list in rlm; each realizer's own record | the term list is what the arithmetic needs: interferers, blocking and jitter, each with its premise kind (stated, measured or absent). The record is where those facts come from: nano-ros's per-board timing profile (Q5), play_launch's host model |
+| Guarantee vocabulary | rlm's (`SourceKind`, `BudgetLevel`), extended | extended jointly with play_launch, so a bound reads the same everywhere; nano-ros's own evidence and outcome types map onto it |
+| View file formats | rlm | HTML report, Perfetto tracks, DOT and AMALTHEA writers over L2 and the results |
+| Platform-specific views and tracks | each realizer | added to the shared formats |
+| L5 artifacts | each realizer | |
+
+**Decisions, as ruled:**
+
+1. **Response-time arithmetic is incubated in nano-ros, then moved to rlm `sched::rta`.** nano-ros's
+   `rta.rs` is the only working copy today. It moves once the S3/S7 fixed point and its interface settle.
+   play_launch is told now, so it does not write a third copy.
+2. **Framework split.** `Diagnostic` and origins live in rlm; the pass manager and driver live in each
+   realizer.
+3. **Shared IR levels are L1 and L2.** L3 is where a static RTOS executor and Linux threads part ways.
+4. **Target facts:** a shared term list with premise kinds, and each realizer's own record.
+5. **Diagnostic codes carry a prefix per layer:** `RLM-` for shared passes, `NROS-` for RTOS, `PL-` for Linux.
+   A user sees which layer refused, and `explain` routes by the prefix.
+6. **The guarantee vocabulary is rlm's**, extended with nano-ros's classes and decided jointly with
+   play_launch (its host-model design leaves the same question open).
+7. **View formats are in rlm**; anything platform-specific stays with its realizer.
+8. **The nano-ros side is four crates:**
+   - `nros-rt-ir`: L3/L4 types and validators, the boundary that passes cannot reach around;
+   - `nros-rt-passes`: RTOS passes and platform terms;
+   - `nros-rt-driver`: `compile()`, lint levels, `--emit`;
+   - `nros-rt-views`: the `nros rt` verbs, kept out of the CLI's rebuild closure until a verb is used.
+9. **They live under `packages/tooling/`:** host-only analysis, std allowed. `packages/core` is moving to
+   no-std, and the CLI and the proc macro depend on these crates from there.
+10. **Cross-repo changes land through a path override while in development, then a tag bump**, on the same
+    ticket. Copying now and deduplicating later is how the two scheduling derivations drifted (rlm's
+    `derive` crate exists to undo that).
+11. **The shared pieces are designed jointly:** one short design note in rlm covering points 1 to 7, signed
+    off by both realizers before any code moves.
+
+**The joint note** is on ros-launch-manifest main as
+[the shared timing analysis note](https://github.com/NEWSLabNTU/ros-launch-manifest/blob/d161f96/docs/design/shared-timing-analysis.md).
+It was proposed on 2026-12-11 and revised after the play_launch session's review the same day. The user signed
+it off for nano-ros (at 6f6bce1); play_launch's sign-off is with its user. It settles:
+
+- **Alignment with play_launch's host-model and response-time design** (its §5.7): pure arithmetic in rlm
+  `sched::rta`, the Linux terms and task-set builder in play_launch, nano-ros's RTOS terms and builder as the
+  counterpart.
+- **`PosixHost` stays in play_launch.** Only the derived terms, with their premises, reach the model, and a
+  platform file states typed terms, not a record.
+- **The shared `Diagnostic` is rlm's existing `check::Diagnostic`.** Codes are prefixed `RLM-`, `NROS-` and
+  `PL-`, and they arrive through rlm's three-stage rename with the kebab-case id canonical.
+- **A gap is a premise of kind `Absent`** on a bound, rejected by default; there is no new budget level.
+- **Two disciplines inside a level:** `RankOrder` (ours) and `Unordered` (an rclcpp single-threaded executor).
+- **Sign-off.** Each realizer's maintainer reviews, and a sign-off counts only once the user approves it in
+  that realizer's session.
+
+D13 and D14 add shared resources and scheduler clusters to the arithmetic. They need an addendum to the note,
+reviewed and signed off the same way, before `sched::rta` moves.
+
+### D13 — Shared resources, each with a named protocol
+
+A callback's blocking has more causes than its level. Today the design knows two, and treats them apart:
+
+- the level's worker (one started, less urgent member: preemption thresholds);
+- the executor lock (assumed held per callback: P-lock).
+
+Locks inside the RMW libraries (#6303), the Option A ceiling for exclusive groups (RFC-0150 §9.16), and any
+resource shared across cores have no place to go.
+
+DIR therefore holds **resources**. A resource is anything two callbacks cannot use at once: a mutually exclusive
+group, an RMW session or buffer mutex, a driver, a shared data structure. Each resource records:
+
+- the callbacks that take it, with the longest time each holds it;
+- the cores those callbacks run on;
+- its **protocol**, one of:
+
+| Protocol | Where it applies | Blocking it gives |
+| --- | --- | --- |
+| `SameLevel` | every user is on one level of one core (today's S2.R12) | none beyond the level's own |
+| `Ceiling` (stack resource policy, Baker 1991) | users on several levels of one core (Option A) | at most one critical section of a less urgent user whose ceiling is at or above the level |
+| `MrsP` (Burns and Wellings 2013) | users on several cores | spin bounded by the number of contending cores times the section, charged as extra C; preserves single-core RTA |
+| `Inheritance` | a third-party lock we cannot change (an RMW mutex using priority inheritance) | the chain of nested sections, or unanalysable when nesting is unbounded |
+| `None` | a lock with no protocol | **no bound**: the verdicts that depend on it are unanalysable, an error on a safety image |
+
+The blocking pass computes one term per resource with that protocol's analysis. The DIR validator checks that
+each protocol's premise holds: `SameLevel` users really share a level, and a `Ceiling` resource stays on one core.
+
+RTEMS implements several of these in the kernel. MrsP gives each lock a ceiling per scheduler instance and lets a
+waiting task do the lock holder's work; MPCP, DPCP and FMLP variants were added for comparison (Shi, Chen et
+al. 2021). It is the reference implementation to check our arithmetic against. Our kernels mostly do not offer
+these protocols, so a protocol other than `SameLevel` and `Inheritance` is implemented by the executor
+(Option A's system ceiling), and is adopted only when a worked example needs it (Q7).
+
+### D14 — Scheduler clusters
+
+A **cluster** is a set of cores scheduled by one scheduler instance with one policy, as in RTEMS's clustered
+scheduling, where each cluster has exactly one scheduler instance. DIR places every level in exactly one cluster.
+
+- **Partitioned** scheduling, today's only form, is clusters of one core. Its analysis is the per-core RTA.
+- **A cluster of several cores** is analysed only where a sound analysis exists for its policy (global fixed
+  priority with a known interference bound). Otherwise its verdicts are unanalysable, with the cluster named.
+  They are never silently treated as partitioned.
+- **A resource used from two clusters** needs a cross-cluster protocol (`MrsP`), or it has no bound.
+
+The target fact record states which cluster shapes the kernel can realize: Zephyr's CPU masks, FreeRTOS SMP's
+core affinity, or none. L3-to-L4 lowering refuses a cluster the kernel cannot pin. This replaces "one core per
+call" in the joint note with a structure that also covers the multicore boards (#6307) and RFC-0150 S2.R13.
+
+### D15 — The analysable profile
+
+Every analysis rests on premises: the dispatch is the one modelled, a lock is held for one callback, nothing
+blocks inside a callback, nothing is created after start. Today these are sentences in module docs (P-group,
+P-lock) or scattered refusals (`blocking_calls`).
+
+Ada's Ravenscar profile solves the same problem for tasking. It is a named subset chosen so that analysis applies
+(FIFO within priorities, ceiling locking, no dynamic tasks), enforced by the compiler through a set of declared
+restrictions.
+
+The analysable profile is that, as a lint group, `nros::analysable`:
+
+| Restriction | Premise it protects |
+| --- | --- |
+| no mutually exclusive group split across levels without a protocol | P-group (D13) |
+| the executor lock held per callback, never per pass | P-lock |
+| no multi-threaded executor in an analysed image | the dispatch model |
+| no blocking call inside a callback, unless it is a declared suspension (#6302) | no hidden self-suspension |
+| no entity, timer or subscription created after start | a finite, declared task set |
+| no resource with protocol `None` | bounded blocking (D13) |
+| every interrupt source stated (#6301) | complete interference |
+
+A safety image denies the group. Other images warn (Q8). The diagnostic names the restriction broken and the
+analysis it invalidates, instead of a bare "unanalysable".
+
+### D16 — Modes
+
+The steady-state analysis holds for one configuration of the system. Real systems have modes: lifecycle states,
+the fallback levels of a hazard's sequence (rlm's fallback-level derivation), and a degraded mode after a fault.
+ESA's TASTE generates one schedulability model per modal configuration and checks each.
+
+Here an image's modes are listed in L1. L2 is lowered once per mode, with the callbacks active in that mode, and
+L3/L4 per mode on the same target, so each mode has its own verdicts. Each transition has a pass of its own: the
+mode-change horizon. During the switch, old-mode work still in flight interferes with new-mode work. The pass
+bounds the time after which the new mode's steady-state verdicts hold (the start-up horizon is the transition
+from boot; #6309).
+
+A verdict is reported per mode, and a requirement holds for an image only if it holds in every mode that
+requirement applies to.
+
+### D17 — Rules are specification items with generated validation tests
+
+A rule (an RFC-0150 S-rule, a pass in D8, a restriction in D15) is a **specification item** with:
+- an id;
+- its statement;
+- the diagnostic code it can raise;
+- a **validation test** that exercises it.
+
+That test is a minimal system for which the rule must fire, and one for which it must not. The traceability
+table (rule, code, test, RFC section) is generated, never written by hand.
+
+This follows RTEMS's qualification for ESA. Its specification is a set of items with validation tests generated
+from them, over 50,000 atomic requirements, and an item with no test, or a test with no item, is a finding.
+
+For us it does two things:
+- `nros code show <code>` can show the rule's minimal example;
+- a missing test is caught by a gate, not by a reviewer.
+
+It also gives the assurance plan (S8) its evidence trail: each verdict names the rules it used, and each rule
+names its test.
+
+## Relationship to other RFCs
+
+- **RFC-0150** keeps the rules: what each step computes and why it is sound. This RFC is the structure that
+  runs them. Where the two describe one artifact, RFC-0150 owns its meaning and this RFC owns its type, its
+  level and its validator. The gaps in D8 become RFC-0150 rules, added there with their soundness argument.
+- **RFC-0129** owns diagnostic codes, `nros explain` and the location of a refusal. This RFC amends it with
+  lint levels (D4), with origins for derived nodes (D5), and by extending the located surface from
+  `system.toml` to contracts.
+- **RFC-0050** owns the SystemModel, which is L1.
+- **RFC-0142** owns the run-time trace and its Perfetto format; D10's predicted timeline uses the same tracks
+  so the two compare in one viewer, and `nros rt compare` reads its converted traces.
+- **RFC-0078** owns execution-time evidence; observations from `nros rt compare` feed it and never replace a
+  bound.
+- **RFC-0150's Options A and C** become instances of D13 (a `Ceiling` resource) and D16 (a high-criticality
+  mode); their triggers stay as RFC-0150 states them.
+- **RFC-0032** and **RFC-0068** own the code generators, which consume L5's inputs and are unchanged.
+
+## Roadmap
+
+Six milestones, each usable on its own. The work items are sub-issues of the tracking issue (#6300); the
+missing analyses are #6301 to #6311.
+
+| Milestone | Delivers | Acceptance |
+| --- | --- | --- |
+| **M0 — Ruling** | the direction (approved 2026-12-11) and the answers to Q1 to Q6 | recorded in this RFC |
+| **M1 — One driver, one voice** | the driver (D6); coded diagnostics with lint levels (D4); origins for `system.toml` and key paths for contracts (D5) | the three roads only render; one finding is a warning on a plain image and an error on a safety image; no uncoded refusal reaches a user |
+| **M2 — Readable levels** | TIR, DIR and RIR as types with validators (D1, D2), with resources (D13) and clusters (D14) in DIR; `--emit` (D7); the analysable profile as a lint group (D15); the response-time table, priority map and utilisation views in text, JSON and the first HTML report (D10) | the views exist for every in-tree image, and two builds of one image diff cleanly |
+| **M3 — Passes, and RTA in the build** | the derivation split into lowerings and passes (D3); `rta` and the S3/S7 fixed point running on RIR; the target fact record with decomposed overheads and the in-tree timing suite (D9); the executor's per-callback counters (D10); `nros rt why`; the worst-case timeline in Perfetto | every in-tree image has a verdict per callback; the timeline opens in Perfetto beside an RFC-0142 trace |
+| **M4 — The unsafe gaps closed** | interrupts (#6301), self-suspension (#6302), RMW locks as D13 resources (#6303), queue backlog (#6304), with the arrival-curve view | each pass has its RFC-0150 rule, a regression test that fails without it, and its diagnostic |
+| **M5 — Chains and loss** | S7.R6 to S7.R9: chain latency, data age, reaction time and (m, K); the chain waterfall; `nros rt compare` against traces | an end-to-end requirement in an in-tree contract is met or refused with its terms; an observation above a bound is an error |
+| **M6 — The rest, and the ecosystem** | tick (#6305), CRPD (#6306), core interference and multi-core clusters (#6307, D14), clock offset (#6308), start-up and mode horizons with per-mode analysis (#6309, D16), sensitivity (#6310), FTTI with realized latencies (#6311); the sensitivity view; AMALTHEA, Cheddar, MAST and DOT export; the specification items and generated traceability (D17); the editor (D11) | every row of D8 is a pass or says why not; an exported AMALTHEA model loads in APP4MC |
+
+M1 and M2 change no verdict and can start as soon as M0 is ruled. M4 is the milestone that makes a `Meets`
+trustworthy on a networked board. The views arrive with the passes they show, not afterwards, so every
+analysis is reviewable from the day it lands.
+
+## Migration
+
+No big-bang. The derivation keeps working at every step:
+
+1. The driver (D6) wraps the present `derive` call, so the three roads call one function and render one
+   result. Behaviour is unchanged, and a later change to severity happens in one place.
+2. The diagnostics move to `Diagnostic` with codes, one family at a time (refusals, degradations, agreement
+   errors), with lint levels (D4).
+3. The levels become explicit types with validators, by wrapping RFC-0150's existing artifacts, and `--emit`
+   (D7) comes with them.
+4. The monolithic derivation is split into lowerings and passes, one step of RFC-0150 at a time, each move
+   checked by the existing tests producing the same artifacts.
+5. Each analysis in D8 marked as a gap is added as a pass, with its RFC-0150 rule, its tests and its
+   diagnostic.
+
+## Design rationale: each choice against its alternatives
+
+Each entry gives the choice, the alternatives it was weighed against, the argument, and the cost accepted. The
+entries follow the D-sections. RFC-0150 section 9 argues the scheduling model itself (path ranking, groups,
+preemption thresholds); these entries argue how the compiler is organised around it.
+
+### R1 — A compiler with explicit levels (D1)
+
+**Alternatives.**
+- (a) Keep one derivation function and factor helpers out of it.
+- (b) A rule engine (Datalog, or an SMT model) over one flat fact base.
+- (c) Export the system to an existing analyser (Cheddar, MAST, SymTA/S) and read back its verdicts.
+
+**Argument.**
+- *Against (a).* Helpers do not stop a new analysis reaching into the middle of the derivation and depending on
+  its order. That is the present state: about 1,900 lines whose order is the design. Levels give a pass a typed
+  input it cannot see past.
+- *Against (b).* A rule engine is good at agreement checks (L1), but response-time analysis is a fixed point
+  over arithmetic, and network calculus is min-plus algebra. Neither is natural in Datalog. An SMT encoding of
+  RTA exists in research but gives no `nros rt why` an engineer can read.
+- *Against (c).* An external analyser cannot see our facts: the executor's levels, the cooperative server's
+  carried-in job, the RMW's components. It cannot produce our diagnostics with origins, and it would put a
+  non-Rust tool in the build. We keep (c) as an **export** for independent checking (D10), not as the
+  analysis.
+
+**Cost accepted.** The lowerings are code we own and must keep correct. That is why each level has a validator
+(D2).
+
+### R2 — Five levels, split at timing, dispatch and realization (D1)
+
+**Alternatives.**
+- (a) Three levels: model, schedule, artifacts.
+- (b) One level per RFC-0150 step (eight).
+
+**Argument.**
+- The split points are where a new kind of fact enters: timing semantics, then the dispatch decision, then the
+  target. Each is also where an analysis first becomes possible: queue backlog at L2, blocking at L3, RTA at L4.
+- *Against (a):* a merged "schedule" level makes the target-independent checks wait for a target, and that loses
+  the property that L2 findings are the same for every board.
+- *Against (b):* several steps add no new kind of fact (S4 and S5 both decide dispatch). A level per step would
+  give passes eight types to choose from and no rule for which.
+- The split also matches the repository boundary (D12): L2 is the last runtime-free level, so it is the last
+  shared one.
+
+**Cost accepted.** Two analyses straddle a boundary. RTA reads DIR's levels and RIR's overheads, so it sits at
+the lower level and reads the upper one through RIR.
+
+### R3 — Passes read; only lowerings write (D3)
+
+**Alternatives.**
+- (a) LLVM-style transform passes that rewrite the IR.
+- (b) Analyses embedded in the lowerings.
+
+**Argument.** A pass that mutates the IR makes every later pass depend on its side effects and on the order of
+execution, which is the coupling the design exists to remove. Analyses embedded in lowerings (b) cannot run
+when lowering stops, so a user would see one error per build. Read-only passes over an immutable level can
+all run, in any order their `needs` allow, and a new one is one file.
+
+**Cost accepted.** A transformation that is genuinely needed, such as merging bands, must be a lowering decision,
+not a pass. That is right: it changes what the image is.
+
+### R4 — Errors stop lowering, not analysis (D3)
+
+**Alternatives.**
+- (a) Stop at the first error.
+- (b) Continue lowering through errors.
+
+**Argument.** (a) gives one finding per build, which turns a review into many rebuilds. (b) builds levels from
+inputs known to be wrong, so the findings below an error are artefacts of the error. rustc chose the middle
+course for the same reasons: every check at a level runs, and lowering stops at the first level with an error.
+
+**Cost accepted.** An error at L2 hides L4 findings until it is fixed. They could not be trusted anyway.
+
+### R5 — Severity is a lint level (D4)
+
+**Alternatives.**
+- (a) Each pass chooses (today).
+- (b) One global strict flag.
+- (c) Every finding an error.
+
+**Argument.**
+- (a) is how "would refuse this build" happened: the same fact had different severities on different roads.
+- (b) cannot express "unanalysable is acceptable on this demo, but a missed hard deadline never is".
+- (c) makes every demo unbuildable until every fact is stated, which pushes users to delete contracts rather
+  than state them.
+
+Lint levels with a profile-driven default are rustc's and Cargo's answer, already understood by our users.
+Hard errors stay outside the lint system, so no table can lower a soundness error.
+
+**Cost accepted.** A user can `allow` a lint and ship an unanalysed image. The integrity profile is what
+forbids it where it matters, and a safety image's lint table is reported in its assurance plan.
+
+### R6 — Origins as key paths, resolved when printed (D5)
+
+**Alternatives.**
+- (a) Byte spans carried in every IR node.
+- (b) No locations: identifiers only (today).
+
+**Argument.** Spans would need every parser and every serde structure to carry them. The SystemModel crosses a
+process boundary (the resolver), and spans in it would bind the model format to file offsets. Key paths are
+already what our files are addressed by, and RFC-0129 D7 resolves them to lines on the error path only. (b) is
+the present complaint.
+
+**Cost accepted.** A key path can name a line the user did not write, such as a launch-file substitution. The
+note chain shows the step that produced it.
+
+### R7 — One driver for every road (D6)
+
+**Alternatives.** (a) Each road calls the passes it needs (today: three call sites).
+
+**Argument.** Making one refusal stop the build took the same change in three places (#6264). A road that
+calls passes itself can skip one, and nothing tells it that it has.
+
+**Cost accepted.** The proc macro, the CLI and CMake all wait for the whole compilation. It takes milliseconds.
+
+### R8 — Readable text emission, versioned JSON beside it (D7, D10)
+
+**Alternatives.**
+- (a) JSON only.
+- (b) No emission: views only.
+
+**Argument.** A reviewer reads diffs, and JSON diffs poorly. Tools need a schema, and text has none. Each
+format serves one reader. (b) leaves the levels as invisible as they are today.
+
+**Cost accepted.** Two formats to keep. The text is declared unstable across releases, so it is the cheaper of
+the two.
+
+### R9 — Response-time analysis at L4 (D8)
+
+**Alternatives.** At L3, with platform terms added afterwards.
+
+**Argument.** The tick, interrupts and the decomposed overheads (D9) enter inside the fixed point; they are not
+additions to its result. An RTA at L3 would be a different, optimistic number that no one should read.
+
+**Cost accepted.** A target is needed before any response time exists. L2's checks are the early answer.
+
+### R10 — Target facts as a measured, versioned record (D9, Q5)
+
+**Alternatives.**
+- (a) Extend the board descriptor.
+- (b) One overhead number per board (today).
+- (c) Hard-coded per-kernel defaults.
+
+**Argument.**
+- A board descriptor states what the hardware is. Timing facts are what was measured on it, under a load, with
+  a build, and they change when the kernel or the configuration changes. RFC-0078 already keys execution times
+  on a named profile, and these facts belong beside them.
+- (b) cannot be checked against a measurement or attributed to a mechanism (D9).
+- (c) is a fact nobody measured, presented as one somebody did. A default that is wrong for the board is worse
+  than an absent fact, which is at least reported.
+
+**Cost accepted.** A board without a profile has unanalysable verdicts until the timing suite runs on it.
+
+### R11 — Views are rendered pass results, not a viewer's own analysis (D10)
+
+**Alternatives.** (a) A visualisation tool that recomputes what it shows.
+
+**Argument.** A second computation is a second answer, and the two will disagree. A view drawn from the pass
+results cannot. Perfetto is reused for the predicted timeline because RFC-0142 already uses it for the recorded
+one, so prediction and observation compare in one viewer.
+
+**Cost accepted.** A view can only show what a pass computed. A pass is added first.
+
+### R12 — Shared resources with named protocols (D13)
+
+**Alternatives.**
+- (a) Keep the group-on-one-level rule as the only mechanism and treat every lock as P-lock.
+- (b) Priority inheritance everywhere.
+- (c) Forbid locks in callbacks.
+
+**Argument.**
+- (a) has no answer for RMW locks taken at several levels (#6303), or for a resource shared across cores.
+  Those are present today, and unmodelled.
+- (b) bounds blocking only for unnested sections and still lets chains of blocking form. Its analysis is
+  weaker than a ceiling's on one core, and on several cores it does not preserve single-core RTA, which MrsP
+  was designed to do.
+- (c) is unenforceable for third-party libraries, which take locks we did not write.
+
+Naming the protocol per resource lets each get the strongest analysis it qualifies for, and makes `None` a
+visible finding.
+
+**Cost accepted.** A `Ceiling` or `MrsP` resource needs executor support that our kernels do not provide. It is
+built only when a worked example needs it (Q7).
+
+### R13 — Scheduler clusters (D14)
+
+**Alternatives.**
+- (a) Partitioned only (today).
+- (b) Global scheduling across all cores.
+
+**Argument.** Clusters contain both alternatives: partitioned is clusters of one core, and global is one
+cluster of all of them. The choice per image is then a configuration, not a redesign. (a) cannot describe the
+multicore boards already in tree. (b) has weaker analyses, and our executor's levels are per-core workers.
+
+**Cost accepted.** Clusters larger than one core are unanalysable until a sound analysis for their policy is
+added, and they say so.
+
+### R14 — The analysable profile as a lint group (D15)
+
+**Alternatives.**
+- (a) Premises as documentation (today).
+- (b) Hard refusals.
+- (c) A separate "safe" API surface.
+
+**Argument.**
+- (a) is how P-lock lived in a module doc until a review asked who checks it.
+- (b) blocks prototypes that do not need a bound.
+- (c) doubles the API, and Ravenscar shows a profile over one language works.
+
+A lint group gives one name to deny on safety images. A diagnostic can then say which premise broke, which is
+the "why unanalysable" users ask for.
+
+**Cost accepted.** Some restrictions are checked conservatively (a blocking call is detected by name), and can
+flag code that is in fact bounded. A declared suspension (#6302) is the way out.
+
+### R15 — Per-mode analysis with transitions (D16)
+
+**Alternatives.**
+- (a) Analyse the union of all modes as one task set.
+- (b) Steady state only (today).
+
+**Argument.** (a) is sound but charges every mode with every other mode's work. A degraded mode that sheds
+load gets no credit for shedding it, so the analysis refuses designs that are correct. (b) ignores the
+transient where faults actually happen. Per-mode analysis is what TASTE does, and it is what an FTTI argument
+needs: the reaction runs in the new mode.
+
+**Cost accepted.** Analysis time grows with the number of modes. The transition analysis is pessimistic until
+a protocol for mode changes (for example, a quiescent point) is stated.
+
+### R16 — Counters as well as traces (D10)
+
+**Alternatives.** (a) Traces only.
+
+**Argument.** A trace needs a buffer and a host to drain it. Many target images have neither in deployment.
+RTEMS's rate monotonic manager shows that a handful of counters per periodic task is enough to report misses
+and observed extremes, and costs almost nothing.
+
+**Cost accepted.** Counters give extremes, not the schedule that produced them. A miss found by a counter is
+diagnosed with a trace.
+
+### R17 — Specification items with generated tests (D17)
+
+**Alternatives.**
+- (a) Tests written by hand beside the code.
+- (b) Prose rules in the RFC only.
+
+**Argument.** (a) gives no way to see that a rule has no test, and no way to show a qualification reviewer the
+mapping. (b) is RFC-0150 today: precise, but nothing ties a rule to evidence. RTEMS's qualification shows that
+generating tests from specification items scales to tens of thousands of requirements and makes the gaps
+mechanical to find.
+
+**Cost accepted.** A rule change edits a specification item as well as code. The gate makes that visible
+rather than optional.
+
+### R18 — A hand-written pass manager (D3, Q2)
+
+**Alternatives.** (a) A query system (`salsa`) with memoisation.
+
+**Argument.** The compilation takes milliseconds and has tens of passes. A query system's benefit is
+incremental reuse, which only an editor (D11) needs. Adopting it now would shape every pass around a framework
+before we know the passes.
+
+**Cost accepted.** If the editor arrives, the pass manager may be replaced. Passes are plain functions over a
+level, so the move is mechanical.
+
+### Where the argument is weakest
+
+- **Measured overheads are conditional.** An overhead measured under one load holds under that load
+  (Brandenburg's caveat for LITMUS^RT). The profile records the conditions, but nothing proves that the
+  deployment's load is no worse. This is a premise of every verdict that uses a measured term, and the
+  assurance plan states it.
+- **The level boundaries may leak.** RTA already reads two levels, and a future analysis may need a fact from
+  L3 at L2. If that recurs, the split points are wrong, and R2 should be revisited rather than worked around.
+- **Protocols our kernels lack.** D13's `Ceiling` and `MrsP` exist as kernel features on RTEMS, not on Zephyr or
+  FreeRTOS. Implementing them in the executor needs a proof that they compose with the level workers.
+- **The analysable profile can be too strict.** A restriction checked by name can refuse bounded code. The
+  escape (a declared suspension, a stated bound) must stay cheap, or users will `allow` the group instead.
+- **The evaluation has not run.** The skeleton, soundness and usability evaluations (tracked by #6344) exist to
+  test exactly these points before implementation starts.
+
+## Questions for the ruling
+
+- **Q1 — Where the compiler lives. Ruled 2026-12-11** (D12, points 8 and 9): four new crates under
+  `packages/tooling/`, `nros-rt-ir`, `nros-rt-passes`, `nros-rt-driver` and `nros-rt-views`, with
+  `nros-orchestration-ir` keeping the schema types until each analysis moves into `nros-rt-passes` or rlm.
+- **Q2 — Pass manager.** (a) Hand-written, as in D3. (b) A query system (`salsa`) from the start. Recommended:
+  (a), with (b) revisited only if an editor integration needs incremental results.
+- **Q3 — The default for an unanalysable callback on an image that supervises nothing.** (a) `warn`.
+  (b) `allow`. Recommended: (a). It is today's behaviour, and it keeps the gap visible.
+- **Q4 — Contract origins.** Propose to ros-launch-manifest that the resolved SystemModel keep each contract
+  entry's file and key path. Recommended: yes. Without it, contract diagnostics carry key paths but no line.
+- **Q5 — The target fact record.** (a) Extend the board descriptor (`nros-board.toml`) with the interrupt,
+  cache, core-sharing and clock facts. (b) A separate per-board timing profile beside the WCET profile.
+  Recommended: (b). These facts are measured and versioned like execution times, and RFC-0078 already keys
+  measurements on a named profile.
+- **Q6 — The visualisation surface.** (a) Static files only: the HTML report, Perfetto, DOT, AMALTHEA, JSON.
+  (b) Also a local interactive viewer (`nros rt serve`). Recommended: (a). Every view is a file a reviewer can
+  attach to a pull request, Perfetto already gives an interactive timeline, and a server is one more thing to
+  keep working; (b) can follow if the HTML report proves too static.
+- **Q7 — Which resource protocols the executor implements, and when** (D13). (a) Model all five now and implement
+  `Ceiling` and `MrsP` in the executor only when a worked example needs one. (b) Implement `Ceiling` (Option A)
+  now. Recommended: (a). `SameLevel` and `Inheritance` cover today's images, and `None` makes the rest visible.
+  An executor protocol needs a composition proof, worth paying for only against a real miss.
+- **Q8 — The default level of the analysable profile** (D15). (a) `deny` on safety images, `warn` elsewhere.
+  (b) `deny` everywhere. Recommended: (a). It matches Q3, and a prototype should build.
+
+## Design background
+
+- rustc's levels, query system and MIR validation: the rustc dev guide, "Overview of the compiler" and "MIR".
+- The ROS 2 timing analyses the chain rules must agree with: Casini et al., ECRTS 2019 (response time of
+  processing chains); Teper et al., RTSS 2022 (reaction time and data age); the multi-threaded executor
+  analysis, arXiv 2408.08440; and the survey by Casini, Chen, Li et al., arXiv 2601.10722.
+- Self-suspension: Chen, Nelissen et al., "Many Suspensions, Many Problems", Real-Time Systems 55(1), 2019.
+- The views: Cheddar (Singhoff et al.), MAST (Harbour et al.), SimSo (Chéramy et al.), SymTA/S, Inchron
+  chronSUITE, Vector TA Tool Suite, Percepio Tracealyzer, Eclipse Trace Compass; network calculus tools RTC
+  Toolbox and DiscoDNC; Eclipse APP4MC and its AMALTHEA model; the critical scaling factor, Lehoczky, Sha and
+  Ding 1989.
+- RTEMS: MrsP (Burns and Wellings, "A Schedulability Compatible Multiprocessor Resource Sharing Protocol",
+  ECRTS 2013) and its RTEMS implementation; Shi, Chen et al., "Supporting Multiprocessor Resource
+  Synchronization Protocols in RTEMS", arXiv 2104.06366; clustered scheduling and the rate monotonic manager
+  (RTEMS Classic API Guide); the RTEMS SMP qualification data package for ESA (rtems-qual.io.esa.int).
+- ESA's TASTE toolchain: AADL models, Ocarina code generation for RTEMS, and Cheddar and MAST schedulability
+  analysis per modal configuration.
+- The Ravenscar profile: ISO/IEC TR 24718, "Guide for the use of the Ada Ravenscar Profile in high integrity
+  systems".
+- Overhead-aware analysis: B. Brandenburg, "Scheduling and Locking in Multiprocessor Real-Time Operating
+  Systems", PhD thesis, UNC 2011; LITMUS^RT and Feather-Trace; a survey of multiprocessor real-time locking
+  protocols, arXiv 1909.09600.
+- The stack resource policy: Baker, Real-Time Systems 3(1), 1991.
+- Interference between cores: EASA AMC 20-193 and FAA AC 20-193 (January 2024), which replaced CAST-32A.
+- Freedom from interference in time, and timing monitoring: ISO 26262; AUTOSAR Classic Platform, "Overview of
+  Functional Safety Measures" (R24-11).
+
+## Changelog
+
+- 2026-12-11: drafted, from the user's direction of the same day. The user approved the direction the same day.
+- 2026-12-11: folded in the related work around RTEMS (D13 resources with protocols, D14 clusters, D15 the
+  analysable profile, D16 modes, D17 specification items; decomposed and measured overheads in D9; counters and
+  Cheddar/MAST export in D10; one model for analysis and code in D6), added "Design rationale" with each choice
+  against its alternatives, and Q7 and Q8, on the user's direction. D4 now names rlm's `check::Diagnostic` as
+  the shared type, and D12 records the joint note's current state.
+- 2026-12-11: added D12, the division between ros-launch-manifest, nano-ros and play_launch; the user ruled
+  all eleven of its points as recommended, which also settles Q1.
+- 2026-12-11: added D10 (inspection and visualisation in the views real-time engineers use), D11 (editor),
+  the roadmap, and Q6, on the user's direction to fold such tools into the plan.
