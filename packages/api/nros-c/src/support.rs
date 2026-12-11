@@ -81,6 +81,9 @@ pub(crate) fn node_error_to_ret(err: nros_node::NodeError) -> rcl_ret_t {
         E::LifecycleNodeUnnamed => RCL_RET_INVALID_ARGUMENT,
         // A per-callback binding that would split a callback group.
         E::CallbackGroupSplit { .. } => RCL_RET_INVALID_ARGUMENT,
+        // The image contradicting its own declared inventory, like the two
+        // declared-QoS refusals above.
+        E::InventoryRefused { .. } => RCLC_RET_REJECTED,
     }
 }
 

@@ -477,13 +477,18 @@ pub(crate) unsafe fn publisher_init(
             core::str::from_utf8_unchecked(&node_ref.namespace[..node_ref.namespace_len]);
 
         // Build TopicInfo from the RESOLVED name — see the resolution above.
+        // `runtime_default` is given only by the runtime's own `/rosout`
+        // writer (`rclc_rosout_publisher_init`), whatever profile the caller
+        // passed: the declared endpoint inventory exempts it, and the
+        // metadata recorder is told.
         let topic_info = TopicInfo::new(_resolved_topic.as_str(), type_str, type_hash_str)
             .with_domain(domain_id)
             .with_node_name(node_name_str)
             .with_namespace(namespace_str)
             // The name as written, for a recording backend; the wire name is
             // the resolved one.
-            .with_source_name(topic_str);
+            .with_source_name(topic_str)
+            .with_runtime_created(runtime_default.is_some());
 
         // Issue 2920 -- the runtime's own profile is fitted to the backend
         // before anything a person wrote (overrides, the contract) is folded
@@ -524,10 +529,20 @@ pub(crate) unsafe fn publisher_init(
             // `honour_publisher` has logged the declaration it refused.
             Err(e) => return crate::support::node_error_to_ret(e),
         };
+        // The declared endpoint inventory: a publisher its node's contract
+        // does not allow is refused (and logged) before it exists.
+        let claim = match nros_node::declared_inventory::admit(
+            nros_node::declared_inventory::InventoryKind::Publisher,
+            &topic_info,
+        ) {
+            Ok(c) => c,
+            Err(e) => return crate::support::node_error_to_ret(e),
+        };
 
         // Create publisher — write handle directly into inline opaque storage
         match session.create_publisher(&topic_info, _qos_settings) {
             Ok(pub_handle) => {
+                claim.keep();
                 core::ptr::write(
                     publisher._opaque.as_mut_ptr() as *mut nros::internals::RmwPublisher,
                     pub_handle,

@@ -228,11 +228,12 @@ declared-qos-registration:
            echo "--- cargo said ---" >&2; echo "$_dqr_without" >&2; exit 1 ;; \
     esac
     # The endpoint INVENTORY: complete ONLY where the descriptor states one.
-    # Its three declared-image tests exist on the descriptor step alone; the
+    # Its four declared-image tests exist on the descriptor step alone (the
+    # fourth holds a registration to the generated table); the
     # depth-only variable must never make the table complete, and neither must
     # nothing at all. Same three target dirs, so these reuse the builds above.
     _inv_filter="declared_inventory::tests::declared_image"
-    for _inv_step in "env:0" "descriptor:3" "none:0"; do
+    for _inv_step in "env:0" "descriptor:4" "none:0"; do
         _inv_dir="${_inv_step%%:*}"; _inv_want="${_inv_step##*:}"
         echo "  - endpoint inventory, $_inv_dir: expect $_inv_want declared-image test(s)"
         _inv_rc=0

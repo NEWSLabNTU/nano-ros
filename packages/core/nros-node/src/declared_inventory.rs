@@ -16,10 +16,36 @@
 //! states an inventory. A table that is not complete says nothing about which endpoints may exist,
 //! so a reader must not treat a registration missing from it as undeclared.
 //!
-//! Nothing at run time reads this yet: the registrations are still checked
-//! by [`crate::declared_qos`] alone.
+//! # Held at run time: publishers and subscriptions
+//!
+//! When the inventory is complete, every publisher and subscription the
+//! APPLICATION registers is held to it ([`admit`]), and each executor's first
+//! spin checks that its nodes' `init` rows were all created ([`seal`]):
+//!
+//!   * a registration no row of its node declares (node, kind, type and
+//!     resolved topic) is refused;
+//!   * so is an `init` row's registration after its node's executor has
+//!     spun once, one past a row's `count`, and a member of a choice group
+//!     whose `select` other members are already created;
+//!   * the first spin fails when an `init` row has fewer registrations than
+//!     its `count`.
+//!
+//! An endpoint the RUNTIME creates for itself (parameter services,
+//! `/parameter_events`, `/rosout`, the `/clock` subscription, lifecycle and
+//! action endpoints) is never held to it and never counted. That is decided
+//! by who created it (`TopicInfo::runtime_created`), never by its name: an
+//! application publisher on `/rosout` is held like any other.
+//!
+//! The QoS a row states is compared by [`crate::declared_qos`], not here.
+//!
+//! Registrations are counted, not live instances: destroying an endpoint
+//! does not give its count back.
 
-use nros_rmw::{QoSDurabilityPolicy, QoSHistoryPolicy, QoSLivelinessPolicy, QoSReliabilityPolicy};
+use crate::executor::NodeError;
+use nros_rmw::{
+    QoSDurabilityPolicy, QoSHistoryPolicy, QoSLivelinessPolicy, QoSReliabilityPolicy, TopicInfo,
+};
+use portable_atomic::{AtomicU32, Ordering};
 
 /// The kind of endpoint an inventory row declares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +135,377 @@ pub fn declared_inventory() -> Option<&'static [InventoryEntry]> {
     }
 }
 
+// ============================================================================
+// Run time: holding registrations to the inventory
+// ============================================================================
+
+/// One registration counter per inventory row: the low 31 bits count the
+/// registrations of that row, and [`SEALED`] says the row's node has had its
+/// first spin.
+///
+/// A fixed array sized by the generated row count, so it is static storage
+/// with no allocation, zero bytes in an image without an inventory, and one
+/// word per row otherwise. Per ROW and process-wide rather than per executor:
+/// a C or C++ publisher is created on its node without any executor, and a
+/// node FQN names one node in the image, so the row is the one place both
+/// roads can count against.
+static COUNTS: [AtomicU32; DECLARED_INVENTORY_LEN] =
+    [const { AtomicU32::new(0) }; DECLARED_INVENTORY_LEN];
+
+/// The row's node has spun: an `init` row takes no more registrations.
+const SEALED: u32 = 1 << 31;
+
+/// The inventory and its counters this registration is held to, or `None`
+/// when the image states no inventory (then nothing is checked).
+#[cfg(not(test))]
+fn active() -> Option<(&'static [InventoryEntry], &'static [AtomicU32])> {
+    if complete() {
+        Some((DECLARED_INVENTORY, &COUNTS))
+    } else {
+        None
+    }
+}
+
+// A test injects its own table per thread, so executor tests can register
+// against an inventory without a descriptor build; with none injected the
+// generated static is read, exactly as in an image.
+#[cfg(test)]
+std::thread_local! {
+    static TEST_TABLE: core::cell::Cell<
+        Option<(&'static [InventoryEntry], &'static [AtomicU32])>,
+    > = const { core::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn active() -> Option<(&'static [InventoryEntry], &'static [AtomicU32])> {
+    TEST_TABLE.with(|t| t.get()).or_else(|| {
+        if complete() {
+            Some((DECLARED_INVENTORY, &COUNTS))
+        } else {
+            None
+        }
+    })
+}
+
+/// Hold this thread's registrations to `table` (fresh counters) until the
+/// returned guard drops. Tests only.
+#[cfg(test)]
+pub(crate) fn inject_for_test(table: &'static [InventoryEntry]) -> TestInventoryGuard {
+    let counts: &'static [AtomicU32] = std::boxed::Box::leak(
+        (0..table.len())
+            .map(|_| AtomicU32::new(0))
+            .collect::<std::vec::Vec<_>>()
+            .into_boxed_slice(),
+    );
+    TEST_TABLE.with(|t| t.set(Some((table, counts))));
+    TestInventoryGuard(())
+}
+
+/// Ends [`inject_for_test`]'s injection.
+#[cfg(test)]
+pub(crate) struct TestInventoryGuard(());
+
+#[cfg(test)]
+impl Drop for TestInventoryGuard {
+    fn drop(&mut self) {
+        TEST_TABLE.with(|t| t.set(None));
+    }
+}
+
+/// An inventory row, as a refusal names it: an index into the table, so a
+/// [`NodeError`] stays small. [`entry`](Self::entry) reads the row back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InventoryEntryRef(pub(crate) u16);
+
+impl InventoryEntryRef {
+    /// The row this names, in the table registrations are held to.
+    pub fn entry(self) -> Option<&'static InventoryEntry> {
+        active().and_then(|(t, _)| t.get(usize::from(self.0)))
+    }
+}
+
+/// Why a registration was refused, or a first spin failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InventoryRefusal {
+    /// No row of the registering node declares this kind, type and topic.
+    Undeclared(InventoryKind),
+    /// The row is `init` and its node's executor has already spun.
+    InitAfterFirstSpin,
+    /// The row's `count` registrations already exist.
+    CountExceeded,
+    /// The row is a member of a choice group whose `select` other members
+    /// already exist.
+    SelectExceeded,
+    /// At the first spin, the `init` row has fewer registrations than its
+    /// `count`.
+    InitMissing,
+}
+
+impl InventoryKind {
+    /// How a refusal spells this kind.
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            InventoryKind::Publisher => "publisher",
+            InventoryKind::Subscription => "subscription",
+            InventoryKind::ServiceServer => "service server",
+            InventoryKind::ServiceClient => "service client",
+            InventoryKind::ActionServer => "action server",
+            InventoryKind::ActionClient => "action client",
+        }
+    }
+}
+
+/// Render an inventory refusal, reading the row through the table.
+pub(crate) fn fmt_refusal(
+    f: &mut core::fmt::Formatter<'_>,
+    entry: Option<InventoryEntryRef>,
+    reason: InventoryRefusal,
+) -> core::fmt::Result {
+    let row = entry.and_then(InventoryEntryRef::entry);
+    match (reason, row) {
+        (InventoryRefusal::Undeclared(kind), _) => write!(
+            f,
+            "refused: this {} is not in its node's declared endpoint inventory (no row of \
+             that node declares its type and resolved topic); the log line above names it",
+            kind.spelling()
+        ),
+        (reason, Some(r)) => {
+            write!(
+                f,
+                "{} {} {} ({}) of node {}: ",
+                if matches!(reason, InventoryRefusal::InitMissing) {
+                    "first spin failed:"
+                } else {
+                    "refused:"
+                },
+                r.kind.spelling(),
+                r.topic,
+                r.type_name,
+                r.node
+            )?;
+            match (reason, r.one_of) {
+                (InventoryRefusal::InitAfterFirstSpin, _) => f.write_str(
+                    "it is declared to be created before the first spin, and its executor \
+                     has already spun",
+                ),
+                (InventoryRefusal::CountExceeded, _) => {
+                    write!(f, "the contract declares at most {} of it", r.count)
+                }
+                (InventoryRefusal::SelectExceeded, Some(g)) => write!(
+                    f,
+                    "choice group `{}` allows {} member(s), and that many already exist",
+                    g.group, g.select
+                ),
+                (InventoryRefusal::SelectExceeded, None) => {
+                    f.write_str("its choice group is already full")
+                }
+                (InventoryRefusal::InitMissing, _) => write!(
+                    f,
+                    "the contract declares {} created before the first spin, and fewer were",
+                    r.count
+                ),
+                (InventoryRefusal::Undeclared(_), _) => Ok(()),
+            }
+        }
+        (_, None) => f.write_str("refused by the declared endpoint inventory"),
+    }
+}
+
+/// Strip a node's namespace from the front of a resolved name, the way
+/// `nros_core::names::expand_name` would have joined it: a leading `/`
+/// guaranteed, a trailing `/` dropped, the root namespace contributing
+/// nothing. Compares in place, with no buffer.
+fn strip_namespace<'a>(resolved: &'a str, namespace: &str) -> Option<&'a str> {
+    let ns = namespace.trim_end_matches('/');
+    if ns.is_empty() {
+        return Some(resolved);
+    }
+    let rest = if ns.starts_with('/') {
+        resolved
+    } else {
+        resolved.strip_prefix('/')?
+    };
+    rest.strip_prefix(ns)
+}
+
+/// Is `fqn` the node `name` in `namespace`?
+pub(crate) fn node_is(fqn: &str, name: &str, namespace: &str) -> bool {
+    strip_namespace(fqn, namespace)
+        .and_then(|r| r.strip_prefix('/'))
+        .is_some_and(|r| r == name)
+}
+
+/// Does `source`, written by node `name` in `namespace`, resolve to
+/// `resolved`? The ROS 2 expansion rules (`nros_core::names::expand_name`),
+/// compared in place.
+fn topic_is(resolved: &str, source: &str, name: &str, namespace: &str) -> bool {
+    if source.starts_with('/') {
+        return resolved == source;
+    }
+    let Some(rest) = strip_namespace(resolved, namespace).and_then(|r| r.strip_prefix('/')) else {
+        return false;
+    };
+    match source.strip_prefix('~') {
+        Some(private) => {
+            let Some(after) = rest.strip_prefix(name) else {
+                return false;
+            };
+            let private = private.strip_prefix('/').unwrap_or(private);
+            if private.is_empty() {
+                after.is_empty()
+            } else {
+                after.strip_prefix('/') == Some(private)
+            }
+        }
+        None => rest == source,
+    }
+}
+
+/// A registration's place in the inventory: it gives the count back if the
+/// registration fails after [`admit`], and keeps it once [`keep`](Self::keep)
+/// says the endpoint exists.
+#[must_use = "a claim gives its count back when dropped; call `keep` once the endpoint exists"]
+pub struct InventoryClaim(Option<&'static AtomicU32>);
+
+impl InventoryClaim {
+    /// The endpoint exists: its registration stays counted.
+    pub fn keep(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for InventoryClaim {
+    fn drop(&mut self) {
+        if let Some(c) = self.0 {
+            c.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+}
+
+/// Hold one publisher or subscription registration to the declared
+/// inventory, before the endpoint is created.
+///
+/// `Ok` with nothing counted when the image states no inventory, and for an
+/// endpoint the runtime creates for itself (`topic.runtime_created`).
+/// Otherwise the registering node (`topic.node_name` in `topic.namespace`)
+/// must have a row of this kind whose type (either spelling) and resolved
+/// topic match, and the row must take one more registration; see the module
+/// docs for the rules. A refusal is logged with the registration's node,
+/// kind, type and topic before it is returned.
+pub fn admit(kind: InventoryKind, topic: &TopicInfo<'_>) -> Result<InventoryClaim, NodeError> {
+    if topic.runtime_created {
+        return Ok(InventoryClaim(None));
+    }
+    let Some((table, counts)) = active() else {
+        return Ok(InventoryClaim(None));
+    };
+    let name = topic.node_name.unwrap_or("");
+    let ns = topic.namespace;
+    let refuse = |entry: Option<usize>, reason: InventoryRefusal| {
+        nros_log::log_error!(
+            nros_log::get_logger("nros_node"),
+            "declared inventory: node `{}` in namespace `{}` registers {} `{}` ({}): refused \
+             ({:?})",
+            name,
+            ns,
+            kind.spelling(),
+            topic.name,
+            topic.type_name,
+            reason
+        );
+        NodeError::InventoryRefused {
+            entry: entry.map(|i| InventoryEntryRef(i as u16)),
+            reason,
+        }
+    };
+    let Some(i) = table.iter().position(|r| {
+        r.kind == kind
+            && (r.type_name == topic.type_name || r.type_name_dds == topic.type_name)
+            && node_is(r.node, name, ns)
+            && topic_is(r.topic, topic.name, name, ns)
+    }) else {
+        return Err(refuse(None, InventoryRefusal::Undeclared(kind)));
+    };
+    let row = &table[i];
+    let counter = &counts[i];
+    let mut cur = counter.load(Ordering::Acquire);
+    loop {
+        let n = cur & !SEALED;
+        if row.created == Created::Init && cur & SEALED != 0 {
+            return Err(refuse(Some(i), InventoryRefusal::InitAfterFirstSpin));
+        }
+        if n >= row.count {
+            return Err(refuse(Some(i), InventoryRefusal::CountExceeded));
+        }
+        if n == 0
+            && let Some(g) = row.one_of
+            && group_members_created(table, counts, row.node, g.group, Some(i)) >= g.select
+        {
+            return Err(refuse(Some(i), InventoryRefusal::SelectExceeded));
+        }
+        match counter.compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return Ok(InventoryClaim(Some(counter))),
+            Err(now) => cur = now,
+        }
+    }
+}
+
+/// How many members of `node`'s choice group `group` have at least one
+/// registration, not counting row `except`.
+fn group_members_created(
+    table: &[InventoryEntry],
+    counts: &[AtomicU32],
+    node: &str,
+    group: &str,
+    except: Option<usize>,
+) -> u32 {
+    table
+        .iter()
+        .zip(counts)
+        .enumerate()
+        .filter(|(j, (r, c))| {
+            Some(*j) != except
+                && r.node == node
+                && r.one_of.is_some_and(|g| g.group == group)
+                && c.load(Ordering::Acquire) & !SEALED != 0
+        })
+        .count() as u32
+}
+
+/// An executor's first spin: seal every row whose node `owns` says is one of
+/// that executor's, so their `init` rows take no more registrations, and
+/// return the first `init` publisher or subscription row with fewer
+/// registrations than its `count`.
+///
+/// Services and actions are not counted yet, so their rows are sealed but
+/// never reported missing. An `init` member of a choice group is not missing
+/// while its group already has `select` members.
+#[cfg(any(has_rmw, test))]
+pub(crate) fn seal(owns: impl Fn(&str) -> bool) -> Option<InventoryEntryRef> {
+    let (table, counts) = active()?;
+    let mut missing = None;
+    for (i, (row, counter)) in table.iter().zip(counts).enumerate() {
+        if !owns(row.node) {
+            continue;
+        }
+        let n = counter.fetch_or(SEALED, Ordering::AcqRel) & !SEALED;
+        let counted = matches!(
+            row.kind,
+            InventoryKind::Publisher | InventoryKind::Subscription
+        );
+        if !counted || row.created != Created::Init || n >= row.count || missing.is_some() {
+            continue;
+        }
+        if let Some(g) = row.one_of
+            && group_members_created(table, counts, row.node, g.group, Some(i)) >= g.select
+        {
+            continue;
+        }
+        missing = Some(InventoryEntryRef(i as u16));
+    }
+    missing
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,6 +518,80 @@ mod tests {
         assert_eq!(complete(), !DECLARED_INVENTORY.is_empty());
         assert_eq!(complete(), cfg!(nros_declared_inventory));
         assert_eq!(declared_inventory().is_some(), complete());
+    }
+
+    #[test]
+    fn names_resolve_by_the_ros_expansion_rules() {
+        assert!(node_is("/left/listener", "listener", "/left"));
+        assert!(node_is("/left/listener", "listener", "left/"));
+        assert!(node_is("/talker", "talker", "/"));
+        assert!(node_is("/talker", "talker", ""));
+        assert!(!node_is("/left/listener", "listener", "/right"));
+        assert!(!node_is("/leftover/listener", "listener", "/left"));
+
+        assert!(topic_is("/left/chatter", "chatter", "listener", "/left"));
+        assert!(topic_is(
+            "/left/chatter",
+            "/left/chatter",
+            "listener",
+            "/left"
+        ));
+        assert!(!topic_is("/left/chatter", "/chatter", "listener", "/left"));
+        assert!(topic_is("/chatter", "chatter", "talker", "/"));
+        assert!(topic_is(
+            "/left/listener/reset",
+            "~/reset",
+            "listener",
+            "/left"
+        ));
+        assert!(topic_is("/left/listener", "~", "listener", "/left"));
+        assert!(!topic_is(
+            "/left/listener/reset",
+            "~/other",
+            "listener",
+            "/left"
+        ));
+    }
+
+    #[test]
+    fn a_dropped_claim_gives_its_count_back() {
+        static T: [InventoryEntry; 1] = [InventoryEntry {
+            node: "/app",
+            kind: InventoryKind::Publisher,
+            type_name: "pkg/msg/T",
+            type_name_dds: "pkg::msg::dds_::T_",
+            topic: "/out",
+            created: Created::Deferred,
+            count: 1,
+            source: EntrySource::Contract,
+            one_of: None,
+            history: None,
+            depth: None,
+            reliability: None,
+            durability: None,
+            deadline_us: None,
+            liveliness: None,
+            liveliness_lease_us: None,
+            lifespan_us: None,
+        }];
+        let _inv = inject_for_test(&T);
+        let topic = TopicInfo::new("/out", "pkg::msg::dds_::T_", "h")
+            .with_node_name("app")
+            .with_namespace("/");
+        // A registration that fails after admission is not counted ...
+        drop(admit(InventoryKind::Publisher, &topic).expect("admitted"));
+        // ... so the row's one instance is still available, and once kept it
+        // is used up.
+        admit(InventoryKind::Publisher, &topic)
+            .expect("admitted")
+            .keep();
+        assert!(matches!(
+            admit(InventoryKind::Publisher, &topic),
+            Err(NodeError::InventoryRefused {
+                reason: InventoryRefusal::CountExceeded,
+                ..
+            })
+        ));
     }
 
     /// Built against the descriptor fixture
@@ -171,6 +642,32 @@ mod tests {
             let other = row("/right/listener", "/right/chatter");
             assert_eq!(other.deadline_us, None);
             assert_eq!(other.liveliness, None);
+        }
+
+        /// The generated table, not an injected one, is what a registration
+        /// is held to in an image that states an inventory.
+        #[test]
+        fn the_generated_table_holds_registrations() {
+            let topic = TopicInfo::new("chatter", "std_msgs/msg/Int32", "h")
+                .with_node_name("listener")
+                .with_namespace("/right");
+            assert!(matches!(
+                admit(InventoryKind::Publisher, &topic),
+                Err(NodeError::InventoryRefused {
+                    entry: None,
+                    reason: InventoryRefusal::Undeclared(InventoryKind::Publisher),
+                })
+            ));
+            admit(InventoryKind::Subscription, &topic)
+                .expect("the declared subscription")
+                .keep();
+            let e = admit(InventoryKind::Subscription, &topic)
+                .err()
+                .expect("count 1");
+            assert!(
+                std::format!("{e}").contains("/right/chatter"),
+                "the refusal names the row: {e}"
+            );
         }
 
         #[test]
