@@ -10,10 +10,13 @@
 # the same remedy text.
 #
 # Usage (source it, then call):
-#   nros_disk_floor <who> <dir> <min-gib> <knob>
+#   nros_disk_floor <who> <dir> <min-gib> <knob> [<remedy-fn>]
 # Exits the CALLER's shell with status 1 when <dir>'s filesystem has less than
 # <min-gib> GiB free. `<knob>=<n>` in the environment overrides <min-gib>;
 # `<knob>=0` turns the floor off (for a host whose operator chose to).
+# <remedy-fn>, default `nros_disk_floor_remedy`, prints the cleanup list; a
+# runner job, whose disk is the host's and not a developer's, passes its own
+# (scripts/ci/lane-disk-need.sh).
 #
 # The remedy names, in this order:
 #   * this checkout's own gitignored build output and its size;
@@ -24,7 +27,7 @@
 # It deletes nothing itself: freeing space is the caller's decision.
 
 nros_disk_floor() {
-    local who="$1" dir="$2" min="$3" knob="$4" free_kb free_gib
+    local who="$1" dir="$2" min="$3" knob="$4" remedy="${5:-nros_disk_floor_remedy}" free_kb free_gib
     if [ -n "$knob" ] && [ -n "${!knob:-}" ]; then
         min="${!knob}"
     fi
@@ -42,7 +45,7 @@ nros_disk_floor() {
     {
         echo "$who: REFUSED — $free_gib GiB free under $dir, below the $min GiB floor (#5201)."
         echo "  Nothing was built. Free space first; the biggest wins, roughly in order:"
-        nros_disk_floor_remedy "$dir" "$knob"
+        "$remedy" "$dir" "$knob"
     } >&2
     # Counted (phase-596 W4): one line in this host's disk-incident file. Best
     # effort, bounded, and never in the way of the refusal itself.

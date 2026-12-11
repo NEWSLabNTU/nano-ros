@@ -651,6 +651,8 @@ LANES = (
     LaneSpec("run-matrix.yml", "matrix", "coverage", {
         # phase-489 W6 — the persistent tree is synced before setup.
         "Check out the persistent fixture tree at this commit": PROVISIONING,
+        # phase-596 W4 (#5201) -- the lane's measured disk need, before setup.
+        "Check free disk against this lane's measured need": PROVISIONING,
         "just setup tier2": PROVISIONING,
         "Verify this runner's labels are true": PROVISIONING,
         "just build tier2": BUILD,
@@ -660,6 +662,8 @@ LANES = (
     LaneSpec("run-matrix.yml", "tier1", "coverage-tier1", {
         # phase-489 W6 — the persistent tree is synced before setup.
         "Check out the persistent fixture tree at this commit": PROVISIONING,
+        # phase-596 W4 (#5201) -- the lane's measured disk need, before setup.
+        "Check free disk against this lane's measured need": PROVISIONING,
         "just setup tier1": PROVISIONING,
         "Verify this runner's labels are true": PROVISIONING,
         "just build tier1": BUILD,

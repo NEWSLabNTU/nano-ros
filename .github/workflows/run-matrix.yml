@@ -115,6 +115,13 @@ jobs:
         id: tree
         working-directory: ${{ github.workspace }}
         run: scripts/ci/fixture-tree.sh sync
+      # phase-596 W4 (#5201): refuse in seconds when the clean workspace cannot
+      # hold this lane's MEASURED build (scripts/ci/lane-disk-needs.tsv) plus the
+      # during-run guard's floor. On 2026-12-10 tier 1 started 153 GiB short of
+      # room and the guard stopped it 40 minutes in (#6177).
+      - name: Check free disk against this lane's measured need
+        id: room
+        run: scripts/ci/lane-disk-need.sh tier2
       # A lane answers two questions with different answers: which fixtures must
       # be FRESH (its cell cover) and which must EXIST (a property of the run).
       # `lane=tier2` is the build tier 2's run requires — see #482 / phase-340 W3.
@@ -353,6 +360,7 @@ jobs:
           lane: "tier 2 (1-wise matrix)"
           steps: >-
             [{"name": "Check out the persistent fixture tree at this commit", "conclusion": "${{ steps.tree.outcome }}"},
+             {"name": "Check free disk against this lane's measured need", "conclusion": "${{ steps.room.outcome }}"},
              {"name": "just setup tier2", "conclusion": "${{ steps.setup.outcome }}"},
              {"name": "Verify this runner's labels are true", "conclusion": "${{ steps.doctor.outcome }}"},
              {"name": "just build tier2", "conclusion": "${{ steps.build.outcome }}"},
@@ -445,6 +453,13 @@ jobs:
         id: tree
         working-directory: ${{ github.workspace }}
         run: scripts/ci/fixture-tree.sh sync
+      # phase-596 W4 (#5201): refuse in seconds when the clean workspace cannot
+      # hold this lane's MEASURED build (scripts/ci/lane-disk-needs.tsv) plus the
+      # during-run guard's floor. On 2026-12-10 tier 1 started 153 GiB short of
+      # room and the guard stopped it 40 minutes in (#6177).
+      - name: Check free disk against this lane's measured need
+        id: room
+        run: scripts/ci/lane-disk-need.sh tier1
       # Issue 2997 (RFC-0114 D13.3) -- every fixture resolution appends one
       # ledger line (test, row, coordinate), so this run's cells are evidence
       # for their boards: before, the matrix lanes ran most boards' cells and
@@ -607,6 +622,7 @@ jobs:
           lane: "tier 1 (cells)"
           steps: >-
             [{"name": "Check out the persistent fixture tree at this commit", "conclusion": "${{ steps.tree.outcome }}"},
+             {"name": "Check free disk against this lane's measured need", "conclusion": "${{ steps.room.outcome }}"},
              {"name": "just setup tier1", "conclusion": "${{ steps.setup.outcome }}"},
              {"name": "Verify this runner's labels are true", "conclusion": "${{ steps.doctor.outcome }}"},
              {"name": "just build tier1", "conclusion": "${{ steps.build.outcome }}"},
@@ -749,6 +765,12 @@ jobs:
       - name: Check out the persistent fixture tree at this commit
         working-directory: ${{ github.workspace }}
         run: scripts/ci/fixture-tree.sh sync
+      # phase-596 W4 (#5201): refuse in seconds when the clean workspace cannot
+      # hold this lane's MEASURED build (scripts/ci/lane-disk-needs.tsv) plus the
+      # during-run guard's floor. On 2026-12-10 tier 1 started 153 GiB short of
+      # room and the guard stopped it 40 minutes in (#6177).
+      - name: Check free disk against this lane's measured need
+        run: scripts/ci/lane-disk-need.sh tier2-nightly
       # Issue 2997 (RFC-0114 D13.3) -- every fixture resolution appends one
       # ledger line (test, row, coordinate), so this run's cells are evidence
       # for their boards: before, the matrix lanes ran most boards' cells and

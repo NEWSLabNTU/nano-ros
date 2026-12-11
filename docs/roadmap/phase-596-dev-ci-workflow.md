@@ -197,6 +197,14 @@ Measured before R1 and after R4. Each item says which metric it moves.
     real `--apply` against a stub sweep that deletes a tracked file.
   - A host's timer picks this up when `just setup-disk-sweep` is re-run there, after this
     lands.
+  - The runner jobs' up-front check: `scripts/ci/lane-disk-need.sh <lane>` runs right after
+    `fixture-tree.sh sync` (tier 1, tier 2, the tier-2 nightly and the self-hosted merge
+    shard). It refuses the job when the clean workspace has less free disk than the lane's
+    MEASURED need (`scripts/ci/lane-disk-needs.tsv`, each row naming the run that measured
+    it) plus the during-run guard's 10 GiB floor. Tier 1 is 153 GiB, from run 48243075482.
+    On 2026-12-10 that job started ~158 GiB free and the guard stopped it 40 minutes in
+    (#6177); the check refuses it in seconds. A lane with no measured row is checked against
+    the floor alone, and its log says so.
 
 ### W5 — R2: ephemeral self-hosted runners (D7)
 
