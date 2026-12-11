@@ -1314,6 +1314,7 @@ nuttx-export-machine:
 # link into build/nuttx-configure/, so clearing build/ made an arch switch skip
 # the distclean and export the old arch's objects. Drives the distclean and
 # `nros_nuttx_own_makedefs` over a fake tree. Buildless, about 1 s.
+# guideline: none -- a NuttX build-script behaviour (#6443), not a code convention
 [private]
 nuttx-distclean:
     @bash tests/nuttx-distclean-tests.sh
