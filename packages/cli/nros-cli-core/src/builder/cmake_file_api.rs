@@ -176,7 +176,7 @@ pub fn entry_executable(
         [one] => Ok(one.path.clone()),
         several => Err(format!(
             "the owned entry at {} builds {} programs ({}), and an image runs one. Name it \
-             with `nros run <image> --exec <name>`, or in the bringup's launch file as \
+             with `--exec <name>` (`nros run`, `nros flash` and `nros monitor` take it), or in the bringup's launch file as \
              `<node pkg=\"{}\" exec=\"<name>\">`",
             entry_dir.display(),
             several.len(),
