@@ -379,9 +379,11 @@ census-hooks-complete:
     # filter put the funnel beside the fixture in one process.
     # phase-554 W2.b -- `lifecycle-services` too, for `census_lifecycle_tests`:
     # the lifecycle funnel's observation is compiled only with it, and this is
-    # the one lane that builds `metadata-mode`.
+    # the one lane that builds `metadata-mode`. And `rosout`, for
+    # `census_runtime_endpoint_tests`: the census creates each node's `/rosout`
+    # writer before it writes, and that writer exists only with the feature.
     bash scripts/test/gate-nextest.sh census-cpp -p nros-cpp --lib --no-default-features \
-        --features alloc,env,log,rmw-cffi,metadata-mode,param-services,lifecycle-services \
+        --features alloc,env,log,rmw-cffi,metadata-mode,param-services,lifecycle-services,rosout \
         census --test-threads 1
     # issue 1679 -- and WITHOUT the store: the census of a C++ image whose
     # bringup declares no `param_services`. Every declare answers UNSUPPORTED
