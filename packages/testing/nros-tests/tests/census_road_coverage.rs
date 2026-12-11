@@ -428,6 +428,35 @@ fn check_row(cli: Option<&Path>, e: &Entry, fixture: &toml::Value) -> Verdict {
             .and_then(toml::Value::as_str)
             .unwrap_or(""),
     );
+    // A WEST row is built by the west lane, which never writes the cargo/cmake
+    // workspace stamp (`skip_probe` in fixtures.toml says so), so asking
+    // `workspace_row_build_is_current` read every west row as "not built here",
+    // built or not. Run 48727694239 (tier 2, 2026-12-11) was red on exactly that
+    // (#6225's follow-up). Ask the west build itself, and when it is absent ask
+    // the recorded fixture build whether this lane left it out: a leaf the
+    // lane's build deliberately omitted is out of lane, never UNMET (0828).
+    if let Some(build_name) = fixture.get("west_build_name").and_then(toml::Value::as_str) {
+        let zephyr = nros_tests::zephyr::zephyr_build_root()
+            .join(build_name)
+            .join("zephyr");
+        let exe = zephyr.join("zephyr.exe");
+        if !exe.is_file() && !zephyr.join("zephyr.elf").is_file() {
+            if let Some(why) = fixtures::lane::recorded_build_omits(&exe) {
+                return Verdict::OutOfLane(format!(
+                    "{}: {}",
+                    e.row,
+                    why.lines().next().unwrap_or(&why)
+                ));
+            }
+            return Verdict::Unmet(format!(
+                "{}: west leaf {build_name} is not built here ({} is absent; \
+                 `just build-test-fixtures` for its lane)",
+                e.row,
+                zephyr.display()
+            ));
+        }
+        return check_bringup_row(cli, e, fixture, &dir);
+    }
     let has_bringup = fixture.get("bringup").is_some();
     if has_bringup {
         match fixtures::workspace_row_build_is_current(&e.row) {
