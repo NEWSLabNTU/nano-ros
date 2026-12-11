@@ -13949,10 +13949,15 @@ impl<'s> Executor<'s> {
             // the lock held and no window, so mark this thread as in user
             // code: an in-callback refusal asked from inside one must hold on
             // the band road too, where no `in_dispatch` flag is set.
-            // #6379 -- a guard: unlinked on every exit, an unwind too.
+            // #6379 -- a guard: unlinked on every exit, an unwind too. Marked
+            // through `this`, the pass's root pointer, and `s` derived afresh
+            // after: the guard's stored pointer then outlives every later use
+            // of `s`, so the unlink an unwind runs writes through a pointer no
+            // reference has invalidated. The normal path releases through `s`.
             // SAFETY: the pass holds the lock across the region; `user_rec`
-            // outlives the mark.
-            let user_mark = unsafe { Self::mark_user_code(&mut *s as *mut Self, &mut user_rec) };
+            // outlives the mark; `s` is not used between the two lines.
+            let user_mark = unsafe { Self::mark_user_code(this, &mut user_rec) };
+            s = unsafe { &mut *this };
 
             // Parameter services live outside the arena and must be processed
             // regardless of trigger state, otherwise ROS 2 param queries time out.
@@ -14680,10 +14685,15 @@ impl<'s> Executor<'s> {
         // the lock held and no window, so mark this thread as in user
         // code: an in-callback refusal asked from inside one must hold on
         // the band road too, where no `in_dispatch` flag is set.
-        // #6379 -- a guard: unlinked on every exit, an unwind too.
+        // #6379 -- a guard: unlinked on every exit, an unwind too. Marked
+        // through `this`, the pass's root pointer, and `s` derived afresh
+        // after: the guard's stored pointer then outlives every later use
+        // of `s`, so the unlink an unwind runs writes through a pointer no
+        // reference has invalidated. The normal path releases through `s`.
         // SAFETY: the pass holds the lock across the region; `user_rec`
-        // outlives the mark.
-        let user_mark = unsafe { Self::mark_user_code(&mut *s as *mut Self, &mut user_rec) };
+        // outlives the mark; `s` is not used between the two lines.
+        let user_mark = unsafe { Self::mark_user_code(this, &mut user_rec) };
+        s = unsafe { &mut *this };
 
         // Process parameter services (outside the arena)
         #[cfg(feature = "param-store")]
