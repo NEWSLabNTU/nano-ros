@@ -9370,6 +9370,16 @@ west_board = "native_sim/native/64"
 west_nros_image = "two_prog_bringup:zephyr_zenoh"
 output = "build.ninja"
 
+# #6000 -- the same package configured AGAIN in one sysbuild build dir: a
+# carrier dropped, one emptied, then no programs. A fresh dir cannot show a
+# stale cache entry; `build.sh` records each image's cache after each step.
+[[compile_check_fixture]]
+id = "west_owned_entry_two_programs_reconfigured"
+builder = "fixture-script"
+dir = "packages/testing/nros-tests/fixtures/owned_two_programs_zephyr"
+platform = "zephyr"
+output = ".compile-ok"
+
 # Issue 2862 -- an OWNED C west entry with no model (no launch, no
 # `[[component]]` row), sized by the census of its own program, built by `nros
 # build talker_bringup:zephyr`. Two layouts: the bringup at src/<b> (flat; on

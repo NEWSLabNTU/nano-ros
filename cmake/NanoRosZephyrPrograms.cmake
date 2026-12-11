@@ -48,8 +48,21 @@ endfunction()
 
 # In the sysbuild scope. `_default` is the default image's name (sysbuild's
 # DEFAULT_IMAGE, the application dir's name).
+#
+# A build dir is reused across configures, and every entry here is FORCE-
+# written into the sysbuild cache, which outlives the run that wrote it. So the
+# names written are recorded (`_NROS_SYSBUILD_WRITTEN`), and each configure
+# first unsets what the last one wrote: a list that shrank or emptied must not
+# leave `<image>_NROS_ZEPHYR_PROGRAM` behind, or the default image would still
+# select one program and skip the rest.
 function(nros_sysbuild_add_programs _default)
+    foreach(_name IN LISTS _NROS_SYSBUILD_WRITTEN)
+        unset(${_name} CACHE)
+    endforeach()
     if(NOT DEFINED NROS_ZEPHYR_PROGRAMS OR "${NROS_ZEPHYR_PROGRAMS}" STREQUAL "")
+        if(DEFINED CACHE{_NROS_SYSBUILD_WRITTEN})
+            unset(_NROS_SYSBUILD_WRITTEN CACHE)
+        endif()
         return()
     endif()
     list(LENGTH NROS_ZEPHYR_PROGRAMS _n)
@@ -59,9 +72,11 @@ function(nros_sysbuild_add_programs _default)
             "(NROS_ZEPHYR_PROGRAMS=`${NROS_ZEPHYR_PROGRAMS}`). One program is built "
             "without sysbuild.")
     endif()
+    set(_written "")
     list(GET NROS_ZEPHYR_PROGRAMS 0 _first)
     set(${_default}_NROS_ZEPHYR_PROGRAM "${_first}" CACHE STRING
         "nano-ros: the program this image builds" FORCE)
+    list(APPEND _written ${_default}_NROS_ZEPHYR_PROGRAM)
     list(SUBLIST NROS_ZEPHYR_PROGRAMS 1 -1 _others)
     foreach(_prog IN LISTS _others)
         if(_prog STREQUAL _default)
@@ -73,32 +88,57 @@ function(nros_sysbuild_add_programs _default)
         ExternalZephyrProject_Add(APPLICATION ${_prog} SOURCE_DIR "${APP_DIR}")
         set(${_prog}_NROS_ZEPHYR_PROGRAM "${_prog}" CACHE STRING
             "nano-ros: the program this image builds" FORCE)
+        list(APPEND _written ${_prog}_NROS_ZEPHYR_PROGRAM)
         foreach(_var IN LISTS NROS_SYSBUILD_CARRIERS _NROS_SYSBUILD_ZEPHYR_PER_IMAGE)
             if(DEFINED ${_var})
                 set(${_prog}_${_var} "${${_var}}" CACHE STRING
                     "nano-ros: ${_var}, handed to the image `${_prog}`" FORCE)
+                list(APPEND _written ${_prog}_${_var})
             endif()
         endforeach()
         # And the list itself, so the child knows which names to import.
         set(${_prog}_NROS_SYSBUILD_CARRIERS "${NROS_SYSBUILD_CARRIERS}" CACHE STRING
             "nano-ros: the carriers handed to the image `${_prog}`" FORCE)
+        list(APPEND _written ${_prog}_NROS_SYSBUILD_CARRIERS)
     endforeach()
+    set(_NROS_SYSBUILD_WRITTEN "${_written}" CACHE INTERNAL
+        "nano-ros: the sysbuild cache entries the last configure wrote")
 endfunction()
 
 # In an image, before any nano-ros reader. A no-op outside sysbuild and for a
 # sysbuild build nano-ros did not start.
+#
+# The image's build dir is reused too, and `zephyr_get` also reads the image's
+# OWN cache, so a value imported by an earlier configure would answer for a
+# carrier this run dropped or passed empty, and an old program would answer
+# for a run that names none. So every name the last configure imported
+# (`_NROS_SYSBUILD_IMPORTED`) is unset first, and each carrier's cached copy is
+# unset before it is looked up.
 function(nros_sysbuild_import_carriers)
     if(NOT SYSBUILD OR NOT COMMAND zephyr_get)
         return()
     endif()
+    foreach(_name IN LISTS _NROS_SYSBUILD_IMPORTED)
+        unset(${_name} CACHE)
+    endforeach()
+    if(DEFINED CACHE{NROS_ZEPHYR_PROGRAM})
+        unset(NROS_ZEPHYR_PROGRAM CACHE)
+    endif()
+    set(NROS_ZEPHYR_PROGRAM)
     zephyr_get(NROS_ZEPHYR_PROGRAM SYSBUILD LOCAL)
     if(NOT DEFINED NROS_ZEPHYR_PROGRAM OR "${NROS_ZEPHYR_PROGRAM}" STREQUAL "")
+        if(DEFINED CACHE{_NROS_SYSBUILD_IMPORTED})
+            unset(_NROS_SYSBUILD_IMPORTED CACHE)
+        endif()
         return()
     endif()
     set(NROS_ZEPHYR_PROGRAM "${NROS_ZEPHYR_PROGRAM}" CACHE STRING
         "nano-ros: the program this image builds" FORCE)
+    set(_imported NROS_ZEPHYR_PROGRAM)
+    set(NROS_SYSBUILD_CARRIERS)
     zephyr_get(NROS_SYSBUILD_CARRIERS SYSBUILD LOCAL)
     foreach(_var IN LISTS NROS_SYSBUILD_CARRIERS)
+        unset(${_var} CACHE)
         set(${_var})
         zephyr_get(${_var} SYSBUILD LOCAL)
         # A carrier passed empty (`-DNROS_BOARD_HEAP_BUDGET_BYTES=`) reaches no
@@ -108,5 +148,8 @@ function(nros_sysbuild_import_carriers)
             set(${_var} "")
         endif()
         set(${_var} "${${_var}}" CACHE STRING "nano-ros: from sysbuild" FORCE)
+        list(APPEND _imported ${_var})
     endforeach()
+    set(_NROS_SYSBUILD_IMPORTED "${_imported}" CACHE INTERNAL
+        "nano-ros: the carriers the last configure imported into this image")
 endfunction()
