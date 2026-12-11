@@ -662,7 +662,7 @@ OPEN (still to port).
 | `scripts/check-cadence-jobs.py` | PORTED | a baseline `issue` is an int old id or a `"#N"` string; dormant, self-tested |
 | scripts/check-roadmap-boxes.py (deleted) | RETIRED | removed with its recipe and baseline; zero findings and an empty baseline when it went |
 | `scripts/check-shim-codegen-target.py` | ported elsewhere | a gap marker's issue is judged through the resolver, `issue #N` included (the W11f references PR) |
-| scripts/reserve-issue-id.sh (just issue-new, deleted) | RETIRED | removed in W11g with just claim |
+| scripts/reserve-issue-id.sh (just issue-new) | OPEN | mints old-series ids and advises a file; retires in W11g |
 | `scripts/ci/issue-ids-check.sh` | OPEN | retires in W11g |
 | `scripts/issues.py` | TOOL | `--ledger` reads the files; retires in W11g |
 | `scripts/issues/migrate-create.py`, `scripts/issues/migrate-plan.py`, `scripts/oneshot/sweep-legacy-issue-hash.py` | TOOL | the migration itself, correct by design |
