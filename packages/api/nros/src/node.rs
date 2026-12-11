@@ -1040,11 +1040,18 @@ fn declare_in_place<N: DeclarativeNode + ?Sized>(
     spec: EntityMetadataSpec<'_>,
     fill: impl FnOnce(&mut EntityMetadata, &SourceLocationMetadata) -> NodeResult<()>,
 ) -> NodeResult<()> {
-    let mut metadata = entity_metadata(spec)?;
+    // The metadata is used where `entity_metadata` returned it, inside the
+    // `Result`: `entity_metadata(spec)?` would move it out into a second
+    // local of the same size, and this frame would hold two of them (#6349).
+    let mut built = entity_metadata(spec);
+    let metadata = match &mut built {
+        Ok(metadata) => metadata,
+        Err(e) => return Err((*e).into()),
+    };
     let source = SourceLocationMetadata::caller()?;
-    fill(&mut metadata, &source)?;
+    fill(metadata, &source)?;
     metadata.source = source;
-    node.__declare_entity(&mut metadata)
+    node.__declare_entity(metadata)
 }
 
 /// The DECLARATIVE entity constructors, on the one node type.
