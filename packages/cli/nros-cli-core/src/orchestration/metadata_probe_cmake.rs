@@ -208,10 +208,21 @@ pub fn render_probe_cmakelists(comps: &[CmakeProbeOptions]) -> String {
     }
     out.push_str("find_package(nano_ros REQUIRED)\n\n");
     if search_root.is_some() {
-        out.push_str(
-            "# Emits the Find-stubs for the packages under the search path above.\n\
-             nros_workspace_interfaces()\n\n",
-        );
+        out.push_str("# Emits the Find-stubs for the packages under the search path above.\n");
+        match probe_interface_packages(comps) {
+            Some(names) => {
+                out.push_str(
+                    "# Builds only the workspace interface packages the workspace's\n\
+                     # code reaches through package.xml, not every one found.\n\
+                     nros_workspace_interfaces(PACKAGES",
+                );
+                for n in &names {
+                    let _ = write!(out, "\n  {n}");
+                }
+                out.push_str(")\n\n");
+            }
+            None => out.push_str("nros_workspace_interfaces()\n\n"),
+        }
     }
 
     // Each package added once even when it declares several components, or is
@@ -245,6 +256,16 @@ pub fn render_probe_cmakelists(comps: &[CmakeProbeOptions]) -> String {
         );
     }
     out
+}
+
+/// The workspace interface packages the probe builds: the set
+/// `nros configure` generates for the workspace (`ws::workspace_codegen_set`).
+/// `None` when that cannot be answered (no workspace, or a scan that fails);
+/// the probe then builds every interface package it finds, as before.
+fn probe_interface_packages(comps: &[CmakeProbeOptions]) -> Option<Vec<String>> {
+    let first = comps.first()?;
+    let ws = nros_orchestration_ir::model_location::workspace_root(&first.package_dir).ok()?;
+    crate::cmd::ws::workspace_codegen_set(&ws)
 }
 
 /// Issue 2680 -- the packages the probe project adds, each once, every one
@@ -1844,6 +1865,115 @@ mod tests {
             "{txt}"
         );
         assert!(!txt.contains("/ws/src/asi_tests\")"), "{txt}");
+    }
+
+    /// The probe builds the interface packages the workspace's code reaches
+    /// and no others: a workspace vendoring two message repositories through
+    /// `package_paths`, probed for one C node that uses one control package,
+    /// names that package and its own message dependency, plus the package
+    /// the image's entry uses (the configure reads a bound table for it), and
+    /// nothing else.
+    #[test]
+    fn the_probe_builds_only_the_interface_packages_the_workspace_code_reaches() {
+        use std::fs;
+        fn pkg(dir: &Path, name: &str, deps: &[&str], interface: bool) {
+            let deps: String = deps
+                .iter()
+                .map(|d| format!("<depend>{d}</depend>"))
+                .collect();
+            let group = if interface {
+                "<member_of_group>rosidl_interface_packages</member_of_group>"
+            } else {
+                ""
+            };
+            fs::create_dir_all(dir).unwrap();
+            fs::write(
+                dir.join("package.xml"),
+                format!(
+                    "<package format=\"3\"><name>{name}</name><version>1.0.0</version>\
+                     {deps}{group}</package>\n"
+                ),
+            )
+            .unwrap();
+            if interface {
+                fs::create_dir_all(dir.join("msg")).unwrap();
+                fs::write(dir.join("msg/Report.msg"), "int32 value\n").unwrap();
+            } else {
+                // source-root: package-src -- the node's own sources.
+                fs::create_dir_all(dir.join("src")).unwrap();
+                fs::write(dir.join("CMakeLists.txt"), "project(x C)\n").unwrap();
+                fs::write(dir.join("src/main.c"), "int main(void) { return 0; }\n").unwrap();
+            }
+        }
+        let t = tempfile::tempdir().unwrap();
+        let ws = t.path();
+        fs::write(
+            ws.join("nros.toml"),
+            "[workspace]\npackage_paths = [\"external\"]\n",
+        )
+        .unwrap();
+        let aw = ws.join("external/autoware_msgs");
+        pkg(
+            &aw.join("autoware_common_msgs"),
+            "autoware_common_msgs",
+            &["std_msgs"],
+            true,
+        );
+        pkg(
+            &aw.join("autoware_control_msgs"),
+            "autoware_control_msgs",
+            &["autoware_common_msgs", "builtin_interfaces"],
+            true,
+        );
+        pkg(
+            &aw.join("autoware_perception_msgs"),
+            "autoware_perception_msgs",
+            &["autoware_common_msgs"],
+            true,
+        );
+        pkg(
+            &aw.join("autoware_planning_msgs"),
+            "autoware_planning_msgs",
+            &["autoware_perception_msgs"],
+            true,
+        );
+        let t4 = ws.join("external/tier4_autoware_msgs");
+        pkg(
+            &t4.join("tier4_perception_msgs"),
+            "tier4_perception_msgs",
+            &["autoware_perception_msgs"],
+            true,
+        );
+        pkg(&t4.join("tier4_debug_msgs"), "tier4_debug_msgs", &[], true);
+        let node = ws.join("src/controller");
+        pkg(&node, "controller", &["autoware_control_msgs"], false);
+        // An image entry: it carries code but declares no component, so the
+        // probe is never asked about it, and it uses a package the node does
+        // not.
+        pkg(
+            &ws.join("src/entry"),
+            "entry",
+            &["controller", "tier4_debug_msgs"],
+            false,
+        );
+        let comp = CmakeProbeOptions {
+            package: "controller".into(),
+            package_dir: node,
+            ..opts()
+        };
+        let txt = render_probe_cmakelists(&[comp]);
+        assert!(
+            txt.contains(
+                "nros_workspace_interfaces(PACKAGES\n  autoware_common_msgs\n  \
+                 autoware_control_msgs\n  tier4_debug_msgs)\n"
+            ),
+            "{txt}"
+        );
+        assert_eq!(
+            txt.matches("nros_workspace_interfaces(").count(),
+            1,
+            "{txt}"
+        );
     }
 
     /// Issue 2787 -- every probe executable links the census's CAN mock, so a

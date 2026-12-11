@@ -1097,7 +1097,7 @@ endfunction()
 
 
 # =========================================================================
-# nros_workspace_interfaces([PATHS <dir>…] [LANGUAGE C|CPP])
+# nros_workspace_interfaces([PATHS <dir>…] [PACKAGES <name>…] [LANGUAGE C|CPP])
 #
 # Phase 210.B.2 — bulk orchestrator. Scans the layered interface-package
 # search path (PATHS arg overrides NROS_INTERFACE_SEARCH_PATH if given),
@@ -1113,6 +1113,14 @@ endfunction()
 # order — earlier roots win, with a `message(STATUS …)` line noting the
 # shadow.
 #
+# PACKAGES narrows what is built to the named packages: a package the scan
+# finds that is not named is left out before the topo-sort, so nothing is
+# generated for it here (a `find_package(<pkg>)` still reaches it through its
+# Find stub). Name the closure, i.e. every workspace message package the named
+# ones depend on as well, as `nros configure` does for its probe. `PACKAGES`
+# with no names builds none. Without PACKAGES every package found is built,
+# as before.
+#
 # Usage from an app's CMakeLists.txt:
 #   set(NROS_INTERFACE_SEARCH_PATH "${CMAKE_SOURCE_DIR}/src")
 #   nros_workspace_interfaces()
@@ -1123,9 +1131,15 @@ function(nros_workspace_interfaces)
   cmake_parse_arguments(_WS
     ""
     "LANGUAGE"
-    "PATHS"
+    "PATHS;PACKAGES"
     ${ARGN}
   )
+  # PACKAGES given with no names selects nothing, which is not the same as
+  # PACKAGES absent (select everything).
+  set(_ws_select FALSE)
+  if(DEFINED _WS_PACKAGES OR "PACKAGES" IN_LIST _WS_KEYWORDS_MISSING_VALUES)
+    set(_ws_select TRUE)
+  endif()
 
   if(NOT DEFINED _WS_LANGUAGE OR _WS_LANGUAGE STREQUAL "")
     set(_WS_LANGUAGE "CPP")
@@ -1233,6 +1247,51 @@ function(nros_workspace_interfaces)
   if(NOT _pkg_names)
     message(STATUS "nros_workspace_interfaces: no msg packages found under ${_roots}.")
     return()
+  endif()
+
+  # 1b) Selection: only the packages PACKAGES names, and only edges between
+  # them, so a left-out dependency cannot hold a kept package back in the
+  # sort below.
+  if(_ws_select)
+    set(_kept "")
+    set(_left "")
+    foreach(_p ${_pkg_names})
+      if("${_p}" IN_LIST _WS_PACKAGES)
+        list(APPEND _kept "${_p}")
+      else()
+        list(APPEND _left "${_p}")
+      endif()
+    endforeach()
+    set(_absent "")
+    foreach(_p ${_WS_PACKAGES})
+      if(NOT "${_p}" IN_LIST _pkg_names)
+        list(APPEND _absent "${_p}")
+      endif()
+    endforeach()
+    if(_left)
+      list(LENGTH _left _nleft)
+      string(REPLACE ";" ", " _left_text "${_left}")
+      message(STATUS
+        "nros_workspace_interfaces: not building ${_nleft} package(s) outside PACKAGES: ${_left_text}")
+    endif()
+    if(_absent)
+      string(REPLACE ";" ", " _absent_text "${_absent}")
+      message(STATUS
+        "nros_workspace_interfaces: PACKAGES names ${_absent_text}, not found under ${_roots}; left to find_package")
+    endif()
+    set(_pkg_names "${_kept}")
+    foreach(_p ${_pkg_names})
+      set(_wd "")
+      foreach(_d ${_pkg_${_p}_deps})
+        if("${_d}" IN_LIST _pkg_names)
+          list(APPEND _wd "${_d}")
+        endif()
+      endforeach()
+      set(_pkg_${_p}_deps "${_wd}")
+    endforeach()
+    if(NOT _pkg_names)
+      return()
+    endif()
   endif()
 
   # 2) Topo-sort. Kahn's algorithm — repeatedly pick a pkg whose deps are
