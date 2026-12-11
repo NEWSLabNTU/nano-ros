@@ -32,7 +32,7 @@ pathdiff = "0.2"
 # marker walk, outranks an inherited `$NROS_REPO_DIR`.
 nros-launcher = { path = "../nros-launcher" }
 # The one ignore-marker predicate: a search-path entry's ignored package is not
-# indexed, as `nros sync`'s scan does not find it.
+# indexed, as `nros configure`'s scan does not find it.
 nros-pkg-index = { path = "../nros-pkg-index" }
 
 [dev-dependencies]
