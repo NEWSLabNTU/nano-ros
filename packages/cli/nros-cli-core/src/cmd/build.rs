@@ -3324,9 +3324,48 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // `-b fvp-aemv8r-smp` for a descriptor that states
                 // `fvp_baser_aemv8r/fvp_aemv8r_aarch64/smp`.
                 let mut a = vec!["build".to_string(), "-b".to_string(), west_board.clone()];
-                if overlays.sysbuild {
+                // #6000 -- an owned entry that builds several programs: one
+                // sysbuild image each (the module's sysbuild hook adds them).
+                // The census taken above lists them; one program keeps the
+                // plain west build, byte for byte.
+                let zephyr_programs: Option<Vec<String>> =
+                    if image.entry.is_some() && generated.dir.is_none() {
+                        crate::cmd::entity_census::owned_programs(&root, &bringup, &image_id)
+                    } else {
+                        None
+                    };
+                if overlays.sysbuild || zephyr_programs.is_some() {
                     a.push("--sysbuild".to_string());
                 }
+                // A sysbuild build of several programs gets its own dir: its
+                // layout (one image dir per program) is not a plain build's.
+                let own_west_dir = {
+                    let d = west_build_dir(&root, &platform, &image, &bringup, &image_id);
+                    match &zephyr_programs {
+                        Some(_) => d.with_file_name(format!(
+                            "{}_sysbuild",
+                            d.file_name().unwrap_or_default().to_string_lossy()
+                        )),
+                        None => d,
+                    }
+                };
+                // Each program's image: the first is sysbuild's default image,
+                // named after the application dir; the others are their own.
+                let program_images: Vec<(String, String)> = zephyr_programs
+                    .iter()
+                    .flatten()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let image_name = if i == 0 {
+                            app.file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| p.clone())
+                        } else {
+                            p.clone()
+                        };
+                        (p.clone(), image_name)
+                    })
+                    .collect();
                 // Issue 1669 -- each image configures into its OWN build dir,
                 // `build/<coordinate>/<image>_west`, unless the caller names
                 // one (`-- -d <dir>`, which the fixture lanes do: theirs wins).
@@ -3341,21 +3380,14 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     build_dir: if names_west_build_dir(&west_extra) {
                         crate::cmd::build_next::west_dir_from_args(&west_extra, &root)
                     } else {
-                        Some(west_build_dir(
-                            &root, &platform, &image, &bringup, &image_id,
-                        ))
+                        Some(own_west_dir.clone())
                     },
+                    programs: program_images.clone(),
                 });
                 if !names_west_build_dir(&west_extra) {
-                    record_dirs.push(west_build_dir(
-                        &root, &platform, &image, &bringup, &image_id,
-                    ));
+                    record_dirs.push(own_west_dir.clone());
                     a.push("-d".to_string());
-                    a.push(
-                        west_build_dir(&root, &platform, &image, &bringup, &image_id)
-                            .display()
-                            .to_string(),
-                    );
+                    a.push(own_west_dir.display().to_string());
                 }
                 a.push(app.display().to_string());
                 // Issue 2281 -- the dir a repeat of the same command may build
@@ -3371,10 +3403,10 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // caller named with `-d` stays west's to judge.
                 let own_dir_moved_app = (!names_west_build_dir(&west_extra)
                     && !west_extra_pristine_always(&west_extra))
-                .then(|| west_build_dir(&root, &platform, &image, &bringup, &image_id))
+                .then(|| own_west_dir.clone())
                 .and_then(|dir| west_cache_other_application(&dir, &app).map(|old| (dir, old)));
                 let reuse_dir = (west_extra.is_empty() && own_dir_moved_app.is_none())
-                    .then(|| west_build_dir(&root, &platform, &image, &bringup, &image_id));
+                    .then(|| own_west_dir.clone());
                 // AFTER the application path, which looks unusual and is the
                 // point. `-p`/`--pristine` takes an OPTIONAL value
                 // (`nargs='?'`), so argparse greedily reads whatever follows —
@@ -3537,6 +3569,13 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 resolved_opt.push(crate::builder::workspace_root_arg(&root));
                 // phase-581 W3 (RFC-0140 D5) -- the merged configuration catalog.
                 resolved_opt.extend(crate::builder::knob_catalog_arg(&root));
+                // #6000 -- the programs, and the names of the carriers this run
+                // passes: sysbuild hands an image its variables only through
+                // `zephyr_get`, so the module imports exactly these (never an
+                // entry an earlier configure left in the sysbuild cache).
+                if let Some(programs) = &zephyr_programs {
+                    resolved_opt.extend(sysbuild_program_args(programs, &resolved_opt));
+                }
                 let mut tail: Vec<String> = Vec::new();
                 tail.extend(west_opts);
                 tail.extend(resolved_opt);
@@ -3548,7 +3587,9 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // decides whether to re-configure, exactly as on a plain
                 // `west build -d <dir>`.
                 let west_dir = output.as_ref().and_then(|o| match o {
-                    crate::cmd::build_next::BuildOutput::West { build_dir } => build_dir.clone(),
+                    crate::cmd::build_next::BuildOutput::West { build_dir, .. } => {
+                        build_dir.clone()
+                    }
                     _ => None,
                 });
                 // Issue 3050 -- never under a pristine build: `-p always` wipes
@@ -5183,6 +5224,7 @@ fn oldest_reachable_make(plans: &[ResolvedBuild]) -> (Option<(u32, u32)>, String
             Some(crate::cmd::build_next::BuildOutput::CMake { build_dir, .. })
             | Some(crate::cmd::build_next::BuildOutput::West {
                 build_dir: Some(build_dir),
+                ..
             }) => dirs.push(build_dir.clone()),
             _ => {}
         }
@@ -5318,7 +5360,7 @@ fn log_path(p: &ResolvedBuild) -> Option<PathBuf> {
     let dir = match p.output.as_ref()? {
         O::Cargo { target_dir, .. } => target_dir.clone(),
         O::CMake { build_dir, .. } => build_dir.clone(),
-        O::West { build_dir } => build_dir.clone()?,
+        O::West { build_dir, .. } => build_dir.clone()?,
     };
     Some(dir.join(format!("{}.log", p.driver.program())))
 }
@@ -9307,6 +9349,33 @@ fn seed_hand_written_west_bounds(
 /// (`leaf_kconfig::package_language`: a `Cargo.toml` entry is Rust, a
 /// `CMakeLists.txt` one is the TYPED carrier, C++); a package with neither
 /// states no language, and the hook then states no API row.
+/// #6000 -- a sysbuild build of an owned entry's several programs:
+/// `-DNROS_ZEPHYR_PROGRAMS=<a;b;...>` and `-DNROS_SYSBUILD_CARRIERS=<names>`,
+/// the nano-ros variables among `opts` (the `-D`s this run passes), which the
+/// module hands each image and imports there
+/// (`cmake/NanoRosZephyrPrograms.cmake`).
+fn sysbuild_program_args(programs: &[String], opts: &[String]) -> Vec<String> {
+    let mut carriers: Vec<&str> = opts
+        .iter()
+        .filter_map(|o| o.strip_prefix("-D"))
+        .filter_map(|o| o.split_once('=').map(|(n, _)| n))
+        .map(|n| n.split_once(':').map_or(n, |(n, _)| n))
+        .filter(|n| {
+            (n.starts_with("NROS_") || n.starts_with("nano_ros_") || n.starts_with("_NANO_ROS_"))
+                && *n != "NROS_ZEPHYR_PROGRAMS"
+                && *n != "NROS_SYSBUILD_CARRIERS"
+        })
+        .collect();
+    carriers.sort_unstable();
+    carriers.dedup();
+    vec![
+        // owned-define: NROS_ZEPHYR_PROGRAMS
+        format!("-DNROS_ZEPHYR_PROGRAMS={}", programs.join(";")),
+        // owned-define: NROS_SYSBUILD_CARRIERS
+        format!("-DNROS_SYSBUILD_CARRIERS={}", carriers.join(";")),
+    ]
+}
+
 fn hand_written_image_args(app: &Path, bringup_dir: &Path, image_id: &str) -> Vec<String> {
     let mut args = vec![
         format!("-DNROS_IMAGE_SYSTEM_DIR={}", bringup_dir.display()),
@@ -10515,7 +10584,7 @@ fn sizing_descriptor_at(a: &SizingAt<'_>) -> Option<PathBuf> {
         ),
         Driver::West => (
             match a.output {
-                Some(crate::cmd::build_next::BuildOutput::West { build_dir }) => {
+                Some(crate::cmd::build_next::BuildOutput::West { build_dir, .. }) => {
                     build_dir.clone()?
                 }
                 _ => west_build_dir(a.root, a.platform, a.image, a.bringup, a.image_id),
@@ -10601,10 +10670,17 @@ pub(crate) fn west_cache_other_application(
     app: &std::path::Path,
 ) -> Option<PathBuf> {
     let cache = std::fs::read_to_string(build_dir.join("CMakeCache.txt")).ok()?;
-    let cached = cache.lines().find_map(|l| {
-        let (k, v) = l.split_once('=')?;
-        (k.split_once(':').map_or(k, |(n, _)| n) == "APPLICATION_SOURCE_DIR").then(|| v.trim())
-    })?;
+    let entry = |name: &str| {
+        cache.lines().find_map(|l| {
+            let (k, v) = l.split_once('=')?;
+            (k.split_once(':').map_or(k, |(n, _)| n) == name).then(|| v.trim())
+        })
+    };
+    // #6000 -- a sysbuild build dir's own cache names sysbuild's template as
+    // its `APPLICATION_SOURCE_DIR`; the application is its `APP_DIR`. Reading
+    // the former made every sysbuild build look configured for another
+    // application, so each `nros run` rebuilt it from scratch.
+    let cached = entry("APP_DIR").or_else(|| entry("APPLICATION_SOURCE_DIR"))?;
     if cached.is_empty() {
         return None;
     }
@@ -12874,8 +12950,59 @@ mod owned_defines_cross_check {
             Path::new("/b"),
             "img",
         ));
-        assert!(args.len() >= 4, "{args:?}");
+        args.extend(sysbuild_program_args(
+            &["a".to_string(), "b".to_string()],
+            &["-DNROS_IMAGE=x".to_string()],
+        ));
+        assert!(args.len() >= 6, "{args:?}");
         crate::builder::owned_defines::assert_all_owned(&args);
+    }
+
+    /// #6000: the carriers handed to every sysbuild image are exactly the
+    /// nano-ros `-D`s this run passes, sorted, without the list's own names.
+    #[test]
+    fn a_sysbuild_build_lists_its_programs_and_this_runs_carriers() {
+        let opts = [
+            "-DNROS_IMAGE=img",
+            "-DNROS_IMAGE_SYSTEM_DIR:PATH=/b",
+            "-Dnano_ros_ROOT=/n",
+            "-D_NANO_ROS_CODEGEN_TOOL=/t",
+            "-DEXTRA_CONF_FILE=a.conf",
+            "-DNROS_ZEPHYR_PROGRAMS=stale",
+            "-DNROS_IMAGE=img",
+            "--not-a-define",
+        ]
+        .map(String::from);
+        let args = sysbuild_program_args(&["small".into(), "large".into()], &opts);
+        assert_eq!(
+            args,
+            [
+                "-DNROS_ZEPHYR_PROGRAMS=small;large",
+                "-DNROS_SYSBUILD_CARRIERS=NROS_IMAGE;NROS_IMAGE_SYSTEM_DIR;_NANO_ROS_CODEGEN_TOOL;nano_ros_ROOT",
+            ]
+        );
+    }
+
+    /// #6000: a sysbuild build dir's own cache names sysbuild's template as
+    /// its application; the application is `APP_DIR`. Reading the template
+    /// made every sysbuild build look configured for another application.
+    #[test]
+    fn a_sysbuild_build_dir_is_for_its_app_dir() {
+        let t = tempfile::tempdir().unwrap();
+        let app = t.path().join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(
+            t.path().join("CMakeCache.txt"),
+            format!(
+                "APPLICATION_SOURCE_DIR:PATH=/zephyr/share/sysbuild/template\nAPP_DIR:PATH={}\n",
+                app.display()
+            ),
+        )
+        .unwrap();
+        assert_eq!(west_cache_other_application(t.path(), &app), None);
+        let other = t.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        assert_eq!(west_cache_other_application(t.path(), &other), Some(app));
     }
 }
 

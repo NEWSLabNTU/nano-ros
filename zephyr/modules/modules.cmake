@@ -22,6 +22,10 @@
 # Issue 2374 -- a CONF_FILE / DTC_OVERLAY_FILE an earlier configure DISCOVERED
 # is dropped from the cache here, so Zephyr's configuration_files.cmake (next)
 # discovers it again; a chosen one is left alone.
+# #6000 -- an image of a several-program sysbuild build: its carriers reach it
+# only through `zephyr_get`, so they are imported before any reader runs.
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosZephyrPrograms.cmake")
+nros_sysbuild_import_carriers()
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/nros_discovered_config.cmake")
 nros_discovered_config_pre()
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/nros_image_kconfig.cmake")

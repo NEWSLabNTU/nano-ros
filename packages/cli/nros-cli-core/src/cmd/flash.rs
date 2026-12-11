@@ -56,6 +56,11 @@ pub struct Args {
     /// The debug probe's serial number.
     #[arg(long)]
     pub probe: Option<String>,
+    /// The program, when the image's owned entry builds several (one image
+    /// each), as `nros run --exec` takes it. Omitted: the one the bringup's
+    /// launch file names, or the entry's only program.
+    #[arg(long = "exec", value_name = "NAME")]
+    pub program: Option<String>,
     /// The flash method's own runner (`west flash --runner jlink`).
     #[arg(long)]
     pub runner: Option<String>,
@@ -240,7 +245,7 @@ fn plans(args: &Args) -> (RunPlan, Option<String>) {
             bench: &bench,
             invocation: &invocation,
             // phase-583 W2 -- the launch's choice of program, as `nros run`'s.
-            exec: one.launch_exec.as_deref(),
+            exec: args.program.as_deref().or(one.launch_exec.as_deref()),
         },
     )
     .unwrap_or_else(|e| unresolved(&e.to_string()));
@@ -438,6 +443,7 @@ mod tests {
 
     fn args() -> Args {
         Args {
+            program: None,
             image: None,
             workspace: None,
             nano_ros_path: None,

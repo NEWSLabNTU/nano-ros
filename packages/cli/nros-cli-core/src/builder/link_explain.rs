@@ -196,6 +196,7 @@ pub fn facts_for(plan: &crate::cmd::build::ResolvedBuild) -> ImageMemoryFacts {
     };
     if let Some(crate::cmd::build_next::BuildOutput::West {
         build_dir: Some(dir),
+        ..
     }) = &plan.output
     {
         if let Ok(conf) = std::fs::read_to_string(dir.join("zephyr").join(".config")) {

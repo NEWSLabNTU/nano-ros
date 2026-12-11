@@ -2204,6 +2204,7 @@ fn a_west_plan_records_the_build_dir_its_handoff_names() {
         plans[0].output,
         Some(BuildOutput::West {
             build_dir: Some(root.join("build/zephyr-zenoh/demo_bringup__zephyr_west")),
+            programs: Vec::new(),
         })
     );
     let mut a = args(tmp.path(), &["zephyr"]);
@@ -2213,6 +2214,7 @@ fn a_west_plan_records_the_build_dir_its_handoff_names() {
         plans[0].output,
         Some(BuildOutput::West {
             build_dir: Some("/elsewhere/bld".into()),
+            programs: Vec::new(),
         })
     );
 }

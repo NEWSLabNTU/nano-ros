@@ -970,9 +970,19 @@ fn finish(
 
     // ---- artifacts: the planner's values, never a second derivation ---------
     match i.output {
-        Some(BuildOutput::West {
-            build_dir: Some(dir),
-        }) => {
+        Some(
+            o @ BuildOutput::West {
+                build_dir: Some(_), ..
+            },
+        ) => {
+            // #6000 -- a sysbuild build of several programs: the chosen
+            // program's image dir, so every west verb (run, flash, monitor)
+            // acts on that ONE image, never on every image of the build.
+            let dir = o
+                .west_image_dir(i.exec)
+                .map_err(|e| ResolveError::Unresolved(format!("image `{}`: {e}", i.image)))?
+                .unwrap_or_default();
+            let dir = &dir;
             plan.build_dir = Some(dir.clone());
             // Issue 2353 -- the Zephyr the build used, for the west runner.
             if let Some(base) = west_build_zephyr_base(dir) {
@@ -1216,7 +1226,7 @@ pub fn prepare(args: &Args) -> eyre::Result<Result<Planned, Unresolved>> {
     let mut tables = one.run_tables.clone();
     if tables.locator.is_none() {
         let west_build = match one.output.as_ref() {
-            Some(BuildOutput::West { build_dir }) => build_dir.as_deref(),
+            Some(BuildOutput::West { build_dir, .. }) => build_dir.as_deref(),
             _ => None,
         };
         (tables.board_locator, tables.board_locator_from) = match board_default_locator_from(
@@ -1674,8 +1684,11 @@ pub fn build_elf(
 ) -> Result<Option<PathBuf>, String> {
     match output {
         BuildOutput::West {
-            build_dir: Some(dir),
+            build_dir: Some(_), ..
         } => {
+            let Some(dir) = output.west_image_dir(exec)? else {
+                return Ok(None);
+            };
             let z = dir.join("zephyr");
             Ok(Some(if host {
                 z.join("zephyr.exe")
@@ -1931,6 +1944,7 @@ mod tests {
             let out = if d.platform == PlatformKind::Zephyr {
                 BuildOutput::West {
                     build_dir: Some("/ws/build/b_west".into()),
+                    programs: Vec::new(),
                 }
             } else {
                 cargo_out(d.target.as_deref().map(triple_of_build_target))
@@ -2140,6 +2154,7 @@ mod tests {
         });
         let out = BuildOutput::West {
             build_dir: Some("/b".into()),
+            programs: Vec::new(),
         };
         let inv = Invocation {
             port: Some("/dev/ttyACM0".into()),
@@ -2259,6 +2274,7 @@ mod tests {
         };
         let out = BuildOutput::West {
             build_dir: Some("/b".into()),
+            programs: Vec::new(),
         };
         let p = go(Verb::Flash, &d, &out, &tables, &inv).unwrap();
         assert_eq!(p.target.flasher.as_deref(), Some("probe-rs"));
@@ -2320,6 +2336,7 @@ mod tests {
         });
         let out = BuildOutput::West {
             build_dir: Some("/b".into()),
+            programs: Vec::new(),
         };
         let p = go(
             Verb::Flash,
@@ -2360,6 +2377,7 @@ mod tests {
         let cat = BoardCatalog::load(&repo_root()).unwrap();
         let out = BuildOutput::West {
             build_dir: Some("/b".into()),
+            programs: Vec::new(),
         };
         for name in ["mps2-an385-zephyr", "qemu-cortex-a53"] {
             let d = board(&cat, name);
@@ -2479,6 +2497,7 @@ mod tests {
         let d = board(&cat, "nucleo-f767zi-zephyr");
         let out = BuildOutput::West {
             build_dir: Some("/b".into()),
+            programs: Vec::new(),
         };
         let none = ImageTables::default();
         let inv = Invocation::default();
@@ -2626,6 +2645,7 @@ mod tests {
         };
         let out = BuildOutput::West {
             build_dir: Some(dir.clone()),
+            programs: Vec::new(),
         };
         let mut p = go(Verb::Run, &d, &out, &tables, &inv).unwrap();
         assert_eq!(p.runner.package, "nros_runner_west");
@@ -2710,6 +2730,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("zephyr")).unwrap();
         let out = BuildOutput::West {
             build_dir: Some(dir.clone()),
+            programs: Vec::new(),
         };
         let zenoh = Ok((HostPeer::ZenohRouter, "rmw `zenoh`".into()));
         let plan = |tables: &ImageTables| {
@@ -2769,6 +2790,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("zephyr")).unwrap();
         let out = BuildOutput::West {
             build_dir: Some(dir.clone()),
+            programs: Vec::new(),
         };
         let file = dir.join("zephyr/.config");
         let link_why = || {
@@ -2930,6 +2952,7 @@ runner = "method"
             &board(&cat, "zephyr"),
             &BuildOutput::West {
                 build_dir: Some("/ws/build/z".into()),
+                programs: Vec::new(),
             },
             &ImageTables::default(),
             &inv,
@@ -3027,6 +3050,7 @@ runner = "method"
         let nucleo = board(&cat, "nucleo-f767zi-zephyr");
         let west = BuildOutput::West {
             build_dir: Some("/b".into()),
+            programs: Vec::new(),
         };
         let mut twin = go(Verb::Run, &nucleo, &west, &none, &inv).unwrap();
         let qemu_unused = |_: &str| -> QemuBin { unreachable!() };

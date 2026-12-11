@@ -62,6 +62,11 @@ pub enum BuildOutput {
         /// Absolute; `None` when the caller passed its own `-d` that could not
         /// be read back.
         build_dir: Option<PathBuf>,
+        /// #6000 -- an owned entry with several programs, built with sysbuild:
+        /// each `(program, image)`, the image being its build dir's name under
+        /// `build_dir`. Empty for a build of one program, whose image IS
+        /// `build_dir`.
+        programs: Vec<(String, String)>,
     },
 }
 
@@ -91,6 +96,11 @@ impl BuildOutput {
     /// As [`Self::resolve_artifact`], and an `exec` naming none of the
     /// entry's programs.
     pub fn resolve_artifact_for(&self, exec: Option<&str>) -> Result<Option<PathBuf>, String> {
+        if let BuildOutput::West { programs, .. } = self
+            && !programs.is_empty()
+        {
+            return Ok(self.west_image_dir(exec)?.map(|d| zephyr_artifact(&d)));
+        }
         if let BuildOutput::CMake {
             build_dir,
             executable: None,
@@ -115,11 +125,18 @@ impl BuildOutput {
         // at the wrong path as readily as one at the right path.
         match self {
             BuildOutput::Cargo { target_dir, .. } => Some(target_dir.join("nros-stack-floor")),
-            BuildOutput::CMake { build_dir, .. }
-            | BuildOutput::West {
+            BuildOutput::CMake { build_dir, .. } => {
+                Some(build_dir.join("nros").join("stack-floor"))
+            }
+            // #6000 -- several images, each with its own walk: no ONE dir.
+            BuildOutput::West { programs, .. } if !programs.is_empty() => None,
+            BuildOutput::West {
                 build_dir: Some(build_dir),
+                ..
             } => Some(build_dir.join("nros").join("stack-floor")),
-            BuildOutput::West { build_dir: None } => None,
+            BuildOutput::West {
+                build_dir: None, ..
+            } => None,
         }
     }
 
@@ -143,17 +160,75 @@ impl BuildOutput {
                 executable,
                 ..
             } => Some(build_dir.join(executable.as_ref()?)),
-            BuildOutput::West { build_dir } => {
-                let z = build_dir.as_ref()?.join("zephyr");
-                // native_sim links a host executable beside the ELF.
-                let exe = z.join("zephyr.exe");
-                Some(if exe.is_file() {
-                    exe
-                } else {
-                    z.join("zephyr.elf")
-                })
-            }
+            BuildOutput::West {
+                build_dir,
+                programs,
+            } if programs.is_empty() => Some(zephyr_artifact(build_dir.as_ref()?)),
+            // Several programs: no ONE artifact without a choice.
+            BuildOutput::West { .. } => None,
         }
+    }
+
+    /// #6000 -- the west build dir of the program `exec` names: the build dir
+    /// itself for a build of one program, the program's image dir under it
+    /// for a sysbuild build of several. `Ok(None)` when the caller named a
+    /// build dir that could not be read back.
+    ///
+    /// # Errors
+    /// Several programs and no `exec`, or an `exec` naming none of them; a
+    /// non-west output.
+    pub fn west_image_dir(&self, exec: Option<&str>) -> Result<Option<PathBuf>, String> {
+        let BuildOutput::West {
+            build_dir,
+            programs,
+        } = self
+        else {
+            return Err("not a west build".into());
+        };
+        let Some(dir) = build_dir else {
+            return Ok(None);
+        };
+        if programs.is_empty() {
+            return Ok(Some(dir.clone()));
+        }
+        let names = || {
+            programs
+                .iter()
+                .map(|(p, _)| format!("`{p}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        match exec {
+            None => Err(format!(
+                "the owned entry builds {} programs ({}), one Zephyr image each, and an \
+                 image runs one. Name it with `nros run <image> --exec <name>`, or in the \
+                 bringup's launch file as `<node pkg=\"…\" exec=\"<name>\">`",
+                programs.len(),
+                names()
+            )),
+            Some(e) => programs
+                .iter()
+                .find(|(p, _)| p == e)
+                .map(|(_, image)| Some(dir.join(image)))
+                .ok_or_else(|| {
+                    format!(
+                        "`--exec {e}` names none of the owned entry's programs ({})",
+                        names()
+                    )
+                }),
+        }
+    }
+}
+
+/// A Zephyr build dir's artifact: native_sim links a host executable beside
+/// the ELF.
+fn zephyr_artifact(build_dir: &std::path::Path) -> PathBuf {
+    let z = build_dir.join("zephyr");
+    let exe = z.join("zephyr.exe");
+    if exe.is_file() {
+        exe
+    } else {
+        z.join("zephyr.elf")
     }
 }
 
@@ -404,6 +479,24 @@ pub fn next_steps(
         }
         return out;
     }
+    // #6000 -- the same for a west build of several programs (one sysbuild
+    // image each) when the launch file names none.
+    if out.artifact.is_none()
+        && let BuildOutput::West { programs, .. } = output
+        && programs.len() > 1
+    {
+        for (program, _) in programs {
+            out.commands.push((
+                format!("run `{program}`"),
+                format!(
+                    "nros run {} --exec {}",
+                    shell_word(&p.qualified),
+                    shell_word(program)
+                ),
+            ));
+        }
+        return out;
+    }
     // Printing a command needs no device on this machine's bus.
     let bench = Bench::default();
     let invocation = Invocation::default();
@@ -425,7 +518,7 @@ pub fn next_steps(
     let run = plan_for(Verb::Run);
     let flash = plan_for(Verb::Flash);
 
-    if let BuildOutput::West { build_dir } = output {
+    if let BuildOutput::West { build_dir, .. } = output {
         let Some(dir) = build_dir else {
             see_chapter(&mut out, "the west build dir was named by the caller");
             return out;
@@ -819,6 +912,80 @@ pub fn refuse_board_with(images: &[String], all: bool) -> Option<String> {
 }
 
 #[cfg(test)]
+mod several_zephyr_programs_tests {
+    use super::BuildOutput;
+    use std::path::PathBuf;
+
+    fn two() -> BuildOutput {
+        BuildOutput::West {
+            build_dir: Some(PathBuf::from("/b/w_sysbuild")),
+            programs: vec![
+                ("small".into(), "pkg".into()),
+                ("large".into(), "large".into()),
+            ],
+        }
+    }
+
+    /// #6000: each program is its own image; `--exec` picks its dir.
+    #[test]
+    fn exec_picks_a_programs_image() {
+        assert_eq!(
+            two().west_image_dir(Some("small")).unwrap(),
+            Some(PathBuf::from("/b/w_sysbuild/pkg")),
+            "the first program is sysbuild's default image, named after the package"
+        );
+        assert_eq!(
+            two().west_image_dir(Some("large")).unwrap(),
+            Some(PathBuf::from("/b/w_sysbuild/large"))
+        );
+        assert_eq!(
+            two().resolve_artifact_for(Some("large")).unwrap(),
+            Some(PathBuf::from("/b/w_sysbuild/large/zephyr/zephyr.elf"))
+        );
+    }
+
+    /// Several programs and none named is refused, naming them; so is a name
+    /// that is none of them. No artifact is guessed.
+    #[test]
+    fn several_programs_and_no_choice_is_refused() {
+        let e = two().west_image_dir(None).unwrap_err();
+        assert!(
+            e.contains("2 programs (`small`, `large`)") && e.contains("--exec"),
+            "{e}"
+        );
+        let e = two().west_image_dir(Some("nope")).unwrap_err();
+        assert!(e.contains("`--exec nope` names none"), "{e}");
+        assert_eq!(two().artifact(), None);
+        assert_eq!(two().stack_floor_dir(), None);
+    }
+
+    /// One program keeps today's answers: the build dir is the image.
+    #[test]
+    fn one_program_is_unchanged() {
+        let one = BuildOutput::West {
+            build_dir: Some(PathBuf::from("/b/w")),
+            programs: Vec::new(),
+        };
+        assert_eq!(
+            one.west_image_dir(None).unwrap(),
+            Some(PathBuf::from("/b/w"))
+        );
+        assert_eq!(
+            one.west_image_dir(Some("x")).unwrap(),
+            Some(PathBuf::from("/b/w"))
+        );
+        assert_eq!(
+            one.artifact(),
+            Some(PathBuf::from("/b/w/zephyr/zephyr.elf"))
+        );
+        assert_eq!(
+            one.stack_floor_dir(),
+            Some(PathBuf::from("/b/w/nros/stack-floor"))
+        );
+    }
+}
+
+#[cfg(test)]
 mod tests {
 
     /// Every chapter a printed note points at exists — phase-517 W2 moved
@@ -984,6 +1151,7 @@ mod tests {
             Driver::West,
             BuildOutput::West {
                 build_dir: Some(dir.clone()),
+                programs: Vec::new(),
             },
         );
         let s = next_steps(&p, &d, &store_qemu, None);
@@ -1080,6 +1248,7 @@ mod tests {
             Driver::West,
             BuildOutput::West {
                 build_dir: Some("/ws/build/zephyr/b__fvp_west".into()),
+                programs: Vec::new(),
             },
         );
         let s = next_steps(&p, &d, &store_qemu, Some(Path::new("/z/3.7/zephyr")));
@@ -1472,6 +1641,7 @@ mod tests {
             Driver::West,
             BuildOutput::West {
                 build_dir: Some(dir.clone()),
+                programs: Vec::new(),
             },
         );
         let s = next_steps(&p, &d, &store_qemu, None);
@@ -1598,6 +1768,7 @@ mod tests {
                         Driver::West,
                         BuildOutput::West {
                             build_dir: Some("/ws/build/demo_west".into()),
+                            programs: Vec::new(),
                         },
                     );
                     let s = next_steps(&p, &d, &store_qemu, None);

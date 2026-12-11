@@ -723,6 +723,7 @@ mod tests {
         let bench = run_plan::bench_for(Verb::Flash, board, &d, &tables, &inv, &machine).unwrap();
         let out = crate::cmd::build_next::BuildOutput::West {
             build_dir: Some("/b".into()),
+            programs: Vec::new(),
         };
         let plan = run_plan::resolve(
             Verb::Flash,

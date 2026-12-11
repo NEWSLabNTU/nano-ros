@@ -1,0 +1,12 @@
+# #6000 -- an owned entry with two programs on a Zephyr image (native_sim):
+# one sysbuild image per program. See ../two_prog/CMakeLists.txt.
+[system]
+name = "two_prog"
+rmw = "zenoh"
+domain_id = 0
+
+[image.zephyr_zenoh]
+board = "zephyr"
+entry = "two_prog"
+rmw = "zenoh"
+os_config = ["prj-zenoh.conf", "prj-zenoh-native-sim.conf"]

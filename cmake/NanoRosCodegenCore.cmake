@@ -1149,9 +1149,9 @@ function(_nros_zephyr_claim_app_program _program _who)
             "${_who}: this Zephyr build already has the program `${_prev}` "
             "(${_prev_who}), and `${_program}` would be a second. Zephyr builds one "
             "program per package: a west build is one image with one `main`. Split "
-            "the package, so each program is its own package and its own image. "
-            "Building several programs from one Zephyr package, each as its own "
-            "image, is planned.")
+            "the package, so each program is its own package and its own image, or "
+            "build it with `nros build`, which builds an owned entry's several "
+            "programs as one sysbuild image each.")
     endif()
     set_property(GLOBAL PROPERTY _NROS_ZEPHYR_APP_PROGRAM "${_program}")
     set_property(GLOBAL PROPERTY _NROS_ZEPHYR_APP_PROGRAM_WHO "${_who}")
