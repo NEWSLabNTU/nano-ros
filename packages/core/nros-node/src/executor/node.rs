@@ -2188,7 +2188,8 @@ impl<'e, 's> Node<'e, 's> {
         // One spelling of the QoS and the sample conversion, on the executor:
         // the `use_sim_time` reconciliation (phase-425 W3b) installs the same
         // subscription, and two copies would be two places for the QoS to drift.
-        self.executor.install_ros_time_source(self.node_id, topic)
+        self.executor
+            .install_ros_time_source(self.node_id, topic, false)
     }
 
     // -----------------------------------------------------------------------

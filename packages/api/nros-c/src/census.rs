@@ -48,9 +48,16 @@ pub(crate) fn arm() -> Result<(), rcl_ret_t> {
 /// At the head of every spin entry point: if [`arm`] armed a census, write it
 /// and exit the process instead of spinning. Returns only when no census was
 /// armed (always, off Linux).
-pub(crate) fn finish_if_armed() {
+///
+/// `executor` is the one the call was about to spin. What the head of its
+/// first spin would create for the runtime's own use (each node's `/rosout`
+/// writer, the `use_sim_time` `/clock` source) is created first, so the census
+/// records it.
+pub(crate) fn finish_if_armed(executor: *mut crate::executor::rclc_executor_t) {
     #[cfg(target_os = "linux")]
-    hosted::finish_if_armed();
+    hosted::finish_if_armed(executor);
+    #[cfg(not(target_os = "linux"))]
+    let _ = executor;
 }
 
 #[cfg(target_os = "linux")]
@@ -115,10 +122,11 @@ mod hosted {
         Err(crate::error::RCL_RET_ERROR)
     }
 
-    pub(super) fn finish_if_armed() {
+    pub(super) fn finish_if_armed(executor: *mut crate::executor::rclc_executor_t) {
         if !ARMED.load(Ordering::Acquire) {
             return;
         }
+        create_runtime_endpoints(executor);
         let code = write_census();
         env::exit(code);
     }
@@ -155,6 +163,25 @@ mod hosted {
                 1
             }
         }
+    }
+
+    /// Create on `executor` what the head of its first spin would create for
+    /// the runtime's own use. Nothing when the executor is not initialised:
+    /// the spin entry point refuses that one itself, and there is nothing in
+    /// it to create.
+    fn create_runtime_endpoints(executor: *mut crate::executor::rclc_executor_t) {
+        use crate::executor::rclc_executor_state_t as State;
+        // SAFETY: non-null (the spin entry points check it first) and a
+        // caller's executor; the state is read through the raw pointer before
+        // anything trusts the rest of it.
+        let state = unsafe { core::ptr::read(core::ptr::addr_of!((*executor).state)) };
+        if state != State::RCLC_EXECUTOR_STATE_INITIALIZED
+            && state != State::RCLC_EXECUTOR_STATE_SPINNING
+        {
+            return;
+        }
+        // SAFETY: initialised, so `get_executor`'s contract holds.
+        unsafe { crate::executor::get_executor(executor) }.create_runtime_endpoints();
     }
 
     /// Unreachable in practice: [`arm`] never arms without the recorder.

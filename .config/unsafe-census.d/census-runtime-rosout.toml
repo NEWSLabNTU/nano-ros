@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-c"
+kind = "block"
+from = 600
+delta = 2
+reason = "The censuses create the runtime's own endpoints (/rosout, /clock) before writing. nros-c reads the caller's executor state through its raw pointer and settles an initialised one; nros-cpp checks the remembered context. The C++ census test drives the C ABI (node create, node-table lookup, the context for disable_rosout_on, fini)."
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 6
+reason = "The censuses create the runtime's own endpoints (/rosout, /clock) before writing. nros-c reads the caller's executor state through its raw pointer and settles an initialised one; nros-cpp checks the remembered context. The C++ census test drives the C ABI (node create, node-table lookup, the context for disable_rosout_on, fini)."

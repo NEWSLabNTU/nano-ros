@@ -1681,6 +1681,8 @@ unsafe fn init_rmw_over(
             // Write directly into caller-provided storage — no heap allocation.
             // Issue 1635 — the one constructor body (tag stamped last).
             unsafe { write_context(ctx_ptr, executor, domain_id as u32) };
+            #[cfg(feature = "metadata-mode")]
+            note_recorded_context(ctx_ptr);
             NROS_CPP_RET_OK
         }
         // Phase 155.C — surface the inner `NodeError` variant as a
@@ -2395,6 +2397,9 @@ pub unsafe extern "C" fn nros_cpp_fini(storage: *mut c_void) -> nros_cpp_ret_t {
         return NROS_CPP_RET_INVALID_ARGUMENT;
     }
 
+    #[cfg(feature = "metadata-mode")]
+    forget_recorded_context(storage as *mut CppContext);
+
     unsafe {
         let ctx = storage as *mut CppContext;
         // Issue 1635 — unhook the sink and drop the `/diagnostics` publisher
@@ -2653,6 +2658,53 @@ unsafe fn executor_backing_for_open(ctx_ptr: *mut CppContext) -> Option<SchedTas
     // words sized for `INLINE_SIZING` and lives as long as the buffer.
     let backing = unsafe { inline_backing(ctx_ptr) };
     Some((backing, sizing))
+}
+
+/// The first context this process opened and has not closed: the executor a
+/// census or a metadata probe writes its document from. Every C++ road that
+/// writes one opens exactly this one before its setup and writes before
+/// `nros_cpp_fini` (a census spawns no sched task), and none of them passes
+/// the handle to the writer, so it is remembered here. Null when none is open.
+#[cfg(all(feature = "rmw-cffi", feature = "metadata-mode"))]
+static RECORDED_CONTEXT: core::sync::atomic::AtomicPtr<CppContext> =
+    core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+
+/// Remember `ctx` as the recorded context, unless one is already open.
+#[cfg(all(feature = "rmw-cffi", feature = "metadata-mode"))]
+fn note_recorded_context(ctx: *mut CppContext) {
+    let _ = RECORDED_CONTEXT.compare_exchange(
+        core::ptr::null_mut(),
+        ctx,
+        core::sync::atomic::Ordering::AcqRel,
+        core::sync::atomic::Ordering::Acquire,
+    );
+}
+
+/// `ctx` is closing: stop remembering it, if it is the recorded context.
+#[cfg(all(feature = "rmw-cffi", feature = "metadata-mode"))]
+fn forget_recorded_context(ctx: *mut CppContext) {
+    let _ = RECORDED_CONTEXT.compare_exchange(
+        ctx,
+        core::ptr::null_mut(),
+        core::sync::atomic::Ordering::AcqRel,
+        core::sync::atomic::Ordering::Acquire,
+    );
+}
+
+/// Before a census or probe document is written: create the endpoints the
+/// first spin would create for the runtime's own use (each node's `/rosout`
+/// writer, the `use_sim_time` `/clock` source) on the recorded context's
+/// executor, so the document records them. Nothing when no context is open.
+#[cfg(all(feature = "rmw-cffi", feature = "metadata-mode"))]
+pub(crate) fn create_recorded_runtime_endpoints() {
+    let ctx = RECORDED_CONTEXT.load(core::sync::atomic::Ordering::Acquire);
+    // SAFETY: a non-null value is a context `init_rmw_over` stamped over
+    // storage that outlives its executor, and `nros_cpp_fini` clears it before
+    // that executor is dropped. The tag check and the executor lock are
+    // `cpp_ctx_checked`'s: no other reference to the context is live.
+    if let Some(mut ctx) = unsafe { cpp_ctx_checked(ctx.cast::<c_void>()) } {
+        ctx.executor.create_runtime_endpoints();
+    }
 }
 
 /// Write the census of everything the setup path declared.
@@ -10970,7 +11022,19 @@ mod census_funnel_tests {
         );
 
         let pubs = array_between(&json, "\"publishers\":");
-        assert_eq!(pubs.matches("\"id\":").count(), 1, "one publisher: {pubs}");
+        // With `rosout` the census also records the node's `/rosout` writer,
+        // which the runtime creates and which says so; nothing else does.
+        let runtime = pubs.matches("\"creator\":\"runtime\"").count();
+        assert_eq!(
+            runtime,
+            usize::from(cfg!(feature = "rosout")),
+            "the runtime's /rosout writer: {pubs}"
+        );
+        assert_eq!(
+            pubs.matches("\"id\":").count() - runtime,
+            1,
+            "one application publisher: {pubs}"
+        );
         assert!(
             pubs.contains("\"depth\":10,"),
             "the default profile: {pubs}"
@@ -11268,8 +11332,11 @@ mod census_funnel_tests {
         let json = fs::read_to_string(&out).expect("the census file");
         let _ = fs::remove_file(&out);
         let pubs = array_between(&json, "\"publishers\":");
+        // Not counted: the node's `/rosout` writer (with `rosout`), which is
+        // the runtime's and says so.
+        let runtime = pubs.matches("\"creator\":\"runtime\"").count();
         assert_eq!(
-            pubs.matches("\"id\":").count(),
+            pubs.matches("\"id\":").count() - runtime,
             1,
             "exactly the node's own publisher: {pubs}"
         );

@@ -1,0 +1,5 @@
+{
+  "key": "rust:Executor::create_runtime_endpoints",
+  "verdict": "extension",
+  "why": "Runs the reconciles a spin runs at its head (reserved parameters, the ROS time source, /rosout) without spinning, so a metadata census that exits before the first spin records the runtime's own endpoints. Called only by the census exits; no ROS client library has an equivalent, because none records a census."
+}
