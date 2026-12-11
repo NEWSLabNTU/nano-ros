@@ -640,6 +640,12 @@ pub struct ProbeFacts {
     pub language: Option<nros_lang::Language>,
     /// The QoS the call site asked for, when the row carried one.
     pub qos: Option<ProbeQos>,
+    /// The RUNTIME created this endpoint for its own use (sidecar
+    /// `"creator": "runtime"`): a parameter service, `/rosout`, a lifecycle
+    /// service, an action's internal endpoint. The endpoint join does not
+    /// refuse such a row for being missing from the contract. Recorded by
+    /// the creator, never inferred from the name.
+    pub runtime_created: bool,
 }
 
 /// The QoS one probe row recorded: what the CODE asked for, before any

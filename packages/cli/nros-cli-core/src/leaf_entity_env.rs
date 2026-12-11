@@ -139,6 +139,11 @@ struct ProbeEntity {
     /// never depend on it.
     #[serde(default)]
     qos: Option<ProbeEntityQos>,
+    /// Sidecar schema v8 -- `"runtime"` when the runtime created this
+    /// endpoint for its own use. Absent (or any other spelling) is the
+    /// application's, which is the direction that keeps the contract check.
+    #[serde(default)]
+    creator: Option<String>,
 }
 
 /// The QoS fields of a probe row the endpoint join compares with the contract.
@@ -271,6 +276,7 @@ pub fn declaration_from_probe(doc_json: &str) -> Result<(String, String, Declara
                 let probe = Some(crate::entity_inventory::ProbeFacts {
                     language: doc.language,
                     qos: ent.qos.as_ref().and_then(ProbeEntityQos::facts),
+                    runtime_created: ent.creator.as_deref() == Some("runtime"),
                 });
                 decls.push(EntityDecl {
                     source_topic,
