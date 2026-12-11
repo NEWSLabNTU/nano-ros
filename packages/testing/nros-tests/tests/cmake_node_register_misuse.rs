@@ -165,9 +165,10 @@ fn a_duplicate_executable_is_refused() -> TestResult<()> {
     Ok(())
 }
 
-/// phase-583 W1 -- Zephyr builds ONE program per package (one west image), so
-/// a second registration there is still refused, saying to split the package
-/// and that several programs per Zephyr package are planned.
+/// phase-583 W1 -- a plain west build is ONE program per package (one west
+/// image), so a second registration there is still refused, saying to split
+/// the package. #6000 -- and naming the road that does build several: `nros
+/// build`, one sysbuild image per program, which a plain `west build` is not.
 #[test]
 fn a_second_zephyr_registration_is_refused() -> TestResult<()> {
     let out = outcome("cmake_carrier_zephyr_second_registration_refused")?;
@@ -182,8 +183,11 @@ fn a_second_zephyr_registration_is_refused() -> TestResult<()> {
             && err.contains("`first_exe`")
             && err.contains("ONE program per package")
             && err.contains("Split the package")
-            && err.contains("planned"),
-        "expected the refusal to name both and say to split the package, got:\n{}",
+            && err.contains("`nros build` builds an owned entry's several programs")
+            && err.contains("one sysbuild image each")
+            && err.contains("a plain `west build` cannot"),
+        "expected the refusal to name both, say to split the package, and name \
+         `nros build` as the road that builds several programs, got:\n{}",
         out.stderr
     );
     Ok(())
