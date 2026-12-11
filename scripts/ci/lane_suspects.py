@@ -136,6 +136,109 @@ def render(lane, red, green, scanned, rows, total, window=GREEN_WINDOW):
     return out
 
 
+# Issue #6418: is this red still CURRENT? A red is a fact about the run's head,
+# and main moves on. Run-matrix 48727694239 was red on max-frame at a head
+# (05:50Z) that #6369 had fixed by 08:15Z; the triage read it at 15:00Z, and the
+# suspect list above (green..red) cannot see a fix, which lands AFTER the red.
+# So: how far behind main the head is, and which of the commits merged since
+# touch something the failure output names. A reading aid, never a verdict.
+
+# A repo path in failure output: `packages/x/y.rs:522:9`, `config/stack-floors.toml`.
+LOG_PATH = re.compile(r"(?<![\w./-])((?:packages|scripts|cmake|zephyr|config|examples|"
+                      r"tests|just|cli|ci)/[\w.+-]+(?:/[\w.+-]+)*)")
+# A crate named in failure output: plain (`nros_node`), or inside a v0 mangled
+# symbol (`_RINvNtC13nros_rmw_cffi...`), where its LENGTH precedes it and
+# nothing delimits its end, so the length is what reads it.
+LOG_CRATE = re.compile(r"(?<![\w])((?:nros|zpico)(?:_[a-z0-9]+)*)(?![\w])")
+LOG_MANGLED_CRATE = re.compile(r"(?<=[A-Za-z_])(\d+)((?:nros|zpico)[a-z0-9_]*)")
+STALE_PATH_CAP = 12
+FAILURE_LINE = re.compile(r"FAIL|panicked|\berror\b|over the cap|\[UNMET")
+
+
+def inputs_from_log(text, crate_dirs, tracked=None):
+    """The repo paths a failure output names, most specific first, capped.
+
+    `crate_dirs` maps a crate name (underscored) to its package directory. A
+    file path is kept as named; a crate stands for its directory. `tracked` is
+    the set of tracked files: a path outside it is build output (`target-*/`
+    stack-floor reports) or a log line cut mid-path, and no commit touches it.
+    """
+    # A failed-step log is mostly setup; the lines that SAY the failure name
+    # its inputs, so they are read first and fill the cap first.
+    lines = (text or "").splitlines()
+    loud = [l for l in lines if FAILURE_LINE.search(l)]
+    text = "\n".join(loud + [l for l in lines if not FAILURE_LINE.search(l)])
+    seen, out = set(), []
+    for m in LOG_PATH.finditer(text):
+        path = m.group(1).rstrip(".")
+        path = re.sub(r"(:\d+)+$", "", path)
+        if tracked is not None and path not in tracked:
+            continue
+        if path not in seen:
+            seen.add(path)
+            out.append(path)
+    # A crate a LOUD line names outranks a path a quiet line names.
+    loud_text = "\n".join(loud)
+    loud_crates = [m.group(1) for m in LOG_CRATE.finditer(loud_text)]
+    loud_crates += [m.group(2)[:int(m.group(1))] for m in LOG_MANGLED_CRATE.finditer(loud_text)]
+    loud_paths = {m.group(1) for m in LOG_PATH.finditer(loud_text)}
+    head = [p for p in out if any(p == re.sub(r"(:\d+)+$", "", q.rstrip(".")) for q in loud_paths)]
+    rest = [p for p in out if p not in head]
+    for name in loud_crates:
+        d = crate_dirs.get(name)
+        if d and d not in seen:
+            seen.add(d)
+            head.append(d)
+    out = head + rest
+    crates = [m.group(1) for m in LOG_CRATE.finditer(text)]
+    crates += [m.group(2)[:int(m.group(1))] for m in LOG_MANGLED_CRATE.finditer(text)]
+    for name in crates:
+        d = crate_dirs.get(name)
+        if d and d not in seen:
+            seen.add(d)
+            out.append(d)
+    return out[:STALE_PATH_CAP], max(0, len(out) - STALE_PATH_CAP)
+
+
+def stale_rows(since, touches):
+    """[(sha, subject, pr, [paths])] for the commits merged since the head that
+    touch a named input, oldest first. `since` is [(sha, subject, pr)] in
+    merge order; `touches` maps an input path to the set of shas touching it."""
+    rows = []
+    for sha, subject, pr in since:
+        hit = [p for p, shas in touches.items() if sha in shas]
+        if hit:
+            rows.append((sha, subject, pr, hit))
+    return rows
+
+
+def render_staleness(red, behind, hours, rows, inputs, dropped):
+    out = [f"== is this red still current? (run {red.get('databaseId')}, "
+           f"head {(red.get('headSha') or '?')[:10]}) =="]
+    if behind == 0:
+        out.append("  the run head IS main's head: nothing has merged since, the red is current.")
+        return out
+    age = f" ({hours:.0f} h of merges)" if hours is not None else ""
+    out.append(f"  main is {behind} commit(s) past the run head{age}.")
+    if not inputs:
+        out.append("  the failure output names no repo path or crate, so none is checked;")
+        out.append("  re-measure on main before filing anything from this run.")
+        return out
+    shown = ", ".join(inputs[:4]) + (f" and {len(inputs) - 4} more" if len(inputs) > 4 else "")
+    out.append(f"  checked against what the failure names: {shown}"
+               + (f" ({dropped} more not checked)" if dropped else ""))
+    if not rows:
+        out.append("  none of the commits merged since touches those: the red is likely current.")
+        return out
+    out.append("  POSSIBLY FIXED SINCE THIS RUN (merged after the head, touching what the red names):")
+    for sha, subject, pr, paths in rows:
+        out.append(f"    {sha[:10]}  {('#' + str(pr)) if pr else '(no PR)':<8} {subject[:72]}")
+        out.append(f"{'':16}touches: {', '.join(paths[:3])}")
+    out.append("  Re-measure on main (fresh fixtures) before filing: a red at an older head")
+    out.append("  may already be fixed. These are candidates, not a verdict.")
+    return out
+
+
 # --------------------------------------------------------------------------
 # The gh-backed half.
 # --------------------------------------------------------------------------
@@ -224,6 +327,86 @@ def suspects(workflow, red_run=None, jobs=None):
     return out
 
 
+def _tracked():
+    try:
+        return set(subprocess.run(["git", "ls-files"], capture_output=True, text=True,
+                                  timeout=60).stdout.split())
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def _crate_dirs():
+    """crate name (underscored) -> package dir, from the tracked manifests."""
+    try:
+        files = subprocess.run(["git", "ls-files", "packages/*Cargo.toml"], capture_output=True,
+                               text=True, timeout=60).stdout.split()
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    out = {}
+    for f in files:
+        try:
+            m = re.search(r'^name\s*=\s*"([^"]+)"', open(f).read(), re.M)
+        except OSError:
+            continue
+        if m:
+            out[m.group(1).replace("-", "_")] = os.path.dirname(f)
+    return out
+
+
+def _failed_log(run_id, jobs=None):
+    """The failed-step logs of a run's red jobs (`jobs` narrows them), joined."""
+    data = gh_json(["run", "view", str(run_id), "--repo", REPO, "--json", "jobs"]) or {}
+    out = []
+    for j in data.get("jobs", []):
+        if j.get("conclusion") != "failure" or (jobs and j.get("name") not in jobs):
+            continue
+        try:
+            r = subprocess.run(["gh", "run", "view", "--repo", REPO, "--job",
+                                str(j.get("databaseId")), "--log-failed"],
+                               capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if r.returncode == 0:
+            out.append(r.stdout)
+    return "\n".join(out)
+
+
+def staleness(run_id, log_text=None, jobs=None):
+    """The `is this red still current?` block for a red run, as lines. With no
+    `log_text`, the failed-step logs of its red jobs (narrowed by `jobs`)."""
+    if log_text is None:
+        log_text = _failed_log(run_id, jobs)
+    red = gh_json(["run", "view", str(run_id), "--repo", REPO, "--json",
+                   "databaseId,headSha,createdAt"])
+    if not red or not red.get("headSha"):
+        return [f"== is this red still current? run {run_id}: head not readable =="]
+    cmp_ = gh_json(["api", f"repos/{REPO}/compare/{red['headSha']}...{BRANCH}"]) or {}
+    commits = cmp_.get("commits", [])
+    behind = cmp_.get("ahead_by", len(commits))
+    hours = None
+    if commits:
+        import datetime as _dt
+        stamp = lambda c: _dt.datetime.fromisoformat(
+            ((c.get("commit") or {}).get("committer") or {}).get("date", "").replace("Z", "+00:00"))
+        try:
+            hours = (stamp(commits[-1]) - _dt.datetime.fromisoformat(
+                red["createdAt"].replace("Z", "+00:00"))).total_seconds() / 3600
+        except ValueError:
+            hours = None
+    since = [(c.get("sha", ""), (c.get("commit") or {}).get("message", "").split("\n", 1)[0],
+              None) for c in commits]
+    shas = {sha for sha, _s, _p in since}
+    inputs, dropped = inputs_from_log(log_text, _crate_dirs(), _tracked())
+    touches = {}
+    for path in inputs:
+        hits = gh_json(["api", f"repos/{REPO}/commits?sha={BRANCH}&path={path}&per_page=100"]) or []
+        touches[path] = {c.get("sha") for c in hits} & shas
+    rows = stale_rows(since, touches)
+    msgs = {c.get("sha"): (c.get("commit") or {}).get("message", "") for c in commits}
+    rows = [(sha, subj, _pr_of(sha, msgs.get(sha, subj)), paths) for sha, subj, _p, paths in rows]
+    return render_staleness(red, behind, hours, rows, inputs, dropped)
+
+
 # --------------------------------------------------------------------------
 # Self-test: the acceptance, on recorded-shape data.
 # --------------------------------------------------------------------------
@@ -292,6 +475,38 @@ def selftest(verbose=False):
          group_by_green(["z"], runs, 5, lambda r: {}) == {None: [None, 3, ["z"]]})
     case("a PR number in the subject is read without an API call",
          _pr_of("x", "fix: thing (#4041)\n") == 4041)
+    # Issue #6418: the recorded run-matrix 48727694239 shapes.
+    dirs = {"nros_node": "packages/core/nros-node", "nros_rmw_cffi": "packages/rmw/cffi"}
+    log = ("panicked at packages/testing/nros-tests/tests/census_road_coverage.rs:522:9:\n"
+           "check-max-frame: FAIL -- 29 frame(s) over the cap (config/stack-floors.toml):\n"
+           "  _RINvNtC9nros_node8executor4spin  4288 B\n")
+    inputs, dropped = inputs_from_log(log, dirs)
+    case("a failure output's file paths and mangled crates are its inputs",
+         inputs == ["packages/testing/nros-tests/tests/census_road_coverage.rs",
+                    "config/stack-floors.toml", "packages/core/nros-node"] and dropped == 0)
+    tracked = {"packages/testing/nros-tests/tests/census_road_coverage.rs", "config/stack-floors.toml"}
+    cut = ("packages/testing/nros-te\n"
+           "examples/workspaces/rust/target-fixtures/freertos/nros-stack-floor\n" + log)
+    case("build output and a path cut mid-line are not inputs",
+         inputs_from_log(cut, dirs, tracked)[0] == inputs)
+    case("a crate after a mangling digit is found, an unknown one is not invented",
+         inputs_from_log("_RNvC13nros_rmw_cffi3foo nros_nonesuch", dirs)[0] == ["packages/rmw/cffi"])
+    since = [("a" * 40, "docs: x (#1)", 1), ("b" * 40, "fix(nros, #6349): one (#6369)", 6369)]
+    touches = {"packages/core/nros-node": {"b" * 40}, "config/stack-floors.toml": set()}
+    rows = stale_rows(since, touches)
+    case("only a commit merged since that touches a named input is a candidate",
+         rows == [("b" * 40, "fix(nros, #6349): one (#6369)", 6369, ["packages/core/nros-node"])])
+    red = {"databaseId": 48727694239, "headSha": "1c91cabb77" + "0" * 30}
+    lines = render_staleness(red, 40, 9.2, rows, inputs, 0)
+    case("a candidate is named with its PR and flagged as possibly fixed",
+         any("POSSIBLY FIXED" in l for l in lines) and any("#6369" in l for l in lines)
+         and any("Re-measure on main" in l for l in lines))
+    case("no candidate reads as likely current, not as fixed",
+         any("likely current" in l for l in render_staleness(red, 40, 9.2, [], inputs, 0)))
+    case("a head that is main's head says nothing merged since",
+         any("IS main's head" in l for l in render_staleness(red, 0, None, [], inputs, 0)))
+    case("a failure that names nothing still says re-measure",
+         any("re-measure on main" in l for l in render_staleness(red, 3, 1.0, [], [], 0)))
     if bad:
         print("lane_suspects self-test: FAILED", file=sys.stderr)
     return 1 if bad else 0

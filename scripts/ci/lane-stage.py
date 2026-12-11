@@ -520,6 +520,11 @@ def history(workflow, want, lane_job=None):
         import lane_suspects
         print("\n".join(lane_suspects.suspects(workflow, done["databaseId"],
                                                 [lane_job] if lane_job else None)))
+        # Issue #6418: the suspects look BACK (green..red); a fix merged after
+        # the red's head is invisible to them. Ask what has merged since.
+        print()
+        print("\n".join(lane_suspects.staleness(done["databaseId"],
+                                                 jobs=[lane_job] if lane_job else None)))
 
     verdicts = kinds["verdict-pass"] + kinds["verdict-fail"]
     total = sum(kinds.values())
