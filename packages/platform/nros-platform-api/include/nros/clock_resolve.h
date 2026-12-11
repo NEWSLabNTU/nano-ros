@@ -370,14 +370,30 @@ static inline nros_sntp_pace_rate_t nros_sntp_pace_rate(const nros_sntp_pace_t* 
     return NROS_SNTP_PACE_RATE_OK;
 }
 
+/* The first gap, after the one answer that installed the offset and before
+ * a second one gives a rate, is this fraction of the interval. Until that
+ * second answer the wall clock runs at the guest's rate with nothing to
+ * correct it, and on a simulator that rate is far from the server's: on an
+ * Arm FVP the guest clock moved 2.016 s while the server moved 1.211 s, so a
+ * full 2000 ms first gap left the boot stamps 0.8 s off (ahead on a quiet
+ * host, behind on a loaded one). A quarter of the interval bounds that boot
+ * error to a quarter. This is pacing only: between later answers the clock
+ * still runs at guest rate, which rate discipline would correct. */
+#define NROS_SNTP_PACE_FIRST_GAP_DIVISOR 4u
+
 /* Whether the next query is due, `since_attempt_ms` of monotonic time after
  * the last attempt. With a usable rate: once that time, scaled to the
- * server's, reaches `interval_ms`; otherwise once it reaches `interval_ms`
+ * server's, reaches `interval_ms`. After exactly one answer: once it reaches
+ * `interval_ms / NROS_SNTP_PACE_FIRST_GAP_DIVISOR`. Otherwise (no answer
+ * yet, or a rate out of range or stepped) once it reaches `interval_ms`
  * itself. */
 static inline bool nros_sntp_pace_due(const nros_sntp_pace_t* p, uint64_t since_attempt_ms,
                                       uint32_t interval_ms) {
     uint64_t rate = 0u;
     if (nros_sntp_pace_rate(p, &rate) != NROS_SNTP_PACE_RATE_OK) {
+        if (p->answers == 1u) {
+            return since_attempt_ms >= (uint64_t)(interval_ms / NROS_SNTP_PACE_FIRST_GAP_DIVISOR);
+        }
         return since_attempt_ms >= (uint64_t)interval_ms;
     }
     /* since x rate / 1e6 >= interval, without the division. `since` above
