@@ -1085,20 +1085,86 @@ mod census_lifecycle_tests {
         // The machine's endpoints were created by the runtime, and the
         // recorder says so on each row. The mark crosses the C vtable between
         // the cffi session and the recording backend.
-        let entity_row = |id_prefix: &str| {
-            let key = alloc::format!("{{\"id\":\"{id_prefix}#");
-            let start = json
-                .find(&key)
-                .unwrap_or_else(|| panic!("no entity row {id_prefix}: {json}"));
-            let rest = &json[start + 1..];
-            let end = rest.find("{\"id\":\"").unwrap_or(rest.len());
-            &json[start..start + 1 + end]
-        };
         for runtime in ["/coded_node/change_state", "/coded_node/transition_event"] {
             assert!(
-                entity_row(runtime).contains("\"creator\":\"runtime\""),
+                entity_row(&json, runtime).contains("\"creator\":\"runtime\""),
                 "{runtime} is the runtime's: {json}"
             );
         }
+    }
+
+    /// One entity row of the census JSON, keyed on its id prefix (the
+    /// recorder writes `<name>#<seq>`).
+    fn entity_row<'a>(json: &'a str, id_prefix: &str) -> &'a str {
+        let key = alloc::format!("{{\"id\":\"{id_prefix}#");
+        let start = json
+            .find(&key)
+            .unwrap_or_else(|| panic!("no entity row {id_prefix}: {json}"));
+        let rest = &json[start + 1..];
+        let end = rest.find("{\"id\":\"").unwrap_or(rest.len());
+        &json[start..start + 1 + end]
+    }
+
+    /// A backend whose vtable leaves the `*_mark_runtime_created` slots NULL
+    /// is never told who created an entity, so every row reads as the
+    /// application's: no `creator` key, even on the lifecycle endpoints the
+    /// runtime made.
+    #[test]
+    fn a_backend_without_the_creator_slots_records_every_row_as_the_applications() {
+        static NO_CREATOR_SLOTS: nros_rmw_cffi::NrosRmwVtable = nros_rmw_cffi::NrosRmwVtable {
+            publisher_mark_runtime_created: None,
+            subscription_mark_runtime_created: None,
+            service_mark_runtime_created: None,
+            client_mark_runtime_created: None,
+            ..nros_rmw_cffi::RustBackendAdapter::<nros_rmw_metadata::MetadataRmw>::VTABLE
+        };
+        nros::metadata_mode::reset();
+        // Its own name: the init's `nros_app_register_backends` re-registers
+        // `metadata` with the full vtable.
+        let rc = unsafe {
+            nros_rmw_cffi::nros_rmw_cffi_register_named(
+                c"metadata_no_creator".as_ptr(),
+                &NO_CREATOR_SLOTS,
+            )
+        };
+        assert_eq!(rc, 0, "the slot-less vtable registers");
+
+        let mut storage = MaybeUninit::<ExecutorStorage>::uninit();
+        let exec = storage.as_mut_ptr().cast::<c_void>();
+        let rc = unsafe {
+            nros_cpp_init_rmw(
+                c"metadata_no_creator".as_ptr(),
+                core::ptr::null(),
+                0,
+                c"census_no_slot".as_ptr(),
+                c"/".as_ptr(),
+                exec,
+            )
+        };
+        assert_eq!(rc, NROS_CPP_RET_OK, "the metadata backend must open");
+        let opts = nros_cpp_node_options_t::default();
+        let mut node = MaybeUninit::<nros_cpp_node_t>::uninit();
+        let rc = unsafe {
+            nros_cpp_node_create_ex(exec, c"slotless_node".as_ptr(), &opts, node.as_mut_ptr())
+        };
+        assert_eq!(rc, NROS_CPP_RET_OK);
+        let rc = unsafe { nros_cpp_register_lifecycle_services_for_node(node.as_ptr()) };
+        assert_eq!(rc, NROS_CPP_RET_OK);
+
+        let export =
+            nros::node_metadata::SourceMetadataExport::new("pkg", "census_no_slot").language("cpp");
+        let json = nros::metadata_mode::to_json(&export).expect("serialize");
+        let rc = unsafe { nros_cpp_fini(exec) };
+        assert_eq!(rc, NROS_CPP_RET_OK);
+        nros::metadata_mode::reset();
+
+        assert!(
+            entity_row(&json, "/slotless_node/change_state").contains("/slotless_node/"),
+            "the lifecycle endpoints were recorded: {json}"
+        );
+        assert!(
+            !json.contains("\"creator\""),
+            "no slot, so nothing is the runtime's: {json}"
+        );
     }
 }

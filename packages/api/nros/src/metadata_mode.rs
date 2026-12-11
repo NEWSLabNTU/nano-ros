@@ -242,14 +242,19 @@ pub fn record_entity(
 /// also falls back to the cursor.
 #[must_use]
 pub fn record(rec: EntityRecord<'_>) -> bool {
+    record_row(rec).is_some()
+}
+
+/// [`record`], answering WHICH row it wrote: the slot a later
+/// [`mark_runtime_created`] names. `None` where [`record`] answers `false`.
+#[must_use]
+pub fn record_row(rec: EntityRecord<'_>) -> Option<crate::node_metadata::EntitySlot> {
     state().with(|st| {
         let owned = rec
             .owner
             .filter(|n| !n.is_empty() && st.recorder.has_node(n))
             .map(String::from);
-        let Some(node_id) = owned.or_else(|| st.current_node.clone()) else {
-            return false;
-        };
+        let node_id = owned.or_else(|| st.current_node.clone())?;
         let type_name = intern(rec.type_name);
         st.leaked.push(type_name);
         st.seq += 1;
@@ -263,17 +268,27 @@ pub fn record(rec: EntityRecord<'_>) -> bool {
             type_hash: "",
             qos: rec.qos.unwrap_or_default(),
         };
-        let Ok(mut entity) = entity_metadata(spec) else {
-            return false;
-        };
+        let mut entity = entity_metadata(spec).ok()?;
         entity.period_ms = rec.period_ms;
         entity.timer_kind = rec.timer_kind;
         entity.runtime_created = rec.runtime_created;
         if let Some(cb) = rec.callback_id {
             entity.callback_id = crate::node_metadata::metadata_string(cb).ok();
         }
-        st.recorder.push_entity(entity).is_ok()
+        let slot = crate::node_metadata::EntitySlot::new(st.recorder.entities().len());
+        st.recorder.push_entity(entity).ok()?;
+        Some(slot)
     })
+}
+
+/// Mark the row at `slot` (from [`record_row`]) as an endpoint the RUNTIME
+/// created for its own use. The recording RMW backend calls this when the
+/// runtime reports its own entity through the C vtable's
+/// `*_mark_runtime_created` slots, right after creating it. `false` when no
+/// row is there.
+#[must_use]
+pub fn mark_runtime_created(slot: crate::node_metadata::EntitySlot) -> bool {
+    state().with(|st| st.recorder.mark_runtime_created(slot))
 }
 
 /// Record a parameter the current node DECLARED, with the

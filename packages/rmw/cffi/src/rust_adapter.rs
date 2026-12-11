@@ -620,6 +620,12 @@ impl<R: RustBackend> RustBackendAdapter<R> {
         // body publishes through the held writer, so a backend that ignores
         // `on_demand` answers correctly through this slot too.
         publish_on_demand: Some(publish_on_demand_trampoline::<R>),
+        // Who created an entity, for a Rust backend that records it (the
+        // metadata recorder); the trait default does nothing.
+        publisher_mark_runtime_created: Some(publisher_mark_runtime_created_trampoline::<R>),
+        subscription_mark_runtime_created: Some(subscription_mark_runtime_created_trampoline::<R>),
+        service_mark_runtime_created: Some(service_mark_runtime_created_trampoline::<R>),
+        client_mark_runtime_created: Some(client_mark_runtime_created_trampoline::<R>),
         // Phase 124.A — zero-copy slots default to NULL on the
         // generic adapter; per-backend opt-in via dedicated trampolines
         // (see `nros-rmw-zenoh` for the first implementation in 124.A.4).
@@ -915,8 +921,9 @@ unsafe extern "C" fn create_publisher_trampoline<R: RustBackend>(
         tx_express: unsafe { options.as_ref() }.is_some_and(|o| o.tx_express != 0),
         // Issue 2956 -- the on-demand request, same struct.
         on_demand: unsafe { options.as_ref() }.is_some_and(|o| o.on_demand != 0),
-        // Not in the C ABI: the cffi session marked this call's name pointer.
-        runtime_created: crate::runtime_creator::is_marked(topic_name),
+        // Not in the create call: the runtime reports its own entities
+        // through `publisher_mark_runtime_created` right after this returns.
+        runtime_created: false,
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_publisher(s, &topic, qos_settings) {
@@ -933,6 +940,75 @@ unsafe extern "C" fn create_publisher_trampoline<R: RustBackend>(
                 NROS_RMW_RET_BAD_ALLOC
             }
         },
+        Err(e) => ret_from_error(&e),
+    }
+}
+
+/// `publisher_mark_runtime_created`: hand the session the handle the create
+/// call just produced, so a recorder marks the row that handle created.
+unsafe extern "C" fn publisher_mark_runtime_created_trampoline<R: RustBackend>(
+    session: *const NrosRmwSession,
+    publisher: *const NrosRmwPublisher,
+) -> NrosRmwRet {
+    let Some(s) = (unsafe { session_ref::<R::Session>(session) }) else {
+        return NROS_RMW_RET_INVALID_ARGUMENT;
+    };
+    let Some(p) = (unsafe { publisher_ref::<R::Publisher>(publisher) }) else {
+        return NROS_RMW_RET_INVALID_ARGUMENT;
+    };
+    match Session::mark_publisher_runtime_created(s, p) {
+        Ok(()) => NROS_RMW_RET_OK,
+        Err(e) => ret_from_error(&e),
+    }
+}
+
+/// [`publisher_mark_runtime_created_trampoline`] for a subscription.
+unsafe extern "C" fn subscription_mark_runtime_created_trampoline<R: RustBackend>(
+    session: *const NrosRmwSession,
+    subscription: *const NrosRmwSubscription,
+) -> NrosRmwRet {
+    let Some(s) = (unsafe { session_ref::<R::Session>(session) }) else {
+        return NROS_RMW_RET_INVALID_ARGUMENT;
+    };
+    let Some(h) = (unsafe { subscription_ref::<R::Subscription>(subscription) }) else {
+        return NROS_RMW_RET_INVALID_ARGUMENT;
+    };
+    match Session::mark_subscription_runtime_created(s, h) {
+        Ok(()) => NROS_RMW_RET_OK,
+        Err(e) => ret_from_error(&e),
+    }
+}
+
+/// [`publisher_mark_runtime_created_trampoline`] for a service server.
+unsafe extern "C" fn service_mark_runtime_created_trampoline<R: RustBackend>(
+    session: *const NrosRmwSession,
+    service: *const NrosRmwService,
+) -> NrosRmwRet {
+    let Some(s) = (unsafe { session_ref::<R::Session>(session) }) else {
+        return NROS_RMW_RET_INVALID_ARGUMENT;
+    };
+    let Some(h) = (unsafe { service_ref::<R::Service>(service) }) else {
+        return NROS_RMW_RET_INVALID_ARGUMENT;
+    };
+    match Session::mark_service_runtime_created(s, h) {
+        Ok(()) => NROS_RMW_RET_OK,
+        Err(e) => ret_from_error(&e),
+    }
+}
+
+/// [`publisher_mark_runtime_created_trampoline`] for a service client.
+unsafe extern "C" fn client_mark_runtime_created_trampoline<R: RustBackend>(
+    session: *const NrosRmwSession,
+    client: *const NrosRmwClient,
+) -> NrosRmwRet {
+    let Some(s) = (unsafe { session_ref::<R::Session>(session) }) else {
+        return NROS_RMW_RET_INVALID_ARGUMENT;
+    };
+    let Some(h) = (unsafe { client_mut::<R::Client>(client) }) else {
+        return NROS_RMW_RET_INVALID_ARGUMENT;
+    };
+    match Session::mark_client_runtime_created(s, h) {
+        Ok(()) => NROS_RMW_RET_OK,
         Err(e) => ret_from_error(&e),
     }
 }
@@ -1059,7 +1135,7 @@ unsafe extern "C" fn create_subscription_trampoline<R: RustBackend>(
         tx_express: false,
         on_demand: false,
         // See the publisher trampoline.
-        runtime_created: crate::runtime_creator::is_marked(topic_name),
+        runtime_created: false,
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_subscription(s, &topic, qos_settings) {
@@ -1337,7 +1413,7 @@ unsafe extern "C" fn create_service_trampoline<R: RustBackend>(
         node_name,
         namespace,
         // See the publisher trampoline.
-        runtime_created: crate::runtime_creator::is_marked(service_name),
+        runtime_created: false,
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_service(s, &info, qos_settings) {
@@ -1513,7 +1589,7 @@ unsafe extern "C" fn create_client_trampoline<R: RustBackend>(
         node_name,
         namespace,
         // See the publisher trampoline.
-        runtime_created: crate::runtime_creator::is_marked(service_name),
+        runtime_created: false,
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_client(s, &info, qos_settings) {
