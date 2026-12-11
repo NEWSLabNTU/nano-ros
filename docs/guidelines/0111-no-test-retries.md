@@ -11,7 +11,7 @@ gate:
 nets: []
 incidents:
 - 2221
-- 6376
+- '#6376'
 since: 2026-12
 ---
 

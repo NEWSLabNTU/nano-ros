@@ -112,7 +112,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0070](../guidelines/0070-native-sim-pairs-distinct-seed.md) | — | Give each process of a native_sim pair its own `--seed` | convention | 0 |
 | [GL-0080](../guidelines/0080-fixture-mtime-treadmill.md) | — | Rebase once, rebuild, then test without pulling | convention | 0 |
 | [GL-0082](../guidelines/0082-duration-bounds-on-host-clock.md) | — | A lower bound on a duration is measured on the host clock | convention | 0 |
-| [GL-0111](../guidelines/0111-no-test-retries.md) | — | No test retries: fix the start race | `nextest-no-retries`, `gate-tests-nextest` | 0 |
+| [GL-0111](../guidelines/0111-no-test-retries.md) | — | No test retries: fix the start race | `nextest-no-retries`, `gate-tests-nextest`, `cffi-tests-serial` | 0 |
 | [GL-0112](../guidelines/0112-west-leaf-names-are-modelled.md) | — | A Zephyr west leaf's build-dir name is one the manifest models | `west-leaf-vocabulary` | 0 |
 | [GL-0113](../guidelines/0113-read-stale-verdict-probe-lines.md) | — | Read a STALE verdict's `probe:` and NOT RUN lines before believing it | `staleness-probe-exemptions` | 0 |
 | [GL-0114](../guidelines/0114-check-fixture-age-before-filing.md) | — | Before filing or calling a red flaky, check the fixture's age and rerun it solo | convention | 0 |
