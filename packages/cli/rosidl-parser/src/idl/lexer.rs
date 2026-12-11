@@ -23,6 +23,7 @@ pub struct Span {
 pub enum IdlTokenKind {
     // Keywords
     Module,
+    Typedef,
     Struct,
     Const,
     Enum,
@@ -100,6 +101,7 @@ impl fmt::Display for IdlTokenKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             IdlTokenKind::Module => write!(f, "module"),
+            IdlTokenKind::Typedef => write!(f, "typedef"),
             IdlTokenKind::Struct => write!(f, "struct"),
             IdlTokenKind::Const => write!(f, "const"),
             IdlTokenKind::Enum => write!(f, "enum"),
@@ -157,6 +159,14 @@ impl fmt::Display for IdlTokenKind {
     }
 }
 
+/// A lexing failure, at the position it happened.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LexError {
+    pub message: String,
+    pub line: usize,
+    pub column: usize,
+}
+
 /// IDL lexer.
 pub struct IdlLexer {
     input: Vec<char>,
@@ -177,11 +187,15 @@ impl IdlLexer {
     }
 
     /// Tokenize the entire input.
-    pub fn tokenize(&mut self) -> Result<Vec<IdlToken>, String> {
+    pub fn tokenize(&mut self) -> Result<Vec<IdlToken>, LexError> {
         let mut tokens = Vec::new();
 
         loop {
-            let token = self.next_token()?;
+            let token = self.next_token().map_err(|message| LexError {
+                message,
+                line: self.line,
+                column: self.column,
+            })?;
             let is_eof = token.kind == IdlTokenKind::Eof;
 
             // Skip whitespace, comments, and EOF
@@ -289,6 +303,7 @@ impl IdlLexer {
                     return Err(format!("Unexpected character: {}", ch));
                 }
             }
+            '#' => self.read_preprocessor_line()?,
             '"' => self.read_string_literal()?,
             _ if ch.is_ascii_digit()
                 || (ch == '-' && self.peek().is_some_and(|c| c.is_ascii_digit()))
@@ -314,6 +329,26 @@ impl IdlLexer {
                 column: start_col,
             },
         })
+    }
+
+    /// A preprocessor line. rosidl writes `#include` for every type a file
+    /// names, and reads it for dependencies only, so the line is read past;
+    /// any other directive is outside the subset. The error is raised before
+    /// the line is consumed, so it names the directive's own line.
+    fn read_preprocessor_line(&mut self) -> Result<IdlTokenKind, String> {
+        self.advance(); // '#'
+        let directive = self.read_identifier();
+        if directive != "include" {
+            return Err(format!(
+                "`#{directive}` is outside the rosidl IDL subset nano-ros reads"
+            ));
+        }
+        let mut rest = String::new();
+        while !self.is_at_end() && self.current_char() != '\n' {
+            rest.push(self.current_char());
+            self.advance();
+        }
+        Ok(IdlTokenKind::Comment(format!("#include{rest}")))
     }
 
     /// Skip whitespace characters.
@@ -519,6 +554,7 @@ impl IdlLexer {
         match ident.as_str() {
             // Keywords
             "module" => IdlTokenKind::Module,
+            "typedef" => IdlTokenKind::Typedef,
             "struct" => IdlTokenKind::Struct,
             "const" => IdlTokenKind::Const,
             "enum" => IdlTokenKind::Enum,

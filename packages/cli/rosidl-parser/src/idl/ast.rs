@@ -67,6 +67,8 @@ pub struct IdlConstant {
     pub const_type: IdlType,
     /// Constant value
     pub value: ConstantValue,
+    /// `@verbatim` and the like, as on a member.
+    pub annotations: Vec<Annotation>,
 }
 
 /// Represents a constant value.

@@ -5,7 +5,7 @@ use super::{
     lexer::{IdlLexer, IdlToken, IdlTokenKind},
     types::{IdlPrimitiveType, IdlType},
 };
-use std::fmt;
+use std::{collections::HashMap, fmt};
 
 /// Parse error type.
 #[derive(Debug, Clone)]
@@ -33,7 +33,39 @@ type ParseResult<T> = Result<T, IdlParseError>;
 pub struct IdlParser {
     tokens: Vec<IdlToken>,
     position: usize,
+    /// `typedef` aliases seen so far. rosidl writes one per fixed-size array
+    /// (`typedef uint8 uint8__32[32];`) ahead of the struct that uses it, so
+    /// a use resolves to the aliased type as it is parsed.
+    typedefs: HashMap<String, IdlType>,
 }
+
+/// IDL constructs outside the rosidl subset. Named in the refusal, because a
+/// generic "expected a struct" would not tell the author what to change.
+const OUTSIDE_SUBSET: &[&str] = &[
+    "union",
+    "interface",
+    "valuetype",
+    "exception",
+    "native",
+    "abstract",
+    "local",
+    "component",
+    "home",
+    "eventtype",
+    "porttype",
+    "connector",
+    "bitset",
+    "bitmask",
+    "map",
+    "any",
+    "fixed",
+    "Object",
+    "ValueBase",
+    "attribute",
+    "readonly",
+    "oneway",
+    "factory",
+];
 
 impl IdlParser {
     /// Create a new parser from tokens.
@@ -41,6 +73,7 @@ impl IdlParser {
         Self {
             tokens,
             position: 0,
+            typedefs: HashMap::new(),
         }
     }
 
@@ -48,9 +81,9 @@ impl IdlParser {
     pub fn parse(input: &str) -> ParseResult<IdlFile> {
         let mut lexer = IdlLexer::new(input);
         let tokens = lexer.tokenize().map_err(|e| IdlParseError {
-            message: e,
-            line: 1,
-            column: 1,
+            message: e.message,
+            line: e.line,
+            column: e.column,
         })?;
 
         let mut parser = Self::new(tokens);
@@ -99,8 +132,13 @@ impl IdlParser {
             else if self.check(&IdlTokenKind::Enum) {
                 let enum_def = self.parse_enum()?;
                 module.add_enum(enum_def);
+            } else if self.check(&IdlTokenKind::Typedef) {
+                self.parse_typedef()?;
             } else {
-                return Err(self.error("Expected module, struct, enum, or constant module"));
+                self.refuse_outside_subset()?;
+                return Err(
+                    self.error("Expected module, struct, enum, typedef, or constant module")
+                );
             }
         }
 
@@ -113,18 +151,48 @@ impl IdlParser {
         Ok(module)
     }
 
-    /// Check if the next tokens form a struct definition (with possible annotations).
-    fn peek_ahead_for_struct(&self) -> bool {
-        let mut pos = self.position;
+    /// Parse `typedef <type> <alias>[N]...;` and remember the alias.
+    fn parse_typedef(&mut self) -> ParseResult<()> {
+        self.expect_keyword(IdlTokenKind::Typedef)?;
+        let aliased = self.parse_type()?;
+        let alias = self.expect_identifier()?;
+        let mut dims = Vec::new();
+        while self.check(&IdlTokenKind::LBracket) {
+            self.advance();
+            dims.push(self.expect_integer()? as usize);
+            self.expect_token(&IdlTokenKind::RBracket)?;
+        }
+        self.expect_token(&IdlTokenKind::Semicolon)?;
+        let ty = if dims.is_empty() {
+            aliased
+        } else {
+            IdlType::Array(Box::new(aliased), dims)
+        };
+        self.typedefs.insert(alias, ty);
+        Ok(())
+    }
 
-        // Skip annotations
+    /// Refuse the current token when it opens a construct outside the
+    /// rosidl subset, naming it. `Ok` when it does not.
+    fn refuse_outside_subset(&self) -> ParseResult<()> {
+        if let Ok(tok) = self.current()
+            && let IdlTokenKind::Identifier(name) = &tok.kind
+            && OUTSIDE_SUBSET.contains(&name.as_str())
+        {
+            return Err(self.error(&format!(
+                "`{name}` is outside the rosidl IDL subset nano-ros reads"
+            )));
+        }
+        Ok(())
+    }
+
+    /// The position after any annotations starting at `pos`.
+    fn skip_annotations_from(&self, mut pos: usize) -> usize {
         while pos < self.tokens.len() {
             if let IdlTokenKind::Annotation(_) = &self.tokens[pos].kind {
                 pos += 1;
-                // Skip annotation parameters: @annotation(param=value)
                 if pos < self.tokens.len() && matches!(self.tokens[pos].kind, IdlTokenKind::LParen)
                 {
-                    // Skip until we find the matching )
                     let mut depth = 0;
                     while pos < self.tokens.len() {
                         match self.tokens[pos].kind {
@@ -145,8 +213,12 @@ impl IdlParser {
                 break;
             }
         }
+        pos
+    }
 
-        // Now check for 'struct' keyword
+    /// Check if the next tokens form a struct definition (with possible annotations).
+    fn peek_ahead_for_struct(&self) -> bool {
+        let pos = self.skip_annotations_from(self.position);
         pos < self.tokens.len() && matches!(self.tokens[pos].kind, IdlTokenKind::Struct)
     }
 
@@ -161,8 +233,11 @@ impl IdlParser {
                     IdlTokenKind::Identifier(_)
                 )
                 && matches!(self.tokens[self.position + 2].kind, IdlTokenKind::LBrace)
-                && (self.position + 3 >= self.tokens.len()
-                    || matches!(self.tokens[self.position + 3].kind, IdlTokenKind::Const))
+                && {
+                    // The first constant may carry a `@verbatim` comment.
+                    let pos = self.skip_annotations_from(self.position + 3);
+                    pos >= self.tokens.len() || matches!(self.tokens[pos].kind, IdlTokenKind::Const)
+                }
         } else {
             false
         }
@@ -215,7 +290,7 @@ impl IdlParser {
         // Parse member names (comma-separated)
         let mut members = Vec::new();
         loop {
-            let name = self.expect_identifier()?;
+            let name = self.expect_member_name()?;
 
             // Check for array syntax: name[size]
             let final_type = if self.check(&IdlTokenKind::LBracket) {
@@ -387,7 +462,11 @@ impl IdlParser {
             // User-defined type or scoped name
             IdlTokenKind::Identifier(name) => {
                 let type_name = name.clone();
+                self.refuse_outside_subset()?;
                 self.advance();
+                if let Some(aliased) = self.typedefs.get(&type_name) {
+                    return Ok(aliased.clone());
+                }
 
                 // Check for scoped name (::)
                 if self.check(&IdlTokenKind::ScopeResolution) {
@@ -447,6 +526,7 @@ impl IdlParser {
 
     /// Parse a constant definition.
     fn parse_constant(&mut self) -> ParseResult<IdlConstant> {
+        let annotations = self.parse_annotations()?;
         // Expect 'const' keyword
         self.expect_keyword(IdlTokenKind::Const)?;
 
@@ -469,6 +549,7 @@ impl IdlParser {
             name,
             const_type,
             value,
+            annotations,
         })
     }
 
@@ -726,6 +807,46 @@ impl IdlParser {
                 column: current.span.column,
             })
         }
+    }
+
+    /// A member's name. rosidl keeps a `.msg` field's name even when it is an
+    /// IDL keyword (`sequence<int32> sequence;` in every Fibonacci action),
+    /// so a keyword is read as a name here, and only here.
+    fn expect_member_name(&mut self) -> ParseResult<String> {
+        let kind = self.current()?.kind.clone();
+        let keyword = matches!(
+            kind,
+            IdlTokenKind::Module
+                | IdlTokenKind::Typedef
+                | IdlTokenKind::Struct
+                | IdlTokenKind::Const
+                | IdlTokenKind::Enum
+                | IdlTokenKind::Sequence
+                | IdlTokenKind::String
+                | IdlTokenKind::WString
+                | IdlTokenKind::Boolean
+                | IdlTokenKind::Short
+                | IdlTokenKind::Long
+                | IdlTokenKind::Float
+                | IdlTokenKind::Double
+                | IdlTokenKind::Char
+                | IdlTokenKind::WChar
+                | IdlTokenKind::Octet
+                | IdlTokenKind::Unsigned
+                | IdlTokenKind::Int8
+                | IdlTokenKind::Int16
+                | IdlTokenKind::Int32
+                | IdlTokenKind::Int64
+                | IdlTokenKind::Uint8
+                | IdlTokenKind::Uint16
+                | IdlTokenKind::Uint32
+                | IdlTokenKind::Uint64
+        );
+        if keyword {
+            self.advance();
+            return Ok(kind.to_string());
+        }
+        self.expect_identifier()
     }
 
     fn expect_identifier(&mut self) -> ParseResult<String> {
