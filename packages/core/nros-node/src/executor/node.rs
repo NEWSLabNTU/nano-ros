@@ -1026,7 +1026,8 @@ impl<'a> NodeHandle<'a> {
             &send_goal_keyexpr,
             &send_goal_type,
             type_hash,
-        );
+        )
+        .with_runtime_created(true);
         let send_goal_server = self
             .session
             .create_service(&send_goal_info, QoSProfile::services_default())
@@ -1040,7 +1041,8 @@ impl<'a> NodeHandle<'a> {
             &cancel_goal_keyexpr,
             "action_msgs::srv::dds_::CancelGoal_",
             type_hash,
-        );
+        )
+        .with_runtime_created(true);
         let cancel_goal_server = self
             .session
             .create_service(&cancel_goal_info, QoSProfile::services_default())
@@ -1056,7 +1058,8 @@ impl<'a> NodeHandle<'a> {
             &get_result_keyexpr,
             &get_result_type,
             type_hash,
-        );
+        )
+        .with_runtime_created(true);
         let get_result_server = self
             .session
             .create_service(&get_result_info, QoSProfile::services_default())
@@ -1072,7 +1075,8 @@ impl<'a> NodeHandle<'a> {
             &feedback_keyexpr,
             &feedback_type,
             type_hash,
-        );
+        )
+        .with_runtime_created(true);
         let feedback_publisher = self
             .session
             .create_publisher(&feedback_topic, QoSProfile::QOS_PROFILE_DEFAULT)
@@ -1086,7 +1090,8 @@ impl<'a> NodeHandle<'a> {
             &status_keyexpr,
             "action_msgs::msg::dds_::GoalStatusArray_",
             type_hash,
-        );
+        )
+        .with_runtime_created(true);
         let status_publisher = self
             .session
             .create_publisher(&status_topic, QoSProfile::QOS_PROFILE_ACTION_STATUS_DEFAULT)
@@ -1163,7 +1168,8 @@ impl<'a> NodeHandle<'a> {
             &send_goal_keyexpr,
             &send_goal_type,
             type_hash,
-        );
+        )
+        .with_runtime_created(true);
         let send_goal_client = self
             .session
             .create_client(&send_goal_info, QoSProfile::services_default())
@@ -1177,7 +1183,8 @@ impl<'a> NodeHandle<'a> {
             &cancel_goal_keyexpr,
             "action_msgs::srv::dds_::CancelGoal_",
             type_hash,
-        );
+        )
+        .with_runtime_created(true);
         let cancel_goal_client = self
             .session
             .create_client(&cancel_goal_info, QoSProfile::services_default())
@@ -1193,7 +1200,8 @@ impl<'a> NodeHandle<'a> {
             &get_result_keyexpr,
             &get_result_type,
             type_hash,
-        );
+        )
+        .with_runtime_created(true);
         let get_result_client = self
             .session
             .create_client(&get_result_info, QoSProfile::services_default())
@@ -1209,7 +1217,8 @@ impl<'a> NodeHandle<'a> {
             &feedback_keyexpr,
             &feedback_type,
             type_hash,
-        );
+        )
+        .with_runtime_created(true);
         let feedback_subscriber = self
             .session
             .create_subscription(&feedback_topic, QoSProfile::BEST_EFFORT)
@@ -1319,7 +1328,8 @@ impl<'a> NodeHandle<'a> {
             &send_goal_keyexpr,
             send_goal_type,
             A::SEND_GOAL_SERVICE_HASH,
-        );
+        )
+        .with_runtime_created(true);
         let send_goal_server = self
             .session
             .create_service(&send_goal_info, QoSProfile::services_default())
@@ -1333,7 +1343,8 @@ impl<'a> NodeHandle<'a> {
             &cancel_goal_keyexpr,
             "action_msgs::srv::dds_::CancelGoal_",
             A::CANCEL_GOAL_SERVICE_HASH,
-        );
+        )
+        .with_runtime_created(true);
         let cancel_goal_server = self
             .session
             .create_service(&cancel_goal_info, QoSProfile::services_default())
@@ -1347,7 +1358,8 @@ impl<'a> NodeHandle<'a> {
             &get_result_keyexpr,
             get_result_type,
             A::GET_RESULT_SERVICE_HASH,
-        );
+        )
+        .with_runtime_created(true);
         let get_result_server = self
             .session
             .create_service(&get_result_info, QoSProfile::services_default())
@@ -1361,7 +1373,8 @@ impl<'a> NodeHandle<'a> {
             &feedback_keyexpr,
             feedback_type,
             <A::FeedbackMessage as RosMessage>::TYPE_HASH,
-        );
+        )
+        .with_runtime_created(true);
         let feedback_publisher = self
             .session
             .create_publisher(&feedback_topic, QoSProfile::QOS_PROFILE_DEFAULT)
@@ -1375,7 +1388,8 @@ impl<'a> NodeHandle<'a> {
             &status_keyexpr,
             "action_msgs::msg::dds_::GoalStatusArray_",
             A::STATUS_MESSAGE_HASH,
-        );
+        )
+        .with_runtime_created(true);
         let status_publisher = self
             .session
             .create_publisher(&status_topic, QoSProfile::QOS_PROFILE_ACTION_STATUS_DEFAULT)
@@ -1485,7 +1499,8 @@ impl<'a> NodeHandle<'a> {
             &send_goal_keyexpr,
             send_goal_type,
             A::SEND_GOAL_SERVICE_HASH,
-        );
+        )
+        .with_runtime_created(true);
         let send_goal_client = self
             .session
             .create_client(&send_goal_info, QoSProfile::services_default())
@@ -1499,7 +1514,8 @@ impl<'a> NodeHandle<'a> {
             &cancel_goal_keyexpr,
             "action_msgs::srv::dds_::CancelGoal_",
             A::CANCEL_GOAL_SERVICE_HASH,
-        );
+        )
+        .with_runtime_created(true);
         let cancel_goal_client = self
             .session
             .create_client(&cancel_goal_info, QoSProfile::services_default())
@@ -1513,7 +1529,8 @@ impl<'a> NodeHandle<'a> {
             &get_result_keyexpr,
             get_result_type,
             A::GET_RESULT_SERVICE_HASH,
-        );
+        )
+        .with_runtime_created(true);
         let get_result_client = self
             .session
             .create_client(&get_result_info, QoSProfile::services_default())
@@ -1527,7 +1544,8 @@ impl<'a> NodeHandle<'a> {
             &feedback_keyexpr,
             feedback_type,
             <A::FeedbackMessage as RosMessage>::TYPE_HASH,
-        );
+        )
+        .with_runtime_created(true);
         let feedback_subscriber = self
             .session
             .create_subscription(&feedback_topic, QoSProfile::BEST_EFFORT)

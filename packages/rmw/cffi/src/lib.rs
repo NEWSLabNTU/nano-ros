@@ -60,6 +60,10 @@ pub use rust_adapter::{RustBackend, RustBackendAdapter};
 mod entity_wake;
 use entity_wake::{WakerSlot, runtime_entity_wake};
 
+// Who created an endpoint, carried from the session to the adapter across the
+// vtable without a field in the C ABI.
+mod runtime_creator;
+
 // Issue 2410 — the one spelling of "a status on a path with no error channel".
 mod status_report;
 use status_report::{StatusSite, status_ok};
@@ -3223,6 +3227,8 @@ impl Session for CffiSession {
         // at it.
         let mut session_view = self.make_view();
         let node_view = self.node_slot(topic.node_name, topic.namespace, &mut session_view)?;
+        // Held across the call: the adapter reads it while rebuilding `topic`.
+        let _creator = runtime_creator::mark(topic.runtime_created, topic_ptr);
         let ret = unsafe {
             (self
                 .vtable
@@ -3401,6 +3407,8 @@ impl Session for CffiSession {
         // at it.
         let mut session_view = self.make_view();
         let node_view = self.node_slot(topic.node_name, topic.namespace, &mut session_view)?;
+        // See `create_publisher`.
+        let _creator = runtime_creator::mark(topic.runtime_created, topic_ptr);
         let ret = unsafe {
             (self
                 .vtable
@@ -3516,6 +3524,8 @@ impl Session for CffiSession {
         // Phase 376 W5/B1 — see `create_publisher`.
         let mut session_view = self.make_view();
         let node_view = self.node_slot(service.node_name, service.namespace, &mut session_view)?;
+        // See `create_publisher`.
+        let _creator = runtime_creator::mark(service.runtime_created, svc_ptr);
         let ret = unsafe {
             (self
                 .vtable
@@ -3618,6 +3628,8 @@ impl Session for CffiSession {
         // Phase 376 W5/B1 — see `create_publisher`.
         let mut session_view = self.make_view();
         let node_view = self.node_slot(service.node_name, service.namespace, &mut session_view)?;
+        // See `create_publisher`.
+        let _creator = runtime_creator::mark(service.runtime_created, svc_ptr);
         let ret = unsafe {
             (self
                 .vtable

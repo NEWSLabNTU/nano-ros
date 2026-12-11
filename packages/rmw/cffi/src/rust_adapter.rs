@@ -915,6 +915,8 @@ unsafe extern "C" fn create_publisher_trampoline<R: RustBackend>(
         tx_express: unsafe { options.as_ref() }.is_some_and(|o| o.tx_express != 0),
         // Issue 2956 -- the on-demand request, same struct.
         on_demand: unsafe { options.as_ref() }.is_some_and(|o| o.on_demand != 0),
+        // Not in the C ABI: the cffi session marked this call's name pointer.
+        runtime_created: crate::runtime_creator::is_marked(topic_name),
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_publisher(s, &topic, qos_settings) {
@@ -1056,6 +1058,8 @@ unsafe extern "C" fn create_subscription_trampoline<R: RustBackend>(
         // Subscription side — express is a publisher-only hint.
         tx_express: false,
         on_demand: false,
+        // See the publisher trampoline.
+        runtime_created: crate::runtime_creator::is_marked(topic_name),
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_subscription(s, &topic, qos_settings) {
@@ -1332,6 +1336,8 @@ unsafe extern "C" fn create_service_trampoline<R: RustBackend>(
         domain_id,
         node_name,
         namespace,
+        // See the publisher trampoline.
+        runtime_created: crate::runtime_creator::is_marked(service_name),
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_service(s, &info, qos_settings) {
@@ -1506,6 +1512,8 @@ unsafe extern "C" fn create_client_trampoline<R: RustBackend>(
         domain_id,
         node_name,
         namespace,
+        // See the publisher trampoline.
+        runtime_created: crate::runtime_creator::is_marked(service_name),
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_client(s, &info, qos_settings) {

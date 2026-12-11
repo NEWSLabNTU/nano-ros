@@ -1199,7 +1199,8 @@ fn create_param_event_pub(
     .with_domain(exec.domain_id)
     .with_namespace(&namespace)
     // Issue 2956 -- published through `session::publish_on_demand`.
-    .with_on_demand(true);
+    .with_on_demand(true)
+    .with_runtime_created(true);
     if !node_name.is_empty() {
         topic = topic.with_node_name(&node_name);
     }
@@ -7095,7 +7096,11 @@ impl<'s> Executor<'s> {
         let mut topic = TopicInfo::new(topic_name, type_name, type_hash)
             .with_domain(self.domain_id)
             .with_namespace(&ns)
-            .with_on_demand(on_demand);
+            .with_on_demand(on_demand)
+            // Only the runtime's own writers (`/rosout`, `/parameter_events`)
+            // pass `ProfileOrigin::Runtime`, so it also names who created
+            // this publisher.
+            .with_runtime_created(matches!(origin, super::node::ProfileOrigin::Runtime));
         if !node_name.is_empty() {
             topic = topic.with_node_name(&node_name);
         }
@@ -15962,7 +15967,8 @@ impl<'s> Executor<'s> {
                 // that compile this arm, which is why `--all-features` caught it and
                 // the narrower lanes did not.
                 .with_domain(domain_id)
-                .with_namespace(namespace);
+                .with_namespace(namespace)
+                .with_runtime_created(true);
             if !node_name.is_empty() {
                 info = info.with_node_name(node_name);
             }
@@ -16274,7 +16280,8 @@ impl<'s> Executor<'s> {
             name.push_str(suffix).map_err(|_| NodeError::NameTooLong)?;
             let mut info = ServiceInfo::new(&name, Svc::SERVICE_NAME, Svc::SERVICE_HASH)
                 .with_domain(domain_id)
-                .with_namespace(namespace);
+                .with_namespace(namespace)
+                .with_runtime_created(true);
             if !node_name.is_empty() {
                 info = info.with_node_name(node_name);
             }
@@ -16337,7 +16344,8 @@ impl<'s> Executor<'s> {
             .with_namespace(namespace)
             // Issue 2956 -- published through `session::publish_on_demand`
             // (`LifecycleRuntimeState::announce_transitions`).
-            .with_on_demand(true);
+            .with_on_demand(true)
+            .with_runtime_created(true);
             if !node_name.is_empty() {
                 info = info.with_node_name(node_name);
             }
