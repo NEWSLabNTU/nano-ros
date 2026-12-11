@@ -270,6 +270,52 @@ def tree_problems(wf=WF):
                            capture_output=True, text=True, env=env)
         if r.returncode != 0:
             out.append(f"publish-nightly.sh refused both arches (exit {r.returncode}): {r.stderr.strip()[:200]}")
+        out.extend(_same_date_problems(d, base[:-2]))
+    return out
+
+
+# #6402: a dated tag whose release already exists names one commit. A same-date
+# run at that commit replaces the assets; at any other commit it is refused
+# before anything is uploaded (dated or rolling), so tag and assets can never
+# name different commits. Driven through the real, non-dry path with a stub
+# `gh` on PATH that records every call.
+_STUB_GH = """#!/usr/bin/env bash
+echo "$*" >> "$STUB_LOG"
+case "$1 $2" in
+  "release view") [ "$3" = "$STUB_TAG" ] && exit 0; exit 1 ;;
+  "api repos/o/r/commits/$STUB_TAG") echo "$STUB_SHA"; exit 0 ;;
+esac
+exit 0
+"""
+
+
+def _same_date_problems(d, base):
+    out = []
+    stub = d / "stub-bin"
+    stub.mkdir()
+    (stub / "gh").write_text(_STUB_GH)
+    (stub / "gh").chmod(0o755)
+    assets = [str(d / "nros-linux-x86_64.tar.zst"), str(d / "nros-linux-arm64.tar.zst")]
+    for case, tagged, want_rc in (("same commit", "a" * 40, 0), ("other commit", "b" * 40, 2)):
+        log = d / f"gh-{want_rc}.log"
+        env = {**os.environ, "GITHUB_REPOSITORY": "o/r", "PATH": f"{stub}:{os.environ['PATH']}",
+               "STUB_LOG": str(log), "STUB_TAG": "nros-nightly-2026-12-04", "STUB_SHA": tagged}
+        env.pop("NROS_NIGHTLY_DRY_RUN", None)
+        r = subprocess.run(base + ["--arches", "x86_64 arm64"] + assets,
+                           capture_output=True, text=True, env=env)
+        calls = log.read_text().splitlines() if log.exists() else []
+        writes = [c for c in calls if c.startswith(("release upload", "release create",
+                                                     "release edit", "api -X PATCH"))]
+        if r.returncode != want_rc:
+            out.append(f"publish-nightly.sh, same-date re-run at the {case}: exit {r.returncode}, "
+                       f"want {want_rc}: {r.stderr.strip()[:200]}")
+        elif want_rc == 0 and not any(c.startswith("release upload nros-nightly-2026-12-04")
+                                      for c in writes):
+            out.append("publish-nightly.sh, same-date re-run at the same commit: the dated "
+                       "assets were not replaced")
+        elif want_rc == 2 and (writes or tagged not in r.stderr or "a" * 40 not in r.stderr):
+            out.append("publish-nightly.sh, same-date re-run at another commit: it wrote "
+                       f"{writes or 'nothing'} or did not name both commits (#6402)")
     return out
 
 

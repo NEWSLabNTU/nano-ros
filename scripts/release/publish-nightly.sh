@@ -8,7 +8,12 @@
 # `--arches` names every host the nightly must carry; one missing refuses (exit 2).
 #
 # 1. The dated prerelease `nros-<version>` at <sha>, with every asset. A re-run
-#    of the same night replaces its assets rather than failing on the tag.
+#    of the same night AT THE SAME COMMIT replaces its assets rather than
+#    failing on the tag. A second run that night at a DIFFERENT commit is
+#    refused (exit 2) before anything is uploaded: replacing the assets would
+#    leave the dated tag on the first commit, so a pin of it would get source
+#    and binaries from two commits, and moving the tag would change what an
+#    existing pin means. The next date's run carries the new commit.
 # 2. The rolling prerelease `nros-nightly`: its tag is moved to <sha>, its notes
 #    rewritten, and its assets replaced, so the newest nightly is always
 #    `releases/download/nros-nightly/<asset>` with no API call. It is created
@@ -69,7 +74,19 @@ exists() {
 
 tag="nros-$version"
 if exists "$tag"; then
-    echo "publish-nightly: $tag exists (a re-run of this night); replacing its assets"
+    # The commit the dated tag names (the commits endpoint peels an annotated tag).
+    if ! tagged="$(gh api "repos/$repo/commits/$tag" -q .sha)" || [ -z "$tagged" ]; then
+        echo "publish-nightly: $tag exists but its commit could not be read; refusing rather than replacing assets blind" >&2
+        exit 2
+    fi
+    if [ "$tagged" != "$sha" ]; then
+        echo "publish-nightly: $tag already names $tagged, and this run is $sha." >&2
+        echo "  Replacing its assets would leave the tag on $tagged with binaries from $sha;" >&2
+        echo "  moving the tag would change what an existing pin of $tag means. Refusing." >&2
+        echo "  The next date's nightly carries $sha." >&2
+        exit 2
+    fi
+    echo "publish-nightly: $tag exists at $sha (a re-run of this night); replacing its assets"
     run gh release upload "$tag" --repo "$repo" --clobber "$@"
 else
     run gh release create "$tag" --repo "$repo" --target "$sha" --prerelease --latest=false \
