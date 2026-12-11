@@ -5,6 +5,7 @@
 # `check-cli-source-dirs` fails when this file disagrees with cargo's resolve.
 #
 # Regenerate: python3 scripts/gen-cli-source-dirs.py
+cmake/recording
 data
 examples/templates/multi-node-workspace
 examples/templates/multi-node-workspace-cpp

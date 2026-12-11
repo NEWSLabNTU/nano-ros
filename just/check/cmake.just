@@ -1227,6 +1227,25 @@ interface-files:
     fi
     ./tests/cmake-interface-files-tests.sh
 
+# #6332 -- the recording configure (RFC-0152 D1): CMake runs a source
+# interface package's own CMakeLists.txt with `cmake/recording/` stand-ins,
+# and the record holds exactly what its rosidl_generate_interfaces call
+# declares: literal, variable-built and `<abs>:<rel>` lists, an unlisted file
+# left out, a missing REQUIRED dependency tolerated, and a later error leaving
+# a complete record. Configures that enable no language; seconds.
+# guideline: none -- RFC-0152's declared-list rule (#6332); no guideline states it yet
+[group('needs:cmake')]
+record-interfaces:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v cmake >/dev/null 2>&1; then
+        # shellcheck source=scripts/build/check-skip.sh
+        source scripts/build/check-skip.sh
+        nros_check_skip record-interfaces "missing host tool(s): cmake"
+        exit 0
+    fi
+    ./tests/cmake-record-interfaces-tests.sh
+
 # #5779 -- every cross toolchain file under cmake/toolchain/ has a CMake-road
 # smoke in `just ci matrix build` (a workspace row that builds through it, or
 # `just check` recipes that do), or a written reason it needs none

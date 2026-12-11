@@ -659,15 +659,40 @@ mod tests {
         assert!(index.find_package("kept_msgs").is_some());
     }
 
+    /// With no declaration to read (the package is not in
+    /// rosidl_interface_packages), the walk refuses one name in two folders.
     #[test]
     fn one_name_in_two_group_folders_is_refused_naming_both() {
         let t = tempfile::tempdir().unwrap();
         let pkg = grouped_msgs(t.path());
+        fs::write(
+            pkg.join("package.xml"),
+            "<package format=\"3\"><name>grouped_msgs</name></package>",
+        )
+        .unwrap();
         fs::create_dir_all(pkg.join("operation/msg")).unwrap();
         fs::write(pkg.join("operation/msg/Foo.msg"), "uint8 other\n").unwrap();
         let err = format!("{:#}", Package::from_share_dir(pkg).unwrap_err());
         assert!(err.contains("system/msg/Foo.msg"), "{err}");
         assert!(err.contains("operation/msg/Foo.msg"), "{err}");
+    }
+
+    /// RFC-0152 D1: an interface package's list is what its
+    /// rosidl_generate_interfaces call declares, so a file it does not list
+    /// is not read, as colcon would not generate it.
+    #[test]
+    fn a_file_the_declaration_does_not_list_is_not_read() {
+        let t = tempfile::tempdir().unwrap();
+        let pkg = grouped_msgs(t.path());
+        fs::create_dir_all(pkg.join("operation/msg")).unwrap();
+        fs::write(pkg.join("operation/msg/Foo.msg"), "uint8 other\n").unwrap();
+        fs::write(pkg.join("operation/msg/Unlisted.msg"), "uint8 x\n").unwrap();
+        let package = Package::from_share_dir(pkg.clone()).unwrap();
+        assert_eq!(package.interfaces.messages, vec!["Foo".to_string()]);
+        assert_eq!(
+            package.paths.values().next().unwrap(),
+            &pkg.join("system/msg/Foo.msg")
+        );
     }
 
     #[test]
