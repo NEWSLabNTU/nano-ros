@@ -420,6 +420,7 @@ mod tests {
             name: "MAX_VALUE".to_string(),
             const_type: IdlType::Primitive(IdlPrimitiveType::Short),
             value: IdlConstantValue::Integer(42),
+            annotations: Vec::new(),
         });
 
         let code = generate_constant_module(&const_mod).unwrap();
