@@ -6551,7 +6551,7 @@ impl<'s> Executor<'s> {
             for j in (i + 1)..n {
                 if self.same_group(j, group_node, group) && level_after(j) != level {
                     return Err(NodeError::CallbackGroupSplit {
-                        group: self.group_name(group),
+                        group: super::types::CallbackGroupRef(group),
                     });
                 }
             }
@@ -6658,7 +6658,7 @@ impl<'s> Executor<'s> {
             }
             if self.slot_tags[j].rank != rank || self.slot_level(j) != level {
                 return Err(NodeError::CallbackGroupSplit {
-                    group: self.group_name(tag.group),
+                    group: super::types::CallbackGroupRef(tag.group),
                 });
             }
         }
@@ -6678,6 +6678,15 @@ impl<'s> Executor<'s> {
 
     /// The name of group id `group` (`SlotTag::group`); empty for a node's
     /// default group.
+    /// The name of a callback group a [`NodeError::CallbackGroupSplit`]
+    /// refusal named: empty for a node's default group.
+    pub fn callback_group_name(
+        &self,
+        group: super::types::CallbackGroupRef,
+    ) -> heapless::String<32> {
+        self.group_name(group.0)
+    }
+
     fn group_name(&self, group: u8) -> heapless::String<32> {
         if group == super::types::SlotTag::DEFAULT_GROUP {
             return heapless::String::new();
