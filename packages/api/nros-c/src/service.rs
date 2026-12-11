@@ -2492,7 +2492,9 @@ pub unsafe extern "C" fn rclc_client_call(
 
     // Reentrancy guard: rclc_client_call spins the executor internally,
     // so it must not be called from inside a dispatch callback.
-    let exec_t = &*(executor_ptr as *const rclc_executor_t);
+    // #5771 -- the raw header: the refusal takes the executor's lock and
+    // builds no reference to it.
+    let exec_t = executor_ptr as *mut rclc_executor_t;
     if let Err(ret) = unsafe { crate::executor::refuse_in_dispatch(exec_t) } {
         return ret;
     }

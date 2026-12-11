@@ -19450,6 +19450,52 @@ mod p9b_windows {
         log.lock().unwrap().iter().map(|(t, _)| *t).collect()
     }
 
+    static TICK_SAW_USER_CODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+    unsafe extern "C" fn user_code_tick(
+        _state: *mut core::ffi::c_void,
+        exec: *mut core::ffi::c_void,
+    ) {
+        // SAFETY: a tick runs on the pass's thread with the lock held, and
+        // `exec` is the live executor.
+        let inside =
+            unsafe { Executor::calling_thread_in_user_code(exec as *const Executor<'static>) };
+        TICK_SAW_USER_CODE.store(
+            if inside { 1 } else { 2 },
+            std::sync::atomic::Ordering::SeqCst,
+        );
+    }
+
+    /// #5771 -- a component tick runs holding the lock, with no window, so the
+    /// pass marks its thread as in user code: an in-callback refusal asked
+    /// from a tick holds on a multi-level executor, where no header flag is
+    /// set. Outside the tick the same thread is not in user code.
+    #[test]
+    fn a_component_tick_is_user_code_to_the_in_callback_question() {
+        let mut executor = executor_with_clock(MockSession::new());
+        install_lock(&mut executor);
+        // SAFETY: a static tick with no state; the drop is a no-op.
+        unsafe {
+            executor
+                .enroll_component(core::ptr::null_mut(), user_code_tick, ticker_drop)
+                .unwrap()
+        };
+        let shared = Shared(&mut executor);
+        shared.spin_shared();
+        assert_eq!(
+            TICK_SAW_USER_CODE.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "inside its tick a component's thread must read as in user code"
+        );
+        let exec = shared.ptr();
+        let _lock = unsafe { crate::executor::exec_lock::ExecGuard::acquire(exec) };
+        // SAFETY: the lock is held.
+        assert!(
+            !unsafe { Executor::calling_thread_in_user_code(exec) },
+            "after the tick returns its mark is gone"
+        );
+    }
+
     /// Issue 2020, test 1 -- on an executor whose levels own their slots
     /// (a level runner), a component ticks on the pass of the level that
     /// registered it: a band pass ticks only its level's, the executor's own

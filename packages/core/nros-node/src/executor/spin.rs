@@ -4928,6 +4928,95 @@ impl<'s> Executor<'s> {
         false
     }
 
+    // #5771 -- RFC-0108 D9's in-callback refusal, asked per thread.
+    /// Whether the calling thread is inside user code
+    /// this executor runs: a callback in an open window, or a parameter,
+    /// lifecycle or component-tick callback a pass runs holding the lock
+    /// ([`Self::enter_user_code`]). Per thread, so a thread in no callback is
+    /// never told it is in one, which the executor-wide `in_dispatch` flag of a
+    /// C or C++ header cannot say. `false` with no thread identity, where no
+    /// record is ever linked; a caller then falls back to that flag, which is
+    /// what an owned pass (one that opens no window) sets.
+    ///
+    /// Read through raw places, creating no reference to the executor: a pass
+    /// up the calling thread's stack may hold one.
+    ///
+    /// # Safety
+    /// `exec` points at a live executor and the caller holds its lock
+    /// ([`super::exec_lock::ExecGuard::acquire`]).
+    #[doc(hidden)]
+    pub unsafe fn calling_thread_in_user_code(exec: *const Self) -> bool {
+        // SAFETY: the caller's contract; both fields are read raw.
+        let lock = unsafe { core::ptr::read(core::ptr::addr_of!((*exec).exec_lock)) };
+        let Some(me) = lock.and_then(|l| l.current_thread()) else {
+            return false;
+        };
+        // SAFETY: as above.
+        let mut r = unsafe { core::ptr::read(core::ptr::addr_of!((*exec).running)) };
+        while !r.is_null() {
+            // SAFETY: a record is linked only while its frame lives and is
+            // unlinked under the lock, which the caller holds.
+            let rec = unsafe { &*r };
+            if rec.thread == me {
+                return true;
+            }
+            r = rec.next;
+        }
+        false
+    }
+
+    /// #5771 -- mark the calling thread as running user code the pass calls
+    /// while HOLDING the lock (no window): parameter on-set callbacks,
+    /// lifecycle transitions, component ticks. `rec` names no slot
+    /// ([`super::exec_lock::NOT_A_SLOT`]), so [`Self::running_elsewhere`]
+    /// never matches it; only [`Self::calling_thread_in_user_code`] reads it.
+    /// Links nothing without thread identity. Pair with
+    /// [`Self::leave_user_code`].
+    ///
+    /// # Safety
+    /// `this` is the live executor, its lock held by the calling thread; `rec`
+    /// stays alive and unmoved until `leave_user_code` unlinks it.
+    unsafe fn enter_user_code(this: *mut Self, rec: &mut super::exec_lock::Running) -> bool {
+        // SAFETY: the caller's contract; read raw.
+        let lock = unsafe { core::ptr::read(core::ptr::addr_of!((*this).exec_lock)) };
+        let Some(me) = lock.and_then(|l| l.current_thread()) else {
+            return false;
+        };
+        rec.slot = super::exec_lock::NOT_A_SLOT;
+        rec.thread = me;
+        rec.next = core::ptr::null_mut();
+        // SAFETY: the caller's contract; the list is touched under the lock.
+        unsafe {
+            rec.next = core::ptr::read(core::ptr::addr_of!((*this).running));
+            core::ptr::write(core::ptr::addr_of_mut!((*this).running), rec);
+        }
+        true
+    }
+
+    /// #5771 -- unlink a record [`Self::enter_user_code`] linked (`linked`
+    /// is what it returned).
+    ///
+    /// # Safety
+    /// As [`Self::enter_user_code`].
+    unsafe fn leave_user_code(this: *mut Self, rec: &mut super::exec_lock::Running, linked: bool) {
+        if !linked {
+            return;
+        }
+        let rec: *mut super::exec_lock::Running = rec;
+        // SAFETY: the caller's contract; every linked record is alive.
+        unsafe {
+            let mut at: *mut *mut super::exec_lock::Running =
+                core::ptr::addr_of_mut!((*this).running);
+            while !(*at).is_null() {
+                if *at == rec {
+                    *at = (*rec).next;
+                    return;
+                }
+                at = &mut (**at).next;
+            }
+        }
+    }
+
     /// phase-509 P9b item 2 -- link `rec` into the open windows.
     ///
     /// # Safety
@@ -13878,6 +13967,18 @@ impl<'s> Executor<'s> {
                 return SpinOnceResult::new();
             }
 
+            let mut user_rec = super::exec_lock::Running {
+                slot: super::exec_lock::NOT_A_SLOT,
+                thread: 0,
+                next: core::ptr::null_mut(),
+            };
+            // #5771 -- the parameter and lifecycle callbacks below run with
+            // the lock held and no window, so mark this thread as in user
+            // code: an in-callback refusal asked from inside one must hold on
+            // the band road too, where no `in_dispatch` flag is set.
+            // SAFETY: the pass holds the lock; `user_rec` outlives the mark.
+            let user_linked = unsafe { Self::enter_user_code(&mut *s as *mut Self, &mut user_rec) };
+
             // Parameter services live outside the arena and must be processed
             // regardless of trigger state, otherwise ROS 2 param queries time out.
             #[cfg(feature = "param-store")]
@@ -13925,6 +14026,8 @@ impl<'s> Executor<'s> {
             for lc in s.lifecycle.iter_mut() {
                 let _ = unsafe { lc.state.process(&s.session, s.domain_id) };
             }
+            // SAFETY: as at the mark.
+            unsafe { Self::leave_user_code(&mut *s as *mut Self, &mut user_rec, user_linked) };
 
             // phase-474 I7 -- an idle spin is the natural slot for the queued
             // reports.
@@ -14594,6 +14697,18 @@ impl<'s> Executor<'s> {
         // this spin has had its say.
         s.violations.drain_and_report();
 
+        let mut user_rec = super::exec_lock::Running {
+            slot: super::exec_lock::NOT_A_SLOT,
+            thread: 0,
+            next: core::ptr::null_mut(),
+        };
+        // #5771 -- the parameter and lifecycle callbacks below run with
+        // the lock held and no window, so mark this thread as in user
+        // code: an in-callback refusal asked from inside one must hold on
+        // the band road too, where no `in_dispatch` flag is set.
+        // SAFETY: the pass holds the lock; `user_rec` outlives the mark.
+        let user_linked = unsafe { Self::enter_user_code(&mut *s as *mut Self, &mut user_rec) };
+
         // Process parameter services (outside the arena)
         #[cfg(feature = "param-store")]
         #[allow(unused_mut)] // only the services add to it
@@ -14634,6 +14749,8 @@ impl<'s> Executor<'s> {
                 result.services_handled += n;
             }
         }
+        // SAFETY: as at the mark.
+        unsafe { Self::leave_user_code(&mut *s as *mut Self, &mut user_rec, user_linked) };
 
         // Phase 258 (Track 2, 2a) — executor-owned component tick pass.
         // Mirrors `ExecutorNodeRuntime::run_ticks`: after the transport +
@@ -14684,7 +14801,19 @@ impl<'s> Executor<'s> {
             // SAFETY: `slot.state` is the leaked cell the matching `tick`
             // expects (enrolled via `enroll_component`); `exec_ctx` is a live
             // `*mut Executor`.
+            // #5771 -- a tick is user code the pass runs holding the lock;
+            // mark this thread as in it (see `enter_user_code`).
+            let mut user_rec = super::exec_lock::Running {
+                slot: super::exec_lock::NOT_A_SLOT,
+                thread: 0,
+                next: core::ptr::null_mut(),
+            };
+            // SAFETY: the pass holds the lock; `user_rec` outlives the mark,
+            // and `s` is not used again before it is re-derived.
+            let user_linked = unsafe { Self::enter_user_code(this, &mut user_rec) };
             unsafe { (slot.tick)(slot.state, exec_ctx) };
+            // SAFETY: as at the mark.
+            unsafe { Self::leave_user_code(this, &mut user_rec, user_linked) };
         }
     }
 

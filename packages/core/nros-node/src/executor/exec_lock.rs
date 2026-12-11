@@ -206,6 +206,12 @@ impl Drop for Window {
 /// phase-509 P9b item 2 -- which thread runs the callback of `slot` in an
 /// open window. Lives in the pass's frame for the window's length and is
 /// linked into the executor's list under the lock (`Executor::running`).
+/// #5771 -- the `slot` of a [`Running`] record that marks user code a pass
+/// runs holding the lock (parameter, lifecycle, component tick), not a
+/// callback in a window: it names no entry, so no slot lookup matches it.
+#[cfg(any(has_rmw, test))]
+pub(crate) const NOT_A_SLOT: usize = usize::MAX;
+
 #[cfg(any(has_rmw, test))]
 pub(crate) struct Running {
     pub(crate) slot: usize,

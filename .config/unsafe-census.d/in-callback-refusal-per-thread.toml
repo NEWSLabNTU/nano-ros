@@ -1,0 +1,44 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-c"
+kind = "block"
+from = 600
+delta = 4
+reason = "#5771: the in-callback refusal asks the executor per thread under its lock. nros-node: one raw-place predicate over the callback-window list and two helpers that link and unlink a record around parameter, lifecycle and tick callbacks (no reference to the executor may exist there, since a pass up the stack holds one). nros-c/nros-cpp: the refusal takes the lock and calls the predicate; the rest are a test module's FFI calls over the stub backend."
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 16
+reason = "#5771: the in-callback refusal asks the executor per thread under its lock. nros-node: one raw-place predicate over the callback-window list and two helpers that link and unlink a record around parameter, lifecycle and tick callbacks (no reference to the executor may exist there, since a pass up the stack holds one). nros-c/nros-cpp: the refusal takes the lock and calls the predicate; the rest are a test module's FFI calls over the stub backend."
+
+[[change]]
+crate = "nros-cpp"
+kind = "extern"
+from = 471
+delta = 4
+reason = "#5771: the in-callback refusal asks the executor per thread under its lock. nros-node: one raw-place predicate over the callback-window list and two helpers that link and unlink a record around parameter, lifecycle and tick callbacks (no reference to the executor may exist there, since a pass up the stack holds one). nros-c/nros-cpp: the refusal takes the lock and calls the predicate; the rest are a test module's FFI calls over the stub backend."
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 16
+reason = "#5771: the in-callback refusal asks the executor per thread under its lock. nros-node: one raw-place predicate over the callback-window list and two helpers that link and unlink a record around parameter, lifecycle and tick callbacks (no reference to the executor may exist there, since a pass up the stack holds one). nros-c/nros-cpp: the refusal takes the lock and calls the predicate; the rest are a test module's FFI calls over the stub backend."
+
+[[change]]
+crate = "nros-node"
+kind = "fn"
+from = 290
+delta = 3
+reason = "#5771: the in-callback refusal asks the executor per thread under its lock. nros-node: one raw-place predicate over the callback-window list and two helpers that link and unlink a record around parameter, lifecycle and tick callbacks (no reference to the executor may exist there, since a pass up the stack holds one). nros-c/nros-cpp: the refusal takes the lock and calls the predicate; the rest are a test module's FFI calls over the stub backend."
+
+[[change]]
+crate = "nros-node"
+kind = "extern"
+from = 204
+delta = 1
+reason = "#5771: the in-callback refusal asks the executor per thread under its lock. nros-node: one raw-place predicate over the callback-window list and two helpers that link and unlink a record around parameter, lifecycle and tick callbacks (no reference to the executor may exist there, since a pass up the stack holds one). nros-c/nros-cpp: the refusal takes the lock and calls the predicate; the rest are a test module's FFI calls over the stub backend."

@@ -1541,7 +1541,7 @@ pub unsafe extern "C" fn nros_cpp_action_client_send_goal(
     // run from inside a callback (the C twin `rclc_action_send_goal` returns
     // RCLC_RET_REENTRANT for exactly this).
     // SAFETY: the flag of the context `ctx_ref` locks, for its life.
-    let Some(_guard) = (unsafe { crate::RawDispatchGuard::enter(ctx_ref.in_dispatch_ptr()) })
+    let Some(_guard) = (unsafe { crate::RawDispatchGuard::enter(ctx_ref.in_dispatch_ptr(), exec) })
     else {
         return NROS_CPP_RET_REENTRANT;
     };
@@ -1650,7 +1650,7 @@ pub unsafe extern "C" fn nros_cpp_action_client_get_result(
     let exec = ctx_ref.exec_ptr();
     // Issue 0290 — blocking helper; refuse to re-enter from a callback.
     // SAFETY: the flag of the context `ctx_ref` locks, for its life.
-    let Some(_guard) = (unsafe { crate::RawDispatchGuard::enter(ctx_ref.in_dispatch_ptr()) })
+    let Some(_guard) = (unsafe { crate::RawDispatchGuard::enter(ctx_ref.in_dispatch_ptr(), exec) })
     else {
         return NROS_CPP_RET_REENTRANT;
     };

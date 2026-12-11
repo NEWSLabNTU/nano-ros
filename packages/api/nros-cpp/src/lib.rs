@@ -212,6 +212,10 @@ mod tests_wait_lock;
 // an executor with no lock or a lock without the thread identity.
 #[cfg(all(test, feature = "rmw-cffi", feature = "alloc", unix))]
 mod tests_level_lock;
+// #5771 -- the in-callback refusal on a multi-level image: per thread, under
+// the executor lock, with no `in_dispatch` flag on a band pass.
+#[cfg(all(test, feature = "rmw-cffi", feature = "alloc", unix))]
+mod tests_in_callback_refusal;
 
 // ── Action module (alloc-free — caller provides inline storage) ──
 #[cfg(feature = "rmw-cffi")]
@@ -895,14 +899,20 @@ pub(crate) struct RawDispatchGuard {
 
 #[cfg(feature = "rmw-cffi")]
 impl RawDispatchGuard {
-    /// `None` when a spin is already in progress — the caller must NOT spin.
+    /// `None` when the calling thread is already in a callback of `exec` --
+    /// the caller must NOT spin. That is the context's `in_dispatch` flag (an
+    /// owned pass, set by this guard), or, #5771, the executor's per-thread
+    /// answer: a level's band pass sets no flag, so a callback on a level
+    /// thread is known only to the executor
+    /// (`Executor::calling_thread_in_user_code`).
     ///
     /// # Safety
-    /// `flag` points at a live context's `in_dispatch`, read and written only
-    /// under the executor lock the caller holds for the guard's life.
-    pub(crate) unsafe fn enter(flag: *mut bool) -> Option<Self> {
+    /// `flag` points at a live context's `in_dispatch` and `exec` at its live
+    /// executor, both read (and the flag written) only under the executor
+    /// lock the caller holds for the guard's life.
+    pub(crate) unsafe fn enter(flag: *mut bool, exec: *const CppExecutor) -> Option<Self> {
         // SAFETY: the caller's contract.
-        if unsafe { flag.read() } {
+        if unsafe { flag.read() } || unsafe { CppExecutor::calling_thread_in_user_code(exec) } {
             return None;
         }
         // SAFETY: as above.
@@ -1155,8 +1165,12 @@ impl CtxRef<'_> {
     /// flag for the pass. Nothing else reads the flag
     /// (`check-ffi-executor-derive`).
     pub(crate) fn refuse_in_dispatch(&self) -> Result<(), nros_cpp_ret_t> {
-        // SAFETY: `in_dispatch_ptr`'s place, read under the lock `self` holds.
-        if unsafe { self.in_dispatch_ptr().read() } {
+        // SAFETY: `in_dispatch_ptr`'s place, read under the lock `self` holds;
+        // #5771 -- and the executor's per-thread answer, under the same lock
+        // (see `RawDispatchGuard::enter`).
+        if unsafe { self.in_dispatch_ptr().read() }
+            || unsafe { CppExecutor::calling_thread_in_user_code(self.exec_ptr()) }
+        {
             Err(NROS_CPP_RET_REENTRANT)
         } else {
             Ok(())
@@ -4384,7 +4398,7 @@ unsafe fn spin_once_for(handle: *mut c_void, timeout: core::time::Duration) -> n
     // Phase-573 W3 -- through the one refusal; it clears the flag when it
     // drops, after the pass, with `_lock` still held (dropped after it).
     // SAFETY: the tag proved the context; the lock serialises the flag.
-    let Some(_dispatch) = (unsafe { RawDispatchGuard::enter(in_dispatch) }) else {
+    let Some(_dispatch) = (unsafe { RawDispatchGuard::enter(in_dispatch, exec) }) else {
         return NROS_CPP_RET_REENTRANT;
     };
     // Phase 127.C.4 — the prior Zephyr+std bypass (drive_io(0) + msleep)
@@ -4442,7 +4456,7 @@ pub unsafe extern "C" fn nros_cpp_spin_some(handle: *mut c_void, max_ms: u32) ->
     let in_dispatch = unsafe { core::ptr::addr_of_mut!((*ctx).c.in_dispatch) };
     // Phase-573 W3 -- through the one refusal, as `nros_cpp_spin_once`.
     // SAFETY: the tag proved the context; the lock serialises the flag.
-    let Some(_dispatch) = (unsafe { RawDispatchGuard::enter(in_dispatch) }) else {
+    let Some(_dispatch) = (unsafe { RawDispatchGuard::enter(in_dispatch, exec) }) else {
         return NROS_CPP_RET_REENTRANT;
     };
     // SAFETY: the calling thread holds the lock (`_lock`); no reference to
