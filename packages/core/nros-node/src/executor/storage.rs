@@ -1574,9 +1574,13 @@ mod tests {
         #[cfg(feature = "sim-time")]
         {
             ceiling += size_of::<Option<super::super::types::HandleId>>()
-                + 2 * size_of::<bool>()
+                + 3 * size_of::<bool>()
                 + size_of::<crate::time_source::SilenceWatch>();
         }
+        // The declared endpoint inventory's per-executor seal: not yet, or the
+        // first spin's verdict (the `init` row it found missing, if any). The
+        // counters live in a static, not here; this scales with nothing.
+        ceiling += size_of::<Option<Option<crate::declared_inventory::InventoryEntryRef>>>();
         // The open waiting on the primary node (the `/diagnostics` reporter
         // armed before any node): one hook, its context word and argument.
         // Scales with nothing.
@@ -1594,6 +1598,13 @@ mod tests {
         {
             ceiling += size_of::<alloc::vec::Vec<crate::lifecycle_services::LifecycleEntry>>();
         }
+        // The ceiling sums field sizes; the value is that sum plus the padding
+        // that rounds the struct up to its alignment. Round the ceiling the
+        // same way, or any field added at a size that crosses an alignment
+        // boundary reads as a table coming back inline. At most
+        // `align - 1` bytes, which no knob-scaled table fits in.
+        let ceiling = ceiling
+            .next_multiple_of(core::mem::align_of::<super::super::spin::Executor<'static>>());
         assert!(
             value <= ceiling,
             "`Executor` is {value} B at MAX_CBS={CBS} / MAX_NODES={NODES}, over \
