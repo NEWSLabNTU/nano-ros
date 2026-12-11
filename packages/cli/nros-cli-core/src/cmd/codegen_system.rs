@@ -723,12 +723,23 @@ pub fn run(args: Args) -> Result<()> {
                 args.dotconfig.as_deref(),
                 "codegen-system",
             )?;
+            // #6319 -- the image's RMW, as this bake resolves it, and what its
+            // backend states about its dispatch.
+            let facts = crate::orchestration::image_facts::image_facts(
+                &rmws,
+                Some(
+                    &bringup
+                        .system
+                        .resolved_rmw(target.as_deref(), args.rmw.as_deref()),
+                ),
+            );
             let (derived, warnings) = crate::orchestration::model_ingest::derive_execution_in_plan(
                 &mut owned.system,
                 &model,
                 &target_rtos,
                 &callback_groups,
                 image_plan.as_ref(),
+                &facts,
             )?;
             // Issue 0259 — the realizer's verdicts belong in the artifact, not
             // only in this bake's scrollback.

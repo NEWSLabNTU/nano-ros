@@ -114,6 +114,10 @@ pub(crate) struct Analysis<'a> {
     pub ranked_priorities: &'a [i64],
     /// A served callback's budget is the kernel's own server (S6.R4).
     pub budget_native: bool,
+    /// Whether the image's RMW makes an arrival wait one more pass
+    /// ([`crate::derive::ImageFacts::arrival_waits_a_pass`]); `None` when it is
+    /// not known, which every verdict then reports as a gap.
+    pub slot_rmw: Option<bool>,
 }
 
 /// What [`place_by_analysis`] decided: each placed node's core, and the
@@ -239,7 +243,7 @@ pub(crate) fn place_by_analysis(
             time_slicing: a.time_slicing,
             ranked_priorities: a.ranked_priorities,
         });
-        let input = crate::rta::core_from_levels(&plan, a.m1, &|_| a.budget_native, None);
+        let input = crate::rta::core_from_levels(&plan, a.m1, &|_| a.budget_native, a.slot_rmw);
         let verdicts = crate::rta::analyse(&input);
         // Judged: the trial's free nodes and the work pinned to THIS core.
         // Floating work only interferes here: a task that migrates is not

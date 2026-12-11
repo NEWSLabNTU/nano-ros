@@ -1,0 +1,1 @@
+Core placement on a multicore target now charges the extra dispatch pass an XRCE or uORB image's receive slots cause, and a zenoh or Cyclone DDS image no longer reports its RMW as an unknown gap. Each RMW backend states the fact in its descriptor (`[rmw.facts] arrival_waits_a_pass`).

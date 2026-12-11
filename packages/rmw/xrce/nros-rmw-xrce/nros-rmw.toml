@@ -110,6 +110,13 @@ needs_cxx_linker = false
 # `SampleIdentity` and no timestamp, so a server here cannot tell a stale request.
 [rmw.facts]
 request_source_timestamp = false
+# #6319 -- `arrival_waits_a_pass`: does a callback's arrival wait one more
+# pass of its executor level (RFC-0150 S7.R2b, "executor read points")? This
+# backend dispatches from receive slots an arrival cannot join mid-pass, so it
+# waits one more pass of its level. True is the default
+# (`reprobe_each_callback` off); with re-probing on, the arrival can join, and
+# `true` then over-charges one pass, which is the safe side.
+arrival_waits_a_pass = true
 
 # phase-601 W13 (RFC-0150 §6.3, §6.4): what a hop over this backend runs, in
 # hop order, and how each QoS policy lowers onto each link class. Every

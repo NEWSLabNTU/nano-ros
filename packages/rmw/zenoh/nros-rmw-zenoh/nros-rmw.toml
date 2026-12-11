@@ -124,6 +124,11 @@ link-tls = "link-tls"
 # (`rmw_zenoh_cpp` layout).
 [rmw.facts]
 request_source_timestamp = true
+# #6319 -- `arrival_waits_a_pass`: does a callback's arrival wait one more
+# pass of its executor level (RFC-0150 S7.R2b, "executor read points")? This
+# backend queues an arrival where the level's worker, which re-picks after
+# every callback, finds it in the same pass, so no extra pass is charged.
+arrival_waits_a_pass = false
 
 # RFC-0071 D9 (phase-506 W4a) — the backend feature for each nros platform
 # feature an image may select. A generated C/C++ umbrella forwards the image's
