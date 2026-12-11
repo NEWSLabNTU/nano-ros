@@ -1,0 +1,14 @@
+# phase-596 W4 (#5201): free disk a lane's fixture build is MEASURED to need,
+# in GiB, on a job workspace that starts clean (scripts/ci/fixture-tree.sh
+# sync removes an earlier job's build output). scripts/ci/lane-disk-need.sh
+# refuses the job before `just setup` when the workspace has less than this
+# plus the during-run guard's floor (NROS_DISK_GUARD_MIN_FREE_GIB, default 10),
+# so a short disk fails in seconds and not 40 minutes into the build.
+#
+# Only measured numbers go here, each with the run that measured it. A lane
+# with no row is checked against the floor alone, and the check says so.
+# Re-measure from the job log's "after just build" disk report (or the post-job
+# sweep's evictions) when a lane's fixture set grows.
+#
+# lane	need_gib	measured
+tier1	153	run 48243075482 (2026-12-09, newslab-118): complete tier-1 fixture tree 152.6 GiB (#6177)

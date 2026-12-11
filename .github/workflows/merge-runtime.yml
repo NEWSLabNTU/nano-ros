@@ -405,6 +405,10 @@ jobs:
       - name: Check out the persistent fixture tree at this commit
         working-directory: ${{ github.workspace }}
         run: scripts/ci/fixture-tree.sh sync
+      # phase-596 W4 (#5201): refuse in seconds when the clean workspace is
+      # short. `merge` has no measured need yet, so this checks the floor alone.
+      - name: Check free disk against this lane's measured need
+        run: scripts/ci/lane-disk-need.sh merge
       - name: just setup zephyr
         run: |
           source ./activate.sh

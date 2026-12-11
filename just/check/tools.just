@@ -429,9 +429,12 @@ release-branch-frozen:
 # event line, a real `--apply` run proves it removed no tracked or unignored
 # file (and fails, recording a loss, when a stub sweep does), and the reader
 # counts them.
+# And the runner job's lane check (scripts/ci/lane-disk-need.sh): a lane's
+# MEASURED need plus the guard's floor, refused before `just setup`.
 [private]
 disk-floor:
     @bash tests/disk-floor-tests.sh
+    @bash tests/lane-disk-need-tests.sh
     @python3 scripts/build/disk-guard.py --self-test
     @bash tests/disk-sweep-install-tests.sh
     @bash tests/disk-sweep-run-tests.sh
