@@ -17,7 +17,9 @@
 //! callbacks run on one core. A mutually exclusive group lies inside one node
 //! today, so it is never split. Authored placements are not units: they are
 //! already on their cores, so they count toward each core's load and the
-//! analysis sees them.
+//! analysis sees them. If a mutually exclusive group ever spans nodes, the unit
+//! becomes the group; the model cannot state one today (no group membership
+//! across nodes), so there is nothing to guard yet.
 
 use std::collections::BTreeMap;
 
@@ -189,7 +191,9 @@ pub(crate) fn place_by_analysis(
         return out;
     }
 
-    // Authored work already on each core.
+    // Authored work already on each core. Only the ORDER of the cores reads
+    // this; an unbounded pinned member adds nothing here, and the analysis
+    // below refuses every candidate it interferes with.
     let mut load = vec![0.0; n_cores as usize];
     for (core, band) in pinned {
         if let Some(c) = core.filter(|c| *c < n_cores) {
@@ -199,8 +203,19 @@ pub(crate) fn place_by_analysis(
         }
     }
     let floating = pinned.iter().any(|(c, _)| c.is_none());
-    // Every gap of every analysis run: the choice of core rests on them all.
-    let mut all_gaps: std::collections::BTreeSet<String> = Default::default();
+    // A callback's node, to tell whose verdicts a trial judges.
+    let node_of: BTreeMap<&str, &str> =
+        a.m1.iter()
+            .map(|r| (r.callback.as_str(), r.node.as_str()))
+            .collect();
+    // The gaps of every trial (for a unit no core accepts) and of the
+    // accepted ones (for the placement made).
+    let mut tried_gaps: std::collections::BTreeSet<String> = Default::default();
+    let mut accepted_gaps: std::collections::BTreeSet<String> = Default::default();
+    let floating_gap = "authored work with no core runs on every core here, as \
+                        interference; its migration cost and the global queue's order are \
+                        not stated, and its own response is not bounded by one core's analysis"
+        .to_string();
     let p = place(units, n_cores, load, |core, members| {
         let level_nodes: Vec<crate::levels::LevelNode> = free
             .iter()
@@ -226,34 +241,66 @@ pub(crate) fn place_by_analysis(
         });
         let input = crate::rta::core_from_levels(&plan, a.m1, &|_| a.budget_native, None);
         let verdicts = crate::rta::analyse(&input);
-        let misses: Vec<String> = verdicts
+        // Judged: the trial's free nodes and the work pinned to THIS core.
+        // Floating work only interferes here: a task that migrates is not
+        // bounded by one core's analysis, and its miss would refuse a core
+        // for a reason that is not the candidate's.
+        let judged = |callback: &str| {
+            node_of.get(callback).is_some_and(|n| {
+                members.contains(n)
+                    || pinned
+                        .iter()
+                        .any(|(c, b)| *c == Some(core) && b.members.iter().any(|m| m.node == *n))
+            })
+        };
+        // A judged callback the analysis cannot bound refuses the core as a
+        // miss does: "no miss found" over an unbounded interferer is no answer.
+        let refusals: Vec<String> = verdicts
             .iter()
+            .filter(|v| judged(&v.callback))
             .filter_map(|v| match &v.outcome {
                 crate::rta::Outcome::Misses { why, .. } => Some(format!("`{}`: {why}", v.callback)),
-                _ => None,
+                crate::rta::Outcome::Unanalysable { reason } => {
+                    Some(format!("`{}`: not bounded: {reason}", v.callback))
+                }
+                crate::rta::Outcome::Meets { .. } => None,
             })
             .collect();
-        all_gaps.extend(verdicts.iter().flat_map(|v| v.gaps.iter().cloned()));
-        if misses.is_empty() {
+        let mut gaps: Vec<String> = verdicts
+            .iter()
+            .filter(|v| judged(&v.callback))
+            .flat_map(|v| v.gaps.iter().cloned())
+            .collect();
+        if floating {
+            gaps.push(floating_gap.clone());
+        }
+        tried_gaps.extend(gaps.iter().cloned());
+        if refusals.is_empty() {
+            accepted_gaps.extend(gaps);
             Ok(())
         } else {
-            Err(misses.join("; "))
+            Err(refusals.join("; "))
         }
     });
-    let gaps: Vec<String> = all_gaps.into_iter().collect();
-    let with_gaps = if gaps.is_empty() {
-        String::new()
-    } else {
-        format!(", with gaps ({}), so it is not a proof", gaps.join("; "))
+    let with_gaps = |g: &std::collections::BTreeSet<String>| {
+        if g.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ", with gaps ({}), so it is not a proof",
+                g.iter().cloned().collect::<Vec<_>>().join("; ")
+            )
+        }
     };
     for (unit, refusals) in &p.not_found {
         out.degradations.push(Degradation {
             node: unit.clone(),
             dim: "placement",
             reason: format!(
-                "no placement found on {n_cores} cores by the response-time analysis{with_gaps}. \
+                "no placement found on {n_cores} cores by the response-time analysis{}. \
                  The heuristic is not complete, so a placement may still exist; pin it by \
                  hand. {}",
+                with_gaps(&tried_gaps),
                 refusals
                     .iter()
                     .map(|r| format!("Core {}: {}.", r.core, r.reason))
@@ -262,11 +309,12 @@ pub(crate) fn place_by_analysis(
             ),
         });
     }
-    if !p.cores.is_empty() && !gaps.is_empty() {
+    if !p.cores.is_empty() && !accepted_gaps.is_empty() {
         out.degradations.push(report(format!(
             "{} node(s) placed on {n_cores} cores where the response-time analysis finds no \
-             miss{with_gaps}",
-            p.cores.len()
+             miss{}",
+            p.cores.len(),
+            with_gaps(&accepted_gaps)
         )));
     }
     out.cores = p.cores;
