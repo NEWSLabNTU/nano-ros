@@ -1,0 +1,11 @@
+# Root-workspace packages the unit lane never runs: `test-unit` and
+# `ci quick` read this list (scripts/ci/unit-excludes.sh), and
+# scripts/ci/quick-scope.py reads it for `--explain`. One crate per line.
+#
+# nros-tests — the integration crate; its tests need prebuilt fixtures.
+# nros-rmw-xrce-cffi, nros-rmw-xrce-cffi-staticlib — their `*Rmw` imports are
+#   platform-feature gated and a `--workspace` run turns no feature on; the
+#   per-feature lanes under `check::workspace-features` cover them.
+nros-tests
+nros-rmw-xrce-cffi
+nros-rmw-xrce-cffi-staticlib

@@ -74,10 +74,58 @@ REPO = Path(__file__).resolve().parents[2]
 # is `full`.
 WORKSPACES = (".", "packages/cli", "packages/runners")
 
-# Packages the unit lane never runs in the root workspace (`test-unit`'s and
-# `ci quick`'s `--exclude`s, just/ci.just): they need fixtures or features a
-# workspace run does not turn on. `--explain` reports them, it does not hide them.
-UNIT_EXCLUDED = {".": ("nros-tests", "nros-rmw-xrce-cffi", "nros-rmw-xrce-cffi-staticlib")}
+# Packages the unit lane never runs in the root workspace: they need fixtures
+# or features a workspace run does not turn on. ONE list, read here and by both
+# runners (`test-unit` and `ci quick`, through scripts/ci/unit-excludes.sh).
+# `--explain` reports them, it does not hide them.
+UNIT_EXCLUDES_FILE = REPO / "scripts" / "ci" / "unit-excludes.txt"
+
+
+def read_unit_excludes(path: Path = UNIT_EXCLUDES_FILE) -> tuple[str, ...]:
+    names = []
+    for line in path.read_text().splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line:
+            names.append(line)
+    return tuple(names)
+
+
+UNIT_EXCLUDED = {".": read_unit_excludes()}
+
+# The recipes that run the unit lane: each must take its `--exclude`s from the
+# shared list, never spell one (`unit_lane_drift`).
+UNIT_LANE_RECIPES = (("justfile", "test-unit"), ("just/ci.just", "_quick-inner"))
+
+
+def recipe_body(text: str, name: str) -> str | None:
+    """The body of the `just` recipe `name`: its header line through the line
+    before the next column-0 line that is not blank."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith(name + " ") or line.startswith(name + ":"):
+            body = []
+            for nxt in lines[i + 1:]:
+                if nxt and not nxt[0].isspace():
+                    break
+                body.append(nxt)
+            return "\n".join(body)
+    return None
+
+
+def unit_lane_drift(bodies: dict[str, str | None]) -> list[str]:
+    """Why a unit-lane recipe could disagree with the shared list: it is
+    missing, it never reads the list, or it spells an `--exclude` itself."""
+    bad = []
+    for name, body in bodies.items():
+        if body is None:
+            bad.append(f"{name}: recipe not found")
+            continue
+        code = "\n".join(l.split("#", 1)[0] for l in body.splitlines())
+        if "nros_unit_exclude_args" not in code:
+            bad.append(f"{name}: does not read scripts/ci/unit-excludes.txt")
+        if "--exclude" in code:
+            bad.append(f"{name}: spells an --exclude itself")
+    return bad
 
 # Workspace-wide inputs inside a package tree (see the module doc).
 WIDE_NAMES = {"Cargo.lock"}
@@ -322,6 +370,27 @@ def self_test(quiet: bool = False) -> int:
     # against the repo root (a packages/cli-wide diff could never go green).
     # Its own self-test runs here so the producer and the consumer are checked
     # together.
+    # The unit lane's exclusions: one list, read by both runners. A literal
+    # `--exclude` in either recipe is how the copies drifted apart before.
+    bodies = {name: recipe_body((REPO / f).read_text(), name) for f, name in UNIT_LANE_RECIPES}
+    drift = unit_lane_drift(bodies)
+    excl = read_unit_excludes()
+    if drift or not excl:
+        for d in drift or ["scripts/ci/unit-excludes.txt names no crate"]:
+            print(f"  FAIL unit-lane excludes: {d}", file=sys.stderr)
+        fail = True
+    elif not quiet:
+        print(f"  ok   unit-lane excludes: {len(bodies)} recipes read the shared list "
+              f"({' '.join(excl)})")
+    # Negative control: a recipe spelling its own list must be refused.
+    mutant = unit_lane_drift({"m": "    source scripts/ci/unit-excludes.sh\n"
+                                   "    nros_unit_exclude_args\n"
+                                   "    args=(--workspace --exclude nros-tests)\n"})
+    if not mutant:
+        print("  FAIL negative control: a literal --exclude passes", file=sys.stderr)
+        fail = True
+    elif not quiet:
+        print("  ok   negative control: a literal --exclude is refused")
     qf = Path(__file__).resolve().parent / "quick-filter.sh"
     r = subprocess.run(["bash", str(qf), "--self-test"], capture_output=True, text=True)
     if r.returncode != 0:
