@@ -1,0 +1,1 @@
+A design proposal organises the build from launch files and contracts to RTOS scheduling as a compiler: layered intermediate representations, analyses attached where their facts exist, and every finding a coded compile error or warning.
