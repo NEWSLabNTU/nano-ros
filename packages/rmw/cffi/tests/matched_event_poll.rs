@@ -15,6 +15,8 @@
 //! The real Cyclone producer is proved against a live reader/writer in
 //! `packages/rmw/cyclonedds/nros-rmw-cyclonedds/tests/matched_events.cpp`.
 
+mod common;
+
 use core::{
     ffi::c_void,
     sync::atomic::{AtomicI32, AtomicU32, Ordering},
@@ -320,6 +322,7 @@ fn config(node: &'static str) -> RmwConfig<'static> {
 
 #[test]
 fn the_new_kinds_round_trip_through_the_c_discriminants() {
+    let _serial = common::serial();
     use EventKind::*;
     for (k, c) in [
         (
@@ -354,6 +357,7 @@ fn the_new_kinds_round_trip_through_the_c_discriminants() {
 
 #[test]
 fn matched_and_incompatible_type_reach_the_callback_through_the_poll_path() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"mep_polled".as_ptr(), &POLLED_VTABLE) },
         NROS_RMW_RET_OK

@@ -8,6 +8,8 @@
 #![cfg(feature = "alloc")]
 #![allow(clippy::manual_c_str_literals)]
 
+mod common;
+
 use std::sync::{
     Mutex,
     atomic::{AtomicU32, Ordering},
@@ -474,6 +476,7 @@ impl ClientTrait for NoopClient {
 
 #[test]
 fn rust_backend_adapter_routes_every_slot() {
+    let _serial = common::serial();
     reset();
 
     // Install vtable.
@@ -650,6 +653,7 @@ fn rust_backend_adapter_routes_every_slot() {
 
 #[test]
 fn rust_backend_adapter_preserves_session_identity() {
+    let _serial = common::serial();
     IDENTITY_RECORDS.lock().unwrap().clear();
 
     let vt = &RustBackendAdapter::<IdentityRmw>::VTABLE;
@@ -862,6 +866,7 @@ unsafe extern "C" fn capture_event(
 
 #[test]
 fn rust_backend_adapter_routes_events_and_services() {
+    let _serial = common::serial();
     reset();
     let rc = RustBackendAdapter::<NoopRmw>::register();
     assert_eq!(rc, NROS_RMW_RET_OK);
@@ -1226,6 +1231,7 @@ fn rust_backend_adapter_routes_events_and_services() {
 
 #[test]
 fn rust_backend_adapter_rejects_null_pointers() {
+    let _serial = common::serial();
     reset();
     let _ = RustBackendAdapter::<NoopRmw>::register();
     let vt = &RustBackendAdapter::<NoopRmw>::VTABLE;
@@ -1366,6 +1372,7 @@ fn format_of(vt: &nros_rmw_cffi::NrosRmwVtable) -> &'static str {
 /// constant cannot provide.
 #[test]
 fn adapter_bakes_each_backends_own_format() {
+    let _serial = common::serial();
     let cdr = format_of(&RustBackendAdapter::<NoopRmw>::VTABLE);
     let uorb = format_of(&RustBackendAdapter::<UorbLikeRmw>::VTABLE);
 
@@ -1382,6 +1389,7 @@ fn adapter_bakes_each_backends_own_format() {
 /// built the string per call would return a dangling pointer here.
 #[test]
 fn the_adapters_format_string_is_static() {
+    let _serial = common::serial();
     let vt = &RustBackendAdapter::<UorbLikeRmw>::VTABLE;
     let f = vt.get_serialization_format.expect("vtable slot");
     assert_eq!(unsafe { f() }, unsafe { f() });
@@ -1465,6 +1473,7 @@ fn open_through_the_seam(namespace: &str) -> (String, String) {
 /// the session's own storage agrees.
 #[test]
 fn a_declared_namespace_survives_the_session_seam() {
+    let _serial = common::serial();
     assert_eq!(
         open_through_the_seam("/island"),
         ("/island".to_owned(), "/island".to_owned())
@@ -1475,6 +1484,7 @@ fn a_declared_namespace_survives_the_session_seam() {
 /// it.
 #[test]
 fn a_nested_namespace_crosses_the_seam_verbatim() {
+    let _serial = common::serial();
     assert_eq!(
         open_through_the_seam("/island/west"),
         ("/island/west".to_owned(), "/island/west".to_owned())
@@ -1489,6 +1499,7 @@ fn a_nested_namespace_crosses_the_seam_verbatim() {
 /// default in the tree for the first one to disagree with.
 #[test]
 fn an_undeclared_namespace_arrives_empty_and_is_not_defaulted() {
+    let _serial = common::serial();
     let (seen, stored) = open_through_the_seam("");
     assert_eq!(
         seen, "",
@@ -1619,6 +1630,7 @@ impl ServiceTrait for InfoServer {
 
 #[test]
 fn a_rust_backends_request_info_crosses_the_seam() {
+    let _serial = common::serial();
     // SAFETY: NUL-terminated literal; registration is idempotent.
     let rc = unsafe { RustBackendAdapter::<InfoRmw>::register_named(c"svc-info-seam".as_ptr()) };
     assert_eq!(rc, NROS_RMW_RET_OK, "register_named");
@@ -1702,6 +1714,7 @@ impl ClientTrait for InfoClient {
 
 #[test]
 fn a_rust_backends_response_info_crosses_the_seam() {
+    let _serial = common::serial();
     // SAFETY: NUL-terminated literal; registration is idempotent.
     let rc = unsafe { RustBackendAdapter::<InfoRmw>::register_named(c"cli-info-seam".as_ptr()) };
     assert_eq!(rc, NROS_RMW_RET_OK, "register_named");
@@ -1844,6 +1857,7 @@ fn wake_support_through_the_seam<R: nros_rmw_cffi::RustBackend>(
 
 #[test]
 fn a_rust_backend_that_honours_the_wake_callback_parks_through_the_adapter() {
+    let _serial = common::serial();
     assert_eq!(
         wake_support_through_the_seam::<NotifyingRmw>(c"wake-notify"),
         (true, nros_rmw::ReadinessSource::Notify),
@@ -1852,6 +1866,7 @@ fn a_rust_backend_that_honours_the_wake_callback_parks_through_the_adapter() {
 
 #[test]
 fn a_rust_backend_on_the_wake_default_states_no_readiness_through_the_adapter() {
+    let _serial = common::serial();
     assert_eq!(
         wake_support_through_the_seam::<UorbLikeRmw>(c"wake-none"),
         (false, nros_rmw::ReadinessSource::None),

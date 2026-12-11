@@ -10,6 +10,8 @@
 //! that never writes `len` reports whatever was on the stack.
 #![cfg(feature = "alloc")]
 
+mod common;
+
 use core::{
     ffi::c_void,
     sync::atomic::{AtomicU8, Ordering},
@@ -228,6 +230,7 @@ const CASES: [(u8, Option<usize>, &str); 3] = [
 /// concurrently would read each other's mode.
 #[test]
 fn refused_service_takes_report_the_size_the_payload_needed() {
+    let _serial = common::serial();
     let mut s = session();
     let info = ServiceInfo::new("/refused", "example/Srv", "RIHS01_srv");
     let qos = nros_rmw::QoSProfile::services_default();

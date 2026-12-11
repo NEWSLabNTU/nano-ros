@@ -9,6 +9,8 @@
 //! timestamp, the unsupported-sequence sentinel mapped to 0), and one that
 //! leaves it NULL keeps the side-table behaviour unchanged.
 
+mod common;
+
 use core::ffi::c_void;
 
 use nros_rmw::{QoSProfile, RmwConfig, Session as _, SessionMode, Subscription as _, TopicInfo};
@@ -239,6 +241,7 @@ fn config(node_name: &'static str) -> RmwConfig<'static> {
 
 #[test]
 fn a_filled_take_with_info_slot_reaches_message_info() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"twi_filled".as_ptr(), &INFO_VTABLE) },
         NROS_RMW_RET_OK,
@@ -276,6 +279,7 @@ fn a_filled_take_with_info_slot_reaches_message_info() {
 /// predecessor reported every metadata field as zero.
 #[test]
 fn the_combined_take_carries_the_backends_metadata() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"twi_both".as_ptr(), &INFO_VTABLE) },
         NROS_RMW_RET_OK,
@@ -304,6 +308,7 @@ fn the_combined_take_carries_the_backends_metadata() {
 
 #[test]
 fn a_null_take_with_info_slot_keeps_the_side_table_path() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"twi_null".as_ptr(), &NO_INFO_VTABLE) },
         NROS_RMW_RET_OK,

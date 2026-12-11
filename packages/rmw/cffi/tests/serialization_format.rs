@@ -15,6 +15,8 @@
 //! must report the two vtables' own formats. A global would make them agree,
 //! which is exactly the failure this test is shaped to catch.
 
+mod common;
+
 use core::{
     ffi::{c_char, c_void},
     sync::atomic::{AtomicUsize, Ordering},
@@ -228,6 +230,7 @@ fn config(node_name: &'static str) -> RmwConfig<'static> {
 
 #[test]
 fn two_sessions_report_their_own_backends_formats() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"sf_cdr".as_ptr(), &CDR_VTABLE) },
         NROS_RMW_RET_OK,
@@ -270,6 +273,7 @@ fn two_sessions_report_their_own_backends_formats() {
 
 #[test]
 fn a_backend_that_declares_nothing_answers_none_not_cdr() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"sf_silent".as_ptr(), &SILENT_VTABLE) },
         NROS_RMW_RET_OK,
@@ -300,6 +304,7 @@ fn a_backend_that_declares_nothing_answers_none_not_cdr() {
 
 #[test]
 fn the_format_pointer_is_static_storage() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"sf_static".as_ptr(), &UORB_VTABLE) },
         NROS_RMW_RET_OK,

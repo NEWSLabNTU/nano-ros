@@ -10,6 +10,8 @@
 
 #![cfg(feature = "lending")]
 
+mod common;
+
 use core::{
     ffi::c_void,
     sync::atomic::{AtomicUsize, Ordering},
@@ -306,6 +308,7 @@ fn open_session() -> nros_rmw_cffi::CffiSession {
 /// that it could not loan.
 #[test]
 fn a_filled_loan_slot_advertises_itself() {
+    let _serial = common::serial();
     let mut session = open_session();
     let topic = TopicInfo::new("/ln_flag", "std_msgs/msg/Int32", "RIHS01_ln");
     let publisher = session
@@ -326,6 +329,7 @@ fn a_filled_loan_slot_advertises_itself() {
 
 #[test]
 fn native_loan_routes_through_vtable() {
+    let _serial = common::serial();
     let mut session = open_session();
     let topic = TopicInfo::new("/ln", "std_msgs/msg/Int32", "RIHS01_ln");
     let publisher = session
@@ -366,6 +370,7 @@ fn native_loan_routes_through_vtable() {
 
 #[test]
 fn native_loan_drop_calls_discard() {
+    let _serial = common::serial();
     let mut session = open_session();
     let topic = TopicInfo::new("/ln2", "std_msgs/msg/Int32", "RIHS01_ln").with_domain(0);
     let publisher = session

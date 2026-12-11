@@ -4,6 +4,8 @@
 //! whose subsequent calls (drive_io, publish, etc.) dispatch to the
 //! correct backend's vtable, not the first-registered one.
 
+mod common;
+
 use core::{
     ffi::c_void,
     ptr,
@@ -285,6 +287,17 @@ static B_VTABLE: NrosRmwVtable = NrosRmwVtable {
 
 #[test]
 fn two_sessions_route_to_correct_vtable() {
+    let _serial = common::serial();
+    // Issue #6376 -- the counters are file statics, and the other test in this
+    // binary opens `tb_a` too, so assert what THIS test added: an absolute
+    // count passed only when libtest happened to run this test first.
+    let base = |c: &AtomicUsize| c.load(Ordering::SeqCst);
+    let a_open_calls0 = base(&A_OPEN_CALLS);
+    let b_open_calls0 = base(&B_OPEN_CALLS);
+    let a_drive_calls0 = base(&A_DRIVE_CALLS);
+    let b_drive_calls0 = base(&B_DRIVE_CALLS);
+    let a_publish_calls0 = base(&A_PUBLISH_CALLS);
+    let b_publish_calls0 = base(&B_PUBLISH_CALLS);
     // Register both backends under distinct names.
     let ra = unsafe { nros_rmw_cffi_register_named(c"tb_a".as_ptr(), &A_VTABLE) };
     let rb = unsafe { nros_rmw_cffi_register_named(c"tb_b".as_ptr(), &B_VTABLE) };
@@ -311,17 +324,17 @@ fn two_sessions_route_to_correct_vtable() {
     let mut session_a = CffiRmw::open_with_rmw("tb_a", &cfg_a).expect("open tb_a");
     let mut session_b = CffiRmw::open_with_rmw("tb_b", &cfg_b).expect("open tb_b");
 
-    assert_eq!(A_OPEN_CALLS.load(Ordering::SeqCst), 1);
-    assert_eq!(B_OPEN_CALLS.load(Ordering::SeqCst), 1);
+    assert_eq!(A_OPEN_CALLS.load(Ordering::SeqCst) - a_open_calls0, 1);
+    assert_eq!(B_OPEN_CALLS.load(Ordering::SeqCst) - b_open_calls0, 1);
 
     // Drive each session — counter for the wrong backend must stay flat.
     session_a.drive_io(0).expect("drive_io a");
-    assert_eq!(A_DRIVE_CALLS.load(Ordering::SeqCst), 1);
-    assert_eq!(B_DRIVE_CALLS.load(Ordering::SeqCst), 0);
+    assert_eq!(A_DRIVE_CALLS.load(Ordering::SeqCst) - a_drive_calls0, 1);
+    assert_eq!(B_DRIVE_CALLS.load(Ordering::SeqCst) - b_drive_calls0, 0);
 
     session_b.drive_io(0).expect("drive_io b");
-    assert_eq!(A_DRIVE_CALLS.load(Ordering::SeqCst), 1);
-    assert_eq!(B_DRIVE_CALLS.load(Ordering::SeqCst), 1);
+    assert_eq!(A_DRIVE_CALLS.load(Ordering::SeqCst) - a_drive_calls0, 1);
+    assert_eq!(B_DRIVE_CALLS.load(Ordering::SeqCst) - b_drive_calls0, 1);
 
     // Publish: create_publisher tags the publisher; publish_raw asserts
     // the tag matches the publisher's backend. Routing bug would trip
@@ -336,8 +349,8 @@ fn two_sessions_route_to_correct_vtable() {
     pub_b.publish_raw(&[2u8, 3]).expect("publish b");
     pub_a.publish_raw(&[4u8]).expect("publish a #2");
 
-    assert_eq!(A_PUBLISH_CALLS.load(Ordering::SeqCst), 2);
-    assert_eq!(B_PUBLISH_CALLS.load(Ordering::SeqCst), 1);
+    assert_eq!(A_PUBLISH_CALLS.load(Ordering::SeqCst) - a_publish_calls0, 2);
+    assert_eq!(B_PUBLISH_CALLS.load(Ordering::SeqCst) - b_publish_calls0, 1);
 
     // Quiet the lints — the loops above keep the publishers alive
     // through the asserts; explicit drops document intent.
@@ -366,6 +379,7 @@ fn two_sessions_route_to_correct_vtable() {
 /// satisfiable by an open that never works.
 #[test]
 fn unnamed_open_refuses_an_ambiguous_registry() {
+    let _serial = common::serial();
     // Registration is idempotent per name, so this test is independent of
     // whether the runner gave it a fresh process.
     assert_eq!(

@@ -8,6 +8,8 @@
 //! `backend_event_type_is_supported`, which the per-entity `supports_event`
 //! also asks — so the two can never disagree.
 
+mod common;
+
 use core::{
     ffi::c_void,
     sync::atomic::{AtomicUsize, Ordering},
@@ -280,6 +282,7 @@ fn config(node_name: &'static str) -> RmwConfig<'static> {
 
 #[test]
 fn null_jazzy_slots_answer_unsupported_never_zero() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"jazzy_silent".as_ptr(), &SILENT_VTABLE) },
         NROS_RMW_RET_OK,
@@ -342,6 +345,7 @@ fn null_jazzy_slots_answer_unsupported_never_zero() {
 
 #[test]
 fn filled_jazzy_slots_forward_to_the_right_slot() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"jazzy_filled".as_ptr(), &FILLED_VTABLE) },
         NROS_RMW_RET_OK,

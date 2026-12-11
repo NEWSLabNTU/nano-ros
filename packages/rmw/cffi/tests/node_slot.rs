@@ -7,6 +7,8 @@
 //! meaningful if it actually deduplicates.
 #![cfg(feature = "alloc")]
 
+mod common;
+
 use core::{
     ffi::c_char,
     sync::atomic::{AtomicUsize, Ordering},
@@ -242,6 +244,7 @@ fn topic_on<'a>(node: &'a str, name: &'a str) -> TopicInfo<'a> {
 
 #[test]
 fn create_node_fires_once_per_distinct_node() {
+    let _serial = common::serial();
     let _g = GUARD.lock().unwrap_or_else(|e| e.into_inner());
     // Counters are cumulative across this binary's tests and `SEEN` is indexed
     // by the call count, so both start from a known state under the guard.
@@ -294,6 +297,7 @@ fn create_node_fires_once_per_distinct_node() {
 /// looks exactly like an optional slot nobody needs.
 #[test]
 fn closing_a_session_destroys_the_nodes_it_created() {
+    let _serial = common::serial();
     let _g = GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let rc = unsafe { nros_rmw_cffi_register_named(c"node-destroy".as_ptr(), &VT) };
     assert_eq!(rc, NROS_RMW_RET_OK);
@@ -325,5 +329,55 @@ fn closing_a_session_destroys_the_nodes_it_created() {
         DESTROY_NODE_BACKEND_DATA.load(Ordering::SeqCst),
         0x0DE5_usize,
         "destroy_node must receive the backend_data create_node wrote, not a null view"
+    );
+}
+
+/// Issue #6376 -- a session DROPPED without `close()` hands its nodes back too.
+///
+/// `Drop` called `destroy_session` and left the session's node slots claimed.
+/// They are keyed by `backend_data`, an address, so each leaked a static table
+/// slot, and the next session at the same address inherited them: its `close()`
+/// destroyed four nodes where it had created two (the stub here hands out one
+/// constant address, which is how the red surfaced under `cargo test`; a real
+/// backend gets the same from a reused allocation).
+#[test]
+fn dropping_an_unclosed_session_destroys_its_nodes() {
+    let _serial = common::serial();
+    let _g = GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let rc = unsafe { nros_rmw_cffi_register_named(c"node-drop".as_ptr(), &VT) };
+    assert_eq!(rc, NROS_RMW_RET_OK);
+
+    let before = DESTROY_NODE_CALLS.load(Ordering::SeqCst);
+    {
+        let mut session =
+            CffiSession::open_named("node-drop", "", 0, 0, "fallback", "").expect("open_named");
+        let _p = session
+            .create_publisher(&topic_on("epsilon", "/e"), QoSProfile::default())
+            .expect("publisher");
+        let _q = session
+            .create_publisher(&topic_on("zeta", "/z"), QoSProfile::default())
+            .expect("publisher on a second node");
+        // No `close()`: the session goes out of scope here.
+    }
+    assert_eq!(
+        DESTROY_NODE_CALLS.load(Ordering::SeqCst) - before,
+        2,
+        "a dropped session must hand back each node it created"
+    );
+
+    // And nothing is left for the next session at the same address to inherit.
+    let before = DESTROY_NODE_CALLS.load(Ordering::SeqCst);
+    {
+        let mut session =
+            CffiSession::open_named("node-drop", "", 0, 0, "fallback", "").expect("reopen");
+        let _p = session
+            .create_publisher(&topic_on("eta", "/h"), QoSProfile::default())
+            .expect("publisher");
+        session.close().expect("close");
+    }
+    assert_eq!(
+        DESTROY_NODE_CALLS.load(Ordering::SeqCst) - before,
+        1,
+        "the next session must destroy only its own node"
     );
 }

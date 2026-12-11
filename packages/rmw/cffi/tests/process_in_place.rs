@@ -13,6 +13,8 @@
 //! (`run_process_in_place` trampoline + the capability cache) is what's tested.
 #![cfg(feature = "alloc")]
 
+mod common;
+
 use core::{
     ffi::c_void,
     sync::atomic::{AtomicI32, Ordering},
@@ -278,6 +280,7 @@ fn open_subscriber(topic: &str) -> CffiSubscription {
 
 #[test]
 fn in_place_delivers_bytes_then_drains() {
+    let _serial = common::serial();
     let _g = GUARD.lock().unwrap();
     SUPPORTS.store(1, Ordering::SeqCst);
     TAKE_REMAINING.store(1, Ordering::SeqCst);
@@ -315,6 +318,7 @@ fn in_place_delivers_bytes_then_drains() {
 
 #[test]
 fn in_place_unsupported_when_slots_null() {
+    let _serial = common::serial();
     let _g = GUARD.lock().unwrap();
     let vt: &'static NrosRmwVtable = Box::leak(Box::new(base_vtable())); // both slots None
     let ret = unsafe { nros_rmw_cffi_register_named(c"default".as_ptr(), vt) };
@@ -340,6 +344,7 @@ fn in_place_unsupported_when_slots_null() {
 
 #[test]
 fn in_place_unsupported_when_probe_says_no_behind_a_live_slot() {
+    let _serial = common::serial();
     let _g = GUARD.lock().unwrap();
     SUPPORTS.store(0, Ordering::SeqCst);
     TAKE_REMAINING.store(1, Ordering::SeqCst);
@@ -368,6 +373,7 @@ fn in_place_unsupported_when_probe_says_no_behind_a_live_slot() {
 
 #[test]
 fn in_place_unsupported_when_probe_says_yes_over_a_null_slot() {
+    let _serial = common::serial();
     let _g = GUARD.lock().unwrap();
     SUPPORTS.store(1, Ordering::SeqCst);
 

@@ -16,6 +16,8 @@
 //! they deliver identical content.
 #![cfg(feature = "alloc")]
 
+mod common;
+
 use core::{
     ffi::c_void,
     sync::atomic::{AtomicUsize, Ordering},
@@ -465,6 +467,7 @@ fn open_subscriber(name: &str, vtable: &'static NrosRmwVtable) -> nros_rmw_cffi:
 
 #[test]
 fn take_sequence_native_batch() {
+    let _serial = common::serial();
     let _g = GUARD.lock().unwrap_or_else(|e| e.into_inner());
     SEQ_CALLS_NATIVE.store(0, Ordering::SeqCst);
     RAW_CURSOR.store(0, Ordering::SeqCst);
@@ -493,6 +496,7 @@ fn take_sequence_native_batch() {
 
 #[test]
 fn take_sequence_loop_fallback() {
+    let _serial = common::serial();
     let _g = GUARD.lock().unwrap_or_else(|e| e.into_inner());
     RAW_CURSOR.store(0, Ordering::SeqCst);
     let mut sub = open_subscriber("tb_seq_fallback", &VTABLE_FALLBACK);
@@ -520,6 +524,7 @@ fn take_sequence_loop_fallback() {
 
 #[test]
 fn take_serialized_no_data_maps_to_none() {
+    let _serial = common::serial();
     let _g = GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let mut sub = open_subscriber("tb_seq_no_data", &VTABLE_NO_DATA);
 
@@ -533,6 +538,7 @@ fn take_serialized_no_data_maps_to_none() {
 
 #[test]
 fn take_sequence_rejects_zero_per_msg_cap() {
+    let _serial = common::serial();
     let _g = GUARD.lock().unwrap_or_else(|e| e.into_inner());
     RAW_CURSOR.store(0, Ordering::SeqCst);
     let mut sub = open_subscriber("tb_seq_zero_cap", &VTABLE_FALLBACK);
@@ -569,6 +575,7 @@ fn _make_vtable_smoke() -> NrosRmwVtable {
 /// observable behaviour" claim about this fallback untrue.
 #[test]
 fn take_sequence_fallback_parks_the_status() {
+    let _serial = common::serial();
     let _g = GUARD.lock().unwrap_or_else(|e| e.into_inner());
     TOO_SMALL_CURSOR.store(0, Ordering::SeqCst);
     let mut sub = open_subscriber("tb_seq_too_small", &VTABLE_TOO_SMALL);
@@ -613,6 +620,7 @@ fn take_sequence_fallback_parks_the_status() {
 /// answering exactly as `take_serialized` would.
 #[test]
 fn take_sequence_fallback_errors_when_nothing_was_taken() {
+    let _serial = common::serial();
     let _g = GUARD.lock().unwrap_or_else(|e| e.into_inner());
     // Start the stub AT the oversized sample.
     TOO_SMALL_CURSOR.store(2, Ordering::SeqCst);
@@ -632,6 +640,7 @@ fn take_sequence_fallback_errors_when_nothing_was_taken() {
 /// the number it wrote would have fit (a breach is not a size).
 #[test]
 fn a_refused_take_reports_the_size_the_sample_needed() {
+    let _serial = common::serial();
     let _g = GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let mut sub = open_subscriber("tb_refused_len", &VTABLE_REFUSES);
     assert_eq!(sub.refused_sample_len(), None, "nothing refused yet");

@@ -30,6 +30,8 @@
 //! Every assertion below fails against the pre-1164 tree: registration was
 //! refused, so no callback existed to fire.
 
+mod common;
+
 use core::{
     ffi::c_void,
     sync::atomic::{AtomicI32, AtomicU32, Ordering},
@@ -380,6 +382,7 @@ fn config(node: &'static str) -> RmwConfig<'static> {
 
 #[test]
 fn take_event_backend_delivers_status_events_to_a_registered_callback() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"tep_polled".as_ptr(), &POLLED_VTABLE) },
         NROS_RMW_RET_OK
@@ -502,6 +505,7 @@ fn take_event_backend_delivers_status_events_to_a_registered_callback() {
 
 #[test]
 fn a_backend_with_neither_half_still_refuses_registration() {
+    let _serial = common::serial();
     assert_eq!(
         unsafe { nros_rmw_cffi_register_named(c"tep_eventless".as_ptr(), &EVENTLESS_VTABLE) },
         NROS_RMW_RET_OK

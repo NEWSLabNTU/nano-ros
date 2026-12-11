@@ -16,6 +16,8 @@
 //! Both paths deliver byte-identical wire output.
 #![cfg(feature = "alloc")]
 
+mod common;
+
 use core::{
     ffi::c_void,
     sync::atomic::{AtomicUsize, Ordering},
@@ -317,6 +319,7 @@ fn open_publisher(name: &str, vt: &'static NrosRmwVtable) -> nros_rmw_cffi::Cffi
 
 #[test]
 fn publish_streamed_native_path() {
+    let _serial = common::serial();
     let _serial = serialize(); // issue 0767 — see TEST_LOCK
     NATIVE_RECORD.lock().unwrap().clear();
     FALLBACK_RECORD.lock().unwrap().clear();
@@ -373,6 +376,7 @@ fn publish_streamed_native_path() {
 
 #[test]
 fn publish_streamed_fallback_path() {
+    let _serial = common::serial();
     let _serial = serialize(); // issue 0767 — see TEST_LOCK
     NATIVE_RECORD.lock().unwrap().clear();
     FALLBACK_RECORD.lock().unwrap().clear();

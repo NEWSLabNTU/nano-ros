@@ -15,6 +15,8 @@
 //! test.
 #![cfg(feature = "alloc")]
 
+mod common;
+
 use core::{
     ffi::c_void,
     sync::atomic::{AtomicBool, AtomicI32, Ordering},
@@ -280,6 +282,7 @@ fn open_client(svc_name: &str) -> nros_rmw_cffi::CffiClient {
 
 #[test]
 fn server_available_unsupported_when_slot_null() {
+    let _serial = common::serial();
     let ret = unsafe { nros_rmw_cffi_register_named(c"default".as_ptr(), &VTABLE_NULL_SLOT) };
     assert_eq!(ret, NROS_RMW_RET_OK);
 
@@ -292,6 +295,7 @@ fn server_available_unsupported_when_slot_null() {
 
 #[test]
 fn server_available_tracks_slot_return_value() {
+    let _serial = common::serial();
     let ret = unsafe { nros_rmw_cffi_register_named(c"default".as_ptr(), &VTABLE_WITH_SLOT) };
     assert_eq!(ret, NROS_RMW_RET_OK);
 
@@ -335,6 +339,7 @@ fn server_available_tracks_slot_return_value() {
 
 #[test]
 fn vtable_has_slot_field() {
+    let _serial = common::serial();
     // Compile-time check that the new field exists in the C ABI;
     // the const initialisers above already enforce structural
     // presence, but assert against an explicit `Option<fn>` value
