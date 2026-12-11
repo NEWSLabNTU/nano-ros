@@ -128,6 +128,14 @@ out="$(STUB_ROW="42 false online" STUB_ROW_AFTER="42 false online" STUB_DELETE_R
     && ok "a failed delete of an idle runner exits 1 at once with gh's reason" \
     || bad "failed delete: rc=$rc, $out"
 
+# 6b. A delete that reports an error but took effect (gone on re-read, as after
+#     a 502) carries on: the registration is gone, which is what was wanted.
+reset
+out="$(STUB_ROW="42 false online" STUB_ROW_AFTER="" STUB_DELETE_RC=1 \
+       STUB_DELETE_ERR="HTTP 502: Bad Gateway" drain_run)"; rc=$?
+[ "$rc" = 0 ] && nros_grep_q 'registration is gone' <<<"$out" \
+    && ok "a delete that errs but took effect carries on" || bad "gone after error: rc=$rc, $out"
+
 # 7. A runner list that cannot be read is an error, not "not registered".
 reset
 out="$(STUB_LIST_ERR="HTTP 401: Bad credentials" drain_run)"; rc=$?

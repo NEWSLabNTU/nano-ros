@@ -302,9 +302,13 @@ every iteration, so neither may change under it:
    2. Watch the loop's log (`journalctl --user -u <unit> -f`) for
       `container exited <rc> (failure 1 of …)`. The old loop then sleeps
       15 s before registering a new runner.
-   3. Within those 15 s, stop the unit (`systemctl --user stop <unit>`). No
-      job can be running, because the registration is gone. If you miss the
-      window, the old loop registers a fresh, idle runner; go back to step 1.
+   3. Within those 15 s, stop the loop. No job can be running, because the
+      registration is gone. Where it is a user unit (host 241):
+      `systemctl --user stop <unit>`. Where it is a bare process (host 118):
+      `kill -TERM <pid>` on the loop's own pid, found by its
+      `NROS_RUNNER_NAME` in `/proc/<pid>/environ`, never by pattern. The loop
+      traps TERM and exits cleanly. If you miss the window, the old loop
+      registers a fresh, idle runner; go back to step 1.
    4. Delete the drain file the old loop never read; the script printed its
       path. Otherwise the new loop stops as soon as it starts.
    5. Continue with step 4 below. From then on, `--wait` is the whole
