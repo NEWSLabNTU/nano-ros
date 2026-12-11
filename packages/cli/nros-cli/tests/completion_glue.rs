@@ -100,9 +100,11 @@ fn the_registration_line_is_the_one_bash_sources() {
 /// not the completer.
 #[test]
 fn every_completer_answers_within_the_budget() {
-    use std::os::unix::process::ExitStatusExt;
-    use std::process::Stdio;
-    use std::time::{Duration, Instant};
+    use std::{
+        os::unix::process::ExitStatusExt,
+        process::Stdio,
+        time::{Duration, Instant},
+    };
 
     const CPU_BUDGET: Duration = Duration::from_millis(100);
     const STALL: Duration = Duration::from_secs(2);
