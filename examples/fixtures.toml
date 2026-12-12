@@ -7342,6 +7342,34 @@ west_build_name = "build-log-sink-small-stack-legacy-smp"
 west_id = "zephyr/qemu_cortex_a53/smp/log-sink-small-stack-legacy"
 conf_files = ["prj.conf", "legacy-sink.conf"]
 
+# #6484 — a thread that overflows its stack is a fatal error naming the
+# thread. The nros module turns the guard on; this image overflows a thread
+# on purpose. mps2/an385 has the hardware (MPU) guard, qemu_cortex_a53 has
+# none on Cortex-A and gets the stack sentinel. Consumed by
+# tests/stack_overflow_guard.rs. Opens no session, as the small-stack rows.
+[[fixture]]
+platform = "zephyr"
+lang = "c"
+rmw = "zenoh"
+builder = "west"
+dir = "packages/testing/nros-tests/bins/stack-overflow-zephyr"
+board = "qemu_cortex_a53/qemu_cortex_a53/smp"
+west_role = "stack-overflow-sentinel"
+west_build_name = "build-stack-overflow-sentinel-smp"
+west_id = "zephyr/qemu_cortex_a53/smp/stack-overflow-sentinel"
+conf_files = ["prj.conf", "a53.conf"]
+
+[[fixture]]
+platform = "zephyr-cortex-m"
+lang = "c"
+rmw = "zenoh"
+builder = "west"
+dir = "packages/testing/nros-tests/bins/stack-overflow-zephyr"
+board = "mps2/an385"
+west_role = "stack-overflow-mpu"
+west_build_name = "build-stack-overflow-mpu"
+conf_files = ["prj.conf", "mps2.conf"]
+
 # issue 2738 — a thread dies (a log sink `k_oops`es) holding nros_log's
 # dispatcher on a Zephyr SMP image whose fatal handler returns. The port's
 # dead-holder check must say so once and hand the dispatcher back, so the
