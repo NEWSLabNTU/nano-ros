@@ -19275,86 +19275,100 @@ mod p9b_windows {
 
     /// #6466 -- two threads running the executor's own pass over one
     /// executor, its lock releasing around each callback, serve the same
-    /// slots. Before, both dispatched, and the two members of a mutually
+    /// slots. Before, both dispatched, and two members of a mutually
     /// exclusive group (`t3`, `t4`: one node's default group) ran at once.
-    /// Now the second pass over claimed slots is refused, so they never
-    /// overlap, and the refusals are counted.
+    ///
+    /// Deterministic, under any host load: thread A's pass is held inside
+    /// `t3` (its window open, the lock released) until the main thread has
+    /// run its own pass. That pass must be refused and run nothing, `t4`
+    /// included, although `t4` is due.
     #[test]
     fn two_own_passes_never_run_a_groups_members_at_once() {
+        use core::sync::atomic::AtomicBool;
         let mut executor = executor_with_clock(MockSession::new());
         install_lock(&mut executor);
-        let us = std::time::Duration::from_micros;
-        let work = move |d: std::time::Duration| {
-            let t = std::time::Instant::now();
-            while t.elapsed() < d {
-                std::hint::spin_loop();
-            }
-        };
+        executor.bind_node_rank("g", "/", 0).unwrap();
+        let g = executor.node_builder("g").build().unwrap();
         let periodic =
             |executor: &mut Executor<'static>,
-             nid,
              f: std::boxed::Box<dyn FnMut(&crate::TimerCallInfo) + Send>| {
                 executor
-                    .node_mut(nid)
+                    .node_mut(g)
                     .create_timer_with_info(
-                        TimerDuration::from_millis(10),
+                        TimerDuration::from_millis(1),
                         crate::executor::TimerClockSource::Steady,
                         true,
                         f,
                     )
                     .unwrap()
             };
-        for name in ["t1", "t2"] {
-            executor.bind_node_rank(name, "/", 0).unwrap();
-            let nid = executor.node_builder(name).build().unwrap();
-            periodic(
-                &mut executor,
-                nid,
-                std::boxed::Box::new(move |_| work(us(5_000))),
-            );
-        }
-        executor.bind_node_rank("g", "/", 0).unwrap();
-        let g = executor.node_builder("g").build().unwrap();
-        let in_group = Arc::new(AtomicUsize::new(0));
-        let peak = Arc::new(AtomicUsize::new(0));
-        let group_runs = Arc::new(AtomicUsize::new(0));
-        for c in [5_000, 100] {
-            let (i, p, r) = (in_group.clone(), peak.clone(), group_runs.clone());
-            periodic(
-                &mut executor,
-                g,
-                std::boxed::Box::new(move |_| {
-                    p.fetch_max(i.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
-                    work(us(c));
-                    r.fetch_add(1, Ordering::SeqCst);
-                    i.fetch_sub(1, Ordering::SeqCst);
-                }),
-            );
-        }
-        let refused = Arc::new(AtomicUsize::new(0));
+        let in_t3 = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(AtomicBool::new(false));
+        let t4_runs = Arc::new(AtomicUsize::new(0));
+        let (entered, go) = (in_t3.clone(), release.clone());
+        periodic(
+            &mut executor,
+            std::boxed::Box::new(move |_| {
+                entered.store(true, Ordering::SeqCst);
+                let t = std::time::Instant::now();
+                while !go.load(Ordering::SeqCst) {
+                    assert!(
+                        t.elapsed() < std::time::Duration::from_secs(10),
+                        "never released"
+                    );
+                    std::thread::yield_now();
+                }
+            }),
+        );
+        let r = t4_runs.clone();
+        periodic(
+            &mut executor,
+            std::boxed::Box::new(move |_| {
+                r.fetch_add(1, Ordering::SeqCst);
+            }),
+        );
         let shared = Shared(&mut executor);
-        let until = std::time::Instant::now() + std::time::Duration::from_millis(400);
-        std::thread::scope(|sc| {
-            for _ in 0..2 {
-                let refused = refused.clone();
-                sc.spawn(move || {
-                    while std::time::Instant::now() < until {
-                        refused.fetch_add(shared.spin_shared().refused, Ordering::SeqCst);
-                        std::thread::sleep(us(100));
-                    }
-                });
+        let second = std::thread::scope(|sc| {
+            let (entered, go) = (in_t3.clone(), release.clone());
+            sc.spawn(move || {
+                // Pass until one dispatches t3 and is held there.
+                let t = std::time::Instant::now();
+                while !entered.load(Ordering::SeqCst) {
+                    assert!(
+                        t.elapsed() < std::time::Duration::from_secs(10),
+                        "t3 never ran"
+                    );
+                    shared.spin_shared();
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                // Stay out of further passes until released.
+                while !go.load(Ordering::SeqCst) {
+                    std::thread::yield_now();
+                }
+            });
+            let t = std::time::Instant::now();
+            while !in_t3.load(Ordering::SeqCst) {
+                assert!(
+                    t.elapsed() < std::time::Duration::from_secs(10),
+                    "t3 never ran"
+                );
+                std::thread::yield_now();
             }
+            // t4 is due (1 ms period) once t3 has started; wait past it.
+            std::thread::sleep(std::time::Duration::from_millis(3));
+            let t4_before = t4_runs.load(Ordering::SeqCst);
+            let second = shared.spin_shared();
+            let t4_during = t4_runs.load(Ordering::SeqCst) - t4_before;
+            release.store(true, Ordering::SeqCst);
+            (second, t4_during)
         });
-        assert!(group_runs.load(Ordering::SeqCst) > 0, "the group ran");
+        let (second, t4_during) = second;
         assert_eq!(
-            peak.load(Ordering::SeqCst),
-            1,
-            "the group's two members ran at once on the two threads"
+            second.refused, 1,
+            "the second pass over claimed slots was refused"
         );
-        assert!(
-            refused.load(Ordering::SeqCst) > 0,
-            "the second thread's pass over the claimed slots was refused"
-        );
+        assert_eq!(second.total(), 0, "a refused pass runs nothing");
+        assert_eq!(t4_during, 0, "t4 ran while its group's t3 ran: {second:?}");
         drop(executor);
     }
 
