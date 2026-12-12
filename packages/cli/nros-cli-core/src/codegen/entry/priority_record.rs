@@ -678,6 +678,7 @@ mod tests {
             low_number_is_high: true,
             time_slicing: false,
             ranked_priorities: &[],
+            budget_native: false,
         });
         let derivation = EntryDerivation {
             levels: vec![levels],

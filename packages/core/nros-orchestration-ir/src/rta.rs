@@ -1969,6 +1969,8 @@ mod tests {
                 c: *c,
                 t: *t,
                 d: *d,
+                carry_in: 0,
+                run: *c,
             })
             .collect();
         let level = [0, 1, 1, 2];

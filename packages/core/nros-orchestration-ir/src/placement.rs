@@ -270,6 +270,7 @@ pub(crate) fn place_by_analysis(
             low_number_is_high: a.low_number_is_high,
             time_slicing: a.time_slicing,
             ranked_priorities: a.ranked_priorities,
+            budget_native: a.budget_native,
         });
         let input = crate::rta::core_from_levels(&plan, a.m1, &|_| a.budget_native, a.slot_rmw);
         let verdicts = crate::rta::analyse(&input);

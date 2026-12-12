@@ -216,6 +216,11 @@ pub struct LevelInput<'a> {
     /// The priority of every node the contract ranked, groupless ones too,
     /// so a member's rank is the one codegen seeds ([`node_ranks`]).
     pub ranked_priorities: &'a [i64],
+    // RFC-0150 S7.R2b.
+    /// The kernel enforces a served callback's budget (a reservation
+    /// scheduler); `false`: the executor's cooperative server does, which
+    /// can run one callback over its budget.
+    pub budget_native: bool,
 }
 
 /// Each ranked node's normalised rank: the distinct priorities in urgency
@@ -248,18 +253,38 @@ pub struct Job {
     /// Its band position: the index of its rank among the analysed ranks,
     /// 0 the most urgent.
     pub rank: usize,
-    /// C, T and D in microseconds.
+    /// C, T and D in microseconds. A served callback's are its budget Q, its
+    /// period P and its D.
     pub c: u64,
     pub t: u64,
     pub d: u64,
+    /// What it adds once per busy period beyond `c` per `t`: the one job of
+    /// C an executor-served callback can run over its budget (S7.R2b, in any
+    /// k periods at most k·Q + C), 0 for every other callback.
+    pub carry_in: u64,
+    /// One job's C once started: what it blocks a more urgent member of its
+    /// band for. A served callback's is its C, not its budget Q, because a
+    /// started callback runs to completion.
+    pub run: u64,
 }
 
 /// The job's C, T and D, or `None` when the record cannot be analysed.
-fn job_of(t: &CallbackRecord, rank: usize) -> Option<Job> {
-    let (c, period) = match t.release {
-        ReleaseKind::Periodic | ReleaseKind::Sporadic => (t.exec_us?, t.period_us?),
-        // A served callback is the periodic task (Q, P) to the analysis.
-        ReleaseKind::Served => (t.budget_us?, t.budget_period_us?),
+/// `budget_native`: [`LevelInput::budget_native`].
+fn job_of(t: &CallbackRecord, rank: usize, budget_native: bool) -> Option<Job> {
+    let (c, period, carry_in, run) = match t.release {
+        ReleaseKind::Periodic | ReleaseKind::Sporadic => {
+            let c = t.exec_us?;
+            (c, t.period_us?, 0, c)
+        }
+        // A served callback is the periodic task (Q, P) to the analysis, plus
+        // the one job of C the executor's server can carry over its budget
+        // (S7.R2b). It needs a C either way: one job of it blocks a more
+        // urgent member of its band.
+        ReleaseKind::Served => {
+            let c = t.exec_us?;
+            let carry_in = if budget_native { 0 } else { c };
+            (t.budget_us?, t.budget_period_us?, carry_in, c)
+        }
         // A one-shot callback is out of the steady-state analysis (RFC-0150
         // S1.R9).
         ReleaseKind::OneShot | ReleaseKind::Unanalysable => return None,
@@ -273,6 +298,8 @@ fn job_of(t: &CallbackRecord, rank: usize) -> Option<Job> {
         c,
         t: period,
         d: t.deadline_us?,
+        carry_in,
+        run,
     })
 }
 
@@ -296,7 +323,7 @@ pub fn blocking(jobs: &[Job], i: usize, top: usize, bottom: usize) -> u64 {
     let me = jobs[i].rank;
     np_set(jobs, i, top, bottom)
         .filter(|j| j.rank > me)
-        .map(|j| j.c)
+        .map(|j| j.run)
         .max()
         .unwrap_or(0)
 }
@@ -333,11 +360,15 @@ pub fn response_time(jobs: &[Job], i: usize, top: usize, bottom: usize) -> Optio
     if util > 1.0 {
         return None;
     }
-    let mut l = blocking + me.c + hp.iter().map(|j| j.c).sum::<u64>();
+    // An executor-served interferer's carried-in job enters once per busy
+    // period (S7.R2b); its own carry-in is not interference on itself.
+    let carried: u64 = hp.iter().map(|j| j.carry_in).sum();
+    let mut l = blocking + me.c + hp.iter().map(|j| j.c).sum::<u64>() + carried;
     loop {
         let next = blocking
             + me.c * l.div_ceil(me.t)
-            + hp.iter().map(|j| j.c * l.div_ceil(j.t)).sum::<u64>();
+            + hp.iter().map(|j| j.c * l.div_ceil(j.t)).sum::<u64>()
+            + carried;
         if next == l {
             break;
         }
@@ -351,9 +382,10 @@ pub fn response_time(jobs: &[Job], i: usize, top: usize, bottom: usize) -> Optio
     let mut worst = 0u64;
     for q in 0..jobs_in_busy {
         // Start time.
-        let mut s = blocking + q * me.c + hp.iter().map(|j| j.c).sum::<u64>();
+        let mut s = blocking + q * me.c + hp.iter().map(|j| j.c).sum::<u64>() + carried;
         loop {
-            let next = blocking + q * me.c + hp.iter().map(|j| (s / j.t + 1) * j.c).sum::<u64>();
+            let next =
+                blocking + q * me.c + hp.iter().map(|j| (s / j.t + 1) * j.c).sum::<u64>() + carried;
             if next == s {
                 break;
             }
@@ -543,11 +575,35 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
         let p = input.free.iter().find(|n| n.node == node)?.priority;
         free_prios.iter().position(|q| *q == p)
     };
+    // A served callback needs its C, not only its budget: one job of C
+    // blocks a more urgent member of its band, and under the executor's
+    // server one job of C is carried over the budget (S7.R2b). Without it
+    // the analysed merge cannot bound its band, and says so.
+    for t in free_records
+        .iter()
+        .filter(|t| t.release == ReleaseKind::Served && t.exec_us.is_none())
+    {
+        degradations.push(Degradation {
+            node: t.callback.clone(),
+            dim: "feasibility",
+            reason: if input.budget_native {
+                "a served callback that states no C: once started it runs its whole C, \
+                 which can block a more urgent member of its level, so the levels are not \
+                 merged by analysis"
+                    .to_string()
+            } else {
+                "a callback served by the executor's budget that states no C: the server \
+                 can run one job of C over its budget, so its interference has no bound and \
+                 the levels are not merged by analysis"
+                    .to_string()
+            },
+        });
+    }
     let jobs: Option<Vec<Job>> =
         if input.pinned.is_empty() && !input.floating_interference && !free_records.is_empty() {
             free_records
                 .iter()
-                .map(|t| job_of(t, rank_index(&t.node)?))
+                .map(|t| job_of(t, rank_index(&t.node)?, input.budget_native))
                 .collect()
         } else {
             None
@@ -799,7 +855,13 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
         let jobs: Vec<Job> = input
             .callback_records
             .iter()
-            .filter_map(|t| job_of(t, usize::from(*nodes.get(t.node.as_str())?)))
+            .filter_map(|t| {
+                job_of(
+                    t,
+                    usize::from(*nodes.get(t.node.as_str())?),
+                    input.budget_native,
+                )
+            })
             .collect();
         let (Some(top), Some(bottom)) = (
             jobs.iter().map(|j| j.rank).min(),
@@ -810,7 +872,7 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
         for (i, j) in jobs.iter().enumerate() {
             let b = np_set(&jobs, i, top, bottom)
                 .filter(|o| o.rank >= j.rank)
-                .map(|o| o.c)
+                .map(|o| o.run)
                 .max()
                 .unwrap_or(0);
             if j.c.saturating_add(b) > j.d {
@@ -888,6 +950,7 @@ mod tests {
             low_number_is_high: true,
             time_slicing: false,
             ranked_priorities: &[],
+            budget_native: false,
         }
     }
 
@@ -1040,7 +1103,7 @@ mod tests {
         let jobs: Vec<Job> = tasks
             .iter()
             .enumerate()
-            .map(|(k, t)| job_of(t, k).unwrap())
+            .map(|(k, t)| job_of(t, k, false).unwrap())
             .collect();
         assert_eq!(response_time(&jobs, 1, 1, 2), None, "B misses behind C");
         assert_eq!(response_time(&jobs, 0, 0, 0), Some(1));
@@ -1198,6 +1261,8 @@ mod tests {
             c,
             t: 100_000,
             d: 100_000,
+            carry_in: 0,
+            run: c,
         }
     }
 
@@ -1239,6 +1304,65 @@ mod tests {
             .filter(|d| d.dim == "feasibility")
             .map(|d| (d.node.as_str(), d.reason.as_str()))
             .collect()
+    }
+
+    /// #6155 -- a served callback: budget Q 2 ms per P 10 ms, C 5 ms.
+    fn served(node: &str, exec: Option<u64>) -> CallbackRecord {
+        let mut r = timer(node, exec, 10_000);
+        r.release = ReleaseKind::Served;
+        r.period_us = None;
+        r.budget_us = Some(2_000);
+        r.budget_period_us = Some(10_000);
+        r
+    }
+
+    /// #6155 -- the executor's server can run one job of C over its budget
+    /// (S7.R2b), so the work below it waits for that C once per busy period;
+    /// a kernel server stops it at Q. By hand, `lo` (C 1 ms, T 20 ms) under
+    /// `hi`: with a kernel server its busy period is 1 + 2 = 3 ms and R = 3
+    /// ms; with the executor's, 3 + 5 = 8 ms, larger by exactly hi's C.
+    #[test]
+    fn an_executor_served_callback_carries_one_job_over_its_budget() {
+        let lo = timer("/lo", Some(1_000), 20_000);
+        let r = |native: bool| {
+            let jobs = [
+                job_of(&served("/hi", Some(5_000)), 0, native).unwrap(),
+                job_of(&lo, 1, native).unwrap(),
+            ];
+            (jobs[0].carry_in, jobs[0].run, response_time(&jobs, 1, 1, 1))
+        };
+        assert_eq!(r(true), (0, 5_000, Some(3_000)));
+        assert_eq!(r(false), (5_000, 5_000, Some(8_000)));
+    }
+
+    /// #6155 -- a started served callback runs its whole C, so in one band it
+    /// blocks a more urgent member for C, not for its budget Q.
+    #[test]
+    fn a_served_callback_blocks_for_its_whole_c() {
+        let jobs = [
+            job_of(&timer("/a", Some(1_000), 20_000), 0, true).unwrap(),
+            job_of(&served("/hi", Some(5_000)), 1, true).unwrap(),
+        ];
+        assert_eq!(blocking(&jobs, 0, 0, 1), 5_000);
+    }
+
+    /// #6155 -- a served callback with no C cannot be bounded, and the level
+    /// derivation says so instead of analysing it as its budget.
+    #[test]
+    fn a_served_callback_with_no_c_is_not_analysed_and_says_so() {
+        assert!(job_of(&served("/hi", None), 0, false).is_none());
+        assert!(job_of(&served("/hi", None), 0, true).is_none());
+        let free = [node("/hi", 5), node("/lo", 6)];
+        let records = [served("/hi", None), timer("/lo", Some(1_000), 20_000)];
+        let plan = derive_levels(&input(&free, &[], &records, 8));
+        let why = feasibility(&plan);
+        assert_eq!(why.len(), 1, "{why:?}");
+        assert_eq!(why[0].0, "/hi/tick");
+        assert!(
+            why[0].1.contains("one job of C over its budget"),
+            "{}",
+            why[0].1
+        );
     }
 
     /// A level's less urgent member turns a callback that fits on its own
