@@ -65,10 +65,11 @@ def cxx_refusal(kconfig: dict[str, str] | None, symbols: dict[str, int]) -> str 
 
 
 def refusals(sections: list[Section], symbols: dict[str, int], sram_base: int,
-             sram_size: int) -> list[str]:
+             sram_size: int, addr_bits: int = 64) -> list[str]:
     """Every allocated SRAM section that overlaps the arena, as a message."""
     return [f"`{s.name}` at {s.addr:#x}..{s.addr + s.size:#x} ({s.size} B)"
-            for s in arena.overlapping(sections, symbols, sram_base, sram_base + sram_size)]
+            for s in arena.overlapping(sections, symbols, sram_base, sram_base + sram_size,
+                                       addr_bits)]
 
 
 def self_test(quiet: bool = False) -> int:
@@ -90,6 +91,15 @@ def self_test(quiet: bool = False) -> int:
         ("a marker at _end below the load end passes",
          ok + [Section(".last_section", 0x20000800, 4, SHF_ALLOC)],
          {**syms, "__rom_region_start": 0x20000000, "_flash_used": 0x810}, 0),
+        # #6484 -- fvp_baser_aemv8r: the image runs from SRAM at 0 but
+        # `__rom_region_start` is the flash base, so `_flash_used` is the load
+        # end minus it, negative, stored wrapped. Summed in `uintptr_t` (64
+        # bits here) it is the load end again, 4 bytes past `_end`: the marker
+        # is below the arena.
+        ("a wrapped load end on a 64-bit image passes",
+         ok + [Section(".last_section", 0x20000800, 4, SHF_ALLOC)],
+         {**syms, "__rom_region_start": 0x88000000,
+          "_flash_used": (0x20000804 - 0x88000000) & (2**64 - 1)}, 0),
         ("the same marker with no SRAM load region is refused",
          ok + [Section(".last_section", 0x20000800, 4, SHF_ALLOC)], syms, 1),
         ("a section past the SRAM end is not this check's",
@@ -156,11 +166,11 @@ def main() -> int:
     if cxx:
         print(f"nros: on {a.board}, {cxx}.", file=sys.stderr)
         return 1
-    found = refusals(sections, symbols, a.sram_base, a.sram_size_kib * 1024)
+    found = refusals(sections, symbols, a.sram_base, a.sram_size_kib * 1024, facts.addr_bits)
     if not found:
         return 0
     sram_end = a.sram_base + a.sram_size_kib * 1024
-    start = arena_start(symbols, a.sram_base, sram_end)
+    start = arena_start(symbols, a.sram_base, sram_end, facts.addr_bits)
     print(f"nros: on {a.board} the heap is the RAM above this image "
           f"({start:#x}..{sram_end:#x}), and the link placed "
           f"{'a section' if len(found) == 1 else 'sections'} there, which the heap "

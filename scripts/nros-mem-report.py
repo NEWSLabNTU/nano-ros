@@ -1160,11 +1160,11 @@ def read_heap_arena(elf):
         return {"error": f"could not read {elf}: {exc}"}
     if "_end" not in facts.symbols:
         return {"error": f"{elf} has no `_end` symbol"}
-    base, length = arena.arena_span(facts.symbols, *rng)
+    base, length = arena.arena_span(facts.symbols, *rng, facts.addr_bits)
     return {
         "sram_base": rng[0],
         "sram_end": rng[1],
-        "statics": arena.arena_start(facts.symbols, *rng) - rng[0],
+        "statics": arena.arena_start(facts.symbols, *rng, facts.addr_bits) - rng[0],
         "floor": facts.floor,
         "arena_base": base,
         "arena_bytes": length,
