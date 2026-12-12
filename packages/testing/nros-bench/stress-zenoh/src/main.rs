@@ -1,8 +1,11 @@
 //! Zenoh stress-test binary for large message and throughput testing.
 //!
-//! Dual-mode binary controlled by `MODE` env var:
+//! Multi-mode binary controlled by `MODE` env var:
 //! - `MODE=talker`: publishes raw byte payloads
 //! - `MODE=listener`: subscribes and validates payload integrity
+//! - `MODE=ping` / `MODE=pong`: round-trip latency, both sides spinning
+//! - `MODE=source` / `MODE=sink`: open-loop saturation throughput, both sides
+//!   spinning, so a single-threaded build is measured on equal terms
 //!
 //! # Usage
 //!
@@ -434,6 +437,137 @@ fn run_pong() {
     );
 }
 
+/// The largest payload `MODE=source` / `MODE=sink` carry: the sink's receive
+/// buffer is sized for it.
+const FLOOD_MAX: usize = 4096 + 256;
+
+/// Open-loop publisher for the saturation-throughput half of the threading-mode
+/// comparison (#6456): publishes `COUNT` payloads on `/nros_flood` back to back.
+/// It drives the executor with a zero-timeout `spin_once` after every publish,
+/// because in a single-threaded build nothing else services the session
+/// (keep-alives, the read of the link); `MODE=talker` never spins, so it could
+/// not stand in for this.
+fn run_source() {
+    let count = env_u64("COUNT", 200_000);
+    let size = (env_u64("PAYLOAD_SIZE", 64) as usize).max(16);
+    assert!(
+        size <= FLOOD_MAX,
+        "PAYLOAD_SIZE={size} is above {FLOOD_MAX}"
+    );
+    let config = ExecutorConfig::from_env().node_name("bench_source");
+    nros_rmw_zenoh::register().expect("Failed to register RMW backend");
+    let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
+    let mut node = executor.create_node("bench_source").expect("create node");
+    let publisher = node
+        .create_publisher_with_qos::<std_msgs::msg::Int32>(
+            "/nros_flood",
+            nros::QoSProfile::RELIABLE,
+        )
+        .expect("flood publisher");
+    let settle = Instant::now();
+    while settle.elapsed() < std::time::Duration::from_secs(1) {
+        executor.spin_once(std::time::Duration::from_millis(10));
+    }
+    println!("Ready: source");
+
+    let mut buf = vec![0u8; size];
+    let mut errors = 0u64;
+    let cpu0 = cpu_time();
+    let wall0 = Instant::now();
+    for seq in 0..count as u32 {
+        build_payload(&mut buf, seq, size);
+        if publisher.publish_serialized(&buf).is_err() {
+            errors += 1;
+        }
+        executor.spin_once(std::time::Duration::ZERO);
+    }
+    let wall = wall0.elapsed();
+    println!(
+        "SOURCE_DONE: sent={} errors={} size={} wall_ms={} cpu_ms={}",
+        count,
+        errors,
+        size,
+        wall.as_millis(),
+        cpu_time().saturating_sub(cpu0).as_millis()
+    );
+}
+
+/// The receiving side of [`run_source`]. It spins the executor and takes every
+/// arrival, so in either threading mode it measures what the session delivers.
+/// The rate is measured from the first arrival to the last; the run ends
+/// `IDLE_SECS` after the last arrival, or after `DURATION_SECS`. Losses are
+/// the sequence numbers missing between the lowest and highest seen.
+fn run_sink() {
+    let spin = std::time::Duration::from_millis(env_u64("SPIN_MS", 10));
+    let size = (env_u64("PAYLOAD_SIZE", 64) as usize).max(16);
+    assert!(
+        size <= FLOOD_MAX,
+        "PAYLOAD_SIZE={size} is above {FLOOD_MAX}"
+    );
+    let idle = std::time::Duration::from_secs(env_u64("IDLE_SECS", 2));
+    let secs = env_u64("DURATION_SECS", 120);
+    let config = ExecutorConfig::from_env().node_name("bench_sink");
+    nros_rmw_zenoh::register().expect("Failed to register RMW backend");
+    let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
+    let mut node = executor.create_node("bench_sink").expect("create node");
+    let mut flood = node
+        .create_polling_subscription_with_qos::<std_msgs::msg::Int32, FLOOD_MAX>(
+            "/nros_flood",
+            nros::QoSProfile::RELIABLE,
+        )
+        .expect("flood subscription");
+    println!("Ready: sink");
+
+    let start = Instant::now();
+    let mut first: Option<Instant> = None;
+    let mut last = start;
+    let mut received = 0u64;
+    let mut invalid = 0u64;
+    let mut lo = u32::MAX;
+    let mut hi = 0u32;
+    let mut cpu0 = cpu_time();
+    while start.elapsed() < std::time::Duration::from_secs(secs) {
+        executor.spin_once(spin);
+        while let Ok(Some(len)) = flood.take_serialized() {
+            let now = Instant::now();
+            if first.is_none() {
+                first = Some(now);
+                cpu0 = cpu_time();
+            }
+            last = now;
+            let (seq, valid) = validate_payload(&flood.buffer()[..len], size);
+            received += 1;
+            if valid {
+                lo = lo.min(seq);
+                hi = hi.max(seq);
+            } else {
+                invalid += 1;
+            }
+        }
+        if first.is_some() && last.elapsed() > idle {
+            break;
+        }
+    }
+    let cpu = cpu_time().saturating_sub(cpu0);
+    let window = first.map(|f| last.duration_since(f)).unwrap_or_default();
+    let valid = received - invalid;
+    let span = if valid > 0 { u64::from(hi - lo) + 1 } else { 0 };
+    let rate = if window.as_micros() > 0 {
+        received as f64 * 1e6 / window.as_micros() as f64
+    } else {
+        0.0
+    };
+    println!(
+        "SINK_DONE: received={} invalid={} lost={} msgs_per_s={:.0} window_ms={} cpu_ms={}",
+        received,
+        invalid,
+        span.saturating_sub(valid),
+        rate,
+        window.as_millis(),
+        cpu.as_millis()
+    );
+}
+
 fn main() {
     let mode = std::env::var("MODE").unwrap_or_else(|_| "talker".to_string());
     match mode.as_str() {
@@ -441,8 +575,13 @@ fn main() {
         "listener" => run_listener(),
         "ping" => run_ping(),
         "pong" => run_pong(),
+        "source" => run_source(),
+        "sink" => run_sink(),
         other => {
-            eprintln!("Unknown MODE={}, expected 'talker' or 'listener'", other);
+            eprintln!(
+                "Unknown MODE={}, expected talker, listener, ping, pong, source or sink",
+                other
+            );
             std::process::exit(1);
         }
     }

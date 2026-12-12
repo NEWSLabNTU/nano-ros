@@ -1,0 +1,1 @@
+The zenoh stress bench gains an open-loop `MODE=source` / `MODE=sink` pair that measures saturation throughput with both sides spinning the executor, so a single-threaded zenoh build is measured on the same terms as a threaded one. `scripts/bench/zenoh-thread-mode.sh` runs it with `KIND=flood`.
