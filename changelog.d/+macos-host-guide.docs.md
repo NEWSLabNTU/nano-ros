@@ -1,0 +1,1 @@
+The Internals book has a new page, "Working on a Mac". It covers building the `nros` CLI from a checkout on macOS, where the native path stops (the POSIX platform is Linux-only, so `nros build` fails), and running everything else, including the Cortex-R52 QEMU board, in an Ubuntu container under Colima.
