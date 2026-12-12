@@ -1022,7 +1022,10 @@ impl Session {
             }
             if let Some((line, until)) = &settling {
                 if until.is_some_and(|u| Instant::now() >= u) {
-                    return Outcome::Matched(line.clone());
+                    // GitHub #6553 -- a forbidden line the capture already
+                    // sent was seen before the window closed, however late
+                    // this loop got round to reading it.
+                    return queued_forbidden(rx).unwrap_or_else(|| Outcome::Matched(line.clone()));
                 }
             } else {
                 if let Some((line, at)) = &finishing
@@ -1093,7 +1096,11 @@ impl Session {
                             code: s.code(),
                         };
                     }
-                    // The expectation was met: that verdict stands.
+                    // The expectation was met: that verdict stands, unless
+                    // a forbidden line is already queued (GitHub #6553).
+                    if let Some(o) = queued_forbidden(rx) {
+                        return o;
+                    }
                     if let Some(line) = settling
                         .take()
                         .map(|(l, _)| l)
@@ -1164,6 +1171,29 @@ impl Session {
     }
 }
 
+/// GitHub #6553 -- the first [`Event::Forbidden`] already queued on `rx`,
+/// as the verdict, draining what is queued. A verdict reached by the clock
+/// (a settle window closing) must not outrank a forbidden line the capture
+/// sent before it: the ORDER of the events decides, never how promptly
+/// [`Session::watch`] got round to reading them.
+fn queued_forbidden(rx: &Receiver<Event>) -> Option<Outcome> {
+    while let Ok(ev) = rx.try_recv() {
+        if let Event::Forbidden {
+            pattern,
+            kind,
+            line,
+        } = ev
+        {
+            return Some(Outcome::Forbidden {
+                pattern,
+                kind,
+                line,
+            });
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1222,6 +1252,32 @@ pub(crate) mod tests {
             }
             assert!(Instant::now() < deadline, "never logged {want:?}: {log:?}");
             thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// GitHub #6553 -- read the capture's events until its first
+    /// [`Event::Forbidden`] and queue them, in order, on a fresh channel:
+    /// `watch` then reads a forbidden line that was sent AFTER the match by
+    /// ORDER, however slowly the host ran the shell. Bounds setup only, so
+    /// it is long. The sender is returned so the channel stays open, with
+    /// the events queued.
+    fn queue_through_forbidden(
+        rx: &Receiver<Event>,
+    ) -> (Sender<Event>, Receiver<Event>, Vec<Event>) {
+        let (tx2, rx2) = channel();
+        let mut seen = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let ev = rx
+                .recv_timeout(left)
+                .expect("the capture never sent a forbidden line");
+            let done = matches!(ev, Event::Forbidden { .. });
+            seen.push(ev.clone());
+            tx2.send(ev).unwrap();
+            if done {
+                return (tx2, rx2, seen);
+            }
         }
     }
 
@@ -1448,11 +1504,20 @@ pub(crate) mod tests {
             Some(Expect::substring("Publishing:")),
         );
         wait_for_log(&dir, "Publishing: xy");
+        // GitHub #6553 -- no `--timeout`, and the target still runs when the
+        // verdict comes: the bound is the only way it can have ended, which
+        // a `< 5 s` margin on the elapsed time used to stand in for.
+        s.timeout = None;
         let t = Instant::now();
         let o = s.watch(&rx, t, |_, _| Ok(()));
         assert_eq!(o, Outcome::Matched("Publishing: xy".into()));
         assert!(t.elapsed() >= LINE_FINISH, "{:?}", t.elapsed());
-        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        let pgid = s.group.pgid().unwrap();
+        assert!(
+            !group_members(pgid).is_empty(),
+            "ended on the exit, not the bound"
+        );
+        s.group.teardown(TEARDOWN_GRACE);
     }
 
     #[test]
@@ -1650,7 +1715,9 @@ pub(crate) mod tests {
             "{o:?}"
         );
         assert_eq!(o.exit_code(true), exit::TARGET_FAILED);
-        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        // GitHub #6553 -- "at once" is the outcome itself: waiting for the
+        // match is a later line, and waiting out `--timeout` is `TimedOut`.
+        // A `< 5 s` margin on the elapsed time measured the host.
     }
 
     /// A forbidden line after the match, inside the settle window, fails the
@@ -1660,10 +1727,15 @@ pub(crate) mod tests {
         let _g = FLAG
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // GitHub #6553 -- "after the match, inside the window" is proved by
+        // ORDER: both events are queued, the match first, before `watch`
+        // opens the window. Comparing a 0.3 s sleep with a 3 s window read
+        // Matched after 3.5 s under load.
         let (mut s, rx, _dir) = start_graded(
             "echo 'tests passed'; sleep 0.3; echo 'ZEPHYR FATAL ERROR'; sleep 30",
             graded(Some("tests passed"), &["FATAL"]),
         );
+        let (_tx, rx, _) = queue_through_forbidden(&rx);
         s.settle = Some(Duration::from_secs(3));
         let o = s.watch(&rx, Instant::now(), |_, _| Ok(()));
         s.group.teardown(TEARDOWN_GRACE);
@@ -1674,6 +1746,35 @@ pub(crate) mod tests {
                 .contains("forbidden text `FATAL` (--forbid)"),
             "{}",
             o.describe(None, Duration::from_secs(1))
+        );
+    }
+
+    /// GitHub #6553 -- a settle window that has already closed when `watch`
+    /// next looks still loses to a forbidden line the capture sent before it
+    /// closed: a 1 ns window has expired before the queued line is read,
+    /// so without the drain this reads Matched on every host.
+    #[test]
+    fn a_queued_forbidden_line_outranks_a_settle_window_that_closed() {
+        let _g = FLAG
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut s, rx, _dir) = start_graded(
+            "echo 'tests passed'; sleep 0.3; echo 'ZEPHYR FATAL ERROR'; sleep 30",
+            graded(Some("tests passed"), &["FATAL"]),
+        );
+        // The match must be queued first (one chunk would send the forbidden
+        // line first and pass without the drain).
+        let (_tx, rx, seen) = queue_through_forbidden(&rx);
+        assert!(
+            matches!(seen.first(), Some(Event::Matched(_))),
+            "the match was not queued first: {seen:?}"
+        );
+        s.settle = Some(Duration::from_nanos(1));
+        let o = s.watch(&rx, Instant::now(), |_, _| Ok(()));
+        s.group.teardown(TEARDOWN_GRACE);
+        assert!(
+            matches!(&o, Outcome::Forbidden { line, .. } if line == "ZEPHYR FATAL ERROR"),
+            "{o:?}"
         );
     }
 
