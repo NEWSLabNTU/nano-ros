@@ -168,6 +168,7 @@ fn an_allowed_finding_is_not_printed() {
             budget_us: None,
             budget_period_us: None,
             inherited_from: vec![],
+            miss: None,
         });
     let c = compiled(s, true);
     assert_eq!(c.diagnostics.len(), 1);
