@@ -320,6 +320,8 @@ fn run_ping() {
     let period = std::time::Duration::from_millis(env_u64("PERIOD_MS", 10));
     let spin = std::time::Duration::from_millis(env_u64("SPIN_MS", 10));
     let size = (env_u64("PAYLOAD_SIZE", 64) as usize).max(16);
+    // How long a ping waits for its echo before counting it lost.
+    let reply_timeout = std::time::Duration::from_millis(env_u64("REPLY_TIMEOUT_MS", 1000));
     let config = ExecutorConfig::from_env().node_name("bench_ping");
     nros_rmw_zenoh::register().expect("Failed to register RMW backend");
     let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
@@ -342,6 +344,9 @@ fn run_ping() {
     let mut buf = vec![0u8; size];
     let mut rtts: Vec<u64> = Vec::with_capacity(samples);
     let mut lost = 0usize;
+    // The last measured ping that got its echo: after a long callback on the
+    // echo side, echoes resume only if the session survived it.
+    let mut last_reply: Option<u32> = None;
     let cpu0 = cpu_time();
     let wall0 = Instant::now();
     for seq in 0..(warmup + samples) as u32 {
@@ -349,7 +354,7 @@ fn run_ping() {
         build_payload(&mut buf, seq, size);
         publisher.publish_serialized(&buf).expect("publish ping");
         let mut got = false;
-        while release.elapsed() < std::time::Duration::from_secs(1) {
+        while release.elapsed() < reply_timeout {
             executor.spin_once(spin);
             while let Ok(Some(len)) = pong.take_serialized() {
                 let (s, _) = validate_payload(&pong.buffer()[..len], size);
@@ -365,6 +370,7 @@ fn run_ping() {
         if seq as usize >= warmup {
             if got {
                 rtts.push(rtt.as_micros() as u64);
+                last_reply = Some(seq - warmup as u32);
             } else {
                 lost += 1;
             }
@@ -382,7 +388,8 @@ fn run_ping() {
             .unwrap_or(0)
     };
     println!(
-        "PING_DONE: samples={} lost={} rtt_us_min={} median={} p99={} max={} cpu_ms={} wall_ms={}",
+        "PING_DONE: samples={} lost={} rtt_us_min={} median={} p99={} max={} cpu_ms={} wall_ms={} \
+         last_reply={}",
         rtts.len(),
         lost,
         q(0.0),
@@ -390,15 +397,22 @@ fn run_ping() {
         q(0.99),
         q(1.0),
         cpu.as_millis(),
-        wall.as_millis()
+        wall.as_millis(),
+        last_reply.map_or("none".to_string(), |s| s.to_string())
     );
 }
 
 /// The echo side of [`run_ping`]. `BUSY_US` spins that long inside each echo,
 /// a stand-in for a long callback (the lease-starvation question of #6456).
+/// `BUSY_ONCE_US` spins that long once more, inside echo number `BUSY_AT`, so
+/// a single long callback can be set against the session's keep-alives: if
+/// the session survives it, echoes resume, and ping's `last_reply` reaches
+/// its last samples.
 fn run_pong() {
     let spin = std::time::Duration::from_millis(env_u64("SPIN_MS", 10));
     let busy = std::time::Duration::from_micros(env_u64("BUSY_US", 0));
+    let busy_once = std::time::Duration::from_micros(env_u64("BUSY_ONCE_US", 0));
+    let busy_at = env_u64("BUSY_AT", 50);
     let secs = env_u64("DURATION_SECS", 60);
     let config = ExecutorConfig::from_env().node_name("bench_pong");
     nros_rmw_zenoh::register().expect("Failed to register RMW backend");
@@ -417,21 +431,31 @@ fn run_pong() {
     let start = Instant::now();
     let cpu0 = cpu_time();
     let mut echoed = 0u64;
+    let mut publish_errors = 0u64;
     while start.elapsed() < std::time::Duration::from_secs(secs) {
         executor.spin_once(spin);
         while let Ok(Some(len)) = ping.take_serialized() {
             let msg = ping.buffer()[..len].to_vec();
+            let cost = if echoed == busy_at {
+                busy + busy_once
+            } else {
+                busy
+            };
             let t = Instant::now();
-            while t.elapsed() < busy {
+            while t.elapsed() < cost {
                 core::hint::spin_loop();
             }
-            publisher.publish_serialized(&msg).expect("publish pong");
+            // A dropped session shows as publish errors here, not a panic.
+            if publisher.publish_serialized(&msg).is_err() {
+                publish_errors += 1;
+            }
             echoed += 1;
         }
     }
     println!(
-        "PONG_DONE: echoed={} cpu_ms={} wall_ms={}",
+        "PONG_DONE: echoed={} publish_errors={} cpu_ms={} wall_ms={}",
         echoed,
+        publish_errors,
         cpu_time().saturating_sub(cpu0).as_millis(),
         start.elapsed().as_millis()
     );
