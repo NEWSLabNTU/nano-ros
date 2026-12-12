@@ -450,7 +450,7 @@ fn record_with(
     let msg = if success {
         format!(
             "{{PKG}} is an interface package (package.xml joins {INTERFACE_GROUP}), but its \
-             CMakeLists.txt never calls rosidl_generate_interfaces(...)"
+             CMakeLists.txt never calls rosidl_generate_interfaces(...) or nano_ros_generate_interfaces(...)"
         )
     } else {
         let tail: Vec<&str> = stderr.lines().rev().take(25).collect();
@@ -463,11 +463,18 @@ fn record_with(
             ),
             None => "was killed".to_string(),
         };
+        let said = if tail.iter().all(|l| l.trim().is_empty()) {
+            "CMake printed nothing on stderr.".to_string()
+        } else {
+            format!(
+                "CMake said:\n{}",
+                tail.join("\n")
+                    .replace(&pkg_dir.display().to_string(), "{PKG}")
+            )
+        };
         format!(
-            "the CMake of {{PKG}} {how} before its rosidl_generate_interfaces(...) call could be \
-             read, so its interface list is unknown. CMake said:\n{}",
-            tail.join("\n")
-                .replace(&pkg_dir.display().to_string(), "{PKG}")
+            "the CMake of {{PKG}} {how} before its interface declaration could be read, so its \
+             interface list is unknown. {said}"
         )
     };
     if cmake_reported {
@@ -755,6 +762,25 @@ mod tests {
             record_with(&pkg, &cache, cmake.as_os_str(), &env(), LONG).unwrap_err();
         }
         assert_eq!(calls(d.path()), 2);
+    }
+
+    #[test]
+    fn a_silent_failure_says_so_and_names_its_exit_status() {
+        let d = tempfile::tempdir().unwrap();
+        let pkg = interface_pkg(d.path());
+        let cmake = fake_cmake(d.path(), "exit 7");
+        let err = record_with(
+            &pkg,
+            &d.path().join("cache"),
+            cmake.as_os_str(),
+            &env(),
+            LONG,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("exited 7"), "{err}");
+        assert!(err.contains("printed nothing"), "{err}");
+        assert!(!err.contains("CMake said"), "{err}");
     }
 
     #[test]
