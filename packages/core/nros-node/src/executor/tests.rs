@@ -19290,17 +19290,19 @@ mod p9b_windows {
     /// `t4` must run on (nearly) every release, and its members never
     /// overlap.
     ///
-    /// The run is also held to the analysis: the group's level alone gives
-    /// `t4` R = 5000 + 100 = 5100 us (`t3` started, then `t4`; the
-    /// orchestration IR's `rta` test of the same name pins that number). A
-    /// host run has no RTOS priorities and adds its own pass and wake
-    /// latency, so the measured worst response is held to R plus a stated
-    /// 5 ms host allowance: a check against starvation-sized drift, not the
-    /// bound's tightness, which needs a single-core RTOS run.
+    /// What it asserts holds under any host load: the group never overlaps,
+    /// and `t4` is never starved relative to `t3`. Both are due every 10 ms
+    /// on one level with one worker, so a pass that runs `t3` finds `t4` due
+    /// too, and `t4` runs at least as often as `t3`, less one at the window's
+    /// edge. Starvation is the opposite: `t3` keeps running and `t4` never
+    /// does. The response bound, R(t4) = 5000 + 100 = 5100 us, is pinned by
+    /// the orchestration IR's `rta` test of the same name. It is not held
+    /// against this run: a host has no RTOS priorities, and a hosted runner
+    /// with fewer cores than the three spinning workers measured 20.6 ms of
+    /// scheduling delay. Holding a run to the bound is #6473's single-core
+    /// cell.
     #[test]
     fn a_mutually_exclusive_member_is_not_starved_by_two_level_workers() {
-        const R_T4_US: i64 = 5_100;
-        const HOST_ALLOWANCE_US: i64 = 5_000;
         let mut executor = executor_with_clock(MockSession::new());
         install_lock(&mut executor);
         let us = std::time::Duration::from_micros;
@@ -19342,38 +19344,28 @@ mod p9b_windows {
         let g = executor.node_builder("g").build().unwrap();
         let in_group = Arc::new(AtomicUsize::new(0));
         let peak = Arc::new(AtomicUsize::new(0));
+        let t3_runs = Arc::new(AtomicUsize::new(0));
         let t4_runs = Arc::new(AtomicUsize::new(0));
-        let t4_worst_us = Arc::new(core::sync::atomic::AtomicI64::new(0));
-        let (i, p) = (in_group.clone(), peak.clone());
+        let (i, p, r) = (in_group.clone(), peak.clone(), t3_runs.clone());
         periodic(
             &mut executor,
             g,
             std::boxed::Box::new(move |_| {
                 p.fetch_max(i.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
                 work(us(5_000));
+                r.fetch_add(1, Ordering::SeqCst);
                 i.fetch_sub(1, Ordering::SeqCst);
             }),
         );
-        let (i, p, r, worst) = (
-            in_group.clone(),
-            peak.clone(),
-            t4_runs.clone(),
-            t4_worst_us.clone(),
-        );
+        let (i, p, r) = (in_group.clone(), peak.clone(), t4_runs.clone());
         periodic(
             &mut executor,
             g,
-            std::boxed::Box::new(move |info: &crate::TimerCallInfo| {
-                let began = std::time::Instant::now();
+            std::boxed::Box::new(move |_| {
                 p.fetch_max(i.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
                 work(us(100));
                 r.fetch_add(1, Ordering::SeqCst);
                 i.fetch_sub(1, Ordering::SeqCst);
-                // Release to completion: its lateness at the start, plus its
-                // own run.
-                let late_us = (info.actual_call_time - info.expected_call_time) / 1_000;
-                let ran_us = began.elapsed().as_micros() as i64;
-                worst.fetch_max(late_us + ran_us, Ordering::SeqCst);
             }),
         );
         let mut workers = [
@@ -19396,21 +19388,19 @@ mod p9b_windows {
                 });
             }
         });
-        let runs = t4_runs.load(Ordering::SeqCst);
-        let worst = t4_worst_us.load(Ordering::SeqCst);
-        // 400 ms at 10 ms is 40 releases; starvation is 0, and an over
-        // utilized level would fall far below. A loaded host delays passes,
-        // so the floor leaves room, but not overload's room.
-        assert!(runs >= 30, "t4 ran {runs} of 40 release(s) in 400 ms");
+        let (t3, t4) = (
+            t3_runs.load(Ordering::SeqCst),
+            t4_runs.load(Ordering::SeqCst),
+        );
+        assert!(t3 > 0, "the group's level ran no pass in 400 ms");
+        assert!(
+            t4 + 1 >= t3,
+            "t4 ran {t4} time(s) where t3, due with it every release, ran {t3}: starved"
+        );
         assert_eq!(
             peak.load(Ordering::SeqCst),
             1,
             "the group's two members ran at once"
-        );
-        assert!(
-            worst <= R_T4_US + HOST_ALLOWANCE_US,
-            "t4's worst response {worst} us exceeds its bound {R_T4_US} us plus the host's \
-             {HOST_ALLOWANCE_US} us"
         );
         drop(executor);
     }
