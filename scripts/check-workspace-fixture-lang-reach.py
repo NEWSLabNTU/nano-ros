@@ -32,9 +32,22 @@ except ModuleNotFoundError:  # python < 3.11
     import tomli as tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-# Mirrors fixtures-manifest.py's ZEPHYR_WEST_PLATFORMS: those rows are built
-# by the west lane, not by workspace-fixtures-build.sh.
-WEST_PLATFORMS = {"zephyr", "zephyr-cortex-m", "zephyr-nucleo-f767zi"}
+
+
+def _west_platforms():
+    """fixtures-manifest.py's ZEPHYR_WEST_PLATFORMS: those rows are built by the
+    west lane, not by workspace-fixtures-build.sh. READ, not mirrored: this was
+    a hand copy, and #6499 adding `fvp` to the manifest's set made this gate
+    refuse the FVP row as "built by no recipe"."""
+    import importlib.util
+    path = ROOT / "scripts" / "build" / "fixtures-manifest.py"
+    spec = importlib.util.spec_from_file_location("_fixtures_manifest", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return set(mod.ZEPHYR_WEST_PLATFORMS)
+
+
+WEST_PLATFORMS = _west_platforms()
 CALL = re.compile(r"workspace-fixtures-build\.sh\s+(\S+)(?:\s+(rust|c|cpp|mixed)\b)?")
 
 
