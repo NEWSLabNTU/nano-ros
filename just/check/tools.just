@@ -21,11 +21,16 @@
 # closed issue and accepted with an open one, demoted from the run; a solo
 # failure is a defect with no entry; an entry missing evidence, expiry or issue
 # is refused. And `just flakes`'s per-week count on a scratch history.
+# #5468: the doctest junit (`test-doc` reads cargo's output into one, so an
+# entry naming `<crate>::doc` reaches a doctest): failures and their output
+# read, an ignored doctest a skip, and a run cut short or a compile error never
+# a test result.
 [private]
 flake-quarantine:
     @python3 scripts/test/quarantine.py --check
     @bash tests/flake-classify-tests.sh
     @python3 scripts/test/flake-count.py --self-test
+    @python3 scripts/test/doctest-junit.py --self-test
 
 # guideline: GL-0111
 # #5204 follow-up (issue 3080) -- a gate's test run goes through

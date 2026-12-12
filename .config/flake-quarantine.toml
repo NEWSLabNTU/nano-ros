@@ -28,6 +28,12 @@
 # `check-flake-quarantine`, so an entry survives only by someone deciding again.
 # Extending a date is a fine decision — making it silently is not.
 #
+# A DOCTEST (#5468) is named as `just test-doc` records it: `binary =
+# "<crate>::doc"` (the crate as libtest prints it, `nros_core`) and `test` the
+# line libtest prints, `<file> - <item> (line N)`. nextest does not run
+# doctests; `scripts/test/doctest-verdict.sh` reads cargo's output into the
+# junit this registry demotes.
+#
 # WHY EVERY ENTRY NEEDS AN OPEN ISSUE
 #
 # The flake is a defect in something: the test, the harness, or the code. The
