@@ -157,7 +157,7 @@ impl XrceAgent {
             provenance.describe()
         );
 
-        let mut cmd = std::process::Command::new(&binary);
+        let mut cmd = agent_command(&binary);
         // Phase 160.H.1.2 — `-v6` enables Agent verbose logging
         // (`UXR_VERBOSE_LEVEL_TRACE`) when `NROS_XRCE_AGENT_VERBOSE` is set,
         // capturing every inbound/outbound message at the Agent.
@@ -180,12 +180,6 @@ impl XrceAgent {
             );
         }
         cmd.args(&agent_args);
-        // Issue 1009 — the Agent is the half `ROS_LOCALHOST_ONLY` cannot reach.
-        // It is a bare Fast-DDS application, not a ROS process, so it ignores
-        // that variable; isolating only the ROS peer left the two unable to
-        // discover each other at all (0 of 15, empty client output). The
-        // profile file reaches it because it is plain Fast-DDS configuration.
-        crate::dds_isolation::apply_fastdds_profile(&mut cmd);
         // Opt-in log capture into the unified dir (test-logs/fixtures/) — enabled
         // by NROS_XRCE_AGENT_VERBOSE or NROS_TEST_LOGS. Default: null sink, so a
         // normal run leaves no xrce-agent-*.log behind (was: always written to
@@ -933,7 +927,7 @@ impl XrceSerialAgent {
 
         // Start MicroXRCEAgent
         let binary = xrce_agent_binary_path();
-        let mut agent_cmd = std::process::Command::new(&binary);
+        let mut agent_cmd = agent_command(&binary);
         let verbose = std::env::var_os("NROS_XRCE_AGENT_VERBOSE").is_some();
         if num_ports == 1 {
             // Single port: serial mode
@@ -1018,6 +1012,27 @@ impl Drop for XrceSerialAgent {
     }
 }
 
+/// The ONE way a fixture builds an XRCE Agent's `Command`: the binary, with
+/// the loopback Fast-DDS profile applied.
+///
+/// Issue 1009 — the Agent is the half `ROS_LOCALHOST_ONLY` cannot reach. It is
+/// a bare Fast-DDS application, not a ROS process, so it ignores that variable;
+/// isolating only the ROS peer left the two unable to discover each other at
+/// all (0 of 15, empty client output). The profile file reaches it because it
+/// is plain Fast-DDS configuration.
+///
+/// #6195 — and EVERY Agent, not only the UDP one. The serial Agent was built
+/// with a bare `Command::new`, so it ran Fast-DDS's builtin transports,
+/// shared memory among them, in a CI container's 64 MiB `/dev/shm` shared with
+/// every other DDS process the lane had started (and killed). It refused its
+/// client's DataWriters only inside the full QemuBaremetal lane, and passed
+/// solo. The profile's `useBuiltinTransports=false` takes SHM out.
+pub fn agent_command(binary: &std::path::Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(binary);
+    crate::dds_isolation::apply_fastdds_profile(&mut cmd);
+    cmd
+}
+
 /// Check if `socat` is available on the system PATH.
 ///
 /// Same flaw as the Agent probe had, fixed through the same helper
@@ -1047,6 +1062,39 @@ pub fn xrce_serial_agent() -> XrceSerialAgent {
 
 #[cfg(test)]
 mod tests {
+    /// #6195 — every Agent a fixture starts carries the loopback Fast-DDS
+    /// profile (no builtin transports, so no shared memory), and no fixture
+    /// builds an Agent `Command` any other way.
+    #[test]
+    fn every_agent_command_carries_the_loopback_profile() {
+        let cmd = super::agent_command(std::path::Path::new("/bin/true"));
+        let env: Vec<_> = cmd.get_envs().collect();
+        let set = env
+            .iter()
+            .any(|(k, v)| *k == "FASTRTPS_DEFAULT_PROFILES_FILE" && v.is_some());
+        // The two documented ways a caller keeps its own: an explicit opt-out,
+        // or a profile it already exported (which the Agent then inherits).
+        let caller_owns = crate::dds_isolation::lan_allowed()
+            || std::env::var_os("FASTRTPS_DEFAULT_PROFILES_FILE").is_some();
+        assert!(
+            set || caller_owns,
+            "agent_command() set no Fast-DDS profile: {env:?}"
+        );
+        // The fixture source builds the Agent binary's Command only through
+        // agent_command(): a bare `Command::new(&binary)` is the serial Agent's
+        // old shape, which ran with shared memory in a shared /dev/shm.
+        let src = include_str!("xrce_agent.rs");
+        // The fixture code only: this test module quotes the pattern.
+        let code = src.split("#[cfg(test)]\nmod tests").next().unwrap_or(src);
+        let bare = code.matches("Command::new(&binary)").count()
+            + code.matches("Command::new(binary)").count();
+        // agent_command's own body.
+        assert_eq!(
+            bare, 1,
+            "a fixture builds an Agent Command without agent_command()"
+        );
+    }
+
     /// Issue 2416 — a failing test prints the agent's last lines, marked as
     /// the agent's, and says so when the agent wrote nothing.
     #[test]
