@@ -1,8 +1,9 @@
 // RFC-0150 §6.3 and §6.5, phase-601 W13; S3.R8 (#6154) composes the curves.
 // Reviewed by the RFC owner on 2026-12-10, with §6.5 as the user ruled it.
 
-//! One delay and loss rule per transport component kind, and a hop's bound
-//! as the sum of its stages.
+//! One delay and loss rule per transport component kind, and a hop's bound:
+//! the sum of its stages, or their curves composed (S3.R8), whichever is
+//! less.
 //!
 //! A hop is the ordered stages a message meets from the publishing call to
 //! the subscriber's queue: the sender's `tx` components, the link, the
@@ -235,6 +236,49 @@ pub struct ServiceCurve {
     pub latency_us: u64,
 }
 
+/// A token-bucket arrival curve `α(t) = σ + ρ·t`: at most `sigma` payload
+/// bytes at once and `rho` payload bytes a second after.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TokenBucket {
+    pub sigma: u64,
+    pub rho: f64,
+}
+
+impl TokenBucket {
+    /// A publisher of messages of at most `bytes`, period T and jitter J:
+    /// σ = b·(1 + ⌈J/T⌉), ρ = b/T (S3.R8).
+    pub fn of(bytes: u64, arrival: Arrival) -> Self {
+        let t = arrival.period_us.max(1);
+        TokenBucket {
+            sigma: bytes * (1 + arrival.jitter_us.div_ceil(t)),
+            rho: bytes as f64 * 1_000_000.0 / t as f64,
+        }
+    }
+}
+
+/// Stages in sequence: one rate-latency curve, rate min R_i and latency
+/// Σ L_i (Le Boudec and Thiran 2001). No stage at all is a pure delay of 0.
+pub fn concatenate(curves: &[ServiceCurve]) -> ServiceCurve {
+    ServiceCurve {
+        rate: curves
+            .iter()
+            .filter_map(|c| c.rate)
+            .min_by(|a, b| a.total_cmp(b)),
+        latency_us: curves.iter().map(|c| c.latency_us).sum(),
+    }
+}
+
+/// The delay bound of `arrival` through `curve`: L + σ/R, rounded up;
+/// `None` when ρ exceeds R (the backlog grows without bound). An unlimited
+/// rate is the latency alone.
+pub fn delay_bound(arrival: TokenBucket, curve: ServiceCurve) -> Option<u64> {
+    match curve.rate {
+        None => Some(curve.latency_us),
+        Some(r) if arrival.rho > r || r <= 0.0 => None,
+        Some(r) => Some(curve.latency_us + (arrival.sigma as f64 * 1_000_000.0 / r).ceil() as u64),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct StageBound {
     pub kind: &'static str,
@@ -250,8 +294,17 @@ pub struct StageBound {
 pub struct HopBound {
     pub stages: Vec<StageBound>,
     pub dmin_us: u64,
-    /// Σ δmax over the stages (S3), or the first stage's reason.
+    /// The hop's δmax: the less of `dmax_sum` and `composed_us`, or the first
+    /// unbounded stage's reason.
     pub dmax: Bound,
+    /// Σ δmax over the stages (S3), or the first stage's reason.
+    pub dmax_sum: Bound,
+    /// S3.R8: the stages' curves concatenated, the input burst paid once;
+    /// `None` when a stage states no curve or the input outruns the hop's
+    /// rate. Each stage's δmax comes from its own rule, which for a link is
+    /// its exact busy period, so this can exceed `dmax_sum`; both are
+    /// sound, and the hop takes the less.
+    pub composed_us: Option<u64>,
     /// Lossless only if every stage is.
     pub loss: Vec<Loss>,
 }
@@ -362,9 +415,28 @@ pub fn hop_bound(input: &HopInput, stages: &[Stage]) -> HopBound {
             (_, Bound::Unbounded(r)) => Bound::Unbounded(format!("{}: {r}", b.kind)),
         };
     }
+    // S3.R8: only where every stage states a curve; nothing is assumed for
+    // one that does not.
+    let composed_us = out
+        .iter()
+        .map(|b| b.curve)
+        .collect::<Option<Vec<_>>>()
+        .and_then(|curves| {
+            delay_bound(
+                TokenBucket::of(input.bytes, input.arrival),
+                concatenate(&curves),
+            )
+        });
+    let dmax_sum = dmax;
+    let dmax = match (&dmax_sum, composed_us) {
+        (Bound::Us(sum), Some(c)) => Bound::Us((*sum).min(c)),
+        _ => dmax_sum.clone(),
+    };
     HopBound {
         dmin_us: out.iter().map(|b| b.dmin_us).sum(),
         dmax,
+        dmax_sum,
+        composed_us,
         loss: out.iter().map(|b| b.loss.clone()).collect(),
         stages: out,
     }
@@ -1215,6 +1287,13 @@ mod tests {
     // η(59,636) = ⌈209,636 / 100,000⌉ = 3, so 2,061 bytes, 178,907 µs;
     // η(178,907) = 4, so 2,748 bytes, 238,542 µs (238,541.67 rounded up);
     // η(238,542) = 4, done. With the hop's own J = 0 it would be 59,636.
+    //
+    // S3.R8 (#6154) composes the same hop and pays that bunching once: the
+    // server is the pure delay (∞, 150,000); the link's curve is one frame
+    // of latency, 2·120 + 29 = 269 B at 11,520 B/s = 23,351 µs, at rate
+    // 11,520 · 300 / (2·300 + 3·29) = 5,030.57 B/s; the hop's own burst is
+    // one 300 B sample (J = 0), 59,636 µs at that rate. 150,000 + 23,351 +
+    // 59,636 = 232,987 µs, below the per-stage 388,542, so the hop takes it.
     #[test]
     fn golden_an_earlier_stage_spreads_the_arrivals_a_later_one_sees() {
         let h = hop_bound(
@@ -1229,7 +1308,9 @@ mod tests {
             ],
         );
         assert_eq!(h.stages[2].dmax, Bound::Us(238_542));
-        assert_eq!(h.dmax, Bound::Us(150_000 + 238_542));
+        assert_eq!(h.dmax_sum, Bound::Us(150_000 + 238_542));
+        assert_eq!(h.composed_us, Some(150_000 + 23_351 + 59_636));
+        assert_eq!(h.dmax, Bound::Us(232_987));
     }
 
     #[test]
@@ -1517,5 +1598,156 @@ mod tests {
             h.stages[0].dmax
         );
         assert!(matches!(h.dmax, Bound::Unbounded(_)));
+    }
+
+    // #6154 (S3.R8). A token bucket through rate-latency curves.
+    fn curve(rate: Option<f64>, latency_us: u64) -> ServiceCurve {
+        ServiceCurve { rate, latency_us }
+    }
+
+    #[test]
+    fn a_publishers_burst_is_its_jittered_releases() {
+        let a = |period_us, jitter_us| Arrival {
+            period_us,
+            jitter_us,
+        };
+        // No jitter: one message; J up to T: two; J of 2.5 T: four.
+        assert_eq!(TokenBucket::of(100, a(100_000, 0)).sigma, 100);
+        assert_eq!(TokenBucket::of(100, a(100_000, 10_000)).sigma, 200);
+        assert_eq!(TokenBucket::of(100, a(100_000, 250_000)).sigma, 400);
+        assert_eq!(TokenBucket::of(100, a(100_000, 0)).rho, 1_000.0);
+    }
+
+    #[test]
+    fn the_composed_bound_is_the_closed_form_and_pays_the_burst_once() {
+        // σ 1000 B, ρ 100 B/s through (2000 B/s, 1 ms) then (1000 B/s, 2 ms).
+        // By hand: concatenated (1000 B/s, 3 ms), so 3 000 + 1 000 000 µs.
+        // Each stage alone charges σ again: 1 000 + 500 000 and 2 000 +
+        // 1 000 000, a sum of 1 503 000.
+        let b = TokenBucket {
+            sigma: 1_000,
+            rho: 100.0,
+        };
+        let stages = [curve(Some(2_000.0), 1_000), curve(Some(1_000.0), 2_000)];
+        assert_eq!(concatenate(&stages), curve(Some(1_000.0), 3_000));
+        assert_eq!(delay_bound(b, concatenate(&stages)), Some(1_003_000));
+        let each: u64 = stages.iter().map(|c| delay_bound(b, *c).unwrap()).sum();
+        assert_eq!(each, 1_503_000);
+        // Unlimited rate: the latency alone; ρ above R: no bound.
+        assert_eq!(delay_bound(b, curve(None, 7)), Some(7));
+        assert_eq!(delay_bound(b, curve(Some(99.0), 7)), None);
+    }
+
+    #[test]
+    fn the_composed_bound_never_exceeds_the_stages_bounded_alone() {
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = |m: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % m
+        };
+        for _ in 0..2_000 {
+            let b = TokenBucket {
+                sigma: 1 + next(5_000),
+                rho: (1 + next(500)) as f64,
+            };
+            let stages: Vec<ServiceCurve> = (0..1 + next(5))
+                .map(|_| {
+                    let rate = (next(3) > 0).then(|| (500 + next(20_000)) as f64);
+                    curve(rate, next(10_000))
+                })
+                .collect();
+            let composed = delay_bound(b, concatenate(&stages));
+            let each: Option<u64> = stages.iter().map(|c| delay_bound(b, *c)).sum();
+            match (composed, each) {
+                (Some(c), Some(e)) => {
+                    assert!(c <= e, "{c} > {e}: {b:?} {stages:?}");
+                    // The closed form: Σ L + ⌈σ / min R⌉.
+                    let latency: u64 = stages.iter().map(|s| s.latency_us).sum();
+                    let min_r = stages
+                        .iter()
+                        .filter_map(|s| s.rate)
+                        .min_by(|a, b| a.total_cmp(b));
+                    let want = latency
+                        + min_r.map_or(0, |r| (b.sigma as f64 * 1_000_000.0 / r).ceil() as u64);
+                    assert_eq!(c, want);
+                }
+                // One stage the input outruns is the slowest one too.
+                (None, None) => {}
+                (c, e) => panic!("{c:?} vs {e:?}: {b:?} {stages:?}"),
+            }
+        }
+    }
+
+    /// Worked hop, by hand: a 100-byte message every 100 ms with 10 ms of
+    /// jitter, best effort, from a task (R 2 ms) over a 115 200-baud serial
+    /// link (frame = payload + 20 B) into a router (turnaround 3 ms).
+    /// - Per stage (S3): 2 000 + the link's busy period, one 120 B frame at
+    ///   11 520 B/s = 10 417, + 3 000 = 15 417 µs.
+    /// - Composed (S3.R8): curves (∞, 2 000), (9 600 B/s, 10 417) and
+    ///   (∞, 3 000), so L = 15 417; σ = 100·(1 + ⌈10/100⌉) = 200 B, and
+    ///   200 / 9 600 s = 20 834 µs: 36 251 µs.
+    ///
+    /// The task's 2 ms of jitter bunches nothing at the link (one 120 B frame
+    /// per 100 ms), so the link's exact busy period is already tight, and the
+    /// composition, which charges the 200 B burst at the curve's rate, is
+    /// looser: the hop keeps the sum. (Where an earlier stage's jitter does
+    /// bunch the link, the composition wins: see the golden of a 150 ms tx
+    /// server.)
+    #[test]
+    fn a_serial_hop_into_a_router_shows_both_bounds() {
+        let link = Stage::Link {
+            byte_rate: Some(B_115200_8N1),
+            worst: Some(Framing { w: 1, c: 20 }),
+            min: None,
+            max_consecutive_loss: Some(0),
+            others: vec![],
+        };
+        let h = hop_bound(
+            &HopInput {
+                bytes: 100,
+                arrival: Arrival {
+                    period_us: 100_000,
+                    jitter_us: 10_000,
+                },
+                reliable: false,
+            },
+            &[
+                Stage::ServerTask {
+                    r_us: Some(2_000),
+                    rmin_us: 0,
+                },
+                link,
+                Stage::Relay {
+                    turnaround_us: Some(3_000),
+                },
+            ],
+        );
+        assert_eq!(h.dmax_sum, Bound::Us(15_417));
+        assert_eq!(h.composed_us, Some(36_251));
+        assert_eq!(h.dmax, Bound::Us(15_417));
+    }
+
+    #[test]
+    fn a_stage_without_a_curve_keeps_the_sum() {
+        // Another flow on the link: its curve holds for a sole flow only.
+        let other = Flow {
+            bytes: 50,
+            arrival: Arrival {
+                period_us: 50_000,
+                jitter_us: 0,
+            },
+        };
+        let h = hop_bound(
+            &input(300),
+            &[
+                Stage::Fragment { payload: 120 },
+                xrce_link(vec![other], Some(0)),
+            ],
+        );
+        assert_eq!(h.stages[1].curve, None);
+        assert_eq!(h.composed_us, None);
+        assert_eq!(h.dmax, h.dmax_sum);
     }
 }
