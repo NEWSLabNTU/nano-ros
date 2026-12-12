@@ -286,16 +286,24 @@ const FAILED: &str = "NROS-RECORD-FAILED v1\n";
 
 /// Run (or reuse) the recording configure for a source interface package.
 fn record_source_package(pkg_dir: &Path) -> io::Result<Vec<PathBuf>> {
+    record_with(pkg_dir, &cache_dir(), &cmake_program(), environment())
+}
+
+/// [`record_source_package`] with its cache dir, CMake and environment given.
+fn record_with(
+    pkg_dir: &Path,
+    dir: &Path,
+    cmake: &std::ffi::OsStr,
+    env: &Environment,
+) -> io::Result<Vec<PathBuf>> {
     let pkg_dir = pkg_dir.canonicalize()?;
-    let dir = cache_dir();
-    std::fs::create_dir_all(&dir)?;
-    let key = recording_key(&pkg_dir, environment())?;
+    std::fs::create_dir_all(dir)?;
+    let key = recording_key(&pkg_dir, env)?;
     let record = dir.join(format!("{key:016x}.txt"));
+    let named = |msg: &str| msg.replace("{PKG}", &pkg_dir.display().to_string());
     if let Ok(text) = std::fs::read_to_string(&record) {
         if let Some(msg) = text.strip_prefix(FAILED) {
-            return Err(io::Error::other(
-                msg.replace("{PKG}", &pkg_dir.display().to_string()),
-            ));
+            return Err(io::Error::other(named(msg)));
         }
         if let Some(files) = parse_record(&text, &pkg_dir) {
             return Ok(files);
@@ -303,37 +311,47 @@ fn record_source_package(pkg_dir: &Path) -> io::Result<Vec<PathBuf>> {
     }
     let shim = dir.join("NanoRosRecordInterfaces.cmake");
     if std::fs::read_to_string(&shim).ok().as_deref() != Some(RECORDING_SHIM) {
-        write_atomically(&dir, key, &shim, RECORDING_SHIM)?;
+        write_atomically(dir, key, &shim, RECORDING_SHIM)?;
     }
-    let build = unique(&dir, key, "build");
-    let partial = unique(&dir, key, "partial");
-    let cmake = cmake_program();
-    let output = Command::new(&cmake)
+    let build = unique(dir, key, "build");
+    let partial = unique(dir, key, "partial");
+    let output = Command::new(cmake)
         .arg("-S")
         .arg(&pkg_dir)
         .arg("-B")
         .arg(&build)
         .arg(format!("-DCMAKE_PROJECT_INCLUDE_BEFORE={}", shim.display()))
         .arg(format!("-DNROS_RECORD_OUT={}", partial.display()))
-        .output()
-        .map_err(|e| {
-            let _ = std::fs::remove_dir_all(&build);
-            io::Error::new(
-                e.kind(),
-                format!(
-                    "reading the interfaces {} declares needs CMake, and `{}` could not be run: {e}",
-                    pkg_dir.display(),
-                    cmake.to_string_lossy()
-                ),
-            )
-        })?;
+        .output();
     let _ = std::fs::remove_dir_all(&build);
     let text = std::fs::read_to_string(&partial).unwrap_or_default();
     let _ = std::fs::remove_file(&partial);
+    // A spawn failure is about this host, not the package: never cached.
+    let output = output.map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!(
+                "reading the interfaces {} declares needs CMake, and `{}` could not be run: {e}",
+                pkg_dir.display(),
+                cmake.to_string_lossy()
+            ),
+        )
+    })?;
     if let Some(files) = parse_record(&text, &pkg_dir) {
-        write_atomically(&dir, key, &record, &text)?;
+        write_atomically(dir, key, &record, &text)?;
         return Ok(files);
     }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // Only an answer CMake itself gave about the package is cached: a clean
+    // configure with no rosidl call, or a configure CMake ended with its own
+    // error. A configure killed by a signal, or one that failed with no
+    // CMake error (disk full, a missing tool), is retried next time.
+    let cmake_reported = output.status.code().is_some()
+        && (output.status.success() || stderr.contains("CMake Error"));
+    let clear = format!(
+        "(this answer is cached; to retry after fixing it, delete {})",
+        record.display()
+    );
     // `{PKG}` stands for the package's path, so a cached failure names the
     // copy that asked.
     let msg = if output.status.success() {
@@ -342,20 +360,25 @@ fn record_source_package(pkg_dir: &Path) -> io::Result<Vec<PathBuf>> {
              CMakeLists.txt never calls rosidl_generate_interfaces(...)"
         )
     } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
         let tail: Vec<&str> = stderr.lines().rev().take(25).collect();
         let tail: Vec<&str> = tail.into_iter().rev().collect();
+        let how = match output.status.code() {
+            Some(c) => format!("exited {c}"),
+            None => "was killed".to_string(),
+        };
         format!(
-            "the CMake of {{PKG}} failed before its rosidl_generate_interfaces(...) call could be \
+            "the CMake of {{PKG}} {how} before its rosidl_generate_interfaces(...) call could be \
              read, so its interface list is unknown. CMake said:\n{}",
             tail.join("\n")
                 .replace(&pkg_dir.display().to_string(), "{PKG}")
         )
     };
-    write_atomically(&dir, key, &record, &format!("{FAILED}{msg}"))?;
-    Err(io::Error::other(
-        msg.replace("{PKG}", &pkg_dir.display().to_string()),
-    ))
+    if cmake_reported {
+        let msg = format!("{msg}\n{clear}");
+        write_atomically(dir, key, &record, &format!("{FAILED}{msg}"))?;
+        return Err(io::Error::other(named(&msg)));
+    }
+    Err(io::Error::other(named(&msg)))
 }
 
 /// The files of a complete record (one ending in `END`), re-rooted from the
@@ -570,5 +593,111 @@ mod tests {
                 PathBuf::from("/elsewhere/B.msg")
             ])
         );
+    }
+
+    /// A fake `cmake` that appends a line to `count` per call, then runs
+    /// `body` (bash), with the recording's out file in `$OUT`.
+    fn fake_cmake(dir: &Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join("fake-cmake");
+        let count = dir.join("count");
+        fs::write(
+            &p,
+            format!(
+                "#!/bin/bash\necho x >> '{}'\nfor a in \"$@\"; do case $a in -DNROS_RECORD_OUT=*) OUT=${{a#*=}};; esac; done\n{body}\n",
+                count.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
+    fn calls(dir: &Path) -> usize {
+        fs::read_to_string(dir.join("count"))
+            .map(|s| s.lines().count())
+            .unwrap_or(0)
+    }
+
+    fn interface_pkg(root: &Path) -> PathBuf {
+        let pkg = root.join("pkg");
+        write(&pkg.join("CMakeLists.txt"), "project(p)");
+        write(
+            &pkg.join("package.xml"),
+            "<package><member_of_group>rosidl_interface_packages</member_of_group></package>",
+        );
+        pkg
+    }
+
+    #[test]
+    fn a_killed_configure_is_retried() {
+        let d = tempfile::tempdir().unwrap();
+        let pkg = interface_pkg(d.path());
+        let cmake = fake_cmake(d.path(), "kill -9 $$");
+        let cache = d.path().join("cache");
+        for _ in 0..2 {
+            let err = record_with(&pkg, &cache, cmake.as_os_str(), &env()).unwrap_err();
+            assert!(err.to_string().contains("was killed"), "{err}");
+        }
+        assert_eq!(calls(d.path()), 2, "a kill is never cached");
+    }
+
+    #[test]
+    fn a_failure_with_no_cmake_error_is_retried() {
+        let d = tempfile::tempdir().unwrap();
+        let pkg = interface_pkg(d.path());
+        let cmake = fake_cmake(d.path(), "echo 'No space left on device' >&2; exit 1");
+        let cache = d.path().join("cache");
+        for _ in 0..2 {
+            record_with(&pkg, &cache, cmake.as_os_str(), &env()).unwrap_err();
+        }
+        assert_eq!(calls(d.path()), 2);
+    }
+
+    #[test]
+    fn a_cmake_error_is_cached_and_says_how_to_clear_it() {
+        let d = tempfile::tempdir().unwrap();
+        let pkg = interface_pkg(d.path());
+        let cmake = fake_cmake(
+            d.path(),
+            "echo 'CMake Error at CMakeLists.txt:1 (oops)' >&2; exit 1",
+        );
+        let cache = d.path().join("cache");
+        let first = record_with(&pkg, &cache, cmake.as_os_str(), &env())
+            .unwrap_err()
+            .to_string();
+        let second = record_with(&pkg, &cache, cmake.as_os_str(), &env())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            calls(d.path()),
+            1,
+            "the second call is answered from the cache"
+        );
+        assert_eq!(first, second);
+        assert!(first.contains("CMake Error at"), "{first}");
+        assert!(
+            first.contains("to retry after fixing it, delete"),
+            "{first}"
+        );
+    }
+
+    #[test]
+    fn a_complete_record_is_cached() {
+        let d = tempfile::tempdir().unwrap();
+        let pkg = interface_pkg(d.path());
+        let cmake = fake_cmake(
+            d.path(),
+            &format!(
+                "printf 'NROS-RECORD v1\\nPACKAGE p\\nSOURCE_DIR {p}\\nFILE {p}/msg/A.msg|msg/A.msg\\nEND\\n' > \"$OUT\"",
+                p = pkg.canonicalize().unwrap().display()
+            ),
+        );
+        let cache = d.path().join("cache");
+        for _ in 0..2 {
+            let files = record_with(&pkg, &cache, cmake.as_os_str(), &env()).unwrap();
+            assert_eq!(files, vec![pkg.canonicalize().unwrap().join("msg/A.msg")]);
+        }
+        assert_eq!(calls(d.path()), 1);
     }
 }
