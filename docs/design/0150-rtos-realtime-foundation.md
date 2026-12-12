@@ -1023,11 +1023,11 @@ Three of the weaknesses in 9.14 have a better design that costs little, and the 
   every stage of hop h states a rate-latency service curve (rate R_i, latency T_i),
   and the input to h has a token-bucket arrival curve (burst σ, rate ρ ≤ min_i R_i)
  ───────────────────────────────────────────────────────  [S3.R8]
-  δmax(h) = Σ_i T_i + σ / min_i R_i                       (the stages' curves concatenated: pay the burst once)
+  δmax(h) = min( Σ_i T_i + σ / min_i R_i ,  Σ_i δmax(stage i) )   (curves concatenated: pay the burst once)
   otherwise:  δmax(h) = Σ_i δmax(stage i)                 (the per-stage sum of S3)
 ```
 
-**Why it is tighter, and still sound.** Bounding each stage separately charges the input burst at every stage, and each stage's output burst grows by its own delay, so the sum counts the burst once per stage. Concatenating the stages' service curves first gives one service curve for the whole hop, rate min R_i and latency Σ T_i, which is itself a valid service curve for the hop, and the burst is charged once (Le Boudec and Thiran 2001, "pay bursts only once"). The bound is never worse than the sum and is equally sound.
+**Why it is tighter, and still sound.** Bounding each stage separately charges the input burst at every stage, and each stage's output burst grows by its own delay, so the sum counts the burst once per stage. Concatenating the stages' service curves first gives one service curve for the whole hop, rate min R_i and latency Σ T_i, which is itself a valid service curve for the hop, and the burst is charged once (Le Boudec and Thiran 2001, "pay bursts only once"). It is never worse than the per-stage sum of the same CURVES, each charged the burst. It can be worse than S3's per-stage sum, though, because a stage's δmax comes from its own rule, not its curve: a link's is its exact busy period, which for a sole flow with little upstream jitter is tighter than its curve with the burst charged (#6154 measured 36,251 µs composed against 15,417 µs summed on a serial hop into a router). Both are sound, so the hop takes the less. The composition wins where an earlier stage's jitter bunches arrivals at a rate-limited one: a 150 ms tx server ahead of an XRCE serial link gives 232,987 µs composed against 388,542 µs summed, because the sum charges the link for four bunched samples and the composition charges the burst once. The input's burst is the hop's own, σ = b·(1 + ⌈J/T⌉), ρ = b/T (Code: `transport_delay::{TokenBucket, concatenate, delay_bound}`).
 
 **Arrival curve.** A sporadic or periodic publisher of messages of at most b bytes, period T and jitter J has the token bucket σ = b·(1 + ⌈J/T⌉), ρ = b/T. A stage that states no service curve keeps the hop on the per-stage sum, so nothing is assumed.
 
