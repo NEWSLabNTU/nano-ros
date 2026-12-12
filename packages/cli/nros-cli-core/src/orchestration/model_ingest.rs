@@ -329,6 +329,7 @@ pub fn derive_execution_in_plan(
             // RFC-0151 D4 -- the bringup's `[lints]` table.
             lints: nros_rt_driver::lint_table(&system.lints, "system.toml")
                 .map_err(|e| eyre::eyre!("codegen-system: {e}"))?,
+            ..Default::default()
         },
     );
     let report = compiled.report("codegen-system");

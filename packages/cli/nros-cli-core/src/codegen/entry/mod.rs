@@ -823,6 +823,7 @@ fn derive_entry_sched_tasks(
         },
         &nros_rt_driver::Options {
             lints: lints.to_vec(),
+            ..Default::default()
         },
     );
     let report = compiled.report("codegen entry");
