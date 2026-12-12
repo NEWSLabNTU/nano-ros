@@ -227,13 +227,50 @@ cmd_gate() { # <xdg> <tag> <command> [extra env...]
 alive_hang_s=5
 alive_run_s=$((alive_hang_s * 3))
 
+# #6467 -- the two "alive" cases are checked against the detector's own trace
+# (`_NROS_GATE_LOCK_TEST_TRACE`, one `size ticks idle` line per sample), not
+# against the run's outcome. A stand-in descheduled for hang_s of samples
+# under load really made no progress, and killing it is the detector being
+# RIGHT; asserting rc 0 asserted the host's scheduling. What each case proves
+# is the rule, on the samples it actually took:
+#   * every sample's idle count follows it: 0 when the log size or the CPU
+#     ticks moved, else the previous count + the tick;
+#   * at least one sample moved ONLY <which> (`size`: output without CPU,
+#     `ticks`: CPU without output) and reset the count -- the non-vacuity
+#     check, the property this case exists for;
+#   * the gate was killed red "gate hung" iff the count reached hang_s.
+# A detector that ignored output (or CPU) fails the first two on any host.
+check_alive_trace() { # <tag> <trace> <which: size|ticks> <hang_s>
+    python3 - "$@" "$tmp/$1.rc" "$tmp/$1.out" <<'PY'
+import sys
+tag, trace, which, hang, rc_f, out_f = sys.argv[1:7]
+hang, tick = int(hang), 1
+rows = [tuple(map(int, l.split())) for l in open(trace) if l.strip()]
+prev = (0, 0, 0); moved_only = 0; peak = 0
+for size, ticks, idle in rows:
+    ds, dt = size != prev[0], ticks != prev[1]
+    want = 0 if (ds or dt) else prev[2] + tick
+    if idle != want:
+        sys.exit(f"{tag}: sample {rows.index((size, ticks, idle))}: idle {idle}, the rule gives {want}")
+    if (ds and not dt) if which == "size" else (dt and not ds):
+        moved_only += 1
+    peak = max(peak, idle); prev = (size, ticks, idle)
+if moved_only == 0:
+    sys.exit(f"{tag}: no sample moved only {which} ({len(rows)} samples): the case proved nothing")
+killed = open(rc_f).read().strip() == "1" and "gate hung" in open(out_f).read()
+if killed != (peak >= hang):
+    sys.exit(f"{tag}: killed={killed} but the peak idle count was {peak} against a limit of {hang}")
+PY
+}
+
 # 7. The hang detector spares a gate that is silent but burning CPU.
 #    Negative control (case 8): the same silence with no CPU is killed.
 x="$tmp/x7"; run_dir "$x"
-cmd_gate "$x" a7 "end=\$((SECONDS + $alive_run_s)); while [ \$SECONDS -lt \$end ]; do :; done" _NROS_GATE_LOCK_TEST_HANG_S=$alive_hang_s
-[ "$(cat "$tmp/a7.rc")" = 0 ] && ! nros_grep_q "gate hung" "$tmp/a7.out" \
-    && ok "a silent gate that burns CPU outlives the hang limit" \
-    || bad "a silent gate that burns CPU outlives the hang limit"
+cmd_gate "$x" a7 "end=\$((SECONDS + $alive_run_s)); while [ \$SECONDS -lt \$end ]; do :; done" \
+    _NROS_GATE_LOCK_TEST_HANG_S=$alive_hang_s _NROS_GATE_LOCK_TEST_TRACE="$tmp/a7.trace"
+if why="$(check_alive_trace a7 "$tmp/a7.trace" ticks $alive_hang_s 2>&1)"; then
+    ok "a silent gate that burns CPU counts as progress (checked on the detector's trace)"
+else bad "a silent gate that burns CPU counts as progress: $why"; fi
 
 # 8. A gate silent with NO CPU is killed at the hang limit, exits red "gate
 #    hung", and frees the lock. Negative control: a gate that prints while it
@@ -248,9 +285,17 @@ gate "$x" b8 0.1 _NROS_GATE_LOCK_TEST_WAIT_S=60
 [ "$(cat "$tmp/b8.rc")" = 0 ] && ok "a hung gate's kill frees the lock" || bad "a hung gate's kill frees the lock"
 pgrep -f "nros-gate-lock-test-$$" >/dev/null \
     && bad "the hung gate's process tree is gone" || ok "the hung gate's process tree is gone"
-cmd_gate "$x" c8 "end=\$((SECONDS + $alive_run_s)); while [ \$SECONDS -lt \$end ]; do echo tick; sleep 0.5; done" _NROS_GATE_LOCK_TEST_HANG_S=$alive_hang_s
-[ "$(cat "$tmp/c8.rc")" = 0 ] && ok "negative control: a gate that prints while idle is alive" \
-    || bad "negative control: a gate that prints while idle is alive"
+# Waits with builtins only (`read -t` on a FIFO it holds open), so its
+# output grows while its CPU ticks mostly do not: an external `sleep` per line
+# is a fork and exec whose ticks would blur "output alone" with CPU.
+printf '%s\n' 'f="$(mktemp -u)"; mkfifo "$f"; exec 9<>"$f"; rm -f "$f"' \
+    "end=\$((SECONDS + $alive_run_s))" \
+    'while [ "$SECONDS" -lt "$end" ]; do echo tick; read -r -t 0.5 -u 9; done; exit 0' >"$tmp/printer.sh"
+cmd_gate "$x" c8 "bash $tmp/printer.sh" \
+    _NROS_GATE_LOCK_TEST_HANG_S=$alive_hang_s _NROS_GATE_LOCK_TEST_TRACE="$tmp/c8.trace"
+if why="$(check_alive_trace c8 "$tmp/c8.trace" size $alive_hang_s 2>&1)"; then
+    ok "negative control: a gate that prints while idle counts as progress (checked on the detector's trace)"
+else bad "negative control: a gate that prints while idle counts as progress: $why"; fi
 
 # 9. The wall limit scales with the host: 2.5 h x max(1, 16 / nproc), and the
 #    waiter cap is that + 30 min. Both are printed when the gate starts.
