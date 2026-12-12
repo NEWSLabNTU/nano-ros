@@ -30,7 +30,7 @@ pub struct XrceAgent {
     /// (`start(port)`), which is a deliberate choice the caller owns.
     _lease: Option<crate::port_lease::PortLease>,
     /// Issue 2416 — where the agent's stdout and stderr go, and whether the
-    /// file outlives the fixture. Printed on a panicking drop.
+    /// file outlives the fixture. Reported on every drop (#6195).
     log: Option<AgentLog>,
 }
 
@@ -77,27 +77,34 @@ impl AgentLog {
         Ok((Self { path, keep }, Stdio::from(out), Stdio::from(file)))
     }
 
-    /// Called from a fixture's drop, BEFORE the kill. When the test is
-    /// panicking, prints whether the agent was still running and its last
-    /// lines; then removes the temp log. `what` names the agent in the report.
+    /// Called from a fixture's drop, BEFORE the kill. Prints the agent's pid,
+    /// whether it was still running, and its last lines; the temp log is
+    /// removed afterwards. `what` names the agent (and what it was bound to).
+    ///
+    /// #6195 -- printed on EVERY drop, not only a panicking one. 35 tests
+    /// drop their agent and THEN assert, so a failing test's drop is not
+    /// panicking yet, and the report was skipped and the log deleted unread:
+    /// the QemuBaremetal red of run 48504847876 left nothing to say why the
+    /// Agent refused its DataWriters. nextest shows a test's stderr only when
+    /// it fails, so a passing test pays a few captured lines.
     fn finish(&self, handle: &mut Child, what: &str) {
-        // Issue 2416 — whether the agent was still there when the test failed,
-        // read BEFORE the kill. The SDK agent is built without its logger, so
-        // its output is usually empty; alive-or-exited is the fact that tells
-        // an agent that never answered from one that was gone.
-        if std::thread::panicking() {
-            let state = match handle.try_wait() {
-                Ok(None) => "still running when the test failed".to_string(),
-                Ok(Some(status)) => format!("had EXITED before the test failed ({status})"),
-                Err(e) => format!("state unknown ({e})"),
-            };
-            let text = std::fs::read_to_string(&self.path).unwrap_or_default();
-            eprintln!(
-                "{what}: {state}; its last output ({}):\n{}",
-                self.path.display(),
-                AgentLog::tail(&text)
-            );
-        }
+        // Issue 2416 — whether the agent was still there, read BEFORE the
+        // kill. The SDK agent is built without its logger, so its output is
+        // usually empty; alive-or-exited and the pid are the facts that tell
+        // an agent that never answered from one that was gone, or a stale one
+        // from this test's own.
+        let state = match handle.try_wait() {
+            Ok(None) => "still running at the end of the test".to_string(),
+            Ok(Some(status)) => format!("had EXITED before the end of the test ({status})"),
+            Err(e) => format!("state unknown ({e})"),
+        };
+        let text = std::fs::read_to_string(&self.path).unwrap_or_default();
+        eprintln!(
+            "{what} (pid {}): {state}; its last output ({}):\n{}",
+            handle.id(),
+            self.path.display(),
+            AgentLog::tail(&text)
+        );
     }
 
     /// Remove the log unless it was asked to be kept. After the kill.
@@ -185,7 +192,7 @@ impl XrceAgent {
         // the repo root).
         // Issue 2416 — always captured: into the unified dir (kept) when
         // NROS_XRCE_AGENT_VERBOSE or NROS_TEST_LOGS asks for it, else into a
-        // temp file that the drop prints on a panic and then removes.
+        // temp file that the drop reports (#6195: always) and then removes.
         let keep = verbose || crate::fixtures::fixture_logs_enabled();
         let (log, out, err) = AgentLog::open(
             keep,
@@ -861,6 +868,8 @@ pub struct XrceSerialAgent {
     agent_handle: Child,
     log: AgentLog,
     client_ptys: Vec<String>,
+    /// The devices the agent was started on, for its drop report (#6195).
+    agent_ptys: Vec<String>,
     _tmp_dir: tempfile::TempDir,
 }
 
@@ -948,7 +957,7 @@ impl XrceSerialAgent {
             agent_cmd.arg("-v6");
         }
         // Issue 2416 — always captured, as for the UDP agent: kept when
-        // asked, else a temp file the drop prints on a panic and removes.
+        // asked, else a temp file the drop reports (#6195: always) and removes.
         let (log, out, err) = AgentLog::open(
             verbose || crate::fixtures::fixture_logs_enabled(),
             "xrce-agent-serial",
@@ -978,6 +987,10 @@ impl XrceSerialAgent {
             agent_handle,
             log,
             client_ptys: client_pty_strings,
+            agent_ptys: agent_ptys
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect(),
             _tmp_dir: tmp_dir,
         })
     }
@@ -995,7 +1008,8 @@ impl XrceSerialAgent {
 
 impl Drop for XrceSerialAgent {
     fn drop(&mut self) {
-        self.log.finish(&mut self.agent_handle, "xrce serial agent");
+        let what = format!("xrce serial agent on {}", self.agent_ptys.join(" "));
+        self.log.finish(&mut self.agent_handle, &what);
         kill_process_group(&mut self.agent_handle);
         self.log.cleanup();
         for handle in &mut self.socat_handles {
