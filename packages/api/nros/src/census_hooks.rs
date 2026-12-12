@@ -64,7 +64,11 @@ pub const CENSUS_SIZING: nros_node::ExecutorSizing = {
     nros_node::ExecutorSizing {
         cbs: nros_node::config::CALLBACK_SLOT_CAPACITY,
         sc: d.sc,
-        nodes: if d.nodes > 64 { d.nodes } else { 64 },
+        nodes: if d.nodes > nros_rmw::census::MAX_NODES {
+            d.nodes
+        } else {
+            nros_rmw::census::MAX_NODES
+        },
         arena: if d.arena > (16 << 20) {
             d.arena
         } else {
@@ -80,6 +84,15 @@ pub const CENSUS_SIZING: nros_node::ExecutorSizing = {
         session: d.session,
     }
 };
+
+// GitHub #6518 -- every table a census reaches by node slot holds the census
+// executor's nodes. A table sized by the build's node count alone ends early,
+// and the census refuses every later node as unbound. See `nros_rmw::census`.
+#[cfg(all(feature = "metadata-mode", feature = "rmw-cffi"))]
+const _: () = assert!(
+    nros_rmw_cffi::NODE_TABLE_SLOTS >= CENSUS_SIZING.nodes,
+    "nros-rmw-cffi's node table is smaller than the census executor's node count"
+);
 
 /// A node was created — make it current so subsequent entities attribute to
 /// it.

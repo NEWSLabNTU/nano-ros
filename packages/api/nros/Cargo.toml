@@ -71,7 +71,7 @@ ffi-size-markers = []
 # executor tells this recorder what each subscription registration says about
 # its own delivery shape. That is the only producer of the feature: a firmware
 # image never names it and never carries the global.
-metadata-mode = ["nros-rmw/sync-spin", "nros-node/registration-observer"]
+metadata-mode = ["nros-rmw/sync-spin", "nros-node/registration-observer", "nros-rmw-cffi?/recorder-slot"]
 # Issue 2650 -- the Rust source-metadata harness (the CLI's generated
 # `render_harness_main`) records into its OWN recorder, not `metadata_mode`'s
 # global one, so it needs the parameter-prose observer alone: this compiles

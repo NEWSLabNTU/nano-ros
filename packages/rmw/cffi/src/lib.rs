@@ -1896,10 +1896,26 @@ impl NodeSlot {
 // Entity creation is a setup-time operation on the executor thread.
 unsafe impl Sync for NodeSlot {}
 
-static NODE_TABLE: [NodeSlot; MAX_NODES] = {
+// GitHub #6518.
+/// Slots in the node table: [`MAX_NODES`], or the census executor's node
+/// count in a build that links the recorder (`recorder-slot`), whichever is
+/// larger. A census binds more nodes than the contract declares when the
+/// code creates more, and a full table refuses the node instead of recording
+/// it (`nros_rmw::census`).
+#[cfg(feature = "recorder-slot")]
+pub const NODE_TABLE_SLOTS: usize = if nros_rmw::census::MAX_NODES > MAX_NODES {
+    nros_rmw::census::MAX_NODES
+} else {
+    MAX_NODES
+};
+/// Slots in the node table: [`MAX_NODES`].
+#[cfg(not(feature = "recorder-slot"))]
+pub const NODE_TABLE_SLOTS: usize = MAX_NODES;
+
+static NODE_TABLE: [NodeSlot; NODE_TABLE_SLOTS] = {
     #[allow(clippy::declare_interior_mutable_const)]
     const E: NodeSlot = NodeSlot::empty();
-    [E; MAX_NODES]
+    [E; NODE_TABLE_SLOTS]
 };
 
 /// Release every node this session claimed. Called from `destroy_session`: a
@@ -1976,7 +1992,7 @@ fn report_node_table_full(name: &str, namespace: &str) {
         nros_log::get_logger("nros_rmw_cffi"),
         "node table full ({} slot(s)): node '{}' in namespace '{}' does not fit; \
          raise NROS_RMW_MAX_NODES",
-        MAX_NODES,
+        NODE_TABLE_SLOTS,
         name,
         namespace
     );
