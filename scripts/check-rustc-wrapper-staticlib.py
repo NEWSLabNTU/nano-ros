@@ -84,7 +84,9 @@ def route(args, *, with_sccache=True, cache_config=None, extra_env=None,
     `report_env` returns, instead of which fake ran, the target-dir variables
     that fake was handed (#6071). `report_tmpdir` returns the TMPDIR it was
     handed (#6452)."""
-    with tempfile.TemporaryDirectory() as tmp:
+    # #6452 -- short: past 80 bytes the server TMPDIR falls back to a per-user
+    # dir, and a gate's per-test TMPDIR is long enough to cross that.
+    with tempfile.TemporaryDirectory(prefix="rw.", dir="/tmp") as tmp:
         t = Path(tmp)
         log = t / "ran"
         envlog = t / "env"
@@ -117,8 +119,11 @@ def route(args, *, with_sccache=True, cache_config=None, extra_env=None,
                 raise SystemExit(f"check-rustc-wrapper-staticlib: `{tool}` not on PATH; "
                                  "the shim cannot be driven")
             (tools / tool).symlink_to(found)
+        # The gate lane's jobserver too: under it the shim also starts the
+        # server, which a case asks for by setting CARGO_MAKEFLAGS itself.
         env = {k: v for k, v in os.environ.items()
-               if k != "NROS_SCCACHE_REAL" and not k.startswith(("NROS_SHARED_CACHE_", "SCCACHE_"))}
+               if k not in ("NROS_SCCACHE_REAL", "MAKEFLAGS", "MFLAGS", "CARGO_MAKEFLAGS")
+               and not k.startswith(("NROS_SHARED_CACHE_", "SCCACHE_"))}
         env["XDG_CONFIG_HOME"] = str(conf)
         env["XDG_CACHE_HOME"] = str(t / "cache")
         # The shim's own dir first: it must skip ITSELF and find the fake.

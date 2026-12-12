@@ -38,7 +38,11 @@ if [ "${1:-}" = --env-after-scrub ]; then  # the hermetic check below asks this
     exit 0
 fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
+t="$(mktemp -d)"
+# #6452 -- the server TMPDIR falls back past 80 bytes, and a gate's per-test
+# TMPDIR is long, so the cases that name `<cache>.server-tmp` use a short root.
+sb="$(mktemp -d /tmp/nsc.XXXXXX)"
+trap 'rm -rf "$t" "$sb"' EXIT
 mkdir -p "$t/cfg/nano-ros" "$t/a" "$t/b" "$t/c" "$t/d" "$t/remote"
 cat >"$t/sccache" <<STUB
 #!/usr/bin/env bash
@@ -332,8 +336,8 @@ check "a server whose TMPDIR exists is not reported" \
 check "no server on a port is not reported" \
     '! bash -c ". \"\$1/scripts/build/shared-cache-env.sh\"; nros_sccache_server_tmpdir_gone 59903" _ "$here" >/dev/null'
 kill "$s_dead" "$s_live" 2>/dev/null; wait "$s_dead" "$s_live" 2>/dev/null
-stable="$(SCCACHE_DIR="$t/sc" bash -c '. "$1/scripts/build/shared-cache-env.sh"; nros_sccache_server_tmpdir' _ "$here")"
-check "the server TMPDIR sits beside the cache dir and exists" '[ "$stable" = "$t/sc.server-tmp" ] && [ -d "$stable" ]'
+stable="$(SCCACHE_DIR="$sb/sc" bash -c '. "$1/scripts/build/shared-cache-env.sh"; nros_sccache_server_tmpdir' _ "$here")"
+check "the server TMPDIR sits beside the cache dir and exists" '[ "$stable" = "$sb/sc.server-tmp" ] && [ -d "$stable" ]'
 
 # #6452 -- the server TMPDIR stays short enough for sccache's startup socket
 # (`$TMPDIR/sccacheXXXXXX/sock` in a 107-byte sun_path): a cache path whose
@@ -342,7 +346,7 @@ long_cache="$t/$(printf 'c%.0s' $(seq 90))/sccache"
 short="$(env -u XDG_RUNTIME_DIR SCCACHE_DIR="$long_cache" bash -c '. "$1/scripts/build/shared-cache-env.sh"; nros_sccache_server_tmpdir' _ "$here")"
 check "a long cache path gives a short server TMPDIR (/tmp/nros-sccache-<uid>)" \
     '[ "${#short}" -le 80 ] && case "$short" in /tmp/nros-sccache-[0-9]*) [ -d "$short" ] ;; *) false ;; esac'
-rt="$t/rt"; mkdir -p "$rt"
+rt="$sb/rt"; mkdir -p "$rt"
 short="$(env XDG_RUNTIME_DIR="$rt" SCCACHE_DIR="$long_cache" bash -c '. "$1/scripts/build/shared-cache-env.sh"; nros_sccache_server_tmpdir' _ "$here")"
 check "with a short XDG_RUNTIME_DIR the fallback lives there" '[ "$short" = "$rt/nros-sccache" ]'
 
@@ -352,10 +356,10 @@ check "with a short XDG_RUNTIME_DIR the fallback lives there" '[ "$short" = "$rt
 # The stand-in sccache prints the TMPDIR it was started with.
 printf '#!/bin/sh\nprintf "%%s\\n" "$TMPDIR"\n' >"$t/fake-sccache"; chmod +x "$t/fake-sccache"
 seen="$(env -u SCCACHE_DIR -u NROS_SHARED_CACHE_REMOTE NROS_SCCACHE_REAL="$t/fake-sccache" \
-    XDG_CONFIG_HOME="$t/no-cfg" XDG_CACHE_HOME="$t/xc" TMPDIR="$t/gate-tmp-gone" \
+    XDG_CONFIG_HOME="$t/no-cfg" XDG_CACHE_HOME="$sb/xc" TMPDIR="$t/gate-tmp-gone" \
     sh "$here/scripts/bin/sccache-no-jobserver" cc -c x.c)"
 check "the C/C++ launcher starts sccache with the stable TMPDIR, not the gate's" \
-    '[ "$seen" = "$t/xc/sccache.server-tmp" ] && [ -d "$seen" ]'
+    '[ "$seen" = "$sb/xc/sccache.server-tmp" ] && [ -d "$seen" ]'
 
 # An inherited setting cannot reach the script under test (see the top).
 leak="$(env NROS_SHARED_CACHE_TIMEOUT=1 NROS_SHARED_CACHE_PULL_TIMEOUT=1 SCCACHE_DIR=/x \
