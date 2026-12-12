@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 5
+reason = "nros-cpp census_funnel_tests: the many-node census fixture (GitHub #6518) calls the C++ node and publisher FFI the census funnel exercises, as the existing fixture does; test-only"
+
+[[change]]
+crate = "nros-cpp"
+kind = "extern"
+from = 471
+delta = 1
+reason = "nros-cpp census_funnel_tests: the many-node census fixture (GitHub #6518) calls the C++ node and publisher FFI the census funnel exercises, as the existing fixture does; test-only"

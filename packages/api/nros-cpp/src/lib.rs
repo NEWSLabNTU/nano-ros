@@ -10919,6 +10919,82 @@ mod census_funnel_tests {
         &rows[..rows.find(']').expect("array end")]
     }
 
+    /// GitHub #6518 -- how many nodes the many-node fixture creates: two past
+    /// the build's node count, so every table a census reaches by node slot is
+    /// exercised past the size the build alone would give it.
+    const MANY_NODES: usize = nros_node::config::MAX_NODES + 2;
+
+    /// A setup that creates [`MANY_NODES`] nodes, each with one publisher.
+    unsafe extern "C" fn many_nodes_setup(_exec: *mut c_void) -> i32 {
+        for i in 0..MANY_NODES {
+            let name = std::ffi::CString::new(std::format!("many_{i}")).unwrap();
+            let topic = std::ffi::CString::new(std::format!("/many_{i}")).unwrap();
+            let opts = nros_cpp_node_options_t::default();
+            // Leaked: the census reads every node and entity after setup, so
+            // their storage outlives this function, as a real entry's does.
+            let node = std::boxed::Box::leak(std::boxed::Box::new(
+                MaybeUninit::<nros_cpp_node_t>::uninit(),
+            ));
+            let rc =
+                unsafe { nros_cpp_node_create_ex(_exec, name.as_ptr(), &opts, node.as_mut_ptr()) };
+            if rc != NROS_CPP_RET_OK {
+                return rc as i32;
+            }
+            let publisher = std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::<
+                crate::publisher::CppPublisher,
+            >::uninit()));
+            let rc = unsafe {
+                nros_cpp_publisher_create(
+                    node.as_ptr(),
+                    topic.as_ptr(),
+                    c"std_msgs::msg::dds_::String_".as_ptr(),
+                    c"".as_ptr(),
+                    qos_depth(1),
+                    publisher.as_mut_ptr().cast::<c_void>(),
+                )
+            };
+            if rc != NROS_CPP_RET_OK {
+                return rc as i32;
+            }
+        }
+        NROS_CPP_RET_OK
+    }
+
+    /// GitHub #6518 -- a census records every node the code creates, past the
+    /// build's node count. The census executor binds up to its own ceiling, so
+    /// a table it reaches that the build sized by its node count alone refused
+    /// the node after the last slot, and the census stopped there. This is the
+    /// end-to-end half of the const assertions in `nros::census_hooks`: it
+    /// fails for ANY such table on the path, named there or not.
+    #[test]
+    fn a_census_records_every_node_past_the_builds_node_count() {
+        nros::metadata_mode::reset();
+        let out = env::temp_dir().join("nros-census-many-nodes.json");
+        let _ = fs::remove_file(&out);
+        // SAFETY: single-threaded, as `census_out_makes_the_funnel_dump_and_exit`.
+        unsafe {
+            env::set_var("NROS_CENSUS_OUT", &out);
+            env::remove_var("NROS_RMW");
+            env::remove_var("NROS_ENTRY_SPIN_MS");
+        }
+        let rc = unsafe {
+            crate::nros_board_native_run_components_named(
+                c"many_nodes".as_ptr(),
+                Some(many_nodes_setup),
+            )
+        };
+        unsafe { env::remove_var("NROS_CENSUS_OUT") };
+        let json = fs::read_to_string(&out).expect("the census file");
+        let _ = fs::remove_file(&out);
+        assert_eq!(rc, 0, "every node fits a census executor: {json}");
+        for i in 0..MANY_NODES {
+            assert!(
+                json.contains(&std::format!("\"/many_{i}\"")),
+                "node {i} of {MANY_NODES} and its publisher are recorded: {json}"
+            );
+        }
+    }
+
     #[test]
     fn census_out_makes_the_funnel_dump_and_exit() {
         nros::metadata_mode::reset();
