@@ -2013,6 +2013,7 @@ mod tests {
     /// A `LeafSystem` with only the fields a test cares about set.
     pub(super) fn decl(transport: Option<&str>, env: &[(&str, &str)]) -> LeafSystem {
         LeafSystem {
+            lints: Default::default(),
             origin: leaf_system::Origin::SystemToml("/w/talker/system.toml".into()),
             test: None,
             image: Some("linux".into()),

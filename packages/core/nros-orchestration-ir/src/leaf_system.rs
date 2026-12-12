@@ -396,6 +396,10 @@ pub struct LeafSystem {
     /// above the stated stack rebuilds the image once at the floor instead of
     /// failing. `"check"` (the default) and absent are `false`.
     pub stack_floor_raise: bool,
+    // RFC-0151 D4.
+    /// The file's `[lints]` table, as written: lint name to level. The
+    /// real-time driver checks the names and levels.
+    pub lints: BTreeMap<String, String>,
 }
 
 impl LeafSystem {
@@ -1270,7 +1274,41 @@ fn image_system(
         params_files,
         stack_floor_image: str_key(image, "stack_floor_image"),
         stack_floor_raise: stack_floor_raise(image, path, &at)?,
+        lints: lints_table(doc, path)?,
     })
+}
+
+// RFC-0151 D4.
+/// A `system.toml`'s `[lints]` table: lint name to level, as
+/// written, the same shape as Cargo's `[lints]`. Applies to every image the
+/// file declares. A value that is not a string is refused here; the names and
+/// levels are checked by the real-time driver, which knows them.
+pub fn lints_table(doc: &toml::Table, path: &Path) -> Result<BTreeMap<String, String>, String> {
+    let Some(v) = doc.get("lints") else {
+        return Ok(BTreeMap::new());
+    };
+    let t = v
+        .as_table()
+        .ok_or_else(|| format!("{}: `[lints]` must be a table", path.display()))?;
+    t.iter()
+        .map(|(k, v)| match v.as_str() {
+            Some(l) => Ok((k.clone(), l.to_string())),
+            None => Err(format!(
+                "{}: `[lints] {k}` must be a level as a string \
+                 (\"allow\", \"warn\", \"deny\" or \"forbid\")",
+                path.display()
+            )),
+        })
+        .collect()
+}
+
+/// The `[lints]` table of the `system.toml` at `path`; empty when the file
+/// does not exist.
+pub fn read_lints(path: &Path) -> Result<BTreeMap<String, String>, String> {
+    if !path.is_file() {
+        return Ok(BTreeMap::new());
+    }
+    lints_table(&parse_file(path)?, path)
 }
 
 /// `stack_floor = "check" | "raise"` of one `[image.<id>]` table (issue 2400
@@ -1501,6 +1539,34 @@ mod tests {
             e.contains("unknown key `[image_alternatives]` in a single-package leaf"),
             "{e}"
         );
+    }
+
+    /// RFC-0151 D4 -- a leaf's `[lints]` table is read as written; a value
+    /// that is not a string is refused, naming the key.
+    #[test]
+    fn a_leaf_carries_its_lints_table() {
+        let base = "[system]\nname = \"p\"\nrmw = \"zenoh\"\ndomain_id = 0\n\
+                    [image.a]\nboard = \"linux\"\n";
+        let d = leaf(&[
+            ("Cargo.toml", "[package]\nname = \"p\"\n"),
+            (
+                "system.toml",
+                &format!("{base}[lints]\nrt-premise = \"allow\"\n"),
+            ),
+        ]);
+        let l = read(d.path()).unwrap().unwrap();
+        assert_eq!(
+            l.lints,
+            BTreeMap::from([("rt-premise".to_string(), "allow".to_string())])
+        );
+        assert_eq!(read_lints(&d.path().join("system.toml")).unwrap(), l.lints);
+
+        let d = leaf(&[
+            ("Cargo.toml", "[package]\nname = \"p\"\n"),
+            ("system.toml", &format!("{base}[lints]\nrt-premise = 1\n")),
+        ]);
+        let e = read(d.path()).unwrap_err();
+        assert!(e.contains("`[lints] rt-premise` must be a level"), "{e}");
     }
 
     /// Minimal self-cleaning temp dir; this crate carries no dev-deps.

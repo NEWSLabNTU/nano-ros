@@ -50,9 +50,46 @@ pub struct Target<'a> {
     pub priority_plan: Option<&'a PriorityPlan>,
 }
 
-/// How to compile. The image's `[lints]` table joins it next.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Options {}
+/// How to compile.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// The image's `[lints]` table, checked ([`lint_table`]). It outranks the
+    /// safety profile and the defaults; it cannot lower a `forbid` or a hard
+    /// error.
+    pub lints: Vec<(String, Level)>,
+}
+
+/// Check a `system.toml`'s `[lints]` table (`origin` names the file): every
+/// name must be a lint some code has, and every level one of `allow`, `warn`,
+/// `deny` or `forbid`. A misspelled lint is refused rather than ignored, so
+/// a table can never silently do nothing.
+pub fn lint_table(
+    raw: &BTreeMap<String, String>,
+    origin: &str,
+) -> Result<Vec<(String, Level)>, String> {
+    let known: Vec<&str> = nros_diagnostic_codes::ALL
+        .iter()
+        .filter(|e| e.is_live())
+        .filter_map(|e| e.lint.map(|l| l.name))
+        .collect();
+    raw.iter()
+        .map(|(name, level)| {
+            if !known.contains(&name.as_str()) {
+                return Err(format!(
+                    "{origin}: `[lints] {name}` names no lint; the lints are: {}",
+                    known.join(", ")
+                ));
+            }
+            let l = Level::parse(level).ok_or_else(|| {
+                format!(
+                    "{origin}: `[lints] {name} = \"{level}\"` is not a level; use \"allow\", \
+                     \"warn\", \"deny\" or \"forbid\""
+                )
+            })?;
+            Ok((name.clone(), l))
+        })
+        .collect()
+}
 
 /// One finding, coded and at its level.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,9 +187,13 @@ impl Compilation {
             }
         }
         if !errors.is_empty() {
+            let why = if self.safety {
+                "this image supervises a deadline, so "
+            } else {
+                ""
+            };
             out.error = Some(format!(
-                "{road}: this image supervises a deadline, so {} finding(s) at `deny` stop the \
-                 build:\n{}",
+                "{road}: {why}{} finding(s) at `deny` stop the build:\n{}",
                 errors.len(),
                 errors.join("\n")
             ));
@@ -163,11 +204,12 @@ impl Compilation {
 
 /// Code and level the schedule's findings: every degradation, and every
 /// callback left out of the steady-state analysis.
-fn diagnostics_of(schedule: &DerivedSchedule, safety: bool) -> Vec<Diagnostic> {
+fn diagnostics_of(schedule: &DerivedSchedule, safety: bool, opts: &Options) -> Vec<Diagnostic> {
     let deny: &[&str] = if safety { SAFETY_DENY } else { &[] };
+    let table: Vec<(&str, Level)> = opts.lints.iter().map(|(n, l)| (n.as_str(), *l)).collect();
     let leveled = |diag: Diag, subject: String, message: String| Diagnostic {
         diag,
-        level: nros_diagnostic_codes::level(diag.entry(), &[], deny),
+        level: nros_diagnostic_codes::level(diag.entry(), &table, deny),
         subject,
         message,
     };
@@ -195,7 +237,7 @@ fn diagnostics_of(schedule: &DerivedSchedule, safety: bool) -> Vec<Diagnostic> {
 }
 
 /// Compile one image's schedule.
-pub fn compile(inputs: &Inputs<'_>, target: &Target<'_>, _opts: &Options) -> Compilation {
+pub fn compile(inputs: &Inputs<'_>, target: &Target<'_>, opts: &Options) -> Compilation {
     let projected;
     let plan = match target.priority_plan {
         Some(p) => p,
@@ -212,7 +254,7 @@ pub fn compile(inputs: &Inputs<'_>, target: &Target<'_>, _opts: &Options) -> Com
         inputs.facts,
     );
     let safety = !supervised_nodes(inputs.model).is_empty();
-    let diagnostics = diagnostics_of(&schedule, safety);
+    let diagnostics = diagnostics_of(&schedule, safety, opts);
     Compilation {
         schedule,
         safety,

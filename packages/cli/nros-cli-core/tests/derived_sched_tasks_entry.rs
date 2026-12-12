@@ -396,7 +396,7 @@ fn a_one_sched_task_entry_seeds_each_nodes_rank() {
     let index = metadata::ComponentIndex::load(&meta).expect("metadata");
     metadata::enrich_plan(&mut plan, &index).expect("enrich");
     let derivation =
-        nros_cli_core::codegen::entry::resolve_plan_sched_recorded(&mut plan, BOARD, None)
+        nros_cli_core::codegen::entry::resolve_plan_sched_recorded(&mut plan, BOARD, None, &[])
             .expect("resolve")
             .expect("the unplaced sched task is allocated, so the entry derived");
     let direction = nros_orchestration_ir::priority_plan::PriorityPlan::for_target(BOARD).direction;

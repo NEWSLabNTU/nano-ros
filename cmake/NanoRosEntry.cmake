@@ -1578,6 +1578,13 @@ function(_nros_entry_invoke_codegen)
     if(_NRX_BOARD)
         list(APPEND _cli_args --board "${_NRX_BOARD}")
     endif()
+    # RFC-0151 D4 -- the bringup whose `system.toml` holds the image's
+    # `[lints]` table, which levels the real-time findings this entry prints.
+    if(NOT "${_NRX_BRINGUP}" STREQUAL "")
+        get_filename_component(_nrx_lints_bringup "${_NRX_BRINGUP}" ABSOLUTE
+            BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+        list(APPEND _cli_args --bringup-dir "${_nrx_lints_bringup}")
+    endif()
     # Issue 2700 -- the image this configure builds: its own `features` and
     # `node_interfaces` decide which runtime services the entry registers, the
     # list its sizing descriptor states too.

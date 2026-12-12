@@ -600,6 +600,13 @@ sub:
 or `max_rate: 100Hz`. If the input really is unbounded, give it a budget in the
 platform file, so it is served at most Q every P.
 
+To accept the risk on this image, set the lint's level in `system.toml`:
+
+```toml
+[lints]
+rt-unbounded-release = "allow"
+```
+
 The refusal's `help` line, unless the site gives a more specific one:
 
 > state what bounds its arrivals in the contract: `max_rate`, `arrival_curve: { min_interarrival }`, or a budget in the platform file
@@ -623,6 +630,13 @@ the first run.
 
 Nothing, if the work really belongs to start-up. If it recurs, give its path a
 timer or an input trigger so it is analysed.
+
+To show it, raise its level in `system.toml`:
+
+```toml
+[lints]
+rt-out-of-analysis = "warn"
+```
 
 The refusal's `help` line, unless the site gives a more specific one:
 
@@ -658,6 +672,9 @@ deadline). Then do one of:
 A safety image (one that supervises a deadline) refuses to build with this
 finding. Elsewhere it is a warning.
 
+An image that accepts the miss can lower it in `system.toml` (`rt-deadline-infeasible =
+"warn"` under `[lints]`), and one that never wants it can raise it to `"deny"`.
+
 The refusal's `help` line, unless the site gives a more specific one:
 
 > the reason names the deadline and its terms; relax the deadline, lower the execution time, move work to another core, or give the image more cores
@@ -685,6 +702,13 @@ that wait, which is why the reason names the callback that bears it.
 
 Raise `max_levels`, unpin the sched task the reason names, or configure the
 kernel with more priorities (for example `configMAX_PRIORITIES` on FreeRTOS).
+
+To accept merged levels on this image:
+
+```toml
+[lints]
+rt-level-merge = "allow"
+```
 
 The refusal's `help` line, unless the site gives a more specific one:
 
@@ -719,6 +743,13 @@ Choose a board or kernel configuration that provides the construct.
 A safety image (one that supervises a deadline) refuses to build with this
 finding, because its guarantee assumes what was asked.
 
+To accept the weaker form on this image:
+
+```toml
+[lints]
+rt-realization = "allow"
+```
+
 The refusal's `help` line, unless the site gives a more specific one:
 
 > the reason names the parameter and what was done instead; choose a board or kernel configuration that provides it, or accept the weaker form
@@ -750,6 +781,14 @@ State the fact where the reason says: in the board's timing profile, the RMW's
 descriptor (`nros-rmw.toml`), or the contract. A safety image (one that
 supervises a deadline) refuses to build with this finding. Elsewhere it is a
 warning.
+
+To accept the gap on this image, or to refuse it on one that is not a safety
+image:
+
+```toml
+[lints]
+rt-premise = "allow"   # or "deny"
+```
 
 The refusal's `help` line, unless the site gives a more specific one:
 

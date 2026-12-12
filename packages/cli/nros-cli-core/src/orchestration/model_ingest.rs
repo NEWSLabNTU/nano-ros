@@ -325,7 +325,11 @@ pub fn derive_execution_in_plan(
             rtos: target_rtos,
             priority_plan,
         },
-        &nros_rt_driver::Options::default(),
+        &nros_rt_driver::Options {
+            // RFC-0151 D4 -- the bringup's `[lints]` table.
+            lints: nros_rt_driver::lint_table(&system.lints, "system.toml")
+                .map_err(|e| eyre::eyre!("codegen-system: {e}"))?,
+        },
     );
     let report = compiled.report("codegen-system");
     let derived = compiled.schedule;
