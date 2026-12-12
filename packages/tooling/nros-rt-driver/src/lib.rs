@@ -205,6 +205,10 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
             "bound the execution time in the board's WCET profile: measure it on the target \
              with a stated margin, or name the tool that bounded it"
         }
+        "execution-time-headroom" => {
+            "bound the execution time the reason names, or make it cheaper, or give the \
+             callback that misses first a longer deadline or a more urgent level"
+        }
         "budget" => "give the served callback a level of its own, or use a kernel server",
         "placement" => "pin the nodes the reason names to cores, or use a port with core affinity",
         "cores" => "make the board descriptor's core count match the image's build",
@@ -230,6 +234,7 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         | "served-release" | "rmw-locks" | "self-suspension" | "interrupts" | "queue-depth"
         | "level-order" => Diag::RtPremiseUnstated,
         "execution-time-evidence" => Diag::RtEvidenceWeak,
+        "execution-time-headroom" => Diag::RtHeadroomTight,
         _ => return None,
     })
 }
