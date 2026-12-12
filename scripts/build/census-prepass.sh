@@ -150,8 +150,10 @@ if [ "$only" != "images" ]; then
         # The pool's "a take finished" is `nros_wait_any` (scripts/lib/
         # wait-any.sh, #6542), which names this pool's pids and covers a wait
         # that reaps nothing (#6090). `NROS_CENSUS_PREPASS_FAKE_EMPTY_WAITS`
-        # is tests/census-prepass-parallel-tests.sh's seam into it.
+        # and `..._FAKE_EMPTY_WAIT_AFTER_EXIT` are
+        # tests/census-prepass-parallel-tests.sh's seam into it.
         NROS_WAIT_ANY_FAKE_EMPTY="${NROS_CENSUS_PREPASS_FAKE_EMPTY_WAITS:-0}"
+        NROS_WAIT_ANY_FAKE_EMPTY_AFTER_EXIT="${NROS_CENSUS_PREPASS_FAKE_EMPTY_WAIT_AFTER_EXIT:-0}"
         reap() {
             # Wait for whichever take finishes first; record it if it failed,
             # and drop it from the running set.
