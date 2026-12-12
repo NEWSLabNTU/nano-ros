@@ -3087,6 +3087,7 @@ fn test_spin_once_result_counts() {
         subscription_errors: 0,
         service_errors: 0,
         setup_errors: 0,
+        refused: 0,
     };
     assert!(result.any_work());
     assert!(!result.any_errors());
@@ -19269,6 +19270,104 @@ mod p9b_windows {
             runs.load(Ordering::SeqCst),
             "every callback ran with the lock released"
         );
+        drop(executor);
+    }
+
+    /// #6466 -- two threads running the executor's own pass over one
+    /// executor, its lock releasing around each callback, serve the same
+    /// slots. Before, both dispatched, and the two members of a mutually
+    /// exclusive group (`t3`, `t4`: one node's default group) ran at once.
+    /// Now the second pass over claimed slots is refused, so they never
+    /// overlap, and the refusals are counted.
+    #[test]
+    fn two_own_passes_never_run_a_groups_members_at_once() {
+        let mut executor = executor_with_clock(MockSession::new());
+        install_lock(&mut executor);
+        let us = std::time::Duration::from_micros;
+        let work = move |d: std::time::Duration| {
+            let t = std::time::Instant::now();
+            while t.elapsed() < d {
+                std::hint::spin_loop();
+            }
+        };
+        let periodic =
+            |executor: &mut Executor<'static>,
+             nid,
+             f: std::boxed::Box<dyn FnMut(&crate::TimerCallInfo) + Send>| {
+                executor
+                    .node_mut(nid)
+                    .create_timer_with_info(
+                        TimerDuration::from_millis(10),
+                        crate::executor::TimerClockSource::Steady,
+                        true,
+                        f,
+                    )
+                    .unwrap()
+            };
+        for name in ["t1", "t2"] {
+            executor.bind_node_rank(name, "/", 0).unwrap();
+            let nid = executor.node_builder(name).build().unwrap();
+            periodic(
+                &mut executor,
+                nid,
+                std::boxed::Box::new(move |_| work(us(5_000))),
+            );
+        }
+        executor.bind_node_rank("g", "/", 0).unwrap();
+        let g = executor.node_builder("g").build().unwrap();
+        let in_group = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let group_runs = Arc::new(AtomicUsize::new(0));
+        for c in [5_000, 100] {
+            let (i, p, r) = (in_group.clone(), peak.clone(), group_runs.clone());
+            periodic(
+                &mut executor,
+                g,
+                std::boxed::Box::new(move |_| {
+                    p.fetch_max(i.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    work(us(c));
+                    r.fetch_add(1, Ordering::SeqCst);
+                    i.fetch_sub(1, Ordering::SeqCst);
+                }),
+            );
+        }
+        let refused = Arc::new(AtomicUsize::new(0));
+        let shared = Shared(&mut executor);
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(400);
+        std::thread::scope(|sc| {
+            for _ in 0..2 {
+                let refused = refused.clone();
+                sc.spawn(move || {
+                    while std::time::Instant::now() < until {
+                        refused.fetch_add(shared.spin_shared().refused, Ordering::SeqCst);
+                        std::thread::sleep(us(100));
+                    }
+                });
+            }
+        });
+        assert!(group_runs.load(Ordering::SeqCst) > 0, "the group ran");
+        assert_eq!(
+            peak.load(Ordering::SeqCst),
+            1,
+            "the group's two members ran at once on the two threads"
+        );
+        assert!(
+            refused.load(Ordering::SeqCst) > 0,
+            "the second thread's pass over the claimed slots was refused"
+        );
+        drop(executor);
+    }
+
+    /// #6466 -- a level takes one worker: a second seat is refused, as is a
+    /// level past the count, and neither changes anything.
+    #[test]
+    fn a_level_seats_one_worker() {
+        let mut executor = executor_with_clock(MockSession::new());
+        assert!(executor.seat_level_worker(1));
+        assert!(!executor.seat_level_worker(1), "the level already has one");
+        assert!(executor.seat_level_worker(0), "another level is free");
+        let past = u8::try_from(crate::executor::level_liveness::MAX_LEVELS).unwrap();
+        assert!(!executor.seat_level_worker(past), "past the level count");
         drop(executor);
     }
 

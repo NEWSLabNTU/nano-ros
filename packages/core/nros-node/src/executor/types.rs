@@ -29,6 +29,11 @@ pub struct SpinOnceResult {
     /// `Executor::open_pending_on_configured_name`). `spin` and `spin_some`
     /// return that error; a bare `spin_once` counts it here.
     pub setup_errors: usize,
+    /// The pass was refused and ran nothing: another thread's pass, with
+    /// the lock released around its callback, already serves one of its
+    /// slots. Running both would let two members of a mutually exclusive
+    /// group run at once, which one worker per level is what prevents.
+    pub refused: usize,
 }
 
 impl SpinOnceResult {
@@ -41,6 +46,7 @@ impl SpinOnceResult {
             subscription_errors: 0,
             service_errors: 0,
             setup_errors: 0,
+            refused: 0,
         }
     }
 

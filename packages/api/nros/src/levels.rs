@@ -62,6 +62,9 @@ pub enum LevelError {
     BadLevel,
     /// The port's mutex was NULL or would not initialise.
     NoLock,
+    /// The level already has a worker. One worker per level is what keeps a
+    /// mutually exclusive group's members from running at once.
+    AlreadyOpen,
 }
 
 impl LevelCore {
@@ -133,7 +136,8 @@ impl LevelCore {
     /// the registering one. Returns the worker the thread's passes use.
     ///
     /// # Safety
-    /// Called once per level, on the level's own thread.
+    /// Called on the level's own thread. A second open of a level is
+    /// refused with [`LevelError::AlreadyOpen`].
     pub unsafe fn open_level(&self, level: u8) -> Result<&'static mut BandWorker, LevelError> {
         unsafe { self.open_level_with(level, BandWaiter::platform()) }
     }
@@ -157,6 +161,12 @@ impl LevelCore {
     ) -> Result<&'static mut BandWorker, LevelError> {
         if usize::from(level) >= crate::MAX_LEVELS {
             return Err(LevelError::BadLevel);
+        }
+        // #6466 -- refused before anything is leaked or attached, so a refused
+        // open leaves the executor as it was.
+        // SAFETY: as `with_runtime`.
+        if !unsafe { self.with_runtime(|rt| rt.executor_mut().seat_level_worker(level)) } {
+            return Err(LevelError::AlreadyOpen);
         }
         let worker = match waiter {
             Some(w) => BandWorker::new(level, Band::ALL).with_waiter(w),
