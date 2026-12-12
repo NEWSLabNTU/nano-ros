@@ -546,17 +546,6 @@ fn recorder_doc(census: &Value) -> &Value {
     census.get("census").unwrap_or(census)
 }
 
-/// The written name as source text: the recorder files a private name without
-/// its `~` and states the spelling beside it.
-fn source_text(written: &str, kind: &str) -> String {
-    match kind {
-        "private" if written.is_empty() => "~".to_string(),
-        "private" => format!("~/{written}"),
-        "absolute" if !written.starts_with('/') => format!("/{written}"),
-        _ => written.to_string(),
-    }
-}
-
 /// Resolve a written name the way the runtime does: an absolute name is
 /// itself, a relative one hangs under the node's namespace, a private one
 /// under the node's own fully qualified name -- and then the node's launch
@@ -675,14 +664,20 @@ fn read_census(census: &Value, remaps: &NodeRemaps, notes: &mut Vec<String>) -> 
                 continue;
             };
             for row in rows {
-                let Some((written, spelling)) = source_name(row, name_field) else {
+                // The recorded value IS the name as the code wrote it (`~/x`,
+                // `chatter`, `/abs`); its `kind` restates the form the text
+                // already carries, and `resolve` reads the form from the text
+                // exactly as the runtime does. Never rebuild it from the kind:
+                // a private name's value keeps its `~/` (GitHub #6507's first
+                // version prefixed another, `~/~/x`).
+                let Some((written, _kind)) = source_name(row, name_field) else {
                     continue;
                 };
                 let type_name = interface_type(row);
                 if is_infra_interface(&type_name) {
                     continue;
                 }
-                let source = source_text(&written, &spelling);
+                let source = written;
                 let (name, renamed) = resolve(&source, &namespace, &key, rules);
                 for (i, rule) in rules.iter().enumerate() {
                     if !rule_hit[i] && rule_matches(&source, &namespace, &key, rule) {
@@ -2644,6 +2639,47 @@ topics:
         );
     }
 
+    /// The recorder files a private name with its `~/`
+    /// (`{"value": "~/status", "kind": "private"}`); with no remap it resolves
+    /// under the node's fully qualified name, once.
+    #[test]
+    fn a_private_name_as_recorded_resolves_under_the_node_fqn() {
+        let contract = manifest(
+            r#"
+version: 1
+nodes:
+  talker:
+    pub:
+      status: {}
+topics:
+  /robot/talker/status:
+    type: std_msgs/msg/String
+    pub: [talker/status]
+"#,
+        );
+        let mut talker = untimed("talker");
+        talker["namespace"] = json!("/robot");
+        push(
+            &mut talker,
+            "publishers",
+            written(
+                "unresolved_topic",
+                "~/status",
+                "private",
+                "std_msgs/msg/String",
+            ),
+        );
+        let census = json!({ "census": { "nodes": [talker], "parameters": [] } });
+        let report = run_with_remaps(&census, &contract, &NodeRemaps::default());
+        assert_eq!(report.errors(), 0, "{}", report.render());
+        assert_eq!(
+            report.of(Verdict::Confirmed).count(),
+            1,
+            "{}",
+            report.render()
+        );
+    }
+
     #[test]
     fn a_private_rule_resolves_against_the_node_fqn() {
         let contract = manifest(
@@ -2663,7 +2699,7 @@ topics:
         push(
             &mut talker,
             "publishers",
-            written("unresolved_topic", "x", "private", "std_msgs/msg/String"),
+            written("unresolved_topic", "~/x", "private", "std_msgs/msg/String"),
         );
         let census = json!({ "census": { "nodes": [talker], "parameters": [] } });
         let rules = remaps(&[("/talker", "~/x", "/wire")]);

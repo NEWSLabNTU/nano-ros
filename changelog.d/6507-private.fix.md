@@ -1,0 +1,1 @@
+The entity census resolves a private endpoint name (`~/status`) once again. Since launch remaps were added to the census check, a private name was given a second `~/` before it was resolved, so it was reported as missing from the contract and its contract row as never created.
