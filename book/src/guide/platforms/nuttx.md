@@ -170,6 +170,15 @@ If no `Publishing:` line appears:
    image's `locator` names.
 4. On RISC-V, confirm `QEMU_SYSTEM_RISCV32` names a `qemu-system-riscv32`.
 
+If the kernel build stops in `unzip` on `dtc.zip`, or later on a missing
+`openamp/*.h` or `metal/*.h` header, a download of NuttX's own sources failed. A
+failed `libmetal` or `open-amp` download stays in the tree and breaks every
+later build, so clean the tree, then build again:
+
+```console
+cd third-party/nuttx/nuttx && make distclean
+```
+
 For DDS on NuttX, raise the network buffer options in the kernel
 configuration. Everything else: [Troubleshoot](../deploy/troubleshoot.md).
 
