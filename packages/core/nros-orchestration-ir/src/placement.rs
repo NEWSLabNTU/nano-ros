@@ -322,6 +322,22 @@ pub(crate) fn place_by_analysis(
                 ),
             });
         }
+        // #6457: a bound is only as strong as the execution times it used,
+        // and one resting on a C stated by hand is a premise, not a fact.
+        for v in verdicts.iter().filter(|v| {
+            judged(&v.callback)
+                && matches!(v.outcome, crate::rta::Outcome::Meets { .. })
+                && v.evidence < crate::evidence::Evidence::Measured
+        }) {
+            gaps.push(crate::rta::Gap {
+                dim: "execution-time-evidence",
+                reason: format!(
+                    "`{}`'s bound uses an execution time at `{}` evidence, stated by hand \
+                     rather than measured on the target or bounded by a tool",
+                    v.callback, v.evidence
+                ),
+            });
+        }
         if floating {
             gaps.push(floating_gap.clone());
         }
@@ -541,6 +557,7 @@ mod tests {
             deadline_us: Some(1_000_000),
             deadline_stated: true,
             exec_us: Some(1_000),
+            exec_evidence: None,
             budget_us: Some(2_000),
             budget_period_us: Some(100_000),
             inherited_from: vec![],

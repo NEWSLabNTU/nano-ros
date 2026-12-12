@@ -60,13 +60,15 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::evidence::Evidence;
+
 /// What a bench observed at one boundary, plus optionally a BOUND derived from
 /// it.
 ///
 /// The two are separate fields on purpose. `max_observed_cycles` is evidence;
 /// `bound_cycles` is a claim. Conflating them is what lets a high-water mark
 /// become a scheduling input without anyone deciding that it should.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BoundaryWcet {
     /// Shortest run seen. Carried for audit: a maximum with no spread is not
     /// reviewable.
@@ -81,6 +83,34 @@ pub struct BoundaryWcet {
     /// present this is what converts, and `margin_percent` is not consulted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bound_cycles: Option<u64>,
+    /// How `bound_cycles` was obtained. A bound that names no method is one
+    /// somebody wrote down, so it is `declared` evidence whatever its value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_method: Option<BoundMethod>,
+}
+
+/// How an explicit bound was obtained: the tool that produced it, so a
+/// reviewer can rerun it.
+// #6457: the method fixes the bound's evidence level (RFC-0150 §6.7).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum BoundMethod {
+    /// Static analysis of the binary for the target (aiT, OTAWA, ...).
+    Static { tool: String },
+    /// A measurement-based probabilistic bound (pWCET), exceeded with at
+    /// most `exceedance` probability per run.
+    Probabilistic { tool: String, exceedance: f64 },
+}
+
+impl BoundMethod {
+    /// The evidence level a bound obtained this way carries.
+    #[must_use]
+    pub fn evidence(&self) -> Evidence {
+        match self {
+            BoundMethod::Static { .. } => Evidence::Static,
+            BoundMethod::Probabilistic { .. } => Evidence::Probabilistic,
+        }
+    }
 }
 
 /// A named measurement context, and the boundaries measured in it.
@@ -162,6 +192,10 @@ pub enum WcetError {
     },
     /// A margin that shrinks the high-water mark rather than inflating it.
     NegativeMargin { margin_percent: f64 },
+    /// A method named for a bound that is not there.
+    MethodWithoutBound { boundary: String },
+    /// An exceedance probability outside (0, 1).
+    ExceedanceOutOfRange { boundary: String, exceedance: f64 },
 }
 
 impl std::fmt::Display for WcetError {
@@ -203,6 +237,18 @@ impl std::fmt::Display for WcetError {
                 f,
                 "margin_percent {margin_percent} is negative — a margin inflates the \
                  high-water mark, it does not shrink it"
+            ),
+            Self::MethodWithoutBound { boundary } => write!(
+                f,
+                "{boundary}: bound_method names how a bound was obtained, and bound_cycles \
+                 states no bound"
+            ),
+            Self::ExceedanceOutOfRange {
+                boundary,
+                exceedance,
+            } => write!(
+                f,
+                "{boundary}: exceedance {exceedance} is not a probability above 0 and below 1"
             ),
         }
     }
@@ -253,6 +299,19 @@ impl WcetProfile {
             if b.iterations == 0 {
                 out.push(WcetError::NoIterations {
                     boundary: boundary.clone(),
+                });
+            }
+            if b.bound_method.is_some() && b.bound_cycles.is_none() {
+                out.push(WcetError::MethodWithoutBound {
+                    boundary: boundary.clone(),
+                });
+            }
+            if let Some(BoundMethod::Probabilistic { exceedance, .. }) = &b.bound_method
+                && !(*exceedance > 0.0 && *exceedance < 1.0)
+            {
+                out.push(WcetError::ExceedanceOutOfRange {
+                    boundary: boundary.clone(),
+                    exceedance: *exceedance,
                 });
             }
             if let Some(bound) = b.bound_cycles
@@ -309,6 +368,24 @@ impl WcetProfile {
         let cycles = self.bound_cycles(boundary)?;
         Some((cycles as f64) / (hz as f64) * 1000.0)
     }
+
+    /// The evidence level of this boundary's bound, `None` when it has none
+    /// ([`Self::exec_ms`] is `None`).
+    ///
+    /// An explicit bound carries its method's level, or `declared` when it
+    /// names none. An inflated high-water mark is `measured`: observed on the
+    /// target, with a margin somebody chose. A high-water mark alone is no
+    /// bound, so it has no level here.
+    #[must_use]
+    pub fn exec_evidence(&self, boundary: &str) -> Option<Evidence> {
+        self.exec_ms(boundary)?;
+        let b = self.boundaries.get(boundary)?;
+        Some(match (&b.bound_cycles, &b.bound_method) {
+            (Some(_), Some(m)) => m.evidence(),
+            (Some(_), None) => Evidence::Declared,
+            (None, _) => Evidence::Measured,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -321,6 +398,7 @@ mod tests {
             max_observed_cycles: max,
             iterations: iters,
             bound_cycles: None,
+            bound_method: None,
         }
     }
 
@@ -518,5 +596,74 @@ mod tests {
         let json = serde_json::to_string(&p).expect("serialize");
         let back: WcetProfile = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(p, back);
+    }
+
+    // #6457: the bound's evidence level.
+    #[test]
+    fn a_bound_carries_the_evidence_of_how_it_was_obtained() {
+        let key = "/perception_node/on_scan";
+        let mut p = profile(Some(1_000_000));
+        assert_eq!(
+            p.exec_evidence(key),
+            None,
+            "a high-water mark alone is no bound"
+        );
+        p.margin_percent = Some(20.0);
+        assert_eq!(p.exec_evidence(key), Some(Evidence::Measured));
+        let b = p.boundaries.get_mut(key).unwrap();
+        b.bound_cycles = Some(100_000);
+        assert_eq!(
+            p.exec_evidence(key),
+            Some(Evidence::Declared),
+            "a bound that names no method is one somebody wrote down"
+        );
+        let b = p.boundaries.get_mut(key).unwrap();
+        b.bound_method = Some(BoundMethod::Probabilistic {
+            tool: "mbpta".into(),
+            exceedance: 1e-9,
+        });
+        assert_eq!(p.exec_evidence(key), Some(Evidence::Probabilistic));
+        let b = p.boundaries.get_mut(key).unwrap();
+        b.bound_method = Some(BoundMethod::Static {
+            tool: "otawa".into(),
+        });
+        assert_eq!(p.exec_evidence(key), Some(Evidence::Static));
+        assert!(p.validate().is_empty(), "{:?}", p.validate());
+        assert!(
+            Evidence::ALL
+                .into_iter()
+                .filter(|e| !e.holds_an_execution_time())
+                .all(|e| e != Evidence::Static && e != Evidence::Probabilistic),
+        );
+    }
+
+    #[test]
+    fn a_method_without_a_bound_and_a_bad_exceedance_are_rejected() {
+        let key = "/perception_node/on_scan";
+        let mut p = profile(Some(1_000_000));
+        p.boundaries.get_mut(key).unwrap().bound_method = Some(BoundMethod::Probabilistic {
+            tool: "mbpta".into(),
+            exceedance: 1.5,
+        });
+        let errs = p.validate();
+        assert!(
+            errs.iter()
+                .any(|e| matches!(e, WcetError::MethodWithoutBound { .. }))
+        );
+        assert!(
+            errs.iter()
+                .any(|e| matches!(e, WcetError::ExceedanceOutOfRange { .. }))
+        );
+    }
+
+    #[test]
+    fn a_bound_method_reads_from_json() {
+        let m: BoundMethod =
+            serde_json::from_str(r#"{"kind":"probabilistic","tool":"mbpta","exceedance":1e-9}"#)
+                .expect("parse");
+        assert_eq!(m.evidence(), Evidence::Probabilistic);
+        let m: BoundMethod =
+            serde_json::from_str(r#"{"kind":"static","tool":"ait"}"#).expect("parse");
+        assert_eq!(m.evidence(), Evidence::Static);
     }
 }

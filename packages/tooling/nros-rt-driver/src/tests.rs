@@ -130,6 +130,7 @@ fn every_denied_dimension_has_help() {
         "sched_task",
         "no_task_binding",
         "level-order",
+        "execution-time-evidence",
     ] {
         let lint = diag_for(dim)
             .expect("mapped")
@@ -163,6 +164,7 @@ fn an_allowed_finding_is_not_printed() {
             deadline_us: None,
             deadline_stated: false,
             exec_us: None,
+            exec_evidence: None,
             budget_us: None,
             budget_period_us: None,
             inherited_from: vec![],

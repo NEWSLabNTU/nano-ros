@@ -141,6 +141,7 @@ mod tests {
             max_observed_cycles: 1_500,
             iterations: 10,
             bound_cycles: None,
+            bound_method: None,
         };
         let profile = WcetProfile {
             cpu: "cortex-m7".into(),

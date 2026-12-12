@@ -34,6 +34,7 @@ CODES = {
     "RtLevelMerged": ("NROS-0025", "two priority levels were merged into one", "raise `max_levels`, unpin the sched task the reason names, or choose a kernel configuration with more priorities"),
     "RtNotRealized": ("NROS-0026", "the board cannot realize a scheduling parameter as asked", "the reason names the parameter and what was done instead; choose a board or kernel configuration that provides it, or accept the weaker form"),
     "RtPremiseUnstated": ("NROS-0027", "a response-time bound rests on a fact nobody stated", "state the fact the reason names: in the board's timing profile, the RMW's descriptor, or the contract"),
+    "RtEvidenceWeak": ("NROS-0029", "a response-time bound uses an execution time stated by hand", "bound the execution time the reason names in the board's WCET profile: measure it on the target with a stated margin, or name the tool that bounded it (`bound_method`)"),
 }
 
 

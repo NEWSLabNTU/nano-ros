@@ -491,6 +491,7 @@ impl ModelSpec {
                             max_observed_cycles: *us,
                             iterations: 1,
                             bound_cycles: Some(*us),
+                            bound_method: None,
                         },
                     )
                 })

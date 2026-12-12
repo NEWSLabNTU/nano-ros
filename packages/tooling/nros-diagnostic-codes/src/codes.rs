@@ -247,4 +247,17 @@ diagnostics! {
                  descriptor, or the contract",
         lint: ("rt-premise", Warn),
     }
+
+    /// A response-time bound uses an execution time that is stated by hand:
+    /// not measured on the target with a margin, and not bounded by a
+    /// probabilistic or static analysis tool. The bound is only as strong as
+    /// its weakest execution time. History: RFC-0150 §6.7, RFC-0151 D20.
+    0029 RtEvidenceWeak {
+        title: "a response-time bound uses an execution time stated by hand",
+        surfaces: [Cli, BuildScript],
+        remedy: "bound the execution time the reason names in the board's WCET profile: \
+                 measure it on the target with a stated margin, or name the tool that \
+                 bounded it (`bound_method`)",
+        lint: ("rt-evidence", Warn),
+    }
 }

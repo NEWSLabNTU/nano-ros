@@ -57,7 +57,7 @@ use ros_launch_manifest_model::SystemModel;
 use ros_launch_manifest_sched::EffectiveTrigger;
 use serde::Serialize;
 
-use crate::{rtos_realizer::Degradation, wcet::WcetProfile};
+use crate::{evidence::Evidence, rtos_realizer::Degradation, wcet::WcetProfile};
 
 /// A rule of the real-time derivation, as the outputs record it: which rule
 /// built a callback, which gave it its release, and which placed it.
@@ -278,6 +278,9 @@ pub struct CallbackRecord {
     /// C: the summed declared bounds of the paths the callback runs, when
     /// every one of them declares one.
     pub exec_us: Option<u64>,
+    /// How C was obtained: the weakest evidence among the paths' bounds.
+    /// `None` exactly when C is.
+    pub exec_evidence: Option<Evidence>,
     /// Q (served only).
     pub budget_us: Option<u64>,
     /// P (served only).
@@ -424,6 +427,7 @@ struct Built {
 pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
     let c = &model.contracts;
     let exec_ms = |boundary: &str| wcet.and_then(|w| w.exec_ms(boundary));
+    let exec_evidence = |boundary: &str| wcet.and_then(|w| w.exec_evidence(boundary));
 
     let mut built: BTreeMap<String, Built> = BTreeMap::new();
     let mut carries: BTreeSet<(String, String)> = BTreeSet::new();
@@ -700,6 +704,14 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
         } else {
             carried.iter().map(|k| exec_ms(k)).sum::<Option<f64>>()
         };
+        // #6457: C is only as strong as its weakest path.
+        let exec_level = exec.and_then(|_| {
+            carried
+                .iter()
+                .map(|k| exec_evidence(k))
+                .collect::<Option<Vec<_>>>()
+                .and_then(Evidence::weakest)
+        });
         let r = b.release;
         callbacks.push(CallbackRecord {
             node: node_of(&callback).to_string(),
@@ -715,6 +727,7 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
             deadline_us: stated_d.or(implicit).map(us),
             deadline_stated: stated_d.is_some(),
             exec_us: exec.map(us),
+            exec_evidence: exec_level,
             budget_us: r.budget_ms.map(us),
             budget_period_us: r.budget_period_ms.map(us),
             inherited_from: b.inherited_from,
@@ -1150,6 +1163,7 @@ mod tests {
                     max_observed_cycles: 1_500,
                     iterations: 10,
                     bound_cycles: None,
+                    bound_method: None,
                 },
             )]
             .into_iter()

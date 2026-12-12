@@ -913,6 +913,7 @@ mod tests {
             deadline_us: Some(t),
             deadline_stated: false,
             exec_us: c,
+            exec_evidence: c.map(|_| crate::evidence::Evidence::Declared),
             budget_us: None,
             budget_period_us: None,
             inherited_from: Vec::new(),
