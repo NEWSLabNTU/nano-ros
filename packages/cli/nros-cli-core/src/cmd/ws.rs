@@ -6758,7 +6758,7 @@ fn extract_pkg_deps_tagged(body: &str, tags: &[&str]) -> Vec<String> {
             };
             let end = start + rel_close;
             let name = body[start..end].trim().to_string();
-            if !name.is_empty() && !is_ros_meta_pkg(&name) {
+            if !name.is_empty() && !cargo_nano_ros::is_ros_meta_pkg(&name) {
                 deps.push(name);
             }
             cursor = end;
@@ -6897,17 +6897,6 @@ fn write_managed_msg_deps(
         }
     }
     Ok(changed)
-}
-
-fn is_ros_meta_pkg(name: &str) -> bool {
-    name.starts_with("rosidl")
-        || name.starts_with("ament")
-        || name == "rclcpp"
-        || name == "rclpy"
-        || name.starts_with("rcl")
-        || name.starts_with("rmw")
-        || name.starts_with("launch")
-        || name == "catkin"
 }
 
 /// The interface packages of `scan` a configure generates, and the names of
