@@ -59,6 +59,10 @@ pub const OWNED: &[OwnedDefine] = &[
     ),
     exact("CMAKE_PREFIX_PATH", "where the probe finds nano-ros"),
     exact("CMAKE_PROJECT_INCLUDE", "the census probe's host shim"),
+    exact(
+        "CMAKE_PROJECT_INCLUDE_BEFORE",
+        "the recording configure's stand-ins",
+    ),
     exact("CMAKE_TOOLCHAIN_FILE", "the board's toolchain"),
     exact("EXTRA_CONF_FILE", "the image's `conf = [..]` fragments"),
     exact("EXTRA_DTC_OVERLAY_FILE", "the image's devicetree overlays"),
@@ -116,6 +120,10 @@ pub const OWNED: &[OwnedDefine] = &[
     exact(
         "NROS_OWNED_ENTRY",
         "an owned west entry sized by its census",
+    ),
+    exact(
+        "NROS_RECORD_OUT",
+        "where the recording configure writes a package's declared interface list",
     ),
     exact("NROS_REPO_DIR", "the nano-ros checkout"),
     exact("NROS_RMW", "the RMW, derived from `[system] rmw`"),

@@ -101,6 +101,22 @@ fn is_adapter_generated_idl(path: &Path) -> bool {
 /// definitions live in — for a reader that fingerprints or watches whole
 /// folders rather than single definitions.
 pub fn interface_dirs(pkg_dir: &Path) -> io::Result<Vec<(InterfaceKind, PathBuf)>> {
+    // RFC-0152 D1: a package that declares its list is read from the
+    // declaration; the folders are the ones its declared files sit in.
+    if let Some(files) = declared_files(pkg_dir)? {
+        let mut dirs: Vec<(InterfaceKind, PathBuf)> = files
+            .into_iter()
+            .filter_map(|f| f.path.parent().map(|d| (f.kind, d.to_path_buf())))
+            .collect();
+        dirs.sort_by(|a, b| a.1.cmp(&b.1));
+        dirs.dedup();
+        return Ok(dirs);
+    }
+    walk_interface_dirs(pkg_dir)
+}
+
+/// The any-depth walk: the fallback for a package with no declaration.
+fn walk_interface_dirs(pkg_dir: &Path) -> io::Result<Vec<(InterfaceKind, PathBuf)>> {
     let mut out = Vec::new();
     let mut visited = BTreeSet::new();
     if pkg_dir.join("package.xml").is_file() {
@@ -205,12 +221,68 @@ fn format_of(path: &Path, kind: InterfaceKind) -> Option<InterfaceFormat> {
     }
 }
 
+/// The package's DECLARED interface files (RFC-0152 D1), classified the same
+/// way the walk classifies them, or `None` when it declares none.
+fn declared_files(pkg_dir: &Path) -> io::Result<Option<Vec<InterfaceFile>>> {
+    let Some(paths) = crate::declared_interfaces::declared_interface_paths(pkg_dir)? else {
+        return Ok(None);
+    };
+    let mut found: BTreeMap<(InterfaceKind, InterfaceFormat, String), PathBuf> = BTreeMap::new();
+    for path in paths {
+        let Some(kind) = path
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(InterfaceKind::from_dir_name)
+        else {
+            continue;
+        };
+        let Some(format) = format_of(&path, kind) else {
+            continue;
+        };
+        if format == InterfaceFormat::Idl && is_adapter_generated_idl(&path) {
+            continue;
+        }
+        let Some(name) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        let key = (kind, format, name);
+        if let Some(first) = found.get(&key) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "interface `{}/{}` is declared twice by {}: {} and {}",
+                    kind.dir_name(),
+                    key.2,
+                    pkg_dir.display(),
+                    first.display(),
+                    path.display()
+                ),
+            ));
+        }
+        found.insert(key, path);
+    }
+    Ok(Some(
+        found
+            .into_iter()
+            .map(|((kind, format, name), path)| InterfaceFile {
+                kind,
+                format,
+                name,
+                path,
+            })
+            .collect(),
+    ))
+}
+
 /// Every interface definition in the package at `pkg_dir`, sorted by
 /// (kind, format, name). Errors when one name is defined twice for one kind
 /// and format, naming both files.
 pub fn interface_files(pkg_dir: &Path) -> io::Result<Vec<InterfaceFile>> {
+    if let Some(files) = declared_files(pkg_dir)? {
+        return Ok(files);
+    }
     let mut found: BTreeMap<(InterfaceKind, InterfaceFormat, String), PathBuf> = BTreeMap::new();
-    for (kind, dir) in interface_dirs(pkg_dir)? {
+    for (kind, dir) in walk_interface_dirs(pkg_dir)? {
         let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)?
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| p.is_file())
