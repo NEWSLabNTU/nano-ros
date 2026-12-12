@@ -1010,20 +1010,20 @@ The user ruled every open question: Q1 and Q9 in this RFC's session, Q2 to Q8 in
 relayed them. All follow the recommendation, except Q8, which the user widened.
 
 - **Q1: where the compiler lives.** Ruled 2026-12-11 with D12: four crates under `packages/tooling/`.
-- **Q2: the pass manager.** (a) Hand-written, as in D3 (2026-12-13). A query system is revisited only if an
+- **Q2: the pass manager.** (a) Hand-written, as in D3 (2026-12-12). A query system is revisited only if an
   editor integration needs incremental results.
-- **Q3: an unanalysable callback on an image that supervises nothing.** (a) `warn` (2026-12-13).
-- **Q4: contract origins.** Yes (2026-12-13): nano-ros proposes to ros-launch-manifest that the resolved
+- **Q3: an unanalysable callback on an image that supervises nothing.** (a) `warn` (2026-12-12).
+- **Q4: contract origins.** Yes (2026-12-12): nano-ros proposes to ros-launch-manifest that the resolved
   SystemModel keep each contract entry's file and key path, so a diagnostic can point at the line (issue 14
   there).
-- **Q5: the target fact record.** (b) A separate per-board timing profile beside the WCET profile (2026-12-13):
+- **Q5: the target fact record.** (b) A separate per-board timing profile beside the WCET profile (2026-12-12):
   the interrupt, cache, core-sharing and clock facts are measured and versioned like execution times.
-- **Q6: the visualisation surface.** (a) Static files only (2026-12-13): the HTML report, Perfetto, DOT,
+- **Q6: the visualisation surface.** (a) Static files only (2026-12-12): the HTML report, Perfetto, DOT,
   AMALTHEA and JSON.
-- **Q7: which resource protocols the executor implements, and when.** (a) All five are modelled now (2026-12-13).
+- **Q7: which resource protocols the executor implements, and when.** (a) All five are modelled now (2026-12-12).
   `Ceiling` and `MrsP` are implemented in the executor only when a worked example needs one.
 - **Q8: the level of the analysable profile, and what a safety image denies.** (a) `deny` on safety images,
-  `warn` elsewhere (2026-12-13), and wider than the profile. A safety image (one whose contract supervises a
+  `warn` elsewhere (2026-12-12), and wider than the profile. A safety image (one whose contract supervises a
   deadline) also denies `rt-premise` (a bound rests on a fact nobody stated) and `rt-realization` (the board
   does not realize what the analysis assumed), beside `rt-unbounded-release` and `rt-deadline-infeasible`. The
   image stops on unchecked assumptions and on mismatches between the build and the analysis. Accepted
@@ -1046,25 +1046,25 @@ All ruled; see [Rulings](#rulings). Kept as asked, with each ruling beside it.
   `packages/tooling/`, `nros-rt-ir`, `nros-rt-passes`, `nros-rt-driver` and `nros-rt-views`, with
   `nros-orchestration-ir` keeping the schema types until each analysis moves into `nros-rt-passes` or rlm.
 - **Q2 — Pass manager.** (a) Hand-written, as in D3. (b) A query system (`salsa`) from the start. Recommended:
-  (a), with (b) revisited only if an editor integration needs incremental results. **Ruled 2026-12-13: (a).**
+  (a), with (b) revisited only if an editor integration needs incremental results. **Ruled 2026-12-12: (a).**
 - **Q3 — The default for an unanalysable callback on an image that supervises nothing.** (a) `warn`.
-  (b) `allow`. Recommended: (a). It is today's behaviour, and it keeps the gap visible. **Ruled 2026-12-13: (a).**
+  (b) `allow`. Recommended: (a). It is today's behaviour, and it keeps the gap visible. **Ruled 2026-12-12: (a).**
 - **Q4 — Contract origins.** Propose to ros-launch-manifest that the resolved SystemModel keep each contract
-  entry's file and key path. Recommended: yes. Without it, contract diagnostics carry key paths but no line. **Ruled 2026-12-13: yes.**
+  entry's file and key path. Recommended: yes. Without it, contract diagnostics carry key paths but no line. **Ruled 2026-12-12: yes.**
 - **Q5 — The target fact record.** (a) Extend the board descriptor (`nros-board.toml`) with the interrupt,
   cache, core-sharing and clock facts. (b) A separate per-board timing profile beside the WCET profile.
   Recommended: (b). These facts are measured and versioned like execution times, and RFC-0078 already keys
-  measurements on a named profile. **Ruled 2026-12-13: (b).**
+  measurements on a named profile. **Ruled 2026-12-12: (b).**
 - **Q6 — The visualisation surface.** (a) Static files only: the HTML report, Perfetto, DOT, AMALTHEA, JSON.
   (b) Also a local interactive viewer (`nros rt serve`). Recommended: (a). Every view is a file a reviewer can
   attach to a pull request, Perfetto already gives an interactive timeline, and a server is one more thing to
-  keep working; (b) can follow if the HTML report proves too static. **Ruled 2026-12-13: (a).**
+  keep working; (b) can follow if the HTML report proves too static. **Ruled 2026-12-12: (a).**
 - **Q7 — Which resource protocols the executor implements, and when** (D13). (a) Model all five now and implement
   `Ceiling` and `MrsP` in the executor only when a worked example needs one. (b) Implement `Ceiling` (Option A)
   now. Recommended: (a). `SameLevel` and `Inheritance` cover today's images, and `None` makes the rest visible.
-  An executor protocol needs a composition proof, worth paying for only against a real miss. **Ruled 2026-12-13: (a).**
+  An executor protocol needs a composition proof, worth paying for only against a real miss. **Ruled 2026-12-12: (a).**
 - **Q8 — The default level of the analysable profile** (D15). (a) `deny` on safety images, `warn` elsewhere.
-  (b) `deny` everywhere. Recommended: (a). It matches Q3, and a prototype should build. **Ruled 2026-12-13:
+  (b) `deny` everywhere. Recommended: (a). It matches Q3, and a prototype should build. **Ruled 2026-12-12:
   (a), and it reaches beyond the profile's own restrictions.** A safety image also denies `rt-premise` (a bound
   rests on a fact nobody stated) and `rt-realization` (the board does not realize what the analysis assumed),
   beside `rt-unbounded-release` and `rt-deadline-infeasible`: the image stops on unchecked assumptions and on
@@ -1120,9 +1120,9 @@ All ruled; see [Rulings](#rulings). Kept as asked, with each ruling beside it.
 
 ## Changelog
 
-- 2026-12-13: every question ruled (Rulings section); status Accepted.
-- 2026-12-13: D12 records the joint note signed off by both realizers (76a6cd5), section 11 included.
-- 2026-12-13: Q8 ruled: a safety image denies `rt-premise` and `rt-realization` too; D4 lists the set.
+- 2026-12-12: every question ruled (Rulings section); status Accepted.
+- 2026-12-12: D12 records the joint note signed off by both realizers (76a6cd5), section 11 included.
+- 2026-12-12: Q8 ruled: a safety image denies `rt-premise` and `rt-realization` too; D4 lists the set.
 - 2026-12-12: D13 now separates resources from non-preemptive regions and interference. Added D18 (the RMW in
   either threading mode, both kept and made analysable), D19 (an action as five endpoints plus the author's own
   work) and D20 (the other gaps ROS leaves), and Q9, on the user's direction of the same day.
