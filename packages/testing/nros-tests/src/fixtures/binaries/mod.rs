@@ -7455,6 +7455,53 @@ pub fn build_log_sink_small_stack_smp() -> TestResult<&'static Path> {
         .map(|p| p.as_path())
 }
 
+/// #6484 -- a thread overflows its stack on purpose, on `qemu_cortex_a53/smp`,
+/// where Cortex-A has no hardware guard and the nros module turns on the stack
+/// sentinel. Built by the zephyr west lane into
+/// `<build-root>/build-stack-overflow-sentinel-smp/`; consumed by
+/// `tests/stack_overflow_guard.rs`.
+static STACK_OVERFLOW_SENTINEL_SMP: OnceCell<PathBuf> = OnceCell::new();
+
+pub fn build_stack_overflow_sentinel_smp() -> TestResult<&'static Path> {
+    STACK_OVERFLOW_SENTINEL_SMP
+        .get_or_try_init(|| {
+            let binary =
+                zephyr_build_root().join("build-stack-overflow-sentinel-smp/zephyr/zephyr.elf");
+            require_prebuilt_binary_fresh_zephyr(
+                &binary,
+                ZephyrLeafSource {
+                    dir: "packages/testing/nros-tests/bins/stack-overflow-zephyr",
+                    lang: Some("c"),
+                    rmw: Some("zenoh"),
+                    conf_files: Some("prj.conf;a53.conf"),
+                },
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+/// #6484 -- the same image on `mps2/an385`, whose Cortex-M3 MPU gives the
+/// hardware guard the nros module turns on. Built into
+/// `<build-root>/build-stack-overflow-mpu/`.
+static STACK_OVERFLOW_MPU: OnceCell<PathBuf> = OnceCell::new();
+
+pub fn build_stack_overflow_mpu() -> TestResult<&'static Path> {
+    STACK_OVERFLOW_MPU
+        .get_or_try_init(|| {
+            let binary = zephyr_build_root().join("build-stack-overflow-mpu/zephyr/zephyr.elf");
+            require_prebuilt_binary_fresh_zephyr(
+                &binary,
+                ZephyrLeafSource {
+                    dir: "packages/testing/nros-tests/bins/stack-overflow-zephyr",
+                    lang: Some("c"),
+                    rmw: Some("zenoh"),
+                    conf_files: Some("prj.conf;mps2.conf"),
+                },
+            )
+        })
+        .map(|p| p.as_path())
+}
+
 /// Issue 2738 -- the same image built with the OLD caller-stack sink buffer
 /// (`legacy-sink.conf`, `CONFIG_NROS_ZEPHYR_LOG_SINK_BUFFERS=0`): the negative
 /// control, which must overflow.
