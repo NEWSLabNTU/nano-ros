@@ -32,9 +32,27 @@ use nros_orchestration_ir::{
     rta::Overheads,
     rtos_realizer::RealizedNode,
 };
+use std::collections::{BTreeMap, BTreeSet};
+
+use nros_orchestration_ir::budget_request::BudgetRequest;
 use serde::Serialize;
 
 pub use nros_diagnostic_codes::Diag;
+
+/// What a validator's finding asks of its reader: the level is the compiler's
+/// fault, not the system's.
+const REPORT_IT: &str = "this is a bug in nano-ros's real-time compiler, not in the system; \
+                         report it with the image's system.toml, launch file and contracts";
+
+/// One validator finding about `level`: `subject` breaks `what`.
+fn invalid(level: &str, subject: impl Into<String>, what: String) -> Finding {
+    Finding {
+        diag: Diag::RtLevelInvalid,
+        subject: subject.into(),
+        message: format!("the {level} level is inconsistent: {what}"),
+        help: Some(REPORT_IT),
+    }
+}
 
 /// A level of the intermediate representation, in lowering order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -102,9 +120,75 @@ impl Tir {
         self
     }
 
-    /// Check the level's invariants. Empty until the validator is written.
+    /// Check the level's invariants:
+    ///
+    /// - each callback has exactly one record, so exactly one release;
+    /// - no execution time is zero: an unknown one is `None`;
+    /// - an execution time has an evidence level exactly when it is known;
+    /// - every topic a callback carries names a callback of the level.
     pub fn validate(&self) -> Vec<Finding> {
-        Vec::new()
+        let mut out = Vec::new();
+        for (what, records) in [
+            ("records", &self.callback_records),
+            ("timing records", &self.m1.callbacks),
+        ] {
+            let mut seen = BTreeSet::new();
+            for r in records {
+                if !seen.insert((r.node.as_str(), r.callback.as_str())) {
+                    out.push(invalid(
+                        "timing",
+                        &r.callback,
+                        format!("the callback has two {what}, so two releases"),
+                    ));
+                }
+            }
+        }
+        for r in &self.callback_records {
+            if r.exec_us == Some(0) {
+                out.push(invalid(
+                    "timing",
+                    &r.callback,
+                    "its execution time is zero; an unknown execution time is absent, \
+                     never zero"
+                        .to_string(),
+                ));
+            }
+            if r.exec_us.is_some() != r.exec_evidence.is_some() {
+                out.push(invalid(
+                    "timing",
+                    &r.callback,
+                    format!(
+                        "its execution time is {} but its evidence is {}",
+                        if r.exec_us.is_some() {
+                            "known"
+                        } else {
+                            "absent"
+                        },
+                        if r.exec_evidence.is_some() {
+                            "stated"
+                        } else {
+                            "absent"
+                        },
+                    ),
+                ));
+            }
+        }
+        let callbacks: BTreeSet<&str> = self
+            .m1
+            .callbacks
+            .iter()
+            .map(|r| r.callback.as_str())
+            .collect();
+        for (callback, topic) in &self.m1.carries {
+            if !callbacks.contains(callback.as_str()) {
+                out.push(invalid(
+                    "timing",
+                    callback,
+                    format!("it carries `{topic}` but has no timing record"),
+                ));
+            }
+        }
+        out
     }
 }
 
@@ -134,9 +218,99 @@ impl Dir {
         }
     }
 
-    /// Check the level's invariants. Empty until the validator is written.
+    /// Check the level's invariants:
+    ///
+    /// - each level's index is its place in its core's plan;
+    /// - a level's members are most urgent first, and its threshold is its
+    ///   most urgent member's rank;
+    /// - each node lies in one level on one core, so a mutually exclusive
+    ///   group is never split;
+    /// - each callback has one rank;
+    /// - a reservation's budget is positive and no longer than its period,
+    ///   and an enforced budget is positive.
     pub fn validate(&self) -> Vec<Finding> {
-        Vec::new()
+        let mut out = Vec::new();
+        let mut placed: BTreeMap<&str, (Option<u32>, usize)> = BTreeMap::new();
+        for plan in &self.levels {
+            for (k, l) in plan.levels.iter().enumerate() {
+                let at = level_name(plan.core, l.index);
+                if l.index != k {
+                    out.push(invalid(
+                        "dispatch",
+                        &at,
+                        format!("it is level {} of its core but has index {}", k, l.index),
+                    ));
+                }
+                if !l.members.windows(2).all(|w| w[0].rank <= w[1].rank) {
+                    out.push(invalid(
+                        "dispatch",
+                        &at,
+                        "its members are not most urgent first".to_string(),
+                    ));
+                }
+                if let Some(top) = l.members.iter().map(|m| m.rank).min()
+                    && l.threshold != top
+                {
+                    out.push(invalid(
+                        "dispatch",
+                        &at,
+                        format!(
+                            "its threshold is {} but its most urgent member's rank is {top}",
+                            l.threshold
+                        ),
+                    ));
+                }
+                for m in &l.members {
+                    if let Some(&(core, index)) = placed.get(m.node.as_str())
+                        && (core, index) != (plan.core, l.index)
+                    {
+                        out.push(invalid(
+                            "dispatch",
+                            &m.node,
+                            format!(
+                                "the node is in {} and in {}, so its callbacks, which \
+                                 exclude each other, are split",
+                                level_name(core, index),
+                                at
+                            ),
+                        ));
+                    }
+                    placed.entry(&m.node).or_insert((plan.core, l.index));
+                }
+            }
+        }
+        let mut ranked = BTreeSet::new();
+        for r in &self.callback_ranks {
+            if !ranked.insert((r.node.as_str(), r.callback.as_str())) {
+                out.push(invalid(
+                    "dispatch",
+                    &r.callback,
+                    "the callback has two ranks".to_string(),
+                ));
+            }
+        }
+        for b in &self.budget_requests {
+            let bad = match b.request {
+                BudgetRequest::Reserve { q_us, p_us } => (q_us == 0 || q_us > p_us)
+                    .then(|| format!("its reservation is {q_us} us every {p_us} us")),
+                BudgetRequest::Enforce { c_us: 0 } => {
+                    Some("its enforced budget is zero".to_string())
+                }
+                BudgetRequest::Enforce { .. } | BudgetRequest::None => None,
+            };
+            if let Some(what) = bad {
+                out.push(invalid("dispatch", &b.callback, what));
+            }
+        }
+        out
+    }
+}
+
+/// The name a finding gives a level: `level 2` or `core 1 level 2`.
+fn level_name(core: Option<u32>, index: usize) -> String {
+    match core {
+        Some(c) => format!("core {c} level {index}"),
+        None => format!("level {index}"),
     }
 }
 
@@ -192,9 +366,42 @@ impl Rir {
         self
     }
 
-    /// Check the level's invariants. Empty until the validator is written.
+    /// Check the level's invariants:
+    ///
+    /// - each level is realized once;
+    /// - a node's budget is positive;
+    /// - a node is placed on a core the image has.
     pub fn validate(&self) -> Vec<Finding> {
-        Vec::new()
+        let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
+        for l in &self.realization.levels {
+            if !seen.insert((l.core, l.level)) {
+                out.push(invalid(
+                    "realized",
+                    level_name(l.core, l.level),
+                    "the level is realized twice".to_string(),
+                ));
+            }
+        }
+        for n in &self.realized {
+            if n.budget_us == Some(0) {
+                out.push(invalid(
+                    "realized",
+                    &n.name,
+                    "its budget is zero".to_string(),
+                ));
+            }
+            if let (Some(core), Some(cores)) = (n.core, self.cores.n_cores)
+                && core >= u32::from(cores)
+            {
+                out.push(invalid(
+                    "realized",
+                    &n.name,
+                    format!("it is placed on core {core}, but the image has {cores}"),
+                ));
+            }
+        }
+        out
     }
 }
 
@@ -234,14 +441,75 @@ impl Ir {
         }
     }
 
-    /// Every built level's validator findings, in level order.
+    /// Every built level's validator findings, in level order, then the
+    /// invariants between levels:
+    ///
+    /// - each ranked or budgeted callback has a timing record in M1;
+    /// - each dispatch level is realized, at its own priority.
     pub fn validate(&self) -> Vec<Finding> {
         let mut out = self.tir.validate();
         if let Some(d) = &self.dir {
             out.extend(d.validate());
+            // The whole of M1: ranks and budgets cover every callback S1
+            // names, while `callback_records` is the subset the schedule
+            // reads (a `once` or `aperiodic` callback is ranked too).
+            let timed: BTreeSet<&str> = self
+                .tir
+                .m1
+                .callbacks
+                .iter()
+                .map(|r| r.callback.as_str())
+                .collect();
+            let named = d
+                .callback_ranks
+                .iter()
+                .map(|r| (r.callback.as_str(), "ranked"))
+                .chain(
+                    d.budget_requests
+                        .iter()
+                        .map(|b| (b.callback.as_str(), "budgeted")),
+                );
+            for (callback, how) in named {
+                if !timed.contains(callback) {
+                    out.push(invalid(
+                        "dispatch",
+                        callback,
+                        format!("the callback is {how} but has no timing record"),
+                    ));
+                }
+            }
         }
         if let Some(r) = &self.rir {
             out.extend(r.validate());
+            if let Some(d) = &self.dir {
+                let realized: BTreeMap<(Option<u32>, usize), i64> = r
+                    .realization
+                    .levels
+                    .iter()
+                    .map(|l| ((l.core, l.level), l.priority))
+                    .collect();
+                for plan in &d.levels {
+                    for l in &plan.levels {
+                        let at = level_name(plan.core, l.index);
+                        match realized.get(&(plan.core, l.index)) {
+                            None => out.push(invalid(
+                                "realized",
+                                &at,
+                                "the dispatch level has no realization".to_string(),
+                            )),
+                            Some(&p) if p != l.priority => out.push(invalid(
+                                "realized",
+                                &at,
+                                format!(
+                                    "the dispatch level asks priority {} but is realized at {p}",
+                                    l.priority
+                                ),
+                            )),
+                            Some(_) => {}
+                        }
+                    }
+                }
+            }
         }
         out
     }
@@ -250,6 +518,329 @@ impl Ir {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nros_orchestration_ir::{
+        budget_request::CallbackBudget,
+        callback_rank::{CallbackRank, RankSource},
+        callback_record::{CallbackKind, CallbackRecord, ReleaseKind, ReleaseSource, Rule},
+        evidence::Evidence,
+        levels::{Level as Band, LevelMember, LevelMethod, LevelPlan},
+        realization::LevelRealization,
+        rtos_realizer::{DimRealization, RealizedNode},
+    };
+
+    fn record(callback: &str, exec_us: Option<u64>) -> CallbackRecord {
+        CallbackRecord {
+            callback: callback.to_string(),
+            node: "/n".to_string(),
+            kind: CallbackKind::Timer,
+            rule: Rule::S1R1,
+            release_rule: None,
+            release: ReleaseKind::Periodic,
+            source: ReleaseSource::TimerRate,
+            reason: None,
+            period_us: Some(10_000),
+            jitter_us: None,
+            deadline_us: Some(10_000),
+            deadline_stated: false,
+            miss: None,
+            exec_us,
+            exec_evidence: exec_us.map(|_| Evidence::Declared),
+            budget_us: None,
+            budget_period_us: None,
+            inherited_from: Vec::new(),
+        }
+    }
+
+    fn tir(records: Vec<CallbackRecord>) -> Tir {
+        Tir::new(
+            M1 {
+                callbacks: records.clone(),
+                carries: Default::default(),
+            },
+            records,
+        )
+    }
+
+    fn member(node: &str, rank: u8) -> LevelMember {
+        LevelMember {
+            node: node.to_string(),
+            rank,
+            priority: 5,
+            sched_task: None,
+        }
+    }
+
+    fn band(index: usize, priority: i64, threshold: u8, members: Vec<LevelMember>) -> Band {
+        Band {
+            index,
+            priority,
+            threshold,
+            members,
+            sched_tasks: Vec::new(),
+            best_effort: Vec::new(),
+        }
+    }
+
+    fn plan(levels: Vec<Band>) -> LevelPlan {
+        LevelPlan {
+            core: None,
+            max_levels: 8,
+            cap_source: "test",
+            method: LevelMethod::PerRank,
+            levels,
+            degradations: Vec::new(),
+        }
+    }
+
+    fn rank(callback: &str) -> CallbackRank {
+        CallbackRank {
+            callback: callback.to_string(),
+            node: "/n".to_string(),
+            urgency: 0,
+            source: RankSource::Path,
+        }
+    }
+
+    fn realized_at(level: usize, priority: i64) -> LevelRealization {
+        LevelRealization {
+            core: None,
+            level,
+            priority,
+            outcomes: Default::default(),
+        }
+    }
+
+    fn node(core: Option<u32>, budget_us: Option<u64>) -> RealizedNode {
+        RealizedNode {
+            name: "/n".to_string(),
+            priority: 5,
+            sched_class: "fifo",
+            period_us: Some(10_000),
+            deadline_us: Some(10_000),
+            budget_us,
+            core,
+            deadline_real: DimRealization::Native,
+            budget_real: DimRealization::Native,
+            placement_real: DimRealization::Native,
+        }
+    }
+
+    /// One consistent image: a callback, its rank, one level holding its
+    /// node, realized at the level's priority.
+    fn consistent() -> Ir {
+        let mut rir = Rir::default();
+        rir.realization.levels = vec![realized_at(0, 5)];
+        rir.realized = vec![node(None, Some(1_000))];
+        Ir::new(
+            false,
+            tir(vec![record("/n/tick", Some(500))]),
+            Some(Dir::new(
+                vec![plan(vec![band(0, 5, 0, vec![member("/n", 0)])])],
+                vec![rank("/n/tick")],
+                vec![CallbackBudget {
+                    callback: "/n/tick".to_string(),
+                    request: BudgetRequest::Reserve {
+                        q_us: 1_000,
+                        p_us: 10_000,
+                    },
+                }],
+            )),
+            Some(rir),
+        )
+    }
+
+    /// The messages of `ir`'s findings, each checked to be the validator's.
+    fn found(ir: &Ir) -> Vec<String> {
+        ir.validate()
+            .into_iter()
+            .inspect(|f| assert_eq!(f.diag, Diag::RtLevelInvalid))
+            .map(|f| format!("{}: {}", f.subject, f.message))
+            .collect()
+    }
+
+    fn one(ir: &Ir, needle: &str) {
+        let f = found(ir);
+        assert!(
+            f.len() == 1 && f[0].contains(needle),
+            "expected one finding naming `{needle}`, got {f:#?}"
+        );
+    }
+
+    #[test]
+    fn a_consistent_image_has_no_finding() {
+        assert_eq!(found(&consistent()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_callback_recorded_twice_has_two_releases() {
+        let mut ir = consistent();
+        ir.tir.callback_records.push(record("/n/tick", Some(500)));
+        one(&ir, "two records");
+    }
+
+    #[test]
+    fn a_zero_execution_time_is_refused_and_an_absent_one_is_not() {
+        let mut ir = consistent();
+        ir.tir.callback_records[0] = record("/n/tick", Some(0));
+        one(&ir, "zero");
+        ir.tir.callback_records[0] = record("/n/tick", None);
+        assert_eq!(found(&ir), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_execution_time_without_its_evidence_is_refused() {
+        let mut ir = consistent();
+        ir.tir.callback_records[0].exec_evidence = None;
+        one(&ir, "evidence is absent");
+    }
+
+    #[test]
+    fn a_carried_topic_of_no_callback_is_refused() {
+        let mut ir = consistent();
+        ir.tir
+            .m1
+            .carries
+            .insert(("/n/ghost".to_string(), "/t".to_string()));
+        one(&ir, "/n/ghost");
+    }
+
+    #[test]
+    fn a_level_threshold_is_its_most_urgent_rank() {
+        let mut ir = consistent();
+        ir.dir.as_mut().unwrap().levels[0].levels[0].threshold = 3;
+        one(&ir, "threshold is 3");
+    }
+
+    #[test]
+    fn a_level_index_is_its_place() {
+        let mut ir = consistent();
+        ir.dir.as_mut().unwrap().levels[0].levels[0].index = 1;
+        // Index 1 also has no realization at that index, which is the
+        // cross-level check reporting the same fault from below.
+        let f = found(&ir);
+        assert!(f.iter().any(|m| m.contains("has index 1")), "{f:#?}");
+    }
+
+    #[test]
+    fn members_are_most_urgent_first() {
+        let mut ir = consistent();
+        let l = &mut ir.dir.as_mut().unwrap().levels[0].levels[0];
+        l.members = vec![member("/a", 1), member("/b", 0)];
+        l.threshold = 0;
+        one(&ir, "not most urgent first");
+    }
+
+    #[test]
+    fn a_node_in_two_levels_splits_its_group() {
+        let mut ir = consistent();
+        let d = ir.dir.as_mut().unwrap();
+        d.levels[0]
+            .levels
+            .push(band(1, 4, 1, vec![member("/n", 1)]));
+        ir.rir
+            .as_mut()
+            .unwrap()
+            .realization
+            .levels
+            .push(realized_at(1, 4));
+        one(&ir, "split");
+    }
+
+    #[test]
+    fn a_callback_ranked_twice_is_refused() {
+        let mut ir = consistent();
+        ir.dir
+            .as_mut()
+            .unwrap()
+            .callback_ranks
+            .push(rank("/n/tick"));
+        one(&ir, "two ranks");
+    }
+
+    #[test]
+    fn a_reservation_is_positive_and_within_its_period() {
+        for (q_us, p_us) in [(0, 10_000), (20_000, 10_000)] {
+            let mut ir = consistent();
+            ir.dir.as_mut().unwrap().budget_requests[0].request =
+                BudgetRequest::Reserve { q_us, p_us };
+            one(&ir, "reservation");
+        }
+        let mut ir = consistent();
+        ir.dir.as_mut().unwrap().budget_requests[0].request = BudgetRequest::Enforce { c_us: 0 };
+        one(&ir, "enforced budget is zero");
+    }
+
+    #[test]
+    fn a_ranked_callback_needs_a_timing_record() {
+        let mut ir = consistent();
+        ir.dir
+            .as_mut()
+            .unwrap()
+            .callback_ranks
+            .push(rank("/n/ghost"));
+        one(&ir, "ranked but has no timing record");
+    }
+
+    /// A callback the schedule does not read (a `once` path's) is still in
+    /// M1, and may be ranked and budgeted: that is no inconsistency.
+    #[test]
+    fn a_ranked_callback_outside_the_schedules_records_is_still_timed() {
+        let mut ir = consistent();
+        let mut once = record("/n/once", None);
+        once.rule = Rule::S1R9;
+        ir.tir.m1.callbacks.push(once);
+        ir.dir
+            .as_mut()
+            .unwrap()
+            .callback_ranks
+            .push(rank("/n/once"));
+        assert_eq!(found(&ir), Vec::<String>::new());
+    }
+
+    #[test]
+    fn every_dispatch_level_is_realized_at_its_priority() {
+        let mut ir = consistent();
+        ir.rir.as_mut().unwrap().realization.levels[0].priority = 9;
+        one(&ir, "realized at 9");
+        ir.rir.as_mut().unwrap().realization.levels.clear();
+        one(&ir, "no realization");
+    }
+
+    #[test]
+    fn a_level_is_realized_once() {
+        let mut ir = consistent();
+        ir.rir
+            .as_mut()
+            .unwrap()
+            .realization
+            .levels
+            .push(realized_at(0, 5));
+        one(&ir, "realized twice");
+    }
+
+    #[test]
+    fn a_realized_node_has_a_positive_budget_on_a_core_the_image_has() {
+        let mut ir = consistent();
+        ir.rir.as_mut().unwrap().realized[0] = node(None, Some(0));
+        one(&ir, "budget is zero");
+        let r = ir.rir.as_mut().unwrap();
+        r.realized[0] = node(Some(2), None);
+        r.cores.n_cores = Some(2);
+        one(&ir, "core 2");
+    }
+
+    #[test]
+    fn a_level_not_built_is_not_validated() {
+        let mut ir = consistent();
+        ir.dir
+            .as_mut()
+            .unwrap()
+            .callback_ranks
+            .push(rank("/n/tick"));
+        ir.dir = None;
+        ir.rir = None;
+        assert_eq!(found(&ir), Vec::<String>::new());
+    }
 
     #[test]
     fn a_level_not_built_is_reported_as_such() {

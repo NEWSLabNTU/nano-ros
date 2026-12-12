@@ -274,6 +274,21 @@ diagnostics! {
         lint: ("rt-headroom", Warn),
     }
 
+    // #6327, RFC-0151 D2: each level's validator.
+    /// The real-time compiler built a level of its schedule whose facts
+    /// contradict each other: a callback recorded twice, a zero execution
+    /// time, a level whose threshold is not its most urgent member's rank, a
+    /// node in two levels. The system was not wrong; the compiler was. It is
+    /// checked in debug builds and tests always, and in a release build when
+    /// asked for.
+    0031 RtLevelInvalid {
+        title: "the real-time compiler built an inconsistent schedule level (a compiler bug)",
+        surfaces: [Cli, BuildScript],
+        remedy: "report it to nano-ros with the image's `system.toml`, its launch file and \
+                 contracts, and the full message; the fact it names is the one the compiler \
+                 got wrong",
+    }
+
     // #6311, RFC-0150 S8.R5r: the realized FTTI pass at L4.
     /// A hazard's fault-tolerant time interval is not kept by the latencies
     /// the image realizes: with every term bounded, detection plus reaction

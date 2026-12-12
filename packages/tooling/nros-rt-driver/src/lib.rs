@@ -54,6 +54,11 @@ pub struct Options {
     /// safety profile and the defaults; it cannot lower a `forbid` or a hard
     /// error.
     pub lints: Vec<(String, Level)>,
+    /// Run each level's validator in a release build too. A debug build and
+    /// every test run them always; a release build only when asked, so a
+    /// compiler bug the validator would catch cannot stop a build that did
+    /// not ask.
+    pub validate_levels: bool,
 }
 
 /// Check a `system.toml`'s `[lints]` table (`origin` names the file): every
@@ -280,7 +285,11 @@ pub fn compile(inputs: &Inputs<'_>, target: &Target<'_>, opts: &Options) -> Comp
     );
     // A validator's finding is a bug in the compiler; it is reported in the
     // same stream, before the passes that read the level.
-    let mut findings = ir.validate();
+    let mut findings = if opts.validate_levels || cfg!(debug_assertions) {
+        ir.validate()
+    } else {
+        Vec::new()
+    };
     // The registry is fixed at build time and `the_registry_is_well_formed`
     // orders it, so an order error cannot reach a user's build.
     let (results, pass_findings) = nros_rt_passes::run(nros_rt_passes::registry(), &ir)
