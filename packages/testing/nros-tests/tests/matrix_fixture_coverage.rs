@@ -960,7 +960,15 @@ fn every_test_binary_is_a_consumer_an_interop_test_or_classified() {
 
 /// The test targets a recipe body hands `_nextest-platform` (its first
 /// argument, a space-separated list, quoted or bare).
-fn nextest_platform_targets(body: &str) -> Vec<String> {
+///
+/// Issue 2997 made most of those lists DERIVED: the recipe assigns
+/// `bins="$(bash scripts/test/module-consumers.sh <module>)"` and passes
+/// `"$bins …"`. A `$var` token is therefore EVALUATED the way the recipe
+/// evaluates it, by running the same command, so the recipe's selection has
+/// one source of truth and this rule still reads what the job will select. A
+/// `$var` with no such assignment in the body is an error, never an empty
+/// expansion: an unread selection must not pass as "names no board".
+fn nextest_platform_targets(body: &str, root: &std::path::Path) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     for line in body.lines() {
         let line = line.split('#').next().unwrap_or("");
@@ -970,12 +978,60 @@ fn nextest_platform_targets(body: &str) -> Vec<String> {
         let rest = rest.trim_start();
         let arg = if let Some(q) = rest.strip_prefix('\'') {
             q.split('\'').next().unwrap_or("")
+        } else if let Some(q) = rest.strip_prefix('"') {
+            q.split('"').next().unwrap_or("")
         } else {
             rest.split_whitespace().next().unwrap_or("")
         };
-        out.extend(arg.split_whitespace().map(str::to_string));
+        for tok in arg.split_whitespace() {
+            match tok.strip_prefix('$') {
+                Some(var) => out.extend(recipe_var_targets(body, var, root)?),
+                None => out.push(tok.to_string()),
+            }
+        }
     }
-    out
+    Ok(out)
+}
+
+/// Evaluates `<var>="$(bash scripts/test/module-consumers.sh <module>)"`, the
+/// one computed-selection shape a `test` recipe uses, by running that script.
+fn recipe_var_targets(
+    body: &str,
+    var: &str,
+    root: &std::path::Path,
+) -> Result<Vec<String>, String> {
+    let var = var.trim_matches(|c| c == '{' || c == '}');
+    let prefix = format!("{var}=\"$(bash scripts/test/module-consumers.sh ");
+    let module = body
+        .lines()
+        .find_map(|l| {
+            let at = l.find(&prefix)?;
+            let tail = &l[at + prefix.len()..];
+            Some(tail.split(')').next().unwrap_or("").trim().to_string())
+        })
+        .filter(|m| !m.is_empty() && !m.contains(char::is_whitespace))
+        .ok_or_else(|| {
+            format!(
+                "`${var}` is passed to `_nextest-platform` but the recipe assigns it from no \
+                 `scripts/test/module-consumers.sh <module>` call this rule can evaluate"
+            )
+        })?;
+    let o = std::process::Command::new("bash")
+        .arg(root.join("scripts/test/module-consumers.sh"))
+        .arg(&module)
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("module-consumers.sh {module}: {e}"))?;
+    if !o.status.success() {
+        return Err(format!(
+            "module-consumers.sh {module} failed: {}",
+            String::from_utf8_lossy(&o.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&o.stdout)
+        .split_whitespace()
+        .map(str::to_string)
+        .collect())
 }
 
 #[test]
@@ -987,6 +1043,13 @@ fn every_board_job_selects_a_test_of_its_board() {
         if !nros_tests::matrix::platform_is_built(p) {
             continue;
         }
+        // A board with no Runtime cell has nothing its job could select (Fvp:
+        // BuildOnly examples plus one Gated cell, run by its own verb), and
+        // `scripts/ci/nightly-boards.py` gives it no nightly job. The property
+        // is read from `CELLS`, never named here.
+        if !nros_tests::matrix::runtime_cells().any(|c| c.platform == p) {
+            continue;
+        }
         let m = p.just_module();
         let file = root.join("just").join(format!("{m}.just"));
         if !file.is_file() {
@@ -996,7 +1059,13 @@ fn every_board_job_selects_a_test_of_its_board() {
         let Some((_, body)) = recipes.get("test") else {
             continue;
         };
-        let targets = nextest_platform_targets(body);
+        let targets = match nextest_platform_targets(body, &root) {
+            Ok(t) => t,
+            Err(e) => {
+                problems.push(format!("{p:?}: `just {m} test`: {e}"));
+                continue;
+            }
+        };
         if targets.is_empty() {
             // A module whose `test` verb reaches its cells another way (the
             // `linux` lane's `test-all`, Zephyr's west lane) is not this rule's.
