@@ -1,0 +1,1 @@
+The zenoh stress bench can set one long callback on the echo side (`BUSY_ONCE_US`, at echo `BUSY_AT`) and a ping reply timeout (`REPLY_TIMEOUT_MS`). Ping now reports the last echo it received, which shows whether the session survived the long callback; pong counts failed publishes instead of panicking on them.
