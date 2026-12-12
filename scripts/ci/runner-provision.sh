@@ -154,6 +154,10 @@ _plan_for_label() {
             # Nothing to install: a ROLE (issue 2663). What the heavy jobs
             # need is provisioned by the labels runner-doctor requires beside it.
             ;;
+        nros-disk-tier1)
+            # Nothing to install: a ROLE (#6177), granted after measuring the
+            # host's free disk. No verb can make a filesystem bigger.
+            ;;
         nros-host-*)
             # Nothing to install: a ROUTING label naming this machine
             # (issue 2663). runner-doctor checks it against NROS_RUNNER_HOST.
