@@ -106,6 +106,37 @@ impl CargoStackFloor {
     pub fn map(&self) -> PathBuf {
         self.dir.join("image.map")
     }
+
+    /// The report, through the one path rule every reader uses.
+    pub fn report(&self) -> PathBuf {
+        crate::cmd::new_workspace::stack_floor_report_path(&self.dir, &self.key)
+    }
+}
+
+/// The files the cargo road wrote straight into `<target dir>/nros-stack-floor`
+/// before #6524 made the directory per image. Left there, a report reader that
+/// walks for `report.json` would still judge one of them.
+const RETIRED_SHARED_FILES: &[&str] = &["image.map", "report.json", "cargo-messages.json"];
+
+/// Remove [`RETIRED_SHARED_FILES`] from the shared `nros-stack-floor` directory
+/// above `dir`, if `dir` is a per-image directory under one.
+fn retire_shared_files(dir: &Path) -> Result<()> {
+    let Some(shared) = dir
+        .ancestors()
+        .find(|a| a.file_name() == Some("nros-stack-floor".as_ref()))
+    else {
+        return Ok(());
+    };
+    if shared == dir {
+        return Ok(());
+    }
+    for f in RETIRED_SHARED_FILES {
+        let p = shared.join(f);
+        if p.is_file() {
+            std::fs::remove_file(&p).wrap_err_with(|| format!("removing {}", p.display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// The cargo environment variable for a profile's `strip`, from the profile's
@@ -496,6 +527,7 @@ pub fn prepare(step: &StackFloorStep) -> Result<()> {
     if let StackFloorStep::Check(c) | StackFloorStep::Measured(c) = step {
         std::fs::create_dir_all(&c.dir)
             .wrap_err_with(|| format!("creating {}", c.dir.display()))?;
+        retire_shared_files(&c.dir)?;
     }
     Ok(())
 }
@@ -587,7 +619,7 @@ pub fn walker_args(c: &CargoStackFloor, cargo_json: &Path) -> Vec<OsString> {
     put("--stated-by-build", cargo_json.into());
     put("--link-map", c.map().into());
     put("--cfi-elf", c.exe.clone().into());
-    put("--report", c.dir.join("report.json").into());
+    put("--report", c.report().into());
     put("--llc-cache", c.dir.join("llc").into());
     a.push("--sysroot".into());
     a.push("--intermediates-from-build".into());
@@ -639,7 +671,7 @@ pub fn measured_args(c: &CargoStackFloor, cargo_json: &Path) -> Vec<OsString> {
         ("--target", c.triple.clone().into()),
         ("--image", c.key.clone().into()),
         ("--stated-by-build", cargo_json.into()),
-        ("--report", c.dir.join("report.json").into()),
+        ("--report", c.report().into()),
     ] {
         a.push(k.into());
         a.push(v);
@@ -678,7 +710,6 @@ pub fn invalidate_link(cargo_messages: &str, exe: &Path) -> Result<Vec<PathBuf>>
                 .is_some_and(|x| exe.canonicalize().ok() == Some(x))
     };
     let mut target = None;
-    let mut deps_dirs: Vec<PathBuf> = Vec::new();
     for line in cargo_messages.lines() {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
@@ -691,17 +722,8 @@ pub fn invalidate_link(cargo_messages: &str, exe: &Path) -> Result<Vec<PathBuf>>
                 target = v["target"]["name"].as_str().map(str::to_string);
             }
         }
-        for f in v["filenames"].as_array().into_iter().flatten() {
-            let Some(f) = f.as_str().map(Path::new) else {
-                continue;
-            };
-            if let Some(d) = f.parent().filter(|d| d.ends_with("deps")) {
-                if !deps_dirs.iter().any(|x| x == d) {
-                    deps_dirs.push(d.to_path_buf());
-                }
-            }
-        }
     }
+    let deps_dirs = deps_dirs(cargo_messages);
     let Some(target) = target else {
         eyre::bail!(
             "cargo's messages name no executable at {}; cannot find the unit to relink",
@@ -741,6 +763,107 @@ pub fn invalidate_link(cargo_messages: &str, exe: &Path) -> Result<Vec<PathBuf>>
     Ok(gone)
 }
 
+/// Every `deps/` directory an artifact in cargo's messages was written to:
+/// where the build dir keeps its units, which only cargo's own messages say.
+fn deps_dirs(cargo_messages: &str) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for line in cargo_messages.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if v["reason"] != "compiler-artifact" {
+            continue;
+        }
+        for f in v["filenames"].as_array().into_iter().flatten() {
+            let Some(d) = f
+                .as_str()
+                .map(Path::new)
+                .and_then(Path::parent)
+                .filter(|d| d.ends_with("deps"))
+            else {
+                continue;
+            };
+            if !dirs.iter().any(|x| x == d) {
+                dirs.push(d.to_path_buf());
+            }
+        }
+    }
+    dirs
+}
+
+/// #6524 -- the name of the unit whose link produced `exe`: the file in a
+/// `deps/` dir that IS the executable (cargo uplifts it by hard link, else by
+/// copy), `<crate>-<metadata hash>`. Every Rust object that link took from its
+/// own crate is `deps/<that name>.<cgu>.rcgu.o`, so a map naming one was
+/// written by this executable's link.
+fn linked_unit(exe: &Path, deps_dirs: &[PathBuf]) -> Option<String> {
+    let bin = exe.file_name()?.to_str()?;
+    let prefix = format!("{}-", bin.replace('-', "_"));
+    let meta = std::fs::metadata(exe).ok()?;
+    let mut copies: Vec<PathBuf> = Vec::new();
+    for d in deps_dirs {
+        let Ok(rd) = std::fs::read_dir(d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let name = e.file_name();
+            let Some(name) = name.to_str() else { continue };
+            // `<crate>-<hash>` with no extension: the linked executable.
+            if !name.starts_with(&prefix) || name[prefix.len()..].contains('.') {
+                continue;
+            }
+            let Ok(m) = e.metadata() else { continue };
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if m.ino() == meta.ino() && m.dev() == meta.dev() {
+                    return Some(name.to_string());
+                }
+            }
+            if m.len() == meta.len() {
+                copies.push(e.path());
+            }
+        }
+    }
+    let bytes = std::fs::read(exe).ok()?;
+    copies
+        .into_iter()
+        .find(|c| std::fs::read(c).ok().as_deref() == Some(bytes.as_slice()))
+        .and_then(|c| c.file_name()?.to_str().map(str::to_string))
+}
+
+/// Whether the map at `map` was written by the link that produced `exe`, or
+/// why not. A map another image's link wrote, or one left from a link of a
+/// different unit, is refused rather than walked (#6524: an image cargo did
+/// not relink walked its neighbour's map and failed with a message about
+/// inputs, not about whose map it was).
+fn map_is_this_links(map: &Path, exe: &Path, cargo_messages: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(map).map_err(|_| format!("{} is missing", map.display()))?;
+    let dirs = deps_dirs(cargo_messages);
+    let unit = linked_unit(exe, &dirs).ok_or_else(|| {
+        format!(
+            "no file in the build's deps dir(s) is {}, so which link wrote {} cannot be told",
+            exe.display(),
+            map.display()
+        )
+    })?;
+    let own = format!("{unit}.");
+    let names_own = text.lines().any(|l| {
+        l.split(|c: char| c.is_whitespace() || c == '(' || c == ':')
+            .filter_map(|tok| Path::new(tok).file_name()?.to_str())
+            .any(|f| f.starts_with(&own) && f.ends_with(".rcgu.o"))
+    });
+    if names_own {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} was not written by the link of {} (it names no object of unit `{unit}`)",
+            map.display(),
+            exe.display()
+        ))
+    }
+}
+
 /// After cargo: walk the image and check the stack its board stated.
 pub fn check(qualified: &str, step: &StackFloorStep) -> Result<()> {
     let c = match step {
@@ -752,26 +875,25 @@ pub fn check(qualified: &str, step: &StackFloorStep) -> Result<()> {
         StackFloorStep::Check(c) => c,
     };
     let mut cargo_json = cargo_messages(c)?;
-    if !c.map().exists() {
+    let read =
+        |p: &Path| std::fs::read_to_string(p).wrap_err_with(|| format!("reading {}", p.display()));
+    if let Err(why) = map_is_this_links(&c.map(), &c.exe, &read(&cargo_json)?) {
         // #5285 -- the map is written only by a LINK. Since issue 2840 the
         // linked unit lives in the shared class dir, so a leaf recreated over
         // a fresh unit is only uplifted, and its map is never rewritten.
+        // #6524 -- and a map some other link wrote is never this image's.
         // Invalidate that one unit's fingerprint and ask cargo again, once.
-        let text = std::fs::read_to_string(&cargo_json)
-            .wrap_err_with(|| format!("reading {}", cargo_json.display()))?;
-        let gone = invalidate_link(&text, &c.exe)?;
+        let gone = invalidate_link(&read(&cargo_json)?, &c.exe)?;
         eprintln!(
-            "nros build: `{qualified}`: {} is missing, so the image was not linked by this \
-             build (a fresh unit, only uplifted); relinking it ({} fingerprint(s) removed)",
-            c.map().display(),
+            "nros build: `{qualified}`: {why}, so this image's link did not write it; \
+             relinking it ({} fingerprint(s) removed)",
             gone.len()
         );
         cargo_json = cargo_messages(c)?;
-        if !c.map().exists() {
+        if let Err(why) = map_is_this_links(&c.map(), &c.exe, &read(&cargo_json)?) {
             eyre::bail!(
-                "`{qualified}`: {} is still missing after relinking {} (fingerprint(s): {}); \
-                 the link did not write its map",
-                c.map().display(),
+                "`{qualified}`: after relinking {} (fingerprint(s): {}), {why}; \
+                 the walk will not read a map its own link did not write",
                 c.exe.display(),
                 gone.iter()
                     .map(|g| g.display().to_string())
@@ -843,6 +965,117 @@ mod tests {
         // error, never a silent no-op that leaves the map missing.
         assert!(invalidate_link(&msgs, &t.path().join("other")).is_err());
         assert!(invalidate_link(&msgs, &exe).is_err(), "already removed");
+    }
+
+    /// #6524 -- two images linked into ONE target dir (the an536 talker and
+    /// listener rows). Each walk gets its own directory, so the listener's
+    /// link no longer overwrites the talker's map; and when the talker is
+    /// rebuilt without a relink, its walk reads its own map. A map another
+    /// link wrote (the old shared `image.map`) is refused, never walked.
+    #[test]
+    fn two_images_in_one_target_dir_each_walk_their_own_links_map() {
+        let t = tempfile::tempdir().unwrap();
+        let target = t.path().join("target");
+        let triple = "thumbv8r-none-eabihf";
+        let deps = t
+            .path()
+            .join("class/build")
+            .join(triple)
+            .join("release/deps");
+        std::fs::create_dir_all(&deps).unwrap();
+        let profile = target.join(triple).join("release");
+        std::fs::create_dir_all(&profile).unwrap();
+        let mut msgs = Vec::new();
+        let mut dirs = Vec::new();
+        // Link both: each writes its executable, uplifted by hard link, and
+        // its map, naming its own crate's objects.
+        for (bin, hash, body) in [("talker", "1111", "T"), ("listener", "2222", "L")] {
+            let unit = deps.join(format!("{bin}-{hash}"));
+            std::fs::write(&unit, body).unwrap();
+            let exe = profile.join(bin);
+            std::fs::hard_link(&unit, &exe).unwrap();
+            let out = BuildOutput::Cargo {
+                target_dir: target.clone(),
+                triple: Some(triple.into()),
+                profile_dir: "release".into(),
+                bin: Some(bin.into()),
+            };
+            let dir = out.stack_floor_dir().unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("image.map"),
+                format!(
+                    " .text  0x10 0x4 {}/{bin}-{hash}.{bin}.abc-cgu.0.rcgu.o\n\
+                     0x20 0x20 4 /lib/libcore.rlib(core-x.o):(.text)\n",
+                    deps.display()
+                ),
+            )
+            .unwrap();
+            msgs.push(serde_json::json!({"reason": "compiler-artifact",
+                "target": {"name": "nros"}, "executable": null,
+                "filenames": [deps.join("libnros-ccc.rlib")]}));
+            msgs.push(serde_json::json!({"reason": "compiler-artifact",
+                "target": {"name": bin}, "executable": exe, "filenames": [exe]}));
+            dirs.push((exe, dir));
+        }
+        let msgs = msgs
+            .iter()
+            .map(|v| v.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let [(talker, t_dir), (listener, l_dir)] = &dirs[..] else {
+            unreachable!()
+        };
+        assert_ne!(t_dir, l_dir, "one directory per image");
+        // Rebuild the talker with no relink: nothing rewrote its map, and the
+        // listener's link wrote only into its own directory.
+        assert_eq!(
+            map_is_this_links(&t_dir.join("image.map"), talker, &msgs),
+            Ok(())
+        );
+        assert_eq!(
+            map_is_this_links(&l_dir.join("image.map"), listener, &msgs),
+            Ok(())
+        );
+        // The pre-#6524 layout: the listener's map where the talker reads.
+        let e = map_is_this_links(&l_dir.join("image.map"), talker, &msgs).unwrap_err();
+        assert!(e.contains("not written by the link of"), "{e}");
+        assert!(e.contains("talker-1111"), "{e}");
+        // No map at all is refused too, which is what relinks it.
+        let e = map_is_this_links(&t_dir.join("nope.map"), talker, &msgs).unwrap_err();
+        assert!(e.contains("is missing"), "{e}");
+        // An executable uplifted by COPY is still found, by its bytes.
+        std::fs::remove_file(talker).unwrap();
+        std::fs::write(talker, "T").unwrap();
+        assert_eq!(
+            linked_unit(talker, &deps_dirs(&msgs)).as_deref(),
+            Some("talker-1111")
+        );
+    }
+
+    /// #6524 -- the files the cargo road used to write straight into the
+    /// shared `nros-stack-floor` go when an image prepares its own directory,
+    /// so no reader judges a report left from the old layout.
+    #[test]
+    fn preparing_a_per_image_dir_retires_the_shared_files() {
+        let t = tempfile::tempdir().unwrap();
+        let shared = t.path().join("target/nros-stack-floor");
+        let dir = shared.join("thumbv7m-none-eabi/release/talker");
+        std::fs::create_dir_all(&shared).unwrap();
+        for f in RETIRED_SHARED_FILES {
+            std::fs::write(shared.join(f), "old").unwrap();
+        }
+        std::fs::write(shared.join("keep.txt"), "x").unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        retire_shared_files(&dir).unwrap();
+        for f in RETIRED_SHARED_FILES {
+            assert!(!shared.join(f).exists(), "{f} retired");
+        }
+        assert!(shared.join("keep.txt").exists());
+        // A directory that IS the shared one (no per-image level) is left.
+        std::fs::write(shared.join("image.map"), "x").unwrap();
+        retire_shared_files(&shared).unwrap();
+        assert!(shared.join("image.map").exists());
     }
 
     #[test]

@@ -117,14 +117,32 @@ impl BuildOutput {
     /// one rule per road, read by every report reader through
     /// [`crate::cmd::new_workspace::stack_floor_report_path`]. The cmake and
     /// west roads write `<build>/nros/stack-floor` (one configure, one
-    /// `CMAKE_BINARY_DIR`); the cargo road writes `<target dir>/nros-stack-floor`.
-    /// `None` for a west build whose dir could not be read back.
+    /// `CMAKE_BINARY_DIR`); the cargo road writes
+    /// `<target dir>/nros-stack-floor/<triple|host>/<profile>/<bin>`, one per
+    /// linked executable, since several images may share one target dir and
+    /// each link writes its own map (#6524). `None` for a west build whose dir
+    /// could not be read back, and for a cargo build that links no single bin.
     #[must_use]
     pub fn stack_floor_dir(&self) -> Option<PathBuf> {
         // Issue 2795: a reader that globbed for `report.json` found a report
         // at the wrong path as readily as one at the right path.
         match self {
-            BuildOutput::Cargo { target_dir, .. } => Some(target_dir.join("nros-stack-floor")),
+            // #6524 -- keyed like the executable's own path under the
+            // target dir: two images sharing one target dir overwrote one
+            // `image.map`, and an image cargo did not relink walked the other's.
+            BuildOutput::Cargo {
+                target_dir,
+                triple,
+                profile_dir,
+                bin: Some(bin),
+            } => Some(
+                target_dir
+                    .join("nros-stack-floor")
+                    .join(triple.as_deref().unwrap_or("host"))
+                    .join(profile_dir)
+                    .join(bin),
+            ),
+            BuildOutput::Cargo { bin: None, .. } => None,
             BuildOutput::CMake { build_dir, .. } => {
                 Some(build_dir.join("nros").join("stack-floor"))
             }

@@ -455,7 +455,7 @@ def owner(sym: str, crates: set[str]) -> str | None:
 
 
 # Where each road writes its report: cmake and west under `<build>/nros/stack-floor/`,
-# the cargo road under `<target dir>/nros-stack-floor/`.
+# the cargo road under `<target dir>/nros-stack-floor/<triple|host>/<profile>/<bin>/` (#6524).
 _REPORT_DIRS = ("/nros/stack-floor", "/nros-stack-floor")
 
 

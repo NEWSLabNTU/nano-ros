@@ -4049,7 +4049,8 @@ def report_path(report_dir: Path, key: str) -> Path:
     twin and drift lanes, the build's re-walk). `report_dir` is the road's own
     directory, which the build states (`nros run ... --dry-run --json`,
     `artifacts.stack_floor`): `<build>/nros/stack-floor` on the cmake and west
-    roads, `<target dir>/nros-stack-floor` on the cargo road. A program key's
+    roads, `<target dir>/nros-stack-floor/<triple|host>/<profile>/<bin>` on the
+    cargo road, one per image (#6524). A program key's
     report is its program's; every other key's is the directory's one report."""
     parsed = parse_image_key(key)
     if parsed and parsed[0] == "program":
