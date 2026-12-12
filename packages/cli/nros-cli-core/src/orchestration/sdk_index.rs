@@ -1746,6 +1746,27 @@ pub struct SourcePackage {
     /// road (`nros_build_paths::locate::interop_override`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interop: Option<String>,
+    /// Issue #6532 — archives the tree's OWN build would download, provided
+    /// instead by `nros setup` into the store (pinned by sha256), so the build
+    /// makes no network request. `nuttx-kernel` is the motivating one: its
+    /// `make context` fetched dtc, libmetal and open-amp from GitHub, and a
+    /// bad download of the last two stuck in the tree. The tree's build reads
+    /// them from [`crate::orchestration::sdk_store::source_archives_dir`]
+    /// (`nros locate source-archives <name>`), by each entry's `name`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub archives: Vec<SourceArchive>,
+}
+
+/// One archive a `[source.*]` tree's build reads — issue #6532.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceArchive {
+    /// The file name the tree's build asks for (`dtc.zip`).
+    pub name: String,
+    /// Where `nros setup` fetches it.
+    pub url: String,
+    /// Its sha256, verified before it is placed.
+    pub sha256: String,
 }
 
 /// One python dependency a `[source.*]` tree's own code declares — issue 1483.
@@ -1801,6 +1822,7 @@ impl Default for SourcePackage {
             python: BTreeMap::new(),
             system: Vec::new(),
             interop: None,
+            archives: Vec::new(),
         }
     }
 }

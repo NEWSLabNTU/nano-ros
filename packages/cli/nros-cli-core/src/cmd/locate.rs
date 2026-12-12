@@ -42,7 +42,9 @@ pub struct Args {
     /// where `nros configure` put an image's answer (with `--project` and
     /// `--image`), or `nuttx-cargo-config`, the cargo settings a NuttX make
     /// build with no project takes from its board (with `--target`,
-    /// `--nuttx-board`, `--target-dir` and `--out`).
+    /// `--nuttx-board`, `--target-dir` and `--out`). `source-archives
+    /// <source>` the verified directory of the archives a source's own build
+    /// reads (`[source.<source>] archives`, issue #6532).
     pub names: Vec<String>,
 
     /// Every `[source.*]` row. A row that resolves nowhere is skipped in
@@ -272,6 +274,9 @@ pub fn run(args: Args) -> Result<()> {
     }
     if args.names.first().map(String::as_str) == Some("tool") {
         return run_tool(&args, checkout.as_deref(), &sdk_root, &index);
+    }
+    if args.names.first().map(String::as_str) == Some("source-archives") {
+        return run_source_archives(&args, &index);
     }
     if args.names.first().map(String::as_str) == Some("nuttx-image-env") {
         return run_nuttx_image_env(&args, &sdk_root);
@@ -581,6 +586,42 @@ fn run_roots(args: &Args) -> Result<()> {
     }
     if failed > 0 {
         bail!("{failed} resource(s) not located");
+    }
+    Ok(())
+}
+
+/// `nros locate source-archives <source>` — issue #6532. The directory holding
+/// the archives `[source.<source>] archives` pins, every one present and
+/// matching its sha256; otherwise an error naming the missing one and
+/// `nros setup --source <source>`. A tree's build reads this instead of
+/// downloading (NuttX: `NUTTX_DL_DIR`).
+fn run_source_archives(
+    args: &Args,
+    index: &crate::orchestration::sdk_index::SdkIndex,
+) -> Result<()> {
+    use crate::orchestration::sdk_store::{source_archives_dir, source_archives_problem};
+    let [_, name] = args.names.as_slice() else {
+        bail!("usage: nros locate source-archives <source>");
+    };
+    let Some(src) = index.source.get(name) else {
+        bail!("no `[source.{name}]` in the SDK index");
+    };
+    let Some(dir) = source_archives_dir(name, src) else {
+        bail!("`[source.{name}]` declares no archives (or no ref to key them by)");
+    };
+    if let Some(problem) = source_archives_problem(&dir, src) {
+        bail!(
+            "{name}'s pinned archives are not provisioned: {problem}\n  \
+             run: nros setup --source {name}"
+        );
+    }
+    match args.format {
+        Format::Path => println!("{}", dir.display()),
+        Format::Sh => println!(
+            "NROS_LOCATE_SOURCE_ARCHIVES='{}'",
+            dir.display().to_string().replace('\'', "'\\''")
+        ),
+        Format::Cmake => println!("set(NROS_LOCATE_SOURCE_ARCHIVES \"{}\")", dir.display()),
     }
     Ok(())
 }
