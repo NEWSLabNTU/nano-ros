@@ -1626,6 +1626,10 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
     ),
     ("signal_fd_wake", NonCell::FeatureLane),
     ("sim_time_clock_e2e", NonCell::Probe("sim-time `/clock`")),
+    (
+        "stack_overflow_guard",
+        NonCell::Probe("a thread that overflows its stack is a fatal error naming the thread"),
+    ),
     ("static_memory_declared_pools", NonCell::CompileCheck),
     ("staticlib_duplicate_symbols", NonCell::CompileCheck),
     ("subnode_freestanding_link", NonCell::CompileCheck),

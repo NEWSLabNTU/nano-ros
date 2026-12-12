@@ -4,10 +4,36 @@
 
 menuconfig NROS
     bool "nros ROS 2 client library"
+    # #6484 -- a thread that overflows its stack must say so. Without a guard
+    # it dies silently and corrupts what lies below its stack: on the island,
+    # a CAN driver's TX thread overflowed on aarch64 and every receive just
+    # timed out, read as "the CAN path loses frames". The hardware guard (an
+    # MPU or MMU region below each stack, CONFIG_HW_STACK_PROTECTION) faults
+    # at the overflowing access and the fatal report names the thread. Where
+    # the arch has none (Cortex-M0+, native_sim) the stack sentinel checks a
+    # magic word at each context switch and interrupt instead: later, but
+    # still loud. `imply`, so an image or board states `=n` to opt out. Measured
+    # on fvp_baser_aemv8r (realtime-cpp, Cyclone): +35,456 B RAM.
+    imply HW_STACK_PROTECTION
+    imply STACK_SENTINEL if !ARCH_HAS_STACK_PROTECTION
+    imply THREAD_NAME
     help
       Enable nros, a lightweight ROS 2 client library for embedded systems.
       This module supports multiple RMW backends (zenoh-pico, XRCE-DDS)
       selectable via Kconfig.
+
+      Every nros image gets a stack-overflow guard: the hardware one
+      (HW_STACK_PROTECTION) where the architecture has it, else the stack
+      sentinel (STACK_SENTINEL). An overflow is a fatal error that names the
+      thread, instead of silent memory corruption. Set either to `n` to opt
+      out.
+
+      The sentinel is weaker than the hardware guard. It is one word at the
+      stack's low end, checked at context switches and interrupts, so an
+      overflow that steps over that word without writing it (a large array
+      written from its other end) is not seen, and anything is corrupted until
+      the next check. Cortex-A arm64 (qemu_cortex_a53), Cortex-M0+
+      (rpi_pico) and native_sim have only the sentinel.
 
 if NROS
 
