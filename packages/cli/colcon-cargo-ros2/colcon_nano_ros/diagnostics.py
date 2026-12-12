@@ -36,6 +36,7 @@ CODES = {
     "RtPremiseUnstated": ("NROS-0027", "a response-time bound rests on a fact nobody stated", "state the fact the reason names: in the board's timing profile, the RMW's descriptor, or the contract"),
     "RtEvidenceWeak": ("NROS-0029", "a response-time bound uses an execution time stated by hand", "bound the execution time the reason names in the board's WCET profile: measure it on the target with a stated margin, or name the tool that bounded it (`bound_method`)"),
     "RtHeadroomTight": ("NROS-0030", "a deadline is met with little room for error in an execution time", "bound the execution time the reason names (measure it on the target or name the tool that bounded it), shorten it, or give the callback that misses first a longer deadline or a more urgent level"),
+    "RtLevelInvalid": ("NROS-0031", "the real-time compiler built an inconsistent schedule level (a compiler bug)", "report it to nano-ros with the image's `system.toml`, its launch file and contracts, and the full message; the fact it names is the one the compiler got wrong"),
 }
 
 

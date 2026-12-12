@@ -43,6 +43,7 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0027](#NROS-0027) | a response-time bound rests on a fact nobody stated |
 | [NROS-0029](#NROS-0029) | a response-time bound uses an execution time stated by hand |
 | [NROS-0030](#NROS-0030) | a deadline is met with little room for error in an execution time |
+| [NROS-0031](#NROS-0031) | the real-time compiler built an inconsistent schedule level (a compiler bug) |
 
 <a id="NROS-0001"></a>
 
@@ -891,5 +892,43 @@ rt-headroom = "allow"   # or "deny"
 The refusal's `help` line, unless the site gives a more specific one:
 
 > bound the execution time the reason names (measure it on the target or name the tool that bounded it), shorten it, or give the callback that misses first a longer deadline or a more urgent level
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0031"></a>
+
+## NROS-0031: the real-time compiler built an inconsistent schedule level (a compiler bug)
+
+The real-time compiler lowers an image's schedule through levels: the timing
+level (each callback's release, deadline and execution time), the dispatch
+level (preemption levels, ranks and budgets) and the realized level (kernel
+priorities and cores). Each level has invariants, and a validator checks
+them after the level is built.
+
+This finding means a validator found a level that breaks one: for example,
+a callback recorded twice, an execution time of zero, a level whose
+threshold is not its most urgent member's rank, a node placed in two
+levels, or a realized level with no kernel priority. Nothing in your system
+caused it. The compiler built a level that contradicts itself, so any
+verdict drawn from that level cannot be trusted.
+
+It is never a warning: a finding drawn from an inconsistent level is not a
+finding about your system.
+
+### When it is checked
+
+The validators run in debug builds of the `nros` tool and in its tests,
+always. A release build runs them only when asked to, so a compiler bug of
+this kind cannot stop a build that did not ask.
+
+### What to do
+
+Report it to nano-ros. Include the image's `system.toml`, its launch file
+and contracts, and the whole message: the message names the level, the
+subject (a callback, a node or a level) and the fact that is inconsistent.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> report it to nano-ros with the image's `system.toml`, its launch file and contracts, and the full message; the fact it names is the one the compiler got wrong
 
 [Back to the list of codes](#diagnostic-codes)

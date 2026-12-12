@@ -58,5 +58,7 @@
 #define NROS_DIAG_RT_EVIDENCE_WEAK "NROS-0029"
 /** a deadline is met with little room for error in an execution time */
 #define NROS_DIAG_RT_HEADROOM_TIGHT "NROS-0030"
+/** the real-time compiler built an inconsistent schedule level (a compiler bug) */
+#define NROS_DIAG_RT_LEVEL_INVALID "NROS-0031"
 
 #endif /* NROS_DIAGNOSTICS_H */
