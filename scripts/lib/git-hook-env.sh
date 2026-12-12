@@ -76,6 +76,7 @@ nros_clear_inherited_git_env() {
         # Word splitting is the point: one name per line from git.
         # shellcheck disable=SC2086
         unset $vars
+        nros_git_thread_cap
         return 0
     fi
 
@@ -100,6 +101,35 @@ nros_clear_inherited_git_env() {
         GIT_INTERNAL_SUPER_PREFIX \
         GIT_SHALLOW_FILE \
         GIT_COMMON_DIR
+    nros_git_thread_cap
+    return 0
+}
+
+# #6475 -- git threads one per CPU by default (`pack-objects`, `grep` and
+# `index-pack` measured at 49, 49 and 21 threads on a 20-CPU host), and never
+# asks the gate lane's token pool, so a weight-1 gate peaked at 19 runnable
+# git threads on a 4-CPU runner. Inside a gate lane (`NROS_GATE_CPU_SHARE`,
+# exported by scripts/build/gate-lane.sh, the share `cargo.sh` honours too)
+# git's thread settings are capped at that share; outside one this is a
+# no-op. `GIT_CONFIG_COUNT` is repository-local, so the clear above drops it
+# and this re-applies it: only these thread settings, never the inherited
+# entries. Appended after any entries present, and applied once.
+nros_git_thread_cap() {
+    local share="${NROS_GATE_CPU_SHARE:-}" n i k
+    case "$share" in '' | *[!0-9]* | 0) return 0 ;; esac
+    n="${GIT_CONFIG_COUNT:-0}"
+    case "$n" in '' | *[!0-9]*) n=0 ;; esac
+    i=0
+    while [ "$i" -lt "$n" ]; do
+        eval "k=\${GIT_CONFIG_KEY_$i:-}"
+        [ "$k" = pack.threads ] && return 0
+        i=$((i + 1))
+    done
+    for k in pack.threads grep.threads index.threads; do
+        export "GIT_CONFIG_KEY_$n=$k" "GIT_CONFIG_VALUE_$n=$share"
+        n=$((n + 1))
+    done
+    export GIT_CONFIG_COUNT="$n"
     return 0
 }
 

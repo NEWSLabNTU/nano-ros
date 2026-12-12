@@ -1143,7 +1143,11 @@ workflow-setup-spelling:
 # Python gates that build a repository were outside it, and all four measured
 # DIRTY under a hook environment (issue 1229's "Not done here", 0196's shape).
 # Measured cost of the widening: 11.9 s -> 14.6 s warm, on this host.
+# #6475 -- weight 3: it runs its three probe passes concurrently (issue 2669),
+# and the pool counts what a gate runs. Measured on 118 (20 CPUs): 64 s with
+# the passes concurrent, 132 s serialized; concurrent is kept and declared.
 [private]
+[group('cpu:3')]
 hook-repo-side-effects:
     @bash scripts/check-hook-repo-side-effects.sh
 
