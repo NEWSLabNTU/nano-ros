@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros"
+kind = "block"
+from = 145
+delta = 1
+reason = "#6466: the pass's slot-claim guard clears its claim through the executor's raw pointer on drop, under the lock the pass returns holding (nros-node); LevelCore::open_level seats the level under with_runtime, the lock taken before the reference exists, before anything is leaked (nros)."
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 1
+reason = "#6466: the pass's slot-claim guard clears its claim through the executor's raw pointer on drop, under the lock the pass returns holding (nros-node); LevelCore::open_level seats the level under with_runtime, the lock taken before the reference exists, before anything is leaked (nros)."

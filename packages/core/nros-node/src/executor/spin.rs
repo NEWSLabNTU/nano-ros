@@ -2703,6 +2703,15 @@ pub struct Executor<'s> {
     /// `has_data`). A slot drops out the first spin its `has_data` is false.
     #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
     pub(crate) entity_recheck: super::slot_mask::SlotMask,
+    /// #6466 -- the slots a pass that releases the lock around its
+    /// callbacks is serving now. Another such pass over any of them is
+    /// refused: two threads on one slot set would run a mutually exclusive
+    /// group's members at once, since exclusion comes from one worker per
+    /// level, not from a check at dispatch.
+    pub(crate) pass_claimed: super::slot_mask::SlotMask,
+    /// #6466 -- the levels a level runner has seated a worker on
+    /// ([`Self::seat_level_worker`]), one bit per level.
+    level_workers_seated: u32,
     /// Issue 2060 — attributed SUBSCRIPTION slots whose `has_data` the scan
     /// asks EVERY pass, arrival or not, because a status event is polled
     /// there. Every backend that carries subscription status events polls
@@ -3177,6 +3186,8 @@ impl<'s> Executor<'s> {
             entity_attributed: super::slot_mask::SlotMask::EMPTY,
             #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
             entity_recheck: super::slot_mask::SlotMask::EMPTY,
+            pass_claimed: super::slot_mask::SlotMask::EMPTY,
+            level_workers_seated: 0,
             #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
             entity_status_polled: super::slot_mask::SlotMask::EMPTY,
             #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
@@ -5069,6 +5080,24 @@ impl<'s> Executor<'s> {
     /// registration (a level runner sets each level up in turn); until then,
     /// and on every image that never calls it, a worker's band of dispatch
     /// levels decides.
+    // #6466.
+    /// Seat a worker on `level` for a level runner: `false`, and
+    /// nothing changes, when the level already has one (or is past the
+    /// level count). One worker per level is what keeps a mutually exclusive
+    /// group's members from running at once, so a second is refused, as the
+    /// C++ level open refuses a seated level.
+    pub fn seat_level_worker(&mut self, level: u8) -> bool {
+        if usize::from(level) >= super::level_liveness::MAX_LEVELS {
+            return false;
+        }
+        let bit = 1u32 << level;
+        if self.level_workers_seated & bit != 0 {
+            return false;
+        }
+        self.level_workers_seated |= bit;
+        true
+    }
+
     pub fn set_registering_level(&mut self, level: u8) {
         self.worker.registering_level = level.min(super::scheduler::NO_OWNING_LEVEL - 1);
         // Issue 2018 -- a level's own scheduling context is set after it
@@ -13632,6 +13661,27 @@ impl<'s> Executor<'s> {
             PassMode::Owned => None,
             _ => s.exec_lock.filter(|l| l.opens_windows()),
         };
+        // #6466 -- a pass that releases the lock around its callbacks claims
+        // its slots first, under the lock, before its prelude (whose park also
+        // releases it). Another such pass over any of them is refused at once:
+        // it would dispatch from the same slots while this one's callback runs.
+        // A pass that never opens a window holds the lock throughout, so it
+        // cannot overlap one and claims nothing.
+        let _claim = if window_lock.is_some() {
+            let mask = match &mode {
+                PassMode::Band(w) => s.band_slots(w.level, w.band),
+                _ => s.band_slots(s.worker.level, s.worker.band),
+            };
+            if s.pass_claimed.intersects(mask) {
+                let mut refused = SpinOnceResult::new();
+                refused.refused = 1;
+                return refused;
+            }
+            s.pass_claimed |= mask;
+            Some(PassClaim { exec: this, mask })
+        } else {
+            None
+        };
         // phase-509 P9b item 2 -- the owned and shared passes run the
         // executor's own worker's prelude (sim time, services, jitter, the
         // park, the transport drive); a band pass runs its own clock and
@@ -19608,6 +19658,26 @@ impl Drop for ThreadHandle {
 // crossing is the same one; only the thing doing the crossing changed.
 #[cfg(feature = "alloc")]
 unsafe impl<'s> Send for Executor<'s> {}
+
+/// #6466 -- a pass's claim on its slots, released when the pass returns. The
+/// pass returns holding the executor's lock, so the release is under it.
+#[cfg(any(has_rmw, test))]
+struct PassClaim<'e> {
+    exec: *mut Executor<'e>,
+    mask: super::slot_mask::SlotMask,
+}
+
+#[cfg(any(has_rmw, test))]
+impl Drop for PassClaim<'_> {
+    fn drop(&mut self) {
+        // SAFETY: the pass that made the claim returns holding the lock, and
+        // only the field is written through the raw pointer.
+        unsafe {
+            let claimed = core::ptr::addr_of_mut!((*self.exec).pass_claimed);
+            *claimed = (*claimed).and_not(self.mask);
+        }
+    }
+}
 
 /// phase-509 P9b item 2 -- take the bits of `mask` out of the ready words and
 /// leave the rest for the workers of the other bands. One swap per word for

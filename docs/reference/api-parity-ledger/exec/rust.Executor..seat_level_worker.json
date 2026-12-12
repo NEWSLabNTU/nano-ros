@@ -1,0 +1,6 @@
+{
+  "key": "rust:Executor::seat_level_worker",
+  "bucket": "ours-only",
+  "verdict": "extension",
+  "why": "#6466 -- a level runner seats ONE worker on each preemption level of the core's one executor; a second seat is refused (false), as the C++ level open refuses a seated level (ALREADY_EXISTS). One worker per level is what keeps a mutually exclusive group's members from running at once, because the executor does not check exclusion at dispatch. rclcpp's multithreaded executor shares one wait set across threads (and can starve a group member, Teper et al. 2024); rclrs has one executor thread."
+}
