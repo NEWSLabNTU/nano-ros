@@ -56,5 +56,7 @@
 #define NROS_DIAG_RT_PREMISE_UNSTATED "NROS-0027"
 /** a response-time bound uses an execution time stated by hand */
 #define NROS_DIAG_RT_EVIDENCE_WEAK "NROS-0029"
+/** a deadline is met with little room for error in an execution time */
+#define NROS_DIAG_RT_HEADROOM_TIGHT "NROS-0030"
 
 #endif /* NROS_DIAGNOSTICS_H */

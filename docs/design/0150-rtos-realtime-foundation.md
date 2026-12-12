@@ -604,6 +604,13 @@ Written by phase-601 W6 (S4: path ranking to callback urgency; S5: preemption le
  ───────────────────────────────────────────────────────  [S7.R9]
   holds by construction iff S3.R7 holds for κ and the backend profile bounds transport loss within the requirement;
   otherwise passed to S8
+
+  every callback κ with a stated C(κ), and M the callbacks whose verdict holds (Meets, or MeetsWeaklyHard by S7.R8-wh)
+ ───────────────────────────────────────────────────────  [S7.R10]
+  C*(κ) = the largest C ≤ one hour such that, with C(κ) := C and every other C held, every member of M still holds
+  (a Meets stays a Meets; a MeetsWeaklyHard stays one, or becomes a Meets);
+  its headroom is C*(κ) − C(κ), and the member of M lost first above C*(κ) limits it;
+  a headroom below a fifth of C(κ) is reported (NROS-0030, lint `rt-headroom`, a warning)
 ```
 
 S7.R2b is the bound the executor's server enforces. A cooperative server cannot stop a callback mid-run, so a dispatch may cost more than the budget left; the server records the excess as debt and repays it from later refills before it restores any budget, and a refill credits every period that has passed. A dispatch starts only while budget remains, so over any k periods the total can exceed k·Q by at most the one callback that crossed the budget: that is the C(κ) term. κ's own bound waits out a previous job's debt (at most ⌈C(κ)/Q⌉ periods of repayment, after up to one period to the next refill) and then runs C(κ). Before the debt rule an overrun was forgiven at the next refill, and no bound of this shape held: an 80 ms callback on a 2 ms per 10 ms server ran on every release.
@@ -630,12 +637,15 @@ S7.R6 is the line between this document and rlm. rlm owns the composition of a c
 
 S7.R1 decides this per callback from those facts, and adds the pass only where one applies. The pass is work that runs before κ's job starts (every other member of the level, once), so it sits beside B(κ) in the start of the job and more urgent levels preempt it; added after the response time, it would miss that preemption. A callback behind a kernel server that waits a pass has no rule yet, and is unanalysable (S7.R5).
 
-**Totality.** Every callback with a deadline reaches exactly one of S7.R1, S7.R2, S7.R2b, S7.R3 or S7.R5, then S7.R4 if a bound was computed. Every chain reaches S7.R6 or S7.R7. Every miss and drop requirement reaches S7.R8 or S7.R9.
+S7.R10 is the sensitivity of the verdicts to each execution time (#6310), the number industrial timing tools report beside a schedule. Most execution times are `declared` (section 6.7), so a Meets says little to a reviewer until it says how close it is. C*(κ) is found by binary search over the analysis: grow C(κ) by doubling steps until some member of M is lost, then bisect. The search returns the largest such C because the bound is monotone in every C (L7.5), so the set of C that keeps M is an interval starting at C(κ). Callbacks that miss or are unanalysable are not in M, because a larger C cannot make them hold. A Meets that degrades to a MeetsWeaklyHard has lost its hard guarantee, so it counts as lost; a met miss requirement is kept as one, and it is lost when its misses in some window exceed what it tolerates, which only grow with C by L7.5. A headroom is not a verdict: it changes no outcome, refuses nothing and is reported on accepted placements only. The fifth is a reviewer's threshold, not a soundness one: a hand-stated execution time is routinely wrong by more, and a tool-bounded one can be judged by its own evidence level beside it.
+
+**Totality.** Every callback with a deadline reaches exactly one of S7.R1, S7.R2, S7.R2b, S7.R3 or S7.R5, then S7.R4 if a bound was computed. Every chain reaches S7.R6 or S7.R7. Every miss and drop requirement reaches S7.R8 or S7.R9. Every callback with a stated C reaches S7.R10.
 
 **Lemmas.**
 - **L7.1 Per-callback soundness.** Under A1 to A3, P-group, P-lock and L3.1, every job of κ completes within R(κ) of its release. Preemption-threshold analysis (Wang and Saksena 1999) with the full busy period (Davis, Burns, Bril and Lukkien 2007, who showed the first-job-only analysis of non-preemptive work is optimistic); the periodic resource model for served callbacks (Shin and Lee 2003); ROS 2 executor processing windows (Casini et al. 2019).
 - **L7.2 Sustainability.** If a real execution time is shorter than C, or a real inter-arrival longer than T, no response time exceeds the bound (Baruah and Burns 2006). This is why the analysis needs every job of the busy period: with the first job only, non-preemptive work is not sustainable.
 - **L7.3 No bound from an absent number.** Every verdict that states a bound computed it from stated facts only. A missing C, release, δ or kernel overhead makes the verdict unanalysable or tags the bound with the gap. It never enters as zero.
+- **L7.5 Monotone in C.** Raising one C never lowers any bound. Every term of S7.R1 and S7.R2 to S7.R2b (κ's own run, the releases counted before and after κ starts, the blocking job, the extra pass, a server's carried-in job and repayment) is non-decreasing in every C, a larger C never shortens a busy period or the window a fixed point settles in, and so the least fixed point is non-decreasing too. A Meets lost at C stays lost at every larger C, which is what makes S7.R10's bisection return the largest C*. A unit test samples this on the implementation.
 - **L7.4 Chain soundness.** If every step's R and δ are sound, the chain bound rlm composes is sound (rlm's composition lemma, which this lemma instantiates).
 
 **Evidence.** L7.1 and L7.2: the cited analyses. The limited-preemptive fixed-priority analysis has a mechanised counterpart in Prosa (Bozhko and Brandenburg 2020), which is the reference implementation for golden values. Golden examples (W5) give R by hand for each rule. On QEMU (W8), the largest observed response time of every callback stays at or below R, and a callback built to miss misses. `levels::response_time` keeps its unit tests (levels.rs) as the seed.

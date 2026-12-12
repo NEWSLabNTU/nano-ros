@@ -139,6 +139,7 @@ NROS_DIAG_RETIRED_KNOB_SPELLING	NROS_DIAG_RETIRED_KNOB_SPELLING	build	a diagnost
 NROS_DIAG_RMW_NEEDS_CAPABILITY	NROS_DIAG_RMW_NEEDS_CAPABILITY	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_DEADLINE_INFEASIBLE	NROS_DIAG_RT_DEADLINE_INFEASIBLE	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_EVIDENCE_WEAK	NROS_DIAG_RT_EVIDENCE_WEAK	build	a diagnostic code, generated from the code list (RFC-0129 D4)
+NROS_DIAG_RT_HEADROOM_TIGHT	NROS_DIAG_RT_HEADROOM_TIGHT	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_LEVEL_MERGED	NROS_DIAG_RT_LEVEL_MERGED	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_NOT_REALIZED	NROS_DIAG_RT_NOT_REALIZED	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_OUT_OF_ANALYSIS	NROS_DIAG_RT_OUT_OF_ANALYSIS	build	a diagnostic code, generated from the code list (RFC-0129 D4)
