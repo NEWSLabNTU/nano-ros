@@ -163,6 +163,10 @@ pub struct Task {
     /// logical-execution-time step, a narrow trigger, a slot already run, a
     /// gated slot), so it waits one more pass of its level.
     pub extra_pass: bool,
+    /// Its release is a kernel timer, so the kernel rounds it to its tick:
+    /// up to one tick of release jitter beyond `arrival.jitter_us`
+    /// ([`Core::tick_us`]).
+    pub tick_released: bool,
 }
 
 /// Work of the RMW backend on this core, at a level's priority.
@@ -217,6 +221,11 @@ pub struct Core {
     /// The interrupt sources on this core; `None` when the board states none
     /// (a gap: interrupt interference is not in the bound).
     pub interrupts: Option<Vec<IrqSource>>,
+    /// The kernel's tick period. A timer release is rounded to the tick, so
+    /// each [`Task::tick_released`] task gains up to one tick of release
+    /// jitter. `None` when the board's timing profile states none: a gap
+    /// while any task is tick-released.
+    pub tick_us: Option<u64>,
 }
 
 /// The protocol that realizes a lock, which decides its blocking term.
@@ -409,6 +418,7 @@ pub(crate) fn core_from_levels(
     m1: &[crate::callback_record::CallbackRecord],
     budget_native: &dyn Fn(usize) -> bool,
     slot_rmw: Option<bool>,
+    tick_us: Option<u64>,
 ) -> Core {
     use crate::callback_record::ReleaseKind;
     let mut tasks = Vec::new();
@@ -467,6 +477,8 @@ pub(crate) fn core_from_levels(
                     unanalysable,
                     np_with: Vec::new(),
                     extra_pass: slot_rmw == Some(true),
+                    // A timer path is released by the kernel's timer.
+                    tick_released: r.release == ReleaseKind::Periodic,
                 });
             }
         }
@@ -480,11 +492,13 @@ pub(crate) fn core_from_levels(
         slot_rmw_unstated: slot_rmw.is_none(),
         rmw_locks: None,
         interrupts: None,
+        tick_us,
     }
 }
 
 /// The analysis of every callback on one core.
 pub fn analyse(core: &Core) -> Vec<Verdict> {
+    let core = &with_tick_jitter(core);
     core.tasks
         .iter()
         .map(|t| {
@@ -494,6 +508,25 @@ pub fn analyse(core: &Core) -> Vec<Verdict> {
             v
         })
         .collect()
+}
+
+/// The core with the kernel tick in every tick-released task's release
+/// jitter. A timer release falls due between ticks and is made ready at the
+/// next one, so it is late by less than one tick period: a jitter `J` becomes
+/// at most `J + tick`. Both uses of the jitter take it from here, the
+/// interference a task causes (η) and the response it is measured with from
+/// its nominal release. An unstated tick widens nothing; `verdict_of` reports
+/// the gap.
+fn with_tick_jitter(core: &Core) -> Core {
+    let mut c = core.clone();
+    if let Some(tick) = core.tick_us {
+        for t in c.tasks.iter_mut().filter(|t| t.tick_released) {
+            if let Some(a) = t.arrival.as_mut() {
+                a.jitter_us += tick;
+            }
+        }
+    }
+    c
 }
 
 /// S3.R7: a KEEP_LAST(d) queue never overwrites an unread sample iff
@@ -744,6 +777,13 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             "self-suspension",
             "whether every callback waits mid-run (a synchronous call, a blocking read) \
              is not stated, so a wait is not in the bound",
+        ));
+    }
+    if core.tick_us.is_none() && core.tasks.iter().any(|t| t.tick_released) {
+        gaps.push(gap(
+            "tick",
+            "the board's timing profile states no kernel tick, so a timer release's rounding \
+             to the tick (up to one tick of release jitter) is not in the bound",
         ));
     }
     let irqs: &[IrqSource] = match &core.interrupts {
@@ -1346,6 +1386,7 @@ mod tests {
             unanalysable: None,
             np_with: vec![],
             extra_pass: false,
+            tick_released: false,
         }
     }
 
@@ -1359,6 +1400,7 @@ mod tests {
             slot_rmw_unstated: false,
             rmw_locks: Some(vec![]),
             interrupts: Some(vec![]),
+            tick_us: None,
         }
     }
 
@@ -2009,6 +2051,64 @@ mod tests {
         assert_eq!(r_of(&v, "A"), Outcome::Meets { r_us: 3 });
     }
 
+    // #6305, the tick: a timer release is rounded to the kernel tick, so a
+    // stated 2 µs tick is the 2 µs jitter of the test above. A (C 1, T 4) is
+    // timer-released. With no tick, B (C 2, T 6) gives R = 2 + 1 = 3 and A
+    // R = 1; with the tick, B gives 4 and A 1 + 2 = 3, as with that jitter.
+    #[test]
+    fn a_stated_tick_is_release_jitter_on_every_timer() {
+        let mut a = task("A", 0, 0, 1, 4, 4);
+        a.tick_released = true;
+        let tasks = vec![a, task("B", 1, 0, 2, 6, 6)];
+        let mut c = core(tasks);
+        c.tick_us = Some(0);
+        let v = analyse(&c);
+        assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 3 });
+        assert_eq!(r_of(&v, "A"), Outcome::Meets { r_us: 1 });
+        c.tick_us = Some(2);
+        let v = analyse(&c);
+        assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 4 });
+        assert_eq!(r_of(&v, "A"), Outcome::Meets { r_us: 3 });
+        // It adds to a jitter the timer states itself.
+        c.tasks[0].arrival = Some(Arrival {
+            period_us: 4,
+            jitter_us: 1,
+        });
+        assert_eq!(r_of(&analyse(&c), "A"), Outcome::Meets { r_us: 4 });
+    }
+
+    // #6305: the tick widens only releases the kernel's timer makes. A
+    // subscription's release is its input's, so the same tick leaves it alone.
+    #[test]
+    fn a_tick_leaves_a_release_that_is_not_a_timer_alone() {
+        let mut c = core(vec![task("A", 0, 0, 1, 4, 4), task("B", 1, 0, 2, 6, 6)]);
+        c.tick_us = Some(2);
+        let v = analyse(&c);
+        assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 3 });
+        assert_eq!(r_of(&v, "A"), Outcome::Meets { r_us: 1 });
+    }
+
+    // #6305: an unstated tick is a gap, never Unanalysable (RFC-0151 D8),
+    // and only where a timer is on the core.
+    #[test]
+    fn an_unstated_tick_is_a_gap_where_a_timer_runs() {
+        let tick_gap = |c: &Core| {
+            analyse(c)
+                .iter()
+                .map(|v| v.gaps.iter().any(|g| g.dim == "tick"))
+                .collect::<Vec<_>>()
+        };
+        let mut a = task("A", 0, 0, 1, 4, 4);
+        a.tick_released = true;
+        let mut c = core(vec![a, task("B", 1, 0, 2, 6, 6)]);
+        assert_eq!(tick_gap(&c), [true, true], "interference reaches B too");
+        assert_eq!(r_of(&analyse(&c), "B"), Outcome::Meets { r_us: 3 });
+        c.tick_us = Some(2);
+        assert_eq!(tick_gap(&c), [false, false]);
+        let c = core(vec![task("A", 0, 0, 1, 4, 4), task("B", 1, 0, 2, 6, 6)]);
+        assert_eq!(tick_gap(&c), [false, false], "no timer, no gap");
+    }
+
     // S7.R2b, the case that motivated the debt rule: an 80 ms callback on a
     // 2 ms per 10 ms executor server. To a 1 ms callback per 100 ms below it,
     // it costs ⌈t/10⌉·2 + 80 in a window t, not ⌈t/10⌉·2.
@@ -2413,7 +2513,7 @@ mod tests {
 
         #[test]
         fn one_task_per_callback_of_the_cores_members() {
-            let c = core_from_levels(&plan(), &m1(), &|_| false, Some(false));
+            let c = core_from_levels(&plan(), &m1(), &|_| false, Some(false), None);
             let names: Vec<&str> = c.tasks.iter().map(|t| t.name.as_str()).collect();
             assert_eq!(
                 names,
@@ -2438,14 +2538,14 @@ mod tests {
 
         #[test]
         fn a_served_callback_is_the_kernel_server_only_where_s6_made_it_native() {
-            let native = core_from_levels(&plan(), &m1(), &|l| l == 1, None);
+            let native = core_from_levels(&plan(), &m1(), &|l| l == 1, None, None);
             let srv = task(&native, "/b/srv");
             assert_eq!(srv.service, Service::KernelServer { q: 500, p: 5_000 });
             assert_eq!(
                 srv.arrival, None,
                 "a served callback is not released every P"
             );
-            let backfill = core_from_levels(&plan(), &m1(), &|_| false, None);
+            let backfill = core_from_levels(&plan(), &m1(), &|_| false, None, None);
             assert_eq!(
                 task(&backfill, "/b/srv").service,
                 Service::ExecutorServer { q: 500, p: 5_000 }
@@ -2453,8 +2553,17 @@ mod tests {
         }
 
         #[test]
+        fn a_timer_is_tick_released_and_the_tick_is_the_roads() {
+            let c = core_from_levels(&plan(), &m1(), &|_| false, None, Some(1_000));
+            assert_eq!(c.tick_us, Some(1_000));
+            for t in &c.tasks {
+                assert_eq!(t.tick_released, t.name.ends_with("/tick"), "{}", t.name);
+            }
+        }
+
+        #[test]
         fn unstated_facts_are_gaps_and_a_slot_rmw_waits_a_pass() {
-            let c = core_from_levels(&plan(), &m1(), &|_| false, None);
+            let c = core_from_levels(&plan(), &m1(), &|_| false, None, None);
             assert!(c.tasks.iter().all(|t| !t.extra_pass));
             let gaps = &analyse(&c)[0].gaps;
             for want in [
@@ -2468,7 +2577,8 @@ mod tests {
                     "{want}: {gaps:?}"
                 );
             }
-            let slot = core_from_levels(&plan(), &m1(), &|_| false, Some(true));
+            assert!(gaps.iter().any(|g| g.dim == "tick"), "{gaps:?}");
+            let slot = core_from_levels(&plan(), &m1(), &|_| false, Some(true), None);
             assert!(slot.tasks.iter().all(|t| t.extra_pass));
             assert!(
                 !analyse(&slot)[0]

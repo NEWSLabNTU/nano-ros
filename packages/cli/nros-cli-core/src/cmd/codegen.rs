@@ -576,11 +576,41 @@ fn run_entry(args: EntryArgs) -> Result<()> {
             }
             None => Vec::new(),
         };
+        // #6305 -- the image's timing profile, from the same `system.toml`.
+        let system = match (&args.bringup_dir, &args.image) {
+            (Some(dir), Some(_)) => {
+                let path = nros_orchestration_ir::model_location::resolve_system_toml(dir);
+                let raw = nros_system_include::read_to_string(&path)
+                    .map_err(|e| eyre!("codegen entry: {}: {e}", path.display()))?;
+                Some(
+                    toml::from_str::<crate::orchestration::cargo_metadata_schema::SystemToml>(&raw)
+                        .map_err(|e| eyre!("codegen entry: {}: {e}", path.display()))?,
+                )
+            }
+            _ => None,
+        };
+        let timing = match &system {
+            Some(sys) => {
+                let board = args
+                    .image
+                    .as_deref()
+                    .and_then(|id| sys.image_for(id))
+                    .and_then(|img| img.board);
+                crate::orchestration::image_facts::timing_profile(
+                    sys,
+                    args.image.as_deref(),
+                    board.as_deref(),
+                )
+                .map_err(|e| eyre!("codegen entry: {e}"))?
+            }
+            None => None,
+        };
         let derivation = entry_codegen::resolve_plan_sched_recorded(
             &mut plan,
             family.sched_task_rtos_key(),
             image_plan.as_ref(),
             &lints,
+            timing,
         )?;
         let image_plan_direction;
         // RFC-0079 section 5 - the plan and the priorities this entry runs at,

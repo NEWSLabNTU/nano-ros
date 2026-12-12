@@ -1209,6 +1209,16 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 .map_err(|e| eyre::eyre!("`{qual}` cannot be built: {e}"))?;
             sys.wcet_profile_for_image(&image_id, &platform)
                 .map_err(|e| eyre::eyre!("`{qual}` cannot be built: {e}"))?;
+            // #6305 -- the timing profile it selects: one that names no
+            // profile, cannot be believed, or is another board's.
+            crate::orchestration::image_facts::timing_profile(
+                &sys,
+                Some(&image_id),
+                sys.image_for(&image_id)
+                    .and_then(|img| img.board)
+                    .as_deref(),
+            )
+            .map_err(|e| eyre::eyre!("`{qual}` cannot be built: {e}"))?;
             // RFC-0103 D10b (phase-497 W1) — the address against its network.
             compat.collect(
                 crate::diag::Diag::LinkNotOnBoard,

@@ -121,6 +121,7 @@ fn every_denied_dimension_has_help() {
         "rmw-locks",
         "self-suspension",
         "interrupts",
+        "tick",
         "queue-depth",
         "priority",
         "deadline",

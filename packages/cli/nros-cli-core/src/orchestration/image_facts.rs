@@ -13,17 +13,41 @@
 
 use nros_orchestration_ir::derive::ImageFacts;
 
+use crate::orchestration::cargo_metadata_schema::{
+    SystemToml, TimingProfile, TimingSelectionError,
+};
+
 /// The `[rmw.facts]` key for whether an arrival waits one more pass.
 pub const ARRIVAL_WAITS_A_PASS: &str = "arrival_waits_a_pass";
 
-/// The facts for an image on `rmw`, resolved through `rmws`.
+/// The facts for an image on `rmw`, resolved through `rmws`, with the tick
+/// of the timing profile it selects ([`timing_profile`]).
 pub fn image_facts(
     rmws: &crate::orchestration::rmw_index::RmwIndex,
     rmw: Option<&str>,
+    timing: Option<&TimingProfile>,
 ) -> ImageFacts {
-    image_facts_with(rmw, |name| {
-        rmws.resolve(name).ok()?.states_fact(ARRIVAL_WAITS_A_PASS)
-    })
+    ImageFacts {
+        tick_us: timing.and_then(|t| t.tick_us),
+        ..image_facts_with(rmw, |name| {
+            rmws.resolve(name).ok()?.states_fact(ARRIVAL_WAITS_A_PASS)
+        })
+    }
+}
+
+/// #6305 -- the timing profile `image` on `board` selects in `sys`, or
+/// `None` when the road does not know the image or its board, or the image
+/// selects none. A selection that names no profile, one that cannot be
+/// believed, or another board's is an error.
+pub fn timing_profile<'a>(
+    sys: &'a SystemToml,
+    image: Option<&str>,
+    board: Option<&str>,
+) -> Result<Option<&'a TimingProfile>, TimingSelectionError> {
+    match (image, board) {
+        (Some(image), Some(board)) => sys.timing_profile_for_image(image, board),
+        _ => Ok(None),
+    }
 }
 
 /// [`image_facts`] with the fact lookup injected, for tests.
@@ -33,6 +57,7 @@ pub fn image_facts_with(
 ) -> ImageFacts {
     ImageFacts {
         arrival_waits_a_pass: rmw.filter(|r| !r.is_empty()).and_then(arrival_waits_a_pass),
+        tick_us: None,
     }
 }
 
@@ -60,12 +85,40 @@ mod tests {
         );
     }
 
+    /// #6305 -- the tick is the selected profile's, checked against the
+    /// image's board; an image that selects none, or a road that does not
+    /// know the image, has none.
+    #[test]
+    fn the_tick_is_the_selected_profiles_on_its_own_board() {
+        let sys: SystemToml = toml::from_str(
+            "[system]\nname = \"s\"\nrmw = \"zenoh\"\ndomain_id = 0\n\
+             [timing.profiles.p]\nboard = \"mps2-an385\"\nsource = \"stated\"\ntick_us = 1000\n\
+             [timing.select]\ntalker = \"p\"\nghost = \"nope\"\n",
+        )
+        .unwrap();
+        let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
+        let tick = |image, board| {
+            timing_profile(&sys, image, board).map(|p| image_facts(&idx, Some("zenoh"), p).tick_us)
+        };
+        assert_eq!(tick(Some("talker"), Some("mps2-an385")), Ok(Some(1000)));
+        assert_eq!(tick(Some("listener"), Some("mps2-an385")), Ok(None));
+        assert_eq!(tick(None, Some("mps2-an385")), Ok(None));
+        assert!(matches!(
+            tick(Some("talker"), Some("native")),
+            Err(TimingSelectionError::OtherBoard { .. })
+        ));
+        assert!(matches!(
+            tick(Some("ghost"), Some("native")),
+            Err(TimingSelectionError::UnknownProfile { .. })
+        ));
+    }
+
     /// The in-tree backends' own descriptors, through the real index: the
     /// slot-dispatching ones wait a pass, the queueing ones do not.
     #[test]
     fn the_in_tree_backends_state_the_fact() {
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
-        let fact = |rmw| image_facts(&idx, Some(rmw)).arrival_waits_a_pass;
+        let fact = |rmw| image_facts(&idx, Some(rmw), None).arrival_waits_a_pass;
         assert_eq!(fact("xrce"), Some(true));
         assert_eq!(fact("uorb"), Some(true));
         assert_eq!(fact("zenoh"), Some(false));
