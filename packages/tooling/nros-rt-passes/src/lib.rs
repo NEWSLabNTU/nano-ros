@@ -207,10 +207,9 @@ pub fn lower(
     facts: &ImageFacts,
 ) -> (DerivedSchedule, Ir) {
     let schedule = derive_sched_tasks_in_plan_with_facts(model, rtos, callback_groups, plan, facts);
-    // The same S1 records the derivation read: this entry point states no
-    // execution-time profile.
-    let m1 = nros_orchestration_ir::callback_record::s1(model, None);
-    let tir = Tir::new(m1, schedule.callback_records.clone());
+    // The derivation's own timing records, so a pass reads the C it ranked
+    // with.
+    let tir = Tir::new(schedule.m1.clone(), schedule.callback_records.clone());
     let dir = Dir::new(
         schedule.levels.clone(),
         schedule.callback_ranks.clone(),
