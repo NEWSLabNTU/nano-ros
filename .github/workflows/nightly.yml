@@ -51,6 +51,13 @@ on:
         description: "Run the QEMU test/e2e step (not just build)"
         type: boolean
         default: true
+      # #6195 -- one platform module's boards and nothing else, to re-run one
+      # lane on a branch without holding a runner for the whole nightly.
+      # Empty (the default, and always on the schedule) runs everything.
+      only:
+        description: "Run only this platform module (qemu, freertos, nuttx, threadx_linux, threadx_riscv64); empty = all lanes"
+        type: string
+        default: ""
   schedule:
     # ONE cron (phase-559 W4b; S1: tools read "the latest scheduled run").
     # Before, 05:00 ran the Zephyr jobs and 07:00 the platform sweep, and
@@ -229,6 +236,7 @@ jobs:
           THREADX_RISCV64: ${{ steps.f.outputs.threadx_riscv64 }}
           ZEPHYR: ${{ steps.f.outputs.zephyr }}
           LANE_MODULES: ${{ needs.lane.outputs.modules }}
+          ONLY: ${{ inputs.only }}
         run: |
           set -euo pipefail
           # Modules THIS job can run. The lane also needs `linux` and `zephyr`,
@@ -258,6 +266,16 @@ jobs:
             [ "$THREADX_LINUX" = "true" ]   && sel="$sel threadx_linux";   true
             [ "$THREADX_RISCV64" = "true" ] && sel="$sel threadx_riscv64"; true
             zephyr="$ZEPHYR"
+          fi
+          # #6195 -- a dispatch naming one module runs only its boards. A name
+          # the lane does not run is refused, never an empty matrix that reads
+          # as "nothing to run".
+          if [ -n "${ONLY:-}" ]; then
+            case " $sel " in
+              *" $ONLY "*) sel="$ONLY"; zephyr="false" ;;
+              *) echo "::error::only=$ONLY is not a module this nightly runs (selected:$sel)"; exit 1 ;;
+            esac
+            echo "only: $ONLY (every other lane is skipped)"
           fi
           json=$(printf '%s\n' $sel | jq -R . | jq -cs .)
           echo "platforms=$json" >> "$GITHUB_OUTPUT"
@@ -648,6 +666,8 @@ jobs:
   # the authority, installed here into the job's throwaway container, never
   # restated as a list.
   px4-sitl:
+    # #6195 -- skipped when a dispatch names one platform module (`only`).
+    if: ${{ !inputs.only }}
     name: px4 sitl
     runs-on: ubuntu-22.04
     # Longest green run 19.4 min (n=3); twice that, rounded up.
@@ -775,7 +795,7 @@ jobs:
     # Not on pull_request: there the matrix is deliberately narrowed by path
     # filters, so it is SUPPOSED to be a subset of the lane. Asserting coverage
     # there would fail every PR and teach people to ignore this job.
-    if: ${{ always() && github.event_name != 'pull_request' }}
+    if: ${{ always() && github.event_name != 'pull_request' && !inputs.only }}
     name: tier-2 nightly lane coverage
     runs-on: ubuntu-latest
     # Longest green run 0.2 min (n=30); floor 10.
@@ -885,7 +905,7 @@ jobs:
   # keeps it running when everything else on the edge does not.
   zephyr-gate-report:
     needs: changes
-    if: ${{ always() }}
+    if: ${{ always() && !inputs.only }}
     name: zephyr gate inputs (issue 1029)
     runs-on: ubuntu-latest
     # Longest green run 0.1 min (n=60); floor 10.
@@ -915,6 +935,8 @@ jobs:
           retention-days: 14
 
   zephyr-example-matrix:
+    # #6195 -- skipped when a dispatch names one platform module (`only`).
+    if: ${{ !inputs.only }}
     # No `needs:` — see the issue-1029 block above. Runs on every event this
     # file triggers on (one cron since phase-559 W4b, and dispatch).
     name: zephyr ${{ matrix.line }} / ${{ matrix.example }}
@@ -1062,6 +1084,8 @@ jobs:
           just zephyr build-one "${{ matrix.example }}" zenoh
 
   zephyr-dual-line-summary:
+    # #6195 -- skipped when a dispatch names one platform module (`only`).
+    if: ${{ !inputs.only }}
     # No `needs:` — issue 1029; same gate as zephyr-example-matrix.
     name: zephyr ci-both (3.7 + 4.4)
     env:
@@ -1231,6 +1255,8 @@ jobs:
   # (issue 3028). Nightly, not on the
   # merge lane: four image builds cost minutes, and a day is soon enough.
   stack-floor-drift:
+    # #6195 -- skipped when a dispatch names one platform module (`only`).
+    if: ${{ !inputs.only }}
     # No `needs:` — issue 1029; same gate as zephyr-example-matrix.
     name: stack-floor drift (observed + drift rows)
     runs-on: ubuntu-latest
@@ -1332,6 +1358,8 @@ jobs:
           just zephyr stack-floor-drift
 
   zephyr-copy-out:
+    # #6195 -- skipped when a dispatch names one platform module (`only`).
+    if: ${{ !inputs.only }}
     # No `needs:` — issue 1029; same gate as zephyr-example-matrix.
     name: zephyr copy-out check (4.4)
     env:
@@ -1467,6 +1495,8 @@ jobs:
   # STRICT: the workspace IS provisioned here, so a Zephyr project that
   # reaches a NOT VERIFIED is a failure of this job, not a skip.
   template-copy-out-zephyr:
+    # #6195 -- skipped when a dispatch names one platform module (`only`).
+    if: ${{ !inputs.only }}
     # No `needs:` — issue 1029; same gate as zephyr-example-matrix.
     name: check / template-copy-out [zephyr] (daily + manual)
     # phase-489 W2 — ROUTED, as gate.yml's `check-template-copy-out`; the hosted
@@ -1676,6 +1706,8 @@ jobs:
   # Daily per issue 2236 Q19. Its own job, so a red here withholds no
   # platform cell's verdict.
   nuttx-make-road:
+    # #6195 -- skipped when a dispatch names one platform module (`only`).
+    if: ${{ !inputs.only }}
     name: nuttx make road (${{ matrix.config }})
     runs-on: ubuntu-22.04
     # The registry's `roads` lane for both NuttX boards (check-cadence-jobs).
