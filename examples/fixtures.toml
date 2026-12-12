@@ -7311,6 +7311,46 @@ west_role = "logging-smoke"
 west_build_name = "build-logging-smoke"
 west_id = "zephyr/native_sim/native/64/logging-smoke"
 
+# #6499 — the Arm AEMv8-R FVP's two images, as west rows. They had their own
+# `just zephyr build-fvp-*` recipes and no row, so no lane built them and
+# their tests (fvp_smoke, fvp_runtime_ws) resolved the ELF by EXISTENCE only:
+# an image built before a break booted and passed (#6486 sat a week that way).
+# Building needs no FVP model, only the aarch64 SDK; RUNNING needs the
+# user-provided model, so the cells stay Gated. The board-import fixture
+# imports its board with `nano_ros_use_board(fvp-aemv8r-smp)` and opens no
+# session; the board crate's default RMW is cyclonedds.
+[[fixture]]
+platform = "fvp"
+lang = "c"
+rmw = "cyclonedds"
+builder = "west"
+dir = "packages/testing/nros-tests/fixtures/board_import_fvp"
+board = "fvp_baser_aemv8r/fvp_aemv8r_aarch64/smp"
+west_role = "board-import"
+west_build_name = "build-fvp-board-import"
+west_id = "fvp/board-import"
+conf_files = ["prj.conf"]
+
+# The runtime FVP witness: realtime-cpp's two-sched-task entry
+# (`demo_bringup:fvp`), the Gated `cell(Fvp, Cpp, Cyclonedds,
+# RealtimeSchedTasks, Workspace)`. Consumed by tests/fvp_runtime_ws.rs.
+[[workspace_fixture]]
+id = "workspace-cpp-fvp-realtime"
+platform = "fvp"
+lang = "cpp"
+rmw = "cyclonedds"
+dir = "examples/workspaces/realtime-cpp"
+bringup = "src/demo_bringup"
+image = "fvp"
+board = "fvp_baser_aemv8r/fvp_aemv8r_aarch64/smp"
+west_build_name = "build-fvp-ws-entry"
+west_id = "fvp/workspace-entry"
+# The image is the image of no allocator cell (its cell is Gated), so it
+# states its isolation: a domain no other row bakes. The FVP's network is its
+# own and the test runs no host peer, so the value only has to be unique.
+west_cyclone_domain = 210
+skip_probe = true
+
 # issue 2738 — a thread on a small stack logs through nros_log on a Zephyr
 # SMP image (qemu_cortex_a53/smp). The pool row is the fix; the legacy row
 # builds the same image with the old caller-stack sink buffer and is the

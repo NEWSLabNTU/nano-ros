@@ -104,6 +104,8 @@ ROW_PLATFORM_BOARD: dict[str, str | None] = {
     # first ran in a lane (it refused the two unnamed platforms, rightly).
     "zephyr-cortex-m": None,
     "zephyr-nucleo-f767zi": None,
+    # #6499 -- the Arm FVP's west rows. Zephyr too: kernel-object stacks.
+    "fvp": None,
 }
 
 # Images that do NOT meet their board floor and are allowed to link anyway,

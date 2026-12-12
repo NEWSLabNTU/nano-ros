@@ -488,6 +488,13 @@ pub enum Workload {
     /// cell has no peer, so an `EntryPubsub` cell here would claim a delivery
     /// nothing checks (phase-510 W3 retiered eleven cells for that gap).
     BoardEntryBoot,
+    /// #6499 -- a C app that imports its board with `nano_ros_use_board()`
+    /// links the nano-ros runtime and boots to `main`. Its own workload on
+    /// [`Workload::BoardEntryBoot`]'s reasoning: the subject is the IMPORT
+    /// road (the board package's conf, overlay and runner reaching an app that
+    /// states none of them), not delivery. No peer; the image's own line is
+    /// the evidence. The FVP board-import smoke is the one image.
+    BoardImport,
     /// phase-381 — READ the ROS graph. The node enumerates a live stock
     /// `rmw_zenoh_cpp` peer and is compared against `ros2 node list`.
     ///
@@ -652,6 +659,9 @@ impl Workload {
             // phase-511 A6. No peer and no socket the test dials; 82 is free
             // in every band, and the cell is zenoh only.
             Workload::BoardEntryBoot => 82,
+            // #6499. No peer and no socket the test dials; 42 is free in every
+            // band.
+            Workload::BoardImport => 42,
             Workload::Graph => 95,
             Workload::AdvertisedState => 96,
             // Needs no port of its own: the fixture's peer is reached over the
@@ -1061,6 +1071,9 @@ pub enum Consumer {
     FreertosQemu,
     /// `tests/fvp_runtime_ws.rs` — a [`Tier::Gated`] cell (phase-511 B2).
     FvpRuntimeWs,
+    /// `tests/fvp_smoke.rs` — the board-import smoke, a [`Tier::Gated`] cell
+    /// since its image became a west row (#6499).
+    FvpSmoke,
     /// `tests/px4_xrce.rs` — a [`Tier::Gated`] cell (phase-511 B3).
     Px4Xrce,
     /// `tests/px4_sitl.rs` — the PX4 SITL uORB cells, [`Tier::Gated`] on the
@@ -1126,6 +1139,7 @@ impl Consumer {
         Consumer::BaremetalRunPlan,
         Consumer::FreertosQemu,
         Consumer::FvpRuntimeWs,
+        Consumer::FvpSmoke,
         Consumer::Px4Xrce,
         Consumer::Px4Sitl,
         Consumer::ViolationChannel,
@@ -1175,6 +1189,7 @@ impl Consumer {
             Consumer::BaremetalRunPlan => "baremetal_run_plan_runtime",
             Consumer::FreertosQemu => "freertos_qemu",
             Consumer::FvpRuntimeWs => "fvp_runtime_ws",
+            Consumer::FvpSmoke => "fvp_smoke",
             Consumer::Px4Xrce => "px4_xrce",
             Consumer::Px4Sitl => "px4_sitl",
             Consumer::ViolationChannel => "violation_channel_e2e",
@@ -1374,12 +1389,6 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
         NonCell::Probe("the mps2-an385 FreeRTOS task stack guard catches an overflow"),
     ),
     ("ftti_detection_bounds", NonCell::Static),
-    (
-        "fvp_smoke",
-        NonCell::Probe(
-            "the FVP board-import surface boots a printk app, no RMW; runs in `just zephyr verify-fvp-runtime`",
-        ),
-    ),
     ("generated_message_code_compiles", NonCell::CompileCheck),
     ("guard_condition_outlives_executor", NonCell::FeatureLane),
     (
@@ -1729,6 +1738,7 @@ pub fn consumer_of(cell: &Cell) -> Option<Consumer> {
         // phase-511 B2 — ahead of the RealtimeSchedTasks arm, whose consumer
         // derives its cases and runs only Runtime cells.
         (P::Fvp, L::Cpp, R::Cyclonedds, W::RealtimeSchedTasks, K::Workspace) => Some(FvpRuntimeWs),
+        (P::Fvp, L::C, R::Cyclonedds, W::BoardImport, K::Example) => Some(FvpSmoke),
         // ── the phase-329 W1 consumers, which derive their cases ──────────
         (_, _, _, W::Multihost, _) => Some(Multihost),
         (_, _, _, W::RealtimeSchedTasks, _) => Some(RealtimeSchedTasks),
