@@ -335,6 +335,17 @@ kill "$s_dead" "$s_live" 2>/dev/null; wait "$s_dead" "$s_live" 2>/dev/null
 stable="$(SCCACHE_DIR="$t/sc" bash -c '. "$1/scripts/build/shared-cache-env.sh"; nros_sccache_server_tmpdir' _ "$here")"
 check "the server TMPDIR sits beside the cache dir and exists" '[ "$stable" = "$t/sc.server-tmp" ] && [ -d "$stable" ]'
 
+# #6452 -- the server TMPDIR stays short enough for sccache's startup socket
+# (`$TMPDIR/sccacheXXXXXX/sock` in a 107-byte sun_path): a cache path whose
+# `.server-tmp` would pass 80 bytes falls back to a short per-user dir.
+long_cache="$t/$(printf 'c%.0s' $(seq 90))/sccache"
+short="$(env -u XDG_RUNTIME_DIR SCCACHE_DIR="$long_cache" bash -c '. "$1/scripts/build/shared-cache-env.sh"; nros_sccache_server_tmpdir' _ "$here")"
+check "a long cache path gives a short server TMPDIR (/tmp/nros-sccache-<uid>)" \
+    '[ "${#short}" -le 80 ] && case "$short" in /tmp/nros-sccache-[0-9]*) [ -d "$short" ] ;; *) false ;; esac'
+rt="$t/rt"; mkdir -p "$rt"
+short="$(env XDG_RUNTIME_DIR="$rt" SCCACHE_DIR="$long_cache" bash -c '. "$1/scripts/build/shared-cache-env.sh"; nros_sccache_server_tmpdir' _ "$here")"
+check "with a short XDG_RUNTIME_DIR the fallback lives there" '[ "$short" = "$rt/nros-sccache" ]'
+
 # #6452 -- the C/C++ compiler launcher (CMake's and west's
 # CMAKE_<LANG>_COMPILER_LAUNCHER) hands sccache the stable TMPDIR too, shared
 # cache on or off: off is sccache's default port 4226, the box-wide server.

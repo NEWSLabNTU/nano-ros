@@ -111,7 +111,7 @@ def route(args, *, with_sccache=True, cache_config=None, extra_env=None,
         # shebang resolves and `dirname` are symlinked in one by one instead.
         tools = t / "tools"
         tools.mkdir()
-        for tool in ("bash", "dirname", "mkdir"):
+        for tool in ("bash", "dirname", "mkdir", "env"):
             found = shutil.which(tool)
             if not found:
                 raise SystemExit(f"check-rustc-wrapper-staticlib: `{tool}` not on PATH; "
@@ -202,10 +202,21 @@ def self_test() -> list[str]:
     for args, with_sccache, cfg, want in (
             (["RUSTC", "--crate-type", "lib"], True, None, "<t>/cache/sccache.server-tmp"),
             (["RUSTC", "--crate-type", "lib"], True, conf, "<t>/cache/sccache-nano-ros.server-tmp"),
-            (["RUSTC", "--crate-type", "staticlib"], True, None, "/tmp/nros-gate-tmp-12345")):
+            (["RUSTC", "--crate-type", "staticlib"], True, None, "/tmp/nros-gate-tmp-12345"),
+            # A compile inside a gate TEST (175's K1: provisioning compiled
+            # nothing, so the first test to compile started the server with
+            # its per-test TMPDIR). Under cargo's jobserver the shim starts the
+            # server itself, then execs: both calls get the stable dir.
+            (["RUSTC", "--crate-type", "lib"], True, "jobserver",
+             "<t>/cache/sccache.server-tmp\n<t>/cache/sccache.server-tmp")):
+        env = dict(gate_tmp)
+        if cfg == "jobserver":
+            cfg = None
+            env = {"TMPDIR": "/tmp/nros-gate-tmp-12345/test-7", "CARGO_MAKEFLAGS": "-j --jobserver-auth=3,4",
+                   "SCCACHE_SERVER_PORT": "1"}
         try:
             got = route(args, with_sccache=with_sccache, cache_config=cfg,
-                        extra_env=gate_tmp, report_tmpdir=True)
+                        extra_env=env, report_tmpdir=True)
         except subprocess.CalledProcessError as e:
             got = f"rc={e.returncode}"
         if got != want:
