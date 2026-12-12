@@ -236,7 +236,7 @@ diagnostics! {
     }
 
     /// A response-time bound rests on a fact nobody stated: the kernel's
-    /// overhead per release, the RMW backend's own work, its locks, an
+    /// overheads, the RMW backend's own work, its locks, an
     /// interrupt source, a queue's depth, or whether an arrival waits one more
     /// pass. The bound is computed without it, so it is not a proof.
     /// History: RFC-0150 S7, RFC-0151 D4 and D13.

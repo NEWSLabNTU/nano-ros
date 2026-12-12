@@ -23,7 +23,36 @@
 //! - **once it runs**: only callbacks of more urgent levels;
 //! - **backend tasks** of the RMW above its level, like any more urgent
 //!   callback;
-//! - **kernel overhead** per release, added to every release counted.
+//! - **kernel overheads**, each charged where it occurs ([`Overheads`]).
+//!
+//! The kernel overheads are decomposed, not one number per release. On one
+//! core under fixed priority with preemption between levels and run to
+//! completion inside one:
+//!
+//! - every job counted (its own, each interferer's, the blocking one, a
+//!   member of its pass, a backend task's, a server's period) is made ready
+//!   by the kernel once, costs one scheduling decision, and is switched to at
+//!   most once to start: release + scheduling decision + context switch;
+//! - a preemption happens only when a job of a more urgent level (or a
+//!   backend task above it) becomes ready while a less urgent one runs, and
+//!   each such job causes at most one: a preemption by an even more urgent
+//!   job is charged to that job. Its switch in is its own context switch
+//!   above; on completion it costs one more scheduling decision, one more
+//!   context switch back, and the cache-related preemption delay of the job
+//!   it preempted. So each job of a more urgent level is charged a second
+//!   decision, a second switch and the CRPD, and a job of the same level,
+//!   which never preempts, is not;
+//! - an interrupt costs its entry and exit beside its handler's C, and
+//!   preempts without a context switch; a release it makes is charged to the
+//!   job it releases;
+//! - the tick handler is an interrupt at the tick period, above every level.
+//!
+//! The CRPD is a stated bound on any one preemption's reload: which cache
+//! lines a preemption evicts is not analysed. The inter-processor interrupt
+//! is recorded and not charged: it needs the releases that cross cores, so on
+//! a core of a multi-core image it is a gap. Each term the timing profile
+//! does not state is left out and named in the `kernel-overhead` gap, and a
+//! verdict that charges a measured term names its run ([`Verdict::runs`]).
 //!
 //! A releasing callback's arrivals in a window of length `t` are at most
 //! `⌈(t + J) / T⌉`. A callback behind the kernel's own server is the
@@ -34,7 +63,7 @@
 //!
 //! No bound is computed from an absent number: a missing C, release or
 //! deadline makes the verdict unanalysable. An unstated backend or kernel
-//! overhead is left out of the bound and reported on the verdict as a gap,
+//! overhead term is left out of the bound and reported on the verdict as a gap,
 //! so a `Meets` with gaps is not shown: whoever reads the verdict for a
 //! safety image treats it as unanalysed.
 //!
@@ -165,7 +194,7 @@ pub struct Task {
     pub extra_pass: bool,
     /// Its release is a kernel timer, so the kernel rounds it to its tick:
     /// up to one tick of release jitter beyond `arrival.jitter_us`
-    /// ([`Core::tick_us`]).
+    /// ([`Overheads::tick`]).
     pub tick_released: bool,
 }
 
@@ -195,6 +224,141 @@ pub struct IrqSource {
     pub arrival: Option<Arrival>,
 }
 
+/// Where a kernel fact comes from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum TermEvidence {
+    /// Written by hand, from the kernel's configuration.
+    Stated,
+    /// Measured on the board by the named run.
+    Measured { run: String },
+}
+
+/// One kernel fact: a cost or a period in µs, and where it comes from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Term {
+    pub us: u64,
+    pub evidence: TermEvidence,
+}
+
+/// The kernel's facts on one core, each term `None` when the board's timing
+/// profile does not state it. How each is charged: the module documentation.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Overheads {
+    /// The tick period. A timer release is rounded to the tick, so each
+    /// [`Task::tick_released`] task gains up to one tick of release jitter.
+    pub tick: Option<Term>,
+    /// A release: from the timer or event to the job being ready.
+    pub release: Option<Term>,
+    /// One scheduling decision.
+    pub scheduling: Option<Term>,
+    /// One context switch.
+    pub context_switch: Option<Term>,
+    /// The tick handler, run once per tick.
+    pub tick_handler: Option<Term>,
+    /// An interrupt's entry and exit, beside its handler.
+    pub interrupt: Option<Term>,
+    /// An inter-processor interrupt: recorded, not charged.
+    pub ipi: Option<Term>,
+    /// The cache-related preemption delay: a bound on one preemption's
+    /// reload (zero on a core without caches).
+    pub crpd: Option<Term>,
+}
+
+impl Overheads {
+    /// The charged terms, each with the profile key that states it.
+    fn charged(&self) -> [(&'static str, &Option<Term>); 7] {
+        [
+            ("tick_us", &self.tick),
+            ("release_us", &self.release),
+            ("scheduling_us", &self.scheduling),
+            ("context_switch_us", &self.context_switch),
+            ("tick_handler_us", &self.tick_handler),
+            ("interrupt_us", &self.interrupt),
+            ("crpd_us", &self.crpd),
+        ]
+    }
+
+    /// Every cost term stated at zero: a kernel that costs nothing.
+    #[cfg(test)]
+    pub(crate) fn zero() -> Self {
+        let z = || {
+            Some(Term {
+                us: 0,
+                evidence: TermEvidence::Stated,
+            })
+        };
+        Self {
+            tick: None,
+            release: z(),
+            scheduling: z(),
+            context_switch: z(),
+            tick_handler: z(),
+            interrupt: z(),
+            ipi: z(),
+            crpd: z(),
+        }
+    }
+
+    /// What every job counted costs: release, decision, switch in.
+    fn per_job(&self) -> u64 {
+        us(&self.release) + us(&self.scheduling) + us(&self.context_switch)
+    }
+
+    /// What a job of a more urgent level adds for the preemption it causes:
+    /// one more decision, the switch back and the preempted job's CRPD.
+    fn per_preemption(&self) -> u64 {
+        us(&self.scheduling) + us(&self.context_switch) + us(&self.crpd)
+    }
+
+    /// The tick handler as an interrupt at the tick period; `None` when no
+    /// tick is stated, or nothing of its cost is.
+    fn tick_load(&self) -> Option<(u64, Arrival)> {
+        let period = self.tick.as_ref()?.us;
+        let c = us(&self.tick_handler) + us(&self.interrupt);
+        (period > 0 && c > 0).then_some((
+            c,
+            Arrival {
+                period_us: period,
+                jitter_us: 0,
+            },
+        ))
+    }
+
+    /// The profile keys of the cost terms not stated (the tick has a gap of
+    /// its own, and only where a timer runs).
+    fn unstated_costs(&self) -> Vec<&'static str> {
+        self.charged()
+            .into_iter()
+            .skip(1)
+            .filter(|(_, t)| t.is_none())
+            .map(|(k, _)| k)
+            .collect()
+    }
+
+    /// The measuring runs of the charged terms, each once.
+    fn runs(&self) -> Vec<String> {
+        let mut runs: Vec<String> = self
+            .charged()
+            .into_iter()
+            .filter_map(|(_, t)| match t {
+                Some(Term {
+                    evidence: TermEvidence::Measured { run },
+                    ..
+                }) => Some(run.clone()),
+                _ => None,
+            })
+            .collect();
+        runs.sort();
+        runs.dedup();
+        runs
+    }
+}
+
+/// A term's cost; an absent one is left out (and reported as a gap).
+fn us(t: &Option<Term>) -> u64 {
+    t.as_ref().map_or(0, |t| t.us)
+}
+
 /// One core's work, resolved.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Core {
@@ -204,9 +368,13 @@ pub struct Core {
     pub level_order: Vec<LevelOrder>,
     /// The backend's tasks; `None` when the RMW has no profile yet (a gap).
     pub backend: Option<Vec<BackendTask>>,
-    /// The kernel's cost per release (tick, context switch); `None` when the
-    /// board states none (a gap).
-    pub os_per_release_us: Option<u64>,
+    /// The kernel's facts, each term charged where it occurs; an unstated
+    /// term is a gap.
+    pub overheads: Overheads,
+    /// The core is one of several in the image, so a release can come from
+    /// another core through an inter-processor interrupt, which is not
+    /// charged: a gap.
+    pub spans_cores: bool,
     /// Whether an arrival can wait one more pass of its level is not stated
     /// for every task: `extra_pass` is set only where it is known, and the
     /// rest (logical execution time, a narrow or gated trigger) is a gap,
@@ -221,11 +389,6 @@ pub struct Core {
     /// The interrupt sources on this core; `None` when the board states none
     /// (a gap: interrupt interference is not in the bound).
     pub interrupts: Option<Vec<IrqSource>>,
-    /// The kernel's tick period. A timer release is rounded to the tick, so
-    /// each [`Task::tick_released`] task gains up to one tick of release
-    /// jitter. `None` when the board's timing profile states none: a gap
-    /// while any task is tick-released.
-    pub tick_us: Option<u64>,
 }
 
 /// The protocol that realizes a lock, which decides its blocking term.
@@ -311,6 +474,10 @@ pub struct Verdict {
     pub gaps: Vec<Gap>,
     /// Losses the analysis shows (S3.R7's queue overwrite).
     pub findings: Vec<Finding>,
+    /// The measuring runs of the kernel facts the bound charges: a measured
+    /// overhead holds only under the conditions its run measured it in.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<String>,
 }
 
 /// Most jobs of one busy period examined before the analysis calls it
@@ -343,7 +510,8 @@ fn bad_budget(q: u64, p: u64) -> Option<String> {
         .then(|| format!("the server's budget {q} µs per {p} µs is not a budget"))
 }
 
-/// What a task costs the others, with the kernel's overhead per release.
+/// What a task costs the others, with the kernel's overheads each of its
+/// jobs is charged.
 /// `Err` says why it cannot be counted.
 /// A callback's C with its suspension counted as computation
 /// (suspension-oblivious, which the review of self-suspension analyses
@@ -411,14 +579,17 @@ fn load_of(t: &Task, os: u64) -> Result<Load, String> {
 /// - `slot_rmw`: whether the image's RMW dispatches from slots an arrival
 ///   cannot join mid-pass (XRCE, uORB); `Some(true)` sets `extra_pass` on
 ///   every callback. `None` (the caller does not know the RMW) and the other
-///   reasons to wait a pass, which M1 does not carry, are a gap, as are the
-///   backend's work and the kernel's overhead.
+///   reasons to wait a pass, which M1 does not carry, are a gap, as is the
+///   backend's work.
+/// - `overheads`: the kernel's facts from the board's timing profile
+///   ([`crate::timing_profile::TimingProfile::overheads`]); each unstated
+///   term is a gap.
 pub(crate) fn core_from_levels(
     plan: &crate::levels::LevelPlan,
     m1: &[crate::callback_record::CallbackRecord],
     budget_native: &dyn Fn(usize) -> bool,
     slot_rmw: Option<bool>,
-    tick_us: Option<u64>,
+    overheads: Overheads,
 ) -> Core {
     use crate::callback_record::ReleaseKind;
     let mut tasks = Vec::new();
@@ -487,12 +658,12 @@ pub(crate) fn core_from_levels(
         tasks,
         level_order: Vec::new(),
         backend: None,
-        os_per_release_us: None,
+        overheads,
+        spans_cores: false,
         pass_facts_unstated: true,
         slot_rmw_unstated: slot_rmw.is_none(),
         rmw_locks: None,
         interrupts: None,
-        tick_us,
     }
 }
 
@@ -519,7 +690,7 @@ pub fn analyse(core: &Core) -> Vec<Verdict> {
 /// the gap.
 fn with_tick_jitter(core: &Core) -> Core {
     let mut c = core.clone();
-    if let Some(tick) = core.tick_us {
+    if let Some(tick) = core.overheads.tick.as_ref().map(|t| t.us) {
         for t in c.tasks.iter_mut().filter(|t| t.tick_released) {
             if let Some(a) = t.arrival.as_mut() {
                 a.jitter_us += tick;
@@ -738,16 +909,33 @@ fn longest_miss_run(miss: &[bool]) -> Option<usize> {
 
 fn verdict_of(core: &Core, me: &Task) -> Verdict {
     let mut gaps = Vec::new();
-    let os = match core.os_per_release_us {
-        Some(o) => o,
-        None => {
-            gaps.push(gap(
-                "kernel-overhead",
-                "the board states no kernel overhead per release",
-            ));
-            0
-        }
-    };
+    let ov = &core.overheads;
+    let unstated = ov.unstated_costs();
+    if !unstated.is_empty() {
+        gaps.push(Gap {
+            dim: "kernel-overhead",
+            reason: format!(
+                "the board's timing profile states no {}, so those kernel overheads are not \
+                 in the bound",
+                unstated
+                    .iter()
+                    .map(|k| format!("`{k}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        });
+    }
+    if core.spans_cores {
+        gaps.push(gap(
+            "kernel-overhead",
+            "a release from another core costs an inter-processor interrupt, which the bound \
+             does not charge",
+        ));
+    }
+    // Every job counted: release, decision, switch in. A job of a more
+    // urgent level adds the preemption it causes.
+    let os = ov.per_job();
+    let preemption = ov.per_preemption();
     let backend: &[BackendTask] = match &core.backend {
         Some(b) => b,
         None => {
@@ -779,7 +967,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
              is not stated, so a wait is not in the bound",
         ));
     }
-    if core.tick_us.is_none() && core.tasks.iter().any(|t| t.tick_released) {
+    if core.overheads.tick.is_none() && core.tasks.iter().any(|t| t.tick_released) {
         gaps.push(gap(
             "tick",
             "the board's timing profile states no kernel tick, so a timer release's rounding \
@@ -816,6 +1004,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         evidence: me.evidence,
         gaps,
         findings: Vec::new(),
+        runs: Vec::new(),
     };
     if order == LevelOrder::Edf {
         return unanalysable("EDF level analysis not implemented".into(), "S7.R3", gaps);
@@ -867,7 +1056,12 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
                 return unanalysable(reason, "S7.R5", gaps);
             }
         };
-        let load = match load_of(o, os) {
+        let charge = if more_urgent_level {
+            os + preemption
+        } else {
+            os
+        };
+        let load = match load_of(o, charge) {
             Ok(l) => l,
             Err(reason) => return unanalysable(reason, "S7.R5", gaps),
         };
@@ -889,7 +1083,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         }
         evidence = evidence.min(b.evidence);
         let load = Load {
-            c: b.c_us + os,
+            c: b.c_us + os + preemption,
             arrival: b.arrival,
             carry_in: 0,
         };
@@ -897,8 +1091,9 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         preempt.push(load);
     }
     // Interrupt handlers: above every level, before κ starts and while it
-    // runs. No kernel overhead per release is added: a handler is not a
-    // scheduled release.
+    // runs. Each costs its entry and exit, not a release: a handler is not a
+    // scheduled job.
+    let entry_exit = us(&ov.interrupt);
     for i in irqs {
         let arrival = match i.arrival {
             Some(a) if a.period_us > 0 => a,
@@ -918,7 +1113,17 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         };
         evidence = evidence.min(i.evidence);
         let load = Load {
-            c: i.c_us,
+            c: i.c_us + entry_exit,
+            arrival,
+            carry_in: 0,
+        };
+        before.push(load.clone());
+        preempt.push(load);
+    }
+    // The tick handler: an interrupt at the tick period.
+    if let Some((c, arrival)) = ov.tick_load() {
+        let load = Load {
+            c,
             arrival,
             carry_in: 0,
         };
@@ -1013,6 +1218,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         evidence,
         gaps,
         findings: Vec::new(),
+        runs: ov.runs(),
     }
 }
 
@@ -1395,13 +1601,20 @@ mod tests {
             tasks,
             level_order: vec![],
             backend: Some(vec![]),
-            os_per_release_us: Some(0),
+            overheads: Overheads::zero(),
+            spans_cores: false,
             pass_facts_unstated: false,
             slot_rmw_unstated: false,
             rmw_locks: Some(vec![]),
             interrupts: Some(vec![]),
-            tick_us: None,
         }
+    }
+
+    fn stated(us: u64) -> Option<Term> {
+        Some(Term {
+            us,
+            evidence: TermEvidence::Stated,
+        })
     }
 
     fn r_of(v: &[Verdict], name: &str) -> Outcome {
@@ -2061,11 +2274,11 @@ mod tests {
         a.tick_released = true;
         let tasks = vec![a, task("B", 1, 0, 2, 6, 6)];
         let mut c = core(tasks);
-        c.tick_us = Some(0);
+        c.overheads.tick = stated(0);
         let v = analyse(&c);
         assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 3 });
         assert_eq!(r_of(&v, "A"), Outcome::Meets { r_us: 1 });
-        c.tick_us = Some(2);
+        c.overheads.tick = stated(2);
         let v = analyse(&c);
         assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 4 });
         assert_eq!(r_of(&v, "A"), Outcome::Meets { r_us: 3 });
@@ -2082,7 +2295,7 @@ mod tests {
     #[test]
     fn a_tick_leaves_a_release_that_is_not_a_timer_alone() {
         let mut c = core(vec![task("A", 0, 0, 1, 4, 4), task("B", 1, 0, 2, 6, 6)]);
-        c.tick_us = Some(2);
+        c.overheads.tick = stated(2);
         let v = analyse(&c);
         assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 3 });
         assert_eq!(r_of(&v, "A"), Outcome::Meets { r_us: 1 });
@@ -2103,7 +2316,7 @@ mod tests {
         let mut c = core(vec![a, task("B", 1, 0, 2, 6, 6)]);
         assert_eq!(tick_gap(&c), [true, true], "interference reaches B too");
         assert_eq!(r_of(&analyse(&c), "B"), Outcome::Meets { r_us: 3 });
-        c.tick_us = Some(2);
+        c.overheads.tick = stated(2);
         assert_eq!(tick_gap(&c), [false, false]);
         let c = core(vec![task("A", 0, 0, 1, 4, 4), task("B", 1, 0, 2, 6, 6)]);
         assert_eq!(tick_gap(&c), [false, false], "no timer, no gap");
@@ -2170,7 +2383,7 @@ mod tests {
     fn an_unstated_backend_or_overhead_is_a_gap_on_the_verdict() {
         let mut c = core(vec![task("A", 0, 0, 1, 4, 4)]);
         c.backend = None;
-        c.os_per_release_us = None;
+        c.overheads = Overheads::default();
         let v = analyse(&c);
         assert_eq!(v[0].gaps.len(), 2);
         assert_eq!(v[0].outcome, Outcome::Meets { r_us: 1 });
@@ -2179,7 +2392,7 @@ mod tests {
     #[test]
     fn kernel_overhead_and_backend_tasks_interfere() {
         let mut c = core(vec![task("A", 1, 0, 2, 10, 10)]);
-        c.os_per_release_us = Some(1);
+        c.overheads.release = stated(1);
         c.backend = Some(vec![BackendTask {
             name: "zenoh-read".into(),
             level: 0,
@@ -2195,6 +2408,108 @@ mod tests {
         let v = analyse(&c);
         assert_eq!(v[0].outcome, Outcome::Meets { r_us: 5 });
         assert_eq!(v[0].evidence, Evidence::Declared, "the weakest C used");
+    }
+
+    // #6328 (RFC-0151 D9): release 1, decision 1, switch 1, CRPD 2. Every
+    // job costs 3; a job of a more urgent level costs 4 more for its
+    // preemption. A (C 1, T 10) above B (C 2, T 40):
+    // A: R = 1 + 3 = 4. B: own 2 + 3 = 5, each A job 1 + 3 + 4 = 8;
+    // R = 13 → 5 + 2·8 = 21 → 5 + 3·8 = 29 → 29.
+    #[test]
+    fn each_overhead_is_charged_where_it_occurs() {
+        let mut c = core(vec![task("A", 0, 0, 1, 10, 10), task("B", 1, 0, 2, 40, 40)]);
+        c.overheads.release = stated(1);
+        c.overheads.scheduling = stated(1);
+        c.overheads.context_switch = stated(1);
+        c.overheads.crpd = stated(2);
+        let v = analyse(&c);
+        assert_eq!(r_of(&v, "A"), Outcome::Meets { r_us: 4 });
+        assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 29 });
+        // One number per release (3) would have given B 5 + 3·4 = 17:
+        // it under-charges the preemption-heavy callback.
+        assert!(
+            v.iter()
+                .all(|v| v.gaps.iter().all(|g| g.dim != "kernel-overhead"))
+        );
+    }
+
+    // A job of its own level runs before it, never preempts it: per job only.
+    // C behind A at level 0: A 1 + 3, C 1 + 3: R = 8 (12 if A were charged a
+    // preemption).
+    #[test]
+    fn a_job_of_its_own_level_is_not_charged_a_preemption() {
+        let mut c = core(vec![task("A", 0, 0, 1, 20, 20), task("C", 0, 1, 1, 20, 20)]);
+        c.overheads.release = stated(1);
+        c.overheads.scheduling = stated(1);
+        c.overheads.context_switch = stated(1);
+        c.overheads.crpd = stated(2);
+        assert_eq!(r_of(&analyse(&c), "C"), Outcome::Meets { r_us: 8 });
+    }
+
+    // The tick handler is an interrupt at the tick period, and every
+    // interrupt costs its entry and exit beside its handler. A (C 1, T 20),
+    // an interrupt (C 1, T 10), a tick of 5 with a handler of 1, entry and
+    // exit 1: R = 1 + (1 + 1) + (1 + 1) = 5.
+    #[test]
+    fn the_tick_handler_and_interrupt_entry_interfere() {
+        let mut c = core(vec![task("A", 0, 0, 1, 20, 20)]);
+        c.interrupts = Some(vec![irq("rx", 1, Some(10))]);
+        c.overheads.tick = stated(5);
+        c.overheads.tick_handler = stated(1);
+        c.overheads.interrupt = stated(1);
+        assert_eq!(r_of(&analyse(&c), "A"), Outcome::Meets { r_us: 5 });
+        // No tick stated: no tick handler to charge (the tick is its own gap
+        // where a timer runs).
+        c.overheads.tick = None;
+        assert_eq!(r_of(&analyse(&c), "A"), Outcome::Meets { r_us: 3 });
+    }
+
+    // An absent term is a gap naming the key that states it; a stated zero
+    // is not absent.
+    #[test]
+    fn an_unstated_overhead_is_a_gap_that_names_its_key() {
+        let mut c = core(vec![task("A", 0, 0, 1, 4, 4)]);
+        c.overheads.scheduling = None;
+        c.overheads.crpd = None;
+        let v = analyse(&c);
+        let g: Vec<_> = v[0]
+            .gaps
+            .iter()
+            .filter(|g| g.dim == "kernel-overhead")
+            .collect();
+        assert_eq!(g.len(), 1, "{g:?}");
+        assert!(g[0].reason.contains("`scheduling_us`, `crpd_us`"), "{g:?}");
+        assert!(!g[0].reason.contains("release_us"), "{g:?}");
+        assert!(!g[0].reason.contains("tick_us"), "the tick has its own gap");
+        assert_eq!(v[0].outcome, Outcome::Meets { r_us: 1 });
+    }
+
+    // A verdict that charges a measured term names its run; the IPI is not
+    // charged, and on a core of a multi-core image it is a gap.
+    #[test]
+    fn a_measured_term_names_its_run_and_the_ipi_is_a_gap_across_cores() {
+        let mut c = core(vec![task("A", 0, 0, 1, 4, 4)]);
+        assert!(analyse(&c)[0].runs.is_empty(), "stated terms name no run");
+        c.overheads.release = Some(Term {
+            us: 1,
+            evidence: TermEvidence::Measured { run: "r9".into() },
+        });
+        c.overheads.context_switch = Some(Term {
+            us: 0,
+            evidence: TermEvidence::Measured { run: "r9".into() },
+        });
+        let v = analyse(&c);
+        assert_eq!(v[0].runs, ["r9"]);
+        assert_eq!(v[0].outcome, Outcome::Meets { r_us: 2 });
+        let ipi = |c: &Core| {
+            analyse(c)[0]
+                .gaps
+                .iter()
+                .any(|g| g.dim == "kernel-overhead" && g.reason.contains("inter-processor"))
+        };
+        assert!(!ipi(&c));
+        c.spans_cores = true;
+        assert!(ipi(&c), "stated or not, the IPI is not charged");
     }
 
     #[test]
@@ -2513,7 +2828,13 @@ mod tests {
 
         #[test]
         fn one_task_per_callback_of_the_cores_members() {
-            let c = core_from_levels(&plan(), &m1(), &|_| false, Some(false), None);
+            let c = core_from_levels(
+                &plan(),
+                &m1(),
+                &|_| false,
+                Some(false),
+                Overheads::default(),
+            );
             let names: Vec<&str> = c.tasks.iter().map(|t| t.name.as_str()).collect();
             assert_eq!(
                 names,
@@ -2538,14 +2859,14 @@ mod tests {
 
         #[test]
         fn a_served_callback_is_the_kernel_server_only_where_s6_made_it_native() {
-            let native = core_from_levels(&plan(), &m1(), &|l| l == 1, None, None);
+            let native = core_from_levels(&plan(), &m1(), &|l| l == 1, None, Overheads::default());
             let srv = task(&native, "/b/srv");
             assert_eq!(srv.service, Service::KernelServer { q: 500, p: 5_000 });
             assert_eq!(
                 srv.arrival, None,
                 "a served callback is not released every P"
             );
-            let backfill = core_from_levels(&plan(), &m1(), &|_| false, None, None);
+            let backfill = core_from_levels(&plan(), &m1(), &|_| false, None, Overheads::default());
             assert_eq!(
                 task(&backfill, "/b/srv").service,
                 Service::ExecutorServer { q: 500, p: 5_000 }
@@ -2554,8 +2875,15 @@ mod tests {
 
         #[test]
         fn a_timer_is_tick_released_and_the_tick_is_the_roads() {
-            let c = core_from_levels(&plan(), &m1(), &|_| false, None, Some(1_000));
-            assert_eq!(c.tick_us, Some(1_000));
+            let ov = Overheads {
+                tick: Some(Term {
+                    us: 1_000,
+                    evidence: TermEvidence::Stated,
+                }),
+                ..Overheads::default()
+            };
+            let c = core_from_levels(&plan(), &m1(), &|_| false, None, ov.clone());
+            assert_eq!(c.overheads, ov);
             for t in &c.tasks {
                 assert_eq!(t.tick_released, t.name.ends_with("/tick"), "{}", t.name);
             }
@@ -2563,7 +2891,7 @@ mod tests {
 
         #[test]
         fn unstated_facts_are_gaps_and_a_slot_rmw_waits_a_pass() {
-            let c = core_from_levels(&plan(), &m1(), &|_| false, None, None);
+            let c = core_from_levels(&plan(), &m1(), &|_| false, None, Overheads::default());
             assert!(c.tasks.iter().all(|t| !t.extra_pass));
             let gaps = &analyse(&c)[0].gaps;
             for want in [
@@ -2578,7 +2906,8 @@ mod tests {
                 );
             }
             assert!(gaps.iter().any(|g| g.dim == "tick"), "{gaps:?}");
-            let slot = core_from_levels(&plan(), &m1(), &|_| false, Some(true), None);
+            let slot =
+                core_from_levels(&plan(), &m1(), &|_| false, Some(true), Overheads::default());
             assert!(slot.tasks.iter().all(|t| t.extra_pass));
             assert!(
                 !analyse(&slot)[0]

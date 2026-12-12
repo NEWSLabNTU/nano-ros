@@ -185,12 +185,12 @@ mod tests {
             tasks,
             level_order: vec![],
             backend: Some(vec![]),
-            os_per_release_us: Some(0),
+            overheads: crate::rta::Overheads::zero(),
+            spans_cores: false,
             pass_facts_unstated: false,
             slot_rmw_unstated: false,
             rmw_locks: Some(vec![]),
             interrupts: Some(vec![]),
-            tick_us: None,
         }
     }
 

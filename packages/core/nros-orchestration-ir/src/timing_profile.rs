@@ -10,14 +10,35 @@
 //! board = "mps2-an385"
 //! source = "stated"
 //! tick_us = 1000
+//! release_us = 4
+//! scheduling_us = 2
+//! context_switch_us = 3
+//! tick_handler_us = 2
+//! interrupt_us = 1
+//! crpd_us = 0
 //!
 //! [timing.select]
 //! talker = "an385-freertos-1khz"
 //! ```
 //!
-//! Today the profile holds the kernel tick alone. The decomposed kernel
-//! overheads and the interrupt sources join it, measured by an on-board
-//! timing suite that writes the profile.
+//! The kernel's overheads are decomposed, one key per mechanism, because one
+//! number per release cannot be checked against a measurement and hides which
+//! mechanism costs what. [`TimingProfile::overheads`] hands them to the
+//! response-time analysis, which charges each where it occurs
+//! ([`crate::rta`]). Every key is in microseconds:
+//!
+//! | Key | The cost of | Charged |
+//! | --- | --- | --- |
+//! | `tick_us` | (the tick period) | as release jitter on every timer |
+//! | `release_us` | a timer or event making a job ready | once per job |
+//! | `scheduling_us` | one scheduling decision | once per job, and once per preemption |
+//! | `context_switch_us` | one context switch | once per job, and once per preemption |
+//! | `tick_handler_us` | the tick handler | once per tick, above every level |
+//! | `interrupt_us` | an interrupt's entry and exit | once per interrupt |
+//! | `ipi_us` | an inter-processor interrupt | not yet: a gap on a multi-core image |
+//! | `crpd_us` | reloading the cache after one preemption | once per preemption |
+//!
+//! A core without caches states `crpd_us = 0`.
 //!
 //! Absent stays the default. A field nobody states is `None`, and the
 //! analysis reports it as a gap; nothing fills it in from a kernel's usual
@@ -56,6 +77,28 @@ pub struct TimingProfile {
     /// up to one tick of release jitter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tick_us: Option<u64>,
+    /// A release: from the timer or event to the job being ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_us: Option<u64>,
+    /// One scheduling decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduling_us: Option<u64>,
+    /// One context switch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_switch_us: Option<u64>,
+    /// The tick handler, once per tick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tick_handler_us: Option<u64>,
+    /// An interrupt's entry and exit, beside its handler.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupt_us: Option<u64>,
+    /// An inter-processor interrupt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ipi_us: Option<u64>,
+    /// The cache-related preemption delay: a bound on reloading the cache
+    /// after one preemption.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crpd_us: Option<u64>,
 }
 
 /// Why a timing profile cannot be believed.
@@ -97,6 +140,36 @@ impl TimingProfile {
         }
         errors
     }
+
+    /// The kernel's facts as the response-time analysis charges them, each
+    /// term carrying the profile's evidence: a measured profile's run is
+    /// named on every verdict that charges one of its terms.
+    #[must_use]
+    pub fn overheads(&self) -> crate::rta::Overheads {
+        use crate::rta::{Term, TermEvidence};
+        let evidence = match (&self.source, &self.run) {
+            (TimingSource::Measured, Some(run)) => TermEvidence::Measured { run: run.clone() },
+            // A measured profile with no run does not validate; nothing
+            // measured is claimed for it.
+            _ => TermEvidence::Stated,
+        };
+        let term = |v: Option<u64>| {
+            v.map(|us| Term {
+                us,
+                evidence: evidence.clone(),
+            })
+        };
+        crate::rta::Overheads {
+            tick: term(self.tick_us),
+            release: term(self.release_us),
+            scheduling: term(self.scheduling_us),
+            context_switch: term(self.context_switch_us),
+            tick_handler: term(self.tick_handler_us),
+            interrupt: term(self.interrupt_us),
+            ipi: term(self.ipi_us),
+            crpd: term(self.crpd_us),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -130,6 +203,37 @@ mod tests {
         );
         let p = profile("board = \"b\"\nsource = \"measured\"\nrun = \"r1\"\n").unwrap();
         assert_eq!(p.validate(), []);
+    }
+
+    #[test]
+    fn each_overhead_is_its_own_term_with_the_profiles_evidence() {
+        use crate::rta::{Term, TermEvidence};
+        let p = profile(
+            "board = \"b\"\nsource = \"measured\"\nrun = \"r7\"\nrelease_us = 4\n\
+             context_switch_us = 3\ncrpd_us = 0\n",
+        )
+        .unwrap();
+        let o = p.overheads();
+        let measured = |us| {
+            Some(Term {
+                us,
+                evidence: TermEvidence::Measured { run: "r7".into() },
+            })
+        };
+        assert_eq!(o.release, measured(4));
+        assert_eq!(o.context_switch, measured(3));
+        assert_eq!(o.crpd, measured(0), "a stated zero is not an absent term");
+        assert_eq!(o.scheduling, None);
+        assert_eq!(o.tick, None);
+
+        let p = profile("board = \"b\"\nsource = \"stated\"\ntick_us = 1000\n").unwrap();
+        assert_eq!(
+            p.overheads().tick,
+            Some(Term {
+                us: 1000,
+                evidence: TermEvidence::Stated
+            })
+        );
     }
 
     #[test]

@@ -768,7 +768,10 @@ it and is not a proof.
 A bound adds up everything that can delay a callback. Some of those terms come
 from facts the build does not have yet:
 
-- the kernel's overhead per release, a board fact;
+- the kernel's overheads, a board fact stated one per mechanism: a release,
+  a scheduling decision, a context switch, the tick handler, an interrupt's
+  entry and exit, and the cache reload after a preemption (on a multi-core
+  image the inter-processor interrupt too, which is not charged yet);
 - the kernel's tick period, which rounds every timer release;
 - the RMW backend's own work, and the locks inside it;
 - an interrupt source's rate and cost;

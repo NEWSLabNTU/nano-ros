@@ -886,8 +886,13 @@ fn derive_sched_tasks_with_caps(
                 budget_native: caps.reservation,
                 // #6319 -- the road's answer, never a lookup here (RFC-0071).
                 slot_rmw: facts.arrival_waits_a_pass,
-                // #6305 -- the board's timing profile, as the road resolved it.
-                tick_us: facts.tick_us,
+                // #6305, #6328 -- the board's timing profile, as the road
+                // resolved it.
+                overheads: facts
+                    .timing
+                    .as_ref()
+                    .map(crate::timing_profile::TimingProfile::overheads)
+                    .unwrap_or_default(),
             },
         );
         out.degradations.extend(p.degradations);
@@ -2170,7 +2175,7 @@ mod tests {
                 &caps,
                 &ImageFacts {
                     arrival_waits_a_pass: waits,
-                    tick_us: None,
+                    timing: None,
                 },
             )
         };

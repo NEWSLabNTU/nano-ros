@@ -36,12 +36,11 @@ pub struct ImageFacts {
     /// Whether the image's RMW makes a callback's arrival wait one more pass
     /// of its level: the backend's `[rmw.facts] arrival_waits_a_pass`.
     pub arrival_waits_a_pass: Option<bool>,
-    // RFC-0151 D8 ("tick granularity"), RFC-0150 S7.
-    /// The kernel's tick period in microseconds: `tick_us` in the board's
-    /// timing profile the image selects (`[timing.select]` in
-    /// `system.toml`). A timer release is rounded to the tick, so it adds up
-    /// to one tick of release jitter.
-    pub tick_us: Option<u64>,
+    // RFC-0151 D8 and D9, RFC-0150 S7.
+    /// The board's timing profile the image selects (`[timing.select]` in
+    /// `system.toml`): the kernel's tick and overheads, which the analysis
+    /// charges ([`crate::timing_profile::TimingProfile::overheads`]).
+    pub timing: Option<crate::timing_profile::TimingProfile>,
 }
 
 /// The table key for facts that answer when no image claims the adapter.
@@ -83,8 +82,14 @@ impl ImageFactsFile {
             if let Some(v) = f.arrival_waits_a_pass {
                 out.push_str(&format!("arrival_waits_a_pass = {v}\n"));
             }
-            if let Some(v) = f.tick_us {
-                out.push_str(&format!("tick_us = {v}\n"));
+            if let Some(p) = &f.timing {
+                let table = match image {
+                    Some(id) => format!("image.{}.timing", toml_key(id)),
+                    None => format!("{SYSTEM}.timing"),
+                };
+                // A profile always serializes: plain keys and values.
+                let body = toml::to_string(p).unwrap_or_default();
+                out.push_str(&format!("\n[{table}]\n{body}"));
             }
         }
         out
@@ -92,7 +97,8 @@ impl ImageFactsFile {
 
     /// Parse a file [`Self::render`] wrote. An unknown key is ignored, so an
     /// older reader keeps working beside a newer writer; a value of the wrong
-    /// type is refused.
+    /// type is refused. Inside `timing` an unknown key is refused instead: an
+    /// overhead a reader drops would leave a cost out of the bound unseen.
     pub fn parse(text: &str, origin: &Path) -> Result<Self, String> {
         let doc: toml::Table =
             toml::from_str(text).map_err(|e| format!("{}: not TOML: {e}", origin.display()))?;
@@ -109,22 +115,18 @@ impl ImageFactsFile {
                     )
                 })?),
             };
-            let tick_us = match t.get("tick_us") {
+            let timing = match t.get("timing") {
                 None => None,
-                Some(v) => Some(
-                    v.as_integer()
-                        .and_then(|i| u64::try_from(i).ok())
-                        .ok_or_else(|| {
-                            format!(
-                                "{}: `{at}.tick_us` is not a non-negative integer",
-                                origin.display()
-                            )
-                        })?,
-                ),
+                Some(v) => Some(v.clone().try_into().map_err(|e| {
+                    format!(
+                        "{}: `{at}.timing` is not a timing profile: {e}",
+                        origin.display()
+                    )
+                })?),
             };
             Ok(ImageFacts {
                 arrival_waits_a_pass,
-                tick_us,
+                timing,
             })
         };
         let mut images = BTreeMap::new();
@@ -177,7 +179,7 @@ mod tests {
     fn facts(v: Option<bool>) -> ImageFacts {
         ImageFacts {
             arrival_waits_a_pass: v,
-            tick_us: None,
+            timing: None,
         }
     }
 
@@ -190,10 +192,22 @@ mod tests {
             Some("ticked".into()),
             ImageFacts {
                 arrival_waits_a_pass: None,
-                tick_us: Some(1000),
+                timing: Some(
+                    toml::from_str(
+                        "board = \"b\"\nsource = \"measured\"\nrun = \"r1\"\n\
+                         tick_us = 1000\ncontext_switch_us = 3\ncrpd_us = 0\n",
+                    )
+                    .unwrap(),
+                ),
             },
         );
-        f.images.insert(None, facts(None));
+        f.images.insert(
+            None,
+            ImageFacts {
+                arrival_waits_a_pass: Some(true),
+                timing: Some(toml::from_str("board = \"b\"\nsource = \"stated\"\n").unwrap()),
+            },
+        );
         let text = f.render();
         assert_eq!(ImageFactsFile::parse(&text, Path::new("x")).unwrap(), f);
     }
@@ -222,6 +236,15 @@ mod tests {
         )
         .unwrap();
         assert!(read_in(&dir, None).is_err());
+        std::fs::write(
+            dir.join(IMAGE_FACTS_FILE),
+            "[system.timing]\nboard = \"b\"\nsource = \"stated\"\nctx_us = 3\n",
+        )
+        .unwrap();
+        assert!(
+            read_in(&dir, None).is_err(),
+            "an overhead this reader does not know is refused, never dropped"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
