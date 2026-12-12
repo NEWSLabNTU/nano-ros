@@ -1718,15 +1718,21 @@ _nextest-platform test_name verbose="" feature_args="" filter="":
 # Run rustdoc doctests, both cargo workspaces.
 # Nextest does not execute doctests, so we run them separately.
 # This catches drift between rustdoc examples and the real API.
+# #5468 -- each run goes through `scripts/test/doctest-verdict.sh`, which reads
+# cargo's output into a junit (`<crate>::doc`) and decides it with
+# `gate-nextest.sh --verdict`, so a `.config/flake-quarantine.toml` entry
+# reaches a doctest; a plain `cargo test` wrote no junit, and such an entry was
+# inert. All three runs go, and the recipe fails after the last if any failed.
 [group("main")]
 test-doc:
     #!/usr/bin/env bash
-    set -e
+    set -uo pipefail
     source scripts/build/cargo.sh
-    cargo_profile_args="$(nros_cargo_profile_arg_string)"
+    read -ra cargo_profile_args <<<"$(nros_cargo_profile_arg_string)"
+    failed=0
     # phase-361 W3 — `std` explicit: `nros` no longer defaults to it, and the
     # doc examples are hosted.
-    cargo test $cargo_profile_args --doc -p nros --features alloc,env,log
+    bash scripts/test/doctest-verdict.sh nros "${cargo_profile_args[@]}" --doc -p nros --features alloc,env,log || failed=1
     # Every OTHER crate's doctests, in both cargo workspaces. nextest never
     # runs doctests, so before this the `nros` line above was the only
     # doctest run anywhere, and ~20 runnable examples in nros-core,
@@ -1734,13 +1740,14 @@ test-doc:
     # build-tool crates compiled under nothing. All passed when first run, so
     # this adds a lane, not fixes. `nros-tests` is out for the reason
     # `test-unit` leaves it out.
-    cargo test $cargo_profile_args --locked --doc --workspace --exclude nros-tests
+    bash scripts/test/doctest-verdict.sh workspace "${cargo_profile_args[@]}" --locked --doc --workspace --exclude nros-tests || failed=1
     # Issue 2660 -- pin PYO3_PYTHON (scripts/build/pyo3-python.sh): unset, pyo3
     # makes PATH a rebuild trigger and any PATH change rebuilds every pyo3 crate.
     # shellcheck source=scripts/build/pyo3-python.sh
     source scripts/build/pyo3-python.sh
     nros_pin_pyo3_python
-    cargo test --manifest-path packages/cli/Cargo.toml --locked --doc --workspace
+    bash scripts/test/doctest-verdict.sh cli --manifest-path packages/cli/Cargo.toml --locked --doc --workspace || failed=1
+    exit "$failed"
 
 # Rewrite [SKIPPED]-marker <failure> entries in the junit.xml to <skipped>
 # so downstream consumers (CI dashboards, _count-real-failures, _test-summary,
