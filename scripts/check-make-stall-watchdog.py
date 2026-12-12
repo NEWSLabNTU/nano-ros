@@ -119,8 +119,16 @@ def self_test(tmp):
     holder = subprocess.Popen(["bash", "-c", f"exec 3<>{fifo}; exec sleep 60"],
                               start_new_session=True)
     try:
-        body = (f"echo $$ > {pidfile}; export MAKEFLAGS=' -j4 --jobserver-auth=fifo:{fifo}'; "
-                f"exec 4<>{fifo2}; printf xx >&4; exec 3<>{fifo}; read -r -u 3 line")
+        # A live child until the FIFOs are open: the watchdog counts "no live
+        # child and no CPU" as idle, and under load a bash still waiting to be
+        # SCHEDULED shows no CPU either, so a 2 s stall fired before the fds
+        # existed and the diag had no fd lines (a 4-core host at load 5, 2026-12-12).
+        # The guard makes the idle window start only once this is blocked in
+        # `read`, whatever the host's load.
+        body = (f"sleep 600 & guard=$!; "
+                f"echo $$ > {pidfile}; export MAKEFLAGS=' -j4 --jobserver-auth=fifo:{fifo}'; "
+                f"exec 4<>{fifo2}; printf xx >&4; exec 3<>{fifo}; "
+                f"kill $guard; wait $guard 2>/dev/null; read -r -u 3 line")
         rc, out, err, diag, _el, leftovers, _ = run_watchdog(tmp, body, {})
         check(rc == NO_VERDICT_RC, f"stall: rc {rc}, want {NO_VERDICT_RC}")
         m = re.search(r"^NO VERDICT: jobserver stall — (\S+)$", err, re.M)
@@ -146,6 +154,8 @@ def self_test(tmp):
                 ("-- gdb backtrace --", "the gdb section"),
             ):
                 check(needle in text, f"stall: diag lacks {why or needle!r} ({needle!r})")
+            if any(e.startswith("stall: diag lacks") for e in errors):
+                errors.append("stall: the diag it wrote:\n    " + "\n    ".join(text.splitlines()))
             check(text in err, "stall: diagnostics not also printed to stderr")
         check(not leftovers, f"stall: process group not gone, survivors {leftovers}")
         check(holder.poll() is None, "stall: the watchdog killed a process OUTSIDE make's tree")
