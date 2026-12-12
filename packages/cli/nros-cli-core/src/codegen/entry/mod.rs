@@ -802,7 +802,7 @@ fn derive_entry_sched_tasks(
     )?;
     let facts = crate::orchestration::image_facts::image_facts(&rmws, plan.session.rmw.as_deref());
     // RFC-0151 D6 -- the one driver; this road only renders its result.
-    let derived = nros_rt_driver::compile(
+    let compiled = nros_rt_driver::compile(
         &nros_rt_driver::Inputs {
             model: &model,
             callback_groups,
@@ -813,8 +813,9 @@ fn derive_entry_sched_tasks(
             priority_plan,
         },
         &nros_rt_driver::Options::default(),
-    )
-    .schedule;
+    );
+    let report = compiled.report("codegen entry");
+    let derived = compiled.schedule;
     // A safety image whose schedule cannot back its guarantee stops here,
     // before anything is emitted.
     if !derived.refusals.is_empty() {
@@ -829,11 +830,12 @@ fn derive_entry_sched_tasks(
     // Fail-loud, exactly as the bake does (`derive_execution_from_contracts`):
     // a weakened guarantee and a node left on the default sched task are both things
     // the person running this build has to be able to see.
-    for d in &derived.degradations {
-        eprintln!(
-            "codegen entry: derived-schedule degradation - {} [{}]: {}",
-            d.node, d.dim, d.reason
-        );
+    // RFC-0151 D4: the driver codes and levels every finding; this road prints.
+    for line in &report.lines {
+        eprintln!("{line}");
+    }
+    if let Some(error) = report.error {
+        bail!("{error}");
     }
     for name in &derived.groupless_notes {
         eprintln!(

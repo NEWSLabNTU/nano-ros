@@ -315,7 +315,7 @@ pub fn derive_execution_in_plan(
     // pre-relocation inline version.
     // #6319 -- the image facts this road resolved (the RMW's dispatch).
     // RFC-0151 D6 -- the one driver; this road only renders its result.
-    let derived = nros_rt_driver::compile(
+    let compiled = nros_rt_driver::compile(
         &nros_rt_driver::Inputs {
             model,
             callback_groups,
@@ -326,8 +326,9 @@ pub fn derive_execution_in_plan(
             priority_plan,
         },
         &nros_rt_driver::Options::default(),
-    )
-    .schedule;
+    );
+    let report = compiled.report("codegen-system");
+    let derived = compiled.schedule;
     // Issue 0259 — surface on stderr AND carry into the plan. stderr is for the
     // person watching this bake; the plan is for everyone who reads the system
     // afterwards, and a verdict that exists only in scrollback cannot be
@@ -345,11 +346,14 @@ pub fn derive_execution_in_plan(
         eprintln!("codegen-system: {line}");
     }
     let mut warnings = Vec::new();
+    // RFC-0151 D4: the driver codes and levels every finding; this road prints.
+    for line in &report.lines {
+        eprintln!("{line}");
+    }
+    if let Some(error) = report.error {
+        bail!("{error}");
+    }
     for d in &derived.degradations {
-        eprintln!(
-            "codegen-system: derived-schedule degradation — {} [{}]: {}",
-            d.node, d.dim, d.reason
-        );
         warnings.push(crate::orchestration::plan::PlanSchedWarning {
             node: d.node.clone(),
             dim: d.dim.to_string(),

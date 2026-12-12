@@ -1,0 +1,1 @@
+The real-time analysis's findings now print with a diagnostic code and a lint name, and an image that supervises a deadline stops building when the analysis shows a deadline cannot be met or a callback's releases are unbounded.

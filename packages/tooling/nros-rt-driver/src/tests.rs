@@ -1,0 +1,138 @@
+use super::*;
+
+/// Every degradation dimension the derivation writes as a literal has a
+/// code, so no finding reaches a user uncoded. Reads the derivation's
+/// sources, the way the rt-driver-roads gate does, so a new dimension fails
+/// here rather than falling back silently.
+#[test]
+fn every_dimension_has_a_code() {
+    let src = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../core/nros-orchestration-ir/src"
+    );
+    let mut unmapped = Vec::new();
+    for entry in std::fs::read_dir(src).expect("the derivation's sources") {
+        let path = entry.expect("a directory entry").path();
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("a source file");
+        for (at, _) in text.match_indices("dim: \"") {
+            let rest = &text[at + "dim: \"".len()..];
+            let dim = &rest[..rest.find('"').expect("a closing quote")];
+            if diag_for(dim).is_none() {
+                unmapped.push(format!("{}: {dim}", path.display()));
+            }
+        }
+    }
+    assert!(
+        unmapped.is_empty(),
+        "degradation dimensions with no code in diag_for: {unmapped:?}"
+    );
+}
+
+fn degraded(dim: &'static str) -> DerivedSchedule {
+    DerivedSchedule {
+        degradations: vec![nros_orchestration_ir::rtos_realizer::Degradation {
+            node: "/n".into(),
+            dim,
+            reason: "why".into(),
+        }],
+        ..Default::default()
+    }
+}
+
+fn compiled(schedule: DerivedSchedule, safety: bool) -> Compilation {
+    let diagnostics = diagnostics_of(&schedule, safety);
+    Compilation {
+        schedule,
+        safety,
+        diagnostics,
+    }
+}
+
+#[test]
+fn a_finding_warns_on_a_plain_image_and_stops_a_safety_image() {
+    let plain = compiled(degraded("feasibility"), false).report("road");
+    assert_eq!(plain.lines.len(), 1);
+    assert!(
+        plain.lines[0].starts_with("road: warning[NROS-0024]: /n: [feasibility] why"),
+        "{}",
+        plain.lines[0]
+    );
+    assert!(plain.lines[0].contains("lint rt-deadline-infeasible"));
+    assert_eq!(plain.error, None);
+
+    let safety = compiled(degraded("feasibility"), true).report("road");
+    assert!(safety.lines[0].starts_with("road: error[NROS-0024]"));
+    let err = safety.error.expect("a safety image stops");
+    assert!(err.contains("supervises a deadline"), "{err}");
+    assert!(err.contains("help:"), "{err}");
+}
+
+#[test]
+fn a_lint_outside_the_safety_set_only_warns_on_a_safety_image() {
+    let r = compiled(degraded("budget"), true).report("road");
+    assert!(
+        r.lines[0].starts_with("road: warning[NROS-0026]"),
+        "{}",
+        r.lines[0]
+    );
+    assert_eq!(r.error, None);
+}
+
+#[test]
+fn an_allowed_finding_is_not_printed() {
+    let mut s = DerivedSchedule::default();
+    s.callback_records
+        .push(nros_orchestration_ir::callback_record::CallbackRecord {
+            callback: "/n/load".into(),
+            node: "/n".into(),
+            kind: nros_orchestration_ir::callback_record::CallbackKind::Once,
+            rule: nros_orchestration_ir::callback_record::Rule::S1R9,
+            release_rule: None,
+            release: ReleaseKind::OneShot,
+            source: nros_orchestration_ir::callback_record::ReleaseSource::Once,
+            reason: None,
+            period_us: None,
+            jitter_us: None,
+            deadline_us: None,
+            deadline_stated: false,
+            exec_us: None,
+            budget_us: None,
+            budget_period_us: None,
+            inherited_from: vec![],
+        });
+    let c = compiled(s, true);
+    assert_eq!(c.diagnostics.len(), 1);
+    assert_eq!(c.diagnostics[0].diag, Diag::RtOutOfAnalysis);
+    assert_eq!(c.diagnostics[0].level, Level::Allow);
+    assert_eq!(c.report("road"), Report::default());
+}
+
+/// The driver is today's derivation, unchanged: an empty model derives
+/// nothing either way, with or without a plan.
+#[test]
+fn compile_is_the_derivation() {
+    let model = SystemModel::default();
+    let groups = BTreeMap::new();
+    let facts = ImageFacts::default();
+    let inputs = Inputs {
+        model: &model,
+        callback_groups: &groups,
+        facts: &facts,
+    };
+    let plan = PriorityPlan::for_target("zephyr");
+    for pp in [None, Some(&plan)] {
+        let got = compile(
+            &inputs,
+            &Target {
+                rtos: "zephyr",
+                priority_plan: pp,
+            },
+            &Options::default(),
+        );
+        let want = derive_sched_tasks_in_plan_with_facts(&model, "zephyr", &groups, &plan, &facts);
+        assert_eq!(format!("{:?}", got.schedule), format!("{want:?}"));
+    }
+}
