@@ -9,7 +9,10 @@ use cargo_nano_ros::{
 };
 use clap::{Args as ClapArgs, ValueEnum};
 use eyre::Result;
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use crate::abi_guard::{self, Verb};
 
@@ -201,6 +204,7 @@ pub fn run_rust(args: RustArgs) -> Result<()> {
     // been removed. Drain the values so unused-warning silence isn't
     // load-bearing.
     let _ = (args.no_cyclonedds, args.cyclonedds_idlc);
+    let interface_search_path = manifest_search_path(&args.manifest);
     generate_rust_from_config(GenerateConfig {
         manifest_path: args.manifest,
         output_dir: args.output,
@@ -210,6 +214,7 @@ pub fn run_rust(args: RustArgs) -> Result<()> {
         force: args.force,
         verbose: args.verbose,
         ros_edition: args.ros_edition,
+        interface_search_path,
         renames: args.rename.into_iter().collect(),
         codegen_config: args.codegen_config,
     })
@@ -229,6 +234,7 @@ fn generate_rust(args: &Args) -> Result<()> {
         ros_edition: args.ros_edition.clone(),
         renames: args.rename.clone().into_iter().collect::<HashMap<_, _>>(),
         codegen_config: args.codegen_config.clone(),
+        interface_search_path: manifest_search_path(&args.manifest),
     })
 }
 
@@ -253,6 +259,146 @@ fn standalone_config(args: &Args) -> GenerateCStandaloneConfig {
         verbose: args.verbose,
         ros_edition: args.ros_edition.clone(),
         codegen_config: args.codegen_config.clone(),
-        interface_search_path: None,
+        interface_search_path: manifest_search_path(&args.manifest),
+    }
+}
+
+/// The interface search path a direct `nros generate` resolves the manifest's
+/// dependencies through: the one `nros configure` computes for the manifest's
+/// workspace (the nearest enclosing workspace, else the package itself), so a
+/// dependency under a `nros.toml` `package_paths` root or an underlay resolves
+/// here exactly as in a build (#6454). One derivation,
+/// [`crate::cmd::configure::interface_search_path_for`], not a second
+/// spelling. `None` when there is no root and nothing exported, which reads
+/// the environment as before.
+fn manifest_search_path(manifest: &Path) -> Option<String> {
+    let manifest = std::fs::canonicalize(manifest).ok()?;
+    let pkg_dir = manifest.parent()?;
+    let ws = crate::cmd::new_workspace::enclosing_workspace(pkg_dir)
+        .unwrap_or_else(|| pkg_dir.to_path_buf());
+    crate::cmd::configure::interface_search_path_for(&ws, &[])
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod search_path_tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        args: Args,
+    }
+
+    fn args(argv: &[&str]) -> Args {
+        Cli::parse_from(std::iter::once("nros-generate").chain(argv.iter().copied())).args
+    }
+
+    fn write(path: &Path, body: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+
+    fn package_xml(name: &str, deps: &[&str], interface: bool) -> String {
+        let deps: String = deps
+            .iter()
+            .map(|d| format!("  <depend>{d}</depend>\n"))
+            .collect();
+        let group = if interface {
+            "  <member_of_group>rosidl_interface_packages</member_of_group>\n"
+        } else {
+            ""
+        };
+        format!(
+            "<?xml version=\"1.0\"?>\n<package format=\"3\">\n  <name>{name}</name>\n  \
+             <version>0.0.0</version>\n  <description>t</description>\n  \
+             <maintainer email=\"t@t\">t</maintainer>\n  <license>MIT</license>\n{deps}{group}\
+             </package>\n"
+        )
+    }
+
+    /// A workspace whose node depends on a message package that lives ONLY
+    /// under a `nros.toml` `package_paths` root (not in `src/`, not in any
+    /// underlay), as L4's Autoware packages under `external/` do.
+    fn workspace() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path();
+        write(
+            &ws.join("nros.toml"),
+            "[workspace]\npackage_paths = [\"src\", \"external\"]\n",
+        );
+        write(
+            &ws.join("external/w6454_msgs/package.xml"),
+            &package_xml("w6454_msgs", &[], true),
+        );
+        write(&ws.join("external/w6454_msgs/msg/Thing.msg"), "int32 x\n");
+        write(
+            &ws.join("src/w6454_node/package.xml"),
+            &package_xml("w6454_node", &["w6454_msgs"], false),
+        );
+        tmp
+    }
+
+    /// #6454 -- `nros generate cpp|c|rust --manifest` resolves a dependency
+    /// through the workspace's `package_paths`, as a build does.
+    #[test]
+    fn a_dependency_under_a_package_paths_root_is_generated() {
+        let tmp = workspace();
+        let manifest = tmp.path().join("src/w6454_node/package.xml");
+        let m = manifest.to_str().unwrap();
+        type Door = fn(&Args) -> Result<()>;
+        let doors: [(&str, Door); 2] = [("cpp", generate_cpp), ("c", generate_c)];
+        for (lang, generate) in doors {
+            let out = tmp.path().join(format!("out-{lang}"));
+            let a = args(&[
+                lang,
+                "--manifest",
+                m,
+                "-o",
+                out.to_str().unwrap(),
+                "--force",
+            ]);
+            generate(&a).unwrap_or_else(|e| panic!("generate {lang}: {e:#}"));
+            assert!(
+                out.join("w6454_msgs").is_dir(),
+                "{lang}: the package_paths dependency is generated; got {:?}",
+                std::fs::read_dir(&out)
+                    .map(|d| d.flatten().map(|e| e.file_name()).collect::<Vec<_>>())
+            );
+        }
+        let out = tmp.path().join("out-rust");
+        let a = args(&[
+            "rust",
+            "--manifest",
+            m,
+            "-o",
+            out.to_str().unwrap(),
+            "--force",
+        ]);
+        generate_rust(&a).unwrap_or_else(|e| panic!("generate rust: {e:#}"));
+        assert!(
+            out.join("w6454_msgs").is_dir(),
+            "rust: the package_paths dependency is generated"
+        );
+    }
+
+    /// The list is the one `nros configure` computes for the manifest's
+    /// workspace, not a second derivation.
+    #[test]
+    fn the_search_path_is_the_workspaces() {
+        let tmp = workspace();
+        let manifest = tmp.path().join("src/w6454_node/package.xml");
+        let ws = std::fs::canonicalize(tmp.path()).unwrap();
+        assert_eq!(
+            manifest_search_path(&manifest),
+            crate::cmd::configure::interface_search_path_for(&ws, &[])
+                .map(|p| p.to_string_lossy().into_owned()),
+        );
+        let got = manifest_search_path(&manifest).unwrap();
+        assert!(
+            got.contains(&ws.join("external").display().to_string()),
+            "{got}"
+        );
     }
 }

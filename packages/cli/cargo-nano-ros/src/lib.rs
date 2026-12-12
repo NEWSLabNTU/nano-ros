@@ -27,6 +27,7 @@
 //!     ros_edition: "humble".to_string(),
 //!     renames: std::collections::HashMap::new(),
 //!     codegen_config: None,
+//!     interface_search_path: None,
 //! };
 //!
 //! generate_from_package_xml(config).expect("Failed to generate bindings");
@@ -325,6 +326,11 @@ pub struct GenerateConfig {
     /// discovered by walking up from the manifest directory. The explicit file,
     /// if any, wins over discovered ones.
     pub codegen_config: Option<PathBuf>,
+    /// The interface search path dependencies resolve through, as
+    /// [`GenerateCStandaloneConfig::interface_search_path`]: the workspace's
+    /// list, which `nros generate` derives from the manifest's workspace.
+    /// `None` reads `NROS_INTERFACE_SEARCH_PATH`.
+    pub interface_search_path: Option<String>,
 }
 
 /// Configuration for binding generation (single package)
@@ -438,8 +444,12 @@ pub fn generate_from_package_xml(config: GenerateConfig) -> Result<()> {
         );
     }
 
-    // Load ament index (with bundled interface fallback)
-    let index = load_index_with_fallback(config.verbose)?;
+    // Load ament index (with bundled interface fallback), over the
+    // workspace's search list when the caller derived one (#6454).
+    let index = match &config.interface_search_path {
+        Some(p) => load_index_with_search_path(Some(p), config.verbose)?,
+        None => load_index_with_fallback(config.verbose)?,
+    };
 
     // Resolve all dependencies (including transitive)
     let all_deps =
