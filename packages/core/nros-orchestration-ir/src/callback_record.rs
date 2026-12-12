@@ -317,7 +317,41 @@ impl M1 {
     }
 }
 
-fn us(ms: f64) -> u64 {
+// #6559 -- rounding to the nearest µs shrank upper bounds (1500.3 µs became
+// 1500, under 0.5 µs became 0) and could grow lower bounds.
+
+/// `ms` in µs, and whether it is a whole µs. A value within float noise of a
+/// whole µs is that µs, so a whole-µs input never moves: the noise of
+/// `ms * 1000.0` is a few ulp of the result, far below the tolerance, and the
+/// tolerance is far below any fraction a duration states.
+fn in_us(ms: f64) -> (f64, Option<f64>) {
+    let x = ms * 1000.0;
+    let whole = x.round();
+    (
+        x,
+        ((x - whole).abs() <= x.abs() * 1e-12 + 1e-9).then_some(whole),
+    )
+}
+
+/// An upper bound in whole µs (an execution time, a release jitter): rounded
+/// up, so the bound never shrinks. A positive bound under 1 µs is 1, never 0.
+pub(crate) fn us_up(ms: f64) -> u64 {
+    let (x, whole) = in_us(ms);
+    whole.unwrap_or_else(|| x.ceil()).max(0.0) as u64
+}
+
+/// A lower bound in whole µs (a period, a minimum inter-arrival time, a
+/// deadline): rounded down, so the bound never grows.
+pub(crate) fn us_down(ms: f64) -> u64 {
+    let (x, whole) = in_us(ms);
+    whole.unwrap_or_else(|| x.floor()).max(0.0) as u64
+}
+
+/// A server's budget Q and its period P, to the nearest µs. No direction is
+/// safe for both sides: a larger Q helps the served callback and hurts the
+/// work it interferes with, and a smaller P the other way round. A known
+/// approximation of at most half a µs.
+pub(crate) fn us_nearest(ms: f64) -> u64 {
     (ms * 1000.0).round().max(0.0) as u64
 }
 
@@ -739,15 +773,15 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
             release: r.kind,
             source: r.source,
             reason: r.reason,
-            period_us: r.period_ms.map(us),
-            jitter_us: r.jitter_ms.map(us),
-            deadline_us: stated_d.or(implicit).map(us),
+            period_us: r.period_ms.map(us_down),
+            jitter_us: r.jitter_ms.map(us_up),
+            deadline_us: stated_d.or(implicit).map(us_down),
             deadline_stated: stated_d.is_some(),
             miss,
-            exec_us: exec.map(us),
+            exec_us: exec.map(us_up),
             exec_evidence: exec_level,
-            budget_us: r.budget_ms.map(us),
-            budget_period_us: r.budget_period_ms.map(us),
+            budget_us: r.budget_ms.map(us_nearest),
+            budget_period_us: r.budget_period_ms.map(us_nearest),
             inherited_from: b.inherited_from,
         });
     }
@@ -1259,11 +1293,53 @@ mod tests {
         let r = callback_records(&fixture(), Some(&profile));
         assert_eq!(get(&r, "/n/by_gap").exec_us, Some(1_500));
         assert_eq!(get(&r, "/n/tick").exec_us, None);
+
+        // #6559: C is an upper bound, so a fraction of a µs rounds UP. A
+        // 0.02 % margin makes 1500 µs 1500.3 µs: 1501, not the nearest 1500.
+        let with_margin = WcetProfile {
+            margin_percent: Some(0.02),
+            ..profile.clone()
+        };
+        let r = callback_records(&fixture(), Some(&with_margin));
+        assert_eq!(get(&r, "/n/by_gap").exec_us, Some(1_501));
+        // 300 cycles at 1 GHz is 0.3 µs: 1, never the C = 0 the timing level
+        // refuses.
+        let mut fast = profile.clone();
+        fast.clock_hz = Some(1_000_000_000);
+        fast.boundaries
+            .get_mut("/n/react")
+            .unwrap()
+            .max_observed_cycles = 300;
+        let r = callback_records(&fixture(), Some(&fast));
+        assert_eq!(get(&r, "/n/by_gap").exec_us, Some(1));
         assert!(
             callback_records(&fixture(), None)
                 .iter()
                 .all(|t| t.exec_us.is_none())
         );
+    }
+
+    // #6559: upper bounds round up, lower bounds down, and a whole µs, float
+    // noise and all, never moves.
+    #[test]
+    fn each_bound_rounds_to_whole_us_in_its_safe_direction() {
+        // An execution time or jitter: up.
+        assert_eq!(us_up(1.5003), 1_501);
+        assert_eq!(us_up(0.0003), 1);
+        assert_eq!(us_up(0.0), 0);
+        // A period, inter-arrival or deadline: down. A 6 Hz timer.
+        assert_eq!(us_down(1000.0 / 6.0), 166_666);
+        assert_eq!(us_down(1.9999), 1_999);
+        // A whole µs stays put in both directions, even when the float sum
+        // that produced it is a few ulp off (0.1 + 0.2 ms is not 0.3 ms).
+        for ms in [0.1 + 0.2, 0.3, 1.5, 100.0, 3_600_000.0, 1.0 / 1000.0] {
+            let whole = (ms * 1000.0_f64).round() as u64;
+            assert_eq!((us_up(ms), us_down(ms)), (whole, whole), "{ms} ms");
+        }
+        // Nothing negative reaches the analysis.
+        assert_eq!((us_up(-0.5), us_down(-0.5)), (0, 0));
+        // Q and P keep the nearest µs: a stated approximation.
+        assert_eq!(us_nearest(1.5003), 1_500);
     }
 
     /// Acceptance: on an image without `supervise:`, an event input with no
