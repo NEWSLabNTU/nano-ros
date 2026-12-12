@@ -380,6 +380,7 @@ impl Drop for InventoryClaim {
 ///
 /// `Ok` with nothing counted when the image states no inventory, and for an
 /// endpoint the runtime creates for itself (`topic.runtime_created`).
+/// A node with no row at all is not held to anything (nobody declared it).
 /// Otherwise the registering node (`topic.node_name` in `topic.namespace`)
 /// must have a row of this kind whose type (either spelling) and resolved
 /// topic match, and the row must take one more registration; see the module
@@ -404,6 +405,13 @@ pub fn admit(
     };
     let name = topic.node_name.unwrap_or("");
     let ns = topic.namespace;
+    // #6461 -- the inventory is a statement about the nodes somebody declared
+    // (RFC-0100 D6: nobody said is Absent, not refused). A node with no row at
+    // all has no statement, so its registrations pass uncounted, as in an image
+    // with no inventory; a node with rows is held to exactly those.
+    if !table.iter().any(|r| node_is(r.node, name, ns)) {
+        return Ok(InventoryClaim(None));
+    }
     let registered = crate::names::expand_name(topic.name, name, ns).ok();
     let refuse = |entry: Option<usize>, reason: InventoryRefusal| {
         nros_log::log_error!(
@@ -615,6 +623,41 @@ mod tests {
         admit(InventoryKind::Publisher, &written, plain("app", "/"))
             .expect("unremapped, written as the row is")
             .keep();
+    }
+
+    /// #6461 -- the inventory holds the nodes it names, and only those: node B,
+    /// which no row names, registers freely; node A is held to its rows, and an
+    /// endpoint beyond them is refused.
+    #[test]
+    fn only_a_node_the_inventory_names_is_held_to_it() {
+        static T: std::sync::OnceLock<[InventoryEntry; 1]> = std::sync::OnceLock::new();
+        let _inv = inject_for_test(T.get_or_init(|| [publisher_row("/a", "/out")]));
+        let on = |node: &'static str, topic: &'static str| {
+            TopicInfo::new(topic, "pkg/msg/T", "h")
+                .with_node_name(node)
+                .with_namespace("/")
+        };
+        let b = admit(
+            InventoryKind::Publisher,
+            &on("b", "/anything"),
+            plain("b", "/"),
+        )
+        .expect("a node nobody declared is not held to anything");
+        b.keep();
+        admit(InventoryKind::Publisher, &on("a", "/out"), plain("a", "/"))
+            .expect("node a's declared endpoint")
+            .keep();
+        assert!(matches!(
+            admit(
+                InventoryKind::Publisher,
+                &on("a", "/extra"),
+                plain("a", "/")
+            ),
+            Err(NodeError::InventoryRefused {
+                entry: None,
+                reason: InventoryRefusal::Undeclared(InventoryKind::Publisher),
+            })
+        ));
     }
 
     /// A private name under a namespace, with a remap on the private name.

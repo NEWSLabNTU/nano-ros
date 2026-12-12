@@ -349,6 +349,9 @@ pub fn join(
     // The declaration the executor is held to travels with the joined rows,
     // whatever the probe saw: it is the contract's, not the code's.
     inventory.adopt_declared_inventory(&contract);
+    let (gap_notes, gap_refusals) = inventory_gaps(&contract, model);
+    notes.extend(gap_notes);
+    refusals.extend(gap_refusals);
     Joined {
         inventory,
         contract_seen: true,
@@ -452,19 +455,90 @@ pub fn declared_inventory(
 ) -> Option<Vec<InventoryEntry>> {
     let mut refusals = Vec::new();
     let entries = contract_entries(contract, model, &mut refusals);
-    if !refusals.is_empty() || entries.values().all(Vec::is_empty) {
+    if !refusals.is_empty() {
         return None;
     }
     let mut rows = Vec::new();
     for (node, list) in &entries {
-        for e in list {
+        // #6461 -- an entry with no type was declared by nobody: it is an edge
+        // the launch resolver inferred from a remap (`graph-from-remaps`, "an
+        // inference, not a declaration"), and a contract's topic always states
+        // its type. It makes no row, so the node is not held to it
+        // ([`inventory_gaps`] says so).
+        for e in list.iter().filter(|e| !e.key.1.is_empty()) {
             rows.push(inventory_row(node, e)?);
         }
+    }
+    if rows.is_empty() {
+        return None;
     }
     rows.sort_by(|a, b| {
         (&a.node, a.kind, &a.type_name, &a.topic).cmp(&(&b.node, b.kind, &b.type_name, &b.topic))
     });
     Some(rows)
+}
+
+/// What the declared inventory cannot say, before anything is built (#6461):
+/// `(notes, refusals)`.
+///
+/// - An entry with no type is an edge the launch resolver inferred from a
+///   remap, which nobody declared, and [`declared_inventory`] makes no row of
+///   it. On a node with no typed row that is only a NOTE: the node is not
+///   held to anything. On a node that HAS typed rows it is a REFUSAL: the node
+///   is held to its rows, so the inferred endpoint would be refused at boot.
+/// - A contract FILE that states a topic with an empty type is a REFUSAL,
+///   naming the file and the topic. Read at the source, because in the model
+///   an authored empty type and an inferred edge look the same.
+pub fn inventory_gaps(
+    contract: &EntityInventory,
+    model: &nros_orchestration_ir::overlay::LoadedModel,
+) -> (Vec<String>, Vec<String>) {
+    let mut notes = Vec::new();
+    let mut refusals = Vec::new();
+    let mut ignored = Vec::new();
+    for (node, list) in contract_entries(contract, model, &mut ignored) {
+        let held = list.iter().any(|e| !e.key.1.is_empty());
+        for e in list.iter().filter(|e| e.key.1.is_empty()) {
+            let (kind, topic) = (e.key.0.tag(), &e.key.2);
+            if held {
+                refusals.push(format!(
+                    "node `{node}` is held to its declared inventory, but {kind} `{topic}` on \
+                     it is an edge inferred from a launch remap with no type, so it would be \
+                     refused at boot; declare it in the contract (`topics.<name>.type`)"
+                ));
+            } else {
+                notes.push(format!(
+                    "{kind} `{topic}` on `{node}` has no type in the model: an edge inferred \
+                     from a launch remap, which declares nothing, so it is not in the declared \
+                     inventory and the node is not held to it. Declare it in the launch's \
+                     contract (`topics.<name>.type`) to hold the node to it"
+                ));
+            }
+        }
+    }
+    let mut files: BTreeSet<&str> = BTreeSet::new();
+    for scope in model.structure.scopes.values() {
+        let Some(path) = scope.manifest.as_deref() else {
+            continue;
+        };
+        if !files.insert(path) {
+            continue;
+        }
+        // The resolver already parsed it to build this model; a file that no
+        // longer parses is the resolver's refusal to make, not this one's.
+        let Ok(m) = ros_launch_manifest_types::parse_manifest(std::path::Path::new(path)) else {
+            continue;
+        };
+        for (name, t) in &m.topics {
+            if t.msg_type.trim().is_empty() {
+                refusals.push(format!(
+                    "contract `{path}`: topic `{name}` states an empty type; a contract topic \
+                     names its message type (`pkg/msg/Name`)"
+                ));
+            }
+        }
+    }
+    (notes, refusals)
 }
 
 /// One contract entry of node `node` as an `[[inventory]]` row. `None` for a
@@ -1896,6 +1970,144 @@ mod tests {
         // never dropped to "nobody said".
         let why = right.liveliness().refusal().expect("refused").to_string();
         assert!(why.contains("manual_by_node"), "{why}");
+    }
+
+    /// #6461 -- an edge the launch resolver INFERRED from a remap
+    /// (`graph-from-remaps`: a topic with an empty type that no contract
+    /// declares) is not a declaration. It makes no inventory row, so an image
+    /// whose only "contract" is such an edge states no inventory, and a note
+    /// names the edge.
+    #[test]
+    fn an_edge_inferred_from_a_remap_makes_no_inventory_row() {
+        let text = "meta:\n\
+             \x20 version: 1\n\
+             structure:\n\
+             \x20 nodes:\n\
+             \x20   /island/remap_talker:\n\
+             \x20     scope: rust_remap.launch.xml\n\
+             \x20     pkg: rust_remap_talker_pkg\n\
+             \x20     exec: remap_talker\n\
+             \x20     node_name: remap_talker\n\
+             \x20     remaps:\n\
+             \x20     - from: ~/out\n\
+             \x20       to: /remapped_out\n\
+             \x20 topics:\n\
+             \x20   /remapped_out:\n\
+             \x20     type: ''\n\
+             \x20     pub:\n\
+             \x20     - /island/remap_talker/out\n";
+        let m = SystemModel::from_yaml_str(text).expect("parses");
+        let p = probe(
+            "remap_talker",
+            vec![with_probe(
+                EntityDecl {
+                    source_topic: Some("~/out".into()),
+                    ..EntityDecl::bare(
+                        EntityKind::Publisher,
+                        Some("std_msgs/msg/Int32".into()),
+                        Some("~/out".into()),
+                    )
+                },
+                Some(nros_lang::Language::Rust),
+                Some(default_qos().0),
+            )],
+        );
+        let j = join(&p, &loaded(&m));
+        assert!(
+            j.inventory.declared_inventory().is_none(),
+            "an inferred edge is no declaration: {:?}",
+            j.inventory.declared_inventory()
+        );
+        let desc = crate::sizing_descriptor::build(&crate::sizing_descriptor::DescriptorInputs {
+            entry: "remap_talker".into(),
+            inventory: Some(&j.inventory),
+            ..Default::default()
+        });
+        assert!(!nros_sizing_descriptor::render(&desc).contains("[[inventory]]"));
+        assert!(
+            j.notes.iter().any(|n| n.contains("/remapped_out")
+                && n.contains("/island/remap_talker")
+                && n.contains("inferred")),
+            "{:?}",
+            j.notes
+        );
+    }
+
+    /// #6461 (b2) -- a node the inventory holds (it has typed rows) that ALSO
+    /// carries an inferred, untyped edge would have that endpoint refused at
+    /// boot, so the configure fails naming it.
+    #[test]
+    fn a_held_node_with_an_inferred_edge_fails_the_configure() {
+        let text = "meta:\n\
+             \x20 version: 1\n\
+             structure:\n\
+             \x20 nodes:\n\
+             \x20   /island/x:\n\
+             \x20     scope: system.launch.xml\n\
+             \x20     pkg: demo\n\
+             \x20     exec: x\n\
+             \x20     node_name: x\n\
+             \x20     remaps:\n\
+             \x20     - from: ~/out\n\
+             \x20       to: /remapped_out\n\
+             \x20 topics:\n\
+             \x20   /typed:\n\
+             \x20     type: std_msgs/msg/String\n\
+             \x20     pub:\n\
+             \x20     - /island/x/typed\n\
+             \x20   /remapped_out:\n\
+             \x20     type: ''\n\
+             \x20     pub:\n\
+             \x20     - /island/x/out\n";
+        let m = SystemModel::from_yaml_str(text).expect("parses");
+        let lm = loaded(&m);
+        let contract = EntityInventory::from_model("contract", &lm).expect("a contract");
+        let (notes, refusals) = inventory_gaps(&contract, &lm);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        let r = &refusals[0];
+        assert!(
+            r.contains("node `/island/x` is held to its declared inventory")
+                && r.contains("`/remapped_out`")
+                && r.contains("refused at boot"),
+            "{r}"
+        );
+        // The typed row is still the node's inventory.
+        let rows = declared_inventory(&contract, &lm).expect("the typed row");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].topic, "/typed");
+    }
+
+    /// #6461 (b1) -- a contract file that states a topic with an empty type is
+    /// refused at the source, naming the file and the topic.
+    #[test]
+    fn a_contract_topic_with_an_empty_type_is_refused_naming_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("system.contract.yaml");
+        std::fs::write(
+            &file,
+            "version: 1\ntopics:\n  /blank:\n    type: \"  \"\n    pub: [x/out]\n",
+        )
+        .unwrap();
+        let text = format!(
+            "meta:\n  version: 1\nstructure:\n  scopes:\n    system.launch.xml:\n      \
+             manifest: {}\n      file: system.launch.xml\n  nodes:\n    /x:\n      scope: \
+             system.launch.xml\n      pkg: demo\n      exec: x\n      node_name: x\n  \
+             topics:\n    /blank:\n      type: ''\n      pub:\n      - /x/out\n",
+            file.display()
+        );
+        let m = SystemModel::from_yaml_str(&text).expect("parses");
+        let lm = loaded(&m);
+        let contract = EntityInventory::from_model("contract", &lm).expect("a contract");
+        let (_, refusals) = inventory_gaps(&contract, &lm);
+        assert!(
+            refusals
+                .iter()
+                .any(|r| r.contains(&file.display().to_string())
+                    && r.contains("`/blank`")
+                    && r.contains("empty type")),
+            "{refusals:?}"
+        );
     }
 
     /// No contract, no inventory: the descriptor reads as it always did.
