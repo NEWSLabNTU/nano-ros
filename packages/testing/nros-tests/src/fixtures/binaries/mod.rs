@@ -6244,6 +6244,39 @@ pub fn build_zephyr_nucleo_c_serial_talker() -> TestResult<PathBuf> {
     )
 }
 
+/// #6499 -- the FVP board-import smoke image (`fixtures/board_import_fvp`), a
+/// west row since #6499. Before, `tests/fvp_smoke.rs` resolved it by EXISTENCE
+/// only, so an image built before a break booted and passed. Consumed by
+/// `tests/fvp_smoke.rs`.
+pub fn build_fvp_board_import() -> TestResult<PathBuf> {
+    let binary_path = zephyr_build_root().join("build-fvp-board-import/zephyr/zephyr.elf");
+    require_prebuilt_binary_fresh_zephyr(
+        &binary_path,
+        ZephyrLeafSource {
+            dir: "packages/testing/nros-tests/fixtures/board_import_fvp",
+            lang: Some("c"),
+            rmw: Some("cyclonedds"),
+            conf_files: Some("prj.conf"),
+        },
+    )
+}
+
+/// #6499 -- realtime-cpp's two-sched-task entry on the FVP
+/// (`demo_bringup:fvp`), the Gated (Fvp, Cpp, Cyclonedds, RealtimeSchedTasks)
+/// cell's image. Consumed by `tests/fvp_runtime_ws.rs`.
+pub fn build_fvp_ws_entry() -> TestResult<PathBuf> {
+    let binary_path = zephyr_build_root().join("build-fvp-ws-entry/zephyr/zephyr.elf");
+    require_prebuilt_binary_fresh_zephyr(
+        &binary_path,
+        ZephyrLeafSource {
+            dir: "examples/workspaces/realtime-cpp",
+            lang: Some("cpp"),
+            rmw: Some("cyclonedds"),
+            conf_files: None,
+        },
+    )
+}
+
 /// Issue 2389 -- the `examples/zephyr/rust/talker` native_sim image with a
 /// 3 s connect budget (`[image.zephyr_connect_budget]`), the
 /// (ZephyrNativeSim, Rust, Zenoh, ConnectBudget) cell's fixture. The test

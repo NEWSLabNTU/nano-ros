@@ -2845,3 +2845,7 @@ pub const CYCLONEDDS_URI_COMPOSES: &str = " composes with the image's baked rmw_
 /// `mode` winning over a disagreeing `$NROS_SESSION_MODE`:
 /// `ZENOH_CONFIG_OVERRIDE's mode=<m> overrides NROS_SESSION_MODE=<v>`.
 pub const ZENOH_OVERRIDE_MODE_OVER_SESSION_MODE: &str = " overrides NROS_SESSION_MODE=";
+
+/// #6499 -- the FVP board-import fixture's line once `main` runs
+/// (`fixtures/board_import_fvp/src/main.c`).
+pub const BOARD_IMPORT_SMOKE_OK: &str = "nros: smoke ok";

@@ -441,6 +441,11 @@ const CELLS_GENERATED: &[Cell] = &[
     cell(Fvp, Rust, Cyclonedds, Pubsub, Example,
          BuildOnly("the example image has no ethernet device on the FVP, so it cannot \
                     publish; the runtime FVP witness is the workspace entry (phase-298 W4)")),
+    // #6499 -- the board-import smoke, a west row since #6499; answered by
+    // `fvp_smoke` where the model is installed.
+    cell(Fvp, C, Cyclonedds, BoardImport, Example,
+         Gated("`just zephyr verify-fvp-runtime` — no CI runner provisions the FVP model \
+                (user-provided: install it from Arm, set ARMFVP_BIN_PATH; x86_64 Linux only)")),
     cell(Fvp, Cpp, Zenoh, Pubsub, Example, CarveOut("zenoh-pico needs POSIX API the FVP board conf doesn't enable (#217)")),
     // phase-511 B2 — that workspace entry, the two-sched_task realtime-cpp image,
     // answered by `fvp_runtime_ws`.

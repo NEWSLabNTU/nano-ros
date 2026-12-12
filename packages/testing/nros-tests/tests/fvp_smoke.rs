@@ -103,12 +103,9 @@ fn fvp_board_import_fixture_boots() {
     // matches `just zephyr build-fvp-board-import` (215.G.1 build dir).
     // issue 1596 — the image is in THIS checkout's build root; the workspace
     // above is only the precondition that a build could have happened.
-    let elf = nros_tests::zephyr::zephyr_build_root()
-        .join("build-fvp-board-import")
-        .join("zephyr")
-        .join("zephyr.elf");
-    nros_tests::fixtures::require_prebuilt_artifact(&elf, "just zephyr build-fvp-board-import")
-        .require("FVP board-import fixture ELF");
+    // #6499 -- a west row now, resolved through the Zephyr freshness probe:
+    // an image older than its sources fails STALE instead of booting.
+    nros_tests::fixtures::build_fvp_board_import().require("FVP board-import fixture ELF");
 
     // Drive the canonical recipe — it owns the env wiring + `west fvp
     // run` delegation (Phase 215.D / 215.G.1).
@@ -123,15 +120,16 @@ fn fvp_board_import_fixture_boots() {
     // to the fixture's `nros: smoke ok` line. Drop kills the FVP group
     // if we exceed the budget or the harness aborts.
     let timeout = Duration::from_secs(120);
-    let output = match proc.wait_for_output_pattern("nros: smoke ok", timeout) {
-        Ok(o) => o,
-        Err(e) => {
-            panic!(
-                "FVP board-import fixture did not reach `nros: smoke ok` within {:?}: {}",
-                timeout, e,
-            );
-        }
-    };
+    let output =
+        match proc.wait_for_output_pattern(nros_tests::output::BOARD_IMPORT_SMOKE_OK, timeout) {
+            Ok(o) => o,
+            Err(e) => {
+                panic!(
+                    "FVP board-import fixture did not reach `nros: smoke ok` within {:?}: {}",
+                    timeout, e,
+                );
+            }
+        };
 
     // Assert: Zephyr booted (banner stable across 3.7..4.x) AND the
     // fixture's `main()` ran through the import surface.
@@ -140,9 +138,23 @@ fn fvp_board_import_fixture_boots() {
         "missing Zephyr boot banner in FVP UART output:\n{output}"
     );
     assert!(
-        output.contains("nros: smoke ok"),
+        output.contains(nros_tests::output::BOARD_IMPORT_SMOKE_OK),
         "missing fixture `nros: smoke ok` line in FVP UART output:\n{output}"
     );
 
     drop(proc);
+}
+
+/// #6499 -- the board-import image is the Gated (Fvp, C, Cyclonedds,
+/// BoardImport, Example) cell's fixture; this test is that cell's consumer.
+#[test]
+fn cases_bound_to_matrix_cells() {
+    use nros_tests::matrix::{
+        Consumer, Kind as K, Lang as L, PlatformId as P, Rmw as R, Workload as W,
+        assert_consumer_cases,
+    };
+    assert_consumer_cases(
+        Consumer::FvpSmoke,
+        &[(P::Fvp, L::C, R::Cyclonedds, W::BoardImport, K::Example)],
+    );
 }
