@@ -716,7 +716,20 @@ impl AdapterSite<'_> {
             } else {
                 Vec::new()
             },
-            facts: crate::orchestration::image_facts::image_facts(rmws, Some(&declared_rmw)),
+            // #6305 -- and the tick of the timing profile the image selects.
+            facts: crate::orchestration::image_facts::image_facts(
+                rmws,
+                Some(&declared_rmw),
+                crate::orchestration::image_facts::timing_profile(
+                    sys,
+                    image_id,
+                    image_id
+                        .and_then(|id| sys.image_for(id))
+                        .and_then(|img| img.board)
+                        .as_deref(),
+                )
+                .map_err(|e| eyre::eyre!("{e}"))?,
+            ),
         })
     }
 }
@@ -2105,7 +2118,9 @@ mod tests {
             std::fs::create_dir_all(&bringup).unwrap();
             let system = format!(
                 "[system]\nname = \"demo\"\nrmw = \"zenoh\"\ndomain_id = 0\n\n\
-                 [image.linux]\nboard = \"linux\"\nrmw = \"{rmw}\"\n"
+                 [image.linux]\nboard = \"linux\"\nrmw = \"{rmw}\"\n\n\
+                 [timing.profiles.linux-1khz]\nboard = \"linux\"\nsource = \"stated\"\n\
+                 tick_us = 1000\n\n[timing.select]\nlinux = \"linux-1khz\"\n"
             );
             std::fs::write(bringup.join("system.toml"), &system).unwrap();
             let sys: SystemToml = toml::from_str(&system).unwrap();
@@ -2141,8 +2156,16 @@ mod tests {
             let system_road = crate::orchestration::image_facts::image_facts(
                 &idx,
                 Some(&sys.resolved_rmw(Some("linux"), None)),
+                crate::orchestration::image_facts::timing_profile(
+                    &sys,
+                    Some("linux"),
+                    Some("linux"),
+                )
+                .unwrap(),
             );
             assert_eq!(system_road.arrival_waits_a_pass, expected, "{rmw}");
+            // #6305 -- the tick reaches the macro road the same way.
+            assert_eq!(system_road.tick_us, Some(1000), "{rmw}");
             for image in [Some("linux"), None] {
                 let (macro_road, path) =
                     nros_orchestration_ir::image_facts::read_in(&f.dir, image).unwrap();

@@ -155,6 +155,10 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
             "state the kernel's overhead per release (context switch, tick, release) for this \
              board in its timing profile"
         }
+        "tick" => {
+            "state the kernel's tick period, `tick_us`, in the timing profile this image \
+             selects: `[timing.profiles.<name>]` and `[timing.select]` in `system.toml`"
+        }
         "interrupts" => {
             "state each interrupt source's rate and handler cost for this board in its timing \
              profile"
@@ -232,7 +236,7 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         | "no_task_binding" => Diag::RtNotRealized,
         "kernel-overhead" | "rmw-backend" | "pass-facts" | "slot-rmw" | "floating-work"
         | "served-release" | "rmw-locks" | "self-suspension" | "interrupts" | "queue-depth"
-        | "level-order" => Diag::RtPremiseUnstated,
+        | "level-order" | "tick" => Diag::RtPremiseUnstated,
         "execution-time-evidence" => Diag::RtEvidenceWeak,
         "execution-time-headroom" => Diag::RtHeadroomTight,
         _ => return None,

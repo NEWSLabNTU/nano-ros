@@ -118,6 +118,10 @@ pub(crate) struct Analysis<'a> {
     /// ([`crate::derive::ImageFacts::arrival_waits_a_pass`]); `None` when it is
     /// not known, which every verdict then reports as a gap.
     pub slot_rmw: Option<bool>,
+    /// The kernel's tick period, from the board's timing profile
+    /// ([`crate::derive::ImageFacts::tick_us`]); `None` when it is not
+    /// stated, which every verdict with a timer then reports as a gap.
+    pub tick_us: Option<u64>,
 }
 
 /// What [`place_by_analysis`] decided: each placed node's core, and the
@@ -274,7 +278,8 @@ pub(crate) fn place_by_analysis(
             ranked_priorities: a.ranked_priorities,
             budget_native: a.budget_native,
         });
-        let input = crate::rta::core_from_levels(&plan, a.m1, &|_| a.budget_native, a.slot_rmw);
+        let input =
+            crate::rta::core_from_levels(&plan, a.m1, &|_| a.budget_native, a.slot_rmw, a.tick_us);
         let verdicts = crate::rta::analyse(&input);
         // Judged: the trial's free nodes and the work pinned to THIS core.
         // Floating work only interferes here: a task that migrates is not
@@ -610,6 +615,7 @@ mod tests {
             ranked_priorities: &[5],
             budget_native: false,
             slot_rmw: Some(false),
+            tick_us: None,
         };
         let p = place_by_analysis(&free, &[], 2, &a);
         assert_eq!(p.cores.get("/s"), Some(&0), "{:#?}", p.degradations);

@@ -166,6 +166,8 @@ pub mod spin_period;
 // are two statements about one fact, in `qos_agreement`'s shape. Here for the
 // same reason that one is: both producers of a baked sched task table must ask, and
 // the proc-macro road cannot dep `nros-cli-core`.
+/// A board's timing facts (its kernel tick), beside its WCET profile.
+pub mod timing_profile;
 pub mod violation_agreement;
 /// Declared WCETs, keyed per named measurement profile.
 pub mod wcet;

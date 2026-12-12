@@ -725,6 +725,17 @@ pub fn run(args: Args) -> Result<()> {
             )?;
             // #6319 -- the image's RMW, as this bake resolves it, and what its
             // backend states about its dispatch.
+            // #6305 -- and the tick of the timing profile the image selects.
+            let board = target
+                .as_deref()
+                .and_then(|t| bringup.system.image_for(t))
+                .and_then(|img| img.board);
+            let timing = crate::orchestration::image_facts::timing_profile(
+                &bringup.system,
+                target.as_deref(),
+                board.as_deref(),
+            )
+            .map_err(|e| eyre::eyre!("codegen-system: {e}"))?;
             let facts = crate::orchestration::image_facts::image_facts(
                 &rmws,
                 Some(
@@ -732,6 +743,7 @@ pub fn run(args: Args) -> Result<()> {
                         .system
                         .resolved_rmw(target.as_deref(), args.rmw.as_deref()),
                 ),
+                timing,
             );
             let (derived, warnings) = crate::orchestration::model_ingest::derive_execution_in_plan(
                 &mut owned.system,

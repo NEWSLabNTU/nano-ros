@@ -175,6 +175,7 @@ mod tests {
             unanalysable: None,
             np_with: vec![],
             extra_pass: false,
+            tick_released: false,
             miss: None,
         }
     }
@@ -189,6 +190,7 @@ mod tests {
             slot_rmw_unstated: false,
             rmw_locks: Some(vec![]),
             interrupts: Some(vec![]),
+            tick_us: None,
         }
     }
 

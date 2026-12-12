@@ -395,10 +395,15 @@ fn a_one_sched_task_entry_seeds_each_nodes_rank() {
     let mut plan = plan_from_model(&model, Some(BOARD.to_string()), None).expect("plan");
     let index = metadata::ComponentIndex::load(&meta).expect("metadata");
     metadata::enrich_plan(&mut plan, &index).expect("enrich");
-    let derivation =
-        nros_cli_core::codegen::entry::resolve_plan_sched_recorded(&mut plan, BOARD, None, &[])
-            .expect("resolve")
-            .expect("the unplaced sched task is allocated, so the entry derived");
+    let derivation = nros_cli_core::codegen::entry::resolve_plan_sched_recorded(
+        &mut plan,
+        BOARD,
+        None,
+        &[],
+        None,
+    )
+    .expect("resolve")
+    .expect("the unplaced sched task is allocated, so the entry derived");
     let direction = nros_orchestration_ir::priority_plan::PriorityPlan::for_target(BOARD).direction;
     let ranks = derivation.node_ranks(direction);
     let rank_of = |node: &str| {

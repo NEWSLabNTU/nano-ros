@@ -28,6 +28,7 @@ pub use nros_orchestration_ir::{
 };
 
 /// RFC-0078 — re-exported so a `system.toml` reader sees one vocabulary.
+pub use nros_orchestration_ir::timing_profile::{TimingError, TimingProfile, TimingSource};
 pub use nros_orchestration_ir::wcet::{BoundaryWcet, WcetError, WcetProfile};
 
 use super::schema::RemapRule;
@@ -697,6 +698,10 @@ pub struct SystemToml {
     /// profile" one table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wcet: Option<SystemWcet>,
+    /// `[timing]`: each board's timing facts (its kernel tick), keyed per
+    /// named profile like `[wcet]`, plus which profile each image selects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<SystemTiming>,
     /// Phase 254 — declared capability axes (RFC-0031 §Generalization), the
     /// single typed home read by BOTH codegen paths (the Rust planner + the
     /// C/C++ bake). Supersedes the transitional per-package `nros.toml`
@@ -857,6 +862,80 @@ pub struct SystemWcet {
     pub select: BTreeMap<String, String>,
 }
 
+/// `[timing]`: board timing profiles, stored as `[wcet]` stores execution
+/// times. An image with no `[timing.select]` entry has no stated tick, which
+/// the analysis reports as a gap.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTiming {
+    /// `[timing.profiles.<name>]`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub profiles: BTreeMap<String, TimingProfile>,
+    /// `[timing.select]`: image id to profile name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub select: BTreeMap<String, String>,
+}
+
+/// Why a `[timing]` selection could not be resolved for an image. Each is an
+/// error, never a silent `None`: a selection that resolves to nothing would
+/// read as "this board states no tick".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TimingSelectionError {
+    /// `[timing.select]` names a profile `[timing.profiles]` does not define.
+    UnknownProfile { image: String, profile: String },
+    /// The selected profile cannot be believed.
+    InvalidProfile {
+        image: String,
+        profile: String,
+        errors: Vec<TimingError>,
+    },
+    /// The selected profile is another board's.
+    OtherBoard {
+        image: String,
+        profile: String,
+        profile_board: String,
+        image_board: String,
+    },
+}
+
+impl std::fmt::Display for TimingSelectionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownProfile { image, profile } => write!(
+                f,
+                "[timing.select] {image} = \"{profile}\" names no profile under \
+                 [timing.profiles]"
+            ),
+            Self::InvalidProfile {
+                image,
+                profile,
+                errors,
+            } => {
+                write!(
+                    f,
+                    "[timing.profiles.{profile}] (selected by {image}) cannot be believed:"
+                )?;
+                for e in errors {
+                    write!(f, "\n  - {e}")?;
+                }
+                Ok(())
+            }
+            Self::OtherBoard {
+                image,
+                profile,
+                profile_board,
+                image_board,
+            } => write!(
+                f,
+                "[timing.select] {image} = \"{profile}\" selects a profile for board \
+                 `{profile_board}`, but `{image}` is built for `{image_board}`; a kernel \
+                 fact measured or stated for one board does not hold on another. Select a \
+                 profile whose `board` is `{image_board}`."
+            ),
+        }
+    }
+}
+
 /// Why a `[wcet]` section could not be resolved for a target.
 ///
 /// Both variants are HARD errors rather than a silent `None`. A selection that
@@ -936,6 +1015,47 @@ pub fn is_host_wcet_profile(name: &str) -> bool {
 }
 
 impl SystemToml {
+    /// The timing profile `image` selects, validated against the image's
+    /// `board`. `Ok(None)`: no `[timing]` section, or no `[timing.select]`
+    /// entry for the image.
+    pub fn timing_profile_for_image(
+        &self,
+        image: &str,
+        board: &str,
+    ) -> Result<Option<&TimingProfile>, TimingSelectionError> {
+        let Some(timing) = self.timing.as_ref() else {
+            return Ok(None);
+        };
+        let Some(name) = timing.select.get(image) else {
+            return Ok(None);
+        };
+        let profile =
+            timing
+                .profiles
+                .get(name)
+                .ok_or_else(|| TimingSelectionError::UnknownProfile {
+                    image: image.to_string(),
+                    profile: name.clone(),
+                })?;
+        let errors = profile.validate();
+        if !errors.is_empty() {
+            return Err(TimingSelectionError::InvalidProfile {
+                image: image.to_string(),
+                profile: name.clone(),
+                errors,
+            });
+        }
+        if profile.board != board {
+            return Err(TimingSelectionError::OtherBoard {
+                image: image.to_string(),
+                profile: name.clone(),
+                profile_board: profile.board.clone(),
+                image_board: board.to_string(),
+            });
+        }
+        Ok(Some(profile))
+    }
+
     /// The measurement profile this deploy target selects, validated.
     ///
     /// `Ok(None)` means no bounds are declared for this target — no `[wcet]`
