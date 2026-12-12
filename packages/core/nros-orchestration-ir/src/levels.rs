@@ -120,6 +120,10 @@ pub enum LevelMethod {
     Capped,
     /// Rule 2, then rule 3 because the fewest feasible bands exceed the cap.
     ResponseTimeCapped,
+    /// Rule 2 on a searched order: the chain-aware order misses a deadline,
+    /// and Audsley's assignment found one that keeps every deadline
+    /// (RFC-0150 S5.R12).
+    ResponseTimeReordered,
 }
 
 impl LevelMethod {
@@ -129,6 +133,7 @@ impl LevelMethod {
             LevelMethod::ResponseTime => "response-time",
             LevelMethod::Capped => "capped",
             LevelMethod::ResponseTimeCapped => "response-time-capped",
+            LevelMethod::ResponseTimeReordered => "response-time-reordered",
         }
     }
 }
@@ -444,6 +449,15 @@ fn band_slack(jobs: &[Job], top: usize, bottom: usize) -> Option<f64> {
 /// feasibility is independent of the others and the program is O(n^2) band
 /// analyses.
 pub fn fewest_feasible_bands(jobs: &[Job], n: usize) -> Option<Vec<(usize, usize)>> {
+    fewest_feasible_bands_where(jobs, n, &|_, _| true)
+}
+
+/// [`fewest_feasible_bands`] over the bands `allowed(top, bottom)` admits.
+fn fewest_feasible_bands_where(
+    jobs: &[Job],
+    n: usize,
+    allowed: &dyn Fn(usize, usize) -> bool,
+) -> Option<Vec<(usize, usize)>> {
     // best[e]: the best banding of ranks 0..e, as (bands, least slack, prev).
     let mut best: Vec<Option<(usize, f64, usize)>> = vec![None; n + 1];
     best[0] = Some((0, f64::INFINITY, 0));
@@ -452,6 +466,9 @@ pub fn fewest_feasible_bands(jobs: &[Job], n: usize) -> Option<Vec<(usize, usize
             let Some((count, slack, _)) = best[s] else {
                 continue;
             };
+            if !allowed(s, e - 1) {
+                continue;
+            }
             let Some(band) = band_slack(jobs, s, e - 1) else {
                 continue;
             };
@@ -475,6 +492,71 @@ pub fn fewest_feasible_bands(jobs: &[Job], n: usize) -> Option<Vec<(usize, usize
     }
     bands.reverse();
     Some(bands)
+}
+
+// RFC-0150 S5.R12.
+/// An order of the `n` rank groups, a level each, in which
+/// every job keeps its deadline, found by Audsley's assignment, or `None`
+/// when no order does. `order[k]` is the rank group at the k-th most urgent
+/// position.
+///
+/// It fills positions from the least urgent. At each it takes, among the
+/// unplaced groups whose every member meets its deadline with all the other
+/// unplaced groups above it, the one with the least urgent chain-aware rank,
+/// so an order that already keeps every deadline comes back unchanged. With
+/// a level per group, a job's response time depends only on the SET of
+/// groups above it: interference is a sum over that set, a level of one
+/// group has no less urgent member to block it, and the groups below never
+/// preempt it. That is what makes the greedy choice optimal: a group that
+/// fits the lowest free position can take it without costing the others a
+/// feasible order (Audsley 2001).
+pub fn audsley_order(jobs: &[Job], n: usize) -> Option<Vec<usize>> {
+    let mut unplaced: Vec<usize> = (0..n).collect();
+    let mut from_bottom = Vec::with_capacity(n);
+    while !unplaced.is_empty() {
+        let pick = unplaced
+            .iter()
+            .rev()
+            .copied()
+            .find(|&g| fits_below(jobs, &unplaced, g))?;
+        unplaced.retain(|&u| u != pick);
+        from_bottom.push(pick);
+    }
+    from_bottom.reverse();
+    Some(from_bottom)
+}
+
+/// Whether every member of group `g` keeps its deadline in a level of its
+/// own, below every other group of `unplaced` (and above the rest, which do
+/// not reach it).
+fn fits_below(jobs: &[Job], unplaced: &[usize], g: usize) -> bool {
+    let above: Vec<usize> = unplaced.iter().copied().filter(|&u| u != g).collect();
+    let position = above.len();
+    let sub: Vec<Job> = jobs
+        .iter()
+        .filter_map(|j| {
+            let rank = if j.rank == g {
+                position
+            } else {
+                above.iter().position(|&u| u == j.rank)?
+            };
+            Some(Job { rank, ..j.clone() })
+        })
+        .collect();
+    sub.iter()
+        .enumerate()
+        .filter(|(_, j)| j.rank == position)
+        .all(|(i, _)| response_time(&sub, i, position, position).is_some())
+}
+
+/// `jobs` with each group at its position in `order` ([`audsley_order`]).
+fn reranked(jobs: &[Job], order: &[usize]) -> Vec<Job> {
+    jobs.iter()
+        .map(|j| Job {
+            rank: order.iter().position(|&g| g == j.rank).unwrap_or(j.rank),
+            ..j.clone()
+        })
+        .collect()
 }
 
 /// A free band during the derivation: a run of free ranks inside one
@@ -610,6 +692,9 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
         };
     let mut method = LevelMethod::PerRank;
     let mut bands = per_rank.clone();
+    // The rank group at each position, most urgent first: the chain-aware
+    // order unless S5.R12's search moved it.
+    let mut order: Vec<usize> = (0..free_prios.len()).collect();
     let mut analysed = false;
     if let Some(jobs) = jobs.as_ref() {
         match fewest_feasible_bands(jobs, free_prios.len()) {
@@ -627,31 +712,76 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
                     })
                     .collect();
             }
-            None => {
-                for (i, j) in jobs.iter().enumerate() {
-                    if response_time(jobs, i, j.rank, j.rank).is_none() {
-                        degradations.push(Degradation {
-                            node: j.callback.clone(),
-                            dim: "feasibility",
-                            // RFC-0108 D4 rule 2.
-                            reason: format!(
-                                "no banding of this core's ranks keeps every deadline: \
-                                 with a level per rank this \
-                                 callback (C={}us, T={}us) still misses D={}us, so the \
-                                 levels stay one per rank",
-                                j.c, j.t, j.d
-                            ),
-                        });
+            None => match audsley_order(jobs, free_prios.len()) {
+                Some(found) => {
+                    // A band on the new order shares one worker, and the
+                    // executor orders its members by their contract rank:
+                    // merge only groups whose contract order agrees with
+                    // the new one, so the analysed order is the run order.
+                    let agrees = |top: usize, bottom: usize| {
+                        found[top..=bottom].windows(2).all(|w| w[0] < w[1])
+                    };
+                    let moved = reranked(jobs, &found);
+                    // A level per group keeps every deadline, so a banding
+                    // exists.
+                    if let Some(b) = fewest_feasible_bands_where(&moved, found.len(), &agrees) {
+                        analysed = true;
+                        method = LevelMethod::ResponseTimeReordered;
+                        bands = b
+                            .into_iter()
+                            .map(|(top, bottom)| FreeBand {
+                                segment: 0,
+                                top,
+                                bottom,
+                            })
+                            .collect();
+                        for (to, &from) in found.iter().enumerate() {
+                            if to == from {
+                                continue;
+                            }
+                            for n in nodes_at(free_prios[from]) {
+                                degradations.push(Degradation {
+                                    node: n.node.clone(),
+                                    dim: "level-order",
+                                    reason: format!(
+                                        "the chain-aware order misses a deadline on this \
+                                         core, and an order that keeps every deadline moves \
+                                         this node from rank {from} to level position {to}; \
+                                         the chains it is on are not checked against the new \
+                                         order"
+                                    ),
+                                });
+                            }
+                        }
+                        order = found;
                     }
                 }
-            }
+                None => {
+                    for (i, j) in jobs.iter().enumerate() {
+                        if response_time(jobs, i, j.rank, j.rank).is_none() {
+                            degradations.push(Degradation {
+                                node: j.callback.clone(),
+                                dim: "feasibility",
+                                // RFC-0108 D4 rule 2.
+                                reason: format!(
+                                    "no order or banding of this core's ranks keeps every \
+                                 deadline: with a level per rank this \
+                                 callback (C={}us, T={}us) still misses D={}us, so the \
+                                 levels stay one per rank",
+                                    j.c, j.t, j.d
+                                ),
+                            });
+                        }
+                    }
+                }
+            },
         }
     }
 
     // Rule 3: merge from the least urgent end until the cap fits.
     let protected_of = |b: &FreeBand| -> Option<(&'static str, &str)> {
-        free_prios[b.top..=b.bottom].iter().find_map(|p| {
-            nodes_at(*p)
+        order[b.top..=b.bottom].iter().find_map(|&g| {
+            nodes_at(free_prios[g])
                 .into_iter()
                 .find_map(|n| n.protected.map(|why| (why, n.node.as_str())))
         })
@@ -674,9 +804,9 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
                 // Every remaining pair touches a protected band: merge the
                 // least urgent anyway, and name the blocking it adds.
                 let (why, holder) = protected_of(&bands[first]).unwrap_or(("deadline", "?"));
-                let added: Vec<String> = free_prios[bands[first + 1].top..=bands[first + 1].bottom]
+                let added: Vec<String> = order[bands[first + 1].top..=bands[first + 1].bottom]
                     .iter()
-                    .flat_map(|p| nodes_at(*p))
+                    .flat_map(|&g| nodes_at(free_prios[g]))
                     .map(|n| format!("`{}`", n.node))
                     .collect();
                 degradations.push(Degradation {
@@ -707,9 +837,11 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
     // The levels: the free bands and the pins, most urgent first.
     let mut levels: Vec<Level> = Vec::new();
     for b in &bands {
-        let members: Vec<LevelMember> = free_prios[b.top..=b.bottom]
+        // A level's priority is the one at its position, so the levels stay
+        // in urgency order whatever group fills it.
+        let members: Vec<LevelMember> = order[b.top..=b.bottom]
             .iter()
-            .flat_map(|p| nodes_at(*p))
+            .flat_map(|&g| nodes_at(free_prios[g]))
             .map(|n| LevelMember {
                 node: n.node.clone(),
                 rank: rank_of(n.priority),
@@ -1304,6 +1436,149 @@ mod tests {
             .filter(|d| d.dim == "feasibility")
             .map(|d| (d.node.as_str(), d.reason.as_str()))
             .collect()
+    }
+
+    /// #6152 -- whether every job keeps its deadline with a level per group
+    /// in `order`.
+    fn order_keeps_every_deadline(jobs: &[Job], order: &[usize]) -> bool {
+        let moved = reranked(jobs, order);
+        (0..moved.len()).all(|i| response_time(&moved, i, moved[i].rank, moved[i].rank).is_some())
+    }
+
+    /// Every order of `0..n`.
+    fn permutations(n: usize) -> Vec<Vec<usize>> {
+        if n == 0 {
+            return vec![vec![]];
+        }
+        let mut out = Vec::new();
+        for p in permutations(n - 1) {
+            for at in 0..=p.len() {
+                let mut q = p.clone();
+                q.insert(at, n - 1);
+                out.push(q);
+            }
+        }
+        out
+    }
+
+    /// A seeded job set of `groups` rank groups, one or two jobs each.
+    fn generated(seed: u64, groups: usize) -> Vec<Job> {
+        let mut x = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let mut next = |m: u64| {
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (x >> 33) % m
+        };
+        let mut jobs = Vec::new();
+        for g in 0..groups {
+            for k in 0..1 + next(2) {
+                let t = [10_000, 20_000, 40_000][next(3) as usize];
+                let c = 500 + next(4_000);
+                let d = (c + next(t)).min(t);
+                jobs.push(Job {
+                    callback: format!("g{g}j{k}"),
+                    rank: g,
+                    c,
+                    t,
+                    d,
+                    carry_in: 0,
+                    run: c,
+                });
+            }
+        }
+        jobs
+    }
+
+    /// #6152 -- an order that already keeps every deadline is returned
+    /// unchanged: the search only moves what it must.
+    #[test]
+    fn a_feasible_chain_aware_order_is_kept() {
+        let mut checked = 0;
+        for seed in 0..400 {
+            let groups = 1 + (seed as usize % 6);
+            let jobs = generated(seed, groups);
+            let identity: Vec<usize> = (0..groups).collect();
+            if order_keeps_every_deadline(&jobs, &identity) {
+                assert_eq!(audsley_order(&jobs, groups), Some(identity), "seed {seed}");
+                checked += 1;
+            }
+        }
+        assert!(
+            checked > 50,
+            "only {checked} feasible sets: the generator is too tight"
+        );
+    }
+
+    /// #6152 -- optimality: for every generated set of up to 6 groups the
+    /// search finds an order exactly when one of all the permutations keeps
+    /// every deadline, and any order it returns does.
+    #[test]
+    fn the_order_search_finds_an_order_exactly_when_one_exists() {
+        let (mut found, mut none, mut moved) = (0, 0, 0);
+        for seed in 0..600 {
+            let groups = 1 + (seed as usize % 6);
+            let jobs = generated(seed, groups);
+            let exists = permutations(groups)
+                .iter()
+                .any(|o| order_keeps_every_deadline(&jobs, o));
+            match audsley_order(&jobs, groups) {
+                Some(o) => {
+                    assert!(exists, "seed {seed}: found {o:?} where none exists");
+                    assert!(order_keeps_every_deadline(&jobs, &o), "seed {seed}: {o:?}");
+                    found += 1;
+                    if o.iter().enumerate().any(|(k, &g)| k != g) {
+                        moved += 1;
+                    }
+                }
+                None => {
+                    assert!(!exists, "seed {seed}: missed an order");
+                    none += 1;
+                }
+            }
+        }
+        // The generator reaches all three outcomes.
+        assert!(found > 0 && none > 0 && moved > 0, "{found} {none} {moved}");
+    }
+
+    /// #6152 -- worked: `/a` (C 4 ms, D 10 ms) is ranked above `/b` (C 2 ms,
+    /// D 3 ms), both every 10 ms. In that order `/b` waits for `/a`: R = 6
+    /// ms, over its 3 ms. Swapped, `/b` R = 2 ms and `/a` R = 2 + 4 = 6 ms <= 10 ms. The
+    /// levels come out swapped, each in a level of its own (their contract
+    /// order disagrees with the new one, so they are not merged), and both
+    /// moves are reported.
+    #[test]
+    fn a_missed_chain_aware_order_is_searched_and_the_moves_reported() {
+        let mut a = timer("/a", Some(4_000), 10_000);
+        a.deadline_us = Some(10_000);
+        let mut b = timer("/b", Some(2_000), 10_000);
+        b.deadline_us = Some(3_000);
+        let free = [node("/a", 5), node("/b", 6)];
+        let plan = derive_levels(&input(&free, &[], &[a, b], 8));
+        assert_eq!(plan.method, LevelMethod::ResponseTimeReordered);
+        assert_eq!(members(&plan), vec![vec!["/b"], vec!["/a"]]);
+        let priorities: Vec<i64> = plan.levels.iter().map(|l| l.priority).collect();
+        assert_eq!(priorities, vec![5, 6], "the levels keep the urgency order");
+        assert!(feasibility(&plan).is_empty(), "{:?}", plan.degradations);
+        let moves: Vec<(&str, &str)> = plan
+            .degradations
+            .iter()
+            .filter(|d| d.dim == "level-order")
+            .map(|d| (d.node.as_str(), d.reason.as_str()))
+            .collect();
+        assert_eq!(moves.len(), 2, "{moves:?}");
+        let why = |n: &str| moves.iter().find(|m| m.0 == n).map(|m| m.1).unwrap_or("");
+        assert!(
+            why("/a").contains("rank 0 to level position 1"),
+            "{moves:?}"
+        );
+        assert!(
+            why("/b").contains("rank 1 to level position 0"),
+            "{moves:?}"
+        );
+        assert!(why("/a").contains("not checked"), "{moves:?}");
     }
 
     /// #6155 -- a served callback: budget Q 2 ms per P 10 ms, C 5 ms.
