@@ -110,16 +110,119 @@ fn fnv1a(mut h: u64, bytes: &[u8]) -> u64 {
     h
 }
 
-/// Everything a recording depends on, folded into one key.
-fn recording_key(pkg_dir: &Path) -> io::Result<u64> {
-    let mut h = fnv1a(0xcbf2_9ce4_8422_2325, RECORDING_SHIM.as_bytes());
-    h = fnv1a(h, pkg_dir.to_string_lossy().as_bytes());
+const FNV_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// What outside the package can change a recording's answer: the CMake that
+/// runs it, the search paths it resolves `find_package` through, and the
+/// CONTENT of the ament install on those paths (a ROS update moves a
+/// `package.xml`; `dpkg` keeps the `.deb`'s mtime, so mtimes cannot say).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Environment {
+    cmake_version: String,
+    ament_prefix_path: String,
+    cmake_prefix_path: String,
+    /// [`install_fingerprint`] over `ament_prefix_path`.
+    install: u64,
+}
+
+impl Environment {
+    fn current() -> Self {
+        let cmake = cmake_program();
+        let cmake_version = Command::new(&cmake)
+            .arg("--version")
+            .output()
+            .ok()
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .unwrap_or_default();
+        let var = |n: &str| std::env::var(n).unwrap_or_default();
+        let ament_prefix_path = var("AMENT_PREFIX_PATH");
+        let install = install_fingerprint(&ament_prefix_path);
+        Environment {
+            cmake_version: format!("{}|{}", cmake.to_string_lossy(), cmake_version),
+            ament_prefix_path,
+            cmake_prefix_path: var("CMAKE_PREFIX_PATH"),
+            install,
+        }
+    }
+
+    fn fold(&self, mut h: u64) -> u64 {
+        for part in [
+            &self.cmake_version,
+            &self.ament_prefix_path,
+            &self.cmake_prefix_path,
+        ] {
+            h = fnv1a(h, part.as_bytes());
+            h = fnv1a(h, b"\0");
+        }
+        fnv1a(h, &self.install.to_le_bytes())
+    }
+}
+
+fn cmake_program() -> std::ffi::OsString {
+    std::env::var_os("NROS_CMAKE").unwrap_or_else(|| "cmake".into())
+}
+
+/// Content fingerprint of the ament install on `ament_prefix_path`: for each
+/// prefix, every registered package's name and its `package.xml` bytes (where
+/// a ROS update records the new version).
+fn install_fingerprint(ament_prefix_path: &str) -> u64 {
+    let mut h = FNV_BASIS;
+    for prefix in ament_prefix_path.split(':').filter(|p| !p.is_empty()) {
+        let prefix = Path::new(prefix);
+        h = fnv1a(h, prefix.to_string_lossy().as_bytes());
+        let Ok(entries) =
+            std::fs::read_dir(prefix.join("share/ament_index/resource_index/packages"))
+        else {
+            continue;
+        };
+        let mut names: Vec<String> = entries
+            .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+            .collect();
+        names.sort();
+        for name in names {
+            h = fnv1a(h, name.as_bytes());
+            if let Ok(xml) = std::fs::read(prefix.join("share").join(&name).join("package.xml")) {
+                h = fnv1a(h, &xml);
+            }
+        }
+    }
+    h
+}
+
+/// The environment, computed once per process (it runs `cmake --version` and
+/// reads the install).
+fn environment() -> &'static Environment {
+    static ENV: std::sync::OnceLock<Environment> = std::sync::OnceLock::new();
+    ENV.get_or_init(Environment::current)
+}
+
+/// Everything a recording depends on, folded into one key: the recorder, the
+/// environment, and the package's CMake inputs by CONTENT and by their path
+/// RELATIVE to the package. Not the package's location: two copies of one
+/// package share a record (the workspace probes copy workspaces), and the
+/// record is re-rooted on read.
+fn recording_key(pkg_dir: &Path, env: &Environment) -> io::Result<u64> {
+    recording_key_for(RECORDING_SHIM, pkg_dir, env)
+}
+
+/// [`recording_key`] for a given recorder text.
+fn recording_key_for(recorder: &str, pkg_dir: &Path, env: &Environment) -> io::Result<u64> {
+    let mut h = fnv1a(FNV_BASIS, recorder.as_bytes());
+    h = env.fold(h);
     let mut inputs = vec![pkg_dir.join("CMakeLists.txt"), pkg_dir.join("package.xml")];
     collect_cmake_files(pkg_dir, &mut inputs)?;
     inputs.sort();
     inputs.dedup();
     for p in inputs {
-        h = fnv1a(h, p.to_string_lossy().as_bytes());
+        let rel = p.strip_prefix(pkg_dir).unwrap_or(&p);
+        h = fnv1a(h, rel.to_string_lossy().as_bytes());
+        h = fnv1a(h, b"\0");
         if let Ok(bytes) = std::fs::read(&p) {
             h = fnv1a(h, &bytes);
         }
@@ -162,27 +265,49 @@ fn cache_dir() -> PathBuf {
     base.join("interface-record")
 }
 
+/// A scratch name no other process (or thread) in flight can hold.
+fn unique(dir: &Path, key: u64, what: &str) -> PathBuf {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    dir.join(format!("{key:016x}.{}.{n}.{what}", std::process::id()))
+}
+
+/// Write `text` to `path` so a concurrent reader sees the old file or the new
+/// one, never a part.
+fn write_atomically(dir: &Path, key: u64, path: &Path, text: &str) -> io::Result<()> {
+    let tmp = unique(dir, key, "tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// The header a cached FAILURE starts with: the same inputs fail the same
+/// way, so a failing package costs one configure per key, not one per call.
+const FAILED: &str = "NROS-RECORD-FAILED v1\n";
+
 /// Run (or reuse) the recording configure for a source interface package.
 fn record_source_package(pkg_dir: &Path) -> io::Result<Vec<PathBuf>> {
     let pkg_dir = pkg_dir.canonicalize()?;
     let dir = cache_dir();
     std::fs::create_dir_all(&dir)?;
-    let key = recording_key(&pkg_dir)?;
+    let key = recording_key(&pkg_dir, environment())?;
     let record = dir.join(format!("{key:016x}.txt"));
-    if let Ok(text) = std::fs::read_to_string(&record)
-        && let Some(files) = parse_record(&text)
-    {
-        return Ok(files);
+    if let Ok(text) = std::fs::read_to_string(&record) {
+        if let Some(msg) = text.strip_prefix(FAILED) {
+            return Err(io::Error::other(
+                msg.replace("{PKG}", &pkg_dir.display().to_string()),
+            ));
+        }
+        if let Some(files) = parse_record(&text, &pkg_dir) {
+            return Ok(files);
+        }
     }
     let shim = dir.join("NanoRosRecordInterfaces.cmake");
     if std::fs::read_to_string(&shim).ok().as_deref() != Some(RECORDING_SHIM) {
-        std::fs::write(&shim, RECORDING_SHIM)?;
+        write_atomically(&dir, key, &shim, RECORDING_SHIM)?;
     }
-    let build = dir.join(format!("{key:016x}.build"));
-    let partial = dir.join(format!("{key:016x}.partial"));
-    let _ = std::fs::remove_dir_all(&build);
-    let _ = std::fs::remove_file(&partial);
-    let cmake = std::env::var_os("NROS_CMAKE").unwrap_or_else(|| "cmake".into());
+    let build = unique(&dir, key, "build");
+    let partial = unique(&dir, key, "partial");
+    let cmake = cmake_program();
     let output = Command::new(&cmake)
         .arg("-S")
         .arg(&pkg_dir)
@@ -192,6 +317,7 @@ fn record_source_package(pkg_dir: &Path) -> io::Result<Vec<PathBuf>> {
         .arg(format!("-DNROS_RECORD_OUT={}", partial.display()))
         .output()
         .map_err(|e| {
+            let _ = std::fs::remove_dir_all(&build);
             io::Error::new(
                 e.kind(),
                 format!(
@@ -204,39 +330,43 @@ fn record_source_package(pkg_dir: &Path) -> io::Result<Vec<PathBuf>> {
     let _ = std::fs::remove_dir_all(&build);
     let text = std::fs::read_to_string(&partial).unwrap_or_default();
     let _ = std::fs::remove_file(&partial);
-    match parse_record(&text) {
-        Some(files) => {
-            std::fs::write(&record, &text)?;
-            Ok(files)
-        }
-        None if output.status.success() => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "{} is an interface package (package.xml joins {INTERFACE_GROUP}), but its \
-                 CMakeLists.txt never calls rosidl_generate_interfaces(...)",
-                pkg_dir.display()
-            ),
-        )),
-        None => {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let tail: Vec<&str> = stderr.lines().rev().take(25).collect();
-            let tail: Vec<&str> = tail.into_iter().rev().collect();
-            Err(io::Error::other(format!(
-                "the CMake of {} failed before its rosidl_generate_interfaces(...) call could be \
-                 read, so its interface list is unknown. CMake said:\n{}",
-                pkg_dir.display(),
-                tail.join("\n")
-            )))
-        }
+    if let Some(files) = parse_record(&text, &pkg_dir) {
+        write_atomically(&dir, key, &record, &text)?;
+        return Ok(files);
     }
+    // `{PKG}` stands for the package's path, so a cached failure names the
+    // copy that asked.
+    let msg = if output.status.success() {
+        format!(
+            "{{PKG}} is an interface package (package.xml joins {INTERFACE_GROUP}), but its \
+             CMakeLists.txt never calls rosidl_generate_interfaces(...)"
+        )
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let tail: Vec<&str> = stderr.lines().rev().take(25).collect();
+        let tail: Vec<&str> = tail.into_iter().rev().collect();
+        format!(
+            "the CMake of {{PKG}} failed before its rosidl_generate_interfaces(...) call could be \
+             read, so its interface list is unknown. CMake said:\n{}",
+            tail.join("\n")
+                .replace(&pkg_dir.display().to_string(), "{PKG}")
+        )
+    };
+    write_atomically(&dir, key, &record, &format!("{FAILED}{msg}"))?;
+    Err(io::Error::other(
+        msg.replace("{PKG}", &pkg_dir.display().to_string()),
+    ))
 }
 
-/// The absolute paths of a complete record (one ending in `END`).
-fn parse_record(text: &str) -> Option<Vec<PathBuf>> {
+/// The files of a complete record (one ending in `END`), re-rooted from the
+/// directory it was recorded in onto `pkg_dir`. A file outside the recorded
+/// package keeps its absolute path.
+fn parse_record(text: &str, pkg_dir: &Path) -> Option<Vec<PathBuf>> {
     let mut lines = text.lines();
     if lines.next()? != "NROS-RECORD v1" {
         return None;
     }
+    let mut source_dir: Option<PathBuf> = None;
     let mut files = Vec::new();
     let mut complete = false;
     for line in lines {
@@ -244,12 +374,27 @@ fn parse_record(text: &str) -> Option<Vec<PathBuf>> {
             complete = true;
             break;
         }
-        if let Some(rest) = line.strip_prefix("FILE ") {
-            let (abs, rel) = rest.split_once('|')?;
-            files.push((PathBuf::from(abs), rel.to_string()));
+        if let Some(rest) = line.strip_prefix("SOURCE_DIR ") {
+            source_dir = Some(PathBuf::from(rest));
+        } else if let Some(rest) = line.strip_prefix("FILE ") {
+            let (abs, _rel) = rest.split_once('|')?;
+            files.push(PathBuf::from(abs));
         }
     }
-    complete.then(|| files.into_iter().map(|(abs, _rel)| abs).collect())
+    if !complete {
+        return None;
+    }
+    Some(
+        files
+            .into_iter()
+            .map(
+                |abs| match source_dir.as_deref().and_then(|s| abs.strip_prefix(s).ok()) {
+                    Some(rel) => pkg_dir.join(rel),
+                    None => abs,
+                },
+            )
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -300,12 +445,21 @@ mod tests {
     fn only_a_complete_record_is_trusted() {
         let full = "NROS-RECORD v1\nPACKAGE p\nSOURCE_DIR /s\nFILE /s/msg/A.msg|msg/A.msg\nEND\n";
         assert_eq!(
-            parse_record(full),
+            parse_record(full, Path::new("/s")),
             Some(vec![PathBuf::from("/s/msg/A.msg")])
         );
         let cut = "NROS-RECORD v1\nPACKAGE p\nFILE /s/msg/A.msg|msg/A.msg\n";
-        assert_eq!(parse_record(cut), None);
-        assert_eq!(parse_record(""), None);
+        assert_eq!(parse_record(cut, Path::new("/s")), None);
+        assert_eq!(parse_record("", Path::new("/s")), None);
+    }
+
+    fn env() -> Environment {
+        Environment {
+            cmake_version: "cmake|cmake version 3.22.1".into(),
+            ament_prefix_path: "/opt/ros/jazzy".into(),
+            cmake_prefix_path: String::new(),
+            install: 1,
+        }
     }
 
     #[test]
@@ -313,12 +467,108 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         write(&d.path().join("CMakeLists.txt"), "a");
         write(&d.path().join("package.xml"), "x");
-        let k1 = recording_key(d.path()).unwrap();
+        let k1 = recording_key(d.path(), &env()).unwrap();
         write(&d.path().join("cmake/extra.cmake"), "b");
-        let k2 = recording_key(d.path()).unwrap();
+        let k2 = recording_key(d.path(), &env()).unwrap();
         assert_ne!(k1, k2);
         // Build output is not an input.
         write(&d.path().join("build/CMakeFiles/x.cmake"), "c");
-        assert_eq!(k2, recording_key(d.path()).unwrap());
+        assert_eq!(k2, recording_key(d.path(), &env()).unwrap());
+    }
+
+    /// Two copies of one package share a record: the key holds no location.
+    #[test]
+    fn two_copies_of_a_package_share_a_key() {
+        let d = tempfile::tempdir().unwrap();
+        for c in ["one", "two/deeper"] {
+            write(&d.path().join(c).join("CMakeLists.txt"), "a");
+            write(&d.path().join(c).join("package.xml"), "x");
+        }
+        assert_eq!(
+            recording_key(&d.path().join("one"), &env()).unwrap(),
+            recording_key(&d.path().join("two/deeper"), &env()).unwrap()
+        );
+    }
+
+    /// Anything outside the package that can change the answer changes the
+    /// key, so a cache hit never returns a list from another install, another
+    /// CMake or another recorder.
+    #[test]
+    fn the_recording_key_moves_with_the_environment() {
+        let d = tempfile::tempdir().unwrap();
+        write(&d.path().join("CMakeLists.txt"), "a");
+        write(&d.path().join("package.xml"), "x");
+        let base = recording_key(d.path(), &env()).unwrap();
+        let mut e = env();
+        e.cmake_version = "cmake|cmake version 3.28.3".into();
+        assert_ne!(base, recording_key(d.path(), &e).unwrap(), "cmake version");
+        let mut e = env();
+        e.ament_prefix_path = "/opt/ros/humble".into();
+        assert_ne!(
+            base,
+            recording_key(d.path(), &e).unwrap(),
+            "AMENT_PREFIX_PATH"
+        );
+        let mut e = env();
+        e.cmake_prefix_path = "/opt/other".into();
+        assert_ne!(
+            base,
+            recording_key(d.path(), &e).unwrap(),
+            "CMAKE_PREFIX_PATH"
+        );
+        let mut e = env();
+        e.install = 2;
+        assert_ne!(
+            base,
+            recording_key(d.path(), &e).unwrap(),
+            "installed packages"
+        );
+        assert_ne!(
+            base,
+            recording_key_for("a changed recorder", d.path(), &env()).unwrap(),
+            "the recorder"
+        );
+    }
+
+    /// A ROS update rewrites a package.xml without a newer mtime; the
+    /// install fingerprint reads content.
+    #[test]
+    fn the_install_fingerprint_reads_package_content() {
+        let d = tempfile::tempdir().unwrap();
+        let prefix = d.path();
+        write(
+            &prefix.join("share/ament_index/resource_index/packages/std_msgs"),
+            "",
+        );
+        write(
+            &prefix.join("share/std_msgs/package.xml"),
+            "<version>4.2.3</version>",
+        );
+        let p = prefix.to_string_lossy().into_owned();
+        let a = install_fingerprint(&p);
+        write(
+            &prefix.join("share/std_msgs/package.xml"),
+            "<version>4.2.4</version>",
+        );
+        let b = install_fingerprint(&p);
+        assert_ne!(a, b, "a package version change");
+        write(
+            &prefix.join("share/ament_index/resource_index/packages/geometry_msgs"),
+            "",
+        );
+        assert_ne!(b, install_fingerprint(&p), "a package added");
+    }
+
+    #[test]
+    fn a_record_is_re_rooted_onto_the_package_that_asks() {
+        let text = "NROS-RECORD v1\nPACKAGE p\nSOURCE_DIR /a/p\n\
+                    FILE /a/p/msg/A.msg|msg/A.msg\nFILE /elsewhere/B.msg|msg/B.msg\nEND\n";
+        assert_eq!(
+            parse_record(text, Path::new("/b/copy")),
+            Some(vec![
+                PathBuf::from("/b/copy/msg/A.msg"),
+                PathBuf::from("/elsewhere/B.msg")
+            ])
+        );
     }
 }
