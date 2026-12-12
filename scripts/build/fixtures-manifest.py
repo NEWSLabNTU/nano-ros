@@ -1232,8 +1232,10 @@ KNOB_REGISTRY = SCRIPT_ROOT / "packages/tooling/nros-zephyr-build/knobs.toml"
 # The platforms whose `[[workspace_fixture]]` rows the WEST lane builds. A
 # workspace row has no `builder` key, so the platform says it. phase-531 W6:
 # the Nucleo-F767ZI joined when the C talker's serial image became a
-# workspace row.
-ZEPHYR_WEST_PLATFORMS = ("zephyr", "zephyr-cortex-m", "zephyr-nucleo-f767zi")
+# workspace row. #6499: the Arm FVP joined, so its two images are lane-built
+# and freshness-probed like every other west leaf (they had their own `just`
+# recipes, and their tests resolved the ELF by existence only).
+ZEPHYR_WEST_PLATFORMS = ("zephyr", "zephyr-cortex-m", "zephyr-nucleo-f767zi", "fvp")
 
 
 def west_rows(manifest):

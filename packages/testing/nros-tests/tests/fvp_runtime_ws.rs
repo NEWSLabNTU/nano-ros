@@ -98,12 +98,9 @@ fn fvp_ws_entry_two_sched_task_publishes() {
     // 4. ws-entry ELF prebuilt?
     // issue 1596 — the image is in THIS checkout's build root; the workspace
     // above is only the precondition that a build could have happened.
-    let elf = nros_tests::zephyr::zephyr_build_root()
-        .join("build-fvp-ws-entry")
-        .join("zephyr")
-        .join("zephyr.elf");
-    nros_tests::fixtures::require_prebuilt_artifact(&elf, "just zephyr build-fvp-ws-entry")
-        .require("FVP ws-entry ELF");
+    // #6499 -- a west row now, resolved through the Zephyr freshness probe:
+    // an image older than its sources fails STALE instead of booting.
+    nros_tests::fixtures::build_fvp_ws_entry().require("FVP ws-entry ELF");
 
     // Drive the canonical recipe — it owns the env wiring (workspace cd,
     // pinned make/ninja, ZEPHYR_SDK_INSTALL_DIR, NROS_REPO_DIR for the

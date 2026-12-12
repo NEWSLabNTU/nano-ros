@@ -1175,6 +1175,16 @@ BuildOnly("the example image has no ethernet device on the FVP, so it cannot \
                     publish; the runtime FVP witness is the workspace entry (phase-298 W4)")'''
 
 [[cell]]
+comment = '''
+// #6499 -- the board-import smoke, a west row since #6499; answered by
+// `fvp_smoke` where the model is installed.
+'''
+at = ["Fvp", "C", "Cyclonedds", "BoardImport", "Example"]
+status = '''
+Gated("`just zephyr verify-fvp-runtime` — no CI runner provisions the FVP model \
+                (user-provided: install it from Arm, set ARMFVP_BIN_PATH; x86_64 Linux only)")'''
+
+[[cell]]
 at = ["Fvp", "Cpp", "Zenoh", "Pubsub", "Example"]
 status = '''CarveOut("zenoh-pico needs POSIX API the FVP board conf doesn't enable (#217)")'''
 
