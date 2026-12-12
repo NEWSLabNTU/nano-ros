@@ -159,6 +159,17 @@ if [ "$only" != "images" ]; then
                 # assigns, so that is an unset `done_pid`.
                 # Each one sleeps briefly, as a wait that returns does after
                 # time has passed, so short takes finish while it is in force.
+                # #6491: with ..._FAKE_EMPTY_WAIT_AFTER_EXIT=1 it returns only
+                # once a take has really finished (at most 120 s): the case
+                # that proves the job-table fallback then does not depend on
+                # the takes finishing within 50 x 0.05 s, which a loaded
+                # 4-core host missed (all 50 came back with both still running).
+                if [ "${NROS_CENSUS_PREPASS_FAKE_EMPTY_WAIT_AFTER_EXIT:-0}" = 1 ]; then
+                    local spins=0
+                    while [ "$(jobs -rp | wc -l)" -ge "${#pids[@]}" ] && [ "$spins" -lt 2400 ]; do
+                        sleep 0.05; spins=$((spins + 1))
+                    done
+                fi
                 sleep 0.05
                 fake_empty_waits=$((fake_empty_waits - 1))
                 unset done_pid
