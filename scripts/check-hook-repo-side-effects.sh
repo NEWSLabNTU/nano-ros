@@ -454,13 +454,26 @@ build_victim() {
 # duplicate that exists nowhere but inside this probe — telling the developer
 # to renumber a perfectly good issue. `--no-renames` lists both paths, which is
 # what the `rm -f` arm was written for.
+#
+# `build_checkout <dir> clone` builds the same owned repository with its index
+# but NO working tree (#6501), for the `@clone` token. The self-test's
+# offenders are scripts this gate writes, and what they damage is git state
+# (config, refs), so they need a repository the cwd resolves to, not 18k
+# checked-out files: on a slow disk the three full checkouts the negative
+# control built spent a 900 s budget before the first real probe started.
+# Measured on 118: 1.2 s and 191 MB per full checkout, 0.1 s and 3 MB without.
 build_checkout() {
-    local d="$1" f
+    local d="$1" mode="${2:-full}" f
     (
         set -e
         git clone --local --shared --no-checkout -q "$REPO" "$d"
-        git -C "$d" checkout -q
+        if [ "$mode" = clone ]; then
+            git -C "$d" read-tree HEAD
+        else
+            git -C "$d" checkout -q
+        fi
     ) >/dev/null 2>&1 || return 1
+    [ "$mode" = clone ] && return 0
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         if [ -e "$REPO/$f" ]; then
@@ -484,6 +497,8 @@ build_checkout() {
 # this gate owns, built INSIDE the victim directory" — so the one snapshot
 # covers the environment-named repository AND the cwd-named one, and neither is
 # anybody else's (issue 1465).
+# `@clone` is the same owned repository without a working tree (#6501), for
+# the self-test's own offenders; every probe of a REAL script keeps `@checkout`.
 #
 # stdout: `CLEAN` or `DIRTY\n<diff>`. The probed command's own output goes to
 # $PROBE_LOG and its status to the first line of $PROBE_RC_FILE — through files
@@ -573,8 +588,10 @@ run_probe() {
             echo "DIRTY"; echo "  could not build the victim repo"; rm -rf "$v"; return 0
         fi
     fi
-    if [ "$cwd" = "@checkout" ]; then
-        if ! build_checkout "$v/checkout"; then
+    if [ "$cwd" = "@checkout" ] || [ "$cwd" = "@clone" ]; then
+        local mode=full
+        [ "$cwd" = "@clone" ] && mode=clone
+        if ! build_checkout "$v/checkout" "$mode"; then
             echo "DIRTY"; echo "  could not build the owned checkout"; rm -rf "$v"; return 0
         fi
         cwd="$v/checkout"
@@ -811,7 +828,7 @@ EOF
     local nonce="cwd-$$-${RANDOM}"
     printf '#!/usr/bin/env bash\n. %q\n%s\ngit config --local nros.hookselftest "$1" >/dev/null 2>&1\nexit 0\n' \
         "$REPO/$LIB" "$CLEAR_FN" > "$t/cwd-offender.sh"
-    verdict="$(run_probe worktree @checkout bash "$t/cwd-offender.sh" "$nonce")"
+    verdict="$(run_probe worktree @clone bash "$t/cwd-offender.sh" "$nonce")"
     case "$verdict" in
         DIRTY*) ;;
         *) echo "  selftest: a script that wrote to its WORKING DIRECTORY's repo" >&2
@@ -838,13 +855,13 @@ EOF
         > "$t/tmp-offender.sh"
     printf '#!/usr/bin/env bash\n. %q\n%s\nd="$(mktemp -d)"\ngit -C "$d" update-ref refs/nros/escaped HEAD >/dev/null 2>&1\nexit 0\n' \
         "$REPO/$LIB" "$CLEAR_FN" > "$t/tmp-fixed.sh"
-    verdict="$(run_probe tmpdir @checkout bash "$t/tmp-offender.sh")"
+    verdict="$(run_probe tmpdir @clone bash "$t/tmp-offender.sh")"
     case "$verdict" in
         DIRTY*) ;;
         *) echo "  selftest: a scratch step that reached the checkout holding TMPDIR" >&2
            echo "       was reported CLEAN. The tmpdir shape measures nothing (issue 2240)." >&2; errs=1 ;;
     esac
-    verdict="$(run_probe tmpdir @checkout bash "$t/tmp-fixed.sh")"
+    verdict="$(run_probe tmpdir @clone bash "$t/tmp-fixed.sh")"
     case "$verdict" in
         CLEAN) ;;
         *) echo "  selftest: the same step after $CLEAR_FN still reached the checkout" >&2
