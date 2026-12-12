@@ -42,7 +42,9 @@ record() {
         -DNROS_RECORD_OUT="$tmp/rec.txt" 2>&1)" || rc=$?
     rec="$(cat "$tmp/rec.txt" 2>/dev/null || true)"
 }
-has() { grep -qxF -- "$1" <<<"$rec"; }
+# Whole-line match, in bash: no grep whose error would read as a non-match.
+has() { [[ $'\n'"$rec"$'\n' == *$'\n'"$1"$'\n'* ]]; }
+lacks() { [[ $rec != *"$1"* ]]; }
 check() { # <what> <0 = holds>
     if [ "$2" = 0 ]; then echo "  ok   $1"; else
         echo "  FAIL $1"; echo "$rec" | sed 's/^/       rec: /'
@@ -64,7 +66,7 @@ record "$p"
 check "1. exactly the listed files, by rosidl's relative path; an unlisted one is not recorded" \
     "$(has "FILE $p/system/msg/Foo.msg|system/msg/Foo.msg" \
         && has "FILE $p/operation/srv/Bar.srv|operation/srv/Bar.srv" \
-        && ! grep -q 'Nope' <<<"$rec" && has END; echo $?)"
+        && lacks Nope && has END; echo $?)"
 
 p="$tmp/built_msgs"
 pkg_xml "$p" built_msgs
@@ -114,7 +116,7 @@ check "4. a REQUIRED dependency that is not installed does not stop the record" 
     "$(has "FILE $p/msg/D.msg|msg/D.msg" && has END; echo $?)"
 check "5. DEPENDENCIES are recorded; LIBRARY_NAME's value is not a file" \
     "$(has "DEPENDENCY nros_record_test_no_such_package" \
-        && ! grep -q 'not_a_file' <<<"$rec"; echo $?)"
+        && lacks not_a_file; echo $?)"
 
 p="$tmp/late_error_msgs"
 pkg_xml "$p" late_error_msgs
