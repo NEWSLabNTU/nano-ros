@@ -24160,3 +24160,318 @@ mod runtime_created_endpoints {
         );
     }
 }
+
+/// The declared endpoint inventory holds every publisher and subscription the
+/// application registers, and each executor's first spin checks that its
+/// nodes' `init` endpoints exist. Each test injects its own table for its
+/// thread (`declared_inventory::inject_for_test`); an image's table is the
+/// generated static, read the same way.
+mod declared_inventory_enforcement {
+    use super::*;
+    use crate::declared_inventory::{
+        Created, EntrySource, InventoryEntry, InventoryEntryRef, InventoryKind, InventoryRefusal,
+        OneOf, inject_for_test,
+    };
+
+    const fn row(
+        node: &'static str,
+        kind: InventoryKind,
+        topic: &'static str,
+        created: Created,
+        count: u32,
+        one_of: Option<OneOf>,
+    ) -> InventoryEntry {
+        InventoryEntry {
+            node,
+            kind,
+            type_name: "test/msg/TestMsg",
+            type_name_dds: "test::msg::dds_::TestMsg_",
+            topic,
+            created,
+            count,
+            source: EntrySource::Contract,
+            one_of,
+            history: None,
+            depth: None,
+            reliability: None,
+            durability: None,
+            deadline_us: None,
+            liveliness: None,
+            liveliness_lease_us: None,
+            lifespan_us: None,
+        }
+    }
+
+    use InventoryKind::{Publisher, Subscription};
+
+    fn refusal<T>(r: Result<T, NodeError>) -> NodeError {
+        match r {
+            Ok(_) => panic!("the registration was accepted"),
+            Err(e) => e,
+        }
+    }
+
+    fn refused(entry: Option<u16>, reason: InventoryRefusal) -> NodeError {
+        NodeError::InventoryRefused {
+            entry: entry.map(InventoryEntryRef),
+            reason,
+        }
+    }
+
+    #[test]
+    fn an_undeclared_publisher_is_refused() {
+        static T: [InventoryEntry; 1] =
+            [row("/app", Publisher, "/chatter", Created::Init, 1, None)];
+        let _inv = inject_for_test(&T);
+        let mut executor = executor_with_clock(MockSession::new());
+        let mut node = executor.create_node("app").expect("node");
+        let e = refusal(node.create_publisher::<TestMsg>("/other"));
+        assert_eq!(e, refused(None, InventoryRefusal::Undeclared(Publisher)));
+        assert!(alloc::format!("{e}").contains("publisher"), "{e}");
+        // A row of another kind does not declare it either.
+        let e = refusal(node.create_subscription::<TestMsg, _>("/chatter", |_m: &TestMsg| {}));
+        assert_eq!(e, refused(None, InventoryRefusal::Undeclared(Subscription)));
+        // The declared one is accepted.
+        node.create_publisher::<TestMsg>("/chatter")
+            .expect("declared publisher");
+        assert!(
+            executor.session().created_node("/other").is_none(),
+            "nothing created"
+        );
+    }
+
+    #[test]
+    fn an_init_registration_after_the_first_spin_is_refused() {
+        static T: [InventoryEntry; 1] =
+            [row("/app", Subscription, "/scan", Created::Init, 1, None)];
+        let _inv = inject_for_test(&T);
+        let mut executor = executor_with_clock(MockSession::new());
+        let nid = executor.node_builder("app").build().expect("node");
+        let _ = executor.spin_once(core::time::Duration::from_millis(0));
+        let e = refusal(
+            executor
+                .node_mut(nid)
+                .create_subscription::<TestMsg, _>("/scan", |_m: &TestMsg| {}),
+        );
+        assert_eq!(e, refused(Some(0), InventoryRefusal::InitAfterFirstSpin));
+        let text = alloc::format!("{e}");
+        assert!(
+            text.contains("subscription /scan (test/msg/TestMsg) of node /app"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn one_instance_too_many_is_refused() {
+        static T: [InventoryEntry; 1] =
+            [row("/app", Publisher, "/cmd", Created::Deferred, 1, None)];
+        let _inv = inject_for_test(&T);
+        let mut executor = executor_with_clock(MockSession::new());
+        let mut node = executor.create_node("app").expect("node");
+        node.create_publisher::<TestMsg>("/cmd").expect("first");
+        let e = refusal(node.create_publisher::<TestMsg>("/cmd"));
+        assert_eq!(e, refused(Some(0), InventoryRefusal::CountExceeded));
+        assert!(alloc::format!("{e}").contains("at most 1"), "{e}");
+    }
+
+    #[test]
+    fn two_members_of_a_select_one_group_are_refused() {
+        const G: Option<OneOf> = Some(OneOf {
+            group: "transport",
+            select: 1,
+        });
+        static T: [InventoryEntry; 2] = [
+            row("/app", Subscription, "/image", Created::Deferred, 1, G),
+            row(
+                "/app",
+                Subscription,
+                "/image/compressed",
+                Created::Deferred,
+                1,
+                G,
+            ),
+        ];
+        let _inv = inject_for_test(&T);
+        let mut executor = executor_with_clock(MockSession::new());
+        let nid = executor.node_builder("app").build().expect("node");
+        executor
+            .node_mut(nid)
+            .create_subscription::<TestMsg, _>("/image/compressed", |_m: &TestMsg| {})
+            .expect("the first member");
+        let e = refusal(
+            executor
+                .node_mut(nid)
+                .create_subscription::<TestMsg, _>("/image", |_m: &TestMsg| {}),
+        );
+        assert_eq!(e, refused(Some(0), InventoryRefusal::SelectExceeded));
+        assert!(
+            alloc::format!("{e}").contains("`transport` allows 1"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn an_init_entry_missing_at_the_first_spin_fails_it() {
+        static T: [InventoryEntry; 2] = [
+            row("/app", Publisher, "/chatter", Created::Init, 1, None),
+            row("/app", Subscription, "/scan", Created::Init, 1, None),
+        ];
+        let _inv = inject_for_test(&T);
+        let mut executor = executor_with_clock(MockSession::new());
+        let mut node = executor.create_node("app").expect("node");
+        node.create_publisher::<TestMsg>("/chatter")
+            .expect("declared");
+        let e = executor
+            .spin_some(core::time::Duration::ZERO)
+            .expect_err("the first spin must fail");
+        assert_eq!(e, refused(Some(1), InventoryRefusal::InitMissing));
+        let text = alloc::format!("{e}");
+        assert!(text.contains("first spin failed"), "{text}");
+        assert!(text.contains("/scan"), "{text}");
+        // The verdict is kept: the endpoint can no longer be created.
+        assert_eq!(executor.spin_some(core::time::Duration::ZERO), Err(e));
+    }
+
+    #[test]
+    fn a_bare_spin_once_counts_a_missing_init_entry() {
+        static T: [InventoryEntry; 1] =
+            [row("/app", Subscription, "/scan", Created::Init, 1, None)];
+        let _inv = inject_for_test(&T);
+        let mut executor = executor_with_clock(MockSession::new());
+        let _ = executor.node_builder("app").build().expect("node");
+        let r = executor.spin_once(core::time::Duration::from_millis(0));
+        assert_eq!(r.setup_errors, 1, "{r:?}");
+        let r = executor.spin_once(core::time::Duration::from_millis(0));
+        assert_eq!(r.setup_errors, 0, "counted once, at the first spin");
+    }
+
+    #[test]
+    fn a_deferred_registration_within_its_count_is_accepted() {
+        static T: [InventoryEntry; 2] = [
+            row(
+                "/left/listener",
+                Subscription,
+                "/left/chatter",
+                Created::Init,
+                1,
+                None,
+            ),
+            row(
+                "/left/listener",
+                Publisher,
+                "/left/echo",
+                Created::Deferred,
+                2,
+                None,
+            ),
+        ];
+        let _inv = inject_for_test(&T);
+        let mut executor = executor_with_clock(MockSession::new());
+        let nid = executor
+            .node_builder("listener")
+            .namespace("/left")
+            .build()
+            .expect("node");
+        // A relative name resolves against the node's namespace.
+        executor
+            .node_mut(nid)
+            .create_subscription::<TestMsg, _>("chatter", |_m: &TestMsg| {})
+            .expect("init subscription");
+        executor
+            .spin_some(core::time::Duration::ZERO)
+            .expect("every init entry exists");
+        for _ in 0..2 {
+            executor
+                .node_mut(nid)
+                .create_publisher::<TestMsg>("echo")
+                .expect("deferred, within its count");
+        }
+    }
+
+    #[cfg(feature = "rosout")]
+    #[test]
+    fn a_runtime_created_endpoint_needs_no_row() {
+        static T: [InventoryEntry; 1] =
+            [row("/app", Publisher, "/chatter", Created::Init, 1, None)];
+        let _inv = inject_for_test(&T);
+        let mut executor = executor_with_clock(MockSession::new());
+        let mut node = executor.create_node("app").expect("node");
+        node.create_publisher::<TestMsg>("/chatter")
+            .expect("declared");
+        // The first spin opens `/rosout`, which no row declares.
+        executor
+            .spin_some(core::time::Duration::ZERO)
+            .expect("the runtime's writer is not held to the inventory");
+        assert!(executor.session().created_by_runtime("/rosout"));
+        // The same name created by the APPLICATION is held like any other.
+        let mut node = executor.create_node("app2").expect("node");
+        let e = refusal(node.create_publisher::<TestMsg>("/rosout"));
+        assert_eq!(e, refused(None, InventoryRefusal::Undeclared(Publisher)));
+    }
+
+    #[cfg(all(feature = "param-services", feature = "rosout"))]
+    #[test]
+    fn parameter_services_need_no_row() {
+        static T: [InventoryEntry; 1] = [row(
+            "/app",
+            Publisher,
+            "/chatter",
+            Created::Deferred,
+            1,
+            None,
+        )];
+        let _inv = inject_for_test(&T);
+        let mut executor = executor_with_clock(MockSession::new());
+        executor.set_node_identity("nros_app", "/");
+        executor.node_builder("app").build().expect("node");
+        executor.register_parameter_services().expect("register");
+        executor
+            .spin_some(core::time::Duration::ZERO)
+            .expect("the runtime's endpoints are exempt");
+        assert!(executor.session().created_by_runtime("/parameter_events"));
+    }
+
+    #[cfg(all(feature = "sim-time", feature = "param-store"))]
+    #[test]
+    fn the_sim_time_clock_subscription_needs_no_row() {
+        let _sim_time = SimTimeGuard::acquire();
+        static T: [InventoryEntry; 1] = [row(
+            "/sim_node",
+            Publisher,
+            "/chatter",
+            Created::Deferred,
+            1,
+            None,
+        )];
+        let _inv = inject_for_test(&T);
+        let mut executor = executor_with_clock(MockSession::new());
+        assert!(
+            executor.declare_parameter("use_sim_time", nros_params::ParameterValue::Bool(true))
+        );
+        let _ = executor.create_node("sim_node").expect("node");
+        let r = executor.spin_once(core::time::Duration::from_millis(0));
+        assert_eq!(r.setup_errors, 0, "{r:?}");
+        assert!(
+            executor.ros_time_source_installed(),
+            "/clock is the runtime's"
+        );
+        assert!(executor.session().created_by_runtime("/clock"));
+    }
+
+    // No injection: the generated static, which a build with no descriptor
+    // leaves empty and not complete.
+    #[cfg(not(nros_declared_inventory))]
+    #[test]
+    fn an_image_without_an_inventory_is_unchanged() {
+        assert!(!crate::declared_inventory::complete());
+        let mut executor = executor_with_clock(MockSession::new());
+        let mut node = executor.create_node("app").expect("node");
+        node.create_publisher::<TestMsg>("/anything")
+            .expect("nothing is declared, so nothing is refused");
+        node.create_publisher::<TestMsg>("/anything")
+            .expect("twice");
+        executor
+            .spin_some(core::time::Duration::ZERO)
+            .expect("no first-spin check");
+    }
+}
