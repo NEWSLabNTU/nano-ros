@@ -616,6 +616,17 @@ def _self_test():
         ("classifier: a failed setup step is no-verdict",
          triage.classify({"conclusion": "failure", "steps": [
              {"name": "Set up Zephyr 3.7 workspace", "conclusion": "failure"}]})[0] == "no-verdict"),
+        # Issue 6223: the 12-11 tier-1 red, a disk refusal before any cell,
+        # was filed "class: verdict". Its job shape, as the run reported it.
+        ("classifier: a disk-room refusal before the cells is no-verdict, infra",
+         triage.classify({"conclusion": "failure", "steps": [
+             {"name": "Verify this runner's labels are true", "conclusion": "success"},
+             {"name": "Check free disk against this lane's measured need",
+              "conclusion": "failure"},
+             {"name": "just build tier1", "conclusion": "skipped"},
+             {"name": "just ci tier1 run", "conclusion": "skipped"}]})[0] == "no-verdict"
+         and labels_for("no-verdict", "Check free disk against this lane's measured need")
+         == ["A-ci", "A-infra"]),
         ("classifier: a failed test step is a verdict",
          triage.classify({"conclusion": "failure", "steps": [
              {"name": "just ci tier1 run", "conclusion": "failure"}]})[0] == "verdict"),

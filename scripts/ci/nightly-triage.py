@@ -62,6 +62,13 @@ INFRA_MARKERS = (
     "set up", "setup", "provision", "install", "checkout", "cache",
     "reclaim disk", "register", "fetch", "unblock", "log in", "login",
     "free disk", "apt", "rustup", "submodule",
+    # A cache step leads with its verb (`Restore CLI build cache`), and the
+    # object it names is a build: issue 6223's class (`first_role`).
+    "restore", "save",
+    # The lane's disk-room preflight (`Check free disk against this lane's
+    # measured need`, issue 6223). Its leading word is `check`, so it needs a
+    # phrase that STARTS where the verdict word does and is longer.
+    "check free disk",
     # A host asserting it is what its labels claim. `runner-doctor.sh` exits 1
     # when the label lies, BEFORE the lane runs a thing — the textbook
     # no-verdict, and the one this tool was scoring as a real failure.
@@ -70,6 +77,23 @@ INFRA_MARKERS = (
 
 # A step whose failure IS the verdict the lane exists to produce.
 VERDICT_MARKERS = ("build", "test", "e2e", "check", "clippy", "run", "lint")
+
+
+def first_role(low):
+    """'verdict' | 'infra' | None: the role of the earliest marker in a
+    lower-cased step name, by WORD BOUNDARIES (a substring `run` inside
+    `runner` once made a label check a verdict). Earliest start wins, then the
+    longer phrase, then VERDICT."""
+    best = None
+    for role, markers in (("verdict", VERDICT_MARKERS), ("infra", INFRA_MARKERS)):
+        for m in markers:
+            hit = re.search(rf"\b{re.escape(m)}\b", low)
+            if hit is None:
+                continue
+            key = (hit.start(), -len(m), 0 if role == "verdict" else 1)
+            if best is None or key < best[0]:
+                best = (key, role)
+    return best[1] if best else None
 
 
 def classify(job):
@@ -102,15 +126,20 @@ def classify(job):
     # check — nothing built, nothing tested — was reported as a verdict failure.
     # This tool exists to separate exactly those two, so a substring hit here is
     # not a cosmetic bug: it makes the tool answer the opposite of its purpose.
-    def hit(markers):
-        return any(re.search(rf"\b{re.escape(m)}\b", low) for m in markers)
-
-    # VERDICT wins ties. "Build nros CLI" contains both "build" and "install"-ish
-    # language in places; a step that names the thing under test is a verdict
-    # even when it also prepares something.
-    if hit(VERDICT_MARKERS):
+    # A step's ROLE is its LEADING marker (issue 6223). "VERDICT wins ties" read
+    # a verdict word ANYWHERE in the name, so a preparation step that names
+    # what it prepares FOR was filed as a verdict: `Check free disk against
+    # this lane's measured need` (a disk refusal before any cell, filed as
+    # "class: verdict"), `Reclaim disk before the fixture build`, `Restore CLI
+    # build cache`, `Provision and build each touched row`. The earliest marker
+    # wins; at the same position the longer phrase wins (`check free disk`
+    # over `check`), and VERDICT still wins an exact tie, so a step that names
+    # the thing under test first (`Build nros CLI`, `just check
+    # pristine-checkout`) stays a verdict.
+    role = first_role(low)
+    if role == "verdict":
         return "verdict", step
-    if hit(INFRA_MARKERS):
+    if role == "infra":
         return "no-verdict", step
     # Unmatched defaults to VERDICT on purpose: under-reporting a real failure
     # is worse than over-reporting one, and an unrecognised step name is a
@@ -363,6 +392,23 @@ def selftest(verbose=False):
     chk("an infra step containing `runner` is not stolen by the `run` marker",
         classify(job("failure", ("Set up the runner workspace", "failure")))[0]
         == "no-verdict")
+    # Issue 6223: a preparation step that names what it prepares for is
+    # classified by its LEADING marker, not by a verdict word later on.
+    for name, want in (
+        ("Check free disk against this lane's measured need", "no-verdict"),
+        ("Reclaim disk before the fixture build", "no-verdict"),
+        ("Restore CLI build cache (compile tier)", "no-verdict"),
+        ("Save lane-coords build cache", "no-verdict"),
+        ("Provision and build each touched row", "no-verdict"),
+        ("Fetch submodule history for check-submodule-pins", "no-verdict"),
+        ("Unblock the rustup clippy-preview conflict", "no-verdict"),
+        ("Set up what the fixture rows build against (just setup xrce)", "no-verdict"),
+        ("just check pristine-checkout (daily / manual)", "verdict"),
+        ("just check submodule-commits-reachable", "verdict"),
+        ("Build-tree gate: zephyr-workspace-foreign-checkout (issue 1832)", "verdict"),
+    ):
+        chk(f"{name!r} is {want} (leading role)",
+            classify(job("failure", (name, "failure")))[0] == want)
     chk("`run` as its own word is still a verdict",
         classify(job("failure", ("just ci run matrix", "failure")))[0] == "verdict")
     # KNOWN LIMITATION, asserted so it is a decision and not a surprise: this
