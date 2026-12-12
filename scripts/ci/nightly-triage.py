@@ -63,10 +63,10 @@ INFRA_MARKERS = (
     "reclaim disk", "register", "fetch", "unblock", "log in", "login",
     "free disk", "apt", "rustup", "submodule",
     # A cache step leads with its verb (`Restore CLI build cache`), and the
-    # object it names is a build: issue 6223's class (`first_role`).
+    # object it names is a build: #6223's class (`first_role`).
     "restore", "save",
     # The lane's disk-room preflight (`Check free disk against this lane's
-    # measured need`, issue 6223). Its leading word is `check`, so it needs a
+    # measured need`, #6223). Its leading word is `check`, so it needs a
     # phrase that STARTS where the verdict word does and is longer.
     "check free disk",
     # A host asserting it is what its labels claim. `runner-doctor.sh` exits 1
@@ -126,7 +126,7 @@ def classify(job):
     # check — nothing built, nothing tested — was reported as a verdict failure.
     # This tool exists to separate exactly those two, so a substring hit here is
     # not a cosmetic bug: it makes the tool answer the opposite of its purpose.
-    # A step's ROLE is its LEADING marker (issue 6223). "VERDICT wins ties" read
+    # A step's ROLE is its LEADING marker (#6223). "VERDICT wins ties" read
     # a verdict word ANYWHERE in the name, so a preparation step that names
     # what it prepares FOR was filed as a verdict: `Check free disk against
     # this lane's measured need` (a disk refusal before any cell, filed as
@@ -392,7 +392,7 @@ def selftest(verbose=False):
     chk("an infra step containing `runner` is not stolen by the `run` marker",
         classify(job("failure", ("Set up the runner workspace", "failure")))[0]
         == "no-verdict")
-    # Issue 6223: a preparation step that names what it prepares for is
+    # #6223: a preparation step that names what it prepares for is
     # classified by its LEADING marker, not by a verdict word later on.
     for name, want in (
         ("Check free disk against this lane's measured need", "no-verdict"),
