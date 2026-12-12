@@ -2876,7 +2876,7 @@ verb = "run"
 
 [artifacts]
 elf = "/ws/target/thumbv7m-none-eabi/debug/app"
-stack_floor = "/ws/target/nros-stack-floor"
+stack_floor = "/ws/target/nros-stack-floor/thumbv7m-none-eabi/debug/app"
 
 [runner]
 package = "nros_runner_qemu"
@@ -2929,7 +2929,7 @@ verb = "run"
 
 [artifacts]
 elf = "/ws/target/debug/app"
-stack_floor = "/ws/target/nros-stack-floor"
+stack_floor = "/ws/target/nros-stack-floor/host/debug/app"
 
 [runner]
 package = "nros_runner_native"

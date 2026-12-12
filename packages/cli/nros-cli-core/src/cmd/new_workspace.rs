@@ -1891,7 +1891,25 @@ mod stack_floor_key_tests {
         };
         assert_eq!(
             cargo.stack_floor_dir(),
-            Some("/w/target/nros-stack-floor".into())
+            Some("/w/target/nros-stack-floor/thumbv7m-none-eabi/debug/app".into())
+        );
+        // #6524 -- a second image in the same target dir gets its own dir.
+        let other = BuildOutput::Cargo {
+            target_dir: "/w/target".into(),
+            triple: Some("thumbv7m-none-eabi".into()),
+            profile_dir: "debug".into(),
+            bin: Some("listener".into()),
+        };
+        assert_ne!(other.stack_floor_dir(), cargo.stack_floor_dir());
+        let host = BuildOutput::Cargo {
+            target_dir: "/w/target".into(),
+            triple: None,
+            profile_dir: "debug".into(),
+            bin: Some("app".into()),
+        };
+        assert_eq!(
+            host.stack_floor_dir(),
+            Some("/w/target/nros-stack-floor/host/debug/app".into())
         );
     }
 }
