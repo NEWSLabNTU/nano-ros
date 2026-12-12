@@ -974,6 +974,22 @@ mod tests {
         assert_eq!(r_of(&v, "C"), Outcome::Meets { r_us: 10 });
     }
 
+    // #6459: Teper et al.'s starvation counterexample (IEEE TCAD 43(11),
+    // 2024), Example 5, as levels: the mutually exclusive group {t3, t4} on
+    // its own level, its own worker. t3 (C 5 ms) and t4 (C 0.1 ms), both
+    // every 10 ms at one rank. t4 is bounded: at worst t3's whole job, then
+    // its own, R = 5000 + 100 = 5100 us. nros-node's executor test of the
+    // same name runs this set and holds the measured response to this R.
+    #[test]
+    fn a_mutually_exclusive_member_is_not_starved_by_two_level_workers() {
+        let v = analyse(&core(vec![
+            task("t3", 0, 0, 5_000, 10_000, 10_000),
+            task("t4", 0, 0, 100, 10_000, 10_000),
+        ]));
+        assert_eq!(r_of(&v, "t4"), Outcome::Meets { r_us: 5_100 });
+        assert_eq!(r_of(&v, "t3"), Outcome::Meets { r_us: 5_100 });
+    }
+
     // #6303: a lock inside the RMW library, by its users and protocol.
     fn lock(name: &str, protocol: Option<LockProtocol>, users: &[(&str, u64)]) -> RmwLock {
         RmwLock {
