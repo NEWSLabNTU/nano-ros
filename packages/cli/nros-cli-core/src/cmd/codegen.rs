@@ -251,6 +251,13 @@ pub struct EntryArgs {
     #[arg(long, value_name = "K=V[,K=V]…")]
     pub args: Option<String>,
 
+    /// The bringup the model was resolved from. Its `system.toml`'s `[lints]`
+    /// table sets the level of each real-time finding this entry prints.
+    /// Absent, every lint is at its default.
+    // RFC-0151 D4.
+    #[arg(long, value_name = "DIR")]
+    pub bringup_dir: Option<PathBuf>,
+
     /// Output path for the emitted TU.
     #[arg(long)]
     pub out: PathBuf,
@@ -559,10 +566,21 @@ fn run_entry(args: EntryArgs) -> Result<()> {
             args.dotconfig.as_deref(),
             "codegen entry",
         )?;
+        let lints = match &args.bringup_dir {
+            Some(dir) => {
+                let path = nros_orchestration_ir::model_location::resolve_system_toml(dir);
+                let raw = nros_orchestration_ir::leaf_system::read_lints(&path)
+                    .map_err(|e| eyre!("codegen entry: {e}"))?;
+                nros_rt_driver::lint_table(&raw, &path.display().to_string())
+                    .map_err(|e| eyre!("codegen entry: {e}"))?
+            }
+            None => Vec::new(),
+        };
         let derivation = entry_codegen::resolve_plan_sched_recorded(
             &mut plan,
             family.sched_task_rtos_key(),
             image_plan.as_ref(),
+            &lints,
         )?;
         let image_plan_direction;
         // RFC-0079 section 5 - the plan and the priorities this entry runs at,

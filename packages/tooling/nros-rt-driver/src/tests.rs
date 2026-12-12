@@ -43,7 +43,7 @@ fn degraded(dim: &'static str) -> DerivedSchedule {
 }
 
 fn compiled(schedule: DerivedSchedule, safety: bool) -> Compilation {
-    let diagnostics = diagnostics_of(&schedule, safety);
+    let diagnostics = diagnostics_of(&schedule, safety, &Options::default());
     Compilation {
         schedule,
         safety,
@@ -135,4 +135,51 @@ fn compile_is_the_derivation() {
         let want = derive_sched_tasks_in_plan_with_facts(&model, "zephyr", &groups, &plan, &facts);
         assert_eq!(format!("{:?}", got.schedule), format!("{want:?}"));
     }
+}
+
+fn with_table(schedule: DerivedSchedule, safety: bool, lints: &[(&str, &str)]) -> Compilation {
+    let raw: BTreeMap<String, String> = lints
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    let opts = Options {
+        lints: lint_table(&raw, "system.toml").expect("a valid table"),
+    };
+    let diagnostics = diagnostics_of(&schedule, safety, &opts);
+    Compilation {
+        schedule,
+        safety,
+        diagnostics,
+    }
+}
+
+/// The acceptance case of RFC-0151 M1: one finding, warned on a plain image,
+/// an error on a safety image, and the table outranks both.
+#[test]
+fn the_lints_table_outranks_the_profile_and_the_default() {
+    let accepted = with_table(
+        degraded("feasibility"),
+        true,
+        &[("rt-deadline-infeasible", "warn")],
+    );
+    assert_eq!(accepted.report("road").error, None);
+
+    let raised = with_table(degraded("level-cap"), false, &[("rt-level-merge", "deny")]);
+    let err = raised.report("road").error.expect("raised to deny");
+    assert!(!err.contains("supervises a deadline"), "{err}");
+
+    let silenced = with_table(degraded("budget"), false, &[("rt-realization", "allow")]);
+    assert_eq!(silenced.report("road"), Report::default());
+}
+
+#[test]
+fn a_misspelled_lint_or_level_is_refused() {
+    let raw = |k: &str, v: &str| BTreeMap::from([(k.to_string(), v.to_string())]);
+    let e = lint_table(&raw("rt-deadline", "warn"), "s.toml").unwrap_err();
+    assert!(
+        e.contains("names no lint") && e.contains("rt-deadline-infeasible"),
+        "{e}"
+    );
+    let e = lint_table(&raw("rt-premise", "error"), "s.toml").unwrap_err();
+    assert!(e.contains("is not a level"), "{e}");
 }

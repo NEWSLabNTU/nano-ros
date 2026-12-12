@@ -751,6 +751,7 @@ fn derive_entry_sched_tasks(
     target_rtos: &str,
     callback_groups: &BTreeMap<String, Vec<CallbackGroupDecl>>,
     priority_plan: Option<&nros_orchestration_ir::priority_plan::PriorityPlan>,
+    lints: &[(String, nros_rt_driver::Level)],
 ) -> Result<Option<EntryDerivation>> {
     if callback_groups.is_empty() {
         if plan.bringup == "system-model" {
@@ -812,7 +813,9 @@ fn derive_entry_sched_tasks(
             rtos: target_rtos,
             priority_plan,
         },
-        &nros_rt_driver::Options::default(),
+        &nros_rt_driver::Options {
+            lints: lints.to_vec(),
+        },
     );
     let report = compiled.report("codegen entry");
     let derived = compiled.schedule;
@@ -977,7 +980,7 @@ pub fn resolve_plan_sched_in(
     target_rtos: &str,
     priority_plan: Option<&nros_orchestration_ir::priority_plan::PriorityPlan>,
 ) -> Result<()> {
-    resolve_plan_sched_recorded(plan, target_rtos, priority_plan).map(|_| ())
+    resolve_plan_sched_recorded(plan, target_rtos, priority_plan, &[]).map(|_| ())
 }
 
 /// Issue 2732 -- the resolved sched-task table with every level's stack as the
@@ -1017,6 +1020,7 @@ pub fn resolve_plan_sched_recorded(
     plan: &mut Plan,
     target_rtos: &str,
     priority_plan: Option<&nros_orchestration_ir::priority_plan::PriorityPlan>,
+    lints: &[(String, nros_rt_driver::Level)],
 ) -> Result<Option<EntryDerivation>> {
     let has_groups = plan
         .nodes
@@ -1061,7 +1065,13 @@ pub fn resolve_plan_sched_recorded(
         }
     }
 
-    let record = derive_entry_sched_tasks(plan, target_rtos, &callback_groups_map, priority_plan)?;
+    let record = derive_entry_sched_tasks(
+        plan,
+        target_rtos,
+        &callback_groups_map,
+        priority_plan,
+        lints,
+    )?;
 
     // Component instance names from the launch (match [[node_overrides]].name).
     // AFTER the derivation, which takes `plan` mutably.

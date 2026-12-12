@@ -369,6 +369,7 @@ fn render_system_toml(pkg_name: &str, components: &[String]) -> Result<String> {
     );
 
     let model = SystemToml {
+        lints: Default::default(),
         board_config: Default::default(),
         sources: Default::default(),
         tools: Default::default(),

@@ -1368,6 +1368,18 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             // codegen-system uses (`nros-orchestration-ir::derive`), so a
             // pure-cargo Rust entry gets an identical table. A contract-less
             // model derives nothing and stays as it was.
+            // RFC-0151 D4 -- the leaf's (or claiming bringup's) `[lints]` table.
+            let lint_opts = nros_rt_driver::Options {
+                lints: match &leaf_decl {
+                    Some(l) => {
+                        nros_rt_driver::lint_table(&l.lints, &l.origin_path().display().to_string())
+                            .map_err(|e| {
+                                syn::Error::new(model_lit.span(), format!("nros::main!: {e}"))
+                            })?
+                    }
+                    None => Vec::new(),
+                },
+            };
             let mut compiled = nros_rt_driver::compile(
                 &nros_rt_driver::Inputs {
                     model: &model,
@@ -1378,7 +1390,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                     rtos: &rtos,
                     priority_plan: None,
                 },
-                &nros_rt_driver::Options::default(),
+                &lint_opts,
             );
             // Issue 1537 - `derive_sched_tasks_from_contracts` allocates out of the
             // sched task key's projection, which for Zephyr is the Kconfig DEFAULTS
@@ -1408,7 +1420,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                             rtos: &rtos,
                             priority_plan: Some(&plan),
                         },
-                        &nros_rt_driver::Options::default(),
+                        &lint_opts,
                     );
                 }
             }
@@ -1429,7 +1441,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                         rtos: &rtos,
                         priority_plan: Some(&rtic_priority_plan(&spec)),
                     },
-                    &nros_rt_driver::Options::default(),
+                    &lint_opts,
                 );
             }
             let report = compiled.report("nros::main!");
