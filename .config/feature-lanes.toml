@@ -61,6 +61,10 @@ class = "config"
 config = "PeerMode"
 reason = "zenoh-pico over RPMsg, a link with two endpoints, on which a peer session needs no router — same messages, no router"
 
+[feature.metadata-mode]
+class = "harness"
+reason = "the census build: a host-only recording run of an image's own code, never an image a board boots, so it is no product configuration with matrix cells; it decides whether the census-only code and its tests compile (GitHub #6518)"
+
 [feature.census-param-store-test]
 class = "harness"
 reason = "gives nros-rmw-metadata's tests a parameter store for the imperative-declaration and imperative timer and guard census tests and the probe launch-seed tests, without unifying `nros/param-store` into every workspace build (issue 2670)"
@@ -353,6 +357,15 @@ targets = ["status_events_matrix", "matched_events_live", "in_process_graph", "l
 runner = "required-features-tests"
 crate = "nros-c"
 features = ["rmw-cffi"]
+lib = true
+
+# GitHub #6518 -- nros-c's census build: a node-slot table the census reaches
+# must hold the census executor's nodes, and that is only compiled (const
+# assert) and tested (`census_slot_tests`) with the recorder on.
+[[lane]]
+runner = "required-features-tests"
+crate = "nros-c"
+features = ["rmw-cffi", "metadata-mode"]
 lib = true
 
 # Issue 1613 — nros-log's `log` bridge is behind `log-compat`, which no
