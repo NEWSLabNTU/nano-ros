@@ -195,6 +195,9 @@ fn what_has_no_msg_spelling_is_refused_by_name() {
         err.to_string().contains("grid") && err.to_string().contains("multi-dimensional"),
         "{err}"
     );
+    let chr = parse_idl_file("module p { module msg { struct C { char c; }; }; };").unwrap();
+    let err = lower_message(&chr, "C").expect_err("IDL char is not the .msg char");
+    assert!(err.to_string().contains("`c`"), "{err}");
     let missing = lower_message(&idl, "Absent").expect_err("no such struct");
     assert!(missing.to_string().contains("Absent"), "{missing}");
 }

@@ -1,0 +1,15 @@
+// An action.
+
+module idl_only_msgs {
+  module action {
+    struct Count_Goal {
+      int32 target;
+    };
+    struct Count_Result {
+      sequence<int32> values;
+    };
+    struct Count_Feedback {
+      int32 current;
+    };
+  };
+};

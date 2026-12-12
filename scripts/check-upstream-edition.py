@@ -107,6 +107,7 @@ def check_edition(ed, edir, sdir):
             if prov.get(key) != want:
                 problems.append(f"api-surface/{ed}/{surf}: {key} = {prov.get(key)!r}, "
                                 f"pins.toml {repo} = {want!r}")
+    problems += check_corpus(ed, edir, pins)
     contract = os.path.join(edir, "rmw-implementation-contract.txt")
     sigs = os.path.join(edir, "rmw-implementation-signatures.txt")
     if os.path.exists(contract) and os.path.exists(sigs):
@@ -115,6 +116,44 @@ def check_edition(ed, edir, sdir):
             if sym not in have:
                 problems.append(f"{ed}: contract symbol {sym} has no recorded signature — "
                                 "rmw-abi-shape would skip it silently")
+    return problems
+
+
+def check_corpus(ed, edir, pins):
+    """The interface corpus (`interfaces/<pkg>/`, gen-interface-corpus.py):
+    one `[corpus.<pkg>]` row per package directory and the other way round,
+    and every `expected.toml` header names the image (and, for an upstream
+    package, the commit) the pins name."""
+    problems = []
+    rows = pins.get("corpus", {})
+    idir = os.path.join(edir, "interfaces")
+    dirs = sorted(d for d in os.listdir(idir)) if os.path.isdir(idir) else []
+    image = pins.get("image", {}).get("ref")
+    if (rows or dirs) and not image:
+        problems.append(f"{ed}/pins.toml: an interface corpus but no [image] ref")
+    for pkg in sorted(set(dirs) - set(rows)):
+        problems.append(f"{ed}/interfaces/{pkg}: no [corpus.{pkg}] in pins.toml")
+    for pkg in sorted(set(rows) - set(dirs)):
+        problems.append(f"{ed}/pins.toml: [corpus.{pkg}] has no interfaces/{pkg}/")
+    for pkg in sorted(set(rows) & set(dirs)):
+        exp = os.path.join(idir, pkg, "expected.toml")
+        if not os.path.exists(exp):
+            problems.append(f"{ed}/interfaces/{pkg}: no expected.toml "
+                            f"(gen-interface-corpus.py --edition {ed} --pkg {pkg})")
+            continue
+        head = [l.rstrip("\n") for l in open(exp, encoding="utf-8") if l.startswith("#")]
+        if f"# image: {image}" not in head:
+            problems.append(f"{ed}/interfaces/{pkg}/expected.toml: not generated from the "
+                            f"pinned image {image} — regenerate it or fix the pin")
+        row = rows[pkg]
+        if row.get("url"):
+            want = f"# corpus {pkg}: {row['url']} @ {row.get('commit')}"
+            if want not in head:
+                problems.append(f"{ed}/interfaces/{pkg}/expected.toml: not generated from "
+                                f"{pkg} @ {row.get('commit')} — regenerate it or fix the pin")
+        elif row.get("source") != "in-tree":
+            problems.append(f"{ed}/pins.toml: [corpus.{pkg}] names neither a url nor "
+                            'source = "in-tree"')
     return problems
 
 
@@ -165,6 +204,14 @@ def self_test():
                 os.path.join(s, ed, "rclc.json"), pins["rclc"]["commit"], "f" * 40)))
             cases.append(("a deleted snapshot", lambda e, s: os.remove(
                 os.path.join(e, ed, "rmw-type-surface.txt"))))
+            corpus = tomllib.load(open(os.path.join(EDITIONS_DIR, ed, "pins.toml"), "rb"))
+            if corpus.get("corpus"):
+                img = corpus["image"]["ref"]
+                first = sorted(corpus["corpus"])[0]
+                cases.append(("a moved corpus image", lambda e, s: edit(
+                    os.path.join(e, ed, "pins.toml"), img, img[:-8] + "0" * 8)))
+                cases.append(("a corpus package with no pin row", lambda e, s: edit(
+                    os.path.join(e, ed, "pins.toml"), f"[corpus.{first}]", "[corpus.renamed]")))
             for label, mutate in cases:
                 e, s = fresh()
                 mutate(e, s)
@@ -181,7 +228,7 @@ def self_test():
         for b in bad:
             sys.stderr.write("check-upstream-edition --self-test: " + b + "\n")
         return 2
-    print(f"check-upstream-edition --self-test: OK ({4 * len(eds)} mutation(s) over {eds})")
+    print(f"check-upstream-edition --self-test: OK (every mutation over {eds} went red)")
     return 0
 
 

@@ -39,6 +39,7 @@ pub mod type_id {
     pub const STRING: u8 = 17;
     pub const WSTRING: u8 = 18;
     pub const BOUNDED_STRING: u8 = 21;
+    pub const BOUNDED_WSTRING: u8 = 22;
 
     /// scalar_id + 48 → fixed ARRAY of that scalar.
     pub const ARRAY_OFFSET: u8 = 48;
@@ -242,19 +243,19 @@ fn namespaced_fqn(package: &Option<String>, name: &str, same_pkg: &str) -> Strin
 }
 
 /// The *element* base for the array/sequence offset scheme: the scalar id, its
-/// string capacity, and the nested FQN (empty for non-nested). Bounded strings
-/// use the UNBOUNDED string base (17/18) here with the bound carried in
-/// `string_capacity` — the `+48/+96/+144` offset applies to the generic string
-/// id (per the research doc's `string<=20[] → 161` example). A BARE bounded
-/// string field uses the distinct scalar id 21 instead (handled in
-/// [`field_type_desc`]).
+/// string capacity, and the nested FQN (empty for non-nested). A bounded
+/// string is the BOUNDED id (21, or 22 for a wide one) wherever it appears,
+/// alone or as the element of an array or sequence, with the bound in
+/// `string_capacity`: ROS Jazzy hashes `string<8>[4]` as 21 + 48 = 69 and
+/// `sequence<string<20>>` as 21 + 144 = 165 (the corpus package
+/// `idl_only_msgs` carries both, with the hashes ROS computed).
 fn element_base(ft: &AstFieldType, same_pkg: &str) -> (u8, u64, String) {
     match ft {
         AstFieldType::Primitive(p) => (primitive_id(p), 0, String::new()),
         AstFieldType::String => (type_id::STRING, 0, String::new()),
-        AstFieldType::BoundedString(n) => (type_id::STRING, *n as u64, String::new()),
+        AstFieldType::BoundedString(n) => (type_id::BOUNDED_STRING, *n as u64, String::new()),
         AstFieldType::WString => (type_id::WSTRING, 0, String::new()),
-        AstFieldType::BoundedWString(n) => (type_id::WSTRING, *n as u64, String::new()),
+        AstFieldType::BoundedWString(n) => (type_id::BOUNDED_WSTRING, *n as u64, String::new()),
         AstFieldType::NamespacedType { package, name } => (
             type_id::NESTED_TYPE,
             0,
@@ -275,14 +276,6 @@ fn element_base(ft: &AstFieldType, same_pkg: &str) -> (u8, u64, String) {
 /// the enclosing message's package (for same-package nested refs).
 pub fn field_type_desc(ft: &AstFieldType, same_pkg: &str) -> FieldTypeDesc {
     match ft {
-        // Bare bounded string uses the distinct scalar id 21 (NOT the 17 base
-        // the collection offset uses).
-        AstFieldType::BoundedString(n) => FieldTypeDesc {
-            type_id: type_id::BOUNDED_STRING,
-            capacity: 0,
-            string_capacity: *n as u64,
-            nested_type_name: String::new(),
-        },
         AstFieldType::Array { element_type, size } => {
             let (base, str_cap, nested) = element_base(element_type, same_pkg);
             FieldTypeDesc {
@@ -863,6 +856,95 @@ pub fn action_type_hashes(
     })
 }
 
+/// Every type a SERVICE `<pkg>/srv/<Srv>` defines -- the service itself,
+/// `_Request`, `_Response` and `_Event` -- by full type name, with its hash:
+/// the entries of `type_hashes` in the type description ROS installs for the
+/// service, less the other packages' types it references.
+pub fn service_type_hashes(
+    package: &str,
+    srv_name: &str,
+    request: &Message,
+    response: &Message,
+    resolve: impl Fn(&str) -> Option<Message>,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let base = format!("{package}/srv/{srv_name}");
+    let req_fqn = format!("{base}_Request");
+    let resp_fqn = format!("{base}_Response");
+    let event_fqn = format!("{base}_Event");
+    let builtins = with_builtins(&resolve);
+    let members = |fqn: &str| -> Option<Message> {
+        if fqn == req_fqn {
+            Some(request.clone())
+        } else if fqn == resp_fqn {
+            Some(response.clone())
+        } else {
+            builtins(fqn)
+        }
+    };
+    let mut out = std::collections::BTreeMap::new();
+    out.insert(
+        base.clone(),
+        rihs01(&build_service_type_description(
+            package, srv_name, request, response, &resolve,
+        )?),
+    );
+    out.insert(
+        req_fqn.clone(),
+        rihs01(&build_type_description(&req_fqn, request, members)?),
+    );
+    out.insert(
+        resp_fqn.clone(),
+        rihs01(&build_type_description(&resp_fqn, response, members)?),
+    );
+    let event = service_event_msg(&req_fqn, &resp_fqn);
+    out.insert(
+        event_fqn.clone(),
+        rihs01(&build_type_description(&event_fqn, &event, members)?),
+    );
+    Ok(out)
+}
+
+/// Every type an ACTION `<pkg>/action/<A>` defines -- the action, its goal,
+/// result and feedback, the feedback message, and the two services with their
+/// requests, responses and events -- by full type name, with its hash: the
+/// same-package entries of `type_hashes` in the type description ROS installs
+/// for the action. [`action_type_hashes`] names the subset the generated code
+/// carries.
+pub fn action_all_type_hashes(
+    package: &str,
+    action_name: &str,
+    goal: &Message,
+    result: &Message,
+    feedback: &Message,
+    resolve: impl Fn(&str) -> Option<Message>,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let base = format!("{package}/action/{action_name}");
+    let (top, members) = action_members(package, action_name, goal, result, feedback);
+    let builtins = with_builtins(&resolve);
+    let combined = |fqn: &str| -> Option<Message> {
+        members
+            .iter()
+            .find(|(k, _)| k == fqn)
+            .map(|(_, m)| m.clone())
+            .or_else(|| builtins(fqn))
+    };
+    let mut out = std::collections::BTreeMap::new();
+    out.insert(
+        base.clone(),
+        rihs01(&build_type_description(&base, &top, combined)?),
+    );
+    let own = format!("{base}_");
+    for (fqn, msg) in &members {
+        if fqn.starts_with(&own) {
+            out.insert(
+                fqn.clone(),
+                rihs01(&build_type_description(fqn, msg, combined)?),
+            );
+        }
+    }
+    Ok(out)
+}
+
 /// Build the DAG-closed [`TypeDescription`] for an ACTION `<pkg>/action/<A>` from
 /// its parsed goal/result/feedback messages (REP-2011 §3b — six top-level
 /// members, two nested service triads). Reproduces Jazzy's action hash
@@ -1028,7 +1110,8 @@ mod tests {
                 nested_type_name: String::new()
             }
         );
-        // string<=20[] → 17+144 = 161, string_capacity 20 (research doc example).
+        // string<=20[] → 21+144 = 165, string_capacity 20: the bounded id is
+        // the element base (ROS Jazzy, the `idl_only_msgs` corpus package).
         assert_eq!(
             field_type_desc(
                 &Ast::Sequence {
@@ -1037,7 +1120,7 @@ mod tests {
                 "p"
             ),
             FieldTypeDesc {
-                type_id: 161,
+                type_id: 165,
                 capacity: 0,
                 string_capacity: 20,
                 nested_type_name: String::new()

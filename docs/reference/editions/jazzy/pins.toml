@@ -97,3 +97,22 @@ commit = "150e1b0e1fbf920a97e4319f98eaf02be27fa892"
 url = "https://github.com/ros2-rust/ros2_rust"
 branch = "main"
 commit = "0c62d768c8ad3ea62b02c8b67e4c5f0977f0735e"
+
+# The interface corpus (`interfaces/<pkg>/`): ROS builds each package's `src/`
+# in this image, and `expected.toml` records the RIHS01 hash it computes for
+# every type. Pinned by digest: `ros:jazzy-ros-base` is the base RFC-0058's
+# `nano-ros-ros:jazzy` builds on, and the digest is what makes a re-run
+# reproduce. Regenerate with
+#   scripts/gen-interface-corpus.py --edition jazzy
+# and each `expected.toml` header repeats the ref it was generated from.
+[image]
+ref = "ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c"
+
+# One row per corpus package. An upstream package names `url`, `commit` and
+# the `path` of the package in that repository, and its `src/` is copied from
+# there; an in-tree one says `source = "in-tree"` and its `src/` is authored
+# here.
+
+# A package that defines its types ONLY as hand-written `.idl`.
+[corpus.idl_only_msgs]
+source = "in-tree"

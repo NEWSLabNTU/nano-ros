@@ -1,0 +1,40 @@
+// Every primitive type of the rosidl IDL subset nano-ros reads, with the IDL
+// spellings and the fixed-width ones both, and a constants module. (Not
+// `char`: ROS hashes IDL `char` as a type a .msg cannot spell, and nano-ros
+// refuses it.)
+
+module idl_only_msgs {
+  module msg {
+    module Primitives_Constants {
+      const int32 MAX_COUNT = 100;
+      const uint8 MASK = 255;
+      const double SCALE = 0.5;
+      const boolean ENABLED = TRUE;
+      const string GREETING = "hello";
+    };
+    @verbatim (language="comment", text=
+      "Every primitive, once.")
+    struct Primitives {
+      boolean flag;
+      octet raw;
+      int8 i8;
+      uint8 u8;
+      int16 i16;
+      uint16 u16;
+      int32 i32;
+      uint32 u32;
+      int64 i64;
+      uint64 u64;
+      float f32;
+      double f64;
+      short s16;
+      unsigned short us16;
+      long s32;
+      unsigned long us32;
+      long long s64;
+      unsigned long long us64;
+      string text;
+      wstring wide;
+    };
+  };
+};
