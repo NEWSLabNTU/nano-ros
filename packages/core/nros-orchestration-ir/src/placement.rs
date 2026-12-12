@@ -300,7 +300,10 @@ pub(crate) fn place_by_analysis(
                 crate::rta::Outcome::Unanalysable { reason } => {
                     Some(format!("`{}`: not bounded: {reason}", v.callback))
                 }
-                crate::rta::Outcome::Meets { .. } => None,
+                // A tolerated miss pattern is a met requirement (S7.R8-wh).
+                crate::rta::Outcome::Meets { .. } | crate::rta::Outcome::MeetsWeaklyHard { .. } => {
+                    None
+                }
             })
             .collect();
         let mut gaps: Vec<crate::rta::Gap> = verdicts
@@ -561,6 +564,7 @@ mod tests {
             budget_us: Some(2_000),
             budget_period_us: Some(100_000),
             inherited_from: vec![],
+            miss: None,
         };
         let free = [crate::levels::LevelNode {
             node: "/s".into(),

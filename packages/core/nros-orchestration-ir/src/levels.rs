@@ -912,6 +912,7 @@ mod tests {
             jitter_us: Some(0),
             deadline_us: Some(t),
             deadline_stated: false,
+            miss: None,
             exec_us: c,
             exec_evidence: c.map(|_| crate::evidence::Evidence::Declared),
             budget_us: None,
