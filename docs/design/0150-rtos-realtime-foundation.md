@@ -205,6 +205,8 @@ Each step is written in seven parts: input, output, rules, totality, properties,
 An empty carried(κ) gives an undefined C(κ), not a zero one: a callback that runs no path states no cost, and an
 empty sum would claim it costs nothing.
 
+**Rounding (#6559).** M1 holds whole microseconds, and each quantity is rounded in the direction that can only make the analysis more pessimistic: C and J round up, because each is an upper bound; T (or Tmin) and D round down, because each is a lower bound on the time available. A value within float noise of a whole microsecond is that microsecond. A budget Q and its period P are rounded to the nearest microsecond: no direction is safe for both the callback a reservation serves and the callbacks it interferes with, so that rounding is a known approximation, not a bound. The realization (S6) takes a node's period and deadline by the same rule, rounded down, so the kernel is never handed a longer period or a later deadline than the contract states.
+
 **The refusal.** On a safety image (one whose contract supervises a deadline: a path carrying `supervise:`), a callback with ρ = Unanalysable refuses the build, naming the callback and the keys that would bound it. On any other image it is reported as a degradation.
 
 **Totality and determinism.** Every endpoint and every path matches exactly one of S1.R1, S1.R2, S1.R7, S1.R8, S1.R9 or S1.R10. Every callback from S1.R2 gets exactly one release, because S1.R3 to S1.R6 are tried in order and S1.R6 has no premise beyond the failure of the others. D and C are functions of carried(κ). So M1 is a function of M0 and W.
@@ -214,7 +216,7 @@ empty sum would claim it costs nothing.
 - **L1.1 Coverage.** Every entity the executor can dispatch yields exactly one callback, and every path whose trigger is `Timer` or `Input` is carried by at least one callback: exactly one for a timer path and for a path with one input, one per input otherwise (RFC-0150 7.2).
 - **L1.2 Release soundness.** Under assumption A2 (every input honours its contract), the releases of κ lie within ρ(κ): consecutive releases of a Periodic callback are T apart with at most J of release jitter; those of a Sporadic one at least Tmin apart; a Served one consumes at most Q per window of P.
 - **L1.3 Deadline tightness.** D(κ) ≤ L(p) for every carried path p that states L(p). A callback is never given a looser deadline than any path it runs.
-- **L1.4 Cost conservatism.** Under assumption A1 (every C(p) bounds the real execution time), C(κ) bounds the work of any single release of κ, because one release runs at most every carried path once.
+- **L1.4 Cost conservatism.** Under assumption A1 (every C(p) bounds the real execution time), C(κ) bounds the work of any single release of κ, because one release runs at most every carried path once. Rounding C up keeps this: the whole-µs C is never below the bound it came from.
 
 **Evidence.** L1.1 and determinism: property tests over generated SystemModels (W4), comparing the callback set with the dispatch table the code generator emits. L1.2: the meaning of each key (ros-launch-manifest's contract semantics) plus trace properties on targets (W8). L1.3 and L1.4: immediate from the definitions; property tests check the code computes exactly these.
 
