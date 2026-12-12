@@ -565,6 +565,14 @@ dist.macos-arm64 = { url = "https://ziglang.org/download/0.17.1/zig-aarch64-maco
 # basedirs are unchanged. Not in the patch: cargo's `-C metadata` for a path
 # dependency outside its workspace root still names the path.
 #
+# 0.17.0-nros3 (#5202 W6b) adds d7fc3088 on the same branch: a base directory
+# ending in `/*` covers its parent plus ONE path component, so one entry
+# (`SCCACHE_BASEDIRS=/work/wt/*`) strips every checkout under it, including
+# ones made after the server started (it reads SCCACHE_BASEDIRS once). And a
+# crate's `env!`/`option_env!` values are hashed VERBATIM, never stripped:
+# they are compiled into the output, so two checkouts' `CARGO_MANIFEST_DIR`
+# must not share an rlib or test binary that names the other's path.
+#
 # Built by nano-ros-sdk `scripts/build-sccache.sh` the way mozilla releases it:
 # Linux for the host's `*-unknown-linux-musl` triple with vendored OpenSSL, so
 # the dist is STATICALLY linked and carries no runtime closure (the script
@@ -573,18 +581,18 @@ dist.macos-arm64 = { url = "https://ziglang.org/download/0.17.1/zig-aarch64-maco
 # dynamic libc. macOS is built with MACOSX_DEPLOYMENT_TARGET=14.0. The
 # tarballs use the mirror's own `bin/` shape, so no `install` is needed.
 [tool.sccache]
-version = "0.17.0-nros2"
+version = "0.17.0-nros3"
 need = "opt-in"
-upstream = "e96ffc6fc7eaa07108e9aabd283b18f6fb6e7242" # = source.ref: the patch commit on NEWSLabNTU/sccache
+upstream = "d7fc3088b41b8c68cc35a70507ba47cdcbcbe9b1" # = source.ref: the patch commit on NEWSLabNTU/sccache
 smoke = [
     { run = "bin/sccache --version", expect = "sccache 0.17.0" },
 ]
-dist.linux-x86_64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/sccache-0.17.0-nros2/sccache-linux-x86_64.tar.zst", sha256 = "23078410d91964ca141a2225391160c59a432ad5f43ffc8305d7adc6ba739795", floor = { none = "statically linked (x86_64-unknown-linux-musl): no PT_INTERP, no DT_NEEDED" } }
-dist.linux-arm64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/sccache-0.17.0-nros2/sccache-linux-arm64.tar.zst", sha256 = "43cd95a1662fb1eb8c53cd6e3d2cf7dc926e419b1ab8029a0de324da4263e9be", floor = { none = "statically linked (aarch64-unknown-linux-musl): no PT_INTERP, no DT_NEEDED" } }
-dist.macos-arm64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/sccache-0.17.0-nros2/sccache-macos-arm64.tar.zst", sha256 = "5b0fe95989d3a3678156e57def9a31dd30b326828c2ffd40662ae400dba73779", floor = { macos = "14.0" } }
+dist.linux-x86_64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/sccache-0.17.0-nros3/sccache-linux-x86_64.tar.zst", sha256 = "551a7511d765ae01e9b580a38117a2482a78de6fc16b4dd183e15c31ca0d70e0", floor = { none = "statically linked (x86_64-unknown-linux-musl): no PT_INTERP, no DT_NEEDED" } }
+dist.linux-arm64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/sccache-0.17.0-nros3/sccache-linux-arm64.tar.zst", sha256 = "c44cebc0f63c29b7be10630bd20bee5fa3aee2fa883bc14632faf4e755bba99a", floor = { none = "statically linked (aarch64-unknown-linux-musl): no PT_INTERP, no DT_NEEDED" } }
+dist.macos-arm64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/sccache-0.17.0-nros3/sccache-macos-arm64.tar.zst", sha256 = "04400ec42dc923db46603d619d34286e068448aabdb4c8f621e64909dbf47857", floor = { macos = "14.0" } }
 [tool.sccache.source]
 git = "https://github.com/NEWSLabNTU/sccache"
-ref = "e96ffc6fc7eaa07108e9aabd283b18f6fb6e7242" # branch nano-ros-v0.17.0-patches
+ref = "d7fc3088b41b8c68cc35a70507ba47cdcbcbe9b1" # branch nano-ros-v0.17.0-patches
 # vendored-openssl: the default features pull openssl-sys, which hard-fails
 # on any host without libssl-dev (observed 2026-08-03; the RFC-0062 class —
 # an undeclared system dep). Vendoring removes the system dep entirely.

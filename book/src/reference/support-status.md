@@ -130,7 +130,7 @@ dynamic typesupport, service introspection and the
 | QEMU (patched, Arm) | `11.0.0-nros9`; its macOS prebuilt needs macOS 15.0+ (an older macOS builds it from source) |
 | Corrosion (CMake↔Cargo) | `0.6.1-nros1` (≥ 0.6.0 required — older versions share one build dir across workspace roots and break the `mixed` link) |
 | OpenOCD | `0.12.0-nros2` |
-| sccache | `0.17.0-nros2` |
+| sccache | `0.17.0-nros3` |
 
 `-nros<N>` suffixes mark builds re-packaged (or patched) for the SDK
 store; the base version is the upstream release.
