@@ -26,6 +26,9 @@
 # assigns is lost, which is the property that makes it safe to run alongside
 # the others. Both callers' units already did.
 
+# shellcheck source=scripts/lib/wait-any.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/wait-any.sh"
+
 # The number of units to run at once: `$<var>` if set, else one per 8 CPUs,
 # clamped to 1..8 — and never more than the scratch filesystem holds. Each unit
 # keeps a scratch tree under `$TMPDIR` (`gate-scratch.sh`), measured at up to
@@ -69,15 +72,27 @@ nros_gate_unit_jobs() {
 # Run `<fn> <unit>` for each unit, `<jobs>` at a time; returns when all are done.
 # An interrupt stops the units still running instead of orphaning their builds,
 # then exits as `nros_gate_scratch_init`'s traps do (its EXIT trap cleans up).
+#
+# A slot frees when one of THIS call's units finishes (`nros_wait_any` over
+# their pids, #6542): a bare `wait -n` also returned for a unit an earlier
+# call left unreported, so a second call ran one unit more than `<jobs>`.
 nros_gate_units() {
-    local jobs="$1" dir="$2" fn="$3" running=0 i=0 unit
+    local jobs="$1" dir="$2" fn="$3" i=0 unit k
+    local -a pids=()
     shift 3
     trap '_nros_gate_units_stop 130' INT
     trap '_nros_gate_units_stop 143' TERM
     for unit in "$@"; do
-        if [ "$running" -ge "$jobs" ]; then
-            wait -n || true
-            running=$((running - 1))
+        if [ "${#pids[@]}" -ge "$jobs" ]; then
+            # A unit's status is its `.rc` file, so only the slot matters here.
+            # Should the wait give up (50 empty returns), the next unit still
+            # runs: a pool one wider beats an orphaned unit list.
+            if nros_wait_any "${pids[@]}"; then
+                for k in "${!pids[@]}"; do
+                    [ "${pids[$k]}" = "$NROS_WAIT_PID" ] && unset 'pids[k]'
+                done
+                pids=("${pids[@]}")
+            fi
         fi
         # Issue 2502 — each unit's wall time is recorded too, so the report
         # says which unit took how long: a job that doubled could not be
@@ -86,7 +101,7 @@ nros_gate_units() {
         ( rc=0; t0=$SECONDS; "$fn" "$unit" > "$dir/$i.out" 2>&1 || rc=$?
           echo "$(( SECONDS - t0 ))" > "$dir/$i.secs"
           echo "$rc" > "$dir/$i.rc" ) &
-        running=$((running + 1))
+        pids+=("$!")
         i=$((i + 1))
     done
     wait
@@ -136,7 +151,7 @@ _nros_gate_unit_time() {
 # the units finished in, `<jobs>` really run at once, and a unit that never
 # records a status is a failure.
 _nros_gate_units_self_test() {
-    local dir fail=0 t0 t1 out
+    local dir fail=0 out
     dir="$(mktemp -d "${TMPDIR:-/tmp}/nros-gate-units-test.XXXXXX")" || return 2
     _unit() {
         case "$1" in
@@ -144,12 +159,26 @@ _nros_gate_units_self_test() {
             fast-red) echo "said fast-red"; return 5 ;;
             skip) echo "said skip"; return 4 ;;
             dies) kill -9 "$BASHPID" ;;
+            # Issue #6542: each `meet-<i>` unit leaves a start marker, then
+            # waits for the other one's. Both can finish only if both were
+            # running at once, so overlap is proven by order, not by a clock.
+            meet-*)
+                local me="${1#meet-}" peer waited=0
+                peer=$(( 1 - me ))
+                : > "$meet_dir/started-$me"
+                until [ -e "$meet_dir/started-$peer" ]; do
+                    if [ "$waited" -ge "$meet_bound" ]; then
+                        echo "meet-$me: meet-$peer never started"
+                        return 3
+                    fi
+                    sleep 0.05
+                    waited=$(( waited + 1 ))
+                done
+                echo "meet-$me: met meet-$peer" ;;
         esac
     }
-    t0="$(date +%s%N)"
     # `dies` is SIGKILLed on purpose; the shell's "Killed" notice is noise here.
     { nros_gate_units 4 "$dir" _unit slow-ok fast-red skip dies; } 2>/dev/null
-    t1="$(date +%s%N)"
     out="$(for i in 0 1 2 3; do nros_gate_unit_report "$dir" "$i" 0 4 2>&1; printf 'rc=%s\n' "$NROS_GATE_UNIT_RC"; done)"
     local want
     # Times are whole `SECONDS`, so a 1 s sleep reads 1 or 2: compare with the
@@ -167,13 +196,25 @@ _nros_gate_units_self_test() {
         printf '%s\n' "$out" | sed 's/^/    /' >&2
         fail=1
     fi
-    # Two 1 s units at 2 jobs take ~1 s, not ~2 s.
-    rm -f "$dir"/*
-    t0="$(date +%s%N)"
-    nros_gate_units 2 "$dir" _unit slow-ok slow-ok
-    t1="$(date +%s%N)"
-    if [ $(( (t1 - t0) / 1000000 )) -ge 1800 ]; then
-        echo "gate-units self-test FAIL: 2 one-second units at 2 jobs took $(( (t1 - t0) / 1000000 )) ms — they ran serially" >&2
+    # Two units at 2 jobs run at once: each sees the other's start marker.
+    # The bound (1200 polls of 50 ms, about 60 s) only ends a wait that can
+    # never succeed; how loaded the host is does not decide the verdict.
+    local meet_dir="$dir/meet" meet_bound=1200
+    rm -f "$dir"/*.out "$dir"/*.rc "$dir"/*.secs
+    mkdir -p "$meet_dir"
+    nros_gate_units 2 "$dir" _unit meet-0 meet-1
+    if [ "$(cat "$dir/0.rc" "$dir/1.rc" 2>/dev/null | tr -d '\n')" != "00" ]; then
+        echo "gate-units self-test FAIL: 2 units at 2 jobs did not run at once:" >&2
+        cat "$dir/0.out" "$dir/1.out" 2>/dev/null | sed 's/^/    /' >&2
+        fail=1
+    fi
+    # Negative control: at 1 job the first unit can never see the second
+    # start, whatever the load, so a short bound is safe and it must fail.
+    rm -f "$dir"/*.out "$dir"/*.rc "$dir"/*.secs "$meet_dir"/*
+    meet_bound=10
+    nros_gate_units 1 "$dir" _unit meet-0 meet-1
+    if [ "$(cat "$dir/0.rc" 2>/dev/null)" != 3 ]; then
+        echo "gate-units self-test FAIL: at 1 job, meet-0 saw meet-1 start (status '$(cat "$dir/0.rc" 2>/dev/null)', want 3)" >&2
         fail=1
     fi
     # The disk bound: with less free scratch than one unit's worth per CPU

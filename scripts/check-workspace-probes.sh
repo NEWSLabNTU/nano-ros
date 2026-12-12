@@ -26,6 +26,8 @@
 set -uo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/lib/wait-any.sh
+source "$repo_root/scripts/lib/wait-any.sh"
 cd "$repo_root"
 
 # shellcheck source=scripts/build/cargo.sh
@@ -171,13 +173,18 @@ probe_root() {
     fi
 }
 
-running=0
+# A slot frees when one of these probes finishes (`nros_wait_any` over their
+# pids, #6542), never on a bare `wait -n`, which also returns for a child
+# nothing here started. Each probe reports through its `.verdict` file.
+pids=()
 for root in "${roots[@]}"; do
     probe_root "$root" &
-    running=$((running + 1))
-    if [ "$running" -ge "$jobs" ]; then
-        wait -n || true
-        running=$((running - 1))
+    pids+=("$!")
+    if [ "${#pids[@]}" -ge "$jobs" ] && nros_wait_any "${pids[@]}"; then
+        for k in "${!pids[@]}"; do
+            [ "${pids[$k]}" = "$NROS_WAIT_PID" ] && unset 'pids[k]'
+        done
+        pids=("${pids[@]}")
     fi
 done
 wait || true
