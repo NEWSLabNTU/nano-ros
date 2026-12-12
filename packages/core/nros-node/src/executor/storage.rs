@@ -1581,6 +1581,12 @@ mod tests {
         // armed before any node): one hook, its context word and argument.
         // Scales with nothing.
         ceiling += size_of::<Option<(super::super::spin::PrimaryNodeHook, usize, u32)>>();
+        // #6466 -- the slots a pass that opens callback windows has claimed
+        // (one slot mask, sized by the slot capacity as the deferred queue's
+        // are, not by MAX_CBS) and the levels that have a worker seated (one
+        // `u32` bitmask over `level_liveness::MAX_LEVELS`). Neither scales
+        // with a knob.
+        ceiling += size_of::<super::super::slot_mask::SlotMask>() + size_of::<u32>();
         // `lifecycle-services`' runtime state is a HEAP table (RFC-0128 D1:
         // one machine per managed node); this value holds its `Vec` header,
         // which scales with nothing.
