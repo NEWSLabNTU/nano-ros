@@ -382,22 +382,22 @@ because its image is the binary that gets flashed.
 
 ## Amendment (phase-478 I53): a `udp` backend for an image with a network and no CAN controller
 
-*Proposed 2026-12-12 for issue #6198; pending the user's approval. Until it is
-approved, D3-D5 and open question 3 stand as written above.*
+*Proposed 2026-12-12 for issue #6198; revised the same day after the board /
+frame-driver owner's review (PR #6531). Pending the user's approval. Until it
+is approved, D3-D5 and open question 3 stand as written above.*
 
 ### Why open question 3's route does not hold
 
 Open question 3 sent ASI's UDP tunnel through the `board` hook of ASI's own
 board package. On the board it was written for, that hook does not exist. The
 tunnel serves `fvp-aemv8r-smp`, a Zephyr board (`stack = "os"`), and D4
-derives the `zephyr` backend for every Zephyr board; the weak fail-loud
-defaults are compiled only on a stack that is neither `"host"` nor Zephyr
-(changelog, 2026-11-22). A Zephyr image that wants the tunnel therefore has
-to shadow the `zephyr` backend with strong symbols of its own and keep
-`CONFIG_CAN` off so `can.c` is not linked: what ASI does today, through three
-consumer Kconfig symbols (`CONTROL_CMD_CAN_TRANSPORT_UDP_TUNNEL`, `..._PEER`,
-`..._PORT`) that no nano-ros check reads. That is the "every consumer
-re-solves it" cost of the Motivation, on the board where it is hardest to see.
+derives the `zephyr` backend for every Zephyr board. A Zephyr image that wants
+the tunnel therefore shadows the `zephyr` backend with strong symbols of its
+own and keeps `CONFIG_CAN` off so `can.c` is not linked: what ASI does today,
+through three consumer Kconfig symbols (`CONTROL_CMD_CAN_TRANSPORT_UDP_TUNNEL`,
+`..._PEER`, `..._PORT`) that no nano-ros check reads. That is the "every
+consumer re-solves it" cost of the Motivation, on the board where it is
+hardest to see.
 
 The need is not ASI's. Any emulated board with a network and no CAN controller
 (the FVP, QEMU `virt` machines, Renode platforms without a CAN model) has the
@@ -411,56 +411,103 @@ is the mock" gains a second exception:
 
 ```toml
 [image.fvp_tap.can]
-driver = "udp"
-peer   = "192.168.10.1"   # IPv4 literal; no resolver on the image
-port   = 5555             # 1..65535
+driver     = "udp"
+peer       = "192.168.10.1"   # IPv4 literal; no resolver on the image
+port       = 5555             # 1..65535: the peer's port
+local_port = 5555             # optional, default `port`: the port the image binds
 ```
 
 - **The key is D5's `driver`**, not a new `transport` key: one authored
   choice, one key, two legal values (`"mock"`, `"udp"`).
-- **Legal on any board whose `links` state `udp`** (RFC-0109 D3's link
-  vocabulary), a board with a real CAN controller included. Unlike the mock,
-  the `udp` backend is a real transport on real targets: it reaches hardware
-  only through the image's own network, and it moves frames rather than
-  inventing them. D5's hardware rule stays the mock's alone.
-- **`peer` and `port` are required with `driver = "udp"` and refused without
-  it.** `device` is refused with `driver = "udp"` on every stack (there is no
-  device), naming the `peer` row.
-- **The image's network is the device.** The backend opens one UDP socket on
-  the image's primary interface (RFC-0109); D1's layer 1 is the network's, so
-  the frame driver still starts nothing.
+- **`[image.<id>.can]` is the one authored home** of `peer`, `port` and
+  `local_port` (`[image_defaults.can]` as D4 allows). No knob row, no
+  environment variable and no Kconfig prompt states them (A5).
+- **Legal on a board that offers BSD sockets.** The board descriptor states
+  it: `[board.net] sockets = "bsd"`, a new descriptor fact a board package
+  sets when its network stack, as the board configures it, provides the BSD
+  socket calls A2 is written against (`socket`, `bind`, `sendto`,
+  `recvfrom`, `poll` or `select`, and `O_NONBLOCK` or the stack's
+  equivalent). `driver = "udp"` on any other board is refused, naming the
+  board and the missing fact. The first boards to state it are the Zephyr
+  boards with a network (`CONFIG_NET_SOCKETS`), the Linux-process boards
+  (`linux`, `freertos-posix`; the host kernel's sockets), and the lwIP
+  FreeRTOS boards whose lwIP configuration sets `LWIP_SOCKET`
+  (`mps2-an385-freertos`, `mps3-an536-freertos`, `s32z270-freertos`). It is
+  not stated by the smoltcp bare-metal board (`mps2-an385`: no BSD layer),
+  by the NetX Duo boards (`threadx-qemu-riscv64`, `threadx-linux`: NetX's BSD
+  layer takes `nx_bsd_timeval` timeouts, so a port is its own work item) or
+  by `nuttx-qemu` (untested). A board gains `udp` by stating the fact and
+  passing A7's test, not by an edit to this RFC.
+- **Not limited to boards without a controller.** Unlike the mock, the `udp`
+  backend is a real transport: it reaches hardware only through the image's
+  own network, and it moves frames rather than inventing them. D5's hardware
+  rule stays the mock's alone.
+- **The image's network is the device.** The backend opens one UDP socket;
+  D1's layer 1 is the network's (RFC-0109), so the frame driver still starts
+  nothing.
 
 ### A2 -- the backend
 
 | Backend | Boards | Device is | Lives in |
 | --- | --- | --- | --- |
-| `udp` | any board with `udp` in `links`, selected by `[image.<id>.can] driver = "udp"` | `peer:port` from the image's `can` row | a new `can_udp.c` beside `packages/boards/nros-board-common/c/nros_board_can_unsupported.c` |
+| `udp` | `[board.net] sockets = "bsd"`, selected by `[image.<id>.can] driver = "udp"` | `peer:port` from the image's `can` row, bound on `local_port` | a new `can_udp.c` beside `packages/boards/nros-board-common/c/nros_board_can_unsupported.c` |
 
-- **One portable C file over BSD sockets** (`socket`, `sendto`, `recvfrom`,
-  non-blocking with `poll`/`select` for `timeout_us`), compiled on Zephyr
-  (`CONFIG_NET_SOCKETS`), on lwIP-backed FreeRTOS boards and on host
-  boards. It needs `CONFIG_NET_UDP`, not `CONFIG_CAN`; on Zephyr it is linked
-  instead of `can.c`, never beside it.
+- **One portable C file over BSD sockets**, compiled on every board that
+  states the A1 fact, with no per-stack `#if` beyond the include block. It
+  needs the board's UDP, not `CONFIG_CAN`.
 - **An object of the image, never an archive member**, by the rule of the
   2026-11-20 changelog entry: it must beat the weak defaults wherever both are
   compiled.
 - **Opaque storage:** the socket descriptor, the peer `sockaddr_in`, the next
-  sequence number and `fd_active`, asserted with
+  sequence number, `fd_active` and the drop counters (A3), asserted with
   `NROS_PLATFORM_CAN_STORAGE_FITS` and recorded in D2a's table when it lands.
-- **Errors and flags.** `NROS_PLATFORM_CAN_SEND_WAIT_TX` returns "not
-  supported": UDP has no completion to report, and the rule of open question 1
-  (never a silent downgrade) holds. A `sendto` that fails with `EAGAIN` within
-  `timeout_us` is the queue-full code; any other socket failure is
-  `NROS_PLATFORM_CAN_EIO`. `recv` is supported: a datagram from the peer is
-  one frame.
-- **FD.** A datagram carries any frame the header accepts, so `open(want_fd)`
-  always succeeds and `fd_active` reports `want_fd`. D2's table gains the row:
 
-  | Backend | `open(want_fd)` on a device without FD | FD send, FD not active |
-  | --- | --- | --- |
-  | `udp` | not applicable: the transport carries FD; opens, `fd_active` true | `NROS_PLATFORM_CAN_ENOFD` (opened without `want_fd`) |
+**`open`.** Creates the socket, makes it non-blocking and binds
+`INADDR_ANY:local_port`. It does not wait for the link and does not send.
+Failures: `socket` -> `NROS_PLATFORM_CAN_EIO`; `bind` with `EADDRINUSE` ->
+`NROS_PLATFORM_CAN_ENODEV` (the device, a local port, is not available); any
+other -> `NROS_PLATFORM_CAN_EIO`. `device` is ignored, as D4's mock ignores
+it; a non-NULL `device` is not an alternative peer.
 
-  Whether the far bus carries FD is the gateway's to refuse (A4).
+**Bring-up order.** Layer 1 (RFC-0109) brings the interface up; the backend
+does not. On Zephyr, an image whose network is configured by `NET_CONFIG`
+with `NET_CONFIG_NEED_IPV4` has an address before the application starts;
+without it, or on a board whose stack comes up asynchronously, the
+application's first sends can precede the route. Such a send returns
+`NROS_PLATFORM_CAN_EAGAIN` (the D2 "queue full or timeout" code: try again)
+for `ENETUNREACH`, `EHOSTUNREACH`, `ENETDOWN` and `EAGAIN`/`EWOULDBLOCK`
+within `timeout_us`, never a hang and never `0`. So `open` succeeding means
+the socket is bound, not that the peer is reachable.
+
+**`send`.** One frame, one datagram (A3), to `peer:port`. Error mapping:
+
+| Socket result | Return |
+| --- | --- |
+| whole datagram sent | `NROS_PLATFORM_CAN_OK` |
+| `EAGAIN` / `EWOULDBLOCK` past `timeout_us`, `ENETUNREACH`, `EHOSTUNREACH`, `ENETDOWN`, `ENOBUFS` | `NROS_PLATFORM_CAN_EAGAIN` |
+| `ECONNREFUSED` (an earlier datagram drew an ICMP port-unreachable) | `NROS_PLATFORM_CAN_EIO`; the socket stays open and the next send tries again |
+| short write, or any other error | `NROS_PLATFORM_CAN_EIO` |
+| `NROS_PLATFORM_CAN_SEND_WAIT_TX` set | "not supported": UDP has no completion to report (open question 1: never a silent downgrade) |
+
+**`recv`.** Supported. `timeout_us = 0` never blocks, as D2 requires: one
+non-blocking `recvfrom`, and `NROS_PLATFORM_CAN_EAGAIN` when nothing is
+queued. Otherwise it waits with `poll` / `select` up to `timeout_us`. A
+datagram is delivered only when **its source address and port equal
+`peer:port`** and it passes A3's checks. Every other datagram is dropped and
+counted by reason (wrong source, malformed, unknown version) in the handle,
+and the backend logs the first drop of each reason through the nros log, so a
+drop is never silent; `recv` then keeps waiting within `timeout_us`. An
+`ECONNREFUSED` on `recvfrom` is consumed and counted, not returned, since it
+reports a past send, not this receive.
+
+**FD.** A datagram carries any frame the header accepts, so `open(want_fd)`
+always succeeds and `fd_active` reports `want_fd`. D2's table gains the row:
+
+| Backend | `open(want_fd)` on a device without FD | FD send, FD not active |
+| --- | --- | --- |
+| `udp` | not applicable: the transport carries FD; opens, `fd_active` true | `NROS_PLATFORM_CAN_ENOFD` (opened without `want_fd`) |
+
+Whether the far bus carries FD is the gateway's to refuse (A4).
 
 ### A3 -- the wire: one frame per datagram, versioned, sequenced
 
@@ -471,7 +518,7 @@ Every multi-byte field is little-endian. One datagram carries one frame:
 | 0 | 2 | magic `"NC"` (`0x4E 0x43`) |
 | 2 | 1 | version, `1` |
 | 3 | 1 | header flags; `0` in version 1, others refused |
-| 4 | 2 | sequence number, per handle, wrapping |
+| 4 | 2 | sequence number, per sender, wrapping |
 | 6 | 2 | reserved, `0` |
 | 8 | 4 | CAN id (11- or 29-bit) |
 | 12 | 1 | frame flags (`NROS_PLATFORM_CAN_FLAG_EXT`, `_FD`, `_BRS`; `SEND_WAIT_TX` never on the wire) |
@@ -482,7 +529,8 @@ Every multi-byte field is little-endian. One datagram carries one frame:
   not a size D2 allows, or that fails `nros_platform_can_frame_check` is
   dropped and counted by the receiver, never padded or truncated.
 - **The sequence number** lets the receiver count loss and reordering; the
-  gateway reports both (A4). The backend never retransmits.
+  gateway reports both (A4), and the image's backend counts gaps on receive.
+  The backend never retransmits.
 - **The cost, stated.** ASI's tunnel sends its three command frames as one
   48-byte datagram, so a batch arrives whole or not at all. With one frame per
   datagram each frame can be lost on its own. That is CAN's own property (a
@@ -495,71 +543,120 @@ Every multi-byte field is little-endian. One datagram carries one frame:
 
 ### A4 -- the host gateway
 
-`nros dev can-gateway --listen <addr>:<port> --can <iface>` forwards between
-the A3 datagrams and a SocketCAN interface, both ways. It sits under `nros dev`
-(the development/tooling namespace, beside `nros dev relay`), not as a
-top-level verb: it is a test-bench tool, not part of any image.
+`nros dev can-gateway --listen <addr>:<port> --image <addr>:<local_port> --can <iface>`
+forwards between the A3 datagrams and a SocketCAN interface, both ways. It
+sits under `nros dev` (the development/tooling namespace, beside
+`nros dev relay`), not as a top-level verb: it is a test-bench tool, not part
+of any image.
 
-- It learns the image's address from the first valid datagram, so a TAP or
-  bridged emulator needs no second configuration.
+- **Addresses are stated, not learned.** `--listen` is the image's `peer:port`
+  seen from the host; `--image` is where frames from the bus go, the image's
+  address and `local_port`. So an image that only receives gets frames from
+  the first one, and the gateway, like the image, drops and counts a datagram
+  whose source is not `--image`.
 - It refuses to forward an FD frame onto an interface with the classic MTU and
   counts it, rather than dropping it silently (D2's `native_sim` caveat).
 - On exit, and on request, it prints the frames forwarded each way, the
   datagrams refused by reason, and the sequence gaps and reorderings seen.
+- It is built in the CLI, as `nros dev relay` is; the test (A7) builds it in
+  its build stage.
 
-### A5 -- carriers: one row, no new carrier
+### A5 -- carriers: the one row, rendered per road
 
 The `can` row of `NROS_IMAGE_NET` gains the driver value `udp` and the
-`peer`/`port` fields; `nros-board-common/src/image_net.rs` stays its one
-reader and writer. Per road:
+`peer`, `port` and `local_port` fields; `nros-board-common/src/image_net.rs`
+stays its one reader and writer. Per road:
 
 | road | carrier | reader |
 | --- | --- | --- |
-| cargo | the `NROS_IMAGE_NET` row, as D4 | the board decodes it at boot and hands `peer:port` to the store `nros_board_can_image.c` keeps |
+| cargo | the `NROS_IMAGE_NET` row, as D4 | the board decodes it at boot and hands it to the store `nros_board_can_image.c` keeps |
 | cmake | the entry's `IMAGE_NET` argument, as D4 | the per-entry constructor stores it, as D4 |
-| west | the knob registry's `Kconfig.from-system-toml`, the carrier every other `system.toml` fact already takes on west: two rows (`can.udp_peer`, `can.udp_port`) and the switch that links `can_udp.c` in place of `can.c` | `can_udp.c` reads the generated symbols |
+| west | Kconfig, rendered from the resolved row into `Kconfig.from-system-toml` | `zephyr/CMakeLists.txt` (which backend to link, A6) and `can_udp.c` (the peer and ports) |
 
-The west row is the one difference from D4: D4's west road carries nothing
-because devicetree is the device's home, and a UDP peer has no devicetree
-home. The rows are registry knobs, so they gain no spelling of their own and
-`check-retired-knob-spellings` already covers them. W9.e's delivery proof
-applies: a non-default peer and port, read back from the built image on each
+**West.** The resolved `can` row is rendered into the generated
+`Kconfig.from-system-toml`, the file west already takes every other
+`system.toml` fact through, as four symbols the nano-ros module declares
+**without a prompt**: `NROS_CAN_UDP` (bool), `NROS_CAN_UDP_PEER` (string),
+`NROS_CAN_UDP_PORT` and `NROS_CAN_UDP_LOCAL_PORT` (int). With no prompt, an
+`os_config` fragment cannot set them (Kconfig ignores such an assignment, and
+the west application builder refuses `CONFIG_NROS_CAN_UDP*` in a fragment,
+naming `[image.<id>.can]`). They are **not** registry knobs: a knob row would
+derive an environment spelling, a `[image.<id>.knobs.can]` spelling and a
+ladder rung, a second authored home beside `[image.<id>.can]` (RFC-0103's
+one-owner rule; issue 0460/0491's class). `[image.<id>.knobs.can]` is
+refused, naming `[image.<id>.can]`.
+
+**This overturns one sentence of D4**, "No new environment variable, cache
+variable or Kconfig symbol is added": the west road gains four Kconfig
+symbols, each a rendering of the one row with no spelling of its own. No
+environment variable and no cache variable is added. W9.e's delivery proof
+applies: a non-default peer and ports, read back from the built image on each
 road.
 
-### A6 -- what the build checks (additions to D6)
+### A6 -- what the build checks, and what Zephyr links
 
-- `driver = "udp"` on a board whose `links` lack `udp` is refused, naming the
-  board.
-- `driver = "udp"` without `peer` and `port`, an unparsable `peer`, a `port`
-  out of range, or `device` beside `driver = "udp"` is refused, naming the row.
-- `peer`/`port` without `driver = "udp"` is refused.
-- On a Zephyr image with `driver = "udp"`, `CONFIG_CAN` is not required and
-  `can.c` is not linked; an image that also enables `CONFIG_CAN` keeps the
-  controller for other users (the zenoh-pico CAN link), and the frame driver
-  still goes over UDP.
+- `driver = "udp"` on a board without `[board.net] sockets = "bsd"` is
+  refused, naming the board and the fact (A1).
+- `driver = "udp"` without `peer` and `port`, an unparsable `peer`, a port out
+  of range, or `device` beside `driver = "udp"` is refused, naming the row.
+- `peer`, `port` or `local_port` without `driver = "udp"` is refused.
+- `[image.<id>.knobs.can]`, and `CONFIG_NROS_CAN_UDP*` in an `os_config`
+  fragment, are refused (A5).
+- **Zephyr's link switch** (`zephyr/CMakeLists.txt`):
+
+  | | `CONFIG_CAN` off | `CONFIG_CAN` on |
+  | --- | --- | --- |
+  | `NROS_CAN_UDP` off | the weak fail-loud defaults | `can_start.c` + `can.c` |
+  | `NROS_CAN_UDP` on | `can_udp.c` | `can_start.c` + `can_udp.c` |
+
+  `can_start.c` stays under `CONFIG_CAN` (bring-up is layer 1's, D1), so an
+  image that keeps its controller for another user (the zenoh-pico CAN link)
+  still starts it; `can.c` requires `CONFIG_CAN` **and not** `NROS_CAN_UDP`,
+  so the five symbols have one strong definition. `NROS_CAN_UDP` depends on
+  `NET_SOCKETS` and `NET_UDP`.
 
 ### A7 -- tests
 
-- **Host loopback, unprivileged:** the backend and the gateway in a private
-  user + network namespace (`unshare -rn`, `ip link add vcan0 type vcan`), no
-  sudo: frames of each D2 size, classic and FD, EXT and BRS, both directions;
-  loss and reorder counted from injected datagrams; malformed datagrams
-  refused and counted. It joins the fast line where `unshare` is permitted and
-  is skipped with a reason where it is not.
+- **Host loopback, a check script.**
+  A new `can-frame-udp.sh`, the shape of
+  `scripts/test/can-frame-socketcan.sh` and beside it, run by a `just linux
+  test-can-frames-udp` recipe beside `test-can-frames`, whose build stage
+  compiles `can_udp.c` into its probe and builds the CLI's gateway before the
+  script runs. It is a check script, not a `matrix::CELLS` cell. In a private
+  user + network namespace (`unshare -rn`, a vcan pair, nothing on the host,
+  no sudo) it checks:
+  - frames of each D2 size, classic and FD, EXT and BRS, in both directions;
+  - a receive-only image getting frames;
+  - loss and reorder counted from injected datagrams;
+  - malformed and wrong-source datagrams dropped and counted;
+  - `recv` with `timeout_us = 0` not blocking;
+  - `ECONNREFUSED` mapping with no gateway listening.
+
+  Where the kernel allows no unprivileged namespace or vcan, the check is
+  reported NOT VERIFIED through `nros_check_unverified` (fatal under
+  `NROS_CHECK_SKIP_STRICT=1`), never passed (issue 1758).
+- **Zephyr link and delivery.** Two `native_sim` builds with `driver =
+  "udp"`, one with `CONFIG_CAN=n` and one with `CONFIG_CAN=y`, each read back
+  for one strong definition of the five symbols and for a non-default peer and
+  ports (A5, A6).
 - **Census and C++:** the census keeps the mock; `rclcpp::can::Bus` needs no
-  change, the backend is below the ABI.
+  change, since the backend is below the ABI.
 - **Downstream proof:** ASI's FVP TAP image (`can-output-fvp-tap`) states the
-  row, deletes its tunnel sources, its three Kconfig symbols and its gateway,
-  and passes its CAN output check. The FVP does not run in nano-ros CI, so that
-  run is reported on the PR, not gated.
+  row; ASI deletes its tunnel sources, its three Kconfig symbols and its
+  gateway; and the image passes its CAN output check. The FVP does not run in
+  nano-ros CI, so that run is reported on the PR, not gated.
 
 ### What this amendment changes above
 
 - D3 gains the `udp` row (A2). The sentence on ASI's UDP tunnel is replaced by
   this amendment.
 - D4: "The one authored exception is the mock (D5)" becomes "the two authored
-  exceptions are the mock (D5) and `udp` (this amendment)"; the west row of the
-  carrier table gains A5's knob rows for `udp` only.
+  exceptions are the mock (D5) and `udp` (this amendment)". "No new
+  environment variable, cache variable or Kconfig symbol is added" gains the
+  exception of A5's four promptless Kconfig symbols, renderings of the `can`
+  row on west.
+- D6 gains A6's refusals.
+- The board descriptor gains `[board.net] sockets` (A1).
 - Open question 3: a consumer backend still goes through its board package's
   `board` hook. `udp` is no longer a consumer backend; it is nano-ros's.
 
@@ -620,8 +717,13 @@ road.
 
 - 2026-12-12 -- phase-478 I53 amendment proposed (issue #6198): a `udp`
   backend, authored by `driver = "udp"` with `peer` and `port`, one frame per
-  versioned and sequenced datagram, a `nros dev can-gateway` host tool, and the
-  west road's peer and port as registry knobs. Pending the user's approval.
+  versioned and sequenced datagram, a `nros dev can-gateway` host tool.
+  Revised the same day after the owner's review: legality by a new
+  `[board.net] sockets = "bsd"` descriptor fact; the bound local port and
+  source filtering on receive; the error mapping and bring-up order; the west
+  road renders the one `can` row to promptless Kconfig (no knob rows);
+  Zephyr's link switch keeps `can.c` and `can_udp.c` apart. Pending the
+  user's approval.
 - 2026-11-22 -- issues 2787 and 2788. The weak fail-loud defaults are no
   longer one board's opt-in: `nano_ros_entry` compiles them into every entry
   on a board whose stack is not "host" (`nros_entry_can_defaults`, a
