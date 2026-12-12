@@ -5182,6 +5182,52 @@ executable=prog_b=/b/b
         assert!(several_census_programs(&td.path().join("absent")).is_none());
     }
 
+    /// GitHub #6507 -- a census written by an older recorder is STALE, never
+    /// read: a recorder before version 9 filed the RESOLVED name with kind
+    /// `absolute`, and the check now resolves a written name through the
+    /// launch remaps, so reading one would remap it a second time.
+    #[test]
+    fn a_census_from_an_older_recorder_reads_stale_and_names_both_versions() {
+        let td = tempfile::tempdir().unwrap();
+        let leaf = td.path();
+        std::fs::create_dir_all(leaf.join("src")).unwrap();
+        std::fs::write(leaf.join("src/main.cpp"), "int main(){return 0;}\n").unwrap();
+        let bin = leaf.join("build/census-host/prog");
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        std::fs::write(&bin, b"\x7fELF").unwrap();
+        let out = leaf_census_path(leaf);
+        std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+        let current = crate::orchestration::metadata_refresh::RECORDER_SCHEMA_VERSION;
+        let write = |version: u32| {
+            let census = Census {
+                schema: CENSUS_SCHEMA,
+                entry: "prog".into(),
+                provenance: Provenance {
+                    tool: "test".into(),
+                    inputs: collect_inputs(leaf, &bin, None, &[]).unwrap(),
+                    producer: None,
+                },
+                incomplete: None,
+                stated: None,
+                census: serde_json::json!({"version": version, "nodes": []}),
+            };
+            std::fs::write(&out, serde_json::to_string(&census).unwrap()).unwrap();
+        };
+
+        write(current);
+        assert!(matches!(census_freshness(&out, leaf), Freshness::Fresh));
+
+        write(current - 1);
+        match census_freshness(&out, leaf) {
+            Freshness::Stale(why) => assert_eq!(
+                why,
+                format!("recorder schema {}; this tree reads {current}", current - 1)
+            ),
+            Freshness::Fresh => panic!("an older recorder's census read fresh"),
+            Freshness::Missing(why) => panic!("an older recorder's census read missing: {why}"),
+        }
+    }
+
     /// Issue 2086 -- a census of a program that creates several nodes (a
     /// ported `manual_composition`) sizes ONE inventory row per node, so the
     /// node table holds them all; it states the parameters it recorded, for

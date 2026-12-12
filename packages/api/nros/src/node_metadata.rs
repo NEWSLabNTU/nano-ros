@@ -95,13 +95,21 @@ use alloc::{format, string::String as StdString, vec::Vec as StdVec};
 ///   runtime's endpoints must not read one as "every row is the
 ///   application's": an older census is stale, and is taken again.
 ///
+/// Version 9 changes no key. A C or C++ row's `unresolved_topic` /
+/// `unresolved_name` now holds the name the code WROTE (its `kind` says which
+/// form), where a v8 recorder could file the name already resolved against the
+/// node's namespace and launch remaps, as `absolute`. The census check resolves
+/// a written name through the launch remaps, so it must never read a v8 row:
+/// that would remap a name a second time. An older census is stale, and is
+/// taken again once.
+///
 /// Serialised in exactly one place (this module), as the census layer rule
 /// requires: the adapters that feed the recorder contain no JSON.
 ///
 /// A key or version change re-blesses the golden sidecar the CLI parses
 /// strictly: see `the_golden_probe_sidecar_is_what_the_recorder_writes`.
-// Issue 2689.
-pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 8;
+// Issue 2689. Version 9: GitHub #6246 (written names), #6507 (the remap check).
+pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 9;
 
 /// The BUFFERED registration row a subscription claimed, as the
 /// registration funnel observed it.
