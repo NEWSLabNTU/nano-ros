@@ -170,11 +170,13 @@ fn nested_msg_lookup(
         // sibling of the files we were handed.
         if first == name || first == package_name {
             for dir in &local_dirs {
-                let candidate = dir.join(format!("{name}.msg"));
-                if let Ok(body) = std::fs::read_to_string(&candidate)
-                    && let Ok(m) = rosidl_parser::parse_message(&body)
-                {
-                    return Some(m);
+                // The native file first, then a hand-written `.idl` (RFC-0152).
+                for ext in ["msg", "idl"] {
+                    if let Ok(m) =
+                        rosidl_parser::load_message_file(&dir.join(format!("{name}.{ext}")))
+                    {
+                        return Some(m);
+                    }
                 }
             }
             if first == name {
@@ -185,8 +187,7 @@ fn nested_msg_lookup(
         }
         let idx = interface_index_for(search_path.as_deref())?;
         let package = idx.packages().get(first)?;
-        let body = std::fs::read_to_string(package.get_message_path(name)).ok()?;
-        rosidl_parser::parse_message(&body).ok()
+        package.load_message(name).ok()
     }
 }
 
@@ -483,9 +484,7 @@ pub fn generate_from_package_xml(config: GenerateConfig) -> Result<()> {
             let mut parts = fqn.split('/');
             let pkg = parts.next()?;
             let name = parts.next_back()?;
-            let content =
-                std::fs::read_to_string(index.packages().get(pkg)?.get_message_path(name)).ok()?;
-            rosidl_parser::parse_message(&content).ok()
+            index.packages().get(pkg)?.load_message(name).ok()
         };
         let result = rosidl_bindgen::generator::generate_package(
             package,
@@ -1411,20 +1410,16 @@ pub fn generate_c_from_args_file(config: GenerateCConfig) -> Result<()> {
 
     // Process each interface file
     for file_path in &args.interface_files {
-        let extension = file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let extension = rosidl_parser::interface_kind(file_path).unwrap_or("");
 
         let file_name = file_path
             .file_stem()
             .and_then(|n| n.to_str())
             .ok_or_else(|| eyre!("Invalid interface file name: {}", file_path.display()))?;
 
-        // Read file content
-        let content = std::fs::read_to_string(file_path)
-            .wrap_err_with(|| format!("Failed to read interface file: {}", file_path.display()))?;
-
         match extension {
             "msg" => {
-                let parsed = rosidl_parser::parse_message(&content)
+                let parsed = rosidl_parser::load_message_file(file_path)
                     .wrap_err_with(|| format!("Failed to parse message: {}", file_name))?;
 
                 let generated = rosidl_codegen::generate_c_message_package_with_lookup(
@@ -1464,7 +1459,7 @@ pub fn generate_c_from_args_file(config: GenerateCConfig) -> Result<()> {
                 }
             }
             "srv" => {
-                let parsed = rosidl_parser::parse_service(&content)
+                let parsed = rosidl_parser::load_service_file(file_path)
                     .wrap_err_with(|| format!("Failed to parse service: {}", file_name))?;
 
                 let generated = rosidl_codegen::generate_c_service_package(
@@ -1507,7 +1502,7 @@ pub fn generate_c_from_args_file(config: GenerateCConfig) -> Result<()> {
                 }
             }
             "action" => {
-                let parsed = rosidl_parser::parse_action(&content)
+                let parsed = rosidl_parser::load_action_file(file_path)
                     .wrap_err_with(|| format!("Failed to parse action: {}", file_name))?;
 
                 let generated = rosidl_codegen::generate_c_action_package(
@@ -1675,18 +1670,15 @@ pub fn generate_c_from_package_xml(config: GenerateCStandaloneConfig) -> Result<
         let mut inventory = rosidl_codegen::BoundInventory::new(pkg_name);
 
         for file_path in &interface_files {
-            let extension = file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            let extension = rosidl_parser::interface_kind(file_path).unwrap_or("");
             let file_name = file_path
                 .file_stem()
                 .and_then(|n| n.to_str())
                 .ok_or_else(|| eyre!("Invalid interface file name: {}", file_path.display()))?;
-            let content = std::fs::read_to_string(file_path).wrap_err_with(|| {
-                format!("Failed to read interface file: {}", file_path.display())
-            })?;
 
             match extension {
                 "msg" => {
-                    let parsed = rosidl_parser::parse_message(&content)
+                    let parsed = rosidl_parser::load_message_file(file_path)
                         .wrap_err_with(|| format!("Failed to parse message: {}", file_name))?;
                     let generated = rosidl_codegen::generate_c_message_package_with_lookup(
                         pkg_name,
@@ -1713,7 +1705,7 @@ pub fn generate_c_from_package_xml(config: GenerateCStandaloneConfig) -> Result<
                     );
                 }
                 "srv" => {
-                    let parsed = rosidl_parser::parse_service(&content)
+                    let parsed = rosidl_parser::load_service_file(file_path)
                         .wrap_err_with(|| format!("Failed to parse service: {}", file_name))?;
                     let generated = rosidl_codegen::generate_c_service_package(
                         pkg_name,
@@ -1743,7 +1735,7 @@ pub fn generate_c_from_package_xml(config: GenerateCStandaloneConfig) -> Result<
                     );
                 }
                 "action" => {
-                    let parsed = rosidl_parser::parse_action(&content)
+                    let parsed = rosidl_parser::load_action_file(file_path)
                         .wrap_err_with(|| format!("Failed to parse action: {}", file_name))?;
                     let generated = rosidl_codegen::generate_c_action_package(
                         pkg_name,
@@ -1996,21 +1988,32 @@ pub fn collect_interface_files(share_dir: &Path) -> Result<Vec<PathBuf>> {
 
     // #6218 — every native definition wherever the package keeps it
     // (`msg/Foo.msg` or `system/msg/Foo.msg`), kind by folder, sorted.
-    let mut files: Vec<PathBuf> = rosidl_codegen::interface_files::interface_files(share_dir)?
+    // RFC-0152 -- and a hand-written `.idl` for a type with no native file.
+    // (The lister already drops the `.idl` rosidl generates beside a `.msg`.)
+    use rosidl_codegen::interface_files::InterfaceFormat;
+    let found = rosidl_codegen::interface_files::interface_files(share_dir)?;
+    let native: HashSet<(rosidl_codegen::interface_files::InterfaceKind, String)> = found
+        .iter()
+        .filter(|f| f.format == InterfaceFormat::Native)
+        .map(|f| (f.kind, f.name.clone()))
+        .collect();
+    let mut files: Vec<PathBuf> = found
         .into_iter()
-        .filter(|f| f.format == rosidl_codegen::interface_files::InterfaceFormat::Native)
+        .filter(|f| {
+            f.format == InterfaceFormat::Native || !native.contains(&(f.kind, f.name.clone()))
+        })
         .map(|f| f.path)
         .collect();
 
     let srv_stems: HashSet<String> = files
         .iter()
-        .filter(|p| p.extension().is_some_and(|e| e == "srv"))
+        .filter(|p| rosidl_parser::interface_kind(p) == Some("srv"))
         .filter_map(|p| p.file_stem().and_then(|s| s.to_str()))
         .map(str::to_string)
         .collect();
 
     files.retain(|p| {
-        if p.extension().is_none_or(|e| e != "msg") {
+        if rosidl_parser::interface_kind(p) != Some("msg") {
             return true;
         }
         let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else {
@@ -2289,20 +2292,16 @@ fn generate_cpp_with(
 
     // Process each interface file
     for file_path in &args.interface_files {
-        let extension = file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let extension = rosidl_parser::interface_kind(file_path).unwrap_or("");
 
         let file_name = file_path
             .file_stem()
             .and_then(|n| n.to_str())
             .ok_or_else(|| eyre!("Invalid interface file name: {}", file_path.display()))?;
 
-        // Read file content
-        let content = std::fs::read_to_string(file_path)
-            .wrap_err_with(|| format!("Failed to read interface file: {}", file_path.display()))?;
-
         match extension {
             "msg" => {
-                let parsed = rosidl_parser::parse_message(&content)
+                let parsed = rosidl_parser::load_message_file(file_path)
                     .wrap_err_with(|| format!("Failed to parse message: {}", file_name))?;
 
                 // phase-408 W1 — the SAME `nested_lookup` the inventory below
@@ -2367,7 +2366,7 @@ fn generate_cpp_with(
                 }
             }
             "srv" => {
-                let parsed = rosidl_parser::parse_service(&content)
+                let parsed = rosidl_parser::load_service_file(file_path)
                     .wrap_err_with(|| format!("Failed to parse service: {}", file_name))?;
 
                 let generated = rosidl_codegen::generate_cpp_service_package(
@@ -2423,7 +2422,7 @@ fn generate_cpp_with(
                 }
             }
             "action" => {
-                let parsed = rosidl_parser::parse_action(&content)
+                let parsed = rosidl_parser::load_action_file(file_path)
                     .wrap_err_with(|| format!("Failed to parse action: {}", file_name))?;
 
                 let generated = rosidl_codegen::generate_cpp_action_package(
@@ -3110,6 +3109,42 @@ mod tests {
             .collect();
 
         assert_eq!(names, ["Lone_Request.msg", "Odometry.msg", "GetMap.srv"]);
+    }
+
+    /// RFC-0152 -- a type a package ships ONLY as a hand-written `.idl` is
+    /// collected; an `.idl` beside its native file, or one `rosidl_adapter`
+    /// generated, is not (the native file is the definition).
+    #[test]
+    fn collect_interface_files_keeps_an_idl_only_type() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let share = dir.path();
+        fs::create_dir_all(share.join("msg")).unwrap();
+        fs::create_dir_all(share.join("srv")).unwrap();
+        fs::write(share.join("msg/Native.msg"), "int32 x\n").unwrap();
+        fs::write(share.join("msg/Native.idl"), "module p { };\n").unwrap();
+        fs::write(
+            share.join("msg/Generated.idl"),
+            "// generated from rosidl_adapter/resource/msg.idl.em\nmodule p { };\n",
+        )
+        .unwrap();
+        fs::write(share.join("msg/OnlyIdl.idl"), "module p { };\n").unwrap();
+        fs::write(share.join("srv/OnlyIdlSrv.idl"), "module p { };\n").unwrap();
+        // A `.msg` a same-package `.idl`-only service derives is still dropped.
+        fs::write(share.join("srv/OnlyIdlSrv_Request.msg"), "\n").unwrap();
+
+        let files = collect_interface_files(share).expect("collect");
+        let names: Vec<String> = files
+            .iter()
+            .map(|p| {
+                let rel = p.strip_prefix(share).unwrap();
+                rel.to_string_lossy().into_owned()
+            })
+            .collect();
+        assert_eq!(
+            names,
+            ["msg/Native.msg", "msg/OnlyIdl.idl", "srv/OnlyIdlSrv.idl"],
+            "{names:?}"
+        );
     }
 }
 

@@ -7,7 +7,10 @@ pub mod parser;
 pub mod idl;
 
 pub use ast::{Action, ActionSpec, Constant, Field, FieldType, Message, PrimitiveType, Service};
-pub use interface_file::{Interface, InterfaceFileError, interface_kind, load_interface_file};
+pub use interface_file::{
+    Interface, InterfaceFileError, interface_kind, load_action_file, load_interface_file,
+    load_message_file, load_service_file,
+};
 pub use lexer::{Token, TokenKind};
 pub use parser::{ParseError, parse_action, parse_message, parse_service};
 

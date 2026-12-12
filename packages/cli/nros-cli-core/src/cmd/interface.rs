@@ -149,11 +149,11 @@ pub fn list_items(index: &AmentIndex, args: &ListArgs) -> Vec<InterfaceItem> {
             .values()
             .flat_map(|p| {
                 let list = match kind {
-                    "msg" => &p.interfaces.messages,
-                    "srv" => &p.interfaces.services,
-                    _ => &p.interfaces.actions,
+                    "msg" => p.message_names(),
+                    "srv" => p.service_names(),
+                    _ => p.action_names(),
                 };
-                list.iter().map(move |n| InterfaceItem {
+                list.into_iter().map(move |n| InterfaceItem {
                     name: format!("{}/{kind}/{n}", p.name),
                     package: p.name.clone(),
                     kind,
@@ -198,10 +198,12 @@ const PRIMITIVES: &[&str] = &[
 
 fn interface_path(index: &AmentIndex, pkg: &str, kind: &str, name: &str) -> Option<PathBuf> {
     let p = index.find_package(pkg)?;
+    // The file that DEFINES it: the native one, or a hand-written `.idl`.
+    use rosidl_codegen::interface_files::InterfaceKind;
     let path = match kind {
-        "msg" => p.get_message_path(name),
-        "srv" => p.get_service_path(name),
-        "action" => p.get_action_path(name),
+        "msg" => p.source_path(InterfaceKind::Msg, name),
+        "srv" => p.source_path(InterfaceKind::Srv, name),
+        "action" => p.source_path(InterfaceKind::Action, name),
         _ => return None,
     };
     path.is_file().then_some(path)

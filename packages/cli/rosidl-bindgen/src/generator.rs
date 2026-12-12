@@ -235,8 +235,7 @@ pub fn generate_package(
         let pkg = parts.next()?;
         let name = parts.next_back()?;
         if pkg == package.name {
-            let content = std::fs::read_to_string(package.get_message_path(name)).ok()?;
-            rosidl_parser::parse_message(&content).ok()
+            package.load_message(name).ok()
         } else {
             msg_resolve(fqn)
         }
@@ -251,12 +250,9 @@ pub fn generate_package(
     let mut inventory = rosidl_codegen::BoundInventory::new(&package.name);
 
     // Generate messages
-    for msg_name in &package.interfaces.messages {
-        let msg_path = package.get_message_path(msg_name);
-        let content = std::fs::read_to_string(&msg_path)
-            .wrap_err_with(|| format!("Failed to read message file: {}", msg_path.display()))?;
-
-        let parsed_msg = rosidl_parser::parse_message(&content)
+    for msg_name in &package.message_names() {
+        let parsed_msg = package
+            .load_message(msg_name)
             .wrap_err_with(|| format!("Failed to parse message: {}", msg_name))?;
 
         // Extract dependencies
@@ -285,17 +281,14 @@ pub fn generate_package(
     }
 
     // Create src/srv directory if needed
-    if !package.interfaces.services.is_empty() {
+    if !package.service_names().is_empty() {
         let srv_dir = src_dir.join("srv");
         std::fs::create_dir_all(&srv_dir)?;
 
         // Generate services
-        for srv_name in &package.interfaces.services {
-            let srv_path = package.get_service_path(srv_name);
-            let content = std::fs::read_to_string(&srv_path)
-                .wrap_err_with(|| format!("Failed to read service file: {}", srv_path.display()))?;
-
-            let parsed_srv = rosidl_parser::parse_service(&content)
+        for srv_name in &package.service_names() {
+            let parsed_srv = package
+                .load_service(srv_name)
                 .wrap_err_with(|| format!("Failed to parse service: {}", srv_name))?;
 
             // Extract dependencies from request and response
@@ -345,7 +338,7 @@ pub fn generate_package(
 
     // Create src/action directory if needed
     let mut action_count = 0;
-    if !package.interfaces.actions.is_empty() {
+    if !package.action_names().is_empty() {
         let action_dir = src_dir.join("action");
         std::fs::create_dir_all(&action_dir)?;
 
@@ -370,13 +363,9 @@ pub fn generate_package(
         }
 
         // Generate actions
-        for action_name in &package.interfaces.actions {
-            let action_path = package.get_action_path(action_name);
-            let content = std::fs::read_to_string(&action_path).wrap_err_with(|| {
-                format!("Failed to read action file: {}", action_path.display())
-            })?;
-
-            let parsed_action = rosidl_parser::parse_action(&content)
+        for action_name in &package.action_names() {
+            let parsed_action = package
+                .load_action(action_name)
                 .wrap_err_with(|| format!("Failed to parse action: {}", action_name))?;
 
             // Extract dependencies from goal, result, and feedback
@@ -429,13 +418,13 @@ pub fn generate_package(
     generate_msg_mod_rs(&msg_dir, package)?;
 
     // Generate srv/mod.rs if there are services
-    if !package.interfaces.services.is_empty() {
+    if !package.service_names().is_empty() {
         let srv_dir = src_dir.join("srv");
         generate_srv_mod_rs(&srv_dir, package)?;
     }
 
     // Generate action/mod.rs if there are actions
-    if !package.interfaces.actions.is_empty() {
+    if !package.action_names().is_empty() {
         let action_dir = src_dir.join("action");
         generate_action_mod_rs(&action_dir, package)?;
     }
@@ -449,7 +438,7 @@ pub fn generate_package(
         &package.name,
         &package.version,
         &all_dependencies,
-        !package.interfaces.actions.is_empty(),
+        !package.action_names().is_empty(),
     )?;
 
     // phase-403 W6 — the Cargo half of the export. Three files, one model:
@@ -488,7 +477,7 @@ fn generate_msg_mod_rs(msg_dir: &Path, package: &Package) -> Result<()> {
     let mut content = String::new();
     content.push_str("//! Message types for this package\n\n");
 
-    for msg_name in &package.interfaces.messages {
+    for msg_name in &package.message_names() {
         let module_name = to_snake_case(msg_name);
         content.push_str(&format!("mod {};\n", module_name));
         content.push_str(&format!("pub use {}::{};\n\n", module_name, msg_name));
@@ -503,7 +492,7 @@ fn generate_srv_mod_rs(srv_dir: &Path, package: &Package) -> Result<()> {
     let mut content = String::new();
     content.push_str("//! Service types for this package\n\n");
 
-    for srv_name in &package.interfaces.services {
+    for srv_name in &package.service_names() {
         let module_name = to_snake_case(srv_name);
         content.push_str(&format!("mod {};\n", module_name));
         // Export the service struct, request, and response types
@@ -522,7 +511,7 @@ fn generate_action_mod_rs(action_dir: &Path, package: &Package) -> Result<()> {
     let mut content = String::new();
     content.push_str("//! Action types for this package\n\n");
 
-    for action_name in &package.interfaces.actions {
+    for action_name in &package.action_names() {
         let module_name = to_snake_case(action_name);
         content.push_str(&format!("mod {};\n", module_name));
         // Export the action struct and message types
@@ -584,13 +573,13 @@ fn generate_lib_rs(src_dir: &Path, package: &Package) -> Result<()> {
 
     content.push_str(&emit_codegen_version_token());
 
-    if !package.interfaces.messages.is_empty() {
+    if !package.message_names().is_empty() {
         content.push_str("pub mod msg;\n");
     }
-    if !package.interfaces.services.is_empty() {
+    if !package.service_names().is_empty() {
         content.push_str("pub mod srv;\n");
     }
-    if !package.interfaces.actions.is_empty() {
+    if !package.action_names().is_empty() {
         content.push_str("pub mod action;\n");
     }
 
@@ -1093,8 +1082,7 @@ fn emit_px4_cpp_headers(
         let pkg = parts.next()?;
         let name = parts.next_back()?;
         if pkg == package.name {
-            let content = std::fs::read_to_string(package.get_message_path(name)).ok()?;
-            rosidl_parser::parse_message(&content).ok()
+            package.load_message(name).ok()
         } else {
             None
         }
@@ -1104,16 +1092,14 @@ fn emit_px4_cpp_headers(
     // `#include`s its same-package nested siblings (`extract_intra_package_includes`),
     // so emitting only the named list would leave dangling includes. Walk the
     // nested types breadth-first and emit those too.
-    let mut queue: Vec<String> = package.interfaces.messages.clone();
+    let mut queue: Vec<String> = package.message_names();
     let mut seen: BTreeSet<String> = queue.iter().cloned().collect();
     let mut message_count = 0;
 
     while let Some(msg_name) = queue.pop() {
-        let msg_path = package.get_message_path(&msg_name);
-        let content = std::fs::read_to_string(&msg_path)
-            .wrap_err_with(|| format!("read message file {}", msg_path.display()))?;
-        let parsed = rosidl_parser::parse_message(&content)
-            .wrap_err_with(|| format!("parse message {msg_name}"))?;
+        let parsed = package
+            .load_message(&msg_name)
+            .wrap_err_with(|| format!("read message {msg_name}"))?;
 
         // Same-package nested types become sibling headers. NOT
         // `extract_dependencies` — that yields cross-package PACKAGE names (a
@@ -1268,6 +1254,93 @@ mod tests {
         "RIHS01_b6578ded3c58c626cfe8d1a6fb6e04f706f97e9f03d2727c9ff4e74b1cef0deb";
     const JAZZY_HEADER_HASH: &str =
         "RIHS01_f49fb3ae2cf070f793645ff749683ac6b06203e41c891e17701b1cb597ce6a01";
+
+    /// RFC-0152 -- a package that ships its types ONLY as hand-written `.idl`
+    /// generates the same Rust as the package written as `.msg` / `.srv` /
+    /// `.action`. Both are built from the Jazzy `test_msgs` samples committed
+    /// beside the parser (each `.idl` is what `rosidl_adapter` made from the
+    /// source beside it; its "generated from" header is stripped, so the
+    /// package lister reads it as hand-written).
+    #[test]
+    fn an_idl_only_package_generates_what_its_msg_package_generates() {
+        let samples = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../rosidl-parser/tests/idl_samples/test_msgs");
+        let temp = tempfile::tempdir().unwrap();
+        let build = |root: &str, idl: bool| -> PathBuf {
+            let share = temp.path().join(root).join("test_msgs");
+            for kind in ["msg", "srv", "action"] {
+                fs::create_dir_all(share.join(kind)).unwrap();
+                for f in fs::read_dir(samples.join(kind)).unwrap().flatten() {
+                    let path = f.path();
+                    let is_idl = path.extension().is_some_and(|e| e == "idl");
+                    if is_idl != idl {
+                        continue;
+                    }
+                    let text = fs::read_to_string(&path).unwrap();
+                    let text = if is_idl {
+                        text.lines()
+                            .filter(|l| !l.starts_with("// "))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    } else {
+                        text
+                    };
+                    fs::write(share.join(kind).join(path.file_name().unwrap()), text).unwrap();
+                }
+            }
+            let package = Package::from_share_dir(share.clone()).unwrap();
+            if idl {
+                assert!(
+                    package.interfaces.messages.is_empty()
+                        && !package.interfaces.idl_messages.is_empty(),
+                    "precondition: the .idl package has no native file"
+                );
+            }
+            let out = temp.path().join(root).join("out");
+            generate_package(
+                &package,
+                &out,
+                RosEdition::Humble,
+                &CapacityResolver::empty(),
+                &no_cross_pkg_resolver,
+            )
+            .unwrap_or_else(|e| panic!("{root}: {e:#}"));
+            out.join("test_msgs")
+        };
+        let from_msg = build("from_msg", false);
+        let from_idl = build("from_idl", true);
+
+        let files = |dir: &Path| -> Vec<PathBuf> {
+            let mut out = Vec::new();
+            let mut stack = vec![dir.to_path_buf()];
+            while let Some(d) = stack.pop() {
+                for e in fs::read_dir(&d).unwrap().flatten() {
+                    let p = e.path();
+                    if p.is_dir() {
+                        stack.push(p);
+                    } else {
+                        out.push(p.strip_prefix(dir).unwrap().to_path_buf());
+                    }
+                }
+            }
+            out.sort();
+            out
+        };
+        let msg_files = files(&from_msg);
+        assert_eq!(msg_files, files(&from_idl), "the same files are generated");
+        assert!(
+            msg_files.iter().any(|f| f.ends_with("defaults.rs")),
+            "precondition: messages were generated: {msg_files:?}"
+        );
+        for f in &msg_files {
+            assert_eq!(
+                fs::read_to_string(from_msg.join(f)).unwrap(),
+                fs::read_to_string(from_idl.join(f)).unwrap(),
+                "{} differs between the .msg and the .idl package",
+                f.display()
+            );
+        }
+    }
 
     fn gen_one_msg(edition: RosEdition, resolve: &MsgResolver<'_>) -> String {
         let temp = tempfile::tempdir().unwrap();

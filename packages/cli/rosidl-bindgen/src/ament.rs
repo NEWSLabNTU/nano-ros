@@ -141,6 +141,56 @@ impl Package {
         self.interface_path(InterfaceKind::Action, InterfaceFormat::Idl, name)
     }
 
+    /// The path type `name` of `kind` is READ from: its native file when the
+    /// package has one, else its hand-written `.idl` (RFC-0152: a package may
+    /// ship a type only as `.idl`). Falls back to the native layout, so a
+    /// missing type reports the path a person would look for.
+    pub fn source_path(&self, kind: InterfaceKind, name: &str) -> PathBuf {
+        let key = |format| (kind, format, name.to_string());
+        if !self.paths.contains_key(&key(InterfaceFormat::Native))
+            && self.paths.contains_key(&key(InterfaceFormat::Idl))
+        {
+            return self.interface_path(kind, InterfaceFormat::Idl, name);
+        }
+        self.interface_path(kind, InterfaceFormat::Native, name)
+    }
+
+    /// Message `name`, read from whichever file defines it.
+    pub fn load_message(&self, name: &str) -> Result<rosidl_parser::Message> {
+        Ok(rosidl_parser::load_message_file(
+            &self.source_path(InterfaceKind::Msg, name),
+        )?)
+    }
+
+    /// Service `name`, read from whichever file defines it.
+    pub fn load_service(&self, name: &str) -> Result<rosidl_parser::Service> {
+        Ok(rosidl_parser::load_service_file(
+            &self.source_path(InterfaceKind::Srv, name),
+        )?)
+    }
+
+    /// Action `name`, read from whichever file defines it.
+    pub fn load_action(&self, name: &str) -> Result<rosidl_parser::Action> {
+        Ok(rosidl_parser::load_action_file(
+            &self.source_path(InterfaceKind::Action, name),
+        )?)
+    }
+
+    /// Every message type the package defines, native or `.idl`-only, sorted.
+    pub fn message_names(&self) -> Vec<String> {
+        union(&self.interfaces.messages, &self.interfaces.idl_messages)
+    }
+
+    /// Every service type the package defines, native or `.idl`-only, sorted.
+    pub fn service_names(&self) -> Vec<String> {
+        union(&self.interfaces.services, &self.interfaces.idl_services)
+    }
+
+    /// Every action type the package defines, native or `.idl`-only, sorted.
+    pub fn action_names(&self) -> Vec<String> {
+        union(&self.interfaces.actions, &self.interfaces.idl_actions)
+    }
+
     /// Check if package has any interface files
     pub fn has_interfaces(&self) -> bool {
         !self.interfaces.messages.is_empty()
@@ -150,6 +200,13 @@ impl Package {
             || !self.interfaces.idl_services.is_empty()
             || !self.interfaces.idl_actions.is_empty()
     }
+}
+
+fn union(native: &[String], idl: &[String]) -> Vec<String> {
+    let mut all: Vec<String> = native.iter().chain(idl).cloned().collect();
+    all.sort();
+    all.dedup();
+    all
 }
 
 /// Parse package version from package.xml

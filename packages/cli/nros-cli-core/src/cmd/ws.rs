@@ -5859,8 +5859,7 @@ fn ament_msg_resolver(
         let pkg = parts.next()?;
         let name = parts.next_back()?;
         let package = idx.packages().get(pkg)?;
-        let content = std::fs::read_to_string(package.get_message_path(name)).ok()?;
-        rosidl_parser::parse_message(&content).ok()
+        package.load_message(name).ok()
     }
 }
 

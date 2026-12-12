@@ -94,6 +94,42 @@ pub fn load_interface_file(path: &Path) -> Result<(String, Interface), Interface
     Ok((name, interface))
 }
 
+fn expect<T>(
+    path: &Path,
+    wanted: &str,
+    pick: impl FnOnce(Interface) -> Option<T>,
+) -> Result<T, InterfaceFileError> {
+    let (_, interface) = load_interface_file(path)?;
+    pick(interface).ok_or_else(|| InterfaceFileError {
+        path: path.to_path_buf(),
+        why: format!("is not a {wanted}"),
+    })
+}
+
+/// [`load_interface_file`] for a file the caller knows is a message.
+pub fn load_message_file(path: &Path) -> Result<Message, InterfaceFileError> {
+    expect(path, "message", |i| match i {
+        Interface::Message(m) => Some(m),
+        _ => None,
+    })
+}
+
+/// [`load_interface_file`] for a file the caller knows is a service.
+pub fn load_service_file(path: &Path) -> Result<Service, InterfaceFileError> {
+    expect(path, "service", |i| match i {
+        Interface::Service(s) => Some(s),
+        _ => None,
+    })
+}
+
+/// [`load_interface_file`] for a file the caller knows is an action.
+pub fn load_action_file(path: &Path) -> Result<Action, InterfaceFileError> {
+    expect(path, "action", |i| match i {
+        Interface::Action(a) => Some(a),
+        _ => None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
