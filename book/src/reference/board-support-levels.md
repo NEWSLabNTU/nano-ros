@@ -39,7 +39,7 @@ Pick a board for its evidence: what runs it, how often, what its tests cover and
 | [`nros-board-zephyr` (s32z270-rtu0-zephyr)](#s32z270-rtu0-zephyr) | Builds | `s32z270` (target) |
 | [`s32k344-safety-island`](#s32k344-safety-island) | Boots on hardware, manual (2026-10-26); reads *Builds* from 2027-02-24 | `mr-canhubk344` |
 | [`nros-board-nucleo-f767zi-zephyr` (ZephyrNucleoF767zi)](#nucleo-f767zi-zephyr) | Boots, manual (2026-11-01); reads *Builds* from 2027-03-02 | `renode:nucleo_f767zi`, `nucleo-f767zi` (target) |
-| [`nros-board-rpi-pico-w-zephyr`](#rpi-pico-w-zephyr) | Not supported | `rpi-pico-w` (target) |
+| [`nros-board-rpi-pico-w-zephyr`](#rpi-pico-w-zephyr) | Builds | `rpi-pico-w` (target) |
 | [`px4-sitl` (Px4)](#px4-sitl) | Boots, manual (2026-11-03); reads *Builds* from 2027-03-04 | host executable |
 
 <a id="linux"></a>
@@ -398,7 +398,7 @@ ST Nucleo-F767ZI (STM32F767ZI, Cortex-M7F, 384 KiB sram0) on Zephyr 3.7. Its Ren
 
 ### nros-board-rpi-pico-w-zephyr
 
-**Status:** Not supported
+**Status:** Builds
 
 | | |
 |---|---|
