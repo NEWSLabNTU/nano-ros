@@ -24512,8 +24512,12 @@ mod declared_inventory_enforcement {
     #[cfg(feature = "rosout")]
     #[test]
     fn a_runtime_created_endpoint_needs_no_row() {
-        static T: [InventoryEntry; 1] =
-            [row("/app", Publisher, "/chatter", Created::Init, 1, None)];
+        // `/app2` has a row of its own, so it is a node the inventory HOLDS
+        // (#6461: a node with no row at all is not held to anything).
+        static T: [InventoryEntry; 2] = [
+            row("/app", Publisher, "/chatter", Created::Init, 1, None),
+            row("/app2", Publisher, "/other", Created::Deferred, 1, None),
+        ];
         let _inv = inject_for_test(&T);
         let mut executor = executor_with_clock(MockSession::new());
         let mut node = executor.create_node("app").expect("node");
@@ -24524,7 +24528,8 @@ mod declared_inventory_enforcement {
             .spin_some(core::time::Duration::ZERO)
             .expect("the runtime's writer is not held to the inventory");
         assert!(executor.session().created_by_runtime("/rosout"));
-        // The same name created by the APPLICATION is held like any other.
+        // The same name created by the APPLICATION, on a node the inventory
+        // holds, is held like any other.
         let mut node = executor.create_node("app2").expect("node");
         let e = refusal(node.create_publisher::<TestMsg>("/rosout"));
         assert_eq!(e, refused(None, InventoryRefusal::Undeclared(Publisher)));
