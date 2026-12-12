@@ -1,0 +1,110 @@
+//! Read one interface file, whatever its format, into the `.msg` AST.
+//!
+//! The one reader every generator calls, so a `.msg` / `.srv` / `.action` and
+//! a hand-written `.idl` reach code generation the same way. A native file's
+//! kind is its extension; an `.idl` file's kind is the folder it sits in
+//! (`msg/`, `srv/`, `action/`), the rule the package file lister classifies by.
+
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+};
+
+use crate::{
+    ast::{Action, Message, Service},
+    idl::{lower_action, lower_message, lower_service, parse_idl_file},
+    parse_action, parse_message, parse_service,
+};
+
+/// One interface, read.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Interface {
+    Message(Message),
+    Service(Service),
+    Action(Action),
+}
+
+/// Why an interface file could not be read.
+#[derive(Debug)]
+pub struct InterfaceFileError {
+    pub path: PathBuf,
+    pub why: String,
+}
+
+impl fmt::Display for InterfaceFileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.path.display(), self.why)
+    }
+}
+
+impl std::error::Error for InterfaceFileError {}
+
+/// The interface kind a file holds: its extension, or for an `.idl` file the
+/// folder it is in. `None` for a file that is no interface.
+pub fn interface_kind(path: &Path) -> Option<&'static str> {
+    match path.extension()?.to_str()? {
+        "msg" => Some("msg"),
+        "srv" => Some("srv"),
+        "action" => Some("action"),
+        "idl" => match path.parent()?.file_name()?.to_str()? {
+            "msg" => Some("msg"),
+            "srv" => Some("srv"),
+            "action" => Some("action"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Read the interface at `path`: its type name (the file stem) and its AST.
+pub fn load_interface_file(path: &Path) -> Result<(String, Interface), InterfaceFileError> {
+    let err = |why: String| InterfaceFileError {
+        path: path.to_path_buf(),
+        why,
+    };
+    let name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| err("the file name is not a type name".into()))?
+        .to_string();
+    let kind = interface_kind(path).ok_or_else(|| {
+        err(
+            "not an interface file: a .msg, .srv or .action, or an .idl in a msg/, srv/ or \
+             action/ folder"
+                .into(),
+        )
+    })?;
+    let text = std::fs::read_to_string(path).map_err(|e| err(format!("cannot be read: {e}")))?;
+    let interface = if path.extension().is_some_and(|e| e == "idl") {
+        let file = parse_idl_file(&text).map_err(|e| err(e.to_string()))?;
+        match kind {
+            "msg" => lower_message(&file, &name).map(Interface::Message),
+            "srv" => lower_service(&file, &name).map(Interface::Service),
+            _ => lower_action(&file, &name).map(Interface::Action),
+        }
+        .map_err(|e| err(e.to_string()))?
+    } else {
+        match kind {
+            "msg" => parse_message(&text).map(Interface::Message),
+            "srv" => parse_service(&text).map(Interface::Service),
+            _ => parse_action(&text).map(Interface::Action),
+        }
+        .map_err(|e| err(e.to_string()))?
+    };
+    Ok((name, interface))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_idl_files_kind_is_its_folder() {
+        assert_eq!(interface_kind(Path::new("p/msg/A.idl")), Some("msg"));
+        assert_eq!(interface_kind(Path::new("p/srv/A.idl")), Some("srv"));
+        assert_eq!(interface_kind(Path::new("p/action/A.idl")), Some("action"));
+        assert_eq!(interface_kind(Path::new("p/other/A.idl")), None);
+        assert_eq!(interface_kind(Path::new("p/x/A.srv")), Some("srv"));
+        assert_eq!(interface_kind(Path::new("p/msg/A.txt")), None);
+    }
+}

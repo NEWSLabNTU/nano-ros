@@ -10,8 +10,9 @@ rosidl subset is tested with no ROS install:
 - `diagnostic_msgs/msg/DiagnosticArray.idl` from `ros-jazzy-diagnostic-msgs`,
   Apache License 2.0: `#include` lines and scoped type names.
 
-Each is what `rosidl_adapter` generates from the `.msg`, `.srv` or `.action`
-beside it in that package. The whole installed set (886 files on Humble, 272
+Each `.idl` is what `rosidl_adapter` generates from the `.msg`, `.srv` or
+`.action` beside it, which is copied too: `idl_lowering_equivalence.rs`
+checks that lowering the `.idl` gives what parsing its source gives. The whole installed set (886 files on Humble, 272
 on Jazzy with `test_msgs` and `test_interface_files`) is swept on demand, on a
 host that has it:
 
