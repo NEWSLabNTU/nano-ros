@@ -152,8 +152,10 @@ pub const SAFETY_DENY: &[&str] = &[
 pub fn help_for(dim: &str) -> Option<&'static str> {
     Some(match dim {
         "kernel-overhead" => {
-            "state the kernel's overhead per release (context switch, tick, release) for this \
-             board in its timing profile"
+            "state each kernel overhead the reason names in the timing profile this image \
+             selects (`release_us`, `scheduling_us`, `context_switch_us`, `tick_handler_us`, \
+             `interrupt_us`, `crpd_us` under `[timing.profiles.<name>]` in `system.toml`); a \
+             release from another core is not charged yet, so accept that one for the image"
         }
         "tick" => {
             "state the kernel's tick period, `tick_us`, in the timing profile this image \

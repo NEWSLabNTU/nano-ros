@@ -20,15 +20,16 @@ use crate::orchestration::cargo_metadata_schema::{
 /// The `[rmw.facts]` key for whether an arrival waits one more pass.
 pub const ARRIVAL_WAITS_A_PASS: &str = "arrival_waits_a_pass";
 
-/// The facts for an image on `rmw`, resolved through `rmws`, with the tick
-/// of the timing profile it selects ([`timing_profile`]).
+/// The facts for an image on `rmw`, resolved through `rmws`, with the
+/// timing profile it selects ([`timing_profile`]): its tick and kernel
+/// overheads.
 pub fn image_facts(
     rmws: &crate::orchestration::rmw_index::RmwIndex,
     rmw: Option<&str>,
     timing: Option<&TimingProfile>,
 ) -> ImageFacts {
     ImageFacts {
-        tick_us: timing.and_then(|t| t.tick_us),
+        timing: timing.cloned(),
         ..image_facts_with(rmw, |name| {
             rmws.resolve(name).ok()?.states_fact(ARRIVAL_WAITS_A_PASS)
         })
@@ -57,7 +58,7 @@ pub fn image_facts_with(
 ) -> ImageFacts {
     ImageFacts {
         arrival_waits_a_pass: rmw.filter(|r| !r.is_empty()).and_then(arrival_waits_a_pass),
-        tick_us: None,
+        timing: None,
     }
 }
 
@@ -98,7 +99,11 @@ mod tests {
         .unwrap();
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
         let tick = |image, board| {
-            timing_profile(&sys, image, board).map(|p| image_facts(&idx, Some("zenoh"), p).tick_us)
+            timing_profile(&sys, image, board).map(|p| {
+                image_facts(&idx, Some("zenoh"), p)
+                    .timing
+                    .and_then(|t| t.tick_us)
+            })
         };
         assert_eq!(tick(Some("talker"), Some("mps2-an385")), Ok(Some(1000)));
         assert_eq!(tick(Some("listener"), Some("mps2-an385")), Ok(None));

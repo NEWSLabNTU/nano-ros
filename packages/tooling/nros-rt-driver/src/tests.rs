@@ -89,7 +89,10 @@ fn a_safety_image_stops_on_a_premise_and_says_what_to_state() {
     let premise = compiled(degraded("kernel-overhead"), true).report("road");
     let err = premise.error.expect("a safety image stops on a premise");
     assert!(err.contains("error[NROS-0027]"), "{err}");
-    assert!(err.contains("kernel's overhead per release"), "{err}");
+    assert!(
+        err.contains("each kernel overhead the reason names"),
+        "{err}"
+    );
     assert!(err.contains("`[lints] rt-premise = \"warn\"`"), "{err}");
 
     let realized = compiled(degraded("budget"), true).report("road");
