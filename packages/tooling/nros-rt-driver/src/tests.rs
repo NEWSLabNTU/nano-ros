@@ -1,4 +1,7 @@
 use super::*;
+use nros_orchestration_ir::{
+    callback_record::ReleaseKind, derive::derive_sched_tasks_in_plan_with_facts,
+};
 
 /// Every degradation dimension the derivation writes as a literal has a
 /// code, so no finding reaches a user uncoded. Reads the derivation's
@@ -42,12 +45,30 @@ fn degraded(dim: &'static str) -> DerivedSchedule {
     }
 }
 
+/// The schedule's records as a timing level, through the compiler's passes.
+fn passed(
+    schedule: &DerivedSchedule,
+) -> (
+    nros_rt_passes::Ir,
+    nros_rt_passes::Results,
+    Vec<nros_rt_passes::Finding>,
+) {
+    let tir = nros_rt_passes::Tir::new(Default::default(), schedule.callback_records.clone());
+    let ir = nros_rt_passes::Ir::new(false, tir, None, None);
+    let (results, findings) =
+        nros_rt_passes::run(nros_rt_passes::registry(), &ir).expect("the passes have an order");
+    (ir, results, findings)
+}
+
 fn compiled(schedule: DerivedSchedule, safety: bool) -> Compilation {
-    let diagnostics = diagnostics_of(&schedule, safety, &Options::default());
+    let (ir, results, findings) = passed(&schedule);
+    let diagnostics = diagnostics_of(&schedule, &findings, safety, &Options::default());
     Compilation {
         schedule,
         safety,
         diagnostics,
+        ir,
+        results,
     }
 }
 
@@ -213,11 +234,14 @@ fn with_table(schedule: DerivedSchedule, safety: bool, lints: &[(&str, &str)]) -
     let opts = Options {
         lints: lint_table(&raw, "system.toml").expect("a valid table"),
     };
-    let diagnostics = diagnostics_of(&schedule, safety, &opts);
+    let (ir, results, findings) = passed(&schedule);
+    let diagnostics = diagnostics_of(&schedule, &findings, safety, &opts);
     Compilation {
         schedule,
         safety,
         diagnostics,
+        ir,
+        results,
     }
 }
 

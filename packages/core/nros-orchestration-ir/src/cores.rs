@@ -39,7 +39,8 @@ pub struct Cores {
 }
 
 /// The core count the derivation uses, and what it found on the way.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+// #6328: serialisable, so the realized level (nros-rt-ir) can be emitted.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct ResolvedCores {
     /// `None`: nothing states it.
     pub n_cores: Option<u16>,

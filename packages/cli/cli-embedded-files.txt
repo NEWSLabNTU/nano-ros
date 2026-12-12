@@ -239,6 +239,8 @@ packages/tooling/nros-knob-catalog/config-names.toml
 packages/tooling/nros-platform-config/Cargo.toml
 packages/tooling/nros-qemu-ladder/Cargo.toml
 packages/tooling/nros-rt-driver/Cargo.toml
+packages/tooling/nros-rt-ir/Cargo.toml
+packages/tooling/nros-rt-passes/Cargo.toml
 packages/tooling/nros-sizing-descriptor/Cargo.toml
 packages/tooling/nros-system-include/Cargo.toml
 packages/tooling/nros-zephyr-build/Cargo.toml

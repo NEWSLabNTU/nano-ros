@@ -15,6 +15,7 @@ path = "src/lib.rs"
 [dependencies]
 nros-diagnostic-codes = { path = "../nros-diagnostic-codes" }
 nros-orchestration-ir = { path = "../../core/nros-orchestration-ir" }
+nros-rt-passes = { path = "../nros-rt-passes" }
 
 [lints]
 workspace = true

@@ -63,7 +63,7 @@ pub struct SchedCaps {
 }
 
 /// How one requirement dimension was realized on this board.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub enum DimRealization {
     /// Honored by a kernel-native primitive.
     Native,
@@ -79,7 +79,8 @@ pub enum DimRealization {
 
 /// One node's realized RTOS scheduling (the six dims), plus how each
 /// non-trivial dim landed (the degradation record).
-#[derive(Clone, Debug, PartialEq)]
+// #6328: serialisable, so the realized level (nros-rt-ir) can be emitted.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct RealizedNode {
     pub name: String,
     /// Board-direction-normalized priority (already flipped for

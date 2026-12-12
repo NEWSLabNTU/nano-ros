@@ -1,0 +1,21 @@
+[package]
+name = "nros-rt-ir"
+version.workspace = true
+edition = "2024"
+license = "Apache-2.0"
+description = "The real-time compiler's levels of intermediate representation: timing, dispatch and realized, each with its validator."
+
+[package.metadata.nros]
+host-only = true
+host-only-reason = "build-time real-time derivation types, used on the host (CLI and the nros::main! proc macro)"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+nros-diagnostic-codes = { path = "../nros-diagnostic-codes" }
+nros-orchestration-ir = { path = "../../core/nros-orchestration-ir" }
+serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true
