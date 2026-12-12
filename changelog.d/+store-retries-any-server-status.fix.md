@@ -1,0 +1,1 @@
+`nros setup` now rides out a download that answers any 5xx or a non-standard HTTP status (a GitHub release asset once answered `618`), retrying it within the same window it already gave a 503 or a 504, where it failed at once. A 404 or 403, a checksum mismatch and a refused host floor still fail at once.
