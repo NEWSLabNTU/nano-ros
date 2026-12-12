@@ -593,6 +593,25 @@ version = "0.6.0"
 dependencies = [
  "nros-diagnostic-codes",
  "nros-orchestration-ir",
+ "nros-rt-passes",
+]
+
+[[package]]
+name = "nros-rt-ir"
+version = "0.6.0"
+dependencies = [
+ "nros-diagnostic-codes",
+ "nros-orchestration-ir",
+ "serde",
+]
+
+[[package]]
+name = "nros-rt-passes"
+version = "0.6.0"
+dependencies = [
+ "nros-diagnostic-codes",
+ "nros-orchestration-ir",
+ "nros-rt-ir",
 ]
 
 [[package]]

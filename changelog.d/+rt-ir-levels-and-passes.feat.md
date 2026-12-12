@@ -1,0 +1,1 @@
+The real-time schedule derivation now runs through levels of intermediate representation (timing, dispatch and realized) and a pass manager. Each analysis is a pass on the level whose facts it needs, run in dependency order. The first pass reports the callbacks that run once and are therefore outside the steady-state analysis. Generated schedules and diagnostics are unchanged.

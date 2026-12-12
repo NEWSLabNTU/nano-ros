@@ -20,10 +20,7 @@ use std::collections::BTreeMap;
 pub use nros_diagnostic_codes::{Diag, Level};
 use nros_orchestration_ir::{
     CallbackGroupDecl,
-    callback_record::ReleaseKind,
-    derive::{
-        DerivedSchedule, ImageFacts, derive_sched_tasks_in_plan_with_facts, supervised_nodes,
-    },
+    derive::{DerivedSchedule, ImageFacts},
     priority_plan::PriorityPlan,
     ros_launch_manifest_model::SystemModel,
 };
@@ -126,6 +123,10 @@ pub struct Compilation {
     pub safety: bool,
     /// The derivation's findings, coded and leveled.
     pub diagnostics: Vec<Diagnostic>,
+    /// The levels the schedule was lowered through.
+    pub ir: nros_rt_passes::Ir,
+    /// Each pass's result, by name.
+    pub results: nros_rt_passes::Results,
 }
 
 /// The lints a safety image raises to `deny`: a guarantee it relies on is
@@ -309,9 +310,14 @@ impl Compilation {
     }
 }
 
-/// Code and level the schedule's findings: every degradation, and every
-/// callback left out of the steady-state analysis.
-fn diagnostics_of(schedule: &DerivedSchedule, safety: bool, opts: &Options) -> Vec<Diagnostic> {
+/// Code and level the findings: every degradation of the lowering, then each
+/// validator's and pass's finding in run order.
+fn diagnostics_of(
+    schedule: &DerivedSchedule,
+    findings: &[nros_rt_passes::Finding],
+    safety: bool,
+    opts: &Options,
+) -> Vec<Diagnostic> {
     let deny: &[&str] = if safety { SAFETY_DENY } else { &[] };
     let table: Vec<(&str, Level)> = opts.lints.iter().map(|(n, l)| (n.as_str(), *l)).collect();
     let leveled = |diag: Diag, subject: String, message: String, help| Diagnostic {
@@ -333,15 +339,13 @@ fn diagnostics_of(schedule: &DerivedSchedule, safety: bool, opts: &Options) -> V
             help_for(d.dim),
         ));
     }
-    for r in &schedule.callback_records {
-        if r.release == ReleaseKind::OneShot {
-            out.push(leveled(
-                Diag::RtOutOfAnalysis,
-                r.callback.clone(),
-                "it runs once, so it is out of the steady-state analysis".to_string(),
-                None,
-            ));
-        }
+    for f in findings {
+        out.push(leveled(
+            f.diag,
+            f.subject.clone(),
+            f.message.clone(),
+            f.help,
+        ));
     }
     out
 }
@@ -356,19 +360,29 @@ pub fn compile(inputs: &Inputs<'_>, target: &Target<'_>, opts: &Options) -> Comp
             &projected
         }
     };
-    let schedule = derive_sched_tasks_in_plan_with_facts(
+    let (schedule, ir) = nros_rt_passes::lower(
         inputs.model,
         target.rtos,
         inputs.callback_groups,
         plan,
         inputs.facts,
     );
-    let safety = !supervised_nodes(inputs.model).is_empty();
-    let diagnostics = diagnostics_of(&schedule, safety, opts);
+    // A validator's finding is a bug in the compiler; it is reported in the
+    // same stream, before the passes that read the level.
+    let mut findings = ir.validate();
+    // The registry is fixed at build time and `the_registry_is_well_formed`
+    // orders it, so an order error cannot reach a user's build.
+    let (results, pass_findings) = nros_rt_passes::run(nros_rt_passes::registry(), &ir)
+        .unwrap_or_else(|e| panic!("the real-time passes cannot be ordered: {e}"));
+    findings.extend(pass_findings);
+    let safety = ir.safety;
+    let diagnostics = diagnostics_of(&schedule, &findings, safety, opts);
     Compilation {
         schedule,
         safety,
         diagnostics,
+        ir,
+        results,
     }
 }
 

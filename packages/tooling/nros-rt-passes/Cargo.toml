@@ -1,0 +1,21 @@
+[package]
+name = "nros-rt-passes"
+version.workspace = true
+edition = "2024"
+license = "Apache-2.0"
+description = "The real-time compiler's lowerings and passes: each analysis is a pass on the level whose facts it needs, run in dependency order."
+
+[package.metadata.nros]
+host-only = true
+host-only-reason = "build-time real-time analysis passes, run on the host (CLI and the nros::main! proc macro)"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+nros-diagnostic-codes = { path = "../nros-diagnostic-codes" }
+nros-orchestration-ir = { path = "../../core/nros-orchestration-ir" }
+nros-rt-ir = { path = "../nros-rt-ir" }
+
+[lints]
+workspace = true
