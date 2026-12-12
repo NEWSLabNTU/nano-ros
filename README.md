@@ -97,8 +97,9 @@ the same breakdown for your own image.
 - [The book](https://newslabntu.github.io/nano-ros-book/): install, starters, a ten-chapter Tutorial, guides and
   reference.
 - [How nano-ros differs from ROS 2 and micro-ROS](https://newslabntu.github.io/nano-ros-book/background/differences-from-ros2.html).
-- [Contributing](CONTRIBUTING.md): building from a checkout, tests and the
-  contributor book.
+- [Contributing](CONTRIBUTING.md): building from a checkout, tests, who can
+  do what, and the rules for AI-assisted work. Everyone taking part follows the
+  [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
