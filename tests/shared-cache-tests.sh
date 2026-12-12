@@ -162,15 +162,37 @@ check "the cap takes the newest manifest's entries first" '[ -f "$t/f/n/new2" ] 
 check "a capped pull is not a failure" '! has "$t/err" FAILED'
 sc "$t/f" push
 check "a pulled entry is not pushed back" 'has "$t/err" "nothing new"'
-# A chunk that runs out of the budget: the first chunk is real, every later
-# one hangs. The finished chunk stays and the pull reads PARTIAL.
+# A chunk that runs out of the budget keeps every chunk before it and reads
+# PARTIAL. Two runs, because they prove two things and only one is about time:
+#
+#  1. The COUNT (#6467's class, seen on a 4-core host at load 5). The first
+#     chunk is real; the second ends as a chunk cut by its deadline does,
+#     `timeout`'s 124. The budget is 600 s so nothing here waits on the clock:
+#     with the old 18 s budget, setup past 3 s left under 15 s before chunk 1,
+#     and the pull read "PARTIAL: 0 of 3" with nothing fetched, a correct
+#     answer to a slow host and a red for this case.
+mkdir -p "$t/cut"
+cat >"$t/cut/rsync" <<STUB
+#!/usr/bin/env bash
+case "\$*" in *files-from*)
+    if [ -e "$t/cut/once" ]; then exit 124; fi
+    : >"$t/cut/once" ;;
+esac
+exec $(command -v rsync) "\$@"
+STUB
+chmod +x "$t/cut/rsync"
+printf 'NROS_SHARED_CACHE_REMOTE=%s\nNROS_SHARED_CACHE_PULL_CHUNK=1\nNROS_SHARED_CACHE_PULL_TIMEOUT=600\n' "$t/remote3" \
+    >"$t/cfg/nano-ros/shared-cache.env"
+env -u SCCACHE_DIR PATH="$t/cut:$t/idle:$PATH" XDG_CONFIG_HOME="$t/cfg" \
+    NROS_SHARED_CACHE_DIR="$t/g" NROS_SHARED_CACHE_PORT=4321 NROS_SCCACHE_REAL="$t/sccache" \
+    bash "$here/scripts/build/shared-cache.sh" pull 2>"$t/err"
+check "a pull out of time keeps its finished chunks and reads PARTIAL, not FAILED" 'has "$t/err" "pull PARTIAL: 1 of 3" && [ "$(find "$t/g/n" -type f | wc -l)" -eq 1 ]'
+#  2. The TIMEOUT: the pull's own deadline cuts a chunk that really hangs.
+#     Every chunk hangs, so this asserts only what the clock can prove.
 mkdir -p "$t/slow"
 cat >"$t/slow/rsync" <<STUB
 #!/usr/bin/env bash
-case "\$*" in *files-from*)
-    if [ -e "$t/slow/once" ]; then exec sleep 600; fi
-    : >"$t/slow/once" ;;
-esac
+case "\$*" in *files-from*) exec sleep 600 ;; esac
 exec $(command -v rsync) "\$@"
 STUB
 chmod +x "$t/slow/rsync"
@@ -178,10 +200,9 @@ printf 'NROS_SHARED_CACHE_REMOTE=%s\nNROS_SHARED_CACHE_PULL_CHUNK=1\nNROS_SHARED
     >"$t/cfg/nano-ros/shared-cache.env"
 s0=$(date +%s)
 env -u SCCACHE_DIR PATH="$t/slow:$t/idle:$PATH" XDG_CONFIG_HOME="$t/cfg" \
-    NROS_SHARED_CACHE_DIR="$t/g" NROS_SHARED_CACHE_PORT=4321 NROS_SCCACHE_REAL="$t/sccache" \
+    NROS_SHARED_CACHE_DIR="$t/g2" NROS_SHARED_CACHE_PORT=4321 NROS_SCCACHE_REAL="$t/sccache" \
     bash "$here/scripts/build/shared-cache.sh" pull 2>"$t/err"
 dt=$(( $(date +%s) - s0 ))
-check "a pull out of time keeps its finished chunks and reads PARTIAL, not FAILED" 'has "$t/err" "pull PARTIAL: 1 of 3" && [ "$(find "$t/g/n" -type f | wc -l)" -eq 1 ]'
 # Issue #6383 -- what this guards is "the pull's own timeout cut the hung chunk
 # off", not "the host was fast". A 25 s wall budget over the 18 s timeout left
 # 7 s of slack, which a host at load 30 ate (26 s, red twice, green solo). The

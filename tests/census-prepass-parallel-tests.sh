@@ -100,7 +100,10 @@ expect 5 "2 leaf census(es) FAILED"
 #    reaped from bash's own job table instead, each with its real status, so
 #    the failing ones are still named with theirs. Without that fallback all
 #    60 waits come back empty and the pre-pass gives up after 50.
-out="$(env NROS_BUILD_LOG_DIR=logs FAKE_LEAVES=bad1,ok1,bad2,ok2 NROS_CENSUS_PREPASS_FAKE_EMPTY_WAITS=60 bash "$fake/scripts/build/census-prepass.sh" --only leaves 2>&1)" && rc=0 || rc=$?
+#    Each fake wait returns only after a take really finished (#6491): with a
+#    fixed 0.05 s per wait, a loaded host had not finished either take within
+#    the 50 and the case read "gave up", a red about the host.
+out="$(env NROS_BUILD_LOG_DIR=logs FAKE_LEAVES=bad1,ok1,bad2,ok2 NROS_CENSUS_PREPASS_FAKE_EMPTY_WAITS=60 NROS_CENSUS_PREPASS_FAKE_EMPTY_WAIT_AFTER_EXIT=1 bash "$fake/scripts/build/census-prepass.sh" --only leaves 2>&1)" && rc=0 || rc=$?
 [ "$rc" = 1 ] || { echo "FAIL [6]: exit $rc, want 1 (two failed leaves)"; fail=1; }
 expect 6 "2 leaf census(es) FAILED"
 expect 6 "bad1 (exit 7;"
