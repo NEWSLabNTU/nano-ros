@@ -295,6 +295,15 @@ hands the device to the SocketCAN backend at boot (a Rust entry), or a
 generated constructor does before `main` (a C or C++ entry). A
 second device is opened by its name instead of `NULL`.
 
+From C++, `rclcpp/can.hpp` wraps the same calls: `rclcpp::can::Bus` owns the
+handle and closes it, `open(nullptr, want_fd)` opens the image's device,
+`send` / `send_batch` / `recv` return an `rclcpp::can::Status` that names its
+code, and `Status::no_backend()` is true where the image has no CAN backend.
+Every image links the five calls, so code using `Bus` always links: a Zephyr
+image without `CONFIG_CAN`, like a `"board"` board with no CAN driver, links
+weak defaults whose `open` reports `NROS_PLATFORM_CAN_ENOTSUP`, and an
+application's own strong definitions win over them.
+
 ## The middleware's own file
 
 | Backend | Default file, beside `system.toml` | Same document ROS 2 reads as |

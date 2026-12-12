@@ -2981,6 +2981,38 @@ cpp-runtime:
         "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o \
         "$nros_cpp_lib" -lpthread -ldl -lm
     "$gen/nros-cpp-tests-runtime"/init_multi_session_properties_runtime
+    # issue #6201 — `rclcpp::can::Bus` (rclcpp/can.hpp) over the CAN frame driver,
+    # header-only and C++14, so it needs no nros-cpp archive: once against the
+    # C mock backend (open, the C header's frame check deciding each send, a
+    # batch stopping at its first bad frame, FD reopen, send after close), and
+    # once against the board's weak fail-loud defaults (open reports ENOTSUP,
+    # which `Status::no_backend()` names).
+    echo "  - rclcpp::can::Bus over the CAN frame driver: mock and no-backend (runtime, issue #6201)"
+    test -f packages/api/nros-cpp/tests/compile/can_bus_runtime.cpp || { \
+        echo "ERROR: can_bus_runtime.cpp is MISSING -- this check would pass on absence." >&2; \
+        exit 1; }
+    cc -std=c11 -Wall -Wextra -Wmissing-prototypes -c \
+        -Ipackages/platform/nros-platform-api/include \
+        -o "$gen/nros-cpp-tests-runtime"/can_census_mock.o \
+        packages/drivers/can/nros-can-mock/c/census_mock.c
+    cc -std=c11 -Wall -Wextra -c \
+        -Ipackages/platform/nros-platform-api/include \
+        -o "$gen/nros-cpp-tests-runtime"/can_unsupported.o \
+        packages/boards/nros-board-common/c/nros_board_can_unsupported.c
+    for _variant in mock none; do
+        _obj="$gen/nros-cpp-tests-runtime"/can_census_mock.o
+        _def=""
+        if [ "$_variant" = none ]; then
+            _obj="$gen/nros-cpp-tests-runtime"/can_unsupported.o
+            _def="-DNROS_CAN_TEST_NO_BACKEND"
+        fi
+        "$_cxx" -std=c++14 -fno-exceptions -fno-rtti -Wall -Wextra -Werror $_def \
+            -Ipackages/api/nros-cpp/include \
+            -Ipackages/platform/nros-platform-api/include \
+            -o "$gen/nros-cpp-tests-runtime"/can_bus_runtime_$_variant \
+            packages/api/nros-cpp/tests/compile/can_bus_runtime.cpp "$_obj"
+        "$gen/nros-cpp-tests-runtime"/can_bus_runtime_$_variant
+    done
     echo "cpp-runtime: OK"
 
 # The C++ probes that need their own feature-shape archive (`bridge`,

@@ -362,6 +362,19 @@ if(CONFIG_CAN)
         ${NROS_REPO_DIR}/packages/platform/nros-platform-zephyr/src/can_start.c
         ${NROS_REPO_DIR}/packages/platform/nros-platform-zephyr/src/can.c
     )
+else()
+    # Issue #6201 — an image without CONFIG_CAN still links the five calls: the
+    # board backend's WEAK fail-loud defaults, as on a `"board"`-stack board
+    # (RFC-0132 D3). `open` returns NROS_PLATFORM_CAN_ENOTSUP and prints one
+    # line, so C++'s `rclcpp::can::Bus` (and any C caller) links on every Zephyr
+    # image and reports "no CAN backend" at run time instead of at link. An
+    # application's own STRONG definitions (a UDP tunnel standing in for a
+    # controller) win over these.
+    set(_nros_can_unsupported
+        ${NROS_REPO_DIR}/packages/boards/nros-board-common/c/nros_board_can_unsupported.c)
+    zephyr_library_sources(${_nros_can_unsupported})
+    set_source_files_properties(${_nros_can_unsupported} PROPERTIES
+        COMPILE_DEFINITIONS "NROS_BOARD_CAN_BOARD_NAME=\"${BOARD} (CONFIG_CAN off)\"")
 endif()
 
 # phase-281 W3a — C/C++ multi-sched-task Zephyr entry seam
