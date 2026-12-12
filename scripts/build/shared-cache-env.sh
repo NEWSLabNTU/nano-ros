@@ -40,12 +40,44 @@
 # wrapper calls this per compile.
 # Also sets NROS_SCCACHE_SERVER_TMPDIR, so a per-compile caller reads it
 # without a `$(...)` fork.
+#
+# SHORT, too (#6452, found on 175): sccache's client binds its startup socket
+# at `$TMPDIR/sccacheXXXXXX/sock`, 19 bytes past TMPDIR, and a unix socket path
+# has 107 usable bytes (sun_path). So a TMPDIR over 88 bytes makes every server
+# start fail. Past NROS_SCCACHE_SERVER_TMPDIR_MAX (80, a margin under 88) the
+# dir is a short per-user one instead, `$XDG_RUNTIME_DIR/nros-sccache` when that
+# is set and short, else `/tmp/nros-sccache-<uid>`. A live server's own temp
+# dirs keep it fresh, so an age-based /tmp sweep does not take it.
+NROS_SCCACHE_SERVER_TMPDIR_MAX=80
 nros_sccache_server_tmpdir() {
     local d="${SCCACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/sccache}"
     d="${d%/}.server-tmp"
+    if [ "${#d}" -gt "$NROS_SCCACHE_SERVER_TMPDIR_MAX" ]; then
+        d="${XDG_RUNTIME_DIR:+${XDG_RUNTIME_DIR%/}/nros-sccache}"
+        if [ -z "$d" ] || [ "${#d}" -gt "$NROS_SCCACHE_SERVER_TMPDIR_MAX" ]; then
+            d="/tmp/nros-sccache-$(_nros_uid)"
+        fi
+    fi
     [ -d "$d" ] || mkdir -p "$d" 2>/dev/null || return 1
     NROS_SCCACHE_SERVER_TMPDIR="$d"
     printf '%s\n' "$d"
+}
+
+# The uid WITHOUT `id`: the rustc wrapper may run under a PATH that holds only
+# its own tools (check-rustc-wrapper-staticlib drives it that way), and a
+# missing `id` made the shared-cache port `4400 +  % 1000`, a syntax error, on
+# every host with a config (2026-12-03). bash's UID, else the kernel's own
+# answer read with builtins only, else `id` if there is one, else 0.
+_nros_uid() {
+    local uid="${UID:-}" k v
+    if [ -z "$uid" ] && [ -r /proc/self/status ]; then
+        while read -r k v _; do
+            [ "$k" = "Uid:" ] && { uid="$v"; break; }
+        done < /proc/self/status
+    fi
+    if [ -z "$uid" ] && command -v id >/dev/null 2>&1; then uid="$(id -u)"; fi
+    case "$uid" in ''|*[!0-9]*) uid=0 ;; esac
+    printf '%s\n' "$uid"
 }
 
 # nros_sccache_server_tmpdir_gone <port> -> 0 when an sccache server of this
@@ -86,19 +118,8 @@ nros_shared_cache_env() {
     [ -n "${NROS_SHARED_CACHE_REMOTE:-}" ] || return 0
     local dir="${NROS_SHARED_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/sccache-nano-ros}"
     export SCCACHE_DIR="${dir%/}"
-    # The uid WITHOUT `id`: the rustc wrapper may run under a PATH that holds
-    # only its own tools (check-rustc-wrapper-staticlib drives it that way),
-    # and a missing `id` made the port `4400 +  % 1000`, a syntax error, on
-    # every host with a config (2026-12-03). bash's UID, else the kernel's own
-    # answer read with builtins only, else `id` if there is one.
-    local uid="${UID:-}" k v
-    if [ -z "$uid" ] && [ -r /proc/self/status ]; then
-        while read -r k v _; do
-            [ "$k" = "Uid:" ] && { uid="$v"; break; }
-        done < /proc/self/status
-    fi
-    if [ -z "$uid" ] && command -v id >/dev/null 2>&1; then uid="$(id -u)"; fi
-    case "$uid" in ''|*[!0-9]*) uid=0 ;; esac
+    local uid
+    uid="$(_nros_uid)"
     export SCCACHE_SERVER_PORT="${NROS_SHARED_CACHE_PORT:-$((4400 + uid % 1000))}"
     # The local cap, so a server started OUTSIDE `just` (the pull restarts
     # it) caps where the justfile's does, not at sccache's own 10G default
