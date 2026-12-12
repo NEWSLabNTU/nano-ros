@@ -1728,6 +1728,7 @@ test-doc:
     #!/usr/bin/env bash
     set -uo pipefail
     source scripts/build/cargo.sh
+    # read-a-one-line: `nros_cargo_profile_arg_string` prints one line (`--profile <name>`), split on spaces.
     read -ra cargo_profile_args <<<"$(nros_cargo_profile_arg_string)"
     failed=0
     # phase-361 W3 — `std` explicit: `nros` no longer defaults to it, and the

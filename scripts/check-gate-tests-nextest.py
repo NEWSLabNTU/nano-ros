@@ -43,6 +43,10 @@ KEPT = {
         "a hand-run hardware probe (`just linux test-can-frames IFACE`) "
         "against a real CAN FD interface; no gate or CI lane runs it, and its "
         "verdict is the probe's frame count, not a test result",
+    "scripts/test/doctest-verdict.sh":
+        "doctests (#5468): nextest does not run them, so this runs `cargo test "
+        "--doc` itself, reads its output into a junit and decides it with "
+        "`gate-nextest.sh --verdict`, so the quarantine DOES reach them",
 }
 # #6381: "<file>:<recipe>" (a script: "<file>") -> why it keeps a bare
 # `cargo nextest run`. OWN_RUNNER is the reason for a recipe that is itself a

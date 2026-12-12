@@ -172,6 +172,15 @@ def self_test():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         sys.exit(self_test())
+    # The negative controls on the normal path too (check-gate-selftests): a
+    # reader that silently reads less is the failure this exists to prevent.
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+        st = self_test()
+    if st != 0:
+        print(err.getvalue(), file=sys.stderr, end="")
+        sys.exit(2)
     if len(sys.argv) != 3:
         print("usage: doctest-junit.py <cargo output> <junit out> | --self-test", file=sys.stderr)
         sys.exit(2)
