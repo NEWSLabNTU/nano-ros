@@ -115,6 +115,34 @@ def nros_clear_inherited_git_env(env=None):
     for name in local_env_vars():
         target.pop(name, None)
     nros_bound_git_discovery(target)
+    nros_git_thread_cap(target)
+    return target
+
+
+GIT_THREAD_KEYS = ("pack.threads", "grep.threads", "index.threads")
+
+
+def nros_git_thread_cap(env=None):
+    """Cap git's own threads at the gate's CPU share (#6475).
+
+    The twin of the shell helper of the same name; read its comment for the
+    measurement. A no-op outside a gate lane (`NROS_GATE_CPU_SHARE` unset).
+    Called by `nros_clear_inherited_git_env` AFTER the clear, which drops
+    `GIT_CONFIG_COUNT`, so the cap survives it and nothing inherited does.
+    """
+    target = os.environ if env is None else env
+    share = target.get("NROS_GATE_CPU_SHARE", "")
+    if not share.isdigit() or int(share) == 0:
+        return target
+    count = target.get("GIT_CONFIG_COUNT", "0")
+    n = int(count) if count.isdigit() else 0
+    if any(target.get(f"GIT_CONFIG_KEY_{i}") == "pack.threads" for i in range(n)):
+        return target
+    for key in GIT_THREAD_KEYS:
+        target[f"GIT_CONFIG_KEY_{n}"] = key
+        target[f"GIT_CONFIG_VALUE_{n}"] = share
+        n += 1
+    target["GIT_CONFIG_COUNT"] = str(n)
     return target
 
 
@@ -204,6 +232,39 @@ def _self_test():
             f"(GIT_CEILING_DIRECTORIES={got.get('GIT_CEILING_DIRECTORIES')!r})",
             file=sys.stderr,
         )
+        return 1
+    # #6475: inside a gate lane the clear leaves git's thread settings at the
+    # share, and only those: an inherited entry is gone, a second clear does
+    # not append twice, and outside a lane nothing is added. Both twins.
+    lane = {"NROS_GATE_CPU_SHARE": "2", "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "x.y", "GIT_CONFIG_VALUE_0": "z"}
+    got = nros_clear_inherited_git_env(nros_clear_inherited_git_env(dict(lane)))
+    want = [(k, "2") for k in GIT_THREAD_KEYS]
+    have = [(got.get(f"GIT_CONFIG_KEY_{i}"), got.get(f"GIT_CONFIG_VALUE_{i}"))
+            for i in range(int(got.get("GIT_CONFIG_COUNT", "0")))]
+    if have != want:
+        print(f"git_hook_env self-test FAILED: in a gate lane the clear left the git "
+              f"config entries {have}, not {want} (#6475)", file=sys.stderr)
+        return 1
+    if "GIT_CONFIG_COUNT" in nros_clear_inherited_git_env({"PATH": "/bin"}):
+        print("git_hook_env self-test FAILED: outside a gate lane the clear added git "
+              "config (#6475)", file=sys.stderr)
+        return 1
+    try:
+        sh = subprocess.run(
+            ["bash", "-c", '. "$1"; nros_clear_inherited_git_env; nros_clear_inherited_git_env; '
+             'git config pack.threads; git config grep.threads; echo "$GIT_CONFIG_COUNT"',
+             "_", str(SHELL_TWIN)],
+            capture_output=True, text=True,
+            env={**{k: v for k, v in lane.items()}, "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                 "HOME": os.environ.get("HOME", "/"), "TMPDIR": os.environ.get("TMPDIR", "/tmp")},
+            cwd=os.environ.get("TMPDIR", "/tmp"),
+        ).stdout.split()
+    except OSError:
+        sh = []
+    if sh != ["2", "2", "3"]:
+        print(f"git_hook_env self-test FAILED: the shell twin's cap read back {sh}, "
+              f"not ['2', '2', '3'] (#6475)", file=sys.stderr)
         return 1
     print(
         f"git_hook_env self-test: OK ({len(parsed)} name(s) in the shell twin's "

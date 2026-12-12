@@ -112,6 +112,9 @@ jobs="${NROS_GATE_JOBS:-$(nproc)}"
 _share=$(( $(nproc 2>/dev/null || echo 4) / jobs ))
 [ "$_share" -lt 1 ] && _share=1
 export NROS_GATE_CPU_SHARE="${NROS_GATE_CPU_SHARE:-$_share}"
+# #6475 -- and git's own threads, which ignore the pool, take the same share
+# (scripts/lib/git-hook-env.sh: nros_git_thread_cap).
+nros_git_thread_cap
 export NROS_GATE_JOBS="$jobs" NROS_GATE_LANE="$lane" GIT_OPTIONAL_LOCKS=0
 # Issue 2683 -- this run's own id, so the load sampler counts this lane's
 # processes and not another worktree's lane of the same name.

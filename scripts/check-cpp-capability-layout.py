@@ -449,6 +449,23 @@ def compare(subjects, base, forced, nostd, freestanding):
 # --------------------------------------------------------------------------
 
 
+def declared_weight():
+    """The CPUs this gate declares (`[group('cpu:<n>')]`), read back (#6475).
+
+    Issue 2683: a gate runs exactly the N things it declares, so its arms run
+    that many at a time. If the weight cannot be read, one at a time.
+    """
+    try:
+        out = subprocess.run(
+            [sys.executable, os.path.join(os.path.dirname(os.path.realpath(__file__)), "check", "check-gate-lists.py"),
+             "--weight", "cpp-capability-layout"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        return max(1, int(out))
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return 1
+
+
 def read_all(subjects, include_args, workdir):
     """(base, forced, nostd, freestanding) -- every arm, absences confirmed alone.
 
@@ -461,7 +478,7 @@ def read_all(subjects, include_args, workdir):
     arms.append(("nostd", HOSTED_NO_STD_FLAGS))
     arms.append(("freestanding", FREESTANDING_FLAGS))
 
-    with futures.ThreadPoolExecutor(max_workers=len(arms)) as pool:
+    with futures.ThreadPoolExecutor(max_workers=min(len(arms), declared_weight())) as pool:
         got = dict(
             zip(
                 [name for name, _ in arms],

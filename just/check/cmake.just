@@ -408,7 +408,12 @@ c-subscription-bound-supplied:
 # `clang` for the AST, which that image installs for `check-api-parity` already
 # and which is cheaper here (9.4 s against 28.6 s). In the -P80 fan-out it
 # falls outside the ten slowest gates, so it does not become the lane's floor.
+# #6475 -- it runs as many arms at once as its weight, which it reads back
+# (`check-gate-lists.py --weight`, issue 2683): it ran all ten under weight 1,
+# 8 `cc1plus` on a 4-token push lane. Measured on 118 (20 CPUs, idle): 24 s at
+# one arm at a time, 16 s at 2, 13 s at 4, 10 s at all ten. 2 is the knee.
 [private]
+[group('cpu:2')]
 cpp-capability-layout:
     @python3 scripts/check-cpp-capability-layout.py
 
