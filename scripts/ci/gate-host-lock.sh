@@ -54,7 +54,9 @@
 #     would become the bypass. The limits are NOT user knobs. The tests shorten
 #     them through `_NROS_GATE_LOCK_TEST_*` variables (WALL_S, WAIT_S, HANG_S,
 #     TICK_S, REPORT_S, NPROC, HOUSEKEEPING_S), and none of them can make a gate run unlocked: a
-#     zero wait is an immediate refusal.
+#     zero wait is an immediate refusal. TRACE (#6467) only records: one
+#     `<log size> <cpu ticks> <idle s>` line per hang-detector sample, so the
+#     tests check the detector's decisions against what it observed.
 set -uo pipefail
 
 ncpu="${_NROS_GATE_LOCK_TEST_NPROC:-$(nproc)}"
@@ -168,6 +170,8 @@ if [ "${1:-}" = "--held" ]; then
             idle=$((idle + tick_s))
         fi
         last_size="$size" last_ticks="$ticks"
+        [ -n "${_NROS_GATE_LOCK_TEST_TRACE:-}" ] \
+            && echo "$size $ticks $idle" >>"$_NROS_GATE_LOCK_TEST_TRACE"
         if [ "$idle" -ge "$hang_s" ]; then
             hung=1
             kill_tree TERM "$gate_pid"
