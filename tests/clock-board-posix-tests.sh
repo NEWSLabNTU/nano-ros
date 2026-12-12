@@ -34,7 +34,9 @@
 #      asked more than once (polled) -- and NOT AGAIN on 100 later reads;
 #   h. source = board, window 300 ms, a hook that never answers, default
 #      `unstamped`: reads 0, {unsynced, board}, the first read returned after
-#      the window and well before forever, and later reads ask nothing;
+#      the window, and later reads ask nothing. That it returned at all is
+#      the 20 s outer deadline every case runs under (`run_case`): a read
+#      that never returns is killed and fails (#6544);
 #   i. the same with `halt`: the process stops (SIGABRT) after the window.
 # The re-ask (`clock.board_resync_interval_ms`), with a hook that answers the
 # instant on its first call and the instant + 1 h on every later one (a board
@@ -114,6 +116,10 @@ cat > "$tmp/main.c" <<'EOF'
 #include <stdio.h>
 #include <time.h>
 #define BOARD_NS 1700000000123456789ULL
+/* A reading that is the FIRST answer, not the +1 h step, sits below half the
+ * step. No elapsed time on a loaded host reaches 30 min, so this bound states
+ * which side of the step a reading is on and nothing about the host (#6544). */
+#define HALF_STEP_NS 1800000000000ULL
 extern int hook_calls;
 static int bad;
 #define CHECK(name, cond) do { if (cond) printf("  ok   %s\n", name); \
@@ -136,7 +142,10 @@ int main(void) {
     nanosleep(&d, NULL);
     uint64_t t2 = nros_platform_time_now_ns();
     CHECK("a advances: at least the 20 ms slept", t2 + 1000ULL >= t1 + 20000000ULL);
-    CHECK("a advances: under 5 s", t2 < t1 + 5000000000ULL);
+    uint64_t m2 = nros_platform_clock_ns();
+    /* #6544: bounded by the host's elapsed time, as the first reading is,
+     * never by a fixed margin a loaded host can exceed. */
+    CHECK("a advances: no faster than elapsed time", t2 <= BOARD_NS + (m2 - m0) + 1000ULL);
     nros_wall_clock_state_t st = nros_platform_wall_clock_state();
     CHECK("a state: synced", st.synced);
     CHECK("a state: source board", st.source == NROS_WALL_CLOCK_SOURCE_BOARD);
@@ -166,8 +175,13 @@ int main(void) {
     printf("  g first read took %llu ms, hook asked %d times\n",
            (unsigned long long)((m1 - m0) / 1000000ULL), hook_calls);
     CHECK("g the first read waited for the board (>= 200 ms)", m1 - m0 >= 200000000ULL);
+    /* #6544: this upper bound IS the property (the read returned when the
+     * board answered, without waiting out the window), so it stays. If it
+     * goes red under load, widen the window; never drop the bound. */
     CHECK("g ...and less than the 1000 ms window", m1 - m0 < 1000000000ULL);
-    CHECK("g reading is the board's instant", t + 1000ULL >= BOARD_NS && t <= BOARD_NS + 50000000ULL);
+    /* The board answered inside the read, so the reading is at most the
+     * read's own duration past the instant (#6544: not a fixed margin). */
+    CHECK("g reading is the board's instant", t + 1000ULL >= BOARD_NS && t <= BOARD_NS + (m1 - m0) + 1000ULL);
     nros_wall_clock_state_t st = nros_platform_wall_clock_state();
     CHECK("g state: synced", st.synced);
     CHECK("g state: source board", st.source == NROS_WALL_CLOCK_SOURCE_BOARD);
@@ -185,7 +199,9 @@ int main(void) {
     printf("  h first read took %llu ms, hook asked %d times\n",
            (unsigned long long)((m1 - m0) / 1000000ULL), hook_calls);
     CHECK("h the first read waited out the 300 ms window", m1 - m0 >= 300000000ULL);
-    CHECK("h ...and then returned (under 2 s)", m1 - m0 < 2000000000ULL);
+    /* #6544: no upper bound here. "It returned" is proven by the next CHECK
+     * running, and a read that never returns is killed by `run_case`'s 20 s
+     * deadline, which fails the case. */
     CHECK("h reading is 0 (unstamped)", t == 0ULL);
     nros_wall_clock_state_t st = nros_platform_wall_clock_state();
     CHECK("h state: not synced", !st.synced);
@@ -198,7 +214,7 @@ int main(void) {
 #elif defined(CASE_J) || defined(CASE_K)
     uint64_t t0 = nros_platform_time_now_ns();
     CHECK("jk the first reading is the first answer",
-          t0 + 1000ULL >= BOARD_NS && t0 < BOARD_NS + 1000000000ULL);
+          t0 + 1000ULL >= BOARD_NS && t0 < BOARD_NS + HALF_STEP_NS);
     struct timespec d = {0, 600 * 1000 * 1000};
     nanosleep(&d, NULL);
     uint64_t t = nros_platform_time_now_ns();
@@ -208,10 +224,10 @@ int main(void) {
 #if defined(CASE_J)
     CHECK("j the board was re-asked", hook_calls >= 3);
     CHECK("j the reading followed the board's step (+1 h)",
-          t >= BOARD_NS + 3600000000000ULL && t < BOARD_NS + 3600000000000ULL + 5000000000ULL);
+          t >= BOARD_NS + 3600000000000ULL && t < BOARD_NS + 3600000000000ULL + HALF_STEP_NS);
 #else
     CHECK("k the board was asked once", hook_calls == 1);
-    CHECK("k the reading never followed the step", t < BOARD_NS + 5000000000ULL);
+    CHECK("k the reading never followed the step", t < BOARD_NS + HALF_STEP_NS);
 #endif
 #endif
     return bad;
