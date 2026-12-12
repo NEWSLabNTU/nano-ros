@@ -481,6 +481,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Its own step, named `Provision: ...`, so lane-triage classifies a pull
+      # that fails (registry, network, disk) as no-verdict, infrastructure,
+      # and only the step below as a verdict about the corpus.
+      - name: "Provision: pull the pinned ROS image"
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          ref="$(python3 -c 'import tomllib; print(tomllib.load(open("docs/reference/editions/jazzy/pins.toml", "rb"))["image"]["ref"])')"
+          docker pull "$ref"
+
       - name: gen-interface-corpus.py --edition jazzy --check
         run: python3 scripts/gen-interface-corpus.py --edition jazzy --check
 
