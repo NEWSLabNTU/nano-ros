@@ -77,6 +77,13 @@ pub struct DerivedSchedule {
     /// on one that supervises a deadline it is refused before this runs
     /// ([`crate::callback_record::check_model`]).
     pub callback_records: Vec<crate::callback_record::CallbackRecord>,
+    /// The timing records the schedule was derived from, every callback
+    /// included, with the execution times this derivation read. The timing
+    /// level of the real-time compiler is built from these, so an analysis
+    /// sees the same C the ranks and budgets were computed with.
+    // #6328: one source for TIR's M1; a second `s1` call could read another
+    // WCET profile than the derivation did.
+    pub m1: crate::callback_record::M1,
     /// u(κ) of every callback of S1's M1, in callback id order
     /// (S4): `callback_records` and the `once` / `aperiodic` callbacks it
     /// leaves out, which are background unless a ranked path runs on them.
@@ -594,6 +601,7 @@ fn derive_sched_tasks_with_caps(
             degradations: unanalysable,
             refusals,
             callback_records,
+            m1,
             callback_ranks,
             budget_requests,
             ..Default::default()
@@ -684,6 +692,7 @@ fn derive_sched_tasks_with_caps(
         above_transport,
         supervisor_priority,
         callback_records,
+        m1: m1.clone(),
         callback_ranks,
         budget_requests,
         ..Default::default()
