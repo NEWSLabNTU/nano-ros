@@ -23,9 +23,9 @@
 //!
 //! The kernel's overheads are decomposed, one key per mechanism, because one
 //! number per release cannot be checked against a measurement and hides which
-//! mechanism costs what. [`TimingProfile::overheads`] hands them to the
-//! response-time analysis, which charges each where it occurs
-//! ([`crate::rta`]). Every key is in microseconds:
+//! mechanism costs what. [`crate::timing_profile::TimingProfile::overheads`]
+//! hands them to the response-time analysis, which charges each where it
+//! occurs ([`crate::rta`]). Every key is in microseconds:
 //!
 //! | Key | The cost of | Charged |
 //! | --- | --- | --- |
