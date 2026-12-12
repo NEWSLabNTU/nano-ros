@@ -24509,6 +24509,64 @@ mod declared_inventory_enforcement {
         }
     }
 
+    /// #6551 -- a node the inventory does not name passes, and SAYS so: a
+    /// declared node renamed at run time would otherwise escape in silence. A
+    /// node the inventory names logs no such line.
+    #[test]
+    fn a_node_the_inventory_does_not_name_is_logged_as_not_held() {
+        let _sinks = log_sinks_lock();
+        static CAPTURED: std::sync::Mutex<alloc::vec::Vec<alloc::string::String>> =
+            std::sync::Mutex::new(alloc::vec::Vec::new());
+        fn capture(record: &nros_log::Record<'_>) {
+            CAPTURED
+                .lock()
+                .unwrap()
+                .push(alloc::string::ToString::to_string(record.message));
+        }
+        static SINK: crate::test_log_capture::CaptureSink =
+            crate::test_log_capture::CaptureSink::new(capture);
+        static SINKS: &[&dyn nros_log::LogSink] = &[&SINK];
+        nros_log::init(SINKS);
+
+        static T: [InventoryEntry; 1] = [row(
+            "/app",
+            Publisher,
+            "/chatter",
+            Created::Deferred,
+            8,
+            None,
+        )];
+        let _inv = inject_for_test(&T);
+        let mut executor = executor_with_clock(MockSession::new());
+        let mut declared = executor.create_node("app").expect("node");
+        declared
+            .create_publisher::<TestMsg>("/chatter")
+            .expect("declared");
+        let renamed_line =
+            |m: &str| m.contains("`renamed`") && m.contains("not in the declared inventory");
+        let exec = core::cell::RefCell::new(&mut executor);
+        let delivered = emit_until_delivered(
+            || {
+                let mut e = exec.borrow_mut();
+                // A retry (a held line was lost) may find the node already
+                // made; the registration is what logs.
+                if let Ok(mut node) = e.create_node("renamed") {
+                    node.create_publisher::<TestMsg>("/chatter")
+                        .expect("a node nobody declared is not held");
+                }
+            },
+            || CAPTURED.lock().unwrap().iter().any(|m| renamed_line(m)),
+        );
+        let records = CAPTURED.lock().unwrap().clone();
+        assert!(delivered, "the not-held line reached no sink: {records:?}");
+        assert!(
+            !records
+                .iter()
+                .any(|m| m.contains("`app`") && m.contains("not in the declared inventory")),
+            "a declared node is held, and says nothing of the kind: {records:?}"
+        );
+    }
+
     #[cfg(feature = "rosout")]
     #[test]
     fn a_runtime_created_endpoint_needs_no_row() {
