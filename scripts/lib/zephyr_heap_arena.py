@@ -34,18 +34,29 @@ class Section:
     flags: int
 
 
-def arena_start(symbols: dict[str, int], sram_base: int, sram_end: int) -> int:
-    """The arena's first byte before alignment, as the boot code computes it."""
+def arena_start(symbols: dict[str, int], sram_base: int, sram_end: int,
+                addr_bits: int = 64) -> int:
+    """The arena's first byte before alignment, as the boot code computes it.
+
+    The boot code adds `__rom_region_start + _flash_used` in `uintptr_t`, so
+    the sum WRAPS at the address width (`addr_bits`, the ELF's class). It
+    matters: on fvp_baser_aemv8r the image runs from SRAM at 0 while
+    `__rom_region_start` is the flash base 0x88000000, so the linker's
+    `_flash_used` (the load end minus that base) is negative and stored as
+    0xffffffff785ed804, and only the wrapped sum is the real load end
+    (#6484)."""
     end = symbols["_end"]
-    load_end = symbols.get("__rom_region_start", 0) + symbols.get("_flash_used", 0)
+    load_end = (symbols.get("__rom_region_start", 0) + symbols.get("_flash_used", 0)) & (
+        (1 << addr_bits) - 1)
     if sram_base < load_end <= sram_end and load_end > end:
         return load_end
     return end
 
 
-def arena_span(symbols: dict[str, int], sram_base: int, sram_end: int) -> tuple[int, int]:
+def arena_span(symbols: dict[str, int], sram_base: int, sram_end: int,
+               addr_bits: int = 64) -> tuple[int, int]:
     """`(base, length)` the boot code hands the arena: aligned as it aligns."""
-    start = arena_start(symbols, sram_base, sram_end)
+    start = arena_start(symbols, sram_base, sram_end, addr_bits)
     base = -(-start // REGION_ALIGN) * REGION_ALIGN
     if base >= sram_end:
         return base, 0
@@ -53,9 +64,9 @@ def arena_span(symbols: dict[str, int], sram_base: int, sram_end: int) -> tuple[
 
 
 def overlapping(sections: list[Section], symbols: dict[str, int], sram_base: int,
-                sram_end: int) -> list[Section]:
+                sram_end: int, addr_bits: int = 64) -> list[Section]:
     """Every allocated SRAM section the arena would hand out."""
-    start = arena_start(symbols, sram_base, sram_end)
+    start = arena_start(symbols, sram_base, sram_end, addr_bits)
     return [s for s in sections
             if s.flags & SHF_ALLOC and s.size
             and s.addr + s.size > start and s.addr < sram_end]
@@ -66,6 +77,7 @@ class ElfFacts:
     sections: list[Section]
     symbols: dict[str, int]
     floor: int | None  # the image's stated floor, or None when it carries none
+    addr_bits: int = 64  # the ELF's class: the width `uintptr_t` sums wrap at
 
 
 def read_elf(path: str) -> ElfFacts:
@@ -115,7 +127,7 @@ def read_elf(path: str) -> ElfFacts:
                 off = sec[4] + value - sec[3]
                 floor = int.from_bytes(data[off:off + size],
                                        "little" if end == "<" else "big")
-    return ElfFacts(sections, symbols, floor)
+    return ElfFacts(sections, symbols, floor, 64 if is64 else 32)
 
 
 # #5701 -- the global `operator new` (ILP32 and LP64 manglings) and the marker
