@@ -282,8 +282,8 @@ fn node_facts(input: &MapperInput) -> BTreeMap<&str, NodeFacts> {
         // for a model-built input; it keeps the hand-built ones meaning what
         // they meant.
         //
-        // `/ 1000.0` round-trips exactly: the consumer below converts back with
-        // `(d * 1000.0).round()`, so integer microseconds come back unchanged.
+        // `/ 1000.0` round-trips: the consumer below converts back with
+        // `us_down`, which leaves a whole µs where it was.
         let deadline_ms = node
             .deadline_us
             .map(|us| us as f64 / 1000.0)
@@ -329,7 +329,8 @@ pub fn node_periods_us(input: &MapperInput) -> BTreeMap<String, u64> {
         .into_iter()
         .filter_map(|(name, f)| {
             f.period_ms
-                .map(|ms| (name.to_string(), (ms * 1000.0).round().max(0.0) as u64))
+                // #6559 -- a period is a lower bound: never rounded up.
+                .map(|ms| (name.to_string(), crate::callback_record::us_down(ms)))
         })
         .collect()
 }
@@ -480,7 +481,7 @@ pub fn realize_rtos_ranked(
         };
         let period_us = f
             .and_then(|f| f.period_ms)
-            .map(|ms| (ms * 1000.0).round().max(0.0) as u64);
+            .map(crate::callback_record::us_down);
         let deadline_ms = f.and_then(|f| f.deadline_ms);
         let budget_ms = f.and_then(|f| f.budget_ms);
 
@@ -489,7 +490,8 @@ pub fn realize_rtos_ranked(
         let (deadline_us, deadline_real, mut sched_class) = match deadline_ms {
             None => (None, DimRealization::NotRequested, "fifo"),
             Some(d) => {
-                let us = (d * 1000.0).round().max(0.0) as u64;
+                // #6559 -- a realized deadline never later than the stated one.
+                let us = crate::callback_record::us_down(d);
                 if caps.edf {
                     (Some(us), DimRealization::Native, "edf")
                 } else {
@@ -511,7 +513,9 @@ pub fn realize_rtos_ranked(
         let (budget_us, budget_real) = match budget_ms {
             None => (None, DimRealization::NotRequested),
             Some(b) => {
-                let us = (b * 1000.0).round().max(0.0) as u64;
+                // The nearest µs, as the analysis takes it: no direction is
+                // safe for both sides of a reservation.
+                let us = crate::callback_record::us_nearest(b);
                 if caps.reservation {
                     sched_class = "sporadic";
                     (Some(us), DimRealization::Native)
@@ -767,6 +771,22 @@ mod tests {
         );
         // 50 Hz → 20 ms period.
         assert_eq!(hi.period_us, Some(20_000));
+    }
+
+    // #6559: a realized period and deadline are lower bounds, so a fraction
+    // of a µs rounds down: a 6 Hz timer is 166666 µs (not 166667), and a
+    // 10.0007 ms deadline is 10000 µs (not 10001).
+    #[test]
+    fn a_realized_period_and_deadline_never_round_up() {
+        let mut input = input_two();
+        input.nodes[0].paths = vec![timer_path("p", 6.0, Some(10.0007), None)];
+        let ranked = chain_aware_rank(&input);
+        let edf = caps(true, false, false);
+        let plan = realize_rtos(&ranked, &input, &edf, &plan_for(&edf));
+        let hi = plan.nodes.iter().find(|n| n.name == "/hi").unwrap();
+        assert_eq!(hi.period_us, Some(166_666));
+        assert_eq!(hi.deadline_us, Some(10_000));
+        assert_eq!(node_periods_us(&input).get("/hi"), Some(&166_666));
     }
 
     #[test]
