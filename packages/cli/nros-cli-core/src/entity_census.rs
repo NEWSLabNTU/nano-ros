@@ -24,7 +24,8 @@
 //!
 //! * the census records the topic AS THE CODE PASSED IT, plus the node's
 //!   namespace -- so `/api/operation_mode/state`, resolved here from the
-//!   written name and the node's namespace exactly as the runtime resolves it;
+//!   written name, the node's namespace and the node's launch remaps exactly
+//!   as the runtime resolves it ([`NodeRemaps`]);
 //! * the contract names a per-node ENDPOINT ALIAS (`operation_mode_state`) and
 //!   wires it to a topic in the `topics:` table
 //!   (`sub: [mrm_handler/operation_mode_state]`).
@@ -399,6 +400,53 @@ pub struct Inputs<'a> {
     pub strict: bool,
     /// Timer rates the parsed contract cannot state on its own.
     pub timers: &'a DeclaredTimers,
+    /// Each node's launch remap rules, applied when a written name is resolved.
+    pub remaps: &'a NodeRemaps,
+}
+
+// GitHub #6507.
+/// Each node's launch remap rules (`<remap from= to=/>`), from the resolved model.
+///
+/// The census records the name the code WROTE, and the contract names the
+/// topic the endpoint lands on after the launch's remaps. The runtime turns the
+/// first into the second with `nros_core::names::resolve_name` (expand the
+/// written name and each rule's `from`/`to` against the node, first matching
+/// rule wins), and the check resolves through that same function, so the census
+/// keeps one spelling and the remap semantics have one home.
+///
+/// The rules come from ONE source: the model's per-node `remaps`, keyed by the
+/// node's fully qualified name. A launch `<remap>` already belongs to the node
+/// it sits under, so a rule here can never hit a sibling node.
+#[derive(Debug, Clone, Default)]
+pub struct NodeRemaps {
+    by_node: BTreeMap<String, Vec<(String, String)>>,
+}
+
+impl NodeRemaps {
+    /// Add every node's remap rules from the resolved model, in launch order.
+    pub fn add_model(&mut self, model: &ros_launch_manifest_model::SystemModel) {
+        for (fqn, node) in &model.structure.nodes {
+            if node.remaps.is_empty() {
+                continue;
+            }
+            self.insert(
+                fqn,
+                node.remaps.iter().map(|r| (r.from.clone(), r.to.clone())),
+            );
+        }
+    }
+
+    /// Add rules for the node whose fully qualified name is `fqn`.
+    pub fn insert(&mut self, fqn: &str, rules: impl IntoIterator<Item = (String, String)>) {
+        self.by_node
+            .entry(fqn.to_string())
+            .or_default()
+            .extend(rules);
+    }
+
+    fn rules(&self, fqn: &str) -> &[(String, String)] {
+        self.by_node.get(fqn).map(Vec::as_slice).unwrap_or(&[])
+    }
 }
 
 // Issue 3094.
@@ -498,21 +546,49 @@ fn recorder_doc(census: &Value) -> &Value {
     census.get("census").unwrap_or(census)
 }
 
+/// The written name as source text: the recorder files a private name without
+/// its `~` and states the spelling beside it.
+fn source_text(written: &str, kind: &str) -> String {
+    match kind {
+        "private" if written.is_empty() => "~".to_string(),
+        "private" => format!("~/{written}"),
+        "absolute" if !written.starts_with('/') => format!("/{written}"),
+        _ => written.to_string(),
+    }
+}
+
 /// Resolve a written name the way the runtime does: an absolute name is
 /// itself, a relative one hangs under the node's namespace, a private one
-/// under the node's own fully qualified name.
+/// under the node's own fully qualified name -- and then the node's launch
+/// remaps, first matching rule wins (`nros_core::names::resolve_name`, the
+/// runtime's own function).
 ///
-/// Remappings are NOT applied, and cannot be: the census records what the code
-/// passed and the model does not say which endpoint a remap hit. That is the
-/// same refusal [`crate::contract_join`] makes for the same reason, and it is
-/// recorded in the phase doc's Limits rather than guessed at here.
-fn resolve(written: &str, kind: &str, namespace: &str, node_fqn: &str) -> String {
-    match kind {
-        "absolute" => written.to_string(),
-        "private" => format!("{node_fqn}/{written}"),
-        _ if namespace == "/" => format!("/{written}"),
-        _ => format!("{namespace}/{written}"),
+/// Returns the resolved name and whether a rule renamed it.
+fn resolve(
+    source: &str,
+    namespace: &str,
+    node_name: &str,
+    rules: &[(String, String)],
+) -> (String, bool) {
+    let pairs = || rules.iter().map(|(f, t)| (f.as_str(), t.as_str()));
+    let expanded = nros_core::names::expand_name(source, node_name, namespace);
+    let resolved = nros_core::names::resolve_name(source, node_name, namespace, pairs());
+    match (expanded, resolved) {
+        (Ok(e), Ok(r)) => {
+            let renamed = e != r;
+            (r.to_string(), renamed)
+        }
+        // Over-long or empty: no runtime could register it either, and the
+        // contract cannot name it. Keep the text so the row still prints.
+        _ => (source.to_string(), false),
     }
+}
+
+/// Whether `rule` renames `source` on its own -- the same function asked with
+/// one rule, so "matched" means exactly what it means at runtime.
+fn rule_matches(source: &str, namespace: &str, node_name: &str, rule: &(String, String)) -> bool {
+    let (_, renamed) = resolve(source, namespace, node_name, std::slice::from_ref(rule));
+    renamed
 }
 
 fn source_name(entity: &Value, field: &str) -> Option<(String, String)> {
@@ -555,7 +631,7 @@ fn qos_word(entity: &Value, field: &str) -> Option<String> {
     (word != "system_default" && word != "unknown").then(|| word.to_string())
 }
 
-fn read_census(census: &Value) -> Vec<ObservedNode> {
+fn read_census(census: &Value, remaps: &NodeRemaps, notes: &mut Vec<String>) -> Vec<ObservedNode> {
     let doc = recorder_doc(census);
     let Some(nodes) = doc.get("nodes").and_then(Value::as_array) else {
         return Vec::new();
@@ -581,6 +657,11 @@ fn read_census(census: &Value) -> Vec<ObservedNode> {
             format!("{namespace}/{key}")
         };
 
+        let rules = remaps.rules(&node_fqn);
+        let mut rule_hit = vec![false; rules.len()];
+        // (kind, resolved) -> the written sources that resolved to it, and
+        // whether a rule did the renaming.
+        let mut landed: BTreeMap<(Kind, String), (BTreeSet<String>, bool)> = BTreeMap::new();
         let mut endpoints = Vec::new();
         for (field, kind, name_field) in [
             ("subscribers", Kind::Sub, "unresolved_topic"),
@@ -601,9 +682,19 @@ fn read_census(census: &Value) -> Vec<ObservedNode> {
                 if is_infra_interface(&type_name) {
                     continue;
                 }
+                let source = source_text(&written, &spelling);
+                let (name, renamed) = resolve(&source, &namespace, &key, rules);
+                for (i, rule) in rules.iter().enumerate() {
+                    if !rule_hit[i] && rule_matches(&source, &namespace, &key, rule) {
+                        rule_hit[i] = true;
+                    }
+                }
+                let entry = landed.entry((kind, name.clone())).or_default();
+                entry.0.insert(source);
+                entry.1 |= renamed;
                 endpoints.push(Observed {
                     kind,
-                    name: resolve(&written, &spelling, &namespace, &node_fqn),
+                    name,
                     type_name,
                     depth: row
                         .get("qos")
@@ -614,6 +705,27 @@ fn read_census(census: &Value) -> Vec<ObservedNode> {
                     durability: qos_word(row, "durability"),
                     history: qos_word(row, "history"),
                 });
+            }
+        }
+
+        for ((kind, name), (sources, renamed)) in &landed {
+            if *renamed && sources.len() > 1 {
+                let sources: Vec<&str> = sources.iter().map(String::as_str).collect();
+                notes.push(format!(
+                    "{key}: the launch remaps land {} written names on one {} `{name}` ({}); \
+                     each is checked as its own row",
+                    sources.len(),
+                    kind.noun(),
+                    sources.join(", ")
+                ));
+            }
+        }
+        for (rule, hit) in rules.iter().zip(&rule_hit) {
+            if !hit {
+                notes.push(format!(
+                    "{key}: launch remap `{}` -> `{}` renamed nothing the census saw",
+                    rule.0, rule.1
+                ));
             }
         }
 
@@ -1130,11 +1242,11 @@ fn unresolved_rate(node: &str, path: &str, observed_ms: Option<u64>, contract_pa
 
 /// Compare the three documents and emit one verdict per `(node, kind, name)`.
 pub fn check(inputs: Inputs<'_>) -> Report {
-    let observed = read_census(inputs.census);
+    let mut notes: Vec<String> = Vec::new();
+    let observed = read_census(inputs.census, inputs.remaps, &mut notes);
     let declared = read_contract(inputs.contract);
     let contract_path = inputs.contract_path.clone();
     let mut rows: Vec<Row> = Vec::new();
-    let mut notes: Vec<String> = Vec::new();
 
     let censused: BTreeSet<&str> = observed.iter().map(|n| n.key.as_str()).collect();
 
@@ -2319,6 +2431,7 @@ services:
             waivers,
             strict: false,
             timers: &DeclaredTimers::default(),
+            remaps: &NodeRemaps::default(),
         })
     }
 
@@ -2379,6 +2492,306 @@ topics:
                 manifest(second),
             ),
         ]
+    }
+
+    // GitHub #6507 -- the census records the WRITTEN name; the launch remaps
+    // turn it into the name the contract states.
+
+    fn run_with_remaps(census: &Value, contract: &Manifest, remaps: &NodeRemaps) -> Report {
+        check(Inputs {
+            census,
+            contract,
+            contract_path: CONTRACT_PATH.to_string(),
+            inventory: None,
+            waivers: &no_waivers(),
+            strict: false,
+            timers: &DeclaredTimers::default(),
+            remaps,
+        })
+    }
+
+    /// A census row as the C/C++ recorder writes it since #6246: the written
+    /// spelling and its kind.
+    fn written(name_field: &str, value: &str, kind: &str, ty: &str) -> Value {
+        let mut row = endpoint(name_field, value, ty, 10);
+        row[name_field] = json!({ "value": value, "kind": kind });
+        row
+    }
+
+    fn remaps(rows: &[(&str, &str, &str)]) -> NodeRemaps {
+        let mut out = NodeRemaps::default();
+        for (fqn, from, to) in rows {
+            out.insert(fqn, [(from.to_string(), to.to_string())]);
+        }
+        out
+    }
+
+    fn untimed(name: &str) -> Value {
+        let mut n = node(name, 0);
+        n["timers"] = json!([]);
+        n
+    }
+
+    const READING: &str = "tutorial_msgs/msg/Reading";
+
+    /// The book's tutorial: `<remap from="/reading" to="/sensor/reading"/>`
+    /// on both nodes, and a contract that names the remapped topic.
+    const SENSOR_CONTRACT: &str = r#"
+version: 1
+nodes:
+  sensor_node:
+    pub:
+      reading: {}
+  monitor_node:
+    sub:
+      reading: {}
+topics:
+  /sensor/reading:
+    type: tutorial_msgs/msg/Reading
+    pub: [sensor_node/reading]
+    sub: [monitor_node/reading]
+"#;
+
+    fn sensor_census() -> Value {
+        let mut sensor = untimed("sensor_node");
+        push(
+            &mut sensor,
+            "publishers",
+            written("unresolved_topic", "/reading", "absolute", READING),
+        );
+        let mut monitor = untimed("monitor_node");
+        push(
+            &mut monitor,
+            "subscribers",
+            written("unresolved_topic", "/reading", "absolute", READING),
+        );
+        json!({ "census": { "nodes": [sensor, monitor], "parameters": [] } })
+    }
+
+    #[test]
+    fn a_launch_remap_resolves_the_written_name_to_the_contracts_topic() {
+        let contract = manifest(SENSOR_CONTRACT);
+        let census = sensor_census();
+        let rules = remaps(&[
+            ("/sensor_node", "/reading", "/sensor/reading"),
+            ("/monitor_node", "/reading", "/sensor/reading"),
+        ]);
+        let report = run_with_remaps(&census, &contract, &rules);
+        assert_eq!(report.errors(), 0, "{}", report.render());
+        assert_eq!(report.warnings(), 0, "{}", report.render());
+        assert_eq!(
+            report.of(Verdict::Confirmed).count(),
+            2,
+            "{}",
+            report.render()
+        );
+        assert!(report.notes.is_empty(), "{:?}", report.notes);
+
+        // The remap step is what makes it pass: without the rules the same
+        // census is the four errors the tutorial hit.
+        let without = run_with_remaps(&census, &contract, &NodeRemaps::default());
+        assert_eq!(
+            without.of(Verdict::MissingInContract).count(),
+            2,
+            "{}",
+            without.render()
+        );
+        assert_eq!(
+            without.of(Verdict::Phantom).count(),
+            2,
+            "{}",
+            without.render()
+        );
+    }
+
+    #[test]
+    fn a_relative_rule_resolves_under_a_namespaced_node() {
+        let contract = manifest(
+            r#"
+version: 1
+nodes:
+  talker:
+    pub:
+      out: {}
+topics:
+  /robot/out:
+    type: std_msgs/msg/String
+    pub: [talker/out]
+"#,
+        );
+        let mut talker = untimed("talker");
+        talker["namespace"] = json!("/robot");
+        push(
+            &mut talker,
+            "publishers",
+            written(
+                "unresolved_topic",
+                "chatter",
+                "relative",
+                "std_msgs/msg/String",
+            ),
+        );
+        let census = json!({ "census": { "nodes": [talker], "parameters": [] } });
+        // Both sides of the rule are relative: `chatter` and `out` expand under `/robot`.
+        let rules = remaps(&[("/robot/talker", "chatter", "out")]);
+        let report = run_with_remaps(&census, &contract, &rules);
+        assert_eq!(report.errors(), 0, "{}", report.render());
+        assert_eq!(
+            report.of(Verdict::Confirmed).count(),
+            1,
+            "{}",
+            report.render()
+        );
+    }
+
+    #[test]
+    fn a_private_rule_resolves_against_the_node_fqn() {
+        let contract = manifest(
+            r#"
+version: 1
+nodes:
+  talker:
+    pub:
+      x: {}
+topics:
+  /wire:
+    type: std_msgs/msg/String
+    pub: [talker/x]
+"#,
+        );
+        let mut talker = untimed("talker");
+        push(
+            &mut talker,
+            "publishers",
+            written("unresolved_topic", "x", "private", "std_msgs/msg/String"),
+        );
+        let census = json!({ "census": { "nodes": [talker], "parameters": [] } });
+        let rules = remaps(&[("/talker", "~/x", "/wire")]);
+        let report = run_with_remaps(&census, &contract, &rules);
+        assert_eq!(report.errors(), 0, "{}", report.render());
+        assert_eq!(
+            report.of(Verdict::Confirmed).count(),
+            1,
+            "{}",
+            report.render()
+        );
+    }
+
+    #[test]
+    fn a_nodes_rule_does_not_rename_a_sibling() {
+        let contract = manifest(
+            r#"
+version: 1
+nodes:
+  talker:
+    pub:
+      chatter: {}
+  listener:
+    sub:
+      chatter: {}
+topics:
+  /remapped:
+    type: std_msgs/msg/String
+    pub: [talker/chatter]
+  /chatter:
+    type: std_msgs/msg/String
+    sub: [listener/chatter]
+"#,
+        );
+        let mut talker = untimed("talker");
+        push(
+            &mut talker,
+            "publishers",
+            written(
+                "unresolved_topic",
+                "/chatter",
+                "absolute",
+                "std_msgs/msg/String",
+            ),
+        );
+        let mut listener = untimed("listener");
+        push(
+            &mut listener,
+            "subscribers",
+            written(
+                "unresolved_topic",
+                "/chatter",
+                "absolute",
+                "std_msgs/msg/String",
+            ),
+        );
+        let census = json!({ "census": { "nodes": [talker, listener], "parameters": [] } });
+        let rules = remaps(&[("/talker", "/chatter", "/remapped")]);
+        let report = run_with_remaps(&census, &contract, &rules);
+        assert_eq!(report.errors(), 0, "{}", report.render());
+        let confirmed: Vec<(&str, &str)> = report
+            .of(Verdict::Confirmed)
+            .map(|r| (r.node.as_str(), r.name.as_str()))
+            .collect();
+        assert!(
+            confirmed.contains(&("listener", "/chatter")),
+            "{}",
+            report.render()
+        );
+    }
+
+    #[test]
+    fn rules_for_no_censused_node_leave_the_report_unchanged() {
+        let contract = manifest(ISLAND_CONTRACT);
+        let census = island_census();
+        let plain = run_with_remaps(&census, &contract, &NodeRemaps::default());
+        let elsewhere = run_with_remaps(
+            &census,
+            &contract,
+            &remaps(&[("/not_in_this_image", "/a", "/b")]),
+        );
+        assert_eq!(plain.render(), elsewhere.render());
+    }
+
+    #[test]
+    fn a_rule_that_matched_nothing_is_a_note_not_a_refusal() {
+        let contract = manifest(SENSOR_CONTRACT);
+        let census = sensor_census();
+        let mut rules = remaps(&[
+            ("/sensor_node", "/reading", "/sensor/reading"),
+            ("/monitor_node", "/reading", "/sensor/reading"),
+        ]);
+        rules.insert("/sensor_node", [("/nothing".to_string(), "/x".to_string())]);
+        let report = run_with_remaps(&census, &contract, &rules);
+        assert_eq!(report.errors(), 0, "{}", report.render());
+        assert_eq!(report.warnings(), 0, "{}", report.render());
+        assert!(
+            report
+                .notes
+                .iter()
+                .any(|n| n.contains("`/nothing` -> `/x` renamed nothing")),
+            "{:?}",
+            report.notes
+        );
+    }
+
+    #[test]
+    fn two_written_names_landing_on_one_topic_are_flagged() {
+        let contract = manifest(SENSOR_CONTRACT);
+        let mut census = sensor_census();
+        // A second publisher, already writing the remapped name.
+        push(
+            &mut census["census"]["nodes"][0],
+            "publishers",
+            written("unresolved_topic", "/sensor/reading", "absolute", READING),
+        );
+        let rules = remaps(&[
+            ("/sensor_node", "/reading", "/sensor/reading"),
+            ("/monitor_node", "/reading", "/sensor/reading"),
+        ]);
+        let report = run_with_remaps(&census, &contract, &rules);
+        assert!(
+            report.notes.iter().any(|n| n.contains("sensor_node")
+                && n.contains("2 written names")
+                && n.contains("/reading, /sensor/reading")),
+            "{:?}",
+            report.notes
+        );
     }
 
     #[test]
@@ -2484,6 +2897,7 @@ topics:
             waivers: &no_waivers(),
             strict: false,
             timers,
+            remaps: &NodeRemaps::default(),
         })
     }
 
@@ -2932,6 +3346,7 @@ nodes:
             waivers: &no_waivers(),
             strict: true,
             timers: &DeclaredTimers::default(),
+            remaps: &NodeRemaps::default(),
         });
         assert_eq!(strict.errors(), 10, "{}", strict.render());
         assert!(strict.refuses());
@@ -3017,6 +3432,7 @@ nodes:
             waivers: &no_waivers(),
             strict: false,
             timers: &DeclaredTimers::default(),
+            remaps: &NodeRemaps::default(),
         });
         assert!(
             report.notes.iter().any(|n| n.contains("max_cbs = 18")),
