@@ -61,7 +61,7 @@ pub const OWNED: &[OwnedDefine] = &[
     exact("CMAKE_PROJECT_INCLUDE", "the census probe's host shim"),
     exact(
         "CMAKE_PROJECT_INCLUDE_BEFORE",
-        "the recording configure's stand-ins (RFC-0152 D1)",
+        "the recording configure's stand-ins",
     ),
     exact("CMAKE_TOOLCHAIN_FILE", "the board's toolchain"),
     exact("EXTRA_CONF_FILE", "the image's `conf = [..]` fragments"),
@@ -123,7 +123,7 @@ pub const OWNED: &[OwnedDefine] = &[
     ),
     exact(
         "NROS_RECORD_OUT",
-        "where the recording configure writes a package's declared interface list (RFC-0152 D1)",
+        "where the recording configure writes a package's declared interface list",
     ),
     exact("NROS_REPO_DIR", "the nano-ros checkout"),
     exact("NROS_RMW", "the RMW, derived from `[system] rmw`"),
