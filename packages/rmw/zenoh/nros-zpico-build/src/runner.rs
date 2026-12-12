@@ -3354,11 +3354,11 @@ fn build_c_shim(
     if use_posix {
         #[cfg(target_os = "linux")]
         build.define("ZENOH_LINUX", None);
-        // Mirror `[port.posix] defines_kv` (the zenoh nros-rmw.toml) — the
-        // generated header's `#ifndef Z_FEATURE_MULTI_THREAD` fallback is 0,
-        // so without this the shim would flip single-threaded while the
+        // The same value the library build gets (`build_zenoh_pico_unified`)
+        // — the generated header's `#ifndef Z_FEATURE_MULTI_THREAD` fallback
+        // is 0, so without this the shim would flip single-threaded while the
         // library runs multi-threaded (same ABI-divergence class as #135).
-        build.define("Z_FEATURE_MULTI_THREAD", "1");
+        build.define("Z_FEATURE_MULTI_THREAD", crate::posix_multi_thread_define());
         build.define("ZENOH_DEBUG", "0");
     } else if use_bare_metal {
         let platform_dir = c_dir.join("platform");
@@ -3625,6 +3625,13 @@ fn build_zenoh_pico_unified(
     }
     for (key, value) in &plat.defines_kv {
         build.define(key, value.as_str());
+    }
+    // RFC-0151 D18, #6456: POSIX's threading mode is the `zenoh.multi_thread`
+    // knob, so the port's manifest states no `Z_FEATURE_MULTI_THREAD` and this
+    // is the one place the library gets it. The shim reads the same helper
+    // (`build_c_shim`), so the two cannot disagree (the issue 0135 rule).
+    if plat.name == "posix" {
+        build.define("Z_FEATURE_MULTI_THREAD", crate::posix_multi_thread_define());
     }
     for (key, env_def) in &plat.defines_env {
         let value = env::var(&env_def.env).unwrap_or_else(|_| env_def.default.clone());

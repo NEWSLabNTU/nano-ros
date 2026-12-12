@@ -163,7 +163,7 @@ ZENOH_MAX_SESSIONS	yes	yes	yes
 ZENOH_MAX_SUBSCRIBERS	yes	yes	yes	
 ZENOH_MAX_TL_PUBLISHERS	yes	yes	yes	
 ZENOH_MULTICAST_TRANSPORT	yes	yes	yes	
-ZENOH_MULTI_THREAD	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
+ZENOH_MULTI_THREAD	yes	yes	yes	
 ZENOH_NO_SMOLTCP	yes	yes	yes	
 ZENOH_PUBLICATION	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 ZENOH_PUBLISHER_TX_BUFFER_BYTES	yes	yes	yes	

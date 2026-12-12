@@ -711,6 +711,9 @@ unsafe extern "C" {
     // caller must wake for, link reads excluded: 1 and `*out_ms`, 0 none, -1 the
     // build cannot answer (THREAD mode).
     pub fn zpico_next_wake_ms(session: *mut zpico_session_t, out_ms: *mut u64) -> i8;
+    // RFC-0151 D18 (#6456) — the TCP link's descriptor in a single-thread POSIX
+    // build, for `Waitable` readiness; -1 when there is none to park on.
+    pub fn zpico_link_fd(session: *mut zpico_session_t) -> i32;
     // phase-521 W6 (RFC-0113 D4) — the link's TCP receive notification (ThreadX
     // CALLER mode): 0 installed / removed / probed (`cb == None`), -1 no hook.
     pub fn zpico_set_link_rx_notify(

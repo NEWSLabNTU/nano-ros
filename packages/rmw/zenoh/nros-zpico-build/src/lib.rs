@@ -158,6 +158,34 @@ pub fn multicast_transport_enabled() -> bool {
     }
 }
 
+// RFC-0151 D18, #6456.
+/// The `zenoh.multi_thread` knob's variable.
+pub const MULTI_THREAD_ENV: &str = "NROS_ZENOH_MULTI_THREAD";
+
+/// Whether a POSIX build runs zenoh-pico multi-threaded: its own executor
+/// thread (`zpico_exec`) reads the link, or, when off, the executor reads it
+/// inside `zpico_spin_once` in the caller's thread. On by default, which is
+/// what POSIX has always built.
+///
+/// The library and the shim both take their `Z_FEATURE_MULTI_THREAD` from
+/// here, so they cannot disagree. Other ports fix their mode in
+/// their manifest; Zephyr reads the knob as a Kconfig symbol.
+// Issue 0135: the library and the shim must agree.
+pub fn posix_multi_thread() -> bool {
+    match env_refusing_retired(MULTI_THREAD_ENV) {
+        Ok(v) => !matches!(
+            v.trim(),
+            "0" | "false" | "FALSE" | "off" | "OFF" | "n" | "N"
+        ),
+        Err(_) => true,
+    }
+}
+
+/// [`posix_multi_thread`] as the C define's value.
+pub fn posix_multi_thread_define() -> &'static str {
+    if posix_multi_thread() { "1" } else { "0" }
+}
+
 // RFC-0140 D4, phase-581 W6: the renamed `ZPICO_*` build variables.
 /// A build variable that is a registry row, read as `std::env::var` reads it,
 /// after refusing any RETIRED spelling of it that is set (the old `ZPICO_*`

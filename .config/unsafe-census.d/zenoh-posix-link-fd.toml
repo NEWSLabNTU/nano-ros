@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-rmw-zenoh"
+kind = "block"
+from = 148
+delta = 1
+reason = "zpico_link_fd: the zenoh session reads its own TCP link descriptor from the C shim (an FFI call), so a single-thread POSIX build can state Waitable readiness"

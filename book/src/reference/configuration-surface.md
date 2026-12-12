@@ -3434,6 +3434,12 @@ and required on Zephyr: an image that turns it off is refused at configure
 time, because a single-thread session states no readiness form and no
 executor could open over it. Maps to Z_FEATURE_MULTI_THREAD.
 
+On POSIX nros-zpico-build reads it (`zenoh.multi_thread`, on by
+default) for both the library and the shim. Off, the executor reads the
+link inside its own spin, in the caller's thread, and the session states no
+readiness beyond the link's socket, which the executor parks on. Other
+platforms fix their mode in their port and do not read it.
+
 ### `zenoh.multicast_transport`
 
 1 compiles zenoh-pico's multicast transport, scouting and multicast
