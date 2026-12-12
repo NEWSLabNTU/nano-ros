@@ -13,7 +13,11 @@
 #   4. a REQUIRED dependency that is not installed does not stop the record
 #      (ruling Q1, option (c));
 #   5. DEPENDENCIES are recorded, and LIBRARY_NAME's value is not a file;
-#   6. an error AFTER the call leaves a complete record (it ends with END).
+#   6. an error AFTER the call leaves a complete record (it ends with END);
+#   7. nano-ros's own verb with no files (the shape of
+#      examples/linux/c/custom-msg): UNDECLARED, and nano_ros is never loaded,
+#      so its codegen cannot start a second recording of the same package;
+#   8. nros_generate_interfaces with files records them like rosidl's call.
 # One configure per case, enabling no language, so it needs no compiler.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -130,6 +134,33 @@ message(FATAL_ERROR "something after the call")'
 record "$p"
 check "6. an error after the call leaves a complete record" \
     "$(test "$rc" -ne 0 && has "FILE $p/msg/E.msg|msg/E.msg" && has END; echo $?)"
+
+p="$tmp/nano_ros_msgs"
+pkg_xml "$p" nano_ros_msgs
+put "$p/msg/F.msg" 'uint8 x'
+put "$p/CMakeLists.txt" 'cmake_minimum_required(VERSION 3.8)
+project(nano_ros_msgs NONE)
+find_package(nano_ros REQUIRED)
+nano_ros_generate_interfaces(${PROJECT_NAME} LANGUAGE C)
+nano_ros_add_executable(test_messages src/main.c)'
+record "$p"
+check "7. nano_ros_generate_interfaces with no files records UNDECLARED" \
+    "$(has UNDECLARED && lacks FILE && has END; echo $?)"
+
+p="$tmp/nros_listed_msgs"
+pkg_xml "$p" nros_listed_msgs
+put "$p/msg/G.msg" 'uint8 x'
+put "$p/srv/H.srv" '---'
+put "$p/CMakeLists.txt" 'cmake_minimum_required(VERSION 3.8)
+project(nros_listed_msgs NONE)
+find_package(NanoRos REQUIRED)
+nros_generate_interfaces(${PROJECT_NAME} "msg/G.msg" "srv/H.srv"
+  LANGUAGE C DEPENDENCIES std_msgs SKIP_INSTALL)'
+record "$p"
+check "8. nros_generate_interfaces records its listed files and DEPENDENCIES" \
+    "$(has "FILE $p/msg/G.msg|msg/G.msg" && has "FILE $p/srv/H.srv|srv/H.srv" \
+        && has "DEPENDENCY std_msgs" && lacks UNDECLARED && lacks SKIP_INSTALL \
+        && has END; echo $?)"
 
 if [ "$fail" -ne 0 ]; then echo "cmake-record-interfaces: FAIL"; exit 1; fi
 echo "cmake-record-interfaces: OK"

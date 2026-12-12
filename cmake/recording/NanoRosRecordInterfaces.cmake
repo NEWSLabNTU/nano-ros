@@ -13,6 +13,11 @@
 #   - rosidl_default_generators and every rosidl_* package are stand-ins:
 #     `rosidl_generate_interfaces` writes its resolved arguments to
 #     NROS_RECORD_OUT and builds nothing;
+#   - nano_ros is a stand-in the same way: `nros_generate_interfaces` and
+#     `nano_ros_generate_interfaces` record their positional files (none:
+#     UNDECLARED, so the reader walks the package). The real ones would run
+#     codegen, which asks the CLI for this package's list, which would start
+#     this same recording again;
 #   - every other find_package resolves as it normally would when the package
 #     is found; when it is NOT found, the call succeeds without defining
 #     anything, so a dependency of the package's C++ code (rclcpp, a vendor
@@ -24,6 +29,7 @@
 #   NROS-RECORD v1
 #   PACKAGE <target>
 #   SOURCE_DIR <CMAKE_CURRENT_SOURCE_DIR of the call>
+#   UNDECLARED            (the call named no files: walk the package)
 #   FILE <absolute path>|<path relative to the package, as rosidl names it>
 #   DEPENDENCY <name>
 #   END
@@ -54,6 +60,49 @@ function(_nros_record_define_ament_standins)
     endforeach()
 endfunction()
 
+# Write the record for one declaring call. `files` are the call's positional
+# interface arguments as written; an empty list writes UNDECLARED: the call
+# names no files, so the package has no declaration and the reader walks it.
+function(_nros_record_write target files deps)
+    set(_lines "")
+    foreach(_a IN LISTS files)
+        # `<absolute>:<relative>` tuple, as rosidl_adapter passes them.
+        # (CMAKE_MATCH_n is read in a SEPARATE if: `${...}` in the same
+        # condition expands before MATCHES runs, so it would be stale.)
+        set(_is_tuple FALSE)
+        if(_a MATCHES "^(.*[^:]):([^:]+)$")
+            set(_m1 "${CMAKE_MATCH_1}")
+            set(_m2 "${CMAKE_MATCH_2}")
+            if(IS_ABSOLUTE "${_m1}")
+                set(_is_tuple TRUE)
+            endif()
+        endif()
+        if(_is_tuple)
+            set(_abs "${_m1}")
+            set(_rel "${_m2}")
+        elseif(IS_ABSOLUTE "${_a}")
+            set(_abs "${_a}")
+            file(RELATIVE_PATH _rel "${CMAKE_CURRENT_SOURCE_DIR}" "${_a}")
+        else()
+            set(_abs "${CMAKE_CURRENT_SOURCE_DIR}/${_a}")
+            set(_rel "${_a}")
+        endif()
+        list(APPEND _lines "FILE ${_abs}|${_rel}")
+    endforeach()
+    set(_body "NROS-RECORD v1\nPACKAGE ${target}\nSOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}\n")
+    if(NOT files)
+        string(APPEND _body "UNDECLARED\n")
+    endif()
+    foreach(_f IN LISTS _lines)
+        string(APPEND _body "${_f}\n")
+    endforeach()
+    foreach(_d IN LISTS deps)
+        string(APPEND _body "DEPENDENCY ${_d}\n")
+    endforeach()
+    string(APPEND _body "END\n")
+    file(WRITE "${NROS_RECORD_OUT}" "${_body}")
+endfunction()
+
 function(rosidl_generate_interfaces target)
     set(_files "")
     set(_deps "")
@@ -78,38 +127,24 @@ function(rosidl_generate_interfaces target)
             list(APPEND _deps "${_a}")
             continue()
         endif()
-        # `<absolute>:<relative>` tuple, as rosidl_adapter passes them.
-        # (CMAKE_MATCH_n is read in a SEPARATE if: `${...}` in the same
-        # condition expands before MATCHES runs, so it would be stale.)
-        set(_is_tuple FALSE)
-        if(_a MATCHES "^(.*[^:]):([^:]+)$")
-            set(_m1 "${CMAKE_MATCH_1}")
-            set(_m2 "${CMAKE_MATCH_2}")
-            if(IS_ABSOLUTE "${_m1}")
-                set(_is_tuple TRUE)
-            endif()
-        endif()
-        if(_is_tuple)
-            set(_abs "${_m1}")
-            set(_rel "${_m2}")
-        elseif(IS_ABSOLUTE "${_a}")
-            set(_abs "${_a}")
-            file(RELATIVE_PATH _rel "${CMAKE_CURRENT_SOURCE_DIR}" "${_a}")
-        else()
-            set(_abs "${CMAKE_CURRENT_SOURCE_DIR}/${_a}")
-            set(_rel "${_a}")
-        endif()
-        list(APPEND _files "FILE ${_abs}|${_rel}")
+        list(APPEND _files "${_a}")
     endforeach()
-    set(_body "NROS-RECORD v1\nPACKAGE ${target}\nSOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}\n")
-    foreach(_f IN LISTS _files)
-        string(APPEND _body "${_f}\n")
-    endforeach()
-    foreach(_d IN LISTS _deps)
-        string(APPEND _body "DEPENDENCY ${_d}\n")
-    endforeach()
-    string(APPEND _body "END\n")
-    file(WRITE "${NROS_RECORD_OUT}" "${_body}")
+    _nros_record_write("${target}" "${_files}" "${_deps}")
+endfunction()
+
+# nano-ros's own spelling of the same declaration. The real functions run
+# codegen, which asks the CLI for this package's interface list, which would
+# start a recording of this same package: so nano_ros is a stand-in here too,
+# and these record their positional files exactly as rosidl's does. With no
+# files they name nothing, and the record says UNDECLARED.
+function(nros_generate_interfaces target)
+    cmake_parse_arguments(_ARG "SKIP_INSTALL;NO_FFI_CRATE"
+        "ROS_EDITION;LANGUAGE;CODEGEN_CONFIG" "DEPENDENCIES" ${ARGN})
+    _nros_record_write("${target}" "${_ARG_UNPARSED_ARGUMENTS}" "${_ARG_DEPENDENCIES}")
+endfunction()
+function(nano_ros_generate_interfaces name)
+    cmake_parse_arguments(_NRG "" "LANGUAGE;ROS_EDITION" "DEPENDENCIES" ${ARGN})
+    _nros_record_write("${name}" "${_NRG_UNPARSED_ARGUMENTS}" "${_NRG_DEPENDENCIES}")
 endfunction()
 
 # Stand-ins the rosidl call's neighbours use.
@@ -120,8 +155,8 @@ function(rosidl_target_interfaces)
 endfunction()
 
 macro(find_package _nros_fp_name)
-    if("${_nros_fp_name}" MATCHES "^rosidl_")
-        # Stand-in: the recording function above is the whole package.
+    if("${_nros_fp_name}" MATCHES "^(rosidl_.*|nano_ros|NanoRos)$")
+        # Stand-in: the recording functions above are the whole package.
         set(${_nros_fp_name}_FOUND TRUE)
     else()
         set(_nros_fp_args ${ARGN})

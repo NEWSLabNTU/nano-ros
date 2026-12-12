@@ -9,7 +9,10 @@
 //! - a SOURCE interface package (its `package.xml` is a member of
 //!   `rosidl_interface_packages`, the group rosidl requires): the arguments
 //!   of its own `rosidl_generate_interfaces(...)` call, read by RUNNING the
-//!   package's CMake in a recording configure. Nothing parses
+//!   package's CMake in a recording configure (nano-ros's own
+//!   `nros_generate_interfaces` / `nano_ros_generate_interfaces` are read the
+//!   same way; one that names no files leaves the package undeclared, so it
+//!   is walked). Nothing parses
 //!   `CMakeLists.txt` as text (RFC-0152 ruling Q1). The stand-ins are
 //!   `cmake/recording/NanoRosRecordInterfaces.cmake`, embedded here.
 //!
@@ -22,12 +25,39 @@
 //! the package. A configure that fails before the call is recorded is an
 //! error carrying CMake's own message (RFC-0152 D6) and never a fallback to
 //! guessing.
+//!
+//! A recording configure runs with [`RECORDING_ENV`] set, and a CLI started
+//! inside one (a codegen the package's CMake runs) never starts another: it
+//! walks instead. Each configure is bounded by [`TIMEOUT_ENV`] seconds
+//! (default [`DEFAULT_TIMEOUT_SECS`]); one that runs past it is killed, and
+//! like any killed configure it is not cached.
 
 use std::{
-    io,
+    io::{self, Read},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
 };
+
+/// Set in the environment of every recording configure.
+pub const RECORDING_ENV: &str = "NROS_INTERFACE_RECORDING";
+
+/// Seconds one recording configure may run before it is killed.
+pub const TIMEOUT_ENV: &str = "NROS_INTERFACE_RECORD_TIMEOUT";
+
+/// The default for [`TIMEOUT_ENV`]: a recording builds nothing, so it takes
+/// seconds; this is a bound on a runaway, far under any caller's own budget.
+pub const DEFAULT_TIMEOUT_SECS: u64 = 120;
+
+fn record_timeout() -> Duration {
+    Duration::from_secs(
+        std::env::var(TIMEOUT_ENV)
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .filter(|s| *s > 0)
+            .unwrap_or(DEFAULT_TIMEOUT_SECS),
+    )
+}
 
 /// The recording stand-ins, embedded so the binary needs no checkout.
 const RECORDING_SHIM: &str =
@@ -43,20 +73,21 @@ pub fn declared_interface_paths(pkg_dir: &Path) -> io::Result<Option<Vec<PathBuf
     if let Some(list) = installed_resource(pkg_dir)? {
         return Ok(Some(list));
     }
-    if is_source_interface_package(pkg_dir) {
+    // Inside a recording configure: never start a second one.
+    if std::env::var_os(RECORDING_ENV).is_none() && is_source_interface_package(pkg_dir) {
         // The record holds canonical paths; give them back under the path the
         // caller used, so prefixes and relative paths it derives still hold.
         let canon = pkg_dir.canonicalize()?;
         return record_source_package(pkg_dir).map(|files| {
-            Some(
+            files.map(|files| {
                 files
                     .into_iter()
                     .map(|f| match f.strip_prefix(&canon) {
                         Ok(rel) => pkg_dir.join(rel),
                         Err(_) => f,
                     })
-                    .collect(),
-            )
+                    .collect()
+            })
         });
     }
     Ok(None)
@@ -285,8 +316,67 @@ fn write_atomically(dir: &Path, key: u64, path: &Path, text: &str) -> io::Result
 const FAILED: &str = "NROS-RECORD-FAILED v1\n";
 
 /// Run (or reuse) the recording configure for a source interface package.
-fn record_source_package(pkg_dir: &Path) -> io::Result<Vec<PathBuf>> {
-    record_with(pkg_dir, &cache_dir(), &cmake_program(), environment())
+/// `None` when the package's call names no files (UNDECLARED).
+fn record_source_package(pkg_dir: &Path) -> io::Result<Option<Vec<PathBuf>>> {
+    record_with(
+        pkg_dir,
+        &cache_dir(),
+        &cmake_program(),
+        environment(),
+        record_timeout(),
+    )
+}
+
+/// What one configure did: its exit code (`None`: killed), its stderr, and
+/// whether it was killed for running past the bound.
+struct Configure {
+    code: Option<i32>,
+    stderr: String,
+    timed_out: bool,
+}
+
+/// Run `cmd` to completion or until `limit`, whichever comes first.
+fn run_bounded(mut cmd: Command, limit: Duration) -> io::Result<Configure> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    // Read stderr on a thread so a full pipe cannot stall the configure. If
+    // a killed configure leaves a grandchild holding the pipe, the thread is
+    // abandoned rather than joined.
+    let mut pipe = child.stderr.take();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(p) = pipe.as_mut() {
+            let _ = p.read_to_end(&mut buf);
+        }
+        let _ = tx.send(buf);
+    });
+    let deadline = Instant::now() + limit;
+    let (status, timed_out) = loop {
+        if let Some(status) = child.try_wait()? {
+            break (Some(status), false);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break (None, true);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let wait = if timed_out {
+        Duration::from_secs(1)
+    } else {
+        Duration::from_secs(30)
+    };
+    let stderr = rx.recv_timeout(wait).unwrap_or_default();
+    Ok(Configure {
+        code: status.and_then(|s| s.code()),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        timed_out,
+    })
 }
 
 /// [`record_source_package`] with its cache dir, CMake and environment given.
@@ -295,7 +385,8 @@ fn record_with(
     dir: &Path,
     cmake: &std::ffi::OsStr,
     env: &Environment,
-) -> io::Result<Vec<PathBuf>> {
+    limit: Duration,
+) -> io::Result<Option<Vec<PathBuf>>> {
     let pkg_dir = pkg_dir.canonicalize()?;
     std::fs::create_dir_all(dir)?;
     let key = recording_key(&pkg_dir, env)?;
@@ -315,14 +406,15 @@ fn record_with(
     }
     let build = unique(dir, key, "build");
     let partial = unique(dir, key, "partial");
-    let output = Command::new(cmake)
-        .arg("-S")
+    let mut cmd = Command::new(cmake);
+    cmd.arg("-S")
         .arg(&pkg_dir)
         .arg("-B")
         .arg(&build)
         .arg(format!("-DCMAKE_PROJECT_INCLUDE_BEFORE={}", shim.display()))
         .arg(format!("-DNROS_RECORD_OUT={}", partial.display()))
-        .output();
+        .env(RECORDING_ENV, "1");
+    let output = run_bounded(cmd, limit);
     let _ = std::fs::remove_dir_all(&build);
     let text = std::fs::read_to_string(&partial).unwrap_or_default();
     let _ = std::fs::remove_file(&partial);
@@ -341,20 +433,21 @@ fn record_with(
         write_atomically(dir, key, &record, &text)?;
         return Ok(files);
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr.as_str();
+    let success = output.code == Some(0);
     // Only an answer CMake itself gave about the package is cached: a clean
     // configure with no rosidl call, or a configure CMake ended with its own
-    // error. A configure killed by a signal, or one that failed with no
-    // CMake error (disk full, a missing tool), is retried next time.
-    let cmake_reported = output.status.code().is_some()
-        && (output.status.success() || stderr.contains("CMake Error"));
+    // error. A configure killed by a signal or by the time bound, or one that
+    // failed with no CMake error (disk full, a missing tool), is retried next
+    // time.
+    let cmake_reported = output.code.is_some() && (success || stderr.contains("CMake Error"));
     let clear = format!(
         "(this answer is cached; to retry after fixing it, delete {})",
         record.display()
     );
     // `{PKG}` stands for the package's path, so a cached failure names the
     // copy that asked.
-    let msg = if output.status.success() {
+    let msg = if success {
         format!(
             "{{PKG}} is an interface package (package.xml joins {INTERFACE_GROUP}), but its \
              CMakeLists.txt never calls rosidl_generate_interfaces(...)"
@@ -362,8 +455,12 @@ fn record_with(
     } else {
         let tail: Vec<&str> = stderr.lines().rev().take(25).collect();
         let tail: Vec<&str> = tail.into_iter().rev().collect();
-        let how = match output.status.code() {
+        let how = match output.code {
             Some(c) => format!("exited {c}"),
+            None if output.timed_out => format!(
+                "ran past the {} s bound ({TIMEOUT_ENV}) and was stopped",
+                limit.as_secs()
+            ),
             None => "was killed".to_string(),
         };
         format!(
@@ -384,7 +481,8 @@ fn record_with(
 /// The files of a complete record (one ending in `END`), re-rooted from the
 /// directory it was recorded in onto `pkg_dir`. A file outside the recorded
 /// package keeps its absolute path.
-fn parse_record(text: &str, pkg_dir: &Path) -> Option<Vec<PathBuf>> {
+/// `Some(None)` is a complete record that says UNDECLARED.
+fn parse_record(text: &str, pkg_dir: &Path) -> Option<Option<Vec<PathBuf>>> {
     let mut lines = text.lines();
     if lines.next()? != "NROS-RECORD v1" {
         return None;
@@ -392,8 +490,11 @@ fn parse_record(text: &str, pkg_dir: &Path) -> Option<Vec<PathBuf>> {
     let mut source_dir: Option<PathBuf> = None;
     let mut files = Vec::new();
     let mut complete = false;
+    let mut undeclared = false;
     for line in lines {
-        if line == "END" {
+        if line == "UNDECLARED" {
+            undeclared = true;
+        } else if line == "END" {
             complete = true;
             break;
         }
@@ -407,7 +508,10 @@ fn parse_record(text: &str, pkg_dir: &Path) -> Option<Vec<PathBuf>> {
     if !complete {
         return None;
     }
-    Some(
+    if undeclared {
+        return Some(None);
+    }
+    Some(Some(
         files
             .into_iter()
             .map(
@@ -417,7 +521,7 @@ fn parse_record(text: &str, pkg_dir: &Path) -> Option<Vec<PathBuf>> {
                 },
             )
             .collect(),
-    )
+    ))
 }
 
 #[cfg(test)]
@@ -469,12 +573,14 @@ mod tests {
         let full = "NROS-RECORD v1\nPACKAGE p\nSOURCE_DIR /s\nFILE /s/msg/A.msg|msg/A.msg\nEND\n";
         assert_eq!(
             parse_record(full, Path::new("/s")),
-            Some(vec![PathBuf::from("/s/msg/A.msg")])
+            Some(Some(vec![PathBuf::from("/s/msg/A.msg")]))
         );
         let cut = "NROS-RECORD v1\nPACKAGE p\nFILE /s/msg/A.msg|msg/A.msg\n";
         assert_eq!(parse_record(cut, Path::new("/s")), None);
         assert_eq!(parse_record("", Path::new("/s")), None);
     }
+
+    const LONG: Duration = Duration::from_secs(60);
 
     fn env() -> Environment {
         Environment {
@@ -588,10 +694,10 @@ mod tests {
                     FILE /a/p/msg/A.msg|msg/A.msg\nFILE /elsewhere/B.msg|msg/B.msg\nEND\n";
         assert_eq!(
             parse_record(text, Path::new("/b/copy")),
-            Some(vec![
+            Some(Some(vec![
                 PathBuf::from("/b/copy/msg/A.msg"),
                 PathBuf::from("/elsewhere/B.msg")
-            ])
+            ]))
         );
     }
 
@@ -633,7 +739,7 @@ mod tests {
         let cmake = fake_cmake(d.path(), "kill -9 $$");
         let cache = d.path().join("cache");
         for _ in 0..2 {
-            let err = record_with(&pkg, &cache, cmake.as_os_str(), &env()).unwrap_err();
+            let err = record_with(&pkg, &cache, cmake.as_os_str(), &env(), LONG).unwrap_err();
             assert!(err.to_string().contains("was killed"), "{err}");
         }
         assert_eq!(calls(d.path()), 2, "a kill is never cached");
@@ -646,7 +752,7 @@ mod tests {
         let cmake = fake_cmake(d.path(), "echo 'No space left on device' >&2; exit 1");
         let cache = d.path().join("cache");
         for _ in 0..2 {
-            record_with(&pkg, &cache, cmake.as_os_str(), &env()).unwrap_err();
+            record_with(&pkg, &cache, cmake.as_os_str(), &env(), LONG).unwrap_err();
         }
         assert_eq!(calls(d.path()), 2);
     }
@@ -660,10 +766,10 @@ mod tests {
             "echo 'CMake Error at CMakeLists.txt:1 (oops)' >&2; exit 1",
         );
         let cache = d.path().join("cache");
-        let first = record_with(&pkg, &cache, cmake.as_os_str(), &env())
+        let first = record_with(&pkg, &cache, cmake.as_os_str(), &env(), LONG)
             .unwrap_err()
             .to_string();
-        let second = record_with(&pkg, &cache, cmake.as_os_str(), &env())
+        let second = record_with(&pkg, &cache, cmake.as_os_str(), &env(), LONG)
             .unwrap_err()
             .to_string();
         assert_eq!(
@@ -692,9 +798,77 @@ mod tests {
         );
         let cache = d.path().join("cache");
         for _ in 0..2 {
-            let files = record_with(&pkg, &cache, cmake.as_os_str(), &env()).unwrap();
-            assert_eq!(files, vec![pkg.canonicalize().unwrap().join("msg/A.msg")]);
+            let files = record_with(&pkg, &cache, cmake.as_os_str(), &env(), LONG).unwrap();
+            assert_eq!(
+                files,
+                Some(vec![pkg.canonicalize().unwrap().join("msg/A.msg")])
+            );
         }
         assert_eq!(calls(d.path()), 1);
+    }
+
+    #[test]
+    fn an_undeclared_record_is_cached_and_means_walk() {
+        let d = tempfile::tempdir().unwrap();
+        let pkg = interface_pkg(d.path());
+        let cmake = fake_cmake(
+            d.path(),
+            &format!(
+                "printf 'NROS-RECORD v1\\nPACKAGE p\\nSOURCE_DIR {p}\\nUNDECLARED\\nEND\\n' > \"$OUT\"",
+                p = pkg.canonicalize().unwrap().display()
+            ),
+        );
+        let cache = d.path().join("cache");
+        for _ in 0..2 {
+            assert_eq!(
+                record_with(&pkg, &cache, cmake.as_os_str(), &env(), LONG).unwrap(),
+                None
+            );
+        }
+        assert_eq!(calls(d.path()), 1);
+    }
+
+    #[test]
+    fn a_configure_past_its_bound_is_stopped_and_retried() {
+        let d = tempfile::tempdir().unwrap();
+        let pkg = interface_pkg(d.path());
+        let cmake = fake_cmake(d.path(), "sleep 30");
+        let cache = d.path().join("cache");
+        for _ in 0..2 {
+            let t = Instant::now();
+            let err = record_with(
+                &pkg,
+                &cache,
+                cmake.as_os_str(),
+                &env(),
+                Duration::from_millis(300),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+            assert!(err.contains("ran past the"), "{err}");
+        }
+        assert_eq!(calls(d.path()), 2, "a timeout is never cached");
+    }
+
+    #[test]
+    fn a_configure_sees_the_recording_marker() {
+        let d = tempfile::tempdir().unwrap();
+        let pkg = interface_pkg(d.path());
+        let cmake = fake_cmake(
+            d.path(),
+            &format!(
+                "[ \"${RECORDING_ENV}\" = 1 ] || exit 3\nprintf 'NROS-RECORD v1\\nPACKAGE p\\nSOURCE_DIR {p}\\nUNDECLARED\\nEND\\n' > \"$OUT\"",
+                p = pkg.canonicalize().unwrap().display()
+            ),
+        );
+        let got = record_with(
+            &pkg,
+            &d.path().join("cache"),
+            cmake.as_os_str(),
+            &env(),
+            LONG,
+        );
+        assert_eq!(got.unwrap(), None);
     }
 }
