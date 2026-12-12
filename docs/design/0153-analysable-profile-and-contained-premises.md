@@ -115,7 +115,8 @@ and evidence level, the way RFC-0150 P3 tags a weakened verdict.
 
 Rust's `unsafe` is sound to use because an unsafe block is encapsulated: its error cannot leak through the safe
 interface. The real-time counterpart is temporal isolation. A component that rests on a premise runs under an
-enforced budget: at most Q of execution every P, enforced by the kernel (NuttX `SCHED_SPORADIC`, a ThreadX time
+enforced budget: at most Q of execution every P (the industrial form is AUTOSAR OS timing protection, a per-task
+execution budget whose overrun the OS detects and confines), enforced by the kernel (NuttX `SCHED_SPORADIC`, a ThreadX time
 slice) or by the executor (`SchedClass::Sporadic`, which charges each dispatch and carries an overrun as debt,
 #6149). Its interference on everyone else is then bounded by the budget, not by the premise: at most
 ⌈t/P⌉·Q, plus one carried-in job for the executor's server (RFC-0150 S7.R2b). If the premise is wrong, the
@@ -223,13 +224,18 @@ the code front ends.
    image. (b) Also accept a premise backed by `static` evidence without a budget, since a proved bound needs no
    enforcement. Recommended: (b). A statically analysed execution time is a bound, not an assumption, so
    demanding a budget for it adds overhead without adding soundness. `measured` and weaker still need a budget.
-3. **The rustc front end's form.** (a) A `rustc_driver` lint pass run by `nros build` on each Rust image. (b) A
-   Clippy-style lint crate run through Dylint. Recommended: (a), so the driver controls which crates are walked
-   and the findings arrive in the one diagnostic stream; (b) can follow for editor integration.
+3. **The rustc front end's form.** (a) A `rustc_driver` lint pass run by `nros build` on each Rust image.
+   (b) Lints in a library loaded through Dylint, which is itself a `rustc_driver` harness. Recommended: (a) for
+   the build, so the driver controls which crates are walked and the findings arrive in the one diagnostic
+   stream; the lint code is written so Dylint can load the same passes for editors. A narrower precedent,
+   dtolnay's `no-panic`, proves the absence of a panic path at link time and shows the shape of a check the
+   linker can settle.
 4. **The LLVM front end's first scope.** (a) Stack depth and the call graph first (the measured stack floor
    already exists to check against). (b) Loop bounds and WCET inputs first. Recommended: (a). Stack depth is
    decidable from per-function sizes and the call graph, and it has an oracle in the measured floors; loop
-   bounds need annotations for most real loops.
+   bounds need annotations for most real loops. `cargo-call-stack` already combines rustc's stack sizes with
+   the LLVM call graph for embedded Rust, so the first step is to adopt it, not to write one. For loop bounds
+   and WCET inputs later, platin (from T-CREST) carries flow facts from LLVM IR down to machine code.
 5. **The interference premise on a board that states none.** (a) Refuse a multi-core safety image until the
    board states one (D4). (b) Accept it with the execution times measured under stress as the default backing.
    Recommended: (a), with (b) as the documented way to state one, so a board author does the measurement once
@@ -237,35 +243,86 @@ the code front ends.
 
 ## Design background
 
-- Rust's safety contract: R. Jung, J.-H. Jourdan, R. Krebbers and D. Dreyer, "RustBelt: Securing the Foundations
-  of the Rust Programming Language", POPL 2018.
-- Analysable subsets: A. Burns, B. Dobbing and G. Romanski, "The Ravenscar Tasking Profile for High Integrity
-  Real-Time Programs", Ada-Europe 1998; the Ada 2012 partitioned multiprocessor extension of Ravenscar, and Ada
-  2022's Jorvik profile; A. Burns, A. Wellings and H. Malik, "TTF-Ravenscar", Ada Letters 2013. RTIC:
-  V. Kruglyak and P. Lindgren, "Real-time for the masses, step 1", SIES 2013, on T. Baker's stack resource
-  policy, Real-Time Systems 3(1), 1991.
-- Multiprocessor scheduling and locking: M. Bertogna and M. Cirinei, "Response-Time Analysis for Globally
-  Scheduled Symmetric Multiprocessor Platforms", RTSS 2007; A. Burns and A. Wellings, "A Schedulability
-  Compatible Multiprocessor Resource Sharing Protocol" (MrsP), ECRTS 2013; R. Rajkumar's MPCP, ICDCS 1990;
-  A. Block et al., "A Flexible Real-Time Locking Protocol for Multiprocessors" (FMLP), RTCSA 2007;
-  B. Brandenburg and J. Anderson, "Optimality Results for Multiprocessor Real-Time Locking" (OMLP), RTSS 2010.
-- Temporal isolation: L. Abeni and G. Buttazzo, "Integrating Multimedia Applications in Hard Real-Time Systems"
-  (CBS), RTSS 1998; I. Shin and I. Lee, "Periodic Resource Model for Compositional Real-Time Guarantees",
-  RTSS 2003.
-- Cross-core data: T. Henzinger, B. Horowitz and C. Kirsch, "Giotto: A Time-Triggered Language for Embedded
-  Programming", Proc. IEEE 91(1), 2003; M. Becker, D. Dasari, S. Mubeen, M. Behnam and T. Nolte, "End-to-End
-  Timing Analysis of Cause-Effect Chains in Automotive Embedded Systems", JSA 80, 2017.
-- Shared hardware: H. Yun, G. Yao, R. Pellizzoni, M. Caccamo and L. Sha, "MemGuard", RTAS 2013;
-  R. Pellizzoni et al., "A Predictable Execution Model for COTS-Based Embedded Systems" (PREM), RTAS 2011;
-  S. Altmeyer, R. Davis, L. Indrusiak, C. Maiza, V. Nelis and J. Reineke, "A Generic and Compositional Framework
-  for Multicore Response Time Analysis", RTNS 2015, extended in Real-Time Systems 2018; EASA AMC 20-193.
-- The executor: H. Teper, D. Kuhse, M. Günzel, G. von der Brüggen, F. Howar and J.-J. Chen, "Thread Carefully:
-  Preventing Starvation in the ROS 2 Multithreaded Executor", IEEE TCAD 43(11), 2024.
-- Code analysis: Clippy and Dylint (rustc lint passes through `rustc_driver`); LLVM scalar evolution; rustc's
-  `-Z emit-stack-sizes` and `cargo-call-stack`; the aiT and OTAWA WCET analysers.
+**Novelty.** To our knowledge, no prior work combines an analysable subset with assumptions that are ranked by
+evidence and contained by enforced budgets. The pieces exist separately, as below; this RFC's contribution is to
+put them behind one boundary, in one compiler, with the safe/unsafe vocabulary Rust users already know.
+
+- **Rust's safety contract:** R. Jung, J.-H. Jourdan, R. Krebbers and D. Dreyer, "RustBelt: Securing the
+  Foundations of the Rust Programming Language", POPL 2018.
+- **Analysable subsets.**
+  - A. Burns, B. Dobbing and G. Romanski, "The Ravenscar Tasking Profile for High Integrity Real-Time
+    Programs", Ada-Europe 1998.
+  - Its multiprocessor form: F. Chouteau and J. F. Ruiz, "Design and Implementation of a Ravenscar Extension
+    for Multiprocessors", Ada-Europe 2011 (LNCS 6652), fully partitioned, which Ada 2012 adopted.
+  - Ada 2022's Jorvik profile, which relaxes some Ravenscar restrictions and adds CPU affinity for protected
+    objects.
+  - A. Burns, A. Wellings and H. Malik, "TTF-Ravenscar", Ada Letters 2013.
+  - RTIC: V. Kruglyak and P. Lindgren, "Real-time for the masses, step 1", SIES 2013, on T. Baker's stack
+    resource policy (Real-Time Systems 3(1), 1991), with resource ceilings computed at compile time.
+  - Multicore RTIC: Z. Madaoui, "Modular and Multicore RTIC", master's thesis, Tampere University, 2024.
+- **Verified analysis and certificates.**
+  - M. Maida, S. Bozhko and B. Brandenburg, "Foundational Response-Time Analysis as Explainable Evidence of
+    Timeliness" (POET), ECRTS 2022. The analysis emits a certificate per task that Rocq checks against Prosa,
+    so the analyser need not be trusted. It is the model for a per-image certificate here. Prosa's verified
+    analyses also have Python implementations (pyRTA) that could serve as oracles for `sched::rta`.
+  - K. Bedarkar, L. Elbeheiry, M. Sammler, L. Gäher, B. Brandenburg, D. Dreyer and D. Garg, "RefinedProsa:
+    Connecting Response-Time Analysis with C Verification for Interrupt-Free Schedulers", PLDI 2025. It
+    connects RefinedC proofs of a non-preemptive, fixed-priority, interrupt-free C scheduler (Rössl) to Prosa's
+    analysis. That is close to nano-ros's executor shape, and the nearest precedent for proving the executor
+    realizes the model, a step beyond #6472's regression test (with Verus in place of RefinedC).
+- **Multiprocessor scheduling and locking.**
+  - M. Bertogna and M. Cirinei, "Response-Time Analysis for Globally Scheduled Symmetric Multiprocessor
+    Platforms", RTSS 2007.
+  - A. Burns and A. Wellings, "A Schedulability Compatible Multiprocessor Resource Sharing Protocol" (MrsP),
+    ECRTS 2013.
+  - R. Rajkumar's MPCP, ICDCS 1990.
+  - A. Block et al., "A Flexible Real-Time Locking Protocol for Multiprocessors" (FMLP), RTCSA 2007.
+  - B. Brandenburg and J. Anderson, "Optimality Results for Multiprocessor Real-Time Locking" (OMLP), RTSS 2010.
+- **Temporal isolation and assurance levels.**
+  - L. Abeni and G. Buttazzo, "Integrating Multimedia Applications in Hard Real-Time Systems" (CBS), RTSS 1998.
+  - I. Shin and I. Lee, "Periodic Resource Model for Compositional Real-Time Guarantees", RTSS 2003.
+  - AUTOSAR OS timing protection: per-task execution budgets, enforced by the OS, the industrial precedent for
+    a budget-contained execution time.
+  - S. Vestal, "Preemptive Scheduling of Multi-criticality Systems with Varying Degrees of Execution Time
+    Assurance", RTSS 2007: one execution time per assurance level, the nearest analogue of the evidence levels
+    here. The difference is that Vestal's levels choose which bound to use, while ours record why a bound is
+    believed.
+  - Probabilistic evidence: L. Cucu-Grosjean et al., "Measurement-Based Probabilistic Timing Analysis for
+    Multi-path Programs" (MBPTA), ECRTS 2012.
+  - Assume-guarantee contracts in general: A. Benveniste et al., "Contracts for System Design", Foundations and
+    Trends in EDA 12(2-3), 2018.
+- **Cross-core data.**
+  - T. Henzinger, B. Horowitz and C. Kirsch, "Giotto: A Time-Triggered Language for Embedded Programming",
+    Proc. IEEE 91(1), 2003.
+  - M. Becker, D. Dasari, S. Mubeen, M. Behnam and T. Nolte, "End-to-End Timing Analysis of Cause-Effect
+    Chains in Automotive Embedded Systems", JSA 80, 2017.
+- **Shared hardware.**
+  - H. Yun, G. Yao, R. Pellizzoni, M. Caccamo and L. Sha, "MemGuard", RTAS 2013.
+  - R. Pellizzoni et al., "A Predictable Execution Model for COTS-Based Embedded Systems" (PREM), RTAS 2011.
+  - S. Altmeyer, R. Davis, L. Indrusiak, C. Maiza, V. Nelis and J. Reineke, "A Generic and Compositional
+    Framework for Multicore Response Time Analysis", RTNS 2015, extended in Real-Time Systems 2018.
+  - Cache colouring as hypervisors ship it (Bao, Jailhouse).
+  - Certification guidance: FAA CAST-32A (2016) and its successor EASA AMC 20-193.
+- **ROS 2 executors.**
+  - H. Teper, D. Kuhse, M. Günzel, G. von der Brüggen, F. Howar and J.-J. Chen, "Thread Carefully: Preventing
+    Starvation in the ROS 2 Multithreaded Executor", EMSOFT 2024, published in IEEE TCAD 43(11), 2024.
+  - H. Teper, O. Bell, M. Günzel, C. Gill and J.-J. Chen, "Reconciling ROS 2 with Classical Real-Time
+    Scheduling of Periodic Tasks", RTAS 2025 (arXiv 2408.03696, as "Bridging the Gap..."): an events executor
+    that classical non-preemptive fixed-priority analysis applies to.
+- **Code analysis.**
+  - Clippy and Dylint (rustc lint passes through `rustc_driver`).
+  - dtolnay's `no-panic`.
+  - `cargo-call-stack` (stack sizes over the LLVM call graph) and rustc's `-Z emit-stack-sizes`.
+  - LLVM scalar evolution.
+  - platin (T-CREST) for LLVM-level flow facts.
+  - The aiT and OTAWA WCET analysers.
+  - Resource-bound analysis for functional programs (RaML), as the static end of the same spectrum.
 
 ## Changelog
 
+- 2026-12-13: related work widened from a survey the user asked for (verified citations; POET, RefinedProsa,
+  Jorvik, multicore RTIC, AUTOSAR timing protection, Vestal, MBPTA, the RTAS 2025 executor paper); novelty
+  claimed only to our knowledge.
 - 2026-12-13: drafted, from the user's direction of 2026-12-12 (relayed by the manager session): the
   analysable profile as the safe subset, declared premises as `unsafe`, containment by enforced budgets,
   shared hardware as a board premise, and rustc and LLVM as front ends, inside RFC-0151's architecture.
