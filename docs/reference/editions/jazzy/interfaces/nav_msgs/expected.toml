@@ -1,0 +1,77 @@
+# The types nav_msgs defines and the RIHS01 hash ROS computes for each, read
+# from the type descriptions rosidl installs. Generated; do not edit:
+#   scripts/gen-interface-corpus.py --edition jazzy --pkg nav_msgs
+# image: ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c
+# corpus nav_msgs: https://github.com/ros2/common_interfaces @ a941f14bb318d8d904505ed935ccbb97f24a70a4
+
+[type."msg/Goals"]
+rihs01 = "RIHS01_02305a51633b5c04d8979b878a7577cafd422f8a07465c878b17a920af3759e9"
+
+[type."msg/GridCells"]
+rihs01 = "RIHS01_bb99c2f5d0a04750745a81ec6a8147aa373cce5bd17c8cd6507f2413354a6933"
+
+[type."msg/MapMetaData"]
+rihs01 = "RIHS01_2772d4b2000ef2b35dbaeb80fd3946c1369f817fb4f75677d916d27c17d763c8"
+
+[type."msg/OccupancyGrid"]
+rihs01 = "RIHS01_8d348150c12913a31ee0ec170fbf25089e4745d17035792a1ba94d6f0bc0cfc7"
+
+[type."msg/Odometry"]
+rihs01 = "RIHS01_3cc97dc7fb7502f8714462c526d369e35b603cfc34d946e3f2eda2766dfec6e0"
+
+[type."msg/Path"]
+rihs01 = "RIHS01_1957a5bb3cee5da65c4e52e52b65a93df227efce4c20f8458b36e73066ca334b"
+
+[type."msg/Trajectory"]
+rihs01 = "RIHS01_d3913ce7dde2bcfce38a35aa69952c5e5e9abd274a4f85d5c46f16d875c04d83"
+
+[type."msg/TrajectoryPoint"]
+rihs01 = "RIHS01_f0861d4358bd21bf3fc1372a490ad3ae9cac4df45461f9f772cea2a9ad71587c"
+
+[type."srv/GetMap"]
+rihs01 = "RIHS01_c8ae77c9995b3554b5ba80e4d4d443f970ac65143102a1d893ec24fc07b31147"
+
+[type."srv/GetMap_Event"]
+rihs01 = "RIHS01_a7ccc266ea4796564e253156024ef4e829dd3e3c424fed3b11e3118aab3971d7"
+
+[type."srv/GetMap_Request"]
+rihs01 = "RIHS01_b531e302f1bd6a81f8a5e03453266c378b1f711b4296000c1c0f53a40e00a7c4"
+
+[type."srv/GetMap_Response"]
+rihs01 = "RIHS01_45246f7a2ff0cbfa46e13865d4b95929ebb6d2846d1b85a20ad51030f4690dc2"
+
+[type."srv/GetPlan"]
+rihs01 = "RIHS01_234f7aff100f5edb8150366601687b027bcdc253db47decb88fff846193fe5e8"
+
+[type."srv/GetPlan_Event"]
+rihs01 = "RIHS01_2550c2e32e7ee24d4806e10847958e1fc37e2631a63dd83f5512fa02ac0cdda5"
+
+[type."srv/GetPlan_Request"]
+rihs01 = "RIHS01_f1bb9fab287948b4432a4a7e4f529e7ea6269cd06269ee8fcb911fdb4acd23c3"
+
+[type."srv/GetPlan_Response"]
+rihs01 = "RIHS01_30a947cd360777929073296c368c591dc2117a89c15b7a975a6faa0a901836fd"
+
+[type."srv/LoadMap"]
+rihs01 = "RIHS01_1a192ac56c40fed2767dac26f0b371785372276bd465c902676d2dca135aae5a"
+
+[type."srv/LoadMap_Event"]
+rihs01 = "RIHS01_a7907dcbaf7a052cc96c8c716992591dc006ad26ee2841329a7e06a4a33339c7"
+
+[type."srv/LoadMap_Request"]
+rihs01 = "RIHS01_0f8fe3aac433c977d7c2f8b57ab1c3a17677e24880d76919b69e4208e99f5132"
+
+[type."srv/LoadMap_Response"]
+rihs01 = "RIHS01_e7970ddf9f58e10d34b5eae6d2baca31b2b3e2f2fe6d082b3aae2a5f92777b2a"
+
+[type."srv/SetMap"]
+rihs01 = "RIHS01_5e11a5b2ca53d8ae85b666a019f16c9904ebc787828f1f566c4e048a1ddedfb4"
+
+[type."srv/SetMap_Event"]
+rihs01 = "RIHS01_68371c7e20b5f04c60581c63c676a033f4530beb507dbb88732cdd5750d60d7f"
+
+[type."srv/SetMap_Request"]
+rihs01 = "RIHS01_5a83a0c20af4d79248fc3287524bf358b603fb5a05818b5ec85b50fa6e5d0266"
+
+[type."srv/SetMap_Response"]
+rihs01 = "RIHS01_e7251879322c7b12285b9c191d68d27495b6dede051f3cd79b0bf334147b7375"

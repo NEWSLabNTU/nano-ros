@@ -1,0 +1,35 @@
+# The types type_description_interfaces defines and the RIHS01 hash ROS computes for each, read
+# from the type descriptions rosidl installs. Generated; do not edit:
+#   scripts/gen-interface-corpus.py --edition jazzy --pkg type_description_interfaces
+# image: ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c
+# corpus type_description_interfaces: https://github.com/ros2/rcl_interfaces @ 7aa3caf43377ea6ad615bc1040832e2c7566bfbe
+
+[type."msg/Field"]
+rihs01 = "RIHS01_c0b01379cd4226281285ccaf6be46653968f855f7c5e41614ff5d7a854efef7c"
+
+[type."msg/FieldType"]
+rihs01 = "RIHS01_a70b6dd919645a03a3586f7f821defbc886ea3e531a1d95cc0f380a3973ccaa6"
+
+[type."msg/IndividualTypeDescription"]
+rihs01 = "RIHS01_55c827d86c3c141bdd318fe6c22e11190e4d3b37c8f4f9751a084aa05ce96560"
+
+[type."msg/KeyValue"]
+rihs01 = "RIHS01_274fe56bf14f33c7512e34c646a37579ee36779f745f049a9760763e817f0c42"
+
+[type."msg/TypeDescription"]
+rihs01 = "RIHS01_739f2508c9fa3a6f330913ff5b9d25fb74159a077da71e1087f51a60c12a080b"
+
+[type."msg/TypeSource"]
+rihs01 = "RIHS01_faeaec7596c04ecf5b6e99ad225e4c7cbb997ad5435f793526fb3984d011aae5"
+
+[type."srv/GetTypeDescription"]
+rihs01 = "RIHS01_69b9c19c1021405984cc60dbbb1edceb147a6538b411d812ba6afabeed962cd5"
+
+[type."srv/GetTypeDescription_Event"]
+rihs01 = "RIHS01_491e3350e7a0b11918fb16a523cf01a22d76fdaa53c43b52164fea14aabb5612"
+
+[type."srv/GetTypeDescription_Request"]
+rihs01 = "RIHS01_470f56ccbcf13d55c78c8b735fb12da03e639e5acded994426c89d94778d9e28"
+
+[type."srv/GetTypeDescription_Response"]
+rihs01 = "RIHS01_648c49d976240861a482f961c5621ddd0d2135d8cce6f297a76d4f6376d93b75"

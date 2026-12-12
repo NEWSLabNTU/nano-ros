@@ -1,0 +1,14 @@
+# The types statistics_msgs defines and the RIHS01 hash ROS computes for each, read
+# from the type descriptions rosidl installs. Generated; do not edit:
+#   scripts/gen-interface-corpus.py --edition jazzy --pkg statistics_msgs
+# image: ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c
+# corpus statistics_msgs: https://github.com/ros2/rcl_interfaces @ 7aa3caf43377ea6ad615bc1040832e2c7566bfbe
+
+[type."msg/MetricsMessage"]
+rihs01 = "RIHS01_36a67fb499fc2a11b8b9ff9ac735ed76e8d5a1f7775d6d5b97b625188ec68e20"
+
+[type."msg/StatisticDataPoint"]
+rihs01 = "RIHS01_b7e61a407346ea912effb6954023d2d2c9adf8f7bc10f6cae576d350c445f6a5"
+
+[type."msg/StatisticDataType"]
+rihs01 = "RIHS01_840d83bd5dc660e0c6e996f9e1ab80bec3c5a91976360a40d6cc579a37a8c959"

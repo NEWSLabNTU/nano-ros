@@ -1,0 +1,32 @@
+# The types rosgraph_msgs defines and the RIHS01 hash ROS computes for each, read
+# from the type descriptions rosidl installs. Generated; do not edit:
+#   scripts/gen-interface-corpus.py --edition jazzy --pkg rosgraph_msgs
+# image: ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c
+# corpus rosgraph_msgs: https://github.com/ros2/rcl_interfaces @ 7aa3caf43377ea6ad615bc1040832e2c7566bfbe
+
+[type."msg/Action"]
+rihs01 = "RIHS01_221c3b8d63470add1ea70231a2c5c3488bd0a11fab7f4b87bbf06ad341062e39"
+
+[type."msg/Clock"]
+rihs01 = "RIHS01_692f7a66e93a3c83e71765d033b60349ba68023a8c689a79e48078bcb5c58564"
+
+[type."msg/Graph"]
+rihs01 = "RIHS01_46e58f3566aba3e489d14877ea71c339e4267aaa769bcd9d7e2d031850a05dfb"
+
+[type."msg/InterfaceType"]
+rihs01 = "RIHS01_08e222a0b6950d275c45c2924b6bb6b79b7fdede9c90cdf5d6952dc6f197916c"
+
+[type."msg/Node"]
+rihs01 = "RIHS01_2260c5128039783515bd98bc77bbb49ae4758818d9e3c6536b313c2024c77045"
+
+[type."msg/QoSProfile"]
+rihs01 = "RIHS01_0c83305c2c647eecbf3a0ad549c121d6cf12606d902915a28e904d8f2aba42ee"
+
+[type."msg/Service"]
+rihs01 = "RIHS01_01a80e1dc066d6f37846e00029710c39cfdfd8c807be16f8f6181f5834f5c679"
+
+[type."msg/Topic"]
+rihs01 = "RIHS01_e378dfc444e3e04c76ffdda3caa997f107b6f2d9ba059fcf09b2f39433a149e4"
+
+[type."msg/TypeHash"]
+rihs01 = "RIHS01_b57248b9d4ea0964bd583c53ae3b94354e599b8183a135af48826287bef3c1f6"

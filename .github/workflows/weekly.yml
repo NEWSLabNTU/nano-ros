@@ -30,7 +30,7 @@ on:
       lane:
         description: "Which weekly lane to run"
         type: choice
-        options: [all, probe-platforms, zenoh-probe, next-stable, verify-verus, ros-editions]
+        options: [all, probe-platforms, zenoh-probe, next-stable, verify-verus, ros-editions, interface-corpus]
         default: all
       candidate:
         description: "next-stable: toolchain to try against the pin (stable, beta, 1.100.0, ...)"
@@ -449,6 +449,40 @@ jobs:
       - name: Disk after the lane
         if: always()
         run: df -h /
+
+  # ===== interface-corpus =====
+  #
+  # RFC-0152 D5 (issue #6337): the LIVE half of the interface corpus. Each
+  # `docs/reference/editions/<ed>/interfaces/<pkg>/expected.toml` records the
+  # type list and RIHS01 hashes ROS computes for that package; the offline half
+  # (`rosidl-bindgen/tests/interface_corpus.rs`, in `just ci gate`) holds
+  # nano-ros to them. This lane re-derives them from ROS itself: it builds every
+  # package with colcon in the edition's pinned image (`[image] ref`, by digest)
+  # and fails on any difference, naming the package, the type and both values.
+  # So a moved pin, an upstream package that changed under the same commit, or
+  # an `expected.toml` edited by hand is caught here, not by the next reader.
+  #
+  # HOSTED, for the same reason as ros-editions: it runs `docker run -v`, and
+  # the self-hosted runners refuse a job the docker socket. Jazzy only: ruling
+  # Q2 builds nothing for Humble (its rosidl installs no type descriptions).
+  interface-corpus:
+    if: ${{ github.event_name == 'schedule' || inputs.lane == 'all' || inputs.lane == 'interface-corpus' }}
+    name: interface-corpus jazzy (advisory — gates nothing)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    concurrency:
+      group: weekly-interface-corpus-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: gen-interface-corpus.py --edition jazzy --check
+        run: python3 scripts/gen-interface-corpus.py --edition jazzy --check
 
   # RFC-0114 D13.3 (phase-585 W2) -- this run's results per registry board:
   # the board jobs' junit joined with the evidence ledger their tests wrote

@@ -357,7 +357,6 @@ BAD_PARAMETER
 BoundedVector
 ClockType::ROS_TIME
 GetTransitionGraph
-InteractiveMarker
 NOT_ALLOWED
 NodeEntitiesInfo_
 NodeGraph::get_client_names_and_types_by_node
@@ -423,6 +422,7 @@ rosidl_typesupport_c
 send_request_async
 set_logger_level
 simplified_XXH3_128bits
+type_hashes
 validate_parameter_setting
 wait_for_server
 

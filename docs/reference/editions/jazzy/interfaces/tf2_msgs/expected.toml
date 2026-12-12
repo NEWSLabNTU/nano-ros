@@ -1,0 +1,62 @@
+# The types tf2_msgs defines and the RIHS01 hash ROS computes for each, read
+# from the type descriptions rosidl installs. Generated; do not edit:
+#   scripts/gen-interface-corpus.py --edition jazzy --pkg tf2_msgs
+# image: ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c
+# corpus tf2_msgs: https://github.com/ros2/geometry2 @ f702874b1c8535d6a038230ab2cda0ba5d521ebd
+
+[type."action/LookupTransform"]
+rihs01 = "RIHS01_0b8adf6bc0b5958879e3265b41a457e03558fe523890a81252c70eba97a82c5d"
+
+[type."action/LookupTransform_Feedback"]
+rihs01 = "RIHS01_2da0b02f990f04404ab8c98a2a68cf5bbc773ae747f96911f2d55499cfb51542"
+
+[type."action/LookupTransform_FeedbackMessage"]
+rihs01 = "RIHS01_10cb89922dcb103e95c185d43e8a5efa3d38db996f733151a2f3e2ac133f4839"
+
+[type."action/LookupTransform_GetResult"]
+rihs01 = "RIHS01_3cd1715751899e3167b5aec3e4ac194f7da9e8493a77285f9f6a4c914f5e8b24"
+
+[type."action/LookupTransform_GetResult_Event"]
+rihs01 = "RIHS01_3260115e0f6a676d621f191f85a72a0c82f9fcb1483965c1fbaaab0b1d651a9e"
+
+[type."action/LookupTransform_GetResult_Request"]
+rihs01 = "RIHS01_148f9bdc01f98922d6fb2072cb64468b89c57c7825d9d83b932c183deaa4697d"
+
+[type."action/LookupTransform_GetResult_Response"]
+rihs01 = "RIHS01_954de3efc36b164c4d21116abdbdcc52746e454fd9c169b55d9cfd89e83d299d"
+
+[type."action/LookupTransform_Goal"]
+rihs01 = "RIHS01_815efc294ad17c813c6043cdde781ff55810d49da02ed07f9237dcd20e88d498"
+
+[type."action/LookupTransform_Result"]
+rihs01 = "RIHS01_061d4423af5352ff5314c8effef8faab133991a78f1b2bcd1fecabad80871225"
+
+[type."action/LookupTransform_SendGoal"]
+rihs01 = "RIHS01_4646ff5706c86b04d0a1098d329951a9731a7517e16702905de6073cc72c8530"
+
+[type."action/LookupTransform_SendGoal_Event"]
+rihs01 = "RIHS01_5ab93d3d6c35b56390325099cb088c73bae176a39123f2f6dfe119582436acc5"
+
+[type."action/LookupTransform_SendGoal_Request"]
+rihs01 = "RIHS01_eb1312eb7aab35e35c71bb87c2ba3a94747c5a6544ea32bb2b32b0f75775b8ca"
+
+[type."action/LookupTransform_SendGoal_Response"]
+rihs01 = "RIHS01_c1ada93304793c08813657255e7bde2e40e2114aa634b702c3f8d4b72ae098bc"
+
+[type."msg/TF2Error"]
+rihs01 = "RIHS01_db2485e7d6a0ec75bf087e058ee45df682acc3a621ca7780503d10aac141809a"
+
+[type."msg/TFMessage"]
+rihs01 = "RIHS01_e369d0f05a23ae52508854b66f6aa0437f3449d652e8cbf22d5abe85d020f087"
+
+[type."srv/FrameGraph"]
+rihs01 = "RIHS01_0d1fbc6222c018ba5f33822904a2fdd4063705289956d3fdde07cd8c50fe8067"
+
+[type."srv/FrameGraph_Event"]
+rihs01 = "RIHS01_97e5494f0af64046abdb3f1fc91a91f0a3ac7f1132dcfe32f350601227daa817"
+
+[type."srv/FrameGraph_Request"]
+rihs01 = "RIHS01_4cc565da6b64726d0b0be1ce20f3a3a695679b841a79abfca2fcdc94f562b08d"
+
+[type."srv/FrameGraph_Response"]
+rihs01 = "RIHS01_e33d5473ce0fac04c66203779f2b719a9de0f8388b248852d3a47a019e62e36d"
