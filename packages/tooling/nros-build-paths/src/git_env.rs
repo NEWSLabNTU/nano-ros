@@ -76,6 +76,27 @@ pub fn nros_clear_inherited_git_env(cmd: &mut std::process::Command) -> &mut std
     for var in nros_inherited_git_env_vars() {
         cmd.env_remove(var);
     }
+    nros_git_thread_cap(cmd);
+    cmd
+}
+
+/// #6475 -- git's own threads at the gate lane's CPU share, as the shell and
+/// Python twins do (`scripts/lib/git-hook-env.sh`, `nros_git_thread_cap`).
+/// A no-op outside a gate lane (`NROS_GATE_CPU_SHARE` unset). Applied after
+/// the clear, which dropped `GIT_CONFIG_COUNT`, so only these settings reach
+/// the command: indices from 0, nothing inherited.
+#[allow(dead_code)] // each includer uses the half it needs
+pub fn nros_git_thread_cap(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    let share = match std::env::var("NROS_GATE_CPU_SHARE") {
+        Ok(s) if s.parse::<u32>().is_ok_and(|n| n > 0) => s,
+        _ => return cmd,
+    };
+    let keys = ["pack.threads", "grep.threads", "index.threads"];
+    for (i, key) in keys.iter().enumerate() {
+        cmd.env(format!("GIT_CONFIG_KEY_{i}"), key);
+        cmd.env(format!("GIT_CONFIG_VALUE_{i}"), &share);
+    }
+    cmd.env("GIT_CONFIG_COUNT", keys.len().to_string());
     cmd
 }
 
