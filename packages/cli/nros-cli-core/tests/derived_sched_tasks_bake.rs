@@ -432,9 +432,10 @@ fn the_schedule_follows_the_timer_trigger_not_the_publication_promise() {
     let derived = derive(&raised, &model, &system);
     let per = periods(&derived);
     for s in SLOW {
+        // 16666.67 µs rounds DOWN: a period is a lower bound (#6559).
         assert_eq!(
             per[s],
-            Some(16_667),
+            Some(16_666),
             "{s}: the edited 60 Hz trigger is the period now: {per:?}"
         );
     }
