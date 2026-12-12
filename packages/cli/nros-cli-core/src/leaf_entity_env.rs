@@ -204,8 +204,6 @@ struct ProbeDoc {
     #[serde(default)]
     component: Option<String>,
     /// The language the component is written in (`rust` / `c` / `cpp`).
-    /// Whether a row's name is the one the source wrote depends on it -- see
-    /// `contract_join::probe_records_written_names`.
     #[serde(default)]
     language: Option<nros_lang::Language>,
     #[serde(default)]

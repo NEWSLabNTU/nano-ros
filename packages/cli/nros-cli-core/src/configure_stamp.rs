@@ -2970,11 +2970,15 @@ mod tests {
         let sidecar = p.join("metadata/talker.json");
         std::fs::write(
             &sidecar,
-            r#"{"version": 4, "package": "talker_pkg", "component": "talker",
+            r#"{"version": @V@, "package": "talker_pkg", "component": "talker",
                 "language": "rust", "executable": "talker", "exported_symbol": null,
                 "nodes": [], "callbacks": [], "parameters": [],
                 "trace": {"generator": "t", "package_manifest": "package.xml",
-                          "source_artifacts": []}}"#,
+                          "source_artifacts": []}}"#
+                .replace(
+                    "@V@",
+                    &crate::orchestration::metadata_refresh::RECORDER_SCHEMA_VERSION.to_string(),
+                ),
         )
         .unwrap();
         // A nano-ros root the probe key can be computed against.

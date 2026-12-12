@@ -2744,6 +2744,48 @@ topics:
         );
     }
 
+    /// GitHub #6507 -- the reader against the REAL recorder's output, not a
+    /// hand-built row. The golden probe sidecar is written by the recorder's
+    /// own serializer (`nros::node_metadata`'s
+    /// `the_golden_probe_sidecar_is_what_the_recorder_writes` fails when the two
+    /// differ), so a spelling the reader and the recorder disagree on fails
+    /// here. A hand-built `{"value": "x", "kind": "private"}` is how the
+    /// `~/~/x` defect passed.
+    #[test]
+    fn the_reader_resolves_the_recorders_own_rows() {
+        let golden: Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/orchestration/probe_sidecar_golden.json"
+        ))
+        .expect("the golden sidecar is JSON");
+        let mut notes = Vec::new();
+        let nodes = read_census(&golden, &NodeRemaps::default(), &mut notes);
+        let planner = nodes
+            .iter()
+            .find(|n| n.key == "planner")
+            .expect("the golden sidecar's planner node");
+        assert_eq!(planner.fqn, "/demo/planner");
+        let mut got: Vec<(Kind, &str)> = planner
+            .endpoints
+            .iter()
+            .map(|e| (e.kind, e.name.as_str()))
+            .collect();
+        got.sort();
+        let mut want = vec![
+            (Kind::Pub, "/demo/path"),           // relative
+            (Kind::Sub, "/odom"),                // absolute
+            (Kind::Srv, "/demo/planner/reset"),  // private `~/reset`
+            (Kind::ActionServer, "/demo/route"), // relative
+            (Kind::ActionClient, "/fibonacci"),  // absolute
+            (Kind::Cli, "/add_two_ints"),        // absolute
+        ];
+        want.sort();
+        assert_eq!(
+            got, want,
+            "the infra rows (`/rosout`, get_parameters) are excluded"
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
     /// The recorder files a private name with its `~/`
     /// (`{"value": "~/status", "kind": "private"}`); with no remap it resolves
     /// under the node's fully qualified name, once.

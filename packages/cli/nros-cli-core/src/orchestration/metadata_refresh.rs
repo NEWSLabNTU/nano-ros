@@ -1574,7 +1574,12 @@ fn sidecar_is_fresh(sidecar: &Path, digest: &str) -> bool {
     let Ok(parsed) = serde_json::from_str::<SourceMetadata>(&raw) else {
         return false;
     };
-    parsed.provenance.is_some_and(|p| p.inputs_digest == digest)
+    // GitHub #6512 -- a sidecar from another recorder schema is stale whatever
+    // its inputs say: before schema 9 a C/C++ row could hold the name already
+    // RESOLVED (`kind: absolute`), and the contract join reads a row's name as
+    // WRITTEN, so reading one would resolve and remap it a second time.
+    parsed.version == RECORDER_SCHEMA_VERSION
+        && parsed.provenance.is_some_and(|p| p.inputs_digest == digest)
 }
 
 /// Record the digest the sidecar was derived from. Done CLI-side rather than in
@@ -2191,11 +2196,16 @@ pub(crate) fn stale_key_attribution(
     nano_ros: Option<&Path>,
     seeding: &Seeding,
 ) -> String {
-    let recorded = std::fs::read_to_string(sidecar)
+    let parsed = std::fs::read_to_string(sidecar)
         .ok()
-        .and_then(|raw| serde_json::from_str::<SourceMetadata>(&raw).ok())
-        .and_then(|m| m.provenance)
-        .map(|p| p.inputs_digest);
+        .and_then(|raw| serde_json::from_str::<SourceMetadata>(&raw).ok());
+    // GitHub #6512 -- the recorder's schema is checked before any input.
+    if let Some(v) = parsed.as_ref().map(|m| m.version)
+        && v != RECORDER_SCHEMA_VERSION
+    {
+        return format!("recorder schema {v}; this tree reads {RECORDER_SCHEMA_VERSION}");
+    }
+    let recorded = parsed.and_then(|m| m.provenance).map(|p| p.inputs_digest);
     let Some(recorded) = recorded else {
         return "it records no probe-input digest".into();
     };
@@ -4076,7 +4086,7 @@ mod tests {
         let sidecar = pkg.join("metadata/talker.json");
         std::fs::write(
             &sidecar,
-            r#"{"version": 4, "package": "talker_pkg", "component": "talker",
+            r#"{"version": @V@, "package": "talker_pkg", "component": "talker",
                 "language": "rust", "executable": "talker", "exported_symbol": null,
                 "nodes": [{"id": "talker", "declaration_slot": 0,
                     "source_default_name": "talker",
@@ -4099,7 +4109,8 @@ mod tests {
                     "services": [], "actions": []}],
                 "callbacks": [], "parameters": [],
                 "trace": {"generator": "t", "package_manifest": "package.xml",
-                          "source_artifacts": []}}"#,
+                          "source_artifacts": []}}"#
+                .replace("@V@", &RECORDER_SCHEMA_VERSION.to_string()),
         )
         .unwrap();
         let key = probe_inputs_key(&pkg, Some(&root)).expect("keyed");
@@ -4151,6 +4162,40 @@ mod tests {
             .unwrap(),
         );
         assert_eq!(stale_launched_reason(&other, &stale), None);
+
+        // GitHub #6512 -- a C sidecar from the previous recorder schema, whose
+        // inputs have NOT moved, is stale before the contract join can read
+        // it: before schema 9 its names could be the RESOLVED ones, and the
+        // join reads a row's name as written.
+        std::fs::write(pkg.join("src/lib.rs"), "// the component\n").unwrap();
+        let mut old_schema: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&sidecar).unwrap()).unwrap();
+        old_schema["version"] = serde_json::json!(RECORDER_SCHEMA_VERSION - 1);
+        old_schema["language"] = serde_json::json!("c");
+        let old_schema = serde_json::to_string(&old_schema).unwrap();
+        std::fs::write(&sidecar, &old_schema).unwrap();
+        let key = probe_inputs_key(&pkg, Some(&root)).expect("keyed");
+        assert!(
+            !sidecar_is_fresh(&sidecar, &key),
+            "an older recorder's sidecar is stale even with its inputs unmoved"
+        );
+        assert_eq!(
+            stale_key_attribution(&sidecar, &pkg, Some(&root), &Seeding::None),
+            format!(
+                "recorder schema {}; this tree reads {RECORDER_SCHEMA_VERSION}",
+                RECORDER_SCHEMA_VERSION - 1
+            )
+        );
+        let (inv, _, notes, stale) = probe_inventory_with("m", &ws, Some(&root), &model);
+        assert!(inv.is_none(), "an older recorder's sidecar states nothing");
+        assert!(
+            notes.iter().any(|n| n.contains("recorder schema")),
+            "the skip names the schema: {notes:?}"
+        );
+        assert_eq!(
+            stale.iter().map(|s| s.pkg.as_str()).collect::<Vec<_>>(),
+            ["talker_pkg"]
+        );
     }
 
     #[test]
@@ -4307,7 +4352,7 @@ mod tests {
             ""
         };
         format!(
-            r#"{{"version": 4, "package": "demo_pkg", "component": "{component}",
+            r#"{{"version": {RECORDER_SCHEMA_VERSION}, "package": "demo_pkg", "component": "{component}",
                 "language": "rust", "executable": null, "exported_symbol": null,
                 "nodes": [], "callbacks": [], "parameters": [],
                 "trace": {{"generator": "t", "package_manifest": "package.xml",
