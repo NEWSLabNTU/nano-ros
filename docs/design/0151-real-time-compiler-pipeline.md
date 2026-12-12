@@ -1,10 +1,10 @@
 ---
 rfc: 0151
 title: "The real-time compiler: layered IRs from launch and contract to RTOS, analyses attached per level, one diagnostic stream"
-status: Draft
+status: Accepted
 area: build-toolchain-codegen
 since: 2026-12
-last-reviewed: 2026-12-11
+last-reviewed: 2026-12-13
 tracked-by: ["#6300"]
 amends: [0129]
 supersedes: []
@@ -186,8 +186,9 @@ level, as rustc's lints do: `forbid`, `deny`, `warn` or `allow`. The image's lev
 order:
 
 1. a `[lints]` table in the image's `system.toml` (the same shape as Cargo's `[lints]`);
-2. the image's integrity profile (RFC-0150 section 7.3): a safety image raises a defined set of lints to
-   `deny`;
+2. the image's integrity profile (RFC-0150 section 7.3): a safety image (one whose contract supervises a
+   deadline) raises a defined set of lints to `deny`: `rt-unbounded-release`, `rt-deadline-infeasible`,
+   `rt-premise` and `rt-realization` (Q8);
 3. the lint's default.
 
 Some findings are not lints. A response-time bound above a deadline that the contract marks as hard, or a
@@ -465,9 +466,11 @@ do. The user ruled every point below on 2026-12-11, taking the recommendation in
     off by both realizers before any code moves.
 
 **The joint note** is on ros-launch-manifest main as
-[the shared timing analysis note](https://github.com/NEWSLabNTU/ros-launch-manifest/blob/d161f96/docs/design/shared-timing-analysis.md).
-It was proposed on 2026-12-11 and revised after the play_launch session's review the same day. The user signed
-it off for nano-ros (at 6f6bce1); play_launch's sign-off is with its user. It settles:
+[the shared timing analysis note](https://github.com/NEWSLabNTU/ros-launch-manifest/blob/76a6cd5/docs/design/shared-timing-analysis.md).
+It was proposed on 2026-12-11 and revised after the play_launch session's review the same day. **All nine of
+its questions are signed off by both realizers** (2026-12-12, recorded at 76a6cd5): nano-ros for questions 1
+to 6 at 6f6bce1 and 7 to 9 at e041510, play_launch for 1 to 9 at f5de540. The note's hold on moving code is
+lifted. It settles:
 
 - **Alignment with play_launch's host-model and response-time design** (its §5.7): pure arithmetic in rlm
   `sched::rta`, the Linux terms and task-set builder in play_launch, nano-ros's RTOS terms and builder as the
@@ -481,8 +484,10 @@ it off for nano-ros (at 6f6bce1); play_launch's sign-off is with its user. It se
 - **Sign-off.** Each realizer's maintainer reviews, and a sign-off counts only once the user approves it in
   that realizer's session.
 
-D13 and D14 add shared resources and scheduler clusters to the arithmetic. They need an addendum to the note,
-reviewed and signed off the same way, before `sched::rta` moves.
+D13 and D14's shared resources and scheduler clusters are the note's section 11 (questions 7 to 9), signed off
+with the rest: a resource carries a named protocol and a plain Linux `std::mutex` is `None`; a lock a realizer
+cannot see is one `Absent` premise per verdict; a cluster names its policy, and a multi-core cluster or an
+arbitrary affinity is unanalysable until a sound analysis for it exists.
 
 ### D13 — Shared resources, each with a named protocol
 
@@ -999,34 +1004,77 @@ level, so the move is mechanical.
 - **The evaluation has not run.** The skeleton, soundness and usability evaluations (tracked by #6344) exist to
   test exactly these points before implementation starts.
 
+## Rulings
+
+The user ruled every open question: Q1 and Q9 in this RFC's session, Q2 to Q8 in the manager session, which
+relayed them. All follow the recommendation, except Q8, which the user widened.
+
+- **Q1: where the compiler lives.** Ruled 2026-12-11 with D12: four crates under `packages/tooling/`.
+- **Q2: the pass manager.** (a) Hand-written, as in D3 (2026-12-13). A query system is revisited only if an
+  editor integration needs incremental results.
+- **Q3: an unanalysable callback on an image that supervises nothing.** (a) `warn` (2026-12-13).
+- **Q4: contract origins.** Yes (2026-12-13): nano-ros proposes to ros-launch-manifest that the resolved
+  SystemModel keep each contract entry's file and key path, so a diagnostic can point at the line (issue 14
+  there).
+- **Q5: the target fact record.** (b) A separate per-board timing profile beside the WCET profile (2026-12-13):
+  the interrupt, cache, core-sharing and clock facts are measured and versioned like execution times.
+- **Q6: the visualisation surface.** (a) Static files only (2026-12-13): the HTML report, Perfetto, DOT,
+  AMALTHEA and JSON.
+- **Q7: which resource protocols the executor implements, and when.** (a) All five are modelled now (2026-12-13).
+  `Ceiling` and `MrsP` are implemented in the executor only when a worked example needs one.
+- **Q8: the level of the analysable profile, and what a safety image denies.** (a) `deny` on safety images,
+  `warn` elsewhere (2026-12-13), and wider than the profile. A safety image (one whose contract supervises a
+  deadline) also denies `rt-premise` (a bound rests on a fact nobody stated) and `rt-realization` (the board
+  does not realize what the analysis assumed), beside `rt-unbounded-release` and `rt-deadline-infeasible`. The
+  image stops on unchecked assumptions and on mismatches between the build and the analysis. Accepted
+  consequence: every bound carries premise gaps today, so every safety image stops until its premises are
+  stated. Each refusal names the fact to state and where it goes, and how to accept it for one image
+  (`[lints] <lint> = "warn"`) when it cannot be stated yet. `rt-level-merge` stays a warning, because a merge
+  is analysed, not assumed.
+- **Q9: action release keys.** Yes (2026-12-12): proposed to ros-launch-manifest as issue 13 there, with the
+  placement left to rlm.
+
+The joint design note with ros-launch-manifest and play_launch is signed off by both realizers on all nine of
+its questions (D12).
+
 ## Questions for the ruling
+
+All ruled; see [Rulings](#rulings). Kept as asked, with each ruling beside it.
+
 
 - **Q1 — Where the compiler lives. Ruled 2026-12-11** (D12, points 8 and 9): four new crates under
   `packages/tooling/`, `nros-rt-ir`, `nros-rt-passes`, `nros-rt-driver` and `nros-rt-views`, with
   `nros-orchestration-ir` keeping the schema types until each analysis moves into `nros-rt-passes` or rlm.
 - **Q2 — Pass manager.** (a) Hand-written, as in D3. (b) A query system (`salsa`) from the start. Recommended:
-  (a), with (b) revisited only if an editor integration needs incremental results.
+  (a), with (b) revisited only if an editor integration needs incremental results. **Ruled 2026-12-13: (a).**
 - **Q3 — The default for an unanalysable callback on an image that supervises nothing.** (a) `warn`.
-  (b) `allow`. Recommended: (a). It is today's behaviour, and it keeps the gap visible.
+  (b) `allow`. Recommended: (a). It is today's behaviour, and it keeps the gap visible. **Ruled 2026-12-13: (a).**
 - **Q4 — Contract origins.** Propose to ros-launch-manifest that the resolved SystemModel keep each contract
-  entry's file and key path. Recommended: yes. Without it, contract diagnostics carry key paths but no line.
+  entry's file and key path. Recommended: yes. Without it, contract diagnostics carry key paths but no line. **Ruled 2026-12-13: yes.**
 - **Q5 — The target fact record.** (a) Extend the board descriptor (`nros-board.toml`) with the interrupt,
   cache, core-sharing and clock facts. (b) A separate per-board timing profile beside the WCET profile.
   Recommended: (b). These facts are measured and versioned like execution times, and RFC-0078 already keys
-  measurements on a named profile.
+  measurements on a named profile. **Ruled 2026-12-13: (b).**
 - **Q6 — The visualisation surface.** (a) Static files only: the HTML report, Perfetto, DOT, AMALTHEA, JSON.
   (b) Also a local interactive viewer (`nros rt serve`). Recommended: (a). Every view is a file a reviewer can
   attach to a pull request, Perfetto already gives an interactive timeline, and a server is one more thing to
-  keep working; (b) can follow if the HTML report proves too static.
+  keep working; (b) can follow if the HTML report proves too static. **Ruled 2026-12-13: (a).**
 - **Q7 — Which resource protocols the executor implements, and when** (D13). (a) Model all five now and implement
   `Ceiling` and `MrsP` in the executor only when a worked example needs one. (b) Implement `Ceiling` (Option A)
   now. Recommended: (a). `SameLevel` and `Inheritance` cover today's images, and `None` makes the rest visible.
-  An executor protocol needs a composition proof, worth paying for only against a real miss.
+  An executor protocol needs a composition proof, worth paying for only against a real miss. **Ruled 2026-12-13: (a).**
 - **Q8 — The default level of the analysable profile** (D15). (a) `deny` on safety images, `warn` elsewhere.
-  (b) `deny` everywhere. Recommended: (a). It matches Q3, and a prototype should build.
+  (b) `deny` everywhere. Recommended: (a). It matches Q3, and a prototype should build. **Ruled 2026-12-13:
+  (a), and it reaches beyond the profile's own restrictions.** A safety image also denies `rt-premise` (a bound
+  rests on a fact nobody stated) and `rt-realization` (the board does not realize what the analysis assumed),
+  beside `rt-unbounded-release` and `rt-deadline-infeasible`: the image stops on unchecked assumptions and on
+  mismatches between the build and the analysis. Accepted consequence: every bound carries premise gaps today, so
+  every safety image stops until its premises are stated. Each refusal names the fact to state and where it goes,
+  and says how to accept it for one image (`[lints] <lint> = "warn"`) when it cannot be stated yet.
+  `rt-level-merge` stays a warning: a merge is analysed, not assumed.
 - **Q9 — Action release keys** (D19). Propose to ros-launch-manifest a goal `min_interarrival` (or
   `max_rate`), an optional cancel rate and a goal-duration bound on an action endpoint. Recommended: yes. Without
-  them every action stays unanalysable, and the user wants actions kept.
+  them every action stays unanalysable, and the user wants actions kept. **Ruled 2026-12-12: yes.**
 
 ## Design background
 
@@ -1072,6 +1120,9 @@ level, so the move is mechanical.
 
 ## Changelog
 
+- 2026-12-13: every question ruled (Rulings section); status Accepted.
+- 2026-12-13: D12 records the joint note signed off by both realizers (76a6cd5), section 11 included.
+- 2026-12-13: Q8 ruled: a safety image denies `rt-premise` and `rt-realization` too; D4 lists the set.
 - 2026-12-12: D13 now separates resources from non-preemptive regions and interference. Added D18 (the RMW in
   either threading mode, both kept and made analysable), D19 (an action as five endpoints plus the author's own
   work) and D20 (the other gaps ROS leaves), and Q9, on the user's direction of the same day.
