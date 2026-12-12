@@ -1319,6 +1319,20 @@ dest = "third-party/nuttx/nuttx"
 submodule = "third-party/nuttx/nuttx"
 git = "https://github.com/jerry73204/nuttx.git"
 ref = "aea00d736d698994a7c0a7339b56b04af30ec21e"
+# Issue #6532 — the archives NuttX's own `make context` downloaded from GitHub
+# at BUILD time (libs/libc/fdt, openamp/), with no checksum: a bad download of
+# libmetal or open-amp stuck in the tree. `nros setup --source nuttx-kernel`
+# fetches them here, verified; the build hands their directory to the fork's
+# DOWNLOAD as NUTTX_DL_DIR with NUTTX_DL_OFFLINE=1, so it makes no network
+# request. Versions are the tree's (CONFIG_LIBC_FDT_DTC_VERSION, openamp/
+# Makefile's *_VERSION); a kernel bump that moves one moves its row here.
+# GitHub's archive zips are generated, not stored: measured byte-identical
+# from 2026-10-15 to 2026-12-12, and a change is a loud sha mismatch at setup.
+archives = [
+    { name = "dtc.zip", url = "https://github.com/dgibson/dtc/archive/v1.7.0.zip", sha256 = "248e2fb5ca10023001256170207475f0ebf10a2952b542e0f8d5f3a7ea6148dc" },
+    { name = "libmetal.zip", url = "https://github.com/OpenAMP/libmetal/archive/v2025.10.0.zip", sha256 = "a4de866d0bcafb3df82316f91be40623589b3949897e15c76623137b52e12e66" },
+    { name = "open-amp.zip", url = "https://github.com/OpenAMP/open-amp/archive/v2025.10.0.zip", sha256 = "b02e967288af65f3da17cc65eecc532a5c643496e615219b7941c80639f963a3" },
+]
 
 [source.nuttx-apps]
 # Issue 1834 — built in place, so `locate` does not watch the whole tree.

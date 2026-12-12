@@ -51,6 +51,11 @@ if ! NROS_CLI="$(nros_cli_bin)"; then
     exit 1
 fi
 export NROS_CLI
+# Issue #6532 — the kernel's own `make context` reads its source archives from
+# the store, never the network.
+# shellcheck source=scripts/nuttx/kernel-archives.sh
+source "$ROOT/scripts/nuttx/kernel-archives.sh"
+nros_nuttx_kernel_archives_env "$NROS_CLI" || exit 1
 
 # --- 1. this run's own trees ------------------------------------------------
 work="$ROOT/build/nuttx-make-road/$id"

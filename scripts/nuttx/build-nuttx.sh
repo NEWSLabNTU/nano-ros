@@ -159,6 +159,15 @@ nros_nuttx_retire_in_tree_state "$NUTTX_DIR"
 # Set apps directory for NuttX build system
 export APPDIR="$NUTTX_APPS_DIR"
 
+# Issue #6532 — the kernel's own `make context` reads its source archives from
+# the store (`[source.nuttx-kernel] archives`), never the network.
+# shellcheck source=scripts/build/cargo.sh
+. "$PROJECT_ROOT/scripts/build/cargo.sh"
+# shellcheck source=scripts/nuttx/kernel-archives.sh
+. "$SCRIPT_DIR/kernel-archives.sh"
+_nros_cli="$(nros_cli_bin)" || { echo "ERROR: no nros CLI — run 'just setup-cli'" >&2; exit 1; }
+nros_nuttx_kernel_archives_env "$_nros_cli" || exit 1
+
 # Configure NuttX with its own `tools/configure.sh`: the board config is a
 # fragment over an upstream config, which configure.sh expands, links the
 # board's Make.defs for, and resolves (`nros_nuttx_configure`).

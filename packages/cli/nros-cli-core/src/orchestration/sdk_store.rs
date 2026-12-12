@@ -87,6 +87,78 @@ pub fn source_dir(index: &super::sdk_index::SdkIndex, source: &str) -> Option<Pa
     source_dir_of(source, src, Path::new(""))
 }
 
+/// Issue #6532 — where a `[source.*]`'s [`SourcePackage::archives`] live:
+/// `$NROS_HOME/source-archives/<name>/<ref>/`. CONSTRUCTED from the pin, never
+/// enumerated (the store is shared between checkouts, issue 1546), so two
+/// checkouts at different kernel pins read their own set. `None` when the row
+/// declares no archive, or names no ref to key it by.
+pub fn source_archives_dir(name: &str, src: &SourcePackage) -> Option<PathBuf> {
+    if src.archives.is_empty() {
+        return None;
+    }
+    let key = src.git_ref.as_deref()?;
+    Some(
+        super::store::root()
+            .join("source-archives")
+            .join(name)
+            .join(key),
+    )
+}
+
+/// The first archive of `src` that is missing from `dir` or whose bytes do not
+/// match its pin, with why. `None` when every archive is present and verified.
+pub fn source_archives_problem(dir: &Path, src: &SourcePackage) -> Option<String> {
+    for a in &src.archives {
+        let p = dir.join(&a.name);
+        if !p.is_file() {
+            return Some(format!("{} is missing", p.display()));
+        }
+        if let Err(e) = verify_sha256(&p, &a.sha256) {
+            return Some(format!("{}: {e:#}", p.display()));
+        }
+    }
+    None
+}
+
+/// Fetch every archive `src` declares into [`source_archives_dir`], each
+/// verified against its sha256 before it is moved into place, so a failed or
+/// altered download never lands under its final name. An archive already
+/// present and verified is kept. Returns the directory, or `None` when the row
+/// declares none.
+pub fn provision_source_archives(
+    name: &str,
+    src: &SourcePackage,
+    dry_run: bool,
+) -> Result<Option<PathBuf>> {
+    let Some(dir) = source_archives_dir(name, src) else {
+        return Ok(None);
+    };
+    if dry_run {
+        return Ok(Some(dir));
+    }
+    provision_archives_into(&dir, name, src)?;
+    Ok(Some(dir))
+}
+
+/// [`provision_source_archives`]'s work, into `dir` (a test passes its own).
+fn provision_archives_into(dir: &Path, name: &str, src: &SourcePackage) -> Result<()> {
+    std::fs::create_dir_all(dir).wrap_err_with(|| format!("create {}", dir.display()))?;
+    for a in &src.archives {
+        let dest = dir.join(&a.name);
+        if dest.is_file() && verify_sha256(&dest, &a.sha256).is_ok() {
+            continue;
+        }
+        let part = dir.join(format!("{}.download", a.name));
+        download(&a.url, &part).wrap_err_with(|| format!("{name}: download {}", a.url))?;
+        if let Err(e) = verify_sha256(&part, &a.sha256) {
+            let _ = std::fs::remove_file(&part);
+            return Err(e.wrap_err(format!("{name}: {} does not match its pin", a.url)));
+        }
+        std::fs::rename(&part, &dest).wrap_err_with(|| format!("place {}", dest.display()))?;
+    }
+    Ok(())
+}
+
 /// `[source.<name>]` as the location ladder reads it — the ONE conversion, so
 /// the store path `nros setup` writes and the one every build reads
 /// (`nros_build_paths::locate::store_path`) cannot be derived twice.
@@ -2222,7 +2294,17 @@ pub fn provision_source(
     } else {
         provision_lock(name, src, workspace)?
     };
-    provision_source_unlocked(name, src, workspace, dry_run, shallow_override)
+    let disposition = provision_source_unlocked(name, src, workspace, dry_run, shallow_override)?;
+    // Issue #6532 — the archives the tree's own build would download, under
+    // the same lock, so a build that finds the tree also finds them.
+    if let Some(dir) = provision_source_archives(name, src, dry_run)? {
+        super::step_log::say(format!(
+            "    {} archive(s) for {name} → {}",
+            src.archives.len(),
+            dir.display()
+        ));
+    }
+    Ok(disposition)
 }
 
 /// Issue 1775 — one provisioner per source at a time, across PROCESSES.
@@ -4504,6 +4586,7 @@ mod tests {
             // Provisioning does not read it (issue 2068: only the plan does).
             system: Vec::new(),
             interop: None,
+            archives: Vec::new(),
         };
         assert_eq!(
             provision_source("lwip", &clone, &ws, false, None).unwrap(),
@@ -4642,6 +4725,7 @@ mod tests {
             // Provisioning does not read it (issue 2068: only the plan does).
             system: Vec::new(),
             interop: None,
+            archives: Vec::new(),
         }
     }
 
@@ -5584,5 +5668,74 @@ mod archive_kind_tests {
             .mode();
         assert_eq!(mode & 0o111, 0o111, "mode {mode:o}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod source_archive_tests {
+    use super::*;
+    use crate::orchestration::sdk_index::SourceArchive;
+
+    fn src_with(archives: Vec<SourceArchive>) -> SourcePackage {
+        SourcePackage {
+            git_ref: Some("abc123".into()),
+            archives,
+            ..Default::default()
+        }
+    }
+
+    /// Issue #6532 — an archive is placed only when its bytes match the pin,
+    /// a mismatch leaves nothing under the final name, and the check reports
+    /// missing and altered files by name.
+    #[test]
+    fn archives_are_placed_only_when_their_sha256_matches() {
+        let t = tempfile::tempdir().unwrap();
+        let upstream = t.path().join("up");
+        std::fs::create_dir_all(&upstream).unwrap();
+        let good = upstream.join("dtc.zip");
+        std::fs::write(&good, b"the real archive").unwrap();
+        let good_sha = sha256_file(&good).unwrap();
+        let url = format!("file://{}", good.display());
+        let dir = t.path().join("dl");
+
+        let ok = src_with(vec![SourceArchive {
+            name: "dtc.zip".into(),
+            url: url.clone(),
+            sha256: good_sha.clone(),
+        }]);
+        assert!(
+            source_archives_problem(&dir, &ok)
+                .unwrap()
+                .contains("missing")
+        );
+        provision_archives_into(&dir, "nuttx-kernel", &ok).unwrap();
+        assert_eq!(source_archives_problem(&dir, &ok), None);
+        // Idempotent: present and verified is kept.
+        provision_archives_into(&dir, "nuttx-kernel", &ok).unwrap();
+
+        let bad = src_with(vec![SourceArchive {
+            name: "libmetal.zip".into(),
+            url,
+            sha256: "0".repeat(64),
+        }]);
+        let err = provision_archives_into(&dir, "nuttx-kernel", &bad).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("does not match its pin"),
+            "{err:#}"
+        );
+        assert!(!dir.join("libmetal.zip").exists());
+        assert!(!dir.join("libmetal.zip.download").exists());
+
+        // An altered file under the final name is reported, not trusted.
+        std::fs::write(dir.join("dtc.zip"), b"tampered").unwrap();
+        assert!(source_archives_problem(&dir, &ok).is_some());
+    }
+
+    #[test]
+    fn a_row_with_no_archives_has_no_archive_dir() {
+        assert_eq!(source_archives_dir("x", &src_with(vec![])), None);
+        let mut s = src_with(vec![SourceArchive::default()]);
+        s.git_ref = None;
+        assert_eq!(source_archives_dir("x", &s), None);
     }
 }
