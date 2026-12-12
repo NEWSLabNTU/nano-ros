@@ -1,0 +1,1 @@
+An image that supervises a deadline also stops when a real-time bound rests on a fact nobody stated, or the board cannot realize what the analysis assumed; each refusal names the fact to state, and the `[lints]` line that accepts it for one image.
