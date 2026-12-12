@@ -22,8 +22,9 @@ prints
 and the package you wrote is an ordinary ROS 2 message package, which a ROS
 2 machine builds unchanged.
 
-Run every step from the root of `sensor_ws`. The chapter adds one package
-and changes both nodes, in the language you picked:
+Run every step from the root of `sensor_ws`. The chapter adds one package,
+changes both nodes in the language you picked, and updates the bringup's
+contract to match:
 
 <!-- tabs -->
 
@@ -38,6 +39,8 @@ sensor_ws/
     ├── sensor_node/
     │   ├── package.xml       (changed)
     │   └── src/lib.rs        (changed)
+    ├── sensor_node_bringup/
+    │   └── system.contract.yaml  (changed)
     └── tutorial_msgs/        (new)
         ├── CMakeLists.txt    (new)
         ├── package.xml       (new)
@@ -57,6 +60,8 @@ sensor_ws/
     │   ├── CMakeLists.txt    (changed)
     │   ├── package.xml       (changed)
     │   └── src/Talker.c      (changed)
+    ├── sensor_node_bringup/
+    │   └── system.contract.yaml  (changed)
     └── tutorial_msgs/        (new)
         ├── CMakeLists.txt    (new)
         ├── package.xml       (new)
@@ -78,6 +83,8 @@ sensor_ws/
     │   ├── package.xml                        (changed)
     │   ├── include/sensor_node/Talker.hpp     (changed)
     │   └── src/Talker.cpp                     (changed)
+    ├── sensor_node_bringup/
+    │   └── system.contract.yaml               (changed)
     └── tutorial_msgs/                         (new)
         ├── CMakeLists.txt                     (new)
         ├── package.xml                        (new)
@@ -637,6 +644,51 @@ void Listener::on_reading(const ::tutorial_msgs::msg::Reading& msg) {
 ```
 
 <!-- /tabs -->
+
+## Update the contract
+
+In chapter 3, `nros new --to` gave each node a row in the bringup's contract,
+`src/sensor_node_bringup/system.contract.yaml`, naming the endpoint it
+creates: a publisher and a subscription of `std_msgs/msg/String` on
+`/chatter`. The code now creates them on `/reading`, with
+`tutorial_msgs/msg/Reading`. The build compares the endpoints the code creates
+with the contract and refuses to run an image where they differ, so the
+contract changes with the code. Replace it with:
+
+```yaml probe=548 track=installed variant=qemu file=src/sensor_node_bringup/system.contract.yaml
+version: 1
+
+nodes:
+  sensor_node:
+    params: {}
+    paths:
+      on_tick:
+        trigger: { timer: { rate: 1Hz } }
+        output: [reading]
+    pub:
+      reading:
+        qos:
+          durability: volatile
+  monitor_node:
+    params: {}
+    sub:
+      reading:
+        qos:
+          durability: volatile
+
+topics:
+  /reading:
+    type: tutorial_msgs/msg/Reading
+    pub: [sensor_node/reading]
+    sub: [monitor_node/reading]
+    # The other side runs outside this workspace: a `ros2` command or a
+    # ROS 2 node.
+    external: sub
+```
+
+Each endpoint has a name under its node (`reading`), and the `topics:` table
+ties that name to the topic and its type. Whenever you change what a node
+creates, change its row here too.
 
 ## Run it
 
