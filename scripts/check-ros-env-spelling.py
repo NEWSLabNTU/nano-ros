@@ -125,6 +125,12 @@ ALLOWLIST = {
     ".github/workflows/gate.yml":
         "CI job bootstrap, as host-tests.yml",
 
+    # --- inside a pinned ROS image, not on this host -------------------------
+    "scripts/gen-interface-corpus.py":
+        "sources the ROS install INSIDE the pinned edition container it runs "
+        "colcon in (`docker run <image> bash -c ...`), to read what ROS itself "
+        "generates; no host environment and no test env is involved",
+
     # --- developer environment SSoT ------------------------------------------
     "activate.fish":
         "activate.* IS the env/PATH SSoT this repo's contract points at; it is "
