@@ -5,6 +5,7 @@
 
 pub mod ast;
 pub mod lexer;
+pub mod lower;
 pub mod parser;
 pub mod types;
 
@@ -12,5 +13,6 @@ pub use ast::{
     Annotation, ConstantModule, EnumDef, EnumVariant, IdlFile, IdlModule, IdlStruct, StructMember,
 };
 pub use lexer::{IdlToken, IdlTokenKind};
+pub use lower::{LowerError, lower_action, lower_message, lower_service};
 pub use parser::{IdlParseError, parse_idl_file};
 pub use types::{IdlPrimitiveType, IdlType};

@@ -131,6 +131,11 @@ fn every_installed_sample_parses() {
         for kind in std::fs::read_dir(pkg.path()).unwrap().flatten() {
             for file in std::fs::read_dir(kind.path()).unwrap().flatten() {
                 let path = file.path();
+                // The `.msg` / `.srv` / `.action` beside each `.idl` is its
+                // source (`idl_lowering_equivalence.rs` reads it).
+                if path.extension().and_then(|e| e.to_str()) != Some("idl") {
+                    continue;
+                }
                 let src = std::fs::read_to_string(&path).unwrap();
                 let f = parse_idl_file(&src).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 let kind_module = &f.module.modules[0];
