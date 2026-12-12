@@ -46,6 +46,8 @@ except ModuleNotFoundError:  # pragma: no cover
     import tomli as tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
+from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
 EDITIONS_DIR = os.path.join(ROOT, "docs", "reference", "editions")
 KINDS = ("msg", "srv", "action")
 
@@ -91,6 +93,9 @@ def refresh_upstream(pkg, row, src):
     for k in ("url", "commit", "path"):
         if not row.get(k):
             die(f"[corpus.{pkg}] has a url but no {k}")
+    # A git hook's GIT_DIR & co. would point these commands at the CALLER's
+    # repository, not the scratch clone.
+    nros_clear_inherited_git_env()
     with tempfile.TemporaryDirectory() as td:
         repo = os.path.join(td, "repo")
         run(["git", "init", "-q", repo])
