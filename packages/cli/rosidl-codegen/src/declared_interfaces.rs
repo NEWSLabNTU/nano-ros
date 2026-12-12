@@ -598,18 +598,15 @@ mod tests {
     /// A fake `cmake` that appends a line to `count` per call, then runs
     /// `body` (bash), with the recording's out file in `$OUT`.
     fn fake_cmake(dir: &Path, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let p = dir.join("fake-cmake");
         let count = dir.join("count");
-        fs::write(
+        nros_launcher::test_support::write_executable_stub(
             &p,
-            format!(
+            &format!(
                 "#!/bin/bash\necho x >> '{}'\nfor a in \"$@\"; do case $a in -DNROS_RECORD_OUT=*) OUT=${{a#*=}};; esac; done\n{body}\n",
                 count.display()
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         p
     }
 

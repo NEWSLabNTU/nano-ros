@@ -1660,6 +1660,7 @@ dependencies = [
  "minijinja",
  "nros-core",
  "nros-lang",
+ "nros-launcher",
  "nros-serdes",
  "rosidl-lower",
  "rosidl-parser",

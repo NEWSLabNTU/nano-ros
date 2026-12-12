@@ -56,6 +56,9 @@ toml.workspace = true
 # shipped binary never carries the unstable API.
 minijinja = { workspace = true, features = ["unstable_machinery"] }
 tempfile = "3.0"
+# write_executable_stub: the fake cmake in declared_interfaces' tests (a test
+# must not hold a write fd on a file another test may exec, issue 0476).
+nros-launcher = { workspace = true }
 criterion = "0.7"
 walkdir = "2.0"
 similar = "2.6"
