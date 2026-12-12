@@ -500,6 +500,13 @@ drop is never silent; `recv` then keeps waiting within `timeout_us`. An
 `ECONNREFUSED` on `recvfrom` is consumed and counted, not returned, since it
 reports a past send, not this receive.
 
+Strict source matching assumes the image and the gateway see each other's
+real addresses: a TAP or bridged network (the FVP's TAP is one). Behind a NAT
+(QEMU's user-mode `slirp`), the gateway's datagrams arrive from the NAT's
+address, so every one is dropped and counted as wrong-source; such a network
+needs a host forward that keeps the source, or a TAP, and this RFC adds no
+source-matching exception for it.
+
 **FD.** A datagram carries any frame the header accepts, so `open(want_fd)`
 always succeeds and `fd_active` reports `want_fd`. D2's table gains the row:
 
@@ -606,14 +613,18 @@ road.
 
   | | `CONFIG_CAN` off | `CONFIG_CAN` on |
   | --- | --- | --- |
-  | `NROS_CAN_UDP` off | the weak fail-loud defaults | `can_start.c` + `can.c` |
-  | `NROS_CAN_UDP` on | `can_udp.c` | `can_start.c` + `can_udp.c` |
+  | `NROS_CAN_UDP` off | the weak fail-loud defaults (the `else()` branch issue #6201 added) | `can_start.c` + `can.c` |
+  | `NROS_CAN_UDP` on | `can_udp.c` (in place of the weak defaults) | `can_start.c` + `can_udp.c` |
 
   `can_start.c` stays under `CONFIG_CAN` (bring-up is layer 1's, D1), so an
   image that keeps its controller for another user (the zenoh-pico CAN link)
   still starts it; `can.c` requires `CONFIG_CAN` **and not** `NROS_CAN_UDP`,
   so the five symbols have one strong definition. `NROS_CAN_UDP` depends on
-  `NET_SOCKETS` and `NET_UDP`.
+  `NET_SOCKETS` and `NET_UDP`. Because a dependency can turn the symbol off
+  under the rendered default, the module checks at configure: a resolved
+  `can` row saying `udp` with `CONFIG_NROS_CAN_UDP=n` is a `FATAL_ERROR`
+  naming the image and the unmet dependency, never an image that silently
+  links no backend.
 
 ### A7 -- tests
 
@@ -624,7 +635,9 @@ road.
   compiles `can_udp.c` into its probe and builds the CLI's gateway before the
   script runs. It is a check script, not a `matrix::CELLS` cell. In a private
   user + network namespace (`unshare -rn`, a vcan pair, nothing on the host,
-  no sudo) it checks:
+  no sudo) it checks, with the image's `local_port` set apart from `port` (on
+  one host the default `local_port = port` would collide with the gateway's
+  listen port):
   - frames of each D2 size, classic and FD, EXT and BRS, in both directions;
   - a receive-only image getting frames;
   - loss and reorder counted from injected datagrams;
