@@ -81,7 +81,12 @@ start_log="${RUNNER_TEMP:-/tmp}/sccache-start.log"
 # `warn` is one line per distinct failure, not one per unit. The server is
 # started with no jobserver in its environment, as the shim starts it (issue
 # 2284: a server that inherits MAKEFLAGS holds the run's tokens).
-if env -u MAKEFLAGS -u MFLAGS -u CARGO_MAKEFLAGS \
+# #6452 -- and with a TMPDIR beside its cache dir: the server keeps the TMPDIR
+# it starts with, and a job's own temp dir does not outlive the job.
+# shellcheck source=scripts/build/shared-cache-env.sh
+. "$repo_root/scripts/build/shared-cache-env.sh"
+server_tmp="$(SCCACHE_DIR="$dir" nros_sccache_server_tmpdir)" || server_tmp="${TMPDIR:-/tmp}"
+if env -u MAKEFLAGS -u MFLAGS -u CARGO_MAKEFLAGS TMPDIR="$server_tmp" \
     SCCACHE_DIR="$dir" SCCACHE_CACHE_SIZE="$size" SCCACHE_ERROR_LOG="$log" SCCACHE_LOG=warn \
     sccache --start-server >"$start_log" 2>&1; then
     {

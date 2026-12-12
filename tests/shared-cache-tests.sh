@@ -335,6 +335,17 @@ kill "$s_dead" "$s_live" 2>/dev/null; wait "$s_dead" "$s_live" 2>/dev/null
 stable="$(SCCACHE_DIR="$t/sc" bash -c '. "$1/scripts/build/shared-cache-env.sh"; nros_sccache_server_tmpdir' _ "$here")"
 check "the server TMPDIR sits beside the cache dir and exists" '[ "$stable" = "$t/sc.server-tmp" ] && [ -d "$stable" ]'
 
+# #6452 -- the C/C++ compiler launcher (CMake's and west's
+# CMAKE_<LANG>_COMPILER_LAUNCHER) hands sccache the stable TMPDIR too, shared
+# cache on or off: off is sccache's default port 4226, the box-wide server.
+# The stand-in sccache prints the TMPDIR it was started with.
+printf '#!/bin/sh\nprintf "%%s\\n" "$TMPDIR"\n' >"$t/fake-sccache"; chmod +x "$t/fake-sccache"
+seen="$(env -u SCCACHE_DIR -u NROS_SHARED_CACHE_REMOTE NROS_SCCACHE_REAL="$t/fake-sccache" \
+    XDG_CONFIG_HOME="$t/no-cfg" XDG_CACHE_HOME="$t/xc" TMPDIR="$t/gate-tmp-gone" \
+    sh "$here/scripts/bin/sccache-no-jobserver" cc -c x.c)"
+check "the C/C++ launcher starts sccache with the stable TMPDIR, not the gate's" \
+    '[ "$seen" = "$t/xc/sccache.server-tmp" ] && [ -d "$seen" ]'
+
 # An inherited setting cannot reach the script under test (see the top).
 leak="$(env NROS_SHARED_CACHE_TIMEOUT=1 NROS_SHARED_CACHE_PULL_TIMEOUT=1 SCCACHE_DIR=/x \
     NROS_SHARED_CACHE_REMOTE=/elsewhere bash "${BASH_SOURCE[0]}" --env-after-scrub)"

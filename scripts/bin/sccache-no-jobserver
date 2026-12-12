@@ -36,4 +36,13 @@ fi
 # shellcheck source=scripts/build/shared-cache-env.sh
 . "$here/../build/shared-cache-env.sh"
 nros_shared_cache_env
+# #6452 -- a server this compile starts (sccache's client starts one when it
+# finds none) keeps this TMPDIR. A gate's own TMPDIR is removed when the gate
+# ends, so the server gets the stable one beside its cache dir, as the Rust
+# wrapper's does. With the shared cache off this is sccache's default port,
+# 4226: the box-wide server jerry-aeon lost to a deleted gate TMPDIR.
+if nros_sccache_server_tmpdir >/dev/null; then
+    TMPDIR="$NROS_SCCACHE_SERVER_TMPDIR"
+    export TMPDIR
+fi
 exec env -u MAKEFLAGS -u MFLAGS -u CARGO_MAKEFLAGS "$real" "$@"
