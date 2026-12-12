@@ -404,19 +404,10 @@ build-fvp-ws-entry:
     # workspace has none. Resolving after the cd printed two `failed to read
     # SDK index` errors and silently fell back to whatever `make`/`ninja`
     # the host had — a fallback that works until it does not.
-    # Issue 1134's shape, one layer out: Zephyr's `cmake/emu/armfvp.cmake` runs
-    # `find_program(ARMFVP ... PATHS ENV ARMFVP_BIN_PATH)` at CONFIGURE and
-    # CACHES the result. A build dir configured before the model existed bakes
-    # `ARMFVP-NOTFOUND`, and `west build -t run` then reuses that cache — so
-    # exporting the path at run time is too late and the run dies with
-    # `/bin/sh: 1: ARMFVP-NOTFOUND: not found`. Measured here 2026-09-06.
-    #
-    # So the BUILD exports it as well. Best-effort: a contributor with no model
-    # must still be able to build the image, which is most of what these
-    # recipes are for.
-    if _fvp_bin="$(bash "$nros_root/scripts/zephyr/resolve-fvp-bin.sh" 2>/dev/null)"; then
-        export ARMFVP_BIN_PATH="$_fvp_bin"
-    fi
+    # Issue 1134's shape, one layer out: the model's path is searched at
+    # CONFIGURE and cached, so the build exports it too (best-effort; #6549).
+    source "$nros_root/scripts/zephyr/armfvp-env.sh"
+    nros_armfvp_export "$nros_root"
     source "$nros_root/scripts/lib/sdk-tool-path.sh"
     _sdk_tools="$(nros_sdk_tool_path_prefix make ninja)"
     cd "$workspace"
@@ -505,19 +496,10 @@ run-fvp-ws-entry:
     # workspace has none. Resolving after the cd printed two `failed to read
     # SDK index` errors and silently fell back to whatever `make`/`ninja`
     # the host had — a fallback that works until it does not.
-    # Issue 1134's shape, one layer out: Zephyr's `cmake/emu/armfvp.cmake` runs
-    # `find_program(ARMFVP ... PATHS ENV ARMFVP_BIN_PATH)` at CONFIGURE and
-    # CACHES the result. A build dir configured before the model existed bakes
-    # `ARMFVP-NOTFOUND`, and `west build -t run` then reuses that cache — so
-    # exporting the path at run time is too late and the run dies with
-    # `/bin/sh: 1: ARMFVP-NOTFOUND: not found`. Measured here 2026-09-06.
-    #
-    # So the BUILD exports it as well. Best-effort: a contributor with no model
-    # must still be able to build the image, which is most of what these
-    # recipes are for.
-    if _fvp_bin="$(bash "$nros_root/scripts/zephyr/resolve-fvp-bin.sh" 2>/dev/null)"; then
-        export ARMFVP_BIN_PATH="$_fvp_bin"
-    fi
+    # Issue 1134's shape, one layer out: the model's path is searched at
+    # CONFIGURE and cached, so the build exports it too (best-effort; #6549).
+    source "$nros_root/scripts/zephyr/armfvp-env.sh"
+    nros_armfvp_export "$nros_root"
     source "$nros_root/scripts/lib/sdk-tool-path.sh"
     _sdk_tools="$(nros_sdk_tool_path_prefix make ninja)"
     cd "$workspace"
@@ -531,6 +513,8 @@ run-fvp-ws-entry:
     export ZEPHYR_SDK_INSTALL_DIR="$(bash "$nros_root/scripts/lib/zephyr-sdk.sh" --root "$nros_root" resolve)"
     export NROS_REPO_DIR="$nros_root"
     export ARMFVP_EXTRA_FLAGS="-C cache_state_modelled=0"
+    # #6549 -- a dir configured without the model is reconfigured, not run.
+    nros_armfvp_cache_refresh "$fvp_build"
     west build -d "$fvp_build" -t run
 
 # phase-298 W3.3 (issue 0232) — the maintainer pre-release gate: build the
@@ -647,19 +631,10 @@ build-fvp-board-import:
     # workspace has none. Resolving after the cd printed two `failed to read
     # SDK index` errors and silently fell back to whatever `make`/`ninja`
     # the host had — a fallback that works until it does not.
-    # Issue 1134's shape, one layer out: Zephyr's `cmake/emu/armfvp.cmake` runs
-    # `find_program(ARMFVP ... PATHS ENV ARMFVP_BIN_PATH)` at CONFIGURE and
-    # CACHES the result. A build dir configured before the model existed bakes
-    # `ARMFVP-NOTFOUND`, and `west build -t run` then reuses that cache — so
-    # exporting the path at run time is too late and the run dies with
-    # `/bin/sh: 1: ARMFVP-NOTFOUND: not found`. Measured here 2026-09-06.
-    #
-    # So the BUILD exports it as well. Best-effort: a contributor with no model
-    # must still be able to build the image, which is most of what these
-    # recipes are for.
-    if _fvp_bin="$(bash "$nros_root/scripts/zephyr/resolve-fvp-bin.sh" 2>/dev/null)"; then
-        export ARMFVP_BIN_PATH="$_fvp_bin"
-    fi
+    # Issue 1134's shape, one layer out: the model's path is searched at
+    # CONFIGURE and cached, so the build exports it too (best-effort; #6549).
+    source "$nros_root/scripts/zephyr/armfvp-env.sh"
+    nros_armfvp_export "$nros_root"
     source "$nros_root/scripts/lib/sdk-tool-path.sh"
     _sdk_tools="$(nros_sdk_tool_path_prefix make ninja)"
     cd "$workspace"
@@ -735,19 +710,10 @@ run-fvp-board-import:
     # workspace has none. Resolving after the cd printed two `failed to read
     # SDK index` errors and silently fell back to whatever `make`/`ninja`
     # the host had — a fallback that works until it does not.
-    # Issue 1134's shape, one layer out: Zephyr's `cmake/emu/armfvp.cmake` runs
-    # `find_program(ARMFVP ... PATHS ENV ARMFVP_BIN_PATH)` at CONFIGURE and
-    # CACHES the result. A build dir configured before the model existed bakes
-    # `ARMFVP-NOTFOUND`, and `west build -t run` then reuses that cache — so
-    # exporting the path at run time is too late and the run dies with
-    # `/bin/sh: 1: ARMFVP-NOTFOUND: not found`. Measured here 2026-09-06.
-    #
-    # So the BUILD exports it as well. Best-effort: a contributor with no model
-    # must still be able to build the image, which is most of what these
-    # recipes are for.
-    if _fvp_bin="$(bash "$nros_root/scripts/zephyr/resolve-fvp-bin.sh" 2>/dev/null)"; then
-        export ARMFVP_BIN_PATH="$_fvp_bin"
-    fi
+    # Issue 1134's shape, one layer out: the model's path is searched at
+    # CONFIGURE and cached, so the build exports it too (best-effort; #6549).
+    source "$nros_root/scripts/zephyr/armfvp-env.sh"
+    nros_armfvp_export "$nros_root"
     source "$nros_root/scripts/lib/sdk-tool-path.sh"
     _sdk_tools="$(nros_sdk_tool_path_prefix make ninja)"
     cd "$workspace"
@@ -759,6 +725,8 @@ run-fvp-board-import:
     source "$nros_root/scripts/build/zephyr-toolchain.sh"
     export ZEPHYR_TOOLCHAIN_VARIANT="$(nros_zephyr_toolchain_variant fvp_baser_aemv8r)"
     export ZEPHYR_SDK_INSTALL_DIR="$(bash "$nros_root/scripts/lib/zephyr-sdk.sh" --root "$nros_root" resolve)"
+    # #6549 -- a dir configured without the model is reconfigured, not run.
+    nros_armfvp_cache_refresh "$fvp_build"
     west build -d "$fvp_build" -t run
 
 # phase-337 W7.b — the S32Z270-DC RTU0 board left the tree with the other
