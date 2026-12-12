@@ -935,6 +935,7 @@ fn derive_sched_tasks_with_caps(
             low_number_is_high: caps.low_number_is_high,
             time_slicing: crate::levels::time_slices_equal_priorities(target_rtos),
             ranked_priorities: &ranked_priorities,
+            budget_native: caps.reservation,
         });
         out.degradations.extend(levels.degradations.iter().cloned());
 
