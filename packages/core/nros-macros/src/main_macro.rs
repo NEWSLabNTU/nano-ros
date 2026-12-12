@@ -1379,6 +1379,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                     }
                     None => Vec::new(),
                 },
+                ..Default::default()
             };
             let mut compiled = nros_rt_driver::compile(
                 &nros_rt_driver::Inputs {

@@ -236,6 +236,7 @@ fn with_table(schedule: DerivedSchedule, safety: bool, lints: &[(&str, &str)]) -
         .collect();
     let opts = Options {
         lints: lint_table(&raw, "system.toml").expect("a valid table"),
+        ..Default::default()
     };
     let (ir, results, findings) = passed(&schedule);
     let diagnostics = diagnostics_of(&schedule, &findings, safety, &opts);
@@ -356,6 +357,7 @@ fn a_silenced_gap_is_still_in_the_result() {
             .collect();
         let opts = Options {
             lints: lint_table(&raw, "system.toml").expect("a valid table"),
+            ..Default::default()
         };
         diagnostics_of(&schedule, &findings, false, &opts)
     };
