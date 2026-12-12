@@ -175,4 +175,76 @@ diagnostics! {
         remedy: "lower what the image states (task stacks, heap, transient-local depth), or \
                  choose a board with more RAM",
     }
+
+    /// A callback has nothing that bounds how often it is released (no rate,
+    /// no `min_interarrival`, no budget), so no response-time analysis can
+    /// bound it or the interference it adds. It is placed best-effort. On an
+    /// image that supervises a deadline this is already a refusal; the lint is
+    /// the finding everywhere else. History: RFC-0150 S1.R6, RFC-0151 D4.
+    0022 RtUnboundedRelease {
+        title: "a callback's releases are not bounded, so it is not analysed",
+        surfaces: [Cli, BuildScript],
+        remedy: "state what bounds its arrivals in the contract: `max_rate`, `arrival_curve: \
+                 { min_interarrival }`, or a budget in the platform file",
+        lint: ("rt-unbounded-release", Warn),
+    }
+
+    /// A callback runs once (a `Once` trigger, start-up work), so it is left
+    /// out of the steady-state analysis. History: RFC-0150 S1.R9.
+    0023 RtOutOfAnalysis {
+        title: "a callback runs once and is left out of the steady-state analysis",
+        surfaces: [Cli, BuildScript],
+        remedy: "nothing, if the work belongs to start-up; give it a periodic or sporadic \
+                 trigger if it recurs",
+        lint: ("rt-out-of-analysis", Allow),
+    }
+
+    /// The analysis shows a deadline cannot be met: no banding of a core's
+    /// ranks keeps every deadline, a callback's execution and blocking exceed
+    /// its deadline, or the measured load needs more processors than the
+    /// image has. History: RFC-0108 D4, RFC-0150 S7.
+    0024 RtDeadlineInfeasible {
+        title: "a deadline cannot be met",
+        surfaces: [Cli, BuildScript],
+        remedy: "the reason names the deadline and its terms; relax the deadline, lower the \
+                 execution time, move work to another core, or give the image more cores",
+        lint: ("rt-deadline-infeasible", Warn),
+    }
+
+    /// Two priority levels the derivation wanted were merged into one, because
+    /// the image caps its levels (`max_levels`, a pin) or the kernel has too few
+    /// priorities. A merged level makes its members block each other.
+    /// History: RFC-0108 D4 rules 3, 5, 6 and 8.
+    0025 RtLevelMerged {
+        title: "two priority levels were merged into one",
+        surfaces: [Cli, BuildScript],
+        remedy: "raise `max_levels`, unpin the sched task the reason names, or choose a \
+                 kernel configuration with more priorities",
+        lint: ("rt-level-merge", Warn),
+    }
+
+    /// The board or port cannot realize what the derivation asked for: a
+    /// priority above the transport, a budget, a deadline order, a core
+    /// placement or a task binding, so it is realized in a weaker form or not
+    /// at all. History: RFC-0150 S6, RFC-0079.
+    0026 RtNotRealized {
+        title: "the board cannot realize a scheduling parameter as asked",
+        surfaces: [Cli, BuildScript],
+        remedy: "the reason names the parameter and what was done instead; choose a board or \
+                 kernel configuration that provides it, or accept the weaker form",
+        lint: ("rt-realization", Warn),
+    }
+
+    /// A response-time bound rests on a fact nobody stated: the kernel's
+    /// overhead per release, the RMW backend's own work, its locks, an
+    /// interrupt source, a queue's depth, or whether an arrival waits one more
+    /// pass. The bound is computed without it, so it is not a proof.
+    /// History: RFC-0150 S7, RFC-0151 D4 and D13.
+    0027 RtPremiseUnstated {
+        title: "a response-time bound rests on a fact nobody stated",
+        surfaces: [Cli, BuildScript],
+        remedy: "state the fact the reason names: in the board's timing profile, the RMW's \
+                 descriptor, or the contract",
+        lint: ("rt-premise", Warn),
+    }
 }

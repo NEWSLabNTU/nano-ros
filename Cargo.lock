@@ -1799,6 +1799,7 @@ dependencies = [
 name = "nros-rt-driver"
 version = "0.6.0"
 dependencies = [
+ "nros-diagnostic-codes",
  "nros-orchestration-ir",
 ]
 

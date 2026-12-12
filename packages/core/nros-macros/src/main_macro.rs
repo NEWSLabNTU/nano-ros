@@ -1368,7 +1368,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             // codegen-system uses (`nros-orchestration-ir::derive`), so a
             // pure-cargo Rust entry gets an identical table. A contract-less
             // model derives nothing and stays as it was.
-            let mut derived = nros_rt_driver::compile(
+            let mut compiled = nros_rt_driver::compile(
                 &nros_rt_driver::Inputs {
                     model: &model,
                     callback_groups: &node_groups,
@@ -1379,8 +1379,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                     priority_plan: None,
                 },
                 &nros_rt_driver::Options::default(),
-            )
-            .schedule;
+            );
             // Issue 1537 - `derive_sched_tasks_from_contracts` allocates out of the
             // sched task key's projection, which for Zephyr is the Kconfig DEFAULTS
             // (pool.app [5, 14]). An image with a different band gets a table
@@ -1391,14 +1390,15 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             // `derived-<node>` sched task (rule 4) or a placement for a named,
             // unplaced sched task (issue 1426 rule 2): an image that allocates
             // nothing must not start failing on its `.config`.
-            if !derived.sched_tasks.is_empty() || !derived.placements.is_empty() {
+            if !compiled.schedule.sched_tasks.is_empty() || !compiled.schedule.placements.is_empty()
+            {
                 if let Some(plan) = zephyr_image_plan_from_env(
                     &rtos,
                     model_lit.span(),
                     &mut tracked,
                     &mut track_dotconfig_env,
                 )? {
-                    derived = nros_rt_driver::compile(
+                    compiled = nros_rt_driver::compile(
                         &nros_rt_driver::Inputs {
                             model: &model,
                             callback_groups: &node_groups,
@@ -1409,8 +1409,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                             priority_plan: Some(&plan),
                         },
                         &nros_rt_driver::Options::default(),
-                    )
-                    .schedule;
+                    );
                 }
             }
             // phase-562 W10 -- an RTIC image has no RTOS sched-task key, so the
@@ -1420,7 +1419,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             if matches!(framework, Framework::Rtic)
                 && let Some(spec) = board_type.as_deref().and_then(rtic_board_spec_for)
             {
-                derived = nros_rt_driver::compile(
+                compiled = nros_rt_driver::compile(
                     &nros_rt_driver::Inputs {
                         model: &model,
                         callback_groups: &node_groups,
@@ -1431,9 +1430,10 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                         priority_plan: Some(&rtic_priority_plan(&spec)),
                     },
                     &nros_rt_driver::Options::default(),
-                )
-                .schedule;
+                );
             }
+            let report = compiled.report("nros::main!");
+            let derived = compiled.schedule;
             // A safety image whose schedule cannot back its guarantee does
             // not expand.
             if !derived.refusals.is_empty() {
@@ -1447,11 +1447,13 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             }
             // Fail-loud: surface every recorded weakening at expansion time
             // (build stderr) — the macro has no runtime channel for these.
-            for d in &derived.degradations {
-                eprintln!(
-                    "nros::main!: derived-schedule degradation — {} [{}]: {}",
-                    d.node, d.dim, d.reason
-                );
+            // RFC-0151 D4: the driver codes and levels every finding; this
+            // road prints them, and a finding at `deny` stops the expansion.
+            for line in &report.lines {
+                eprintln!("{line}");
+            }
+            if let Some(error) = report.error {
+                return Err(syn::Error::new(model_lit.span(), error));
             }
             for name in &derived.groupless_notes {
                 eprintln!(

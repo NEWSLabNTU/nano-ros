@@ -42,5 +42,17 @@
 #define NROS_DIAG_BOARD_SDK_ROOT_UNSET "NROS-0020"
 /** the image needs more RAM than the board has */
 #define NROS_DIAG_IMAGE_OVER_MEMORY_BUDGET "NROS-0021"
+/** a callback's releases are not bounded, so it is not analysed */
+#define NROS_DIAG_RT_UNBOUNDED_RELEASE "NROS-0022"
+/** a callback runs once and is left out of the steady-state analysis */
+#define NROS_DIAG_RT_OUT_OF_ANALYSIS "NROS-0023"
+/** a deadline cannot be met */
+#define NROS_DIAG_RT_DEADLINE_INFEASIBLE "NROS-0024"
+/** two priority levels were merged into one */
+#define NROS_DIAG_RT_LEVEL_MERGED "NROS-0025"
+/** the board cannot realize a scheduling parameter as asked */
+#define NROS_DIAG_RT_NOT_REALIZED "NROS-0026"
+/** a response-time bound rests on a fact nobody stated */
+#define NROS_DIAG_RT_PREMISE_UNSTATED "NROS-0027"
 
 #endif /* NROS_DIAGNOSTICS_H */

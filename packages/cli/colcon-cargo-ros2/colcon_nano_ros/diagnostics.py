@@ -28,6 +28,12 @@ CODES = {
     "BoardToolMissing": ("NROS-0019", "a tool the board builds with is not installed", "run the `run:` line the reason prints; `nros setup <board>` installs everything the board needs"),
     "BoardSdkRootUnset": ("NROS-0020", "the board's vendor SDK root is not set", "export the variable the reason names, set to the vendor SDK's directory"),
     "ImageOverMemoryBudget": ("NROS-0021", "the image needs more RAM than the board has", "lower what the image states (task stacks, heap, transient-local depth), or choose a board with more RAM"),
+    "RtUnboundedRelease": ("NROS-0022", "a callback's releases are not bounded, so it is not analysed", "state what bounds its arrivals in the contract: `max_rate`, `arrival_curve: { min_interarrival }`, or a budget in the platform file"),
+    "RtOutOfAnalysis": ("NROS-0023", "a callback runs once and is left out of the steady-state analysis", "nothing, if the work belongs to start-up; give it a periodic or sporadic trigger if it recurs"),
+    "RtDeadlineInfeasible": ("NROS-0024", "a deadline cannot be met", "the reason names the deadline and its terms; relax the deadline, lower the execution time, move work to another core, or give the image more cores"),
+    "RtLevelMerged": ("NROS-0025", "two priority levels were merged into one", "raise `max_levels`, unpin the sched task the reason names, or choose a kernel configuration with more priorities"),
+    "RtNotRealized": ("NROS-0026", "the board cannot realize a scheduling parameter as asked", "the reason names the parameter and what was done instead; choose a board or kernel configuration that provides it, or accept the weaker form"),
+    "RtPremiseUnstated": ("NROS-0027", "a response-time bound rests on a fact nobody stated", "state the fact the reason names: in the board's timing profile, the RMW's descriptor, or the contract"),
 }
 
 

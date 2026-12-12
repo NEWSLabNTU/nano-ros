@@ -386,6 +386,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "nros-diagnostic-codes"
+version = "0.6.0"
+
+[[package]]
 name = "nros-diagnostic-msgs"
 version = "0.0.0"
 dependencies = [
@@ -623,6 +627,7 @@ dependencies = [
 name = "nros-rt-driver"
 version = "0.6.0"
 dependencies = [
+ "nros-diagnostic-codes",
  "nros-orchestration-ir",
 ]
 

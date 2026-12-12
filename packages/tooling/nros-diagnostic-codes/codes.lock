@@ -28,3 +28,9 @@ NROS-0018 LinkNotOnBoard live
 NROS-0019 BoardToolMissing live
 NROS-0020 BoardSdkRootUnset live
 NROS-0021 ImageOverMemoryBudget live
+NROS-0022 RtUnboundedRelease live
+NROS-0023 RtOutOfAnalysis live
+NROS-0024 RtDeadlineInfeasible live
+NROS-0025 RtLevelMerged live
+NROS-0026 RtNotRealized live
+NROS-0027 RtPremiseUnstated live

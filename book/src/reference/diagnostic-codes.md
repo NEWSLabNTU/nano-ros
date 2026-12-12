@@ -35,6 +35,12 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0019](#NROS-0019) | a tool the board builds with is not installed |
 | [NROS-0020](#NROS-0020) | the board's vendor SDK root is not set |
 | [NROS-0021](#NROS-0021) | the image needs more RAM than the board has |
+| [NROS-0022](#NROS-0022) | a callback's releases are not bounded, so it is not analysed |
+| [NROS-0023](#NROS-0023) | a callback runs once and is left out of the steady-state analysis |
+| [NROS-0024](#NROS-0024) | a deadline cannot be met |
+| [NROS-0025](#NROS-0025) | two priority levels were merged into one |
+| [NROS-0026](#NROS-0026) | the board cannot realize a scheduling parameter as asked |
+| [NROS-0027](#NROS-0027) | a response-time bound rests on a fact nobody stated |
 
 <a id="NROS-0001"></a>
 
@@ -559,5 +565,194 @@ RAM; `nros board list` names them.
 The refusal's `help` line, unless the site gives a more specific one:
 
 > lower what the image states (task stacks, heap, transient-local depth), or choose a board with more RAM
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0022"></a>
+
+## NROS-0022: a callback's releases are not bounded, so it is not analysed
+
+A callback has nothing that bounds how often it runs, so the timing analysis
+cannot bound it, or the time it takes from other callbacks.
+
+The analysis needs, for every callback, the least time between two of its
+releases. A timer has its period. A subscription or service server gets it
+from the contract: a rate (`max_rate`, or the topic's `rate`), an
+`arrival_curve: { min_interarrival }`, or a budget that serves it. With none of
+them, any number of messages could arrive at once, and every callback the
+analysed one can delay inherits the uncertainty. The callback is still
+built and run, but best-effort, with no bound.
+
+On an image that supervises a deadline (`supervise:` in its contract) this is
+not a warning: the build is refused, because unbounded interference could break
+the supervised reaction.
+
+### How to fix it
+
+State what bounds the arrivals, on the endpoint the reason names:
+
+```yaml
+sub:
+  scan:
+    arrival_curve: { min_interarrival: 10ms }
+```
+
+or `max_rate: 100Hz`. If the input really is unbounded, give it a budget in the
+platform file, so it is served at most Q every P.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> state what bounds its arrivals in the contract: `max_rate`, `arrival_curve: { min_interarrival }`, or a budget in the platform file
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0023"></a>
+
+## NROS-0023: a callback runs once and is left out of the steady-state analysis
+
+A callback runs once, so it is left out of the steady-state timing analysis.
+This note is not shown by default (its lint, `rt-out-of-analysis`, is at
+`allow`).
+
+Work with a `Once` trigger, such as loading a map at start-up, has no period
+and no deadline in steady state. The analysis assumes the system is past its
+start-up, so this work is neither bounded nor counted as interference after
+the first run.
+
+### How to fix it
+
+Nothing, if the work really belongs to start-up. If it recurs, give its path a
+timer or an input trigger so it is analysed.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> nothing, if the work belongs to start-up; give it a periodic or sporadic trigger if it recurs
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0024"></a>
+
+## NROS-0024: a deadline cannot be met
+
+The timing analysis shows that a deadline cannot be met.
+
+The reason says which check failed:
+
+- no way of grouping a core's callbacks into priority levels keeps every
+  deadline;
+- a callback's own execution time plus the longest time it can be blocked
+  already exceeds its deadline, before anything else interferes;
+- the callbacks with a measured execution time and a period need more
+  processors than the image has.
+
+### How to fix it
+
+Read the terms the reason prints (C, the execution time; B, blocking; D, the
+deadline). Then do one of:
+
+- relax the deadline in the contract;
+- make the callback faster;
+- move work to another core;
+- give the image more cores.
+
+A safety image (one that supervises a deadline) refuses to build with this
+finding. Elsewhere it is a warning.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> the reason names the deadline and its terms; relax the deadline, lower the execution time, move work to another core, or give the image more cores
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0025"></a>
+
+## NROS-0025: two priority levels were merged into one
+
+Two priority levels the derivation wanted were merged into one.
+
+The derivation gives callbacks with different urgency their own priority
+level, so an urgent one can preempt a less urgent one. A merge happens when:
+
+- the image caps its levels (`max_levels`);
+- a pinned sched task takes the level;
+- the kernel has too few distinct priorities.
+
+In a merged level the callbacks run to completion one after another, so an
+urgent callback can wait for a less urgent one to finish. The analysis counts
+that wait, which is why the reason names the callback that bears it.
+
+### How to fix it
+
+Raise `max_levels`, unpin the sched task the reason names, or configure the
+kernel with more priorities (for example `configMAX_PRIORITIES` on FreeRTOS).
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> raise `max_levels`, unpin the sched task the reason names, or choose a kernel configuration with more priorities
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0026"></a>
+
+## NROS-0026: the board cannot realize a scheduling parameter as asked
+
+The board or its kernel cannot realize a scheduling parameter the derivation
+asked for, so it is realized in a weaker form or not at all.
+
+Examples:
+
+- no priority remains above the transport for a sched task that asks for one;
+- a deadline is realized as a fixed priority, because the kernel has no
+  earliest-deadline-first ordering;
+- a sporadic budget is not enforced, because its level shares a task;
+- a core placement has no affinity call on this port, so the task runs on the
+  boot core;
+- a sched task has no task binding on this RTOS.
+
+The reason says what was asked and what was done instead. The analysis uses
+what was done, so its results remain sound for the weaker form.
+
+### How to fix it
+
+Choose a board or kernel configuration that provides the construct.
+
+A safety image (one that supervises a deadline) refuses to build with this
+finding, because its guarantee assumes what was asked.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> the reason names the parameter and what was done instead; choose a board or kernel configuration that provides it, or accept the weaker form
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0027"></a>
+
+## NROS-0027: a response-time bound rests on a fact nobody stated
+
+A response-time bound rests on a fact nobody stated, so it is computed without
+it and is not a proof.
+
+A bound adds up everything that can delay a callback. Some of those terms come
+from facts the build does not have yet:
+
+- the kernel's overhead per release, a board fact;
+- the RMW backend's own work, and the locks inside it;
+- an interrupt source's rate and cost;
+- a queue's depth against its backlog;
+- whether an arrival waits one more pass of its level.
+
+Without the fact, the term is left out, and the finding names it, so the gap
+is visible rather than silent.
+
+### How to fix it
+
+State the fact where the reason says: in the board's timing profile, the RMW's
+descriptor (`nros-rmw.toml`), or the contract. A safety image (one that
+supervises a deadline) refuses to build with this finding. Elsewhere it is a
+warning.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> state the fact the reason names: in the board's timing profile, the RMW's descriptor, or the contract
 
 [Back to the list of codes](#diagnostic-codes)
