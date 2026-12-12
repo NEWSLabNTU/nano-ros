@@ -425,6 +425,22 @@ impl<'a> NodeHandle<'a> {
     /// Before this the handle consulted no remap at all: a rule declared on
     /// the executor reached C, C++ and component entities and silently missed
     /// every entity created through `Executor::create_node`'s handle.
+    /// This handle's full resolver: expansion plus the same two remap tiers
+    /// [`Self::remapped`] substitutes through, in the same precedence. The
+    /// declared inventory resolves each row's WRITTEN topic with it, to compare
+    /// with the name [`Self::remapped`] produced (#6461).
+    fn resolver(&self) -> impl Fn(&str) -> Result<crate::names::ResolvedName, ()> + '_ {
+        move |source| {
+            crate::names::resolve_name_layered(
+                source,
+                &self.name,
+                &self.namespace,
+                self.remaps.launch_rules(&self.name, &self.namespace),
+                self.remaps.argv_rules(&self.name, &self.namespace),
+            )
+        }
+    }
+
     fn remapped(&self, source: &str) -> Option<crate::names::ResolvedName> {
         crate::names::remap_layered(
             source,
@@ -486,6 +502,7 @@ impl<'a> NodeHandle<'a> {
         let claim = crate::declared_inventory::admit(
             crate::declared_inventory::InventoryKind::Publisher,
             &topic,
+            self.resolver(),
         )?;
         validate_qos_or_report(
             &qos,
@@ -561,6 +578,7 @@ impl<'a> NodeHandle<'a> {
         let claim = crate::declared_inventory::admit(
             crate::declared_inventory::InventoryKind::Publisher,
             &topic,
+            self.resolver(),
         )?;
         validate_qos_or_report(
             &qos,
@@ -663,6 +681,7 @@ impl<'a> NodeHandle<'a> {
         let claim = crate::declared_inventory::admit(
             crate::declared_inventory::InventoryKind::Subscription,
             &topic,
+            self.resolver(),
         )?;
         let handle = self
             .session
@@ -743,6 +762,7 @@ impl<'a> NodeHandle<'a> {
         let claim = crate::declared_inventory::admit(
             crate::declared_inventory::InventoryKind::Subscription,
             &topic,
+            self.resolver(),
         )?;
         let handle = self
             .session

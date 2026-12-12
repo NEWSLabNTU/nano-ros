@@ -188,19 +188,6 @@ pub unsafe extern "C" fn nros_cpp_subscription_create(
         )
     };
 
-    // Phase 104.C.9.b — when the Node was created via
-    // `nros_cpp_node_create_ex` (multi-RMW path), the handle carries a node id
-    // and the subscriber must land on the Node's bound session, not
-    // the executor's primary. `node_session_mut` resolves both cases
-    // transparently.
-    let session = match crate::node_id_opt(node_ref) {
-        Some(id) => match ctx.executor.node_session_mut(id) {
-            Some(s) => s,
-            None => return NROS_CPP_RET_INVALID_ARGUMENT,
-        },
-        None => ctx.executor.session_mut(),
-    };
-
     // phase-454 W10 — the REGISTRATION half of the declared-depth check, for
     // every caller of this seam. C++ components already get a boot-time check
     // in `Node::check_declared_depth` and a compile-time one from
@@ -220,10 +207,24 @@ pub unsafe extern "C" fn nros_cpp_subscription_create(
     let claim = match nros_node::declared_inventory::admit(
         nros_node::declared_inventory::InventoryKind::Subscription,
         &topic_info,
+        |source| crate::resolve_node_entity_name(ctx, node_ref, source),
     ) {
         Ok(c) => c,
         Err(e) => return crate::node_error_to_cpp_ret(e),
     };
+    // Phase 104.C.9.b — when the Node was created via
+    // `nros_cpp_node_create_ex` (multi-RMW path), the handle carries a node id
+    // and the subscriber must land on the Node's bound session, not
+    // the executor's primary. `node_session_mut` resolves both cases
+    // transparently.
+    let session = match crate::node_id_opt(node_ref) {
+        Some(id) => match ctx.executor.node_session_mut(id) {
+            Some(s) => s,
+            None => return NROS_CPP_RET_INVALID_ARGUMENT,
+        },
+        None => ctx.executor.session_mut(),
+    };
+
     match session.create_subscription(&topic_info, qos_settings) {
         Ok(handle) => {
             claim.keep();
