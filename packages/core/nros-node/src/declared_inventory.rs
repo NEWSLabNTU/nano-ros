@@ -335,30 +335,23 @@ pub(crate) fn node_is(fqn: &str, name: &str, namespace: &str) -> bool {
         .is_some_and(|r| r == name)
 }
 
-/// Does `source`, written by node `name` in `namespace`, resolve to
-/// `resolved`? The ROS 2 expansion rules (`nros_core::names::expand_name`),
-/// compared in place.
-fn topic_is(resolved: &str, source: &str, name: &str, namespace: &str) -> bool {
-    if source.starts_with('/') {
-        return resolved == source;
-    }
-    let Some(rest) = strip_namespace(resolved, namespace).and_then(|r| r.strip_prefix('/')) else {
+/// Does the row's WRITTEN topic `source` name the endpoint registered as
+/// `registered`? Both in resolved form: `registered` is the registration's
+/// name expanded (a road hands either the remapped, fully-qualified name or
+/// the name as written, and expansion leaves the first unchanged), and the
+/// row is resolved by `resolve`, the very resolver -- expansion plus both
+/// remap tiers, in their precedence -- the registering road resolved its own
+/// name through. A name either side cannot resolve (empty, over-long, a bad
+/// private name) matches nothing: never a text comparison.
+fn topic_is(
+    source: &str,
+    registered: Option<&str>,
+    resolve: &impl Fn(&str) -> Result<crate::names::ResolvedName, ()>,
+) -> bool {
+    let Some(registered) = registered else {
         return false;
     };
-    match source.strip_prefix('~') {
-        Some(private) => {
-            let Some(after) = rest.strip_prefix(name) else {
-                return false;
-            };
-            let private = private.strip_prefix('/').unwrap_or(private);
-            if private.is_empty() {
-                after.is_empty()
-            } else {
-                after.strip_prefix('/') == Some(private)
-            }
-        }
-        None => rest == source,
-    }
+    resolve(source).is_ok_and(|r| &*r == registered)
 }
 
 /// A registration's place in the inventory: it gives the count back if the
@@ -392,7 +385,17 @@ impl Drop for InventoryClaim {
 /// topic match, and the row must take one more registration; see the module
 /// docs for the rules. A refusal is logged with the registration's node,
 /// kind, type and topic before it is returned.
-pub fn admit(kind: InventoryKind, topic: &TopicInfo<'_>) -> Result<InventoryClaim, NodeError> {
+///
+/// `resolve` is the registering road's own name resolver (the node's
+/// expansion and its launch and `--ros-args` remap tiers): each row's written
+/// topic is resolved through it and compared with the registration's name in
+/// resolved form, so a remapped endpoint matches the row that names it as
+/// written.
+pub fn admit(
+    kind: InventoryKind,
+    topic: &TopicInfo<'_>,
+    resolve: impl Fn(&str) -> Result<crate::names::ResolvedName, ()>,
+) -> Result<InventoryClaim, NodeError> {
     if topic.runtime_created {
         return Ok(InventoryClaim(None));
     }
@@ -401,6 +404,7 @@ pub fn admit(kind: InventoryKind, topic: &TopicInfo<'_>) -> Result<InventoryClai
     };
     let name = topic.node_name.unwrap_or("");
     let ns = topic.namespace;
+    let registered = crate::names::expand_name(topic.name, name, ns).ok();
     let refuse = |entry: Option<usize>, reason: InventoryRefusal| {
         nros_log::log_error!(
             nros_log::get_logger("nros_node"),
@@ -422,7 +426,7 @@ pub fn admit(kind: InventoryKind, topic: &TopicInfo<'_>) -> Result<InventoryClai
         r.kind == kind
             && (r.type_name == topic.type_name || r.type_name_dds == topic.type_name)
             && node_is(r.node, name, ns)
-            && topic_is(r.topic, topic.name, name, ns)
+            && topic_is(r.topic, registered.as_deref(), &resolve)
     }) else {
         return Err(refuse(None, InventoryRefusal::Undeclared(kind)));
     };
@@ -520,6 +524,14 @@ mod tests {
         assert_eq!(declared_inventory().is_some(), complete());
     }
 
+    /// The resolver of a node with no remap rule: expansion alone.
+    fn plain(
+        node: &'static str,
+        ns: &'static str,
+    ) -> impl Fn(&str) -> Result<crate::names::ResolvedName, ()> {
+        move |s| crate::names::resolve_name(s, node, ns, core::iter::empty())
+    }
+
     #[test]
     fn names_resolve_by_the_ros_expansion_rules() {
         assert!(node_is("/left/listener", "listener", "/left"));
@@ -529,28 +541,105 @@ mod tests {
         assert!(!node_is("/left/listener", "listener", "/right"));
         assert!(!node_is("/leftover/listener", "listener", "/left"));
 
-        assert!(topic_is("/left/chatter", "chatter", "listener", "/left"));
-        assert!(topic_is(
-            "/left/chatter",
-            "/left/chatter",
-            "listener",
-            "/left"
-        ));
-        assert!(!topic_is("/left/chatter", "/chatter", "listener", "/left"));
-        assert!(topic_is("/chatter", "chatter", "talker", "/"));
-        assert!(topic_is(
-            "/left/listener/reset",
-            "~/reset",
-            "listener",
-            "/left"
-        ));
-        assert!(topic_is("/left/listener", "~", "listener", "/left"));
+        let listener = plain("listener", "/left");
+        assert!(topic_is("chatter", Some("/left/chatter"), &listener));
+        assert!(topic_is("/left/chatter", Some("/left/chatter"), &listener));
+        assert!(!topic_is("/chatter", Some("/left/chatter"), &listener));
+        assert!(topic_is("chatter", Some("/chatter"), &plain("talker", "/")));
+        assert!(topic_is("~/reset", Some("/left/listener/reset"), &listener));
+        assert!(topic_is("~", Some("/left/listener"), &listener));
         assert!(!topic_is(
-            "/left/listener/reset",
             "~/other",
-            "listener",
-            "/left"
+            Some("/left/listener/reset"),
+            &listener
         ));
+        // A name that does not resolve matches nothing, on either side.
+        assert!(!topic_is("", Some("/left/chatter"), &listener));
+        assert!(!topic_is("chatter", None, &listener));
+    }
+
+    fn publisher_row(node: &'static str, topic: &'static str) -> InventoryEntry {
+        InventoryEntry {
+            node,
+            kind: InventoryKind::Publisher,
+            type_name: "pkg/msg/T",
+            type_name_dds: "pkg::msg::dds_::T_",
+            topic,
+            created: Created::Deferred,
+            count: 4,
+            source: EntrySource::Contract,
+            one_of: None,
+            history: None,
+            depth: None,
+            reliability: None,
+            durability: None,
+            deadline_us: None,
+            liveliness: None,
+            liveliness_lease_us: None,
+            lifespan_us: None,
+        }
+    }
+
+    /// #6461 -- a registration hands `admit` the name its road RESOLVED,
+    /// remaps applied; the row names the endpoint as written. A launch remap
+    /// `out` -> `/remapped_out` is admitted against the row `out`, and the
+    /// same registration with no such rule is not.
+    #[test]
+    fn a_remapped_endpoint_matches_the_row_that_names_it_as_written() {
+        static T: std::sync::OnceLock<[InventoryEntry; 1]> = std::sync::OnceLock::new();
+        let _inv = inject_for_test(T.get_or_init(|| [publisher_row("/app", "out")]));
+        // As `NodeHandle` hands it: the rule's fully-qualified target.
+        let topic = TopicInfo::new("/remapped_out", "pkg/msg/T", "h")
+            .with_node_name("app")
+            .with_namespace("/");
+        let launch = [("out", "/remapped_out")];
+        let remapped = |s: &str| {
+            crate::names::resolve_name_layered(s, "app", "/", launch, core::iter::empty())
+        };
+        admit(InventoryKind::Publisher, &topic, remapped)
+            .expect("the remapped endpoint is the row's")
+            .keep();
+        // The same registration where no rule sends `out` there.
+        assert!(matches!(
+            admit(InventoryKind::Publisher, &topic, plain("app", "/")),
+            Err(NodeError::InventoryRefused {
+                entry: None,
+                reason: InventoryRefusal::Undeclared(InventoryKind::Publisher),
+            })
+        ));
+        // And a road that hands the name as written, with no rule matching,
+        // still matches its row.
+        let written = TopicInfo::new("out", "pkg/msg/T", "h")
+            .with_node_name("app")
+            .with_namespace("/");
+        admit(InventoryKind::Publisher, &written, plain("app", "/"))
+            .expect("unremapped, written as the row is")
+            .keep();
+    }
+
+    /// A private name under a namespace, with a remap on the private name.
+    #[test]
+    fn a_remapped_private_name_under_a_namespace_matches() {
+        static T: std::sync::OnceLock<[InventoryEntry; 1]> = std::sync::OnceLock::new();
+        let _inv = inject_for_test(T.get_or_init(|| [publisher_row("/island/app", "~/x")]));
+        let launch = [("~/x", "/elsewhere/x")];
+        let remapped = |s: &str| {
+            crate::names::resolve_name_layered(s, "app", "/island", launch, core::iter::empty())
+        };
+        let topic = TopicInfo::new("/elsewhere/x", "pkg/msg/T", "h")
+            .with_node_name("app")
+            .with_namespace("/island");
+        admit(InventoryKind::Publisher, &topic, remapped)
+            .expect("the private name's remap target is the row's")
+            .keep();
+        // Without the rule the private name is `/island/app/x`, not this.
+        assert!(admit(InventoryKind::Publisher, &topic, plain("app", "/island")).is_err());
+        let unmapped = TopicInfo::new("/island/app/x", "pkg/msg/T", "h")
+            .with_node_name("app")
+            .with_namespace("/island");
+        admit(InventoryKind::Publisher, &unmapped, plain("app", "/island"))
+            .expect("the private name, expanded")
+            .keep();
     }
 
     #[test]
@@ -579,14 +668,14 @@ mod tests {
             .with_node_name("app")
             .with_namespace("/");
         // A registration that fails after admission is not counted ...
-        drop(admit(InventoryKind::Publisher, &topic).expect("admitted"));
+        drop(admit(InventoryKind::Publisher, &topic, plain("app", "/")).expect("admitted"));
         // ... so the row's one instance is still available, and once kept it
         // is used up.
-        admit(InventoryKind::Publisher, &topic)
+        admit(InventoryKind::Publisher, &topic, plain("app", "/"))
             .expect("admitted")
             .keep();
         assert!(matches!(
-            admit(InventoryKind::Publisher, &topic),
+            admit(InventoryKind::Publisher, &topic, plain("app", "/")),
             Err(NodeError::InventoryRefused {
                 reason: InventoryRefusal::CountExceeded,
                 ..
@@ -652,18 +741,30 @@ mod tests {
                 .with_node_name("listener")
                 .with_namespace("/right");
             assert!(matches!(
-                admit(InventoryKind::Publisher, &topic),
+                admit(
+                    InventoryKind::Publisher,
+                    &topic,
+                    plain("listener", "/right")
+                ),
                 Err(NodeError::InventoryRefused {
                     entry: None,
                     reason: InventoryRefusal::Undeclared(InventoryKind::Publisher),
                 })
             ));
-            admit(InventoryKind::Subscription, &topic)
-                .expect("the declared subscription")
-                .keep();
-            let e = admit(InventoryKind::Subscription, &topic)
-                .err()
-                .expect("count 1");
+            admit(
+                InventoryKind::Subscription,
+                &topic,
+                plain("listener", "/right"),
+            )
+            .expect("the declared subscription")
+            .keep();
+            let e = admit(
+                InventoryKind::Subscription,
+                &topic,
+                plain("listener", "/right"),
+            )
+            .err()
+            .expect("count 1");
             assert!(
                 std::format!("{e}").contains("/right/chatter"),
                 "the refusal names the row: {e}"

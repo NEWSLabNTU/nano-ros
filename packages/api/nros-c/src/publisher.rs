@@ -534,6 +534,7 @@ pub(crate) unsafe fn publisher_init(
         let claim = match nros_node::declared_inventory::admit(
             nros_node::declared_inventory::InventoryKind::Publisher,
             &topic_info,
+            |source| crate::node::resolve_entity_name_on_node(node_ref, source).ok_or(()),
         ) {
             Ok(c) => c,
             Err(e) => return crate::support::node_error_to_ret(e),

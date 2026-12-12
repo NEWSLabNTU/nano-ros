@@ -7219,6 +7219,7 @@ impl<'s> Executor<'s> {
         let claim = crate::declared_inventory::admit(
             crate::declared_inventory::InventoryKind::Publisher,
             &topic,
+            |source| self.resolve_entity_name_for(&node_name, &ns, source),
         )?;
         let session = self
             .session_at_mut(session_idx)
@@ -9952,6 +9953,7 @@ impl<'s> Executor<'s> {
         let claim = crate::declared_inventory::admit(
             crate::declared_inventory::InventoryKind::Subscription,
             &topic,
+            |source| self.resolve_entity_name_for(&node_name, &ns, source),
         )?;
         let age_table = self.age_table;
         let (handle, deadline_row) = {
