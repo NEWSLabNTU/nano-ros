@@ -135,8 +135,33 @@ impl rclc_node_ref_t {
 /// A plain static rather than executor state because the C `rcl_node_t` is
 /// CALLER-allocated: there is no runtime-owned place to hang it that every
 /// entity can reach without the pointer this type exists to remove.
-static NODE_GENERATIONS: [core::sync::atomic::AtomicU32; nros_node::config::MAX_NODES] =
-    [const { core::sync::atomic::AtomicU32::new(1) }; nros_node::config::MAX_NODES];
+static NODE_GENERATIONS: [core::sync::atomic::AtomicU32; GENERATION_SLOTS] =
+    [const { core::sync::atomic::AtomicU32::new(1) }; GENERATION_SLOTS];
+
+/// How many node slots [`NODE_GENERATIONS`] covers: every slot an executor of
+/// this build can bind.
+///
+/// That is the build's `MAX_NODES`, except in a census build. A census opens
+/// its executor at `nros::census_hooks::CENSUS_SIZING`, the executor's own
+/// ceilings (64 nodes), not at the contract-derived `MAX_NODES`, so it binds
+/// nodes past the end of a table sized by `MAX_NODES`. A slot past the end
+/// reads generation 0, which is "bound to nothing", so every entity of the
+/// fifth node of a four-node build was refused as unbound and the census
+/// stopped before the rest of the image was constructed.
+#[cfg(all(feature = "metadata-mode", feature = "rmw-cffi"))]
+const GENERATION_SLOTS: usize = {
+    let census = nros::census_hooks::CENSUS_SIZING.nodes;
+    if census > nros_node::config::MAX_NODES {
+        census
+    } else {
+        nros_node::config::MAX_NODES
+    }
+};
+#[cfg(not(all(feature = "metadata-mode", feature = "rmw-cffi")))]
+const GENERATION_SLOTS: usize = nros_node::config::MAX_NODES;
+
+// A slot is a `u8` (`rcl_node_t::node_id`), so no table may be longer.
+const _: () = assert!(GENERATION_SLOTS <= u8::MAX as usize + 1);
 
 /// Mint a reference to `node`'s current binding.
 ///
@@ -2647,5 +2672,34 @@ mod env_identity_route_tests {
         }
         stop.store(true, Ordering::Release);
         writer.join().expect("the writer's own node took the view");
+    }
+}
+
+// GitHub #5599 -- a census binds nodes past the build's `MAX_NODES`.
+#[cfg(all(test, feature = "metadata-mode", feature = "rmw-cffi"))]
+mod census_slot_tests {
+    use super::*;
+
+    /// Every slot the census executor can bind has a generation, so a node
+    /// bound on the first slot past `MAX_NODES` mints a reference that
+    /// resolves. Before the fix the table ended at `MAX_NODES` and the
+    /// reference read generation 0 ("unbound"), which is how a five-node C
+    /// image's census refused its fifth node's action server.
+    #[test]
+    fn a_census_node_past_max_nodes_mints_a_live_reference() {
+        let census_nodes = nros::census_hooks::CENSUS_SIZING.nodes;
+        assert!(
+            census_nodes > nros_node::config::MAX_NODES,
+            "precondition: the census binds more nodes than the build sizes"
+        );
+        assert_eq!(GENERATION_SLOTS, census_nodes);
+        for slot in [nros_node::config::MAX_NODES, census_nodes - 1] {
+            let slot = u8::try_from(slot).expect("a slot fits a u8");
+            assert_ne!(
+                current_generation(slot),
+                0,
+                "slot {slot} must have a generation the census can bind"
+            );
+        }
     }
 }
