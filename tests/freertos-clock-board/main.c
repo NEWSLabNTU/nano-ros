@@ -86,9 +86,20 @@ __attribute__((unused)) static void check_before_point(uint8_t first_source) {
     CHECK("...and never asks the hook", hook_calls == 0);
 }
 
+/* Host monotonic time when the boot point was last called. The board answers
+ * inside the point, so a reading after it is that answer plus at most the host
+ * time since (#6544: bounded by elapsed time, never by a fixed margin). */
+static uint64_t point_start_ns;
+
+/* A reading that is the FIRST answer, not the +1 h step, sits below half the
+ * step. No elapsed time on a loaded host reaches 30 min, so this bound states
+ * which side of the step a reading is on and nothing about the host (#6544). */
+#define HALF_STEP_NS 1800000000000ULL
+
 /* Call the boot point, timed on the host's monotonic clock. */
 static uint64_t timed_point(void) {
     uint64_t m0 = host_mono_ns();
+    point_start_ns = m0;
     nros_platform_freertos_clock_resolve_point();
     uint64_t m1 = host_mono_ns();
     printf("  the point took %" PRIu64 " ms, hook asked %d times\n",
@@ -104,7 +115,8 @@ static void clock_task(void* arg) {
     check_before_point(NROS_WALL_CLOCK_SOURCE_BOARD);
     uint64_t waited = timed_point();
     CHECK("the point waited for the board (>= 200 ms)", waited >= 200000000ULL);
-    CHECK("...and then returned (under 5 s)", waited < 5000000000ULL);
+    /* #6544: no upper bound. A point that never returns is killed by the
+     * script's 20 s deadline (`run`), which fails the case. */
 #elif defined(CASE_BOARD_NET)
     /* source = board, window 300 ms, a hook that answers only once the
      * network is up. Reads before the point find nothing; the network comes
@@ -114,6 +126,9 @@ static void clock_task(void* arg) {
     check_before_point(NROS_WALL_CLOCK_SOURCE_BOARD);
     hook_network_up = 1;
     uint64_t waited = timed_point();
+    /* #6544: this upper bound IS the property (the point did not wait out
+     * the window), so it stays. If it goes red under load, widen the window;
+     * never drop the bound. */
     CHECK("the point did not wait out the window (< 300 ms)", waited < 300000000ULL);
 #elif defined(CASE_BOARD_EARLY)
     /* The same hook; a read early, then longer than the whole window passes
@@ -134,7 +149,8 @@ static void clock_task(void* arg) {
     uint64_t waited = timed_point();
     CHECK("the point waited out the 300 ms window (to within one tick)",
           waited + TICK_NS >= 300000000ULL);
-    CHECK("...and then returned (under 5 s)", waited < 5000000000ULL);
+    /* #6544: no upper bound. A point that never returns is killed by the
+     * script's 20 s deadline (`run`), which fails the case. */
 #elif defined(CASE_BOARD_RESYNC) || defined(CASE_BOARD_ONCE)
     /* source = board, a hook that answers the instant once and the instant
      * + 1 h after. RESYNC re-asks every 100 ms
@@ -143,7 +159,7 @@ static void clock_task(void* arg) {
     (void)timed_point();
     uint64_t first = nros_platform_time_now_ns();
     CHECK("right after the point the reading is the first answer",
-          first + 2000000ULL >= BOARD_NS && first < BOARD_NS + 1000000000ULL);
+          first + 2000000ULL >= BOARD_NS && first < BOARD_NS + HALF_STEP_NS);
     uint64_t m0 = host_mono_ns();
     while (host_mono_ns() - m0 < 600000000ULL) {
         vTaskDelay(pdMS_TO_TICKS(10));
@@ -158,13 +174,17 @@ static void clock_task(void* arg) {
     uint64_t r0 = realtime_ns();
     uint64_t t = nros_platform_time_now_ns();
     uint64_t r1 = realtime_ns();
+    uint64_t h1 = host_mono_ns();
     nros_wall_clock_state_t st = nros_platform_wall_clock_state();
     printf("  read after the point: %" PRIu64 ", hook asked %d times\n", t, hook_calls);
     (void)r0;
     (void)r1;
+    (void)h1; /* read only by the board-late/net/early cases */
 #if defined(CASE_BOARD_LATE) || defined(CASE_BOARD_NET) || defined(CASE_BOARD_EARLY)
+    /* At most the host time since the point started, plus one tick (the
+     * port's tick is never ahead of host time; see TICK_NS). */
     CHECK("reading is the board's instant",
-          t + 2000000ULL >= BOARD_NS && t <= BOARD_NS + 50000000ULL);
+          t + 2000000ULL >= BOARD_NS && t <= BOARD_NS + (h1 - point_start_ns) + TICK_NS);
     CHECK("state: synced", st.synced);
     CHECK("state: source board", st.source == NROS_WALL_CLOCK_SOURCE_BOARD);
     CHECK("the hook was asked", hook_calls >= 1);
@@ -183,14 +203,14 @@ static void clock_task(void* arg) {
      * tick tracking host time, the 600 ms loop ends on a re-ask's tick. */
     CHECK("the reading followed the board's step (+1 h)",
           t + 2000000ULL >= BOARD_NS + 3600000000000ULL &&
-              t < BOARD_NS + 3600000000000ULL + 5000000000ULL);
+              t < BOARD_NS + 3600000000000ULL + HALF_STEP_NS);
     CHECK("state: synced, board", st.synced && st.source == NROS_WALL_CLOCK_SOURCE_BOARD);
 #elif defined(CASE_BOARD_ONCE)
     /* No interval: asked once at the point, so the step never arrives. */
     CHECK("the board was asked once", hook_calls == 1);
     CHECK("state: synced, board", st.synced && st.source == NROS_WALL_CLOCK_SOURCE_BOARD);
     CHECK("the reading never followed the step",
-          t + 2000000ULL >= BOARD_NS && t < BOARD_NS + 5000000000ULL);
+          t + 2000000ULL >= BOARD_NS && t < BOARD_NS + HALF_STEP_NS);
 #elif defined(CASE_BOARD_NEVER)
     CHECK("reading is 0 (unstamped)", t == 0ULL);
     CHECK("state: not synced", !st.synced);
