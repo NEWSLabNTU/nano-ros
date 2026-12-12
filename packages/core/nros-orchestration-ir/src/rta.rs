@@ -50,16 +50,7 @@
 
 use serde::Serialize;
 
-/// How much a stated execution time can be trusted, weakest first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub enum Evidence {
-    /// The author states it.
-    Declared,
-    /// A conformance test passes on an emulator.
-    Tested,
-    /// Checked on the target board.
-    Measured,
-}
+pub use crate::evidence::Evidence;
 
 /// A release: at most `⌈(t + jitter) / period⌉` releases in any window `t`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -443,7 +434,8 @@ pub(crate) fn core_from_levels(
                     } else {
                         Queue::NotAQueue
                     },
-                    evidence: Evidence::Declared,
+                    // An unstated level is the weakest: stated by hand.
+                    evidence: r.exec_evidence.unwrap_or(Evidence::Declared),
                     arrival,
                     d_us: r.deadline_us,
                     service,
@@ -1968,6 +1960,7 @@ mod tests {
                 deadline_us: Some(10_000),
                 deadline_stated: false,
                 exec_us: Some(1_000),
+                exec_evidence: None,
                 budget_us: None,
                 budget_period_us: None,
                 inherited_from: vec![],

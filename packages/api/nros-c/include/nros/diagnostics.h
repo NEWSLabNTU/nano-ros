@@ -54,5 +54,7 @@
 #define NROS_DIAG_RT_NOT_REALIZED "NROS-0026"
 /** a response-time bound rests on a fact nobody stated */
 #define NROS_DIAG_RT_PREMISE_UNSTATED "NROS-0027"
+/** a response-time bound uses an execution time stated by hand */
+#define NROS_DIAG_RT_EVIDENCE_WEAK "NROS-0029"
 
 #endif /* NROS_DIAGNOSTICS_H */

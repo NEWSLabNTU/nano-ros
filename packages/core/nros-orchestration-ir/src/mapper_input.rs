@@ -147,6 +147,7 @@ mod tests {
                     max_observed_cycles: 2_500,
                     iterations: 100,
                     bound_cycles: None,
+                    bound_method: None,
                 },
             )]),
         };
@@ -203,6 +204,7 @@ mod tests {
                     max_observed_cycles: 2_500,
                     iterations: 100,
                     bound_cycles: None,
+                    bound_method: None,
                 },
             )]),
         };

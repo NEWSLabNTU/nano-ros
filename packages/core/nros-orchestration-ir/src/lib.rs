@@ -84,6 +84,8 @@ pub mod leaf_system;
 pub mod levels;
 // RFC-0150 S7 (phase-601 W7): response-time analysis for one core, a
 // verdict per callback.
+// #6457: one evidence scale, an execution time's level among them.
+pub mod evidence;
 pub mod link_mode;
 pub mod mapper_input;
 pub mod rta;

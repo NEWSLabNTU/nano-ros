@@ -41,6 +41,7 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0025](#NROS-0025) | two priority levels were merged into one |
 | [NROS-0026](#NROS-0026) | the board cannot realize a scheduling parameter as asked |
 | [NROS-0027](#NROS-0027) | a response-time bound rests on a fact nobody stated |
+| [NROS-0029](#NROS-0029) | a response-time bound uses an execution time stated by hand |
 
 <a id="NROS-0001"></a>
 
@@ -793,5 +794,54 @@ rt-premise = "allow"   # or "deny"
 The refusal's `help` line, unless the site gives a more specific one:
 
 > state the fact the reason names: in the board's timing profile, the RMW's descriptor, or the contract
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0029"></a>
+
+## NROS-0029: a response-time bound uses an execution time stated by hand
+
+A response-time bound uses an execution time that somebody stated by hand,
+so the bound is no stronger than that statement.
+
+Every execution time carries how it was obtained, weakest first:
+
+- `declared`: written down, with no method named;
+- `measured`: observed on the target board, with a stated margin over the
+  largest observation;
+- `probabilistic`: a probabilistic bound (pWCET) from a measurement-based tool,
+  at a stated exceedance probability;
+- `static`: a bound from static analysis of the binary for the target.
+
+A bound carries the weakest level among the execution times it used. A
+largest observation with no margin is not a bound at all, so it gives no
+execution time and the callback is not analysed.
+
+### How to fix it
+
+Bound the execution time the reason names in the board's WCET profile. Either
+measure it on the target and state the margin (`margin_percent`), or give the
+bound the tool produced and name the tool:
+
+```json
+"bound_cycles": 100000,
+"bound_method": { "kind": "static", "tool": "otawa" }
+```
+
+For a probabilistic bound, the method is
+`{ "kind": "probabilistic", "tool": "...", "exceedance": 1e-9 }`.
+
+A safety image (one that supervises a deadline) refuses to build with this
+finding. Elsewhere it is a warning. To accept the finding on this image, or to
+refuse it on one that is not a safety image:
+
+```toml
+[lints]
+rt-evidence = "allow"   # or "deny"
+```
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> bound the execution time the reason names in the board's WCET profile: measure it on the target with a stated margin, or name the tool that bounded it (`bound_method`)
 
 [Back to the list of codes](#diagnostic-codes)

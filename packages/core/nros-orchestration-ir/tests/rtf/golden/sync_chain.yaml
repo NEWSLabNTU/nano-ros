@@ -14,6 +14,7 @@ m1:
     deadline_us: 20000
     deadline_stated: true
     exec_us: 700
+    exec_evidence: Declared
     budget_us: null
     budget_period_us: null
     inherited_from: []
@@ -30,6 +31,7 @@ m1:
     deadline_us: 50000
     deadline_stated: true
     exec_us: 3000
+    exec_evidence: Declared
     budget_us: null
     budget_period_us: null
     inherited_from: []
@@ -46,6 +48,7 @@ m1:
     deadline_us: 50000
     deadline_stated: true
     exec_us: 3000
+    exec_evidence: Declared
     budget_us: null
     budget_period_us: null
     inherited_from: []

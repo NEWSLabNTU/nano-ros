@@ -1733,6 +1733,7 @@ mod tests {
                             max_observed_cycles: *us,
                             iterations: 1,
                             bound_cycles: None,
+                            bound_method: None,
                         },
                     )
                 })
@@ -1740,20 +1741,11 @@ mod tests {
         }
     }
 
-    /// Issue 0259 - partition first, then band each core. Four measured
-    /// periodic nodes on two cores, ranked a > b > c > d, and a cap of one
-    /// level per core, which forces a merge. The analysis-gated placement
-    /// (S2.R13) puts `/a` on core 0 and `/b`, `/c`, `/d` on core 1. One
-    /// `derive_levels` call over all four made one level and moved every
-    /// member onto its lead's core; per core, each level holds one core's
-    /// members and its sched task is pinned there.
-    ///
-    /// Utilisation alone puts `/d` (U 0.1) beside `/a` (U 0.4), the least
-    /// loaded core when `/d` comes. With one level there, `/a` waits for a
-    /// started `/d`: C 4 ms + B 10 ms > D 10 ms. The analysis refuses that
-    /// core and finds core 1, where everything meets.
-    #[test]
-    fn a_level_never_spans_two_cores() {
+    /// Four measured periodic nodes on two cores, a cap of one level per
+    /// core; `edit` changes the WCET profile before the derivation.
+    fn four_nodes_on_two_cores(
+        edit: impl FnOnce(&mut crate::wcet::WcetProfile),
+    ) -> DerivedSchedule {
         let rates = [("a", 100.0), ("b", 50.0), ("c", 20.0), ("d", 10.0)];
         let utilisation = [("a", 0.4), ("b", 0.3), ("c", 0.2), ("d", 0.1)];
         let mut m = contract_model();
@@ -1817,11 +1809,12 @@ mod tests {
         };
         let mut plan = island_plan();
         plan.max_levels = Some(1);
-        let profile = wcet_us(&rates.map(|(r, hz)| {
+        let mut profile = wcet_us(&rates.map(|(r, hz)| {
             let u = utilisation.iter().find(|(n, _)| *n == r).unwrap().1;
             (format!("/{r}/loop"), (u * 1_000_000.0 / hz) as u64)
         }));
-        let d = derive_sched_tasks_with_caps(
+        edit(&mut profile);
+        derive_sched_tasks_with_caps(
             &m,
             "zephyr",
             &g,
@@ -1831,7 +1824,66 @@ mod tests {
             &input,
             &caps,
             &ImageFacts::default(),
+        )
+    }
+
+    /// #6457: a bound resting on an execution time stated by hand is
+    /// reported as such; a measured or tool-bounded one is not.
+    #[test]
+    fn a_bound_on_a_c_stated_by_hand_is_reported_by_its_evidence() {
+        let weak = |d: &DerivedSchedule| {
+            d.degradations
+                .iter()
+                .filter(|g| g.dim == "execution-time-evidence")
+                .count()
+        };
+        assert_eq!(weak(&four_nodes_on_two_cores(|_| {})), 0, "measured");
+        let by_hand = four_nodes_on_two_cores(|p| {
+            for b in p.boundaries.values_mut() {
+                b.bound_cycles = Some(b.max_observed_cycles);
+            }
+        });
+        assert_eq!(weak(&by_hand), 1, "{:#?}", by_hand.degradations);
+        let reason = &by_hand
+            .degradations
+            .iter()
+            .find(|g| g.dim == "execution-time-evidence")
+            .unwrap()
+            .reason;
+        assert!(reason.contains("`declared` evidence"), "{reason}");
+        let tool = four_nodes_on_two_cores(|p| {
+            for b in p.boundaries.values_mut() {
+                b.bound_cycles = Some(b.max_observed_cycles);
+                b.bound_method = Some(crate::wcet::BoundMethod::Static {
+                    tool: "otawa".into(),
+                });
+            }
+        });
+        assert_eq!(weak(&tool), 0, "{:#?}", tool.degradations);
+        let records = &by_hand.callback_records;
+        assert!(
+            records
+                .iter()
+                .filter(|r| r.exec_us.is_some())
+                .all(|r| r.exec_evidence == Some(crate::evidence::Evidence::Declared))
         );
+    }
+
+    /// Issue 0259 - partition first, then band each core. Four measured
+    /// periodic nodes on two cores, ranked a > b > c > d, and a cap of one
+    /// level per core, which forces a merge. The analysis-gated placement
+    /// (S2.R13) puts `/a` on core 0 and `/b`, `/c`, `/d` on core 1. One
+    /// `derive_levels` call over all four made one level and moved every
+    /// member onto its lead's core; per core, each level holds one core's
+    /// members and its sched task is pinned there.
+    ///
+    /// Utilisation alone puts `/d` (U 0.1) beside `/a` (U 0.4), the least
+    /// loaded core when `/d` comes. With one level there, `/a` waits for a
+    /// started `/d`: C 4 ms + B 10 ms > D 10 ms. The analysis refuses that
+    /// core and finds core 1, where everything meets.
+    #[test]
+    fn a_level_never_spans_two_cores() {
+        let d = four_nodes_on_two_cores(|_| {});
 
         let core_of = |node: &str| {
             d.realized
@@ -1981,6 +2033,7 @@ mod tests {
                             max_observed_cycles: us,
                             iterations: 1,
                             bound_cycles: None,
+                            bound_method: None,
                         },
                     )
                 })

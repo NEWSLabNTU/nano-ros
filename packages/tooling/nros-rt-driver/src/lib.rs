@@ -133,12 +133,16 @@ pub struct Compilation {
 /// construct the board does not realize. The user's ruling of 2026-12-13
 /// (RFC-0151 Q8): stop on unchecked assumptions and on build-versus-analysis
 /// mismatches, accepting that every safety image stops until its premises are
-/// stated. `rt-level-merge` stays a warning: a merge is analysed, not assumed.
+/// stated. An execution time stated by hand is an unchecked assumption too,
+/// so `rt-evidence` is denied. `rt-level-merge` stays a warning: a merge is
+/// analysed, not assumed.
 pub const SAFETY_DENY: &[&str] = &[
     "rt-unbounded-release",
     "rt-deadline-infeasible",
     "rt-premise",
     "rt-realization",
+    // #6457: a safety verdict needs an execution time measured or bounded.
+    "rt-evidence",
 ];
 
 /// What to state or change to clear a finding of this dimension. Users meet
@@ -197,6 +201,10 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
             "use a kernel with deadline ordering (Zephyr orders equal priorities by deadline), \
              or accept deadline-monotonic priority for this image"
         }
+        "execution-time-evidence" => {
+            "bound the execution time in the board's WCET profile: measure it on the target \
+             with a stated margin, or name the tool that bounded it"
+        }
         "budget" => "give the served callback a level of its own, or use a kernel server",
         "placement" => "pin the nodes the reason names to cores, or use a port with core affinity",
         "cores" => "make the board descriptor's core count match the image's build",
@@ -221,6 +229,7 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         "kernel-overhead" | "rmw-backend" | "pass-facts" | "slot-rmw" | "floating-work"
         | "served-release" | "rmw-locks" | "self-suspension" | "interrupts" | "queue-depth"
         | "level-order" => Diag::RtPremiseUnstated,
+        "execution-time-evidence" => Diag::RtEvidenceWeak,
         _ => return None,
     })
 }

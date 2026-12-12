@@ -60,6 +60,8 @@ set(_NROS_DIAG_CODE_RtNotRealized "NROS-0026")
 set(_NROS_DIAG_REMEDY_RtNotRealized "the reason names the parameter and what was done instead; choose a board or kernel configuration that provides it, or accept the weaker form")
 set(_NROS_DIAG_CODE_RtPremiseUnstated "NROS-0027")
 set(_NROS_DIAG_REMEDY_RtPremiseUnstated "state the fact the reason names: in the board's timing profile, the RMW's descriptor, or the contract")
+set(_NROS_DIAG_CODE_RtEvidenceWeak "NROS-0029")
+set(_NROS_DIAG_REMEDY_RtEvidenceWeak "bound the execution time the reason names in the board's WCET profile: measure it on the target with a stated margin, or name the tool that bounded it (`bound_method`)")
 
 function(nros_refuse _name)
     if(DEFINED _NROS_DIAG_RETIRED_${_name})
