@@ -3839,6 +3839,14 @@ endif # NROS_RMW_XRCE
 
 config NROS_MEMORY_HEAP_REST_OF_RAM
     bool
+    # #6490 -- newlib's own heap is the rest of RAM too: with no aligned heap
+    # stated, its `sbrk` arena runs from `_end` to the SRAM end
+    # (lib/libc/newlib/libc-hooks.c). Both claiming it is two allocators on
+    # one region; measured on fvp_baser_aemv8r, Cyclone's state corrupts and
+    # newlib's own lock allocation returns NULL at boot. COMMON_LIBC is fenced
+    # below; newlib has no such knob for a plain arena, so a newlib image keeps
+    # the fixed nros arena.
+    depends on !NEWLIB_LIBC
     default y if !ARCH_POSIX && !MMU && !USERSPACE
     help
       The nros heap arena is the RAM the link left free (RFC-0034 D9,
@@ -3855,6 +3863,8 @@ config NROS_MEMORY_HEAP_REST_OF_RAM
 
       Zephyr's libc arena defaults to the rest of RAM too, so with this on
       it gets a fixed 4 KiB instead (COMMON_LIBC_MALLOC_ARENA_SIZE below).
+      Newlib's heap is the rest of RAM as well and has no such size, so a
+      newlib image (NEWLIB_LIBC) keeps the fixed arena.
       On zenoh, every nano-ros allocation goes to the nros heap, and libc
       was measured holding 88 B in every default template. Application
       code that allocates through C++ `new` or the standard containers
