@@ -86,6 +86,7 @@ label:
 | `nros-big` | ≥16 cores, for fixture fan-out |
 | `nros-queue` | the merge queue's own runner: a role, not a capability. It must carry `nros-sdk-zephyr` + `nros-big` and must NOT carry `nros-qemu` |
 | `nros-heavy` | a role: this host shares no cores with local gates, so the heavy scheduled jobs (tier 2, the pairwise nightly) may run here. It must carry `nros-qemu` + `nros-sdk-zephyr` + `nros-big` and must NOT carry `nros-queue` |
+| `nros-disk-tier1` | a role: this host keeps at least 163 GiB free for the tier-1 job (its measured fixture tree, `scripts/ci/lane-disk-needs.tsv`, plus the 10 GiB guard floor). The operator grants it after measuring the host's free space over time (#6177). It must carry `nros-qemu` + `nros-sdk-zephyr` + `nros-big` |
 | `nros-host-<id>` | which machine this runner is on. Derived from `NROS_RUNNER_HOST=<id>`, never typed. No job is pinned to it |
 
 Then `runs-on: [self-hosted, nros-sdk-zephyr]` rather than naming a machine.
@@ -100,6 +101,15 @@ that qualify. Pinning them to a host label instead would make that host a
 single point of failure, and the next qualifying host a workflow edit. The
 host label exists so a like-for-like comparison can name a host, and so a
 job's runner reads back as a machine.
+
+`nros-disk-tier1` is the same kind of role, for disk (#6177). Tier 1's fixture
+tree is 153 GiB, and a host whose filesystem is shared with other work can
+hold that one day and not the next (runner 118: 117 GiB free on 2026-12-11,
+151 on 2026-12-12). One reading proves nothing, so a probe cannot grant it:
+the operator measures the host over time and grants the label only where the
+room holds. The job still refuses in seconds when it lands somewhere short
+(`scripts/ci/lane-disk-need.sh`); the label keeps it from landing there in the
+first place. It was granted to the 241 runner first (2026-12-12).
 
 ### The merge queue has its own runners
 

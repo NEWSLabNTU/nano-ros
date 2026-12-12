@@ -413,7 +413,15 @@ jobs:
   tier1:
     name: tier 1 (cells)
     if: ${{ vars.NROS_SELF_HOSTED_READY == 'true' }}
-    runs-on: [self-hosted, linux, nros-qemu, nros-sdk-zephyr, nros-big]
+    # `nros-disk-tier1` (#6177): this host keeps >= 163 GiB free for tier 1,
+    # the lane's measured fixture tree (scripts/ci/lane-disk-needs.tsv, 153)
+    # plus the during-run guard's 10 GiB floor. A ROLE the operator grants
+    # after measuring the host's free space over time, never a probe result:
+    # the space moves with whatever else uses the disk (runner 118 had 117 GiB
+    # on 2026-12-11 and 151 the next day). The job still refuses in seconds
+    # when the room is not there (`Check free disk …` below); the label only
+    # keeps tier 1 off hosts that are known not to hold it.
+    runs-on: [self-hosted, linux, nros-qemu, nros-sdk-zephyr, nros-big, nros-disk-tier1]
     # Longest green run 200.2 min (n=12); twice that, rounded up. Self-hosted,
     # so above 360 is legal.
     timeout-minutes: 405
@@ -487,7 +495,7 @@ jobs:
       # AFTER `setup` — phase-413 W2, same reason as the tier-2 job.
       - name: Verify this runner's labels are true
         id: doctor
-        run: ./scripts/ci/runner-doctor.sh nros-qemu,nros-sdk-zephyr,nros-big
+        run: ./scripts/ci/runner-doctor.sh nros-qemu,nros-sdk-zephyr,nros-big,nros-disk-tier1
       - name: The Zephyr workspace belongs to this checkout
         run: ./scripts/check-zephyr-workspace-checkout.sh
       # Issue 1959 — `just build <lane>` reaches `check::fast`, and with it

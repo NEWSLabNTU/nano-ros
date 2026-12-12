@@ -64,6 +64,14 @@ expect "two host labels on one runner are refused" 1 \
 expect "the bare prefix is not a host label" 1 \
     "$(NROS_RUNNER_HOST=118 check "nros-host-" nros-host-)"
 
+# --- the tier-1 disk role (#6177) -------------------------------------------------
+disk="nros-qemu,nros-sdk-zephyr,nros-big,nros-disk-tier1"
+expect "a full tier-1 disk set holds" 0 "$(check "$disk" nros-disk-tier1)"
+expect "nros-disk-tier1 without nros-big is refused" 1 \
+    "$(check "nros-qemu,nros-sdk-zephyr,nros-disk-tier1" nros-disk-tier1)"
+expect "nros-disk-tier1 without nros-sdk-zephyr is refused" 1 \
+    "$(check "nros-qemu,nros-big,nros-disk-tier1" nros-disk-tier1)"
+
 # --- the heavy role -------------------------------------------------------------
 heavy="nros-qemu,nros-sdk-zephyr,nros-big,nros-heavy"
 expect "a full heavy set holds" 0 "$(check "$heavy" nros-heavy)"

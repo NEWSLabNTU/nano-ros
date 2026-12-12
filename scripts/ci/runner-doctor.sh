@@ -67,7 +67,7 @@
 # below, and a provisioning arm in runner-provision.sh. Three edits, all in this
 # directory, none in a workflow file — which is the point of labelling by
 # CAPABILITY rather than by hostname.
-NROS_RUNNER_LABELS="nros-sdk-zephyr nros-qemu nros-ros2 nros-big nros-queue nros-heavy"
+NROS_RUNNER_LABELS="nros-sdk-zephyr nros-qemu nros-ros2 nros-big nros-queue nros-heavy nros-disk-tier1"
 
 # The one FAMILY of labels that names a machine rather than a capability:
 # `nros-host-<id>`, a routing label (issue 2663, by the user's ruling). It is a
@@ -913,6 +913,45 @@ _nros_runner_check_heavy() {
     return "$fail"
 }
 
+# --- nros-disk-tier1 ------------------------------------------------------------
+#
+# "This host keeps >= the tier-1 lane's measured need + the guard floor free"
+# (#6177). A ROLE the operator grants after measuring the host over time, like
+# `nros-heavy`, because one reading cannot prove it: the free space moves with
+# everything else on that filesystem (runner 118: 117 GiB on 2026-12-11, 151
+# the next day, against a need of 163). The binding per-job check is
+# `scripts/ci/lane-disk-need.sh tier1`, which refuses the job in seconds; this
+# check does not duplicate it as a refusal, so a brief dip cannot fail a
+# runner's other jobs.
+#
+# What it checks is the rest of the set, since the tier-1 job asks for it
+# (`nros-qemu`, `nros-sdk-zephyr`, `nros-big`). What it reports, as INFO, is
+# today's free space under the work dir against the lane's measured need, read
+# from the same table lane-disk-need.sh reads.
+_nros_runner_check_disk_tier1() {
+    local have=" ${_NROS_RUNNER_DOCTOR_LABELS:-} " fail=0 need
+    for need in nros-qemu nros-sdk-zephyr nros-big; do
+        case "$have" in
+            *" $need "*) _nros_runner_ok "carries $need (the tier-1 job requests it)" ;;
+            *)
+                _nros_runner_missing "nros-disk-tier1 without $need — this runner could win the tier-1 job and not run it"
+                _nros_runner_fix "Register it as: nros-qemu,nros-sdk-zephyr,nros-big,nros-disk-tier1"
+                fail=1
+                ;;
+        esac
+    done
+    local table workdir free lane_need floor="${NROS_DISK_GUARD_MIN_FREE_GIB:-10}"
+    table="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lane-disk-needs.tsv"
+    lane_need="$(awk -F'\t' '!/^#/ && $1 == "tier1" {print $2; exit}' "$table" 2>/dev/null || true)"
+    workdir="${NROS_RUNNER_WORK_DIR:-$HOME/_work}"
+    [ -d "$workdir" ] || workdir="$(_nros_runner_repo_root)"
+    free="$(df -P -BG "$workdir" 2>/dev/null | awk 'NR==2 {sub(/G$/, "", $4); print $4}' || true)"
+    if [ -n "$lane_need" ] && [ -n "$free" ]; then
+        _nros_runner_info "free under $workdir: ${free} GiB; tier 1 needs $((lane_need + floor)) GiB (${lane_need} measured + ${floor} floor)"
+    fi
+    return "$fail"
+}
+
 # `nros_runner_check_label <label>` — verify one label. 0 = holds.
 nros_runner_check_label() {
     case "$1" in
@@ -922,6 +961,7 @@ nros_runner_check_label() {
         nros-big)        _nros_runner_check_big ;;
         nros-queue)      _nros_runner_check_queue ;;
         nros-heavy)      _nros_runner_check_heavy ;;
+        nros-disk-tier1) _nros_runner_check_disk_tier1 ;;
         "$NROS_RUNNER_HOST_LABEL_PREFIX"?*) _nros_runner_check_host "$1" ;;
         *)               _nros_runner_unknown_label "$1" ;;
     esac
