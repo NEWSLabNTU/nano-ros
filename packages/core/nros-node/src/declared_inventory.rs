@@ -410,6 +410,18 @@ pub fn admit(
     // all has no statement, so its registrations pass uncounted, as in an image
     // with no inventory; a node with rows is held to exactly those.
     if !table.iter().any(|r| node_is(r.node, name, ns)) {
+        // #6551 -- said, not silent: a DECLARED node renamed at run time
+        // (`__node` / `__ns`) lands here too, and the boot log is where that
+        // escape shows.
+        nros_log::log_info!(
+            nros_log::get_logger("nros_node"),
+            "declared inventory: node `{}` in namespace `{}` is not in the declared \
+             inventory; its {} `{}` is not held to it",
+            name,
+            ns,
+            kind.spelling(),
+            topic.name
+        );
         return Ok(InventoryClaim(None));
     }
     let registered = crate::names::expand_name(topic.name, name, ns).ok();

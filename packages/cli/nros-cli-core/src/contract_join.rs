@@ -529,11 +529,27 @@ pub fn inventory_gaps(
         let Ok(m) = ros_launch_manifest_types::parse_manifest(std::path::Path::new(path)) else {
             continue;
         };
-        for (name, t) in &m.topics {
-            if t.msg_type.trim().is_empty() {
+        // Every entry the contract states a type for, with the spelling the
+        // type takes (#6551: services and actions too, not only topics).
+        let typed = m
+            .topics
+            .iter()
+            .map(|(n, t)| ("topic", n, &t.msg_type, "pkg/msg/Name"))
+            .chain(
+                m.services
+                    .iter()
+                    .map(|(n, t)| ("service", n, &t.srv_type, "pkg/srv/Name")),
+            )
+            .chain(
+                m.actions
+                    .iter()
+                    .map(|(n, t)| ("action", n, &t.action_type, "pkg/action/Name")),
+            );
+        for (what, name, ty, spelling) in typed {
+            if ty.trim().is_empty() {
                 refusals.push(format!(
-                    "contract `{path}`: topic `{name}` states an empty type; a contract topic \
-                     names its message type (`pkg/msg/Name`)"
+                    "contract `{path}`: {what} `{name}` states an empty type; a contract {what} \
+                     names its type (`{spelling}`)"
                 ));
             }
         }
@@ -2086,7 +2102,9 @@ mod tests {
         let file = dir.path().join("system.contract.yaml");
         std::fs::write(
             &file,
-            "version: 1\ntopics:\n  /blank:\n    type: \"  \"\n    pub: [x/out]\n",
+            "version: 1\ntopics:\n  /blank:\n    type: \"  \"\n    pub: [x/out]\n\
+             services:\n  /blank_srv:\n    type: \"\"\n    server: [x/srv]\n\
+             actions:\n  /blank_act:\n    type: \" \"\n    server: [x/act]\n",
         )
         .unwrap();
         let text = format!(
@@ -2100,14 +2118,21 @@ mod tests {
         let lm = loaded(&m);
         let contract = EntityInventory::from_model("contract", &lm).expect("a contract");
         let (_, refusals) = inventory_gaps(&contract, &lm);
-        assert!(
-            refusals
-                .iter()
-                .any(|r| r.contains(&file.display().to_string())
-                    && r.contains("`/blank`")
-                    && r.contains("empty type")),
-            "{refusals:?}"
-        );
+        for (what, name) in [
+            ("topic", "`/blank`"),
+            ("service", "`/blank_srv`"),
+            ("action", "`/blank_act`"),
+        ] {
+            assert!(
+                refusals
+                    .iter()
+                    .any(|r| r.contains(&file.display().to_string())
+                        && r.contains(what)
+                        && r.contains(name)
+                        && r.contains("empty type")),
+                "{what} {name}: {refusals:?}"
+            );
+        }
     }
 
     /// No contract, no inventory: the descriptor reads as it always did.
