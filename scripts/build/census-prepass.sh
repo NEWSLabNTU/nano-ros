@@ -92,6 +92,8 @@ source "$repo_root/scripts/build/leaf-cache.sh"
 # lane on a non-empty ledger.
 # shellcheck source=scripts/build/fixture-row-ledger.sh
 source "$repo_root/scripts/build/fixture-row-ledger.sh"
+# shellcheck source=scripts/lib/wait-any.sh
+source "$repo_root/scripts/lib/wait-any.sh"
 # Resolved on first use: a builder with nothing in scope (a cargo-only
 # platform's rows) must not need a current CLI to learn that.
 nros_cli=""
@@ -121,7 +123,7 @@ if [ "$only" != "images" ]; then
     # leaf is named, with its log, rather than the first.
     if [ -n "$leaves" ]; then
         need_cli
-        # `wait -n -p` (below) is bash 5.1. An older bash rejects `-p` as an
+        # `wait -n -p` (in `nros_wait_any`) is bash 5.1. An older bash rejects `-p` as an
         # invalid option, which would read as a failed leaf -- so ask first.
         # (`NROS_CENSUS_PREPASS_FAKE_BASH` stands in for the read-only
         # `BASH_VERSINFO` in tests/census-prepass-parallel-tests.sh.)
@@ -145,60 +147,23 @@ if [ "$only" != "images" ]; then
         pids=()
         names=()
         failed=()
-        # Consecutive `wait -n` returns that reaped nothing; see `reap`.
-        empty_waits=0
-        fake_empty_waits="${NROS_CENSUS_PREPASS_FAKE_EMPTY_WAITS:-0}"
+        # The pool's "a take finished" is `nros_wait_any` (scripts/lib/
+        # wait-any.sh, #6542), which names this pool's pids and covers a wait
+        # that reaps nothing (#6090). `NROS_CENSUS_PREPASS_FAKE_EMPTY_WAITS`
+        # is tests/census-prepass-parallel-tests.sh's seam into it.
+        NROS_WAIT_ANY_FAKE_EMPTY="${NROS_CENSUS_PREPASS_FAKE_EMPTY_WAITS:-0}"
         reap() {
-            # Wait for whichever take finishes first (bash 5.1 `wait -n -p`);
-            # record it if it failed, and drop it from the running set.
-            local rc=0 done_pid="" i p running
-            if [ "$fake_empty_waits" -gt 0 ]; then
-                # Test seam (tests/census-prepass-parallel-tests.sh): a wait
-                # that returns without reaping, as one did once under load
-                # (#6090). `wait -p` UNSETS its variable before it
-                # assigns, so that is an unset `done_pid`.
-                # Each one sleeps briefly, as a wait that returns does after
-                # time has passed, so short takes finish while it is in force.
-                sleep 0.05
-                fake_empty_waits=$((fake_empty_waits - 1))
-                unset done_pid
-                rc=127
-            else
-                wait -n -p done_pid "${pids[@]}" || rc=$?
+            # Wait for whichever take finishes first; record it if it failed,
+            # and drop it from the running set.
+            local i
+            if ! nros_wait_any "${pids[@]}"; then
+                echo "census-prepass: \`wait -n -p\` reaped no take 50 times in a row (last exit $NROS_WAIT_RC) while ${#pids[@]} ran: ${names[*]}" >&2
+                exit 1
             fi
-            if [ -z "${done_pid:-}" ]; then
-                # Nothing was reaped (#6090: seen once under load, cause
-                # unknown; a signal interrupting the wait is one). Ask bash's
-                # OWN job table which takes have finished -- never the kernel
-                # (`kill -0`), which says "running" for a zombie and for a pid
-                # reused after bash reaped the take. A finished take's status
-                # is still bash's to give: `wait <pid>` returns it.
-                running=" $(jobs -rp | tr '\n' ' ') "
-                for p in "${pids[@]}"; do
-                    if [[ "$running" != *" $p "* ]]; then
-                        rc=0
-                        wait "$p" || rc=$?
-                        done_pid="$p"
-                        break
-                    fi
-                done
-            fi
-            if [ -z "${done_pid:-}" ]; then
-                # Every take still runs: the wait was interrupted. Wait again,
-                # but a wait that never blocks must not spin forever, so give
-                # up after 50 such returns in a row.
-                empty_waits=$((empty_waits + 1))
-                if [ "$empty_waits" -ge 50 ]; then
-                    echo "census-prepass: \`wait -n -p\` reaped no take $empty_waits times in a row (last exit $rc) while ${#pids[@]} ran: ${names[*]}" >&2
-                    exit 1
-                fi
-                return
-            fi
-            empty_waits=0
             for i in "${!pids[@]}"; do
-                if [ "${pids[$i]}" = "$done_pid" ]; then
-                    if [ "$rc" -ne 0 ]; then
-                        failed+=("${names[$i]}|$rc")
+                if [ "${pids[$i]}" = "$NROS_WAIT_PID" ]; then
+                    if [ "$NROS_WAIT_RC" -ne 0 ]; then
+                        failed+=("${names[$i]}|$NROS_WAIT_RC")
                     fi
                     unset 'pids[i]' 'names[i]'
                     pids=("${pids[@]}")

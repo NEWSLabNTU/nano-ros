@@ -29,10 +29,11 @@ trap 'rm -rf "$WORK"' EXIT
 fail=0
 
 fake="$WORK/repo"
-mkdir -p "$fake/scripts/build" "$fake/bin"
+mkdir -p "$fake/scripts/build" "$fake/scripts/lib" "$fake/bin"
 cp "$ROOT/scripts/build/census-prepass.sh" "$fake/scripts/build/"
 # The real ledger, not a stub: case 5 is about what it records.
 cp "$ROOT/scripts/build/fixture-row-ledger.sh" "$fake/scripts/build/"
+cp "$ROOT/scripts/lib/wait-any.sh" "$fake/scripts/lib/"
 cat > "$fake/scripts/build/cargo.sh" <<'SH'
 nros_cmake_frontend_jobs() {
     if [ -n "${FAKE_WIDTH_FAILS:-}" ]; then return 1; fi
