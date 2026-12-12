@@ -450,6 +450,16 @@ mkdir -p "$(dirname "$log")" "$(dirname "$sig_file")" "$ccache_dir" "$ccache_tmp
 source "$nros_root/scripts/build/cmake-cache-guard.sh"
 PATH="$tool_path" nros_cmake_guard_stale_make "$build_dir"
 
+# #6549 -- an FVP image's model path is searched at configure and cached, so
+# this road exports it as the `just zephyr build-fvp-*` recipes do.
+case "$board" in
+    fvp_*)
+        # shellcheck source=scripts/zephyr/armfvp-env.sh
+        source "$nros_root/scripts/zephyr/armfvp-env.sh"
+        nros_armfvp_export "$nros_root"
+        ;;
+esac
+
 set +e
 (
     cd "$workspace"
