@@ -1,0 +1,65 @@
+# The types lifecycle_msgs defines and the RIHS01 hash ROS computes for each, read
+# from the type descriptions rosidl installs. Generated; do not edit:
+#   scripts/gen-interface-corpus.py --edition jazzy --pkg lifecycle_msgs
+# image: ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c
+# corpus lifecycle_msgs: https://github.com/ros2/rcl_interfaces @ 7aa3caf43377ea6ad615bc1040832e2c7566bfbe
+
+[type."msg/State"]
+rihs01 = "RIHS01_dd2d02b82f3ebc858e53c431b1e6e91f3ffc71436fc81d0715214ac6ee2107a0"
+
+[type."msg/Transition"]
+rihs01 = "RIHS01_c65d7b31ea134cba4f54fc867b817979be799f7452035cd35fac9b7421fb3424"
+
+[type."msg/TransitionDescription"]
+rihs01 = "RIHS01_c5f1cd4bb1ad2ba0e3329d4ac7015c52a674a72c1faf7974c37a33f4f6048b28"
+
+[type."msg/TransitionEvent"]
+rihs01 = "RIHS01_d5f8873a2f0146498f812d7885c7327ce27e463d36811d8792f35ee38c0d6c38"
+
+[type."srv/ChangeState"]
+rihs01 = "RIHS01_356fe34f0475a43acf54542013af4167b0e729f77ea22ffb045c6ad8e20668e5"
+
+[type."srv/ChangeState_Event"]
+rihs01 = "RIHS01_bf7f355aca8762a7a51df02eaf4a51024255d15b31b1b68bf0a099673c2709bc"
+
+[type."srv/ChangeState_Request"]
+rihs01 = "RIHS01_d74c6f524e14cade7b67e7297190360ed749264af300524fc1456f27cc2a553a"
+
+[type."srv/ChangeState_Response"]
+rihs01 = "RIHS01_e1ddfed0271fefe63767aa71561926e4d9eac0f1ddf9e71a8873eb46b36deac2"
+
+[type."srv/GetAvailableStates"]
+rihs01 = "RIHS01_00a07d79d2207d71e81a8cbc1880e5d924cc16d4688ea8e8e06e443dc8f8aa1d"
+
+[type."srv/GetAvailableStates_Event"]
+rihs01 = "RIHS01_4211b77ace9f7061a6109f184cafc1bf0d5e9af0ae690715b92e23c6ced4c45f"
+
+[type."srv/GetAvailableStates_Request"]
+rihs01 = "RIHS01_c2c0c12de6023822f284929577d4ca2862e0501150010966e8a90b632e4424de"
+
+[type."srv/GetAvailableStates_Response"]
+rihs01 = "RIHS01_223e0dd5bb8a847ebb9532adaf8b5e2a97e6e68e79faeaabd81a45fb32925bd1"
+
+[type."srv/GetAvailableTransitions"]
+rihs01 = "RIHS01_59b7ecefce0982a8a844b9f2c4f14764c1c4543cc55e72924e2aa4adad83e9bc"
+
+[type."srv/GetAvailableTransitions_Event"]
+rihs01 = "RIHS01_188e7de007993da873cc247d52906151b38346fdb72a4cc5f78c407c3b5b370f"
+
+[type."srv/GetAvailableTransitions_Request"]
+rihs01 = "RIHS01_52a73c0b5d7489bee0df6ddb0aec45c41289d223ff225b58fe11d859ac8109a6"
+
+[type."srv/GetAvailableTransitions_Response"]
+rihs01 = "RIHS01_4711339461aadf02bcfff797a198de911f885074bd3f2fe9f7b677ef87f0741c"
+
+[type."srv/GetState"]
+rihs01 = "RIHS01_800a0a5aae599782b02932de0caf563f6dc4e7e94b794eadde075ba2cbef9795"
+
+[type."srv/GetState_Event"]
+rihs01 = "RIHS01_4ac077d336db33726a95700398b95c34f326ecd27162b3f85cd7f85b4a55a75a"
+
+[type."srv/GetState_Request"]
+rihs01 = "RIHS01_77a9c844e7975f15bc2221e8bbebafc4d118afb78c7f7071eef91f83f940f2f6"
+
+[type."srv/GetState_Response"]
+rihs01 = "RIHS01_fe249babab472e42cb5653b5d6a6b0c42a003b0fdfb84851aea3fde08760b4f5"

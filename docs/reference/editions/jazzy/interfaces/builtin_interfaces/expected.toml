@@ -1,0 +1,11 @@
+# The types builtin_interfaces defines and the RIHS01 hash ROS computes for each, read
+# from the type descriptions rosidl installs. Generated; do not edit:
+#   scripts/gen-interface-corpus.py --edition jazzy --pkg builtin_interfaces
+# image: ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c
+# corpus builtin_interfaces: https://github.com/ros2/rcl_interfaces @ 7aa3caf43377ea6ad615bc1040832e2c7566bfbe
+
+[type."msg/Duration"]
+rihs01 = "RIHS01_e8d009f659816f758b75334ee1a9ca5b5c0b859843261f14c7f937349599d93b"
+
+[type."msg/Time"]
+rihs01 = "RIHS01_b106235e25a4c5ed35098aa0a61a3ee9c9b18d197f398b0e4206cea9acf9c197"

@@ -1,0 +1,17 @@
+# The types shape_msgs defines and the RIHS01 hash ROS computes for each, read
+# from the type descriptions rosidl installs. Generated; do not edit:
+#   scripts/gen-interface-corpus.py --edition jazzy --pkg shape_msgs
+# image: ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c
+# corpus shape_msgs: https://github.com/ros2/common_interfaces @ a941f14bb318d8d904505ed935ccbb97f24a70a4
+
+[type."msg/Mesh"]
+rihs01 = "RIHS01_f2150b82d8ee7e8bc3f396a2b158aefb4b9a5510a474be271ba1268aebb55289"
+
+[type."msg/MeshTriangle"]
+rihs01 = "RIHS01_618e5c073eeb729e433ef6226e72c01d995c459fb7d76348c9700409a5020bd0"
+
+[type."msg/Plane"]
+rihs01 = "RIHS01_dfbfe8314689c850615d4a727af017e9aa86c10e369a606c8c851ef8f16c58c8"
+
+[type."msg/SolidPrimitive"]
+rihs01 = "RIHS01_2802a15190aadc3f496584df4b0b4c5824d8a0b31aaef839faa75bc34dda38ac"

@@ -1,0 +1,98 @@
+# The types sensor_msgs defines and the RIHS01 hash ROS computes for each, read
+# from the type descriptions rosidl installs. Generated; do not edit:
+#   scripts/gen-interface-corpus.py --edition jazzy --pkg sensor_msgs
+# image: ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c
+# corpus sensor_msgs: https://github.com/ros2/common_interfaces @ a941f14bb318d8d904505ed935ccbb97f24a70a4
+
+[type."msg/BatteryState"]
+rihs01 = "RIHS01_4bee5dfce981c98faa6828b868307a0a73f992ed0789f374ee96c8f840e69741"
+
+[type."msg/CameraInfo"]
+rihs01 = "RIHS01_b3dfd68ff46c9d56c80fd3bd4ed22c7a4ddce8c8348f2f59c299e73118e7e275"
+
+[type."msg/ChannelFloat32"]
+rihs01 = "RIHS01_92665437ddf39346f4ba39ee32e648390605b633cc077d40f4bd4d7b58af6cd4"
+
+[type."msg/CompressedImage"]
+rihs01 = "RIHS01_15640771531571185e2efc8a100baf923961a4d15d5569652e6cb6691e8e371a"
+
+[type."msg/FluidPressure"]
+rihs01 = "RIHS01_22dfb2b145a0bd5a31a1ac3882a1b32148b51d9b2f3bab250290d66f3595bc32"
+
+[type."msg/Illuminance"]
+rihs01 = "RIHS01_b954b25f452fcf81a91c9c2a7e3b3fd85c4c873d452aecb3cfd8fd1da732a22d"
+
+[type."msg/Image"]
+rihs01 = "RIHS01_d31d41a9a4c4bc8eae9be757b0beed306564f7526c88ea6a4588fb9582527d47"
+
+[type."msg/Imu"]
+rihs01 = "RIHS01_7d9a00ff131080897a5ec7e26e315954b8eae3353c3f995c55faf71574000b5b"
+
+[type."msg/JointState"]
+rihs01 = "RIHS01_a13ee3a330e346c9d87b5aa18d24e11690752bd33a0350f11c5882bc9179260e"
+
+[type."msg/Joy"]
+rihs01 = "RIHS01_0d356c79cad3401e35ffeb75a96a96e08be3ef896b8b83841d73e890989372c5"
+
+[type."msg/JoyFeedback"]
+rihs01 = "RIHS01_231dd362f71d6fc08272770d07120ad5fe5874ce2dbac70109b28986834290cd"
+
+[type."msg/JoyFeedbackArray"]
+rihs01 = "RIHS01_3287c32e1b688cae04555e465443df3cca7dae76ee4ebf85c4658d585037bcaa"
+
+[type."msg/LaserEcho"]
+rihs01 = "RIHS01_0fbc05a0db7d37fe52c0f0375356db55da0046f7ef5bd27ca6b34bd0582bc952"
+
+[type."msg/LaserScan"]
+rihs01 = "RIHS01_64c191398013af96509d518dac71d5164f9382553fce5c1f8cca5be7924bd828"
+
+[type."msg/MagneticField"]
+rihs01 = "RIHS01_e80f32f56a20486c9923008fc1a1db07bbb273cbbf6a5b3bfa00835ee00e4dff"
+
+[type."msg/MultiDOFJointState"]
+rihs01 = "RIHS01_4d4ded702cfba7ff3ec783835c1a1425f75e53939a430ff355d1fee4b3bbc40b"
+
+[type."msg/MultiEchoLaserScan"]
+rihs01 = "RIHS01_ba5eac341cd5bbb2701527aa4568e8baec172b69cadb9a1945d6f149d087ee48"
+
+[type."msg/NavSatFix"]
+rihs01 = "RIHS01_62223ab3fe210a15976021da7afddc9e200dc9ec75231c1b6a557fc598a65404"
+
+[type."msg/NavSatStatus"]
+rihs01 = "RIHS01_d1ed3befa628e09571bd273b888ba1c1fd187c9a5e0006b385d7e5e9095a3204"
+
+[type."msg/PointCloud"]
+rihs01 = "RIHS01_614593df71d3c2b9bd4604a71b750fd218f0d65c045ea988b713719455a65b3b"
+
+[type."msg/PointCloud2"]
+rihs01 = "RIHS01_9198cabf7da3796ae6fe19c4cb3bdd3525492988c70522628af5daa124bae2b5"
+
+[type."msg/PointField"]
+rihs01 = "RIHS01_5c6a4750728c2bcfbbf7037225b20b02d4429634732146b742dee1726637ef01"
+
+[type."msg/Range"]
+rihs01 = "RIHS01_b42b62562e93cbfe9d42b82fe5994dfa3d63d7d5c90a317981703f7388adff3a"
+
+[type."msg/RegionOfInterest"]
+rihs01 = "RIHS01_ad16bcba5f9131dcdba6fbded19f726f5440e3c513b4fb586dd3027eeed8abb1"
+
+[type."msg/RelativeHumidity"]
+rihs01 = "RIHS01_8687c99b4fb393cb2e545e407b5ea7fd0b5d8960bcd849a0f86c544740138839"
+
+[type."msg/Temperature"]
+rihs01 = "RIHS01_72514a14126ab9f8a9abec974c78e5610a367b59db5da355ff1fb982d5bad4b8"
+
+[type."msg/TimeReference"]
+rihs01 = "RIHS01_dd66e84cf40bbb5d5a40472e6ecf2675a031334d4c426abdb2ad41801a8efc99"
+
+[type."srv/SetCameraInfo"]
+rihs01 = "RIHS01_a10cca5d33dc637c8d49db50ab288701a3592bb9cd854f2f16a0659613b68984"
+
+[type."srv/SetCameraInfo_Event"]
+rihs01 = "RIHS01_e3b4e21ddd26871166e6ae7f342856dfcd3ac033c7eac99db6bfe515fba3d693"
+
+[type."srv/SetCameraInfo_Request"]
+rihs01 = "RIHS01_27dc5497730fdb6930e66cb879c210e31a83022acc5bbc999f24f55286029f87"
+
+[type."srv/SetCameraInfo_Response"]
+rihs01 = "RIHS01_4db6d7df20cdcdc05430945e76fa58e1eab1285c15f31d26fad76e2c1b10299c"

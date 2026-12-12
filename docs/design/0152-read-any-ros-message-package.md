@@ -69,8 +69,8 @@ each of them GUESSES where the interfaces are.
   wrong for a package that ships only IDL.
 
 - **Nothing compares nano-ros with ROS on real packages.** The hash oracle
-  (`rosidl-bindgen/tests/edition_hash_oracle.rs`) checks a handful of types.
-  No corpus checks a whole package's type list.
+  checked a handful of types against a five-row fixture. No corpus checked a
+  whole package's type list. (W6 retired both: D5's corpus replaces them.)
 
 - **A package nano-ros cannot read fails differently on each road.** The
   three roads print different text, and some failures do not name the

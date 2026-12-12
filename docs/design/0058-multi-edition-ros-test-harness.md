@@ -20,7 +20,7 @@ can install only **one** edition (humble targets Ubuntu 22.04, jazzy 24.04 — t
 apt trees do not coexist). Today every ROS-dependent test path assumes the one
 host edition (`activate.sh` sources `/opt/ros/humble`; `nros-tests/src/ros2.rs`
 defaults `humble`). So the other editions are exercised only by **offline golden
-fixtures** (`fixtures/ros-editions/jazzy/srv-hashes.txt`), never against a live
+fixtures** (today the interface corpus, `docs/reference/editions/jazzy/interfaces/`), never against a live
 peer or a live codegen run.
 
 This RFC introduces a **test-only** `RosEnv` provider with two backends — the
@@ -101,8 +101,9 @@ speed can cache the image layer.
 (and the cyclone IDL path) inside edition E, writing to an **edition-scoped**
 `generated-editions/<E>/` (gitignored, ephemeral) so an extra-edition run never
 clobbers the committed default-edition `generated/`. The output is diffed
-against committed golden fixtures `fixtures/ros-editions/<E>/` (extending
-today's `srv-hashes.txt`) — a deterministic, build-free codegen check.
+against committed golden fixtures `fixtures/ros-editions/<E>/` (the type
+hashes themselves are the interface corpus, RFC-0152 D5) — a deterministic,
+build-free codegen check.
 
 **Testing axis.** The host builds an interop fixture against
 `generated-editions/<E>/` into a **per-edition build tree**

@@ -1,0 +1,8 @@
+# The types stereo_msgs defines and the RIHS01 hash ROS computes for each, read
+# from the type descriptions rosidl installs. Generated; do not edit:
+#   scripts/gen-interface-corpus.py --edition jazzy --pkg stereo_msgs
+# image: ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c
+# corpus stereo_msgs: https://github.com/ros2/common_interfaces @ a941f14bb318d8d904505ed935ccbb97f24a70a4
+
+[type."msg/DisparityImage"]
+rihs01 = "RIHS01_1ec1ff6b5bace919e4544a37f2d96ead9f81783701b7b7a4d97a09325ecf2711"

@@ -1,0 +1,41 @@
+# The types composition_interfaces defines and the RIHS01 hash ROS computes for each, read
+# from the type descriptions rosidl installs. Generated; do not edit:
+#   scripts/gen-interface-corpus.py --edition jazzy --pkg composition_interfaces
+# image: ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c
+# corpus composition_interfaces: https://github.com/ros2/rcl_interfaces @ 7aa3caf43377ea6ad615bc1040832e2c7566bfbe
+
+[type."srv/ListNodes"]
+rihs01 = "RIHS01_13f30d73a74c844ee4bacf78f3680f08777cad137f10fbd6a648544cc7b59d2a"
+
+[type."srv/ListNodes_Event"]
+rihs01 = "RIHS01_843ad4c80092060d68dbf8008ce53354314d98257cddddaf55df03abd7321b38"
+
+[type."srv/ListNodes_Request"]
+rihs01 = "RIHS01_57c879a1825b3fa15fd58e70d2e73223af6b9c45c7ae104cc107e73464d3a724"
+
+[type."srv/ListNodes_Response"]
+rihs01 = "RIHS01_b7cd8401aedcd85c4cedce384944001d5c1ab611e0164a8207045cfcaf4a2584"
+
+[type."srv/LoadNode"]
+rihs01 = "RIHS01_2e521ef6066fba6d7fc3a3b175d486709f01b4d738d9a59188858546fc8e5acd"
+
+[type."srv/LoadNode_Event"]
+rihs01 = "RIHS01_db276d4eb31443e4d30cfb4b0c01bcd22af27fc95be8e1ba2cc56d7772219cd2"
+
+[type."srv/LoadNode_Request"]
+rihs01 = "RIHS01_7d3496175f54f92d652547e144c9b2a3b22afd604f84ed70adfcd1cfe35801b5"
+
+[type."srv/LoadNode_Response"]
+rihs01 = "RIHS01_08cdf942efabec2448fd03c131f3627a33ed05376400612425f871feb87ca9fd"
+
+[type."srv/UnloadNode"]
+rihs01 = "RIHS01_dce562f83adc735ddcfe9dfb927b89293d4dd0fe2b8fc91e772fb83e970a43b0"
+
+[type."srv/UnloadNode_Event"]
+rihs01 = "RIHS01_448a525df1406f0c3dc653b03c68cb80d5c67cff48a8006a65f76f13e23e29cf"
+
+[type."srv/UnloadNode_Request"]
+rihs01 = "RIHS01_95d5cfc357956740190c7685ac868d9c7c98dcb8c1416aae8eaa351422074e12"
+
+[type."srv/UnloadNode_Response"]
+rihs01 = "RIHS01_fa7fc38f9206220a6bc1558a3c019269e5aa592f7fae01dffbd19f56eb86d599"

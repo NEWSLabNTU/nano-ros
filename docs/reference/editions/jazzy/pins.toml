@@ -116,3 +116,120 @@ ref = "ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b
 # A package that defines its types ONLY as hand-written `.idl`.
 [corpus.idl_only_msgs]
 source = "in-tree"
+
+# Upstream packages, each at the tag the pinned image's apt installs (read with
+# `dpkg-query -W ros-jazzy-<pkg>` inside the image): common_interfaces 5.3.8,
+# rcl_interfaces 2.0.4 (the same commit as [repo.rcl_interfaces]) and
+# unique_identifier_msgs 2.5.1 (the same as [repo.unique_identifier_msgs]).
+
+[corpus.actionlib_msgs]
+url = "https://github.com/ros2/common_interfaces"
+commit = "a941f14bb318d8d904505ed935ccbb97f24a70a4"
+path = "actionlib_msgs"
+
+[corpus.diagnostic_msgs]
+url = "https://github.com/ros2/common_interfaces"
+commit = "a941f14bb318d8d904505ed935ccbb97f24a70a4"
+path = "diagnostic_msgs"
+
+[corpus.geometry_msgs]
+url = "https://github.com/ros2/common_interfaces"
+commit = "a941f14bb318d8d904505ed935ccbb97f24a70a4"
+path = "geometry_msgs"
+
+[corpus.nav_msgs]
+url = "https://github.com/ros2/common_interfaces"
+commit = "a941f14bb318d8d904505ed935ccbb97f24a70a4"
+path = "nav_msgs"
+
+[corpus.sensor_msgs]
+url = "https://github.com/ros2/common_interfaces"
+commit = "a941f14bb318d8d904505ed935ccbb97f24a70a4"
+path = "sensor_msgs"
+
+[corpus.shape_msgs]
+url = "https://github.com/ros2/common_interfaces"
+commit = "a941f14bb318d8d904505ed935ccbb97f24a70a4"
+path = "shape_msgs"
+
+[corpus.std_msgs]
+url = "https://github.com/ros2/common_interfaces"
+commit = "a941f14bb318d8d904505ed935ccbb97f24a70a4"
+path = "std_msgs"
+
+[corpus.std_srvs]
+url = "https://github.com/ros2/common_interfaces"
+commit = "a941f14bb318d8d904505ed935ccbb97f24a70a4"
+path = "std_srvs"
+
+[corpus.stereo_msgs]
+url = "https://github.com/ros2/common_interfaces"
+commit = "a941f14bb318d8d904505ed935ccbb97f24a70a4"
+path = "stereo_msgs"
+
+[corpus.trajectory_msgs]
+url = "https://github.com/ros2/common_interfaces"
+commit = "a941f14bb318d8d904505ed935ccbb97f24a70a4"
+path = "trajectory_msgs"
+
+[corpus.visualization_msgs]
+url = "https://github.com/ros2/common_interfaces"
+commit = "a941f14bb318d8d904505ed935ccbb97f24a70a4"
+path = "visualization_msgs"
+
+[corpus.action_msgs]
+url = "https://github.com/ros2/rcl_interfaces"
+commit = "7aa3caf43377ea6ad615bc1040832e2c7566bfbe"
+path = "action_msgs"
+
+[corpus.builtin_interfaces]
+url = "https://github.com/ros2/rcl_interfaces"
+commit = "7aa3caf43377ea6ad615bc1040832e2c7566bfbe"
+path = "builtin_interfaces"
+
+[corpus.composition_interfaces]
+url = "https://github.com/ros2/rcl_interfaces"
+commit = "7aa3caf43377ea6ad615bc1040832e2c7566bfbe"
+path = "composition_interfaces"
+
+[corpus.lifecycle_msgs]
+url = "https://github.com/ros2/rcl_interfaces"
+commit = "7aa3caf43377ea6ad615bc1040832e2c7566bfbe"
+path = "lifecycle_msgs"
+
+[corpus.rcl_interfaces]
+url = "https://github.com/ros2/rcl_interfaces"
+commit = "7aa3caf43377ea6ad615bc1040832e2c7566bfbe"
+path = "rcl_interfaces"
+
+[corpus.rosgraph_msgs]
+url = "https://github.com/ros2/rcl_interfaces"
+commit = "7aa3caf43377ea6ad615bc1040832e2c7566bfbe"
+path = "rosgraph_msgs"
+
+[corpus.service_msgs]
+url = "https://github.com/ros2/rcl_interfaces"
+commit = "7aa3caf43377ea6ad615bc1040832e2c7566bfbe"
+path = "service_msgs"
+
+[corpus.statistics_msgs]
+url = "https://github.com/ros2/rcl_interfaces"
+commit = "7aa3caf43377ea6ad615bc1040832e2c7566bfbe"
+path = "statistics_msgs"
+
+[corpus.type_description_interfaces]
+url = "https://github.com/ros2/rcl_interfaces"
+commit = "7aa3caf43377ea6ad615bc1040832e2c7566bfbe"
+path = "type_description_interfaces"
+
+[corpus.unique_identifier_msgs]
+url = "https://github.com/ros2/unique_identifier_msgs"
+commit = "901599ee92c2ee949f42a5c5d821c92b3e515d69"
+path = "."
+
+# tf2_msgs 0.36.23 (ros2/geometry2): the action reference the retired
+# srv-hashes.txt carried (LookupTransform), with its nested services.
+[corpus.tf2_msgs]
+url = "https://github.com/ros2/geometry2"
+commit = "f702874b1c8535d6a038230ab2cda0ba5d521ebd"
+path = "tf2_msgs"

@@ -143,8 +143,8 @@ before they're committed to fixture tests.
   {"type_description": {"type_name": "std_msgs/msg/Int32", "fields": [{"name": "data", "type": {"type_id": 6, "capacity": 0, "string_capacity": 0, "nested_type_name": ""}}]}, "referenced_type_descriptions": []}
   ```
 
-  Other confirmed references (committed in
-  `packages/testing/nros-tests/fixtures/ros-editions/jazzy/hashes.txt`):
+  Other confirmed references (committed in the interface corpus,
+  `docs/reference/editions/jazzy/interfaces/<pkg>/expected.toml`):
   - `std_msgs/msg/Header` (nested Time + string) →
     `RIHS01_f49fb3ae2cf070f793645ff749683ac6b06203e41c891e17701b1cb597ce6a01`
   - `builtin_interfaces/msg/Time` →

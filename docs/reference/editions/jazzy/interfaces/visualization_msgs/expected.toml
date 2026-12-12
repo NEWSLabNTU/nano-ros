@@ -1,0 +1,53 @@
+# The types visualization_msgs defines and the RIHS01 hash ROS computes for each, read
+# from the type descriptions rosidl installs. Generated; do not edit:
+#   scripts/gen-interface-corpus.py --edition jazzy --pkg visualization_msgs
+# image: ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c
+# corpus visualization_msgs: https://github.com/ros2/common_interfaces @ a941f14bb318d8d904505ed935ccbb97f24a70a4
+
+[type."msg/ImageMarker"]
+rihs01 = "RIHS01_603152491ef2331c200a5305230d31f6e8704875944b388da0f547c415d11836"
+
+[type."msg/InteractiveMarker"]
+rihs01 = "RIHS01_3d5b51448b51d73b0f395b94d259edd3a5d269ae9f7d9fd5cceb9ae4b72be346"
+
+[type."msg/InteractiveMarkerControl"]
+rihs01 = "RIHS01_60e2fa36344f5f4791b24a809542a18bffd555f563550d4b22b3bbfc31ec0ed5"
+
+[type."msg/InteractiveMarkerFeedback"]
+rihs01 = "RIHS01_6cc48741df9f05d19ba7d9ea3101e9fcd1309c9d6bda3c55668ba607492f725e"
+
+[type."msg/InteractiveMarkerInit"]
+rihs01 = "RIHS01_23fda1b3373b154d9d6408dd7b9f8129b2a2b76b905ee421e8c4109d8bf71f78"
+
+[type."msg/InteractiveMarkerPose"]
+rihs01 = "RIHS01_c60e9a4407d5f709a63e0fe9caea324aee08fe717cd090209ebe35012ce7cb66"
+
+[type."msg/InteractiveMarkerUpdate"]
+rihs01 = "RIHS01_0a8b000c4fd4d50876ac716a7de018911599a2f015795388e956a2ca8b0c54f0"
+
+[type."msg/Marker"]
+rihs01 = "RIHS01_45b13ccf791f225962bf74e746f9644518855d783a6f42ba0cc14fde2b4f3ce0"
+
+[type."msg/MarkerArray"]
+rihs01 = "RIHS01_86cb8800b6fb05b5eff1abd7a56f62a5641d3ae9a1c29e78e67e704f1d067dcf"
+
+[type."msg/MenuEntry"]
+rihs01 = "RIHS01_22170c387c70fd4236232ec902de8604e72ff027342c7c0f28ad9f68c64c51d6"
+
+[type."msg/MeshFile"]
+rihs01 = "RIHS01_7710ece15a148fb7c9b546364cfb215bb06098087bd6394fe5b73a493508f8c4"
+
+[type."msg/UVCoordinate"]
+rihs01 = "RIHS01_f27f7ed21fe360c6066944f856b801a0c0d1e94e815b6886444b42d90b196a26"
+
+[type."srv/GetInteractiveMarkers"]
+rihs01 = "RIHS01_bfdfaa861f4a8422b4ec3bd02c6681e4a45a83bdc2913d8facdf923d8ad1376a"
+
+[type."srv/GetInteractiveMarkers_Event"]
+rihs01 = "RIHS01_4f89243e7571b9563464f4349ceb14a60808a9a0b6f72944dbdfffd6427da2f4"
+
+[type."srv/GetInteractiveMarkers_Request"]
+rihs01 = "RIHS01_7fa7e0830e3cbe9c15927a29fdc09fedcd9a86757e375f29ce6b0744cb0b6905"
+
+[type."srv/GetInteractiveMarkers_Response"]
+rihs01 = "RIHS01_414620cf7471b5469b159989af34edd1ed9276be592e43d1b7544204f4177302"

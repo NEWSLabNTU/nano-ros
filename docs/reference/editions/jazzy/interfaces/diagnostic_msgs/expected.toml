@@ -1,0 +1,38 @@
+# The types diagnostic_msgs defines and the RIHS01 hash ROS computes for each, read
+# from the type descriptions rosidl installs. Generated; do not edit:
+#   scripts/gen-interface-corpus.py --edition jazzy --pkg diagnostic_msgs
+# image: ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c
+# corpus diagnostic_msgs: https://github.com/ros2/common_interfaces @ a941f14bb318d8d904505ed935ccbb97f24a70a4
+
+[type."msg/DiagnosticArray"]
+rihs01 = "RIHS01_5a8a36efb05fb25070fa0fb3810290c0e6cd4862b54a8fb975a1ee8dc55a333e"
+
+[type."msg/DiagnosticStatus"]
+rihs01 = "RIHS01_b0e3e692ea2d54a8af2f4ef1930e81556a2db55216b771f8a7d2724ed47bf0e4"
+
+[type."msg/KeyValue"]
+rihs01 = "RIHS01_d68081eaa540288c5440753baecef0c4e16e81a5f78ad68902ded5100413bb42"
+
+[type."srv/AddDiagnostics"]
+rihs01 = "RIHS01_6b91084c9f8bffd9b0c1f6883e0e8e491a831f4fc6c6aec77a4efaf3f1ea90b5"
+
+[type."srv/AddDiagnostics_Event"]
+rihs01 = "RIHS01_21ac801810297ae86b5e5dcc665bbd1918bf71b19615c031c4c6e755ada80c7c"
+
+[type."srv/AddDiagnostics_Request"]
+rihs01 = "RIHS01_e0b6572a07c2b3ca2c4f2acf742297661f6ceb50f5baa4f9305b6094cf950146"
+
+[type."srv/AddDiagnostics_Response"]
+rihs01 = "RIHS01_e7070a2373c892c4cf071dcd90405d7696187eb2ff0e40d8b6472a04a4b73d22"
+
+[type."srv/SelfTest"]
+rihs01 = "RIHS01_df1e4e54a814a16ccc77471e9239618d46818e8d0e3b45ad6f8c34c6e2abfef6"
+
+[type."srv/SelfTest_Event"]
+rihs01 = "RIHS01_949f4bd418dae483879d649012beff105276e5b75b3c7445693c70dca1687718"
+
+[type."srv/SelfTest_Request"]
+rihs01 = "RIHS01_3bb94b497e74e9beed2dddc7212d3ae596696d30413bd1550fe932fc20efb8a4"
+
+[type."srv/SelfTest_Response"]
+rihs01 = "RIHS01_489da82e00dce6671cb0ff423a0f0939b546336fbfe49d6c7e64c9b89f898f57"

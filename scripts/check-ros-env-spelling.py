@@ -150,9 +150,6 @@ ALLOWLIST = {
         "under test, supplied per-edition, not a hardcode",
 
     # --- separate cargo workspace: cannot depend on nros-tests ----------------
-    "packages/cli/rosidl-bindgen/tests/edition_hash_oracle.rs":
-        "packages/cli is its own workspace with no nros-tests dep; the script "
-        "runs inside a pinned docker image whose distro is the fixture",
     "packages/cli/testing_workspaces/complex_workspace/justfile":
         "sample USER workspace — demonstrates the documented user procedure",
     "packages/cli/testing_workspaces/my_robot_node/justfile":
@@ -244,8 +241,6 @@ ALLOWLIST = {
     "scripts/probe/verify-zenoh-interop.sh":
         "book-flow probe: reproduces what the BOOK tells a user to type, so it "
         "must not go through the harness",
-    "scripts/ros/capture-edition-fixtures.sh":
-        "captures per-edition fixtures; distro is the axis, passed in",
     "scripts/ros/domain-bridge-repro.sh":
         "standalone repro script; distro passed in",
 }

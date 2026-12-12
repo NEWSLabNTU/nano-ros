@@ -1540,7 +1540,7 @@ mod tests {
             "RIHS01_0b8adf6bc0b5958879e3265b41a457e03558fe523890a81252c70eba97a82c5d"
         );
         // Issue #0292 — the two SERVICE hashes rmw_zenoh puts in the send_goal /
-        // get_result keyexprs. Byte-for-byte vs live Jazzy (srv-hashes.txt).
+        // get_result keyexprs. Byte-for-byte vs live Jazzy (the interface corpus, tf2_msgs).
         assert_eq!(
             h.send_goal_service,
             "RIHS01_4646ff5706c86b04d0a1098d329951a9731a7517e16702905de6073cc72c8530"

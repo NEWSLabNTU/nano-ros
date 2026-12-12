@@ -105,7 +105,11 @@ def refresh_upstream(pkg, row, src):
         if not os.path.exists(os.path.join(pkg_dir, "package.xml")):
             die(f"[corpus.{pkg}] path {row['path']!r} holds no package.xml at {row['commit']}")
         shutil.rmtree(src, ignore_errors=True)
-        shutil.copytree(pkg_dir, src, ignore=shutil.ignore_patterns(".git*"))
+        # The package as colcon builds it, less its prose: an upstream `.md`
+        # (README, QUALITY_DECLARATION) links into its own repository, so in
+        # this tree its relative links point nowhere and `check-markdown-links`
+        # refuses them. No build reads one.
+        shutil.copytree(pkg_dir, src, ignore=shutil.ignore_patterns(".git*", "*.md"))
 
 
 def run(cmd, **kw):

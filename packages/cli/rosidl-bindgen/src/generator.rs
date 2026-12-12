@@ -1248,8 +1248,9 @@ mod tests {
         assert!(cargo_toml.contains("links = \"nros_msgs_test_pkg\""));
     }
 
-    // REP-2011 TYPE_HASH wiring (phase-304 W1b c). Reference values captured
-    // live from Jazzy → packages/testing/nros-tests/fixtures/ros-editions/jazzy/.
+    // REP-2011 TYPE_HASH wiring (phase-304 W1b c). Reference values are the
+    // ones ROS computes for Jazzy, in the interface corpus:
+    // docs/reference/editions/jazzy/interfaces/std_msgs/expected.toml.
     const JAZZY_INT32_HASH: &str =
         "RIHS01_b6578ded3c58c626cfe8d1a6fb6e04f706f97e9f03d2727c9ff4e74b1cef0deb";
     const JAZZY_HEADER_HASH: &str =
