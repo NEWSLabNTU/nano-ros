@@ -451,9 +451,15 @@ pub fn generate_from_package_xml(config: GenerateConfig) -> Result<()> {
         None => load_index_with_fallback(config.verbose)?,
     };
 
-    // Resolve all dependencies (including transitive)
-    let all_deps =
-        resolve_transitive_dependencies(&index, pkg_xml.all_dependencies(), config.verbose)?;
+    // Resolve all dependencies (including transitive); report what resolves
+    // nowhere (#6454).
+    let resolved = resolve_dependencies(
+        &index,
+        pkg_xml.all_dependencies(),
+        &config.manifest_path,
+        config.verbose,
+    );
+    let all_deps = resolved.all;
 
     if config.verbose {
         println!("Resolved {} total dependencies", all_deps.len());
@@ -461,6 +467,11 @@ pub fn generate_from_package_xml(config: GenerateConfig) -> Result<()> {
 
     // Filter to interface packages only
     let interface_packages = filter_interface_packages(&index, &all_deps, config.verbose)?;
+    check_unresolved(
+        &interface_packages,
+        &resolved.unresolved,
+        config.interface_search_path.as_deref(),
+    )?;
 
     if interface_packages.is_empty() {
         println!("No interface packages found in dependencies");
@@ -1024,17 +1035,61 @@ fn search_roots_without_bundled<'a>(
         .collect()
 }
 
+/// A ROS build-tool or client-library package: `ament_*`, `rcl*` (`rclcpp`,
+/// `rclc`), `rcutils`, `rcpputils`, `rmw_*`, `rosidl_*`, `launch*`, `catkin`. Never an interface
+/// package, and on a host without ROS never on the search path, so a lookup
+/// that misses one says nothing about the user's workspace. The one rule
+/// (`nros sync`'s managed dependencies and `nros generate`'s unresolved report
+/// both ask it).
+pub fn is_ros_meta_pkg(name: &str) -> bool {
+    name.starts_with("rosidl")
+        || name.starts_with("ament")
+        || name == "rclcpp"
+        || name == "rclpy"
+        || name.starts_with("rcl")
+        || name == "rcutils"
+        || name == "rcpputils"
+        || name.starts_with("rmw")
+        || name.starts_with("launch")
+        || name == "catkin"
+}
+
 /// Resolve transitive dependencies
 fn resolve_transitive_dependencies(
     index: &AmentIndex,
     initial: &HashSet<String>,
     verbose: bool,
 ) -> Result<HashSet<String>> {
+    Ok(resolve_dependencies(index, initial, Path::new("package.xml"), verbose).all)
+}
+
+/// What [`resolve_dependencies`] found.
+struct ResolvedDeps {
+    /// Every package reached, resolved or not.
+    all: HashSet<String>,
+    /// Each dependency the index has no package for, with the `package.xml`
+    /// that declares it (the first one reached).
+    unresolved: std::collections::BTreeMap<String, PathBuf>,
+}
+
+/// The transitive closure of `initial` (declared by `manifest`) over `index`,
+/// and the dependencies that resolve nowhere.
+fn resolve_dependencies(
+    index: &AmentIndex,
+    initial: &HashSet<String>,
+    manifest: &Path,
+    verbose: bool,
+) -> ResolvedDeps {
     let mut all_deps = HashSet::new();
-    let mut queue: Vec<String> = initial.iter().cloned().collect();
+    let mut unresolved = std::collections::BTreeMap::new();
+    let mut queue: Vec<(String, PathBuf)> = initial
+        .iter()
+        .map(|d| (d.clone(), manifest.to_path_buf()))
+        .collect();
+    queue.sort();
     let mut visited = HashSet::new();
 
-    while let Some(pkg_name) = queue.pop() {
+    while let Some((pkg_name, declarer)) = queue.pop() {
         if visited.contains(&pkg_name) {
             continue;
         }
@@ -1048,18 +1103,179 @@ fn resolve_transitive_dependencies(
             if pkg_xml_path.exists()
                 && let Ok(pkg_xml) = package_xml::PackageXml::parse(&pkg_xml_path)
             {
-                for dep in pkg_xml.all_dependencies() {
+                let mut deps: Vec<&String> = pkg_xml.all_dependencies().iter().collect();
+                deps.sort();
+                for dep in deps {
                     if !visited.contains(dep) {
-                        queue.push(dep.clone());
+                        queue.push((dep.clone(), pkg_xml_path.clone()));
                     }
                 }
             }
-        } else if verbose {
-            eprintln!("  Warning: {} not found in ament index", pkg_name);
+        } else {
+            if verbose {
+                eprintln!("  Warning: {} not found in ament index", pkg_name);
+            }
+            unresolved.insert(pkg_name, declarer);
         }
     }
 
-    Ok(all_deps)
+    ResolvedDeps {
+        all: all_deps,
+        unresolved,
+    }
+}
+
+/// Every field of the packages to generate whose type lives in a package that
+/// resolved nowhere: `"<pkg>/<kind>/<Name>.<field>: <dep>/<Type>"`, sorted.
+/// Such a binding cannot be generated (#6454): the nested type is what is
+/// missing, so the caller refuses rather than emitting code that names it.
+fn fields_of_unresolved_types(
+    interface_packages: &[(String, Package)],
+    unresolved: &std::collections::BTreeMap<String, PathBuf>,
+) -> Vec<String> {
+    use rosidl_parser::FieldType;
+    fn package_of(ft: &FieldType) -> Option<(&str, &str)> {
+        match ft {
+            FieldType::NamespacedType {
+                package: Some(p),
+                name,
+            } => Some((p.as_str(), name.as_str())),
+            FieldType::Array { element_type, .. }
+            | FieldType::Sequence { element_type }
+            | FieldType::BoundedSequence { element_type, .. } => package_of(element_type),
+            _ => None,
+        }
+    }
+    let mut out = Vec::new();
+    let mut check = |pkg: &str, what: String, msg: &rosidl_parser::Message| {
+        for f in &msg.fields {
+            if let Some((dep, ty)) = package_of(&f.field_type)
+                && dep != pkg
+                && unresolved.contains_key(dep)
+            {
+                out.push(format!("{what}.{}: {dep}/{ty}", f.name));
+            }
+        }
+    };
+    for (pkg, package) in interface_packages {
+        for name in package.message_names() {
+            if let Ok(m) = package.load_message(&name) {
+                check(pkg, format!("{pkg}/msg/{name}"), &m);
+            }
+        }
+        for name in package.service_names() {
+            if let Ok(s) = package.load_service(&name) {
+                check(pkg, format!("{pkg}/srv/{name}_Request"), &s.request);
+                check(pkg, format!("{pkg}/srv/{name}_Response"), &s.response);
+            }
+        }
+        for name in package.action_names() {
+            if let Ok(a) = package.load_action(&name) {
+                check(pkg, format!("{pkg}/action/{name}_Goal"), &a.spec.goal);
+                check(pkg, format!("{pkg}/action/{name}_Result"), &a.spec.result);
+                check(
+                    pkg,
+                    format!("{pkg}/action/{name}_Feedback"),
+                    &a.spec.feedback,
+                );
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// [`unresolved_report`] and, when a type to generate nests a type from a
+/// package that resolved nowhere, the refusal naming each such field.
+fn check_unresolved(
+    interface_packages: &[(String, Package)],
+    unresolved: &std::collections::BTreeMap<String, PathBuf>,
+    search_path: Option<&str>,
+) -> Result<()> {
+    let report = unresolved_report(unresolved, search_path);
+    let fields = fields_of_unresolved_types(interface_packages, unresolved);
+    if fields.is_empty() {
+        if let Some(r) = report {
+            eprint!("{r}");
+        }
+        return Ok(());
+    }
+    Err(eyre!(
+        "{} field(s) use a type from a package that resolved nowhere, so their bindings \
+         cannot be generated:\n  {}\n{}",
+        fields.len(),
+        fields.join("\n  "),
+        report
+            .as_deref()
+            .unwrap_or_default()
+            .trim_start_matches("warning: ")
+            .trim_end()
+    ))
+}
+
+/// The report a direct `nros generate` prints for dependencies that resolve
+/// nowhere (#6454): each by name, with the `package.xml` that declares it,
+/// then the search list and the remedy. ROS build-tool and client-library
+/// packages ([`is_ros_meta_pkg`]) are counted in one line, not listed: on a
+/// host without ROS they miss on every run and carry no interfaces. `None`
+/// when nothing is missing.
+fn unresolved_report(
+    unresolved: &std::collections::BTreeMap<String, PathBuf>,
+    search_path: Option<&str>,
+) -> Option<String> {
+    let (meta, named): (Vec<_>, Vec<_>) = unresolved
+        .iter()
+        .partition(|(name, _)| is_ros_meta_pkg(name));
+    if named.is_empty() && meta.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    if !named.is_empty() {
+        let width = named.iter().map(|(n, _)| n.len()).max().unwrap_or(0);
+        out.push_str(&format!(
+            "warning: {} dependenc{} resolved nowhere, so no bindings were generated for {}:\n",
+            named.len(),
+            if named.len() == 1 { "y" } else { "ies" },
+            if named.len() == 1 { "it" } else { "them" },
+        ));
+        for (name, declarer) in &named {
+            out.push_str(&format!(
+                "  {name:<width$}  declared by {}\n",
+                declarer.display()
+            ));
+        }
+        out.push_str("  searched:\n");
+        match search_path {
+            Some(list) => {
+                for root in list.split([':', ';']).filter(|s| !s.is_empty()) {
+                    out.push_str(&format!("    {root}\n"));
+                }
+            }
+            // With no list passed, the index read the exported one (its
+            // edge, `load_index_with_fallback`); name it rather than read it.
+            None => out.push_str("    the exported NROS_INTERFACE_SEARCH_PATH, if any\n"),
+        }
+        out.push_str(
+            "    the ament environment (AMENT_PREFIX_PATH)\n    \
+             nano-ros's bundled interface packages\n",
+        );
+        out.push_str(
+            "  If one is a message package: source the underlay that provides it, or add \
+             the directory holding it to `package_paths` in the workspace's nros.toml.\n",
+        );
+    }
+    if !meta.is_empty() {
+        let names: Vec<&str> = meta.iter().map(|(n, _)| n.as_str()).collect();
+        out.push_str(&format!(
+            "{}{} ROS build/runtime package{} not on the search path, which hold{} no interfaces ({})\n",
+            if named.is_empty() { "" } else { "and " },
+            meta.len(),
+            if meta.len() == 1 { "" } else { "s" },
+            if meta.len() == 1 { "s" } else { "" },
+            names.join(", "),
+        ));
+    }
+    Some(out)
 }
 
 /// Filter to only interface packages (those with msg/srv/action directories)
@@ -1857,9 +2073,19 @@ fn standalone_interface_packages(
         Some(p) => load_index_with_search_path(Some(p), config.verbose)?,
         None => load_index_with_fallback(config.verbose)?,
     };
-    let all_deps =
-        resolve_transitive_dependencies(&index, pkg_xml.all_dependencies(), config.verbose)?;
-    filter_interface_packages(&index, &all_deps, config.verbose)
+    let resolved = resolve_dependencies(
+        &index,
+        pkg_xml.all_dependencies(),
+        &config.manifest_path,
+        config.verbose,
+    );
+    let packages = filter_interface_packages(&index, &resolved.all, config.verbose)?;
+    check_unresolved(
+        &packages,
+        &resolved.unresolved,
+        config.interface_search_path.as_deref(),
+    )?;
+    Ok(packages)
 }
 
 /// The interface packages `package` itself depends on, among the resolved set —
@@ -3316,5 +3542,124 @@ mod bundled_opt_in_tests {
         assert_eq!(got, [a.as_path(), b.as_path()]);
         // With no bundled directory, nothing is dropped.
         assert_eq!(search_roots_without_bundled(&search, None).len(), 4);
+    }
+}
+
+#[cfg(test)]
+mod unresolved_dependency_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn unresolved(names: &[&str]) -> BTreeMap<String, PathBuf> {
+        names
+            .iter()
+            .map(|n| (n.to_string(), PathBuf::from("/ws/src/node/package.xml")))
+            .collect()
+    }
+
+    /// #6454 -- on a host without ROS the client libraries and build tools
+    /// miss on every run; they are counted in one line, never listed.
+    #[test]
+    fn ros_build_and_runtime_packages_are_only_counted() {
+        let r = unresolved_report(&unresolved(&["ament_cmake", "rclcpp", "rcutils"]), None)
+            .expect("something is unresolved");
+        assert_eq!(
+            r,
+            "3 ROS build/runtime packages not on the search path, which hold no interfaces \
+             (ament_cmake, rclcpp, rcutils)\n"
+        );
+    }
+
+    /// Anything else is named, with its declarer, the list searched and the
+    /// remedy.
+    #[test]
+    fn any_other_unresolved_dependency_is_named_with_its_declarer() {
+        let r = unresolved_report(
+            &unresolved(&["eigen", "foo_msgs", "rclcpp"]),
+            Some("/ws/src;/ws/external"),
+        )
+        .unwrap();
+        for want in [
+            "2 dependencies resolved nowhere",
+            "eigen     declared by /ws/src/node/package.xml",
+            "foo_msgs  declared by /ws/src/node/package.xml",
+            "    /ws/src\n    /ws/external\n",
+            "package_paths",
+            "and 1 ROS build/runtime package not on the search path",
+        ] {
+            assert!(r.contains(want), "missing {want:?} in:\n{r}");
+        }
+        assert!(unresolved_report(&BTreeMap::new(), None).is_none());
+    }
+
+    fn write(path: &Path, body: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+
+    fn pkg(name: &str, deps: &[&str], interface: bool) -> String {
+        let deps: String = deps
+            .iter()
+            .map(|d| format!("<depend>{d}</depend>"))
+            .collect();
+        let group = if interface {
+            "<member_of_group>rosidl_interface_packages</member_of_group>"
+        } else {
+            ""
+        };
+        format!(
+            "<?xml version=\"1.0\"?><package format=\"3\"><name>{name}</name>\
+             <version>0.0.0</version><description>t</description>\
+             <maintainer email=\"t@t\">t</maintainer><license>MIT</license>{deps}{group}\
+             </package>"
+        )
+    }
+
+    /// A type to generate that nests a type from a package that resolved
+    /// nowhere is refused, naming the field; an unresolved system dependency
+    /// alone is not.
+    #[test]
+    fn a_field_of_an_unresolved_package_refuses_generation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().join("ws");
+        write(
+            &ws.join("w6454a_msgs/package.xml"),
+            &pkg("w6454a_msgs", &["w6454_missing_msgs"], true),
+        );
+        write(
+            &ws.join("w6454a_msgs/msg/A.msg"),
+            "w6454_missing_msgs/Foo f\nint32 x\n",
+        );
+        write(
+            &ws.join("w6454b_msgs/package.xml"),
+            &pkg("w6454b_msgs", &[], true),
+        );
+        write(&ws.join("w6454b_msgs/msg/B.msg"), "int32 y\n");
+        let run = |dep: &str| {
+            let leaf = tmp.path().join(format!("leaf-{dep}"));
+            write(
+                &leaf.join("package.xml"),
+                &pkg("leaf", &[dep, "eigen", "rclcpp"], false),
+            );
+            generate_cpp_from_package_xml(GenerateCStandaloneConfig {
+                manifest_path: leaf.join("package.xml"),
+                output_dir: tmp.path().join(format!("out-{dep}")),
+                force: true,
+                verbose: false,
+                ros_edition: "humble".to_string(),
+                codegen_config: None,
+                interface_search_path: Some(ws.display().to_string()),
+            })
+        };
+        let err = run("w6454a_msgs").expect_err("A nests a type nothing provides");
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("w6454a_msgs/msg/A.f: w6454_missing_msgs/Foo")
+                && text.contains("w6454_missing_msgs")
+                && text.contains("declared by"),
+            "{text}"
+        );
+        run("w6454b_msgs").expect("an unresolved `eigen` alone is reported, not refused");
+        assert!(tmp.path().join("out-w6454b_msgs/w6454b_msgs").is_dir());
     }
 }
