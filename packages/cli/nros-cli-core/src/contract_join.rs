@@ -61,8 +61,6 @@
 //! any instance of a component that has one, since the missing endpoint could
 //! be among them:
 //!
-//! * a row whose sidecar records a RESOLVED name instead of the written one
-//!   ([`probe_records_written_names`]);
 //! * a row with no written name or no type (a declared stand-in, an old
 //!   sidecar);
 //! * a row of a component no node in the model runs.
@@ -129,20 +127,6 @@ impl Joined {
 
 /// The join key: the kind, the ROS type, and the RESOLVED endpoint name.
 type Key = (EntityKind, String, String);
-
-/// Does the probe that wrote this row record the name AS THE SOURCE WROTE IT?
-///
-/// Only such a name can be resolved per node instance. The C and C++ probes
-/// record the name already RESOLVED against the probe's own node, which is not
-/// the launch instance's, so their rows are left unattributed (and never raise
-/// S1.R11 or S1.R12) until those probes record written names. This predicate
-/// is removed then: it is the one place that rule lives.
-pub fn probe_records_written_names(language: Option<nros_lang::Language>) -> bool {
-    !matches!(
-        language,
-        Some(nros_lang::Language::C | nros_lang::Language::Cpp)
-    )
-}
 
 /// How many endpoints one contract entry stands for, and when they are made:
 /// `created` is [`Created::Init`] (before the executor's first spin, exactly
@@ -545,16 +529,6 @@ fn unattributable(row: &EntityDecl) -> Option<String> {
         return Some(
             "a device registration has no topic, and a contract cannot declare one".to_string(),
         );
-    }
-    let language = row.probe.and_then(|p| p.language);
-    if !probe_records_written_names(language) {
-        return Some(format!(
-            "this {} comes from a {} probe sidecar, which records the name already resolved \
-             against the probe's own node rather than as the source writes it, so it cannot be \
-             resolved per node instance",
-            row.kind.tag(),
-            language.map_or("C/C++", nros_lang::Language::as_str),
-        ));
     }
     if row.source_topic.is_none() {
         return Some(format!(
@@ -2118,41 +2092,91 @@ mod tests {
         );
     }
 
-    /// A row from a C or C++ sidecar records a RESOLVED name, so it is left
-    /// unattributed: it carries the reason, keeps counting toward
-    /// `undeclared_endpoints`, and raises neither S1.R11 (although its name is
-    /// on no entry) nor S1.R12 (although the entry has no other match).
+    /// GitHub #6512 -- every language's probe records the name the code WROTE
+    /// (recorder schema 9), so a C or C++ row joins exactly as a Rust row does:
+    /// the same component through each road gives the same join keys, under a
+    /// non-root namespace and a remap, and a contract that no longer describes
+    /// the code is refused on every road -- where a C/C++ row used to be left
+    /// unattributed, so a stale contract passed the cmake road while the cargo
+    /// road refused it.
     #[test]
-    fn a_c_or_cpp_row_is_left_unattributed_and_refuses_nothing() {
-        let m = model_yaml("listener", "/chatter", "std_msgs/msg/String", "");
-        for language in [nros_lang::Language::C, nros_lang::Language::Cpp] {
-            for written in ["/chatter", "/elsewhere"] {
-                let row = with_probe(
-                    probe_sub("std_msgs/msg/String", "on_chatter", Some(written)),
-                    Some(language),
-                    Some(default_qos().0),
-                );
-                let j = join(&probe("listener", vec![row]), &loaded(&m));
-                assert!(
-                    j.refusals.is_empty(),
-                    "{language:?} {written}: {:?}",
-                    j.refusals
-                );
-                let out = &rows_of(&j.inventory)[0];
-                assert_eq!(out.depth, None, "{language:?} {written}");
-                assert!(
-                    out.contract_refusal
-                        .as_deref()
-                        .is_some_and(|w| w.contains(language.as_str())),
-                    "{out:?}"
-                );
-            }
+    fn every_language_joins_the_same_and_refuses_a_stale_contract() {
+        let text = "meta:\n\
+             \x20 version: 1\n\
+             structure:\n\
+             \x20 nodes:\n\
+             \x20   /left/talker:\n\
+             \x20     scope: system.launch.xml\n\
+             \x20     pkg: demo\n\
+             \x20     exec: talker\n\
+             \x20     remaps:\n\
+             \x20     - from: chatter\n\
+             \x20       to: /left_out\n\
+             \x20   /right/talker:\n\
+             \x20     scope: system.launch.xml\n\
+             \x20     pkg: demo\n\
+             \x20     exec: talker\n\
+             \x20 topics:\n\
+             \x20   /left_out:\n\
+             \x20     type: std_msgs/msg/String\n\
+             \x20     pub:\n\
+             \x20     - /left/talker/out\n\
+             \x20   /right/chatter:\n\
+             \x20     type: std_msgs/msg/String\n\
+             \x20     pub:\n\
+             \x20     - /right/talker/out\n";
+        let m = SystemModel::from_yaml_str(text).expect("parses");
+        let row = |language, written: &str| {
+            with_probe(
+                EntityDecl {
+                    source_topic: Some(written.into()),
+                    ..EntityDecl::bare(
+                        EntityKind::Publisher,
+                        Some("std_msgs/msg/String".into()),
+                        Some(written.into()),
+                    )
+                },
+                Some(language),
+                Some(default_qos().0),
+            )
+        };
+        let keys = |j: &Joined| -> Vec<String> {
+            let mut k: Vec<String> = j
+                .inventory
+                .components()
+                .iter()
+                .flat_map(|c| c.declaration.entities().iter())
+                .filter_map(|r| r.name.clone())
+                .collect();
+            k.sort();
+            k
+        };
+        for language in [
+            nros_lang::Language::Rust,
+            nros_lang::Language::C,
+            nros_lang::Language::Cpp,
+        ] {
+            let j = join(
+                &probe("talker", vec![row(language, "chatter")]),
+                &loaded(&m),
+            );
+            assert!(j.refusals.is_empty(), "{language:?}: {:?}", j.refusals);
+            assert_eq!(
+                keys(&j),
+                vec!["/left_out".to_string(), "/right/chatter".to_string()],
+                "{language:?}: one key per instance, through the remap and the namespace"
+            );
+
+            // The code now writes another topic; the contract was not updated.
+            let j = join(
+                &probe("talker", vec![row(language, "renamed")]),
+                &loaded(&m),
+            );
+            assert!(
+                !j.refusals.is_empty(),
+                "{language:?}: a stale contract is refused on every road"
+            );
         }
-        // And the predicate is the one place the rule lives.
-        assert!(probe_records_written_names(Some(nros_lang::Language::Rust)));
-        assert!(probe_records_written_names(None));
-        assert!(!probe_records_written_names(Some(nros_lang::Language::C)));
-        assert!(!probe_records_written_names(Some(nros_lang::Language::Cpp)));
     }
 
     /// S1.R13 for a `deferred` entry. The contract cannot state `deferred` yet
