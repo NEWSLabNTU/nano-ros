@@ -501,6 +501,33 @@ function(nros_check_zephyr_rust_target)
     endif()
 endfunction()
 
+# nros_check_zephyr_api_linked()
+#
+# #6486 -- refuse an image that selects the Rust API (`CONFIG_NROS_RUST_API`,
+# the `NROS_API` choice's default, and what the FVP and S32Z board confs set)
+# but builds no Rust application. The nros module's C platform layer calls into
+# the Rust half (the heap: `nros_zephyr_heap_capacity` and its siblings), and
+# with the Rust API that half is the app's own `rust_cargo_application()`
+# staticlib. A C app that imports such a board (`nano_ros_use_board()`) and
+# states no API of its own got neither, and failed at the LINK with three
+# undefined heap symbols that named no cause: the board-import FVP fixture did,
+# from 288a726b60 on, wherever the FVP was installed. Asked at the end of the
+# top-level scope, where the app's `rust_cargo_application()` (target
+# `librustapp`) has run whatever the order.
+function(nros_check_zephyr_api_linked)
+    if(NOT CONFIG_NROS OR NOT CONFIG_NROS_RUST_API OR TARGET librustapp)
+        return()
+    endif()
+    message(FATAL_ERROR
+        "nano-ros: this image selects the Rust API (CONFIG_NROS_RUST_API) but "
+        "builds no Rust application, so nothing links the nano-ros runtime.\n"
+        "  A Rust app calls rust_cargo_application() in its CMakeLists.txt.\n"
+        "  A C or C++ app states its own API in its prj.conf: "
+        "CONFIG_NROS_C_API=y or CONFIG_NROS_CPP_API=y. A board conf may select "
+        "the Rust API (the FVP and S32Z ones do); the app's prj.conf merges "
+        "after it and wins.")
+endfunction()
+
 # nros_check_zephyr_rust_cargo_patch()
 #
 # Issue 2185 -- refuse a Rust image whose west workspace never got nano-ros's
