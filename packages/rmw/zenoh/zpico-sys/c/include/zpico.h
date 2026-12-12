@@ -951,6 +951,17 @@ bool zpico_drives_on_thread(void);
 int8_t zpico_next_wake_ms(struct zpico_session_t *_session, uint64_t *_out_ms);
 
 /**
+ * The file descriptor of the session's TCP link, for a single-thread build
+ * on a POSIX host, where the executor reads the link inside
+ * `zpico_spin_once` and can park on the descriptor instead.
+ *
+ * # Returns
+ * The descriptor, or -1 when there is none to park on: a THREAD build, a
+ * non-POSIX host, a link that is not TCP, or a reconnect in progress.
+ */
+int32_t zpico_link_fd(struct zpico_session_t *_session);
+
+/**
  * Install or remove the executor's wake
  * callback as the link's TCP receive notification (ThreadX CALLER mode).
  *

@@ -312,15 +312,11 @@ links = ["can", "isotp"]
 defines_conditional = [
   { name = "ZENOH_LINUX", when = { target_match = "linux" } },
 ]
-# Phase 156 — `Z_FEATURE_MULTI_THREAD = 1` so
-# `zp_start_read_task` / `zp_start_lease_task` actually spawn
-# pthreads via `_z_task_init` (rather than returning -1
-# unconditionally). POSIX always has pthreads available; the
-# missing flag was leftover from an era where the alias TU
-# was assumed to handle threading singleton-style. Other
-# platforms (freertos-lwip / nuttx / threadx) already set
-# it; POSIX should too.
-defines_kv = { ZENOH_DEBUG = "0", Z_FEATURE_MULTI_THREAD = "1" }
+# `Z_FEATURE_MULTI_THREAD` is not stated here: on POSIX it is the
+# `zenoh.multi_thread` knob (on by default, so `zp_start_read_task` spawns
+# `zpico_exec` as a pthread), which nros-zpico-build reads once for both the
+# library and the shim (RFC-0151 D18, #6456).
+defines_kv = { ZENOH_DEBUG = "0" }
 include = ["system/common"]
 extra_sources = [
   # Phase 156 option B — compile zenoh-pico's upstream socket half so the

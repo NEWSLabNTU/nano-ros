@@ -2723,6 +2723,12 @@ config NROS_ZENOH_MULTI_THREAD
       time, because a single-thread session states no readiness form and no
       executor could open over it. Maps to Z_FEATURE_MULTI_THREAD.
 
+      On POSIX nros-zpico-build reads it (NROS_ZENOH_MULTI_THREAD, on by
+      default) for both the library and the shim. Off, the executor reads the
+      link inside its own spin, in the caller's thread, and the session states no
+      readiness beyond the link's socket, which the executor parks on. Other
+      platforms fix their mode in their port and do not read it.
+
 
 # prompt: Publication support
 config NROS_ZENOH_PUBLICATION

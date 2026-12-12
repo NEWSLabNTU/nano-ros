@@ -747,6 +747,18 @@ mod cbindgen_stubs {
         -1
     }
 
+    /// The file descriptor of the session's TCP link, for a single-thread build
+    /// on a POSIX host, where the executor reads the link inside
+    /// `zpico_spin_once` and can park on the descriptor instead.
+    ///
+    /// # Returns
+    /// The descriptor, or -1 when there is none to park on: a THREAD build, a
+    /// non-POSIX host, a link that is not TCP, or a reconnect in progress.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn zpico_link_fd(_session: *mut zpico_session_t) -> i32 {
+        -1
+    }
+
     /// Install or remove the executor's wake
     /// callback as the link's TCP receive notification (ThreadX CALLER mode).
     ///

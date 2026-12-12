@@ -1914,7 +1914,14 @@ impl Session for ZenohSession {
         {
             nros_rmw::ReadinessSource::Notify
         } else {
-            nros_rmw::ReadinessSource::None
+            // RFC-0151 D18 (#6456): a single-thread build on a POSIX host has a
+            // descriptor the executor can park on, so the park ends on an
+            // arrival and the drive after it reads the frame.
+            // SAFETY: the handle is this open session's.
+            match unsafe { zpico_sys::zpico_link_fd(self.context.handle()) } {
+                -1 => nros_rmw::ReadinessSource::None,
+                fd => nros_rmw::ReadinessSource::Waitable(fd),
+            }
         }
     }
 
