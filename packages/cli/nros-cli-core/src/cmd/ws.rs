@@ -6040,11 +6040,13 @@ fn record_generated_stamp(
 /// `px4_msgs` to every configure that followed its codegen.
 const EMITTED_LEDGER: &str = ".nros-configure-emitted";
 
-/// The crate names the previous configure's ledger lists. No ledger (a tree
-/// configured before it existed) lists nothing, so nothing is retired: a
-/// crate left in place is a smaller cost than one deleted that was not ours.
-fn read_emitted_ledger(build_root: &Path) -> HashSet<String> {
+/// The crate names the previous configure's ledger lists, or `None` when
+/// there is no ledger: a tree configured before it existed. Such a tree's
+/// crates have no provenance, so none is retired. A crate left in place is a
+/// smaller cost than one deleted that was not ours.
+fn read_emitted_ledger(build_root: &Path) -> Option<HashSet<String>> {
     std::fs::read_to_string(build_root.join(EMITTED_LEDGER))
+        .ok()
         .map(|t| {
             t.lines()
                 .map(str::trim)
@@ -6052,7 +6054,6 @@ fn read_emitted_ledger(build_root: &Path) -> HashSet<String> {
                 .map(String::from)
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 /// Record what this configure produced, for the next one's retirement. Only
@@ -6092,17 +6093,41 @@ fn retire_orphan_generated(
         return Ok(Vec::new());
     };
     let produced = read_emitted_ledger(build_root);
-    let mut orphans: Vec<PathBuf> = entries
+    let mut candidates: Vec<PathBuf> = entries
         .flatten()
         .map(|e| e.path())
         .filter(|d| {
-            d.file_name().is_some_and(|n| {
-                let n = n.to_string_lossy();
-                !emitted.contains(n.as_ref()) && produced.contains(n.as_ref())
-            }) && is_generated_msg_crate(d)
+            d.file_name()
+                .is_some_and(|n| !emitted.contains(n.to_string_lossy().as_ref()))
+                && is_generated_msg_crate(d)
         })
         .collect();
-    orphans.sort();
+    candidates.sort();
+    // The transition (#6516): a tree with no ledger yet. Its unneeded crates
+    // may be an earlier configure's orphans or another generator's output, and
+    // nothing here can tell which, so each is named once, on this run, and
+    // kept. This run writes the ledger, and a later one is quiet: from then on
+    // an orphan is only ever a crate a ledger names.
+    let Some(produced) = produced else {
+        return Ok(candidates
+            .iter()
+            .map(|dir| {
+                let shown = dir.strip_prefix(ws_root).unwrap_or(dir).display();
+                format!(
+                    "sync: {shown} is not needed by any package here, and this tree has no \
+                     record of which generated crates configure produced; left in place \
+                     (remove it by hand if nothing else writes it)"
+                )
+            })
+            .collect());
+    };
+    let orphans: Vec<PathBuf> = candidates
+        .into_iter()
+        .filter(|d| {
+            d.file_name()
+                .is_some_and(|n| produced.contains(n.to_string_lossy().as_ref()))
+        })
+        .collect();
     let owned = closure_complete && build_root.starts_with(ws_root);
     let mut lines = Vec::new();
     for dir in orphans {
@@ -11642,6 +11667,18 @@ mod generated_freshness_tests {
              [package.metadata.nros]\nament_version = \"1.0.0\"\n",
         )
         .unwrap();
+        let lines =
+            retire_orphan_generated(&t.path().join("generated"), t.path(), &emitted, true).unwrap();
+        assert!(d.exists());
+        assert_eq!(
+            lines.len(),
+            1,
+            "named once, on the transition run: {lines:?}"
+        );
+        assert!(lines[0].contains("left in place"), "{lines:?}");
+        // That run writes the ledger (configure does, after retiring); the
+        // next is quiet about a crate configure never produced.
+        write_emitted_ledger(&t.path().join("generated"), &emitted).unwrap();
         let lines =
             retire_orphan_generated(&t.path().join("generated"), t.path(), &emitted, true).unwrap();
         assert!(d.exists());
