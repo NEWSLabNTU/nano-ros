@@ -1869,6 +1869,39 @@ mod tests {
         );
     }
 
+    /// #6310: a Meets close to its limit is reported with the headroom of
+    /// the execution time behind it, and the callback that misses first.
+    #[test]
+    fn a_tight_meets_is_reported_with_its_headroom() {
+        let tight = |d: &DerivedSchedule| {
+            d.degradations
+                .iter()
+                .find(|g| g.dim == "execution-time-headroom")
+                .map(|g| g.reason.clone())
+        };
+        assert_eq!(tight(&four_nodes_on_two_cores(|_| {})), None);
+        // `/b` (C 6 ms, D 20 ms) shares a level with `/c` and `/d`, so a
+        // started `/d` blocks it: R(/b) = 13 + 6 = 19 ms. Either C can grow
+        // by 1 ms before `/b` misses, a twelfth of `/d`'s and a sixth of
+        // `/b`'s, both under a fifth.
+        let d = four_nodes_on_two_cores(|p| {
+            let d = p.boundaries.get_mut("/d/loop").unwrap();
+            d.max_observed_cycles = 13_000;
+            d.min_observed_cycles = 13_000;
+        });
+        let reason = tight(&d).expect("a tight Meets");
+        assert!(
+            reason
+                .contains("`/d/loop`'s C of 13000 µs can grow by 1000 µs before `/b/loop` misses"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("`/b/loop`'s C of 6000 µs can grow by 1000 µs before `/b/loop` misses"),
+            "{reason}"
+        );
+        assert!(!reason.contains("`/c/loop`"), "{reason}");
+    }
+
     /// Issue 0259 - partition first, then band each core. Four measured
     /// periodic nodes on two cores, ranked a > b > c > d, and a cap of one
     /// level per core, which forces a merge. The analysis-gated placement

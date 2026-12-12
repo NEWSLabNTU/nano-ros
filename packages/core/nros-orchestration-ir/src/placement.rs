@@ -241,6 +241,8 @@ pub(crate) fn place_by_analysis(
     // reported, never a reason to refuse the core, because a loss is not a
     // missed deadline.
     let mut accepted_findings: std::collections::BTreeSet<crate::rta::Finding> = Default::default();
+    // #6310: a Meets close to its limit, by the headroom of the C behind it.
+    let mut accepted_tight: std::collections::BTreeSet<String> = Default::default();
     let floating_gap = crate::rta::Gap {
         dim: "floating-work",
         reason: "authored work with no core runs on every core here, as interference; its \
@@ -353,6 +355,18 @@ pub(crate) fn place_by_analysis(
                     .filter(|v| judged(&v.callback))
                     .flat_map(|v| v.findings.iter().cloned()),
             );
+            for h in crate::sensitivity::sensitivity(&input)
+                .iter()
+                .filter(|h| h.is_tight() && judged(&h.callback))
+            {
+                let limit = h.limited_by.as_deref().unwrap_or("?");
+                accepted_tight.insert(format!(
+                    "`{}`'s C of {} µs can grow by {} µs before `{limit}` misses its deadline",
+                    h.callback,
+                    h.c_us,
+                    h.headroom_us().unwrap_or(0)
+                ));
+            }
             Ok(())
         } else {
             Err(refusals.join("; "))
@@ -428,6 +442,21 @@ pub(crate) fn place_by_analysis(
                 ),
             });
         }
+    }
+    if !p.cores.is_empty() && !accepted_tight.is_empty() {
+        out.degradations.push(Degradation {
+            node: "<system>".to_string(),
+            dim: "execution-time-headroom",
+            reason: format!(
+                "the placement meets its deadlines with little room for error in an execution \
+                 time: {}",
+                accepted_tight
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
+        });
     }
     out.cores = p.cores;
     out
