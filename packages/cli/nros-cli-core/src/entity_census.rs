@@ -56,6 +56,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use nros_orchestration_ir::qos_override::{
+    declared_qos_rule::{
+        PolicyVerdict, Role, depth_refused, durability_rank, policy_verdict, reliability_rank,
+    },
+    parse_durability, parse_reliability,
+};
 use ros_launch_manifest_types::{Manifest, ParamType, QosDecl};
 use serde_json::Value;
 
@@ -221,7 +227,10 @@ impl Verdict {
             }
             // Sources: depth sizing phase-403 step 2; QoS pricing RFC-0100 W3;
             // the param refusal phase-446; the absence rule RFC-0078.
-            Verdict::DepthMismatch => "the arena is sized from the declaration, in both directions",
+            Verdict::DepthMismatch => {
+                "the arena is sized from the declaration, and boot refuses a declaration deeper \
+                 than the code asks"
+            }
             Verdict::QosMismatch => "a keep_all or transient-local endpoint prices differently",
             Verdict::TypeMismatch => "the bound inventory priced the wrong type",
             Verdict::PeriodMismatch => {
@@ -1266,7 +1275,13 @@ pub fn check(inputs: Inputs<'_>) -> Report {
                 continue;
             };
             claimed.insert((decl.node.clone(), decl.kind, decl.alias.clone()));
-            rows.extend(compare_facts(node, entity, decl, &contract_path));
+            rows.extend(compare_facts(
+                node,
+                entity,
+                decl,
+                &contract_path,
+                &mut notes,
+            ));
         }
 
         // The timers, matched by period. A node's timer has no name on either
@@ -1618,12 +1633,23 @@ fn missing_in_contract(node: &ObservedNode, entity: &Observed, contract_path: &s
     }
 }
 
+/// A recorded or declared reliability word, ranked by the declared-QoS rule.
+fn reliability_word_rank(word: &str) -> Option<u8> {
+    parse_reliability(word).and_then(reliability_rank)
+}
+
+/// A recorded or declared durability word, ranked by the declared-QoS rule.
+fn durability_word_rank(word: &str) -> Option<u8> {
+    parse_durability(word).and_then(durability_rank)
+}
+
 /// Facts that must agree once both sides name the same endpoint.
 fn compare_facts(
     node: &ObservedNode,
     entity: &Observed,
     decl: &Declared,
     contract_path: &str,
+    notes: &mut Vec<String>,
 ) -> Vec<Row> {
     let mut rows = Vec::new();
     let base = |verdict: Verdict, detail: String, remedy: String| Row {
@@ -1655,12 +1681,35 @@ fn compare_facts(
         ));
     }
 
+    // GitHub #6514 -- the declared-QoS rule the executor applies at
+    // registration, and `contract_join` at build: ONE rule
+    // (`declared_qos_rule`), so the census check refuses exactly what boot
+    // would refuse. A deeper declaration than the code asks is refused; a
+    // shallower one is taken at boot with a warning, which is a note here.
     if let (Some(observed), Some(declared)) = (entity.depth, decl.qos.depth)
         && observed != declared
+        && !depth_refused(observed, declared)
+    {
+        notes.push(format!(
+            "{}: {} `{}`: the code asks history depth {observed}; the build reserved \
+             {declared}; taken at boot. Raise `nodes.{}.{}.{}.qos.depth` to keep more",
+            node.key,
+            entity.kind.noun(),
+            entity.name,
+            decl.node,
+            decl.kind.tag(),
+            decl.alias
+        ));
+    }
+    if let (Some(observed), Some(declared)) = (entity.depth, decl.qos.depth)
+        && depth_refused(observed, declared)
     {
         rows.push(base(
             Verdict::DepthMismatch,
-            format!("the code passes history depth {observed}; the contract declares {declared}"),
+            format!(
+                "the code passes history depth {observed}; the contract declares {declared}, \
+                 deeper: taking it would widen a queue the code narrowed"
+            ),
             format!(
                 "in {contract_path}, under `nodes.{}.{}.{}`:\n    qos: {{ depth: {observed} }}\n\
                  or change the depth the code passes to {declared}",
@@ -1671,25 +1720,81 @@ fn compare_facts(
         ));
     }
 
-    for (what, observed, declared) in [
-        ("reliability", &entity.reliability, &decl.qos.reliability),
-        ("durability", &entity.durability, &decl.qos.durability),
-        ("history", &entity.history, &decl.qos.history),
+    // Reliability and durability are request-vs-offered matched, so which
+    // direction is refused depends on the role (`policy_verdict`). An endpoint
+    // that is neither a publisher nor a subscription has no rule at boot, and
+    // `contract_join` compares none, so a difference there is a note.
+    let role = match entity.kind {
+        Kind::Pub => Some(Role::Publisher),
+        Kind::Sub => Some(Role::Subscription),
+        _ => None,
+    };
+    for (what, observed, declared, rank) in [
+        (
+            "reliability",
+            &entity.reliability,
+            &decl.qos.reliability,
+            reliability_word_rank as fn(&str) -> Option<u8>,
+        ),
+        (
+            "durability",
+            &entity.durability,
+            &decl.qos.durability,
+            durability_word_rank,
+        ),
     ] {
-        if let (Some(observed), Some(declared)) = (observed.as_deref(), declared.as_deref())
-            && observed != declared
-        {
-            rows.push(base(
+        let (Some(observed), Some(declared)) = (observed.as_deref(), declared.as_deref()) else {
+            continue;
+        };
+        if observed == declared {
+            continue;
+        }
+        let verdict = match role {
+            Some(role) => policy_verdict(role, rank(observed), rank(declared)),
+            None => PolicyVerdict::Take,
+        };
+        match verdict {
+            PolicyVerdict::Refuse => rows.push(base(
                 Verdict::QosMismatch,
-                format!("the code passes {what} `{observed}`; the contract declares `{declared}`"),
+                format!(
+                    "the code passes {what} `{observed}`; the contract declares `{declared}`: \
+                     taking it would {}",
+                    role.map_or("change what the code asked", Role::refusal_reason)
+                ),
                 format!(
                     "in {contract_path}, under `nodes.{}.{}.{}.qos`:\n    {what}: {observed}",
                     decl.node,
                     decl.kind.tag(),
                     decl.alias
                 ),
-            ));
+            )),
+            PolicyVerdict::Take => notes.push(format!(
+                "{}: {} `{}`: the code passes {what} `{observed}`; the build reserved \
+                 `{declared}`; taken at boot",
+                node.key,
+                entity.kind.noun(),
+                entity.name
+            )),
+            PolicyVerdict::TakeSilently => {}
         }
+    }
+
+    // History is no part of the declared-QoS rule: `keep_all` against a
+    // declared `keep_last` prices a different arena, so it stays an error.
+    if let (Some(observed), Some(declared)) =
+        (entity.history.as_deref(), decl.qos.history.as_deref())
+        && observed != declared
+    {
+        rows.push(base(
+            Verdict::QosMismatch,
+            format!("the code passes history `{observed}`; the contract declares `{declared}`"),
+            format!(
+                "in {contract_path}, under `nodes.{}.{}.{}.qos`:\n    history: {observed}",
+                decl.node,
+                decl.kind.tag(),
+                decl.alias
+            ),
+        ));
     }
 
     if rows.is_empty() {
@@ -3188,6 +3293,138 @@ nodes:
             rows[0].detail
         );
         assert_eq!(report.errors(), 1, "{}", report.render());
+    }
+
+    // GitHub #6514 -- the census check applies the declared-QoS rule boot
+    // applies (`declared_qos_rule`), not plain inequality.
+
+    /// One publisher and one subscription on `/t`, each with the given QoS
+    /// words and depth, against a contract that declares `declared` on both.
+    fn qos_case(pub_qos: (&str, &str, u32), sub_qos: (&str, &str, u32), declared: &str) -> Report {
+        let row = |field: &str, (rel, dur, depth): (&str, &str, u32)| {
+            let mut r = endpoint(field, "/t", "std_msgs/msg/String", depth);
+            r["qos"]["reliability"] = json!(rel);
+            r["qos"]["durability"] = json!(dur);
+            r
+        };
+        let mut talker = node("talker", 0);
+        talker["timers"] = json!([]);
+        push(&mut talker, "publishers", row("unresolved_topic", pub_qos));
+        let mut listener = node("listener", 0);
+        listener["timers"] = json!([]);
+        push(
+            &mut listener,
+            "subscribers",
+            row("unresolved_topic", sub_qos),
+        );
+        let census = json!({ "census": { "nodes": [talker, listener], "parameters": [] } });
+        let contract = manifest(&format!(
+            "version: 1\nnodes:\n  talker:\n    pub:\n      t: {{ qos: {declared} }}\n  \
+             listener:\n    sub:\n      t: {{ qos: {declared} }}\ntopics:\n  /t:\n    \
+             type: std_msgs/msg/String\n    pub: [talker/t]\n    sub: [listener/t]\n"
+        ));
+        run(&census, &contract, &no_waivers())
+    }
+
+    #[test]
+    fn a_shallower_declared_depth_is_taken_at_boot_and_is_a_note() {
+        // The book's tutorial: the code asks 10, the contract reserves 1.
+        let report = qos_case(
+            ("reliable", "volatile", 10),
+            ("reliable", "volatile", 10),
+            "{ depth: 1 }",
+        );
+        assert_eq!(report.errors(), 0, "{}", report.render());
+        assert_eq!(report.of(Verdict::DepthMismatch).count(), 0);
+        assert_eq!(
+            report.of(Verdict::Confirmed).count(),
+            2,
+            "{}",
+            report.render()
+        );
+        assert!(
+            report.notes.iter().any(|n| n.contains("talker")
+                && n.contains("asks history depth 10; the build reserved 1; taken at boot")),
+            "{:?}",
+            report.notes
+        );
+    }
+
+    #[test]
+    fn a_deeper_declared_depth_is_refused() {
+        let report = qos_case(
+            ("reliable", "volatile", 1),
+            ("reliable", "volatile", 1),
+            "{ depth: 10 }",
+        );
+        assert_eq!(
+            report.of(Verdict::DepthMismatch).count(),
+            2,
+            "{}",
+            report.render()
+        );
+        assert_eq!(report.errors(), 2, "{}", report.render());
+    }
+
+    /// The policy table, as `contract_join` and the executor read it: a
+    /// subscription is refused for asking LESS than declared, a publisher for
+    /// offering MORE; the other direction is taken.
+    #[test]
+    fn a_policy_divergence_is_refused_per_role_in_the_rxo_direction() {
+        // (policy, publisher's word, subscription's word, declared, refused roles)
+        let cases: [(&str, &str, &str, &str, &[Kind]); 4] = [
+            // declared reliable: the reader asked less (refused), the writer offered less (taken)
+            (
+                "reliability",
+                "best_effort",
+                "best_effort",
+                "reliable",
+                &[Kind::Sub],
+            ),
+            // declared best_effort: the writer offered more (refused), the reader asked more (taken)
+            (
+                "reliability",
+                "reliable",
+                "reliable",
+                "best_effort",
+                &[Kind::Pub],
+            ),
+            (
+                "durability",
+                "volatile",
+                "volatile",
+                "transient_local",
+                &[Kind::Sub],
+            ),
+            (
+                "durability",
+                "transient_local",
+                "transient_local",
+                "volatile",
+                &[Kind::Pub],
+            ),
+        ];
+        for (what, pub_word, sub_word, declared, refused) in cases {
+            let (pq, sq) = if what == "reliability" {
+                ((pub_word, "volatile", 10), (sub_word, "volatile", 10))
+            } else {
+                (("reliable", pub_word, 10), ("reliable", sub_word, 10))
+            };
+            let report = qos_case(pq, sq, &format!("{{ {what}: {declared} }}"));
+            let kinds: Vec<Kind> = report.of(Verdict::QosMismatch).map(|r| r.kind).collect();
+            assert_eq!(
+                kinds,
+                refused,
+                "{what} declared {declared}: {}",
+                report.render()
+            );
+            assert_eq!(report.errors(), 1, "{}", report.render());
+            assert!(
+                report.notes.iter().any(|n| n.contains("taken at boot")),
+                "the taken side is a note: {:?}",
+                report.notes
+            );
+        }
     }
 
     #[test]
