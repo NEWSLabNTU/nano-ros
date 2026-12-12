@@ -81,3 +81,16 @@ the longest single publish, so the next red says whether the loop was stuck
 in its publish or was never released. Re-decide on the next red or at expiry;
 the expiry spans about 35 daily runs, against one red in the previous 25."""
 
+
+# #6195 -- red only inside the QemuBaremetal lane, FLAKE by the solo re-run.
+# The likely cause is fixed in #6497 (the serial Agent ran Fast-DDS shared
+# memory in the lane's shared /dev/shm); this entry only lets #6167, which adds
+# the coverage that exposed it, land meanwhile. Two weeks, then decide again.
+[[quarantined]]
+test = "test_qemu_xrce_pubsub_e2e"
+binary = "nros-tests::emulator"
+issue = "#6195"
+added = "2026-12-12"
+expires = "2026-12-26"
+evidence = "nightly run 48914393569 (only=qemu, #6167 at ba134527ee): red in lane 64.1 s, FLAKE in the solo re-run at 10.0 s; 118 solo 3/3 at 1693655f34"
+reason = "Agent refuses the client's DataWriters only inside the full lane; the serial Agent lacked issue 1009's loopback profile (fix #6497)"
