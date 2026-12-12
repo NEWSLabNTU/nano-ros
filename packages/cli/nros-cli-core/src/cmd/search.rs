@@ -263,9 +263,9 @@ fn interfaces(c: &Ctx) -> Result<Vec<Candidate>> {
     let mut out = Vec::new();
     for p in index.packages().values() {
         let kinds = [
-            ("msg", "message type", &p.interfaces.messages),
-            ("srv", "service type", &p.interfaces.services),
-            ("action", "action type", &p.interfaces.actions),
+            ("msg", "message type", p.message_names()),
+            ("srv", "service type", p.service_names()),
+            ("action", "action type", p.action_names()),
         ];
         for (kind, what, names) in kinds {
             for n in names {

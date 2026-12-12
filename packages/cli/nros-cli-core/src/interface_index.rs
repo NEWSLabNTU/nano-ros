@@ -58,9 +58,9 @@ pub fn type_names(index: &AmentIndex) -> Vec<String> {
     let mut out = std::collections::BTreeSet::new();
     for p in index.packages().values() {
         for (kind, names) in [
-            ("msg", &p.interfaces.messages),
-            ("srv", &p.interfaces.services),
-            ("action", &p.interfaces.actions),
+            ("msg", p.message_names()),
+            ("srv", p.service_names()),
+            ("action", p.action_names()),
         ] {
             for n in names {
                 out.insert(format!("{}/{kind}/{n}", p.name));
