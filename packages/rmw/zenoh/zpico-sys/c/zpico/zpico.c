@@ -176,10 +176,11 @@ static void _threadx_printk(const char* fmt, ...) {
 // router: measured on mps2_an385, the keep-alive went out at +4 s and +64 s
 // and the session reopened. `NROS_RMW_ZENOH` selects the symbol whenever
 // sockets exist; this refuses an image that turned it back off.
-#if defined(ZENOH_ZEPHYR) && defined(ZPICO_DRIVE_THREAD) && defined(CONFIG_NET_SOCKETS) &&       \
+#if defined(ZENOH_ZEPHYR) && defined(ZPICO_DRIVE_THREAD) && defined(CONFIG_NET_SOCKETS) &&         \
     !defined(CONFIG_NET_CONTEXT_RCVTIMEO)
 // issue 2105.
-#error "zenoh on Zephyr needs CONFIG_NET_CONTEXT_RCVTIMEO=y: without it the executor's receive never times out and the lease and keep-alive never run. Set it in prj.conf"
+#error                                                                                             \
+    "zenoh on Zephyr needs CONFIG_NET_CONTEXT_RCVTIMEO=y: without it the executor's receive never times out and the lease and keep-alive never run. Set it in prj.conf"
 #endif
 
 // Internal zenoh-pico headers. `_zp_send_keep_alive` (RFC-0110 D5) is the one
@@ -380,7 +381,8 @@ typedef struct {
 /* RFC-0110 D2 — zenoh-pico 1.10 has no lease task, so its priority knob is
  * retired, and refused rather than ignored. */
 #ifdef ZPICO_LEASE_TASK_PRIORITY
-#error "ZPICO_LEASE_TASK_PRIORITY is retired: zenoh-pico 1.10 runs the lease on its executor thread. Set ZPICO_READ_TASK_PRIORITY instead."
+#error                                                                                             \
+    "ZPICO_LEASE_TASK_PRIORITY is retired: zenoh-pico 1.10 runs the lease on its executor thread. Set ZPICO_READ_TASK_PRIORITY instead."
 #endif
 #ifndef ZPICO_GRAPH_CACHE_SIZE
 /* Bytes of NUL-separated liveliness keyexprs the graph cache holds.
@@ -754,7 +756,20 @@ typedef void (*zpico_graph_change_fn)(int32_t session_index);
 #error "ZPICO_MAX_SESSIONS must be >= 1: it sizes a fixed C array"
 #endif
 
+// RFC-0151 D18 (#6456) -- a single-thread build on a POSIX host, whose
+// executor parks on the TCP link's descriptor (`zpico_link_fd`).
+#if defined(ZPICO_DRIVE_CALLER) && (defined(ZENOH_LINUX) || defined(ZENOH_MACOS)) &&               \
+    Z_FEATURE_LINK_TCP == 1 && !defined(ZPICO_SMOLTCP) && !defined(ZENOH_THREADX)
+#define ZPICO_POSIX_LINK_FD 1
+#include <fcntl.h>
+#endif
+
 struct zpico_session {
+#if defined(ZPICO_POSIX_LINK_FD)
+    /* The link descriptor made non-blocking for the park, plus one (0: none
+     * yet), so a reconnect's new socket is noticed and made non-blocking too. */
+    int32_t nonblock_fd_plus1;
+#endif
 #if Z_FEATURE_MULTI_THREAD == 1
     /* issue 1711 -- guards CLAIMING an entity slot (publishers, subscribers,
      * liveliness, queryables). See `zpico_claim_slot`. */
@@ -2421,8 +2436,9 @@ void zpico_set_flush_task_config(uint32_t priority, uint32_t stack_bytes) {
      * 5120 words zenoh-pico's FreeRTOS `system.c` gives a task spawned with a
      * NULL attr (its default task attributes). A literal 0 would ask
      * xTaskCreate for a zero-word stack. */
-    g_default_flush_task_attr.stack_depth =
-        (stack_bytes != 0u) ? (stack_bytes / sizeof(StackType_t)) : ZPICO_FREERTOS_DEFAULT_STACK_DEPTH;
+    g_default_flush_task_attr.stack_depth = (stack_bytes != 0u)
+                                                ? (stack_bytes / sizeof(StackType_t))
+                                                : ZPICO_FREERTOS_DEFAULT_STACK_DEPTH;
     g_default_flush_task_configured = true;
 /* issue 0775 — `ZENOH_NUTTX`, not `__NuttX__`.
  *
@@ -2516,10 +2532,10 @@ static void zpico_flush_task_follows_read(void) {
 // Where the platform cannot answer (POSIX hosts, Zephyr without
 // CONFIG_INIT_STACKS + CONFIG_THREAD_STACK_INFO, NuttX without stack
 // coloration) nothing is spawned and nothing is printed.
-#if defined(ZPICO_DRIVE_THREAD) &&                                                                  \
-    (defined(ZENOH_FREERTOS_LWIP) ||                                                               \
-     (defined(ZENOH_ZEPHYR) && defined(CONFIG_INIT_STACKS) && defined(CONFIG_THREAD_STACK_INFO)) || \
-     (defined(ZENOH_NUTTX) && defined(CONFIG_STACK_COLORATION)))
+#if defined(ZPICO_DRIVE_THREAD) && (defined(ZENOH_FREERTOS_LWIP) ||                                \
+                                    (defined(ZENOH_ZEPHYR) && defined(CONFIG_INIT_STACKS) &&       \
+                                     defined(CONFIG_THREAD_STACK_INFO)) ||                         \
+                                    (defined(ZENOH_NUTTX) && defined(CONFIG_STACK_COLORATION)))
 #define ZPICO_EXEC_STACK_REPORT 1
 #if defined(ZENOH_FREERTOS_LWIP)
 #include <task.h>
@@ -4214,6 +4230,43 @@ bool zpico_drives_on_thread(void) {
 #endif
 }
 
+// RFC-0151 D18, #6456 — a single-thread build on a POSIX host reads the link in
+// the caller's thread, so the executor parks on the link's descriptor
+// (`Waitable` readiness) instead of being refused for having no readiness.
+int32_t zpico_link_fd(zpico_session_t* session) {
+#if defined(ZPICO_POSIX_LINK_FD)
+    struct zpico_session* s = (struct zpico_session*)session;
+    if (s == NULL || !s->session_open) {
+        return -1;
+    }
+    _z_session_t* zs = _Z_RC_IN_VAL(z_session_loan(&s->session));
+    _z_transport_common_t* common = _z_transport_get_common(&zs->_tp);
+    if (common == NULL || common->_link == NULL || common->_link->_type != _Z_LINK_TYPE_TCP) {
+        return -1;
+    }
+    int32_t fd = (int32_t)common->_link->_socket._tcp._sock._fd;
+    if (fd < 0) {
+        return -1;
+    }
+    // The executor reads the link only after the park says it is readable or
+    // its deadline passed. A blocking receive (the link's SO_RCVTIMEO is
+    // Z_CONFIG_SOCKET_TIMEOUT, 100 ms) would hold every deadline-expired drive
+    // for that long, so the descriptor is made non-blocking. zenoh-pico reads
+    // EAGAIN as "no data yet" and its writes already pass MSG_DONTWAIT.
+    if (s->nonblock_fd_plus1 != fd + 1) {
+        int flags = fcntl(fd, F_GETFL, 0);
+        if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+            return -1;
+        }
+        s->nonblock_fd_plus1 = fd + 1;
+    }
+    return fd;
+#else
+    (void)session;
+    return -1;
+#endif
+}
+
 // phase-521 W5 (RFC-0113 D6) — when this session's executor next has work its caller
 // must wake for. Only answerable in a single-thread CALLER build, where the executor
 // runs in `zpico_spin_once`; THREAD mode owes the caller nothing. A multi-thread
@@ -4236,7 +4289,8 @@ int8_t zpico_next_wake_ms(zpico_session_t* session, uint64_t* out_ms) {
 #if defined(ZPICO_TX_BATCH) && ZPICO_TX_BATCH == 1 && ZPICO_TX_BATCH_THREAD == 0
     {
         unsigned long since = s->batch_flush_init ? z_clock_elapsed_ms(&s->last_batch_flush) : 0;
-        uint64_t flush_in = since >= ZPICO_TX_BATCH_FLUSH_MS ? 0 : (uint64_t)(ZPICO_TX_BATCH_FLUSH_MS - since);
+        uint64_t flush_in =
+            since >= ZPICO_TX_BATCH_FLUSH_MS ? 0 : (uint64_t)(ZPICO_TX_BATCH_FLUSH_MS - since);
         if (!due || flush_in < ms) {
             ms = flush_in;
         }
@@ -4624,8 +4678,8 @@ int32_t zpico_queryable_declare_adv_token(zpico_session_t* session, int32_t hand
         return ZPICO_ERR_GENERIC;
     }
     zpico_declare_lock(s);
-    z_result_t ret =
-        z_liveliness_declare_token(z_session_loan(&s->session), token, z_view_keyexpr_loan(&ke), NULL);
+    z_result_t ret = z_liveliness_declare_token(z_session_loan(&s->session), token,
+                                                z_view_keyexpr_loan(&ke), NULL);
     if (ret == _Z_RES_OK) {
         s->queryables[handle].adv_token = token;
     }
@@ -6073,7 +6127,7 @@ unsigned long zpico_clock_elapsed_ms_since(uint8_t* clock_buf) {
 // peer, no network: what regressed was which read this function reaches, and
 // a custom link that reached its socket-shaped read returned 0 here.
 // Unreferenced by every image, so the linker drops it there.
-size_t zpico_custom_link_recv_probe(uint8_t *out, size_t cap) {
+size_t zpico_custom_link_recv_probe(uint8_t* out, size_t cap) {
     _z_link_t zl;
     memset(&zl, 0, sizeof(zl));
     _z_string_t loc = _z_string_alias_str("custom/probe");
@@ -6081,7 +6135,7 @@ size_t zpico_custom_link_recv_probe(uint8_t *out, size_t cap) {
         return SIZE_MAX;
     }
     _z_zbuf_t zbf = _z_zbuf_make(cap);
-    const _z_sys_net_socket_t *own = _z_link_get_socket(&zl);
+    const _z_sys_net_socket_t* own = _z_link_get_socket(&zl);
     _z_sys_net_socket_t sock;
     memset(&sock, 0, sizeof(sock));
     if (own != NULL) {

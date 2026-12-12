@@ -280,11 +280,167 @@ fn listen<const RX: usize>(expected_count: usize, timeout_secs: u64, actual_size
     );
 }
 
+fn env_u64(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(default)
+}
+
+/// CPU time this process has used (user + system), from `/proc/self/stat`.
+fn cpu_time() -> std::time::Duration {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    // Fields after the `)` that ends the command name: utime is the 12th,
+    // stime the 13th (fields 14 and 15 of the whole line).
+    let rest = stat.rsplit_once(')').map(|(_, r)| r).unwrap_or("");
+    // Field 3 (the state letter) is the first after the `)`, so every field
+    // keeps its position; a non-number parses as 0.
+    let f: Vec<u64> = rest
+        .split_whitespace()
+        .map(|x| x.parse().unwrap_or(0))
+        .collect();
+    let ticks = f.get(11).copied().unwrap_or(0) + f.get(12).copied().unwrap_or(0);
+    // Linux reports these in clock ticks of 1/100 s (USER_HZ).
+    std::time::Duration::from_millis(ticks * 10)
+}
+
+/// Round-trip latency over zenoh, for RFC-0151 D18's threading-mode
+/// comparison (#6456): `MODE=ping` publishes a sequence number on
+/// `/nros_ping` every `PERIOD_MS`, `MODE=pong` echoes it on `/nros_pong`, and
+/// ping prints the round-trip distribution. Both drive the executor with
+/// `spin_once(SPIN_MS)` the same way in either mode, so a single-threaded
+/// build (`NROS_ZENOH_MULTI_THREAD=0`, the read inside the spin) and a
+/// threaded one (`zpico_exec` reads) are compared on equal terms.
+fn run_ping() {
+    let samples = env_u64("SAMPLES", 2000) as usize;
+    let warmup = env_u64("WARMUP", 100) as usize;
+    let period = std::time::Duration::from_millis(env_u64("PERIOD_MS", 10));
+    let spin = std::time::Duration::from_millis(env_u64("SPIN_MS", 10));
+    let size = (env_u64("PAYLOAD_SIZE", 64) as usize).max(16);
+    let config = ExecutorConfig::from_env().node_name("bench_ping");
+    nros_rmw_zenoh::register().expect("Failed to register RMW backend");
+    let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
+    let mut node = executor.create_node("bench_ping").expect("create node");
+    let publisher = node
+        .create_publisher_with_qos::<std_msgs::msg::Int32>("/nros_ping", nros::QoSProfile::RELIABLE)
+        .expect("ping publisher");
+    let mut pong = node
+        .create_polling_subscription_with_qos::<std_msgs::msg::Int32, 1024>(
+            "/nros_pong",
+            nros::QoSProfile::RELIABLE,
+        )
+        .expect("pong subscription");
+    let settle = Instant::now();
+    while settle.elapsed() < std::time::Duration::from_secs(1) {
+        executor.spin_once(spin);
+    }
+    println!("Ready: ping");
+
+    let mut buf = vec![0u8; size];
+    let mut rtts: Vec<u64> = Vec::with_capacity(samples);
+    let mut lost = 0usize;
+    let cpu0 = cpu_time();
+    let wall0 = Instant::now();
+    for seq in 0..(warmup + samples) as u32 {
+        let release = Instant::now();
+        build_payload(&mut buf, seq, size);
+        publisher.publish_serialized(&buf).expect("publish ping");
+        let mut got = false;
+        while release.elapsed() < std::time::Duration::from_secs(1) {
+            executor.spin_once(spin);
+            while let Ok(Some(len)) = pong.take_serialized() {
+                let (s, _) = validate_payload(&pong.buffer()[..len], size);
+                if s == seq {
+                    got = true;
+                }
+            }
+            if got {
+                break;
+            }
+        }
+        let rtt = release.elapsed();
+        if seq as usize >= warmup {
+            if got {
+                rtts.push(rtt.as_micros() as u64);
+            } else {
+                lost += 1;
+            }
+        }
+        if let Some(rest) = period.checked_sub(release.elapsed()) {
+            std::thread::sleep(rest);
+        }
+    }
+    let wall = wall0.elapsed();
+    let cpu = cpu_time().saturating_sub(cpu0);
+    rtts.sort_unstable();
+    let q = |p: f64| {
+        rtts.get(((rtts.len() as f64 - 1.0) * p).round() as usize)
+            .copied()
+            .unwrap_or(0)
+    };
+    println!(
+        "PING_DONE: samples={} lost={} rtt_us_min={} median={} p99={} max={} cpu_ms={} wall_ms={}",
+        rtts.len(),
+        lost,
+        q(0.0),
+        q(0.5),
+        q(0.99),
+        q(1.0),
+        cpu.as_millis(),
+        wall.as_millis()
+    );
+}
+
+/// The echo side of [`run_ping`]. `BUSY_US` spins that long inside each echo,
+/// a stand-in for a long callback (the lease-starvation question of #6456).
+fn run_pong() {
+    let spin = std::time::Duration::from_millis(env_u64("SPIN_MS", 10));
+    let busy = std::time::Duration::from_micros(env_u64("BUSY_US", 0));
+    let secs = env_u64("DURATION_SECS", 60);
+    let config = ExecutorConfig::from_env().node_name("bench_pong");
+    nros_rmw_zenoh::register().expect("Failed to register RMW backend");
+    let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
+    let mut node = executor.create_node("bench_pong").expect("create node");
+    let publisher = node
+        .create_publisher_with_qos::<std_msgs::msg::Int32>("/nros_pong", nros::QoSProfile::RELIABLE)
+        .expect("pong publisher");
+    let mut ping = node
+        .create_polling_subscription_with_qos::<std_msgs::msg::Int32, 1024>(
+            "/nros_ping",
+            nros::QoSProfile::RELIABLE,
+        )
+        .expect("ping subscription");
+    println!("Ready: pong");
+    let start = Instant::now();
+    let cpu0 = cpu_time();
+    let mut echoed = 0u64;
+    while start.elapsed() < std::time::Duration::from_secs(secs) {
+        executor.spin_once(spin);
+        while let Ok(Some(len)) = ping.take_serialized() {
+            let msg = ping.buffer()[..len].to_vec();
+            let t = Instant::now();
+            while t.elapsed() < busy {
+                core::hint::spin_loop();
+            }
+            publisher.publish_serialized(&msg).expect("publish pong");
+            echoed += 1;
+        }
+    }
+    println!(
+        "PONG_DONE: echoed={} cpu_ms={} wall_ms={}",
+        echoed,
+        cpu_time().saturating_sub(cpu0).as_millis(),
+        start.elapsed().as_millis()
+    );
+}
+
 fn main() {
     let mode = std::env::var("MODE").unwrap_or_else(|_| "talker".to_string());
     match mode.as_str() {
         "talker" => run_talker(),
         "listener" => run_listener(),
+        "ping" => run_ping(),
+        "pong" => run_pong(),
         other => {
             eprintln!("Unknown MODE={}, expected 'talker' or 'listener'", other);
             std::process::exit(1);

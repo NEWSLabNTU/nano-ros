@@ -242,6 +242,7 @@ KNOB_CLASS = {
     "NROS_TEST_1659_WANT": ("infra", "test hook (issue 1659)"),
     "NROS_TEST_PROBE_ENV_DIR": ("infra", "test hook for the setup probe"),
     "NROS_ZENOH_MULTICAST_TRANSPORT": ("infra", "link toggle: compiles in multicast transport + scouting"),
+    "NROS_ZENOH_MULTI_THREAD": ("infra", "threading mode: zenoh-pico's own read thread, or the executor reads the link"),
     "NROS_ALLOW_UNRESOLVED_DEPS": ("infra", "policy flag"),
     # phase-422 W8 — its own flag, deliberately NOT reusing the one above.
     # A wrong-role dep RESOLVES; we decline it. Overloading the
