@@ -41,6 +41,19 @@ binary is present and FRESH (`nros source-stamp`), and prints VERIFIED. Without
 one it reports NOT VERIFIED (the skip ledger) rather than passing quietly: the
 merge-gating `check-cli-tests` job builds the binary first (`setup-nros-cli`,
 which caches `nros.d` beside it), so the check runs there.
+
+Two parts of the answer need no binary, so `--check` gives them on every run
+(#6523: a stale CLI is the normal state after an amend or a rebase, and
+the skip let a branch that added an embedded file pass `pre-push` and fail in
+hosted CI):
+
+* the rows that follow a RULE: every live diagnostic code's
+  `explain/NROS-NNNN.md` is embedded by the code list's own macro, so it must
+  be listed; and every listed file must exist;
+* a STALE binary refuses, rather than skips, when the branch's own diff could
+  change the list: it adds a file to a directory the list already reads from,
+  or adds an `include_str!`/`include_bytes!` line. Any other diff still skips
+  (NOT VERIFIED), so a push that cannot move the list pays no `setup-cli`.
 """
 
 from __future__ import annotations
@@ -54,6 +67,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
 import check_skip  # noqa: E402
+from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
+from git_history import (  # noqa: E402
+    HistoryUnknown, history_git, history_objects_unreadable, tree_present,
+)
 
 SELF_LIST = "packages/cli/cli-embedded-files.txt"
 OUT = REPO / SELF_LIST
@@ -157,6 +174,94 @@ def binary_is_fresh(dep_info: Path) -> bool:
     return r.returncode == 0
 
 
+CODES_LOCK = "packages/tooling/nros-diagnostic-codes/codes.lock"
+EXPLAIN_DIR = "packages/tooling/nros-diagnostic-codes/explain"
+EMBED_MACROS = ("include_str!", "include_bytes!")
+
+
+def listed_files(text: str) -> list[str]:
+    """The rows of a committed list."""
+    return [l for l in text.splitlines() if l and not l.startswith("#")]
+
+
+def rule_findings(listed: list[str], lock_text: str, tree: Path) -> list[str]:
+    """What the list gets wrong that no build is needed to see."""
+    out = []
+    have = set(listed)
+    for line in lock_text.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[0].startswith("NROS-") and parts[2] == "live":
+            want = f"{EXPLAIN_DIR}/{parts[0]}.md"
+            if want not in have:
+                out.append(f"+ {want}   (live code {parts[0]} {parts[1]}: its explanation is "
+                           "embedded by the code list's macro)")
+    for f in listed:
+        if not (tree / f).is_file():
+            out.append(f"- {f}   (listed, and no such file: the build cannot read it)")
+    return out
+
+
+def diff_suspects(listed: list[str], name_status: str, added_lines: str) -> list[str]:
+    """The changes in a branch's diff that could change the list.
+
+    `name_status` is `git diff --name-status` output; `added_lines` the `+`
+    lines of `git diff -U0` over Rust sources."""
+    dirs = {f.rsplit("/", 1)[0] for f in listed if "/" in f}
+    out = []
+    for line in name_status.splitlines():
+        cols = line.split("\t")
+        if len(cols) < 2:
+            continue
+        status, path = cols[0], cols[-1]
+        if not (status.startswith("A") or status.startswith("R") or status.startswith("C")):
+            continue
+        if path.endswith(".rs") or "/" not in path:
+            continue
+        if path.rsplit("/", 1)[0] in dirs and path not in listed:
+            out.append(f"{path} (added beside files the CLI embeds)")
+    for line in added_lines.splitlines():
+        if line.startswith("+") and not line.startswith("+++") \
+                and any(m in line for m in EMBED_MACROS):
+            out.append(f"a new embed: {line[1:].strip()}")
+    return out
+
+
+def baseline() -> str | None:
+    """The commit `check-submodule-pins` compares with:
+    `$NROS_SUBMODULE_PIN_BASELINE`, else `pin-baseline.sh resolve`."""
+    env = os.environ.get("NROS_SUBMODULE_PIN_BASELINE", "").strip()
+    if env:
+        return env
+    try:
+        r = subprocess.run(["bash", str(REPO / "scripts/ci/pin-baseline.sh"), "resolve", "HEAD"],
+                           cwd=REPO, capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL,
+                           env=nros_clear_inherited_git_env(dict(os.environ)))
+    except subprocess.TimeoutExpired:
+        return None
+    out = r.stdout.strip()
+    return out if r.returncode == 0 and out else None
+
+
+def branch_diff(base: str) -> tuple[str, str] | str:
+    """(name-status, added Rust lines) of the tree against `base`, committed
+    and uncommitted; or why this clone cannot say."""
+    # A read of THIS checkout: an inherited GIT_DIR (a push from a linked
+    # worktree) must not point it anywhere else (issue 0986).
+    nros_clear_inherited_git_env()
+    why = history_objects_unreadable(REPO)
+    if why is None and not tree_present(REPO, base):
+        why = f"the tree of the baseline {base[:10]} is not in this clone"
+    if why:
+        return why
+    try:
+        ns = history_git(REPO, "diff", "--name-status", "-M", base, "--").stdout
+        rs = history_git(REPO, "diff", "-U0", base, "--", "*.rs").stdout
+    except HistoryUnknown as e:
+        return str(e)
+    return ns, rs
+
+
 def self_test() -> list[str]:
     fails = []
     import tempfile
@@ -188,10 +293,50 @@ def self_test() -> list[str]:
             fails.append(f"self-test: embedded_files gave {got}, want {want}")
         if embedded_files("x: /a/b.rs\n", tree) is not None:
             fails.append("self-test: a record without the binary's main must not answer")
+        (tree / EXPLAIN_DIR).mkdir(parents=True, exist_ok=True)
+        (tree / EXPLAIN_DIR / "NROS-0001.md").write_text("x\n")
+        lock = "# c\nNROS-0001 A live\nNROS-0002 B live\nNROS-0003 C retired NROS-0001\n"
+        got = rule_findings([f"{EXPLAIN_DIR}/NROS-0001.md", "gone/x.txt"], lock, tree)
+        if not (len(got) == 2 and "NROS-0002" in got[0] and "gone/x.txt" in got[1]):
+            fails.append(f"self-test: rule_findings gave {got}")
+        listed = ["a/b/one.md", "c/d.txt"]
+        ns = "A\ta/b/two.md\nM\ta/b/one.md\nA\te/f.md\nA\ta/b/lib.rs\nR100\tx/y.md\ta/b/moved.md\n"
+        got = diff_suspects(listed, ns, "+++ b/s.rs\n+    let t = 1;\n")
+        if got != ["a/b/two.md (added beside files the CLI embeds)",
+                   "a/b/moved.md (added beside files the CLI embeds)"]:
+            fails.append(f"self-test: diff_suspects gave {got}")
+        got = diff_suspects(listed, "M\ta/b/one.md\n",
+                            '+const T: &str = include_str!("t.md");\n')
+        if len(got) != 1 or "include_str!" not in got[0]:
+            fails.append(f"self-test: a new include_str! is not a suspect: {got}")
+        if diff_suspects(listed, "M\ta/b/one.md\nA\te/f.md\n", "") != []:
+            fails.append("self-test: an edit, or a file in a dir the list never reads, "
+                         "must not refuse")
         esc = dep_tokens("t: a\\ b c\n")
         if esc != ["a b", "c"]:
             fails.append(f"self-test: escaped spaces read as {esc}")
     return fails
+
+
+def unverified_or_refuse(why: str) -> int:
+    """No fresh binary: NOT VERIFIED, unless the branch's own diff could move
+    the list, which refuses (#6523)."""
+    base = baseline()
+    diff = branch_diff(base) if base else "no baseline commit resolves"
+    if isinstance(diff, str):
+        return check_skip.unverified(GATE, f"{why}; and the branch's diff cannot be "
+                                           f"scoped: {diff}")
+    have = listed_files(OUT.read_text(encoding="utf-8")) if OUT.is_file() else []
+    suspects = diff_suspects(have, *diff)
+    if not suspects:
+        return check_skip.unverified(GATE, f"{why} (this branch's diff cannot move the list)")
+    print(f"check-{GATE}: this branch's diff against {base[:10]} could change what the "
+          "CLI embeds, and there is no fresh release `nros` to ask:", file=sys.stderr)
+    for s in suspects:
+        print(f"  {s}", file=sys.stderr)
+    print("  run: just setup-cli && python3 scripts/gen-cli-embedded-files.py, and commit "
+          f"{SELF_LIST} if it changed", file=sys.stderr)
+    return 1
 
 
 def main() -> int:
@@ -207,25 +352,40 @@ def main() -> int:
             print(f"gen-cli-embedded-files: {f}", file=sys.stderr)
         return 1
 
+    if args.check:
+        have_text = OUT.read_text(encoding="utf-8") if OUT.is_file() else ""
+        lock = REPO / CODES_LOCK
+        findings = rule_findings(listed_files(have_text),
+                                 lock.read_text(encoding="utf-8") if lock.is_file() else "",
+                                 REPO)
+        if findings:
+            print(f"check-{GATE}: {SELF_LIST} disagrees with what the tree states, "
+                  "no build needed to see it:", file=sys.stderr)
+            for f in findings:
+                print(f"  {f}", file=sys.stderr)
+            print("  regenerate: just setup-cli && python3 scripts/gen-cli-embedded-files.py",
+                  file=sys.stderr)
+            return 1
+
     if args.dep_info is None:
         args.dep_info = default_dep_info()
     if args.dep_info is None:
         msg = "this checkout has built no release `nros` (build it with `just setup-cli`)"
         if args.check:
-            return check_skip.unverified(GATE, msg)
+            return unverified_or_refuse(msg)
         print(f"gen-cli-embedded-files: {msg}", file=sys.stderr)
         return 1
     if not args.dep_info.is_file():
         msg = (f"no dep-info at {args.dep_info.relative_to(REPO) if args.dep_info.is_relative_to(REPO) else args.dep_info}"
                " (build it with `just setup-cli`)")
         if args.check:
-            return check_skip.unverified(GATE, msg)
+            return unverified_or_refuse(msg)
         print(f"gen-cli-embedded-files: {msg}", file=sys.stderr)
         return 1
     if args.check and not binary_is_fresh(args.dep_info):
-        return check_skip.unverified(
-            GATE, "the release `nros` beside the dep-info is not this tree's "
-                  "(`nros source-stamp` says STALE); run `just setup-cli`")
+        return unverified_or_refuse(
+            "the release `nros` beside the dep-info is not this tree's "
+            "(`nros source-stamp` says STALE); run `just setup-cli`")
 
     files = embedded_files(args.dep_info.read_text(encoding="utf-8"), REPO)
     if files is None:
