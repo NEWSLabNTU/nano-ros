@@ -275,6 +275,10 @@ pub struct CallbackRecord {
     pub deadline_us: Option<u64>,
     /// Whether D was stated rather than implicit.
     pub deadline_stated: bool,
+    /// The misses its D tolerates (the path's `miss:`), when one path states
+    /// D and that path states a tolerance; `None`: D is hard.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub miss: Option<crate::rta::MissTolerance>,
     /// C: the summed declared bounds of the paths the callback runs, when
     /// every one of them declares one.
     pub exec_us: Option<u64>,
@@ -690,6 +694,19 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
         {
             stated_d = Some(stated_d.map_or(resp, |d| d.min(resp)));
         }
+        // A tolerance belongs to one path's D: it is taken only when D comes
+        // from exactly one carried path, so no other stated deadline is
+        // judged by a pattern it did not state.
+        let mut stating = carried
+            .iter()
+            .filter_map(|k| c.node_paths.get(*k))
+            .filter(|p| p.max_latency_ms.is_some());
+        let miss = match (stating.next(), stating.next()) {
+            (Some(p), None) if stated_d == p.max_latency_ms => {
+                p.miss.as_ref().and_then(miss_tolerance)
+            }
+            _ => None,
+        };
         let implicit = match b.release.kind {
             ReleaseKind::Periodic | ReleaseKind::Sporadic => b.release.period_ms,
             ReleaseKind::Served => b.release.budget_period_ms,
@@ -714,6 +731,7 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
             jitter_us: r.jitter_ms.map(us),
             deadline_us: stated_d.or(implicit).map(us),
             deadline_stated: stated_d.is_some(),
+            miss,
             exec_us: exec.map(us),
             budget_us: r.budget_ms.map(us),
             budget_period_us: r.budget_period_ms.map(us),
@@ -722,6 +740,23 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
     }
     // `built` is a BTreeMap, so this is already in callback order.
     M1 { callbacks, carries }
+}
+
+/// A path's `miss:` as the analysis reads it: `tolerate: "m / K"` is
+/// `(tolerate_n, tolerate_w)` = (m, K). Only a missed job that runs to
+/// completion is counted (S7.R8-wh), so the skip-next and abort policies, which drop
+/// work the count does not see, leave D hard; so does a tolerance that states
+/// neither a window nor a run.
+fn miss_tolerance(m: &ros_launch_manifest_sched::MapperMiss) -> Option<crate::rta::MissTolerance> {
+    use ros_launch_manifest_sched::MapperMissAction;
+    if !matches!(m.action, None | Some(MapperMissAction::Continue)) {
+        return None;
+    }
+    let tol = crate::rta::MissTolerance {
+        in_window: m.tolerate_n.zip(m.tolerate_w),
+        consecutive: m.consecutive,
+    };
+    (tol.in_window.is_some() || tol.consecutive.is_some()).then_some(tol)
 }
 
 /// The callback record of every callback the model names, sorted by callback.
@@ -1038,6 +1073,58 @@ mod tests {
         r.iter()
             .find(|t| t.callback == cb)
             .unwrap_or_else(|| panic!("no record for {cb}: {r:#?}"))
+    }
+
+    /// #6458: a path's `tolerate: "m / K"` reaches the callback that runs it
+    /// as (m, K), in that order, with its run; only while the missed job
+    /// runs to completion, and only when that path alone states D.
+    #[test]
+    fn a_paths_miss_tolerance_reaches_its_callback() {
+        use ros_launch_manifest_sched::{MapperMiss, MapperMissAction};
+        let with = |miss: MapperMiss| {
+            let mut m = fixture();
+            m.contracts.node_paths.get_mut("/n/react").unwrap().miss = Some(miss);
+            get(&callback_records(&m, None), "/n/by_gap").miss
+        };
+        let two_in_ten = MapperMiss {
+            tolerate_n: Some(2),
+            tolerate_w: Some(10),
+            consecutive: Some(1),
+            action: None,
+        };
+        assert_eq!(
+            with(two_in_ten.clone()),
+            Some(crate::rta::MissTolerance {
+                in_window: Some((2, 10)),
+                consecutive: Some(1),
+            })
+        );
+        assert_eq!(
+            with(MapperMiss {
+                action: Some(MapperMissAction::Continue),
+                ..two_in_ten.clone()
+            })
+            .and_then(|t| t.in_window),
+            Some((2, 10))
+        );
+        // A skipped or aborted job is work the count does not see: D stays
+        // hard.
+        for action in [MapperMissAction::SkipNext, MapperMissAction::Abort] {
+            assert_eq!(
+                with(MapperMiss {
+                    action: Some(action),
+                    ..two_in_ten.clone()
+                }),
+                None
+            );
+        }
+        // No window and no run: nothing tolerated.
+        assert_eq!(with(MapperMiss::default()), None);
+        // Untouched elsewhere.
+        assert_eq!(
+            get(&callback_records(&fixture(), None), "/n/by_gap").miss,
+            None
+        );
     }
 
     /// Acceptance: each release kind is derived from a fixture contract.

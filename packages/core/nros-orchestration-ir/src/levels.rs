@@ -912,6 +912,7 @@ mod tests {
             jitter_us: Some(0),
             deadline_us: Some(t),
             deadline_stated: false,
+            miss: None,
             exec_us: c,
             budget_us: None,
             budget_period_us: None,

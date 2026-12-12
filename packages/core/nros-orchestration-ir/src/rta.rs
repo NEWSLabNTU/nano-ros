@@ -127,6 +127,17 @@ pub enum Queue {
     Unstated,
 }
 
+/// A miss pattern a contract tolerates on κ's deadline (S7.R8-wh): at most
+/// `m` misses in any `K` consecutive jobs (the contract's `tolerate: "m / K"`,
+/// Bernat, Burns and Llamosí 2001), and at most `consecutive` misses in a row.
+/// Either may be absent; with both absent the deadline is hard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct MissTolerance {
+    /// `(m, K)`.
+    pub in_window: Option<(u32, u32)>,
+    pub consecutive: Option<u32>,
+}
+
 /// One callback on the core, every parameter resolved. `None` is a fact
 /// nobody stated.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -147,6 +158,9 @@ pub struct Task {
     pub arrival: Option<Arrival>,
     /// D, relative to the release.
     pub d_us: Option<u64>,
+    /// The misses its requirement tolerates; `None`: D is hard.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub miss: Option<MissTolerance>,
     pub service: Service,
     /// Why its release is unanalysable, when it is.
     pub unanalysable: Option<String>,
@@ -271,6 +285,16 @@ pub enum Outcome {
     /// R > D, or no bound because the work at or above it never lets up
     /// (`r_us = None`).
     Misses { r_us: Option<u64>, why: String },
+    /// R > D, and the misses stay within what κ's requirement tolerates
+    /// (S7.R8-wh): `misses_in_k` is the bound (m̂, K) on misses in any K
+    /// consecutive jobs, `consecutive` the bound on misses in a row, each
+    /// where the requirement states one. A met requirement, never a hard
+    /// guarantee: some jobs miss.
+    MeetsWeaklyHard {
+        r_us: u64,
+        misses_in_k: Option<(u32, u32)>,
+        consecutive: Option<u32>,
+    },
     /// No bound from an absent number (S7.R5).
     Unanalysable { reason: String },
 }
@@ -446,6 +470,7 @@ pub(crate) fn core_from_levels(
                     evidence: Evidence::Declared,
                     arrival,
                     d_us: r.deadline_us,
+                    miss: r.miss,
                     service,
                     unanalysable,
                     np_with: Vec::new(),
@@ -473,6 +498,7 @@ pub fn analyse(core: &Core) -> Vec<Verdict> {
         .map(|t| {
             let mut v = verdict_of(core, t);
             queue_holds_its_backlog(t, &mut v);
+            losses_void_tolerance(&mut v);
             v
         })
         .collect()
@@ -497,6 +523,7 @@ fn queue_holds_its_backlog(me: &Task, v: &mut Verdict) {
     };
     let r = match &v.outcome {
         Outcome::Meets { r_us }
+        | Outcome::MeetsWeaklyHard { r_us, .. }
         | Outcome::Misses {
             r_us: Some(r_us), ..
         } => *r_us,
@@ -527,6 +554,161 @@ fn queue_holds_its_backlog(me: &Task, v: &mut Verdict) {
             ),
         });
     }
+}
+
+/// S7.R8-wh needs every release to be a job: a sample its queue overwrites
+/// is lost, a loss the miss count does not see, so a tolerance cannot admit
+/// a callback whose queue can overflow (S3.R7).
+fn losses_void_tolerance(v: &mut Verdict) {
+    let Outcome::MeetsWeaklyHard { r_us, .. } = v.outcome else {
+        return;
+    };
+    if v.findings.iter().any(|f| f.dim == "queue-depth") {
+        v.outcome = Outcome::Misses {
+            r_us: Some(r_us),
+            why: format!(
+                "R = {r_us} µs exceeds D; its queue can overwrite unread samples, and a lost \
+                 sample is not counted against the misses its requirement tolerates"
+            ),
+        };
+    }
+}
+
+/// The widest window K S7.R8-wh examines; the count is O(K · min(K, N)).
+const MAX_MISS_WINDOW: u32 = 4_096;
+
+/// S7.R8-wh: whether κ's misses stay within its tolerance, from R_q of
+/// every job of its level-i busy period (S7.R1, direct service only).
+///
+/// Every miss lies in some level-i busy period. A busy period starts from
+/// an idle level, where κ has no pending job and its queue is empty, so the
+/// bound on its q-th job is R_q whatever came before: busy periods are
+/// independent. (Two things could link them and are excluded: a callback
+/// that waits one more pass of its level, whose pass can straddle the idle
+/// instant, and a queue that can overflow, see `losses_void_tolerance`.) A
+/// missed job runs to completion, so later jobs see its whole C, as R_q
+/// assumes. The critical instant alone is not the worst case for a count
+/// over K jobs (Sun and Di Natale 2017), so nothing assumes that a job
+/// meets unless its own R_q shows it.
+fn misses_tolerated(per_job: &[u64], d: u64, me: &Task) -> Outcome {
+    let worst = per_job.iter().copied().max().unwrap_or(0);
+    let hard = settle(worst, d);
+    if worst <= d {
+        return hard;
+    }
+    let Some(tol) = me.miss else {
+        return hard;
+    };
+    let refused = |more: String| Outcome::Misses {
+        r_us: Some(worst),
+        why: format!("R = {worst} µs exceeds D = {d} µs; {more}"),
+    };
+    if me.extra_pass {
+        return refused(
+            "its tolerated misses are not counted for a callback that waits one more pass of \
+             its level"
+                .into(),
+        );
+    }
+    let miss: Vec<bool> = per_job.iter().map(|&r| r > d).collect();
+    let mut misses_in_k = None;
+    if let Some((m, k)) = tol.in_window {
+        if k == 0 {
+            return refused("a tolerance over a window of zero jobs states nothing".into());
+        }
+        if k > MAX_MISS_WINDOW {
+            return refused(format!(
+                "a window of {k} jobs is above the {MAX_MISS_WINDOW} the analysis examines"
+            ));
+        }
+        let most = most_misses_in(&miss, k as usize) as u32;
+        if most > m {
+            return refused(format!(
+                "up to {most} of any {k} consecutive jobs miss, above the {m} tolerated"
+            ));
+        }
+        misses_in_k = Some((most, k));
+    }
+    let mut consecutive = None;
+    if let Some(c) = tol.consecutive {
+        match longest_miss_run(&miss) {
+            None => {
+                return refused(format!(
+                    "the first job of a busy period misses, so busy periods of one job each \
+                     miss without end, above the {c} in a row tolerated"
+                ));
+            }
+            Some(run) if run as u32 > c => {
+                return refused(format!(
+                    "up to {run} jobs in a row miss, above the {c} tolerated"
+                ));
+            }
+            Some(run) => consecutive = Some(run as u32),
+        }
+    }
+    if misses_in_k.is_none() && consecutive.is_none() {
+        return hard;
+    }
+    Outcome::MeetsWeaklyHard {
+        r_us: worst,
+        misses_in_k,
+        consecutive,
+    }
+}
+
+/// The most misses in any `k` consecutive jobs, `miss[q]` saying whether the
+/// (q+1)-th job of a busy period can miss (`R_{q+1} > D`).
+///
+/// K consecutive jobs are, in order, the last `t` jobs of one busy period
+/// (`t` may be 0), then whole busy periods, the last of which may be cut
+/// short (its first jobs: the same count as a whole busy period of that
+/// many jobs). A window inside one busy period is the tail of a shorter one.
+/// Each piece is bounded per job index, and every split is tried.
+fn most_misses_in(miss: &[bool], k: usize) -> usize {
+    let n = miss.len();
+    if n == 0 {
+        return 0;
+    }
+    if miss[0] {
+        // Busy periods of one job each, every one a miss.
+        return k;
+    }
+    let mut pre = vec![0usize; n + 1];
+    for (i, &m) in miss.iter().enumerate() {
+        pre[i + 1] = pre[i] + usize::from(m);
+    }
+    // best[x]: x jobs as busy periods from their first job.
+    let mut best = vec![0usize; k + 1];
+    for x in 1..=k {
+        best[x] = (1..=n.min(x))
+            .map(|s| pre[s] + best[x - s])
+            .max()
+            .unwrap_or(0);
+    }
+    // tail(t): the most misses among t consecutive jobs ending anywhere in a
+    // busy period.
+    (0..=n.min(k))
+        .map(|t| {
+            let tail = (t..=n).map(|s| pre[s] - pre[s - t]).max().unwrap_or(0);
+            tail + best[k - t]
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// The most misses in a row; `None` when unbounded (the first job of a busy
+/// period can miss, so busy periods of one job each miss without end). Else
+/// a run cannot cross a busy period's start, whose first job meets.
+fn longest_miss_run(miss: &[bool]) -> Option<usize> {
+    if miss.first() == Some(&true) {
+        return None;
+    }
+    let (mut run, mut longest) = (0usize, 0usize);
+    for &m in miss {
+        run = if m { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    Some(longest)
 }
 
 fn verdict_of(core: &Core, me: &Task) -> Verdict {
@@ -761,14 +943,16 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
     let (rule, outcome) = match me.service {
         Service::Direct => (
             "S7.R1",
-            busy_period_response(
+            match busy_period_jobs(
                 me.arrival.unwrap(),
                 c + os,
-                d,
                 blocking + pass,
                 &before,
                 &preempt,
-            ),
+            ) {
+                Ok(per_job) => misses_tolerated(&per_job, d, me),
+                Err(o) => o,
+            },
         ),
         Service::KernelServer { q, p } => (
             "S7.R2",
@@ -903,10 +1087,30 @@ fn busy_period_response(
     before: &[Load],
     preempt: &[Load],
 ) -> Outcome {
+    match busy_period_jobs(me, c, blocking, before, preempt) {
+        Ok(r) => settle(r.iter().copied().max().unwrap_or(0), d),
+        Err(o) => o,
+    }
+}
+
+/// S7.R1 per job: R_q for every job q = 1..N of the longest level-i busy
+/// period. R_q bounds the q-th job of EVERY level-i busy period, not only
+/// the synchronous one: a busy period starts from an idle level with at most
+/// one blocking job at its start, its q-th job is released no earlier than
+/// (q − 1)T − J after the start, and the synchronous arrangement maximises
+/// the work ahead of it (Davis, Burns, Bril and Lukkien 2007). S7.R8-wh
+/// counts misses from these.
+fn busy_period_jobs(
+    me: Arrival,
+    c: u64,
+    blocking: u64,
+    before: &[Load],
+    preempt: &[Load],
+) -> Result<Vec<u64>, Outcome> {
     if me.period_us == 0 {
-        return Outcome::Unanalysable {
+        return Err(Outcome::Unanalysable {
             reason: "its period is zero".into(),
-        };
+        });
     }
     let util = c as f64 / me.period_us as f64
         + before
@@ -914,7 +1118,7 @@ fn busy_period_response(
             .map(|l| l.c as f64 / l.arrival.period_us as f64)
             .sum::<f64>();
     if util > 1.0 {
-        return never_lets_up();
+        return Err(never_lets_up());
     }
     // The level-i busy period.
     let mut len = blocking + c + before.iter().map(|l| l.c + l.carry_in).sum::<u64>();
@@ -925,15 +1129,15 @@ fn busy_period_response(
             break;
         }
         if next > HORIZON_US {
-            return never_lets_up();
+            return Err(never_lets_up());
         }
         len = next;
     }
     let jobs = me.eta(len).max(1);
     if jobs > MAX_JOBS {
-        return never_lets_up();
+        return Err(never_lets_up());
     }
-    let mut worst = 0u64;
+    let mut per_job = Vec::with_capacity(jobs as usize);
     for q in 0..jobs {
         // Its start: everything ahead of it released by then.
         let mut s = blocking + q * c + before.iter().map(|l| l.c + l.carry_in).sum::<u64>();
@@ -943,7 +1147,7 @@ fn busy_period_response(
                 break;
             }
             if next > HORIZON_US {
-                return never_lets_up();
+                return Err(never_lets_up());
             }
             s = next;
         }
@@ -960,15 +1164,14 @@ fn busy_period_response(
                 break;
             }
             if next > HORIZON_US {
-                return never_lets_up();
+                return Err(never_lets_up());
             }
             f = next;
         }
         // Job q is released at q·T at the latest, J before at the earliest.
-        let r = (f + me.jitter_us).saturating_sub(q * me.period_us);
-        worst = worst.max(r);
+        per_job.push((f + me.jitter_us).saturating_sub(q * me.period_us));
     }
-    settle(worst, d)
+    Ok(per_job)
 }
 
 /// S7.R2: a callback alone behind the kernel's server. The server itself
@@ -1146,6 +1349,7 @@ mod tests {
                 jitter_us: 0,
             }),
             d_us: Some(d),
+            miss: None,
             service: Service::Direct,
             unanalysable: None,
             np_with: vec![],
@@ -1547,6 +1751,194 @@ mod tests {
             r_of(&analyse(&c), "hi"),
             Outcome::Unanalysable { .. }
         ));
+    }
+
+    // #6458 (S7.R8-wh). κ (C 6, T 10) on level 1 under h (C 5, T 14) on
+    // level 0, U = 0.957. By hand: the level-1 busy period is 11 → 17 → 22
+    // → 28, so N = 3 jobs. Job 1 starts at 5 (h first) and ends at 11.
+    // Job 2 (released 10) starts at 11, is preempted by h at 14 and ends
+    // at 22: R = 12. Job 3 (released 20) starts at 22 and ends at 28: R = 8.
+    // Against D = 11 only the second job of a busy period misses.
+    fn weakly_hard_set(tol: Option<MissTolerance>) -> Core {
+        let mut k = task("k", 1, 0, 6, 10, 11);
+        k.miss = tol;
+        core(vec![task("h", 0, 0, 5, 14, 14), k])
+    }
+
+    fn tolerate(m: u32, k: u32) -> Option<MissTolerance> {
+        Some(MissTolerance {
+            in_window: Some((m, k)),
+            consecutive: None,
+        })
+    }
+
+    #[test]
+    fn a_busy_period_bounds_each_of_its_jobs() {
+        let h = Load {
+            c: 5,
+            arrival: Arrival {
+                period_us: 14,
+                jitter_us: 0,
+            },
+            carry_in: 0,
+        };
+        let per_job = busy_period_jobs(
+            Arrival {
+                period_us: 10,
+                jitter_us: 0,
+            },
+            6,
+            0,
+            std::slice::from_ref(&h),
+            std::slice::from_ref(&h),
+        )
+        .unwrap();
+        assert_eq!(per_job, vec![11, 12, 8]);
+    }
+
+    #[test]
+    fn a_hard_deadline_misses_where_a_tolerance_admits() {
+        // No tolerance: the second job's 12 exceeds 11.
+        assert!(matches!(
+            r_of(&analyse(&weakly_hard_set(None)), "k"),
+            Outcome::Misses { r_us: Some(12), .. }
+        ));
+        // Any 3 jobs: the second job of one busy period, then a busy period
+        // of two jobs (meets, misses), so m̂ = 2 (hand DP: tail 1 + 1).
+        assert_eq!(
+            r_of(&analyse(&weakly_hard_set(tolerate(2, 3))), "k"),
+            Outcome::MeetsWeaklyHard {
+                r_us: 12,
+                misses_in_k: Some((2, 3)),
+                consecutive: None,
+            }
+        );
+        // Any 10 jobs: at best one miss per two jobs, m̂ = 5.
+        assert_eq!(
+            r_of(&analyse(&weakly_hard_set(tolerate(5, 10))), "k"),
+            Outcome::MeetsWeaklyHard {
+                r_us: 12,
+                misses_in_k: Some((5, 10)),
+                consecutive: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_tolerance_one_below_the_bound_is_refused() {
+        // m̂ = 2 in any 3, so m = 1 is refused, naming both.
+        match r_of(&analyse(&weakly_hard_set(tolerate(1, 3))), "k") {
+            Outcome::Misses {
+                r_us: Some(12),
+                why,
+            } => {
+                assert!(why.contains("up to 2 of any 3"), "{why}");
+                assert!(why.contains("above the 1 tolerated"), "{why}");
+            }
+            o => panic!("{o:?}"),
+        }
+        assert!(matches!(
+            r_of(&analyse(&weakly_hard_set(tolerate(4, 10))), "k"),
+            Outcome::Misses { .. }
+        ));
+    }
+
+    #[test]
+    fn misses_in_a_row_are_bounded_by_the_runs_inside_a_busy_period() {
+        let run = |c| {
+            weakly_hard_set(Some(MissTolerance {
+                in_window: None,
+                consecutive: Some(c),
+            }))
+        };
+        // The first job meets, so a run cannot cross a busy period's start:
+        // the longest run is the one miss inside it.
+        assert_eq!(
+            r_of(&analyse(&run(1)), "k"),
+            Outcome::MeetsWeaklyHard {
+                r_us: 12,
+                misses_in_k: None,
+                consecutive: Some(1),
+            }
+        );
+        assert!(matches!(
+            r_of(&analyse(&run(0)), "k"),
+            Outcome::Misses { .. }
+        ));
+    }
+
+    #[test]
+    fn a_first_job_that_misses_leaves_runs_unbounded() {
+        // κ alone, C 6 > D 5: every job misses; busy periods of one job
+        // each repeat, so misses in a row have no bound, and any K jobs
+        // can all miss.
+        let mut k = task("k", 0, 0, 6, 10, 5);
+        k.miss = Some(MissTolerance {
+            in_window: None,
+            consecutive: Some(1_000),
+        });
+        match r_of(&analyse(&core(vec![k.clone()])), "k") {
+            Outcome::Misses { why, .. } => assert!(why.contains("without end"), "{why}"),
+            o => panic!("{o:?}"),
+        }
+        k.miss = tolerate(9, 10);
+        assert!(matches!(
+            r_of(&analyse(&core(vec![k.clone()])), "k"),
+            Outcome::Misses { .. }
+        ));
+        k.miss = tolerate(10, 10);
+        assert_eq!(
+            r_of(&analyse(&core(vec![k])), "k"),
+            Outcome::MeetsWeaklyHard {
+                r_us: 6,
+                misses_in_k: Some((10, 10)),
+                consecutive: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_tolerance_is_not_counted_where_busy_periods_are_linked() {
+        // A pass that waits one more pass of its level can straddle the
+        // idle instant.
+        let mut c = weakly_hard_set(tolerate(2, 3));
+        c.tasks[1].extra_pass = true;
+        match r_of(&analyse(&c), "k") {
+            Outcome::Misses { why, .. } => assert!(why.contains("one more pass"), "{why}"),
+            o => panic!("{o:?}"),
+        }
+        // A queue that can overwrite loses samples the count does not see:
+        // R 12 against T 10 is two arrivals, over a depth of 1.
+        let mut c = weakly_hard_set(tolerate(2, 3));
+        c.tasks[1].queue = Queue::KeepLast { depth: 1 };
+        match r_of(&analyse(&c), "k") {
+            Outcome::Misses { why, .. } => assert!(why.contains("overwrite"), "{why}"),
+            o => panic!("{o:?}"),
+        }
+        // A depth that holds the backlog keeps the admission.
+        c.tasks[1].queue = Queue::KeepLast { depth: 2 };
+        assert!(matches!(
+            r_of(&analyse(&c), "k"),
+            Outcome::MeetsWeaklyHard { .. }
+        ));
+    }
+
+    #[test]
+    fn the_miss_count_tries_every_split_of_the_window() {
+        let f = false;
+        let t = true;
+        // [meet, miss, meet]: windows of 1..=6 jobs.
+        let got: Vec<usize> = (1..=6).map(|k| most_misses_in(&[f, t, f], k)).collect();
+        assert_eq!(got, vec![1, 1, 2, 2, 3, 3]);
+        // [meet, meet, miss, miss]: a whole busy period of four, or its tail
+        // of two then the next one's head.
+        assert_eq!(most_misses_in(&[f, f, t, t], 2), 2);
+        assert_eq!(most_misses_in(&[f, f, t, t], 4), 2);
+        // Tail (miss, miss) + a busy period of three (meet, meet, miss) = 3.
+        assert_eq!(most_misses_in(&[f, f, t, t], 5), 3);
+        assert_eq!(longest_miss_run(&[f, f, t, t]), Some(2));
+        assert_eq!(longest_miss_run(&[t, f]), None);
+        assert_eq!(most_misses_in(&[f, f], 7), 0);
     }
 
     // Golden: the same three in ONE level, rank order A < B < C. A is
@@ -1967,6 +2359,7 @@ mod tests {
                 jitter_us: Some(50),
                 deadline_us: Some(10_000),
                 deadline_stated: false,
+                miss: None,
                 exec_us: Some(1_000),
                 budget_us: None,
                 budget_period_us: None,
