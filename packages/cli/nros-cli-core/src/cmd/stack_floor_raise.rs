@@ -5,7 +5,7 @@
 //! (`scripts/nros-stack-floor.py --raise`) does not fail when a MEASURED floor
 //! is above the stated stack: it records the knob value in the build's
 //! report (`<build>/nros/stack-floor/report.json` on the cmake road,
-//! `<target dir>/nros-stack-floor/report.json` on the cargo road).
+//! `<target dir>/nros-stack-floor/<triple|host>/<profile>/<bin>/report.json` on the cargo road).
 //! [`after_build`] reads it and, when there is a raise, builds ONCE more with
 //! the value in the environment: on the cmake road the configure and the
 //! build, as `NROS_STACK_FLOOR_RAISE=NAME=VALUE[;...]`; on the cargo road the
