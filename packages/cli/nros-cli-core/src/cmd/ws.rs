@@ -5015,6 +5015,7 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
 
     // #6405 — a generated message crate no package in this configure needs
     // any more (the package was ignored, removed or moved out of every root).
+    // #6516 — only one an earlier configure PRODUCED: its ledger names it.
     for line in retire_orphan_generated(
         &build_root,
         &ws_root,
@@ -5023,6 +5024,7 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
     )? {
         println!("{line}");
     }
+    write_emitted_ledger(&build_root, &emitted)?;
 
     write_generated_edition(&build_root, edition)?;
 
@@ -6028,9 +6030,52 @@ fn record_generated_stamp(
     Ok(())
 }
 
+/// #6516 — the ledger of the message crates configure itself produced, one
+/// name per line, in the generated base. Configure owns only what it made: a
+/// crate another generator wrote into the same directory (`nros
+/// generate-px4-msgs`, a standalone `nros generate-rust`) is never in it, so
+/// [`retire_orphan_generated`] can never remove one. Is a message crate, then,
+/// the wrong test for "configure's output"? Yes: both generators stamp their
+/// crates the same way, and the px4 compile-check leaf lost its 235-message
+/// `px4_msgs` to every configure that followed its codegen.
+const EMITTED_LEDGER: &str = ".nros-configure-emitted";
+
+/// The crate names the previous configure's ledger lists. No ledger (a tree
+/// configured before it existed) lists nothing, so nothing is retired: a
+/// crate left in place is a smaller cost than one deleted that was not ours.
+fn read_emitted_ledger(build_root: &Path) -> HashSet<String> {
+    std::fs::read_to_string(build_root.join(EMITTED_LEDGER))
+        .map(|t| {
+            t.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Record what this configure produced, for the next one's retirement. Only
+/// where the generated base already exists: configure creates it when it
+/// emits anything, and a run that emitted nothing has nothing to record.
+fn write_emitted_ledger(build_root: &Path, emitted: &HashSet<String>) -> Result<()> {
+    if !build_root.is_dir() {
+        return Ok(());
+    }
+    let mut names: Vec<&String> = emitted.iter().collect();
+    names.sort();
+    let body: String = names.iter().map(|n| format!("{n}\n")).collect();
+    let path = build_root.join(EMITTED_LEDGER);
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(body.as_str()) {
+        std::fs::write(&path, body).wrap_err_with(|| format!("sync: write {}", path.display()))?;
+    }
+    Ok(())
+}
+
 /// #6405 — the generated message crates under `build_root` that this
 /// configure did not generate or need (`emitted` is everything it generated
-/// or found fresh, the whole dependency closure). Each is removed when
+/// or found fresh, the whole dependency closure), and that an earlier
+/// configure DID produce (#6516: its ledger names them). Each is removed when
 /// configure owns the directory (the generated base is inside the
 /// workspace) AND the interface index answered, so the closure is complete:
 /// without the index no ament dependency is ever emitted, and a correct
@@ -6046,13 +6091,15 @@ fn retire_orphan_generated(
     let Ok(entries) = std::fs::read_dir(build_root) else {
         return Ok(Vec::new());
     };
+    let produced = read_emitted_ledger(build_root);
     let mut orphans: Vec<PathBuf> = entries
         .flatten()
         .map(|e| e.path())
         .filter(|d| {
-            d.file_name()
-                .is_some_and(|n| !emitted.contains(n.to_string_lossy().as_ref()))
-                && is_generated_msg_crate(d)
+            d.file_name().is_some_and(|n| {
+                let n = n.to_string_lossy();
+                !emitted.contains(n.as_ref()) && produced.contains(n.as_ref())
+            }) && is_generated_msg_crate(d)
         })
         .collect();
     orphans.sort();
@@ -11501,6 +11548,16 @@ mod generated_freshness_tests {
             }
         };
         let emitted: HashSet<String> = ["kept_msgs".to_string()].into();
+        // The previous configure produced both (#6516: only its ledger's
+        // crates may be retired).
+        let make = |root: &Path| {
+            make(root);
+            write_emitted_ledger(
+                &root.join("generated"),
+                &["kept_msgs".to_string(), "gone_msgs".to_string()].into(),
+            )
+            .unwrap();
+        };
 
         // Owned (inside the workspace) and complete: the orphan goes.
         let t = tempfile::tempdir().unwrap();
@@ -11536,6 +11593,59 @@ mod generated_freshness_tests {
         assert!(gen_dir.join("gone_msgs").exists());
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("left in place"), "{lines:?}");
+    }
+
+    /// #6516 — a message crate another generator wrote into the generated
+    /// base (the px4 compile-check leaf's `px4_msgs`, from `nros
+    /// generate-px4-msgs`) is not configure's output, and configure never
+    /// removes it, however owned and complete its own closure is. A crate an
+    /// earlier configure produced still goes once nothing needs it.
+    #[test]
+    fn a_crate_another_generator_wrote_survives_configure() {
+        let t = tempfile::tempdir().unwrap();
+        let gen_dir = t.path().join("generated");
+        for name in ["px4_msgs", "old_msgs"] {
+            let d = gen_dir.join(name);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(
+                d.join("Cargo.toml"),
+                format!(
+                    "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\n\
+                     [package.metadata.nros]\nament_version = \"1.0.0\"\n"
+                ),
+            )
+            .unwrap();
+        }
+        // An earlier configure produced `old_msgs`; `px4_msgs` came from
+        // elsewhere.
+        write_emitted_ledger(&gen_dir, &["old_msgs".to_string()].into()).unwrap();
+        let emitted: HashSet<String> = HashSet::new();
+        let lines = retire_orphan_generated(&gen_dir, t.path(), &emitted, true).unwrap();
+        assert!(
+            gen_dir.join("px4_msgs").exists(),
+            "a crate configure never produced is not its to remove"
+        );
+        assert!(
+            !gen_dir.join("old_msgs").exists(),
+            "its own orphan still goes"
+        );
+        assert_eq!(lines.len(), 1, "{lines:?}");
+
+        // No ledger at all (a tree configured before the ledger existed):
+        // nothing is configure's, so nothing goes.
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path().join("generated/legacy_msgs");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("Cargo.toml"),
+            "[package]\nname = \"legacy_msgs\"\nversion = \"0.0.0\"\n\
+             [package.metadata.nros]\nament_version = \"1.0.0\"\n",
+        )
+        .unwrap();
+        let lines =
+            retire_orphan_generated(&t.path().join("generated"), t.path(), &emitted, true).unwrap();
+        assert!(d.exists());
+        assert!(lines.is_empty(), "{lines:?}");
     }
 
     #[test]
@@ -13235,6 +13345,22 @@ mod codegen_set_tests {
              [package.metadata.nros]\nament_version = \"1.0.0\"\n",
         )
         .unwrap();
+        // ... and its ledger, which is what makes the crate configure's to
+        // retire (#6516).
+        write_emitted_ledger(
+            &t.path().join("generated"),
+            &["autoware_perception_msgs".to_string()].into(),
+        )
+        .unwrap();
+        // A crate ANOTHER generator wrote: not in any ledger, so it stays.
+        let foreign = t.path().join("generated/px4_msgs");
+        fs::create_dir_all(&foreign).unwrap();
+        fs::write(
+            foreign.join("Cargo.toml"),
+            "[package]\nname = \"px4_msgs\"\nversion = \"0.0.0\"\n\
+             [package.metadata.nros]\nament_version = \"1.0.0\"\n",
+        )
+        .unwrap();
         let mut args = crate::cmd::configure::default_sync_args();
         args.workspace = Some(t.path().to_path_buf());
         args.no_metadata = true;
@@ -13242,6 +13368,10 @@ mod codegen_set_tests {
         args.offline = true;
         run_sync(args).unwrap();
         let generated = t.path().join("generated");
+        assert!(
+            generated.join("px4_msgs").join("Cargo.toml").exists(),
+            "configure must not remove a crate it did not produce (#6516)"
+        );
         for kept in ["autoware_common_msgs", "autoware_control_msgs"] {
             assert!(
                 is_generated_msg_crate(&generated.join(kept)),
