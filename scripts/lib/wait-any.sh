@@ -24,7 +24,10 @@
 #
 # Test seam: while `NROS_WAIT_ANY_FAKE_EMPTY` is a positive count, each wait
 # returns without reaping (after a short sleep, as a real return does after
-# time has passed) and decrements it.
+# time has passed) and decrements it. With `NROS_WAIT_ANY_FAKE_EMPTY_AFTER_EXIT=1`
+# each fake wait first waits (at most 120 s) until a listed job has really
+# finished (#6491): a case proving the job-table fallback must not depend on
+# the jobs finishing within 50 x 0.05 s, which a loaded 4-core host missed.
 nros_wait_any() {
     local rc done_pid p running empty=0
     NROS_WAIT_PID=""
@@ -38,6 +41,19 @@ nros_wait_any() {
         rc=0
         done_pid=""
         if [ "${NROS_WAIT_ANY_FAKE_EMPTY:-0}" -gt 0 ]; then
+            if [ "${NROS_WAIT_ANY_FAKE_EMPTY_AFTER_EXIT:-0}" = 1 ]; then
+                local spins=0 live
+                while [ "$spins" -lt 2400 ]; do
+                    running=" $(jobs -rp | tr '\n' ' ') "
+                    live=0
+                    for p in "$@"; do
+                        [[ "$running" == *" $p "* ]] && live=$((live + 1))
+                    done
+                    [ "$live" -lt "$#" ] && break
+                    sleep 0.05
+                    spins=$((spins + 1))
+                done
+            fi
             sleep 0.05
             NROS_WAIT_ANY_FAKE_EMPTY=$((NROS_WAIT_ANY_FAKE_EMPTY - 1))
             unset done_pid
