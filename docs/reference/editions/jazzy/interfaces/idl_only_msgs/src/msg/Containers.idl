@@ -1,0 +1,48 @@
+// Arrays, sequences and bounded strings, defaults, annotations, a
+// same-package nested type and a cross-package one.
+
+#include "builtin_interfaces/msg/Time.idl"
+#include "idl_only_msgs/msg/Primitives.idl"
+
+module idl_only_msgs {
+  module msg {
+    typedef double double__3[3];
+    typedef boolean boolean__2[2];
+    typedef idl_only_msgs::msg::Primitives Primitives__2[2];
+    typedef string<8> string_8__4[4];
+    struct Containers {
+      builtin_interfaces::msg::Time stamp;
+
+      @verbatim (language="comment", text=
+        "A nested type, alone, fixed and as a sequence.")
+      idl_only_msgs::msg::Primitives one;
+      Primitives__2 two;
+      sequence<idl_only_msgs::msg::Primitives> many;
+
+      @unit (value="m")
+      double__3 position;
+      sequence<int32> values;
+      sequence<int32, 5> few;
+      string<16> name;
+      wstring<4> short_wide;
+      string_8__4 labels;
+      sequence<string<8>, 3> tags;
+      sequence<string<20>> notes;
+      sequence<wstring<5>, 2> wide_tags;
+
+      @key
+      @default (value=7)
+      int32 id;
+      @default (value=1.5)
+      float gain;
+      @default (value=TRUE)
+      boolean enabled;
+      @default (value="none")
+      string mode;
+      @default (value="(True, False)")
+      boolean__2 switches;
+      @default (value="(0.0, 1.0, -2.5)")
+      double__3 origin;
+    };
+  };
+};

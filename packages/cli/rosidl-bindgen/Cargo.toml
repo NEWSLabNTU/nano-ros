@@ -37,3 +37,4 @@ nros-pkg-index = { path = "../nros-pkg-index" }
 
 [dev-dependencies]
 tempfile = "3.8"
+toml.workspace = true

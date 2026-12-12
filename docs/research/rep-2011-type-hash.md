@@ -62,7 +62,11 @@ values:
 
 `(scalar_id + 48)` → ARRAY, `+ 96` → BOUNDED_SEQUENCE, `+ 144` →
 UNBOUNDED_SEQUENCE. So `int32[4]` is `type_id=54, capacity=4`;
-`string<=20[]` is `type_id=161, string_capacity=20`. `default_value` is
+`string<=20[]` is `type_id=165, string_capacity=20`: a bounded string's
+element id is BOUNDED_STRING (21, or 22 for a bounded wstring) inside a
+collection too, not STRING (17). Measured against ROS Jazzy in the
+`idl_only_msgs` corpus package (`string<8>[4]` is 69, `sequence<string<8>, 3>`
+is 117); this line said 161 until then, and the hasher followed it. `default_value` is
 present on the struct but `rcl_type_description_to_hashable_json` does
 not emit it — hashes are independent of defaults.
 

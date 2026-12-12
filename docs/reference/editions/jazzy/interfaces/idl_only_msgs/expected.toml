@@ -1,0 +1,61 @@
+# The types idl_only_msgs defines and the RIHS01 hash ROS computes for each, read
+# from the type descriptions rosidl installs. Generated; do not edit:
+#   scripts/gen-interface-corpus.py --edition jazzy --pkg idl_only_msgs
+# image: ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c
+
+[type."action/Count"]
+rihs01 = "RIHS01_66e7d267fcf135e27b53b0704258b9536f3707dc45eb8c38106276d749a0b2e2"
+
+[type."action/Count_Feedback"]
+rihs01 = "RIHS01_438eb2b39c2a8f02490971ac05a2c4c9d9ad91ed01d4cd2d5e2fd74069dd3edc"
+
+[type."action/Count_FeedbackMessage"]
+rihs01 = "RIHS01_b1a76e21cacf3fa4e85fecde42958ad8658a99b6da7ba48d81df5a2f125d854e"
+
+[type."action/Count_GetResult"]
+rihs01 = "RIHS01_901e14708395525daf109978f3e1c5d80487bacd5a9b3637d777dcb1afcf4a1e"
+
+[type."action/Count_GetResult_Event"]
+rihs01 = "RIHS01_22250bc8a2140e56053967427233c8af8708bf6805424ab6b775ded327ac5792"
+
+[type."action/Count_GetResult_Request"]
+rihs01 = "RIHS01_8d656f63a3b02e4adabdc5643579cd30d5808ff2854e3258e05e27bd24ab1067"
+
+[type."action/Count_GetResult_Response"]
+rihs01 = "RIHS01_206a21c03b2fb02f3cc294f20cd4747b270931c51425ed5379f3f9a686ca8db4"
+
+[type."action/Count_Goal"]
+rihs01 = "RIHS01_a60b219a6ab8c65e884ff62f6d4eda892a3a393c052a7485c62c2bd03aac31ea"
+
+[type."action/Count_Result"]
+rihs01 = "RIHS01_c3a9f7cf3ac4ccee37a58d1ab698c0cd09d5fdf911634f1e27c8ead6d7a5c1b4"
+
+[type."action/Count_SendGoal"]
+rihs01 = "RIHS01_6469db21429e961c898e1ac99f7266c2c709f1f27ec9ecadf245e6c38041ce63"
+
+[type."action/Count_SendGoal_Event"]
+rihs01 = "RIHS01_9880f8aa3d610048de5300a86c9c969ba61039f216a0bc8e7195ae886c19e6eb"
+
+[type."action/Count_SendGoal_Request"]
+rihs01 = "RIHS01_5473f9287289e4b4d8e455b736eb1a2d8935301b80c99f3a0b0782b31461711b"
+
+[type."action/Count_SendGoal_Response"]
+rihs01 = "RIHS01_1104844cbbf52526d6a8d56e120766a1bc3535ac0ec7856c5359fc1d906cae95"
+
+[type."msg/Containers"]
+rihs01 = "RIHS01_251ae00a86213ba984122d96ea1a02a21d2de861eec756b83a5cf723436c041f"
+
+[type."msg/Primitives"]
+rihs01 = "RIHS01_788fb86bee22374e69fd848e77d659096740a4bbad98c2d119a4d6e0021ae234"
+
+[type."srv/Compute"]
+rihs01 = "RIHS01_7f9e1bd7be1b2f51db20d0547830687c761f805e13ddfcb3d4dfa94f29fbf839"
+
+[type."srv/Compute_Event"]
+rihs01 = "RIHS01_4d87760ea1a7600ef56a715ef3466017a463a9e77cce5623135ef2f06817295c"
+
+[type."srv/Compute_Request"]
+rihs01 = "RIHS01_5213439dfba131d0d2bf7c78ceaa274b18231e5c1bd65a648c35c290485eb36f"
+
+[type."srv/Compute_Response"]
+rihs01 = "RIHS01_bf8c2c0d47117755eec6b74de313a83c252debd75c6e8c9963f65b943c174f79"

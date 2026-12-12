@@ -1,0 +1,16 @@
+// A service, its request carrying a default.
+
+module idl_only_msgs {
+  module srv {
+    struct Compute_Request {
+      double a;
+      double b;
+      @default (value=1)
+      int32 repeat;
+    };
+    struct Compute_Response {
+      double result;
+      string<32> note;
+    };
+  };
+};

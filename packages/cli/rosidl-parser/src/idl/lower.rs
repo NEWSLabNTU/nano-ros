@@ -22,7 +22,8 @@
 //!   `<Name>_Goal` / `<Name>_Result` / `<Name>_Feedback`.
 //!
 //! What has no `.msg` spelling is refused by name: a multi-dimensional array,
-//! `wchar`, `long double`.
+//! `char`, `wchar`, `long double`. (IDL `char` is not the `.msg` `char`: ROS
+//! hashes it as a type of its own.)
 
 use std::fmt;
 
@@ -187,7 +188,6 @@ fn lower_primitive(p: &IdlPrimitiveType) -> Option<PrimitiveType> {
     Some(match p {
         I::Boolean => PrimitiveType::Bool,
         I::Octet => PrimitiveType::Byte,
-        I::Char => PrimitiveType::Char,
         I::Int8 => PrimitiveType::Int8,
         I::Uint8 => PrimitiveType::UInt8,
         I::Short | I::Int16 => PrimitiveType::Int16,
@@ -198,7 +198,10 @@ fn lower_primitive(p: &IdlPrimitiveType) -> Option<PrimitiveType> {
         I::UnsignedLongLong | I::Uint64 => PrimitiveType::UInt64,
         I::Float => PrimitiveType::Float32,
         I::Double => PrimitiveType::Float64,
-        I::Wchar | I::LongDouble => return None,
+        // IDL `char` is its own type to ROS (type id 13 in a type
+        // description); a `.msg` `char` is `uint8` (rosidl writes it as IDL
+        // `uint8`), so nothing in the `.msg` AST hashes as IDL `char` does.
+        I::Char | I::Wchar | I::LongDouble => return None,
     })
 }
 
