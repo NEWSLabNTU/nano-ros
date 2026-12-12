@@ -71,14 +71,78 @@ fn a_finding_warns_on_a_plain_image_and_stops_a_safety_image() {
 }
 
 #[test]
-fn a_lint_outside_the_safety_set_only_warns_on_a_safety_image() {
-    let r = compiled(degraded("budget"), true).report("road");
+fn a_merged_level_only_warns_on_a_safety_image() {
+    let r = compiled(degraded("level-cap"), true).report("road");
     assert!(
-        r.lines[0].starts_with("road: warning[NROS-0026]"),
+        r.lines[0].starts_with("road: warning[NROS-0025]"),
         "{}",
         r.lines[0]
     );
     assert_eq!(r.error, None);
+}
+
+/// The user's ruling of 2026-12-13: a safety image stops on an unstated
+/// premise and on an unrealized parameter, and the refusal says what to
+/// state, and how to accept it for one image when it cannot be stated yet.
+#[test]
+fn a_safety_image_stops_on_a_premise_and_says_what_to_state() {
+    let premise = compiled(degraded("kernel-overhead"), true).report("road");
+    let err = premise.error.expect("a safety image stops on a premise");
+    assert!(err.contains("error[NROS-0027]"), "{err}");
+    assert!(err.contains("kernel's overhead per release"), "{err}");
+    assert!(err.contains("`[lints] rt-premise = \"warn\"`"), "{err}");
+
+    let realized = compiled(degraded("budget"), true).report("road");
+    let err = realized.error.expect("a safety image stops on realization");
+    assert!(
+        err.contains("error[NROS-0026]") && err.contains("a level of its own"),
+        "{err}"
+    );
+
+    assert_eq!(
+        compiled(degraded("kernel-overhead"), false)
+            .report("road")
+            .error,
+        None
+    );
+}
+
+/// Every dimension a safety image stops on because of this ruling says what
+/// to state.
+#[test]
+fn every_denied_dimension_has_help() {
+    for dim in [
+        "kernel-overhead",
+        "rmw-backend",
+        "pass-facts",
+        "slot-rmw",
+        "floating-work",
+        "served-release",
+        "rmw-locks",
+        "self-suspension",
+        "interrupts",
+        "queue-depth",
+        "priority",
+        "deadline",
+        "budget",
+        "placement",
+        "cores",
+        "sched_task",
+        "no_task_binding",
+        "level-order",
+    ] {
+        let lint = diag_for(dim)
+            .expect("mapped")
+            .entry()
+            .lint
+            .expect("a lint")
+            .name;
+        assert!(SAFETY_DENY.contains(&lint), "{dim}");
+        assert!(
+            help_for(dim).is_some(),
+            "{dim} stops a safety image with no help"
+        );
+    }
 }
 
 #[test]

@@ -102,6 +102,9 @@ pub struct Diagnostic {
     pub subject: String,
     /// The derivation's reason.
     pub message: String,
+    /// What to state or change to clear it, when the dimension says
+    /// ([`help_for`]); the code's remedy otherwise.
+    pub help: Option<&'static str>,
 }
 
 /// What a road prints, and whether it must stop.
@@ -126,9 +129,83 @@ pub struct Compilation {
 }
 
 /// The lints a safety image raises to `deny`: a guarantee it relies on is
-/// shown broken or unbounded. `rt-premise` and `rt-realization` stay at their
-/// default for now; raising them is a ruling (RFC-0151 Q8).
-pub const SAFETY_DENY: &[&str] = &["rt-unbounded-release", "rt-deadline-infeasible"];
+/// shown broken or unbounded, rests on a fact nobody stated, or assumes a
+/// construct the board does not realize. The user's ruling of 2026-12-13
+/// (RFC-0151 Q8): stop on unchecked assumptions and on build-versus-analysis
+/// mismatches, accepting that every safety image stops until its premises are
+/// stated. `rt-level-merge` stays a warning: a merge is analysed, not assumed.
+pub const SAFETY_DENY: &[&str] = &[
+    "rt-unbounded-release",
+    "rt-deadline-infeasible",
+    "rt-premise",
+    "rt-realization",
+];
+
+/// What to state or change to clear a finding of this dimension. Users meet
+/// these on a safety image as a stopped build, so each names the fact and
+/// where it goes, not only what is wrong.
+#[must_use]
+pub fn help_for(dim: &str) -> Option<&'static str> {
+    Some(match dim {
+        "kernel-overhead" => {
+            "state the kernel's overhead per release (context switch, tick, release) for this \
+             board in its timing profile"
+        }
+        "interrupts" => {
+            "state each interrupt source's rate and handler cost for this board in its timing \
+             profile"
+        }
+        "rmw-backend" => {
+            "state the RMW backend's own work, its tasks' costs and releases, in its \
+             `nros-rmw.toml` `[rmw.realtime]`"
+        }
+        "rmw-locks" => {
+            "state each RMW lock's protocol and longest hold, measured through the platform's \
+             mutex functions, or run the RMW executor-polled so its locks are not shared \
+             across priorities"
+        }
+        "slot-rmw" => {
+            "state whether an arrival waits one more pass, `arrival_waits_a_pass` under the RMW \
+             backend's `[rmw.facts]` in its `nros-rmw.toml`"
+        }
+        "pass-facts" => {
+            "state whether an arrival waits one more pass of its level for each callback the \
+             reason names: its trigger's semantics in the contract"
+        }
+        "served-release" => {
+            "state the served callback's own release on its input in the contract: \
+             `arrival_curve: { min_interarrival }` or `max_rate`"
+        }
+        "self-suspension" => {
+            "remove the blocking call from the callback, or declare the suspension and its \
+             longest wait"
+        }
+        "queue-depth" => {
+            "state the input's queue depth (QoS `depth`) and the arrival bound that sizes it"
+        }
+        "floating-work" => "pin each authored sched task the reason names to a core",
+        "level-order" => {
+            "the searched level order moved this node from its chain-aware rank to keep every \
+             deadline, and its chains are not checked against the new order; raise the node's \
+             contract priority to place it there yourself, so the chain-aware order holds"
+        }
+        "priority" => {
+            "configure the kernel with priorities above the transport, or drop \
+             `above = \"transport\"` from the sched task"
+        }
+        "deadline" => {
+            "use a kernel with deadline ordering (Zephyr orders equal priorities by deadline), \
+             or accept deadline-monotonic priority for this image"
+        }
+        "budget" => "give the served callback a level of its own, or use a kernel server",
+        "placement" => "pin the nodes the reason names to cores, or use a port with core affinity",
+        "cores" => "make the board descriptor's core count match the image's build",
+        "sched_task" | "no_task_binding" => {
+            "bind the group to a sched task, `[tasks.<name>]`, on a target with an RTOS family"
+        }
+        _ => return None,
+    })
+}
 
 /// The code for a degradation of this dimension, `None` for a dimension
 /// nothing maps yet (the gate test below keeps that set empty).
@@ -142,9 +219,8 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         "priority" | "deadline" | "budget" | "placement" | "cores" | "sched_task"
         | "no_task_binding" => Diag::RtNotRealized,
         "kernel-overhead" | "rmw-backend" | "pass-facts" | "slot-rmw" | "floating-work"
-        | "served-release" | "rmw-locks" | "self-suspension" | "interrupts" | "queue-depth" => {
-            Diag::RtPremiseUnstated
-        }
+        | "served-release" | "rmw-locks" | "self-suspension" | "interrupts" | "queue-depth"
+        | "level-order" => Diag::RtPremiseUnstated,
         _ => return None,
     })
 }
@@ -183,7 +259,24 @@ impl Compilation {
             }
             out.lines.push(format!("{road}: {}", d.line()));
             if d.level.is_error() {
-                errors.push(format!("{}\n  help: {}", d.line(), d.diag.entry().remedy));
+                let lint = d
+                    .diag
+                    .entry()
+                    .lint
+                    .filter(|l| l.default != Level::Forbid)
+                    .map(|l| {
+                        format!(
+                            "\n  or, if it cannot be stated yet, accept it for this image in \
+                             system.toml: `[lints] {} = \"warn\"`",
+                            l.name
+                        )
+                    })
+                    .unwrap_or_default();
+                errors.push(format!(
+                    "{}\n  help: {}{lint}",
+                    d.line(),
+                    d.help.unwrap_or(d.diag.entry().remedy)
+                ));
             }
         }
         if !errors.is_empty() {
@@ -207,11 +300,12 @@ impl Compilation {
 fn diagnostics_of(schedule: &DerivedSchedule, safety: bool, opts: &Options) -> Vec<Diagnostic> {
     let deny: &[&str] = if safety { SAFETY_DENY } else { &[] };
     let table: Vec<(&str, Level)> = opts.lints.iter().map(|(n, l)| (n.as_str(), *l)).collect();
-    let leveled = |diag: Diag, subject: String, message: String| Diagnostic {
+    let leveled = |diag: Diag, subject: String, message: String, help| Diagnostic {
         diag,
         level: nros_diagnostic_codes::level(diag.entry(), &table, deny),
         subject,
         message,
+        help,
     };
     let mut out = Vec::new();
     for d in &schedule.degradations {
@@ -222,6 +316,7 @@ fn diagnostics_of(schedule: &DerivedSchedule, safety: bool, opts: &Options) -> V
             diag,
             d.node.clone(),
             format!("[{}] {}", d.dim, d.reason),
+            help_for(d.dim),
         ));
     }
     for r in &schedule.callback_records {
@@ -230,6 +325,7 @@ fn diagnostics_of(schedule: &DerivedSchedule, safety: bool, opts: &Options) -> V
                 Diag::RtOutOfAnalysis,
                 r.callback.clone(),
                 "it runs once, so it is out of the steady-state analysis".to_string(),
+                None,
             ));
         }
     }
