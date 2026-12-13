@@ -7,8 +7,12 @@
 #
 # Only measured numbers go here, each with the run that measured it. A lane
 # with no row is checked against the floor alone, and the check says so.
-# Re-measure from the job log's "after just build" disk report (or the post-job
-# sweep's evictions) when a lane's fixture set grows.
+# #6177: a row is the FLOOR of a lane's need, not its whole answer. Each
+# complete `just build <lane>` on a runner records the fixture tree's size on
+# that host (`lane-disk-need.sh --record`), and the check asks for the larger
+# of this row and the lane's last 5 recorded builds there. So a lane that grows
+# raises its own need; edit a row only to lower it, or to seed a lane no host
+# has built yet.
 #
 # lane	need_gib	measured
 tier1	153	run 48243075482 (2026-12-09, newslab-118): complete tier-1 fixture tree 152.6 GiB (#6177)

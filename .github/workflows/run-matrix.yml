@@ -246,6 +246,14 @@ jobs:
           source ./activate.sh
           bash scripts/ci/fixture-rows-keep-going.sh "${{ runner.temp }}/failed-rows-tier2.tsv" -- \
             just build tier2
+      # #6177 -- the lane's own disk need. A complete build records the fixture
+      # tree's size on this host, and the next job here asks `Check free disk
+      # against this lane's measured need` for the larger of that and the
+      # table, so a growing fixture set refuses up front without a hand
+      # re-measure. Best effort: it never fails the job.
+      - name: Record this lane's disk need on this host
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/ci/lane-disk-need.sh --record tier2
       # `just ci matrix`, NOT `just test tier2`. phase-411 W4 briefly used the
       # latter and that was a COVERAGE REGRESSION caught by
       # check-tier-has-ci-owner: the tier recipe is `_lane-gate` + `check` +
@@ -526,6 +534,14 @@ jobs:
           source ./activate.sh
           bash scripts/ci/fixture-rows-keep-going.sh "${{ runner.temp }}/failed-rows-tier1.tsv" -- \
             just build tier1
+      # #6177 -- the lane's own disk need. A complete build records the fixture
+      # tree's size on this host, and the next job here asks `Check free disk
+      # against this lane's measured need` for the larger of that and the
+      # table, so a growing fixture set refuses up front without a hand
+      # re-measure. Best effort: it never fails the job.
+      - name: Record this lane's disk need on this host
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/ci/lane-disk-need.sh --record tier1
       # Issue 1832 — three gates read a BUILD tree, so `check fast` (buildless
       # by contract) can only record them NOT VERIFIED, and until this step no
       # lane with a build tree ran them either. Here the tree exists: tier 1
@@ -886,6 +902,14 @@ jobs:
           source ./activate.sh
           bash scripts/ci/fixture-rows-keep-going.sh "${{ runner.temp }}/failed-rows-tier2-nightly.tsv" -- \
             just build tier2-nightly
+      # #6177 -- the lane's own disk need. A complete build records the fixture
+      # tree's size on this host, and the next job here asks `Check free disk
+      # against this lane's measured need` for the larger of that and the
+      # table, so a growing fixture set refuses up front without a hand
+      # re-measure. Best effort: it never fails the job.
+      - name: Record this lane's disk need on this host
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/ci/lane-disk-need.sh --record tier2-nightly
 
       # Issue 1991 — the panic text goes into the job log as well as the junit
       # below, so `gh run view --log` names a red without an artifact download.
