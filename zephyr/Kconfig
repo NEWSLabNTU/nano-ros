@@ -1739,8 +1739,8 @@ config NROS_XRCE_ENTITY_CONFIRM_TIMEOUT_MS
       4 s whatever this value is. So this bounds a live Agent that never
       answers, not a dead one.
 
-      Before GitHub #6195 the wait was a fixed 1 s, and a slow Agent's answer
-      read as "refused".
+      The wait used to be a fixed 1 s, which read a slow Agent's answer as
+      "refused".
 
 
 # prompt: Graph re-sync period (ms)
