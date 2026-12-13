@@ -141,3 +141,19 @@ def marker_in_failure_message(payloads, streams=()):
     for t in streams:
         texts.extend(panic_messages(t))
     return any(PREFIX in t for t in texts)
+
+
+# GitHub #6580 -- a QUARANTINED failure (`quarantine.py --demote`) is written as
+# `<skipped type="nros:quarantine">` so junit-reading tools stop counting it as
+# a red. It is still a test that RAN and FAILED: the quarantine stops it
+# blocking, it does not make it a skip. Every junit reader asks this one
+# predicate, so none of them can mistake it for an unmet precondition again --
+# `check-skip-budget` did, and failed the very lane the entry was meant to keep
+# green (nightly run 49070104443).
+QUARANTINE_TYPE = "nros:quarantine"
+
+
+def is_quarantined(testcase):
+    """True when `testcase` is a quarantined failure (ran, failed, demoted)."""
+    node = testcase.find("skipped")
+    return node is not None and node.get("type") == QUARANTINE_TYPE

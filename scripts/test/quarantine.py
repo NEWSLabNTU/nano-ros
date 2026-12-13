@@ -59,7 +59,9 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                 "lib"))
-import issue_status as issue_resolver  # noqa: E402  phase-596 W11f: the one issue lookup
+import issue_status as issue_resolver  # noqa: E402  phase-596 W11f
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import skip_marker  # noqa: E402  GitHub #6580: the quarantine type has one spelling: the one issue lookup
 
 try:
     import tomllib
@@ -229,7 +231,7 @@ def demote(junit):
         original = (fail.get("message") or "") + "\n" + (fail.text or "")
         case.remove(fail)
         node = ET.SubElement(case, "skipped")
-        node.set("type", "nros:quarantine")
+        node.set("type", skip_marker.QUARANTINE_TYPE)
         node.set("message", f"QUARANTINED (issue {entry['issue']}, expires {entry['expires']})")
         node.text = f"quarantined, NOT blocking. Original failure:\n{original}"
         demoted.append(f"{cls} {name}")
@@ -399,8 +401,8 @@ def _selftest_body(quiet=False):
         ok("the quarantined failure became <skipped>", q.find("skipped") is not None)
         ok("...and is no longer a <failure>", q.find("failure") is None)
         sk = q.find("skipped")
-        ok("...typed so the skip budget can classify it",
-           (sk.get("type") if sk is not None else "") == "nros:quarantine")
+        ok("...typed so every junit reader knows it ran and failed (GitHub #6580)",
+           skip_marker.is_quarantined(q))
         ok("...KEEPING the original failure text (it still RECORDS)",
            "timed out after 60s" in ((sk.text or "") if sk is not None else ""))
         other = cases[("nros-tests::action_raw_goal_e2e", "some_other_test")]
