@@ -1247,6 +1247,26 @@ pub(crate) struct MonitorState {
     pub(crate) aligned: bool,
 }
 
+/// Time from now to the earliest close of an open `min-rate-runtime`
+/// window, in microseconds (0 when one is already due), or `None` when no
+/// rate row has a window open. The rate twin of [`silence_next_due_us`]
+/// (#6586): a window is judged when it closes, and a stream that stopped
+/// wakes nothing, so the close must end the park itself. An unaligned window
+/// is judged at the same close ([`check_rate`]), so one formula covers both.
+pub(crate) fn rate_next_due_us(
+    table: &[MonitorSpec],
+    states: &[MonitorState],
+    now_us: u64,
+) -> Option<u64> {
+    table
+        .iter()
+        .take(MAX_MONITORS)
+        .zip(states)
+        .filter(|(spec, st)| spec.min_rate_hz_milli > 0 && st.opened)
+        .map(|(_, st)| (st.window_start_us + RATE_CHECK_INTERVAL_US).saturating_sub(now_us))
+        .min()
+}
+
 /// Pure rate check over one window boundary. Returns `Some(violation)`
 /// when the window elapsed AND the measured rate is below the declared
 /// minimum (and we didn't already report last window).
@@ -1743,13 +1763,59 @@ fn check_silence(window_ms: u32, state: &mut AgeState, took: u32, now_us: u64) -
 fn silence_window(spec: &AgeMonitorSpec) -> Option<(u32, u32)> {
     let took = spec.cell.takes.swap(0, Ordering::Relaxed);
     let arrived = spec.cell.arrivals.swap(0, Ordering::Relaxed);
+    let window = silence_window_ms(spec)?;
+    // A row armed for a deadline alone counts arrivals; an age contract
+    // counts stamped takes.
+    Some((window, if spec.max_age_ms == 0 { arrived } else { took }))
+}
+
+/// The silence window of one row, ms, or `None` when the row judges no
+/// silence: the age bound, or the armed contract `deadline` when it is the
+/// tighter one. Reads no counter, so the park can ask it as often as it
+/// likes; [`silence_window`] (the judging side) reads the same window here.
+fn silence_window_ms(spec: &AgeMonitorSpec) -> Option<u32> {
     let armed = spec.deadline_ms > 0 && spec.cell.deadline_slot.load(Ordering::Relaxed) != 0;
     match (spec.max_age_ms, armed) {
         (0, false) => None,
-        (0, true) => Some((spec.deadline_ms, arrived)),
-        (age, false) => Some((age, took)),
-        (age, true) => Some((age.min(spec.deadline_ms), took)),
+        (0, true) => Some(spec.deadline_ms),
+        (age, false) => Some(age),
+        (age, true) => Some(age.min(spec.deadline_ms)),
     }
+}
+
+/// Time from now to the earliest close of an open silence window, in
+/// microseconds (0 when one is already due), or `None` when no row has a
+/// window waiting to be judged. This is the executor's wake source for the
+/// silence rule (#6586), the twin of [`route_next_due_us`]: without it a
+/// silent input on an executor with no timer was judged only when something
+/// else woke the loop, up to the entry's idle budget later.
+///
+/// It covers every age row, an armed `deadline` and a `max_age_ms` alike,
+/// because both judge silence over [`silence_window_ms`]. A row whose window
+/// has not opened yet (no check has run) opens on the next check, which the
+/// first spin is; a row already reported waits for a take, which wakes the
+/// loop by itself. A take since the last check makes this early, never late:
+/// the check it causes re-arms the window.
+pub(crate) fn silence_next_due_us(
+    table: &[AgeMonitorSpec],
+    states: &[AgeState],
+    now_us: u64,
+) -> Option<u64> {
+    let now_ms = (now_us / 1_000) as u32;
+    let mut best: Option<u64> = None;
+    for (spec, st) in table.iter().take(MAX_AGE_MONITORS).zip(states) {
+        if !st.silence_opened || st.silence_reported {
+            continue;
+        }
+        let Some(window) = silence_window_ms(spec) else {
+            continue;
+        };
+        // The same wrapping delta `check_silence` judges by.
+        let elapsed = now_ms.wrapping_sub(st.last_take_ms);
+        let due_us = u64::from(window.saturating_sub(elapsed)) * 1_000;
+        best = Some(best.map_or(due_us, |b| b.min(due_us)));
+    }
+    best
 }
 
 pub(crate) fn check_age(

@@ -202,6 +202,11 @@
 #define NROS_CPP_WAKE_SOURCE_ROUTE_DEADLINE 4
 
 /**
+ * An open contract-monitor window's close (silence or rate) bounded the park.
+ */
+#define NROS_CPP_WAKE_SOURCE_MONITOR_WINDOW 5
+
+/**
  * Image-local discriminant of the linked backend's serialization format
  * (`nros_serdes::format::SerializationFormatId`). Image-local:
  * never persist it, never compare it across images.

@@ -18690,6 +18690,164 @@ fn a_contract_deadline_the_backend_does_not_judge_is_judged_by_silence() {
     );
 }
 
+private_test_clock!(silence_wake_clock);
+private_test_clock!(silence_wake_age_clock);
+
+/// A silence window is a deadline the executor owns, as a supervised route's
+/// is (phase-503): the park must end where the window closes, or a silent
+/// input is judged only when something else wakes the loop. With no timer and
+/// every session able to end its own park, the entry loop parks on
+/// `ENTRY_IDLE_BUDGET` (60 s), so a 50 ms silence would be reported up to a
+/// minute late.
+///
+/// Both forms of an age row open that window: an armed contract `deadline`
+/// (the window is the deadline) and a `max_age_ms` (the window is the age).
+#[test]
+fn a_silence_window_ends_the_park() {
+    use super::monitor::{AgeMonitorSpec, SubMonitorCell};
+    let _g = arming_lock();
+
+    static DEADLINE_CELL: SubMonitorCell = SubMonitorCell::new();
+    static DEADLINE_ROW: [AgeMonitorSpec; 1] = [AgeMonitorSpec {
+        topic: "/silence_wake/input",
+        fqn: "/silence_wake/node/input",
+        max_age_ms: 0,
+        deadline_ms: 50,
+        cell: &DEADLINE_CELL,
+    }];
+    static AGE_CELL: SubMonitorCell = SubMonitorCell::new();
+    static AGE_ROW: [AgeMonitorSpec; 1] = [AgeMonitorSpec {
+        topic: "/silence_wake/input",
+        fqn: "/silence_wake/node/input",
+        max_age_ms: 50,
+        deadline_ms: 0,
+        cell: &AGE_CELL,
+    }];
+    silence_window_ends_the_park(
+        &DEADLINE_ROW,
+        silence_wake_clock::claim_at_us,
+        silence_wake_clock::now_us,
+        silence_wake_clock::set_us,
+    );
+    silence_window_ends_the_park(
+        &AGE_ROW,
+        silence_wake_age_clock::claim_at_us,
+        silence_wake_age_clock::now_us,
+        silence_wake_age_clock::set_us,
+    );
+}
+
+fn silence_window_ends_the_park(
+    rows: &'static [super::monitor::AgeMonitorSpec],
+    claim_at_us: fn(u64),
+    now_us: fn() -> u64,
+    set_us: fn(u64),
+) {
+    claim_at_us(1_000_000);
+    let mut executor = executor_with_clock_fn(MockSession::new(), now_us);
+    executor.set_age_table(rows);
+    executor
+        .add_arena_subscription_c_callback::<{ crate::config::DEFAULT_RX_BUF_SIZE }>(
+            None,
+            "/silence_wake/input",
+            "test/msg/TestMsg",
+            "test_hash",
+            QoSProfile::default(),
+            release_probe_sub,
+            core::ptr::null_mut(),
+            None,
+            96,
+        )
+        .expect("the contracted subscription");
+    // The first spin opens the window at 1 s; nothing ever arrives.
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+
+    // On the idle budget a road passes when every session can end its own
+    // park, the park ends at the window's close, and says why.
+    let idle_budget_us = super::types::ENTRY_IDLE_BUDGET.as_micros() as u64;
+    let (bound_us, source) = executor.next_wake_bound_attributed_us(idle_budget_us, None);
+    assert_eq!(
+        (bound_us, source),
+        (50_000, super::spin::WakeSourceId::MonitorWindow),
+        "the park must end when the 50 ms window closes"
+    );
+    let mut got = alloc::vec::Vec::new();
+    // One millisecond before the close: nothing.
+    set_us(1_049_000);
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    executor.drain_violations(|v| got.push(v.rule));
+    assert!(got.is_empty(), "{got:?}");
+    assert_eq!(
+        executor.next_wake_bound_attributed_us(idle_budget_us, None),
+        (1_000, super::spin::WakeSourceId::MonitorWindow),
+        "the remaining millisecond"
+    );
+    // At the close, the spin that park ends in judges it: the verdict lands
+    // within the window plus the clock's 1 ms granularity, with no timer.
+    set_us(1_050_000);
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    executor.drain_violations(|v| got.push(v.rule));
+    assert_eq!(got, ["silence-runtime"]);
+    // Reported: the window waits for a take, which wakes the loop itself.
+    assert_eq!(executor.monitor_window_next_due_us(), None);
+}
+
+private_test_clock!(rate_wake_clock);
+
+/// The rate twin of [`a_silence_window_ends_the_park`] (#6586): a
+/// `min-rate-runtime` window is judged when it closes, and a stream that has
+/// stopped wakes nothing, so the close must end the park. A contracted 1 Hz
+/// publisher that never publishes, with no timer: the park ends at the 5 s
+/// window's close and the verdict lands on that spin.
+#[test]
+fn a_rate_window_ends_the_park() {
+    use super::monitor::{MonitorSpec, PubMonitorCell, RATE_CHECK_INTERVAL_US};
+    let _g = arming_lock();
+    static CELL: PubMonitorCell = PubMonitorCell::new();
+    static TABLE: [MonitorSpec; 1] = [MonitorSpec {
+        topic: "/rate_wake/out",
+        fqn: "/rate_wake/talker/out",
+        min_rate_hz_milli: 1_000,
+        max_latency_ms: 0,
+        route_trigger: "",
+        route_max_latency_ms: 0,
+        route_deadline_ms: 0,
+        reaction_id: 0,
+        mechanism: 0,
+        cell: &CELL,
+    }];
+
+    rate_wake_clock::claim_at_us(1_000_000);
+    let mut executor = executor_with_clock_fn(MockSession::new(), rate_wake_clock::now_us);
+    executor.set_monitor_table(&TABLE);
+    let nid = executor.node_builder("talker").build().expect("node");
+    let _out = executor
+        .node_mut(nid)
+        .create_generic_publisher("/rate_wake/out", "std_msgs::msg::dds_::Int32_", "")
+        .expect("contracted publisher");
+    // The first spin opens the window at 1 s; nothing is ever published.
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+
+    let idle_budget_us = super::types::ENTRY_IDLE_BUDGET.as_micros() as u64;
+    assert_eq!(
+        executor.next_wake_bound_attributed_us(idle_budget_us, None),
+        (
+            RATE_CHECK_INTERVAL_US,
+            super::spin::WakeSourceId::MonitorWindow
+        ),
+        "the park must end when the rate window closes"
+    );
+    let mut got = alloc::vec::Vec::new();
+    rate_wake_clock::set_us(1_000_000 + RATE_CHECK_INTERVAL_US - 1);
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    executor.drain_violations(|v| got.push(v.rule));
+    assert!(got.is_empty(), "{got:?}");
+    rate_wake_clock::set_us(1_000_000 + RATE_CHECK_INTERVAL_US);
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    executor.drain_violations(|v| got.push(v.rule));
+    assert_eq!(got, ["rate-hierarchy-runtime"]);
+}
+
 /// Issue 1203 — `use_sim_time` declared through `Executor::parameter`'s
 /// builder attaches the `/clock` source, like the two `declare_parameter`
 /// paths.

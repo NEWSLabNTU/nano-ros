@@ -3510,6 +3510,11 @@ pub enum WakeSourceId {
     /// phase-503 — the earliest deadline of a pending supervised route: the
     /// park ends there so `route-deadline-runtime` judges it on time.
     RouteDeadline,
+    /// The earliest close of an open contract-monitor window: an age row's
+    /// silence window (its `max_age_ms` or armed contract `deadline`) or a
+    /// `min-rate-runtime` window. The park ends there so a rule judged by the
+    /// clock, not by an arrival, judges on time (#6586).
+    MonitorWindow,
 }
 
 /// How many platform sources one executor can carry. A plain const, not a
@@ -5345,6 +5350,25 @@ impl<'s> Executor<'s> {
         false
     }
 
+    /// Time from now to the earliest close of an open contract-monitor
+    /// window (silence or rate), µs, or `None` when none is waiting: the
+    /// park's deadline source for the rules judged by the clock (#6586), as
+    /// [`Self::route_next_due_us`] is for routes.
+    pub(crate) fn monitor_window_next_due_us(&self) -> Option<u64> {
+        // No table, no clock read: this runs on every park.
+        if self.age_table.is_empty() && self.monitor_table.is_empty() {
+            return None;
+        }
+        let now_us = (self.clock_us_fn?)();
+        let silence = super::monitor::silence_next_due_us(self.age_table, &self.age_states, now_us);
+        let rate =
+            super::monitor::rate_next_due_us(self.monitor_table, &self.monitor_states, now_us);
+        match (silence, rate) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
     /// Microseconds from now to the earliest deadline of a pending
     /// supervised route (0 when one is due), or `None` when none is waiting or
     /// the executor has no clock. A port that supervises with its own timer
@@ -5572,6 +5596,16 @@ impl<'s> Executor<'s> {
             && due_us < best.0
         {
             best = (due_us, WakeSourceId::RouteDeadline);
+        }
+
+        // #6586 -- a monitor window's close is the executor's own deadline
+        // too. With no timer and every session able to end the park, nothing
+        // else wakes the loop before the entry's idle budget, so a silent
+        // input or a stopped stream was judged up to that budget late.
+        if let Some(due_us) = self.monitor_window_next_due_us()
+            && due_us < best.0
+        {
+            best = (due_us, WakeSourceId::MonitorWindow);
         }
 
         for (i, slot) in self.worker.wake_sources.iter().enumerate() {
