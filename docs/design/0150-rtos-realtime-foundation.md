@@ -633,7 +633,7 @@ The kernel's overheads in I_os (#6328). One number per release cannot be checked
 
 History (2026-12-11): S7.R2 and S7.R2b gained the premise that the server itself is schedulable, and J(κ) in the bound; the extra pass (below) moved into the start of the job. A review of the first implementation found that each omission admitted a response time that was not a bound.
 
-S7.R6 is the line between this document and rlm. rlm owns the composition of a chain: how reaction time and data age add up over input-triggered and timer-triggered steps (for timer boundaries the standard result is a period plus a response time per step: Davare et al. 2007; Dürr et al. 2019). nano-ros supplies only the per-step facts, measured on the RTOS. Becker et al. 2016 give the same terms for data age. Günzel, Teper, Chen, von der Brüggen and Chen (ECRTS 2023) prove the maximum reaction time and the maximum data age of a cause-effect chain equal under almost any scheduler, so rlm computes one and reports it as both; their compositional analysis of unsynchronised distributed chains (ACM TECS 22(4), 2023) is the reference for chains across images whose clocks are not synchronised (#6308).
+S7.R6 is the line between this document and rlm. rlm owns the composition of a chain: how reaction time and data age add up over input-triggered and timer-triggered steps (for timer boundaries the standard result is a period plus a response time per step: Davare et al. 2007; Dürr et al. 2019). nano-ros supplies only the per-step facts, measured on the RTOS. Becker et al. 2016 give the same terms for data age. Günzel, Teper, Chen, von der Brüggen and Chen (ECRTS 2023) prove the maximum reaction time and the maximum data age of a cause-effect chain equal under almost any scheduler, so rlm computes one and reports it as both; their compositional analysis of unsynchronised distributed chains (ACM TECS 22(4), 2023) is the reference for chains across images whose clocks are not synchronised (#6308). A step that crosses images contributes one more per-step fact, the clock offset ε between the clock that wrote a stamp and the one that reads it, which nano-ros records per stamped crossing on the realized level (RFC-0151 L4, `Rir.clock_offsets`) by the rule of S8.R5r's ε: zero only for a stamp provably this image's own epoch clock, otherwise the largest bound the image's networks state, and a gap while any states none. A chain bound that compares stamps across a crossing adds ε as jitter at that crossing. With no ε stated, the default is not zero: it is Günzel's compositional analysis, which bounds the chain without assuming synchronised clocks, and a chain bound that needs a stamp comparison across the crossing is Unanalysable. The verdict on a chain is S7.R6's, so it is rlm's, and is not written here.
 
 **Executor read points.** A message that arrives just after a level's worker has collected its ready work may wait for the next collection (Casini et al. 2019; Tang et al. 2020). W4 confirmed the nano-ros semantics in the executor (#6055). Under the defaults (direct semantics, trigger "any"), the worker re-picks after each callback, so an attributed arrival joins the pass it arrives in, and no extra pass is added. A step adds one pass of its level when the arrival cannot join mid-pass:
 - an XRCE or uORB slot, unless `reprobe_each_callback` is on (default off);
@@ -694,7 +694,7 @@ S7.R10 is the sensitivity of the verdicts to each execution time (#6310), the nu
  ───────────────────────────────────────────────────────  [S8.R5r]
   D_r + waited + release + R_κ + settle ≤ its deadline (FTTI, or the level's within),  else refuse on a safety image,
   report otherwise;
-  D_r = L + R_take + W + g + R_mon     (the realized detection, below)
+  D_r = L + R_take + W + ε + g + R_mon     (the realized detection, below; ε only on a max-age row)
   R_κ = S7's response time of the one callback κ that carries the level's reaction path (M1's carries relation),
         measured from κ's nominal release, so κ's own release jitter is inside it and is not charged again;
   release = how long κ may wait to be released after the verdict: a timer's period T, else the period of the
@@ -703,8 +703,9 @@ S7.R10 is the sensitivity of the verdicts to each execution time (#6310), the nu
 ```
 
 **The realized detection term.** A monitor judged by the clock rather than by an arrival (`silence-runtime`
-over an age row's window, `min-rate-runtime` over its rate window) reports on the first check after its window
-closes, and the executor checks at the start of a spin, before it dispatches. The window restarts at the last
+over an age row's window, `max-age-runtime` over the same window, `min-rate-runtime` over its rate window)
+reports on the first check after its window closes, and the executor checks at the start of a spin, before it
+dispatches. The window restarts at the last
 sample the executor took, not at the fault: the last sample sent before the fault may still be in flight, and then
 queued until a pass takes it. A pass credits what it took at its end (#6586). So the detection is:
 
@@ -723,9 +724,19 @@ queued until a pass takes it. A pass credits what it took at its end (#6586). So
   execution time C_check (the check, a timing-profile term), release jitter g, and the level's own blocking. The
   executor may be in the middle of one of its own callbacks when the window closes, and the check waits for it,
   which is the level's non-preemptive blocking, B(κ).
+- **ε, the clock offset (a `max-age-runtime` row only):** a lateness detector also judges each taken sample's
+  age as the image's epoch clock minus the sample's `header.stamp`, so it reads the stamp of a clock that may not
+  be its own (#6308). If the stamping clock is behind the monitor's by up to ε, a sample is judged late up to ε
+  after it is. ε is zero only when the stamp is provably the image's own epoch clock: every node upstream of the
+  topic runs in the image (ROS nodes conventionally forward their input's stamp, so a topic received from outside
+  anywhere upstream may carry an outside stamp) and none runs on simulated time. Otherwise it is the largest
+  offset bound among the image's networks (`[network.<n>.clock] sync`, `offset_bound_us` in the board network
+  file), and a gap while any of them states none. Two images on the same board type are never one clock: an
+  image names a board type, not an instance. A clock ahead of the monitor's makes it judge early instead: a
+  false trip, which costs availability, not the FTTI, so ε is charged once, here.
 
-A monitor judged on an arrival (`max-age-runtime`, `max-latency-runtime`) is not a detector of an input that
-stopped, so S8.R5 already gives it no detection term. It needs none of the above.
+`silence-runtime` and `min-rate-runtime` judge local take times and publication counts, never a stamp, so ε does
+not apply to them. `max-latency-runtime` is no hazard's detector (`ftti_budget` picks none for it).
 
 **When S8.R5r abstains.** A level is not judged realized, and on a safety image that is a finding (S8.R7's
 voice: no realized FTTI is shown), when any term has no bound:
@@ -736,7 +747,7 @@ voice: no realized FTTI is shown), when any term has no bound:
 - any callback at the monitored executor's level has a verdict without a bound (Misses, MeetsWeaklyHard or
   Unanalysable). R_take is a maximum over all of them, so one unbounded member leaves it unbounded. The finding
   names that callback, and the maximum is never taken over the bounded ones alone;
-- L, g or C_check is unstated.
+- L, g or C_check is unstated, or ε for a `max-age-runtime` row.
 
 S8.R5 still holds as the necessary check on the declared terms. S8.R5r is the sufficient one on the realized
 terms. A realized total can be lower than the declared one (R_κ ≤ D_κ, and the declared max_latency is D_κ),
@@ -759,7 +770,7 @@ or higher (the declared check charges W alone for detection).
 - **L8.2 Mode soundness.** A requirement in mode Construction holds on the running image under A1 to A3 (L7.1, L7.4). One in mode Runtime holds up to the stated sacrifice. One in mode Monitored has each violation detected within its detection time, provided the monitor's own requirement is met (S8.R4).
 - **L8.3 FTTI.** If S8.R5 passes, a fault is detected and its reaction completes within the hazard's FTTI, under the same assumptions as its terms.
 - **L8.4 Realized FTTI.** If S8.R5r passes for a level, then for a fault at t₀ the level is entered by t₀ + its total, under A1 to A3. *Argument.*
-  1. The last sample sent before the fault leaves by t₀ and arrives by t₀ + L. The pass that takes it ends by t₀ + L + R_take, and credits it there, so the window restarts by then and closes by t₀ + L + R_take + W. A sample sent before the fault can only restart the window earlier, and none is sent after it.
+  1. The last sample sent before the fault leaves by t₀ and arrives by t₀ + L. The pass that takes it ends by t₀ + L + R_take, and credits it there, so the window restarts by then and closes by t₀ + L + R_take + W. A sample sent before the fault can only restart the window earlier, and none is sent after it. On a `max-age-runtime` row a sample that is late is also judged late by its stamp at most ε after it is, so its verdict is due by the same close plus ε.
   2. The close is a deadline source of the park, so the executor's task is ready by t₀ + L + R_take + W + g.
   3. The check is the first thing its spin does. Once ready, it waits for at most the callback of its own level already running, plus the higher levels' interference. That's a job at that level with cost C_check and jitter g, so by S7 (L7.1) the verdict is out by t₀ + D_r.
   4. The verdict requests the reaction. κ is released within `release` of it and completes within R_κ of its nominal release (L7.1; R_κ counts from the nominal release, jitter included).

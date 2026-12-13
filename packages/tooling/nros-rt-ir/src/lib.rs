@@ -159,6 +159,12 @@ pub struct Rir {
     /// The board's kernel facts from its timing profile; each unstated term
     /// is `None`.
     pub overheads: Overheads,
+    // RFC-0150 S8.R5r's clock-offset term and S7.R6's per-crossing fact.
+    /// For each stamped topic the image judges (an age monitor's, or a
+    /// lateness detector's guard), the offset between the clock that wrote
+    /// the stamp and the image's epoch clock, in topic order. A topic with no
+    /// row is unstated, never one clock.
+    pub clock_offsets: Vec<nros_orchestration_ir::clock_offset::StampCrossing>,
 }
 
 impl Rir {
@@ -175,6 +181,7 @@ impl Rir {
             kernel_budget: false,
             arrival_waits_a_pass: None,
             overheads: Overheads::default(),
+            clock_offsets: Vec::new(),
         }
     }
 
@@ -189,6 +196,16 @@ impl Rir {
         self.kernel_budget = kernel_budget;
         self.arrival_waits_a_pass = arrival_waits_a_pass;
         self.overheads = overheads;
+        self
+    }
+
+    /// The same level, with the stamped topics' clock offsets.
+    #[must_use]
+    pub fn with_clock_offsets(
+        mut self,
+        clock_offsets: Vec<nros_orchestration_ir::clock_offset::StampCrossing>,
+    ) -> Self {
+        self.clock_offsets = clock_offsets;
         self
     }
 

@@ -744,6 +744,14 @@ pub fn run(args: Args) -> Result<()> {
                         .resolved_rmw(target.as_deref(), args.rmw.as_deref()),
                 ),
                 timing,
+                // #6308 -- the image's networks and their clock facts.
+                bringup.manifest_path.parent().and_then(|dir| {
+                    crate::orchestration::image_facts::image_clocks(
+                        &bringup.system,
+                        dir,
+                        target.as_deref(),
+                    )
+                }),
             );
             let (derived, warnings) = crate::orchestration::model_ingest::derive_execution_in_plan(
                 &mut owned.system,

@@ -287,7 +287,7 @@ placed where their facts first exist. "Gap" marks an analysis RFC-0150 does not 
 | Response time (S7.R1 to S7.R5) | L4 | exists, unwired (`rta`) | miss: error on a hard deadline | |
 | S3/S7 fixed point | L4 | gap in wiring | | RFC-0150 §3.3 |
 | Hop delay and loss (S3, §6.7a) | L4 | exists (`transport_delay`, `can_bus`) | | |
-| **Clock offset between devices** | L4 | **gap** | stated precondition | cross-board data age and cross-board logical execution time assume a bounded offset; the bound is a board or network fact |
+| **Clock offset between devices** | L4 | partial (`clock_offset`, `Rir.clock_offsets`; the realized FTTI charges it to a lateness detector) | premise (`clock-offset`) | the offset bound is a fact of the board network file, `[network.<n>.clock]`; zero only for a stamp provably the image's own epoch clock; recorded per stamped crossing for S7.R6's chain composition, which is rlm's and not written (RFC-0150 S7.R6, S8.R5r; #6308) |
 | Chain latency, data age, reaction time (S7.R6, S7.R7) | L4 | not written | error on a stated latency | Casini et al. 2019; Teper et al. 2022 |
 | Miss and drop rules, (m, K) (S7.R8, S7.R9) | L4 | not written | error on a stated requirement | |
 | **Start-up and mode-change horizon** | L4, per mode (D16) | **gap** | note | discovery, session set-up and lifecycle transitions are transients the steady-state analysis does not cover; the guarantee states the time after which it holds |

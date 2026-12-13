@@ -393,6 +393,7 @@ pub const FTTI_REALIZED: Pass = Pass {
             arrival_waits_a_pass: rir.arrival_waits_a_pass,
             overheads: &rir.overheads,
             n_cores: rir.cores.n_cores.unwrap_or(1),
+            clock_offsets: &rir.clock_offsets,
         };
         let realized: Vec<RealizedFtti> =
             ir.tir.hazards.iter().map(|b| realize(b, &inputs)).collect();
@@ -487,6 +488,7 @@ pub fn lower(
     // `ftti_budget` refuses is refused by every road before it gets here
     // (`ftti_budget::check_model`), so an error leaves no hazard to realize.
     let hazards = nros_orchestration_ir::ftti_budget::hazard_budgets(model).unwrap_or_default();
+    let ir_hazards = hazards.clone();
     let tir =
         Tir::new(schedule.m1.clone(), schedule.callback_records.clone()).with_hazards(hazards);
     let dir = Dir::new(
@@ -508,9 +510,36 @@ pub fn lower(
         nros_orchestration_ir::rtos_realizer::sched_caps_for(rtos).reservation,
         facts.arrival_waits_a_pass,
         overheads,
-    );
+    )
+    .with_clock_offsets(stamped_topics_offsets(model, &ir_hazards, facts));
     let safety = !supervised_nodes(model).is_empty();
     (schedule, Ir::new(safety, tir, Some(dir), Some(rir)))
+}
+
+/// The clock offset of every stamped topic the image judges: each lateness
+/// detector's guard topic and each age-monitored subscription, in that order.
+fn stamped_topics_offsets(
+    model: &SystemModel,
+    hazards: &[nros_orchestration_ir::ftti_budget::HazardBudget],
+    facts: &ImageFacts,
+) -> Vec<nros_orchestration_ir::clock_offset::StampCrossing> {
+    let late = hazards
+        .iter()
+        .filter_map(|h| h.detection.as_ref())
+        .filter(|d| d.rule == "max-age-runtime")
+        .map(|d| d.topic.clone());
+    // A model whose age rows do not lower is refused by every road first.
+    let aged = nros_orchestration_ir::contract_monitors::age_rows(model)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| a.max_age_ms > 0)
+        .map(|a| a.topic);
+    let topics: Vec<String> = late.chain(aged).collect();
+    nros_orchestration_ir::clock_offset::stamp_crossings(
+        model,
+        topics.iter().map(String::as_str),
+        &facts.clocks,
+    )
 }
 
 /// What to state or change to clear a finding of this dimension. Users meet
@@ -593,6 +622,12 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
             "state the kernel's tick period, `tick_us` (on a tickless kernel or a hosted port, \
              the finest wake its park can express), in the timing profile this image selects"
         }
+        "clock-offset" => {
+            "state how the clocks of the image's networks are synchronised and the bound on \
+             their offset, `[network.<name>.clock] sync = \"gptp\"` (or `\"ntp\"`) and \
+             `offset_bound_us`, in the board network file; or have the stamp written in this \
+             image, on its epoch clock rather than simulated time"
+        }
         "monitor-check-cost" => {
             "state the contract-monitor check's cost, `monitor_check_us`, in the timing profile \
              this image selects: measure it on the board, or state it with its source"
@@ -622,7 +657,7 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         "kernel-overhead" | "rmw-backend" | "pass-facts" | "slot-rmw" | "floating-work"
         | "served-release" | "rmw-locks" | "self-suspension" | "interrupts" | "queue-depth"
         | "level-order" | "tick" | "transport-delay" | "wake-granularity"
-        | "monitor-check-cost" => Diag::RtPremiseUnstated,
+        | "monitor-check-cost" | "clock-offset" => Diag::RtPremiseUnstated,
         "execution-time-evidence" => Diag::RtEvidenceWeak,
         "execution-time-headroom" => Diag::RtHeadroomTight,
         _ => return None,

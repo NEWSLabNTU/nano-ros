@@ -159,11 +159,31 @@ network other than the built-in `qemu`:
 | `vlan` | `[<if>]` | Optional. An 802.1Q VLAN id, 1-4094, the interface's traffic is tagged with. Taken only where the board's interface states `vlan = true` (`s32z270-rtu0-zephyr`) |
 | `subnet`, `gateway` | `[network.<name>]` | The network's addressing. An interface never states them |
 | `dhcp` | `[network.<name>]` | The network leases addresses |
+| `sync`, `offset_bound_us` | `[network.<name>.clock]` | Optional. How the devices' clocks on the network are synchronised (`"gptp"`, `"ntp"` or `"none"`) and the bound on the offset between any two of them, in µs |
 
 The built-in `qemu` network is QEMU user-mode networking, `10.0.2.0/24`, with
 gateway and router host `10.0.2.2`. An interface on `qemu` with no address
 takes `10.0.2.15`. The resolved answer is written to
 `build/nros/net/<image>.toml`.
+
+The clock bound matters wherever a time stamp written on one device is judged on
+another: a contract monitor that measures a message's age (`max_age_ms`) reads
+the image's own clock against the stamp. A stamp counts as the image's own only
+when every node upstream of the topic runs in the image, on its real-time clock
+rather than simulated time. Otherwise the realized timing analysis charges the
+largest `offset_bound_us` among the image's networks. A network with no
+`[network.<name>.clock]`, `sync = "none"`, or a method with no bound leaves the
+offset unknown. A safety image then stops with `NROS-0027` (`clock-offset`) until
+it is stated:
+
+```toml
+[network.ctrl]
+subnet = "192.168.50.0/24"
+
+[network.ctrl.clock]
+sync = "gptp"
+offset_bound_us = 1
+```
 
 Refused, naming the image: an address outside its subnet or equal to the
 gateway; a network no file defines; two images with one static address or MAC
