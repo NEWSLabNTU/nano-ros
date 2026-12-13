@@ -112,6 +112,17 @@ impl ImageBuild {
     }
 }
 
+/// `[image.<id>.startup]` in `system.toml`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageStartup {
+    /// The longest time, µs, the image's managed (lifecycle) nodes take to
+    /// reach the active state after boot: the transitions' callbacks and the
+    /// requests that drive them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle_activation_us: Option<u64>,
+}
+
 /// `deny_unknown_fields` for upstream's stated reason: a mistyped key must be
 /// an error rather than a silent drop. A silently ignored `board` key is a
 /// build for the wrong target that reports success.
@@ -251,6 +262,11 @@ pub struct ImageBlock {
     /// read by the QEMU launchers and the test harness, never by the build.
     #[serde(default, skip_serializing_if = "is_default_run")]
     pub run: nros_orchestration_ir::system_net::ImageRun,
+    // RFC-0150 S7.R11; #6309.
+    /// `[image.<id>.startup]`: what the image states about its start-up that
+    /// no backend or board can, read by the start-up horizon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup: Option<ImageStartup>,
     /// `[image.<id>.test]` -- what this image's console must show for it to
     /// pass as a test, checked by
     /// [`nros_orchestration_ir::image_test::ImageTest::validate`]. The image
@@ -664,6 +680,7 @@ impl ImageBlock {
             net: self.net.clone(),
             networks: self.networks.clone(),
             run: self.run.over(&base.run),
+            startup: self.startup.clone().or_else(|| base.startup.clone()),
             // RFC-0146 D1 -- never inherited: an expectation is about THIS
             // image's program (`[image_defaults.test]` is refused).
             test: self.test.clone(),

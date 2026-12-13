@@ -469,6 +469,19 @@ fn validate_describes(d: &Describes) -> Result<(), String> {
     Ok(())
 }
 
+/// `[rmw.realtime.startup]`. Each absent bound is unknown, never zero.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartupRow {
+    /// From boot to an open session, µs: transport links up, the session
+    /// established (with its router or agent, where it has one).
+    #[serde(default)]
+    pub session_us: Option<u64>,
+    /// From an open session to the image's peers discovered, µs.
+    #[serde(default)]
+    pub discovery_us: Option<u64>,
+}
+
 /// `[rmw.realtime]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -491,6 +504,11 @@ pub struct RealtimeProfile {
     /// `<policy key>` -> `<link class>` -> row.
     #[serde(default)]
     pub lowering: BTreeMap<String, BTreeMap<String, LoweringRow>>,
+    // RFC-0150 S7.R11, #6309.
+    /// `[rmw.realtime.startup]`: how long the backend takes to be up after
+    /// boot. Read by the start-up horizon.
+    #[serde(default)]
+    pub startup: Option<StartupRow>,
     /// Claim id (relative: `tx/0.server.cost`, `lowering/<policy>/<class>`)
     /// -> the level the author claims. Every key must name a claim of this
     /// profile ([`realtime_claims`]), so a reorder that orphans a level is a
@@ -1886,5 +1904,34 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
         assert_eq!(l.bus.as_deref(), Some("can"));
         assert!(l.max_consecutive_loss.is_none());
         assert!(l.overhead.as_ref().is_some_and(|o| o.min.is_some()));
+    }
+
+    /// #6309 -- `[rmw.realtime.startup]` states the session set-up and
+    /// discovery bounds; each absent one stays unknown, and a key the table
+    /// does not know is refused rather than read as unstated.
+    #[test]
+    fn the_startup_table_states_session_and_discovery() {
+        let base = "[rmw.realtime]\nstatus = \"unprofiled\"\n";
+        let p = parse_rmw_realtime(
+            &format!("{base}[rmw.realtime.startup]\nsession_us = 200000\n"),
+            "x",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            p.startup,
+            Some(StartupRow {
+                session_us: Some(200_000),
+                discovery_us: None,
+            })
+        );
+        assert_eq!(
+            parse_rmw_realtime(base, "x").unwrap().unwrap().startup,
+            None
+        );
+        assert!(
+            parse_rmw_realtime(&format!("{base}[rmw.realtime.startup]\nsession = 1\n"), "x")
+                .is_err()
+        );
     }
 }

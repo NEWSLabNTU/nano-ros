@@ -64,6 +64,7 @@ pub mod executor_sizing;
 /// A hazard's FTTI checked against what the image runs.
 pub mod ftti_budget;
 pub mod ftti_realized;
+pub mod horizons;
 // phase-445 W3 (RFC-0098 D3/D5/D8) — the ONE reader of what a single-package
 // leaf deploys to (`<leaf>/system.toml`, with the retiring manifest keys as a
 // deletable fallback), shared by the proc-macro and the CLI.

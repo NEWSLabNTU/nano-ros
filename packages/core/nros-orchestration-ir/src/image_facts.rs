@@ -41,6 +41,11 @@ pub struct ImageFacts {
     /// `system.toml`): the kernel's tick and overheads, which the analysis
     /// charges ([`crate::timing_profile::TimingProfile::overheads`]).
     pub timing: Option<crate::timing_profile::TimingProfile>,
+    // RFC-0150 S7.R11; #6309.
+    /// What the image states about its start-up: the RMW's session set-up
+    /// and discovery, and its managed nodes' activation. Each unstated part
+    /// is `None`.
+    pub startup: crate::horizons::StartupFacts,
 }
 
 /// The table key for facts that answer when no image claims the adapter.
@@ -89,6 +94,13 @@ impl ImageFactsFile {
                 };
                 render_table(&mut out, &table, p);
             }
+            if f.startup != crate::horizons::StartupFacts::default() {
+                let table = match image {
+                    Some(id) => format!("image.{}.startup", toml_key(id)),
+                    None => format!("{SYSTEM}.startup"),
+                };
+                render_table(&mut out, &table, &f.startup);
+            }
         }
         out
     }
@@ -122,9 +134,19 @@ impl ImageFactsFile {
                     )
                 })?),
             };
+            let startup = match t.get("startup") {
+                None => crate::horizons::StartupFacts::default(),
+                Some(v) => v.clone().try_into().map_err(|e| {
+                    format!(
+                        "{}: `{at}.startup` is not a start-up table: {e}",
+                        origin.display()
+                    )
+                })?,
+            };
             Ok(ImageFacts {
                 arrival_waits_a_pass,
                 timing,
+                startup,
             })
         };
         let mut images = BTreeMap::new();
@@ -195,6 +217,7 @@ mod tests {
         ImageFacts {
             arrival_waits_a_pass: v,
             timing: None,
+            startup: Default::default(),
         }
     }
 
@@ -243,6 +266,11 @@ mod tests {
                     )
                     .unwrap(),
                 ),
+                startup: crate::horizons::StartupFacts {
+                    session_us: Some(200_000),
+                    discovery_us: None,
+                    lifecycle_activation_us: Some(10_000),
+                },
             },
         );
         f.images.insert(
@@ -250,6 +278,7 @@ mod tests {
             ImageFacts {
                 arrival_waits_a_pass: Some(true),
                 timing: Some(toml::from_str("board = \"b\"\nsource = \"stated\"\n").unwrap()),
+                startup: Default::default(),
             },
         );
         let text = f.render();
