@@ -366,7 +366,14 @@ DECIDED for it the same day — option "A". This text states the decided form.)
   language of the package's ENTRY: `Cargo.toml` is Rust; a `CMakeLists.txt`
   package's entry is the TYPED Zephyr carrier, C++ whatever its components are
   written in — every C/C++ leaf and workspace image resolves to `CPP_API`
-  today, the C ones by stating `C_API` and then `CPP_API` in one choice), the
+  today, the C ones by stating `C_API` and then `CPP_API` in one choice;
+  `NROS_IMAGE_LANGUAGE`, when stated, wins). The entry is the application
+  being configured, not the package that holds `system.toml`: in the sibling
+  form (an application that names another package's image with
+  `NROS_IMAGE_SYSTEM_DIR`) the hook passes the application's own directory as
+  `--entry-dir` whenever the system dir has a build file of its own, so a C or
+  C++ application beside a Rust package is not rendered the Rust API (#6563).
+  The fragment also states the
   deploy endpoint from the image's `locator` (`CONFIG_NROS_ZENOH_LOCATOR`, or
   `CONFIG_NROS_XRCE_AGENT_{ADDR,PORT}` for XRCE), and every `[image.<id>] env`
   row whose Kconfig symbol exists — the symbol named by
