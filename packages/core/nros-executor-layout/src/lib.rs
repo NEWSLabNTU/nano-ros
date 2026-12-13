@@ -132,6 +132,11 @@ pub struct Offsets {
     pub nodes: usize,
     pub extra_sessions: usize,
     pub extra_session_ids: usize,
+    // #6565 -- it was inline in the `Executor` value, 168 B on thumbv7m of
+    // every frame that holds one.
+    /// The primary session's identity (rmw name, locator), one
+    /// `extra_session_id` unit.
+    pub primary_session_id: usize,
     pub node_sched_table: usize,
     pub component_slots: usize,
     pub active_groups: usize,
@@ -209,6 +214,7 @@ pub const fn offsets(counts: Counts, units: RegionUnits) -> Offsets {
     let nodes = place!(node_slots, units.node_record);
     let extra_sessions = place!(extra_slots, units.concrete_session);
     let extra_session_ids = place!(extra_slots, units.extra_session_id);
+    let primary_session_id = place!(1, units.extra_session_id);
     let node_sched_table = place!(node_slots, units.node_sched_entry);
     let component_slots = place!(node_slots, units.component_slot);
     let active_groups = place!(node_slots, units.group_name);
@@ -251,6 +257,7 @@ pub const fn offsets(counts: Counts, units: RegionUnits) -> Offsets {
         nodes,
         extra_sessions,
         extra_session_ids,
+        primary_session_id,
         node_sched_table,
         component_slots,
         active_groups,

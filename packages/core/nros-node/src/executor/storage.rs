@@ -278,6 +278,8 @@ pub(crate) struct ExecutorStorage<
     // Issue 1982 -- one per OTHER backend, at most one per node.
     extra_sessions: [MaybeUninit<ConcreteSession>; EXTRA],
     extra_session_ids: [MaybeUninit<ExtraSessionId>; EXTRA],
+    // #6565 -- the primary session's identity, out of the Executor value.
+    primary_session_id: ExtraSessionId,
     node_sched_table: [MaybeUninit<NodeSchedEntry>; NODES],
     component_slots: [MaybeUninit<ComponentSlot>; NODES],
     active_groups: [MaybeUninit<ActiveGroup>; NODES],
@@ -321,6 +323,11 @@ pub(crate) struct ExecutorSlices<'s> {
     pub(crate) nodes: CarvedVec<'s, NodeRecord>,
     pub(crate) extra_sessions: CarvedVec<'s, ConcreteSession>,
     pub(crate) extra_session_ids: CarvedVec<'s, ExtraSessionId>,
+    // #6565 -- it was inline in `Executor`, 168 B on thumbv7m that every frame
+    // holding an executor paid; the extras already kept theirs here.
+    /// The primary session's (rmw name, locator), initialised empty by
+    /// [`carve`].
+    pub(crate) primary_session_id: &'s mut ExtraSessionId,
     pub(crate) node_sched_table: CarvedVec<'s, NodeSchedEntry>,
     pub(crate) component_slots: CarvedVec<'s, ComponentSlot>,
     pub(crate) active_groups: CarvedVec<'s, ActiveGroup>,
@@ -369,6 +376,7 @@ struct FieldOffsets {
     nodes: usize,
     extra_sessions: usize,
     extra_session_ids: usize,
+    primary_session_id: usize,
     node_sched_table: usize,
     component_slots: usize,
     active_groups: usize,
@@ -538,6 +546,7 @@ const fn compute_offsets_with(sizing: ExecutorSizing, units: &RegionUnits) -> Fi
         nodes: o.nodes,
         extra_sessions: o.extra_sessions,
         extra_session_ids: o.extra_session_ids,
+        primary_session_id: o.primary_session_id,
         node_sched_table: o.node_sched_table,
         component_slots: o.component_slots,
         active_groups: o.active_groups,
@@ -1002,6 +1011,10 @@ pub(crate) unsafe fn carve<'s>(
         }
         let tags_s = region_slice(tags_p, cbs);
 
+        let primary_id_p = base.add(o.primary_session_id) as *mut ExtraSessionId;
+        primary_id_p.write((heapless::String::new(), heapless::String::new()));
+        let primary_id = &mut *primary_id_p;
+
         // phase-382 W3' — no init: the slots are `MaybeUninit` until the
         // first declaration initialises them through `ParameterTable::init_in`.
         let params_s = region_slice(
@@ -1026,6 +1039,7 @@ pub(crate) unsafe fn carve<'s>(
             nodes: carved!(o.nodes, node_slots, NodeRecord),
             extra_sessions: carved!(o.extra_sessions, extra_slots, ConcreteSession),
             extra_session_ids: carved!(o.extra_session_ids, extra_slots, ExtraSessionId),
+            primary_session_id: primary_id,
             node_sched_table: carved!(o.node_sched_table, node_slots, NodeSchedEntry),
             component_slots: carved!(o.component_slots, node_slots, ComponentSlot),
             active_groups: carved!(o.active_groups, node_slots, ActiveGroup),
@@ -1278,6 +1292,7 @@ mod tests {
         same!(nodes);
         same!(extra_sessions);
         same!(extra_session_ids);
+        same!(primary_session_id);
         same!(node_sched_table);
         same!(component_slots);
         same!(active_groups);

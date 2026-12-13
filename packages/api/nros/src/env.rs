@@ -274,7 +274,7 @@ pub fn exit(code: i32) -> ! {
 ///
 /// The return is `heapless::String` rather than `&str` because
 /// `RMW_SELECTOR_CAP` is a real bound, not a guess: it is the capacity of
-/// `Executor::primary_rmw_name`, so a longer value cannot name a registry slot
+/// the rmw name in `Executor::primary_identity`, so a longer value cannot name a registry slot
 /// and is reported as unset rather than truncated into a different backend's
 /// name.
 pub fn rmw_selector() -> Option<nros_core::heapless::String<RMW_SELECTOR_CAP>> {

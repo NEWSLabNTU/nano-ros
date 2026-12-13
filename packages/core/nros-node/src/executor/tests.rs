@@ -3129,6 +3129,33 @@ fn test_executor_spin_once_no_entries() {
     assert!(!result.any_work());
 }
 
+// #6565 -- the primary session's identity is carved from the backing, so a
+// frame holding an executor by value no longer carries its two strings.
+#[test]
+fn the_primary_sessions_identity_is_carved_from_the_backing() {
+    let mut a = executor_with_clock(MockSession::new());
+    let mut b = executor_with_clock(MockSession::new());
+    a.set_primary_identity("alpha", "tcp/10.0.0.1:7447");
+    b.set_primary_identity("beta", "udp/10.0.0.2:2018");
+    a.set_primary_identity("alpha", "tcp/10.0.0.3:7447");
+
+    assert_eq!(a.primary_identity.0.as_str(), "alpha");
+    assert_eq!(
+        a.primary_identity.1.as_str(),
+        "tcp/10.0.0.3:7447",
+        "a second identity replaces the first, never appends to it"
+    );
+    assert_eq!(b.primary_identity.0.as_str(), "beta");
+    assert_eq!(b.primary_identity.1.as_str(), "udp/10.0.0.2:2018");
+
+    let value = &a as *const Executor as usize;
+    let id = &*a.primary_identity as *const _ as usize;
+    assert!(
+        id < value || id >= value + core::mem::size_of::<Executor>(),
+        "the identity lives in the backing, outside the executor value"
+    );
+}
+
 #[test]
 fn test_arena_alignment() {
     let session = MockSession::new();
