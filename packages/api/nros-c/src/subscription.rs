@@ -721,6 +721,14 @@ pub unsafe extern "C" fn rclc_polling_subscription_init_with_qos(
             // The name as written, for a recording backend; the wire name is
             // the resolved one.
             .with_source_name(topic_str);
+        // #6589: the type's largest payload, so a size-classing backend
+        // (zenoh-pico) gives this subscription a slot that holds it; without
+        // it every sample above the small class was dropped. `0` (unbounded
+        // or unknown) states no opinion, as in the executor's registration.
+        let topic_info = match type_info_ref.serialized_size_max {
+            0 => topic_info,
+            bound => topic_info.with_rx_buffer_hint(bound),
+        };
 
         // Phase 211.H (issue 0052) — fold any plan qos_overrides for this
         // topic + subscription role into the profile before create, mirroring
