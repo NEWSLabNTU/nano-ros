@@ -60,6 +60,7 @@ pub mod derive;
 // issue 0257 — model-derived executor callback-table sizing, shared by the
 // proc-macro entry bake and the CLI's codegen-system so the two agree on the
 // count, the derivation and the over-capacity diagnostic.
+pub mod clock_offset;
 pub mod executor_sizing;
 /// A hazard's FTTI checked against what the image runs.
 pub mod ftti_budget;

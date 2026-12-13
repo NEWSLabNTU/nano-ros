@@ -753,6 +753,7 @@ fn derive_entry_sched_tasks(
     priority_plan: Option<&nros_orchestration_ir::priority_plan::PriorityPlan>,
     lints: &[(String, nros_rt_driver::Level)],
     timing: Option<&crate::orchestration::cargo_metadata_schema::TimingProfile>,
+    clocks: &nros_orchestration_ir::clock_offset::ImageClocks,
 ) -> Result<Option<EntryDerivation>> {
     if callback_groups.is_empty() {
         if plan.bringup == "system-model" {
@@ -803,8 +804,12 @@ fn derive_entry_sched_tasks(
             .unwrap_or_else(|| std::path::Path::new(".")),
     )?;
     // #6305 -- the tick, from the timing profile the caller resolved.
-    let facts =
-        crate::orchestration::image_facts::image_facts(&rmws, plan.session.rmw.as_deref(), timing);
+    let facts = crate::orchestration::image_facts::image_facts(
+        &rmws,
+        plan.session.rmw.as_deref(),
+        timing,
+        clocks.clone(),
+    );
     // RFC-0151 D6 -- the one driver; this road only renders its result.
     let compiled = nros_rt_driver::compile(
         &nros_rt_driver::Inputs {
@@ -983,7 +988,7 @@ pub fn resolve_plan_sched_in(
     target_rtos: &str,
     priority_plan: Option<&nros_orchestration_ir::priority_plan::PriorityPlan>,
 ) -> Result<()> {
-    resolve_plan_sched_recorded(plan, target_rtos, priority_plan, &[], None).map(|_| ())
+    resolve_plan_sched_recorded(plan, target_rtos, priority_plan, &[], None, &None).map(|_| ())
 }
 
 /// Issue 2732 -- the resolved sched-task table with every level's stack as the
@@ -1025,6 +1030,7 @@ pub fn resolve_plan_sched_recorded(
     priority_plan: Option<&nros_orchestration_ir::priority_plan::PriorityPlan>,
     lints: &[(String, nros_rt_driver::Level)],
     timing: Option<&crate::orchestration::cargo_metadata_schema::TimingProfile>,
+    clocks: &nros_orchestration_ir::clock_offset::ImageClocks,
 ) -> Result<Option<EntryDerivation>> {
     let has_groups = plan
         .nodes
@@ -1076,6 +1082,7 @@ pub fn resolve_plan_sched_recorded(
         priority_plan,
         lints,
         timing,
+        clocks,
     )?;
 
     // Component instance names from the launch (match [[node_overrides]].name).

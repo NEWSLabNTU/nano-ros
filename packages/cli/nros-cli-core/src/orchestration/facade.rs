@@ -413,6 +413,7 @@ pub fn write_facade_in(
         manifest: &manifest,
         deps: &deps,
         sys,
+        bringup_dir,
         crate_name: &crate_name,
         dir: &dir,
     };
@@ -526,6 +527,9 @@ struct AdapterSite<'a> {
     manifest: &'a toml::Value,
     deps: &'a RuntimeDeps,
     sys: &'a SystemToml,
+    /// The bringup `sys` was read from, whose board network files state the
+    /// image's networks.
+    bringup_dir: &'a Path,
     crate_name: &'a str,
     dir: &'a Path,
 }
@@ -577,6 +581,7 @@ impl AdapterSite<'_> {
             manifest,
             deps,
             sys,
+            bringup_dir,
             crate_name,
             dir,
         } = *self;
@@ -729,6 +734,8 @@ impl AdapterSite<'_> {
                         .as_deref(),
                 )
                 .map_err(|e| eyre::eyre!("{e}"))?,
+                // #6308 -- the networks' clock facts.
+                crate::orchestration::image_facts::image_clocks(sys, bringup_dir, image_id),
             ),
         })
     }
@@ -2163,6 +2170,7 @@ mod tests {
                     Some("linux"),
                 )
                 .unwrap(),
+                crate::orchestration::image_facts::image_clocks(&sys, &bringup, Some("linux")),
             );
             assert_eq!(system_road.arrival_waits_a_pass, expected, "{rmw}");
             // #6305, #6328 -- the profile reaches the macro road the same

@@ -48,6 +48,12 @@ pub struct NetworkDef {
     /// The network hands out DHCP leases.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dhcp: bool,
+    /// `[network.<name>.clock]`: how the clocks of the devices on this
+    /// network are synchronised, and the bound on the offset between any two
+    /// of them. Absent: nobody states it, and a time stamp that crosses the
+    /// network has an unknown offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<crate::clock_offset::ClockSync>,
 }
 
 /// `nic = "slirp"`, `{ bridge = "<host dev>" }` or `{ tap = "<host dev>" }`:
@@ -274,6 +280,7 @@ pub fn builtin(name: &str) -> Option<NetworkDef> {
         subnet: Some("10.0.2.0/24".to_string()),
         gateway: Some("10.0.2.2".to_string()),
         dhcp: false,
+        clock: None,
     })
 }
 
@@ -1113,6 +1120,7 @@ mod tests {
                 subnet: Some("192.168.50.0/24".into()),
                 gateway: Some("192.168.50.1".into()),
                 dhcp,
+                clock: None,
             },
         )]
         .into()

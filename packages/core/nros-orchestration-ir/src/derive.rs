@@ -2187,6 +2187,7 @@ mod tests {
                 &ImageFacts {
                     arrival_waits_a_pass: waits,
                     timing: None,
+                    clocks: None,
                 },
             )
         };

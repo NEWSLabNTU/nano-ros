@@ -86,22 +86,36 @@ pub struct Detection {
     pub granularity: Fact,
     /// R_mon: the check's response time, from the window's close.
     pub check: Fact,
+    /// ε: how far the clock that wrote the stamp may be from the monitor's.
+    /// An age monitor judges `now - stamp`, so a stamp from a clock behind
+    /// the monitor's makes it judge up to ε late. Only `max-age-runtime`
+    /// reads a stamp; for the other rules it does not apply. A clock ahead
+    /// makes it trip early, which costs availability, not the FTTI, so ε is
+    /// charged once.
+    pub offset: Fact,
 }
 
 impl Detection {
-    /// L + R_take + W + R_mon, µs; `None` when any term has no bound.
+    /// L + R_take + W + ε + R_mon, µs; `None` when any term has no bound.
     #[must_use]
     pub fn total_us(&self) -> Option<u64> {
-        Some(self.transport.us()? + self.take.us()? + self.window.us()? + self.check.us()?)
+        Some(
+            self.transport.us()?
+                + self.take.us()?
+                + self.window.us()?
+                + self.offset.us()?
+                + self.check.us()?,
+        )
     }
 
     /// The terms in breakdown order, each with its name.
     #[must_use]
-    pub fn terms(&self) -> [(&'static str, &Fact); 5] {
+    pub fn terms(&self) -> [(&'static str, &Fact); 6] {
         [
             ("window", &self.window),
             ("transport", &self.transport),
             ("take", &self.take),
+            ("clock offset", &self.offset),
             ("granularity", &self.granularity),
             ("check", &self.check),
         ]
@@ -234,6 +248,10 @@ pub struct Inputs<'a> {
     pub arrival_waits_a_pass: Option<bool>,
     pub overheads: &'a Overheads,
     pub n_cores: u16,
+    /// The offset each stamped topic the image judges carries
+    /// ([`crate::clock_offset::stamp_crossings`]). A topic with no row is
+    /// unstated, never one clock.
+    pub clock_offsets: &'a [crate::clock_offset::StampCrossing],
 }
 
 impl Inputs<'_> {
@@ -398,6 +416,42 @@ fn detection(d: &Detector, inp: &Inputs<'_>) -> Detection {
             },
         }
     };
+    let offset = if d.rule != "max-age-runtime" {
+        Fact::NotApplicable {
+            why: "the rule judges local take times, not a stamp".to_string(),
+        }
+    } else {
+        use crate::clock_offset::OffsetFact;
+        match inp
+            .clock_offsets
+            .iter()
+            .find(|x| x.topic == d.topic)
+            .map(|x| &x.bound)
+        {
+            Some(OffsetFact::OneClock) => Fact::known(
+                0,
+                format!(
+                    "every stamp on `{}` is written by this image's epoch clock",
+                    d.topic
+                ),
+            ),
+            Some(OffsetFact::Bounded { us, source }) => Fact::known(*us, source.clone()),
+            Some(OffsetFact::Unstated { why }) => Fact::Unstated {
+                dim: "clock-offset",
+                reason: format!(
+                    "the clock offset of stamps on `{}` is not stated: {why}",
+                    d.topic
+                ),
+            },
+            None => Fact::Unstated {
+                dim: "clock-offset",
+                reason: format!(
+                    "the clock offset of stamps on `{}` is not stated: the realized level                      carries no crossing for it",
+                    d.topic
+                ),
+            },
+        }
+    };
     Detection {
         rule: d.rule,
         topic: d.topic.clone(),
@@ -406,6 +460,7 @@ fn detection(d: &Detector, inp: &Inputs<'_>) -> Detection {
         take,
         granularity,
         check,
+        offset,
     }
 }
 
