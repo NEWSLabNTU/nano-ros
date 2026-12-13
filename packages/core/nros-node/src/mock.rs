@@ -794,6 +794,10 @@ pub struct MockSession {
     /// (`TopicInfo::runtime_created` / `ServiceInfo::runtime_created`), in
     /// order. Heap-held for the reason `created_on` is.
     pub(crate) runtime_created: RefCell<std::vec::Vec<std::string::String>>,
+    /// `(name, rx_buffer_hint)` of every subscription this session created,
+    /// in order, so a test can assert which receive buffer the backend was
+    /// told about. Heap-held for the reason `created_on` is.
+    pub(crate) rx_hints: RefCell<std::vec::Vec<(std::string::String, usize)>>,
     /// Issue 2920 -- the policies this session reports it honours. Every one
     /// by default (`None`, see `supported_qos_policies`); a test that is
     /// ABOUT a backend's mask narrows it with
@@ -870,6 +874,7 @@ impl MockSession {
             created: RefCell::new(heapless::Vec::new()),
             created_on: RefCell::new(std::vec::Vec::new()),
             runtime_created: RefCell::new(std::vec::Vec::new()),
+            rx_hints: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
         }
@@ -909,6 +914,7 @@ impl MockSession {
             created: RefCell::new(heapless::Vec::new()),
             created_on: RefCell::new(std::vec::Vec::new()),
             runtime_created: RefCell::new(std::vec::Vec::new()),
+            rx_hints: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
         }
@@ -987,6 +993,7 @@ impl MockSession {
             created: RefCell::new(heapless::Vec::new()),
             created_on: RefCell::new(std::vec::Vec::new()),
             runtime_created: RefCell::new(std::vec::Vec::new()),
+            rx_hints: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
         }
@@ -1011,6 +1018,7 @@ impl MockSession {
             created: RefCell::new(heapless::Vec::new()),
             created_on: RefCell::new(std::vec::Vec::new()),
             runtime_created: RefCell::new(std::vec::Vec::new()),
+            rx_hints: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
         }
@@ -1126,6 +1134,9 @@ impl Session for MockSession {
         self.record_created(topic.name, topic.type_hash, qos);
         self.record_node(topic.name, topic.node_name);
         self.record_creator(topic.name, topic.runtime_created);
+        self.rx_hints
+            .borrow_mut()
+            .push((topic.name.into(), topic.rx_buffer_hint));
         let sub = MockSubscriber::new_named(topic.name);
         if let Some(live) = self.endpoint_live(false) {
             sub.track_live(live);
