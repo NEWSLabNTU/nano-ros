@@ -1,0 +1,111 @@
+{
+  "dir": {
+    "budget_requests": [
+      {
+        "callback": "/mrm_comfortable_stop_operator/on_timer",
+        "request": {
+          "kind": "none"
+        }
+      },
+      {
+        "callback": "/mrm_emergency_stop_operator/on_timer",
+        "request": {
+          "kind": "none"
+        }
+      },
+      {
+        "callback": "/mrm_handler/on_timer",
+        "request": {
+          "kind": "none"
+        }
+      },
+      {
+        "callback": "/stop_mode_operator/on_timer",
+        "request": {
+          "kind": "none"
+        }
+      }
+    ],
+    "callback_ranks": [
+      {
+        "callback": "/mrm_comfortable_stop_operator/on_timer",
+        "node": "/mrm_comfortable_stop_operator",
+        "source": "path",
+        "urgency": 1
+      },
+      {
+        "callback": "/mrm_emergency_stop_operator/on_timer",
+        "node": "/mrm_emergency_stop_operator",
+        "source": "path",
+        "urgency": 0
+      },
+      {
+        "callback": "/mrm_handler/on_timer",
+        "node": "/mrm_handler",
+        "source": "path",
+        "urgency": 1
+      },
+      {
+        "callback": "/stop_mode_operator/on_timer",
+        "node": "/stop_mode_operator",
+        "source": "path",
+        "urgency": 0
+      }
+    ],
+    "levels": [
+      {
+        "cap_source": "platform",
+        "core": null,
+        "levels": [
+          {
+            "best_effort": [],
+            "index": 0,
+            "members": [
+              {
+                "node": "/mrm_emergency_stop_operator",
+                "priority": 5,
+                "rank": 0,
+                "sched_task": null
+              },
+              {
+                "node": "/stop_mode_operator",
+                "priority": 5,
+                "rank": 0,
+                "sched_task": null
+              }
+            ],
+            "priority": 5,
+            "sched_tasks": [],
+            "threshold": 0
+          },
+          {
+            "best_effort": [],
+            "index": 1,
+            "members": [
+              {
+                "node": "/mrm_comfortable_stop_operator",
+                "priority": 6,
+                "rank": 1,
+                "sched_task": null
+              },
+              {
+                "node": "/mrm_handler",
+                "priority": 6,
+                "rank": 1,
+                "sched_task": null
+              }
+            ],
+            "priority": 6,
+            "sched_tasks": [],
+            "threshold": 1
+          }
+        ],
+        "max_levels": 8,
+        "method": "per-rank"
+      }
+    ]
+  },
+  "safety": false,
+  "schema": "nros-rt-dir",
+  "version": 1
+}

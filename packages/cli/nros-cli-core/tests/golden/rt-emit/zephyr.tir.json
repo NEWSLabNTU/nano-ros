@@ -1,0 +1,184 @@
+{
+  "safety": false,
+  "schema": "nros-rt-tir",
+  "tir": {
+    "callback_records": [
+      {
+        "budget_period_us": null,
+        "budget_us": null,
+        "callback": "/mrm_comfortable_stop_operator/on_timer",
+        "deadline_stated": false,
+        "deadline_us": 100000,
+        "exec_evidence": null,
+        "exec_us": null,
+        "inherited_from": [],
+        "jitter_us": 0,
+        "kind": "timer",
+        "node": "/mrm_comfortable_stop_operator",
+        "period_us": 100000,
+        "reason": null,
+        "release": "periodic",
+        "release_rule": null,
+        "rule": "S1.R1",
+        "source": "timer_rate"
+      },
+      {
+        "budget_period_us": null,
+        "budget_us": null,
+        "callback": "/mrm_emergency_stop_operator/on_timer",
+        "deadline_stated": false,
+        "deadline_us": 33333,
+        "exec_evidence": null,
+        "exec_us": null,
+        "inherited_from": [],
+        "jitter_us": 0,
+        "kind": "timer",
+        "node": "/mrm_emergency_stop_operator",
+        "period_us": 33333,
+        "reason": null,
+        "release": "periodic",
+        "release_rule": null,
+        "rule": "S1.R1",
+        "source": "timer_rate"
+      },
+      {
+        "budget_period_us": null,
+        "budget_us": null,
+        "callback": "/mrm_handler/on_timer",
+        "deadline_stated": false,
+        "deadline_us": 100000,
+        "exec_evidence": null,
+        "exec_us": null,
+        "inherited_from": [],
+        "jitter_us": 0,
+        "kind": "timer",
+        "node": "/mrm_handler",
+        "period_us": 100000,
+        "reason": null,
+        "release": "periodic",
+        "release_rule": null,
+        "rule": "S1.R1",
+        "source": "timer_rate"
+      },
+      {
+        "budget_period_us": null,
+        "budget_us": null,
+        "callback": "/stop_mode_operator/on_timer",
+        "deadline_stated": false,
+        "deadline_us": 33333,
+        "exec_evidence": null,
+        "exec_us": null,
+        "inherited_from": [],
+        "jitter_us": 0,
+        "kind": "timer",
+        "node": "/stop_mode_operator",
+        "period_us": 33333,
+        "reason": null,
+        "release": "periodic",
+        "release_rule": null,
+        "rule": "S1.R1",
+        "source": "timer_rate"
+      }
+    ],
+    "hazards": [],
+    "m1": {
+      "callbacks": [
+        {
+          "budget_period_us": null,
+          "budget_us": null,
+          "callback": "/mrm_comfortable_stop_operator/on_timer",
+          "deadline_stated": false,
+          "deadline_us": 100000,
+          "exec_evidence": null,
+          "exec_us": null,
+          "inherited_from": [],
+          "jitter_us": 0,
+          "kind": "timer",
+          "node": "/mrm_comfortable_stop_operator",
+          "period_us": 100000,
+          "reason": null,
+          "release": "periodic",
+          "release_rule": null,
+          "rule": "S1.R1",
+          "source": "timer_rate"
+        },
+        {
+          "budget_period_us": null,
+          "budget_us": null,
+          "callback": "/mrm_emergency_stop_operator/on_timer",
+          "deadline_stated": false,
+          "deadline_us": 33333,
+          "exec_evidence": null,
+          "exec_us": null,
+          "inherited_from": [],
+          "jitter_us": 0,
+          "kind": "timer",
+          "node": "/mrm_emergency_stop_operator",
+          "period_us": 33333,
+          "reason": null,
+          "release": "periodic",
+          "release_rule": null,
+          "rule": "S1.R1",
+          "source": "timer_rate"
+        },
+        {
+          "budget_period_us": null,
+          "budget_us": null,
+          "callback": "/mrm_handler/on_timer",
+          "deadline_stated": false,
+          "deadline_us": 100000,
+          "exec_evidence": null,
+          "exec_us": null,
+          "inherited_from": [],
+          "jitter_us": 0,
+          "kind": "timer",
+          "node": "/mrm_handler",
+          "period_us": 100000,
+          "reason": null,
+          "release": "periodic",
+          "release_rule": null,
+          "rule": "S1.R1",
+          "source": "timer_rate"
+        },
+        {
+          "budget_period_us": null,
+          "budget_us": null,
+          "callback": "/stop_mode_operator/on_timer",
+          "deadline_stated": false,
+          "deadline_us": 33333,
+          "exec_evidence": null,
+          "exec_us": null,
+          "inherited_from": [],
+          "jitter_us": 0,
+          "kind": "timer",
+          "node": "/stop_mode_operator",
+          "period_us": 33333,
+          "reason": null,
+          "release": "periodic",
+          "release_rule": null,
+          "rule": "S1.R1",
+          "source": "timer_rate"
+        }
+      ],
+      "carries": [
+        [
+          "/mrm_comfortable_stop_operator/on_timer",
+          "/mrm_comfortable_stop_operator/on_timer"
+        ],
+        [
+          "/mrm_emergency_stop_operator/on_timer",
+          "/mrm_emergency_stop_operator/on_timer"
+        ],
+        [
+          "/mrm_handler/on_timer",
+          "/mrm_handler/on_timer"
+        ],
+        [
+          "/stop_mode_operator/on_timer",
+          "/stop_mode_operator/on_timer"
+        ]
+      ]
+    }
+  },
+  "version": 1
+}
