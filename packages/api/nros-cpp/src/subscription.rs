@@ -98,7 +98,13 @@ fn refused_len_for(sub: &nros::internals::RmwSubscriber, err: &TransportError) -
     nros_rmw::RefusedLen::for_error(err, sub.refused_sample_len()).0
 }
 
-/// Create a subscription on a node.
+/// Create a subscription on a node, with the default options.
+///
+/// The same as [`nros_cpp_subscription_create_with_options`] with NULL
+/// options: the backend sizes the subscription's receive buffer from the image
+/// default, so a sample larger than that may be dropped. Pass the message
+/// type's `RX_MAX_SERIALIZED_SIZE` as `rx_buffer_hint` through the options
+/// form to size it for the type.
 ///
 /// The caller provides `storage` — a pointer to a buffer of at least
 /// `size_of::<RmwSubscriber>()` bytes (exposed via `NROS_SUBSCRIBER_SIZE`).
@@ -113,6 +119,44 @@ pub unsafe extern "C" fn nros_cpp_subscription_create(
     type_name: *const c_char,
     type_hash: *const c_char,
     qos: nros_cpp_qos_t,
+    storage: *mut c_void,
+) -> nros_cpp_ret_t {
+    unsafe {
+        nros_cpp_subscription_create_with_options(
+            node,
+            topic,
+            type_name,
+            type_hash,
+            qos,
+            core::ptr::null(),
+            storage,
+        )
+    }
+}
+
+// #6589 -- the polling create took no size, so the backend gave every C++
+// polling subscription the small receive class.
+/// Create a subscription on a node, with options.
+///
+/// Of the options only `rx_buffer_hint` applies to a polling subscription: the
+/// receive-buffer size in bytes the backend should provide, normally the
+/// message type's `RX_MAX_SERIALIZED_SIZE`. `0`, or NULL options, leaves the
+/// image default, as [`nros_cpp_subscription_create`] does. The other fields
+/// belong to the callback registration and are ignored here.
+///
+/// # Safety
+/// All pointer parameters except `options` must be valid; `options` is NULL
+/// or points at a valid `nros_cpp_subscription_options_t`. `storage` must
+/// point to an appropriately-aligned buffer of at least
+/// `NROS_SUBSCRIBER_SIZE` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_cpp_subscription_create_with_options(
+    node: *const nros_cpp_node_t,
+    topic: *const c_char,
+    type_name: *const c_char,
+    type_hash: *const c_char,
+    qos: nros_cpp_qos_t,
+    options: *const nros_cpp_subscription_options_t,
     storage: *mut c_void,
 ) -> nros_cpp_ret_t {
     if node.is_null()
@@ -174,6 +218,14 @@ pub unsafe extern "C" fn nros_cpp_subscription_create(
     let topic_info = match node_name_str {
         Some(name) if !name.is_empty() => topic_info.with_node_name(name),
         _ => topic_info,
+    };
+    // #6589 -- the receive-buffer size, when the caller states one; `0` is no
+    // opinion, as the registration paths read it.
+    let (_, _, rx_buffer_hint) = unsafe { read_subscription_options(options) };
+    let topic_info = if rx_buffer_hint > 0 {
+        topic_info.with_rx_buffer_hint(rx_buffer_hint as usize)
+    } else {
+        topic_info
     };
 
     // Phase 211.H (issue 0052) — fold any plan qos_overrides for this topic +

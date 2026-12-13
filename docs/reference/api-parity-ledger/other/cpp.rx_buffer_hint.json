@@ -1,0 +1,5 @@
+{
+  "key": "cpp:rx_buffer_hint",
+  "verdict": "extension",
+  "why": "#6589. The receive-buffer size a polling subscription asks the backend for when it is created (`nros_cpp_subscription_create_with_options`' `rx_buffer_hint`). A hint, not a stack array bound, so it has an answer for every shape: the derived RX bound, the legacy estimate the registrations pass, and 0 (the backend's image default) for an unbounded type, where `rx_buffer_capacity` and `rx_size_bound` poison. rclcpp sizes nothing at creation; the backend's receive ring here is size-classed, and without the hint a larger sample is dropped before any take."
+}

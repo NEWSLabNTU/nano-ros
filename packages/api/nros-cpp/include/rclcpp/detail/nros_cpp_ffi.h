@@ -4654,7 +4654,13 @@ nros_cpp_ret_t nros_cpp_service_client_get_actual_qos(const void *storage,
                                                       struct nros_cpp_qos_t *out_response);
 
 /**
- * Create a subscription on a node.
+ * Create a subscription on a node, with the default options.
+ *
+ * The same as [`nros_cpp_subscription_create_with_options`] with NULL
+ * options: the backend sizes the subscription's receive buffer from the image
+ * default, so a sample larger than that may be dropped. Pass the message
+ * type's `RX_MAX_SERIALIZED_SIZE` as `rx_buffer_hint` through the options
+ * form to size it for the type.
  *
  * The caller provides `storage` — a pointer to a buffer of at least
  * `size_of::<RmwSubscriber>()` bytes (exposed via `NROS_SUBSCRIBER_SIZE`).
@@ -4669,6 +4675,29 @@ nros_cpp_ret_t nros_cpp_subscription_create(const struct nros_cpp_node_t *node,
                                             const char *type_hash,
                                             struct nros_cpp_qos_t qos,
                                             void *storage);
+
+/**
+ * Create a subscription on a node, with options.
+ *
+ * Of the options only `rx_buffer_hint` applies to a polling subscription: the
+ * receive-buffer size in bytes the backend should provide, normally the
+ * message type's `RX_MAX_SERIALIZED_SIZE`. `0`, or NULL options, leaves the
+ * image default, as [`nros_cpp_subscription_create`] does. The other fields
+ * belong to the callback registration and are ignored here.
+ *
+ * # Safety
+ * All pointer parameters except `options` must be valid; `options` is NULL
+ * or points at a valid `nros_cpp_subscription_options_t`. `storage` must
+ * point to an appropriately-aligned buffer of at least
+ * `NROS_SUBSCRIBER_SIZE` bytes.
+ */
+nros_cpp_ret_t nros_cpp_subscription_create_with_options(const struct nros_cpp_node_t *node,
+                                                         const char *topic,
+                                                         const char *type_name,
+                                                         const char *type_hash,
+                                                         struct nros_cpp_qos_t qos,
+                                                         const struct nros_cpp_subscription_options_t *options,
+                                                         void *storage);
 
 /**
  * A zero-initialised [`nros_cpp_subscription_options_t`] — every field

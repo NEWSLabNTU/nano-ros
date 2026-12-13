@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 2
+reason = "#6589: the new FFI entry nros_cpp_subscription_create_with_options is one unsafe extern; the old nros_cpp_subscription_create now forwards to it in one unsafe block, and the new entry reads its NULLable options pointer through the shared read_subscription_options in another."
+
+[[change]]
+crate = "nros-cpp"
+kind = "extern"
+from = 471
+delta = 1
+reason = "#6589: the new FFI entry nros_cpp_subscription_create_with_options is one unsafe extern; the old nros_cpp_subscription_create now forwards to it in one unsafe block, and the new entry reads its NULLable options pointer through the shared read_subscription_options in another."

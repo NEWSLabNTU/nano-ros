@@ -96,6 +96,10 @@ bool nros_stub_rmw_invoke_wake(void);
  *  a node computed rather than the source spelling it passed in (issue 1384). */
 const char* nros_stub_rmw_last_entity_name(void);
 
+/** #6589 — the `rx_buffer_hint` the last subscription was created with
+ *  (`0` = none stated), or `UINT32_MAX` before any subscription. */
+uint32_t nros_stub_rmw_last_subscription_rx_hint(void);
+
 /** phase-515 P4 — the type name the last publisher / subscription was created
  *  with ("" if none), and through `type_hash` its hash. */
 const char* nros_stub_rmw_last_entity_type(const char** type_hash);

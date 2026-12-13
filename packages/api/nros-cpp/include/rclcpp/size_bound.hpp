@@ -164,6 +164,19 @@ template <class M> struct buffer_bounds<M, bound_shape::unbounded> {
     static constexpr size_t rx = strict_bounds<M>::rx;
 };
 
+/// HINT: the receive-buffer size an entity tells the backend when it is
+/// created. Unlike a stack buffer it is an opinion, not an array bound, so it
+/// has an answer for every shape: the derived bound, the legacy estimate the
+/// registrations already pass, and for a type with no bound `0`, "no
+/// opinion", which leaves the backend's image default (what such an entity
+/// got before it passed any hint). It never instantiates the poison.
+template <class M, bound_shape = shape_of<M>()> struct hint_bounds {
+    static constexpr size_t rx = buffer_bounds<M>::rx;
+};
+template <class M> struct hint_bounds<M, bound_shape::unbounded> {
+    static constexpr size_t rx = 0;
+};
+
 } // namespace detail
 
 /// Does `M` state a DERIVED serialized-size bound?
@@ -212,6 +225,16 @@ template <class M> struct tx_buffer_capacity {
 /// mirroring how `bind_subscription_sized` relates to `bind_subscription`.
 template <class M> struct rx_buffer_capacity {
     static constexpr size_t value = detail::buffer_bounds<M>::rx;
+};
+
+/// The receive-buffer size a polling subscription for `M` asks the backend
+/// for when it is created (`rx_buffer_hint`). `RX_MAX_SERIALIZED_SIZE` where `M`
+/// states a bound, the legacy estimate for a type with no derivation, and `0`
+/// for a type the derivation found unbounded: the backend's image default,
+/// so creating such a subscription keeps compiling, and its samples are read
+/// with the `_sized` takes.
+template <class M> struct rx_buffer_hint {
+    static constexpr size_t value = detail::hint_bounds<M>::rx;
 };
 
 /// The bound a genuinely TYPE-ERASED registration passes.
