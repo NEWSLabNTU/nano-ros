@@ -582,6 +582,8 @@ dependencies = [
  "nros-diagnostic-codes",
  "nros-orchestration-ir",
  "nros-rt-passes",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

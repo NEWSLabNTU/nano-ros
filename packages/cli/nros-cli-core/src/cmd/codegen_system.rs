@@ -166,6 +166,23 @@ pub struct Args {
     // Issue 1508; the priority pool is RFC-0079 section 4.1.
     #[arg(long, value_name = "PATH")]
     pub dotconfig: Option<PathBuf>,
+
+    /// Write these levels of the real-time compiler, each as text and as
+    /// versioned JSON: a comma-separated list of `tir`, `dir`, `rir` and
+    /// `report`. They are written even when a finding stops the bake.
+    // RFC-0151 D7.
+    #[arg(long, value_name = "LIST")]
+    pub emit: Option<String>,
+
+    /// Where `--emit` writes. Defaults to `nros/rt/` in the output directory.
+    #[arg(long, value_name = "DIR", requires = "emit")]
+    pub emit_dir: Option<PathBuf>,
+
+    /// Check each level of the real-time compiler for consistency in a
+    /// release build too. A debug build always checks.
+    // RFC-0151 D2.
+    #[arg(long)]
+    pub validate_levels: bool,
 }
 
 /// `--for-entry`'s value → the entry's (directory, package name).
@@ -422,6 +439,26 @@ pub fn run(args: Args) -> Result<()> {
         .out
         .unwrap_or_else(|| workspace.join("build").join(&bringup.name));
     let bake_dir = out_dir.join("nros-system");
+    // RFC-0151 D7 -- the levels, named after the image this bake is.
+    let rt = crate::codegen::entry::RtRequest {
+        options: nros_rt_driver::Options {
+            validate_levels: args.validate_levels,
+            ..Default::default()
+        },
+        emit: match &args.emit {
+            Some(list) => Some(nros_rt_driver::EmitTo {
+                dir: args
+                    .emit_dir
+                    .clone()
+                    .unwrap_or_else(|| out_dir.join("nros").join("rt")),
+                image: target.clone().unwrap_or_else(|| bringup.name.clone()),
+                what: nros_rt_driver::Emit::parse_list(list)
+                    .map_err(|e| eyre::eyre!("--emit: {e}"))?,
+            }),
+            None => None,
+        },
+        emitted: Default::default(),
+    };
 
     let component_kinds = classify_components(&cfg, &bringup.system.components);
 
@@ -764,6 +801,7 @@ pub fn run(args: Args) -> Result<()> {
                 &callback_groups,
                 image_plan.as_ref(),
                 &facts,
+                &rt,
             )?;
             // Issue 0259 — the realizer's verdicts belong in the artifact, not
             // only in this bake's scrollback.
@@ -923,6 +961,13 @@ pub fn run(args: Args) -> Result<()> {
         &model_mode_switch,
         model_transports,
     )?;
+
+    if rt.emit.is_some() && !rt.emitted.get() {
+        eprintln!(
+            "codegen-system: --emit wrote nothing: this bake derives no schedule from \
+             contracts, so the real-time compiler did not run"
+        );
+    }
 
     if let Some(mode) = args.ahead_of_vendor {
         emit_ahead_of_vendor(&out_dir, bringup, mode)?;
@@ -2220,6 +2265,9 @@ execution:
             exec: None,
             rmw: None,
             dotconfig: None,
+            emit: None,
+            emit_dir: None,
+            validate_levels: false,
             model: None,
             for_entry: None,
             nano_ros_path: None,
@@ -2264,6 +2312,9 @@ execution:
             exec: None,
             rmw: None,
             dotconfig: None,
+            emit: None,
+            emit_dir: None,
+            validate_levels: false,
             model: None,
             for_entry: None,
             nano_ros_path: None,
@@ -2405,6 +2456,9 @@ execution:
                 exec: None,
                 rmw: Some("zenoh".into()),
                 dotconfig: None,
+                emit: None,
+                emit_dir: None,
+                validate_levels: false,
                 model: None,
             })
             .map(|()| fs::read_to_string(out.join("nros-system/nros-plan.json")).unwrap())
@@ -2595,6 +2649,9 @@ execution:
                 exec: None,
                 rmw: Some("zenoh".into()),
                 dotconfig: None,
+                emit: None,
+                emit_dir: None,
+                validate_levels: false,
                 model: None,
             })
         };
@@ -2754,6 +2811,9 @@ contracts:
             exec: None,
             rmw: None,
             dotconfig: None,
+            emit: None,
+            emit_dir: None,
+            validate_levels: false,
             model: None,
             for_entry: None,
             nano_ros_path: None,
@@ -3122,6 +3182,9 @@ structure:
             exec: None,
             rmw: None,
             dotconfig: None,
+            emit: None,
+            emit_dir: None,
+            validate_levels: false,
             model: None,
             for_entry: None,
             nano_ros_path: None,
@@ -3186,6 +3249,9 @@ structure:
             exec: None,
             rmw: None,
             dotconfig: None,
+            emit: None,
+            emit_dir: None,
+            validate_levels: false,
             model: None,
             for_entry: None,
             nano_ros_path: None,
@@ -3224,6 +3290,9 @@ structure:
             exec: None,
             rmw: None,
             dotconfig: None,
+            emit: None,
+            emit_dir: None,
+            validate_levels: false,
             model: None,
             for_entry: None,
             nano_ros_path: None,
@@ -3267,6 +3336,9 @@ structure:
             exec: None,
             rmw: None,
             dotconfig: None,
+            emit: None,
+            emit_dir: None,
+            validate_levels: false,
             model: None,
             for_entry: None,
             nano_ros_path: None,
@@ -3353,6 +3425,9 @@ structure:
             exec: None,
             rmw: None,
             dotconfig: None,
+            emit: None,
+            emit_dir: None,
+            validate_levels: false,
             model: None,
             for_entry: None,
             nano_ros_path: None,
@@ -3455,6 +3530,9 @@ path = "src/lib.rs"
             exec: None,
             rmw: None,
             dotconfig: None,
+            emit: None,
+            emit_dir: None,
+            validate_levels: false,
             model: None,
             for_entry: None,
             nano_ros_path: None,
@@ -3531,6 +3609,9 @@ path = "src/lib.rs"
             exec: None,
             rmw: None,
             dotconfig: None,
+            emit: None,
+            emit_dir: None,
+            validate_levels: false,
             model: None,
             for_entry: None,
             nano_ros_path: None,
@@ -3565,6 +3646,9 @@ path = "src/lib.rs"
             exec: None,
             rmw: None,
             dotconfig: None,
+            emit: None,
+            emit_dir: None,
+            validate_levels: false,
             model: None,
             for_entry: None,
             nano_ros_path: None,
