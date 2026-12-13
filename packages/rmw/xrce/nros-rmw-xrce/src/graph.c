@@ -147,8 +147,7 @@ bool xrce_graph_on_request(xrce_session_state_t* st, uxrObjectId object_id,
 static void graph_delete(xrce_session_state_t* st, uxrObjectId oid) {
     uint16_t req = uxr_buffer_delete_entity(&st->session, st->output_reliable, oid);
     uint8_t status = 0;
-    (void)uxr_run_session_until_all_status(&st->session, XRCE_ENTITY_CREATION_TIMEOUT_MS, &req,
-                                           &status, 1);
+    (void)xrce_confirm_entities(st, "graph probe: delete", &req, &status, 1);
 }
 
 /* Learn the participant's GUID prefix and where the Agent's endpoint counter
@@ -169,14 +168,14 @@ static bool graph_probe(xrce_session_state_t* st) {
         XRCE_GRAPH_PROBE_TYPE, XRCE_GRAPH_PROBE_TYPE, XRCE_GRAPH_PROBE_REQ_TOPIC,
         XRCE_GRAPH_PROBE_REP_TOPIC, qos, UXR_REPLACE);
     uint8_t status = 0;
-    if (xrce_confirm_entities(st, &req, &status, 1) != NROS_RMW_RET_OK) {
+    if (xrce_confirm_entities(st, "graph probe: replier", &req, &status, 1) != NROS_RMW_RET_OK) {
         return false;
     }
     req = uxr_buffer_create_requester_bin(
         &st->session, st->output_reliable, rq, st->participant_oid, XRCE_GRAPH_PROBE_SERVICE,
         XRCE_GRAPH_PROBE_TYPE, XRCE_GRAPH_PROBE_TYPE, XRCE_GRAPH_PROBE_REQ_TOPIC,
         XRCE_GRAPH_PROBE_REP_TOPIC, qos, UXR_REPLACE);
-    if (xrce_confirm_entities(st, &req, &status, 1) != NROS_RMW_RET_OK) {
+    if (xrce_confirm_entities(st, "graph probe: requester", &req, &status, 1) != NROS_RMW_RET_OK) {
         graph_delete(st, rp);
         return false;
     }
@@ -262,7 +261,8 @@ void xrce_graph_open(xrce_session_state_t* st) {
     reqs[2] = uxr_buffer_create_datawriter_bin(&st->session, st->output_reliable, dw_oid, pub_oid,
                                                topic_oid, qos, UXR_REPLACE);
     uint8_t statuses[3] = {0, 0, 0};
-    bool ok = xrce_confirm_entities(st, reqs, statuses, 3) == NROS_RMW_RET_OK;
+    bool ok = xrce_confirm_entities(st, "ros_discovery_info writer", reqs, statuses, 3) ==
+              NROS_RMW_RET_OK;
     /* The graph writer is an endpoint like any other: it took a key, and is
      * listed under no node, exactly as rmw_fastrtps lists its own. */
     uint32_t unused_key = 0;
@@ -832,7 +832,8 @@ static rmw_ret_t graph_ensure_reader(xrce_session_state_t* st) {
     reqs[2] = uxr_buffer_create_datareader_bin(&st->session, st->output_reliable, dr_oid, sub_oid,
                                                topic_oid, qos, UXR_REPLACE);
     uint8_t statuses[3] = {0, 0, 0};
-    bool ok = xrce_confirm_entities(st, reqs, statuses, 3) == NROS_RMW_RET_OK;
+    bool ok = xrce_confirm_entities(st, "ros_discovery_info reader", reqs, statuses, 3) ==
+              NROS_RMW_RET_OK;
     uint32_t unused_key = 0;
     (void)xrce_graph_claim(st, 1, ok, &unused_key);
     if (!ok) {

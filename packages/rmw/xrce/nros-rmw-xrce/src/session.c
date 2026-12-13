@@ -159,19 +159,35 @@ static void xrce_status_callback(uxrSession* session, uxrObjectId object_id, uin
     xrce_graph_on_status((xrce_session_state_t*)args, request_id, status);
 }
 
-rmw_ret_t xrce_confirm_entities(xrce_session_state_t* st, const uint16_t* requests,
-                                uint8_t* statuses, size_t count) {
+static bool xrce_status_ok(uint8_t status) {
+    return status == UXR_STATUS_OK || status == UXR_STATUS_OK_MATCHED;
+}
+
+/* GitHub #6195 -- every entity create (and the graph probe's delete) waits
+ * here, so every one of them says WHICH failure it was. Before this only the
+ * participant create did (issue 1932): a publisher whose answer was late and
+ * one the Agent refused both read "refused by the RMW backend" upstream. */
+rmw_ret_t xrce_confirm_entities(xrce_session_state_t* st, const char* what,
+                                const uint16_t* requests, uint8_t* statuses, size_t count) {
+    if (what == NULL) {
+        what = "entity";
+    }
     bool ok = uxr_run_session_until_all_status(&st->session, XRCE_ENTITY_CREATION_TIMEOUT_MS,
                                                requests, statuses, count);
-    if (!ok) {
-        return NROS_RMW_RET_ERROR;
+    if (ok) {
+        return NROS_RMW_RET_OK;
     }
     for (size_t i = 0; i < count; ++i) {
-        if (statuses[i] != UXR_STATUS_OK && statuses[i] != UXR_STATUS_OK_MATCHED) {
+        if (requests[i] != UXR_INVALID_REQUEST_ID && statuses[i] != UXR_STATUS_NONE &&
+            !xrce_status_ok(statuses[i])) {
+            xrce_log_error("XRCE %s: refused by the Agent (request %u of %u, status %u)", what,
+                           (unsigned)(i + 1), (unsigned)count, (unsigned)statuses[i]);
             return NROS_RMW_RET_ERROR;
         }
     }
-    return NROS_RMW_RET_OK;
+    xrce_log_error("XRCE %s: no answer from the Agent within %d ms", what,
+                   (int)XRCE_ENTITY_CREATION_TIMEOUT_MS);
+    return NROS_RMW_RET_ERROR;
 }
 
 /* Naming helpers — pure-C ports of `naming.rs`. */
@@ -1127,19 +1143,15 @@ rmw_ret_t xrce_session_create(const char* locator, uint8_t mode, uint32_t domain
         uxr_buffer_create_participant_bin(&st->session, st->output_reliable, st->participant_oid,
                                           (uint16_t)domain_id, name_buf, UXR_REPLACE);
 
-    uint8_t status = 0;
     uint16_t requests[1] = {req};
     uint8_t statuses[1] = {0};
-    rmw_ret_t cret = xrce_confirm_entities(st, requests, statuses, 1);
-    (void)status;
+    /* Issue 1932, GitHub #6195 -- the helper logs "no answer" apart from a
+     * refusal, for this participant as for every other entity. */
+    char what[XRCE_PARTICIPANT_NAME_BUF_SIZE + 48];
+    (void)snprintf(what, sizeof(what), "session open: participant '%s' on domain %u", name_buf,
+                   (unsigned)domain_id);
+    rmw_ret_t cret = xrce_confirm_entities(st, what, requests, statuses, 1);
     if (cret != NROS_RMW_RET_OK) {
-        /* Issue 1932 — status 0 (UXR_STATUS_NONE) is a timeout: the Agent
-         * answered the session but not the participant within the budget. */
-        xrce_log_error("XRCE session open: participant create on domain %u got status %u "
-                       "within %d ms (%s)",
-                       (unsigned)domain_id, (unsigned)statuses[0],
-                       (int)XRCE_ENTITY_CREATION_TIMEOUT_MS,
-                       statuses[0] == UXR_STATUS_NONE ? "no answer" : "refused by the Agent");
         (void)uxr_delete_session(&st->session);
         uxr_close_custom_transport(&st->custom);
         xrce_session_free(st);
