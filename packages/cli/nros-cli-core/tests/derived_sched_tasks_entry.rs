@@ -402,6 +402,7 @@ fn a_one_sched_task_entry_seeds_each_nodes_rank() {
         &[],
         None,
         &Default::default(),
+        None,
     )
     .expect("resolve")
     .expect("the unplaced sched task is allocated, so the entry derived");

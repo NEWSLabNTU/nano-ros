@@ -270,11 +270,15 @@ pub fn resolve_rmw_in(scan: &ScanResult, declared: &str) -> Result<ResolvedRmwIn
     let text = std::fs::read_to_string(&descriptor_path)
         .map_err(|e| fail(format!("read {}: {e}", descriptor_path.display())))?;
     let origin = descriptor_path.display().to_string();
-    let d = parse_rmw_descriptor(&text, &origin).map_err(fail)?;
+    let mut d = parse_rmw_descriptor(&text, &origin).map_err(fail)?;
     // phase-601 W11: a malformed `[rmw.realtime]` profile stops selection here,
     // where every backend (in-tree or not) is read, rather than surfacing
     // later as a conformance check that cannot read its input.
-    crate::transport_profile::parse_rmw_realtime(&text, &origin).map_err(fail)?;
+    let realtime = crate::transport_profile::parse_rmw_realtime(&text, &origin).map_err(fail)?;
+    // #6309 -- the start-up bounds the horizon reads.
+    d.startup_us = realtime
+        .and_then(|p| p.startup)
+        .map_or((None, None), |s| (s.session_us, s.discovery_us));
 
     // The same convention half `build.rs` applies to an in-tree descriptor, and
     // the same refusal of a restatement that disagrees (RFC-0087 D4).
@@ -487,6 +491,13 @@ impl ResolvedRmwIn {
             .iter()
             .find(|(k, _)| k == capability)
             .map(|(_, v)| v.as_str())
+    }
+
+    /// The backend's start-up bounds (`[rmw.realtime.startup]`), µs: session
+    /// set-up and discovery, each `None` when it states none.
+    #[must_use]
+    pub fn startup_us(&self) -> (Option<u64>, Option<u64>) {
+        self.descriptor.startup_us
     }
 
     /// What the descriptor states for `fact` (`[rmw.facts]`, issue 2174):

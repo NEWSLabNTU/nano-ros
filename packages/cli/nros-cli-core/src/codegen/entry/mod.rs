@@ -746,6 +746,9 @@ pub fn board_to_rtos(board: &str) -> Result<&'static str, nros_entry_lower::Unkn
 /// a sched task the model does not declare reaches the derivation as rule 4 (see
 /// `placement_is_unauthored`), exactly as it did when this map bound every
 /// such group to [`DEFAULT_SCHED_TASK`].
+// The last three arguments are the image's facts (timing, clocks, start-up),
+// each from its own road.
+#[allow(clippy::too_many_arguments)]
 fn derive_entry_sched_tasks(
     plan: &mut Plan,
     target_rtos: &str,
@@ -754,6 +757,7 @@ fn derive_entry_sched_tasks(
     lints: &[(String, nros_rt_driver::Level)],
     timing: Option<&crate::orchestration::cargo_metadata_schema::TimingProfile>,
     clocks: &nros_orchestration_ir::clock_offset::ClockFacts,
+    lifecycle_activation_us: Option<u64>,
 ) -> Result<Option<EntryDerivation>> {
     if callback_groups.is_empty() {
         if plan.bringup == "system-model" {
@@ -809,6 +813,7 @@ fn derive_entry_sched_tasks(
         plan.session.rmw.as_deref(),
         timing,
         clocks.clone(),
+        lifecycle_activation_us,
     );
     // RFC-0151 D6 -- the one driver; this road only renders its result.
     let compiled = nros_rt_driver::compile(
@@ -995,6 +1000,7 @@ pub fn resolve_plan_sched_in(
         &[],
         None,
         &Default::default(),
+        None,
     )
     .map(|_| ())
 }
@@ -1039,6 +1045,7 @@ pub fn resolve_plan_sched_recorded(
     lints: &[(String, nros_rt_driver::Level)],
     timing: Option<&crate::orchestration::cargo_metadata_schema::TimingProfile>,
     clocks: &nros_orchestration_ir::clock_offset::ClockFacts,
+    lifecycle_activation_us: Option<u64>,
 ) -> Result<Option<EntryDerivation>> {
     let has_groups = plan
         .nodes
@@ -1091,6 +1098,7 @@ pub fn resolve_plan_sched_recorded(
         lints,
         timing,
         clocks,
+        lifecycle_activation_us,
     )?;
 
     // Component instance names from the launch (match [[node_overrides]].name).

@@ -756,6 +756,11 @@ pub fn run(args: Args) -> Result<()> {
                         )
                     })
                     .unwrap_or_default(),
+                // #6309 -- the image's stated lifecycle activation.
+                crate::orchestration::image_facts::lifecycle_activation_us(
+                    &bringup.system,
+                    target.as_deref(),
+                ),
             );
             let (derived, warnings) = crate::orchestration::model_ingest::derive_execution_in_plan(
                 &mut owned.system,

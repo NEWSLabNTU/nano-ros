@@ -28,10 +28,21 @@ pub fn image_facts(
     rmw: Option<&str>,
     timing: Option<&TimingProfile>,
     clocks: nros_orchestration_ir::clock_offset::ClockFacts,
+    lifecycle_activation_us: Option<u64>,
 ) -> ImageFacts {
+    // #6309 -- the backend's start-up bounds, and the image's activation.
+    let (session_us, discovery_us) = rmw
+        .filter(|r| !r.is_empty())
+        .and_then(|name| rmws.resolve(name).ok())
+        .map_or((None, None), |r| r.startup_us());
     ImageFacts {
         timing: timing.cloned(),
         clocks,
+        startup: nros_orchestration_ir::horizons::StartupFacts {
+            session_us,
+            discovery_us,
+            lifecycle_activation_us,
+        },
         ..image_facts_with(rmw, |name| {
             rmws.resolve(name).ok()?.states_fact(ARRIVAL_WAITS_A_PASS)
         })
@@ -96,6 +107,12 @@ pub fn image_clocks(
     }
 }
 
+/// #6309 -- the activation time `image` states for its managed nodes,
+/// `[image.<id>.startup] lifecycle_activation_us` over `[image_defaults]`.
+pub fn lifecycle_activation_us(sys: &SystemToml, image: Option<&str>) -> Option<u64> {
+    sys.image_for(image?)?.startup?.lifecycle_activation_us
+}
+
 /// [`image_facts`] with the fact lookup injected, for tests.
 pub fn image_facts_with(
     rmw: Option<&str>,
@@ -105,6 +122,7 @@ pub fn image_facts_with(
         arrival_waits_a_pass: rmw.filter(|r| !r.is_empty()).and_then(arrival_waits_a_pass),
         timing: None,
         clocks: Default::default(),
+        startup: Default::default(),
     }
 }
 
@@ -146,7 +164,7 @@ mod tests {
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
         let tick = |image, board| {
             timing_profile(&sys, image, board).map(|p| {
-                image_facts(&idx, Some("zenoh"), p, Default::default())
+                image_facts(&idx, Some("zenoh"), p, Default::default(), None)
                     .timing
                     .and_then(|t| t.tick_us)
             })
@@ -170,7 +188,7 @@ mod tests {
     fn the_in_tree_backends_state_the_fact() {
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
         let fact =
-            |rmw| image_facts(&idx, Some(rmw), None, Default::default()).arrival_waits_a_pass;
+            |rmw| image_facts(&idx, Some(rmw), None, Default::default(), None).arrival_waits_a_pass;
         assert_eq!(fact("xrce"), Some(true));
         assert_eq!(fact("uorb"), Some(true));
         assert_eq!(fact("zenoh"), Some(false));
@@ -222,5 +240,38 @@ mod tests {
             "unreadable files"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #6309 -- the image's activation comes from `[image.<id>.startup]`,
+    /// over `[image_defaults]`; an image that states none has none.
+    #[test]
+    fn the_lifecycle_activation_is_the_images_over_its_defaults() {
+        let sys: SystemToml = toml::from_str(
+            "[system]\nname = \"d\"\nrmw = \"zenoh\"\ndomain_id = 0\n\
+             [image_defaults.startup]\nlifecycle_activation_us = 50000\n\
+             [image.a]\nboard = \"linux\"\n\
+             [image.b]\nboard = \"linux\"\n[image.b.startup]\nlifecycle_activation_us = 9000\n",
+        )
+        .unwrap();
+        assert_eq!(lifecycle_activation_us(&sys, Some("a")), Some(50_000));
+        assert_eq!(lifecycle_activation_us(&sys, Some("b")), Some(9_000));
+        assert_eq!(lifecycle_activation_us(&sys, None), None);
+        let bare: SystemToml = toml::from_str(
+            "[system]\nname = \"d\"\nrmw = \"zenoh\"\ndomain_id = 0\n[image.a]\nboard = \"linux\"\n",
+        )
+        .unwrap();
+        assert_eq!(lifecycle_activation_us(&bare, Some("a")), None);
+        // No in-tree backend states its start-up yet, so the horizon is a gap
+        // for every image until one does.
+        let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
+        let f = image_facts(&idx, Some("zenoh"), None, Default::default(), Some(1));
+        assert_eq!(
+            (
+                f.startup.session_us,
+                f.startup.discovery_us,
+                f.startup.lifecycle_activation_us
+            ),
+            (None, None, Some(1))
+        );
     }
 }
