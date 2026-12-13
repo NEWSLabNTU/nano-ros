@@ -170,7 +170,7 @@ pub fn run(passes: &[Pass], ir: &Ir) -> Result<(Results, Vec<Finding>), OrderErr
 
 /// The compiler's passes.
 pub fn registry() -> &'static [Pass] {
-    &[OUT_OF_ANALYSIS, RTA, PREMISES, FTTI_REALIZED]
+    &[OUT_OF_ANALYSIS, RTA, PREMISES, FTTI_REALIZED, HORIZONS]
 }
 
 /// The callbacks that run once: the steady-state analysis does not cover
@@ -445,6 +445,65 @@ pub const FTTI_REALIZED: Pass = Pass {
     },
 };
 
+// RFC-0150 S7.R11 and S7.R12, #6309.
+/// When the steady-state verdicts begin: the start-up horizon, and one
+/// horizon per contract mode the image may switch into. Its result is a
+/// `Vec<`[`nros_orchestration_ir::horizons::Horizon`]`>`, start-up first,
+/// each term with its source.
+///
+/// An unstated fact is `RtPremiseUnstated` under `startup` or `mode-change`,
+/// as `premises` reports the analysis's own gaps. A callback whose verdict
+/// has no bound leaves a horizon unbounded too, and adds no finding here:
+/// `rta` already reports that verdict.
+pub const HORIZONS: Pass = Pass {
+    name: "horizons",
+    level: Level::Realized,
+    needs: &["rta"],
+    run: |ir, results, findings| {
+        use nros_orchestration_ir::{
+            ftti_realized::Fact,
+            horizons::{Horizon, mode_change, startup},
+            rta::CoreVerdicts,
+        };
+        let (Some(rir), Some(cores)) = (&ir.rir, results.get::<Vec<CoreVerdicts>>("rta")) else {
+            return Box::new(Vec::<Horizon>::new());
+        };
+        let records = &ir.tir.callback_records;
+        let sched: Vec<(String, Option<u64>)> = rir
+            .realized
+            .iter()
+            .map(|n| (n.name.clone(), n.period_us))
+            .collect();
+        let mut horizons = vec![startup(&rir.startup, &ir.tir.managed, records, cores)];
+        horizons.extend(
+            ir.tir
+                .modes
+                .iter()
+                .map(|m| mode_change(m, &sched, records, cores)),
+        );
+        for h in &horizons {
+            let what = match &h.mode {
+                None => "the start-up horizon".to_string(),
+                Some(m) => format!("the horizon of a switch into mode `{m}`"),
+            };
+            for (term, fact) in h.missing() {
+                if let Fact::Unstated { dim, reason } = fact {
+                    findings.push(Finding {
+                        diag: Diag::RtPremiseUnstated,
+                        subject: "<system>".to_string(),
+                        message: format!(
+                            "[{dim}] {what} rests on its {term} term, so the steady-state \
+                             verdicts are not shown to begin: {reason}"
+                        ),
+                        help: help_for(dim),
+                    });
+                }
+            }
+        }
+        Box::new(horizons)
+    },
+};
+
 /// One level's realized terms, µs, in breakdown order.
 fn breakdown(r: &nros_orchestration_ir::ftti_realized::RealizedFtti, row: usize) -> String {
     let us = |f: &nros_orchestration_ir::ftti_realized::Fact| {
@@ -487,8 +546,19 @@ pub fn lower(
     // `ftti_budget` refuses is refused by every road before it gets here
     // (`ftti_budget::check_model`), so an error leaves no hazard to realize.
     let hazards = nros_orchestration_ir::ftti_budget::hazard_budgets(model).unwrap_or_default();
-    let tir =
-        Tir::new(schedule.m1.clone(), schedule.callback_records.clone()).with_hazards(hazards);
+    // The modes the image may switch into, and its managed nodes, for the
+    // horizons (RFC-0150 S7.R11, S7.R12).
+    let modes = nros_orchestration_ir::mode_variants::mode_names(model);
+    let managed = model
+        .structure
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.lifecycle)
+        .map(|(fqn, _)| fqn.clone())
+        .collect();
+    let tir = Tir::new(schedule.m1.clone(), schedule.callback_records.clone())
+        .with_hazards(hazards)
+        .with_modes(modes, managed);
     let dir = Dir::new(
         schedule.levels.clone(),
         schedule.callback_ranks.clone(),
@@ -508,7 +578,8 @@ pub fn lower(
         nros_orchestration_ir::rtos_realizer::sched_caps_for(rtos).reservation,
         facts.arrival_waits_a_pass,
         overheads,
-    );
+    )
+    .with_startup(facts.startup.clone());
     let safety = !supervised_nodes(model).is_empty();
     (schedule, Ir::new(safety, tir, Some(dir), Some(rir)))
 }
@@ -597,6 +668,15 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
             "state the contract-monitor check's cost, `monitor_check_us`, in the timing profile \
              this image selects: measure it on the board, or state it with its source"
         }
+        "startup" => {
+            "state the RMW's start-up, `session_us` and `discovery_us` under \
+             `[rmw.realtime.startup]` in its `nros-rmw.toml`, and, for an image with a managed \
+             node, `lifecycle_activation_us` under `[image.<id>.startup]` in `system.toml`"
+        }
+        "mode-change" => {
+            "give every sched task of the image a period, so the next spin at which it enters a \
+             mode is bounded"
+        }
         "budget" => "give the served callback a level of its own, or use a kernel server",
         "placement" => "pin the nodes the reason names to cores, or use a port with core affinity",
         "cores" => "make the board descriptor's core count match the image's build",
@@ -622,7 +702,7 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         "kernel-overhead" | "rmw-backend" | "pass-facts" | "slot-rmw" | "floating-work"
         | "served-release" | "rmw-locks" | "self-suspension" | "interrupts" | "queue-depth"
         | "level-order" | "tick" | "transport-delay" | "wake-granularity"
-        | "monitor-check-cost" => Diag::RtPremiseUnstated,
+        | "monitor-check-cost" | "startup" | "mode-change" => Diag::RtPremiseUnstated,
         "execution-time-evidence" => Diag::RtEvidenceWeak,
         "execution-time-headroom" => Diag::RtHeadroomTight,
         _ => return None,

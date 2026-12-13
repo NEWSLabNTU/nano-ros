@@ -611,6 +611,13 @@ fn run_entry(args: EntryArgs) -> Result<()> {
             image_plan.as_ref(),
             &lints,
             timing,
+            // #6309 -- the image's stated lifecycle activation.
+            system.as_ref().and_then(|sys| {
+                crate::orchestration::image_facts::lifecycle_activation_us(
+                    sys,
+                    args.image.as_deref(),
+                )
+            }),
         )?;
         let image_plan_direction;
         // RFC-0079 section 5 - the plan and the priorities this entry runs at,

@@ -80,6 +80,12 @@ pub struct Tir {
     /// `ftti_budget::hazard_budgets` returns them (hazard key order). The
     /// realized FTTI check re-totals these on the realized level.
     pub hazards: Vec<nros_orchestration_ir::ftti_budget::HazardBudget>,
+    // RFC-0150 S7.R11 and S7.R12.
+    /// The contract modes the image may switch into, in model order.
+    pub modes: Vec<String>,
+    /// The image's managed (lifecycle) nodes, which do nothing until
+    /// activated.
+    pub managed: Vec<String>,
 }
 
 impl Tir {
@@ -89,7 +95,17 @@ impl Tir {
             m1,
             callback_records,
             hazards: Vec::new(),
+            modes: Vec::new(),
+            managed: Vec::new(),
         }
+    }
+
+    /// This level with the image's contract modes and managed nodes.
+    #[must_use]
+    pub fn with_modes(mut self, modes: Vec<String>, managed: Vec<String>) -> Self {
+        self.modes = modes;
+        self.managed = managed;
+        self
     }
 
     /// This level with the hazards' declared budgets.
@@ -159,6 +175,10 @@ pub struct Rir {
     /// The board's kernel facts from its timing profile; each unstated term
     /// is `None`.
     pub overheads: Overheads,
+    // RFC-0150 S7.R11.
+    /// What the image states about its start-up; each unstated part is
+    /// `None`.
+    pub startup: nros_orchestration_ir::horizons::StartupFacts,
 }
 
 impl Rir {
@@ -175,7 +195,15 @@ impl Rir {
             kernel_budget: false,
             arrival_waits_a_pass: None,
             overheads: Overheads::default(),
+            startup: Default::default(),
         }
+    }
+
+    /// The same level, with what the image states about its start-up.
+    #[must_use]
+    pub fn with_startup(mut self, startup: nros_orchestration_ir::horizons::StartupFacts) -> Self {
+        self.startup = startup;
+        self
     }
 
     /// The same level, with the kernel and RMW facts the realization rests

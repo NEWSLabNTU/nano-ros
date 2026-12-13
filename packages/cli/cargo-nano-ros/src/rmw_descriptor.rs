@@ -150,6 +150,10 @@ pub struct RmwDescriptor {
     /// states the fact and a check asks for it by key. A fact the descriptor
     /// does not state is UNKNOWN, never false.
     pub facts: Vec<(String, bool)>,
+    /// `[rmw.realtime.startup]`, filled by the resolver from the realtime
+    /// profile: the backend's session set-up and discovery bounds, µs, each
+    /// `None` when it states none.
+    pub startup_us: (Option<u64>, Option<u64>),
     /// `[rmw.needs]` — what the backend needs from a board, in the board's
     /// own capability vocabulary ([`BOARD_CAPABILITIES`]; RFC-0135 D8). Each
     /// entry is a capability stated `true`; a capability stated `false` or

@@ -729,6 +729,7 @@ impl AdapterSite<'_> {
                         .as_deref(),
                 )
                 .map_err(|e| eyre::eyre!("{e}"))?,
+                crate::orchestration::image_facts::lifecycle_activation_us(sys, image_id),
             ),
         })
     }
@@ -2163,6 +2164,7 @@ mod tests {
                     Some("linux"),
                 )
                 .unwrap(),
+                crate::orchestration::image_facts::lifecycle_activation_us(&sys, Some("linux")),
             );
             assert_eq!(system_road.arrival_waits_a_pass, expected, "{rmw}");
             // #6305, #6328 -- the profile reaches the macro road the same
