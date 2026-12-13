@@ -186,7 +186,7 @@ static rmw_ret_t xrce_subscription_create_locked(const rmw_node_t* node,
 
     uint16_t requests[3] = {req_topic, req_sub, req_dr};
     uint8_t statuses[3] = {0, 0, 0};
-    rmw_ret_t cret = xrce_confirm_entities(st, requests, statuses, 3);
+    rmw_ret_t cret = xrce_confirm_entities(st, dds_topic, requests, statuses, 3);
     uint32_t graph_key = 0;
     bool keyed = xrce_graph_claim(st, 1, cret == NROS_RMW_RET_OK, &graph_key);
     if (cret != NROS_RMW_RET_OK) {

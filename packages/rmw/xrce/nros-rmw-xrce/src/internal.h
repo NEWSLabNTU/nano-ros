@@ -1097,11 +1097,14 @@ void xrce_session_free(xrce_session_state_t* st);
  * impl's ~~`alloc_entity_id`~~ (that impl is retired). */
 uxrObjectId xrce_alloc_entity_id(xrce_session_state_t* st, uint8_t type);
 
-/* Run the agent until all `count` request statuses are received,
- * returning OK only if every status is `UXR_STATUS_OK` /
- * `UXR_STATUS_OK_MATCHED`. */
-rmw_ret_t xrce_confirm_entities(xrce_session_state_t* st, const uint16_t* requests,
-                                uint8_t* statuses, size_t count);
+/* Wait for the Agent's STATUS on every one of `count` requests (GitHub #6195:
+ * the ONE wait for entity creation, deletion included), returning OK only if
+ * every status is `UXR_STATUS_OK` / `UXR_STATUS_OK_MATCHED`. A failure is
+ * logged either as a refusal (the Agent answered, with its status) or as "no
+ * answer" (the wait ran out), never one for the other. `what` names the
+ * entity in the log. */
+rmw_ret_t xrce_confirm_entities(xrce_session_state_t* st, const char* what,
+                                const uint16_t* requests, uint8_t* statuses, size_t count);
 
 /* Issue 0819 — stage one inbound XRCE payload into a receive slot.
  *
