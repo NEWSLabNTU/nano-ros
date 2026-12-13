@@ -3,7 +3,7 @@
 use core::marker::PhantomData;
 
 use atomic_waker::AtomicWaker;
-use portable_atomic::{AtomicU32, AtomicUsize, Ordering};
+use portable_atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use nros_rmw::{Subscription, TransportError};
 
@@ -69,6 +69,10 @@ pub(super) struct SubscriberBuffer {
     /// Issue 1979 — samples this ring evicted, replaced or dropped because
     /// it was full. Written only by the C producer.
     pub(super) ring_full_drops: AtomicUsize,
+    /// Whether this subscription has reported a sample too large for its
+    /// slot. The first such drop is logged, once per subscription, so a
+    /// mis-sized receive buffer is visible rather than silent (#6589).
+    pub(super) size_refusal_reported: AtomicBool,
     /// Descriptor handed to the C shim at subscribe time. The raw
     /// pointers reference this same `SubscriberBuffer` (a
     /// `static mut` element — its address is stable for the
@@ -105,6 +109,7 @@ impl SubscriberBuffer {
             ring_tail: AtomicUsize::new(0),
             ring_claimed: AtomicUsize::new(0),
             ring_full_drops: AtomicUsize::new(0),
+            size_refusal_reported: AtomicBool::new(false),
             ring_desc: zpico_ring_desc_t {
                 payload_base: core::ptr::null_mut(),
                 payload_stride: 0,
@@ -165,6 +170,7 @@ impl SubscriberBuffer {
     /// base + stride are passed in; the att/len/head/tail still reference this
     /// metadata struct.
     pub(super) fn init_ring_desc(&mut self, payload_base: *mut u8, payload_stride: usize) {
+        self.size_refusal_reported.store(false, Ordering::Relaxed);
         self.ring_desc = zpico_ring_desc_t {
             payload_base,
             payload_stride,
@@ -867,6 +873,19 @@ extern "C" fn subscriber_notify_callback(
     // subscriber isn't falsely counted as overflowing.
     if len > buffer.payload_stride() {
         OVERFLOW_DROPS.fetch_add(1, Ordering::Relaxed);
+        // #6589: the first refusal per subscription is reported, so a receive
+        // buffer sized below the producer's payload is not a silent loss.
+        if !buffer.size_refusal_reported.swap(true, Ordering::Relaxed) {
+            nros_log::log_warn!(
+                nros_log::get_logger("nros_rmw_zenoh"),
+                "a {}-byte sample was dropped: this subscription's receive slot holds {} \
+                 bytes. Give the subscription a receive buffer that holds the message \
+                 (its type's maximum serialized size), or raise \
+                 NROS_SUBSCRIBER_BUFFER_BYTES; later drops count in the overflow counter",
+                len,
+                buffer.payload_stride()
+            );
+        }
     }
 
     // phase-392 amendment B — sample the payload pools' live occupancy HERE,
@@ -2187,6 +2206,7 @@ pub(super) mod tests {
         buffer.ring_tail.store(0, Ordering::Release);
         buffer.ring_claimed.store(0, Ordering::Release);
         buffer.ring_full_drops.store(0, Ordering::Release);
+        buffer.size_refusal_reported.store(false, Ordering::Relaxed);
     }
 
     /// Try to receive one message from a subscriber ring slot.
@@ -2439,6 +2459,33 @@ pub(super) mod tests {
         let result = take_subscription(slot, &mut recv_buf);
         assert!(matches!(result, Ok(Some(n)) if n == SUBSCRIBER_BUFFER_SIZE));
         assert_eq!(&recv_buf, &payload);
+    }
+
+    /// #6589: the first sample too large for a subscription's slot is
+    /// reported once per subscription, so the drop is not silent; later
+    /// drops only count. Re-initialising the slot re-arms the report.
+    #[test]
+    fn sub_buf_first_size_refusal_is_reported_once() {
+        let slot = 5;
+        let _slot = reset_subscriber_buffer(slot);
+        // Wire the slot's descriptor, as a real subscription does.
+        simulate_subscription_callback(slot, b"ok");
+        let buffer = SubscriberBufferRef::new(slot).get();
+        assert!(!buffer.size_refusal_reported.load(Ordering::Relaxed));
+        let before = overflow_drops_total();
+        let too_big = SUBSCRIBER_BUFFER_SIZE + 1;
+        subscriber_notify_callback(too_big, core::ptr::null(), 0, slot as *mut _);
+        assert!(buffer.size_refusal_reported.load(Ordering::Relaxed));
+        subscriber_notify_callback(too_big, core::ptr::null(), 0, slot as *mut _);
+        assert!(
+            overflow_drops_total() >= before + 2,
+            "both drops are counted"
+        );
+        // A sample that fits reports nothing.
+        clear_subscriber_ring(slot);
+        assert!(!buffer.size_refusal_reported.load(Ordering::Relaxed));
+        subscriber_notify_callback(2, core::ptr::null(), 0, slot as *mut _);
+        assert!(!buffer.size_refusal_reported.load(Ordering::Relaxed));
     }
 
     #[test]

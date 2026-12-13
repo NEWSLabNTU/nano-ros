@@ -1,0 +1,1 @@
+A C polling subscription now gives the RMW backend its message type's largest payload, so on zenoh a bounded type above 1 KiB is no longer dropped silently. When a zenoh subscription still drops a sample too large for its receive slot, the first such drop is logged once, naming both sizes and the setting that raises the limit.
