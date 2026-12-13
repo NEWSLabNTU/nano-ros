@@ -25,12 +25,16 @@ fn model(sim_params: &str) -> SystemModel {
     SystemModel::from_yaml_str(&yaml).expect("fixture parses")
 }
 
-fn clocks(rows: &[(&str, Option<ClockSync>)]) -> ImageClocks {
-    Some(
-        rows.iter()
-            .map(|(n, c)| (n.to_string(), c.clone()))
-            .collect(),
-    )
+/// The image's networks, with no image running alongside it.
+fn clocks(rows: &[(&str, Option<ClockSync>)]) -> ClockFacts {
+    ClockFacts {
+        networks: Some(
+            rows.iter()
+                .map(|(n, c)| (n.to_string(), c.clone()))
+                .collect(),
+        ),
+        alongside: Some(vec![]),
+    }
 }
 
 fn gptp(us: u64) -> Option<ClockSync> {
@@ -52,7 +56,12 @@ fn a_stamp_from_outside_takes_the_networks_bound() {
     assert_eq!(x[0].bound, OffsetFact::OneClock);
     assert!(x[0].foreign.is_empty());
     assert_eq!(x[1].topic, "/scan");
-    assert_eq!(x[1].foreign, ["/raw (from outside the image)"]);
+    assert_eq!(
+        x[1].foreign,
+        [Foreign::Outside {
+            topic: "/raw".into()
+        }]
+    );
     assert_eq!(x[1].bound.us(), Some(20));
 }
 
@@ -64,8 +73,18 @@ fn a_node_on_simulated_time_is_another_clock() {
     assert_eq!(x[0].bound, OffsetFact::OneClock);
     let sim = model("      params:\n        use_sim_time: true\n");
     let x = stamp_crossings(&sim, ["/odom"], &c);
-    assert_eq!(x[0].foreign, ["/sim (simulated time)"]);
+    let sim_time = [Foreign::SimTime {
+        node: "/sim".into(),
+    }];
+    assert_eq!(x[0].foreign, sim_time);
     assert_eq!(x[0].bound.us(), Some(5));
+    // Set only in a parameter file, as a launch usually does it: the
+    // resolved value counts, not the inline map.
+    let from_file = model(
+        "      params_files:\n        - \"/**:\\n  ros__parameters:\\n    use_sim_time: true\\n\"\n",
+    );
+    let x = stamp_crossings(&from_file, ["/odom"], &c);
+    assert_eq!(x[0].foreign, sim_time);
 }
 
 /// A missing bound is named, never zero: no networks known, none stated, a
@@ -73,12 +92,12 @@ fn a_node_on_simulated_time_is_another_clock() {
 #[test]
 fn an_unbounded_crossing_names_what_is_missing() {
     let m = model("");
-    let why = |c: ImageClocks| match &stamp_crossings(&m, ["/scan"], &c)[0].bound {
+    let why = |c: ClockFacts| match &stamp_crossings(&m, ["/scan"], &c)[0].bound {
         OffsetFact::Unstated { why } => why.clone(),
         b => panic!("{b:?}"),
     };
-    assert!(why(None).contains("does not know"));
-    assert!(why(Some(BTreeMap::new())).contains("states no network"));
+    assert!(why(ClockFacts::default()).contains("does not know"));
+    assert!(why(clocks(&[])).contains("states no network"));
     assert!(why(clocks(&[("ctrl", gptp(5)), ("lan", None)])).contains("`lan`"));
     assert!(
         why(clocks(&[(
@@ -116,4 +135,33 @@ fn the_clock_table_parses_from_a_network_file() {
         )
         .is_err()
     );
+}
+
+/// A sibling image that may run alongside could publish any topic of the
+/// image's launch, so even a topic the image publishes itself is not one
+/// clock; images declared alternatives of each other never run together,
+/// and an unknown set of siblings is not an empty one.
+#[test]
+fn an_image_running_alongside_may_publish_the_topic_too() {
+    let m = model("");
+    let mut c = clocks(&[("ctrl", gptp(5))]);
+    assert_eq!(
+        stamp_crossings(&m, ["/cmd"], &c)[0].bound,
+        OffsetFact::OneClock
+    );
+
+    c.alongside = Some(vec!["freertos".into()]);
+    let x = stamp_crossings(&m, ["/cmd"], &c);
+    assert_eq!(
+        x[0].foreign,
+        [Foreign::Alongside {
+            images: vec!["freertos".into()]
+        }]
+    );
+    assert_eq!(x[0].bound.us(), Some(5));
+
+    c.alongside = None;
+    let x = stamp_crossings(&m, ["/cmd"], &c);
+    assert_eq!(x[0].foreign, [Foreign::AlongsideUnknown]);
+    assert_eq!(x[0].bound.us(), Some(5));
 }

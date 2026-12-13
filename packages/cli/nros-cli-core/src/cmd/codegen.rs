@@ -616,7 +616,7 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                 (Some(sys), Some(dir)) => {
                     crate::orchestration::image_facts::image_clocks(sys, dir, args.image.as_deref())
                 }
-                _ => None,
+                _ => Default::default(),
             },
         )?;
         let image_plan_direction;

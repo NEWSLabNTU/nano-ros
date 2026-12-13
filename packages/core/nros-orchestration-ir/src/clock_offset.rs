@@ -1,26 +1,37 @@
 //! How far apart two clocks may be when a time stamp crosses between them.
 //!
 //! A message's `header.stamp` is written by one clock and judged by another:
-//! the contract monitors that measure an age (the epoch clock minus the stamp) read the
-//! image's epoch clock against a stamp that may have been written on another
-//! device, or by a node running on simulated time. The measured age is then
-//! off by up to the offset between the two clocks, in either direction. This
-//! module states that offset for each stamped topic an image judges, as a
-//! fact with its source, so an analysis can charge it or name it as a gap.
+//! the contract monitors that measure an age (the epoch clock minus the
+//! stamp) read the image's epoch clock against a stamp that may have been
+//! written on another device, or by a node running on simulated time. The
+//! measured age is then off by up to the offset between the two clocks, in
+//! either direction. This module states that offset for each stamped topic an
+//! image judges, as a fact with its source, so an analysis can charge it or
+//! name it as a gap.
 //!
 //! The rule for one image and one topic:
 //!
 //! - **One clock** only when the stamp provably comes from this image's own
-//!   epoch clock: every node upstream of the topic (the publishers, the
-//!   publishers of what they subscribe to, and so on) runs in this image, and
-//!   none of them runs on simulated time. A topic that some node upstream
-//!   receives from outside the image may carry an outside stamp, because ROS
-//!   nodes conventionally forward the stamp of their input. Two images on the
-//!   same board TYPE are never one clock: an image names a board type, not
-//!   an instance.
-//! - **Bounded** when the stamp may come from outside and every network the
-//!   image is on states a synchronisation with an offset bound. The bound is
-//!   the largest of them, since the stamp may arrive over any.
+//!   epoch clock:
+//!   - every node upstream of the topic (its publishers, the publishers of
+//!     what they subscribe to, and so on) is a node of this image's model, on
+//!     its real-time clock rather than simulated time (`use_sim_time` as
+//!     resolved, parameter files included). ROS nodes conventionally forward
+//!     the stamp of their input, so a topic received from outside anywhere
+//!     upstream may carry an outside stamp;
+//!   - and no other image of the bringup may run alongside this one. The
+//!     model is one image's launch, so a sibling image running at the same
+//!     time could publish any of its topics. Only images declared together
+//!     in one `[image_alternatives]` group never run together.
+//!
+//!   Two images on the same board TYPE are never one clock: an image names a
+//!   board type, not an instance.
+//! - **Bounded** when the stamp may come from elsewhere and every network the
+//!   image is on states a synchronisation with an offset bound. A network's
+//!   `offset_bound_us` bounds the offset between any clock on it and any
+//!   clock whose stamps can reach it, through a gateway or not, so the stamp
+//!   is covered over whichever network it arrives; the bound is the largest
+//!   of them.
 //! - **Unstated** otherwise, naming what is missing. Never zero.
 
 // RFC-0150 S8.R5r's clock-offset term and S7.R6's per-crossing fact; #6308.
@@ -60,11 +71,70 @@ impl ClockMethod {
 pub struct ClockSync {
     /// How the devices on the network are synchronised.
     pub sync: ClockMethod,
-    /// The bound on the offset between any two clocks on the network, µs.
-    /// Absent: the method is named but its bound is not, so the offset is
-    /// still unknown.
+    /// The bound, µs, on the offset between any clock on the network and any
+    /// clock whose stamps can reach it, through a gateway or not. Absent: the
+    /// method is named but its bound is not, so the offset is still unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset_bound_us: Option<u64>,
+}
+
+/// What a road knows about an image's clock: its networks and the images
+/// that may run alongside it. Each field `None` is unknown, never empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClockFacts {
+    /// The networks the image is on, with what each states about its clock.
+    pub networks: Option<BTreeMap<String, Option<ClockSync>>>,
+    /// The other images of the bringup that may run at the same time as this
+    /// one: every image not declared with it in one `[image_alternatives]`
+    /// group.
+    pub alongside: Option<Vec<String>>,
+}
+
+/// Why a stamp on a topic may come from a clock that is not the image's own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum Foreign {
+    /// An upstream topic no node of the image publishes.
+    Outside {
+        /// The topic.
+        topic: String,
+    },
+    /// An upstream node that runs on simulated time.
+    SimTime {
+        /// The node.
+        node: String,
+    },
+    /// An upstream publisher the model names but does not describe.
+    UnknownNode {
+        /// The node.
+        node: String,
+    },
+    /// Images that may run alongside this one and publish the topic too.
+    Alongside {
+        /// The images.
+        images: Vec<String>,
+    },
+    /// The road does not know which images may run alongside this one.
+    AlongsideUnknown,
+}
+
+impl std::fmt::Display for Foreign {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Outside { topic } => write!(f, "{topic} comes from outside the image"),
+            Self::SimTime { node } => write!(f, "{node} runs on simulated time"),
+            Self::UnknownNode { node } => write!(f, "{node} is not described by the model"),
+            Self::Alongside { images } => write!(
+                f,
+                "image(s) {} may run alongside and publish it",
+                images.join(", ")
+            ),
+            Self::AlongsideUnknown => {
+                write!(f, "the build does not know which images may run alongside")
+            }
+        }
+    }
 }
 
 /// The offset between the clock that wrote a topic's stamps and the clock
@@ -106,34 +176,36 @@ impl OffsetFact {
 pub struct StampCrossing {
     /// The topic.
     pub topic: String,
-    /// The nodes upstream of it that run in another image or on simulated
-    /// time: why it is not one clock. Empty when it is.
-    pub foreign: Vec<String>,
+    /// Why it is not one clock. Empty when it is.
+    pub foreign: Vec<Foreign>,
     /// The offset.
     pub bound: OffsetFact,
 }
-
-/// The networks an image is on, with what each states about its clock.
-/// `None`: the road does not know the image's networks.
-pub type ImageClocks = Option<BTreeMap<String, Option<ClockSync>>>;
 
 /// The crossing for each of `topics`, in their order, deduplicated.
 #[must_use]
 pub fn stamp_crossings<'a>(
     model: &SystemModel,
     topics: impl IntoIterator<Item = &'a str>,
-    clocks: &ImageClocks,
+    clocks: &ClockFacts,
 ) -> Vec<StampCrossing> {
     let mut seen = BTreeSet::new();
     topics
         .into_iter()
         .filter(|t| seen.insert(*t))
         .map(|topic| {
-            let foreign = foreign_upstream(model, topic);
+            let mut foreign = foreign_upstream(model, topic);
+            match &clocks.alongside {
+                None => foreign.push(Foreign::AlongsideUnknown),
+                Some(images) if !images.is_empty() => foreign.push(Foreign::Alongside {
+                    images: images.clone(),
+                }),
+                Some(_) => {}
+            }
             let bound = if foreign.is_empty() {
                 OffsetFact::OneClock
             } else {
-                network_bound(clocks)
+                network_bound(&clocks.networks)
             };
             StampCrossing {
                 topic: topic.to_string(),
@@ -144,13 +216,13 @@ pub fn stamp_crossings<'a>(
         .collect()
 }
 
-/// The reasons a stamp on `topic` may come from another clock: an upstream
-/// topic nobody in the image publishes (`<topic> (from outside the image)`),
-/// or an upstream node on simulated time (`<node> (simulated time)`).
-fn foreign_upstream(model: &SystemModel, topic: &str) -> Vec<String> {
+/// The reasons a stamp on `topic` may come from another clock, found by
+/// walking upstream through the image's model.
+fn foreign_upstream(model: &SystemModel, topic: &str) -> Vec<Foreign> {
     let topics = &model.structure.topics;
-    let mut out = BTreeSet::new();
+    let mut out = Vec::new();
     let mut visited = BTreeSet::new();
+    let mut nodes_seen = BTreeSet::new();
     let mut stack = vec![topic.to_string()];
     while let Some(t) = stack.pop() {
         if !visited.insert(t.clone()) {
@@ -161,13 +233,22 @@ fn foreign_upstream(model: &SystemModel, topic: &str) -> Vec<String> {
             .map(|w| w.publishers.as_slice())
             .unwrap_or(&[]);
         if publishers.is_empty() {
-            out.insert(format!("{t} (from outside the image)"));
+            out.push(Foreign::Outside { topic: t });
             continue;
         }
         for ep in publishers {
             let node = crate::contract_monitors::row_node_fqn(ep);
-            if on_sim_time(model, node) {
-                out.insert(format!("{node} (simulated time)"));
+            if !nodes_seen.insert(node.to_string()) {
+                continue;
+            }
+            match model.structure.nodes.get(node) {
+                None => out.push(Foreign::UnknownNode {
+                    node: node.to_string(),
+                }),
+                Some(n) if on_sim_time(&n.resolved_params(node)) => out.push(Foreign::SimTime {
+                    node: node.to_string(),
+                }),
+                Some(_) => {}
             }
             // Everything the publishing node takes in may be the stamp it
             // forwards.
@@ -181,22 +262,22 @@ fn foreign_upstream(model: &SystemModel, topic: &str) -> Vec<String> {
             }
         }
     }
-    out.into_iter().collect()
+    out
 }
 
-/// Whether `node` reads simulated time: `use_sim_time` set true.
-fn on_sim_time(model: &SystemModel, node: &str) -> bool {
-    model
-        .structure
-        .nodes
-        .get(node)
-        .and_then(|n| n.params.get("use_sim_time"))
-        .is_some_and(|v| matches!(v, ParamValue::Bool(true)))
+/// Whether resolved parameters set `use_sim_time` true. A launch may write
+/// the value as a string.
+fn on_sim_time(params: &BTreeMap<String, ParamValue>) -> bool {
+    match params.get("use_sim_time") {
+        Some(ParamValue::Bool(b)) => *b,
+        Some(ParamValue::Str(s)) => s.eq_ignore_ascii_case("true"),
+        _ => false,
+    }
 }
 
 /// The bound every one of the image's networks states, or what is missing.
-fn network_bound(clocks: &ImageClocks) -> OffsetFact {
-    let Some(networks) = clocks else {
+fn network_bound(networks: &Option<BTreeMap<String, Option<ClockSync>>>) -> OffsetFact {
+    let Some(networks) = networks else {
         return OffsetFact::Unstated {
             why: "the build does not know the image's networks".into(),
         };
