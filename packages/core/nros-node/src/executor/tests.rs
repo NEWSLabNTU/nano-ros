@@ -18792,6 +18792,126 @@ fn silence_window_ends_the_park(
     assert_eq!(executor.monitor_window_next_due_us(), None);
 }
 
+private_test_clock!(silence_restart_clock);
+
+/// The silence window restarts at the last take, so a stream that stops is
+/// reported one window after its last sample (#6586 follow-up). Probe: a
+/// sample every 10 ms on a 50 ms deadline row, then nothing; each step parks
+/// exactly as long as the executor asks, with no timer.
+#[test]
+fn a_stopped_stream_is_reported_one_window_after_its_last_take() {
+    use super::monitor::{AgeMonitorSpec, SubMonitorCell};
+    let _g = arming_lock();
+    static CELL: SubMonitorCell = SubMonitorCell::new();
+    static ROW: [AgeMonitorSpec; 1] = [AgeMonitorSpec {
+        topic: "/silence_restart/input",
+        fqn: "/silence_restart/node/input",
+        max_age_ms: 0,
+        deadline_ms: 50,
+        cell: &CELL,
+    }];
+    silence_restart_clock::claim_at_us(1_000_000);
+    let mut executor = executor_with_clock_fn(MockSession::new(), silence_restart_clock::now_us);
+    executor.set_age_table(&ROW);
+    let nid = executor.node_builder("node").build().expect("node");
+    executor
+        .node_mut(nid)
+        .create_subscription::<TestMsg, _>("/silence_restart/input", |_m: &TestMsg| {})
+        .expect("subscription");
+    let slot = executor
+        .entries
+        .iter()
+        .position(|e| {
+            e.as_ref()
+                .is_some_and(|m| m.kind == super::arena::EntryKind::Subscription)
+        })
+        .expect("slot");
+    let off = executor.entries[slot].as_ref().unwrap().offset;
+    let arena_ptr = executor.arena.as_ptr() as *const u8;
+    let load = |v: i32| {
+        let (d, n) = encode_test_msg(v);
+        unsafe { &*(arena_ptr.add(off) as *const MockSubscriber) }.load(d, n);
+    };
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    let mut last_take_us = 0;
+    for i in 1..=5 {
+        let t = 1_000_000 + i * 10_000;
+        silence_restart_clock::set_us(t);
+        load(i as i32);
+        let _ = executor.spin_once(core::time::Duration::from_millis(0));
+        last_take_us = t;
+    }
+    let idle_budget_us = super::types::ENTRY_IDLE_BUDGET.as_micros() as u64;
+    let mut verdict_at = None;
+    for _ in 0..10 {
+        let (park, _) = executor.next_wake_bound_attributed_us(idle_budget_us, None);
+        silence_restart_clock::set_us(silence_restart_clock::now_us() + park);
+        let _ = executor.spin_once(core::time::Duration::from_millis(0));
+        let mut got = false;
+        executor.drain_violations(|v| got |= v.rule == "silence-runtime");
+        if got {
+            verdict_at = Some(silence_restart_clock::now_us());
+            break;
+        }
+    }
+    // One window after the last take, to within the clock's 1 ms granularity.
+    // Before the end-of-pass credit this was 100,000 us: two windows.
+    let after = verdict_at.expect("a verdict") - last_take_us;
+    assert!(
+        (50_000..=51_000).contains(&after),
+        "reported {after} us after the last take, against a 50 ms window"
+    );
+}
+
+private_test_clock!(silence_order_clock);
+
+/// The silence check runs at the start of a pass, BEFORE that pass
+/// dispatches (RFC-0150 S8.R5r's detection term rests on it): a pass that
+/// begins after the window closed reports the silence even when a sample is
+/// ready in it, and the take that pass dispatches then restarts the window.
+#[test]
+fn the_silence_check_runs_before_the_pass_dispatches() {
+    use super::monitor::{AgeMonitorSpec, SubMonitorCell};
+    let _g = arming_lock();
+    static CELL: SubMonitorCell = SubMonitorCell::new();
+    static ROW: [AgeMonitorSpec; 1] = [AgeMonitorSpec {
+        topic: "/silence_order/input",
+        fqn: "/silence_order/node/input",
+        max_age_ms: 0,
+        deadline_ms: 50,
+        cell: &CELL,
+    }];
+    silence_order_clock::claim_at_us(1_000_000);
+    let mut executor = executor_with_clock_fn(MockSession::new(), silence_order_clock::now_us);
+    executor.set_age_table(&ROW);
+    let nid = executor.node_builder("node").build().expect("node");
+    executor
+        .node_mut(nid)
+        .create_subscription::<TestMsg, _>("/silence_order/input", |_m: &TestMsg| {})
+        .expect("subscription");
+    let slot = executor
+        .entries
+        .iter()
+        .position(|e| {
+            e.as_ref()
+                .is_some_and(|m| m.kind == super::arena::EntryKind::Subscription)
+        })
+        .expect("slot");
+    let off = executor.entries[slot].as_ref().unwrap().offset;
+    let arena_ptr = executor.arena.as_ptr() as *const u8;
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    // Past the close, with a sample ready in the same pass.
+    silence_order_clock::set_us(1_060_000);
+    let (d, n) = encode_test_msg(1);
+    unsafe { &*(arena_ptr.add(off) as *const MockSubscriber) }.load(d, n);
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    let mut got = alloc::vec::Vec::new();
+    executor.drain_violations(|v| got.push(v.rule));
+    assert_eq!(got, ["silence-runtime"], "judged before the take");
+    // And the take restarted the window: the next close is a window away.
+    assert_eq!(executor.monitor_window_next_due_us(), Some(50_000));
+}
+
 private_test_clock!(rate_wake_clock);
 
 /// The rate twin of [`a_silence_window_ends_the_park`] (#6586): a

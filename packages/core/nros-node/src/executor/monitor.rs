@@ -1769,6 +1769,34 @@ fn silence_window(spec: &AgeMonitorSpec) -> Option<(u32, u32)> {
     Some((window, if spec.max_age_ms == 0 { arrived } else { took }))
 }
 
+/// Credit the silence evidence this pass's dispatch produced, at the end of
+/// the pass (#6586). The age check runs at the START of a pass, before
+/// dispatch, so a take in pass k would otherwise be credited at pass k+1,
+/// and with the stream stopped that is the park ending at the OLD window's
+/// close: the window restarted there and a stopped stream was reported two
+/// windows after its last take. Crediting here restarts the window within
+/// one pass of the take. It only credits: a verdict stays the start-of-pass
+/// check's, so the rule's order (check before dispatch) is unchanged.
+pub(crate) fn credit_silence_evidence(
+    table: &[AgeMonitorSpec],
+    states: &mut [AgeState],
+    now_us: u64,
+) {
+    let now_ms = (now_us / 1_000) as u32;
+    for (spec, st) in table.iter().take(MAX_AGE_MONITORS).zip(states.iter_mut()) {
+        // A window the check has not opened yet opens there.
+        if !st.silence_opened {
+            continue;
+        }
+        if let Some((_, took)) = silence_window(spec)
+            && took > 0
+        {
+            st.last_take_ms = now_ms;
+            st.silence_reported = false;
+        }
+    }
+}
+
 /// The silence window of one row, ms, or `None` when the row judges no
 /// silence: the age bound, or the armed contract `deadline` when it is the
 /// tighter one. Reads no counter, so the park can ask it as often as it

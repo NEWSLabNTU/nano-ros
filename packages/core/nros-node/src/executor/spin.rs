@@ -5350,6 +5350,18 @@ impl<'s> Executor<'s> {
         false
     }
 
+    /// End-of-pass credit of silence evidence (#6586): see
+    /// [`super::monitor::credit_silence_evidence`].
+    fn credit_silence_evidence(&mut self) {
+        if self.age_table.is_empty() {
+            return;
+        }
+        let Some(now_us) = self.now_us() else {
+            return;
+        };
+        super::monitor::credit_silence_evidence(self.age_table, &mut self.age_states, now_us);
+    }
+
     /// Time from now to the earliest close of an open contract-monitor
     /// window (silence or rate), µs, or `None` when none is waiting: the
     /// park's deadline source for the rules judged by the clock (#6586), as
@@ -14931,6 +14943,11 @@ impl<'s> Executor<'s> {
         // `s.component_slots` is held while `tick` runs (which aliases
         // `self` through `exec_ctx`).
         //
+        // #6586 -- credit what this pass took to the silence windows now,
+        // not at the next pass's check, which with the stream stopped is a
+        // whole window later.
+        s.credit_silence_evidence();
+
         // Issue 2020 -- only the components this pass's level owns.
         // SAFETY: the pass's contract; `s` is not used after the call.
         unsafe { Self::tick_components(this, None) };
