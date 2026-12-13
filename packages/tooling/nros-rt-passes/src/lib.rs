@@ -170,7 +170,7 @@ pub fn run(passes: &[Pass], ir: &Ir) -> Result<(Results, Vec<Finding>), OrderErr
 
 /// The compiler's passes.
 pub fn registry() -> &'static [Pass] {
-    &[OUT_OF_ANALYSIS, RTA, PREMISES]
+    &[OUT_OF_ANALYSIS, RTA, PREMISES, FTTI_REALIZED]
 }
 
 /// The callbacks that run once: the steady-state analysis does not cover
@@ -357,6 +357,119 @@ pub const PREMISES: Pass = Pass {
     },
 };
 
+// RFC-0150 S8.R5r, #6311.
+/// Every hazard's FTTI on the latencies this image realizes: the declared
+/// budgets on TIR re-totalled with the `rta`
+/// verdicts and the realized level's facts. Its result is a
+/// `Vec<`[`nros_orchestration_ir::ftti_realized::RealizedFtti`]`>`, one per
+/// hazard, each term with its source, which a view prints as the breakdown.
+///
+/// - A provable miss (every term bounded, a judged total over its deadline)
+///   is an `RtFttiRealized` finding.
+/// - A term whose verdict has no bound is `RtFttiRealized` too, in its "not
+///   shown" voice, naming the verdict.
+/// - An unstated fact is `RtPremiseUnstated` with its own dimension, as the
+///   `premises` pass reports the analysis's gaps, so the same lint governs it.
+pub const FTTI_REALIZED: Pass = Pass {
+    name: "ftti-realized",
+    level: Level::Realized,
+    needs: &["rta"],
+    run: |ir, results, findings| {
+        use nros_orchestration_ir::{
+            ftti_realized::{Fact, Inputs, RealizedFtti, realize},
+            rta::CoreVerdicts,
+        };
+        let (Some(dir), Some(rir), Some(cores)) =
+            (&ir.dir, &ir.rir, results.get::<Vec<CoreVerdicts>>("rta"))
+        else {
+            return Box::new(Vec::<RealizedFtti>::new());
+        };
+        let inputs = Inputs {
+            carries: &ir.tir.m1.carries,
+            records: &ir.tir.callback_records,
+            verdicts: cores,
+            plans: &dir.levels,
+            kernel_budget: rir.kernel_budget,
+            arrival_waits_a_pass: rir.arrival_waits_a_pass,
+            overheads: &rir.overheads,
+            n_cores: rir.cores.n_cores.unwrap_or(1),
+        };
+        let realized: Vec<RealizedFtti> =
+            ir.tir.hazards.iter().map(|b| realize(b, &inputs)).collect();
+        for r in &realized {
+            for (level, term, fact) in r.missing() {
+                let at = level
+                    .map(|l| format!(" at level `{l}`"))
+                    .unwrap_or_default();
+                match fact {
+                    Fact::Unstated { dim, reason } => findings.push(Finding {
+                        diag: Diag::RtPremiseUnstated,
+                        subject: r.hazard.clone(),
+                        message: format!("[{dim}] the realized FTTI{at} rests on it: {reason}"),
+                        help: help_for(dim),
+                    }),
+                    Fact::Unbounded { subject, why } => findings.push(Finding {
+                        diag: Diag::RtFttiRealized,
+                        subject: r.hazard.clone(),
+                        message: format!(
+                            "the FTTI is not shown{at}: its {term} term has no bound, \
+                             `{subject}`: {why}"
+                        ),
+                        help: None,
+                    }),
+                    Fact::Known { .. } | Fact::NotApplicable { .. } => {}
+                }
+            }
+            for j in r.misses() {
+                let l = &r.levels[j.row];
+                findings.push(Finding {
+                    diag: Diag::RtFttiRealized,
+                    subject: r.hazard.clone(),
+                    message: format!(
+                        "level `{}` needs {:.3} ms against its {} of {:.3} ms on the realized \
+                         latencies: {}",
+                        l.level,
+                        j.total_ms,
+                        match j.deadline {
+                            nros_orchestration_ir::ftti_budget::Deadline::Ftti => "ftti",
+                            nros_orchestration_ir::ftti_budget::Deadline::Within => "within",
+                        },
+                        j.deadline_ms,
+                        breakdown(r, j.row)
+                    ),
+                    help: None,
+                });
+            }
+        }
+        Box::new(realized)
+    },
+};
+
+/// One level's realized terms, µs, in breakdown order.
+fn breakdown(r: &nros_orchestration_ir::ftti_realized::RealizedFtti, row: usize) -> String {
+    let us = |f: &nros_orchestration_ir::ftti_realized::Fact| {
+        f.us().map_or("?".to_string(), |v| v.to_string())
+    };
+    let l = &r.levels[row];
+    let mut parts = Vec::new();
+    if let Some(d) = &r.detection {
+        for (name, f) in d.terms() {
+            // g is inside the check's response; shown, not added.
+            let note = if name == "granularity" {
+                " (in check)"
+            } else {
+                ""
+            };
+            parts.push(format!("{name} {} us{note}", us(f)));
+        }
+    }
+    parts.push(format!("waited {} us", us(&l.waited)));
+    parts.push(format!("release {} us", us(&l.release)));
+    parts.push(format!("response {} us", us(&l.response)));
+    parts.push(format!("settle {} us", l.settle_us));
+    parts.join(", ")
+}
+
 /// Lower one image to its levels: the derived schedule the roads render, and
 /// the levels the passes read. Every level is built from the same derivation,
 /// so an analysis and the generated code describe one schedule.
@@ -370,7 +483,12 @@ pub fn lower(
     let schedule = derive_sched_tasks_in_plan_with_facts(model, rtos, callback_groups, plan, facts);
     // The derivation's own timing records, so a pass reads the C it ranked
     // with.
-    let tir = Tir::new(schedule.m1.clone(), schedule.callback_records.clone());
+    // The hazards' declared budgets, for the realized FTTI check. A model
+    // `ftti_budget` refuses is refused by every road before it gets here
+    // (`ftti_budget::check_model`), so an error leaves no hazard to realize.
+    let hazards = nros_orchestration_ir::ftti_budget::hazard_budgets(model).unwrap_or_default();
+    let tir =
+        Tir::new(schedule.m1.clone(), schedule.callback_records.clone()).with_hazards(hazards);
     let dir = Dir::new(
         schedule.levels.clone(),
         schedule.callback_ranks.clone(),
@@ -465,6 +583,20 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
             "bound the execution time the reason names, or make it cheaper, or give the \
              callback that misses first a longer deadline or a more urgent level"
         }
+        "transport-delay" => {
+            // #6597: hop bounds are not lowered into RIR yet.
+            "state the guard topic's hop delay bound; until hop bounds are lowered into the \
+             realized level, accept it for the image with `[lints] rt-premise = \"warn\"` and \
+             a comment naming the tracking issue"
+        }
+        "wake-granularity" => {
+            "state the kernel's tick period, `tick_us` (on a tickless kernel or a hosted port, \
+             the finest wake its park can express), in the timing profile this image selects"
+        }
+        "monitor-check-cost" => {
+            "state the contract-monitor check's cost, `monitor_check_us`, in the timing profile \
+             this image selects: measure it on the board, or state it with its source"
+        }
         "budget" => "give the served callback a level of its own, or use a kernel server",
         "placement" => "pin the nodes the reason names to cores, or use a port with core affinity",
         "cores" => "make the board descriptor's core count match the image's build",
@@ -489,7 +621,8 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         | "no_task_binding" => Diag::RtNotRealized,
         "kernel-overhead" | "rmw-backend" | "pass-facts" | "slot-rmw" | "floating-work"
         | "served-release" | "rmw-locks" | "self-suspension" | "interrupts" | "queue-depth"
-        | "level-order" | "tick" => Diag::RtPremiseUnstated,
+        | "level-order" | "tick" | "transport-delay" | "wake-granularity"
+        | "monitor-check-cost" => Diag::RtPremiseUnstated,
         "execution-time-evidence" => Diag::RtEvidenceWeak,
         "execution-time-headroom" => Diag::RtHeadroomTight,
         _ => return None,

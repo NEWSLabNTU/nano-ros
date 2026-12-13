@@ -94,7 +94,7 @@ use ros_launch_manifest_sched::EffectiveTrigger;
 pub const RATE_DETECTION_MS: f64 = 2.0 * 5_000.0;
 
 /// How one guard member's fault reaches the drain.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Detector {
     /// The guard topic.
     pub topic: String,
@@ -107,7 +107,7 @@ pub struct Detector {
 }
 
 /// The reaction term of a level: the path it runs.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Reaction {
     /// The path the level's reaction resolves to.
     pub path: String,
@@ -128,7 +128,7 @@ impl Reaction {
 }
 
 /// Where a level's route term comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum RouteSource {
     /// The resolver's charged route for the level
     /// (`hazards.<h>.degradation_levels[].route_ms`): detection fire to the
@@ -142,7 +142,7 @@ pub enum RouteSource {
 
 /// One level of a hazard's fallback sequence, as this image charges it
 /// (rlm v0.3.18, "Which levels a hazard runs, and which rows are judged").
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct LevelBudget {
     /// The level, as the model's `degradation_levels` names it (a mode
     /// name), or the path key of a one-level reaction.
@@ -180,7 +180,7 @@ impl LevelBudget {
 }
 
 /// One hazard's budget, as this image runs it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct HazardBudget {
     /// `contracts.hazards` key.
     pub hazard: String,

@@ -262,6 +262,11 @@ pub struct Overheads {
     /// The cache-related preemption delay: a bound on one preemption's
     /// reload (zero on a core without caches).
     pub crpd: Option<Term>,
+    // RFC-0150 S8.R5r's C_check.
+    /// The executor's contract-monitor check at the start of a pass. Read by
+    /// the realized FTTI check only: it is not one of the charged terms, so no
+    /// task's response pays it.
+    pub monitor_check: Option<Term>,
 }
 
 impl Overheads {
@@ -296,6 +301,7 @@ impl Overheads {
             interrupt: z(),
             ipi: z(),
             crpd: z(),
+            monitor_check: z(),
         }
     }
 
@@ -713,6 +719,103 @@ pub fn analyse_levels(
             }
         })
         .collect()
+}
+
+/// The plan and level that run `node`: the level whose members include it.
+/// `None` when no level plan places it.
+fn level_of<'p>(
+    plans: &'p [crate::levels::LevelPlan],
+    node: &str,
+) -> Option<(&'p crate::levels::LevelPlan, &'p crate::levels::Level)> {
+    plans.iter().find_map(|p| {
+        p.levels
+            .iter()
+            .find(|l| l.members.iter().any(|m| m.node == node))
+            .map(|l| (p, l))
+    })
+}
+
+// RFC-0150 S8.R5r's R_take is a maximum over exactly this set.
+/// Every callback the level that runs `node` dispatches, in record order;
+/// `None` when no level plan places it. A pass of that level ends after the
+/// last of them.
+pub fn level_callbacks(
+    plans: &[crate::levels::LevelPlan],
+    records: &[crate::callback_record::CallbackRecord],
+    node: &str,
+) -> Option<Vec<String>> {
+    let (_, level) = level_of(plans, node)?;
+    Some(
+        records
+            .iter()
+            .filter(|r| level.members.iter().any(|m| m.node == r.node))
+            .map(|r| r.callback.clone())
+            .collect(),
+    )
+}
+
+// RFC-0150 S8.R5r's R_mon.
+/// The response time of the contract-monitor check
+/// on `node`'s executor (named for `row`, the monitor row it judges), as one
+/// more job of the level that runs `node`, analysed with that level's task set ([`analyse`]).
+///
+/// The check is released when the monitor window closes (`window_us` is its
+/// least spacing: a window closes at most once a window) and is made ready at
+/// the next tick, so it is tick-released: the tick's jitter is inside the
+/// response, and an unstated tick is the analysis's own `tick` gap. It runs
+/// first in its pass, so it takes the level's most urgent rank, and it waits
+/// for a callback of its level already running, which the level's own
+/// blocking charges. Its cost is the profile's `monitor_check`; unstated, the
+/// verdict is unanalysable. `None` when no level plan places `node`.
+#[allow(clippy::too_many_arguments)]
+pub fn check_response(
+    plans: &[crate::levels::LevelPlan],
+    records: &[crate::callback_record::CallbackRecord],
+    kernel_budget: bool,
+    arrival_waits_a_pass: Option<bool>,
+    overheads: &Overheads,
+    n_cores: u16,
+    node: &str,
+    row: &str,
+    window_us: u64,
+) -> Option<Verdict> {
+    let (plan, level) = level_of(plans, node)?;
+    let mut core = core_from_levels(
+        plan,
+        records,
+        &|_| kernel_budget,
+        arrival_waits_a_pass,
+        overheads.clone(),
+    );
+    core.spans_cores = n_cores > 1;
+    let name = format!("monitor check of `{row}`");
+    let check = overheads.monitor_check.as_ref();
+    core.tasks.push(Task {
+        name: name.clone(),
+        level: level.index,
+        rank: 0,
+        c_us: check.map(|t| t.us),
+        suspension: None,
+        queue: Queue::NotAQueue,
+        evidence: match check.map(|t| &t.evidence) {
+            Some(TermEvidence::Measured { .. }) => Evidence::Measured,
+            _ => Evidence::Declared,
+        },
+        arrival: Some(Arrival {
+            period_us: window_us.max(1),
+            jitter_us: 0,
+        }),
+        d_us: Some(window_us.max(1)),
+        miss: None,
+        service: Service::Direct,
+        unanalysable: check
+            .is_none()
+            .then(|| "the timing profile states no `monitor_check_us`".to_string()),
+        np_with: Vec::new(),
+        extra_pass: false,
+        tick_released: true,
+    });
+    analyse(&core).into_iter().find(|v| v.callback == name)
 }
 
 pub fn analyse(core: &Core) -> Vec<Verdict> {

@@ -273,4 +273,18 @@ diagnostics! {
                  misses first a longer deadline or a more urgent level",
         lint: ("rt-headroom", Warn),
     }
+
+    // #6311, RFC-0150 S8.R5r: the realized FTTI pass at L4.
+    /// A hazard's fault-tolerant time interval is not kept by the latencies
+    /// the image realizes: with every term bounded, detection plus reaction
+    /// exceeds the interval (or a level's own deadline). Or the interval is
+    /// not shown at all, because a verdict the check needs has no bound.
+    0032 RtFttiRealized {
+        title: "a hazard's fault-tolerant time interval is not kept, or not shown, on this image",
+        surfaces: [Cli, BuildScript],
+        remedy: "the reason names the level, its deadline and each realized term; shorten the \
+                 slowest term (the monitor's window, the reaction's period or response time), \
+                 or bound the verdict it names",
+        lint: ("rt-ftti", Warn),
+    }
 }
