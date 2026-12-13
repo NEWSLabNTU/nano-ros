@@ -56,6 +56,29 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosBoardRxCost.cmake")
 # module's decision by a promise check.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosPromise.cmake")
 
+# _nros_sizing_contract_verdict(<rc> <stderr>) -- #5599
+#
+# Stops the configure when `nros dev image sizing-descriptor` refused on the
+# contract join's verdict: the endpoints the code creates do not match the
+# contract. The CLI exits 4 for that and only that (`EXIT_CONTRACT_VERDICT` in
+# nros-cli-core's contract_join.rs).
+#
+# Every writer below may carry on past a failed write, keeping its default
+# sizes (RFC-0100 D6), and they used to carry on past this one too. On the C
+# and C++ roads that built and booted a refused contract with no declared row
+# at all: no configure error, no boot check, nothing. The cargo road already
+# stops on the verdict; this makes every road agree.
+function(_nros_sizing_contract_verdict _rc _err)
+    if(NOT "${_rc}" STREQUAL "4")
+        return()
+    endif()
+    message(FATAL_ERROR
+        "nano-ros: the sizing descriptor was refused because the endpoints the code "
+        "creates do not match the contract:\n${_err}\n"
+        "Fix the contract entry or the call site; the build does not continue on "
+        "default sizes past a contract it was told to check.")
+endfunction()
+
 # nros_sizing_descriptor_path(<out_var> <build_dir> <entry>)
 #
 # The ONE path rule, mirroring `nros_sizing_descriptor::descriptor_path`. Spelled
@@ -358,6 +381,7 @@ function(nros_sizing_descriptor_from_model _out_var)
         RESULT_VARIABLE _rc
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _rc EQUAL 0)
+        _nros_sizing_contract_verdict("${_rc}" "${_err}")
         nros_cli_failure(_why "${_rc}" "${_err}")  # issue #6364
         string(REGEX REPLACE "\n+" " " _why "${_why}")
         # History: RFC-0100 D6.
@@ -493,6 +517,7 @@ function(nros_sizing_descriptor_from_leaf _out_var)
         RESULT_VARIABLE _rc
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _rc EQUAL 0)
+        _nros_sizing_contract_verdict("${_rc}" "${_err}")
         if(_nsl_REQUIRED)
             nros_cli_failure(_nsl_why "${_rc}" "${_err}")
             message(FATAL_ERROR
@@ -634,6 +659,7 @@ function(_nros_sizing_descriptor_runtime _out_var)
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     set(_path "")
     if(NOT _rc EQUAL 0)
+        _nros_sizing_contract_verdict("${_rc}" "${_err}")
         nros_cli_failure(_why "${_rc}" "${_err}")  # issue #6364
         string(REGEX REPLACE "\n+" " " _why "${_why}")
         # History: RFC-0100 D6.

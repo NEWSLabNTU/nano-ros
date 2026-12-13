@@ -188,7 +188,7 @@ nothing and report an incompatible-QoS event at run time, if anyone listened
 for it. Here both rows are in one file, so the build compares them first and
 names the topic, the field and both endpoints.
 
-## Check two: the boot compares the contract with the code
+## Check two: the build compares the contract with the code
 
 Make the talker offer what the listener asks for, in the contract only.
 Change the publisher's row:
@@ -201,41 +201,40 @@ Change the publisher's row:
 +          durability: transient_local
 ```
 
-The two rows agree now, and the build accepts them. Run it:
+The two rows agree now, so check one has nothing to say. Run it:
 
-```bash probe=2050 probe-run=600 track=installed variant=qemu
+```bash probe=2050 probe-run=600 probe-exit=fail track=installed variant=qemu
 nros run
 ```
 
-The image builds and boots, then stops on its own. The lines that matter,
-each trimmed of its `[WARN] nros:` or `[ERROR] nros:` prefix and the board's
-clock:
+The build stops before it compiles the image. The line that matters, with
+the node and the probe row it names in front of it:
 
 ```text probe-expect=2050 variant=qemu
-declared QoS: taking durability transient_local on publisher `/chatter`; the call site asked volatile. Change the contract row to keep the call site's.
-declared QoS: subscription `/chatter` registers volatile and the contract declares durability transient_local; taking it would widen what the code narrowed. Fix the contract row or the call site.
-nros run: the target exited with code 1 after …
+asks durability volatile and the contract declares transient_local: taking it would widen what the code narrowed. Fix the contract entry or the call site
 ```
 
-When a node creates an endpoint, nano-ros compares the QoS the code passed
-with the contract's row for it, and the two lines are the two directions of
-that rule:
+Before it builds the image, nano-ros runs each node's code far enough to
+record every endpoint it creates and the QoS it passes, and compares each
+with the contract's row for it. The rule has two directions, and this run
+meets both:
 
 - **A publisher's row may strengthen the call site.** The code asked for
   `volatile`; keeping one sample for a late subscriber costs the image a
   buffer the build already reserved from the row, and every subscriber the
-  publisher served before is still served. So the image takes the row's
-  value and warns, naming both.
+  publisher served before is still served. So the build accepts it, and the
+  image takes the row's value when it creates the publisher, with a warning
+  that names both.
 - **A subscription's row may not widen what the call site narrowed.** The
   code subscribed `volatile`, which is the narrower request; the row claims
   `transient_local`. Taking the row would hand the callback samples published
   before it joined, which the code never asked for and may not handle. So the
-  image refuses to create the subscription, and the boot fails with
-  `DeclaredQosMismatch`.
+  build refuses, and names the node, the topic and both values.
 
 The contract describes the code; it does not replace it. Where they
 disagree, the safe direction is taken with a warning, and the unsafe one is
-refused.
+refused. The image applies the same rule again when it creates each
+endpoint, so an image built some other way cannot get past it either.
 
 ## Make the code say it
 
@@ -394,7 +393,7 @@ and the image reserves one sample per endpoint instead of the default ring.
 Then try the other direction of check two: put the talker's contract row back
 to `volatile` while its code keeps `transient_local`. The build refuses it
 first (check one, since the listener still asks for `transient_local`); make
-the listener `volatile` in both places too, and read what the boot says about
+the listener `volatile` in both places too, and read what the build says about
 a publisher whose row is weaker than its call site.
 
 ## If it doesn't work
@@ -404,13 +403,14 @@ a publisher whose row is weaker than its call site.
   `monitor_node`, and `/chatter` under `topics:` must list
   `monitor_node/chatter` in its `sub:`, so the build knows the two rows
   meet on one topic.
-- **Step two fails without a `declared QoS` line:** the build itself failed,
-  before the image booted. Read the first `error` in its output; a C or C++
-  bringup refuses a contract where some rows carry `params:` and others do
-  not.
-- **The last run prints `declared QoS` errors again:** one call site still
-  asks for `volatile`. Each line names the endpoint (`publisher` or
-  `subscription`) and its topic.
+- **Step two fails without the `widen what the code narrowed` line:** the
+  build failed for another reason first. Read the first `error` in its
+  output; a C or C++ bringup refuses a contract where some rows carry
+  `params:` and others do not.
+- **The last run stops on `widen what the code narrowed` again:** the
+  listener's call site still asks for `volatile`. A talker whose call site
+  still asks for `volatile` builds, and its boot prints a `declared QoS`
+  warning naming the publisher and its topic.
 - **The listener prints nothing in the last run:** in a Rust project,
   `on_callback` still matches `"on_chatter"`. The `_with_qos` subscription
   names its callback after the topic.
@@ -424,14 +424,15 @@ applies:
 |---|---|---|---|
 | build (`qos-match`) | a subscription's row with its publisher's row | the subscription may request no more than the publisher offers | the build refuses and names topic, field and both endpoints |
 | boot, publisher | the call site with the row | the row may strengthen the call site, never weaken it | stronger: taken, with a warning; weaker: refused |
-| boot, subscription | the call site with the row | the row may not widen what the call site narrowed | refused (`DeclaredQosMismatch`) |
+| build, subscription | the code's call site with the row | the row may not widen what the call site narrowed | the build refuses and names node, topic and both values |
+| boot, subscription | the call site with the row (the same rule, again) | the row may not widen what the call site narrowed | refused (`DeclaredQosMismatch`) |
 | boot, any endpoint | the asked depth with the image's pools | the image grants what it has | granted and advertised, with a warning naming the knob |
 
 In ROS 2, all of this happens when two endpoints meet on the network, and a
 mismatch is a topic that stays silent. nano-ros states the system in one
-contract, so the comparison between nodes moves to the build, and the
-comparison between the contract and the code happens once, at boot, before
-any message flows. What remains at run time is the same "requested versus
+contract, so the comparison between nodes moves to the build. The comparison
+between the contract and the code happens at the build too, from the
+endpoints the code creates, and again at boot, before any message flows. What remains at run time is the same "requested versus
 offered" check with peers outside the image, such as `ros2 topic echo`.
 
 ## Next
