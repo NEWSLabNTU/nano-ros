@@ -196,8 +196,11 @@ reserved.foreign = [0, 2]
 # default, which keeps the plain image exact.
 # The knob is in BYTES since the 0.7 rename (`backing_u64s` was words):
 # 11,085 words x 8 = 88,680.
+# #6565 -- plus one ExtraSessionId region, the primary session's identity
+# carved out of the Executor value: (String<32>, String<128>) is 40 + 136 =
+# 176 B on this 64-bit target, so 88,680 + 176 = 88,856 (11,107 words).
 [knobs.executor]
-backing_bytes = 88680
+backing_bytes = 88856
 
 # phase-479 W5 (RFC-0102 D5) — the runtime-logger arenas. MEASURED as a host board: no
 # `target` is stated (`toolchain = "stable"` builds for the host triple) —

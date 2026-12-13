@@ -756,8 +756,7 @@ impl<'s> Executor<'s> {
         executor.set_node_identity("", "/");
         // Phase 156 — see `Executor::open` for primary-identity
         // recording rationale.
-        let _ = executor.primary_rmw_name.push_str(primary.rmw);
-        let _ = executor.primary_locator.push_str(primary.locator);
+        executor.set_primary_identity(primary.rmw, primary.locator);
         #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
         executor.install_wake_signal_on_primary();
 
@@ -847,8 +846,7 @@ impl<'s> Executor<'s> {
         executor.set_node_identity(config.node_name, config.namespace);
         // Phase 156 — record primary identity for the session-
         // cache hit path. See `Executor::open` for the rationale.
-        let _ = executor.primary_rmw_name.push_str(rmw_name);
-        let _ = executor.primary_locator.push_str(config.locator);
+        executor.set_primary_identity(rmw_name, config.locator);
         #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
         executor.install_wake_signal_on_primary();
         Ok(executor)
@@ -2568,14 +2566,14 @@ pub struct Executor<'s> {
     /// session before the extras (`CarvedVec` owns its elements' drop).
     pub(crate) extra_sessions: super::storage::CarvedVec<'s, session::ConcreteSession>,
     /// Issue 0436 — `(rmw_name, locator)` for each entry of `extra_sessions`,
-    /// the extras' equivalent of `primary_rmw_name` / `primary_locator`.
+    /// the extras' equivalent of `primary_identity`.
     ///
     /// Without it an extra session is ANONYMOUS, and
     /// `NodeBuilder::resolve_session_slot` could only recognise one by finding a
     /// previously-registered `NodeRecord` bound to it. Sessions opened by
     /// `open_multi*` have no such Node yet, so the FIRST `.rmw("zenoh")` node fell
     /// through to "open a new session" — a SECOND zenoh session, with an empty
-    /// locator, which fails (see `primary_rmw_name`'s note: zenoh-pico's global
+    /// locator, which fails (see `primary_identity`'s note: zenoh-pico's global
     /// state is a process singleton). That is why the PX4 bridge could open both
     /// sessions and then fail to bind its outward Node.
     ///
@@ -2599,8 +2597,12 @@ pub struct Executor<'s> {
     /// constructed via `from_session(_ptr)` without `open*`
     /// recording the metadata; in that case the cache check
     /// degrades to "always miss" (today's behaviour).
-    pub(crate) primary_rmw_name: heapless::String<32>,
-    pub(crate) primary_locator: heapless::String<128>,
+    ///
+    /// (rmw name, locator), carved from the backing like the extras'
+    /// identities.
+    // #6565 -- it was two inline strings, 168 B on thumbv7m of every frame
+    // that holds an executor by value (a board's boot, the rtic run closure).
+    pub(crate) primary_identity: &'s mut super::storage::ExtraSessionId,
     // phase-359 W3 — `portable_atomic_util::Arc`, not `std::sync::Arc`. Same
     // atomically-refcounted pointer, available without `std`, and it compiles on
     // std too. W3 left the GATE on `std` because the public `halt_flag()` getter
@@ -3086,6 +3088,7 @@ impl<'s> Executor<'s> {
             nodes,
             extra_sessions,
             extra_session_ids,
+            primary_session_id,
             node_sched_table,
             component_slots,
             active_groups,
@@ -3152,8 +3155,7 @@ impl<'s> Executor<'s> {
             defer_notify: None,
             extra_sessions,
             extra_session_ids,
-            primary_rmw_name: heapless::String::new(),
-            primary_locator: heapless::String::new(),
+            primary_identity: primary_session_id,
             namespace: {
                 let mut ns = heapless::String::new();
                 let _ = ns.push_str("/");
@@ -3798,10 +3800,11 @@ impl<'s> Executor<'s> {
     /// primary identity tracked"; the cache check degrades to
     /// always-miss.
     pub(crate) fn set_primary_identity(&mut self, rmw_name: &str, locator: &str) {
-        self.primary_rmw_name.clear();
-        let _ = self.primary_rmw_name.push_str(rmw_name);
-        self.primary_locator.clear();
-        let _ = self.primary_locator.push_str(locator);
+        let (name, loc) = &mut *self.primary_identity;
+        name.clear();
+        let _ = name.push_str(rmw_name);
+        loc.clear();
+        let _ = loc.push_str(locator);
     }
 
     /// `TopicInfo`/`ServiceInfo` so the zenoh backend can declare liveliness.

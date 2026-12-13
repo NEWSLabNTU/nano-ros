@@ -2276,7 +2276,8 @@ pub const fn epoch_us_to_stamp(us: u64) -> (i32, u32) {
     ((us / 1_000_000) as i32, ((us % 1_000_000) * 1_000) as u32)
 }
 
-/// Capacity of a backend selector name, matching `Executor::primary_rmw_name`.
+/// Capacity of a backend selector name, matching the rmw name in
+/// `Executor::primary_identity`.
 ///
 /// The READER moved to `nros::rmw_selector` (it needs a process
 /// environment, which this crate no longer has), but the CAP belongs here: it

@@ -283,21 +283,20 @@ impl<'a, 'cfg, 's> NodeBuilder<'a, 'cfg, 's> {
         };
 
         // Phase 156 — check primary FIRST. Executor::open* records
-        // `primary_rmw_name` + `primary_locator` so we can detect
+        // the primary's rmw name + locator (`primary_identity`) so we can detect
         // when a `.rmw(name)` matches the primary session and
         // return slot 0 instead of opening a SECOND backend
         // session against the same singleton (which zenoh-pico's
         // global g_session forbids). Locator-None means "inherit
         // primary"; locator-Some must match primary's exactly.
-        // Empty `primary_rmw_name` → constructed via
+        // An empty rmw name → constructed via
         // `from_session(_ptr)` without `open*` recording — fall
         // through to extras cache + new-session path.
-        if !self.executor.primary_rmw_name.is_empty()
-            && self.executor.primary_rmw_name.as_str() == rmw
-        {
+        let (primary_rmw, primary_locator) = &*self.executor.primary_identity;
+        if !primary_rmw.is_empty() && primary_rmw.as_str() == rmw {
             let locator_matches = match self.locator {
                 None => true,
-                Some(loc) => self.executor.primary_locator.as_str() == loc,
+                Some(loc) => primary_locator.as_str() == loc,
             };
             if locator_matches {
                 return Ok(0);
