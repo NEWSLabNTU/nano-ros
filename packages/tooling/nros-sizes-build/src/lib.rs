@@ -2775,10 +2775,7 @@ mod tests {
         let baseline = key();
         only(&[
             ("NROS_SKIP_BUDGET_SUBLANE", "rmw-zenoh"),
-            (
-                "NROS_SCCACHE_REAL",
-                "/home/u/.nros/store/sccache/0.10.0/sccache",
-            ),
+            ("NROS_SCCACHE_REAL", "store/sccache/0.10.0/sccache"),
             ("NROS_OFFLINE", "1"),
         ]);
         let with_tooling = key();
