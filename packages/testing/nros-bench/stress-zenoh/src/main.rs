@@ -320,6 +320,10 @@ fn run_ping() {
     let period = std::time::Duration::from_millis(env_u64("PERIOD_MS", 10));
     let spin = std::time::Duration::from_millis(env_u64("SPIN_MS", 10));
     let size = (env_u64("PAYLOAD_SIZE", 64) as usize).max(16);
+    assert!(
+        size <= FLOOD_MAX,
+        "PAYLOAD_SIZE={size} is above {FLOOD_MAX}"
+    );
     // How long a ping waits for its echo before counting it lost.
     let reply_timeout = std::time::Duration::from_millis(env_u64("REPLY_TIMEOUT_MS", 1000));
     let config = ExecutorConfig::from_env().node_name("bench_ping");
@@ -330,7 +334,7 @@ fn run_ping() {
         .create_publisher_with_qos::<std_msgs::msg::Int32>("/nros_ping", nros::QoSProfile::RELIABLE)
         .expect("ping publisher");
     let mut pong = node
-        .create_polling_subscription_with_qos::<std_msgs::msg::Int32, 1024>(
+        .create_polling_subscription_with_qos::<std_msgs::msg::Int32, FLOOD_MAX>(
             "/nros_pong",
             nros::QoSProfile::RELIABLE,
         )
@@ -422,7 +426,7 @@ fn run_pong() {
         .create_publisher_with_qos::<std_msgs::msg::Int32>("/nros_pong", nros::QoSProfile::RELIABLE)
         .expect("pong publisher");
     let mut ping = node
-        .create_polling_subscription_with_qos::<std_msgs::msg::Int32, 1024>(
+        .create_polling_subscription_with_qos::<std_msgs::msg::Int32, FLOOD_MAX>(
             "/nros_ping",
             nros::QoSProfile::RELIABLE,
         )
@@ -461,8 +465,10 @@ fn run_pong() {
     );
 }
 
-/// The largest payload `MODE=source` / `MODE=sink` carry: the sink's receive
-/// buffer is sized for it.
+/// The largest payload `MODE=source` / `MODE=sink` and `MODE=ping` /
+/// `MODE=pong` carry: each receive buffer is sized for it. A payload above
+/// the zenoh fragment cap (`NROS_ZENOH_FRAG_MAX_BYTES`, 2048 by default) also needs
+/// that cap raised at build time on both sides.
 const FLOOD_MAX: usize = 4096 + 256;
 
 /// Open-loop publisher for the saturation-throughput half of the threading-mode
