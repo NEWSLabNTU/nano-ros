@@ -453,9 +453,14 @@ pub const FTTI_REALIZED: Pass = Pass {
 /// each term with its source.
 ///
 /// An unstated fact is `RtPremiseUnstated` under `startup` or `mode-change`,
-/// as `premises` reports the analysis's own gaps. A callback whose verdict
-/// has no bound leaves a horizon unbounded too, and adds no finding here:
-/// `rta` already reports that verdict.
+/// as `premises` reports the analysis's own gaps, and like them only on an
+/// image with a requirement (a stated deadline or a miss tolerance): the
+/// horizon is the onset of a guarantee, and an image that asks for none has
+/// nothing to begin. The horizon itself is in the result either way. A
+/// callback without a bounded verdict (it misses, is unanalysable, or has no
+/// verdict at all) leaves a horizon unbounded, and is named under the same
+/// dimension, so a horizon is never silently missing. A callback that runs
+/// once is out of the analysis by design, and neither horizon counts it.
 pub const HORIZONS: Pass = Pass {
     name: "horizons",
     level: Level::Realized,
@@ -482,14 +487,23 @@ pub const HORIZONS: Pass = Pass {
                 .iter()
                 .map(|m| mode_change(m, &sched, records, cores)),
         );
-        for h in &horizons {
+        // #6328 B2: findings only where some verdict carries a requirement.
+        let required = records
+            .iter()
+            .any(|r| r.deadline_stated || r.miss.is_some());
+        for h in horizons.iter().filter(|_| required) {
             let what = match &h.mode {
                 None => "the start-up horizon".to_string(),
                 Some(m) => format!("the horizon of a switch into mode `{m}`"),
             };
+            let dim = if h.mode.is_some() {
+                "mode-change"
+            } else {
+                "startup"
+            };
             for (term, fact) in h.missing() {
-                if let Fact::Unstated { dim, reason } = fact {
-                    findings.push(Finding {
+                match fact {
+                    Fact::Unstated { dim, reason } => findings.push(Finding {
                         diag: Diag::RtPremiseUnstated,
                         subject: "<system>".to_string(),
                         message: format!(
@@ -497,7 +511,17 @@ pub const HORIZONS: Pass = Pass {
                              verdicts are not shown to begin: {reason}"
                         ),
                         help: help_for(dim),
-                    });
+                    }),
+                    Fact::Unbounded { subject, why } => findings.push(Finding {
+                        diag: Diag::RtPremiseUnstated,
+                        subject: subject.clone(),
+                        message: format!(
+                            "[{dim}] {what} has no bound on its {term} term, so the \
+                             steady-state verdicts are not shown to begin: `{subject}`: {why}"
+                        ),
+                        help: None,
+                    }),
+                    Fact::Known { .. } | Fact::NotApplicable { .. } => {}
                 }
             }
         }
