@@ -43,6 +43,7 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0027](#NROS-0027) | a response-time bound rests on a fact nobody stated |
 | [NROS-0029](#NROS-0029) | a response-time bound uses an execution time stated by hand |
 | [NROS-0030](#NROS-0030) | a deadline is met with little room for error in an execution time |
+| [NROS-0032](#NROS-0032) | a hazard's fault-tolerant time interval is not kept, or not shown, on this image |
 
 <a id="NROS-0001"></a>
 
@@ -776,7 +777,9 @@ from facts the build does not have yet:
 - the RMW backend's own work, and the locks inside it;
 - an interrupt source's rate and cost;
 - a queue's depth against its backlog;
-- whether an arrival waits one more pass of its level.
+- whether an arrival waits one more pass of its level;
+- for a hazard's realized FTTI: the transport delay of the guard topic, the
+  park's wake granularity, and the cost of the contract-monitor check.
 
 Without the fact, the term is left out, and the finding names it, so the gap
 is visible rather than silent.
@@ -891,5 +894,50 @@ rt-headroom = "allow"   # or "deny"
 The refusal's `help` line, unless the site gives a more specific one:
 
 > bound the execution time the reason names (measure it on the target or name the tool that bounded it), shorten it, or give the callback that misses first a longer deadline or a more urgent level
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0032"></a>
+
+## NROS-0032: a hazard's fault-tolerant time interval is not kept, or not shown, on this image
+
+A hazard's fault-tolerant time interval (FTTI) is checked with the latencies
+the image realizes, not only the ones its contract declares, and it is not
+kept: or it cannot be shown.
+
+For each level of the hazard, the check adds:
+
+- the detection: the monitor's window, the last sample's flight and the pass
+  that takes it, and the response time of the check that judges the window;
+- every dwelling level run above it;
+- how long the reaction callback may wait to be released, and its response
+  time from the analysis;
+- the settle of the safe state the level commands.
+
+When every term is bounded and the total exceeds the hazard's FTTI, or the
+level's own `within`, the image provably cannot keep the promise. When a
+verdict the check needs has no bound, the interval is not shown: the
+reaction's response time is a miss, a tolerated miss pattern or unanalysable,
+the reaction is an event chain across nodes, or a callback of the monitored
+level has no bound. An unstated fact is not this code: it is reported as
+`NROS-0027`, naming where to state it.
+
+### How to fix it
+
+The reason names the level, its deadline and every term with its source.
+Shorten the slowest term: a shorter monitor window, a reaction with a shorter
+period, or a faster reaction callback. Or bound the verdict the reason names.
+
+A safety image (one that supervises a deadline) refuses to build with this
+finding. Elsewhere it is a warning. To change that for one image:
+
+```toml
+[lints]
+rt-ftti = "warn"   # or "deny"
+```
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> the reason names the level, its deadline and each realized term; shorten the slowest term (the monitor's window, the reaction's period or response time), or bound the verdict it names
 
 [Back to the list of codes](#diagnostic-codes)

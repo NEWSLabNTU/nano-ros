@@ -144,6 +144,9 @@ pub const SAFETY_DENY: &[&str] = &[
     "rt-realization",
     // #6457: a safety verdict needs an execution time measured or bounded.
     "rt-evidence",
+    // #6311: a hazard's FTTI provably missed, or not shown, on the realized
+    // latencies (RFC-0150 S8.R5r).
+    "rt-ftti",
 ];
 
 pub use nros_rt_passes::{diag_for, help_for};

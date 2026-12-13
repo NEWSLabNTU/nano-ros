@@ -75,15 +75,31 @@ pub struct Tir {
     pub m1: M1,
     /// The per-callback record the build reports, one per callback.
     pub callback_records: Vec<CallbackRecord>,
+    // RFC-0150 S8.R5r.
+    /// Every hazard's budget on its declared terms, in the order
+    /// `ftti_budget::hazard_budgets` returns them (hazard key order). The
+    /// realized FTTI check re-totals these on the realized level.
+    pub hazards: Vec<nros_orchestration_ir::ftti_budget::HazardBudget>,
 }
 
 impl Tir {
-    /// A timing level over these records.
+    /// A timing level over these records, with no hazards.
     pub fn new(m1: M1, callback_records: Vec<CallbackRecord>) -> Self {
         Self {
             m1,
             callback_records,
+            hazards: Vec::new(),
         }
+    }
+
+    /// This level with the hazards' declared budgets.
+    #[must_use]
+    pub fn with_hazards(
+        mut self,
+        hazards: Vec<nros_orchestration_ir::ftti_budget::HazardBudget>,
+    ) -> Self {
+        self.hazards = hazards;
+        self
     }
 
     /// Check the level's invariants. Empty until the validator is written.

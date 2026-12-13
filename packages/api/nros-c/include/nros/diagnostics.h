@@ -58,5 +58,7 @@
 #define NROS_DIAG_RT_EVIDENCE_WEAK "NROS-0029"
 /** a deadline is met with little room for error in an execution time */
 #define NROS_DIAG_RT_HEADROOM_TIGHT "NROS-0030"
+/** a hazard's fault-tolerant time interval is not kept, or not shown, on this image */
+#define NROS_DIAG_RT_FTTI_REALIZED "NROS-0032"
 
 #endif /* NROS_DIAGNOSTICS_H */
