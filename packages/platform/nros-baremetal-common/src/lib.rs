@@ -14,6 +14,7 @@
 
 #![no_std]
 
+pub mod c_format;
 pub mod heap;
 pub mod random;
 pub mod sleep;

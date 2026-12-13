@@ -291,14 +291,13 @@ pub unsafe extern "C" fn snprintf(buf: *mut c_char, size: usize, _fmt: *const c_
 }
 
 /// The varargs sibling of `snprintf`, and the one stub here that is NOT a
-/// no-op — deliberately.
+/// no-op -- deliberately.
 ///
 /// `nros-rmw-xrce` has a single diagnostic funnel, `xrce_log_error`, which calls
 /// `vsnprintf` and emits the result through `nros_platform_log_write`. That C TU
 /// is compiled into `nros-rmw-xrce-cffi` and linked into BARE-METAL images, where
-/// this file is the entire libc — and it had 18 exports, none of them
-/// `vsnprintf`. Every `mps2-an385-baremetal` XRCE fixture failed to link without
-/// it:
+/// this file is the entire libc. Every `mps2-an385-baremetal` XRCE fixture
+/// failed to link without it:
 ///
 /// ```text
 /// rust-lld: error: undefined symbol: vsnprintf
@@ -306,43 +305,87 @@ pub unsafe extern "C" fn snprintf(buf: *mut c_char, size: usize, _fmt: *const c_
 ///   >>> did you mean: snprintf
 /// ```
 ///
-/// The gap was latent before that: the only other `vsnprintf` call sites are in
-/// `rclc/log.h` and its C stub, neither of which enters a pure-Rust bare-metal
-/// link closure.
+/// It formats through [`crate::c_format`], so a diagnostic keeps the entity,
+/// knob or value it names, not only its fixed prose. The caller uses the
+/// return as a length, as C's.
 ///
-/// It copies `fmt` VERBATIM instead of writing `""` like `snprintf` above,
-/// because muteness is the exact defect that funnel exists to remove. An
-/// unsubstituted format string still names the knob and the failure —
-/// `"no free %s slot for '%s': this image was BUILT with %s=%u…"` — while an
-/// empty buffer plus a 0 length reproduces the silence on the one class of
-/// target that cannot afford it. The caller uses the return as a length, so
-/// returning the copied length is what makes the message reach the log.
-///
-/// `_ap` is an opaque pointer rather than a real `va_list`: nothing reads it,
-/// and on every target this file serves a `va_list` is pointer-sized, so the
-/// ABI agrees. The sibling stubs above already declare fewer parameters than
-/// the C variadic they stand in for.
+/// Reading the arguments needs the target's `va_list` layout. On 32-bit Arm
+/// (AAPCS, every target that enables this file today) a `va_list` is a
+/// one-word struct holding a pointer into the argument area, passed in a
+/// register like the pointer `ap` is declared as here: each argument takes a
+/// 4-byte slot, and an 8-byte one is 8-aligned. Any other target keeps the
+/// verbatim copy, which still names the failure.
+// #6592 -- it used to copy `fmt` verbatim.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vsnprintf(
     buf: *mut c_char,
     size: usize,
     fmt: *const c_char,
-    _ap: *mut c_void,
+    ap: *mut c_void,
 ) -> c_int {
-    if buf.is_null() || size == 0 {
+    if fmt.is_null() {
+        if !buf.is_null() && size > 0 {
+            unsafe { *buf = 0 };
+        }
         return 0;
     }
-    unsafe {
-        if fmt.is_null() {
-            *buf = 0;
-            return 0;
+    // SAFETY: C's contract -- `fmt` is NUL-terminated, and `buf` holds `size`
+    // bytes when it is not null.
+    let fmt = unsafe { core::ffi::CStr::from_ptr(fmt) }.to_bytes();
+    let out: &mut [u8] = if buf.is_null() || size == 0 {
+        &mut []
+    } else {
+        unsafe { core::slice::from_raw_parts_mut(buf as *mut u8, size) }
+    };
+    #[cfg(target_arch = "arm")]
+    let n = crate::c_format::format(out, fmt, &mut AapcsArgs(ap as *const u8));
+    #[cfg(not(target_arch = "arm"))]
+    let n = {
+        let _ = ap;
+        verbatim(out, fmt)
+    };
+    n.min(c_int::MAX as usize) as c_int
+}
+
+/// The arguments behind an AAPCS `va_list`: 4-byte slots, an 8-byte argument
+/// 8-aligned.
+#[cfg(target_arch = "arm")]
+struct AapcsArgs(*const u8);
+
+#[cfg(target_arch = "arm")]
+impl crate::c_format::VaArgs for AapcsArgs {
+    fn integer(&mut self, bytes: usize) -> u64 {
+        // SAFETY: the caller's format names the arguments it passed, and the
+        // formatter asks for each one once, at its promoted width.
+        unsafe {
+            if bytes == 8 {
+                let p = (self.0 as usize).next_multiple_of(8) as *const u64;
+                self.0 = p.add(1) as *const u8;
+                p.read()
+            } else {
+                let p = self.0 as *const u32;
+                self.0 = p.add(1) as *const u8;
+                u64::from(p.read())
+            }
         }
-        let mut n = 0usize;
-        while n < size - 1 && *fmt.add(n) != 0 {
-            *buf.add(n) = *fmt.add(n);
-            n += 1;
-        }
-        *buf.add(n) = 0;
-        n as c_int
     }
+
+    fn c_str(&mut self) -> Option<&[u8]> {
+        let p = self.integer(4) as usize as *const c_char;
+        // SAFETY: a `%s` argument is a NUL-terminated string or null.
+        (!p.is_null()).then(|| unsafe { core::ffi::CStr::from_ptr(p) }.to_bytes())
+    }
+}
+
+/// `fmt` copied as it is, cut to `out` with a NUL: what a target whose
+/// `va_list` this file cannot read still prints.
+#[cfg(not(target_arch = "arm"))]
+fn verbatim(out: &mut [u8], fmt: &[u8]) -> usize {
+    if let Some(room) = out.len().checked_sub(1) {
+        let n = fmt.len().min(room);
+        out[..n].copy_from_slice(&fmt[..n]);
+        out[n] = 0;
+        return n;
+    }
+    0
 }
