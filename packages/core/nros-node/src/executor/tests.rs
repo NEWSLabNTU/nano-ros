@@ -23953,6 +23953,100 @@ fn a_raw_action_client_failing_at_any_endpoint_drops_the_earlier_ones_and_gives_
     }
 }
 
+/// #6561 — a raw action server's five endpoints are created one at a
+/// time and written into its arena entry in place, as the client's are. When
+/// one fails, the ones before it must be dropped and the entry's region given
+/// back. Each of the five positions is failed in turn; a sixth run, with no
+/// failure, is the control.
+fn raw_action_server_spec() -> super::action::RawActionServerSpec<'static> {
+    super::action::RawActionServerSpec {
+        node_id: None,
+        action_name: "/verb",
+        type_name: "test_msgs/action/Fibonacci",
+        type_hash: "RIHS01_0000",
+        hashes: nros_rmw::ActionEndpointHashes::uniform("RIHS01_0000"),
+        qos: nros_rmw::QoSProfile::services_default(),
+        goal_callback: reject_every_goal,
+        cancel_callback: refuse_every_cancel,
+        accepted_callback: None,
+        context: core::ptr::null_mut(),
+    }
+}
+
+#[test]
+fn a_raw_action_server_failing_at_any_endpoint_drops_the_earlier_ones_and_gives_its_region_back() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: [AtomicUsize; 6] = [const { AtomicUsize::new(0) }; 6];
+    static LIVE: [AtomicUsize; 6] = [const { AtomicUsize::new(0) }; 6];
+
+    for fail_at in 0..6 {
+        let session = MockSession::with_server_endpoint_create_fault(
+            fail_at,
+            &CALLS[fail_at],
+            &LIVE[fail_at],
+        );
+        let mut executor = executor_with_clock(session);
+        // The executor may create servers or publishers of its own; count
+        // from here, and judge `live` against what is live now.
+        CALLS[fail_at].store(0, Ordering::SeqCst);
+        let live = LIVE[fail_at].load(Ordering::SeqCst);
+        let (used, released) = (executor.arena_used(), executor.arena_released());
+        let entries = executor.entries.iter().filter(|e| e.is_some()).count();
+
+        let r = executor.register_action_server_raw(raw_action_server_spec());
+
+        if fail_at == 5 {
+            assert!(
+                r.is_ok(),
+                "control: with no failure the server registers: {:?}",
+                r.as_ref().err()
+            );
+            assert_eq!(
+                LIVE[fail_at].load(Ordering::SeqCst),
+                live + 5,
+                "control: five endpoints live"
+            );
+            assert!(
+                executor.arena_used() > used,
+                "control: the entry took arena bytes"
+            );
+            continue;
+        }
+        assert!(
+            matches!(r, Err(NodeError::Transport(_))),
+            "endpoint {fail_at} failing must fail the registration with the transport's error: {:?}",
+            r.as_ref().err()
+        );
+        assert_eq!(
+            CALLS[fail_at].load(Ordering::SeqCst),
+            fail_at + 1,
+            "creation must stop at the endpoint that failed"
+        );
+        assert_eq!(
+            LIVE[fail_at].load(Ordering::SeqCst),
+            live,
+            "the {fail_at} endpoint(s) created before the failure must be dropped"
+        );
+        assert_eq!(
+            (executor.arena_used(), executor.arena_released()),
+            (used, released),
+            "the entry's region must be given back: the arena is as it was"
+        );
+        assert_eq!(
+            executor.entries.iter().filter(|e| e.is_some()).count(),
+            entries,
+            "no entry is recorded for a failed registration"
+        );
+        // The arena still serves: the next registration succeeds in the
+        // region given back (the fault's position is behind the counter).
+        assert!(
+            executor
+                .register_action_server_raw(raw_action_server_spec())
+                .is_ok()
+        );
+    }
+}
+
 /// Issue 2968 — the typed (callback) action client shares the in-place
 /// construction with the raw one, so it gets the same four failures.
 #[test]

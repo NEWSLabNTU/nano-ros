@@ -780,141 +780,48 @@ impl<'s> Executor<'s> {
         let domain_id = self.domain_id;
         let (node_name, ns, session_idx) = self.entity_identity(node_id)?;
 
-        // Thread node identity through each underlying ServiceInfo /
-        // TopicInfo so the Zenoh shim declares a liveliness token for
-        // each entity. Without `with_node_name`,
-        // `declare_entity_liveliness` short-circuits and
-        // `wait_for_action_server` has nothing to find — same fix as
-        // `Node::create_action_server_sized` (commit ea5e80b4).
-        // All 5 session-create calls grouped into one scope so the
-        // mutable session borrow drops before arena alloc below.
-        let (
-            send_goal_server,
-            cancel_goal_server,
-            get_result_server,
-            feedback_publisher,
-            status_publisher,
-        ) = {
-            // phase-338 W3 — ROS 2 matches these by their PER-CHANNEL types, not
-            // the bare action type. The typed path derives them from
-            // `A::SendGoalRequest::TYPE_NAME`; the raw path has only the bare
-            // type, and advertising it here left send_goal / get_result /
-            // feedback undiscoverable, so every goal timed out.
-            // Issue 2360 — one scope per endpoint: each name and info dies
-            // once its endpoint exists, so the eight `heapless::String<256>`
-            // and five infos are never all live in this frame at once (they
-            // were, beside the five handles, on a 32 KiB Zephyr main stack).
-            let send_goal_server = {
-                let send_goal_type: heapless::String<256> =
-                    super::action_core::action_channel_type(type_name, "SendGoal");
-                let send_goal_keyexpr: heapless::String<256> = action_info.send_goal_key();
-                let mut info =
-                    ServiceInfo::new(&send_goal_keyexpr, &send_goal_type, hashes.send_goal)
-                        .with_runtime_created(true)
-                        .with_namespace(&ns)
-                        .with_domain(domain_id);
-                if !node_name.is_empty() {
-                    info = info.with_node_name(&node_name);
-                }
-                self.session_at_mut(session_idx)
-                    .ok_or(NodeError::BackendMismatch)?
-                    .create_service(&info, qos)
-                    .map_err(NodeError::Transport)?
-            };
-            let cancel_goal_server = {
-                let cancel_goal_keyexpr: heapless::String<256> = action_info.cancel_goal_key();
-                let mut info = ServiceInfo::new(
-                    &cancel_goal_keyexpr,
-                    "action_msgs::srv::dds_::CancelGoal_",
-                    hashes.cancel_goal,
-                )
-                .with_runtime_created(true)
-                .with_namespace(&ns)
-                .with_domain(domain_id);
-                if !node_name.is_empty() {
-                    info = info.with_node_name(&node_name);
-                }
-                self.session_at_mut(session_idx)
-                    .ok_or(NodeError::BackendMismatch)?
-                    .create_service(&info, qos)
-                    .map_err(NodeError::Transport)?
-            };
-            let get_result_server = {
-                let get_result_type: heapless::String<256> =
-                    super::action_core::action_channel_type(type_name, "GetResult");
-                let get_result_keyexpr: heapless::String<256> = action_info.get_result_key();
-                let mut info =
-                    ServiceInfo::new(&get_result_keyexpr, &get_result_type, hashes.get_result)
-                        .with_runtime_created(true)
-                        .with_namespace(&ns)
-                        .with_domain(domain_id);
-                if !node_name.is_empty() {
-                    info = info.with_node_name(&node_name);
-                }
-                self.session_at_mut(session_idx)
-                    .ok_or(NodeError::BackendMismatch)?
-                    .create_service(&info, qos)
-                    .map_err(NodeError::Transport)?
-            };
-            let feedback_publisher = {
-                let feedback_type: heapless::String<256> =
-                    super::action_core::action_channel_type(type_name, "FeedbackMessage");
-                let feedback_keyexpr: heapless::String<256> = action_info.feedback_key();
-                let mut info = TopicInfo::new(&feedback_keyexpr, &feedback_type, hashes.feedback)
-                    .with_runtime_created(true)
-                    .with_namespace(&ns)
-                    .with_domain(domain_id);
-                if !node_name.is_empty() {
-                    info = info.with_node_name(&node_name);
-                }
-                self.session_at_mut(session_idx)
-                    .ok_or(NodeError::BackendMismatch)?
-                    .create_publisher(&info, QoSProfile::QOS_PROFILE_DEFAULT)
-                    .map_err(NodeError::Transport)?
-            };
-            let status_publisher = {
-                let status_keyexpr: heapless::String<256> = action_info.status_key();
-                let mut info = TopicInfo::new(
-                    &status_keyexpr,
-                    "action_msgs::msg::dds_::GoalStatusArray_",
-                    hashes.status,
-                )
-                .with_runtime_created(true)
-                .with_namespace(&ns)
-                .with_domain(domain_id);
-                if !node_name.is_empty() {
-                    info = info.with_node_name(&node_name);
-                }
-                self.session_at_mut(session_idx)
-                    .ok_or(NodeError::BackendMismatch)?
-                    .create_publisher(&info, QoSProfile::QOS_PROFILE_ACTION_STATUS_DEFAULT)
-                    .map_err(NodeError::Transport)?
-            };
-            (
-                send_goal_server,
-                cancel_goal_server,
-                get_result_server,
-                feedback_publisher,
-                status_publisher,
-            )
-        };
-
+        // #6561 -- the entry's region FIRST, then each endpoint created
+        // and written into it in place, one per out-of-line call, as the
+        // action client's are (issue 2968). Creating all five here and
+        // handing them to the core by value kept five handles and their names
+        // in this frame at once: 6,136 B on the mps2 bare-metal action image,
+        // over the 4 KiB `max_frame` cap.
+        //
+        // Each endpoint carries the node's identity (`with_node_name`), so the
+        // Zenoh shim declares a liveliness token for it; without one,
+        // `wait_for_action_server` has nothing to find (commit ea5e80b4).
         let offset = self.arena_alloc::<Entry<GOAL_BUF, RESULT_BUF, FEEDBACK_BUF, MAX_GOALS>>()?;
+        let ctx = ActionEndpointCtx {
+            action_info: &action_info,
+            type_name,
+            hashes,
+            ns: &ns,
+            node_name: &node_name,
+            domain_id,
+            session_idx,
+        };
+        let core_offset = offset
+            + core::mem::offset_of!(Entry<GOAL_BUF, RESULT_BUF, FEEDBACK_BUF, MAX_GOALS>, core);
+        // SAFETY: `core_offset` is the `core` field of the entry region
+        // `arena_alloc` just handed out for this type, so it is in bounds and
+        // aligned for `ActionServerCore<..>`, and nothing else refers to the
+        // region until `emplace_entry` below.
+        if let Err(e) = unsafe {
+            self.init_action_server_core_in_place::<GOAL_BUF, RESULT_BUF, FEEDBACK_BUF, MAX_GOALS>(
+                core_offset,
+                &ctx,
+                qos,
+            )
+        } {
+            self.abandon_pending_entry();
+            return Err(e);
+        }
 
-        // Issue 2360 — written in place: building the entry (and its core's
-        // buffers) as a value and moving it in kept them on this frame.
+        // Issue 2360 — the callbacks are written in place too.
         unsafe {
             let arena_ptr = self.arena.as_mut_ptr() as *mut u8;
             let entry_ptr =
                 arena_ptr.add(offset) as *mut Entry<GOAL_BUF, RESULT_BUF, FEEDBACK_BUF, MAX_GOALS>;
-            ActionServerCore::init_in_place(
-                core::ptr::addr_of_mut!((*entry_ptr).core),
-                send_goal_server,
-                cancel_goal_server,
-                get_result_server,
-                feedback_publisher,
-                status_publisher,
-            );
             core::ptr::addr_of_mut!((*entry_ptr).goal_callback).write(goal_callback);
             core::ptr::addr_of_mut!((*entry_ptr).cancel_callback).write(cancel_callback);
             core::ptr::addr_of_mut!((*entry_ptr).accepted_callback).write(accepted_callback);
@@ -978,6 +885,322 @@ impl<'s> Executor<'s> {
                 MAX_GOALS,
             >,
         })
+    }
+}
+
+// ============================================================================
+// Raw action server endpoints, written in place — #6561
+// ============================================================================
+
+/// #6561 -- a raw action server's five endpoints, in the order they are
+/// created (and dropped in reverse when a later one fails).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ActionServerEndpoint {
+    SendGoal,
+    CancelGoal,
+    GetResult,
+    Feedback,
+    Status,
+}
+
+impl ActionServerEndpoint {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::SendGoal,
+        Self::CancelGoal,
+        Self::GetResult,
+        Self::Feedback,
+        Self::Status,
+    ];
+}
+
+/// issue 0870 — an endpoint's transport error is passed on, and logged with
+/// the endpoint it came from, as the action client's are.
+#[inline(never)]
+fn action_server_endpoint_failed(what: &str, e: nros_rmw::TransportError) -> NodeError {
+    nros_log::log_error!(
+        nros_log::get_logger("nros_node"),
+        "action server: {} failed: {:?}",
+        what,
+        e
+    );
+    NodeError::Transport(e)
+}
+
+impl<'s> Executor<'s> {
+    /// #6561 -- the `ActionServerCore` at arena offset `core_offset`.
+    ///
+    /// # Safety
+    ///
+    /// `core_offset` must lie inside the arena, aligned for the core, as an
+    /// offset from `init_action_server_core_in_place`'s caller contract is.
+    unsafe fn action_server_core_ptr<
+        const G: usize,
+        const R: usize,
+        const F: usize,
+        const M: usize,
+    >(
+        &mut self,
+        core_offset: usize,
+    ) -> *mut ActionServerCore<G, R, F, M> {
+        // SAFETY: the caller's contract keeps the offset inside the arena
+        // slice, so `add` stays within one allocation.
+        unsafe { (self.arena.as_mut_ptr() as *mut u8).add(core_offset) as *mut _ }
+    }
+
+    /// #6561 -- build a raw action server's core in place at
+    /// `core_offset`: its state, then each endpoint in creation order. When
+    /// one fails, the endpoints already written are dropped in reverse order
+    /// and its error returned; the caller then gives the entry's region back
+    /// ([`Self::abandon_pending_entry`]). On `Ok` the core is fully
+    /// initialised. `qos` is the three services' profile; the feedback and
+    /// status publishers keep their own.
+    ///
+    /// # Safety
+    ///
+    /// `core_offset` must be the `core` field of an arena region this
+    /// registration allocated for an entry holding an
+    /// `ActionServerCore<G, R, F, M>`, not yet emplaced, so in bounds,
+    /// aligned, and referred to by nothing else.
+    unsafe fn init_action_server_core_in_place<
+        const G: usize,
+        const R: usize,
+        const F: usize,
+        const M: usize,
+    >(
+        &mut self,
+        core_offset: usize,
+        ctx: &ActionEndpointCtx<'_>,
+        qos: QoSProfile,
+    ) -> Result<(), NodeError> {
+        // SAFETY: the caller's contract makes the pointer valid and aligned
+        // for writes of the core.
+        unsafe {
+            ActionServerCore::<G, R, F, M>::init_state_in_place(
+                self.action_server_core_ptr::<G, R, F, M>(core_offset),
+            );
+        }
+        for (written, which) in ActionServerEndpoint::ALL.into_iter().enumerate() {
+            if let Err(e) =
+                self.put_action_server_endpoint::<G, R, F, M>(core_offset, which, ctx, qos)
+            {
+                for done in ActionServerEndpoint::ALL[..written].iter().rev() {
+                    // SAFETY: `done` precedes the failed endpoint, so its
+                    // writer returned `Ok` and wrote the field; nothing has
+                    // read, moved or dropped it since. The core is never
+                    // dropped as a whole: its state is empty tables and
+                    // zeroed buffers, which hold nothing, and the caller
+                    // gives the region back without reading it.
+                    unsafe { self.drop_action_server_endpoint::<G, R, F, M>(core_offset, *done) };
+                }
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    /// #6561 -- create one endpoint and write it into its field of the
+    /// core at `core_offset`. One out-of-line writer per endpoint, as the
+    /// action client's (issue 2968): the arms of a single function do not
+    /// share stack slots, so each endpoint's names and handle live in its own
+    /// frame, one endpoint at a time.
+    ///
+    /// On `Err` nothing was written. Callable only from
+    /// [`Self::init_action_server_core_in_place`], whose contract covers
+    /// `core_offset`.
+    fn put_action_server_endpoint<
+        const G: usize,
+        const R: usize,
+        const F: usize,
+        const M: usize,
+    >(
+        &mut self,
+        core_offset: usize,
+        which: ActionServerEndpoint,
+        ctx: &ActionEndpointCtx<'_>,
+        qos: QoSProfile,
+    ) -> Result<(), NodeError> {
+        match which {
+            ActionServerEndpoint::SendGoal => {
+                self.put_as_send_goal::<G, R, F, M>(core_offset, ctx, qos)
+            }
+            ActionServerEndpoint::CancelGoal => {
+                self.put_as_cancel_goal::<G, R, F, M>(core_offset, ctx, qos)
+            }
+            ActionServerEndpoint::GetResult => {
+                self.put_as_get_result::<G, R, F, M>(core_offset, ctx, qos)
+            }
+            ActionServerEndpoint::Feedback => self.put_as_feedback::<G, R, F, M>(core_offset, ctx),
+            ActionServerEndpoint::Status => self.put_as_status::<G, R, F, M>(core_offset, ctx),
+        }
+    }
+
+    #[inline(never)]
+    fn put_as_send_goal<const G: usize, const R: usize, const F: usize, const M: usize>(
+        &mut self,
+        core_offset: usize,
+        ctx: &ActionEndpointCtx<'_>,
+        qos: QoSProfile,
+    ) -> Result<(), NodeError> {
+        // phase-338 W3 — ROS 2 matches these by their PER-CHANNEL types, not
+        // the bare action type; advertising the bare type left send_goal,
+        // get_result and feedback undiscoverable, so every goal timed out.
+        let ty: heapless::String<256> =
+            super::action_core::action_channel_type(ctx.type_name, "SendGoal");
+        let key: heapless::String<256> = ctx.action_info.send_goal_key();
+        let info = ctx.service_info(&key, &ty, ctx.hashes.send_goal);
+        let h = self
+            .session_at_mut(ctx.session_idx)
+            .ok_or(NodeError::BackendMismatch)?
+            .create_service(&info, qos)
+            .map_err(|e| action_server_endpoint_failed("send_goal server", e))?;
+        // SAFETY: `init_action_server_core_in_place`'s contract makes the core
+        // pointer valid and aligned; the field is uninitialised (written once,
+        // here), so `write` drops nothing.
+        unsafe {
+            let core = self.action_server_core_ptr::<G, R, F, M>(core_offset);
+            core::ptr::addr_of_mut!((*core).send_goal_server).write(h);
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn put_as_cancel_goal<const G: usize, const R: usize, const F: usize, const M: usize>(
+        &mut self,
+        core_offset: usize,
+        ctx: &ActionEndpointCtx<'_>,
+        qos: QoSProfile,
+    ) -> Result<(), NodeError> {
+        let key: heapless::String<256> = ctx.action_info.cancel_goal_key();
+        let info = ctx.service_info(
+            &key,
+            "action_msgs::srv::dds_::CancelGoal_",
+            ctx.hashes.cancel_goal,
+        );
+        let h = self
+            .session_at_mut(ctx.session_idx)
+            .ok_or(NodeError::BackendMismatch)?
+            .create_service(&info, qos)
+            .map_err(|e| action_server_endpoint_failed("cancel_goal server", e))?;
+        // SAFETY: as in `put_as_send_goal`.
+        unsafe {
+            let core = self.action_server_core_ptr::<G, R, F, M>(core_offset);
+            core::ptr::addr_of_mut!((*core).cancel_goal_server).write(h);
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn put_as_get_result<const G: usize, const R: usize, const F: usize, const M: usize>(
+        &mut self,
+        core_offset: usize,
+        ctx: &ActionEndpointCtx<'_>,
+        qos: QoSProfile,
+    ) -> Result<(), NodeError> {
+        let ty: heapless::String<256> =
+            super::action_core::action_channel_type(ctx.type_name, "GetResult");
+        let key: heapless::String<256> = ctx.action_info.get_result_key();
+        let info = ctx.service_info(&key, &ty, ctx.hashes.get_result);
+        let h = self
+            .session_at_mut(ctx.session_idx)
+            .ok_or(NodeError::BackendMismatch)?
+            .create_service(&info, qos)
+            .map_err(|e| action_server_endpoint_failed("get_result server", e))?;
+        // SAFETY: as in `put_as_send_goal`.
+        unsafe {
+            let core = self.action_server_core_ptr::<G, R, F, M>(core_offset);
+            core::ptr::addr_of_mut!((*core).get_result_server).write(h);
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn put_as_feedback<const G: usize, const R: usize, const F: usize, const M: usize>(
+        &mut self,
+        core_offset: usize,
+        ctx: &ActionEndpointCtx<'_>,
+    ) -> Result<(), NodeError> {
+        let ty: heapless::String<256> =
+            super::action_core::action_channel_type(ctx.type_name, "FeedbackMessage");
+        let key: heapless::String<256> = ctx.action_info.feedback_key();
+        let info = ctx.topic_info(&key, &ty, ctx.hashes.feedback);
+        let h = self
+            .session_at_mut(ctx.session_idx)
+            .ok_or(NodeError::BackendMismatch)?
+            .create_publisher(&info, QoSProfile::QOS_PROFILE_DEFAULT)
+            .map_err(|e| action_server_endpoint_failed("feedback publisher", e))?;
+        // SAFETY: as in `put_as_send_goal`.
+        unsafe {
+            let core = self.action_server_core_ptr::<G, R, F, M>(core_offset);
+            core::ptr::addr_of_mut!((*core).feedback_publisher).write(h);
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn put_as_status<const G: usize, const R: usize, const F: usize, const M: usize>(
+        &mut self,
+        core_offset: usize,
+        ctx: &ActionEndpointCtx<'_>,
+    ) -> Result<(), NodeError> {
+        let key: heapless::String<256> = ctx.action_info.status_key();
+        let info = ctx.topic_info(
+            &key,
+            "action_msgs::msg::dds_::GoalStatusArray_",
+            ctx.hashes.status,
+        );
+        let h = self
+            .session_at_mut(ctx.session_idx)
+            .ok_or(NodeError::BackendMismatch)?
+            .create_publisher(&info, QoSProfile::QOS_PROFILE_ACTION_STATUS_DEFAULT)
+            .map_err(|e| action_server_endpoint_failed("status publisher", e))?;
+        // SAFETY: as in `put_as_send_goal`.
+        unsafe {
+            let core = self.action_server_core_ptr::<G, R, F, M>(core_offset);
+            core::ptr::addr_of_mut!((*core).status_publisher).write(h);
+        }
+        Ok(())
+    }
+
+    /// #6561 -- drop one endpoint written by
+    /// [`Self::put_action_server_endpoint`], in place.
+    ///
+    /// # Safety
+    ///
+    /// `which`'s field of the core at `core_offset` must be initialised and
+    /// not yet dropped; it is uninitialised on return.
+    unsafe fn drop_action_server_endpoint<
+        const G: usize,
+        const R: usize,
+        const F: usize,
+        const M: usize,
+    >(
+        &mut self,
+        core_offset: usize,
+        which: ActionServerEndpoint,
+    ) {
+        use core::ptr::{addr_of_mut, drop_in_place};
+        // SAFETY: the caller's contract -- the field is initialised and is
+        // dropped exactly once, here.
+        unsafe {
+            let core = self.action_server_core_ptr::<G, R, F, M>(core_offset);
+            match which {
+                ActionServerEndpoint::SendGoal => {
+                    drop_in_place(addr_of_mut!((*core).send_goal_server))
+                }
+                ActionServerEndpoint::CancelGoal => {
+                    drop_in_place(addr_of_mut!((*core).cancel_goal_server))
+                }
+                ActionServerEndpoint::GetResult => {
+                    drop_in_place(addr_of_mut!((*core).get_result_server))
+                }
+                ActionServerEndpoint::Feedback => {
+                    drop_in_place(addr_of_mut!((*core).feedback_publisher))
+                }
+                ActionServerEndpoint::Status => {
+                    drop_in_place(addr_of_mut!((*core).status_publisher))
+                }
+            }
+        }
     }
 }
 
@@ -1637,10 +1860,11 @@ impl ActionClientEndpoint {
     ];
 }
 
-/// Issue 2968 -- what an action client's endpoints are named and placed
-/// from, shared by the raw and the typed registration.
+/// Issue 2968 -- what an action's endpoints are named and placed from,
+/// shared by the client's raw and typed registration and the raw server's
+/// (#6561).
 #[derive(Clone, Copy)]
-pub(crate) struct ActionClientEndpointCtx<'a> {
+pub(crate) struct ActionEndpointCtx<'a> {
     pub(crate) action_info: &'a ActionInfo<'a>,
     pub(crate) type_name: &'a str,
     pub(crate) hashes: ActionEndpointHashes<'a>,
@@ -1650,7 +1874,19 @@ pub(crate) struct ActionClientEndpointCtx<'a> {
     pub(crate) session_idx: u8,
 }
 
-impl ActionClientEndpointCtx<'_> {
+impl ActionEndpointCtx<'_> {
+    fn topic_info<'b>(&'b self, key: &'b str, ty: &'b str, hash: &'b str) -> TopicInfo<'b> {
+        let info = TopicInfo::new(key, ty, hash)
+            .with_runtime_created(true)
+            .with_namespace(self.ns)
+            .with_domain(self.domain_id);
+        if self.node_name.is_empty() {
+            info
+        } else {
+            info.with_node_name(self.node_name)
+        }
+    }
+
     fn service_info<'b>(&'b self, key: &'b str, ty: &'b str, hash: &'b str) -> ServiceInfo<'b> {
         let info = ServiceInfo::new(key, ty, hash)
             .with_runtime_created(true)
@@ -1718,7 +1954,7 @@ impl<'s> Executor<'s> {
     >(
         &mut self,
         core_offset: usize,
-        ctx: &ActionClientEndpointCtx<'_>,
+        ctx: &ActionEndpointCtx<'_>,
     ) -> Result<(), NodeError> {
         // SAFETY: the caller's contract makes the pointer valid and aligned
         // for writes of the core.
@@ -1761,7 +1997,7 @@ impl<'s> Executor<'s> {
         &mut self,
         core_offset: usize,
         which: ActionClientEndpoint,
-        ctx: &ActionClientEndpointCtx<'_>,
+        ctx: &ActionEndpointCtx<'_>,
     ) -> Result<(), NodeError> {
         match which {
             ActionClientEndpoint::SendGoal => self.put_ac_send_goal::<G, R, F>(core_offset, ctx),
@@ -1777,7 +2013,7 @@ impl<'s> Executor<'s> {
     fn put_ac_send_goal<const G: usize, const R: usize, const F: usize>(
         &mut self,
         core_offset: usize,
-        ctx: &ActionClientEndpointCtx<'_>,
+        ctx: &ActionEndpointCtx<'_>,
     ) -> Result<(), NodeError> {
         // phase-338 W3 — per-channel types, matching the raw SERVER path, so an
         // `rcl_action` peer sees this client.
@@ -1804,7 +2040,7 @@ impl<'s> Executor<'s> {
     fn put_ac_cancel_goal<const G: usize, const R: usize, const F: usize>(
         &mut self,
         core_offset: usize,
-        ctx: &ActionClientEndpointCtx<'_>,
+        ctx: &ActionEndpointCtx<'_>,
     ) -> Result<(), NodeError> {
         let key: heapless::String<256> = ctx.action_info.cancel_goal_key();
         let cancel_goal_info = ctx.service_info(
@@ -1829,7 +2065,7 @@ impl<'s> Executor<'s> {
     fn put_ac_get_result<const G: usize, const R: usize, const F: usize>(
         &mut self,
         core_offset: usize,
-        ctx: &ActionClientEndpointCtx<'_>,
+        ctx: &ActionEndpointCtx<'_>,
     ) -> Result<(), NodeError> {
         let ty: heapless::String<256> =
             super::action_core::action_channel_type(ctx.type_name, "GetResult");
@@ -1852,7 +2088,7 @@ impl<'s> Executor<'s> {
     fn put_ac_feedback<const G: usize, const R: usize, const F: usize>(
         &mut self,
         core_offset: usize,
-        ctx: &ActionClientEndpointCtx<'_>,
+        ctx: &ActionEndpointCtx<'_>,
     ) -> Result<(), NodeError> {
         let ty: heapless::String<256> =
             super::action_core::action_channel_type(ctx.type_name, "FeedbackMessage");
@@ -1985,7 +2221,7 @@ impl<'s> Executor<'s> {
         // (648 B each on the C backend) and seven 256 B names live in this
         // frame at once: 6,888 B, over the 4 KiB `max_frame` cap.
         let offset = self.arena_alloc::<Entry<GOAL_BUF, RESULT_BUF, FEEDBACK_BUF>>()?;
-        let ctx = ActionClientEndpointCtx {
+        let ctx = ActionEndpointCtx {
             action_info: &action_info,
             type_name,
             hashes,
@@ -2124,7 +2360,7 @@ impl<'s> Executor<'s> {
         // Issue 2968 -- the core is built in that region, an endpoint per
         // out-of-line call, as on the raw path above: building it as a value
         // here put four handles and its 3 KiB of buffers on this frame.
-        let ctx = ActionClientEndpointCtx {
+        let ctx = ActionEndpointCtx {
             action_info: &action_info,
             type_name,
             hashes,

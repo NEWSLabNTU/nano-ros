@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 10
+reason = "The raw action server builds its core in place (#6561), as the action client already does: action_server_core_ptr, init_action_server_core_in_place and drop_action_server_endpoint are unsafe fns whose contract is the arena offset, and each of the five out-of-line endpoint writers writes its field through that pointer. Building the five handles in one frame and moving them in was 6,136 B, over the 4 KiB max_frame cap."
+
+[[change]]
+crate = "nros-node"
+kind = "fn"
+from = 290
+delta = 3
+reason = "The raw action server builds its core in place (#6561), as the action client already does: action_server_core_ptr, init_action_server_core_in_place and drop_action_server_endpoint are unsafe fns whose contract is the arena offset, and each of the five out-of-line endpoint writers writes its field through that pointer. Building the five handles in one frame and moving them in was 6,136 B, over the 4 KiB max_frame cap."

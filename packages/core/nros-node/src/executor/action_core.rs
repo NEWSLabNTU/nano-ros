@@ -323,28 +323,24 @@ impl<
     /// Rust Zephyr action server, whose 32 KiB main stack overflowed. Each
     /// field is written through its own pointer, the buffers by `write_bytes`.
     ///
+    /// This writes the core's STATE: its goal tables and buffers. Its five
+    /// endpoint handles are created and written one at a time by
+    /// `Executor::put_action_server_endpoint` (#6561), so no two of them
+    /// are ever in one frame.
+    ///
     /// # Safety
     ///
-    /// `dst` must be valid for writes of `Self` and properly aligned. Every
-    /// field is initialised on return; [`Self::_every_field_is_written`] makes
-    /// a field added later and not written here a compile error.
-    pub(crate) unsafe fn init_in_place(
-        dst: *mut Self,
-        send_goal_server: session::RmwServiceServer,
-        cancel_goal_server: session::RmwServiceServer,
-        get_result_server: session::RmwServiceServer,
-        feedback_publisher: session::RmwPublisher,
-        status_publisher: session::RmwPublisher,
-    ) {
+    /// `dst` must be valid for writes of `Self` and properly aligned. The core
+    /// is fully initialised only once the endpoint writer has written all five
+    /// handles too; until then it must not be read, dropped or referenced as a
+    /// whole. [`Self::_every_field_is_written`] makes a field added later a
+    /// compile error until one of the two writers covers it.
+    pub(crate) unsafe fn init_state_in_place(dst: *mut Self) {
         use core::ptr::addr_of_mut;
         // SAFETY: the caller's contract — `dst` is valid and aligned, so each
-        // field projection is too; every write targets a distinct field.
+        // field projection is too; every write targets a distinct field, and
+        // none reads or drops the uninitialised destination.
         unsafe {
-            addr_of_mut!((*dst).send_goal_server).write(send_goal_server);
-            addr_of_mut!((*dst).cancel_goal_server).write(cancel_goal_server);
-            addr_of_mut!((*dst).get_result_server).write(get_result_server);
-            addr_of_mut!((*dst).feedback_publisher).write(feedback_publisher);
-            addr_of_mut!((*dst).status_publisher).write(status_publisher);
             addr_of_mut!((*dst).active_goals).write(heapless::Vec::new());
             addr_of_mut!((*dst).completed_results).write(heapless::Vec::new());
             addr_of_mut!((*dst).pending_get_results).write(heapless::Vec::new());
@@ -357,7 +353,9 @@ impl<
     }
 
     /// Never called: names every field with no `..`, so adding one to the
-    /// struct fails to compile until [`Self::init_in_place`] writes it too.
+    /// struct fails to compile until it is written in place too: by
+    /// [`Self::init_state_in_place`], or, for an endpoint handle, by
+    /// `Executor::put_action_server_endpoint`.
     #[allow(dead_code)]
     fn _every_field_is_written(&self) {
         let Self {

@@ -9,11 +9,6 @@
     },
     {
       "function": "_RINvMNtNtC9nros_node8executor6actionNtNtB_4spin8Executor32register_action_server_raw_sizedKj400_KB_KB_Kj4_E",
-      "image": "action_bringup@mps2-an385-baremetal (examples/workspaces/rust/target-fixtures/baremetal-action-client-rtic/nros-stack-floor)",
-      "bytes": 6128
-    },
-    {
-      "function": "_RINvMNtNtC9nros_node8executor6actionNtNtB_4spin8Executor32register_action_server_raw_sizedKj400_KB_KB_Kj4_E",
       "image": "action_bringup@mps2-an385-freertos (examples/workspaces/c/build/freertos-zenoh-mps2-an385-freertos-action_bringup/cmake/nros/stack-floor)",
       "bytes": 6096
     },
@@ -21,11 +16,6 @@
       "function": "_RINvMNtNtC9nros_node8executor6actionNtNtB_4spin8Executor32register_action_server_raw_sizedKj400_KB_KB_Kj4_E",
       "image": "zephyr_talker_node_bringup@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-rust-talker-serial-zenoh/nros/stack-floor)",
       "bytes": 6192
-    },
-    {
-      "function": "_RINvNtC13nros_rmw_cffi12rust_adapter24create_client_trampolineNtNtNtC14nros_rmw_zenoh4shim9transport8ZenohRmwE",
-      "image": "action_bringup@mps2-an385-baremetal (examples/workspaces/rust/target-fixtures/baremetal-action-client-rtic/nros-stack-floor)",
-      "bytes": 4256
     },
     {
       "function": "_RINvNtC19nros_board_freertos5entry19app_task_entry_bareNtC30nros_board_mps2_an385_freertos9Mps2An385pNtNtNtC9nros_node8executor5types9NodeErrorE",
@@ -206,11 +196,6 @@
       "function": "_RINvYNtNtNtC9nros_node8executor4node4NodeNtNtC4nros4node15DeclarativeNode35create_action_server_with_callbackspE",
       "image": "action_bringup@mps2-an385-baremetal (examples/workspaces/rust/target-fixtures/baremetal-action-server-rtic/nros-stack-floor)",
       "bytes": 4376
-    },
-    {
-      "function": "_RINvYNtNtNtC9nros_node8executor4node4NodeNtNtC4nros4node15DeclarativeNode44create_action_client_with_callbacks_for_namepE",
-      "image": "action_bringup@mps2-an385-baremetal (examples/workspaces/rust/target-fixtures/baremetal-action-client-rtic/nros-stack-floor)",
-      "bytes": 4232
     },
     {
       "function": "_RNCNvNtC18qemu_rtic_main_e2e10___nros_app10___nros_run0",

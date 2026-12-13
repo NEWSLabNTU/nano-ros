@@ -339,9 +339,27 @@ pub struct MockServiceServer {
     pending_info: Cell<nros_core::ServiceInfo>,
     /// Issue 1942 — the metadata of the request the last take returned.
     taken_info: Cell<nros_core::ServiceInfo>,
+    /// #6561 — the live-handle count this server is tracked in, if any;
+    /// see [`MockSession::with_server_endpoint_create_fault`].
+    live: Cell<Option<&'static core::sync::atomic::AtomicUsize>>,
+}
+
+impl Drop for MockServiceServer {
+    fn drop(&mut self) {
+        if let Some(live) = self.live.get() {
+            live.fetch_sub(1, core::sync::atomic::Ordering::SeqCst);
+        }
+    }
 }
 
 impl MockServiceServer {
+    // #6561.
+    /// Count this server in `live` until it is dropped.
+    pub fn track_live(&self, live: &'static core::sync::atomic::AtomicUsize) {
+        live.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+        self.live.set(Some(live));
+    }
+
     pub fn new() -> Self {
         Self::new_named("")
     }
@@ -357,6 +375,7 @@ impl MockServiceServer {
             pending_error: core::cell::RefCell::new(None),
             pending_info: Cell::new(nros_core::ServiceInfo::NOT_REPORTED),
             taken_info: Cell::new(nros_core::ServiceInfo::NOT_REPORTED),
+            live: Cell::new(None),
         }
     }
 
@@ -458,6 +477,9 @@ pub struct MockPublisher {
     pub matched: Cell<Option<usize>>,
     /// Registered status-event callbacks.
     pub events: MockEventRegs,
+    /// #6561 — the live-handle count this publisher is tracked in, if
+    /// any; see [`MockSession::with_server_endpoint_create_fault`].
+    live: Cell<Option<&'static core::sync::atomic::AtomicUsize>>,
 }
 
 impl MockPublisher {
@@ -474,7 +496,15 @@ impl MockPublisher {
             topic_name: MockName::new(topic_name),
             matched: Cell::new(None),
             events: MockEventRegs::default(),
+            live: Cell::new(None),
         }
+    }
+
+    // #6561.
+    /// Count this publisher in `live` until it is dropped.
+    pub fn track_live(&self, live: &'static core::sync::atomic::AtomicUsize) {
+        live.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+        self.live.set(Some(live));
     }
 
     /// The topic this publisher was created on.
@@ -503,6 +533,14 @@ impl MockPublisher {
     pub fn clear_published(&self) {
         self.published.borrow_mut().clear();
         self.count.set(0);
+    }
+}
+
+impl Drop for MockPublisher {
+    fn drop(&mut self) {
+        if let Some(live) = self.live.get() {
+            live.fetch_sub(1, core::sync::atomic::Ordering::SeqCst);
+        }
     }
 }
 
@@ -689,6 +727,9 @@ struct EndpointCreateFault {
     fail_at: usize,
     calls: &'static core::sync::atomic::AtomicUsize,
     live: &'static core::sync::atomic::AtomicUsize,
+    /// #6561 — count and fail the SERVER side (`create_service` and
+    /// `create_publisher`) instead of the client side.
+    server_side: bool,
 }
 
 pub struct MockSession {
@@ -890,16 +931,48 @@ impl MockSession {
                 fail_at,
                 calls,
                 live,
+                server_side: false,
             }),
             ..Self::new()
         }
     }
 
-    /// Issue 2968 — whether this endpoint creation is the one to fail.
-    fn endpoint_create_fails(&self) -> bool {
+    // #6561.
+    /// [`Self::with_endpoint_create_fault`] for the other side: counts
+    /// `create_service` and `create_publisher` calls, fails the `fail_at`-th
+    /// with `ServiceServerCreationFailed` / `PublisherCreationFailed`, and
+    /// tracks the servers and publishers created in `live`. Clients and
+    /// subscriptions are neither counted nor tracked.
+    pub fn with_server_endpoint_create_fault(
+        fail_at: usize,
+        calls: &'static core::sync::atomic::AtomicUsize,
+        live: &'static core::sync::atomic::AtomicUsize,
+    ) -> Self {
+        Self {
+            endpoint_fault: Some(EndpointCreateFault {
+                fail_at,
+                calls,
+                live,
+                server_side: true,
+            }),
+            ..Self::new()
+        }
+    }
+
+    /// Issue 2968 — whether this endpoint creation, on the side `server_side`
+    /// names, is the one to fail.
+    fn endpoint_create_fails(&self, server_side: bool) -> bool {
         self.endpoint_fault.is_some_and(|f| {
-            f.calls.fetch_add(1, core::sync::atomic::Ordering::SeqCst) == f.fail_at
+            f.server_side == server_side
+                && f.calls.fetch_add(1, core::sync::atomic::Ordering::SeqCst) == f.fail_at
         })
+    }
+
+    /// The live count a created endpoint on `server_side` is tracked in.
+    fn endpoint_live(&self, server_side: bool) -> Option<&'static core::sync::atomic::AtomicUsize> {
+        self.endpoint_fault
+            .filter(|f| f.server_side == server_side)
+            .map(|f| f.live)
     }
 
     /// A session whose `close()` bumps `observer`. See the field doc.
@@ -1029,10 +1102,17 @@ impl Session for MockSession {
         topic: &TopicInfo,
         qos: QoSProfile,
     ) -> Result<MockPublisher, TransportError> {
+        if self.endpoint_create_fails(true) {
+            return Err(TransportError::PublisherCreationFailed);
+        }
         self.record_created(topic.name, topic.type_hash, qos);
         self.record_node(topic.name, topic.node_name);
         self.record_creator(topic.name, topic.runtime_created);
-        Ok(MockPublisher::new_named(topic.name))
+        let publisher = MockPublisher::new_named(topic.name);
+        if let Some(live) = self.endpoint_live(true) {
+            publisher.track_live(live);
+        }
+        Ok(publisher)
     }
 
     fn create_subscription(
@@ -1040,15 +1120,15 @@ impl Session for MockSession {
         topic: &TopicInfo,
         qos: QoSProfile,
     ) -> Result<MockSubscriber, TransportError> {
-        if self.endpoint_create_fails() {
+        if self.endpoint_create_fails(false) {
             return Err(TransportError::SubscriberCreationFailed);
         }
         self.record_created(topic.name, topic.type_hash, qos);
         self.record_node(topic.name, topic.node_name);
         self.record_creator(topic.name, topic.runtime_created);
         let sub = MockSubscriber::new_named(topic.name);
-        if let Some(f) = self.endpoint_fault {
-            sub.track_live(f.live);
+        if let Some(live) = self.endpoint_live(false) {
+            sub.track_live(live);
         }
         sub.set_in_place(self.subscribers_dispatch_in_place);
         Ok(sub)
@@ -1065,10 +1145,17 @@ impl Session for MockSession {
         if let Some(e) = self.service_create_error.as_ref() {
             return Err(e.clone());
         }
+        if self.endpoint_create_fails(true) {
+            return Err(TransportError::ServiceServerCreationFailed);
+        }
         self.record_created(service.name, service.type_hash, qos);
         self.record_node(service.name, service.node_name);
         self.record_creator(service.name, service.runtime_created);
-        Ok(MockServiceServer::new_named(service.name))
+        let server = MockServiceServer::new_named(service.name);
+        if let Some(live) = self.endpoint_live(true) {
+            server.track_live(live);
+        }
+        Ok(server)
     }
 
     fn create_client(
@@ -1076,15 +1163,15 @@ impl Session for MockSession {
         service: &ServiceInfo,
         qos: QoSProfile,
     ) -> Result<MockServiceClient, TransportError> {
-        if self.endpoint_create_fails() {
+        if self.endpoint_create_fails(false) {
             return Err(TransportError::ServiceClientCreationFailed);
         }
         self.record_created(service.name, service.type_hash, qos);
         self.record_node(service.name, service.node_name);
         self.record_creator(service.name, service.runtime_created);
         let client = MockServiceClient::new_named(service.name);
-        if let Some(f) = self.endpoint_fault {
-            client.track_live(f.live);
+        if let Some(live) = self.endpoint_live(false) {
+            client.track_live(live);
         }
         Ok(client)
     }
