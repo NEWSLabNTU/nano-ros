@@ -118,10 +118,12 @@ fi
 recorded="" recorded_what=""
 peaks="$(peaks_file)"
 if [ -r "$peaks" ]; then
-    while IFS=$'\t' read -r g w; do
-        recorded="$g" recorded_what="$w"
-    done < <(awk -F'\t' -v l="$lane" '$1 == l && $2 ~ /^[0-9]+$/ {print $2 "\t" $3 " " $4}' "$peaks" |
-        tail -n "$RECENT" | sort -t$'\t' -k1,1n | tail -n 1)
+    # A failed read leaves no record, which the table still covers.
+    if top="$(awk -F'\t' -v l="$lane" '$1 == l && $2 ~ /^[0-9]+$/ {print $2 "\t" $3 " " $4}' "$peaks" |
+        tail -n "$RECENT" | sort -t$'\t' -k1,1n | tail -n 1)" && [ -n "$top" ]; then
+        recorded="${top%%$'\t'*}"
+        recorded_what="${top#*$'\t'}"
+    fi
 fi
 
 if [ -n "$recorded" ] && { [ -z "$need" ] || [ "$recorded" -gt "$need" ]; }; then
