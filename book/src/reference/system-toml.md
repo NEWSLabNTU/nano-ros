@@ -236,6 +236,26 @@ Zephyr's `net_config_init_by_iface` with the rendered address or lease, which
 waits for the address up to `CONFIG_NET_CONFIG_INIT_TIMEOUT`. The untagged
 interface stays up with no address.
 
+## `[image.<id>.startup]`
+
+| Key | Meaning |
+| --- | --- |
+| `lifecycle_activation_us` | The longest time, in µs, the image's managed (lifecycle) nodes take to reach the active state after boot |
+
+The timing analysis states when an image's guarantees begin. The start-up
+horizon is the backend's session set-up and discovery plus, for an image with a
+managed node, this activation, plus the latest first response of any callback.
+The backend states its two numbers in its `nros-rmw.toml`:
+
+```toml
+[rmw.realtime.startup]
+session_us = 200000
+discovery_us = 500000
+```
+
+A number that nobody states is reported as `NROS-0027` (`startup`). That stops
+a safety image until the number is stated. `[image_defaults.startup]` sets it for every image.
+
 ## `[image.<id>.run]`, `.flash` and `.console`
 
 | Table | Key | Meaning |

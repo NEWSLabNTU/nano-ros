@@ -736,6 +736,7 @@ impl AdapterSite<'_> {
                 .map_err(|e| eyre::eyre!("{e}"))?,
                 // #6308 -- the networks' clock facts.
                 crate::orchestration::image_facts::image_clocks(sys, bringup_dir, image_id),
+                crate::orchestration::image_facts::lifecycle_activation_us(sys, image_id),
             ),
         })
     }
@@ -2171,6 +2172,7 @@ mod tests {
                 )
                 .unwrap(),
                 crate::orchestration::image_facts::image_clocks(&sys, &bringup, Some("linux")),
+                crate::orchestration::image_facts::lifecycle_activation_us(&sys, Some("linux")),
             );
             assert_eq!(system_road.arrival_waits_a_pass, expected, "{rmw}");
             // #6305, #6328 -- the profile reaches the macro road the same

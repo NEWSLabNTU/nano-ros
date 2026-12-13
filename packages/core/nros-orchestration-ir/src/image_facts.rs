@@ -46,6 +46,12 @@ pub struct ImageFacts {
     /// (`[network.<n>.clock]` in the board network file), and the images
     /// that may run alongside it.
     pub clocks: crate::clock_offset::ClockFacts,
+
+    // RFC-0150 S7.R11; #6309.
+    /// What the image states about its start-up: the RMW's session set-up
+    /// and discovery, and its managed nodes' activation. Each unstated part
+    /// is `None`.
+    pub startup: crate::horizons::StartupFacts,
 }
 
 /// The table key for facts that answer when no image claims the adapter.
@@ -129,6 +135,13 @@ impl ImageFactsFile {
                     }
                 }
             }
+            if f.startup != crate::horizons::StartupFacts::default() {
+                let table = match image {
+                    Some(id) => format!("image.{}.startup", toml_key(id)),
+                    None => format!("{SYSTEM}.startup"),
+                };
+                render_table(&mut out, &table, &f.startup);
+            }
         }
         out
     }
@@ -206,10 +219,20 @@ impl ImageFactsFile {
                     }
                 }
             };
+            let startup = match t.get("startup") {
+                None => crate::horizons::StartupFacts::default(),
+                Some(v) => v.clone().try_into().map_err(|e| {
+                    format!(
+                        "{}: `{at}.startup` is not a start-up table: {e}",
+                        origin.display()
+                    )
+                })?,
+            };
             Ok(ImageFacts {
                 arrival_waits_a_pass,
                 timing,
                 clocks,
+                startup,
             })
         };
         let mut images = BTreeMap::new();
@@ -281,6 +304,7 @@ mod tests {
             arrival_waits_a_pass: v,
             timing: None,
             clocks: crate::clock_offset::ClockFacts::default(),
+            startup: Default::default(),
         }
     }
 
@@ -347,6 +371,11 @@ mod tests {
                     ),
                     alongside: Some(vec!["zephyr".into()]),
                 },
+                startup: crate::horizons::StartupFacts {
+                    session_us: Some(200_000),
+                    discovery_us: None,
+                    lifecycle_activation_us: Some(10_000),
+                },
             },
         );
         f.images.insert(
@@ -360,6 +389,7 @@ mod tests {
                     networks: Some(BTreeMap::new()),
                     alongside: Some(vec![]),
                 },
+                startup: Default::default(),
             },
         );
         let text = f.render();
