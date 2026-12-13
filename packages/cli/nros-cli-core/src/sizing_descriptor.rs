@@ -2274,9 +2274,12 @@ pub fn write_for_leaf(
             }
             // RFC-0150 S1.R11 to S1.R14: an image whose contract declares
             // endpoints is built only when the code creates exactly those.
-            joined
-                .check()
-                .map_err(|e| eyre::eyre!("{who}: {}: {e}", leaf.display()))?;
+            joined.check().map_err(|e| {
+                crate::contract_join::ContractVerdict::prefixed(
+                    e,
+                    &format!("{who}: {}: ", leaf.display()),
+                )
+            })?;
             Some(joined.inventory)
         }
         (inv, _) => inv,

@@ -80,6 +80,13 @@ fn main() -> Result<()> {
             eprintln!("{e}");
             std::process::exit(1);
         }
+        // #5599 -- the contract join's verdict leaves as its own status, so a
+        // caller that carries on past other failures (the cmake descriptor
+        // writers) can stop on this one. Printed as `main` would print it.
+        Err(e) if nros_cli_core::contract_join::is_contract_verdict(&e) => {
+            eprintln!("Error: {e:?}");
+            std::process::exit(nros_cli_core::contract_join::EXIT_CONTRACT_VERDICT);
+        }
         other => other,
     }
 }

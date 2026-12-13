@@ -330,6 +330,11 @@ cat > "$WRITER_STUB" <<'STUB_EOF'
 # is tested there). NROS_WRITER_RUNTIME_SILENT=1 mimics no wired model.
 build_dir="" entry="" prev="" models="" entries=""
 if [ -n "${NROS_WRITER_ARGS_LOG:-}" ]; then echo "$*" >> "$NROS_WRITER_ARGS_LOG"; fi
+# #5599 -- NROS_WRITER_RC fails the write with that status and NROS_WRITER_STDERR.
+if [ -n "${NROS_WRITER_RC:-}" ]; then
+    echo "${NROS_WRITER_STDERR:-}" >&2
+    exit "$NROS_WRITER_RC"
+fi
 for a in "$@"; do
     case "$prev" in
         --build-dir) build_dir="$a" ;;
@@ -546,6 +551,36 @@ check
 if ! nros_grep_q "CARGO_ROW_TWO=$" <<<"$OUT"; then
     fail "G6: no runtime descriptor was written and a row was still emitted -- it can \
 only name one ENTRY's file, which sizes the shared archive from one image -- $OUT"
+fi
+
+log_info "G10. a refused contract stops the configure; any other failed write keeps the defaults (#5599)"
+# The CLI exits 4 for the contract join's verdict and 1 for anything else. A
+# writer that carried on past the verdict built a C image whose contract was
+# refused, with no declared row and so no boot check either.
+OUT="$(NROS_WRITER_RC=4 \
+    NROS_WRITER_STDERR="Error: the endpoints the code creates do not match the contract (1 refusal(s))" \
+    run_writer "" "")"
+RC=$?
+check
+if [ "$RC" -eq 0 ]; then
+    fail "G10: a contract verdict (exit 4) did not stop the configure -- $OUT"
+fi
+check
+if ! nros_grep_q "do not match the contract" <<<"$OUT"; then
+    fail "G10: the fatal did not carry the CLI's refusal -- $OUT"
+fi
+# Negative control: a write that failed for another reason keeps RFC-0100 D6's
+# soft path, so the check above is about the status, not about any failure.
+OUT="$(NROS_WRITER_RC=1 NROS_WRITER_STDERR="Error: something else" run_writer "" "")"
+RC=$?
+check
+if [ "$RC" -ne 0 ]; then
+    fail "G10: a non-verdict failure (exit 1) stopped the configure; it must keep the \
+defaults -- $OUT"
+fi
+check
+if ! nros_grep_q "no sizing descriptor written for" <<<"$OUT"; then
+    fail "G10: a non-verdict failure was not reported -- $OUT"
 fi
 
 log_info "G7. the board heap stage 4 hands the configure reaches the producer (issue 1653)"

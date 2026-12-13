@@ -117,12 +117,62 @@ impl Joined {
         if self.refusals.is_empty() {
             return Ok(());
         }
-        eyre::bail!(
-            "the endpoints the code creates do not match the contract ({} refusal(s)):\n  - {}",
-            self.refusals.len(),
-            self.refusals.join("\n  - ")
-        )
+        Err(ContractVerdict::of(&self.refusals))
     }
+}
+
+// #5599 -- a verdict must stay a verdict across a process boundary. The cmake
+// road runs `nros dev image sizing-descriptor` and treated every non-zero exit
+// as "no descriptor, keep the defaults", so on the C and C++ roads a refused
+// contract built and booted with no declared row at all. The verdict travels
+// as this type through the error chain and leaves the process as its own exit
+// status, which the cmake callers read.
+
+/// The process exit status of a command that stopped on the contract join's
+/// verdict: the endpoints the code creates do not match the contract.
+///
+/// Every other failure exits 1. A caller that runs `nros` and can carry on
+/// without its output (the cmake sizing-descriptor writers keep their default
+/// sizes) must stop on this one instead.
+pub const EXIT_CONTRACT_VERDICT: i32 = 4;
+
+/// The contract join's verdict, as an error: the refusals, already rendered.
+///
+/// Raised by [`Joined::check`] and [`WorkspaceObservation::check`]. The `nros`
+/// binary exits [`EXIT_CONTRACT_VERDICT`] when one is anywhere in a failed
+/// command's error chain ([`is_contract_verdict`]).
+#[derive(Debug)]
+pub struct ContractVerdict(pub String);
+
+impl std::fmt::Display for ContractVerdict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ContractVerdict {}
+
+impl ContractVerdict {
+    fn of(refusals: &[String]) -> eyre::Report {
+        eyre::Report::new(ContractVerdict(format!(
+            "the endpoints the code creates do not match the contract ({} refusal(s)):\n  - {}",
+            refusals.len(),
+            refusals.join("\n  - ")
+        )))
+    }
+
+    /// `e` with `prefix` in front of its text, still a verdict when it was one.
+    pub fn prefixed(e: eyre::Report, prefix: &str) -> eyre::Report {
+        match e.downcast::<ContractVerdict>() {
+            Ok(v) => eyre::Report::new(ContractVerdict(format!("{prefix}{}", v.0))),
+            Err(e) => eyre::eyre!("{prefix}{e}"),
+        }
+    }
+}
+
+/// Whether `e` is, or was caused by, the contract join's verdict.
+pub fn is_contract_verdict(e: &eyre::Report) -> bool {
+    e.chain().any(|c| c.is::<ContractVerdict>())
 }
 
 /// The join key: the kind, the ROS type, and the RESOLVED endpoint name.
@@ -1323,17 +1373,35 @@ impl WorkspaceObservation {
         if self.refusals.is_empty() {
             return Ok(());
         }
-        eyre::bail!(
-            "the endpoints the code creates do not match the contract ({} refusal(s)):\n  - {}",
-            self.refusals.len(),
-            self.refusals.join("\n  - ")
-        )
+        Err(ContractVerdict::of(&self.refusals))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #5599 -- the verdict survives the ways a caller passes it on, and
+    /// nothing else reads as one: the `nros` binary's exit status keys on this.
+    #[test]
+    fn a_verdict_stays_a_verdict_through_its_callers() {
+        let v = ContractVerdict::of(&["node `/a`: refused".to_string()]);
+        assert!(is_contract_verdict(&v));
+        let p = ContractVerdict::prefixed(v, "leaf: ");
+        assert!(is_contract_verdict(&p));
+        assert!(
+            p.to_string()
+                .starts_with("leaf: the endpoints the code creates")
+        );
+        let wrapped = eyre::WrapErr::wrap_err(Err::<(), _>(p), "building image `x`");
+        assert!(is_contract_verdict(&wrapped.unwrap_err()));
+        assert!(!is_contract_verdict(&eyre::eyre!(
+            "the endpoints the code creates"
+        )));
+        let other = ContractVerdict::prefixed(eyre::eyre!("boom"), "leaf: ");
+        assert!(!is_contract_verdict(&other));
+        assert_eq!(other.to_string(), "leaf: boom");
+    }
     use nros_orchestration_ir::qos_override::QoSHistoryPolicy;
     use ros_launch_manifest_model::SystemModel;
 
@@ -1574,6 +1642,8 @@ mod tests {
             j.refusals
         );
         assert!(j.check().is_err(), "the build fails");
+        // #5599 -- and it fails as a verdict, which `nros` exits 4 for.
+        assert!(is_contract_verdict(&j.check().unwrap_err()));
     }
 
     /// A Rust probe row of `kind` on `written`, created by the runtime or by
