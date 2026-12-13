@@ -297,6 +297,10 @@ config NROS_XRCE_BUFFER_BYTES
 config NROS_XRCE_CUSTOM_TRANSPORT_MTU
     int
 
+# XRCE_ENTITY_CONFIRM_TIMEOUT_MS not stated: the module default (`knobs xrce.entity_confirm_timeout_ms`, `-DNROS_OVERRIDE_XRCE_ENTITY_CONFIRM_TIMEOUT_MS`)
+config NROS_XRCE_ENTITY_CONFIRM_TIMEOUT_MS
+    int
+
 # XRCE_GRAPH_RESYNC_MS not stated: the module default (`knobs xrce.graph_resync_ms`, `-DNROS_OVERRIDE_XRCE_GRAPH_RESYNC_MS`)
 config NROS_XRCE_GRAPH_RESYNC_MS
     int
