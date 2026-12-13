@@ -226,8 +226,15 @@ enum Verdict {
 }
 
 /// A row with a bringup: `nros image show` names the descriptor its configure
-/// wrote and the nodes its plan starts.
-fn check_bringup_row(cli: &Path, e: &Entry, row: &toml::Value, dir: &Path) -> Verdict {
+/// wrote and the nodes its plan starts. `west_build` is the build dir of a row
+/// the west lane builds, which holds that row's own descriptor.
+fn check_bringup_row(
+    cli: &Path,
+    e: &Entry,
+    row: &toml::Value,
+    dir: &Path,
+    west_build: Option<&Path>,
+) -> Verdict {
     let s = |k: &str| row.get(k).and_then(toml::Value::as_str).unwrap_or("");
     let bringup = Path::new(s("bringup"))
         .file_name()
@@ -235,30 +242,20 @@ fn check_bringup_row(cli: &Path, e: &Entry, row: &toml::Value, dir: &Path) -> Ve
         .unwrap_or_default();
     let image = format!("{bringup}:{}", s("image"));
     let ws = dir.to_string_lossy();
-    let shown = match nros(
-        cli,
-        &[
-            "image",
-            "show",
-            &image,
-            "--workspace",
-            &ws,
-            "--derived",
-            "--json",
-        ],
-    ) {
-        Ok(text) => text,
-        Err(e) => return Verdict::Fail(e),
-    };
-    let doc: serde_json::Value = match serde_json::from_str(&shown) {
-        Ok(v) => v,
-        Err(e) => return Verdict::Fail(format!("`nros image show --json` is not JSON: {e}")),
-    };
-    let item = &doc["item"];
-    let Some(path) = item["derived"]["descriptor"].as_str() else {
-        return Verdict::Fail(format!(
-            "`nros image show {image}` names no descriptor: {doc}"
-        ));
+    // #6577 -- a WEST row is built with `-d <zephyr_build_root>/<west_build_name>`,
+    // so its descriptor is in that build dir. `nros image show --derived` names
+    // the descriptor of `nros build`'s own build dir under the leaf, which the
+    // west lane never writes, so asking it read every built west row as "no
+    // derived configuration yet". The entry is `<image>_entry`, the name
+    // `host_census` resolves a host image's program by.
+    let descriptor = match west_build {
+        Some(build) => {
+            nros_sizing_descriptor::descriptor_path(build, &format!("{}_entry", s("image")))
+        }
+        None => match derived_descriptor(cli, &image, &ws) {
+            Ok(p) => p,
+            Err(v) => return v,
+        },
     };
     let declared = if s("platform") == "linux" {
         match host_census(e, s("image")) {
@@ -289,7 +286,35 @@ fn check_bringup_row(cli: &Path, e: &Entry, row: &toml::Value, dir: &Path) -> Ve
             Err(e) => return Verdict::Fail(e),
         }
     };
-    read_and_check(Path::new(path), &declared)
+    read_and_check(&descriptor, &declared)
+}
+
+/// The descriptor `nros image show --derived` names for `image`: the one its
+/// `nros build` road wrote.
+fn derived_descriptor(cli: &Path, image: &str, ws: &str) -> Result<PathBuf, Verdict> {
+    let shown = nros(
+        cli,
+        &[
+            "image",
+            "show",
+            image,
+            "--workspace",
+            ws,
+            "--derived",
+            "--json",
+        ],
+    )
+    .map_err(Verdict::Fail)?;
+    let doc: serde_json::Value = serde_json::from_str(&shown)
+        .map_err(|e| Verdict::Fail(format!("`nros image show --json` is not JSON: {e}")))?;
+    doc["item"]["derived"]["descriptor"]
+        .as_str()
+        .map(PathBuf::from)
+        .ok_or_else(|| {
+            Verdict::Fail(format!(
+                "`nros image show {image}` names no descriptor: {doc}"
+            ))
+        })
 }
 
 /// A HOST image's declared counts: the census its own built program writes
@@ -436,9 +461,8 @@ fn check_row(cli: Option<&Path>, e: &Entry, fixture: &toml::Value) -> Verdict {
     // the recorded fixture build whether this lane left it out: a leaf the
     // lane's build deliberately omitted is out of lane, never UNMET (0828).
     if let Some(build_name) = fixture.get("west_build_name").and_then(toml::Value::as_str) {
-        let zephyr = nros_tests::zephyr::zephyr_build_root()
-            .join(build_name)
-            .join("zephyr");
+        let build = nros_tests::zephyr::zephyr_build_root().join(build_name);
+        let zephyr = build.join("zephyr");
         let exe = zephyr.join("zephyr.exe");
         if !exe.is_file() && !zephyr.join("zephyr.elf").is_file() {
             if let Some(why) = fixtures::lane::recorded_build_omits(&exe) {
@@ -455,7 +479,7 @@ fn check_row(cli: Option<&Path>, e: &Entry, fixture: &toml::Value) -> Verdict {
                 zephyr.display()
             ));
         }
-        return check_bringup_row(cli, e, fixture, &dir);
+        return check_bringup_row(cli, e, fixture, &dir, Some(&build));
     }
     let has_bringup = fixture.get("bringup").is_some();
     if has_bringup {
@@ -469,7 +493,7 @@ fn check_row(cli: Option<&Path>, e: &Entry, fixture: &toml::Value) -> Verdict {
             }
             Err(err) => return Verdict::Fail(format!("{}: {err}", e.row)),
         }
-        return check_bringup_row(cli, e, fixture, &dir);
+        return check_bringup_row(cli, e, fixture, &dir, None);
     }
     let Some(root) = lane_row
         .map(|r| r.artifact_root.as_str())
