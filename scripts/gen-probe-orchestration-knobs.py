@@ -185,6 +185,10 @@ def scan(root: Path, registry: set[str]):
         if rel.endswith(".py"):
             for m in PY_ASSIGN.finditer(text):
                 assigned.add(m.group(1) or m.group(2))
+            if rel.startswith("scripts/"):
+                # Only Python's own spellings: a shell `NAME=1` in a script's
+                # docstring is prose (a retired name a checker refuses, say).
+                continue
         for m in ASSIGN.finditer(text):
             assigned.add(m.group(1) or m.group(2) or m.group(3))
 
@@ -260,6 +264,7 @@ def self_test() -> None:
                 'os.environ.setdefault("NROS_PY_DEFAULT", "b")\n'
                 'if env["NROS_PY_COMPARED"] == "c": pass\n'
                 'env["NROS_READ_BY_CMAKE"] = "d"\n'
+                '"""Set `NROS_PY_DOCSTRING=1` to ..."""\n'
             ),
             "packages/core/x/src/lib.rs": "//! The NROS_PROSE_FAMILY_* knobs are prose, not a read.\n",
             "packages/testing/t/src/lib.rs": 'const T: &str = "NROS_READ_BY_HARNESS";\n',
