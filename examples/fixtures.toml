@@ -9394,6 +9394,20 @@ west_board = "native_sim/native/64"
 west_nros_image = "demo_bringup:zephyr_cyclonedds"
 output = "zephyr/zephyr.exe"
 
+# #6328 (RFC-0151 D9) -- the timing suite, Zephyr on Cortex-M: one benchmark
+# per kernel overhead, measured with the DWT cycle counter. A kernel-only image
+# (no nano-ros runtime). Built for mps2/an385 so a QEMU run exercises the
+# refusal: QEMU does not count DWT cycles, so the suite reports a dead counter
+# and no terms, and the profile writer refuses the run. Board numbers come
+# only from a run on the board itself.
+[[compile_check_fixture]]
+id = "west_timing_suite_mps2"
+builder = "west-build"
+dir = "packages/testing/nros-bench"
+west_subdir = "timing-suite-zephyr"
+west_board = "mps2/an385"
+output = "zephyr/zephyr.elf"
+
 [[compile_check_fixture]]
 id = "west_board_import"
 builder = "west-configure"
