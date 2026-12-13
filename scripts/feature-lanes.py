@@ -24,6 +24,14 @@ enabled by some recipe. That is true of `component-runtime-test` while
 `platform-posix` while two `nros-rmw-zenoh` files gated on it ran nowhere: a
 feature reachable for one target says nothing about the next (phase-510
 inventory). The unit is the (crate, target) pair.
+
+ROUTER PREMISE (GitHub #6603). A PLAIN lane (not `tolerant`, not
+`via = "platform"`) runs bare `cargo nextest`, and its comments promise a red
+there is a red: nothing external to start. A target whose source starts a
+zenoh router (`ZenohRouter::start*`) breaks that promise, so it belongs in a
+lane that says it starts one. `session_config_keys` sat in a "needs no router"
+lane while its positive half started `rmw_zenohd`, and a readiness timeout under
+build-tier load took the lane down.
 """
 
 from __future__ import annotations
@@ -229,6 +237,41 @@ def gated_targets() -> dict[tuple[str, str], tuple[list[str], str]]:
                 prev = out.get((crate, name))
                 merged = sorted(set((prev[0] if prev else []) + feats))
                 out[(crate, name)] = (merged, str(p.relative_to(ROOT)))
+    return out
+
+
+ROUTER_START = re.compile(r"\bZenohRouter::start\w*\s*\(")
+
+
+def router_starting_targets() -> set[tuple[str, str]]:
+    """(crate, target) for every integration-test file that starts a zenoh router."""
+    out: set[tuple[str, str]] = set()
+    for rel in _git_ls("*Cargo.toml"):
+        manifest = ROOT / rel
+        crate = crate_name(manifest)
+        tests = manifest.parent / "tests"
+        if not crate or not tests.is_dir():
+            continue
+        for p in sorted(tests.glob("*.rs")):
+            if ROUTER_START.search(p.read_text(encoding="utf-8", errors="replace")):
+                out.add((crate, p.stem))
+    return out
+
+
+def router_premise_problems(reg: dict, starts_router: set[tuple[str, str]]) -> list[str]:
+    """A plain lane promises nothing external; a router-starting target breaks it."""
+    out: list[str] = []
+    for lane in reg.get("lane", []):
+        if lane.get("tolerant") or lane.get("via") or lane.get("unified"):
+            continue
+        for t in lane.get("targets", []):
+            if (lane["crate"], t) in starts_router:
+                out.append(
+                    f"{lane['crate']}::{t} starts a zenoh router (`ZenohRouter::start`), "
+                    f"but sits in a plain lane ({lane['runner']}, features "
+                    f"{lane.get('features', [])}) whose bare `cargo nextest` run starts "
+                    "nothing: move it to a router lane (`tolerant = true`) or split the "
+                    "router half into its own target (#6603).")
     return out
 
 
@@ -507,6 +550,17 @@ def self_test() -> None:
     reg_l = {"feature": reg["feature"],
              "lane": [{"runner": "r1", "crate": "c", "features": ["a"], "lib": True}]}
     assert problems(reg_l, lib, {"c": set()}, body) == []
+    # #6603: a router-starting target in a plain lane, and the lanes it may sit in.
+    assert ROUTER_START.search("let r = ZenohRouter::start_unique();")
+    assert ROUTER_START.search("ZenohRouter::start(port)")
+    assert not ROUTER_START.search("// ZenohRouter is not started here")
+    plain = {"lane": [{"runner": "r1", "crate": "c", "features": ["a"], "targets": ["t1"]}]}
+    p = router_premise_problems(plain, {("c", "t1")})
+    assert any("c::t1 starts a zenoh router" in m for m in p), p
+    assert router_premise_problems(plain, {("c", "t2")}) == []
+    for k, v in (("tolerant", True), ("via", "platform")):
+        lane = dict(plain["lane"][0], **{k: v})
+        assert router_premise_problems({"lane": [lane]}, {("c", "t1")}) == [], k
     # An undeclared file in an autotests=false crate.
     p = problems(reg, {("c", "t3"): (["<undeclared>"], "z")}, None, body)
     assert any("autotests" in m for m in p), p
@@ -537,6 +591,7 @@ def check() -> int:
     if not variants:
         found.append(f"no `pub enum Config` found in {MATRIX_RS.relative_to(ROOT)}")
     found += config_vocabulary_problems(reg, variants)
+    found += router_premise_problems(reg, router_starting_targets())
     if found:
         sys.stderr.write("[FAIL] feature-lanes: a feature-gated test target nothing runs "
                          "(RFC-0051 §7b):\n")

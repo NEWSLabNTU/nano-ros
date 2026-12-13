@@ -330,9 +330,11 @@ targets = ["loan_null_slot"]
 runner = "required-features-tests"
 crate = "nros-rmw-zenoh"
 features = ["lending", "platform-posix"]
-# phase-510 W2 — `session_config_keys` is behind `platform-posix` and was in
-# no lane; its refusal tests open no session, so it needs no router.
-targets = ["lending_traits", "condvar_shim_codes", "session_config_keys"]
+# `session_config_keys` is NOT here: its refusal tests open no session, but its
+# positive half (`keys_the_hand_written_map_lacked_are_accepted`) starts a
+# router, so it runs in the router lane below. A lane that says it needs no
+# router must hold no test that starts one (GitHub #6603).
+targets = ["lending_traits", "condvar_shim_codes"]
 
 # phase-510 W2 — the zenoh tests that start a router (`ZenohRouter`), so
 # through `_nextest-tolerant`. `status_events_matrix` ran in no lane;
@@ -347,7 +349,10 @@ tolerant = true
 # queryable, and the shim declares the count the build derives.
 # Issue 2950 — `connect_budget`: the connect budget bounds a dropped SYN in
 # all three modes (it needs a default route, not a router).
-targets = ["status_events_matrix", "matched_events_live", "in_process_graph", "lifecycle_group", "connect_budget"]
+# GitHub #6603 — `session_config_keys`: behind `platform-posix` (phase-510 W2);
+# its "accepted" half needs a session, so a router.
+targets = ["status_events_matrix", "matched_events_live", "in_process_graph", "lifecycle_group", "connect_budget",
+           "session_config_keys"]
 
 # Issue 0972 — a MODULE, not a test file: `nros-c`'s `mod node` is inside
 # `rmw_modules!` (`#[cfg(feature = "rmw-cffi")]`), and `test-unit` activates no
