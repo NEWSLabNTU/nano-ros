@@ -681,7 +681,7 @@ There are two ABI paths per entity, and only one of them is caller-storage:
 
 | path | entry point | owner |
 | --- | --- | --- |
-| poll-style | `nros_cpp_subscription_create(…, void *storage)` | the caller |
+| poll-style | `nros_cpp_subscription_create(…, void *storage)`, or `nros_cpp_subscription_create_with_options(…, options, void *storage)` to state the receive size (#6589) | the caller |
 | **rclcpp dispatch** | `nros_cpp_subscription_register(…, out_handle_id)` | **the arena** |
 
 and the arena's C-facing entry already holds everything:

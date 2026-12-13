@@ -171,6 +171,25 @@ static_assert(::rclcpp::rx_buffer_capacity<Bounded>::value ==
               "where a derived bound EXISTS the two traits agree -- the capacity trait is a "
               "fallback for the types that have none, not a second opinion for the ones that do");
 
+// #6589 -- the hint a polling subscription gives the backend at creation has
+// an answer for all three shapes, and never instantiates the poison: an
+// unbounded type's PollSubscription must still be creatable.
+static_assert(::rclcpp::rx_buffer_hint<Bounded>::value == 137,
+              "a bounded type asks for RX_MAX_SERIALIZED_SIZE");
+static_assert(::rclcpp::rx_buffer_hint<Legacy>::value == Legacy::SERIALIZED_SIZE_MAX,
+              "a type with no derivation asks for the estimate the registrations pass");
+static_assert(::rclcpp::rx_buffer_hint<Unbounded>::value == 0,
+              "an unbounded type states no opinion, so the backend's default applies");
+
+/// The polling creator's template body, instantiated for every shape.
+inline void instantiate_poll_creators(::rclcpp::Node& node, ::rclcpp::PollSubscription<Bounded>& b,
+                                      ::rclcpp::PollSubscription<Legacy>& l,
+                                      ::rclcpp::PollSubscription<Unbounded>& u) {
+    (void)node.create_subscription(b, "/b", ::rclcpp::QoS(1));
+    (void)node.create_subscription(l, "/l", ::rclcpp::QoS(1));
+    (void)node.create_subscription(u, "/u", ::rclcpp::QoS(1));
+}
+
 // Generated-shape service and action types over the three payload shapes, so
 // the receive paths on `Client`, `Service`, `ActionClient` and the polling
 // tiers get instantiated for a bounded type AND for an unbounded one.

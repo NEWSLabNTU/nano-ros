@@ -2126,7 +2126,7 @@ cpp-runtime:
     # to `c++`: the driver picks the language by EXTENSION, and `c++ foo.c`
     # compiles C as C++, which mangles `nros_stub_rmw_register` and fails to
     # link against the `extern "C"` declaration in the header.
-    for _tu in executor_cancel_runtime executor_node_members_runtime logger_names_and_levels_runtime node_launch_identity_runtime node_qos_overrides_runtime node_unset_namespace_runtime node_destroy_releases_entries_runtime arena_capture_lifetime_runtime jazzy_small_accessors_runtime timer_call_info_runtime status_event_setters_runtime init_multi_session_properties_runtime; do \
+    for _tu in executor_cancel_runtime executor_node_members_runtime logger_names_and_levels_runtime node_launch_identity_runtime node_qos_overrides_runtime node_unset_namespace_runtime node_destroy_releases_entries_runtime arena_capture_lifetime_runtime jazzy_small_accessors_runtime timer_call_info_runtime status_event_setters_runtime poll_subscription_rx_hint_runtime init_multi_session_properties_runtime; do \
         test -f "packages/api/nros-cpp/tests/compile/$_tu.cpp" || { \
             echo "ERROR: $_tu.cpp is MISSING -- this check would pass on absence." >&2; \
             exit 1; \
@@ -2960,6 +2960,23 @@ cpp-runtime:
         "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o \
         "$nros_cpp_lib" -lpthread -ldl -lm
     "$gen/nros-cpp-tests-runtime"/status_event_setters_runtime
+    # #6589 — a C++ polling subscription tells the backend its receive
+    # size at creation: M's bound through `PollSubscription<M>`, 0 for an
+    # unbounded type, the caller's number through explicit options.
+    echo "  - a polling subscription's receive hint reaches the backend (runtime, #6589)"
+    "$_cxx" -std=c++17 -DNROS_CPP_STD=1 -fno-exceptions -fno-rtti \
+        -I"$cppgen" \
+        -I"$cgen" \
+        -Ipackages/api/nros-cpp/include \
+        -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include \
+        -Ipackages/platform/nros-platform-api/include \
+        -Ipackages/api/nros-c/tests/run \
+        -o "$gen/nros-cpp-tests-runtime"/poll_subscription_rx_hint_runtime \
+        packages/api/nros-cpp/tests/compile/poll_subscription_rx_hint_runtime.cpp \
+        "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o \
+        "$nros_cpp_lib" -lpthread -ldl -lm
+    "$gen/nros-cpp-tests-runtime"/poll_subscription_rx_hint_runtime
     # issue 2123 — `nros_cpp_init_multi` hands EACH session its own RMW
     # properties (`NrosCppSessionSpec::properties`, a bridged domain's file
     # lowered on the host), read back from the stub's per-session record:

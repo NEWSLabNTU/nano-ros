@@ -643,8 +643,14 @@ Result Node::create_subscription(::rclcpp::PollSubscription<M>& out, const char*
     NROS_CPP_ASSERT_MESSAGE_FORMAT(M);
     if (!initialized_) return Result(::rclcpp::ErrorCode::NotInitialized);
     nros_cpp_qos_t ffi_qos = ::rclcpp::detail::qos_to_ffi(qos);
-    nros_cpp_ret_t ret = nros_cpp_subscription_create(&handle_, topic, M::TYPE_NAME, M::TYPE_HASH,
-                                                      ffi_qos, out.storage_);
+    // The receive buffer the backend sizes for this subscription: M's bound,
+    // as the callback registrations pass it. Without it the backend takes the
+    // image default and drops a larger sample before any take sees it. A type
+    // with no bound passes 0 (the default), so creating it still compiles.
+    nros_cpp_subscription_options_t opts = nros_cpp_subscription_default_options();
+    opts.rx_buffer_hint = static_cast<uint32_t>(::rclcpp::rx_buffer_hint<M>::value);
+    nros_cpp_ret_t ret = nros_cpp_subscription_create_with_options(
+        &handle_, topic, M::TYPE_NAME, M::TYPE_HASH, ffi_qos, &opts, out.storage_);
     if (ret == 0) {
         // Topic name lives C++-side now.
         size_t topic_len = 0;

@@ -468,6 +468,14 @@ const uint8_t* nros_stub_rmw_last_response(const char* service_suffix, int64_t* 
     return NULL;
 }
 
+/* #6589 -- the receive-buffer hint the last subscription was created with;
+ * UINT32_MAX until one is. */
+static uint32_t s_last_sub_rx_hint = UINT32_MAX;
+
+uint32_t nros_stub_rmw_last_subscription_rx_hint(void) {
+    return s_last_sub_rx_hint;
+}
+
 static rmw_ret_t
 stub_create_subscription(const rmw_node_t* node, const rmw_message_type_support_t* type_support,
                          const char* topic_name, uint32_t domain_id, const rmw_qos_profile_t* qos,
@@ -475,10 +483,10 @@ stub_create_subscription(const rmw_node_t* node, const rmw_message_type_support_
     record_entity_name(topic_name);
     record_entity_session(node);
     record_entity_type(type_support);
+    s_last_sub_rx_hint = options != NULL ? options->rx_buffer_hint : 0;
     (void)node;
     (void)domain_id;
     (void)qos;
-    (void)options;
     if (accept_named(&out->backend_data, topic_name)) return NROS_RMW_RET_OK;
     return NROS_RMW_RET_UNSUPPORTED;
 }
