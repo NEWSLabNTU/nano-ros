@@ -17,7 +17,7 @@ A knob has other spellings inside the build, such as an environment
 variable or a Kconfig symbol. Those carry the value between build
 layers. They are not places to set it, so this page does not list them.
 
-180 knobs in 29 groups.
+181 knobs in 29 groups.
 
 ## `action`
 
@@ -2526,6 +2526,7 @@ whose log does.
 | [`xrce.builtin_service_request_buffer_bytes`](#xrcebuiltin_service_request_buffer_bytes) | image | chosen by the build | (no description yet) |
 | [`xrce.builtin_service_servers`](#xrcebuiltin_service_servers) | image | chosen by the build | (no description yet) |
 | [`xrce.custom_transport_mtu`](#xrcecustom_transport_mtu) | board | `CONFIG_NROS_XRCE_TRANSPORT_MTU` | XRCE custom-transport MTU |
+| [`xrce.entity_confirm_timeout_ms`](#xrceentity_confirm_timeout_ms) | image | `10000` | Entity create: longest wait for a live Agent (ms) |
 | [`xrce.graph_resync_ms`](#xrcegraph_resync_ms) | image | `5000` | Graph re-sync period (ms) |
 | [`xrce.heartbeat_ms`](#xrceheartbeat_ms) | image | `100` | Reliable stream heartbeat period (ms) |
 | [`xrce.max_service_clients`](#xrcemax_service_clients) | image | `-1` | Maximum concurrent service clients |
@@ -2628,6 +2629,32 @@ Defaults to `xrce.transport_mtu` so an image states ONE MTU and gets
 it on whichever transport it actually links. Set this separately only
 when an image links both an IP transport and a custom one and they need
 different frame budgets.
+
+### `xrce.entity_confirm_timeout_ms`
+
+Entity create: longest wait for a live Agent (ms)
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.xrce] entity_confirm_timeout_ms`
+- **Scope:** image
+- **Package:** `nros_rmw_xrce`
+- **Values:** an integer from 1000 to 600000
+- **Default:** `10000`
+
+The longest an XRCE session waits for the Agent to answer a request to
+create (or delete) a DDS entity -- a participant, topic, publisher,
+DataWriter, subscriber, DataReader, requester or replier -- in
+milliseconds. Maps to XRCE_ENTITY_CONFIRM_TIMEOUT_MS.
+
+The Agent creates the DDS entity before it answers, and on a loaded host
+that can take seconds. The session keeps waiting only while the Agent is
+alive: it listens in 1 s slices, and a slice in which nothing arrives is
+followed by one ping. An Agent that says nothing for two slices in a row,
+not even to the ping, is not there, and the create fails within about
+4 s whatever this value is. So this bounds a live Agent that never
+answers, not a dead one.
+
+Before GitHub #6195 the wait was a fixed 1 s, and a slow Agent's answer
+read as "refused".
 
 ### `xrce.graph_resync_ms`
 
