@@ -294,3 +294,71 @@ fn a_budget_served_callback_reports_its_own_response_as_a_gap() {
             .contains("served by a budget and states no release")
     );
 }
+
+/// A hazard on TIR reaches the realized FTTI pass: an unstated fact is an
+/// `RtPremiseUnstated` finding under its own dimension (the `premises`
+/// shape), and a term with no bound is `RtFttiRealized`, naming it.
+#[test]
+fn a_hazards_realized_gaps_reach_their_codes() {
+    use nros_orchestration_ir::{
+        ftti_budget::{Detector, HazardBudget},
+        rta::{Overheads, Term, TermEvidence},
+    };
+    let hazard = |name: &str, rule: &'static str, bound_ms: f64| HazardBudget {
+        hazard: name.into(),
+        ftti_ms: Some(200.0),
+        detection: Some(Detector {
+            topic: "/g".into(),
+            rule,
+            endpoint: "/mon/g".into(),
+            bound_ms,
+        }),
+        unobserved: vec![],
+        reaction: None,
+        levels: vec![],
+    };
+    let tir = Tir::new(Default::default(), vec![]).with_hazards(vec![
+        hazard("/silent", "silence-runtime", 50.0),
+        hazard("/slow", "min-rate-runtime", 10_000.0),
+    ]);
+    let stated = |us| {
+        Some(Term {
+            us,
+            evidence: TermEvidence::Stated,
+        })
+    };
+    let overheads = Overheads {
+        tick: stated(1_000),
+        monitor_check: stated(50),
+        ..Overheads::default()
+    };
+    let rir = Rir::new(vec![], Default::default(), Default::default()).with_kernel(
+        false,
+        Some(false),
+        overheads,
+    );
+    let ir = Ir::new(true, tir, Some(Dir::new(vec![], vec![], vec![])), Some(rir));
+    let mut results = Results::default();
+    results
+        .by_name
+        .insert("rta", Box::new(Vec::<CoreVerdicts>::new()));
+    let mut findings = Vec::new();
+    let _ = (FTTI_REALIZED.run)(&ir, &results, &mut findings);
+    let premise = findings
+        .iter()
+        .find(|f| f.diag == Diag::RtPremiseUnstated)
+        .expect("the silent hazard's flight is a premise");
+    assert_eq!(premise.subject, "/silent");
+    assert!(
+        premise.message.starts_with("[transport-delay]"),
+        "{}",
+        premise.message
+    );
+    assert_eq!(premise.help, help_for("transport-delay"));
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.diag == Diag::RtFttiRealized && f.subject == "/slow"),
+        "no level plan places the node, so the check has no bound: {findings:?}"
+    );
+}

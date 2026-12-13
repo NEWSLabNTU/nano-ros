@@ -1,0 +1,349 @@
+use super::*;
+use crate::{
+    callback_record::{CallbackKind, ReleaseKind, ReleaseSource, Rule},
+    ftti_budget::{LevelBudget, Reaction},
+    levels::{Level, LevelMember, LevelMethod},
+    rta::{Evidence, Term, TermEvidence},
+};
+
+fn record(callback: &str, node: &str, kind: CallbackKind, release: ReleaseKind) -> CallbackRecord {
+    CallbackRecord {
+        callback: callback.into(),
+        node: node.into(),
+        kind,
+        rule: Rule::S1R1,
+        release_rule: None,
+        release,
+        source: ReleaseSource::TimerRate,
+        reason: None,
+        period_us: Some(10_000),
+        jitter_us: Some(0),
+        deadline_us: Some(10_000),
+        deadline_stated: true,
+        miss: None,
+        exec_us: Some(1_000),
+        exec_evidence: Some(Evidence::Measured),
+        budget_us: None,
+        budget_period_us: None,
+        inherited_from: vec![],
+    }
+}
+
+/// `/react` alone on level 0, `/mon` (which takes the guard topic) and
+/// `/busy` on level 1.
+fn plan() -> LevelPlan {
+    let member = |node: &str, rank| LevelMember {
+        node: node.into(),
+        rank,
+        priority: 0,
+        sched_task: None,
+    };
+    let level = |index, members| Level {
+        index,
+        priority: 0,
+        threshold: 0,
+        members,
+        sched_tasks: vec![],
+        best_effort: vec![],
+    };
+    LevelPlan {
+        core: Some(0),
+        max_levels: 4,
+        cap_source: "platform",
+        method: LevelMethod::PerRank,
+        levels: vec![
+            level(0, vec![member("/react", 0)]),
+            level(1, vec![member("/mon", 1), member("/busy", 2)]),
+        ],
+        degradations: vec![],
+    }
+}
+
+fn records() -> Vec<CallbackRecord> {
+    vec![
+        record(
+            "/react/stop",
+            "/react",
+            CallbackKind::Subscription,
+            ReleaseKind::Sporadic,
+        ),
+        record(
+            "/mon/g",
+            "/mon",
+            CallbackKind::Subscription,
+            ReleaseKind::Sporadic,
+        ),
+        record(
+            "/busy/tick",
+            "/busy",
+            CallbackKind::Timer,
+            ReleaseKind::Periodic,
+        ),
+    ]
+}
+
+fn meets(callback: &str, r_us: u64) -> Verdict {
+    Verdict {
+        callback: callback.into(),
+        rule: "S7.R1",
+        outcome: Outcome::Meets { r_us },
+        evidence: Evidence::Measured,
+        gaps: vec![],
+        findings: vec![],
+        runs: vec![],
+    }
+}
+
+fn verdicts(react: Outcome, busy: Outcome) -> Vec<CoreVerdicts> {
+    let mut stop = meets("/react/stop", 0);
+    stop.outcome = react;
+    let mut tick = meets("/busy/tick", 0);
+    tick.outcome = busy;
+    vec![CoreVerdicts {
+        core: Some(0),
+        verdicts: vec![stop, meets("/mon/g", 2_000), tick],
+    }]
+}
+
+fn stated(us: u64) -> Option<Term> {
+    Some(Term {
+        us,
+        evidence: TermEvidence::Stated,
+    })
+}
+
+fn overheads() -> Overheads {
+    let mut o = Overheads::zero();
+    o.tick = stated(1_000);
+    o.monitor_check = stated(50);
+    o
+}
+
+fn carries() -> BTreeSet<(String, String)> {
+    [("/react/stop".to_string(), "/react/stop_path".to_string())]
+        .into_iter()
+        .collect()
+}
+
+fn budget(rule: &'static str, bound_ms: f64, ftti_ms: f64) -> HazardBudget {
+    let endpoint = if rule == "min-rate-runtime" {
+        "/mon/out"
+    } else {
+        "/mon/g"
+    };
+    HazardBudget {
+        hazard: "/h".into(),
+        ftti_ms: Some(ftti_ms),
+        detection: Some(Detector {
+            topic: "/g".into(),
+            rule,
+            endpoint: endpoint.into(),
+            bound_ms,
+        }),
+        unobserved: vec![],
+        reaction: None,
+        levels: vec![LevelBudget {
+            level: "stop".into(),
+            role: LevelRole::Mrc,
+            reaction: Some(Reaction {
+                path: "/react/stop_path".into(),
+                via_mode: None,
+                max_latency_ms: Some(20.0),
+                release: None,
+            }),
+            route: None,
+            settle_ms: 0.0,
+            waited_ms: Some(0.0),
+            dwell_ms: None,
+            within_ms: None,
+            total_ms: None,
+        }],
+    }
+}
+
+fn realized_with(
+    b: &HazardBudget,
+    recs: &[CallbackRecord],
+    v: &[CoreVerdicts],
+    o: &Overheads,
+) -> RealizedFtti {
+    let c = carries();
+    let plans = [plan()];
+    realize(
+        b,
+        &Inputs {
+            carries: &c,
+            records: recs,
+            verdicts: v,
+            plans: &plans,
+            kernel_budget: false,
+            arrival_waits_a_pass: Some(false),
+            overheads: o,
+            n_cores: 1,
+        },
+    )
+}
+
+fn realized(b: &HazardBudget, v: &[CoreVerdicts], o: &Overheads) -> RealizedFtti {
+    realized_with(b, &records(), v, o)
+}
+
+fn met() -> Vec<CoreVerdicts> {
+    verdicts(
+        Outcome::Meets { r_us: 3_000 },
+        Outcome::Meets { r_us: 4_000 },
+    )
+}
+
+fn unstated_dims(r: &RealizedFtti) -> BTreeSet<&'static str> {
+    r.missing()
+        .into_iter()
+        .filter_map(|(_, _, f)| match f {
+            Fact::Unstated { dim, .. } => Some(*dim),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A rate row has every term bounded (no flight, no take), so the level is
+/// judged: two 5 s windows cannot fit a 200 ms FTTI, and fit a 20 s one.
+#[test]
+fn a_rate_detector_is_judged_and_a_long_window_misses_a_short_ftti() {
+    let r = realized(
+        &budget("min-rate-runtime", 10_000.0, 200.0),
+        &met(),
+        &overheads(),
+    );
+    let d = r.detection.as_ref().unwrap();
+    assert_eq!(d.transport.us(), Some(0), "{:?}", d.transport);
+    assert_eq!(d.take.us(), Some(0), "{:?}", d.take);
+    let check = d.check.us().expect("the check is analysed");
+    assert!(
+        check >= 50,
+        "R_mon covers at least the check's cost: {check}"
+    );
+    let total = r.levels[0].total_us.expect("every term bounded");
+    assert_eq!(total, 10_000_000 + check + 3_000, "W + R_mon + R_κ");
+    assert_eq!(r.misses().len(), 1, "{:?}", r.judgements());
+
+    let r = realized(
+        &budget("min-rate-runtime", 10_000.0, 20_000.0),
+        &met(),
+        &overheads(),
+    );
+    assert!(r.misses().is_empty());
+    assert_eq!(r.judgements().len(), 1);
+}
+
+/// A take-based row: the flight has no producer yet, so the level is not
+/// judged, and the missing term carries the dimension that names where it is
+/// stated. Unstated tick and check cost are premises of their own.
+#[test]
+fn an_unstated_fact_is_a_premise_with_its_dimension() {
+    let r = realized(
+        &budget("silence-runtime", 50.0, 200.0),
+        &met(),
+        &overheads(),
+    );
+    assert!(r.judgements().is_empty(), "not judged on an unstated L");
+    assert_eq!(unstated_dims(&r), ["transport-delay"].into_iter().collect());
+    // R_take: the slowest callback of the level that takes the input.
+    assert_eq!(r.detection.as_ref().unwrap().take.us(), Some(4_000));
+
+    let mut bare = overheads();
+    bare.tick = None;
+    bare.monitor_check = None;
+    let r = realized(&budget("silence-runtime", 50.0, 200.0), &met(), &bare);
+    assert_eq!(
+        unstated_dims(&r),
+        ["monitor-check-cost", "transport-delay", "wake-granularity"]
+            .into_iter()
+            .collect()
+    );
+}
+
+/// R_take is a maximum over every callback of the level: one unbounded
+/// member leaves it unbounded, named, never the max of the bounded ones.
+#[test]
+fn an_unbounded_level_mate_leaves_the_take_unbounded() {
+    let v = verdicts(
+        Outcome::Meets { r_us: 3_000 },
+        Outcome::Unanalysable {
+            reason: "no rate".into(),
+        },
+    );
+    let r = realized(&budget("silence-runtime", 50.0, 200.0), &v, &overheads());
+    match &r.detection.as_ref().unwrap().take {
+        Fact::Unbounded { subject, .. } => assert_eq!(subject, "/busy/tick"),
+        f => panic!("{f:?}"),
+    }
+}
+
+/// A reaction no single callback carries (an event chain) and a reaction
+/// whose verdict only tolerates misses have no realized bound.
+#[test]
+fn an_event_chain_or_a_weakly_hard_reaction_is_not_shown() {
+    let mut b = budget("min-rate-runtime", 10_000.0, 20_000.0);
+    b.levels[0].reaction.as_mut().unwrap().path = "/chain/across".into();
+    let r = realized(&b, &met(), &overheads());
+    assert!(matches!(r.levels[0].response, Fact::Unbounded { .. }));
+    assert!(r.judgements().is_empty());
+
+    let v = verdicts(
+        Outcome::MeetsWeaklyHard {
+            r_us: 3_000,
+            misses_in_k: Some((1, 10)),
+            consecutive: None,
+        },
+        Outcome::Meets { r_us: 4_000 },
+    );
+    let r = realized(
+        &budget("min-rate-runtime", 10_000.0, 20_000.0),
+        &v,
+        &overheads(),
+    );
+    assert!(matches!(r.levels[0].response, Fact::Unbounded { .. }));
+    assert!(r.judgements().is_empty());
+}
+
+/// A timer κ waits its period T, and its jitter is inside R_κ (rta counts R
+/// from the nominal release): the realized route is T + R_κ, never the
+/// declared release's T + J on top of R_κ.
+#[test]
+fn a_timer_reactions_jitter_is_charged_once() {
+    let mut b = budget("min-rate-runtime", 10_000.0, 20_000.0);
+    b.levels[0].reaction.as_mut().unwrap().release =
+        Some((10.5, "its timer period plus stated jitter".into()));
+    let mut recs = records();
+    recs[0].release = ReleaseKind::Periodic;
+    recs[0].kind = CallbackKind::Timer;
+    recs[0].jitter_us = Some(500);
+    let r = realized_with(&b, &recs, &met(), &overheads());
+    assert_eq!(r.levels[0].release.us(), Some(10_000), "T, not T + J");
+    assert_eq!(r.levels[0].response.us(), Some(3_000));
+}
+
+/// R_mon waits for a callback of its own level already running: the check
+/// runs first in its pass, but cannot preempt the pass in progress. With
+/// `/busy/tick` (C = 1 ms) on the level, R_mon is at least that plus the
+/// check's own 50 us.
+#[test]
+fn the_check_waits_for_a_running_level_mate() {
+    let v = crate::rta::check_response(
+        &[plan()],
+        &records(),
+        false,
+        Some(false),
+        &overheads(),
+        1,
+        "/mon",
+        "/mon/g",
+        50_000,
+    )
+    .expect("the level is placed");
+    let r = match v.outcome {
+        Outcome::Meets { r_us } => r_us,
+        o => panic!("{o:?}"),
+    };
+    assert!(r >= 1_000 + 50, "R_mon = {r}");
+}
