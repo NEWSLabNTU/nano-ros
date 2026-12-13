@@ -24,6 +24,7 @@ use core::{
 
 use super::{
     arena::CallbackMeta,
+    callback_counters::CallbackCounters,
     monitor::{AliveSlot, MAX_VIOLATIONS, Violation},
     node_record::NodeRecord,
     sched_context::{SchedContext, SchedContextId, SporadicState},
@@ -285,6 +286,7 @@ pub(crate) struct ExecutorStorage<
     monitor_violations: [MaybeUninit<Violation>; MAX_VIOLATIONS],
     alive_slots: [AliveSlot; SC],
     slot_tags: [SlotTag; CBS],
+    callback_counters: [CallbackCounters; CBS],
     // phase-382 W3' — the parameter store, LAST.
     params: [MaybeUninit<nros_params::ParameterSlot>; PARAMS],
     // issue 1812 — the parameter services' home, after the store.
@@ -333,6 +335,10 @@ pub(crate) struct ExecutorSlices<'s> {
     /// `entries`. Initialised by [`carve`] to the default (generation 0, no
     /// owner), which is what a never-used slot is.
     pub(crate) slot_tags: &'s mut [SlotTag],
+    /// #6328 (RFC-0151 D10) -- one counters record per callback slot,
+    /// parallel to `entries`. Initialised by [`carve`] to the default (no
+    /// job seen), which is what a never-used slot is.
+    pub(crate) callback_counters: &'s mut [CallbackCounters],
     /// phase-382 W3' — the EIGHTH sized table phase-382 planned and the region
     /// issue 1706 asked for: the parameter store's slots, handed over
     /// UNINITIALISED. The executor initialises them the first time something
@@ -376,6 +382,7 @@ struct FieldOffsets {
     monitor_violations: usize,
     alive_slots: usize,
     slot_tags: usize,
+    callback_counters: usize,
     params: usize,
     param_home: usize,
     owned_session: usize,
@@ -414,6 +421,7 @@ pub const NATIVE_UNITS: RegionUnits = RegionUnits {
     violation: unit_of::<Violation>(),
     alive_slot: unit_of::<AliveSlot>(),
     slot_tag: unit_of::<SlotTag>(),
+    callback_counters: unit_of::<CallbackCounters>(),
     parameter_slot: unit_of::<nros_params::ParameterSlot>(),
     param_home: unit_of::<ParamHome>(),
 };
@@ -545,6 +553,7 @@ const fn compute_offsets_with(sizing: ExecutorSizing, units: &RegionUnits) -> Fi
         monitor_violations: o.monitor_violations,
         alive_slots: o.alive_slots,
         slot_tags: o.slot_tags,
+        callback_counters: o.callback_counters,
         params: o.params,
         param_home: o.param_home,
         owned_session: o.owned_session,
@@ -1002,6 +1011,14 @@ pub(crate) unsafe fn carve<'s>(
         }
         let tags_s = region_slice(tags_p, cbs);
 
+        let counters_p = base.add(o.callback_counters) as *mut CallbackCounters;
+        let mut i = 0;
+        while i < cbs {
+            counters_p.add(i).write(CallbackCounters::default());
+            i += 1;
+        }
+        let counters_s = region_slice(counters_p, cbs);
+
         // phase-382 W3' — no init: the slots are `MaybeUninit` until the
         // first declaration initialises them through `ParameterTable::init_in`.
         let params_s = region_slice(
@@ -1033,6 +1050,7 @@ pub(crate) unsafe fn carve<'s>(
             monitor_violations: carved!(o.monitor_violations, MAX_VIOLATIONS, Violation),
             alive_slots: alive_s,
             slot_tags: tags_s,
+            callback_counters: counters_s,
             params: params_s,
             param_home: home_s,
             // Issue 2845 -- derived from `base`, the backing's raw pointer, and
@@ -1151,6 +1169,7 @@ mod tests {
             violation: RegionUnit { size: 0, align: 1 },
             alive_slot: RegionUnit { size: 0, align: 1 },
             slot_tag: RegionUnit { size: 0, align: 1 },
+            callback_counters: RegionUnit { size: 0, align: 1 },
             parameter_slot: RegionUnit { size: 0, align: 1 },
             param_home: RegionUnit { size: 0, align: 1 },
         };
@@ -1285,6 +1304,7 @@ mod tests {
         same!(monitor_violations);
         same!(alive_slots);
         same!(slot_tags);
+        same!(callback_counters);
         // phase-382 W3' — the store, last.
         same!(params);
         // issue 1812 — and the services' home after it.
@@ -1457,6 +1477,9 @@ mod tests {
         //   * phase-474 I7's `ReportQueue`: the verdicts waiting for the
         //     `/diagnostics` sink (a fixed `REPORT_QUEUE` of four) and what the
         //     hand-over cost. Scales with no knob; named for the same reason.
+        //   * #6328's `callback_counters`: the same shape as `slot_tags` below,
+        //     a carved per-callback-slot table; this value holds one slice
+        //     reference, which scales with nothing.
         //   * phase-476 W0's `slot_tags`: the TABLE is carved (it scales with
         //     `MAX_CBS` and lives in the backing); what sits in this value is
         //     one slice reference, which scales with nothing.
@@ -1484,6 +1507,7 @@ mod tests {
                 + size_of::<super::super::monitor::ViolationCounts>()
                 + size_of::<super::super::monitor::ReportQueue>()
                 + size_of::<&mut [super::super::types::SlotTag]>()
+                + size_of::<&mut [super::super::callback_counters::CallbackCounters]>()
                 + size_of::<usize>()
                 + size_of::<Option<core::ptr::NonNull<()>>>()
                 + size_of::<super::super::spin::ReleaseGrid>()

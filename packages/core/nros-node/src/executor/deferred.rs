@@ -188,11 +188,36 @@ impl<'s> Executor<'s> {
         // registration; `try_process` matches the entry's concrete type.
         let data_ptr = unsafe { (self.arena.as_mut_ptr() as *mut u8).add(meta.offset) };
         Self::begin_dispatch(self.slot_tags, slot);
+        // #6328 -- timed for the callback's counters, as the spin's dispatch
+        // is; the readiness stamp was taken when the spin deferred it.
+        let clock = self.clock_us_fn;
+        let start_us = clock.map(|c| c());
         // SAFETY: as the spin's own dispatch: `data_ptr` is the live entry
         // `try_process` was registered for, and nothing else runs it (the slot
         // is marked dispatching). `delta_us` is only read by a timer, which
         // cannot be deferred, so 0 is never observed.
         let processed = unsafe { try_process(data_ptr, 0, slot as u8) };
+        let end_us = start_us.and(clock).map(|c| c());
+        // #6572 -- judged on its response, from when the spin first found it
+        // ready (it was judged on nothing before). A deferred job is never a
+        // timer, so it has no exact release. `Skip`'s containment belongs to
+        // the spin's drain; here a miss is reported and acted on.
+        let mut misses: heapless::Vec<
+            super::monitor::Violation,
+            { super::monitor::MAX_VIOLATIONS },
+        > = heapless::Vec::new();
+        let mut skip = 0u64;
+        self.finish_job(
+            slot,
+            matches!(processed, Ok(true)),
+            start_us.zip(end_us),
+            None,
+            &mut misses,
+            &mut skip,
+        );
+        for v in misses {
+            self.violations.record(v);
+        }
         self.finish_dispatch(slot);
         // One dispatch takes what one call takes; an attributed slot is asked
         // `has_data` again next spin, exactly as the inline drain arranges.

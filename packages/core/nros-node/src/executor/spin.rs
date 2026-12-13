@@ -2918,6 +2918,9 @@ pub struct Executor<'s> {
     /// phase-476 W0 — per-callback-slot lifetime tags, parallel to
     /// `entries`: the generation a handle must match, and the owning node.
     pub(crate) slot_tags: &'s mut [super::types::SlotTag],
+    /// #6328 (RFC-0151 D10) -- per-callback-slot counters, parallel to
+    /// `entries`, carved in the backing (they scale with the slot count).
+    pub(crate) callback_counters: &'s mut [super::callback_counters::CallbackCounters],
     /// W3b.5 — baked subscriber age-contract table (empty = none).
     pub(crate) age_table: &'static [super::monitor::AgeMonitorSpec],
     pub(crate) age_states: [super::monitor::AgeState; super::monitor::MAX_AGE_MONITORS],
@@ -3093,6 +3096,7 @@ impl<'s> Executor<'s> {
             monitor_violations,
             alive_slots,
             slot_tags,
+            callback_counters,
             params: param_slots,
             param_home,
             owned_session: _,
@@ -3280,6 +3284,7 @@ impl<'s> Executor<'s> {
             primary_node_hook: None,
             alive_slots,
             slot_tags,
+            callback_counters,
             // Issue 0790 — both phase tables start empty. An image that
             // registers nothing pays these `None`s and a two-slot scan at
             // teardown, and nothing else.
@@ -9252,6 +9257,97 @@ impl<'s> Executor<'s> {
         })
     }
 
+    // #6572 -- a steady-clock timer's state before its dispatch: (elapsed,
+    // period), read through the type-erased `TimerHeader` every `TimerEntry`
+    // starts with. `None` for anything else, and for a timer on another clock,
+    // whose lateness is not in the executor's microseconds.
+    fn timer_steady_state(meta: &CallbackMeta, arena_ptr: *mut u8) -> Option<(u64, u64)> {
+        if !matches!(meta.kind, EntryKind::Timer) {
+            return None;
+        }
+        // SAFETY: a `Timer` entry's slot holds a `TimerEntry<F>`, whose leading
+        // fields are `TimerHeader`'s (both `repr(C)`); this only reads them.
+        let hdr = unsafe { &*(arena_ptr.add(meta.offset) as *const super::arena::TimerHeader) };
+        matches!(hdr.clock_source, crate::timer::TimerClockSource::Steady)
+            .then_some((hdr.elapsed_us, hdr.period_us))
+    }
+
+    // #6572 -- when a timer that fired was due, on the executor's clock: the
+    // pass's instant less how far the timer ran past its period (the lateness
+    // `timer_call_info` computes from the same comparison). A zero-period
+    // timer is due whenever it runs.
+    fn timer_release_us(
+        pre: Option<(u64, u64)>,
+        delta_us: u64,
+        pass_us: Option<u64>,
+    ) -> Option<u64> {
+        let (elapsed, period) = pre?;
+        let late = if period == 0 {
+            0
+        } else {
+            elapsed.saturating_add(delta_us).saturating_sub(period)
+        };
+        pass_us?.checked_sub(late)
+    }
+
+    // #6572 / #6328 -- one job ended in any dispatch path: judge its response
+    // against its SchedContext's deadline, then record it in its counters.
+    // `span` is the dispatch's (start, end) on a real clock; a job judged
+    // with no span is never judged. Returns whether it missed.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn finish_job(
+        &mut self,
+        i: usize,
+        did_work: bool,
+        span: Option<(u64, u64)>,
+        timer_release: Option<u64>,
+        misses: &mut heapless::Vec<super::monitor::Violation, { super::monitor::MAX_VIOLATIONS }>,
+        skipped_scs: &mut u64,
+    ) -> bool {
+        let Some(c) = self.callback_counters.get_mut(i) else {
+            return false;
+        };
+        if did_work && let Some(release) = timer_release {
+            c.mark_released(release);
+        }
+        let response = span.map(|(start, end)| c.response_us(start, end));
+        let mut missed = false;
+        if did_work && let (Some(response_us), Some((_, end))) = (response, span) {
+            let sc_idx = self
+                .sched_context_bindings
+                .get(i)
+                .map_or(usize::MAX, |b| b.0 as usize);
+            missed = check_deadline_miss(
+                self.sched_contexts.get(sc_idx).and_then(|s| s.as_ref()),
+                sc_idx,
+                response_us,
+                misses,
+                skipped_scs,
+                self.fault_fn,
+                self.reaction_hook,
+                end,
+            );
+        }
+        if let Some(c) = self.callback_counters.get_mut(i) {
+            c.record(did_work, span, missed);
+        }
+        missed
+    }
+
+    // #6328 -- stamp each slot in `ready` as first seen at `now_us` (a stamp
+    // already standing is kept: the job has not run since).
+    fn mark_ready_slots(
+        counters: &mut [super::callback_counters::CallbackCounters],
+        ready: super::slot_mask::SlotMask,
+        now_us: u64,
+    ) {
+        for i in ready.iter_ones() {
+            if let Some(c) = counters.get_mut(i) {
+                c.mark_ready(now_us);
+            }
+        }
+    }
+
     /// phase-509 P3 (RFC-0108 D2) -- after a callback, merge what became
     /// ready while it ran into this pass's ready set, so the next pick is
     /// from the set as it is now.
@@ -9321,6 +9417,12 @@ impl<'s> Executor<'s> {
             }
             #[cfg(not(all(feature = "alloc", feature = "rmw-cffi")))]
             let _ = probes;
+        }
+        // #6328 -- as at the scan: first seen now, before any deferral.
+        if !fresh.is_empty()
+            && let Some(clock) = self.clock_us_fn
+        {
+            Self::mark_ready_slots(self.callback_counters, fresh, clock());
         }
         // Issue 2146 -- a deferred slot that became ready mid-pass is queued,
         // not joined to the pass.
@@ -9595,6 +9697,22 @@ impl<'s> Executor<'s> {
             tag.level = self.worker.registering_level;
             tag.reset_flags();
         }
+        // #6328 -- a new occupant starts with no jobs: the old occupant's
+        // counters are not this callback's.
+        if let Some(c) = self.callback_counters.get_mut(slot) {
+            *c = super::callback_counters::CallbackCounters::default();
+        }
+    }
+
+    /// The per-callback counters, indexed by callback slot.
+    ///
+    /// The slot is the handle the callback trace's `register` event names, and
+    /// [`HandleId::slot`](super::HandleId::slot) of the handle registration
+    /// returned. A slot's record restarts when the slot is given to a new
+    /// callback. See [`CallbackCounters`](super::CallbackCounters) for what
+    /// each number is, including why a response time is a lower bound.
+    pub fn callback_counters(&self) -> &[super::callback_counters::CallbackCounters] {
+        self.callback_counters
     }
 
     /// phase-397 W2 — register `slot`'s entity with THIS executor's wake
@@ -13819,6 +13937,18 @@ impl<'s> Executor<'s> {
                 count += 1;
             }
         }
+        // #6328 / #6572 -- the instant each ready slot was first seen, the
+        // release a response is measured from. This pass's own clock read,
+        // and before the deferral below, so a deferred job keeps it until the
+        // drain runs it. A timer is "ready" every pass (`always_ready`), so a
+        // stamp would date from long before it was due: a timer's release is
+        // its due instant, taken at its dispatch (`timer_release_us`).
+        if let Some(now) = now_us_this_spin {
+            let stamped = (bits & (non_timer_mask | guard_mask)).and_not(always_mask);
+            if !stamped.is_empty() {
+                Self::mark_ready_slots(s.callback_counters, stamped, now);
+            }
+        }
         // Issue 2146 -- a DEFERRED slot that is ready is queued for the
         // host's drain (and its notifier called), never dispatched here, and
         // takes no part in the trigger. Taken out before the recheck below:
@@ -13913,8 +14043,13 @@ impl<'s> Executor<'s> {
                 {
                     let data_ptr = unsafe { arena_ptr.add(meta.offset) };
                     let try_process = meta.try_process;
+                    let timer_pre = Self::timer_steady_state(meta, arena_ptr);
                     let counts_before = snapshot_pub_counts(mon_table, lat_clock.is_some());
-                    let start_us = lat_clock.map(|c| c());
+                    // #6328 -- read whenever a clock is installed, not only
+                    // for the latency rule: the callback counters time every
+                    // job, and this sweep is where most timers fire.
+                    let sweep_clock = s.clock_us_fn;
+                    let start_us = sweep_clock.map(|c| c());
                     Self::begin_dispatch(s.slot_tags, i);
                     // phase-509 P9b item 2 -- the callback window: see the
                     // drain below.
@@ -13941,17 +14076,17 @@ impl<'s> Executor<'s> {
                     // `spin_once_capturing` by 49-64 B in the Zephyr image
                     // (phase-463 W5 I3c). Hence the second `unsafe` block,
                     // recorded in the unsafe census.
-                    #[cfg(not(feature = "profile-mode"))]
-                    let _ = unsafe { try_process(data_ptr, delta_us, i as u8) };
                     #[cfg(feature = "profile-mode")]
-                    {
-                        super::profile::dispatch_begin(arena_ptr as usize, i);
-                        let processed = unsafe { try_process(data_ptr, delta_us, i as u8) };
-                        super::profile::dispatch_end(matches!(processed, Ok(true)));
-                    }
+                    super::profile::dispatch_begin(arena_ptr as usize, i);
+                    // #6328 -- the result is kept: a timer polled before it
+                    // was due did no work and is no job for its counters.
+                    let processed = unsafe { try_process(data_ptr, delta_us, i as u8) };
+                    let swept_work = matches!(processed, Ok(true));
+                    #[cfg(feature = "profile-mode")]
+                    super::profile::dispatch_end(swept_work);
                     // Read before the lock is taken back, so a wait for it
                     // is not counted as the callback's latency.
-                    let swept_end_us = start_us.and(lat_clock).map(|c| c());
+                    let swept_end_us = start_us.and(sweep_clock).map(|c| c());
                     drop(window);
                     // The lock (if any) is held again: unlink.
                     drop(link);
@@ -13963,7 +14098,29 @@ impl<'s> Executor<'s> {
                     // borrowed from the executor before the callback is used
                     // after it.
                     s = unsafe { &mut *this };
-                    if let (Some(end_us), Some(t0)) = (swept_end_us, start_us) {
+                    // #6572 -- this sweep is where most timers fire, and it
+                    // judged no deadline at all: it judges the response here as
+                    // the drain does. `Skip`'s containment (masking the SC's
+                    // other callbacks for the pass) belongs to the drain; here a
+                    // miss is reported and acted on, and the sweep goes on.
+                    let mut swept_misses: heapless::Vec<
+                        super::monitor::Violation,
+                        { super::monitor::MAX_VIOLATIONS },
+                    > = heapless::Vec::new();
+                    let mut swept_skip = 0u64;
+                    let release = Self::timer_release_us(timer_pre, delta_us, now_us_this_spin);
+                    s.finish_job(
+                        i,
+                        swept_work,
+                        start_us.zip(swept_end_us),
+                        release,
+                        &mut swept_misses,
+                        &mut swept_skip,
+                    );
+                    for v in swept_misses {
+                        s.violations.record(v);
+                    }
+                    if let (Some(end_us), Some(t0), Some(_)) = (swept_end_us, start_us, lat_clock) {
                         let elapsed_us = end_us.saturating_sub(t0).min(u32::MAX as u64) as u32;
                         attribute_latency(mon_table, true, &counts_before, elapsed_us);
                         let hook = s.reaction_hook.filter(|_| s.violations.counts.armed);
@@ -14418,6 +14575,8 @@ impl<'s> Executor<'s> {
             let processed = unsafe { (meta.try_process)(data_ptr, delta_us, desc_idx as u8) };
             #[cfg(feature = "profile-mode")]
             super::profile::dispatch_end(matches!(processed, Ok(true)));
+            // #6328 -- whether the callback did work: a job for its counters.
+            let did_work = matches!(processed, Ok(true));
             match processed {
                 Ok(true) => match meta.kind {
                     EntryKind::Subscription => result.subscriptions_processed += 1,
@@ -14446,6 +14605,7 @@ impl<'s> Executor<'s> {
                     }
                 }
             }
+            did_work
         };
 
         // Phase 110.E.b follow-up — per-callback runtime accounting
@@ -14637,7 +14797,8 @@ impl<'s> Executor<'s> {
                 // until it is derived afresh below.
                 let link = window_lock.map(|_| unsafe { Self::link_window(this, &mut rec) });
                 let window = window_lock.map(super::exec_lock::Window::open);
-                dispatch_one(&meta, i, arena_ptr, delta_us, &mut result);
+                let timer_pre = Self::timer_steady_state(&meta, arena_ptr);
+                let did_work = dispatch_one(&meta, i, arena_ptr, delta_us, &mut result);
                 let end_us = start_us.map(|_| read_us());
                 drop(window);
                 drop(link);
@@ -14684,17 +14845,22 @@ impl<'s> Executor<'s> {
                 }
                 if let Some(elapsed_us) = elapsed_us {
                     attribute_latency(mon_table, lat_active, &counts_before, elapsed_us);
-                    check_deadline_miss(
-                        s.sched_contexts.get(sc_idx).and_then(|s| s.as_ref()),
-                        sc_idx,
-                        elapsed_us,
-                        &mut deadline_misses,
-                        &mut skipped_scs,
-                        s.fault_fn,
-                        s.reaction_hook,
-                        end_us.unwrap_or(0),
-                    );
                 }
+                // #6572 -- the deadline is judged on the job's RESPONSE (end
+                // less release), not its execution; #6328 -- and recorded in
+                // its counters. The span counts only with a real clock: with
+                // none, `read_us` answers 0 and a (0, 0) span would read as a
+                // zero response, the most optimistic value there is.
+                let span = start_us.zip(end_us).filter(|_| mon_clock.is_some());
+                let release = Self::timer_release_us(timer_pre, delta_us, now_us_this_spin);
+                s.finish_job(
+                    i,
+                    did_work,
+                    span,
+                    release,
+                    &mut deadline_misses,
+                    &mut skipped_scs,
+                );
                 s.finish_dispatch(i);
             }
             if repick {
@@ -20293,30 +20459,33 @@ fn call_hazard_reaction(
 
 // The deadline, the SC slot, the miss sinks and both fault paths, plus the
 // fire time the reaction hook reports (play_launch phase 96 W4.2).
+// #6572 -- `response_us` is the job's RESPONSE (dispatch end less release),
+// not its execution: a deadline is relative to the release, so a callback
+// that waited behind others and then ran briefly has missed it too.
 #[allow(clippy::too_many_arguments)]
 fn check_deadline_miss(
     sc: Option<&super::sched_context::SchedContext>,
     sc_idx: usize,
-    elapsed_us: u32,
+    response_us: u32,
     misses: &mut heapless::Vec<super::monitor::Violation, { super::monitor::MAX_VIOLATIONS }>,
     skipped_scs: &mut u64,
     fault_fn: Option<fn(&super::monitor::Violation)>,
     reaction_hook: Option<(super::monitor::ReactionHookFn, *mut core::ffi::c_void)>,
     fired_at_us: u64,
-) {
+) -> bool {
     use super::sched_context::DeadlineAction;
-    let Some(sc) = sc else { return };
+    let Some(sc) = sc else { return false };
     let Some(deadline_us) = sc.deadline_us.get().map(|nz| nz.get()) else {
-        return;
+        return false;
     };
-    if matches!(sc.deadline_action, DeadlineAction::Ignore) || elapsed_us <= deadline_us {
-        return;
+    if matches!(sc.deadline_action, DeadlineAction::Ignore) || response_us <= deadline_us {
+        return false;
     }
     let v = super::monitor::Violation {
         rule: "deadline-miss-runtime",
         // Entries carry no name at this altitude; the SC slot stands in.
         fqn: "sched-context",
-        measured: elapsed_us,
+        measured: response_us,
         declared: deadline_us,
         level: "",
     };
@@ -20342,7 +20511,7 @@ fn check_deadline_miss(
                     reaction_id: super::monitor::REACTION_NONE as u32,
                     row: sc_idx as u32,
                     rule_code: super::monitor::rule_code(v.rule),
-                    measured_ms: elapsed_us / 1_000,
+                    measured_ms: response_us / 1_000,
                     declared_ms: deadline_us / 1_000,
                     mechanism: super::monitor::MECHANISM_EXECUTOR,
                     fired_at_us,
@@ -20352,11 +20521,13 @@ fn check_deadline_miss(
                 let _ = misses.push(v);
             } else {
                 panic!(
-                    "nros: deadline fault — dispatch ran {elapsed_us} us past a {deadline_us} us deadline"
+                    "nros: deadline fault — a job responded {response_us} us after its release, past a {deadline_us} us deadline"
                 );
             }
         }
     }
+    // #6328 -- the rule fired: the dispatch's counters count an overrun.
+    true
 }
 
 // Timer-accounting clock default (issue: no_std sched tasks with no `clock_us`

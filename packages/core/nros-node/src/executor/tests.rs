@@ -11586,6 +11586,278 @@ fn deadline_warn_reports_without_skipping() {
     assert!(misses >= 1, "warn reported the miss");
 }
 
+// ====================================================================
+// #6328 (RFC-0151 D10) — per-callback counters
+// ====================================================================
+
+private_test_clock!(counters_overrun_clock);
+
+/// #6572 -- a job released, kept waiting behind other work for most of its
+/// deadline and then run briefly has MISSED its deadline, and the rule must
+/// say so: it judges the response, not the execution. The waiting callback
+/// takes no time itself (`exec_max_us == 0`), so a rule judging execution
+/// (as before this change) would pass it. Its counters record the job, the
+/// miss and a response from readiness.
+#[test]
+fn a_job_that_waits_past_its_deadline_and_runs_briefly_is_reported_missed() {
+    counters_overrun_clock::claim_at_us(1_000_000);
+    use crate::executor::{
+        ResponseFrom,
+        sched_context::{DeadlineAction, OptUs, SchedContext},
+    };
+    let mut executor: Executor =
+        executor_with_clock_fn(MockSession::new(), counters_overrun_clock::now_us);
+    let nid = executor.node_builder("counters").build().unwrap();
+    // Registered first, so it runs first; no deadline of its own.
+    let h_slow = executor
+        .node_mut(nid)
+        .create_service::<TestService, _>("/slow", move |req: &TestServiceRequest| {
+            counters_overrun_clock::advance_ms(5);
+            TestServiceReply { sum: req.a }
+        })
+        .unwrap();
+    let h_brief = executor
+        .node_mut(nid)
+        .create_service::<TestService, _>("/brief", move |req: &TestServiceRequest| {
+            TestServiceReply { sum: req.a }
+        })
+        .unwrap();
+    let sc = executor
+        .create_sched_context(SchedContext {
+            deadline_us: OptUs::from_us(3_000),
+            deadline_action: DeadlineAction::Warn,
+            ..Default::default()
+        })
+        .unwrap();
+    executor.bind_handle_to_sched_context(h_brief, sc).unwrap();
+    let fresh = executor.callback_counters()[h_brief.slot()];
+    assert_eq!((fresh.jobs, fresh.response_from), (0, ResponseFrom::None));
+
+    let arena_ptr = executor.arena.as_ptr() as *const u8;
+    for (h, v) in [(h_slow, 1), (h_brief, 2)] {
+        let (d, n) = encode_test_msg(v);
+        let off = executor.entries[h.slot()].as_ref().unwrap().offset;
+        unsafe { &*(arena_ptr.add(off) as *const MockServiceServer) }.load(d, n);
+    }
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+
+    let mut misses = alloc::vec::Vec::new();
+    executor.drain_violations(|v| {
+        if v.rule == "deadline-miss-runtime" {
+            misses.push((v.measured, v.declared));
+        }
+    });
+    assert_eq!(misses.len(), 1, "exactly the waiting job: {misses:?}");
+    assert!(misses[0].0 >= 5_000 && misses[0].1 == 3_000, "{misses:?}");
+
+    let brief = executor.callback_counters()[h_brief.slot()];
+    assert_eq!(
+        (brief.jobs, brief.missed, brief.timed_jobs),
+        (1, 1, 1),
+        "{brief:?}"
+    );
+    assert_eq!(
+        brief.exec_max_us, 0,
+        "it ran briefly: execution alone passes"
+    );
+    assert!(brief.resp_max_us >= 5_000, "{brief:?}");
+    assert_eq!(brief.response_from, ResponseFrom::Readiness);
+
+    let slow = executor.callback_counters()[h_slow.slot()];
+    assert_eq!((slow.jobs, slow.missed), (1, 0), "no deadline, no miss");
+    assert_eq!((slow.exec_min_us, slow.exec_max_us), (5_000, 5_000));
+    assert!(slow.resp_max_us >= slow.exec_max_us, "{slow:?}");
+
+    // Nothing ready: no job, and the extremes stand.
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(executor.callback_counters()[h_brief.slot()], brief);
+}
+
+private_test_clock!(counters_timer_release_clock);
+
+/// #6572 -- a steady-clock timer's release is its due instant, exactly: a
+/// timer dispatched late responds from when it was due, and the response is
+/// tagged exact. Its counters do not start from the first pass that polled
+/// it (a timer is "ready" every pass), which would inflate every response.
+#[test]
+fn a_timers_response_runs_from_its_due_instant() {
+    counters_timer_release_clock::claim_at_us(1_000_000);
+    let mut executor: Executor =
+        executor_with_clock_fn(MockSession::new(), counters_timer_release_clock::now_us);
+    let h = executor
+        .register_timer(TimerDuration::from_millis(100), || {})
+        .unwrap();
+    // Polled at 50 ms (not due), then dispatched at 130 ms: 30 ms late.
+    let _ = counters_timer_release_clock::elapse_then_spin_once(&mut executor, 50);
+    let _ = counters_timer_release_clock::elapse_then_spin_once(&mut executor, 80);
+    let c = executor.callback_counters()[h.slot()];
+    assert_eq!(c.jobs, 1, "{c:?}");
+    assert_eq!(c.response_from, crate::executor::ResponseFrom::Release);
+    assert_eq!(
+        c.resp_max_us, 30_000,
+        "from the due instant, not the first poll: {c:?}"
+    );
+}
+
+#[cfg(feature = "sim-time")]
+private_test_clock!(counters_ros_timer_clock);
+
+/// #6572 -- a timer on another clock (here ROS time) has no release in the
+/// executor's microseconds, and a timer is "ready" every pass: a readiness
+/// stamp from the first pass that polled it would date its response from
+/// long before it was due. So it is never stamped, and its response runs
+/// from its own dispatch, a lower bound.
+#[cfg(feature = "sim-time")]
+#[test]
+fn a_timer_on_another_clock_is_never_dated_from_its_first_poll() {
+    counters_ros_timer_clock::claim_at_us(1_000_000);
+    let _sim_time = SimTimeGuard::acquire();
+    use nros_core::clock::Clock;
+    Clock::clear_ros_time_override();
+    Clock::set_steady_time(1_700_000_000 * 1_000_000_000);
+    let mut executor: Executor =
+        executor_with_clock_fn(MockSession::new(), counters_ros_timer_clock::now_us);
+    let h = executor
+        .register_timer_on_clock(
+            TimerDuration::from_millis(100),
+            super::arena::TimerClockSource::Ros,
+            || {},
+        )
+        .unwrap();
+    Clock::update_steady_time_ms(50);
+    let _ = counters_ros_timer_clock::elapse_then_spin_once(&mut executor, 10);
+    assert_eq!(
+        executor.callback_counters()[h.slot()].jobs,
+        0,
+        "not due yet"
+    );
+    Clock::update_steady_time_ms(60);
+    let _ = counters_ros_timer_clock::elapse_then_spin_once(&mut executor, 10);
+    let c = executor.callback_counters()[h.slot()];
+    assert_eq!(c.jobs, 1, "{c:?}");
+    assert_eq!(c.response_from, crate::executor::ResponseFrom::Readiness);
+    assert_eq!(
+        c.resp_max_us, c.exec_max_us,
+        "from its dispatch, not the first poll: {c:?}"
+    );
+}
+
+private_test_clock!(counters_timer_clock);
+
+/// A timer polled before it is due did no work and is no job; when it fires
+/// it is one.
+#[test]
+fn a_timer_counts_a_job_only_when_it_fires() {
+    counters_timer_clock::claim_at_us(1_000_000);
+    let mut executor: Executor =
+        executor_with_clock_fn(MockSession::new(), counters_timer_clock::now_us);
+    let h = executor
+        .register_timer(TimerDuration::from_millis(100), || {})
+        .unwrap();
+    let _ = counters_timer_clock::elapse_then_spin_once(&mut executor, 50);
+    assert_eq!(executor.callback_counters()[h.slot()].jobs, 0);
+    let r = counters_timer_clock::elapse_then_spin_once(&mut executor, 60);
+    assert_eq!(r.timers_fired, 1);
+    let c = executor.callback_counters()[h.slot()];
+    assert_eq!((c.jobs, c.timed_jobs), (1, 1), "{c:?}");
+}
+
+private_test_clock!(counters_sweep_clock);
+
+/// A timer on a node that also subscribes fires in the trigger-miss sweep
+/// (the default trigger fails while the subscription is idle), which is a
+/// dispatch path of its own: its jobs count there too.
+#[test]
+fn a_timer_firing_in_the_trigger_miss_sweep_counts_its_job() {
+    counters_sweep_clock::claim_at_us(1_000_000);
+    let mut executor: Executor =
+        executor_with_clock_fn(MockSession::new(), counters_sweep_clock::now_us);
+    let nid = executor.node_builder("sweep").build().unwrap();
+    executor
+        .node_mut(nid)
+        .create_subscription::<TestMsg, _>("/idle", |_msg: &TestMsg| {})
+        .unwrap();
+    let h = executor
+        .register_timer(TimerDuration::from_millis(100), || {})
+        .unwrap();
+    let r = counters_sweep_clock::elapse_then_spin_once(&mut executor, 110);
+    assert_eq!(
+        r.timers_fired, 0,
+        "the sweep's fires are not in the drain's result"
+    );
+    let c = executor.callback_counters()[h.slot()];
+    assert_eq!((c.jobs, c.timed_jobs), (1, 1), "{c:?}");
+}
+
+private_test_clock!(counters_sweep_deadline_clock);
+
+/// #6572 -- the trigger-miss sweep, where a timer on a node that also
+/// subscribes fires, judged no deadline at all. A timer dispatched 30 ms
+/// after it was due against a 10 ms deadline is reported from the sweep, on
+/// its exact response.
+#[test]
+fn a_late_timer_in_the_trigger_miss_sweep_is_reported_missed() {
+    counters_sweep_deadline_clock::claim_at_us(1_000_000);
+    use crate::executor::sched_context::{DeadlineAction, OptUs, SchedContext};
+    let mut executor: Executor =
+        executor_with_clock_fn(MockSession::new(), counters_sweep_deadline_clock::now_us);
+    let nid = executor.node_builder("sweep_deadline").build().unwrap();
+    executor
+        .node_mut(nid)
+        .create_subscription::<TestMsg, _>("/idle", |_msg: &TestMsg| {})
+        .unwrap();
+    let h = executor
+        .register_timer(TimerDuration::from_millis(100), || {})
+        .unwrap();
+    let sc = executor
+        .create_sched_context(SchedContext {
+            deadline_us: OptUs::from_us(10_000),
+            deadline_action: DeadlineAction::Warn,
+            ..Default::default()
+        })
+        .unwrap();
+    executor.bind_handle_to_sched_context(h, sc).unwrap();
+    let r = counters_sweep_deadline_clock::elapse_then_spin_once(&mut executor, 130);
+    assert_eq!(r.timers_fired, 0, "fired in the sweep, not the drain");
+    let mut misses = alloc::vec::Vec::new();
+    executor.drain_violations(|v| {
+        if v.rule == "deadline-miss-runtime" {
+            misses.push((v.measured, v.declared));
+        }
+    });
+    assert_eq!(misses, [(30_000, 10_000)], "the exact response, 30 ms");
+    let c = executor.callback_counters()[h.slot()];
+    assert_eq!((c.jobs, c.missed), (1, 1), "{c:?}");
+}
+
+/// A slot given to a new callback starts with no jobs: the counters belong to
+/// the callback, not to the slot.
+#[test]
+fn a_reused_slot_starts_with_fresh_counters() {
+    let mut executor: Executor = executor_with_clock(MockSession::new());
+    let nid = executor.node_builder("reuse").build().unwrap();
+    let first = executor
+        .node_mut(nid)
+        .create_service::<TestService, _>("/a", |req: &TestServiceRequest| TestServiceReply {
+            sum: req.a,
+        })
+        .unwrap();
+    executor.callback_counters[first.slot()].jobs = 7;
+    // SAFETY: the slot holds the service registered above, and nothing else
+    // refers to it.
+    assert!(unsafe {
+        executor.release_entry(first.slot(), crate::executor::arena::EntryKind::Service)
+    });
+    let second = executor
+        .node_mut(nid)
+        .create_service::<TestService, _>("/b", |req: &TestServiceRequest| TestServiceReply {
+            sum: req.a,
+        })
+        .unwrap();
+    assert_eq!(second.slot(), first.slot(), "the slot is reused");
+    assert_eq!(executor.callback_counters()[second.slot()].jobs, 0);
+}
+
 private_test_clock!(stalled_timer_clock);
 
 /// Issue 0505 — a stalled sched task must SAY it dropped activations.
@@ -21128,6 +21400,12 @@ fn a_deferred_subscription_is_queued_by_the_spin_and_run_by_the_host() {
     assert_eq!(ran.subscriptions_processed, 1);
     assert_eq!(*received.lock().unwrap(), [7, 8]);
     assert!(!executor.has_deferred(), "the drain empties the queue");
+    // #6328 -- the drain is a dispatch path: the job counts there, timed,
+    // and its response runs from when the first spin found it ready.
+    let c = executor.callback_counters()[id.slot()];
+    assert_eq!((c.jobs, c.timed_jobs), (1, 1), "{c:?}");
+    assert_eq!(c.response_from, crate::executor::ResponseFrom::Readiness);
+    assert!(c.resp_max_us >= c.exec_max_us, "{c:?}");
 
     // Nothing new arrived: the next spin queues nothing.
     executor.spin_once(core::time::Duration::from_millis(0));
