@@ -19,17 +19,23 @@
 //!   R(κ) is its S7 response time. `activation` is charged only when the
 //!   image has a managed node.
 //! - **A mode change.** An executor enters a requested mode at its next spin,
-//!   so the switch takes at most L_sw, the longest spin period among its
-//!   sched tasks. Old-mode work already released drains within its response
-//!   time, and new-mode work is covered from its first release:
+//!   which comes at most L_sw (the longest spin period among its sched tasks)
+//!   after the request, plus the response time of a callback already running
+//!   when it arrives, since a spin starts only once that callback returns.
+//!   Old-mode work already released drains within its response time, and
+//!   new-mode work is covered from its first release:
 //!
 //!   ```text
-//!   H(→ m) = L_sw + max(max over old κ R(κ), max over new κ (first(κ) + R(κ)))
+//!   H(→ m) = L_sw + max R + max(max R, max (first(κ) + R(κ)))
 //!   ```
 //!
-//!   Until each mode is analysed on its own, both sides use
+//!   Each maximum is over every callback record: until each mode is analysed
+//!   on its own, the old mode, the new mode and the running callback all use
 //!   the analysis of the union of every mode's callbacks, which is sound
 //!   (R_union ≥ R_mode) but pessimistic.
+//!
+//! A callback that runs once (`OneShot`) is out of the steady-state analysis
+//! and has no verdict by design, so neither horizon covers it.
 //!
 //! Every term comes back as a [`Fact`] with its source. A fact nobody states
 //! is a gap with its dimension, never zero.
@@ -107,7 +113,7 @@ fn response(cores: &[CoreVerdicts], callback: &str) -> Fact {
         },
         None => Fact::Unbounded {
             subject: callback.to_string(),
-            why: "the analysis gives it no verdict".to_string(),
+            why: "the analysis gives it no verdict: no level plan places its node".to_string(),
         },
     }
 }
@@ -130,10 +136,11 @@ fn first_release(r: &CallbackRecord) -> u64 {
 }
 
 /// The largest of `first(κ) + R(κ)` (or `R(κ)` alone when `with_first` is
-/// false) over `records`: unbounded, naming the callback, when any is.
+/// false) over `records`: unbounded, naming the callback, when any is. A
+/// callback that runs once has no verdict by design and is left out.
 fn worst(records: &[CallbackRecord], cores: &[CoreVerdicts], with_first: bool) -> Fact {
     let mut best: Option<(u64, String)> = None;
-    for r in records {
+    for r in records.iter().filter(|r| r.release != ReleaseKind::OneShot) {
         let resp = response(cores, &r.callback);
         let Some(us) = resp.us() else {
             return resp;
@@ -255,6 +262,8 @@ pub fn mode_change(
             },
         },
     };
+    // A spin starts only once the callback running at the request returns.
+    let running = worst(records, cores, false);
     let drain = worst(records, cores, false);
     let fresh = worst(records, cores, true);
     // The later of the two, by bound; an unbounded side wins.
@@ -266,7 +275,7 @@ pub fn mode_change(
     };
     Horizon {
         mode: Some(mode.to_string()),
-        terms: vec![("switch", switch), ("settle", settle)],
+        terms: vec![("switch", switch), ("running", running), ("settle", settle)],
     }
 }
 

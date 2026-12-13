@@ -253,8 +253,9 @@ session_us = 200000
 discovery_us = 500000
 ```
 
-A number that nobody states is reported as `NROS-0027` (`startup`). That stops
-a safety image until the number is stated. `[image_defaults.startup]` sets it for every image.
+On an image with a deadline, a number that nobody states is reported as
+`NROS-0027` (`startup`). That stops a safety image until the number is stated.
+An image with no deadline reports nothing. `[image_defaults.startup]` sets it for every image.
 
 ## `[image.<id>.run]`, `.flash` and `.console`
 
