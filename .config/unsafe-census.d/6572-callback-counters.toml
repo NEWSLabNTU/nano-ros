@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 2
+reason = "Two blocks. Executor::timer_steady_state reads a timer entry through the type-erased TimerHeader every TimerEntry starts with (both repr(C), the same read the timer sweep already relies on) to take a steady-clock timer's due instant, which the deadline rule needs to judge a timer's response exactly (#6572). The other is a test releasing the slot a_reused_slot_starts_with_fresh_counters registered, through the existing unsafe release_entry."

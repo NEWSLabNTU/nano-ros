@@ -57,6 +57,11 @@ pub mod callback_trace;
 // issue 2641 -- the application's trace markers. UNGATED: the id range check
 // runs in every build, and only the emission needs `callback_trace`.
 pub mod trace_marker;
+// #6328 (RFC-0151 D10) -- per-callback counters, filled from the clock reads
+// the dispatch already makes. UNGATED: they are for the images that cannot
+// afford tracing.
+pub mod callback_counters;
+pub use callback_counters::{CallbackCounters, ResponseFrom};
 // phase-463 W7 — the host profile (`profile-mode`, host-only: it needs `std`
 // and no RTOS umbrella resolves it).
 #[cfg(all(any(has_rmw, test), feature = "profile-mode"))]
