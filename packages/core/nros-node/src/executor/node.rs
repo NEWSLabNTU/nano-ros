@@ -677,6 +677,12 @@ impl<'a> NodeHandle<'a> {
         let qos = crate::declared_qos::honour(topic.type_name, topic.name, qos)?;
         // phase-519 W3b — and the declared arrival rate, likewise.
         let topic = crate::declared_qos::with_declared_arrival_rate(topic);
+        // The receive buffer this subscription copies into, so a
+        // size-classing backend (zenoh-pico) gives it a slot that holds a
+        // sample of that size; without it the backend picks its small class
+        // and drops every larger sample (#6456). As the executor's
+        // registration does in `spin.rs`.
+        let topic = topic.with_rx_buffer_hint(RX_BUF);
         // The declared endpoint inventory, before anything exists.
         let claim = crate::declared_inventory::admit(
             crate::declared_inventory::InventoryKind::Subscription,
@@ -758,6 +764,12 @@ impl<'a> NodeHandle<'a> {
         let qos = crate::declared_qos::honour(topic.type_name, topic.name, qos)?;
         // phase-519 W3b — and the declared arrival rate, likewise.
         let topic = crate::declared_qos::with_declared_arrival_rate(topic);
+        // The receive buffer this subscription copies into, so a
+        // size-classing backend (zenoh-pico) gives it a slot that holds a
+        // sample of that size; without it the backend picks its small class
+        // and drops every larger sample (#6456). As the executor's
+        // registration does in `spin.rs`.
+        let topic = topic.with_rx_buffer_hint(RX_BUF);
         // The declared endpoint inventory, before anything exists.
         let claim = crate::declared_inventory::admit(
             crate::declared_inventory::InventoryKind::Subscription,
@@ -4517,6 +4529,30 @@ mod builder_tests {
             from,
             to,
         }
+    }
+
+    /// A polling subscription tells the backend the receive buffer it copies
+    /// into, typed and raw alike, so a size-classing backend gives it a slot
+    /// that holds a sample of that size. Without the hint zenoh-pico chose its
+    /// 1 KiB class and dropped every larger sample with no error (#6456).
+    #[test]
+    fn a_polling_subscription_tells_the_backend_its_receive_buffer() {
+        let mut exec: Executor = Executor::from_session(MockSession::new());
+        let mut node = exec.create_node("listener").expect("node");
+        let _typed = node
+            .create_polling_subscription_with_qos::<TestMsg, 4352>("typed", QoSProfile::default())
+            .expect("typed subscription");
+        let _raw = node
+            .create_polling_subscription_raw_sized::<8192>("raw", "test/msg/TestMsg", "test_hash")
+            .expect("raw subscription");
+        let hints = exec.session().rx_hints.borrow().clone();
+        assert_eq!(
+            hints,
+            [
+                (std::string::String::from("typed"), 4352),
+                (std::string::String::from("raw"), 8192)
+            ]
+        );
     }
 
     #[test]

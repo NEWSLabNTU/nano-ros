@@ -1,0 +1,1 @@
+A polling subscription now tells the RMW backend the size of its receive buffer. On zenoh, a polling subscription with a buffer above 1 KiB used to get a 1 KiB slot and silently lose every larger message, while the publisher reported success.
