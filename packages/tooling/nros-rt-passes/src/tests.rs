@@ -459,5 +459,9 @@ fn a_horizon_names_a_callback_without_a_bound() {
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!(f[0].subject, "/a/cb");
     assert!(f[0].message.starts_with("[startup]"), "{}", f[0].message);
+    assert!(
+        f[0].help
+            .is_some_and(|h| h.contains("response-time verdict"))
+    );
     assert!(run(false).is_empty());
 }
