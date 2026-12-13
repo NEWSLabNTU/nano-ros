@@ -310,7 +310,7 @@ def main(argv):
         sys.stderr.write("timing-log-to-profile: the self-test failed; refusing to write\n")
         return 1
     if len(argv) != 6:
-        sys.stderr.write(__doc__.split("Usage:")[1])
+        sys.stderr.write((__doc__ or "").split("Usage:")[-1])
         return 2
     try:
         convert(*argv[1:])
