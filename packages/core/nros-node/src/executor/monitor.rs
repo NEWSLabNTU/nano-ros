@@ -24,9 +24,16 @@
 //!   and a service call it makes is inside the span. The
 //!   timer's release jitter (a late start) is not part of it; that is
 //!   `release-jitter-runtime`.
-//! - `deadline-miss-runtime` — a dispatched callback ran past its bound
-//!   SchedContext's `deadline_us`; what ELSE happens is the sched task's
-//!   [`DeadlineAction`](super::sched_context::DeadlineAction).
+//! - `deadline-miss-runtime` — a job's RESPONSE (its dispatch end less its
+//!   release) exceeded its bound SchedContext's `deadline_us`; what ELSE
+//!   happens is the sched task's
+//!   [`DeadlineAction`](super::sched_context::DeadlineAction). The release is
+//!   a steady-clock timer's due instant, exactly; for every other kind it is
+//!   the instant the executor first found the callback ready, so the response
+//!   judged is a lower bound and a miss reported is a real one (see
+//!   [`CallbackCounters`](super::CallbackCounters)). It is judged in every
+//!   dispatch path: the drain, the trigger-miss timer sweep and the deferred
+//!   drain; `Skip`'s containment applies in the drain.
 //!
 //! The route rule sits beside it:
 //! - `route-latency-runtime` -- a node path whose trigger is an INPUT is

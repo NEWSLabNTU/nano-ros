@@ -68,6 +68,11 @@ pub struct RegionUnits {
     /// The per-callback-slot lifetime tag (generation + owning node), one per
     /// `cbs`. Placed after every older region so each keeps its offset.
     pub slot_tag: RegionUnit,
+    /// The per-callback-slot counters (`nros_node`'s `CallbackCounters`: job
+    /// count, missed deadlines, execution and response extremes), one per
+    /// `cbs`, after the slot tags.
+    // #6328 (RFC-0151 D10).
+    pub callback_counters: RegionUnit,
     /// One parameter-store slot (`nros_params::ParameterSlot`), one per
     /// [`Counts::params`]. Placed LAST, for the reason `slot_tag` was: an image
     /// that carves no store (`params == 0`) keeps every offset and the total it
@@ -144,6 +149,7 @@ pub struct Offsets {
     pub monitor_violations: usize,
     pub alive_slots: usize,
     pub slot_tags: usize,
+    pub callback_counters: usize,
     pub params: usize,
     pub param_home: usize,
     pub owned_session: usize,
@@ -222,6 +228,7 @@ pub const fn offsets(counts: Counts, units: RegionUnits) -> Offsets {
     let monitor_violations = place!(violation_slots, units.violation);
     let alive_slots = place!(sc, units.alive_slot);
     let slot_tags = place!(cbs, units.slot_tag);
+    let callback_counters = place!(cbs, units.callback_counters);
     // Zero slots must not move `off` either: `place!` would still align it up
     // to the slot's alignment, which is padding an image with no store would
     // pay for nothing (and a total that moved for it). So an EMPTY region's
@@ -265,6 +272,7 @@ pub const fn offsets(counts: Counts, units: RegionUnits) -> Offsets {
         monitor_violations,
         alive_slots,
         slot_tags,
+        callback_counters,
         params,
         param_home,
         owned_session,
