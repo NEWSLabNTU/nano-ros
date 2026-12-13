@@ -378,9 +378,26 @@ def family_member(sym: str, crates: set[str]) -> str:
 def image_key(r: dict) -> str:
     """Which build a frame came from, for a message: the image name and the
     report's directory (the rust, c, cpp and mixed workspaces build bringups of
-    the same name for the same board)."""
-    where = str(Path(r.get("_path", "?")).parent)
+    the same name for the same board).
+
+    On the cargo road the directory is the TARGET DIR's `nros-stack-floor`.
+    #6524 moved each cargo image's report one level per image deeper,
+    `<target dir>/nros-stack-floor/<triple|host>/<profile>/<bin>`, and the
+    key followed it, so all 32 cargo-road rows of the baseline stopped
+    matching their images: each frame was judged against its function's
+    largest row anywhere, never its own (#6561). The key stops at
+    `nros-stack-floor`, as every row is keyed. Two images linked into one
+    target dir share a row, as before #6524: the row is the larger frame,
+    which judges neither image below its own."""
+    where = _cargo_target_dir_key(str(Path(r.get("_path", "?")).parent))
     return f"{r.get('image') or '?'} ({where})"
+
+
+def _cargo_target_dir_key(where: str) -> str:
+    """`where` cut back to its `.../nros-stack-floor` component, when a cargo
+    image's per-image directory sits under one; anything else unchanged."""
+    cut = where.replace("\\", "/").find("/nros-stack-floor/")
+    return where[: cut + len("/nros-stack-floor")] if cut >= 0 else where
 
 
 @functools.lru_cache(maxsize=None)
@@ -455,7 +472,8 @@ def owner(sym: str, crates: set[str]) -> str | None:
 
 
 # Where each road writes its report: cmake and west under `<build>/nros/stack-floor/`,
-# the cargo road under `<target dir>/nros-stack-floor/<triple|host>/<profile>/<bin>/` (#6524).
+# the cargo road under `<target dir>/nros-stack-floor/<triple|host>/<profile>/<bin>/` (#6524),
+# keyed by its target dir's `nros-stack-floor` (`image_key`, #6561).
 _REPORT_DIRS = ("/nros/stack-floor", "/nros-stack-floor")
 
 
@@ -1080,10 +1098,20 @@ def self_test(quiet: bool = False) -> int:
             or "talker_pkg" in stable_name(now, with_fixture):
         fails.append("an instance over a fixture node package's type keys as the family, "
                      "on the row and on the symbol alike")
+    # #6561: a cargo image's per-image report directory keys as its
+    # target dir, as every baseline row does; the cmake and west roads' keys
+    # are unchanged.
+    cargo = {"image": "a@b", "_path": "ex/target-fixtures/x/nros-stack-floor/"
+             "thumbv7m-none-eabi/nros-relwithdebinfo/x_entry/report.json"}
+    if image_key(cargo) != "a@b (ex/target-fixtures/x/nros-stack-floor)":
+        fails.append("a cargo image's per-image report keys as its target dir's row")
+    west = {"image": "a@b", "_path": "<zephyr-builds>/3.7/build-x/nros/stack-floor/report.json"}
+    if image_key(west) != "a@b (<zephyr-builds>/3.7/build-x/nros/stack-floor)":
+        fails.append("a west or cmake report keeps its own directory as its key")
     for f in fails:
         print(f"check-max-frame self-test FAIL: {f}", file=sys.stderr)
     if not quiet or fails:
-        print(f"check-max-frame self-test: {len(cases) + 44} checks, {len(fails)} failed")
+        print(f"check-max-frame self-test: {len(cases) + 46} checks, {len(fails)} failed")
     return 1 if fails else 0
 
 
