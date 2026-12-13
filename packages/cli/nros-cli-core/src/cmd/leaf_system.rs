@@ -167,6 +167,15 @@ pub struct LeafSystemArgs {
     #[arg(long, value_name = "LANG")]
     pub language: Option<String>,
 
+    /// The directory of the package the image's ENTRY is, when it is not
+    /// PATH: a Zephyr application in the sibling form, which builds its own
+    /// directory and names PATH's `system.toml` as its image. Without
+    /// `--language`, the API row is this package's language, not PATH's.
+    // #6563 -- PATH held a `Cargo.toml` (the self-pkg's component), so a C
+    // entry beside it was rendered the Rust API.
+    #[arg(long, value_name = "DIR")]
+    pub entry_dir: Option<PathBuf>,
+
     /// Print only which images the bringup at PATH declares and which of
     /// them build for a host board, as `NROS_LEAF_IMAGES=<id;...>` and
     /// `NROS_LEAF_HOST_IMAGES=<id;...>`, then stop.
@@ -754,7 +763,9 @@ pub fn run(args: LeafSystemArgs) -> Result<()> {
                 Some(l) => {
                     Some(nros_lang::Language::parse(l).map_err(|e| eyre!("--language: {e}"))?)
                 }
-                None => crate::cmd::leaf_kconfig::package_language(&dir),
+                None => crate::cmd::leaf_kconfig::package_language(
+                    args.entry_dir.as_deref().unwrap_or(&dir),
+                ),
             };
             let mut overrides = std::collections::BTreeMap::new();
             for o in &args.overrides {
@@ -1208,6 +1219,7 @@ mod tests {
             kconfig_packages_out: None,
             overrides: Vec::new(),
             language: Some("c".to_string()),
+            entry_dir: None,
             host_images: false,
         }
     }
@@ -1375,6 +1387,47 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// #6563 -- the API row is the ENTRY's language. In the sibling form the
+    /// entry is another package than the one holding `system.toml`, and PATH
+    /// may hold a `Cargo.toml` (a self-pkg's component) beside a C or C++
+    /// entry: `--entry-dir` names the entry, and its build file decides.
+    #[test]
+    fn the_api_row_is_the_entrys_language_not_the_system_dirs() {
+        use crate::cmd::leaf_settings::board_rung_tests;
+        let td = leaf_dir(&format!(
+            "[image.t]\nboard = \"{}\"\nrmw = \"zenoh\"\n",
+            board_rung_tests::BOARD
+        ));
+        std::fs::write(
+            td.path().join("Cargo.toml"),
+            "[package]\nname = \"alpha\"\n",
+        )
+        .unwrap();
+        let entry = tempfile::tempdir().unwrap();
+        std::fs::write(entry.path().join("CMakeLists.txt"), "project(caller C)\n").unwrap();
+        let api = |entry_dir: Option<&std::path::Path>| {
+            let frag = td.path().join("out").join("frag.conf");
+            run(LeafSystemArgs {
+                kconfig_out: Some(frag.clone()),
+                language: None,
+                entry_dir: entry_dir.map(std::path::Path::to_path_buf),
+                ..args(td.path())
+            })
+            .expect("the Zephyr road renders");
+            let text = std::fs::read_to_string(&frag).unwrap();
+            ["NROS_RUST_API", "NROS_C_API", "NROS_CPP_API"]
+                .into_iter()
+                .filter(|s| text.lines().any(|l| l == format!("CONFIG_{s}=y")))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(api(None), ["NROS_RUST_API"], "PATH's own `Cargo.toml`");
+        assert_eq!(
+            api(Some(entry.path())),
+            ["NROS_CPP_API"],
+            "the named entry is a CMake package: the TYPED carrier, C++"
+        );
     }
 
     fn leaf_dir(system: &str) -> tempfile::TempDir {
