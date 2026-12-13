@@ -364,33 +364,42 @@ fn a_hazards_realized_gaps_reach_their_codes() {
 }
 
 /// The horizons pass reports each unstated start-up fact and each unbounded
-/// mode switch as a premise under its own dimension, and nothing when every
-/// fact is stated and the image has no mode.
+/// mode switch as a premise under its own dimension, on an image with a
+/// requirement only (#6328 B2); the horizons are in its result either way,
+/// and a plain image with no deadline prints nothing new.
 #[test]
 fn the_horizons_name_what_their_onset_rests_on() {
     use nros_orchestration_ir::horizons::{Horizon, StartupFacts};
     let run = |tir: Tir, startup: StartupFacts| {
         let rir = Rir::new(vec![], Default::default(), Default::default()).with_startup(startup);
         let ir = Ir::new(true, tir, Some(Dir::new(vec![], vec![], vec![])), Some(rir));
+        let mut met = verdict("/a/cb", &[]);
+        met.outcome = Outcome::Meets { r_us: 1_000 };
         let mut results = Results::default();
-        results
-            .by_name
-            .insert("rta", Box::new(Vec::<CoreVerdicts>::new()));
+        results.by_name.insert(
+            "rta",
+            Box::new(vec![CoreVerdicts {
+                core: Some(0),
+                verdicts: vec![met],
+            }]),
+        );
         let mut findings = Vec::new();
         let out = (HORIZONS.run)(&ir, &results, &mut findings);
         let n = out.downcast_ref::<Vec<Horizon>>().map_or(0, Vec::len);
         (n, findings)
     };
+    let required = || vec![record("/a/cb", true)];
+    let plain = || vec![record("/a/cb", false)];
     let stated = StartupFacts {
         session_us: Some(1),
         discovery_us: Some(2),
         lifecycle_activation_us: None,
     };
-    let (n, f) = run(Tir::new(Default::default(), vec![]), stated.clone());
+    let (n, f) = run(Tir::new(Default::default(), required()), stated.clone());
     assert_eq!((n, f.len()), (1, 0), "{f:?}");
 
     let (_, f) = run(
-        Tir::new(Default::default(), vec![]),
+        Tir::new(Default::default(), required()),
         StartupFacts::default(),
     );
     assert_eq!(f.len(), 2, "{f:?}");
@@ -398,9 +407,16 @@ fn the_horizons_name_what_their_onset_rests_on() {
         && x.message.starts_with("[startup]")
         && x.help == help_for("startup")));
 
+    // The other side: the same gaps on an image with no requirement are in
+    // the result and print nothing.
+    let tir = Tir::new(Default::default(), plain())
+        .with_modes(vec!["degraded".into()], vec!["/managed".into()]);
+    let (n, f) = run(tir, StartupFacts::default());
+    assert_eq!((n, f.len()), (2, 0), "{f:?}");
+
     // A managed node asks for its activation; a mode with no sched task to
     // bound its switch is a mode-change premise.
-    let tir = Tir::new(Default::default(), vec![])
+    let tir = Tir::new(Default::default(), required())
         .with_modes(vec!["degraded".into()], vec!["/managed".into()]);
     let (n, f) = run(tir, stated);
     assert_eq!(n, 2);
@@ -409,4 +425,39 @@ fn the_horizons_name_what_their_onset_rests_on() {
         .map(|x| &x.message[1..x.message.find(']').unwrap()])
         .collect();
     assert_eq!(dims, ["startup", "mode-change"], "{f:?}");
+}
+
+/// A callback without a bounded verdict leaves the horizon unbounded and is
+/// named, on an image with a requirement; a plain image prints nothing.
+#[test]
+fn a_horizon_names_a_callback_without_a_bound() {
+    use nros_orchestration_ir::horizons::StartupFacts;
+    let stated = StartupFacts {
+        session_us: Some(1),
+        discovery_us: Some(2),
+        lifecycle_activation_us: None,
+    };
+    let run = |deadline_stated: bool| {
+        let tir = Tir::new(Default::default(), vec![record("/a/cb", deadline_stated)]);
+        let rir =
+            Rir::new(vec![], Default::default(), Default::default()).with_startup(stated.clone());
+        let ir = Ir::new(true, tir, Some(Dir::new(vec![], vec![], vec![])), Some(rir));
+        let mut results = Results::default();
+        // `verdict` is Unanalysable.
+        results.by_name.insert(
+            "rta",
+            Box::new(vec![CoreVerdicts {
+                core: Some(0),
+                verdicts: vec![verdict("/a/cb", &[])],
+            }]),
+        );
+        let mut findings = Vec::new();
+        let _ = (HORIZONS.run)(&ir, &results, &mut findings);
+        findings
+    };
+    let f = run(true);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].subject, "/a/cb");
+    assert!(f[0].message.starts_with("[startup]"), "{}", f[0].message);
+    assert!(run(false).is_empty());
 }
