@@ -797,7 +797,8 @@ fn run_entry(
 /// Issue 3074 — the zenoh router is shared by every row, but the XRCE
 /// Agent is the ROW's own. One Agent served every xrce row on the pool, and it
 /// creates each client's DDS entities one request at a time, while a client
-/// waits at most `XRCE_ENTITY_CREATION_TIMEOUT_MS` (1 s) for each answer. An
+/// then waited at most 1 s for each answer (GitHub #6195 replaced that with a
+/// wait that lasts while the Agent is alive, `xrce.entity_confirm_timeout_ms`). An
 /// action client, which confirms the most entities, then timed out behind its
 /// neighbours and read as issue 1295's `NodeRegister` defect (re-cut 8 tier 1).
 struct RowPeers {

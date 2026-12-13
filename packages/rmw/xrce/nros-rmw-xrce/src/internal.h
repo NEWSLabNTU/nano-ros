@@ -326,7 +326,26 @@ static inline void nros_xrce_free(void* ptr) {
  * each, and the fixed markup. */
 #define XRCE_SERVICE_XML_BUF_SIZE 1536
 #define XRCE_PARTICIPANT_NAME_BUF_SIZE 64
-#define XRCE_ENTITY_CREATION_TIMEOUT_MS 1000
+/* GitHub #6195 -- how the session waits for the Agent's STATUS on entities it
+ * asked for (`xrce_confirm_entities`). It listens in slices of
+ * XRCE_ENTITY_CONFIRM_SLICE_MS and keeps waiting while the Agent shows it is
+ * alive (anything heard from it, or an answered ping), up to
+ * XRCE_ENTITY_CONFIRM_TIMEOUT_MS in all. A fixed 1 s wait read an Agent that was
+ * merely slow to create its DDS entities under load as a refusal. An Agent that
+ * says nothing for XRCE_ENTITY_CONFIRM_SILENT_SLICES slices in a row (each
+ * followed by an unanswered ping) is not there, and the wait ends then. */
+#define XRCE_ENTITY_CONFIRM_SLICE_MS 1000
+#define XRCE_ENTITY_CONFIRM_SILENT_SLICES 2u
+/* Stated through the `xrce.entity_confirm_timeout_ms` knob. */
+#ifndef XRCE_ENTITY_CONFIRM_TIMEOUT_MS
+#define XRCE_ENTITY_CONFIRM_TIMEOUT_MS 10000
+#endif
+#if XRCE_ENTITY_CONFIRM_TIMEOUT_MS < XRCE_ENTITY_CONFIRM_SLICE_MS
+#error "XRCE_ENTITY_CONFIRM_TIMEOUT_MS must be at least one slice (1000 ms)"
+#endif
+/* The most requests one confirm waits on (a topic, its publisher/subscriber
+ * and its writer/reader). */
+#define XRCE_CONFIRM_MAX_REQUESTS 4u
 #define XRCE_SESSION_FLUSH_TIMEOUT_MS 100
 #define XRCE_SESSION_CREATION_RETRIES 3
 /* Issue 2576 — how long the link may stay silent before `drive_io` asks the
@@ -850,6 +869,14 @@ struct xrce_session_state {
     uint64_t last_rx_ms;
     uint64_t last_probe_ms;
     recv_msg_func transport_recv;
+
+    /* GitHub #6195 -- the requests `xrce_confirm_entities` is waiting on, so a
+     * STATUS that arrives outside its listening slice (during the liveness
+     * ping) is still recorded by the status callback. `confirm_count` is 0
+     * when no confirm is in progress. */
+    const uint16_t* confirm_requests;
+    uint8_t* confirm_statuses;
+    size_t confirm_count;
 };
 
 typedef struct xrce_session_state xrce_session_state_t;
@@ -953,6 +980,11 @@ bool xrce_session_is_closed(const xrce_session_state_t* st);
  * (`xrce_reliable_window_bytes`), else WOULD_BLOCK, since the unacknowledged
  * slots ahead of it are what refused it (issue 3078). */
 void xrce_liveness_tap(xrce_session_state_t* st, uint64_t now_ms);
+
+/* Install the session's STATUS callback (the graph re-sync's, and GitHub
+ * #6195's record of a status a confirm waits on). Called once the session is
+ * initialised; a test over a fake transport calls it too. */
+void xrce_status_tap(xrce_session_state_t* st);
 bool xrce_liveness_tick(xrce_session_state_t* st, uint64_t now_ms);
 size_t xrce_reliable_window_bytes(const uxrOutputReliableStream* s);
 rmw_ret_t xrce_output_refusal(const xrce_session_state_t* st, size_t payload_len);
@@ -1098,11 +1130,14 @@ void xrce_session_free(xrce_session_state_t* st);
 uxrObjectId xrce_alloc_entity_id(xrce_session_state_t* st, uint8_t type);
 
 /* Wait for the Agent's STATUS on every one of `count` requests (GitHub #6195:
- * the ONE wait for entity creation, deletion included), returning OK only if
- * every status is `UXR_STATUS_OK` / `UXR_STATUS_OK_MATCHED`. A failure is
- * logged either as a refusal (the Agent answered, with its status) or as "no
- * answer" (the wait ran out), never one for the other. `what` names the
- * entity in the log. */
+ * the ONE wait for entity creation, deletion included). Returns
+ *   OK            every status is UXR_STATUS_OK / UXR_STATUS_OK_MATCHED;
+ *   ERROR         the Agent answered and refused one (logged with its status);
+ *   TIMEOUT       no answer: the Agent went silent, or it stayed alive and did
+ *                 not answer within XRCE_ENTITY_CONFIRM_TIMEOUT_MS (logged as
+ *                 "no answer", never as a refusal);
+ *   SESSION_LOST  a ping during the wait heard that the Agent forgot the session.
+ * `what` names the entity in the log. */
 rmw_ret_t xrce_confirm_entities(xrce_session_state_t* st, const char* what,
                                 const uint16_t* requests, uint8_t* statuses, size_t count);
 

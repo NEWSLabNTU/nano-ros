@@ -117,6 +117,37 @@ different frame budgets.
 '''
 
 # Issue 2970 -- the ros_discovery_info reader's re-sync period.
+# GitHub #6195 -- how long an entity create may wait for the Agent's answer
+# while the Agent is alive.
+[[knob]]
+key = "xrce.entity_confirm_timeout_ms"
+scope = "image"
+class = "public"
+type = "int"
+prompt = "Entity create: longest wait for a live Agent (ms)"
+kconfig_if = "NROS_RMW_XRCE"
+kconfig_attrs = [
+    "default 10000",
+    "range 1000 600000",
+]
+help = '''
+The longest an XRCE session waits for the Agent to answer a request to
+create (or delete) a DDS entity -- a participant, topic, publisher,
+DataWriter, subscriber, DataReader, requester or replier -- in
+milliseconds. Maps to XRCE_ENTITY_CONFIRM_TIMEOUT_MS.
+
+The Agent creates the DDS entity before it answers, and on a loaded host
+that can take seconds. The session keeps waiting only while the Agent is
+alive: it listens in 1 s slices, and a slice in which nothing arrives is
+followed by one ping. An Agent that says nothing for two slices in a row,
+not even to the ping, is not there, and the create fails within about
+4 s whatever this value is. So this bounds a live Agent that never
+answers, not a dead one.
+
+Before GitHub #6195 the wait was a fixed 1 s, and a slow Agent's answer
+read as "refused".
+'''
+
 [[knob]]
 key = "xrce.graph_resync_ms"
 scope = "image"

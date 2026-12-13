@@ -278,6 +278,10 @@ KNOB_CLASS = {
         "infra",
         "issue 2970: how often an XRCE session re-reads the ROS 2 graph; a period, not a size",
     ),
+    "NROS_XRCE_ENTITY_CONFIRM_TIMEOUT_MS": (
+        "infra",
+        "GitHub #6195: the longest an entity create waits for a live Agent's answer; a time, not a size",
+    ),
     "NROS_XRCE_HEARTBEAT_MS": (
         "infra",
         "phase-601 W13: the XRCE reliable stream's heartbeat (retransmit) period; a period, not a size",

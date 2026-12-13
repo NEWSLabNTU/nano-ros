@@ -274,6 +274,10 @@ define  XRCE_STREAM_HISTORY        NROS_XRCE_STREAM_HISTORY        4
 # Issue 2970 — the graph reader's re-sync period, milliseconds. 0 is a real
 # value (the re-sync off), so the minimum is 0; `internal.h` defaults it to 5000.
 define  XRCE_GRAPH_RESYNC_MS       NROS_XRCE_GRAPH_RESYNC_MS       0
+# GitHub #6195 — the longest wait for a live Agent's answer to an entity
+# create, milliseconds. At least one 1000 ms slice; `internal.h` defaults it to
+# 10000.
+define  XRCE_ENTITY_CONFIRM_TIMEOUT_MS NROS_XRCE_ENTITY_CONFIRM_TIMEOUT_MS 1000
 # Issue 1722 — the parameter family's largest REQUEST, in bytes (CDR header
 # included). Not an XRCE knob: it is the backend-neutral statement nros-node
 # already checks against the request it prices from the declaration and the

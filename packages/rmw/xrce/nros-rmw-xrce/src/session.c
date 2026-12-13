@@ -156,38 +156,142 @@ static void xrce_status_callback(uxrSession* session, uxrObjectId object_id, uin
                                  uint8_t status, void* args) {
     (void)session;
     (void)object_id;
-    xrce_graph_on_status((xrce_session_state_t*)args, request_id, status);
+    xrce_session_state_t* st = (xrce_session_state_t*)args;
+    /* GitHub #6195 -- a status a confirm waits on, heard outside its slice. */
+    if (st != NULL) {
+        for (size_t i = 0; i < st->confirm_count; ++i) {
+            if (st->confirm_requests[i] == request_id) {
+                st->confirm_statuses[i] = status;
+            }
+        }
+    }
+    xrce_graph_on_status(st, request_id, status);
+}
+
+void xrce_status_tap(xrce_session_state_t* st) {
+    uxr_set_status_callback(&st->session, xrce_status_callback, st);
 }
 
 static bool xrce_status_ok(uint8_t status) {
     return status == UXR_STATUS_OK || status == UXR_STATUS_OK_MATCHED;
 }
 
-/* GitHub #6195 -- every entity create (and the graph probe's delete) waits
- * here, so every one of them says WHICH failure it was. Before this only the
- * participant create did (issue 1932): a publisher whose answer was late and
- * one the Agent refused both read "refused by the RMW backend" upstream. */
+static void xrce_liveness_latch(xrce_session_state_t* st);
+
+/* GitHub #6195 -- the one wait for the Agent's answer to entity requests.
+ *
+ * The Agent creates each DDS entity before it answers, and how long that takes
+ * is the Agent host's business: under a loaded CI lane a DataWriter took more
+ * than the 1 s this used to allow, and the client reported the publisher
+ * "refused" while the Agent was still creating it. So the wait is not a guess
+ * at the Agent's speed. It listens one slice at a time and goes on while the
+ * Agent is alive: anything heard from it during the slice counts (the
+ * transport tap stamps `last_rx_ms`), and otherwise one GET_INFO ping is sent
+ * and an answer counts. A late answer to that ping lands in the next slice and
+ * counts there. XRCE_ENTITY_CONFIRM_SILENT_SLICES silent slices in a row mean
+ * no Agent, and the wait ends early; XRCE_ENTITY_CONFIRM_TIMEOUT_MS bounds an
+ * Agent that is alive and never answers.
+ *
+ * `uxr_run_session_until_all_status` forgets a status that arrives outside its
+ * own call, so the requests are also published on the session state for the
+ * status callback, and requests already answered are passed to the next slice
+ * as UXR_INVALID_REQUEST_ID (which that call counts as answered). */
 rmw_ret_t xrce_confirm_entities(xrce_session_state_t* st, const char* what,
                                 const uint16_t* requests, uint8_t* statuses, size_t count) {
     if (what == NULL) {
         what = "entity";
     }
-    bool ok = uxr_run_session_until_all_status(&st->session, XRCE_ENTITY_CREATION_TIMEOUT_MS,
-                                               requests, statuses, count);
-    if (ok) {
+    if (count == 0) {
         return NROS_RMW_RET_OK;
     }
+    if (count > XRCE_CONFIRM_MAX_REQUESTS) {
+        return NROS_RMW_RET_INVALID_ARGUMENT;
+    }
     for (size_t i = 0; i < count; ++i) {
-        if (requests[i] != UXR_INVALID_REQUEST_ID && statuses[i] != UXR_STATUS_NONE &&
-            !xrce_status_ok(statuses[i])) {
+        statuses[i] = UXR_STATUS_NONE;
+    }
+    st->confirm_requests = requests;
+    st->confirm_statuses = statuses;
+    st->confirm_count = count;
+
+    const uint64_t start_ms = xrce_now_ms();
+    uint64_t heard_ms = st->last_rx_ms;
+    unsigned silent = 0;
+    rmw_ret_t ret = NROS_RMW_RET_TIMEOUT;
+    for (;;) {
+        uint16_t pending[XRCE_CONFIRM_MAX_REQUESTS];
+        uint8_t got[XRCE_CONFIRM_MAX_REQUESTS];
+        for (size_t i = 0; i < count; ++i) {
+            pending[i] =
+                statuses[i] == UXR_STATUS_NONE ? requests[i] : (uint16_t)UXR_INVALID_REQUEST_ID;
+        }
+        (void)uxr_run_session_until_all_status(&st->session, XRCE_ENTITY_CONFIRM_SLICE_MS, pending,
+                                               got, count);
+        for (size_t i = 0; i < count; ++i) {
+            if (pending[i] != UXR_INVALID_REQUEST_ID && got[i] != UXR_STATUS_NONE) {
+                statuses[i] = got[i];
+            }
+        }
+
+        bool answered = true;
+        size_t refused = count;
+        for (size_t i = 0; i < count; ++i) {
+            if (requests[i] == UXR_INVALID_REQUEST_ID) {
+                continue;
+            }
+            if (statuses[i] == UXR_STATUS_NONE) {
+                answered = false;
+            } else if (!xrce_status_ok(statuses[i])) {
+                refused = i;
+                break;
+            }
+        }
+        if (refused < count) {
             xrce_log_error("XRCE %s: refused by the Agent (request %u of %u, status %u)", what,
-                           (unsigned)(i + 1), (unsigned)count, (unsigned)statuses[i]);
-            return NROS_RMW_RET_ERROR;
+                           (unsigned)(refused + 1), (unsigned)count, (unsigned)statuses[refused]);
+            ret = NROS_RMW_RET_ERROR;
+            break;
+        }
+        if (answered) {
+            ret = NROS_RMW_RET_OK;
+            break;
+        }
+
+        const uint64_t waited_ms = xrce_now_ms() - start_ms;
+        if (waited_ms >= (uint64_t)XRCE_ENTITY_CONFIRM_TIMEOUT_MS) {
+            xrce_log_error("XRCE %s: no answer from the Agent within %u ms, though it was "
+                           "alive (xrce.entity_confirm_timeout_ms)",
+                           what, (unsigned)XRCE_ENTITY_CONFIRM_TIMEOUT_MS);
+            ret = NROS_RMW_RET_TIMEOUT;
+            break;
+        }
+
+        bool alive = st->last_rx_ms != heard_ms;
+        if (!alive) {
+            if (uxr_ping_agent_session(&st->session, XRCE_ENTITY_CONFIRM_SLICE_MS, 1)) {
+                st->session.on_pong_flag = NO_PONG_STATUS;
+                alive = true;
+            } else if (st->session.on_pong_flag == PONG_NO_SESSION_STATUS) {
+                xrce_liveness_latch(st);
+                ret = NROS_RMW_RET_SESSION_LOST;
+                break;
+            }
+        }
+        heard_ms = st->last_rx_ms;
+        if (alive) {
+            silent = 0;
+        } else if (++silent >= XRCE_ENTITY_CONFIRM_SILENT_SLICES) {
+            xrce_log_error("XRCE %s: no answer from the Agent, which has said nothing for "
+                           "%u ms (not even to a ping): it is not there",
+                           what, (unsigned)(xrce_now_ms() - start_ms));
+            ret = NROS_RMW_RET_TIMEOUT;
+            break;
         }
     }
-    xrce_log_error("XRCE %s: no answer from the Agent within %d ms", what,
-                   (int)XRCE_ENTITY_CREATION_TIMEOUT_MS);
-    return NROS_RMW_RET_ERROR;
+    st->confirm_count = 0;
+    st->confirm_requests = NULL;
+    st->confirm_statuses = NULL;
+    return ret;
 }
 
 /* Naming helpers — pure-C ports of `naming.rs`. */
@@ -1108,7 +1212,7 @@ rmw_ret_t xrce_session_create(const char* locator, uint8_t mode, uint32_t domain
     uxr_set_reply_callback(&st->session, xrce_reply_callback, st);
     /* Issue 2970 -- the graph re-sync's re-create is confirmed here, not
      * waited for. */
-    uxr_set_status_callback(&st->session, xrce_status_callback, st);
+    xrce_status_tap(st);
 
     if (!uxr_create_session_retries(&st->session, XRCE_SESSION_CREATION_RETRIES)) {
         /* Issue 1932 — this and the participant confirm below both return
