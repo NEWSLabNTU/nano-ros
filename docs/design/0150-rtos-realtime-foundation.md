@@ -733,6 +733,9 @@ voice: no realized FTTI is shown), when any term has no bound:
   Unanalysable;
 - the reaction path is an event chain across nodes (S7.R6's chain latency is not written);
 - no single callback carries the path;
+- any callback at the monitored executor's level has a verdict without a bound (Misses, MeetsWeaklyHard or
+  Unanalysable). R_take is a maximum over all of them, so one unbounded member leaves it unbounded. The finding
+  names that callback, and the maximum is never taken over the bounded ones alone;
 - L, g or C_check is unstated.
 
 S8.R5 still holds as the necessary check on the declared terms. S8.R5r is the sufficient one on the realized
