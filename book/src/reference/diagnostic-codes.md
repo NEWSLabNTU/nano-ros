@@ -918,8 +918,9 @@ finding about your system.
 ### When it is checked
 
 The validators run in debug builds of the `nros` tool and in its tests,
-always. A release build runs them only when asked to, so a compiler bug of
-this kind cannot stop a build that did not ask.
+always. A release build runs them only when the compiler's `validate_levels`
+option is set, so a compiler bug of this kind cannot stop a build that did
+not ask.
 
 ### What to do
 
