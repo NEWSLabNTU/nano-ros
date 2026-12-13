@@ -121,6 +121,7 @@ pub const IN_TREE_PACKAGES: &[InTreePackage] = &[
             "xrce.builtin_service_request_buffer_bytes",
             "xrce.builtin_service_servers",
             "xrce.custom_transport_mtu",
+            "xrce.entity_confirm_timeout_ms",
             "xrce.graph_resync_ms",
             "xrce.heartbeat_ms",
             "xrce.max_service_clients",

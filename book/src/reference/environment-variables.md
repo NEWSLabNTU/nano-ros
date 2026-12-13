@@ -318,7 +318,7 @@ env or Kconfig knob. Changing them means editing that header.
 
 | Define                            | Description                             | Default |
 |-----------------------------------|-----------------------------------------|---------|
-| `XRCE_ENTITY_CREATION_TIMEOUT_MS` | Timeout for entity creation             | `1000`  |
+| `XRCE_ENTITY_CONFIRM_SLICE_MS`    | One listening slice of an entity-create wait (the whole wait is the `xrce.entity_confirm_timeout_ms` knob, 10000 ms) | `1000`  |
 | `XRCE_SERVICE_REPLY_TIMEOUT_MS`   | Per-attempt service reply timeout       | `50`    |
 | `XRCE_SERVICE_REPLY_TOTAL_MS`     | Total service reply budget              | `5000`  |
 | `XRCE_SESSION_FLUSH_TIMEOUT_MS`   | Session flush timeout                   | `100`   |

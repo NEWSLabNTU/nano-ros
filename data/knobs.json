@@ -3531,6 +3531,38 @@
       "prompt": "XRCE custom-transport MTU"
     },
     {
+      "id": "XRCE_ENTITY_CONFIRM_TIMEOUT_MS",
+      "name": "xrce.entity_confirm_timeout_ms",
+      "table": "xrce",
+      "field": "entity_confirm_timeout_ms",
+      "surface": "[image.<id>.knobs.xrce] entity_confirm_timeout_ms",
+      "env": "NROS_XRCE_ENTITY_CONFIRM_TIMEOUT_MS",
+      "kconfig": "CONFIG_NROS_XRCE_ENTITY_CONFIRM_TIMEOUT_MS",
+      "cmake_override": "NROS_OVERRIDE_XRCE_ENTITY_CONFIRM_TIMEOUT_MS",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        1000,
+        600000
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "10000",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_rmw_xrce",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Entity create: longest wait for a live Agent (ms)"
+    },
+    {
       "id": "XRCE_GRAPH_RESYNC_MS",
       "name": "xrce.graph_resync_ms",
       "table": "xrce",

@@ -220,6 +220,9 @@ config NROS_XRCE_BUFFER_BYTES
 config NROS_XRCE_CUSTOM_TRANSPORT_MTU
     int "XRCE custom-transport MTU"
 
+config NROS_XRCE_ENTITY_CONFIRM_TIMEOUT_MS
+    int "Entity create: longest wait for a live Agent (ms)"
+
 config NROS_XRCE_GRAPH_RESYNC_MS
     int "Graph re-sync period (ms)"
 

@@ -167,3 +167,9 @@ add_test(NAME nros_rmw_xrce_flush_bounded_under_traffic COMMAND nros_rmw_xrce_fl
 add_executable(nros_rmw_xrce_session_lost session_lost.c)
 target_link_libraries(nros_rmw_xrce_session_lost PRIVATE nros_rmw_xrce)
 add_test(NAME nros_rmw_xrce_session_lost COMMAND nros_rmw_xrce_session_lost)
+
+# GitHub #6195 — an entity create waits for a live Agent (a slow fake one
+# answers at 3 s), and a dead one fails fast with "no answer", never "refused".
+add_executable(nros_rmw_xrce_confirm_wait confirm_wait.c)
+target_link_libraries(nros_rmw_xrce_confirm_wait PRIVATE nros_rmw_xrce)
+add_test(NAME nros_rmw_xrce_confirm_wait COMMAND nros_rmw_xrce_confirm_wait)
