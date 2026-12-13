@@ -278,3 +278,101 @@ fn a_misspelled_lint_or_level_is_refused() {
     let e = lint_table(&raw("rt-premise", "error"), "s.toml").unwrap_err();
     assert!(e.contains("is not a level"), "{e}");
 }
+
+/// Silencing a gap's warning leaves the gap in the analysis's result: the
+/// lint table levels the finding, never the fact (#6328).
+#[test]
+fn a_silenced_gap_is_still_in_the_result() {
+    use nros_orchestration_ir::{
+        callback_record::{CallbackKind, CallbackRecord, ReleaseSource, Rule},
+        evidence::Evidence,
+        rta::{CoreVerdicts, Gap, Outcome, Verdict},
+    };
+    // The analysis's result, stated, so the test holds the gap fixed.
+    const RTA: nros_rt_passes::Pass = nros_rt_passes::Pass {
+        name: "rta",
+        level: nros_rt_passes::Level::Realized,
+        needs: &[],
+        run: |_, _, _| {
+            Box::new(vec![CoreVerdicts {
+                core: Some(0),
+                verdicts: vec![Verdict {
+                    callback: "/n/in".into(),
+                    rule: "S7.R4",
+                    outcome: Outcome::Unanalysable {
+                        reason: "the tick is not stated".into(),
+                    },
+                    evidence: Evidence::Measured,
+                    gaps: vec![Gap {
+                        dim: "tick",
+                        reason: "the kernel's tick period is not stated".into(),
+                    }],
+                    findings: vec![],
+                    runs: vec![],
+                }],
+            }])
+        },
+    };
+    let record = CallbackRecord {
+        callback: "/n/in".into(),
+        node: "/n".into(),
+        kind: CallbackKind::Subscription,
+        rule: Rule::S1R2,
+        release_rule: Some(Rule::S1R3),
+        release: ReleaseKind::Sporadic,
+        source: ReleaseSource::Budget,
+        reason: None,
+        period_us: Some(10_000),
+        jitter_us: None,
+        deadline_us: Some(10_000),
+        deadline_stated: true,
+        exec_us: Some(1_000),
+        exec_evidence: Some(Evidence::Measured),
+        budget_us: None,
+        budget_period_us: None,
+        inherited_from: vec![],
+        miss: None,
+    };
+    let schedule = DerivedSchedule {
+        callback_records: vec![record.clone()],
+        ..Default::default()
+    };
+    let ir = nros_rt_passes::Ir::new(
+        false,
+        nros_rt_passes::Tir::new(Default::default(), vec![record]),
+        None,
+        Some(nros_rt_passes::Rir::new(
+            vec![],
+            Default::default(),
+            Default::default(),
+        )),
+    );
+    let (results, findings) =
+        nros_rt_passes::run(&[RTA, nros_rt_passes::PREMISES], &ir).expect("an order");
+    let level_of = |lints: &[(&str, &str)]| {
+        let raw: BTreeMap<String, String> = lints
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let opts = Options {
+            lints: lint_table(&raw, "system.toml").expect("a valid table"),
+        };
+        diagnostics_of(&schedule, &findings, false, &opts)
+    };
+    let warned = level_of(&[]);
+    assert_eq!(warned.len(), 1, "{warned:#?}");
+    assert_eq!(warned[0].level, Level::Warn);
+    let silenced = level_of(&[("rt-premise", "allow")]);
+    assert!(
+        silenced.iter().all(|d| d.level == Level::Allow),
+        "{silenced:#?}"
+    );
+    let gaps: Vec<&str> = results
+        .get::<Vec<CoreVerdicts>>("rta")
+        .expect("the analysis ran")
+        .iter()
+        .flat_map(|c| &c.verdicts)
+        .flat_map(|v| v.gaps.iter().map(|g| g.dim))
+        .collect();
+    assert_eq!(gaps, ["tick"]);
+}

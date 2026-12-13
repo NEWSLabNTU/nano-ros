@@ -1,0 +1,1 @@
+Each kind of fact the response-time analysis leaves out is now reported once per image, naming the callbacks whose stated deadline or miss tolerance rests on it, on single-core images too. Silencing that warning with a lint level keeps the gap in the analysis result.

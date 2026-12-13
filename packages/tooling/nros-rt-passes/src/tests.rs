@@ -111,3 +111,186 @@ fn a_pass_on_a_level_not_built_does_not_run_nor_does_what_needs_it() {
     assert_eq!(results.get::<usize>("why"), Some(&2));
     assert_eq!(results.get::<String>("why"), None);
 }
+
+use nros_orchestration_ir::{
+    callback_record::{CallbackKind, CallbackRecord, ReleaseSource, Rule},
+    evidence::Evidence,
+    rta::{CoreVerdicts, Finding as Loss, Gap, Outcome, Verdict},
+};
+
+fn record(callback: &str, deadline_stated: bool) -> CallbackRecord {
+    CallbackRecord {
+        callback: callback.into(),
+        node: "/n".into(),
+        kind: CallbackKind::Subscription,
+        rule: Rule::S1R2,
+        release_rule: Some(Rule::S1R3),
+        release: ReleaseKind::Sporadic,
+        source: ReleaseSource::Budget,
+        reason: None,
+        period_us: Some(10_000),
+        jitter_us: None,
+        deadline_us: Some(10_000),
+        deadline_stated,
+        exec_us: Some(1_000),
+        exec_evidence: Some(Evidence::Measured),
+        budget_us: None,
+        budget_period_us: None,
+        inherited_from: vec![],
+        miss: None,
+    }
+}
+
+fn verdict(callback: &str, gaps: &[(&'static str, &str)]) -> Verdict {
+    Verdict {
+        callback: callback.into(),
+        rule: "S7.R4",
+        outcome: Outcome::Unanalysable {
+            reason: "a fact is missing".into(),
+        },
+        evidence: Evidence::Measured,
+        gaps: gaps
+            .iter()
+            .map(|(dim, reason)| Gap {
+                dim,
+                reason: (*reason).to_string(),
+            })
+            .collect(),
+        findings: vec![],
+        runs: vec![],
+    }
+}
+
+/// Run only `premises`, over `records` and a stated `rta` result.
+fn premises(records: Vec<CallbackRecord>, cores: Vec<CoreVerdicts>) -> (Results, Vec<Finding>) {
+    let ir = Ir::new(false, Tir::new(Default::default(), records), None, None);
+    let mut results = Results::default();
+    results.by_name.insert("rta", Box::new(cores));
+    let mut findings = Vec::new();
+    let r = (PREMISES.run)(&ir, &results, &mut findings);
+    results.by_name.insert(PREMISES.name, r);
+    (results, findings)
+}
+
+/// One finding per kind of gap on the image, naming every callback whose
+/// requirement rests on it; a callback with no requirement adds none.
+#[test]
+fn a_gap_is_one_finding_per_kind_for_the_callbacks_that_require_it() {
+    let tick = ("tick", "the kernel's tick period is not stated");
+    let locks = ("rmw-locks", "the RMW's locks are not stated");
+    let (results, findings) = premises(
+        vec![record("/a", true), record("/b", true), record("/c", false)],
+        vec![CoreVerdicts {
+            core: Some(0),
+            verdicts: vec![
+                verdict("/a", &[tick, locks]),
+                verdict("/b", &[tick]),
+                verdict("/c", &[("interrupts", "no interrupt is stated")]),
+            ],
+        }],
+    );
+    assert_eq!(findings.len(), 2, "{findings:#?}");
+    let tick_finding = findings
+        .iter()
+        .find(|f| f.message.starts_with("[tick]"))
+        .expect("a tick finding");
+    assert_eq!(tick_finding.diag, Diag::RtPremiseUnstated);
+    assert_eq!(tick_finding.subject, "<system>");
+    assert!(
+        tick_finding.message.contains("`/a`, `/b`"),
+        "{}",
+        tick_finding.message
+    );
+    assert_eq!(tick_finding.message.matches("tick period").count(), 1);
+    assert_eq!(tick_finding.help, help_for("tick"));
+    assert!(!findings.iter().any(|f| f.message.contains("interrupt")));
+    assert_eq!(
+        results.get::<Vec<&'static str>>("premises"),
+        Some(&vec!["rmw-locks", "tick"])
+    );
+}
+
+/// A stated miss tolerance is a requirement too; a loss is reported by its
+/// own dim; and work with no core beside placed work is a gap.
+#[test]
+fn a_miss_tolerance_a_loss_and_floating_work_are_reported() {
+    let mut wh = record("/wh", false);
+    wh.miss = Some(nros_orchestration_ir::rta::MissTolerance {
+        in_window: Some((1, 10)),
+        consecutive: None,
+    });
+    let mut v = verdict("/wh", &[]);
+    v.findings.push(Loss {
+        dim: "queue-depth",
+        reason: "the queue overwrites".into(),
+    });
+    let (_, findings) = premises(
+        vec![wh],
+        vec![
+            CoreVerdicts {
+                core: Some(0),
+                verdicts: vec![v],
+            },
+            CoreVerdicts {
+                core: None,
+                verdicts: vec![],
+            },
+        ],
+    );
+    let heads: Vec<&str> = findings
+        .iter()
+        .map(|f| f.message.split(']').next().unwrap())
+        .collect();
+    assert_eq!(heads, ["[floating-work", "[queue-depth"], "{findings:#?}");
+    assert!(findings[1].message.contains("shows a loss"));
+}
+
+/// A bound on a C stated by hand is a gap of its evidence; a measured one
+/// is not.
+#[test]
+fn a_bound_on_a_c_stated_by_hand_is_a_gap_of_its_evidence() {
+    let met = |evidence| Verdict {
+        outcome: Outcome::Meets { r_us: 2_000 },
+        evidence,
+        ..verdict("/a", &[])
+    };
+    for (evidence, want) in [(Evidence::Declared, 1), (Evidence::Measured, 0)] {
+        let (_, findings) = premises(
+            vec![record("/a", true)],
+            vec![CoreVerdicts {
+                core: Some(0),
+                verdicts: vec![met(evidence)],
+            }],
+        );
+        assert_eq!(findings.len(), want, "{evidence}: {findings:#?}");
+        if want == 1 {
+            assert_eq!(findings[0].diag, Diag::RtEvidenceWeak);
+            assert!(findings[0].message.contains("`declared` evidence"));
+        }
+    }
+}
+
+/// A served callback with a budget the server can be, and no release of
+/// its own, has its own response reported as a gap.
+#[test]
+fn a_budget_served_callback_reports_its_own_response_as_a_gap() {
+    let mut s = record("/s", true);
+    s.release = ReleaseKind::Served;
+    s.period_us = None;
+    s.budget_us = Some(2_000);
+    s.budget_period_us = Some(100_000);
+    let (_, findings) = premises(
+        vec![s],
+        vec![CoreVerdicts {
+            core: Some(0),
+            verdicts: vec![verdict("/s", &[])],
+        }],
+    );
+    assert_eq!(findings.len(), 1, "{findings:#?}");
+    assert!(findings[0].message.starts_with("[served-release]"));
+    assert!(
+        findings[0]
+            .message
+            .contains("served by a budget and states no release")
+    );
+}

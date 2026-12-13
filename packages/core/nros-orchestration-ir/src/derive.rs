@@ -1848,10 +1848,12 @@ mod tests {
     /// reported as such; a measured or tool-bounded one is not.
     #[test]
     fn a_bound_on_a_c_stated_by_hand_is_reported_by_its_evidence() {
+        // The placement's report names the gap; its own record, keyed by
+        // its dim, is the `premises` pass's (#6328).
         let weak = |d: &DerivedSchedule| {
             d.degradations
                 .iter()
-                .filter(|g| g.dim == "execution-time-evidence")
+                .filter(|g| g.dim == "placement" && g.reason.contains("evidence, stated by hand"))
                 .count()
         };
         assert_eq!(weak(&four_nodes_on_two_cores(|_| {})), 0, "measured");
@@ -1864,7 +1866,7 @@ mod tests {
         let reason = &by_hand
             .degradations
             .iter()
-            .find(|g| g.dim == "execution-time-evidence")
+            .find(|g| g.dim == "placement")
             .unwrap()
             .reason;
         assert!(reason.contains("`declared` evidence"), "{reason}");
@@ -2195,17 +2197,9 @@ mod tests {
         };
         let unknown = run(None);
         assert!(names_gap(&unknown), "{:#?}", unknown.degradations);
-        // Each kind of gap is also its own record, keyed by its dim (#6303).
-        let has_dim = |d: &DerivedSchedule, dim: &str| d.degradations.iter().any(|x| x.dim == dim);
-        assert!(has_dim(&unknown, "slot-rmw"), "{:#?}", unknown.degradations);
-        assert!(
-            has_dim(&unknown, "rmw-locks"),
-            "{:#?}",
-            unknown.degradations
-        );
+        // Each kind of gap's own record is the `premises` pass's (#6328).
         for stated in [false, true] {
             let d = run(Some(stated));
-            assert!(!has_dim(&d, "slot-rmw"), "{stated}: {:#?}", d.degradations);
             assert!(
                 d.degradations.iter().any(|x| x.dim == "placement"),
                 "the other gaps are still reported: {:#?}",

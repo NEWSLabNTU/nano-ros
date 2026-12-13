@@ -170,7 +170,7 @@ pub fn run(passes: &[Pass], ir: &Ir) -> Result<(Results, Vec<Finding>), OrderErr
 
 /// The compiler's passes.
 pub fn registry() -> &'static [Pass] {
-    &[OUT_OF_ANALYSIS, RTA]
+    &[OUT_OF_ANALYSIS, RTA, PREMISES]
 }
 
 /// The callbacks that run once: the steady-state analysis does not cover
@@ -221,6 +221,142 @@ pub const RTA: Pass = Pass {
     },
 };
 
+/// What the response-time analysis left out, where it matters: one finding
+/// per kind of gap on the image, naming the callbacks whose requirement (a
+/// stated deadline or a tolerated miss pattern) rests on it. A callback's
+/// verdict carries the gaps of everything that interferes with it, so the
+/// interferers' unstated facts reach the callbacks they delay.
+///
+/// It reads the `rta` result and never changes it: a finding a lint level
+/// silences still leaves its gap in that result, so a view or a later pass
+/// sees every gap whatever the lints. Its result is the kinds it reported,
+/// in name order.
+pub const PREMISES: Pass = Pass {
+    name: "premises",
+    level: Level::Realized,
+    needs: &["rta"],
+    run: |ir, results, findings| {
+        use nros_orchestration_ir::rta::{CoreVerdicts, Outcome};
+        // #6328 B2: one finding per (image, gap kind), requirement-bearing
+        // verdicts only; placement's per-dim records moved here.
+        let Some(cores) = results.get::<Vec<CoreVerdicts>>("rta") else {
+            return Box::new(Vec::<&'static str>::new());
+        };
+        let records: BTreeMap<&str, &nros_orchestration_ir::callback_record::CallbackRecord> = ir
+            .tir
+            .callback_records
+            .iter()
+            .map(|r| (r.callback.as_str(), r))
+            .collect();
+        let required = |callback: &str| {
+            records
+                .get(callback)
+                .is_some_and(|r| r.deadline_stated || r.miss.is_some())
+        };
+        // A served callback with a valid budget and no release of its own:
+        // its own response is not bounded, its load on the others is.
+        let served_unstated = |callback: &str| {
+            records.get(callback).is_some_and(|r| {
+                r.release == ReleaseKind::Served
+                    && r.period_us.is_none()
+                    && matches!(
+                        (r.budget_us, r.budget_period_us),
+                        (Some(q), Some(p)) if q > 0 && q <= p
+                    )
+            })
+        };
+        // Work with no core runs on every core as interference beside placed
+        // work, and one core's analysis does not bound its migration.
+        let floating =
+            cores.iter().any(|c| c.core.is_none()) && cores.iter().any(|c| c.core.is_some());
+        // dim -> (reasons, callbacks), each deduplicated and ordered.
+        type Kind = (
+            std::collections::BTreeSet<String>,
+            std::collections::BTreeSet<String>,
+        );
+        let mut gaps: BTreeMap<&'static str, Kind> = BTreeMap::new();
+        let mut losses: BTreeMap<&'static str, Kind> = BTreeMap::new();
+        for v in cores.iter().flat_map(|c| &c.verdicts) {
+            if !required(&v.callback) {
+                continue;
+            }
+            let add = |map: &mut BTreeMap<&'static str, Kind>, dim, reason: String| {
+                let e = map.entry(dim).or_default();
+                e.0.insert(reason);
+                e.1.insert(v.callback.clone());
+            };
+            for g in &v.gaps {
+                add(&mut gaps, g.dim, g.reason.clone());
+            }
+            if served_unstated(&v.callback) && matches!(v.outcome, Outcome::Unanalysable { .. }) {
+                add(
+                    &mut gaps,
+                    "served-release",
+                    format!(
+                        "`{}` is served by a budget and states no release of its own, so its \
+                         own response is not bounded (its load on the others is)",
+                        v.callback
+                    ),
+                );
+            }
+            // #6457: a bound resting on a C stated by hand is a premise.
+            if matches!(v.outcome, Outcome::Meets { .. })
+                && v.evidence < nros_orchestration_ir::evidence::Evidence::Measured
+            {
+                add(
+                    &mut gaps,
+                    "execution-time-evidence",
+                    format!(
+                        "`{}`'s bound uses an execution time at `{}` evidence, stated by hand \
+                         rather than measured on the target or bounded by a tool",
+                        v.callback, v.evidence
+                    ),
+                );
+            }
+            if floating {
+                add(
+                    &mut gaps,
+                    "floating-work",
+                    "authored work with no core runs on every core here, as interference; its \
+                     migration cost and the global queue's order are not stated, and its own \
+                     response is not bounded by one core's analysis"
+                        .to_string(),
+                );
+            }
+            for f in &v.findings {
+                add(&mut losses, f.dim, f.reason.clone());
+            }
+        }
+        let mut reported = Vec::new();
+        let mut emit = |dim: &'static str, (reasons, callbacks): Kind, what: &str| {
+            findings.push(Finding {
+                diag: diag_for(dim).unwrap_or(Diag::RtPremiseUnstated),
+                subject: "<system>".to_string(),
+                message: format!(
+                    "[{dim}] the response-time analysis {what}, under the requirement of {}: {}",
+                    callbacks
+                        .iter()
+                        .map(|c| format!("`{c}`"))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    reasons.into_iter().collect::<Vec<_>>().join("; ")
+                ),
+                help: help_for(dim),
+            });
+            reported.push(dim);
+        };
+        for (dim, kind) in gaps {
+            emit(dim, kind, "left this out");
+        }
+        for (dim, kind) in losses {
+            emit(dim, kind, "shows a loss");
+        }
+        reported.sort_unstable();
+        reported.dedup();
+        Box::new(reported)
+    },
+};
+
 /// Lower one image to its levels: the derived schedule the roads render, and
 /// the levels the passes read. Every level is built from the same derivation,
 /// so an analysis and the generated code describe one schedule.
@@ -257,6 +393,107 @@ pub fn lower(
     );
     let safety = !supervised_nodes(model).is_empty();
     (schedule, Ir::new(safety, tir, Some(dir), Some(rir)))
+}
+
+/// What to state or change to clear a finding of this dimension. Users meet
+/// these on a safety image as a stopped build, so each names the fact and
+/// where it goes, not only what is wrong.
+#[must_use]
+pub fn help_for(dim: &str) -> Option<&'static str> {
+    Some(match dim {
+        "kernel-overhead" => {
+            "state each kernel overhead the reason names in the timing profile this image \
+             selects (`release_us`, `scheduling_us`, `context_switch_us`, `tick_handler_us`, \
+             `interrupt_us`, `crpd_us` under `[timing.profiles.<name>]` in `system.toml`); a \
+             release from another core is not charged yet, so accept that one for the image"
+        }
+        "tick" => {
+            "state the kernel's tick period, `tick_us`, in the timing profile this image \
+             selects: `[timing.profiles.<name>]` and `[timing.select]` in `system.toml`"
+        }
+        "interrupts" => {
+            "state each interrupt source's rate and handler cost for this board in its timing \
+             profile"
+        }
+        "rmw-backend" => {
+            "state the RMW backend's own work, its tasks' costs and releases, in its \
+             `nros-rmw.toml` `[rmw.realtime]`"
+        }
+        "rmw-locks" => {
+            "state each RMW lock's protocol and longest hold, measured through the platform's \
+             mutex functions, or run the RMW executor-polled so its locks are not shared \
+             across priorities"
+        }
+        "slot-rmw" => {
+            "state whether an arrival waits one more pass, `arrival_waits_a_pass` under the RMW \
+             backend's `[rmw.facts]` in its `nros-rmw.toml`"
+        }
+        "pass-facts" => {
+            "state whether an arrival waits one more pass of its level for each callback the \
+             reason names: its trigger's semantics in the contract"
+        }
+        "served-release" => {
+            "state the served callback's own release on its input in the contract: \
+             `arrival_curve: { min_interarrival }` or `max_rate`"
+        }
+        "self-suspension" => {
+            "remove the blocking call from the callback, or declare the suspension and its \
+             longest wait"
+        }
+        "queue-depth" => {
+            "state the input's queue depth (QoS `depth`) and the arrival bound that sizes it"
+        }
+        "floating-work" => "pin each authored sched task the reason names to a core",
+        "level-order" => {
+            "the searched level order moved this node from its chain-aware rank to keep every \
+             deadline, and its chains are not checked against the new order; raise the node's \
+             contract priority to place it there yourself, so the chain-aware order holds"
+        }
+        "priority" => {
+            "configure the kernel with priorities above the transport, or drop \
+             `above = \"transport\"` from the sched task"
+        }
+        "deadline" => {
+            "use a kernel with deadline ordering (Zephyr orders equal priorities by deadline), \
+             or accept deadline-monotonic priority for this image"
+        }
+        "execution-time-evidence" => {
+            "bound the execution time in the board's WCET profile: measure it on the target \
+             with a stated margin, or name the tool that bounded it"
+        }
+        "execution-time-headroom" => {
+            "bound the execution time the reason names, or make it cheaper, or give the \
+             callback that misses first a longer deadline or a more urgent level"
+        }
+        "budget" => "give the served callback a level of its own, or use a kernel server",
+        "placement" => "pin the nodes the reason names to cores, or use a port with core affinity",
+        "cores" => "make the board descriptor's core count match the image's build",
+        "sched_task" | "no_task_binding" => {
+            "bind the group to a sched task, `[tasks.<name>]`, on a target with an RTOS family"
+        }
+        _ => return None,
+    })
+}
+
+/// The code for a degradation of this dimension, `None` for a dimension
+/// nothing maps yet (the driver's test `every_dimension_has_a_code` keeps that set
+/// empty).
+#[must_use]
+pub fn diag_for(dim: &str) -> Option<Diag> {
+    Some(match dim {
+        "unanalysable" => Diag::RtUnboundedRelease,
+        "out_of_analysis" => Diag::RtOutOfAnalysis,
+        "feasibility" | "utilization" => Diag::RtDeadlineInfeasible,
+        "level" | "level-cap" => Diag::RtLevelMerged,
+        "priority" | "deadline" | "budget" | "placement" | "cores" | "sched_task"
+        | "no_task_binding" => Diag::RtNotRealized,
+        "kernel-overhead" | "rmw-backend" | "pass-facts" | "slot-rmw" | "floating-work"
+        | "served-release" | "rmw-locks" | "self-suspension" | "interrupts" | "queue-depth"
+        | "level-order" | "tick" => Diag::RtPremiseUnstated,
+        "execution-time-evidence" => Diag::RtEvidenceWeak,
+        "execution-time-headroom" => Diag::RtHeadroomTight,
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

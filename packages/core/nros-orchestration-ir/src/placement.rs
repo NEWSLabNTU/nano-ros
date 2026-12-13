@@ -241,10 +241,6 @@ pub(crate) fn place_by_analysis(
     // accepted ones (for the placement made).
     let mut tried_gaps: std::collections::BTreeSet<crate::rta::Gap> = Default::default();
     let mut accepted_gaps: std::collections::BTreeSet<crate::rta::Gap> = Default::default();
-    // Losses the analysis shows on an accepted core (a queue that overwrites):
-    // reported, never a reason to refuse the core, because a loss is not a
-    // missed deadline.
-    let mut accepted_findings: std::collections::BTreeSet<crate::rta::Finding> = Default::default();
     // #6310: a Meets close to its limit, by the headroom of the C behind it.
     let mut accepted_tight: std::collections::BTreeSet<String> = Default::default();
     let floating_gap = crate::rta::Gap {
@@ -362,12 +358,6 @@ pub(crate) fn place_by_analysis(
         tried_gaps.extend(gaps.iter().cloned());
         if refusals.is_empty() {
             accepted_gaps.extend(gaps);
-            accepted_findings.extend(
-                verdicts
-                    .iter()
-                    .filter(|v| judged(&v.callback))
-                    .flat_map(|v| v.findings.iter().cloned()),
-            );
             for h in crate::sensitivity::sensitivity(&input)
                 .iter()
                 .filter(|h| h.is_tight() && judged(&h.callback))
@@ -416,45 +406,14 @@ pub(crate) fn place_by_analysis(
         });
     }
     if !p.cores.is_empty() && !accepted_gaps.is_empty() {
+        // #6328 B2: each kind of gap is also reported once, by the
+        // `premises` pass, for the callbacks whose requirement rests on it.
         out.degradations.push(report(format!(
             "{} node(s) placed on {n_cores} cores where the response-time analysis finds no \
              miss{}",
             p.cores.len(),
             with_gaps(&accepted_gaps)
         )));
-        // One record per kind of gap, keyed by its dim, so a reader can hold
-        // a safety image to a gap a plain image accepts (a plain image's
-        // placement over a gap is not a proof).
-        let mut dims: BTreeMap<&'static str, Vec<&str>> = BTreeMap::new();
-        for g in &accepted_gaps {
-            dims.entry(g.dim).or_default().push(g.reason.as_str());
-        }
-        for (dim, reasons) in dims {
-            out.degradations.push(Degradation {
-                node: "<system>".to_string(),
-                dim,
-                reason: format!(
-                    "the placement's response-time analysis left this out: {}",
-                    reasons.join("; ")
-                ),
-            });
-        }
-    }
-    if !p.cores.is_empty() {
-        let mut dims: BTreeMap<&'static str, Vec<&str>> = BTreeMap::new();
-        for f in &accepted_findings {
-            dims.entry(f.dim).or_default().push(f.reason.as_str());
-        }
-        for (dim, reasons) in dims {
-            out.degradations.push(Degradation {
-                node: "<system>".to_string(),
-                dim,
-                reason: format!(
-                    "the placement's response-time analysis shows a loss: {}",
-                    reasons.join("; ")
-                ),
-            });
-        }
     }
     if !p.cores.is_empty() && !accepted_tight.is_empty() {
         out.degradations.push(Degradation {
@@ -634,12 +593,7 @@ mod tests {
             "{:#?}",
             p.degradations
         );
-        // ... and as its own record, keyed by its dim (#6303).
-        assert!(
-            p.degradations.iter().any(|d| d.dim == "served-release"),
-            "{:#?}",
-            p.degradations
-        );
+        // Its own record, keyed by its dim, is the `premises` pass's (#6328).
         // A budget the server cannot be (Q > P) still refuses the core.
         let mut starved = served.clone();
         starved.budget_us = Some(200_000);
