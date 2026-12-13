@@ -519,7 +519,7 @@ pub const HORIZONS: Pass = Pass {
                             "[{dim}] {what} has no bound on its {term} term, so the \
                              steady-state verdicts are not shown to begin: `{subject}`: {why}"
                         ),
-                        help: None,
+                        help: Some(HORIZON_VERDICT_HELP),
                     }),
                     Fact::Known { .. } | Fact::NotApplicable { .. } => {}
                 }
@@ -528,6 +528,11 @@ pub const HORIZONS: Pass = Pass {
         Box::new(horizons)
     },
 };
+
+/// What to do when a horizon is unbounded by one callback's verdict.
+const HORIZON_VERDICT_HELP: &str = "bound the callback the reason names: its own response-time \
+     verdict says what it misses or lacks (a stated release, an execution time, a level that \
+     places its node); a callback that runs only at start-up can be declared to run once";
 
 /// One level's realized terms, µs, in breakdown order.
 fn breakdown(r: &nros_orchestration_ir::ftti_realized::RealizedFtti, row: usize) -> String {
