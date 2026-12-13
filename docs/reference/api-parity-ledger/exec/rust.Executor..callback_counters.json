@@ -1,0 +1,6 @@
+{
+  "key": "rust:Executor::callback_counters",
+  "bucket": "ours-only",
+  "verdict": "extension",
+  "why": "#6328 (RFC-0151 D10) -- the executor's per-callback counters, indexed by callback slot: job count, missed deadlines (the jobs `deadline-miss-runtime` judged late), and the minimum, maximum and sum of execution and response time, with whether the responses are exact (a steady-clock timer's due instant) or a lower bound (from readiness). The statistics RTEMS's rate monotonic manager keeps per period, for images that cannot afford tracing. No rclrs counterpart -- ROS 2 executors keep no per-callback timing statistics."
+}
