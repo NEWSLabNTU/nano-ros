@@ -383,6 +383,18 @@ function(nros_image_kconfig_hook)
     if(DEFINED NROS_IMAGE_LANGUAGE AND NOT NROS_IMAGE_LANGUAGE STREQUAL "")
         list(APPEND _args --language "${NROS_IMAGE_LANGUAGE}")
     endif()
+    # #6563 -- the sibling form: this application builds its own directory and
+    # names another package's system.toml as its image. The API row is the
+    # ENTRY's language, so name the entry when the system dir has a build file
+    # of its own (its language would be rendered instead, e.g. a self-pkg's
+    # `Cargo.toml` beside a C entry). A system dir with no build file states
+    # no API row today; that stays as it is.
+    get_filename_component(_nros_entry_real "${CMAKE_SOURCE_DIR}" REALPATH)
+    get_filename_component(_nros_dir_real "${_dir}" REALPATH)
+    if(NOT _nros_entry_real STREQUAL _nros_dir_real
+       AND (EXISTS "${_dir}/Cargo.toml" OR EXISTS "${_dir}/CMakeLists.txt"))
+        list(APPEND _args --entry-dir "${CMAKE_SOURCE_DIR}")
+    endif()
 
     nros_resolve_cli(_nros CONTEXT
         "nano-ros Zephyr module: rendering ${_dir}/system.toml (phase-481 W1)")

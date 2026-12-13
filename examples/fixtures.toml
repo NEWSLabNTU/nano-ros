@@ -9543,11 +9543,10 @@ west_subdir = "src/caller"
 west_board = "native_sim/native/64"
 # Issue 2189 — the image is `alpha_pkg/system.toml`'s; `nros_system_generate`
 # refuses a bake whose image Kconfig never rendered.
-# #6562 -- `caller`'s C `src/main.c` is the app (never compiled), so the
-# language is C. Without it the module took the language from the SYSTEM dir
-# (`alpha_pkg`, which has a `Cargo.toml`), not from the entry the image names
-# (#6563).
-west_extra = "-DCONF_FILE=prj.conf -DNROS_IMAGE_SYSTEM_DIR=../alpha_pkg -DNROS_IMAGE=zephyr -DNROS_IMAGE_LANGUAGE=c"
+# #6563 -- no language stated: the module names `caller/` as the entry
+# (`--entry-dir`), a CMake package, so it renders the C++ API -- the TYPED
+# carrier every CMake entry links -- and not `alpha_pkg`'s Rust.
+west_extra = "-DCONF_FILE=prj.conf -DNROS_IMAGE_SYSTEM_DIR=../alpha_pkg -DNROS_IMAGE=zephyr"
 output = "build.ninja"
 
 # phase-577 W7 — which lane builds each in-tree board's examples.
