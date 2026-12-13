@@ -40,6 +40,31 @@
 //!
 //! A core without caches states `crpd_us = 0`.
 //!
+//! A measured profile names its run and the conditions it was measured
+//! under, because a measured overhead holds only under them:
+//!
+//! ```toml
+//! [timing.profiles.an385-measured]
+//! board = "mps2-an385"
+//! source = "measured"
+//! run = "an385-2026-12-13-a"
+//! release_us = 5
+//!
+//! [timing.profiles.an385-measured.conditions]
+//! runner = "hardware"
+//! commit = "c0ffee"
+//! build = "release"
+//! load = "the suite alone"
+//! clock_hz = 25000000
+//! ```
+//!
+//! The timing suite's writer (`scripts/bench/timing-log-to-profile.py`)
+//! writes such a table from a run on the board. A run on an emulator is
+//! refused, by the writer and by
+//! [`crate::timing_profile::TimingProfile::validate`] alike: the
+//! emulator's timing is not the board's, so nothing it measures is claimed
+//! as measured.
+//!
 //! Absent stays the default. A field nobody states is `None`, and the
 //! analysis reports it as a gap; nothing fills it in from a kernel's usual
 //! configuration, because a default that is wrong for the board is worse than
@@ -72,6 +97,11 @@ pub struct TimingProfile {
     /// that rests on a measured fact can name it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
+    /// The conditions the facts were measured under: required when
+    /// `source = "measured"`, because a measured overhead holds only under
+    /// the build and the load it was measured with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conditions: Option<RunConditions>,
     /// The kernel's tick period in microseconds (a tickless kernel: its
     /// timer's resolution). A timer release is rounded to the tick, which adds
     /// up to one tick of release jitter.
@@ -101,11 +131,56 @@ pub struct TimingProfile {
     pub crpd_us: Option<u64>,
 }
 
+/// What ran the measurement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunnerKind {
+    /// The board itself.
+    Hardware,
+    /// An emulator or simulator (QEMU, Renode, an FVP). Its timing is the
+    /// emulator's, not the board's, so nothing it measures is a fact about
+    /// the board.
+    Emulator,
+}
+
+/// The conditions a measuring run held: what a reader needs in order to ask
+/// whether the facts still describe a deployment.
+// RFC-0151 D9: a measured overhead holds only under the conditions it was
+// measured in, so the profile records them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunConditions {
+    /// What ran the suite.
+    pub runner: RunnerKind,
+    /// The commit the suite was built from.
+    pub commit: String,
+    /// The build profile the suite was built with.
+    pub build: String,
+    /// The load the board carried while the suite ran. An overhead measured
+    /// under one load holds under that load; nothing proves a deployment's
+    /// load is no worse, so the premise is written down where a reviewer can
+    /// read it.
+    pub load: String,
+    /// The kernel and its configuration, as the suite reported them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel: Option<String>,
+    /// The CPU, as the suite reported it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<String>,
+    /// The clock the suite's cycle counts were converted with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_hz: Option<u64>,
+}
+
 /// Why a timing profile cannot be believed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TimingError {
     /// `source = "measured"` with no `run`.
     MeasuredWithoutRun,
+    /// `source = "measured"` with no `[conditions]`.
+    MeasuredWithoutConditions,
+    /// `source = "measured"` from a run on an emulator.
+    MeasuredOnEmulator,
     /// `tick_us = 0`: a tickless kernel states its timer's resolution.
     ZeroTick,
 }
@@ -117,6 +192,18 @@ impl std::fmt::Display for TimingError {
                 f,
                 "`source = \"measured\"` names no `run`; say which measuring run the facts \
                  come from, or state them with `source = \"stated\"`"
+            ),
+            Self::MeasuredWithoutConditions => write!(
+                f,
+                "`source = \"measured\"` records no `conditions`; a measured overhead holds \
+                 only under the build and load it was measured with, so say which (runner, \
+                 commit, build, load)"
+            ),
+            Self::MeasuredOnEmulator => write!(
+                f,
+                "`source = \"measured\"` from a run on an emulator; an emulator's timing is \
+                 not the board's, so measure on the board or state the facts with \
+                 `source = \"stated\"`"
             ),
             Self::ZeroTick => write!(
                 f,
@@ -135,6 +222,15 @@ impl TimingProfile {
         if self.source == TimingSource::Measured && self.run.is_none() {
             errors.push(TimingError::MeasuredWithoutRun);
         }
+        if self.source == TimingSource::Measured {
+            match &self.conditions {
+                None => errors.push(TimingError::MeasuredWithoutConditions),
+                Some(c) if c.runner == RunnerKind::Emulator => {
+                    errors.push(TimingError::MeasuredOnEmulator);
+                }
+                Some(_) => {}
+            }
+        }
         if self.tick_us == Some(0) {
             errors.push(TimingError::ZeroTick);
         }
@@ -147,10 +243,12 @@ impl TimingProfile {
     #[must_use]
     pub fn overheads(&self) -> crate::rta::Overheads {
         use crate::rta::{Term, TermEvidence};
-        let evidence = match (&self.source, &self.run) {
-            (TimingSource::Measured, Some(run)) => TermEvidence::Measured { run: run.clone() },
-            // A measured profile with no run does not validate; nothing
-            // measured is claimed for it.
+        let evidence = match (&self.source, &self.run, &self.conditions) {
+            (TimingSource::Measured, Some(run), Some(c)) if c.runner == RunnerKind::Hardware => {
+                TermEvidence::Measured { run: run.clone() }
+            }
+            // A measured profile with no run, no conditions or an emulator
+            // run does not validate; nothing measured is claimed for it.
             _ => TermEvidence::Stated,
         };
         let term = |v: Option<u64>| {
@@ -180,6 +278,10 @@ mod tests {
         toml::from_str(toml_body)
     }
 
+    /// A hardware run's conditions, as a `[conditions]` table.
+    const ON_HARDWARE: &str = "[conditions]\nrunner = \"hardware\"\ncommit = \"c0ffee\"\n\
+                               build = \"release\"\nload = \"the suite alone\"\n";
+
     #[test]
     fn a_stated_tick_parses_and_validates() {
         let p = profile("board = \"mps2-an385\"\nsource = \"stated\"\ntick_us = 1000\n").unwrap();
@@ -199,19 +301,74 @@ mod tests {
         let p = profile("board = \"b\"\nsource = \"measured\"\ntick_us = 0\n").unwrap();
         assert_eq!(
             p.validate(),
-            [TimingError::MeasuredWithoutRun, TimingError::ZeroTick]
+            [
+                TimingError::MeasuredWithoutRun,
+                TimingError::MeasuredWithoutConditions,
+                TimingError::ZeroTick
+            ]
         );
-        let p = profile("board = \"b\"\nsource = \"measured\"\nrun = \"r1\"\n").unwrap();
+        let p = profile(&format!(
+            "board = \"b\"\nsource = \"measured\"\nrun = \"r1\"\n{ON_HARDWARE}"
+        ))
+        .unwrap();
         assert_eq!(p.validate(), []);
+    }
+
+    /// RFC-0151 D9 -- a measured overhead holds only under its conditions, and
+    /// an emulator's timing is not the board's: a measured profile records
+    /// its conditions, and one from an emulator run is refused and claims
+    /// nothing measured.
+    #[test]
+    fn a_measured_profile_records_its_conditions_and_never_comes_from_an_emulator() {
+        use crate::rta::TermEvidence;
+        let bare = "board = \"b\"\nsource = \"measured\"\nrun = \"r1\"\nrelease_us = 4\n";
+        let p = profile(bare).unwrap();
+        assert_eq!(p.validate(), [TimingError::MeasuredWithoutConditions]);
+        assert_eq!(
+            p.overheads().release.unwrap().evidence,
+            TermEvidence::Stated
+        );
+
+        let emulated = format!("{bare}{}", ON_HARDWARE.replace("hardware", "emulator"));
+        let p = profile(&emulated).unwrap();
+        assert_eq!(p.validate(), [TimingError::MeasuredOnEmulator]);
+        assert_eq!(
+            p.overheads().release.unwrap().evidence,
+            TermEvidence::Stated,
+            "an emulator run claims nothing measured"
+        );
+
+        let p = profile(&format!("{bare}{ON_HARDWARE}")).unwrap();
+        assert_eq!(
+            p.overheads().release.unwrap().evidence,
+            TermEvidence::Measured { run: "r1".into() }
+        );
+        let c = p.conditions.unwrap();
+        assert_eq!(
+            (c.runner, c.load.as_str()),
+            (RunnerKind::Hardware, "the suite alone")
+        );
+
+        // Each condition the premise rests on is required, and an unknown
+        // one is refused.
+        for drop in ["commit", "build", "load", "runner"] {
+            let t: String = ON_HARDWARE
+                .lines()
+                .filter(|l| !l.starts_with(drop))
+                .map(|l| format!("{l}\n"))
+                .collect();
+            assert!(profile(&format!("{bare}{t}")).is_err(), "without `{drop}`");
+        }
+        assert!(profile(&format!("{bare}{ON_HARDWARE}temperature = 40\n")).is_err());
     }
 
     #[test]
     fn each_overhead_is_its_own_term_with_the_profiles_evidence() {
         use crate::rta::{Term, TermEvidence};
-        let p = profile(
+        let p = profile(&format!(
             "board = \"b\"\nsource = \"measured\"\nrun = \"r7\"\nrelease_us = 4\n\
-             context_switch_us = 3\ncrpd_us = 0\n",
-        )
+             context_switch_us = 3\ncrpd_us = 0\n{ON_HARDWARE}"
+        ))
         .unwrap();
         let o = p.overheads();
         let measured = |us| {
@@ -234,6 +391,30 @@ mod tests {
                 evidence: TermEvidence::Stated
             })
         );
+    }
+
+    /// #6328 E1 -- the profile the timing suite's writer
+    /// (`scripts/bench/timing-log-to-profile.py`) writes is one this type
+    /// reads and believes. The writer's self-test writes the same file byte
+    /// for byte, so the two cannot drift apart.
+    #[test]
+    fn the_writers_profile_parses_validates_and_names_its_run() {
+        use crate::rta::TermEvidence;
+        let text = include_str!("../tests/data/timing-profile-measured.toml");
+        let doc: toml::Table = text.parse().unwrap();
+        let p: TimingProfile = doc["timing"]["profiles"]["an385-measured"]
+            .clone()
+            .try_into()
+            .unwrap();
+        assert_eq!(p.validate(), []);
+        assert_eq!(p.release_us, Some(5));
+        assert_eq!(
+            p.overheads().release.unwrap().evidence,
+            TermEvidence::Measured {
+                run: "an385-2026-12-13-a".into()
+            }
+        );
+        assert_eq!(p.conditions.unwrap().clock_hz, Some(25_000_000));
     }
 
     #[test]

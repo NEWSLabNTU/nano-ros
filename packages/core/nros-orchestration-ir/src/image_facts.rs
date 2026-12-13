@@ -87,9 +87,7 @@ impl ImageFactsFile {
                     Some(id) => format!("image.{}.timing", toml_key(id)),
                     None => format!("{SYSTEM}.timing"),
                 };
-                // A profile always serializes: plain keys and values.
-                let body = toml::to_string(p).unwrap_or_default();
-                out.push_str(&format!("\n[{table}]\n{body}"));
+                render_table(&mut out, &table, p);
             }
         }
         out
@@ -172,6 +170,23 @@ fn toml_key(id: &str) -> String {
     }
 }
 
+/// `value` as the table `[path]`. `toml::to_string` keeps the fields in
+/// their declared order and writes each sub-table after the plain keys, but
+/// with a header relative to the document: `[conditions]` would land at the
+/// root and the profile would lose it on the way back (#6328). Each header
+/// is re-rooted under `path`; a profile with no sub-table renders as before.
+fn render_table<T: serde::Serialize>(out: &mut String, path: &str, value: &T) {
+    // A profile always serializes: keys, values and plain sub-tables.
+    let body = toml::to_string(value).unwrap_or_default();
+    out.push_str(&format!("\n[{path}]\n"));
+    for line in body.lines() {
+        match line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            Some(sub) => out.push_str(&format!("[{path}.{sub}]\n")),
+            None => out.push_str(&format!("{line}\n")),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,6 +196,33 @@ mod tests {
             arrival_waits_a_pass: v,
             timing: None,
         }
+    }
+
+    /// #6328 -- a profile with no sub-table renders exactly as
+    /// `toml::to_string` wrote it before (fields in declared order), and a
+    /// sub-table's header is rooted under the profile's own table.
+    #[test]
+    fn a_profile_renders_in_field_order_with_its_sub_tables_under_it() {
+        let stated: crate::timing_profile::TimingProfile = toml::from_str(
+            "board = \"b\"\nsource = \"stated\"\ntick_us = 1000\ncontext_switch_us = 3\n",
+        )
+        .unwrap();
+        let mut out = String::new();
+        render_table(&mut out, "x", &stated);
+        assert_eq!(out, format!("\n[x]\n{}", toml::to_string(&stated).unwrap()));
+
+        let measured: crate::timing_profile::TimingProfile = toml::from_str(
+            "board = \"b\"\nsource = \"measured\"\nrun = \"r\"\n[conditions]\n\
+             runner = \"hardware\"\ncommit = \"c\"\nbuild = \"b\"\nload = \"l\"\n",
+        )
+        .unwrap();
+        let mut out = String::new();
+        render_table(&mut out, "image.t.timing", &measured);
+        assert!(
+            out.contains("\n[image.t.timing.conditions]\nrunner = \"hardware\"\n"),
+            "{out}"
+        );
+        assert!(!out.contains("\n[conditions]"), "{out}");
     }
 
     #[test]
@@ -195,7 +237,9 @@ mod tests {
                 timing: Some(
                     toml::from_str(
                         "board = \"b\"\nsource = \"measured\"\nrun = \"r1\"\n\
-                         tick_us = 1000\ncontext_switch_us = 3\ncrpd_us = 0\n",
+                         tick_us = 1000\ncontext_switch_us = 3\ncrpd_us = 0\n\
+                         [conditions]\nrunner = \"hardware\"\ncommit = \"c0ffee\"\n\
+                         build = \"release\"\nload = \"the suite alone\"\nclock_hz = 25000000\n",
                     )
                     .unwrap(),
                 ),
