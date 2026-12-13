@@ -144,8 +144,8 @@ not even to the ping, is not there, and the create fails within about
 4 s whatever this value is. So this bounds a live Agent that never
 answers, not a dead one.
 
-Before GitHub #6195 the wait was a fixed 1 s, and a slow Agent's answer
-read as "refused".
+The wait used to be a fixed 1 s, which read a slow Agent's answer as
+"refused".
 '''
 
 [[knob]]
