@@ -1651,6 +1651,13 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
         NonCell::Probe("the threadx-linux port's tick keeps host time"),
     ),
     ("time_to_ros_msg", NonCell::Static),
+    // #6576 -- a bench image under QEMU, asserting it measures nothing there.
+    (
+        "timing_suite",
+        NonCell::Probe(
+            "the timing suite under an emulator reports a dead cycle counter and the profile writer refuses the run; a bench, not a delivery cell",
+        ),
+    ),
     (
         "trigger_conditions",
         NonCell::Probe("in-process guard and trigger conditions, no RMW"),
