@@ -129,6 +129,13 @@ pub struct TimingProfile {
     /// after one preemption.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crpd_us: Option<u64>,
+    // RFC-0150 S8.R5r's C_check.
+    /// The executor's contract-monitor check, run at the start of a pass
+    /// before it dispatches: the cost the realized FTTI check charges a
+    /// detection. Not a kernel overhead, and never charged to an ordinary
+    /// task's response.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monitor_check_us: Option<u64>,
 }
 
 /// What ran the measurement.
@@ -266,6 +273,7 @@ impl TimingProfile {
             interrupt: term(self.interrupt_us),
             ipi: term(self.ipi_us),
             crpd: term(self.crpd_us),
+            monitor_check: term(self.monitor_check_us),
         }
     }
 }

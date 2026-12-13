@@ -36,6 +36,7 @@ CODES = {
     "RtPremiseUnstated": ("NROS-0027", "a response-time bound rests on a fact nobody stated", "state the fact the reason names: in the board's timing profile, the RMW's descriptor, or the contract"),
     "RtEvidenceWeak": ("NROS-0029", "a response-time bound uses an execution time stated by hand", "bound the execution time the reason names in the board's WCET profile: measure it on the target with a stated margin, or name the tool that bounded it (`bound_method`)"),
     "RtHeadroomTight": ("NROS-0030", "a deadline is met with little room for error in an execution time", "bound the execution time the reason names (measure it on the target or name the tool that bounded it), shorten it, or give the callback that misses first a longer deadline or a more urgent level"),
+    "RtFttiRealized": ("NROS-0032", "a hazard's fault-tolerant time interval is not kept, or not shown, on this image", "the reason names the level, its deadline and each realized term; shorten the slowest term (the monitor's window, the reaction's period or response time), or bound the verdict it names"),
 }
 
 

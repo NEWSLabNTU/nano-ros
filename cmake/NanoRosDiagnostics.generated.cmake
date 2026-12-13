@@ -64,6 +64,8 @@ set(_NROS_DIAG_CODE_RtEvidenceWeak "NROS-0029")
 set(_NROS_DIAG_REMEDY_RtEvidenceWeak "bound the execution time the reason names in the board's WCET profile: measure it on the target with a stated margin, or name the tool that bounded it (`bound_method`)")
 set(_NROS_DIAG_CODE_RtHeadroomTight "NROS-0030")
 set(_NROS_DIAG_REMEDY_RtHeadroomTight "bound the execution time the reason names (measure it on the target or name the tool that bounded it), shorten it, or give the callback that misses first a longer deadline or a more urgent level")
+set(_NROS_DIAG_CODE_RtFttiRealized "NROS-0032")
+set(_NROS_DIAG_REMEDY_RtFttiRealized "the reason names the level, its deadline and each realized term; shorten the slowest term (the monitor's window, the reaction's period or response time), or bound the verdict it names")
 
 function(nros_refuse _name)
     if(DEFINED _NROS_DIAG_RETIRED_${_name})
