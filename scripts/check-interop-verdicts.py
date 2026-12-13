@@ -106,6 +106,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 from population import require_population  # noqa: E402  phase-472 W4
 import issue_status as issue_resolver  # noqa: E402  phase-596 W11f: the one issue lookup
+sys.path.insert(0, str(ROOT / "scripts" / "test"))
+import skip_marker  # noqa: E402  GitHub #6580: one "is this quarantined" predicate
 LEDGER = ROOT / ".config" / "interop-verdicts.toml"
 TESTS_DIR = ROOT / "packages" / "testing" / "nros-tests" / "tests"
 DEFAULT_JUNIT = ROOT / "target" / "nextest" / "default" / "junit.xml"
@@ -1567,7 +1569,7 @@ def junit_cases(junit: Path, wanted: set[str]) -> list[tuple[str, str, str]]:
         if cls not in wanted:
             continue
         sk = case.find("skipped")
-        if sk is not None and sk.get("type") == "nros:quarantine":
+        if skip_marker.is_quarantined(case):
             # #5204: a QUARANTINED failure (`quarantine.py --demote`) ran and
             # failed; the quarantine stops it blocking, it does not make it a
             # skip. Read as a skip, it made the cell "produce no result", and

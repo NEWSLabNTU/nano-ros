@@ -48,6 +48,9 @@ SCHEMA = 1
 # every classed skip as a failure (issue 0658). A skip is no evidence.
 SKIP_MARKER = re.compile(r"\[SKIPPED(?::[\w-]+)?\]")
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "test"))
+import skip_marker  # noqa: E402  GitHub #6580: one "is this quarantined" predicate
+
 
 def _triage():
     """`nightly-triage.py`'s module (a dashed file name, so loaded by path and
@@ -120,7 +123,11 @@ def read_junit(root: Path) -> dict[tuple[str, str, str], str]:
             fail = case.find("failure")
             if fail is None:
                 fail = case.find("error")
-            if case.find("skipped") is not None:
+            if skip_marker.is_quarantined(case):
+                # GitHub #6580 -- it ran and failed; the quarantine only
+                # stops it blocking the lane.
+                verdict = "failed"
+            elif case.find("skipped") is not None:
                 verdict = "skipped"
             elif fail is not None:
                 text = (fail.get("message") or "") + (fail.text or "")
@@ -382,11 +389,16 @@ def self_test() -> int:
             '<failure message="[SKIPPED:lane] out of lane"/></testcase>'
             '<testcase classname="nros-tests::emulator" name="bare">'
             '<failure message="[SKIPPED] gone"/></testcase>'
+            '<testcase classname="nros-tests::emulator" name="quarantined">'
+            '<skipped type="nros:quarantine" message="QUARANTINED (issue #1)">x</skipped>'
+            '</testcase>'
             '</testsuite></testsuites>')
         j = read_junit(p)
-        check("junit: pass, fail and a lane skip read as such",
+        check("junit: pass, fail and a lane skip read as such; a quarantined "
+              "failure is a failure (GitHub #6580)",
               j == {("a", "emulator", "ok"): "passed", ("a", "emulator", "bad"): "failed",
-                    ("a", "emulator", "lane"): "skipped", ("a", "emulator", "bare"): "skipped"})
+                    ("a", "emulator", "lane"): "skipped", ("a", "emulator", "bare"): "skipped",
+                    ("a", "emulator", "quarantined"): "failed"})
         (p / "a" / "1.jsonl").write_text('{"test": "ok"}\n\n{"test": "bad"}\n')
         check("ledgers: one record per line", len(read_ledgers(p)) == 2)
 

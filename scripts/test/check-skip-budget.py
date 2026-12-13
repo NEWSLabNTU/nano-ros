@@ -85,6 +85,10 @@ def skips(root: ET.Element):
         node = case.find("skipped")
         if node is None:
             continue
+        # GitHub #6580 -- a quarantined failure RAN; it is not a skip of any
+        # class, so it is no part of this gate's budget.
+        if skip_marker.is_quarantined(case):
+            continue
         cls = (node.get("type") or "nros:unclassed").removeprefix("nros:")
         text = f"{node.get('message') or ''} {node.text or ''}"
         # issue 1377 — for some harness invocations nextest emits a `<failure>`
@@ -282,12 +286,55 @@ def self_test() -> int:
     else:
         print("  %-52s %s" % ("a stream-only reason is recovered", "ok"))
 
+    # GitHub #6580 -- the gate's VERDICT, end to end on a written junit: a
+    # quarantined failure keeps the lane green (it ran; the quarantine stops it
+    # blocking), and a real skip for an unmet precondition still fails it.
+    import subprocess
+    import tempfile
+
+    def verdict(case_xml: str) -> int:
+        doc = (
+            '<testsuites><testsuite>'
+            '<testcase classname="nros-tests::emulator" name="passes"/>'
+            f"{case_xml}</testsuite></testsuites>"
+        )
+        with tempfile.TemporaryDirectory() as d:
+            junit = Path(d) / "junit.xml"
+            junit.write_text(doc)
+            env = {k: v for k, v in os.environ.items() if k != SUBLANE_ENV}
+            return subprocess.run(
+                [sys.executable, os.path.abspath(__file__), str(junit)],
+                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            ).returncode
+
+    quarantined_case = (
+        '<testcase classname="nros-tests::emulator" name="flaky">'
+        f'<skipped type="{skip_marker.QUARANTINE_TYPE}" '
+        'message="QUARANTINED (issue #6195, expires 2026-12-26)">'
+        "thread 'flaky' panicked at e.rs:1:1:\npublisher refused</skipped></testcase>"
+    )
+    unmet_case = (
+        '<testcase classname="nros-tests::emulator" name="needs_docker">'
+        '<skipped type="nros:capability" message="[SKIPPED:capability] no docker"/>'
+        "</testcase>"
+    )
+    for desc, case_xml, want_green in [
+        ("a quarantined failure keeps the lane green", quarantined_case, True),
+        ("a real unmet-precondition skip still fails it", unmet_case, False),
+    ]:
+        rc = verdict(case_xml)
+        if (rc == 0) != want_green:
+            print(f"  self-test FAIL: {desc}: exit {rc}")
+            failures += 1
+        else:
+            print("  %-52s %s" % (desc, "ok"))
+
     if failures:
         print(f"check-skip-budget self-test: {failures} case(s) FAILED")
         return 1
     print(
         f"check-skip-budget self-test: OK ({len(cases)} extraction cases + grouping "
-        "+ stream recovery)"
+        "+ stream recovery + quarantine verdict)"
     )
     return 0
 
@@ -374,8 +421,13 @@ def main(argv: list[str]) -> int:
     # A FLOOR, not a budget: "at least one test really ran". It cannot be
     # tuned, so it cannot rot.
     executed = 0
+    quarantined = 0
     for case in root.iter("testcase"):
-        if case.find("skipped") is None and case.find("failure") is None:
+        if skip_marker.is_quarantined(case):
+            # GitHub #6580 -- it ran (and failed, demoted): count it as run.
+            quarantined += 1
+            executed += 1
+        elif case.find("skipped") is None and case.find("failure") is None:
             executed += 1
     # DESELECTION is not a skip, and reporting them as one number makes "lots of
     # skips" unreadable. They mean opposite things to a reader:
@@ -395,6 +447,9 @@ def main(argv: list[str]) -> int:
     unprovisioned = total - deselected
     print(f"check-skip-budget: {executed} ran, {deselected} deselected (out of lane), "
           f"{unprovisioned} skipped for an unmet precondition — {breakdown}")
+    if quarantined:
+        print(f"  {quarantined} quarantined failure(s) ran and failed; the quarantine "
+              f"keeps them from blocking and they are not skips (GitHub #6580)")
     if unprovisioned:
         print(f"  {unprovisioned} skip(s) name something this host lacks; "
               f"those are the actionable ones:")
