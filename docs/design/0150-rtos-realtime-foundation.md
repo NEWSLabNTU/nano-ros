@@ -694,7 +694,7 @@ S7.R10 is the sensitivity of the verdicts to each execution time (#6310), the nu
  ───────────────────────────────────────────────────────  [S8.R5r]
   D_r + waited + release + R_κ + settle ≤ its deadline (FTTI, or the level's within),  else refuse on a safety image,
   report otherwise;
-  D_r = W + g + R_mon     (the realized detection, below)
+  D_r = L + R_take + W + g + R_mon     (the realized detection, below)
   R_κ = S7's response time of the one callback κ that carries the level's reaction path (M1's carries relation),
         measured from κ's nominal release, so κ's own release jitter is inside it and is not charged again;
   release = how long κ may wait to be released after the verdict: a timer's period T, else the period of the
@@ -704,14 +704,21 @@ S7.R10 is the sensitivity of the verdicts to each execution time (#6310), the nu
 
 **The realized detection term.** A monitor judged by the clock rather than by an arrival (`silence-runtime`
 over an age row's window, `min-rate-runtime` over its rate window) reports on the first check after its window
-closes, and the executor checks at the start of a spin, before it dispatches. So the detection is:
+closes, and the executor checks at the start of a spin, before it dispatches. The window restarts at the last
+sample the executor took, not at the fault: the last sample sent before the fault may still be in flight, and then
+queued until a pass takes it. A pass credits what it took at its end (#6586). So the detection is:
 
+- **L, the transport delay:** the last sample before the fault reaches the executor at most L after it was sent.
+  That's a stated transport fact (RFC-0150 §6, the hop delay δ); unstated is a gap.
+- **R_take, the take:** the pass that takes that sample ends at most R_take after the arrival. The credit is at the
+  pass's end, after every callback it dispatches, so R_take is the largest S7 response time among the callbacks of
+  the monitored executor's level.
 - **W, the window:** the row's silence window (its `max_age_ms`, or an armed contract `deadline` when shorter),
   or two rate windows for `min-rate-runtime`, since a stream that stops just after meeting its quota for one
   window is judged short only when the next one closes.
-- **g, the park granularity:** the window's close is one of the park's deadline sources (#6586), so the park
-  ends at the close to within the finest wait the port can express. That's a port fact: the timing profile's
-  tick, for a tick-driven kernel.
+- **g, the park's wake granularity:** the window's close is one of the park's deadline sources (#6586), so the
+  park ends at the close to within the finest wake the port can express. It defaults to the timing profile's tick
+  on a tick-driven kernel. On a tickless kernel or a hosted port it is a gap until the port states it.
 - **R_mon, the check's response time:** S7's response time of a job at the monitored executor's level with
   execution time C_check (the check, a timing-profile term), release jitter g, and the level's own blocking. The
   executor may be in the middle of one of its own callbacks when the window closes, and the check waits for it,
@@ -726,7 +733,7 @@ voice: no realized FTTI is shown), when any term has no bound:
   Unanalysable;
 - the reaction path is an event chain across nodes (S7.R6's chain latency is not written);
 - no single callback carries the path;
-- g or C_check is unstated.
+- L, g or C_check is unstated.
 
 S8.R5 still holds as the necessary check on the declared terms. S8.R5r is the sufficient one on the realized
 terms. A realized total can be lower than the declared one (R_κ ≤ D_κ, and the declared max_latency is D_κ),
@@ -749,8 +756,8 @@ or higher (the declared check charges W alone for detection).
 - **L8.2 Mode soundness.** A requirement in mode Construction holds on the running image under A1 to A3 (L7.1, L7.4). One in mode Runtime holds up to the stated sacrifice. One in mode Monitored has each violation detected within its detection time, provided the monitor's own requirement is met (S8.R4).
 - **L8.3 FTTI.** If S8.R5 passes, a fault is detected and its reaction completes within the hazard's FTTI, under the same assumptions as its terms.
 - **L8.4 Realized FTTI.** If S8.R5r passes for a level, then for a fault at t₀ the level is entered by t₀ + its total, under A1 to A3. *Argument.*
-  1. The input's last take was at some t_l ≤ t₀, so its window closes by t_l + W ≤ t₀ + W.
-  2. The close is a deadline source of the park, so the executor's task is ready by t₀ + W + g.
+  1. The last sample sent before the fault leaves by t₀ and arrives by t₀ + L. The pass that takes it ends by t₀ + L + R_take, and credits it there, so the window restarts by then and closes by t₀ + L + R_take + W. A sample sent before the fault can only restart the window earlier, and none is sent after it.
+  2. The close is a deadline source of the park, so the executor's task is ready by t₀ + L + R_take + W + g.
   3. The check is the first thing its spin does. Once ready, it waits for at most the callback of its own level already running, plus the higher levels' interference. That's a job at that level with cost C_check and jitter g, so by S7 (L7.1) the verdict is out by t₀ + D_r.
   4. The verdict requests the reaction. κ is released within `release` of it and completes within R_κ of its nominal release (L7.1; R_κ counts from the nominal release, jitter included).
   5. Every dwelling level above, and the settle, add as in S8.R5.
