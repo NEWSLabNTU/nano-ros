@@ -1152,6 +1152,23 @@ const KNOBS_THAT_CANNOT_CHANGE_A_SIZE: &[(&str, &str)] = &[
         "whether a gate keeps its caches in the shared store (phase-543 W4); \
          where a build lives, never what it builds",
     ),
+    // --- #6178: measured splitting identical size tables on a gate host's
+    //     tree (NROS_SCCACHE_REAL in 4 identical-table groups). The harvest
+    //     keeps each keyed because a build input NAMES it, so each is argued
+    //     here instead ---
+    (
+        "NROS_SCCACHE_REAL",
+        "which sccache wraps the C compiler (its one reader, Cyclone's \
+         ProvideCycloneDDS.cmake, sets CMAKE_C_COMPILER_LAUNCHER from it); a \
+         launcher decides who runs the compile, never what is compiled, and no \
+         probed size is a C layout",
+    ),
+    (
+        "NROS_OFFLINE",
+        "whether provisioning may use the network; its only mention in a build \
+         input is prose in packages/boards/board-support.toml's probe notes, \
+         and it decides where a source comes from, never what is compiled",
+    ),
 ];
 
 /// Knobs whose value is a FILE, keyed by the file's CONTENT, not its path.
@@ -2730,6 +2747,58 @@ mod tests {
         assert_eq!(
             baseline, with_orchestration,
             "a lane, runner or base-commit name split the probe key"
+        );
+        assert_ne!(
+            baseline, with_sizing,
+            "NROS_EXECUTOR_MAX_CBS did not key the probe"
+        );
+    }
+
+    /// #6178 -- the tooling names a gate host's tree showed splitting probes that
+    /// read the identical size table no longer split the key:
+    /// `NROS_SKIP_BUDGET_SUBLANE` (harvested since Python assignments count),
+    /// `NROS_SCCACHE_REAL` and `NROS_OFFLINE` (argued rows).
+    #[test]
+    fn gate_tooling_names_do_not_split_the_probe_key() {
+        let _g = env_lock();
+        let prior = clear_knob_env();
+        let key = || probe_key("x86_64-unknown-linux-gnu", &["rmw-cffi".into()]);
+        let only = |pairs: &[(&str, &str)]| {
+            restore_knob_env(
+                pairs
+                    .iter()
+                    .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                    .collect(),
+            )
+        };
+
+        let baseline = key();
+        only(&[
+            ("NROS_SKIP_BUDGET_SUBLANE", "rmw-zenoh"),
+            (
+                "NROS_SCCACHE_REAL",
+                "/home/u/.nros/store/sccache/0.10.0/sccache",
+            ),
+            ("NROS_OFFLINE", "1"),
+        ]);
+        let with_tooling = key();
+        only(&[
+            ("NROS_SKIP_BUDGET_SUBLANE", "rmw-xrce"),
+            ("NROS_SCCACHE_REAL", ""),
+        ]);
+        let with_other_tooling = key();
+        // Negative control: a registry sizing knob still splits it.
+        only(&[("NROS_EXECUTOR_MAX_CBS", "16")]);
+        let with_sizing = key();
+        restore_knob_env(prior);
+
+        assert_eq!(
+            baseline, with_tooling,
+            "a gate tooling name split the probe key"
+        );
+        assert_eq!(
+            baseline, with_other_tooling,
+            "a second value of a gate tooling name split the probe key"
         );
         assert_ne!(
             baseline, with_sizing,

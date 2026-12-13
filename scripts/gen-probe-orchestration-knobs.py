@@ -18,7 +18,13 @@ So the orchestration half of the list is HARVESTED here, never typed:
   set   every `NROS_*` name the orchestration ASSIGNS -- tracked workflows,
         shell scripts, justfiles and the activate scripts (`NAME=`,
         `export NAME=`, `export NAME :=` in a justfile, a YAML `env:`
-        key);
+        key), and the Python scripts under `scripts/` (`env["NAME"] = `,
+        `os.environ["NAME"] = `, `.setdefault("NAME", `). #6178: a name only
+        Python assigned (`NROS_SKIP_BUDGET_SUBLANE`, set per sub-lane by
+        `scripts/feature-lanes.py`) was never harvested, so it went on
+        splitting probe keys on the gate hosts. Whether a name is assigned
+        never makes an exclusion unsafe -- only `read` decides that -- so
+        widening this set can only drop names nothing that compiles reads;
   read  every `NROS_*` name any source that can reach a compile NAMES -- every
         tracked file under `packages/`, `cmake/` and `zephyr/` (Rust, C, CMake,
         Kconfig, TOML), plus every `NROS_*` spelling the knob registry
@@ -85,6 +91,7 @@ import knob_registry  # noqa: E402  the one reader of the knob registry
 
 REPO = Path(__file__).resolve().parent.parent
 OUT = "packages/tooling/nros-sizes-build/src/orchestration_knobs.rs"
+SELF = "scripts/gen-probe-orchestration-knobs.py"
 KEY_CRATE = "packages/tooling/nros-sizes-build/"
 # Lists names with a reason, reads none (the docstring above).
 NAME_LEDGERS = ("packages/tooling/nros-knob-catalog/config-exemptions.toml",)
@@ -100,6 +107,7 @@ SET_PATHSPECS = [
     "**/*.just",
     "activate.sh",
     "activate.fish",
+    "scripts/*.py",  # git pathspec: `*` matches `/` too, so nested scripts count
 ]
 READ_PATHSPECS = ["packages/**", "cmake/**", "zephyr/**"]
 READ_SUFFIXES = (
@@ -127,6 +135,11 @@ ASSIGN = re.compile(
     r"|^\s*(NROS_[A-Z0-9_]+):\s"
     r"|^\s*(?:export\s+)?(NROS_[A-Z0-9_]+)\s*:=",
     re.M,
+)
+# Python's spellings of an assignment into an environment mapping.
+PY_ASSIGN = re.compile(
+    r"""\[\s*["'](NROS_[A-Z0-9_]+)["']\s*\]\s*=(?!=)"""
+    r"""|\.setdefault\(\s*["'](NROS_[A-Z0-9_]+)["']\s*,"""
 )
 CLI_RUN = re.compile(r'Command::new\(\s*"nros"|\bNROS_CLI(?:_BIN)?\b')
 
@@ -166,7 +179,13 @@ def scan(root: Path, registry: set[str]):
     """(every assigned name, a predicate: does a probed compile read this?)"""
     assigned: set[str] = set()
     for rel in tracked(root, SET_PATHSPECS):
-        for m in ASSIGN.finditer(read_text(root, rel)):
+        if rel == SELF:
+            continue  # its self-test strings are fixtures, not assignments
+        text = read_text(root, rel)
+        if rel.endswith(".py"):
+            for m in PY_ASSIGN.finditer(text):
+                assigned.add(m.group(1) or m.group(2))
+        for m in ASSIGN.finditer(text):
             assigned.add(m.group(1) or m.group(2) or m.group(3))
 
     names: set[str] = set()
@@ -236,6 +255,12 @@ def self_test() -> None:
                 "NROS_READ_BY_HARNESS=9\n"
             ),
             "justfile": "export NROS_JUST_EXPORT := `true`\n",
+            "scripts/lanes.py": (
+                'env["NROS_PY_ONLY"] = "a"\n'
+                'os.environ.setdefault("NROS_PY_DEFAULT", "b")\n'
+                'if env["NROS_PY_COMPARED"] == "c": pass\n'
+                'env["NROS_READ_BY_CMAKE"] = "d"\n'
+            ),
             "packages/core/x/src/lib.rs": "//! The NROS_PROSE_FAMILY_* knobs are prose, not a read.\n",
             "packages/testing/t/src/lib.rs": 'const T: &str = "NROS_READ_BY_HARNESS";\n',
             ".github/workflows/w.yml": (
@@ -270,6 +295,8 @@ def self_test() -> None:
         "NROS_ONLY_KEY_CRATE",
         "NROS_ORCH_ONLY",
         "NROS_PROSE_FAMILY_X",
+        "NROS_PY_DEFAULT",
+        "NROS_PY_ONLY",
         "NROS_READ_BY_HARNESS",
         "NROS_YAML_ONLY",
     ]
@@ -280,7 +307,9 @@ def self_test() -> None:
             "  (a crate read, a prefix read, a registry knob, a cmake read, a\n"
             "  protected name and the NROS_SIZES_ family must all stay keyed;\n"
             "  the bare NROS_ forwarder, a prose `NROS_X_*` and a harness read\n"
-            "  must not shield anything)"
+            "  must not shield anything; a Python `env[...] =` and `.setdefault(` are\n"
+            "  assignments, a Python `==` is not, and a Python assignment never\n"
+            "  excludes a name something reads)"
         )
 
 
