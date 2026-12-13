@@ -390,7 +390,7 @@ def self_test() -> int:
             '<testcase classname="nros-tests::emulator" name="bare">'
             '<failure message="[SKIPPED] gone"/></testcase>'
             '<testcase classname="nros-tests::emulator" name="quarantined">'
-            '<skipped type="nros:quarantine" message="QUARANTINED (issue #1)">x</skipped>'
+            '<skipped type="nros:quarantine" message="QUARANTINED (issue #6195)">x</skipped>'
             '</testcase>'
             '</testsuite></testsuites>')
         j = read_junit(p)
