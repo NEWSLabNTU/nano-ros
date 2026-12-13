@@ -1,0 +1,17 @@
+[timing.profiles."an385-measured"]
+board = "mps2-an385"
+source = "measured"
+run = "an385-2026-12-13-a"
+tick_us = 1000
+release_us = 5
+context_switch_us = 3
+interrupt_us = 1
+
+[timing.profiles."an385-measured".conditions]
+runner = "hardware"
+commit = "c0ffee"
+build = "release"
+load = "the suite alone"
+kernel = "FreeRTOS 10.6.2, configTICK_RATE_HZ=1000"
+cpu = "cortex-m3"
+clock_hz = 25000000

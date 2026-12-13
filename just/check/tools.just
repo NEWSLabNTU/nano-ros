@@ -222,6 +222,19 @@ stack-floor:
     @python3 scripts/check-stack-floor.py --selftest
     @python3 scripts/check-stack-floor.py --claims
 
+# guideline: none -- the rule is RFC-0151 D9's (a measured fact comes from the board), not a guideline's
+# #6328 (RFC-0151 D9) -- the timing suite's writer turns a run's log into a
+# board's measured timing profile. Its refusals are the point: an emulator
+# run, a dead cycle counter, no clock rate or no measured term writes NOTHING,
+# because each would otherwise read as a fact about the board, and the
+# optimistic one (zero, or an emulator's timing) errs toward "schedulable".
+# The self-test also writes the golden profile byte for byte, which the
+# profile type's own test parses, so the writer and the reader cannot drift.
+# No board or log needed; ~0.1 s.
+[private]
+timing-profile-writer:
+    @python3 scripts/bench/timing-log-to-profile.py --self-test
+
 # phase-431 W4 — `scripts/install.sh` must INSTALL, and must REFUSE. The
 # refusals are the interesting half: this is the script someone runs from a
 # curl pipe on a machine with nothing provisioned, so an unverified asset that
