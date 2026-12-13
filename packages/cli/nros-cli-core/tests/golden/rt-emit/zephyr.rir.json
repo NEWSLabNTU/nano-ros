@@ -1,0 +1,139 @@
+{
+  "rir": {
+    "arrival_waits_a_pass": null,
+    "clock_offsets": [],
+    "cores": {
+      "build_exceeds_board": null,
+      "n_cores": null
+    },
+    "kernel_budget": false,
+    "overheads": {
+      "context_switch": null,
+      "crpd": null,
+      "interrupt": null,
+      "ipi": null,
+      "monitor_check": null,
+      "release": null,
+      "scheduling": null,
+      "tick": null,
+      "tick_handler": null
+    },
+    "realization": {
+      "levels": [
+        {
+          "core": null,
+          "level": 0,
+          "outcomes": {
+            "activation": {
+              "construct": "timer",
+              "outcome": "native"
+            },
+            "budget": {
+              "outcome": "not-requested"
+            },
+            "deadline": {
+              "construct": "fixed priority, checked by the response-time analysis",
+              "outcome": "native"
+            },
+            "non-preempt-scope": {
+              "construct": "one worker per level: a started callback runs to completion",
+              "outcome": "native"
+            },
+            "placement": {
+              "outcome": "not-requested"
+            },
+            "urgency": {
+              "construct": "kernel priority 5",
+              "outcome": "native"
+            }
+          },
+          "priority": 5
+        },
+        {
+          "core": null,
+          "level": 1,
+          "outcomes": {
+            "activation": {
+              "construct": "timer",
+              "outcome": "native"
+            },
+            "budget": {
+              "outcome": "not-requested"
+            },
+            "deadline": {
+              "construct": "fixed priority, checked by the response-time analysis",
+              "outcome": "native"
+            },
+            "non-preempt-scope": {
+              "construct": "one worker per level: a started callback runs to completion",
+              "outcome": "native"
+            },
+            "placement": {
+              "outcome": "not-requested"
+            },
+            "urgency": {
+              "construct": "kernel priority 6",
+              "outcome": "native"
+            }
+          },
+          "priority": 6
+        }
+      ],
+      "refusals": [],
+      "reports": []
+    },
+    "realized": [
+      {
+        "budget_real": "NotRequested",
+        "budget_us": null,
+        "core": null,
+        "deadline_real": "NotRequested",
+        "deadline_us": null,
+        "name": "/mrm_comfortable_stop_operator",
+        "period_us": 100000,
+        "placement_real": "NotRequested",
+        "priority": 6,
+        "sched_class": "fifo"
+      },
+      {
+        "budget_real": "NotRequested",
+        "budget_us": null,
+        "core": null,
+        "deadline_real": "NotRequested",
+        "deadline_us": null,
+        "name": "/mrm_emergency_stop_operator",
+        "period_us": 33333,
+        "placement_real": "NotRequested",
+        "priority": 5,
+        "sched_class": "fifo"
+      },
+      {
+        "budget_real": "NotRequested",
+        "budget_us": null,
+        "core": null,
+        "deadline_real": "NotRequested",
+        "deadline_us": null,
+        "name": "/mrm_handler",
+        "period_us": 100000,
+        "placement_real": "NotRequested",
+        "priority": 6,
+        "sched_class": "fifo"
+      },
+      {
+        "budget_real": "NotRequested",
+        "budget_us": null,
+        "core": null,
+        "deadline_real": "NotRequested",
+        "deadline_us": null,
+        "name": "/stop_mode_operator",
+        "period_us": 33333,
+        "placement_real": "NotRequested",
+        "priority": 5,
+        "sched_class": "fifo"
+      }
+    ]
+  },
+  "safety": false,
+  "schema": "nros-rt-rir",
+  "version": 1
+}

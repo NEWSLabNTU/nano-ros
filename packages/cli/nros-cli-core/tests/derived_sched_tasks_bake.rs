@@ -585,6 +585,10 @@ fn the_bake_emits_every_level_and_two_bakes_write_the_same_bytes() {
     assert_eq!(first.len(), 8, "text and JSON for tir, dir, rir and report");
     assert_eq!(first, second, "two bakes of one image write the same bytes");
     let text = |name: &str| &first.iter().find(|(n, _)| n == name).expect(name).1;
+    for level in ["tir", "dir", "rir", "report"] {
+        let name = format!("zephyr.{level}.json");
+        golden_rt_emission(&name, text(&name));
+    }
     for level in ["dir", "rir"] {
         assert!(
             !text(&format!("zephyr.{level}.txt")).contains("not built"),
@@ -597,4 +601,38 @@ fn the_bake_emits_every_level_and_two_bakes_write_the_same_bytes() {
             "the timing level names {node}"
         );
     }
+}
+
+/// Compare one emitted JSON level with its committed copy under
+/// `tests/golden/rt-emit/`. The JSON is schema version 1, which tools read,
+/// so renaming, adding or dropping an IR field, or moving a value, must not
+/// change it unnoticed. A difference fails, and the message names the two
+/// ways out: re-record the copy if the change is a new value, or raise the
+/// driver's `SCHEMA_VERSION` too if a field changed.
+//
+// RFC-0151 D7, R8: the versioned JSON schema.
+fn golden_rt_emission(name: &str, actual: &str) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden/rt-emit")
+        .join(name);
+    if std::env::var_os("NROS_BLESS_RT_EMIT").is_some() {
+        fs::create_dir_all(path.parent().unwrap()).expect("the golden dir");
+        fs::write(&path, actual).expect("write the golden copy");
+        return;
+    }
+    let expected = fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("read the golden copy {}: {e}", path.display()));
+    assert!(
+        expected == actual,
+        "{name} differs from its golden copy {}.\n\
+         If a value moved, re-record it:\n    \
+         NROS_BLESS_RT_EMIT=1 cargo test --manifest-path packages/cli/Cargo.toml \\\n        \
+         -p nros-cli-core --test derived_sched_tasks_bake\n\
+         If a field was renamed, added or dropped, also raise \
+         nros_rt_driver::SCHEMA_VERSION (now {}): tools read version {} by its field names.\n\
+         --- emitted ---\n{actual}",
+        path.display(),
+        nros_rt_driver::SCHEMA_VERSION,
+        nros_rt_driver::SCHEMA_VERSION,
+    );
 }

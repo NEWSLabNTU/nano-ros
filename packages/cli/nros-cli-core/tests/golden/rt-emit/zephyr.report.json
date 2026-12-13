@@ -1,0 +1,14 @@
+{
+  "report": {
+    "findings": [],
+    "passes": [
+      "ftti-realized",
+      "out-of-analysis",
+      "premises",
+      "rta"
+    ]
+  },
+  "safety": false,
+  "schema": "nros-rt-report",
+  "version": 1
+}
