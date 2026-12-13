@@ -218,6 +218,89 @@ fn qualified_type(iface: &ProbeInterface) -> Option<String> {
     }
 }
 
+// #6614 -- the C and C++ census records an action through the recording
+// backend, which sees only the endpoints the executor creates for it: three
+// services (or service clients) and the feedback/status topics under
+// `<action>/_action/`, each marked runtime-created. No row names the action
+// itself, which is the row a contract's action entry joins against, so since
+// #6512 every C/C++ action was refused as declared but never created. The Rust
+// recorder writes one action row instead (`nros::node`), and this rebuilds
+// that shape from the parts.
+
+/// Fold one node's runtime-created action internals into the action row the
+/// Rust recorder would have written.
+///
+/// An action is recognised by its runtime-created `<base>/_action/send_goal`
+/// service (a server) or service client (a client), whose type is the action's
+/// `<Action>_SendGoal`. Its runtime-created parts of the same role under
+/// `<base>/_action/` are replaced by one `ActionServer` / `ActionClient` row on
+/// `<base>`, typed `<pkg>/action/<Action>` and created by the application. A
+/// node that already carries an action row for `<base>` in that role is left
+/// as it is, and so is anything the application itself created under an
+/// `_action/` name: only the recorder's own marking identifies a part.
+fn fold_action_parts(node: &mut Vec<EntityDecl>) {
+    const SEND_GOAL: &str = "/_action/send_goal";
+    let runtime = |d: &EntityDecl| d.probe.is_some_and(|p| p.runtime_created);
+    let explicit: std::collections::BTreeSet<(EntityKind, String)> = node
+        .iter()
+        .filter(|d| matches!(d.kind, EntityKind::ActionServer | EntityKind::ActionClient))
+        .filter_map(|d| Some((d.kind, d.source_topic.clone()?)))
+        .collect();
+    let mut actions = Vec::new();
+    for d in node.iter() {
+        let role = match d.kind {
+            EntityKind::ServiceServer => EntityKind::ActionServer,
+            EntityKind::ServiceClient => EntityKind::ActionClient,
+            _ => continue,
+        };
+        if !runtime(d) {
+            continue;
+        }
+        let Some(base) = d
+            .source_topic
+            .as_deref()
+            .and_then(|s| s.strip_suffix(SEND_GOAL))
+        else {
+            continue;
+        };
+        if base.is_empty() || explicit.contains(&(role, base.to_string())) {
+            continue;
+        }
+        let type_name = d
+            .type_name
+            .as_deref()
+            .and_then(|t| t.strip_suffix("_SendGoal"))
+            .map(str::to_string);
+        actions.push((role, base.to_string(), type_name, d.probe));
+    }
+    for (role, base, type_name, probe) in actions {
+        let parts: [EntityKind; 2] = if role == EntityKind::ActionServer {
+            [EntityKind::ServiceServer, EntityKind::Publisher]
+        } else {
+            [EntityKind::ServiceClient, EntityKind::Subscription]
+        };
+        let prefix = format!("{base}/_action/");
+        node.retain(|d| {
+            !(parts.contains(&d.kind)
+                && runtime(d)
+                && d.source_topic
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with(&prefix)))
+        });
+        node.push(EntityDecl {
+            source_topic: Some(base.clone()),
+            // The application created the action; its QoS is the parts', which
+            // no contract action entry states.
+            probe: probe.map(|p| crate::entity_inventory::ProbeFacts {
+                qos: None,
+                runtime_created: false,
+                ..p
+            }),
+            ..EntityDecl::bare(role, type_name, Some(base))
+        });
+    }
+}
+
 /// Turn ONE probe document into the rows the inventory counts.
 pub fn declaration_from_probe(doc_json: &str) -> Result<(String, String, Declaration)> {
     let doc: ProbeDoc =
@@ -227,6 +310,7 @@ pub fn declaration_from_probe(doc_json: &str) -> Result<(String, String, Declara
 
     let mut decls: Vec<EntityDecl> = Vec::new();
     for node in &doc.nodes {
+        let mut node_decls: Vec<EntityDecl> = Vec::new();
         for (key, kind) in NODE_ENTITY_KEYS {
             let Some(v) = node.lists.get(*key) else {
                 continue;
@@ -276,7 +360,7 @@ pub fn declaration_from_probe(doc_json: &str) -> Result<(String, String, Declara
                     qos: ent.qos.as_ref().and_then(ProbeEntityQos::facts),
                     runtime_created: ent.creator.as_deref() == Some("runtime"),
                 });
-                decls.push(EntityDecl {
+                node_decls.push(EntityDecl {
                     source_topic,
                     in_place_capable,
                     observed_buffered_row,
@@ -289,6 +373,8 @@ pub fn declaration_from_probe(doc_json: &str) -> Result<(String, String, Declara
                 });
             }
         }
+        fold_action_parts(&mut node_decls);
+        decls.extend(node_decls);
     }
 
     // `Stated(vec![])` and `None` are the same COUNT and different FACTS: the
@@ -1520,6 +1606,115 @@ fn system_reports_backend_knob(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #6614 -- the C/C++ recorder's shape for one action: its five
+    /// runtime-created parts under `<base>/_action/`, as the probe wrote them
+    /// for the services-and-actions tutorial.
+    fn action_parts_doc(server: bool, extra: &str) -> String {
+        let svc = |n: &str, pkg: &str, ty: &str, kind: &str, i: u32| {
+            format!(
+                r#"{{"id":"/fibonacci/_action/{n}#{i}","unresolved_name":{{"value":"/fibonacci/_action/{n}","kind":"absolute"}},"interface":{{"package":"{pkg}","name":"{ty}","kind":"{kind}"}},"creator":"runtime"}}"#
+            )
+        };
+        let topic = |n: &str, pkg: &str, ty: &str, i: u32| {
+            format!(
+                r#"{{"id":"/fibonacci/_action/{n}#{i}","unresolved_topic":{{"value":"/fibonacci/_action/{n}","kind":"absolute"}},"interface":{{"package":"{pkg}","name":"{ty}","kind":"action"}},"creator":"runtime"}}"#
+            )
+        };
+        let services = [
+            svc(
+                "send_goal",
+                "example_interfaces",
+                "action/Fibonacci_SendGoal",
+                "action",
+                1,
+            ),
+            svc("cancel_goal", "action_msgs", "srv/CancelGoal", "service", 2),
+            svc(
+                "get_result",
+                "example_interfaces",
+                "action/Fibonacci_GetResult",
+                "action",
+                3,
+            ),
+        ]
+        .join(",");
+        let feedback = topic(
+            "feedback",
+            "example_interfaces",
+            "action/Fibonacci_FeedbackMessage",
+            4,
+        );
+        let node = if server {
+            format!(
+                r#""services":[{services}],"publishers":[{feedback},{}]"#,
+                topic("status", "action_msgs", "msg/GoalStatusArray", 5)
+            )
+        } else {
+            format!(r#""service_clients":[{services}],"subscribers":[{feedback}]"#)
+        };
+        format!(r#"{{"package":"p","component":"c","language":"cpp","nodes":[{{{node}{extra}}}]}}"#)
+    }
+
+    fn rows(doc: &str) -> Vec<(EntityKind, Option<String>, Option<String>, bool)> {
+        let (_, _, d) = declaration_from_probe(doc).unwrap();
+        d.entities()
+            .iter()
+            .map(|e| {
+                (
+                    e.kind,
+                    e.type_name.clone(),
+                    e.source_topic.clone(),
+                    e.probe.is_some_and(|p| p.runtime_created),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_c_or_cpp_action_is_read_as_one_action_row() {
+        let fib = Some("example_interfaces/action/Fibonacci".to_string());
+        let at = Some("/fibonacci".to_string());
+        assert_eq!(
+            rows(&action_parts_doc(true, "")),
+            vec![(EntityKind::ActionServer, fib.clone(), at.clone(), false)],
+            "the server's five parts fold into one application-created action server"
+        );
+        assert_eq!(
+            rows(&action_parts_doc(false, "")),
+            vec![(EntityKind::ActionClient, fib, at, false)],
+            "the client's parts fold into one action client"
+        );
+    }
+
+    /// A node that already states the action (the Rust recorder's shape) keeps
+    /// what it has, and a part the APPLICATION created is never folded: only
+    /// the recorder's own marking identifies a part.
+    #[test]
+    fn only_unstated_runtime_parts_fold() {
+        let stated = action_parts_doc(
+            true,
+            r#","actions":[{"id":"act","unresolved_name":{"value":"/fibonacci","kind":"absolute"},"interface":{"package":"example_interfaces","name":"action/Fibonacci","kind":"action"}}]"#,
+        );
+        let r = rows(&stated);
+        assert_eq!(
+            r.iter().filter(|x| x.0 == EntityKind::ActionServer).count(),
+            1
+        );
+        assert_eq!(
+            r.len(),
+            6,
+            "the stated action and its five parts, unchanged: {r:?}"
+        );
+
+        let by_app = action_parts_doc(true, "").replace(r#","creator":"runtime""#, "");
+        let r = rows(&by_app);
+        assert!(
+            r.iter().all(|x| x.0 != EntityKind::ActionServer),
+            "an application endpoint under an `_action/` name is not an action: {r:?}"
+        );
+        assert_eq!(r.len(), 5);
+    }
     use crate::entity_inventory::Derivation;
 
     /// Issue 2768 -- the cargo leaf road reads what its sidecars record of
