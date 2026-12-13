@@ -66,6 +66,9 @@ TERMS = (
     "interrupt",
     "ipi",
     "crpd",
+    # The executor's contract-monitor check (RFC-0150 S8.R5r's C_check): the
+    # realized FTTI check charges it to a detection. Not a kernel overhead.
+    "monitor_check",
 )
 CONDITIONS = ("cpu", "clock_hz", "kernel", "counter_valid", "tick_us")
 RUN_FIELDS = ("run", "board", "runner", "commit", "build", "load")
@@ -259,6 +262,13 @@ def self_test(quiet=False):
     check("scheduling_us" not in profile, "an unmeasured term stays absent")
     r = json.loads(run)
     check(r["terms"]["release"]["min_cycles"] == 80, "the run keeps the spread")
+    # The monitor check is a profile term like the kernel's: 250 cycles at
+    # 25 MHz is 10 us.
+    with_check = SAMPLE_LOG.replace(
+        "done", f"{MARKER}\tterm\tmonitor_check\t200\t250\t1000\ndone"
+    )
+    profile_c, _ = build(*parse(with_check), SAMPLE_RECORD, "c")
+    check("monitor_check_us = 10\n" in profile_c, "the monitor check is a measured term")
 
     refused(SAMPLE_LOG, dict(SAMPLE_RECORD, runner="emulator"), "an emulator run")
     refused(SAMPLE_LOG.replace("counter_valid\t1", "counter_valid\t0"), SAMPLE_RECORD,
