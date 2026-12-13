@@ -4,7 +4,7 @@ title: "The RTOS real-time foundation: a constructive derivation from ROS entiti
 status: Draft
 area: runtime-api
 since: 2026-12
-last-reviewed: 2026-12-10
+last-reviewed: 2026-12-13
 implements-tracked-by: [phase-601]
 amends: []
 supersedes: []
@@ -690,6 +690,49 @@ S7.R10 is the sensitivity of the verdicts to each execution time (#6310), the nu
  ───────────────────────────────────────────────────────  [S8.R5]
   detection time (S8.R3) + reaction path latency (S7) + the reaction's release delay ≤ FTTI,  else refuse  (`ftti_budget`)
 
+  a hazard with an FTTI,  each level it runs (rlm's rows),  on the realized level L4
+ ───────────────────────────────────────────────────────  [S8.R5r]
+  D_r + waited + release + R_κ + settle ≤ its deadline (FTTI, or the level's within),  else refuse on a safety image,
+  report otherwise;
+  D_r = W + g + R_mon     (the realized detection, below)
+  R_κ = S7's response time of the one callback κ that carries the level's reaction path (M1's carries relation),
+        measured from κ's nominal release, so κ's own release jitter is inside it and is not charged again;
+  release = how long κ may wait to be released after the verdict: a timer's period T, else the period of the
+            sched task that runs it (as S8.R5);
+  waited, settle = as S8.R5 (each dwelling level run above, and the safe state's settle)
+```
+
+**The realized detection term.** A monitor judged by the clock rather than by an arrival (`silence-runtime`
+over an age row's window, `min-rate-runtime` over its rate window) reports on the first check after its window
+closes, and the executor checks at the start of a spin, before it dispatches. So the detection is:
+
+- **W, the window:** the row's silence window (its `max_age_ms`, or an armed contract `deadline` when shorter),
+  or two rate windows for `min-rate-runtime`, since a stream that stops just after meeting its quota for one
+  window is judged short only when the next one closes.
+- **g, the park granularity:** the window's close is one of the park's deadline sources (#6586), so the park
+  ends at the close to within the finest wait the port can express. That's a port fact: the timing profile's
+  tick, for a tick-driven kernel.
+- **R_mon, the check's response time:** S7's response time of a job at the monitored executor's level with
+  execution time C_check (the check, a timing-profile term), release jitter g, and the level's own blocking. The
+  executor may be in the middle of one of its own callbacks when the window closes, and the check waits for it,
+  which is the level's non-preemptive blocking, B(κ).
+
+A monitor judged on an arrival (`max-age-runtime`, `max-latency-runtime`) is not a detector of an input that
+stopped, so S8.R5 already gives it no detection term. It needs none of the above.
+
+**When S8.R5r abstains.** A level is not judged realized, and on a safety image that is a finding (S8.R7's
+voice: no realized FTTI is shown), when any term has no bound:
+- κ's verdict is Misses, MeetsWeaklyHard (its misses are tolerated, which is no bound for a hazard) or
+  Unanalysable;
+- the reaction path is an event chain across nodes (S7.R6's chain latency is not written);
+- no single callback carries the path;
+- g or C_check is unstated.
+
+S8.R5 still holds as the necessary check on the declared terms. S8.R5r is the sufficient one on the realized
+terms. A realized total can be lower than the declared one (R_κ ≤ D_κ, and the declared max_latency is D_κ),
+or higher (the declared check charges W alone for detection).
+
+```
   the safety profile requires modes M for the requirement's integrity level,  the achieved modes do not include M
  ───────────────────────────────────────────────────────  [S8.R6]
   finding
@@ -699,16 +742,24 @@ S7.R10 is the sensitivity of the verdicts to each execution time (#6310), the nu
   finding:  refuse on a safety image,  report otherwise                   (G6)
 ```
 
-**Totality.** Every requirement is tried against S8.R1 to S8.R3 independently, and gets every mode it qualifies for, or S8.R7. S8.R4 adds requirements, and terminates because S8.R4 refuses cycles, so the set of monitors is well-founded. S8.R5 and S8.R6 add findings.
+**Totality.** Every requirement is tried against S8.R1 to S8.R3 independently, and gets every mode it qualifies for, or S8.R7. S8.R4 adds requirements, and terminates because S8.R4 refuses cycles, so the set of monitors is well-founded. S8.R5, S8.R5r and S8.R6 add findings.
 
 **Lemmas.**
 - **L8.1 Coverage (G6).** Every requirement in the image has at least one mode, or a finding that refuses a safety image and is reported on any other.
 - **L8.2 Mode soundness.** A requirement in mode Construction holds on the running image under A1 to A3 (L7.1, L7.4). One in mode Runtime holds up to the stated sacrifice. One in mode Monitored has each violation detected within its detection time, provided the monitor's own requirement is met (S8.R4).
 - **L8.3 FTTI.** If S8.R5 passes, a fault is detected and its reaction completes within the hazard's FTTI, under the same assumptions as its terms.
+- **L8.4 Realized FTTI.** If S8.R5r passes for a level, then for a fault at t₀ the level is entered by t₀ + its total, under A1 to A3. *Argument.*
+  1. The input's last take was at some t_l ≤ t₀, so its window closes by t_l + W ≤ t₀ + W.
+  2. The close is a deadline source of the park, so the executor's task is ready by t₀ + W + g.
+  3. The check is the first thing its spin does. Once ready, it waits for at most the callback of its own level already running, plus the higher levels' interference. That's a job at that level with cost C_check and jitter g, so by S7 (L7.1) the verdict is out by t₀ + D_r.
+  4. The verdict requests the reaction. κ is released within `release` of it and completes within R_κ of its nominal release (L7.1; R_κ counts from the nominal release, jitter included).
+  5. Every dwelling level above, and the settle, add as in S8.R5.
+
+  Each step's bound is one S7 verdict or one stated fact. Where any of them is absent, S8.R5r abstains rather than assuming, which is G6's rule.
 
 **Evidence.** L8.1 by construction plus a property test that no requirement is left without a mode or a finding (W4). L8.2 from L7.1 and the mechanisms' tests. On QEMU (W8): inject an overrun, a burst and a missed deadline, and observe the enforcement and the detection within the stated times.
 
-**Code.** The pieces exist and are not joined: `contract_monitors` (the monitor rows), `ftti_budget` (S8.R5, already a build error), `callback_record::check_model` (the refusal of unanalysable inputs on a safety image), and the budget gates and `deadline_policy` in the executor. W9 adds the plan itself as one artifact per image, written by `nros configure` beside the sizing descriptor, and the coverage check.
+**Code.** S8.R5r is the `ftti-realized` pass on RIR (RFC-0151 D8, #6311). It needs `rta`, reads the hazards' declared budgets that `ftti_budget` writes onto TIR, and reports each realized term with its source, so `nros rt why` prints the same breakdown. Its detection term rests on the window being a park deadline (`Executor::monitor_window_next_due_us`, #6586). The pieces exist and are not joined: `contract_monitors` (the monitor rows), `ftti_budget` (S8.R5, already a build error), `callback_record::check_model` (the refusal of unanalysable inputs on a safety image), and the budget gates and `deadline_policy` in the executor. W9 adds the plan itself as one artifact per image, written by `nros configure` beside the sizing descriptor, and the coverage check.
 
 ## 4. The composition theorem
 

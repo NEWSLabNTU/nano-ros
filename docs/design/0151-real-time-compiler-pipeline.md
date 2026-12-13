@@ -291,7 +291,7 @@ placed where their facts first exist. "Gap" marks an analysis RFC-0150 does not 
 | Chain latency, data age, reaction time (S7.R6, S7.R7) | L4 | not written | error on a stated latency | Casini et al. 2019; Teper et al. 2022 |
 | Miss and drop rules, (m, K) (S7.R8, S7.R9) | L4 | not written | error on a stated requirement | |
 | **Start-up and mode-change horizon** | L4, per mode (D16) | **gap** | note | discovery, session set-up and lifecycle transitions are transients the steady-state analysis does not cover; the guarantee states the time after which it holds |
-| **Fault detection plus reaction within FTTI, with realized latencies** | L4 | partial (`ftti_budget` uses declared latencies) | error | ISO 26262's FTTI with the realized monitor and reaction latencies |
+| **Fault detection plus reaction within FTTI, with realized latencies** | L4 | rule written (RFC-0150 S8.R5r); pass `ftti-realized` pending (#6311) | error | ISO 26262's FTTI with the realized monitor and reaction latencies; its detection term needs the monitor window to end the park (#6586) |
 | Assurance plan (S8) | report | not written | | M8 |
 | Sizing, stack and memory | L5 | exists (sizing descriptor, stack floors) | error | |
 
