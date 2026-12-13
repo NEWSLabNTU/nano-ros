@@ -754,7 +754,7 @@ fn derive_entry_sched_tasks(
     target_rtos: &str,
     callback_groups: &BTreeMap<String, Vec<CallbackGroupDecl>>,
     priority_plan: Option<&nros_orchestration_ir::priority_plan::PriorityPlan>,
-    lints: &[(String, nros_rt_driver::Level)],
+    rt: &RtRequest,
     timing: Option<&crate::orchestration::cargo_metadata_schema::TimingProfile>,
     clocks: &nros_orchestration_ir::clock_offset::ClockFacts,
     lifecycle_activation_us: Option<u64>,
@@ -826,11 +826,16 @@ fn derive_entry_sched_tasks(
             rtos: target_rtos,
             priority_plan,
         },
-        &nros_rt_driver::Options {
-            lints: lints.to_vec(),
-            ..Default::default()
-        },
+        &rt.options,
     );
+    // RFC-0151 D7 -- the levels are written before any stop below, so a
+    // build that stops on a finding still leaves the levels to read.
+    if let Some(to) = &rt.emit {
+        compiled
+            .write_emitted(to)
+            .map_err(|e| eyre::eyre!("codegen entry: writing {}: {e}", to.dir.display()))?;
+        rt.emitted.set(true);
+    }
     let report = compiled.report("codegen entry");
     let derived = compiled.schedule;
     // A safety image whose schedule cannot back its guarantee stops here,
@@ -998,7 +1003,7 @@ pub fn resolve_plan_sched_in(
         plan,
         target_rtos,
         priority_plan,
-        &[],
+        &RtRequest::default(),
         None,
         &Default::default(),
         None,
@@ -1037,13 +1042,27 @@ pub fn derived_stack_table(
     Some(table)
 }
 
+/// What the build asks of the real-time compiler on this road: its options
+/// (the `[lints]` table, whether to validate each level in a release build)
+/// and the levels to write, when any.
+#[derive(Clone, Debug, Default)]
+pub struct RtRequest {
+    /// How to compile.
+    pub options: nros_rt_driver::Options,
+    /// Where to write the levels the build asked for (`--emit`).
+    pub emit: Option<nros_rt_driver::EmitTo>,
+    /// Set once the levels were written, so a road can say when `--emit`
+    /// wrote nothing because the compiler never ran.
+    pub emitted: std::cell::Cell<bool>,
+}
+
 /// [`resolve_plan_sched_in`], returning what the derivation did (if anything)
 /// for the priority record.
 pub fn resolve_plan_sched_recorded(
     plan: &mut Plan,
     target_rtos: &str,
     priority_plan: Option<&nros_orchestration_ir::priority_plan::PriorityPlan>,
-    lints: &[(String, nros_rt_driver::Level)],
+    rt: &RtRequest,
     timing: Option<&crate::orchestration::cargo_metadata_schema::TimingProfile>,
     clocks: &nros_orchestration_ir::clock_offset::ClockFacts,
     lifecycle_activation_us: Option<u64>,
@@ -1096,7 +1115,7 @@ pub fn resolve_plan_sched_recorded(
         target_rtos,
         &callback_groups_map,
         priority_plan,
-        lints,
+        rt,
         timing,
         clocks,
         lifecycle_activation_us,

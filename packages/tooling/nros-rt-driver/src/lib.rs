@@ -15,6 +15,9 @@
 
 // RFC-0151 M1 (#6326).
 
+mod emit;
+pub use emit::{Emit, EmitTo, Emitted, SCHEMA_VERSION};
+
 use std::collections::BTreeMap;
 
 pub use nros_diagnostic_codes::{Diag, Level};

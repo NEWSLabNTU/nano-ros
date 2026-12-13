@@ -532,3 +532,69 @@ fn a_groupless_node_is_a_persisted_verdict() {
         );
     }
 }
+
+/// RFC-0151 D7: `codegen-system --emit` writes every level of a real bake,
+/// each built, and two bakes of one image write the same bytes.
+#[test]
+fn the_bake_emits_every_level_and_two_bakes_write_the_same_bytes() {
+    let fixture = Fixture::copy("bake-emit");
+    fixture.configure(&["main"]);
+    let model = resolve_model(&fixture.bringup(), false);
+    let cfg = NrosConfig::from_workspace(&fixture.bake_workspace()).expect("workspace");
+    let bake = |into: &Path| {
+        let mut system = system_toml(&fixture.bringup());
+        let groups = collect_callback_groups(&cfg, &system.components);
+        let rt = nros_cli_core::codegen::entry::RtRequest {
+            emit: Some(nros_rt_driver::EmitTo {
+                dir: into.to_path_buf(),
+                image: "zephyr".into(),
+                what: nros_rt_driver::Emit::ALL.to_vec(),
+            }),
+            ..Default::default()
+        };
+        model_ingest::derive_execution_in_plan(
+            &mut system,
+            &model,
+            TARGET_RTOS,
+            &groups,
+            None,
+            &Default::default(),
+            &rt,
+        )
+        .expect("the derived bake succeeds");
+        assert!(
+            rt.emitted.get(),
+            "the compiler ran, so the levels were written"
+        );
+        let mut files: Vec<(String, String)> = fs::read_dir(into)
+            .expect("the emit dir")
+            .map(|e| {
+                let p = e.expect("an entry").path();
+                (
+                    p.file_name().unwrap().to_string_lossy().into_owned(),
+                    fs::read_to_string(&p).expect("an emitted file"),
+                )
+            })
+            .collect();
+        files.sort();
+        files
+    };
+    let root = fixture.bake_workspace().join("build/nros/rt");
+    let first = bake(&root.join("a"));
+    let second = bake(&root.join("b"));
+    assert_eq!(first.len(), 8, "text and JSON for tir, dir, rir and report");
+    assert_eq!(first, second, "two bakes of one image write the same bytes");
+    let text = |name: &str| &first.iter().find(|(n, _)| n == name).expect(name).1;
+    for level in ["dir", "rir"] {
+        assert!(
+            !text(&format!("zephyr.{level}.txt")).contains("not built"),
+            "the bake builds the {level} level"
+        );
+    }
+    for node in FAST.iter().chain(SLOW.iter()) {
+        assert!(
+            text("zephyr.tir.txt").contains(node),
+            "the timing level names {node}"
+        );
+    }
+}

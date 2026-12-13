@@ -378,3 +378,163 @@ fn a_silenced_gap_is_still_in_the_result() {
         .collect();
     assert_eq!(gaps, ["tick"]);
 }
+
+// RFC-0151 D7: emitting the levels.
+
+fn timer(callback: &str) -> nros_orchestration_ir::callback_record::CallbackRecord {
+    use nros_orchestration_ir::callback_record::{CallbackKind, ReleaseSource, Rule};
+    nros_orchestration_ir::callback_record::CallbackRecord {
+        callback: callback.to_string(),
+        node: "/n".to_string(),
+        kind: CallbackKind::Timer,
+        rule: Rule::S1R1,
+        release_rule: None,
+        release: ReleaseKind::Periodic,
+        source: ReleaseSource::TimerRate,
+        reason: None,
+        period_us: Some(10_000),
+        jitter_us: None,
+        deadline_us: Some(10_000),
+        deadline_stated: false,
+        miss: None,
+        exec_us: None,
+        exec_evidence: None,
+        budget_us: None,
+        budget_period_us: None,
+        inherited_from: Vec::new(),
+    }
+}
+
+/// A compilation that built every level, with one timer and one finding.
+fn every_level() -> Compilation {
+    let mut schedule = degraded("feasibility");
+    schedule.callback_records = vec![timer("/n/tick")];
+    let tir = nros_rt_passes::Tir::new(Default::default(), schedule.callback_records.clone());
+    let ir = nros_rt_passes::Ir::new(
+        false,
+        tir,
+        Some(Default::default()),
+        Some(Default::default()),
+    );
+    let (results, findings) =
+        nros_rt_passes::run(nros_rt_passes::registry(), &ir).expect("the passes have an order");
+    let diagnostics = diagnostics_of(&schedule, &findings, false, &Options::default());
+    Compilation {
+        schedule,
+        safety: false,
+        diagnostics,
+        ir,
+        results,
+    }
+}
+
+#[test]
+fn an_emit_list_is_in_lowering_order_without_repeats() {
+    assert_eq!(
+        Emit::parse_list("report, tir,dir,tir").unwrap(),
+        vec![Emit::Tir, Emit::Dir, Emit::Report]
+    );
+    assert_eq!(Emit::parse_list("tir,dir,rir,report").unwrap(), Emit::ALL);
+}
+
+#[test]
+fn an_unknown_or_empty_emission_is_refused_naming_the_choices() {
+    for bad in ["mir", "", "tir,"] {
+        let e = Emit::parse_list(bad).unwrap_err();
+        assert!(e.contains("tir, dir, rir, report"), "{bad:?}: {e}");
+    }
+}
+
+#[test]
+fn each_emission_is_a_text_file_and_a_versioned_json_file() {
+    let files = every_level().emit_files("img", &Emit::ALL);
+    let names: Vec<&str> = files.iter().map(|f| f.file_name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "img.tir.txt",
+            "img.tir.json",
+            "img.dir.txt",
+            "img.dir.json",
+            "img.rir.txt",
+            "img.rir.json",
+            "img.report.txt",
+            "img.report.json",
+        ]
+    );
+    for f in files.iter().filter(|f| f.file_name.ends_with(".json")) {
+        let v: serde_json::Value = serde_json::from_str(&f.contents).expect("valid JSON");
+        assert_eq!(v["version"], SCHEMA_VERSION, "{}", f.file_name);
+        assert!(v["schema"].as_str().unwrap().starts_with("nros-rt-"));
+    }
+}
+
+#[test]
+fn the_timing_text_names_each_callback_and_its_facts() {
+    let text = every_level().emit_text(Emit::Tir);
+    assert!(text.starts_with("# nano-ros real-time compiler: the timing level (tir)"));
+    assert!(text.contains("callback: /n/tick"), "{text}");
+    assert!(text.contains("period_us: 10000"), "{text}");
+    assert!(text.contains("exec_us: none"), "{text}");
+}
+
+#[test]
+fn a_level_never_built_reads_as_not_built_not_as_empty() {
+    let c = compiled(DerivedSchedule::default(), false);
+    assert!(c.emit_text(Emit::Dir).contains("not built"));
+    assert!(c.emit_json(Emit::Rir)["rir"].is_null());
+    let built = every_level();
+    assert!(!built.emit_text(Emit::Dir).contains("not built"));
+    assert!(built.emit_json(Emit::Dir)["dir"].is_object());
+}
+
+/// The report is the whole record: a finding the image allows is not
+/// printed, but a reviewer still reads it here, at its level.
+#[test]
+fn the_report_records_every_finding_at_its_level_even_an_allowed_one() {
+    let mut c = every_level();
+    c.diagnostics[0].level = Level::Allow;
+    assert!(c.report("road").lines.is_empty());
+    let report = c.emit_json(Emit::Report);
+    let f = &report["report"]["findings"][0];
+    assert_eq!(f["code"], "NROS-0024");
+    assert_eq!(f["level"], "allow");
+    assert_eq!(f["subject"], "/n");
+    assert!(c.emit_text(Emit::Report).contains("level: allow"));
+}
+
+/// Two compilations of one image write the same bytes, so a reviewer's diff
+/// shows only what changed.
+#[test]
+fn two_compilations_of_one_image_emit_the_same_bytes() {
+    let a = every_level().emit_files("img", &Emit::ALL);
+    let b = every_level().emit_files("img", &Emit::ALL);
+    assert_eq!(a, b);
+}
+
+/// A road writes each file once and leaves an unchanged one alone, so a
+/// rebuild that changes nothing moves no timestamp.
+#[test]
+fn writing_the_emissions_twice_leaves_unchanged_files_untouched() {
+    let dir = std::env::temp_dir().join(format!("nros-rt-emit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let to = EmitTo {
+        dir: dir.join("nros/rt"),
+        image: "img".into(),
+        what: vec![Emit::Tir, Emit::Report],
+    };
+    let c = every_level();
+    let paths = c.write_emitted(&to).expect("write");
+    assert_eq!(paths.len(), 4);
+    let stamp = |p: &std::path::Path| std::fs::metadata(p).unwrap().modified().unwrap();
+    let before: Vec<_> = paths.iter().map(|p| stamp(p)).collect();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    c.write_emitted(&to).expect("write again");
+    let after: Vec<_> = paths.iter().map(|p| stamp(p)).collect();
+    assert_eq!(before, after);
+    assert_eq!(
+        std::fs::read_to_string(&paths[0]).unwrap(),
+        c.emit_text(Emit::Tir)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

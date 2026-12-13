@@ -16,6 +16,8 @@ path = "src/lib.rs"
 nros-diagnostic-codes = { path = "../nros-diagnostic-codes" }
 nros-orchestration-ir = { path = "../../core/nros-orchestration-ir" }
 nros-rt-passes = { path = "../nros-rt-passes" }
+serde = "1"
+serde_json = "1"
 
 [lints]
 workspace = true

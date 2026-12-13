@@ -399,7 +399,7 @@ fn a_one_sched_task_entry_seeds_each_nodes_rank() {
         &mut plan,
         BOARD,
         None,
-        &[],
+        &nros_cli_core::codegen::entry::RtRequest::default(),
         None,
         &Default::default(),
         None,

@@ -290,6 +290,7 @@ pub fn derive_execution_from_contracts(
         callback_groups,
         None,
         &nros_orchestration_ir::derive::ImageFacts::default(),
+        &crate::codegen::entry::RtRequest::default(),
     )
 }
 
@@ -307,6 +308,7 @@ pub fn derive_execution_in_plan(
     callback_groups: &BTreeMap<String, Vec<CallbackGroupDecl>>,
     priority_plan: Option<&nros_orchestration_ir::priority_plan::PriorityPlan>,
     facts: &nros_orchestration_ir::derive::ImageFacts,
+    rt: &crate::codegen::entry::RtRequest,
 ) -> Result<(usize, Vec<crate::orchestration::plan::PlanSchedWarning>)> {
     // The derive CORE lives in `nros-orchestration-ir` (shared with the
     // `nros::main!` proc-macro so pure-cargo Rust entries derive identically).
@@ -326,12 +328,20 @@ pub fn derive_execution_in_plan(
             priority_plan,
         },
         &nros_rt_driver::Options {
-            // RFC-0151 D4 -- the bringup's `[lints]` table.
+            // RFC-0151 D4 -- the bringup's `[lints]` table, which is this
+            // road's whole table.
             lints: nros_rt_driver::lint_table(&system.lints, "system.toml")
                 .map_err(|e| eyre::eyre!("codegen-system: {e}"))?,
-            ..Default::default()
+            ..rt.options.clone()
         },
     );
+    // RFC-0151 D7 -- written before any stop below, as the entry road does.
+    if let Some(to) = &rt.emit {
+        compiled
+            .write_emitted(to)
+            .map_err(|e| eyre::eyre!("codegen-system: writing {}: {e}", to.dir.display()))?;
+        rt.emitted.set(true);
+    }
     let report = compiled.report("codegen-system");
     let derived = compiled.schedule;
     // Issue 0259 — surface on stderr AND carry into the plan. stderr is for the
