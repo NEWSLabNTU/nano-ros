@@ -258,6 +258,23 @@ pub struct EntryArgs {
     #[arg(long, value_name = "DIR")]
     pub bringup_dir: Option<PathBuf>,
 
+    /// Write these levels of the real-time compiler, each as text and as
+    /// versioned JSON: a comma-separated list of `tir`, `dir`, `rir` and
+    /// `report`. They are written even when a finding stops the build.
+    // RFC-0151 D7.
+    #[arg(long, value_name = "LIST")]
+    pub emit: Option<String>,
+
+    /// Where `--emit` writes. Defaults to `nros/rt/` beside `--out`.
+    #[arg(long, value_name = "DIR", requires = "emit")]
+    pub emit_dir: Option<PathBuf>,
+
+    /// Check each level of the real-time compiler for consistency in a
+    /// release build too. A debug build always checks.
+    // RFC-0151 D2.
+    #[arg(long)]
+    pub validate_levels: bool,
+
     /// Output path for the emitted TU.
     #[arg(long)]
     pub out: PathBuf,
@@ -434,6 +451,34 @@ pub fn run(args: Args) -> Result<()> {
 }
 
 /// `nros codegen entry --lang {rust|c|cpp}` — Phase 219.A/B/C.
+/// Where `codegen entry --emit` writes: `--emit-dir`, else `nros/rt/` beside
+/// the TU, named after `--image`, else the TU's file stem.
+// RFC-0151 D7.
+fn entry_emit_to(args: &EntryArgs) -> Result<Option<nros_rt_driver::EmitTo>> {
+    let Some(list) = &args.emit else {
+        return Ok(None);
+    };
+    let what = nros_rt_driver::Emit::parse_list(list).map_err(|e| eyre!("--emit: {e}"))?;
+    let dir = match &args.emit_dir {
+        Some(d) => d.clone(),
+        None => args
+            .out
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join("nros")
+            .join("rt"),
+    };
+    let image = match &args.image {
+        Some(id) => id.clone(),
+        None => args
+            .out
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "entry".to_string()),
+    };
+    Ok(Some(nros_rt_driver::EmitTo { dir, image, what }))
+}
+
 fn run_entry(args: EntryArgs) -> Result<()> {
     let lang = entry_codegen::Lang::parse(&args.lang)?;
 
@@ -605,11 +650,19 @@ fn run_entry(args: EntryArgs) -> Result<()> {
             }
             None => None,
         };
+        let rt = entry_codegen::RtRequest {
+            options: nros_rt_driver::Options {
+                lints,
+                validate_levels: args.validate_levels,
+            },
+            emit: entry_emit_to(&args)?,
+            emitted: Default::default(),
+        };
         let derivation = entry_codegen::resolve_plan_sched_recorded(
             &mut plan,
             family.sched_task_rtos_key(),
             image_plan.as_ref(),
-            &lints,
+            &rt,
             timing,
             // #6308 -- the image's networks and their clock facts.
             &match (&system, &args.bringup_dir) {
@@ -626,6 +679,12 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                 )
             }),
         )?;
+        if rt.emit.is_some() && !rt.emitted.get() {
+            eprintln!(
+                "codegen entry: --emit wrote nothing: this entry derives no schedule from \
+                 contracts, so the real-time compiler did not run"
+            );
+        }
         let image_plan_direction;
         // RFC-0079 section 5 - the plan and the priorities this entry runs at,
         // recorded beside the TU (JSON + a C header) and printed, so the image
@@ -780,6 +839,12 @@ fn run_entry(args: EntryArgs) -> Result<()> {
             .map_err(|e| eyre!("{e}"))?
         }
     } else {
+        if args.emit.is_some() {
+            eprintln!(
+                "codegen entry: --emit wrote nothing: only a typed entry (`--typed`) derives \
+                 its schedule"
+            );
+        }
         match lang {
             // phase-432 W2.4 (RFC-0091 §7) — the Rust entry VERB is retired.
             //
