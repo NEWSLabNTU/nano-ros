@@ -120,8 +120,9 @@ fn an_unbounded_callback_leaves_the_horizon_unbounded() {
     }
 }
 
-/// A switch takes at most the longest spin period, then the later of the old
-/// mode's drain (its largest R) and the new mode's first covered completion.
+/// A switch takes at most the longest spin period plus the callback running
+/// at the request (the largest R), then the later of the old mode's drain
+/// (its largest R) and the new mode's first covered completion.
 #[test]
 fn a_mode_change_is_the_switch_then_the_later_of_drain_and_first_completion() {
     let (recs, cores) = image();
@@ -131,8 +132,8 @@ fn a_mode_change_is_the_switch_then_the_later_of_drain_and_first_completion() {
     ];
     let h = mode_change("degraded", &sched, &recs, &cores);
     assert_eq!(h.mode.as_deref(), Some("degraded"));
-    // Drain 30 ms < first completion 104 ms.
-    assert_eq!(h.us(), Some(50_000 + 104_000), "{h:?}");
+    // Running 30 ms, then drain 30 ms < first completion 104 ms.
+    assert_eq!(h.us(), Some(50_000 + 30_000 + 104_000), "{h:?}");
 
     // A sched task with no period leaves the switch unbounded.
     let sched = [("rt".to_string(), None)];
@@ -149,5 +150,32 @@ fn the_drain_wins_when_it_is_later() {
         verdicts: vec![verdict("/n/scan", Outcome::Meets { r_us: 30_000 })],
     }];
     let h = mode_change("m", &[("rt".to_string(), Some(10_000))], &recs, &cores);
-    assert_eq!(h.us(), Some(10_000 + 30_000));
+    assert_eq!(h.us(), Some(10_000 + 30_000 + 30_000));
+}
+
+/// A callback that runs once has no verdict by design: neither horizon
+/// counts it, so start-up work beside a timer leaves both bounded.
+#[test]
+fn a_callback_that_runs_once_is_out_of_both_horizons() {
+    let (mut recs, cores) = image();
+    recs.push(record("/n/init", ReleaseKind::OneShot, 0));
+    let h = startup(&facts(), &[], &recs, &cores);
+    assert_eq!(h.us(), Some(200_000 + 500_000 + 104_000), "{h:?}");
+    let h = mode_change("m", &[("rt".to_string(), Some(10_000))], &recs, &cores);
+    assert!(h.us().is_some(), "{h:?}");
+}
+
+/// Any other callback without a verdict is named, never skipped.
+#[test]
+fn a_callback_with_no_verdict_is_named() {
+    let (mut recs, cores) = image();
+    recs.push(record("/n/unplaced", ReleaseKind::Sporadic, 10_000));
+    let h = startup(&facts(), &[], &recs, &cores);
+    match h.missing()[0].1 {
+        Fact::Unbounded { subject, why } => {
+            assert_eq!(subject, "/n/unplaced");
+            assert!(why.contains("no verdict"), "{why}");
+        }
+        f => panic!("{f:?}"),
+    }
 }
