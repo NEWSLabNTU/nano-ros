@@ -1020,6 +1020,20 @@ pub const WCET_COMPLETE_MARKER: &str = "Benchmark complete";
 /// print none: one such line under a dead counter is a measurement of zero.
 pub const WCET_MEASUREMENT_MARKER: &str = "NROS_WCET_V1";
 
+/// The timing suite's line when it refuses to measure: the DWT cycle counter
+/// did not advance, as under QEMU (#6328). It prints no term after it.
+pub const TIMING_SUITE_REFUSED_MARKER: &str = "nano-ros timing suite: refused";
+
+/// The timing suite's line after it measured every term it could.
+pub const TIMING_SUITE_DONE_MARKER: &str = "nano-ros timing suite: done";
+
+/// The timing suite's dead-counter condition line
+/// (`scripts/bench/timing-log-to-profile.py` refuses such a run).
+pub const TIMING_SUITE_DEAD_COUNTER: &str = "NROS_TIMING_V1\tcondition\tcounter_valid\t0";
+
+/// The prefix of a measured term's line. A refusing suite prints none.
+pub const TIMING_SUITE_TERM_MARKER: &str = "NROS_TIMING_V1\tterm\t";
+
 /// Action server log line when goal execution starts (`"Executing goal"`).
 pub const ACTION_EXECUTING_MARKER: &str = "Executing goal";
 
