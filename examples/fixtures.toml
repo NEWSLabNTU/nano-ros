@@ -9520,13 +9520,19 @@ west_nros_image = "demo_bringup:s32z270_rtu0"
 zephyr_modules = ["hal_nxp"]
 output = "zephyr/zephyr.elf"
 
+# #6562 -- the app west configures is the C `src/main.c` (never compiled:
+# the row stops at `build.ninja`), which links no Rust. Stated, because the
+# module derives the language from the package and finds `Cargo.toml`, which
+# is the self-pkg's COMPONENT, so it rendered the Rust API and #6486's check
+# refused an image with no `rust_cargo_application()`. The rendered fragment
+# merges after `prj.conf`, so the statement goes here, not in `prj.conf`.
 [[compile_check_fixture]]
 id = "zephyr_self_pkg_rust"
 builder = "west-configure"
 dir = "packages/testing/nros-tests/fixtures/zephyr_self_pkg/self"
 west_subdir = "alpha_pkg"
 west_board = "native_sim/native/64"
-west_extra = "-DCONF_FILE=prj.conf"
+west_extra = "-DCONF_FILE=prj.conf -DNROS_IMAGE_LANGUAGE=c"
 output = "build.ninja"
 
 [[compile_check_fixture]]
@@ -9537,7 +9543,11 @@ west_subdir = "src/caller"
 west_board = "native_sim/native/64"
 # Issue 2189 — the image is `alpha_pkg/system.toml`'s; `nros_system_generate`
 # refuses a bake whose image Kconfig never rendered.
-west_extra = "-DCONF_FILE=prj.conf -DNROS_IMAGE_SYSTEM_DIR=../alpha_pkg -DNROS_IMAGE=zephyr"
+# #6562 -- `caller`'s C `src/main.c` is the app (never compiled), so the
+# language is C. Without it the module took the language from the SYSTEM dir
+# (`alpha_pkg`, which has a `Cargo.toml`), not from the entry the image names
+# (#6563).
+west_extra = "-DCONF_FILE=prj.conf -DNROS_IMAGE_SYSTEM_DIR=../alpha_pkg -DNROS_IMAGE=zephyr -DNROS_IMAGE_LANGUAGE=c"
 output = "build.ninja"
 
 # phase-577 W7 — which lane builds each in-tree board's examples.
