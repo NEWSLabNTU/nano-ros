@@ -1447,12 +1447,9 @@ unsafe extern "C" fn create_service_trampoline<R: RustBackend>(
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_service(s, &info, qos_settings) {
-        Ok(server) => match box_handle(
-            "service server",
-            Hosted::new(server, |t: &R::Service, w| {
-                ServiceTrait::register_waker(t, w)
-            }),
-        ) {
+        Ok(server) => match box_hosted("service server", server, |t: &R::Service, w| {
+            ServiceTrait::register_waker(t, w)
+        }) {
             Ok(boxed) => {
                 unsafe {
                     (*out).backend_data = boxed;
@@ -1632,10 +1629,9 @@ unsafe extern "C" fn create_client_trampoline<R: RustBackend>(
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_client(s, &info, qos_settings) {
-        Ok(client) => match box_handle(
-            "service client",
-            Hosted::new(client, |t: &R::Client, w| ClientTrait::register_waker(t, w)),
-        ) {
+        Ok(client) => match box_hosted("service client", client, |t: &R::Client, w| {
+            ClientTrait::register_waker(t, w)
+        }) {
             Ok(boxed) => {
                 unsafe {
                     (*out).backend_data = boxed;
@@ -3023,18 +3019,54 @@ fn box_handle<T>(kind: &str, value: T) -> Result<*mut c_void, T> {
     match nros_rmw::fallible::try_box(value) {
         Ok(boxed) => Ok(Box::into_raw(boxed) as *mut c_void),
         Err(value) => {
-            nros_log::log_error!(
-                nros_log::get_logger("nros_rmw_cffi"),
-                "heap exhausted: could not allocate {} bytes for a {} handle; \
-                 the {} is NOT created (NROS_RMW_RET_BAD_ALLOC). Raise the \
-                 platform heap (Zephyr: CONFIG_NROS_MEMORY_HEAP_BYTES)",
-                core::mem::size_of::<T>(),
-                kind,
-                kind
-            );
+            heap_exhausted(kind, core::mem::size_of::<T>());
             Err(value)
         }
     }
+}
+
+/// #6561 -- box an entity handle inside its wake registration
+/// ([`Hosted`]), building the `Hosted` IN the allocation.
+///
+/// `box_handle(kind, Hosted::new(inner, rearm))` held the handle three times
+/// in the create trampoline's frame: the backend's result, the `Hosted` built
+/// from it, and the value `try_box` takes by value. A zenoh service client is
+/// over a kilobyte, so `create_client_trampoline` reached 4,272 B on the mps2
+/// bare-metal images, over the 4 KiB `max_frame` cap. Here the box comes
+/// first and the `Hosted` is written into it, so the frame holds the handle
+/// once. `inline(always)` keeps it so: an out-of-line call would take `inner`
+/// by value and copy it again.
+///
+/// On `Err` the handle comes back, exactly as from [`box_handle`]: the caller
+/// drops it, which undeclares the entity the backend just made.
+#[cfg(feature = "alloc")]
+#[inline(always)]
+fn box_hosted<T>(
+    kind: &str,
+    inner: T,
+    rearm: fn(&T, &core::task::Waker) -> bool,
+) -> Result<*mut c_void, T> {
+    let Some(slot) = nros_rmw::fallible::try_box_uninit::<Hosted<T>>() else {
+        heap_exhausted(kind, core::mem::size_of::<Hosted<T>>());
+        return Err(inner);
+    };
+    Ok(Box::into_raw(Box::write(slot, Hosted::new(inner, rearm))) as *mut c_void)
+}
+
+/// The heap could not hold a `bytes`-byte handle box for a `kind`. Cold and
+/// out of line, so its formatting never sits in a create trampoline's frame.
+#[cold]
+#[inline(never)]
+fn heap_exhausted(kind: &str, bytes: usize) {
+    nros_log::log_error!(
+        nros_log::get_logger("nros_rmw_cffi"),
+        "heap exhausted: could not allocate {} bytes for a {} handle; \
+         the {} is NOT created (NROS_RMW_RET_BAD_ALLOC). Raise the \
+         platform heap (Zephyr: CONFIG_NROS_MEMORY_HEAP_BYTES)",
+        bytes,
+        kind,
+        kind
+    );
 }
 
 #[inline]
