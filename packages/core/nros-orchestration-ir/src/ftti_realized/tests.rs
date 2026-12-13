@@ -180,6 +180,7 @@ fn realized_with(
             arrival_waits_a_pass: Some(false),
             overheads: o,
             n_cores: 1,
+            clock_offsets: &[],
         },
     )
 }
@@ -346,4 +347,83 @@ fn the_check_waits_for_a_running_level_mate() {
         o => panic!("{o:?}"),
     };
     assert!(r >= 1_000 + 50, "R_mon = {r}");
+}
+
+/// A lateness detector judges a stamp, so its detection carries the offset
+/// between the clock that wrote it and the monitor's: a bound from the
+/// image's networks, zero when the stamp is the image's own, and a premise
+/// with its dimension when nobody states one. The other rules read local
+/// take times and carry none.
+#[test]
+fn a_lateness_detector_carries_the_clock_offset_of_its_stamps() {
+    use crate::clock_offset::{OffsetFact, StampCrossing};
+    let late = budget("max-age-runtime", 50.0, 200.0);
+    let realize_with_offsets = |b: &HazardBudget, x: &[StampCrossing]| {
+        let c = carries();
+        let recs = records();
+        let plans = [plan()];
+        let o = overheads();
+        let v = met();
+        realize(
+            b,
+            &Inputs {
+                carries: &c,
+                records: &recs,
+                verdicts: &v,
+                plans: &plans,
+                kernel_budget: false,
+                arrival_waits_a_pass: Some(false),
+                overheads: &o,
+                n_cores: 1,
+                clock_offsets: x,
+            },
+        )
+    };
+    let crossing = |bound| StampCrossing {
+        topic: "/g".into(),
+        foreign: vec!["/raw (from outside the image)".into()],
+        bound,
+    };
+
+    let r = realize_with_offsets(
+        &late,
+        &[crossing(OffsetFact::Bounded {
+            us: 300,
+            source: "network `ctrl` (gptp, 300 us)".into(),
+        })],
+    );
+    assert_eq!(r.detection.as_ref().unwrap().offset.us(), Some(300));
+
+    let r = realize_with_offsets(&late, &[crossing(OffsetFact::OneClock)]);
+    assert_eq!(r.detection.as_ref().unwrap().offset.us(), Some(0));
+
+    let r = realize_with_offsets(&late, &[]);
+    assert!(
+        unstated_dims(&r).contains("clock-offset"),
+        "{:?}",
+        r.missing()
+    );
+
+    let r = realize_with_offsets(&budget("silence-runtime", 50.0, 200.0), &[]);
+    assert!(matches!(
+        r.detection.as_ref().unwrap().offset,
+        Fact::NotApplicable { .. }
+    ));
+    assert!(!unstated_dims(&r).contains("clock-offset"));
+}
+
+/// The offset adds to the detection total exactly once.
+#[test]
+fn the_offset_is_added_to_detection_once() {
+    let d = Detection {
+        rule: "max-age-runtime",
+        topic: "/g".into(),
+        window: Fact::known(50_000, "w"),
+        transport: Fact::known(100, "l"),
+        take: Fact::known(2_000, "t"),
+        granularity: Fact::known(1_000, "g"),
+        check: Fact::known(1_050, "c"),
+        offset: Fact::known(300, "e"),
+    };
+    assert_eq!(d.total_us(), Some(50_000 + 100 + 2_000 + 300 + 1_050));
 }

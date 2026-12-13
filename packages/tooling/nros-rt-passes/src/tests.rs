@@ -362,3 +362,49 @@ fn a_hazards_realized_gaps_reach_their_codes() {
         "no level plan places the node, so the check has no bound: {findings:?}"
     );
 }
+
+/// The realized level carries a crossing for every age-monitored topic: the
+/// image's own clock when every node upstream is in the image, the networks'
+/// bound when a stamp may arrive from outside.
+#[test]
+fn every_age_monitored_topic_has_a_clock_crossing() {
+    use nros_orchestration_ir::clock_offset::{ClockMethod, ClockSync, OffsetFact};
+    let model = |sensor_sub: &str| {
+        SystemModel::from_yaml_str(&format!(
+            "meta:\n  version: 1\nstructure:\n  scopes:\n    demo.launch.xml:\n      \
+             file: demo.launch.xml\n  nodes:\n    /sensor:\n      scope: demo.launch.xml\n      \
+             pkg: demo\n      exec: sensor\n      node_name: sensor\n      namespace: /\n    \
+             /handler:\n      scope: demo.launch.xml\n      pkg: demo\n      exec: handler\n      \
+             node_name: handler\n      namespace: /\n  topics:\n    /scan:\n      \
+             type: std_msgs/msg/Header\n      pub: [/sensor/scan]\n      sub: [/handler/scan]\n\
+             {sensor_sub}contracts:\n  sub_endpoints:\n    /handler/scan:\n      \
+             max_age_ms: 100.0\n"
+        ))
+        .expect("fixture parses")
+    };
+    let facts = ImageFacts {
+        clocks: Some(
+            [(
+                "ctrl".to_string(),
+                Some(ClockSync {
+                    sync: ClockMethod::Gptp,
+                    offset_bound_us: Some(7),
+                }),
+            )]
+            .into(),
+        ),
+        ..ImageFacts::default()
+    };
+    let x = stamped_topics_offsets(&model(""), &[], &facts);
+    assert_eq!(x.len(), 1);
+    assert_eq!(
+        (x[0].topic.as_str(), &x[0].bound),
+        ("/scan", &OffsetFact::OneClock)
+    );
+
+    let outside = "    /raw:\n      type: std_msgs/msg/Header\n      sub: [/sensor/raw]\n";
+    let x = stamped_topics_offsets(&model(outside), &[], &facts);
+    assert_eq!(x[0].bound.us(), Some(7), "{x:?}");
+    let x = stamped_topics_offsets(&model(outside), &[], &ImageFacts::default());
+    assert!(matches!(x[0].bound, OffsetFact::Unstated { .. }));
+}

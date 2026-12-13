@@ -27,9 +27,11 @@ pub fn image_facts(
     rmws: &crate::orchestration::rmw_index::RmwIndex,
     rmw: Option<&str>,
     timing: Option<&TimingProfile>,
+    clocks: nros_orchestration_ir::clock_offset::ImageClocks,
 ) -> ImageFacts {
     ImageFacts {
         timing: timing.cloned(),
+        clocks,
         ..image_facts_with(rmw, |name| {
             rmws.resolve(name).ok()?.states_fact(ARRIVAL_WAITS_A_PASS)
         })
@@ -51,6 +53,30 @@ pub fn timing_profile<'a>(
     }
 }
 
+/// #6308 -- the networks `image` is on, from its board network files, with
+/// what each states about its clock (`[network.<n>.clock]`). `None` when the
+/// road does not know the image, or its network files cannot be read: an
+/// unknown set is never reported as an empty one. Folds a copy, so the
+/// caller's `sys` is left as it was.
+pub fn image_clocks(
+    sys: &SystemToml,
+    bringup_dir: &std::path::Path,
+    image: Option<&str>,
+) -> nros_orchestration_ir::clock_offset::ImageClocks {
+    let image = image?;
+    let mut folded = sys.clone();
+    // A file that cannot be read is refused by the build road, which reads
+    // the same files; here it only leaves the networks unknown.
+    folded.fold_os_config(bringup_dir).ok()?;
+    let img = folded.image_for(image)?;
+    Some(
+        img.networks
+            .iter()
+            .map(|(name, net)| (name.clone(), net.clock.clone()))
+            .collect(),
+    )
+}
+
 /// [`image_facts`] with the fact lookup injected, for tests.
 pub fn image_facts_with(
     rmw: Option<&str>,
@@ -59,6 +85,7 @@ pub fn image_facts_with(
     ImageFacts {
         arrival_waits_a_pass: rmw.filter(|r| !r.is_empty()).and_then(arrival_waits_a_pass),
         timing: None,
+        clocks: None,
     }
 }
 
@@ -100,7 +127,7 @@ mod tests {
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
         let tick = |image, board| {
             timing_profile(&sys, image, board).map(|p| {
-                image_facts(&idx, Some("zenoh"), p)
+                image_facts(&idx, Some("zenoh"), p, None)
                     .timing
                     .and_then(|t| t.tick_us)
             })
@@ -123,11 +150,52 @@ mod tests {
     #[test]
     fn the_in_tree_backends_state_the_fact() {
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
-        let fact = |rmw| image_facts(&idx, Some(rmw), None).arrival_waits_a_pass;
+        let fact = |rmw| image_facts(&idx, Some(rmw), None, None).arrival_waits_a_pass;
         assert_eq!(fact("xrce"), Some(true));
         assert_eq!(fact("uorb"), Some(true));
         assert_eq!(fact("zenoh"), Some(false));
         assert_eq!(fact("cyclonedds"), Some(false));
         assert_eq!(fact("no-such-rmw"), None);
+    }
+
+    /// #6308 -- the image's networks come from its board network files, with
+    /// each one's clock fact; an image the road does not know, or files that
+    /// cannot be read, leave them unknown rather than empty.
+    #[test]
+    fn the_clocks_come_from_the_board_network_files() {
+        use nros_orchestration_ir::clock_offset::{ClockMethod, ClockSync};
+        let dir = std::env::temp_dir().join(format!("nros-image-clocks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("ctrl.toml"),
+            "[eth0]\nnetwork = \"ctrl\"\nhost = 20\n\
+             [network.ctrl]\nsubnet = \"192.168.50.0/24\"\n\
+             [network.ctrl.clock]\nsync = \"gptp\"\noffset_bound_us = 3\n",
+        )
+        .unwrap();
+        let sys: SystemToml = toml::from_str(
+            "[system]\nname = \"d\"\nrmw = \"zenoh\"\ndomain_id = 0\n\
+             [image.a]\nboard = \"mps2-an385-baremetal\"\nos_config = [\"ctrl.toml\"]\n\
+             [image.bad]\nboard = \"b\"\nos_config = [\"missing.toml\"]\n",
+        )
+        .unwrap();
+        let mut ok: SystemToml = sys.clone();
+        ok.image.remove("bad");
+        let clocks = image_clocks(&ok, &dir, Some("a")).expect("known networks");
+        assert_eq!(
+            clocks["ctrl"],
+            Some(ClockSync {
+                sync: ClockMethod::Gptp,
+                offset_bound_us: Some(3),
+            })
+        );
+        assert_eq!(image_clocks(&ok, &dir, None), None);
+        assert_eq!(image_clocks(&ok, &dir, Some("other")), None);
+        assert_eq!(
+            image_clocks(&sys, &dir, Some("a")),
+            None,
+            "unreadable files"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

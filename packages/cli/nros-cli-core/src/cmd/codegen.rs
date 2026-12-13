@@ -611,6 +611,13 @@ fn run_entry(args: EntryArgs) -> Result<()> {
             image_plan.as_ref(),
             &lints,
             timing,
+            // #6308 -- the image's networks and their clock facts.
+            &match (&system, &args.bringup_dir) {
+                (Some(sys), Some(dir)) => {
+                    crate::orchestration::image_facts::image_clocks(sys, dir, args.image.as_deref())
+                }
+                _ => None,
+            },
         )?;
         let image_plan_direction;
         // RFC-0079 section 5 - the plan and the priorities this entry runs at,
