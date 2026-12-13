@@ -1,0 +1,1 @@
+Every image's real-time derivation now runs response-time analysis as a pass on its realized level, single-core images included, so each callback the dispatch level places gets a verdict. The verdicts are available to the tools that read the compilation; they add no diagnostics yet.

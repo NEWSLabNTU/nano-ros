@@ -668,6 +668,53 @@ pub(crate) fn core_from_levels(
 }
 
 /// The analysis of every callback on one core.
+/// The verdicts of one core's analysis.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CoreVerdicts {
+    /// The core, or `None` on an image whose work is not placed on a core.
+    pub core: Option<u32>,
+    /// One verdict per analysed callback, in the order the core lists them.
+    pub verdicts: Vec<Verdict>,
+}
+
+/// Analyse every core of a derived schedule: each level plan becomes one
+/// core's task set, with one task per callback of its members, and is
+/// analysed ([`analyse`]).
+///
+/// - `kernel_budget`: whether the kernel realizes a budget natively, so a
+///   served callback is a kernel server rather than an executor one.
+/// - `arrival_waits_a_pass`: the image's RMW dispatches from slots an
+///   arrival cannot join mid-pass; `None` when nobody states it (a gap).
+/// - `overheads`: the board's kernel facts; each unstated term is a gap.
+/// - `n_cores`: on more than one core a release can come from another core,
+///   so its inter-processor interrupt is a gap on every verdict.
+pub fn analyse_levels(
+    plans: &[crate::levels::LevelPlan],
+    records: &[crate::callback_record::CallbackRecord],
+    kernel_budget: bool,
+    arrival_waits_a_pass: Option<bool>,
+    overheads: &Overheads,
+    n_cores: u16,
+) -> Vec<CoreVerdicts> {
+    plans
+        .iter()
+        .map(|plan| {
+            let mut core = core_from_levels(
+                plan,
+                records,
+                &|_| kernel_budget,
+                arrival_waits_a_pass,
+                overheads.clone(),
+            );
+            core.spans_cores = n_cores > 1;
+            CoreVerdicts {
+                core: plan.core,
+                verdicts: analyse(&core),
+            }
+        })
+        .collect()
+}
+
 pub fn analyse(core: &Core) -> Vec<Verdict> {
     let core = &with_tick_jitter(core);
     core.tasks
@@ -2824,6 +2871,54 @@ mod tests {
 
         fn task<'a>(c: &'a Core, name: &str) -> &'a Task {
             c.tasks.iter().find(|t| t.name == name).unwrap()
+        }
+
+        #[test]
+        fn every_core_of_a_schedule_gets_its_verdicts() {
+            let mut other = plan();
+            other.core = Some(0);
+            other.levels.truncate(1);
+            other.levels[0].members[0].node = "/z".into();
+            let got = analyse_levels(
+                &[plan(), other],
+                &m1(),
+                false,
+                Some(false),
+                &Overheads::default(),
+                2,
+            );
+            let names = |cv: &CoreVerdicts| {
+                cv.verdicts
+                    .iter()
+                    .map(|v| v.callback.clone())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(got.len(), 2);
+            assert_eq!(got[0].core, Some(1));
+            assert_eq!(names(&got[0]), ["/a/tick", "/b/srv", "/c/in"]);
+            assert_eq!(got[1].core, Some(0));
+            assert_eq!(names(&got[1]), ["/z/tick"]);
+            // The same verdicts as one core analysed on its own, with the
+            // cross-core release a gap on each.
+            let mut alone = core_from_levels(
+                &plan(),
+                &m1(),
+                &|_| false,
+                Some(false),
+                Overheads::default(),
+            );
+            alone.spans_cores = true;
+            assert_eq!(got[0].verdicts, analyse(&alone));
+            let single = analyse_levels(
+                &[plan()],
+                &m1(),
+                false,
+                Some(false),
+                &Overheads::default(),
+                1,
+            );
+            alone.spans_cores = false;
+            assert_eq!(single[0].verdicts, analyse(&alone));
         }
 
         #[test]
