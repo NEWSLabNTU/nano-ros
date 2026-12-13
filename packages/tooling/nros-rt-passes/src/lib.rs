@@ -170,7 +170,7 @@ pub fn run(passes: &[Pass], ir: &Ir) -> Result<(Results, Vec<Finding>), OrderErr
 
 /// The compiler's passes.
 pub fn registry() -> &'static [Pass] {
-    &[OUT_OF_ANALYSIS]
+    &[OUT_OF_ANALYSIS, RTA]
 }
 
 /// The callbacks that run once: the steady-state analysis does not cover
@@ -196,6 +196,31 @@ pub const OUT_OF_ANALYSIS: Pass = Pass {
     },
 };
 
+/// The response time of every callback on every core: the realized level's
+/// task set per core, analysed. Its result is a
+/// `Vec<`[`nros_orchestration_ir::rta::CoreVerdicts`]`>`, one per core, so
+/// every callback the dispatch level places has a verdict on every image,
+/// single-core included. It reports no findings yet: the verdicts are read by
+/// the passes and views after it.
+pub const RTA: Pass = Pass {
+    name: "rta",
+    level: Level::Realized,
+    needs: &[],
+    run: |ir, _, _| {
+        let (Some(dir), Some(rir)) = (&ir.dir, &ir.rir) else {
+            return Box::new(Vec::<nros_orchestration_ir::rta::CoreVerdicts>::new());
+        };
+        Box::new(nros_orchestration_ir::rta::analyse_levels(
+            &dir.levels,
+            &ir.tir.callback_records,
+            rir.kernel_budget,
+            rir.arrival_waits_a_pass,
+            &rir.overheads,
+            rir.cores.n_cores.unwrap_or(1),
+        ))
+    },
+};
+
 /// Lower one image to its levels: the derived schedule the roads render, and
 /// the levels the passes read. Every level is built from the same derivation,
 /// so an analysis and the generated code describe one schedule.
@@ -215,10 +240,20 @@ pub fn lower(
         schedule.callback_ranks.clone(),
         schedule.budget_requests.clone(),
     );
+    let overheads = facts
+        .timing
+        .as_ref()
+        .map(nros_orchestration_ir::timing_profile::TimingProfile::overheads)
+        .unwrap_or_default();
     let rir = Rir::new(
         schedule.realized.clone(),
         schedule.realization.clone(),
         schedule.cores.clone(),
+    )
+    .with_kernel(
+        nros_orchestration_ir::rtos_realizer::sched_caps_for(rtos).reservation,
+        facts.arrival_waits_a_pass,
+        overheads,
     );
     let safety = !supervised_nodes(model).is_empty();
     (schedule, Ir::new(safety, tir, Some(dir), Some(rir)))

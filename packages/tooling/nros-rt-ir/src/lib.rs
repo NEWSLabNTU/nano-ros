@@ -29,6 +29,7 @@ use nros_orchestration_ir::{
     cores::ResolvedCores,
     levels::LevelPlan,
     realization::Realization,
+    rta::Overheads,
     rtos_realizer::RealizedNode,
 };
 use serde::Serialize;
@@ -134,6 +135,14 @@ pub struct Rir {
     pub realization: Realization,
     /// The image's cores.
     pub cores: ResolvedCores,
+    /// Whether the kernel realizes a budget natively.
+    pub kernel_budget: bool,
+    /// Whether the image's RMW makes an arrival wait one more pass of its
+    /// level; `None` when nobody states it.
+    pub arrival_waits_a_pass: Option<bool>,
+    /// The board's kernel facts from its timing profile; each unstated term
+    /// is `None`.
+    pub overheads: Overheads,
 }
 
 impl Rir {
@@ -147,7 +156,24 @@ impl Rir {
             realized,
             realization,
             cores,
+            kernel_budget: false,
+            arrival_waits_a_pass: None,
+            overheads: Overheads::default(),
         }
+    }
+
+    /// The same level, with the kernel and RMW facts the realization rests
+    /// on.
+    pub fn with_kernel(
+        mut self,
+        kernel_budget: bool,
+        arrival_waits_a_pass: Option<bool>,
+        overheads: Overheads,
+    ) -> Self {
+        self.kernel_budget = kernel_budget;
+        self.arrival_waits_a_pass = arrival_waits_a_pass;
+        self.overheads = overheads;
+        self
     }
 
     /// Check the level's invariants. Empty until the validator is written.
