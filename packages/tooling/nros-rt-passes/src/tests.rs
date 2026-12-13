@@ -383,16 +383,19 @@ fn every_age_monitored_topic_has_a_clock_crossing() {
         .expect("fixture parses")
     };
     let facts = ImageFacts {
-        clocks: Some(
-            [(
-                "ctrl".to_string(),
-                Some(ClockSync {
-                    sync: ClockMethod::Gptp,
-                    offset_bound_us: Some(7),
-                }),
-            )]
-            .into(),
-        ),
+        clocks: nros_orchestration_ir::clock_offset::ClockFacts {
+            networks: Some(
+                [(
+                    "ctrl".to_string(),
+                    Some(ClockSync {
+                        sync: ClockMethod::Gptp,
+                        offset_bound_us: Some(7),
+                    }),
+                )]
+                .into(),
+            ),
+            alongside: Some(vec![]),
+        },
         ..ImageFacts::default()
     };
     let x = stamped_topics_offsets(&model(""), &[], &facts);

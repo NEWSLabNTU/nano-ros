@@ -27,7 +27,7 @@ pub fn image_facts(
     rmws: &crate::orchestration::rmw_index::RmwIndex,
     rmw: Option<&str>,
     timing: Option<&TimingProfile>,
-    clocks: nros_orchestration_ir::clock_offset::ImageClocks,
+    clocks: nros_orchestration_ir::clock_offset::ClockFacts,
 ) -> ImageFacts {
     ImageFacts {
         timing: timing.cloned(),
@@ -53,28 +53,47 @@ pub fn timing_profile<'a>(
     }
 }
 
-/// #6308 -- the networks `image` is on, from its board network files, with
-/// what each states about its clock (`[network.<n>.clock]`). `None` when the
-/// road does not know the image, or its network files cannot be read: an
-/// unknown set is never reported as an empty one. Folds a copy, so the
-/// caller's `sys` is left as it was.
+/// #6308 -- what the build knows about `image`'s clock: the networks it is
+/// on, from its board network files, with what each states about its clock
+/// (`[network.<n>.clock]`), and the other images that may run alongside it
+/// (every image not declared with it in one `[image_alternatives]` group).
+/// Each part is `None` when the road does not know it: the image is unknown,
+/// or its network files cannot be read. An unknown set is never reported as
+/// an empty one. Folds a copy, so the caller's `sys` is left as it was.
 pub fn image_clocks(
     sys: &SystemToml,
     bringup_dir: &std::path::Path,
     image: Option<&str>,
-) -> nros_orchestration_ir::clock_offset::ImageClocks {
-    let image = image?;
+) -> nros_orchestration_ir::clock_offset::ClockFacts {
+    let Some(image) = image.filter(|id| sys.image.contains_key(*id)) else {
+        return Default::default();
+    };
+    let alongside = sys
+        .image
+        .keys()
+        .filter(|other| other.as_str() != image)
+        .filter(|other| {
+            !sys.image_alternatives
+                .values()
+                .any(|g| g.iter().any(|m| m == image) && g.iter().any(|m| m == *other))
+        })
+        .cloned()
+        .collect();
     let mut folded = sys.clone();
     // A file that cannot be read is refused by the build road, which reads
     // the same files; here it only leaves the networks unknown.
-    folded.fold_os_config(bringup_dir).ok()?;
-    let img = folded.image_for(image)?;
-    Some(
-        img.networks
-            .iter()
-            .map(|(name, net)| (name.clone(), net.clock.clone()))
-            .collect(),
-    )
+    let networks = folded.fold_os_config(bringup_dir).ok().and_then(|()| {
+        folded.image_for(image).map(|img| {
+            img.networks
+                .iter()
+                .map(|(name, net)| (name.clone(), net.clock.clone()))
+                .collect()
+        })
+    });
+    nros_orchestration_ir::clock_offset::ClockFacts {
+        networks,
+        alongside: Some(alongside),
+    }
 }
 
 /// [`image_facts`] with the fact lookup injected, for tests.
@@ -85,7 +104,7 @@ pub fn image_facts_with(
     ImageFacts {
         arrival_waits_a_pass: rmw.filter(|r| !r.is_empty()).and_then(arrival_waits_a_pass),
         timing: None,
-        clocks: None,
+        clocks: Default::default(),
     }
 }
 
@@ -127,7 +146,7 @@ mod tests {
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
         let tick = |image, board| {
             timing_profile(&sys, image, board).map(|p| {
-                image_facts(&idx, Some("zenoh"), p, None)
+                image_facts(&idx, Some("zenoh"), p, Default::default())
                     .timing
                     .and_then(|t| t.tick_us)
             })
@@ -150,7 +169,8 @@ mod tests {
     #[test]
     fn the_in_tree_backends_state_the_fact() {
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
-        let fact = |rmw| image_facts(&idx, Some(rmw), None, None).arrival_waits_a_pass;
+        let fact =
+            |rmw| image_facts(&idx, Some(rmw), None, Default::default()).arrival_waits_a_pass;
         assert_eq!(fact("xrce"), Some(true));
         assert_eq!(fact("uorb"), Some(true));
         assert_eq!(fact("zenoh"), Some(false));
@@ -173,26 +193,31 @@ mod tests {
              [network.ctrl.clock]\nsync = \"gptp\"\noffset_bound_us = 3\n",
         )
         .unwrap();
-        let sys: SystemToml = toml::from_str(
-            "[system]\nname = \"d\"\nrmw = \"zenoh\"\ndomain_id = 0\n\
-             [image.a]\nboard = \"mps2-an385-baremetal\"\nos_config = [\"ctrl.toml\"]\n\
-             [image.bad]\nboard = \"b\"\nos_config = [\"missing.toml\"]\n",
-        )
+        let head = "[system]\nname = \"d\"\nrmw = \"zenoh\"\ndomain_id = 0\n\
+                    [image.a]\nboard = \"mps2-an385-baremetal\"\nos_config = [\"ctrl.toml\"]\n\
+                    [image.b]\nboard = \"linux\"\n[image.c]\nboard = \"linux\"\n";
+        // `b` is an alternative build of `a`; `c` may run alongside it.
+        let sys: SystemToml = toml::from_str(&format!(
+            "{head}[image_alternatives]\nhost = [\"a\", \"b\"]\n"
+        ))
         .unwrap();
-        let mut ok: SystemToml = sys.clone();
-        ok.image.remove("bad");
-        let clocks = image_clocks(&ok, &dir, Some("a")).expect("known networks");
+        let clocks = image_clocks(&sys, &dir, Some("a"));
         assert_eq!(
-            clocks["ctrl"],
+            clocks.networks.expect("known networks")["ctrl"],
             Some(ClockSync {
                 sync: ClockMethod::Gptp,
                 offset_bound_us: Some(3),
             })
         );
-        assert_eq!(image_clocks(&ok, &dir, None), None);
-        assert_eq!(image_clocks(&ok, &dir, Some("other")), None);
+        assert_eq!(clocks.alongside, Some(vec!["c".to_string()]));
+        assert_eq!(image_clocks(&sys, &dir, None), Default::default());
+        assert_eq!(image_clocks(&sys, &dir, Some("other")), Default::default());
+        let bad: SystemToml = toml::from_str(&format!(
+            "{head}[image.bad]\nboard = \"b\"\nos_config = [\"missing.toml\"]\n"
+        ))
+        .unwrap();
         assert_eq!(
-            image_clocks(&sys, &dir, Some("a")),
+            image_clocks(&bad, &dir, Some("a")).networks,
             None,
             "unreadable files"
         );

@@ -42,10 +42,10 @@ pub struct ImageFacts {
     /// charges ([`crate::timing_profile::TimingProfile::overheads`]).
     pub timing: Option<crate::timing_profile::TimingProfile>,
     // RFC-0150 S8.R5r's clock-offset term; #6308.
-    /// The networks the image is on, with what each states about its clock
-    /// (`[network.<n>.clock]` in the board network file). `None`: the road
-    /// does not know the image's networks.
-    pub clocks: crate::clock_offset::ImageClocks,
+    /// The image's networks with what each states about its clock
+    /// (`[network.<n>.clock]` in the board network file), and the images
+    /// that may run alongside it.
+    pub clocks: crate::clock_offset::ClockFacts,
 }
 
 /// The table key for facts that answer when no image claims the adapter.
@@ -94,21 +94,38 @@ impl ImageFactsFile {
                 };
                 render_table(&mut out, &table, p);
             }
-            if let Some(networks) = &f.clocks {
+            let c = &f.clocks;
+            if c.networks.is_some() || c.alongside.is_some() {
                 let at = match image {
                     Some(id) => format!("image.{}", toml_key(id)),
                     None => SYSTEM.to_string(),
                 };
-                // The network list states which networks the image is on,
-                // including those whose clock nobody states.
-                let names: Vec<String> = networks.keys().map(|n| format!("{n:?}")).collect();
-                out.push_str(&format!(
-                    "\n[{at}.clocks]\nnetworks = [{}]\n",
-                    names.join(", ")
-                ));
-                for (name, clock) in networks {
-                    if let Some(c) = clock {
-                        render_table(&mut out, &format!("{at}.clocks.on.{}", toml_key(name)), c);
+                let list = |names: Vec<String>| {
+                    names
+                        .iter()
+                        .map(|n| format!("{n:?}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                out.push_str(&format!("\n[{at}.clocks]\n"));
+                // Each list states a set that is known, so an empty one is not
+                // an absent one.
+                if let Some(networks) = &c.networks {
+                    out.push_str(&format!(
+                        "networks = [{}]\n",
+                        list(networks.keys().cloned().collect())
+                    ));
+                }
+                if let Some(alongside) = &c.alongside {
+                    out.push_str(&format!("alongside = [{}]\n", list(alongside.clone())));
+                }
+                for (name, clock) in c.networks.iter().flatten() {
+                    if let Some(clock) = clock {
+                        render_table(
+                            &mut out,
+                            &format!("{at}.clocks.on.{}", toml_key(name)),
+                            clock,
+                        );
                     }
                 }
             }
@@ -146,31 +163,47 @@ impl ImageFactsFile {
                 })?),
             };
             let clocks = match t.get("clocks") {
-                None => None,
+                None => crate::clock_offset::ClockFacts::default(),
                 Some(v) => {
                     let bad =
                         || format!("{}: `{at}.clocks` is not a clock table", origin.display());
                     let c = v.as_table().ok_or_else(bad)?;
-                    let names = c
-                        .get("networks")
-                        .and_then(toml::Value::as_array)
-                        .ok_or_else(bad)?;
+                    let names = |key: &str| -> Result<Option<Vec<String>>, String> {
+                        match c.get(key) {
+                            None => Ok(None),
+                            Some(v) => v
+                                .as_array()
+                                .ok_or_else(bad)?
+                                .iter()
+                                .map(|n| n.as_str().map(str::to_string).ok_or_else(bad))
+                                .collect::<Result<Vec<_>, _>>()
+                                .map(Some),
+                        }
+                    };
                     let on = c.get("on").and_then(toml::Value::as_table);
-                    let mut networks = BTreeMap::new();
-                    for n in names {
-                        let n = n.as_str().ok_or_else(bad)?;
-                        let clock = match on.and_then(|o| o.get(n)) {
-                            None => None,
-                            Some(v) => Some(v.clone().try_into().map_err(|e| {
-                                format!(
-                                    "{}: `{at}.clocks.on.{n}` is not a clock: {e}",
-                                    origin.display()
-                                )
-                            })?),
-                        };
-                        networks.insert(n.to_string(), clock);
+                    let networks = match names("networks")? {
+                        None => None,
+                        Some(list) => {
+                            let mut networks = BTreeMap::new();
+                            for n in list {
+                                let clock = match on.and_then(|o| o.get(&n)) {
+                                    None => None,
+                                    Some(v) => Some(v.clone().try_into().map_err(|e| {
+                                        format!(
+                                            "{}: `{at}.clocks.on.{n}` is not a clock: {e}",
+                                            origin.display()
+                                        )
+                                    })?),
+                                };
+                                networks.insert(n, clock);
+                            }
+                            Some(networks)
+                        }
+                    };
+                    crate::clock_offset::ClockFacts {
+                        networks,
+                        alongside: names("alongside")?,
                     }
-                    Some(networks)
                 }
             };
             Ok(ImageFacts {
@@ -247,7 +280,7 @@ mod tests {
         ImageFacts {
             arrival_waits_a_pass: v,
             timing: None,
-            clocks: None,
+            clocks: crate::clock_offset::ClockFacts::default(),
         }
     }
 
@@ -297,20 +330,23 @@ mod tests {
                     .unwrap(),
                 ),
                 // A network with a bound, one whose clock nobody states, and
-                // an odd name.
-                clocks: Some(
-                    [
-                        (
-                            "ctrl".to_string(),
-                            Some(crate::clock_offset::ClockSync {
-                                sync: crate::clock_offset::ClockMethod::Gptp,
-                                offset_bound_us: Some(2),
-                            }),
-                        ),
-                        ("lab net".to_string(), None),
-                    ]
-                    .into(),
-                ),
+                // an odd name; an image alongside.
+                clocks: crate::clock_offset::ClockFacts {
+                    networks: Some(
+                        [
+                            (
+                                "ctrl".to_string(),
+                                Some(crate::clock_offset::ClockSync {
+                                    sync: crate::clock_offset::ClockMethod::Gptp,
+                                    offset_bound_us: Some(2),
+                                }),
+                            ),
+                            ("lab net".to_string(), None),
+                        ]
+                        .into(),
+                    ),
+                    alongside: Some(vec!["zephyr".into()]),
+                },
             },
         );
         f.images.insert(
@@ -318,8 +354,12 @@ mod tests {
             ImageFacts {
                 arrival_waits_a_pass: Some(true),
                 timing: Some(toml::from_str("board = \"b\"\nsource = \"stated\"\n").unwrap()),
-                // On no network: stated, and not the same as unknown.
-                clocks: Some(BTreeMap::new()),
+                // On no network and alone: stated, and not the same as
+                // unknown.
+                clocks: crate::clock_offset::ClockFacts {
+                    networks: Some(BTreeMap::new()),
+                    alongside: Some(vec![]),
+                },
             },
         );
         let text = f.render();
