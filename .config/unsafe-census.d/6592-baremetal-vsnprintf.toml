@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-baremetal-common"
+kind = "block"
+from = 24
+delta = 4
+reason = "#6592: the bare-metal vsnprintf stub formats its arguments, reading them from the AAPCS va_list area (raw slot reads) and building the output slice from the C buffer."
