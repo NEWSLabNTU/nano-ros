@@ -727,12 +727,20 @@ queued until a pass takes it. A pass credits what it took at its end (#6586). So
 - **ε, the clock offset (a `max-age-runtime` row only):** a lateness detector also judges each taken sample's
   age as the image's epoch clock minus the sample's `header.stamp`, so it reads the stamp of a clock that may not
   be its own (#6308). If the stamping clock is behind the monitor's by up to ε, a sample is judged late up to ε
-  after it is. ε is zero only when the stamp is provably the image's own epoch clock: every node upstream of the
-  topic runs in the image (ROS nodes conventionally forward their input's stamp, so a topic received from outside
-  anywhere upstream may carry an outside stamp) and none runs on simulated time. Otherwise it is the largest
-  offset bound among the image's networks (`[network.<n>.clock] sync`, `offset_bound_us` in the board network
-  file), and a gap while any of them states none. Two images on the same board type are never one clock: an
-  image names a board type, not an instance. A clock ahead of the monitor's makes it judge early instead: a
+  after it is. ε is zero only when the stamp is provably the image's own epoch clock:
+  - every node upstream of the topic is a node of the image's model, on its real-time clock (`use_sim_time` as
+    resolved, parameter files included). ROS nodes conventionally forward their input's stamp, so a topic received
+    from outside anywhere upstream may carry an outside stamp;
+  - and no other image of the bringup may run alongside this one. The model is one image's launch, so a sibling
+    running at the same time could publish any of its topics. Only images declared in one `[image_alternatives]`
+    group never run together.
+
+  Two images on the same board type are never one clock: an image names a board type, not an instance. Otherwise ε
+  is the largest offset bound among the image's networks (`[network.<n>.clock] sync`, `offset_bound_us` in the
+  board network file), and a gap while any of them states none. A network's bound is defined to bound the offset
+  between any clock on it and any clock whose stamps can reach it, through a gateway or not. That makes the
+  largest one sound for a stamp arriving over any of them. Without that definition, a stamp from beyond a gateway
+  would differ by up to the sum of both networks' bounds, so whoever states the bound states it for the reach. A clock ahead of the monitor's makes it judge early instead: a
   false trip, which costs availability, not the FTTI, so ε is charged once, here.
 
 `silence-runtime` and `min-rate-runtime` judge local take times and publication counts, never a stamp, so ε does

@@ -745,13 +745,17 @@ pub fn run(args: Args) -> Result<()> {
                 ),
                 timing,
                 // #6308 -- the image's networks and their clock facts.
-                bringup.manifest_path.parent().and_then(|dir| {
-                    crate::orchestration::image_facts::image_clocks(
-                        &bringup.system,
-                        dir,
-                        target.as_deref(),
-                    )
-                }),
+                bringup
+                    .manifest_path
+                    .parent()
+                    .map(|dir| {
+                        crate::orchestration::image_facts::image_clocks(
+                            &bringup.system,
+                            dir,
+                            target.as_deref(),
+                        )
+                    })
+                    .unwrap_or_default(),
             );
             let (derived, warnings) = crate::orchestration::model_ingest::derive_execution_in_plan(
                 &mut owned.system,

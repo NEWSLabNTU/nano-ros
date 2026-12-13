@@ -381,7 +381,9 @@ fn a_lateness_detector_carries_the_clock_offset_of_its_stamps() {
     };
     let crossing = |bound| StampCrossing {
         topic: "/g".into(),
-        foreign: vec!["/raw (from outside the image)".into()],
+        foreign: vec![crate::clock_offset::Foreign::Outside {
+            topic: "/raw".into(),
+        }],
         bound,
     };
 
