@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>chain1_head_pkg</name>
+  <version>0.1.0</version>
+  <description>The head of chain1: a 20 Hz timer publishing /chain1/mid.</description>
+  <maintainer email="dev@example.com">dev</maintainer>
+  <license>Apache-2.0</license>
+  <depend>std_msgs</depend>
+  <export>
+    <build_type>nros_cargo</build_type>
+  </export>
+</package>

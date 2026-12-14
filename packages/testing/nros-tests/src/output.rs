@@ -2863,3 +2863,8 @@ pub const ZENOH_OVERRIDE_MODE_OVER_SESSION_MODE: &str = " overrides NROS_SESSION
 /// #6499 -- the FVP board-import fixture's line once `main` runs
 /// (`fixtures/board_import_fvp/src/main.c`).
 pub const BOARD_IMPORT_SMOKE_OK: &str = "nros: smoke ok";
+
+/// GitHub #6656 -- the chain-merges image (RFC-0154 D9) logs this when its
+/// first node, `pair_source`, registers; `chain_merges_e2e` waits for it
+/// before counting.
+pub const CHAIN_MERGES_BOOT_MARKER: &str = "chain-merges: pair_source registered";

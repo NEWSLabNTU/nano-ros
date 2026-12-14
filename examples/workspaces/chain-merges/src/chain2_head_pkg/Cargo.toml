@@ -1,0 +1,20 @@
+[package]
+name = "chain2_head_pkg"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Node pkg (RFC-0154 D9 example). The head of chain2: a 25 Hz timer publishing /chain2/mid."
+
+[lib]
+path = "src/lib.rs"
+
+[package.metadata.nros.node]
+class = "chain2_head_pkg::Chain2Head"
+name = "chain2_head"
+
+[dependencies]
+nros = { version = "*", default-features = false, features = [
+    "alloc",
+    "rmw-cffi", "macros"] }
+std_msgs = { path = "../../generated/std_msgs", default-features = false }  # nros-managed
+log = { version = "0.4", default-features = false }

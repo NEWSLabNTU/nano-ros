@@ -1,0 +1,20 @@
+[package]
+name = "pair_src_pkg"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Node pkg (RFC-0154 D9 example). Two 10 Hz sources, /pair/a and /pair/b, on one clock: the same-rate pair the fusion nodes match."
+
+[lib]
+path = "src/lib.rs"
+
+[package.metadata.nros.node]
+class = "pair_src_pkg::PairSource"
+name = "pair_source"
+
+[dependencies]
+nros = { version = "*", default-features = false, features = [
+    "alloc",
+    "rmw-cffi", "macros"] }
+std_msgs = { path = "../../generated/std_msgs", default-features = false }  # nros-managed
+log = { version = "0.4", default-features = false }

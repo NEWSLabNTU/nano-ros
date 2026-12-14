@@ -1,0 +1,20 @@
+[package]
+name = "sample_src_pkg"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Node pkg (RFC-0154 D9 example). A 50 Hz source (/sample/fast) and a 5 Hz one (/sample/slow): the multi-rate inputs the sampling node reads."
+
+[lib]
+path = "src/lib.rs"
+
+[package.metadata.nros.node]
+class = "sample_src_pkg::SampleSource"
+name = "sample_source"
+
+[dependencies]
+nros = { version = "*", default-features = false, features = [
+    "alloc",
+    "rmw-cffi", "macros"] }
+std_msgs = { path = "../../generated/std_msgs", default-features = false }  # nros-managed
+log = { version = "0.4", default-features = false }

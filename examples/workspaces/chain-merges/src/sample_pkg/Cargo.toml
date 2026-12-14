@@ -1,0 +1,20 @@
+[package]
+name = "sample_pkg"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Node pkg (RFC-0154 D9 example). A 20 Hz timer that samples /sample/fast and /sample/slow, the latest of each."
+
+[lib]
+path = "src/lib.rs"
+
+[package.metadata.nros.node]
+class = "sample_pkg::Sample"
+name = "sample"
+
+[dependencies]
+nros = { version = "*", default-features = false, features = [
+    "alloc",
+    "rmw-cffi", "macros"] }
+std_msgs = { path = "../../generated/std_msgs", default-features = false }  # nros-managed
+log = { version = "0.4", default-features = false }

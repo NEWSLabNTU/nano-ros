@@ -1,0 +1,97 @@
+[system]
+name = "merges"
+rmw = "zenoh"
+domain_id = 0
+
+# RFC-0154 D9: an example with real merges. The merge cases and the two
+# unrelated chains are stated in launch/system.contract.yaml; this file binds
+# the chains' callback groups to two tasks on ONE core, with no reservation,
+# so the chains are coupled through the core (D6). reserved_bringup is the
+# same image with a budget per period on each task.
+#
+# The merge nodes share one task, `merges`, with no reservation: a node with
+# no callback group would register on every task.
+[[component]]
+pkg = "pair_src_pkg"
+class = "pair_src_pkg::PairSource"
+name = "pair_source"
+group_tasks = { merges = "merges" }
+
+[[component]]
+pkg = "sample_src_pkg"
+class = "sample_src_pkg::SampleSource"
+name = "sample_source"
+group_tasks = { merges = "merges" }
+
+[[component]]
+pkg = "pair_pkg"
+class = "pair_pkg::Pair"
+name = "pair"
+group_tasks = { merges = "merges" }
+
+[[component]]
+pkg = "pair_tight_pkg"
+class = "pair_tight_pkg::PairTight"
+name = "pair_tight"
+group_tasks = { merges = "merges" }
+
+[[component]]
+pkg = "sample_pkg"
+class = "sample_pkg::Sample"
+name = "sample"
+group_tasks = { merges = "merges" }
+
+[[component]]
+pkg = "event_pkg"
+class = "event_pkg::Event"
+name = "event"
+group_tasks = { merges = "merges" }
+
+[[component]]
+pkg = "chain1_head_pkg"
+class = "chain1_head_pkg::Chain1Head"
+name = "chain1_head"
+group_tasks = { chain1 = "chain1" }
+
+[[component]]
+pkg = "chain1_tail_pkg"
+class = "chain1_tail_pkg::Chain1Tail"
+name = "chain1_tail"
+group_tasks = { chain1 = "chain1" }
+
+[[component]]
+pkg = "chain2_head_pkg"
+class = "chain2_head_pkg::Chain2Head"
+name = "chain2_head"
+group_tasks = { chain2 = "chain2" }
+
+[[component]]
+pkg = "chain2_tail_pkg"
+class = "chain2_tail_pkg::Chain2Tail"
+name = "chain2_tail"
+group_tasks = { chain2 = "chain2" }
+
+# The two chains' tasks, both on core 0. chain2 (25 Hz) is the more urgent
+# one, rate-monotonically. POSIX priorities are advisory on the host.
+[tasks.merges]
+class = "real_time"
+[tasks.merges.posix]
+priority = 10
+
+[tasks.chain1]
+class = "real_time"
+[tasks.chain1.posix]
+priority = 20
+core = 0
+
+[tasks.chain2]
+class = "real_time"
+[tasks.chain2.posix]
+priority = 30
+core = 0
+
+[image_defaults]
+rmw = "zenoh"
+
+[image.linux]
+board = "linux"

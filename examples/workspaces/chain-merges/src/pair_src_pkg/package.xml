@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>pair_src_pkg</name>
+  <version>0.1.0</version>
+  <description>Two 10 Hz sources, /pair/a and /pair/b, on one clock: the same-rate pair the fusion nodes match.</description>
+  <maintainer email="dev@example.com">dev</maintainer>
+  <license>Apache-2.0</license>
+  <depend>std_msgs</depend>
+  <export>
+    <build_type>nros_cargo</build_type>
+  </export>
+</package>

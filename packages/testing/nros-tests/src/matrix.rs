@@ -526,6 +526,11 @@ pub enum Workload {
     /// entity's state change, through four vtable slots the profile lanes never
     /// touch. They fail for entirely different reasons.
     QosEvents,
+    /// RFC-0154 D9 (GitHub #6656) — the chain-merges example: same-rate and
+    /// multi-rate merges, an external event source, and two unrelated chains
+    /// on one core, then inside reservations. One workspace, two bringups;
+    /// the cell's evidence is every merged output and both chains delivering.
+    ChainMerges,
     /// phase-482 W3 — a ported ROS 2 program RUNS: an upstream C++ source,
     /// vendored unmodified (`int main(int argc, char** argv)` included), built
     /// against nano-ros with only the build glue changed, publishes.
@@ -662,6 +667,10 @@ impl Workload {
             // #6499. No peer and no socket the test dials; 42 is free in every
             // band.
             Workload::BoardImport => 42,
+            // GitHub #6656. The image dials a router the test starts on an
+            // ephemeral port, so no allocated port is read; 84 is free in
+            // every band (81..=87, see above).
+            Workload::ChainMerges => 84,
             Workload::Graph => 95,
             Workload::AdvertisedState => 96,
             // Needs no port of its own: the fixture's peer is reached over the
@@ -1026,6 +1035,8 @@ pub enum Consumer {
     LinuxExampleExecutorBoundNode,
     /// `tests/linux_example_custom_link_e2e.rs` — issue 2452.
     LinuxExampleCustomLink,
+    /// `tests/chain_merges_e2e.rs` — RFC-0154 D9's example (GitHub #6656).
+    ChainMerges,
     PortTemplates,
     ZephyrCortexM,
     /// `tests/freertos_lifecycle_e2e.rs` -- a managed node on FreeRTOS QEMU is
@@ -1112,6 +1123,7 @@ impl Consumer {
         Consumer::LinuxExampleReqresp,
         Consumer::LinuxExampleExecutorBoundNode,
         Consumer::LinuxExampleCustomLink,
+        Consumer::ChainMerges,
         Consumer::PortTemplates,
         Consumer::ZephyrCortexM,
         Consumer::FreertosLifecycle,
@@ -1162,6 +1174,7 @@ impl Consumer {
             Consumer::LinuxExampleReqresp => "linux_example_reqresp_e2e",
             Consumer::LinuxExampleExecutorBoundNode => "linux_example_executor_bound_node_e2e",
             Consumer::LinuxExampleCustomLink => "linux_example_custom_link_e2e",
+            Consumer::ChainMerges => "chain_merges_e2e",
             Consumer::PortTemplates => "port_templates_e2e",
             Consumer::ZephyrCortexM => "zephyr_cortex_m_qemu",
             Consumer::FreertosLifecycle => "freertos_lifecycle_e2e",
@@ -1810,6 +1823,7 @@ pub fn consumer_of(cell: &Cell) -> Option<Consumer> {
         (P::Linux, _, _, W::Service | W::Action, K::Example) => Some(LinuxExampleReqresp),
         (P::Linux, _, _, W::ExecutorBoundNode, K::Example) => Some(LinuxExampleExecutorBoundNode),
         (P::Linux, _, _, W::CustomLink, K::Example) => Some(LinuxExampleCustomLink),
+        (P::Linux, L::Rust, R::Zenoh, W::ChainMerges, K::Workspace) => Some(ChainMerges),
         (_, _, _, W::Port | W::PortSmoke | W::PortMonitor | W::PortWorkspace, K::Example) => {
             Some(PortTemplates)
         }

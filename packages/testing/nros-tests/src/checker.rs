@@ -80,6 +80,10 @@ pub fn delivery_marker(workload: Workload) -> &'static str {
         // callback counts once the session has closed, and exits 0 only when
         // every callback fired.
         Workload::CustomLink => output::CUSTOM_LINK_COUNTS_HEADER,
+        // GitHub #6656. Not delivery from one peer: the consumer counts every
+        // merged output and both chains with its own sinks. The marker is the
+        // image's boot line, logged when its first node registers.
+        Workload::ChainMerges => output::CHAIN_MERGES_BOOT_MARKER,
         // No peer either (issue 1795): the carrier image's own publish line is
         // the evidence that the road linked, booted and drove the component.
         Workload::TypedCarrier => output::TYPED_CARRIER_SENT_PREFIX,

@@ -238,6 +238,9 @@ static NATIVE_WORKSPACE_RUST_ACTION_CLIENT_ENTRY_BINARY: OnceCell<PathBuf> = Onc
 static NATIVE_WORKSPACE_RUST_REALTIME_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 /// Issue 1733 — the derived-sched-task sibling of the realtime entry above.
 static NATIVE_WORKSPACE_RUST_REALTIME_DERIVED_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static NATIVE_WORKSPACE_RUST_CHAIN_MERGES_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static NATIVE_WORKSPACE_RUST_CHAIN_MERGES_RESERVED_ENTRY_BINARY: OnceCell<PathBuf> =
+    OnceCell::new();
 
 /// phase-263 A3 (Track D) — cached path to the managed (lifecycle) workspace Entry.
 static NATIVE_WORKSPACE_RUST_LIFECYCLE_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
@@ -3424,6 +3427,35 @@ pub fn build_native_workspace_rust_realtime_derived_entry() -> TestResult<&'stat
                 "workspace-rust-native-realtime-derived",
                 "realtime-rust",
                 "linux_derived_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+/// RFC-0154 D9 (GitHub #6656) -- the chain-merges workspace's
+/// `merges_bringup`, `[image.linux]`: every merge case and two unrelated
+/// chains on one core.
+pub fn build_native_workspace_rust_chain_merges_entry() -> TestResult<&'static Path> {
+    NATIVE_WORKSPACE_RUST_CHAIN_MERGES_ENTRY_BINARY
+        .get_or_try_init(|| {
+            build_workspace_rust_entry(
+                "workspace-rust-native-chain-merges",
+                "chain-merges",
+                "linux_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+/// RFC-0154 D6 (GitHub #6656) -- the same nodes from `reserved_bringup`,
+/// `[image.linux_reserved]`, each chain inside a reservation.
+pub fn build_native_workspace_rust_chain_merges_reserved_entry() -> TestResult<&'static Path> {
+    NATIVE_WORKSPACE_RUST_CHAIN_MERGES_RESERVED_ENTRY_BINARY
+        .get_or_try_init(|| {
+            build_workspace_rust_entry(
+                "workspace-rust-native-chain-merges-reserved",
+                "chain-merges",
+                "linux_reserved_entry",
             )
         })
         .map(|p| p.as_path())

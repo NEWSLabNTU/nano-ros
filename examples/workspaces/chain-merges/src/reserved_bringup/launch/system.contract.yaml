@@ -1,0 +1,224 @@
+# Node interface contract for system.launch.xml (RFC-0154 D9).
+#
+# Every case RFC-0154 asks an example of, in one image:
+#
+# - fusion pair: two 10 Hz sources matched by `pair` with an approximate
+#   window AT M4's bound (T/2 = 50 ms with no stated jitter) and by
+#   `pair_tight` BELOW it (20 ms), rules M3 and M4;
+# - multi-rate sample: a 20 Hz timer in `sample` reading a 50 Hz and a 5 Hz
+#   input, both `sampled: true`, rules M1 and M2;
+# - external event: `/event/in` comes from outside with a stated rate floor
+#   and ceiling, `/event/in_unbounded` with only the ceiling, so its chain
+#   names the missing `min_rate` (the D4 table and the missing-fact report);
+# - two unrelated chains on one core (chain1, chain2), which reserved_bringup
+#   puts inside reservations (D6). Reservations are system.toml facts on the
+#   tasks, never contract keys.
+#
+# Rates match the code's timers. `nodes:` keys are LOCAL endpoint names.
+
+version: 1
+
+nodes:
+  pair_source:
+    paths:
+      on_a:
+        trigger: { timer: { rate: 10Hz } }
+        output: [a]
+      on_b:
+        trigger: { timer: { rate: 10Hz } }
+        output: [b]
+    pub:
+      a: {}
+      b: {}
+
+  sample_source:
+    paths:
+      on_fast:
+        trigger: { timer: { rate: 50Hz } }
+        output: [fast]
+      on_slow:
+        trigger: { timer: { rate: 5Hz } }
+        output: [slow]
+    pub:
+      fast: {}
+      slow: {}
+
+  pair:
+    paths:
+      on_pair:
+        trigger: { input: [a, b] }
+        sync: { policy: approximate, max_interval: 50ms }
+        output: [fused]
+    sub:
+      a: {}
+      b: {}
+    pub:
+      fused: {}
+
+  pair_tight:
+    paths:
+      on_pair:
+        trigger: { input: [a, b] }
+        sync: { policy: approximate, max_interval: 20ms }
+        output: [fused]
+    sub:
+      a: {}
+      b: {}
+    pub:
+      fused: {}
+
+  sample:
+    paths:
+      on_tick:
+        trigger: { timer: { rate: 20Hz } }
+        output: [fused]
+    sub:
+      fast: { sampled: true, qos: { history: keep_last, depth: 1 } }
+      slow: { sampled: true, qos: { history: keep_last, depth: 1 } }
+    pub:
+      fused: {}
+
+  event:
+    paths:
+      on_event:
+        trigger: { input: [in] }
+        output: [out]
+      on_event_unbounded:
+        trigger: { input: [in_unbounded] }
+        output: [out_unbounded]
+    sub:
+      # The external source's rate, stated where the image receives it: at
+      # least 2 Hz, and never two samples closer than 100 ms (at most 10 Hz).
+      in: { min_rate: 2Hz, arrival_curve: { min_interarrival: 100ms } }
+      # The same source with no floor: the chain's bound needs `min_rate`.
+      in_unbounded: { arrival_curve: { min_interarrival: 100ms } }
+    pub:
+      out: {}
+      out_unbounded: {}
+
+  chain1_head:
+    paths:
+      on_head:
+        trigger: { timer: { rate: 20Hz } }
+        output: [mid]
+    pub:
+      mid: {}
+
+  chain1_tail:
+    paths:
+      on_tail:
+        trigger: { input: [mid] }
+        output: [out]
+    sub:
+      mid: {}
+    pub:
+      out: {}
+
+  chain2_head:
+    paths:
+      on_head:
+        trigger: { timer: { rate: 25Hz } }
+        output: [mid]
+    pub:
+      mid: {}
+
+  chain2_tail:
+    paths:
+      on_tail:
+        trigger: { input: [mid] }
+        output: [out]
+    sub:
+      mid: {}
+    pub:
+      out: {}
+
+topics:
+  /pair/a:
+    type: std_msgs/msg/Int32
+    pub: [pair_source/a]
+    sub: [pair/a, pair_tight/a]
+  /pair/b:
+    type: std_msgs/msg/Int32
+    pub: [pair_source/b]
+    sub: [pair/b, pair_tight/b]
+  /pair/fused:
+    type: std_msgs/msg/Int32
+    external: sub
+    pub: [pair/fused]
+  /pair/fused_tight:
+    type: std_msgs/msg/Int32
+    external: sub
+    pub: [pair_tight/fused]
+  /sample/fast:
+    type: std_msgs/msg/Int32
+    pub: [sample_source/fast]
+    sub: [sample/fast]
+  /sample/slow:
+    type: std_msgs/msg/Int32
+    pub: [sample_source/slow]
+    sub: [sample/slow]
+  /sample/fused:
+    type: std_msgs/msg/Int32
+    external: sub
+    pub: [sample/fused]
+  # Published outside the image; its rate is stated on event's `in`.
+  /event/in:
+    type: std_msgs/msg/Int32
+    external: pub
+    sub: [event/in]
+  /event/in_unbounded:
+    type: std_msgs/msg/Int32
+    external: pub
+    sub: [event/in_unbounded]
+  /event/out:
+    type: std_msgs/msg/Int32
+    external: sub
+    pub: [event/out]
+  /event/out_unbounded:
+    type: std_msgs/msg/Int32
+    external: sub
+    pub: [event/out_unbounded]
+  /chain1/mid:
+    type: std_msgs/msg/Int32
+    pub: [chain1_head/mid]
+    sub: [chain1_tail/mid]
+  /chain2/mid:
+    type: std_msgs/msg/Int32
+    pub: [chain2_head/mid]
+    sub: [chain2_tail/mid]
+  /chain1/out:
+    type: std_msgs/msg/Int32
+    external: sub
+    pub: [chain1_tail/out]
+  /chain2/out:
+    type: std_msgs/msg/Int32
+    external: sub
+    pub: [chain2_tail/out]
+
+# The end-to-end chains RFC-0154 bounds. Each names its two ends; the route
+# between them is derived from the paths above.
+event_chains:
+  pair.fused:
+    trigger: { input: [/pair/a] }
+    output: [/pair/fused]
+  pair.fused_tight:
+    trigger: { input: [/pair/a] }
+    output: [/pair/fused_tight]
+  sample.fast:
+    trigger: { input: [/sample/fast] }
+    output: [/sample/fused]
+  sample.slow:
+    trigger: { input: [/sample/slow] }
+    output: [/sample/fused]
+  event.bounded:
+    trigger: { input: [/event/in] }
+    output: [/event/out]
+  event.unbounded:
+    trigger: { input: [/event/in_unbounded] }
+    output: [/event/out_unbounded]
+  chain1:
+    trigger: { input: [/chain1/mid] }
+    output: [/chain1/out]
+  chain2:
+    trigger: { input: [/chain2/mid] }
+    output: [/chain2/out]
