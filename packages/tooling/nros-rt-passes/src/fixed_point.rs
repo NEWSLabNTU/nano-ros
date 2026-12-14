@@ -1,0 +1,735 @@
+//! The arrivals and response times of an image, to their joint fixed point.
+//!
+//! A subscription released by another path's output is released with that
+//! path's release jitter plus its response time, and every response time
+//! depends on the releases of everything that interferes with it. So the
+//! response times need the arrivals and the arrivals need the response times.
+//! This pass iterates the two to their least fixed point, inside one pass, so
+//! the pass manager never needs a cycle:
+//!
+//! 1. start every input at the arrival model the timing level states for it
+//!    (its publishers' own releases);
+//! 2. give each subscription callback its input's arrivals, and each path its
+//!    release from its inputs, and run the response-time analysis;
+//! 3. move every input to its publishers' releases plus their response
+//!    times, `J + R⁺ − R⁻` (`R⁻` is 0 until a best-case analysis exists,
+//!    which only widens the jitter);
+//! 4. repeat until nothing changes.
+//!
+//! Every step is monotone non-decreasing in the jitters, and a release that
+//! has no bound is the top of the order, so the iteration settles. A response
+//! time that grows without bound ends as an unbounded verdict, which makes
+//! the releases it feeds unbounded too. A round cap stops a loop that would
+//! take longer than that, and reports it.
+//!
+//! The units are the timing level's: a merge is a node PATH, released by its
+//! triggering inputs (or its own timer); each triggering input is a
+//! subscription CALLBACK that carries the path, and is released once per
+//! message of its topic (M6). A path's response time is the longest of the
+//! callbacks that run it. An image whose timing level states no merge runs
+//! one round, which is the plain response-time analysis.
+
+// RFC-0154 D7 and RFC-0151 "Fixed points are passes too" (#6649); the seam
+// with C1 is #6648 comment 7693790227, as amended in #6698.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use nros_orchestration_ir::{
+    callback_record::{CallbackRecord, ReleaseKind},
+    evidence::Evidence,
+    rta::{self, CoreVerdicts, Outcome, Verdict},
+};
+use nros_rt_ir::{
+    Ir,
+    merge::{
+        Absent, Buffer, CallbackMerge, CallbackRef, EventModel, Fact, InputKind, MergeRule,
+        Premised, Released, SyncPolicy, release_model,
+    },
+};
+
+/// Most rounds before the iteration is called unsettled.
+pub const MAX_ROUNDS: usize = 64;
+
+/// One round of the iteration: every merging path's release, in timing
+/// level order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Round {
+    /// Each merging path and its release in this round.
+    pub releases: Vec<(CallbackRef, Released)>,
+}
+
+/// The pass's result.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FixedPoint {
+    /// Every round, the first one included.
+    pub rounds: Vec<Round>,
+    /// The response-time verdicts of the last round, one per core.
+    pub verdicts: Vec<CoreVerdicts>,
+    /// Whether the iteration settled within [`MAX_ROUNDS`].
+    pub settled: bool,
+}
+
+impl FixedPoint {
+    /// The release of the path `path` in the last round.
+    #[must_use]
+    pub fn release_of(&self, path: &CallbackRef) -> Option<&Released> {
+        self.rounds
+            .last()?
+            .releases
+            .iter()
+            .find(|(c, _)| c == path)
+            .map(|(_, r)| r)
+    }
+}
+
+/// A path's key, `"<node FQN>/<path>"`, as M1's carries relation spells it.
+pub(crate) fn key(path: &CallbackRef) -> String {
+    format!("{}/{}", path.node, path.callback)
+}
+
+/// Each triggering subscription callback's arrival streams, or why it has
+/// none.
+type Arrivals = BTreeMap<String, Result<Vec<EventModel>, Vec<Absent>>>;
+
+/// The image's facts this pass reads, indexed once.
+struct Facts<'a> {
+    ir: &'a Ir,
+    /// Path key to the callbacks that carry it.
+    carriers: BTreeMap<String, Vec<String>>,
+    /// Callback id to its record.
+    records: BTreeMap<&'a str, &'a CallbackRecord>,
+}
+
+impl<'a> Facts<'a> {
+    fn new(ir: &'a Ir) -> Self {
+        let mut carriers: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (callback, path) in &ir.tir.m1.carries {
+            carriers
+                .entry(path.clone())
+                .or_default()
+                .push(callback.clone());
+        }
+        let records = ir
+            .tir
+            .callback_records
+            .iter()
+            .map(|r| (r.callback.as_str(), r))
+            .collect();
+        Self {
+            ir,
+            carriers,
+            records,
+        }
+    }
+
+    /// The callbacks that run `path`: those that carry it, else the record of
+    /// that id (a timer path is its own callback).
+    fn runners(&self, path: &CallbackRef) -> Vec<String> {
+        let k = key(path);
+        match self.carriers.get(&k) {
+            Some(c) if !c.is_empty() => c.clone(),
+            _ => self
+                .records
+                .contains_key(k.as_str())
+                .then_some(k)
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    /// The release of a path that is not a merge, from its runner's record:
+    /// a timer's period and jitter, or a sporadic release at its stated
+    /// minimum distance. `None` when no record states one.
+    fn base_release(&self, path: &CallbackRef) -> Option<EventModel> {
+        let k = key(path);
+        let r = self
+            .runners(path)
+            .iter()
+            .find_map(|c| self.records.get(c.as_str()).copied())?;
+        let t = r.period_us?;
+        let ev = Evidence::Declared;
+        Some(match r.release {
+            ReleaseKind::Periodic => EventModel::periodic(
+                k,
+                Premised::new(t, ev),
+                Premised::new(r.jitter_us.unwrap_or(0), ev),
+            ),
+            _ => EventModel::sporadic(
+                k.as_str(),
+                Fact::Known(Premised::new(t, ev)),
+                Fact::Absent(Absent::on(k.as_str(), "min_rate", "its longest gap")),
+            ),
+        })
+    }
+}
+
+/// A bounded response time, with the evidence of the execution times it rests
+/// on; `None` when the verdict gives no bound, or misses its deadline (then
+/// nothing downstream is bounded either, RFC-0154 D7 step 4).
+fn bounded_response(v: &Verdict) -> Option<Premised> {
+    match v.outcome {
+        Outcome::Meets { r_us } | Outcome::MeetsWeaklyHard { r_us, .. } => {
+            Some(Premised::new(r_us, v.evidence))
+        }
+        Outcome::Misses { .. } | Outcome::Unanalysable { .. } => None,
+    }
+}
+
+/// The response time of `path`: the longest of the callbacks that run it.
+/// `None` when any of them has no bound, or none has a verdict.
+fn path_response(f: &Facts<'_>, cores: &[CoreVerdicts], path: &CallbackRef) -> Option<Premised> {
+    let mut worst: Option<Premised> = None;
+    for c in f.runners(path) {
+        let v = cores
+            .iter()
+            .flat_map(|core| &core.verdicts)
+            .find(|v| v.callback == c)?;
+        let r = bounded_response(v)?;
+        let evidence = worst.map_or(r.evidence, |w| {
+            Evidence::weakest([w.evidence, r.evidence]).unwrap_or(Evidence::Declared)
+        });
+        let us = worst.map_or(r.us, |w| w.us.max(r.us));
+        worst = Some(Premised::new(us, evidence));
+    }
+    worst
+}
+
+/// `model` behind a path whose response time is `r`: its jitter grows by `r`
+/// (`R⁻` is 0), so a periodic model keeps its period, and a sporadic one's
+/// minimum distance shrinks and its longest gap grows by `r`.
+fn behind(model: &EventModel, source: &str, r: Premised) -> EventModel {
+    let weak = |e: Evidence| Evidence::weakest([e, r.evidence]).unwrap_or(Evidence::Declared);
+    let add = |p: Premised| Premised::new(p.us.saturating_add(r.us), weak(p.evidence));
+    match (model.period_us, model.jitter_us) {
+        (Some(t), Some(j)) => EventModel::periodic(source, t, add(j)),
+        _ => {
+            let d_min = match &model.d_min_us {
+                Fact::Known(p) => {
+                    Fact::Known(Premised::new(p.us.saturating_sub(r.us), weak(p.evidence)))
+                }
+                absent @ Fact::Absent(_) => absent.clone(),
+            };
+            let max_gap = match &model.max_gap_us {
+                Fact::Known(p) => Fact::Known(add(*p)),
+                absent @ Fact::Absent(_) => absent.clone(),
+            };
+            EventModel::sporadic(source, d_min, max_gap)
+        }
+    }
+}
+
+/// A missing fact, in the words of the report.
+pub(crate) fn describe(a: &Absent) -> String {
+    match &a.endpoint {
+        Some(e) => format!("`{}` on `{e}` would bound {}", a.field, a.bounds),
+        None => format!("{} would bound {}", a.field, a.bounds),
+    }
+}
+
+/// One triggering input this round: what its subscription callback is
+/// released by (one stream per publisher), the stamp and arrival models of
+/// the input as a whole, and its latency from stamp to arrival (`L⁺`; `L⁻` is
+/// 0), absent for a source outside the image.
+struct Input {
+    streams: Result<Vec<EventModel>, Vec<Absent>>,
+    stamps: Option<EventModel>,
+    arrivals: Option<EventModel>,
+    latency: Option<Premised>,
+}
+
+/// The sum of `models` as one model named `source`; the model itself when
+/// there is one.
+fn summed(models: &[EventModel], source: &str) -> Option<EventModel> {
+    let one = match models {
+        [] => return None,
+        [one] => one.clone(),
+        many => match release_model(&MergeRule::Sum, many) {
+            Released::Model { release, .. } => release,
+            Released::Missing { .. } => return None,
+        },
+    };
+    Some(EventModel {
+        source: source.to_string(),
+        ..one
+    })
+}
+
+/// The synchroniser's emission delay: from the arrival that completes a set
+/// to the path's release, as the merge's `sync:` states it
+/// ([`SyncPolicy::Approximate::emit_us`]). `None` when nobody states it, and
+/// then a synchronised release over several inputs is not bounded.
+// RFC-0154 M4 as ruled in #6672 comment 7702674879: 0 for a policy that emits
+// on completion, absent for message_filters' ApproximateTime.
+fn emit_delay(m: &CallbackMerge) -> Option<Premised> {
+    match m.rule {
+        MergeRule::SyncMin {
+            policy: SyncPolicy::Approximate { emit_us, .. },
+            ..
+        } => emit_us,
+        _ => None,
+    }
+}
+
+/// This round's triggering inputs of `m`. With `cores` `None` (round 0) every
+/// input is as the timing level states it.
+fn inputs_of(
+    f: &Facts<'_>,
+    m: &CallbackMerge,
+    prev: &BTreeMap<String, Released>,
+    cores: Option<&[CoreVerdicts]>,
+) -> Vec<Input> {
+    m.inputs
+        .iter()
+        .filter(|i| i.kind == InputKind::Triggering)
+        .map(|i| {
+            let Some(cores) = cores.filter(|_| !i.publishers.is_empty()) else {
+                // From outside the image, or round 0: the stated model, and
+                // no latency known from outside.
+                return Input {
+                    streams: Ok(vec![i.source.clone()]),
+                    stamps: Some(i.source.clone()),
+                    arrivals: Some(i.source.clone()),
+                    latency: (!i.publishers.is_empty())
+                        .then_some(Premised::new(0, Evidence::Declared)),
+                };
+            };
+            let mut stamps = Vec::new();
+            let mut arrivals = Vec::new();
+            let mut missing = Vec::new();
+            let mut latency: Option<Premised> = None;
+            for p in &i.publishers {
+                // A merging publisher releases as its own merge says; any
+                // other as its record states.
+                let release = match prev.get(&key(p)) {
+                    Some(Released::Model { release, .. }) => Some(release.clone()),
+                    Some(Released::Missing { .. }) => None,
+                    None => f.base_release(p),
+                };
+                let Some(release) = release else {
+                    missing.push(Absent::on(
+                        i.topic.clone(),
+                        &format!("a bounded release of its publisher `{}`", key(p)),
+                        &format!("the release of `{}`", i.callback),
+                    ));
+                    continue;
+                };
+                let Some(r) = path_response(f, cores, p) else {
+                    missing.push(Absent::on(
+                        i.topic.clone(),
+                        &format!("a response time of `{}` within its deadline", key(p)),
+                        &format!("the release jitter of `{}`", i.callback),
+                    ));
+                    continue;
+                };
+                if latency.is_none_or(|l| r.us > l.us) {
+                    latency = Some(r);
+                }
+                arrivals.push(behind(&release, &i.topic, r));
+                stamps.push(release);
+            }
+            if !missing.is_empty() {
+                return Input {
+                    streams: Err(missing),
+                    stamps: None,
+                    arrivals: None,
+                    latency: None,
+                };
+            }
+            Input {
+                stamps: summed(&stamps, &i.topic),
+                arrivals: summed(&arrivals, &i.topic),
+                streams: Ok(arrivals),
+                latency,
+            }
+        })
+        .collect()
+}
+
+/// `m`'s release from this round's inputs. A synchronised merge
+/// (`approximate`) matches on stamps, so its release is computed on the stamp
+/// models and then moved onto arrivals: the inputs' largest latency and the
+/// emission delay are added to its jitter, and its load is the arrivals.
+/// Every other merge is released on arrivals; a timer path by its timer.
+fn release_of(m: &CallbackMerge, inputs: &[Input]) -> Released {
+    if m.timer.is_some() {
+        return m.release();
+    }
+    let mut facts: Vec<Absent> = inputs
+        .iter()
+        .filter_map(|i| i.streams.as_ref().err())
+        .flatten()
+        .cloned()
+        .collect();
+    let (Some(arrivals), Some(stamps)) = (
+        inputs
+            .iter()
+            .map(|i| i.arrivals.clone())
+            .collect::<Option<Vec<_>>>(),
+        inputs
+            .iter()
+            .map(|i| i.stamps.clone())
+            .collect::<Option<Vec<_>>>(),
+    ) else {
+        return Released::Missing { facts };
+    };
+    let synchronised = inputs.len() > 1
+        && matches!(
+            m.rule,
+            MergeRule::SyncMin {
+                policy: SyncPolicy::Approximate { .. },
+                ..
+            }
+        );
+    if !synchronised {
+        return release_model(&m.rule, &arrivals);
+    }
+    let release = match release_model(&m.rule, &stamps) {
+        Released::Model { release, .. } => release,
+        missing @ Released::Missing { .. } => return missing,
+    };
+    let topics = m
+        .inputs
+        .iter()
+        .filter(|i| i.kind == InputKind::Triggering)
+        .map(|i| &i.topic);
+    let mut spread: Option<Premised> = None;
+    for (i, topic) in inputs.iter().zip(topics) {
+        match i.latency {
+            Some(l) if spread.is_none_or(|s| l.us > s.us) => spread = Some(l),
+            Some(_) => {}
+            None => facts.push(Absent::on(
+                topic.clone(),
+                "its latency from stamp to arrival",
+                &format!("the release jitter of `{}`", key(&m.callback)),
+            )),
+        }
+    }
+    let emit = emit_delay(m);
+    if emit.is_none() {
+        facts.push(Absent::of_merge(
+            "the synchroniser's emission delay",
+            format!("the release jitter of `{}`", key(&m.callback)),
+        ));
+    }
+    let (Some(spread), Some(emit), Some(t), Some(j), true) = (
+        spread,
+        emit,
+        release.period_us,
+        release.jitter_us,
+        facts.is_empty(),
+    ) else {
+        return Released::Missing { facts };
+    };
+    let us = j.us.saturating_add(spread.us).saturating_add(emit.us);
+    let evidence = Evidence::weakest([j.evidence, spread.evidence, emit.evidence])
+        .unwrap_or(Evidence::Declared);
+    Released::Model {
+        release: EventModel::periodic(release.source.clone(), t, Premised::new(us, evidence)),
+        load: arrivals,
+    }
+}
+
+/// One round: each merging path's release, and each triggering subscription
+/// callback's arrival streams. With `cores` `None` it is round 0.
+fn round(
+    f: &Facts<'_>,
+    prev: &BTreeMap<String, Released>,
+    cores: Option<&[CoreVerdicts]>,
+) -> (Vec<(CallbackRef, Released)>, Arrivals) {
+    let mut releases = Vec::new();
+    let mut arrivals = Arrivals::new();
+    for m in &f.ir.tir.merges {
+        let inputs = inputs_of(f, m, prev, cores);
+        for (i, input) in m
+            .inputs
+            .iter()
+            .filter(|i| i.kind == InputKind::Triggering)
+            .zip(&inputs)
+        {
+            // A callback that carries several paths takes one topic: its
+            // arrivals are the same from each.
+            arrivals
+                .entry(i.callback.clone())
+                .or_insert_with(|| input.streams.clone());
+        }
+        releases.push((m.callback.clone(), release_of(m, &inputs)));
+    }
+    (releases, arrivals)
+}
+
+/// The arrival streams a subscription callback is analysed with, each as a
+/// period and a jitter. `Err` names what is missing.
+fn periods(streams: &[EventModel]) -> Result<Vec<(u64, u64)>, String> {
+    streams
+        .iter()
+        .map(|m| match (m.period_us, m.jitter_us, &m.d_min_us) {
+            (Some(t), Some(j), _) if t.us > 0 => Ok((t.us, j.us)),
+            (None, _, Fact::Known(d)) if d.us > 0 => Ok((d.us, 0)),
+            (_, _, Fact::Absent(a)) => Err(describe(a)),
+            _ => Err(format!(
+                "`{}` may arrive twice at once: state its minimum inter-arrival time",
+                m.source
+            )),
+        })
+        .collect()
+}
+
+/// What separates a callback's id from the index of its extra stream, in the
+/// records the analysis runs on; never in a verdict this pass returns.
+const STREAM: &str = "\u{0}stream ";
+
+/// The records the response-time analysis runs on this round: each
+/// triggering subscription callback's record replaced by one record per
+/// arrival stream (one per publisher of its topic), or by an unanalysable
+/// one when its arrivals have no bound.
+fn records_for(base: &[CallbackRecord], arrivals: &Arrivals) -> Vec<CallbackRecord> {
+    let mut out = Vec::with_capacity(base.len());
+    for r in base {
+        let Some(a) = arrivals.get(&r.callback) else {
+            out.push(r.clone());
+            continue;
+        };
+        let unanalysable = |why: String| CallbackRecord {
+            release: ReleaseKind::Unanalysable,
+            reason: Some(format!("its arrivals have no bound: {why}")),
+            period_us: None,
+            jitter_us: None,
+            ..r.clone()
+        };
+        let streams = a
+            .as_ref()
+            .map_err(|m| m.iter().map(describe).collect::<Vec<_>>().join("; "))
+            .and_then(|s| periods(s));
+        match streams {
+            Err(why) => out.push(unanalysable(why)),
+            Ok(s) => out.extend(s.into_iter().enumerate().map(|(k, (t, j))| {
+                CallbackRecord {
+                    // Each stream after the first is its own task, so the
+                    // analysis charges it as interference on the others; the
+                    // verdicts are joined again under the callback's id.
+                    callback: if k == 0 {
+                        r.callback.clone()
+                    } else {
+                        format!("{}{STREAM}{k}", r.callback)
+                    },
+                    period_us: Some(t),
+                    jitter_us: Some(j),
+                    ..r.clone()
+                }
+            })),
+        }
+    }
+    out
+}
+
+/// How bad an outcome is, for picking a callback's verdict among its streams'.
+fn severity(o: &Outcome) -> (u8, u64) {
+    match o {
+        Outcome::Meets { r_us } => (0, *r_us),
+        Outcome::MeetsWeaklyHard { r_us, .. } => (1, *r_us),
+        Outcome::Misses { r_us, .. } => (2, r_us.unwrap_or(u64::MAX)),
+        Outcome::Unanalysable { .. } => (3, 0),
+    }
+}
+
+/// One verdict per callback: a callback analysed as several streams keeps the
+/// worst outcome and every gap and finding of any of them.
+fn one_per_callback(cores: Vec<CoreVerdicts>) -> Vec<CoreVerdicts> {
+    cores
+        .into_iter()
+        .map(|c| {
+            let mut out: Vec<Verdict> = Vec::with_capacity(c.verdicts.len());
+            for mut v in c.verdicts {
+                if let Some(at) = v.callback.find(STREAM) {
+                    v.callback.truncate(at);
+                }
+                match out.iter_mut().find(|o| o.callback == v.callback) {
+                    None => out.push(v),
+                    Some(o) => {
+                        let worse = severity(&v.outcome) > severity(&o.outcome);
+                        let mut gaps = std::mem::take(&mut o.gaps);
+                        let mut findings = std::mem::take(&mut o.findings);
+                        let mut runs = std::mem::take(&mut o.runs);
+                        gaps.extend(v.gaps.iter().cloned());
+                        findings.extend(v.findings.iter().cloned());
+                        runs.extend(v.runs.iter().cloned());
+                        let evidence = o.evidence.min(v.evidence);
+                        if worse {
+                            *o = v;
+                        }
+                        gaps.sort();
+                        gaps.dedup();
+                        findings.sort();
+                        findings.dedup();
+                        runs.sort();
+                        runs.dedup();
+                        o.gaps = gaps;
+                        o.findings = findings;
+                        o.runs = runs;
+                        o.evidence = evidence;
+                    }
+                }
+            }
+            CoreVerdicts {
+                core: c.core,
+                verdicts: out,
+            }
+        })
+        .collect()
+}
+
+/// S3.R7 on a sampled queue: the samples that may arrive between two reads of
+/// the path against the queue's depth, as a finding on the verdict of each
+/// callback that runs the path, or a gap when the path's longest gap is not
+/// stated.
+fn sampled_backlog(f: &Facts<'_>, fp: &mut FixedPoint) {
+    for m in &f.ir.tir.merges {
+        let Some(Released::Model { release, .. }) = fp.release_of(&m.callback).cloned() else {
+            continue;
+        };
+        let runners: BTreeSet<String> = f.runners(&m.callback).into_iter().collect();
+        for input in &m.inputs {
+            let InputKind::Sampled {
+                buffer: Buffer::Queue { depth },
+            } = input.kind
+            else {
+                continue;
+            };
+            for v in fp
+                .verdicts
+                .iter_mut()
+                .flat_map(|c| &mut c.verdicts)
+                .filter(|v| runners.contains(&v.callback))
+            {
+                let id = v.callback.clone();
+                let r = bounded_response(v).map_or(0, |p| p.us);
+                let window = match &release.max_gap_us {
+                    Fact::Known(g) => g.us.saturating_add(r),
+                    Fact::Absent(a) => {
+                        v.gaps.push(rta::Gap {
+                            dim: "queue-depth",
+                            reason: format!(
+                                "`{id}` samples `{}` from a queue of depth {depth}, and the \
+                                 longest gap between its reads is not stated: {}",
+                                input.topic,
+                                describe(a)
+                            ),
+                        });
+                        continue;
+                    }
+                };
+                let arriving = match (input.source.period_us, input.source.jitter_us) {
+                    (Some(t), Some(j)) if t.us > 0 => (window + j.us) / t.us + 1,
+                    _ => match &input.source.d_min_us {
+                        Fact::Known(d) if d.us > 0 => window / d.us + 1,
+                        _ => {
+                            v.gaps.push(rta::Gap {
+                                dim: "queue-depth",
+                                reason: format!(
+                                    "`{}` is sampled from a queue of depth {depth} by `{id}`, \
+                                     and states no minimum inter-arrival time",
+                                    input.topic
+                                ),
+                            });
+                            continue;
+                        }
+                    },
+                };
+                if arriving > u64::from(depth) {
+                    v.findings.push(rta::Finding {
+                        dim: "queue-depth",
+                        reason: format!(
+                            "up to {arriving} sample(s) of `{}` arrive between two reads of \
+                             `{id}` ({window} µs apart at most) against a queue of depth \
+                             {depth}: up to {} are overwritten unread",
+                            input.topic,
+                            arriving - u64::from(depth)
+                        ),
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Iterate the arrivals and the response times of `ir` to their fixed point.
+/// `None` when the dispatch or realized level was not built.
+#[must_use]
+pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
+    let (dir, rir) = (ir.dir.as_ref()?, ir.rir.as_ref()?);
+    let f = Facts::new(ir);
+    let analyse = |arrivals: &Arrivals| {
+        let records = records_for(&ir.tir.callback_records, arrivals);
+        one_per_callback(rta::analyse_levels(
+            &dir.levels,
+            &records,
+            rir.kernel_budget,
+            rir.arrival_waits_a_pass,
+            &rir.overheads,
+            rir.cores.n_cores.unwrap_or(1),
+            rir.rmw_locks.as_deref(),
+        ))
+    };
+    let as_map = |r: &[(CallbackRef, Released)]| -> BTreeMap<String, Released> {
+        r.iter().map(|(c, rel)| (key(c), rel.clone())).collect()
+    };
+    // Round 0: every input as the timing level states it.
+    let (first, mut arrivals) = round(&f, &BTreeMap::new(), None);
+    let mut verdicts = analyse(&arrivals);
+    let mut rounds = vec![Round { releases: first }];
+    let mut settled = ir.tir.merges.is_empty();
+    while !settled && rounds.len() < MAX_ROUNDS {
+        let prev = &rounds.last().expect("round 0").releases;
+        let (next, next_arrivals) = round(&f, &as_map(prev), Some(&verdicts));
+        settled = &next == prev && next_arrivals == arrivals;
+        if !settled {
+            verdicts = analyse(&next_arrivals);
+        }
+        arrivals = next_arrivals;
+        rounds.push(Round { releases: next });
+    }
+    if !settled {
+        // Unsettled: every release and arrival still moving is unbounded, and
+        // analysed so.
+        let cap = || {
+            vec![Absent::of_merge(
+                format!("arrivals that settle within {MAX_ROUNDS} rounds"),
+                "the release jitter, which kept growing",
+            )]
+        };
+        let last = rounds.len() - 1;
+        let capped: Vec<(CallbackRef, Released)> = rounds[last - 1]
+            .releases
+            .iter()
+            .zip(&rounds[last].releases)
+            .map(|((c, a), (_, b))| {
+                let r = if a == b {
+                    b.clone()
+                } else {
+                    Released::Missing { facts: cap() }
+                };
+                (c.clone(), r)
+            })
+            .collect();
+        let (_, again) = round(&f, &as_map(&rounds[last].releases), Some(&verdicts));
+        let arrivals: Arrivals = arrivals
+            .into_iter()
+            .map(|(cb, a)| {
+                let moved = again.get(&cb) != Some(&a);
+                (cb, if moved { Err(cap()) } else { a })
+            })
+            .collect();
+        verdicts = analyse(&arrivals);
+        rounds.push(Round { releases: capped });
+    }
+    let mut fp = FixedPoint {
+        rounds,
+        verdicts,
+        settled,
+    };
+    sampled_backlog(&f, &mut fp);
+    Some(fp)
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,479 @@
+use super::*;
+use nros_orchestration_ir::{
+    callback_record::{CallbackKind, ReleaseSource, Rule},
+    levels::{Level as Band, LevelMember, LevelMethod, LevelPlan},
+};
+use nros_rt_ir::{
+    Dir, Rir, Tir,
+    merge::{Clock, MergeInput, SyncPolicy},
+};
+
+const D: Evidence = Evidence::Measured;
+
+/// A timer callback `<node>/tick`, which is its own path.
+fn timer_rec(node: &str, t: u64, j: u64, c: u64, d: u64) -> CallbackRecord {
+    CallbackRecord {
+        callback: format!("{node}/tick"),
+        node: node.into(),
+        kind: CallbackKind::Timer,
+        rule: Rule::S1R1,
+        release_rule: None,
+        release: ReleaseKind::Periodic,
+        source: ReleaseSource::TimerRate,
+        reason: None,
+        period_us: Some(t),
+        jitter_us: Some(j),
+        deadline_us: Some(d),
+        deadline_stated: true,
+        miss: None,
+        exec_us: Some(c),
+        exec_evidence: Some(D),
+        budget_us: None,
+        budget_period_us: None,
+        inherited_from: vec![],
+    }
+}
+
+/// A subscription callback `<node>/<endpoint>`, released at its stated
+/// minimum distance `t` until the iteration gives it its arrivals.
+fn sub_rec(node: &str, endpoint: &str, t: u64, c: u64, d: u64) -> CallbackRecord {
+    CallbackRecord {
+        callback: format!("{node}/{endpoint}"),
+        kind: CallbackKind::Subscription,
+        rule: Rule::S1R2,
+        release_rule: Some(Rule::S1R3),
+        release: ReleaseKind::Sporadic,
+        source: ReleaseSource::TopicRate,
+        jitter_us: None,
+        ..timer_rec(node, t, 0, c, d)
+    }
+}
+
+fn path(node: &str, p: &str) -> CallbackRef {
+    CallbackRef {
+        node: node.into(),
+        callback: p.into(),
+    }
+}
+
+fn periodic(src: &str, t: u64, j: u64) -> EventModel {
+    EventModel::periodic(src, Premised::new(t, D), Premised::new(j, D))
+}
+
+/// A triggering input of a path: the subscription callback, its topic, its
+/// publishing paths and the model the timing level states for it.
+fn trig(callback: &str, topic: &str, publishers: &[CallbackRef], source: EventModel) -> MergeInput {
+    MergeInput {
+        callback: callback.into(),
+        topic: topic.into(),
+        kind: InputKind::Triggering,
+        source,
+        publishers: publishers.to_vec(),
+    }
+}
+
+fn merge(at: CallbackRef, rule: MergeRule, inputs: Vec<MergeInput>) -> CallbackMerge {
+    CallbackMerge {
+        callback: at,
+        rule,
+        inputs,
+        timer: None,
+        downstream_min_period_us: None,
+    }
+}
+
+/// One core, one level per record's node in record order, most urgent first;
+/// `carries` is the (callback, path key) relation.
+fn ir(records: Vec<CallbackRecord>, carries: &[(&str, &str)], merges: Vec<CallbackMerge>) -> Ir {
+    let mut nodes: Vec<String> = Vec::new();
+    for r in &records {
+        if !nodes.contains(&r.node) {
+            nodes.push(r.node.clone());
+        }
+    }
+    let levels = nodes
+        .iter()
+        .enumerate()
+        .map(|(k, n)| Band {
+            index: k,
+            priority: 100 - k as i64,
+            threshold: k as u8,
+            members: vec![LevelMember {
+                node: n.clone(),
+                groups: Vec::new(),
+                rank: k as u8,
+                priority: 100 - k as i64,
+                sched_task: None,
+            }],
+            sched_tasks: vec![],
+            best_effort: vec![],
+        })
+        .collect();
+    let plan = LevelPlan {
+        core: None,
+        max_levels: 32,
+        cap_source: "platform",
+        method: LevelMethod::PerRank,
+        levels,
+        degradations: vec![],
+    };
+    let mut tir = Tir::default();
+    tir.m1.carries = carries
+        .iter()
+        .map(|(c, p)| ((*c).to_string(), (*p).to_string()))
+        .collect();
+    tir.m1.callbacks = records.clone();
+    tir.callback_records = records;
+    tir.merges = merges;
+    Ir::new(
+        false,
+        tir,
+        Some(Dir::new(vec![plan], vec![], vec![])),
+        Some(Rir::default()),
+    )
+}
+
+fn r_of(fp: &FixedPoint, callback: &str) -> Option<u64> {
+    fp.verdicts
+        .iter()
+        .flat_map(|c| &c.verdicts)
+        .find(|v| v.callback == callback)
+        .and_then(bounded_response)
+        .map(|p| p.us)
+}
+
+/// timer `/a/tick` → `/x` → `/b/sub_x` runs `/b/p` → `/y` → `/c/sub_y` runs
+/// `/c/q`: a three-step event chain, each step with one input.
+fn chain() -> Ir {
+    ir(
+        vec![
+            timer_rec("/a", 10_000, 500, 1_000, 10_000),
+            sub_rec("/b", "sub_x", 10_000, 2_000, 10_000),
+            sub_rec("/c", "sub_y", 10_000, 2_000, 10_000),
+        ],
+        &[
+            ("/a/tick", "/a/tick"),
+            ("/b/sub_x", "/b/p"),
+            ("/c/sub_y", "/c/q"),
+        ],
+        vec![
+            merge(
+                path("/b", "p"),
+                MergeRule::Sum,
+                vec![trig(
+                    "/b/sub_x",
+                    "/x",
+                    &[path("/a", "tick")],
+                    periodic("/x", 10_000, 500),
+                )],
+            ),
+            merge(
+                path("/c", "q"),
+                MergeRule::Sum,
+                vec![trig(
+                    "/c/sub_y",
+                    "/y",
+                    &[path("/b", "p")],
+                    periodic("/y", 10_000, 500),
+                )],
+            ),
+        ],
+    )
+}
+
+#[test]
+fn with_no_merge_it_is_one_round_of_the_plain_analysis() {
+    let ir = ir(
+        vec![
+            timer_rec("/a", 10_000, 0, 1_000, 10_000),
+            sub_rec("/b", "sub_x", 10_000, 2_000, 10_000),
+        ],
+        &[],
+        vec![],
+    );
+    let fp = iterate(&ir).expect("both levels built");
+    assert!(fp.settled);
+    assert_eq!(fp.rounds.len(), 1);
+    let (dir, rir) = (ir.dir.as_ref().unwrap(), ir.rir.as_ref().unwrap());
+    assert_eq!(
+        fp.verdicts,
+        rta::analyse_levels(
+            &dir.levels,
+            &ir.tir.callback_records,
+            rir.kernel_budget,
+            rir.arrival_waits_a_pass,
+            &rir.overheads,
+            1,
+            rir.rmw_locks.as_deref(),
+        )
+    );
+}
+
+#[test]
+fn every_hop_of_a_single_input_chain_carries_its_publishers_jitter_and_response() {
+    let fp = iterate(&chain()).expect("built");
+    assert!(fp.settled, "{fp:?}");
+    let (r_a, r_b) = (
+        r_of(&fp, "/a/tick").unwrap(),
+        r_of(&fp, "/b/sub_x").unwrap(),
+    );
+    let Some(Released::Model { release: b, .. }) = fp.release_of(&path("/b", "p")) else {
+        panic!("bounded: {fp:?}");
+    };
+    assert_eq!(b.period_us.unwrap().us, 10_000);
+    assert_eq!(b.jitter_us.unwrap().us, 500 + r_a, "J + R⁺ − 0");
+    let Some(Released::Model { release: c, .. }) = fp.release_of(&path("/c", "q")) else {
+        panic!("bounded: {fp:?}");
+    };
+    assert_eq!(
+        c.jitter_us.unwrap().us,
+        500 + r_a + r_b,
+        "the second hop adds R_b"
+    );
+    let n = fp.rounds.len();
+    assert_eq!(fp.rounds[n - 1], fp.rounds[n - 2], "the last round repeats");
+}
+
+#[test]
+fn every_round_is_at_least_as_loose_as_the_one_before() {
+    let fp = iterate(&chain()).expect("built");
+    for w in fp.rounds.windows(2) {
+        for ((c, a), (_, b)) in w[0].releases.iter().zip(&w[1].releases) {
+            assert!(a.leq(b), "{c:?}: {a:?} then {b:?}");
+        }
+    }
+}
+
+#[test]
+fn a_two_input_sum_charges_each_input_callback_once_per_message() {
+    // `/b/p` is run by both of its subscriptions, each on its own topic.
+    let ir = ir(
+        vec![
+            sub_rec("/b", "sub_x", 10_000, 2_000, 10_000),
+            sub_rec("/b", "sub_y", 10_000, 2_000, 10_000),
+        ],
+        &[("/b/sub_x", "/b/p"), ("/b/sub_y", "/b/p")],
+        vec![merge(
+            path("/b", "p"),
+            MergeRule::Sum,
+            vec![
+                trig("/b/sub_x", "/x", &[], periodic("/x", 10_000, 0)),
+                trig("/b/sub_y", "/y", &[], periodic("/y", 10_000, 0)),
+            ],
+        )],
+    );
+    let fp = iterate(&ir).expect("built");
+    // Both may arrive at once, so one waits for the other.
+    let worst = r_of(&fp, "/b/sub_x")
+        .unwrap()
+        .max(r_of(&fp, "/b/sub_y").unwrap());
+    assert!(worst >= 4_000, "{fp:?}");
+}
+
+#[test]
+fn a_topic_with_two_publishers_is_two_streams_and_one_verdict() {
+    let ir = ir(
+        vec![
+            timer_rec("/a", 10_000, 0, 500, 10_000),
+            timer_rec("/z", 10_000, 0, 500, 10_000),
+            sub_rec("/b", "sub_x", 10_000, 2_000, 10_000),
+        ],
+        &[
+            ("/a/tick", "/a/tick"),
+            ("/z/tick", "/z/tick"),
+            ("/b/sub_x", "/b/p"),
+        ],
+        vec![merge(
+            path("/b", "p"),
+            MergeRule::Sum,
+            vec![trig(
+                "/b/sub_x",
+                "/x",
+                &[path("/a", "tick"), path("/z", "tick")],
+                periodic("/x", 10_000, 0),
+            )],
+        )],
+    );
+    let fp = iterate(&ir).expect("built");
+    assert!(fp.settled);
+    let named = fp
+        .verdicts
+        .iter()
+        .flat_map(|c| &c.verdicts)
+        .filter(|v| v.callback == "/b/sub_x")
+        .count();
+    assert_eq!(named, 1, "one verdict per callback");
+    assert!(r_of(&fp, "/b/sub_x").unwrap() >= 4_000, "{fp:?}");
+}
+
+#[test]
+fn a_publisher_that_misses_leaves_its_reader_unbounded_and_reported() {
+    // /a cannot meet 500 µs with 1 ms of work.
+    let mut ir = chain();
+    ir.tir.callback_records[0].deadline_us = Some(500);
+    ir.tir.m1.callbacks[0].deadline_us = Some(500);
+    let fp = iterate(&ir).expect("built");
+    assert!(fp.settled);
+    let Some(Released::Missing { facts }) = fp.release_of(&path("/b", "p")) else {
+        panic!("unbounded: {fp:?}");
+    };
+    assert_eq!(facts[0].endpoint.as_deref(), Some("/x"));
+    assert_eq!(r_of(&fp, "/b/sub_x"), None, "its callback has no bound");
+    assert!(
+        matches!(
+            fp.release_of(&path("/c", "q")),
+            Some(Released::Missing { .. })
+        ),
+        "nor does anything downstream"
+    );
+    let (_, findings) = crate::run(crate::registry(), &ir).expect("an order");
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.subject == "/b/p" && f.message.starts_with("[merge-release]")),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_timer_path_that_samples_keeps_its_timer_and_checks_its_queue() {
+    // `/b/tick` reads `/s` every 10 ms from a queue of 4 while `/s` arrives
+    // every 1 ms.
+    let mut m = merge(
+        path("/b", "tick"),
+        MergeRule::Sum,
+        vec![MergeInput {
+            kind: InputKind::Sampled {
+                buffer: Buffer::Queue { depth: 4 },
+            },
+            ..trig("/b/sub_s", "/s", &[], periodic("/s", 1_000, 0))
+        }],
+    );
+    m.timer = Some(periodic("/b/tick", 10_000, 0));
+    let ir = ir(
+        vec![timer_rec("/b", 10_000, 0, 1_000, 10_000)],
+        &[("/b/tick", "/b/tick")],
+        vec![m],
+    );
+    let fp = iterate(&ir).expect("built");
+    let Some(Released::Model { release, .. }) = fp.release_of(&path("/b", "tick")) else {
+        panic!("bounded: {fp:?}");
+    };
+    assert_eq!(release, &periodic("/b/tick", 10_000, 0), "its own timer");
+    let v = fp
+        .verdicts
+        .iter()
+        .flat_map(|c| &c.verdicts)
+        .find(|v| v.callback == "/b/tick")
+        .unwrap();
+    assert!(
+        v.findings
+            .iter()
+            .any(|f| f.dim == "queue-depth" && f.reason.contains("depth 4")),
+        "{v:?}"
+    );
+}
+
+fn approx(emit_us: Option<Premised>) -> MergeRule {
+    MergeRule::SyncMin {
+        policy: SyncPolicy::Approximate {
+            window_us: 8_000,
+            emit_us,
+        },
+        clock: Clock::Same,
+    }
+}
+
+/// Two timers into an approximate sync wide enough to match.
+fn synced(rule: MergeRule) -> Ir {
+    ir(
+        vec![
+            timer_rec("/a", 10_000, 0, 1_000, 10_000),
+            timer_rec("/z", 10_000, 0, 1_000, 10_000),
+            sub_rec("/c", "sub_x", 10_000, 1_000, 10_000),
+            sub_rec("/c", "sub_y", 10_000, 1_000, 10_000),
+        ],
+        &[
+            ("/a/tick", "/a/tick"),
+            ("/z/tick", "/z/tick"),
+            ("/c/sub_x", "/c/p"),
+            ("/c/sub_y", "/c/p"),
+        ],
+        vec![merge(
+            path("/c", "p"),
+            rule,
+            vec![
+                trig(
+                    "/c/sub_x",
+                    "/x",
+                    &[path("/a", "tick")],
+                    periodic("/x", 10_000, 0),
+                ),
+                trig(
+                    "/c/sub_y",
+                    "/y",
+                    &[path("/z", "tick")],
+                    periodic("/y", 10_000, 0),
+                ),
+            ],
+        )],
+    )
+}
+
+#[test]
+fn an_approximate_sync_is_unbounded_until_its_emission_delay_is_stated() {
+    let fp = iterate(&synced(approx(None))).expect("built");
+    assert!(fp.settled);
+    let Some(Released::Missing { facts }) = fp.release_of(&path("/c", "p")) else {
+        panic!("unbounded: {fp:?}");
+    };
+    assert_eq!(facts.len(), 1, "only the emission delay: {facts:?}");
+    assert!(facts[0].field.contains("emission delay"), "{facts:?}");
+    // Its subscriptions are still released once per message, and bounded.
+    assert!(r_of(&fp, "/c/sub_x").is_some());
+}
+
+#[test]
+fn a_stated_emission_delay_bounds_the_sync_on_arrivals() {
+    let fp = iterate(&synced(approx(Some(Premised::new(300, D))))).expect("built");
+    assert!(fp.settled);
+    let Some(Released::Model { release, load }) = fp.release_of(&path("/c", "p")) else {
+        panic!("bounded: {fp:?}");
+    };
+    let spread = r_of(&fp, "/a/tick")
+        .unwrap()
+        .max(r_of(&fp, "/z/tick").unwrap());
+    // Jₛ + W on stamps (0 + 8 ms), then the arrival spread and the delay.
+    assert_eq!(release.jitter_us.unwrap().us, 8_000 + spread + 300);
+    assert_eq!(release.period_us.unwrap().us, 10_000);
+    assert_eq!(load.len(), 2, "charged per arrival of each input");
+}
+
+#[test]
+fn an_approximate_sync_over_an_outside_input_names_its_latency() {
+    let mut ir = synced(approx(Some(Premised::new(0, D))));
+    for i in &mut ir.tir.merges[0].inputs {
+        i.publishers.clear();
+    }
+    let fp = iterate(&ir).expect("built");
+    let Some(Released::Missing { facts }) = fp.release_of(&path("/c", "p")) else {
+        panic!("unbounded: {fp:?}");
+    };
+    let latencies: Vec<_> = facts
+        .iter()
+        .filter(|a| a.field.contains("latency"))
+        .filter_map(|a| a.endpoint.as_deref())
+        .collect();
+    assert_eq!(latencies, ["/x", "/y"], "{facts:?}");
+}
+
+#[test]
+fn the_rta_pass_hands_on_the_last_rounds_verdicts() {
+    let ir = chain();
+    let (results, _) = crate::run(crate::registry(), &ir).expect("an order");
+    let fp = results
+        .get::<Option<FixedPoint>>("fixed-point")
+        .and_then(Option::as_ref)
+        .expect("ran");
+    assert_eq!(results.get::<Vec<CoreVerdicts>>("rta"), Some(&fp.verdicts));
+}
