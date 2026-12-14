@@ -290,13 +290,13 @@ placed where their facts first exist. "Gap" marks an analysis RFC-0150 does not 
 | **Clock offset between devices** | L4 | partial (`clock_offset`, `Rir.clock_offsets`; the realized FTTI charges it to a lateness detector) | premise (`clock-offset`) | the offset bound is a fact of the board network file, `[network.<n>.clock]`; zero only for a stamp provably the image's own epoch clock; recorded per stamped crossing for S7.R6's chain composition, which is rlm's and not written (RFC-0150 S7.R6, S8.R5r; #6308) |
 | Chain latency, data age, reaction time (S7.R6, S7.R7) | L4 | not written | error on a stated latency | Casini et al. 2019; Teper et al. 2022 |
 | Miss and drop rules, (m, K) (S7.R8, S7.R9) | L4 | not written | error on a stated requirement | |
-| **Start-up and mode-change horizon** | L4, per mode (D16) | partial (`horizons`; the mode side uses the union analysis until per-mode lowering, #6599) | premise (`startup`, `mode-change`) until Q8's reading for a horizon is settled | discovery, session set-up and lifecycle transitions are transients the steady-state analysis does not cover; the guarantee states the time after which it holds (RFC-0150 S7.R11, S7.R12; #6309) |
+| **Start-up and mode-change horizon** | L4, per mode (D16) | partial (`horizons`; the mode side uses the union analysis until per-mode lowering, #6599) | premise (`startup`, `mode-change`): an unstated horizon is a gap under `rt-premise`, so a safety image stops and others warn (ruled 2026-12-14) | discovery, session set-up and lifecycle transitions are transients the steady-state analysis does not cover; the guarantee states the time after which it holds (RFC-0150 S7.R11, S7.R12; #6309) |
 | **Fault detection plus reaction within FTTI, with realized latencies** | L4 | rule written (RFC-0150 S8.R5r); pass `ftti-realized` pending (#6311) | error | ISO 26262's FTTI with the realized monitor and reaction latencies; its detection term needs the monitor window to end the park (#6586) |
 | Assurance plan (S8) | report | not written | | M8 |
 | Sizing, stack and memory | L5 | exists (sizing descriptor, stack floors) | error | |
 
 Two placements are deliberate. **RTA is at L4, not L3**: its input includes the tick, interrupts and the
-kernel overhead per release, which are realization facts (RFC-0150 S7's input already includes M6).
+decomposed kernel overheads (D9), which are realization facts (RFC-0150 S7's input already includes M6).
 **Queue backlog is at L2**: it needs only arrival curves and QoS depth, which are timing facts, so it reports
 the same for every target, and a user sees it before choosing a board.
 
@@ -306,7 +306,7 @@ depend on it `Unanalysable`, which is a lint at its image's level, not a silent 
 ### D9 — The target is a fact record
 
 L3 to L4 lowering reads one record per target, as rustc reads a target specification: the kernel's
-capabilities (the present `SchedCaps`), its tick and overhead per release, its interrupt sources with their C
+capabilities (the present `SchedCaps`), its tick and its kernel overheads (decomposed, below), its interrupt sources with their C
 and rate or the rule that derives the rate, its caches and preemption cost, its cores and the hardware they
 share, and the clock synchronisation bound when the image spans devices. Each field is stated, measured or
 absent, with the evidence levels of RFC-0150 §6.7. The board descriptor and the port provide them; nothing in
@@ -332,8 +332,9 @@ and under-charges preemption-heavy ones.
 **Facts are measured by an in-tree suite, on the board.** Each term has a benchmark in an in-tree timing suite,
 the way RTEMS's validation tests measure its kernel. Running the suite on a board writes that board's timing
 profile, with the run's identity, the build and the load (Q5). A measured overhead holds only under the
-conditions it was measured in, so the profile records them, and a verdict that rests on a measured term names
-the run. RTEMS's qualification makes the same point: a pre-qualified kernel still needs its tests repeated on
+conditions it was measured in, so the profile records them: a measured profile must carry its run and its
+conditions record (`RunConditions` in the timing profile), and a verdict that rests on a measured term names
+the run. How each term is charged in the bound, per job and per preemption, is RFC-0150 S7's `I_os`. RTEMS's qualification makes the same point: a pre-qualified kernel still needs its tests repeated on
 the project's own hardware.
 
 ### D10 — Inspection and visualisation, in the views real-time engineers already use
@@ -434,7 +435,7 @@ do. The user ruled every point below on 2026-12-11, taking the recommendation in
 | L3 Dispatch IR, L4 Realized IR | each realizer | nano-ros: static executor, levels, kernel servers, tick, interrupts. play_launch: threads, containers, `SCHED_FIFO`, fair server, PREEMPT_RT |
 | Target facts | a shared term list in rlm; each realizer's own record | the term list is what the arithmetic needs: interferers, blocking and jitter, each with its premise kind (stated, measured or absent). The record is where those facts come from: nano-ros's per-board timing profile (Q5), play_launch's host model |
 | Guarantee vocabulary | rlm's (`SourceKind`, `BudgetLevel`), extended | extended jointly with play_launch, so a bound reads the same everywhere; nano-ros's own evidence and outcome types map onto it |
-| View file formats | rlm | HTML report, Perfetto tracks, DOT and AMALTHEA writers over L2 and the results |
+| View file formats | nano-ros first (`nros-rt-views`), then rlm | HTML report, Perfetto tracks, DOT and AMALTHEA writers over L2 and the results |
 | Platform-specific views and tracks | each realizer | added to the shared formats |
 | L5 artifacts | each realizer | |
 
@@ -451,7 +452,9 @@ do. The user ruled every point below on 2026-12-11, taking the recommendation in
    A user sees which layer refused, and `explain` routes by the prefix.
 6. **The guarantee vocabulary is rlm's**, extended with nano-ros's classes and decided jointly with
    play_launch (its host-model design leaves the same question open).
-7. **View formats are in rlm**; anything platform-specific stays with its realizer.
+7. **View formats are incubated in nano-ros, in `nros-rt-views`, then moved to rlm** once they settle, as
+   the response-time arithmetic is (point 1); anything platform-specific stays with its realizer. Ruled
+   2026-12-14; it replaces "view formats are in rlm".
 8. **The nano-ros side is four crates:**
    - `nros-rt-ir`: L3/L4 types and validators, the boundary that passes cannot reach around;
    - `nros-rt-passes`: RTOS passes and platform terms;
@@ -1120,6 +1123,10 @@ All ruled; see [Rulings](#rulings). Kept as asked, with each ruling beside it.
 
 ## Changelog
 
+- 2026-12-14: the user ruled that an unstated start-up or mode-change horizon on a safety image is a premise
+  gap that stops the build (#6610): D8's horizon row says so. D12 point 7: the view formats are incubated in
+  `nros-rt-views`, then moved to rlm. D9 no longer speaks of one overhead per release, names the conditions
+  record a measured profile carries, and points to RFC-0150 S7 for how each term is charged.
 - 2026-12-12: every question ruled (Rulings section); status Accepted.
 - 2026-12-12: D12 records the joint note signed off by both realizers (76a6cd5), section 11 included.
 - 2026-12-12: Q8 ruled: a safety image denies `rt-premise` and `rt-realization` too; D4 lists the set.

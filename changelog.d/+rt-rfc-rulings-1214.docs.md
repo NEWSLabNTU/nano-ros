@@ -1,0 +1,1 @@
+The real-time compiler design records two rulings. An unstated start-up or mode-change horizon on a safety image stops the build, and the view file formats start in nano-ros before moving to the shared launch-manifest repository. Its target-facts section now describes the decomposed kernel overheads and the measurement conditions a measured timing profile must carry.
