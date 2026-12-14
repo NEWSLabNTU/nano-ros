@@ -186,6 +186,7 @@ fn realized_with(
             n_cores: 1,
             rmw: Default::default(),
             clock_offsets: &[],
+            hops: &[],
         },
     )
 }
@@ -383,6 +384,7 @@ fn a_lateness_detector_carries_the_clock_offset_of_its_stamps() {
                 n_cores: 1,
                 rmw: Default::default(),
                 clock_offsets: x,
+                hops: &[],
             },
         )
     };
@@ -435,4 +437,57 @@ fn the_offset_is_added_to_detection_once() {
         offset: Fact::known(300, "e"),
     };
     assert_eq!(d.total_us(), Some(50_000 + 100 + 2_000 + 300 + 1_050));
+}
+
+/// #6597: a lowered hop of the guard topic to the detector is `L`; the worst
+/// publisher's, and any hop that is a gap keeps it a gap.
+#[test]
+fn a_lowered_hop_is_l_and_a_gap_stays_a_gap() {
+    use crate::guard_hops::{HopDelay, ResolvedHop};
+    let hop = |p: &str, delay| ResolvedHop {
+        topic: "/g".into(),
+        publisher: p.into(),
+        subscriber: "/mon/g".into(),
+        delay,
+    };
+    let known = |d| HopDelay::Known {
+        dmin_us: 1,
+        dmax_us: d,
+        stages: vec!["link".into()],
+    };
+    let b = budget("silence-runtime", 50.0, 200.0);
+    let v = met();
+    let o = overheads();
+    let (c, plans, recs) = (carries(), [plan()], records());
+    let with = |hops: &[ResolvedHop]| {
+        realize(
+            &b,
+            &Inputs {
+                carries: &c,
+                records: &recs,
+                verdicts: &v,
+                plans: &plans,
+                kernel_budget: false,
+                arrival_waits_a_pass: Some(false),
+                overheads: &o,
+                n_cores: 1,
+                clock_offsets: &[],
+                hops,
+            },
+        )
+    };
+    let r = with(&[hop("/a", known(700)), hop("/b", known(900))]);
+    assert_eq!(r.detection.as_ref().unwrap().transport.us(), Some(900));
+    assert!(unstated_dims(&r).is_empty(), "{:?}", r.missing());
+
+    let r = with(&[
+        hop("/a", known(700)),
+        hop(
+            "/outside",
+            HopDelay::Unstated {
+                reason: "no `nros-link.toml` for `tcp`".into(),
+            },
+        ),
+    ]);
+    assert_eq!(unstated_dims(&r), ["transport-delay"].into_iter().collect());
 }

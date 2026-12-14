@@ -492,6 +492,12 @@ pub struct Rir {
     /// What the image states about its start-up; each unstated part is
     /// `None`.
     pub startup: nros_orchestration_ir::horizons::StartupFacts,
+
+    // RFC-0150 §6.8, S8.R5r's L; #6597.
+    /// Every guard topic's hop, one row per (topic, publishing callback,
+    /// subscriber), as pure facts; the `hop-bounds` pass bounds them with the
+    /// response times ([`nros_orchestration_ir::guard_hops::resolve_hops`]).
+    pub guard_hops: Vec<nros_orchestration_ir::guard_hops::GuardHop>,
 }
 
 impl Rir {
@@ -512,6 +518,7 @@ impl Rir {
             overheads: Overheads::default(),
             clock_offsets: Vec::new(),
             startup: Default::default(),
+            guard_hops: Vec::new(),
         }
     }
 
@@ -555,6 +562,16 @@ impl Rir {
             locks: self.rmw_locks.as_deref(),
             tasks: self.rmw_tasks.as_deref(),
         }
+    }
+
+    /// The same level, with its guard topics' hops.
+    #[must_use]
+    pub fn with_guard_hops(
+        mut self,
+        guard_hops: Vec<nros_orchestration_ir::guard_hops::GuardHop>,
+    ) -> Self {
+        self.guard_hops = guard_hops;
+        self
     }
 
     /// The same level, with the stamped topics' clock offsets.

@@ -179,6 +179,7 @@ pub fn registry() -> &'static [Pass] {
         FIXED_POINT,
         RTA,
         PREMISES,
+        HOP_BOUNDS,
         FTTI_REALIZED,
         HORIZONS,
     ]
@@ -435,6 +436,28 @@ pub const PREMISES: Pass = Pass {
     },
 };
 
+// RFC-0150 §6.8 and S8.R5r's L, RFC-0151 D8; #6597.
+/// Every guard topic's hop bound: the realized level's hops
+/// (`Rir::guard_hops`) with the response times the `rta` verdicts give. Its
+/// result is a `Vec<`[`nros_orchestration_ir::guard_hops::ResolvedHop`]`>`,
+/// which `ftti-realized` reads as each detection's `L`. It reports nothing
+/// itself: a gap is reported where a requirement rests on it.
+///
+/// TODO(#6674): need `fixed-point` and read the settled output arrivals once
+/// it lands; the jitter is the record's plus the publisher's `R` until then.
+pub const HOP_BOUNDS: Pass = Pass {
+    name: "hop-bounds",
+    level: Level::Realized,
+    needs: &["rta"],
+    run: |ir, results, _findings| {
+        use nros_orchestration_ir::{guard_hops::resolve_hops, rta::CoreVerdicts};
+        let (Some(rir), Some(cores)) = (&ir.rir, results.get::<Vec<CoreVerdicts>>("rta")) else {
+            return Box::new(Vec::<nros_orchestration_ir::guard_hops::ResolvedHop>::new());
+        };
+        Box::new(resolve_hops(&rir.guard_hops, cores))
+    },
+};
+
 // RFC-0150 S8.R5r, #6311.
 /// Every hazard's FTTI on the latencies this image realizes: the declared
 /// budgets on TIR re-totalled with the `rta`
@@ -451,7 +474,7 @@ pub const PREMISES: Pass = Pass {
 pub const FTTI_REALIZED: Pass = Pass {
     name: "ftti-realized",
     level: Level::Realized,
-    needs: &["rta"],
+    needs: &["rta", "hop-bounds"],
     run: |ir, results, findings| {
         use nros_orchestration_ir::{
             ftti_realized::{Fact, Inputs, RealizedFtti, realize},
@@ -462,6 +485,9 @@ pub const FTTI_REALIZED: Pass = Pass {
         else {
             return Box::new(Vec::<RealizedFtti>::new());
         };
+        let hops = results
+            .get::<Vec<nros_orchestration_ir::guard_hops::ResolvedHop>>("hop-bounds")
+            .map_or(&[][..], Vec::as_slice);
         let inputs = Inputs {
             carries: &ir.tir.m1.carries,
             records: &ir.tir.callback_records,
@@ -473,6 +499,7 @@ pub const FTTI_REALIZED: Pass = Pass {
             n_cores: rir.cores.n_cores.unwrap_or(1),
             rmw: rir.rmw(),
             clock_offsets: &rir.clock_offsets,
+            hops,
         };
         let realized: Vec<RealizedFtti> =
             ir.tir.hazards.iter().map(|b| realize(b, &inputs)).collect();
@@ -695,6 +722,20 @@ pub fn lower(
     )
     .with_rmw_tasks(facts.rmw_tasks.clone())
     .with_clock_offsets(stamped_topics_offsets(model, &ir_hazards, facts))
+    // #6597: a sibling image, or one the road cannot rule out, may publish
+    // any guard topic, as the clock offset reads it.
+    .with_guard_hops(nros_orchestration_ir::guard_hops::lower(
+        model,
+        &ir_hazards,
+        &schedule.callback_records,
+        &schedule.m1.carries,
+        facts.transport.as_ref(),
+        facts
+            .clocks
+            .alongside
+            .as_ref()
+            .is_none_or(|a| !a.is_empty()),
+    ))
     .with_startup(facts.startup.clone());
     let safety = !supervised_nodes(model).is_empty();
     (schedule, Ir::new(safety, tir, Some(dir), Some(rir)))
@@ -810,10 +851,13 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
              callback that misses first a longer deadline or a more urgent level"
         }
         "transport-delay" => {
-            // #6597: hop bounds are not lowered into RIR yet.
-            "state the guard topic's hop delay bound; until hop bounds are lowered into the \
-             realized level, accept it for the image with `[lints] rt-premise = \"warn\"` and \
-             a comment naming the tracking issue"
+            // #6597: the hop's components come from the RMW profile and the
+            // link profile; the road that resolves them is #6597's second part.
+            "state the components the reason names: the RMW's transmit and receive components \
+             in its `[rmw.realtime]` profile (`tx`, `rx`, and a path for a sample published in \
+             the same image), and the link's in its `nros-link.toml`; until the road resolves \
+             them for this image, accept it with `[lints] rt-premise = \"warn\"` and a comment \
+             naming #6597"
         }
         "wake-granularity" => {
             "state the kernel's tick period, `tick_us` (on a tickless kernel or a hosted port, \

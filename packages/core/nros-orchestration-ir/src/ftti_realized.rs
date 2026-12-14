@@ -256,6 +256,9 @@ pub struct Inputs<'a> {
     /// ([`crate::clock_offset::stamp_crossings`]). A topic with no row is
     /// unstated, never one clock.
     pub clock_offsets: &'a [crate::clock_offset::StampCrossing],
+    // #6597.
+    /// Each guard hop's delay bound (`hop-bounds`): the `L` term.
+    pub hops: &'a [crate::guard_hops::ResolvedHop],
 }
 
 impl Inputs<'_> {
@@ -312,14 +315,26 @@ fn detection(d: &Detector, inp: &Inputs<'_>) -> Detection {
     let window = Fact::known(window_us, format!("`{}` on `{}`", d.rule, d.topic));
     let on_take = d.rule != "min-rate-runtime";
     let transport = if on_take {
-        // #6597: hop bounds are not lowered into RIR yet.
-        Fact::Unstated {
-            dim: "transport-delay",
-            reason: format!(
-                "the transport delay of `{}` is not stated: no hop bound is lowered into the \
-                 realized level yet",
-                d.topic
+        // #6597: the worst hop of the guard topic to this detector.
+        use crate::guard_hops::{HopDelay, transport_delay_for};
+        match transport_delay_for(inp.hops, &d.topic, &d.endpoint) {
+            HopDelay::Known {
+                dmax_us, stages, ..
+            } => Fact::known(
+                dmax_us,
+                format!("the hop bound of `{}` ({})", d.topic, stages.join(", ")),
             ),
+            HopDelay::Unstated { reason } => Fact::Unstated {
+                dim: "transport-delay",
+                reason: format!(
+                    "the transport delay of `{}` is not stated: {reason}",
+                    d.topic
+                ),
+            },
+            HopDelay::Unbounded { why } => Fact::Unbounded {
+                subject: d.topic.clone(),
+                why,
+            },
         }
     } else {
         Fact::NotApplicable {
