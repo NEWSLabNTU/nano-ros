@@ -44,7 +44,8 @@ pub struct Args {
     /// build with no project takes from its board (with `--target`,
     /// `--nuttx-board`, `--target-dir` and `--out`). `source-archives
     /// <source>` the verified directory of the archives a source's own build
-    /// reads (`[source.<source>] archives`, issue #6532).
+    /// reads (`[source.<source>] archives`).
+    // GitHub #6532 -- `source-archives`.
     pub names: Vec<String>,
 
     /// Every `[source.*]` row. A row that resolves nowhere is skipped in

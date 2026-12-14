@@ -1318,7 +1318,7 @@ version = "12.13.0"
 dest = "third-party/nuttx/nuttx"
 submodule = "third-party/nuttx/nuttx"
 git = "https://github.com/jerry73204/nuttx.git"
-ref = "aea00d736d698994a7c0a7339b56b04af30ec21e"
+ref = "0826af79c5f59ee0377693aa1d4bfc6da9b8c886"
 # Issue #6532 — the archives NuttX's own `make context` downloaded from GitHub
 # at BUILD time (libs/libc/fdt, openamp/), with no checksum: a bad download of
 # libmetal or open-amp stuck in the tree. `nros setup --source nuttx-kernel`
