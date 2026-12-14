@@ -531,6 +531,10 @@ pub struct AgeRow {
     /// phase-462 W5b -- the contract's `deadline`, ms; 0 = none.
     #[serde(default)]
     pub deadline_ms: u32,
+    /// The subscriber states a `fault_reaction`: only then is silence past
+    /// `max_age_ms` judged (rlm register K16).
+    #[serde(default)]
+    pub detector: bool,
 }
 
 /// phase-308 — a metadata probe's tail: the identity it stamps into the

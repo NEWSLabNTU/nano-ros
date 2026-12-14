@@ -239,6 +239,11 @@ pub struct AgeRow {
     /// `qos:` block, else the topic's), in the wire's milliseconds. 0 = none.
     /// The executor judges it only where the subscription's backend cannot.
     pub deadline_ms: u32,
+    /// The subscriber states a `fault_reaction` (`on_violation`), which makes
+    /// it a detector: only then is silence past `max_age_ms` judged and only
+    /// then is the row a hazard's detector. rlm contract-semantics 4.3
+    /// `sub.max_age` (register K16): an age bound alone implies no liveness.
+    pub detector: bool,
 }
 
 /// Extract the publisher rate-monitor rows: every `pub_endpoints` entry
@@ -416,6 +421,7 @@ pub fn age_rows(model: &SystemModel) -> Result<Vec<AgeRow>, ContractRowError> {
                 .max_age_ms
                 .map_or(0, |age| age.round().max(1.0).min(u32::MAX as f64) as u32),
             deadline_ms: deadline,
+            detector: c.on_violation.is_some(),
         });
     }
     rows.sort_by(|a, b| a.fqn.cmp(&b.fqn));
@@ -664,48 +670,39 @@ pub fn hazard_rungs(
 }
 
 /// The rows of `rows`/`ages` that detect a fault on `topic`: every age row on
-/// it (`silence-runtime`) and every rate row with a rate promise
-/// (`min-rate-runtime`).
-fn topic_members(topic: &str, rows: &[MonitorRow], ages: &[AgeRow]) -> Vec<MonitorMemberRow> {
-    let mut out: Vec<MonitorMemberRow> = ages
-        .iter()
+/// it whose subscriber reacts (`silence-runtime`).
+///
+/// A publisher's `min_rate` is never a hazard's detector, and neither is a
+/// subscriber's age bound without a `fault_reaction` (rlm contract-semantics
+/// 4.3, register K16), so no rate row and no non-reacting age row is a member.
+fn topic_members(topic: &str, _rows: &[MonitorRow], ages: &[AgeRow]) -> Vec<MonitorMemberRow> {
+    ages.iter()
         .enumerate()
         // A deadline-only row detects nothing the build can count on: it
         // judges only where the backend cannot, which is a run-time fact.
-        .filter(|(_, a)| a.topic == topic && a.max_age_ms > 0)
+        .filter(|(_, a)| a.topic == topic && a.max_age_ms > 0 && a.detector)
         .map(|(i, _)| MonitorMemberRow::Age(i))
-        .collect();
-    out.extend(
-        rows.iter()
-            .enumerate()
-            .filter(|(_, r)| r.topic == topic && r.min_rate_hz_milli > 0)
-            .map(|(i, _)| MonitorMemberRow::Rate(i)),
-    );
-    out
+        .collect()
 }
 
 /// The endpoints the MODEL contracts a detector on for `topic`, on whichever
-/// board or tier: subscribers with `max_age_ms`, publishers with
-/// `min_rate_hz`.
+/// board or tier: subscribers with a `max_age_ms` and a `fault_reaction`
+/// (K16).
 fn topic_detectors_in_model(model: &SystemModel, topic: &str) -> Vec<String> {
     let Some(w) = model.structure.topics.get(topic) else {
         return Vec::new();
     };
-    let subs = w.subscribers.iter().filter(|s| {
-        model
-            .contracts
-            .sub_endpoints
-            .get(*s)
-            .is_some_and(|c| c.max_age_ms.is_some())
-    });
-    let pubs = w.publishers.iter().filter(|p| {
-        model
-            .contracts
-            .pub_endpoints
-            .get(*p)
-            .is_some_and(|c| c.min_rate_hz.is_some())
-    });
-    subs.chain(pubs).cloned().collect()
+    w.subscribers
+        .iter()
+        .filter(|s| {
+            model
+                .contracts
+                .sub_endpoints
+                .get(*s)
+                .is_some_and(|c| c.max_age_ms.is_some() && c.on_violation.is_some())
+        })
+        .cloned()
+        .collect()
 }
 
 /// The hazards this table set observes, as rows indexing it.
@@ -1043,11 +1040,12 @@ pub(crate) fn render_spec_tables(
     for (i, r) in ages.iter().enumerate() {
         out.push_str(&format!(
             "    AgeMonitorSpec {{ topic: {t:?}, fqn: {f:?}, max_age_ms: {a}u32, \
-             deadline_ms: {d}u32, cell: &NROS_AGE_CELL_{i} }},\n",
+             deadline_ms: {d}u32, detector: {x}, cell: &NROS_AGE_CELL_{i} }},\n",
             t = r.topic,
             f = r.fqn,
             a = r.max_age_ms,
             d = r.deadline_ms,
+            x = r.detector,
         ));
     }
     out.push_str("];\n\n");
@@ -1187,7 +1185,7 @@ mod route_supervision_tests {
 #[cfg(test)]
 mod hazard_row_tests {
     use super::*;
-    use crate::ftti_budget::tests::{AGE_100, HAZARD, model_yaml, parse};
+    use crate::ftti_budget::tests::{AGE_100, AGE_100_NO_REACTION, HAZARD, model_yaml, parse};
 
     /// The handler's stop path states a `safe_state` on `/handler/stop`.
     const SAFE_STATE: &str = "      safe_state:\n        emits: /handler/stop\n        \
@@ -1314,8 +1312,27 @@ mod hazard_row_tests {
         assert!(none.is_empty(), "{none:?}");
     }
 
-    /// A guard topic with both an age and a rate contract is watched by both
-    /// rows; the safe-state publisher gets a count-only row and is the sink.
+    /// K16 (#6636): an age bound without a `fault_reaction` still gets its
+    /// row (the age of what is taken is judged), but the row judges no
+    /// silence and detects no hazard, so a hazard guarded only by it is not
+    /// lowered.
+    #[test]
+    fn a_non_reacting_age_row_detects_nothing() {
+        let (_, ages, hz) = lowered(
+            AGE_100_NO_REACTION,
+            &format!("{HAZARD}      ftti_ms: 500.0\n"),
+        );
+        assert_eq!(ages.len(), 1);
+        assert!(!ages[0].detector);
+        assert!(hz.is_empty(), "{hz:?}");
+        let rendered = render_monitor_rs(&[], &ages);
+        assert!(rendered.contains("detector: false"), "{rendered}");
+    }
+
+    /// A guard topic with both an age and a rate contract is watched by the
+    /// reacting age row alone: a publisher's `min_rate` is never a hazard's
+    /// detector (K16). The safe-state publisher gets a count-only row and is
+    /// the sink.
     #[test]
     fn a_hazard_lowers_onto_the_rows_that_watch_its_guard() {
         let (rows, ages, hz) = lowered(AGE_100, &format!("{HAZARD}      ftti_ms: 500.0\n"));
@@ -1325,12 +1342,13 @@ mod hazard_row_tests {
             (h.key.as_str(), h.ftti_ms, h.settle_ms),
             ("demo.launch.xml/scan_lost", 500, 30)
         );
-        let scan_rate = rows.iter().position(|r| r.fqn == "/sensor/scan").unwrap();
-        assert_eq!(
-            h.monitors[0].members,
-            vec![MonitorMemberRow::Age(0), MonitorMemberRow::Rate(scan_rate)]
+        assert!(
+            rows.iter().any(|r| r.fqn == "/sensor/scan"),
+            "the rate row still exists"
         );
+        assert_eq!(h.monitors[0].members, vec![MonitorMemberRow::Age(0)]);
         assert_eq!(ages[0].fqn, "/handler/scan");
+        assert!(ages[0].detector, "the subscriber reacts");
         // phase-462 W3c -- the stop path states a safe_state, so the hazard
         // carries its reaction id, in the model's one id space (no supervised
         // route here, so it is the only reaction: id 1).

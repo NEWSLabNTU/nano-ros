@@ -1526,6 +1526,7 @@ fn the_contract_max_age_is_the_default_bound() {
         fqn: "/n/contracted",
         max_age_ms: 100,
         deadline_ms: 0,
+        detector: true,
         cell: &CELL,
     }];
 
@@ -18577,6 +18578,7 @@ fn a_detected_hazard_starts_its_safe_state_reaction() {
         fqn: "/h3/handler/scan",
         max_age_ms: 100,
         deadline_ms: 0,
+        detector: true,
         cell: &SUB,
     }];
     static CELL: HazardCell = HazardCell::new();
@@ -18898,6 +18900,7 @@ fn a_contract_deadline_the_backend_does_not_judge_is_judged_by_silence() {
             fqn: "/w5b/node/unjudged",
             max_age_ms: 0,
             deadline_ms: 50,
+            detector: true,
             cell: &UNJUDGED,
         },
         AgeMonitorSpec {
@@ -18905,6 +18908,7 @@ fn a_contract_deadline_the_backend_does_not_judge_is_judged_by_silence() {
             fqn: "/w5b/node/judged",
             max_age_ms: 0,
             deadline_ms: 50,
+            detector: true,
             cell: &JUDGED,
         },
     ];
@@ -18985,6 +18989,7 @@ fn a_silence_window_ends_the_park() {
         fqn: "/silence_wake/node/input",
         max_age_ms: 0,
         deadline_ms: 50,
+        detector: true,
         cell: &DEADLINE_CELL,
     }];
     static AGE_CELL: SubMonitorCell = SubMonitorCell::new();
@@ -18993,6 +18998,7 @@ fn a_silence_window_ends_the_park() {
         fqn: "/silence_wake/node/input",
         max_age_ms: 50,
         deadline_ms: 0,
+        detector: true,
         cell: &AGE_CELL,
     }];
     silence_window_ends_the_park(
@@ -19080,6 +19086,7 @@ fn a_stopped_stream_is_reported_one_window_after_its_last_take() {
         fqn: "/silence_restart/node/input",
         max_age_ms: 0,
         deadline_ms: 50,
+        detector: true,
         cell: &CELL,
     }];
     silence_restart_clock::claim_at_us(1_000_000);
@@ -19151,6 +19158,7 @@ fn the_silence_check_runs_before_the_pass_dispatches() {
         fqn: "/silence_order/node/input",
         max_age_ms: 0,
         deadline_ms: 50,
+        detector: true,
         cell: &CELL,
     }];
     silence_order_clock::claim_at_us(1_000_000);
@@ -21896,6 +21904,7 @@ fn a_cpp_subscription_feeds_its_age_row_from_the_stamp() {
             fqn: "/n/stamped",
             max_age_ms: 500,
             deadline_ms: 0,
+            detector: true,
             cell,
         }]
     }

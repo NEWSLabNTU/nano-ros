@@ -1880,6 +1880,7 @@ fn monitor_fixture_rows() -> (Vec<MonitorRow>, Vec<AgeRow>) {
             fqn: "/listener/chatter".into(),
             max_age_ms: 150,
             deadline_ms: 0,
+            detector: true,
         }],
     )
 }
@@ -1942,8 +1943,12 @@ fn typed_emit_bakes_monitor_table_before_nodes() {
     }
     for a in &ages {
         let cpp_row = format!(
-            "{{ \"{}\", \"{}\", {}u, {}u }},",
-            a.topic, a.fqn, a.max_age_ms, a.deadline_ms
+            "{{ \"{}\", \"{}\", {}u, {}u, {}u }},",
+            a.topic,
+            a.fqn,
+            a.max_age_ms,
+            a.deadline_ms,
+            u8::from(a.detector)
         );
         let rust_row = format!(
             "topic: {:?}, fqn: {:?}, max_age_ms: {}u32",
@@ -2397,8 +2402,8 @@ fn typed_emit_bakes_the_hazard_table_after_the_monitors() {
     )
     .expect("hazard emit ok");
     assert!(
-        src.contains("{ 0u, 0u },") && src.contains("{ 1u, 0u },"),
-        "members: age row 0 and rate row 0; src:\n{src}"
+        src.contains("{ 0u, 0u },") && !src.contains("{ 1u, 0u },"),
+        "members: the reacting age row 0 alone, never a rate row (K16); src:\n{src}"
     );
     assert!(
         src.contains(
@@ -2406,7 +2411,7 @@ fn typed_emit_bakes_the_hazard_table_after_the_monitors() {
         ),
         "hazard row (no safe_state: no sink; no rungs: no route); src:\n{src}"
     );
-    assert!(src.contains("alignas(8) static unsigned char __nros_hz_storage[1 * NROS_CPP_HAZARD_ROW_STORAGE + 1 * NROS_CPP_HAZARD_MONITOR_STORAGE + 2 * NROS_CPP_HAZARD_MEMBER_STORAGE + 0 * NROS_CPP_HAZARD_RUNG_STORAGE];"), "{src}");
+    assert!(src.contains("alignas(8) static unsigned char __nros_hz_storage[1 * NROS_CPP_HAZARD_ROW_STORAGE + 1 * NROS_CPP_HAZARD_MONITOR_STORAGE + 1 * NROS_CPP_HAZARD_MEMBER_STORAGE + 0 * NROS_CPP_HAZARD_RUNG_STORAGE];"), "{src}");
     let monitors = src
         .find("nros_cpp_install_monitors(")
         .expect("monitor install");

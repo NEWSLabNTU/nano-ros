@@ -7744,8 +7744,11 @@ mod contract_monitor_tests {
                     file: d.launch.xml\n  nodes:\n    /h:\n      scope: d.launch.xml\n      \
                     pkg: d\n      exec: h\n      node_name: h\n      namespace: /\n  \
                     topics:\n    /scan:\n      type: std_msgs/msg/Empty\n      sub: [/h/scan]\n\
-                    contracts:\n  sub_endpoints:\n    /h/scan:\n      max_age_ms: 100.0\n  \
+                    contracts:\n  sub_endpoints:\n    /h/scan:\n      max_age_ms: 100.0\n      \
+                    on_violation:\n        on: [omission]\n        reaction: /h/react\n  \
                     hazards:\n    d.launch.xml/lost:\n      monitors:\n        - members: [/scan]\n";
+        // The guard's subscriber reacts: only then is its age row a detector
+        // (rlm register K16, #6636).
         let model = ros_launch_manifest_model::SystemModel::from_yaml_str(yaml).expect("parses");
         let ages = nros_orchestration_ir::contract_monitors::age_rows(&model).expect("ages");
         let rows = (Vec::new(), ages);

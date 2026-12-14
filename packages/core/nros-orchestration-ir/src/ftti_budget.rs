@@ -48,14 +48,17 @@
 //! # Detection: only what the executor itself observes
 //!
 //! A fault is detected on target by a monitor row this image bakes on the
-//! guard's topic ([`crate::contract_monitors`]):
+//! guard's topic ([`crate::contract_monitors`]), and only on a subscriber
+//! that states a `fault_reaction`:
 //!
 //! | fault class        | rule                  | bound                       |
 //! | ---                | ---                   | ---                         |
 //! | omission, loss     | `silence-runtime`     | the subscriber's `max_age_ms` |
-//! | omission, loss     | `min-rate-runtime`    | two rate windows ([`RATE_DETECTION_MS`](crate::ftti_budget::RATE_DETECTION_MS)) |
 //! | late               | `max-age-runtime`     | the subscriber's `max_age_ms` |
 //!
+//! A subscriber's `max_age` without a `fault_reaction` bounds what it takes
+//! and implies no liveness, and a publisher's `min_rate` is never a hazard's
+//! detector (rlm contract-semantics 4.3, register K16), so neither is offered.
 //! The fastest applicable row wins for each member. `overrun`, `reported`
 //! and rlm v0.3.13's `repetition`, `resequencing` and `insertion` have no
 //! executor-side detector on a guard topic (a `reported` fault is the
@@ -82,16 +85,6 @@ use ros_launch_manifest_model::{
     FaultKind, HazardContract, LevelRole, ModeContract, PathContract, SystemModel,
 };
 use ros_launch_manifest_sched::EffectiveTrigger;
-
-/// The worst-case detection latency of a `min-rate-runtime` row, ms.
-///
-/// The rate check judges a whole window (`nros-node`'s
-/// `monitor::RATE_CHECK_INTERVAL_US`, 5 s): a stream that stops after it has
-/// already met its quota for the current window is only judged short when the
-/// NEXT window closes, so the worst case is two windows. This crate cannot
-/// depend on the `no_std` executor, so the number is restated here and a test
-/// in `nros-node` pins the two together.
-pub const RATE_DETECTION_MS: f64 = 2.0 * 5_000.0;
 
 /// How one guard member's fault reaches the drain.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -478,10 +471,13 @@ fn detector(model: &SystemModel, topic: &str, kind: FaultKind) -> Option<Detecto
     };
     if let Some(rule) = age_rule {
         for sub in &wiring.subscribers {
+            // K16 (#6636): only a subscriber that states a `fault_reaction`
+            // judges silence, so only it is a detector.
             let Some(age) = model
                 .contracts
                 .sub_endpoints
                 .get(sub)
+                .filter(|c| c.on_violation.is_some())
                 .and_then(|c| c.max_age_ms)
             else {
                 continue;
@@ -492,24 +488,6 @@ fn detector(model: &SystemModel, topic: &str, kind: FaultKind) -> Option<Detecto
                 endpoint: sub.clone(),
                 bound_ms: age.max(1.0),
             });
-        }
-    }
-    if matches!(kind, FaultKind::Omission | FaultKind::Loss) {
-        for p in &wiring.publishers {
-            if model
-                .contracts
-                .pub_endpoints
-                .get(p)
-                .and_then(|c| c.min_rate_hz)
-                .is_some()
-            {
-                offer(Detector {
-                    topic: topic.to_string(),
-                    rule: "min-rate-runtime",
-                    endpoint: p.clone(),
-                    bound_ms: RATE_DETECTION_MS,
-                });
-            }
         }
     }
     best
@@ -948,7 +926,11 @@ pub(crate) mod tests {
         SystemModel::from_yaml_str(yaml).expect("fixture parses")
     }
 
-    pub(crate) const AGE_100: &str = "      max_age_ms: 100.0\n";
+    /// A reacting subscriber: its age bound is a silence window (K16).
+    pub(crate) const AGE_100: &str = "      max_age_ms: 100.0\n      on_violation:\n        \
+                                      on: [omission]\n        reaction: /handler/stop_path\n";
+    /// The same bound with no `fault_reaction`: no detector.
+    pub(crate) const AGE_100_NO_REACTION: &str = "      max_age_ms: 100.0\n";
     pub(crate) const HAZARD: &str = "      monitors:\n        - members: [/scan]\n      on: omission\n      \
                           reaction: /handler/stop_path\n";
 
@@ -999,23 +981,17 @@ pub(crate) mod tests {
         }
     }
 
-    /// With no age contract the only detector is the publisher's rate row,
-    /// which needs two windows -- a 500 ms FTTI cannot be kept by it.
+    /// K16 (#6636): a publisher's `min_rate` is never a hazard's detector,
+    /// and neither is a subscriber's `max_age` without a `fault_reaction`.
+    /// Either way the guard is unobserved and the budget abstains.
     #[test]
-    fn a_rate_only_guard_is_charged_two_windows() {
-        let m = parse(&model_yaml(
-            "      {}\n",
-            "",
-            &hazard_with_ftti("500.0"),
-            "",
-        ));
-        let b = &hazard_budgets(&m).expect("resolves")[0];
-        let d = b.detection.as_ref().expect("observed by rate");
-        assert_eq!(
-            (d.rule, d.bound_ms),
-            ("min-rate-runtime", RATE_DETECTION_MS)
-        );
-        check_model(&m).expect_err("10 s of detection exceeds 500 ms");
+    fn only_a_reacting_subscriber_is_a_detector() {
+        for sub in ["      {}\n", AGE_100_NO_REACTION] {
+            let m = parse(&model_yaml(sub, "", &hazard_with_ftti("500.0"), ""));
+            let b = &hazard_budgets(&m).expect("resolves")[0];
+            assert!(b.detection.is_none(), "{sub:?}: {:?}", b.detection);
+            assert_eq!(b.total_ms(), None, "{sub:?}: nothing to judge");
+        }
     }
 
     /// A timer-triggered reaction waits for its tick: period plus jitter.

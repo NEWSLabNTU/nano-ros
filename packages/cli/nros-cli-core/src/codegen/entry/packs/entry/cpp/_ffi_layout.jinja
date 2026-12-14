@@ -15,7 +15,7 @@
     here before writing it positionally in any C++ template. -#}
 {%- macro order(t) -%}
 {%- if t == "nros_cpp_monitor_row_t" -%}topic fqn min_rate_hz_milli max_latency_ms route_trigger route_max_latency_ms route_deadline_ms reaction_id mechanism
-{%- elif t == "nros_cpp_age_row_t" -%}topic fqn max_age_ms deadline_ms
+{%- elif t == "nros_cpp_age_row_t" -%}topic fqn max_age_ms deadline_ms detector
 {%- elif t == "nros_cpp_hazard_member_t" -%}kind row
 {%- elif t == "nros_cpp_hazard_monitor_t" -%}all_of members n_members
 {%- elif t == "nros_cpp_hazard_rung_t" -%}mode output_row route_ms role starts_at n_starts_at level

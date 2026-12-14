@@ -25,6 +25,7 @@ static AGE_MONITORS: &[AgeMonitorSpec] = &[AgeMonitorSpec {
     fqn: "/cm/sub/cm_header",
     max_age_ms: MAX_AGE_MS,
     deadline_ms: 0,
+    detector: true,
     cell: &AGE_CELL,
 }];
 
