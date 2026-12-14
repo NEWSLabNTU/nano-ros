@@ -409,26 +409,30 @@ topics:
             migrate_text("system.contract.yaml", NROS11_TALKER_CONTRACT).unwrap();
         assert!(skipped.is_empty(), "{skipped:?}");
         // rlm's rate rewrite edits the key and the value; the key is reported
-        // once, on the line the scaffold wrote the timer.
-        assert_eq!(edits.len(), 1, "{edits:?}");
-        assert!(
-            edits
-                .iter()
-                .all(|e| e.line == 14 && e.rewrite == "rate-units"),
+        // once, on the line the scaffold wrote the timer. Since rlm v0.3.42
+        // (register K27) the root `version` is read by nothing and is deleted
+        // too.
+        let got: Vec<(usize, &str)> = edits.iter().map(|e| (e.line, e.rewrite)).collect();
+        assert_eq!(
+            got,
+            vec![(7, "manifest-version"), (14, "rate-units")],
             "{edits:?}"
         );
         assert!(out.contains("trigger: { timer: { rate: 1Hz } }"), "{out}");
-        // Only the rewritten token moved: comments and layout survive.
+        assert!(!out.contains("version: 1"), "{out}");
+        // Only the rewritten tokens moved: comments and layout survive.
         assert_eq!(
             out.replace("rate: 1Hz", "rate_hz: 1"),
-            NROS11_TALKER_CONTRACT
+            NROS11_TALKER_CONTRACT.replace("version: 1\n", "")
         );
         ros_launch_manifest_types::parse_manifest_str(&out).expect("the migrated text parses");
     }
 
     #[test]
     fn a_current_contract_is_left_alone() {
-        let current = NROS11_TALKER_CONTRACT.replace("rate_hz: 1", "rate: 1Hz");
+        let current = NROS11_TALKER_CONTRACT
+            .replace("rate_hz: 1", "rate: 1Hz")
+            .replace("version: 1\n", "");
         let (out, edits, _) = migrate_text("system.contract.yaml", &current).unwrap();
         assert!(edits.is_empty(), "{edits:?}");
         assert_eq!(out, current);
