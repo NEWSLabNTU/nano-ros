@@ -12,7 +12,9 @@ superseded-by: null
 # RFC-0132 -- A board-owned CAN frame driver
 
 **Status:** Accepted (2026-11-17, after the review revision of 2026-11-17;
-the FD and bring-up revision for W9.b approved by the user the same day).
+the FD and bring-up revision for W9.b approved by the user the same day;
+the phase-478 I53 amendment, a `udp` backend, accepted by the user
+2026-12-14).
 The mock rule is strict: QEMU and Renode count as hardware; an emulator mock
 rule is added only if CI coverage needs it.
 Opened for issue [2633](../issues/2633-board-owned-can-frame-driver.md)
@@ -276,8 +278,8 @@ that class:
 ASI's UDP tunnel (CAN frames over UDP, for an FVP with no CAN controller) is a
 consumer protocol, not a CAN backend: its wire format is ASI's. ASI supplies
 it through the `board` hook of its own board package (open question 3).
-*(Proposed to be replaced by the phase-478 I53 amendment below: a `udp`
-backend in nano-ros.)*
+*(Replaced by the phase-478 I53 amendment below, accepted 2026-12-14: a
+`udp` backend in nano-ros.)*
 
 ### D4 -- Selection and the device: one table, one carrier per road
 
@@ -382,9 +384,10 @@ because its image is the binary that gets flashed.
 
 ## Amendment (phase-478 I53): a `udp` backend for an image with a network and no CAN controller
 
-*Proposed 2026-12-12 for issue #6198; revised the same day after the board /
-frame-driver owner's review (PR #6531). Pending the user's approval. Until it
-is approved, D3-D5 and open question 3 stand as written above.*
+*Accepted 2026-12-14 by the user (PR #6531). Proposed 2026-12-12 for issue
+#6198 and revised the same day after the board / frame-driver owner's review
+and re-review. Where it and D3-D6 or open question 3 above disagree, this
+amendment holds ("What this amendment changes above" lists each place).*
 
 ### Why open question 3's route does not hold
 
@@ -728,6 +731,8 @@ road.
 
 ## Changelog
 
+- 2026-12-14 -- the phase-478 I53 amendment is accepted by the user (PR
+  #6531). Implementation follows under issue #6198.
 - 2026-12-12 -- phase-478 I53 amendment proposed (issue #6198): a `udp`
   backend, authored by `driver = "udp"` with `peer` and `port`, one frame per
   versioned and sequenced datagram, a `nros dev can-gateway` host tool.
@@ -735,8 +740,7 @@ road.
   `[board.net] sockets = "bsd"` descriptor fact; the bound local port and
   source filtering on receive; the error mapping and bring-up order; the west
   road renders the one `can` row to promptless Kconfig (no knob rows);
-  Zephyr's link switch keeps `can.c` and `can_udp.c` apart. Pending the
-  user's approval.
+  Zephyr's link switch keeps `can.c` and `can_udp.c` apart.
 - 2026-11-22 -- issues 2787 and 2788. The weak fail-loud defaults are no
   longer one board's opt-in: `nano_ros_entry` compiles them into every entry
   on a board whose stack is not "host" (`nros_entry_can_defaults`, a
