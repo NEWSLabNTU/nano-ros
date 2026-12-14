@@ -138,6 +138,18 @@ impl Tir {
         self
     }
 
+    /// This level with its merges and its chains' input routes.
+    #[must_use]
+    pub fn with_merges(
+        mut self,
+        merges: Vec<merge::CallbackMerge>,
+        routes: Vec<merge::Route>,
+    ) -> Self {
+        self.merges = merges;
+        self.routes = routes;
+        self
+    }
+
     /// This level with the hazards' declared budgets.
     #[must_use]
     pub fn with_hazards(

@@ -29,6 +29,8 @@ use nros_orchestration_ir::{
 };
 pub use nros_rt_ir::{Diag, Dir, Finding, Ir, Level, Rir, Tir};
 
+pub mod merges;
+
 /// One analysis.
 pub struct Pass {
     /// Its name, which other passes use to read its result.
@@ -587,9 +589,12 @@ pub fn lower(
         .filter(|(_, n)| n.lifecycle)
         .map(|(fqn, _)| fqn.clone())
         .collect();
+    // RFC-0154 D3: the merges and the chains' input routes (#6648).
+    let (merges, routes) = merges::lower(model, &schedule.m1, merges::ROUTES);
     let tir = Tir::new(schedule.m1.clone(), schedule.callback_records.clone())
         .with_hazards(hazards)
-        .with_modes(modes, managed);
+        .with_modes(modes, managed)
+        .with_merges(merges, routes);
     let dir = Dir::new(
         schedule.levels.clone(),
         schedule.callback_ranks.clone(),
