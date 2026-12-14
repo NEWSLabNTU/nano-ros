@@ -177,12 +177,25 @@ pub fn enclosing_workspace(dir: &std::path::Path) -> Option<PathBuf> {
 /// the model readers and `nros build`'s generated files place a bringup by
 /// (the nearest `.colcon_workspace` whose `src/` holds `start`, else the
 /// nearest `src/` outside a package). A BRINGUP that rule places nowhere is
-/// refused with its reason: nothing else may guess a root for it. Only a
-/// start under no `src/` at all -- the workspace root itself, or a build
-/// directory below it -- is found by [`workspace_root_from`].
+/// refused with its reason: nothing else may guess a root for it. A start
+/// that is not under its nearest workspace's `src/` -- the workspace root
+/// itself, or a build directory below it -- is that workspace, found by
+/// [`workspace_root_from`] FIRST, whatever `src/` sits above it (issue 6616).
 pub fn facts_root(start: &std::path::Path) -> Result<PathBuf, String> {
     use nros_orchestration_ir::{leaf_system, model_location};
     let abs = start.canonicalize().unwrap_or_else(|_| start.to_path_buf());
+    // Issue 6616 -- a start that is NOT under its nearest workspace's `src/`
+    // (the workspace root itself, or a build directory below it) is not a
+    // bringup, so the bringup rule does not apply to it: that rule's "nearest
+    // ancestor named `src`" walked past the workspace to whatever `src/` sat
+    // above it -- `/home/runner/src/nano-ros/...` answered `/home/runner`, and
+    // the package walk scanned `$HOME` and the SDK store.
+    if let Some(ws) = workspace_root_from(&abs)
+        && !abs.starts_with(ws.join("src"))
+    // source-root: workspace-recognition
+    {
+        return Ok(ws);
+    }
     match model_location::workspace_root(&abs) {
         Ok(ws) => Ok(ws),
         Err(why) if is_bringup(&abs) && !leaf_system::is_package_dir(&abs) => Err(why),
@@ -552,6 +565,54 @@ mod tests {
         );
         let without = as_cmake(&p, root, None);
         assert!(!without.contains("ZEPHYR_MODULE_BACKEND"), "{without}");
+    }
+
+    /// Issue 6616 -- a workspace that sits below some unrelated `src/` (a
+    /// runner's checkout is `/home/runner/src/nano-ros`) is its own facts
+    /// root, from the root and from a build dir below it; the root is never
+    /// the directory above that `src/`, so the package walk never sees two
+    /// same-named trees there (the SDK store's `0.2.src` pair).
+    #[test]
+    fn a_workspace_below_an_unrelated_src_is_its_own_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        // Two same-named cargo packages OUTSIDE the workspace.
+        for tool in ["cargo-show-asm", "rustfilt"] {
+            let d = home.join(".nros/sdk").join(tool).join("0.2.src");
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(
+                d.join("Cargo.toml"),
+                "[package]\nname = \"x\"\nversion = \"0.2.0\"\n",
+            )
+            .unwrap();
+        }
+        // In a nano-ros checkout cloned under `src/`, and in a plain one.
+        let clone = home.join("src/nano-ros");
+        std::fs::create_dir_all(clone.join("packages/core/nros-core")).unwrap();
+        std::fs::write(clone.join(nros_build_paths::CHECKOUT_MARKER), "").unwrap();
+        for ws in [
+            clone.join("examples/linux/c/custom-msg"),
+            home.join("src/my_ws"),
+        ] {
+            std::fs::create_dir_all(ws.join("src/demo_bringup")).unwrap();
+            std::fs::write(ws.join("src/demo_bringup/system.toml"), "[system]\n").unwrap();
+            std::fs::create_dir_all(ws.join("build/x")).unwrap();
+            assert_eq!(facts_root(&ws), Ok(ws.clone()), "{}", ws.display());
+            assert_eq!(facts_root(&ws.join("build/x")), Ok(ws.clone()));
+            let members = crate::builder::discover::cargo_members_or_walk(&ws);
+            let found = crate::builder::discover::discover(&ws, &members)
+                .unwrap_or_else(|e| panic!("{}: {e}", ws.display()));
+            assert!(
+                found.packages.iter().all(|p| p.dir.starts_with(&ws)),
+                "{:?}",
+                found.packages
+            );
+        }
+        // Negative control: the scan from the directory above `src/` DOES
+        // meet the pair, so the test above would have caught the escape.
+        let members = crate::builder::discover::cargo_members_or_walk(&home);
+        let e = crate::builder::discover::discover(&home, &members).unwrap_err();
+        assert!(e.contains("is in two places"), "{e}");
     }
 
     /// The walk finds the workspace from a package inside it — which is the

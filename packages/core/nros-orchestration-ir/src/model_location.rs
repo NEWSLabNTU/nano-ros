@@ -191,6 +191,9 @@ pub const WORKSPACE_MARKER: &str = ".colcon_workspace";
 /// A single-package leaf is its own root and never asks (see
 /// [`generated_launch_dir`]).
 ///
+/// Neither rule looks above the nano-ros checkout that holds the bringup
+/// (issue 6616): a checkout cloned under some `src/` is not inside a workspace.
+///
 /// # Errors
 ///
 /// Neither rule applies: the bringup is in no workspace this can name, and the
@@ -198,7 +201,14 @@ pub const WORKSPACE_MARKER: &str = ".colcon_workspace";
 /// that silently put a nested bringup's build output under `<ws>/src/build/`.
 pub fn workspace_root(bringup_dir: &Path) -> Result<PathBuf, String> {
     let bringup_dir = lexical(bringup_dir);
-    let ancestors = || bringup_dir.ancestors().skip(1);
+    // Issue 6616 — never above the nano-ros checkout that holds the bringup.
+    // A workspace inside the checkout (an in-tree example) never contains the
+    // checkout, so an answer above it is a directory that merely happens to
+    // be named `src` above the clone: `/home/runner/src/nano-ros` answered
+    // `/home/runner`, and the package walk scanned `$HOME` and the SDK store.
+    let checkout = nros_build_paths::checkout_root_of(&bringup_dir);
+    let inside = |a: &Path| checkout.as_deref().is_none_or(|c| a.starts_with(c));
+    let ancestors = || bringup_dir.ancestors().skip(1).take_while(|a| inside(a));
     if let Some(ws) = ancestors()
         .find(|a| a.join(WORKSPACE_MARKER).is_file() && bringup_dir.starts_with(a.join("src")))
     {
@@ -207,6 +217,8 @@ pub fn workspace_root(bringup_dir: &Path) -> Result<PathBuf, String> {
     if let Some(ws) = ancestors()
         .filter(|a| a.file_name().is_some_and(|n| n == "src"))
         .filter_map(Path::parent)
+        // The checkout directory itself may be named `src`.
+        .filter(|ws| inside(ws))
         .find(|ws| !ws.join("package.xml").is_file())
     {
         return Ok(ws.to_path_buf());
@@ -1165,6 +1177,21 @@ mod tests {
                     assert!(e.contains(".colcon_workspace") && e.contains("src/"), "{e}");
                 }
             }
+        }
+        // Issue 6616 -- never above the nano-ros checkout holding the bringup,
+        // whether the clone sits under a `src/` or is itself named `src`.
+        for clone in ["home/src/nano-ros", "home2/src"] {
+            mk(&format!("{clone}/packages/core/nros-core"));
+            touch(&format!("{clone}/{}", nros_build_paths::CHECKOUT_MARKER));
+            mk(&format!("{clone}/examples/demo_bringup"));
+            let e = workspace_root(&t.join(clone).join("examples/demo_bringup")).expect_err(clone);
+            assert!(e.contains(".colcon_workspace"), "{e}");
+            // A workspace inside the checkout still answers.
+            mk(&format!("{clone}/examples/ws/src/b"));
+            assert_eq!(
+                workspace_root(&t.join(clone).join("examples/ws/src/b")),
+                Ok(t.join(clone).join("examples/ws"))
+            );
         }
         // The rules that place build output ask it.
         assert_eq!(
