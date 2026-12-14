@@ -310,10 +310,32 @@ z_result_t _z_condvar_wait(_z_condvar_t *cv, _z_mutex_t *m) {
     return (rc == 0 || rc == ETIMEDOUT) ? 0 : -1;
 }
 
+/* #6634 -- a deadline still ahead must block, however close it is.
+ * Zephyr's pthread_cond_timedwait turns the time left into whole
+ * milliseconds and treats under 1 ms as K_NO_WAIT, so it returned at once
+ * with the deadline still ahead. A caller that loops until the deadline then
+ * spins, and on native_sim -- where time moves only while the CPU idles --
+ * the deadline never comes. Under 1 ms left waits until 2 ms from now: at
+ * least one tick, at most ~2 ms late, and the caller sees the timeout. */
+#define NROS_ZP_MIN_WAIT_NS 2000000L
+
+static uint64_t elapsed_ns(const z_clock_t *start, const z_clock_t *now);
+
 z_result_t _z_condvar_wait_until(_z_condvar_t *cv,
                                  _z_mutex_t *m,
                                  const z_clock_t *abstime) {
-    int rc = pthread_cond_timedwait(cv, m, abstime);
+    z_clock_t deadline = *abstime;
+    z_clock_t now = z_clock_now();
+    uint64_t left_ns = elapsed_ns(&now, abstime);
+    if (left_ns > 0 && left_ns < 1000000ULL) {
+        deadline = now;
+        deadline.tv_nsec += NROS_ZP_MIN_WAIT_NS;
+        if (deadline.tv_nsec >= 1000000000L) {
+            deadline.tv_sec += 1;
+            deadline.tv_nsec -= 1000000000L;
+        }
+    }
+    int rc = pthread_cond_timedwait(cv, m, &deadline);
     if (rc == ETIMEDOUT) return Z_ETIMEDOUT;
     return rc == 0 ? 0 : -1;
 }
