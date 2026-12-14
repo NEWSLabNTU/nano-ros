@@ -130,6 +130,77 @@ request_source_timestamp = true
 # every callback, finds it in the same pass, so no extra pass is charged.
 arrival_waits_a_pass = false
 
+# GitHub #6456 (RFC-0151 D18) -- the locks inside this backend that a callback
+# and zenoh's own task (`zpico_exec`) both take, for the response-time
+# analysis (`nros_orchestration_ir::rta::RmwLockFact` is the one reader).
+# Every port creates these as priority-inheritance mutexes. `cs_us` is the
+# longest hold measured on a Linux host (GitHub #6456, comment 7708357260;
+# load 8-10), rounded up, so its evidence is `declared`: an RTOS must
+# re-measure it. Holders are `callbacks` (every callback on the core: it
+# over-approximates, since a callback that only takes a sample is counted
+# too) and zenoh's task by name, which joins the analysis once the backend's
+# tasks are stated.
+#
+# `zp.tx` and `shim.declare` are `io = true`: a publish, reply, `z_get` or
+# declare holds them across its TCP write, so no hold time bounds them. That
+# is true in every tx mode today -- with batching and the split lock the
+# receiving side's publish no longer writes under `zp.tx`, but another path
+# still does (GitHub #6679). A row per mode arrives with the first lock whose
+# facts differ by mode.
+#
+# Not rows: zenoh's background-executor mutex is held by `zpico_exec` for its
+# whole step and taken by no callback in steady state, so it is that task's
+# own work, not blocking. `zp.session_transport` is taken by a callback only
+# when it declares (start-up, under the declared inventory) and by
+# `zpico_exec` across a reconnect, which the analysis takes as a premise.
+# `zp.link_tx` exists only with the split lock and is covered by `zp.tx`.
+[[rmw.facts.locks]]
+name = "zp.tx"
+protocol = "inheritance"
+io = true
+evidence = "declared"
+users = [{ holder = { kind = "callbacks", class = "callbacks" }, cs_us = 0 }, { holder = { kind = "task", name = "zpico_exec" }, cs_us = 0 }]
+
+[[rmw.facts.locks]]
+name = "shim.declare"
+protocol = "inheritance"
+io = true
+evidence = "declared"
+users = [{ holder = { kind = "callbacks", class = "callbacks" }, cs_us = 0 }]
+
+[[rmw.facts.locks]]
+name = "zp.session_inner"
+protocol = "inheritance"
+evidence = "declared"
+users = [{ holder = { kind = "callbacks", class = "callbacks" }, cs_us = 28 }, { holder = { kind = "task", name = "zpico_exec" }, cs_us = 28 }]
+
+[[rmw.facts.locks]]
+name = "shim.slot"
+protocol = "inheritance"
+evidence = "declared"
+users = [{ holder = { kind = "callbacks", class = "callbacks" }, cs_us = 33 }, { holder = { kind = "task", name = "zpico_exec" }, cs_us = 33 }]
+
+[[rmw.facts.locks]]
+name = "zp.tp_users"
+protocol = "inheritance"
+evidence = "declared"
+users = [{ holder = { kind = "callbacks", class = "callbacks" }, cs_us = 43 }, { holder = { kind = "task", name = "zpico_exec" }, cs_us = 43 }]
+
+[[rmw.facts.locks]]
+name = "shim.spin"
+protocol = "inheritance"
+evidence = "declared"
+users = [{ holder = { kind = "callbacks", class = "callbacks" }, cs_us = 39 }, { holder = { kind = "task", name = "zpico_exec" }, cs_us = 39 }]
+
+# Not measured (the bench reads no graph): a scan or memmove over the graph
+# cache buffer, `ZPICO_GRAPH_CACHE_SIZE` bytes, by a callback that reads the
+# graph and by `zpico_exec` on a liveliness sample.
+[[rmw.facts.locks]]
+name = "shim.graph_cache"
+protocol = "inheritance"
+evidence = "declared"
+users = [{ holder = { kind = "callbacks", class = "callbacks" }, cs_us = 100 }, { holder = { kind = "task", name = "zpico_exec" }, cs_us = 100 }]
+
 # RFC-0071 D9 (phase-506 W4a) — the backend feature for each nros platform
 # feature an image may select. A generated C/C++ umbrella forwards the image's
 # platform through this table; `nros-c` used to with `nros-rmw-zenoh?/…` lines.

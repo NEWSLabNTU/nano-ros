@@ -337,6 +337,7 @@ fn a_hazards_realized_gaps_reach_their_codes() {
         false,
         Some(false),
         overheads,
+        None,
     );
     let ir = Ir::new(true, tir, Some(Dir::new(vec![], vec![], vec![])), Some(rir));
     let mut results = Results::default();

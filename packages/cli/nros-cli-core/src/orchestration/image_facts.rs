@@ -35,9 +35,16 @@ pub fn image_facts(
         .filter(|r| !r.is_empty())
         .and_then(|name| rmws.resolve(name).ok())
         .map_or((None, None), |r| r.startup_us());
+    // GitHub #6456 -- the locks inside the backend's library, as it states
+    // them; a backend that states none leaves them unknown (a gap).
+    let rmw_locks = rmw
+        .filter(|r| !r.is_empty())
+        .and_then(|name| rmws.resolve(name).ok())
+        .and_then(|r| r.lock_facts().map(<[_]>::to_vec));
     ImageFacts {
         timing: timing.cloned(),
         clocks,
+        rmw_locks,
         startup: nros_orchestration_ir::horizons::StartupFacts {
             session_us,
             discovery_us,
@@ -123,6 +130,7 @@ pub fn image_facts_with(
         timing: None,
         clocks: Default::default(),
         startup: Default::default(),
+        rmw_locks: None,
     }
 }
 
@@ -272,6 +280,31 @@ mod tests {
                 f.startup.lifecycle_activation_us
             ),
             (None, None, Some(1))
+        );
+    }
+
+    // GitHub #6456 -- the zenoh backend states its locks, and the road hands
+    // them on as written: the tx lock is held across a socket write, every
+    // stated protocol is inheritance, and a backend that states none (or an
+    // unknown RMW) leaves them unknown.
+    #[test]
+    fn the_zenoh_backends_stated_locks_reach_the_image_facts() {
+        let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
+        let f = image_facts(&idx, Some("zenoh"), None, Default::default(), None);
+        let locks = f.rmw_locks.expect("zenoh states its locks");
+        let tx = locks
+            .iter()
+            .find(|l| l.name == "zp.tx")
+            .expect("the tx lock");
+        assert!(tx.io, "a publish writes to the socket under it");
+        assert!(
+            locks
+                .iter()
+                .all(|l| l.protocol == Some(nros_orchestration_ir::rta::LockProtocol::Inheritance))
+        );
+        assert_eq!(
+            image_facts(&idx, None, None, Default::default(), None).rmw_locks,
+            None
         );
     }
 }

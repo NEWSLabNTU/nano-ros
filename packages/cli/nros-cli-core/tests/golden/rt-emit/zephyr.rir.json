@@ -156,6 +156,7 @@
         "sched_class": "fifo"
       }
     ],
+    "rmw_locks": null,
     "startup": {}
   },
   "safety": false,

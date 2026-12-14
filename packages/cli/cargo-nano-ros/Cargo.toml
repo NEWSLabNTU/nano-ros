@@ -43,6 +43,9 @@ nros-launcher = { workspace = true }
 # validate against: the runners' own SDK crate, so a descriptor and a
 # `describe` reply cannot disagree about a word (RFC-0119 D2, D6).
 nros-extension = { path = "../../runners/nros-extension" }
+# GitHub #6456 -- `RmwLockFact`, the one reader of `[[rmw.facts.locks]]`, so a
+# malformed lock row stops backend selection where every descriptor is read.
+nros-orchestration-ir = { path = "../../core/nros-orchestration-ir" }
 rayon = "1.10"
 indicatif = "0.18"
 quick-xml = "0.41"

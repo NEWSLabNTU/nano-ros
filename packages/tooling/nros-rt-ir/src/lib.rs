@@ -381,6 +381,10 @@ pub struct Rir {
     /// The board's kernel facts from its timing profile; each unstated term
     /// is `None`.
     pub overheads: Overheads,
+    // GitHub #6456 (RFC-0151 D18).
+    /// The locks inside the image's RMW library, as its backend states them;
+    /// `None` when nobody states them (a gap).
+    pub rmw_locks: Option<Vec<nros_orchestration_ir::rta::RmwLockFact>>,
     // RFC-0150 S8.R5r's clock-offset term and S7.R6's per-crossing fact.
     /// For each stamped topic the image judges (an age monitor's, or a
     /// lateness detector's guard), the offset between the clock that wrote
@@ -407,6 +411,7 @@ impl Rir {
             cores,
             kernel_budget: false,
             arrival_waits_a_pass: None,
+            rmw_locks: None,
             overheads: Overheads::default(),
             clock_offsets: Vec::new(),
             startup: Default::default(),
@@ -427,10 +432,12 @@ impl Rir {
         kernel_budget: bool,
         arrival_waits_a_pass: Option<bool>,
         overheads: Overheads,
+        rmw_locks: Option<Vec<nros_orchestration_ir::rta::RmwLockFact>>,
     ) -> Self {
         self.kernel_budget = kernel_budget;
         self.arrival_waits_a_pass = arrival_waits_a_pass;
         self.overheads = overheads;
+        self.rmw_locks = rmw_locks;
         self
     }
 

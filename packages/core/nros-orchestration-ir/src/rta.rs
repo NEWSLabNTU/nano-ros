@@ -432,7 +432,274 @@ pub struct RmwLock {
     /// `None`: nobody stated how it is realized (a plain mutex, say), so the
     /// inversion it allows has no bound.
     pub protocol: Option<LockProtocol>,
+    /// A holder's critical section contains a socket write, so how long it
+    /// lasts is decided by the network, and no hold time bounds it: neither
+    /// a holder's own execution time nor the blocking it causes (the typed
+    /// gap `rmw-lock-io`).
+    pub io: bool,
+    /// How the critical sections were obtained.
+    pub evidence: Evidence,
     pub users: Vec<LockUse>,
+}
+
+// GitHub #6456 (RFC-0151 D18, fact 3) -- the locks as a backend STATES them,
+// before they meet a core: a holder is a class of callbacks or a backend
+// task by name, expanded against the core's tasks in `core_from_levels`.
+/// A class of callbacks that hold an RMW lock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallbackClass {
+    /// Every callback on the core. It over-approximates: a callback that
+    /// only takes a sample is counted as a holder too, until the callback
+    /// records say which paths publish, reply or request.
+    Callbacks,
+}
+
+/// Who holds an RMW lock, as stated.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Holder {
+    /// Every callback of the class on the core.
+    Callbacks { class: CallbackClass },
+    /// A backend task, by name ([`BackendTask::name`]).
+    Task { name: String },
+}
+
+/// One stated holder of an RMW lock and its longest critical section.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct HolderUse {
+    pub holder: Holder,
+    pub cs_us: u64,
+}
+
+/// A lock inside the RMW library as its backend states it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RmwLockFact {
+    pub name: String,
+    pub protocol: Option<LockProtocol>,
+    /// See [`RmwLock::io`].
+    pub io: bool,
+    pub evidence: Evidence,
+    pub users: Vec<HolderUse>,
+}
+
+impl RmwLockFact {
+    /// The rows of `[[rmw.facts.locks]]` in a backend's `nros-rmw.toml`, or of
+    /// `rmw_locks` in an image-facts file: one spelling, read here only. A
+    /// row is a table:
+    ///
+    /// ```toml
+    /// name = "zp.tx"
+    /// protocol = "inheritance"   # or "ceiling"; absent: none stated
+    /// io = true                  # a holder writes to a socket under it
+    /// evidence = "declared"      # how `cs_us` was obtained
+    /// users = [
+    ///     { holder = { kind = "callbacks", class = "callbacks" }, cs_us = 0 },
+    ///     { holder = { kind = "task", name = "zpico_exec" }, cs_us = 0 },
+    /// ]
+    /// ```
+    ///
+    /// An unknown key is refused: a lock fact a reader drops would leave
+    /// blocking out of the bound unseen.
+    pub fn parse_rows(v: &toml::Value, at: &str) -> Result<Vec<RmwLockFact>, String> {
+        let rows = v
+            .as_array()
+            .ok_or_else(|| format!("`{at}` is not an array of lock rows"))?;
+        rows.iter()
+            .enumerate()
+            .map(|(i, row)| Self::parse_row(row, &format!("{at}[{i}]")))
+            .collect()
+    }
+
+    fn parse_row(v: &toml::Value, at: &str) -> Result<RmwLockFact, String> {
+        let t = v
+            .as_table()
+            .ok_or_else(|| format!("`{at}` is not a table"))?;
+        for k in t.keys() {
+            if !["name", "protocol", "io", "evidence", "users"].contains(&k.as_str()) {
+                return Err(format!("`{at}.{k}` is not a lock fact"));
+            }
+        }
+        let str_of = |k: &str| -> Result<&str, String> {
+            t.get(k)
+                .and_then(toml::Value::as_str)
+                .ok_or_else(|| format!("`{at}.{k}` is not a string"))
+        };
+        let name = str_of("name")?.to_string();
+        let protocol = match t.get("protocol") {
+            None => None,
+            Some(_) => Some(match str_of("protocol")? {
+                "inheritance" => LockProtocol::Inheritance,
+                "ceiling" => LockProtocol::Ceiling,
+                other => {
+                    return Err(format!(
+                        "`{at}.protocol` is `{other}`, expected `inheritance` or `ceiling`"
+                    ));
+                }
+            }),
+        };
+        let io = match t.get("io") {
+            None => false,
+            Some(v) => v
+                .as_bool()
+                .ok_or_else(|| format!("`{at}.io` is not a boolean"))?,
+        };
+        let e = str_of("evidence")?;
+        let evidence = Evidence::ALL
+            .into_iter()
+            .find(|l| l.name() == e)
+            .ok_or_else(|| format!("`{at}.evidence` is `{e}`, not an evidence level"))?;
+        let users = t
+            .get("users")
+            .and_then(toml::Value::as_array)
+            .ok_or_else(|| format!("`{at}.users` is not an array"))?
+            .iter()
+            .enumerate()
+            .map(|(j, u)| {
+                let at = format!("{at}.users[{j}]");
+                let u = u
+                    .as_table()
+                    .ok_or_else(|| format!("`{at}` is not a table"))?;
+                for k in u.keys() {
+                    if k != "holder" && k != "cs_us" {
+                        return Err(format!("`{at}.{k}` is not a holder fact"));
+                    }
+                }
+                let cs_us = u
+                    .get("cs_us")
+                    .and_then(toml::Value::as_integer)
+                    .and_then(|n| u64::try_from(n).ok())
+                    .ok_or_else(|| format!("`{at}.cs_us` is not a non-negative integer"))?;
+                let h = u
+                    .get("holder")
+                    .and_then(toml::Value::as_table)
+                    .ok_or_else(|| format!("`{at}.holder` is not a table"))?;
+                let field = |k: &str| h.get(k).and_then(toml::Value::as_str);
+                let holder = match field("kind") {
+                    Some("callbacks") => match field("class") {
+                        Some("callbacks") => Holder::Callbacks {
+                            class: CallbackClass::Callbacks,
+                        },
+                        other => {
+                            return Err(format!(
+                                "`{at}.holder.class` is {other:?}, expected `callbacks`"
+                            ));
+                        }
+                    },
+                    Some("task") => Holder::Task {
+                        name: field("name")
+                            .ok_or_else(|| format!("`{at}.holder.name` is not a string"))?
+                            .to_string(),
+                    },
+                    other => {
+                        return Err(format!(
+                            "`{at}.holder.kind` is {other:?}, expected `callbacks` or `task`"
+                        ));
+                    }
+                };
+                Ok(HolderUse { holder, cs_us })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(RmwLockFact {
+            name,
+            protocol,
+            io,
+            evidence,
+            users,
+        })
+    }
+
+    /// The rows as one TOML value, in the spelling [`Self::parse_rows`] reads.
+    pub fn render_rows(rows: &[RmwLockFact]) -> toml::Value {
+        let row = |f: &RmwLockFact| {
+            let mut t = toml::Table::new();
+            t.insert("name".into(), f.name.clone().into());
+            if let Some(p) = f.protocol {
+                let p = match p {
+                    LockProtocol::Inheritance => "inheritance",
+                    LockProtocol::Ceiling => "ceiling",
+                };
+                t.insert("protocol".into(), p.into());
+            }
+            t.insert("io".into(), f.io.into());
+            t.insert("evidence".into(), f.evidence.name().into());
+            let users = f
+                .users
+                .iter()
+                .map(|u| {
+                    let mut h = toml::Table::new();
+                    match &u.holder {
+                        Holder::Callbacks {
+                            class: CallbackClass::Callbacks,
+                        } => {
+                            h.insert("kind".into(), "callbacks".into());
+                            h.insert("class".into(), "callbacks".into());
+                        }
+                        Holder::Task { name } => {
+                            h.insert("kind".into(), "task".into());
+                            h.insert("name".into(), name.clone().into());
+                        }
+                    }
+                    let mut ut = toml::Table::new();
+                    ut.insert("holder".into(), h.into());
+                    // A critical section past i64::MAX µs is not a fact anyone states.
+                    ut.insert(
+                        "cs_us".into(),
+                        i64::try_from(u.cs_us).unwrap_or(i64::MAX).into(),
+                    );
+                    toml::Value::Table(ut)
+                })
+                .collect::<Vec<_>>();
+            t.insert("users".into(), users.into());
+            toml::Value::Table(t)
+        };
+        toml::Value::Array(rows.iter().map(row).collect())
+    }
+}
+
+/// The stated locks against one core: a class names every task on it, a
+/// backend task its own row. A backend task the core does not carry is
+/// left out, since its level is unknown and the backend's work is already a
+/// gap of its own (`rmw-backend`).
+pub fn expand_rmw_locks(core: &Core, facts: &[RmwLockFact]) -> Vec<RmwLock> {
+    facts
+        .iter()
+        .map(|f| RmwLock {
+            name: f.name.clone(),
+            protocol: f.protocol,
+            io: f.io,
+            evidence: f.evidence,
+            users: f
+                .users
+                .iter()
+                .flat_map(|u| -> Vec<LockUse> {
+                    match &u.holder {
+                        Holder::Callbacks {
+                            class: CallbackClass::Callbacks,
+                        } => core
+                            .tasks
+                            .iter()
+                            .map(|t| LockUse {
+                                holder: t.name.clone(),
+                                cs_us: u.cs_us,
+                            })
+                            .collect(),
+                        Holder::Task { name } => core
+                            .backend
+                            .as_deref()
+                            .unwrap_or(&[])
+                            .iter()
+                            .filter(|b| &b.name == name)
+                            .map(|b| LockUse {
+                                holder: b.name.clone(),
+                                cs_us: u.cs_us,
+                            })
+                            .collect(),
+                    }
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 /// A loss the analysis found, keyed by its dimension like a gap: unlike a
@@ -701,6 +968,8 @@ pub struct CoreVerdicts {
 /// - `overheads`: the board's kernel facts; each unstated term is a gap.
 /// - `n_cores`: on more than one core a release can come from another core,
 ///   so its inter-processor interrupt is a gap on every verdict.
+/// - `rmw_locks`: the locks the image's RMW states; `None` when it states
+///   none (a gap).
 pub fn analyse_levels(
     plans: &[crate::levels::LevelPlan],
     records: &[crate::callback_record::CallbackRecord],
@@ -708,6 +977,7 @@ pub fn analyse_levels(
     arrival_waits_a_pass: Option<bool>,
     overheads: &Overheads,
     n_cores: u16,
+    rmw_locks: Option<&[RmwLockFact]>,
 ) -> Vec<CoreVerdicts> {
     plans
         .iter()
@@ -720,6 +990,7 @@ pub fn analyse_levels(
                 overheads.clone(),
             );
             core.spans_cores = n_cores > 1;
+            core.rmw_locks = rmw_locks.map(|f| expand_rmw_locks(&core, f));
             CoreVerdicts {
                 core: plan.core,
                 verdicts: analyse(&core),
@@ -782,6 +1053,7 @@ pub fn check_response(
     arrival_waits_a_pass: Option<bool>,
     overheads: &Overheads,
     n_cores: u16,
+    rmw_locks: Option<&[RmwLockFact]>,
     node: &str,
     row: &str,
     window_us: u64,
@@ -795,6 +1067,9 @@ pub fn check_response(
         overheads.clone(),
     );
     core.spans_cores = n_cores > 1;
+    // The check takes no RMW lock, so the stated holders are the level's
+    // callbacks alone.
+    core.rmw_locks = rmw_locks.map(|f| expand_rmw_locks(&core, f));
     let name = format!("monitor check of `{row}`");
     let check = overheads.monitor_check.as_ref();
     core.tasks.push(Task {
@@ -1290,12 +1565,17 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
 
     // Blocking through the RMW library's locks.
     let lock_blocking = match rmw_lock_blocking(core, me) {
-        Ok(b) => b,
-        Err(reason) => {
+        Ok((b, lock_evidence)) => {
+            if let Some(e) = lock_evidence {
+                evidence = evidence.min(e);
+            }
+            b
+        }
+        Err((dim, reason)) => {
             // The dim travels with the refusal, so a reader keys on it and
             // never on the reason's text.
             gaps.push(Gap {
-                dim: "rmw-locks",
+                dim,
                 reason: reason.clone(),
             });
             return unanalysable(reason, "S7.R1", gaps);
@@ -1414,20 +1694,46 @@ fn holder_level(core: &Core, holder: &str) -> Option<usize> {
 /// blocking rather than maxed with it: a plain RMW mutex is not realized by
 /// the stack resource policy, so both can be in progress when `me` arrives.
 /// A lock with no stated protocol allows unbounded inversion: no bound.
-fn rmw_lock_blocking(core: &Core, me: &Task) -> Result<u64, String> {
+///
+/// GitHub #6456: a lock whose critical section contains a socket write
+/// (`io`) bounds nothing, so it refuses with the dim `rmw-lock-io` both a
+/// holder (its own C rests on the network) and a callback it can block.
+/// Returns the blocking and the weakest evidence of the locks it charged;
+/// a refusal carries its dim.
+fn rmw_lock_blocking(
+    core: &Core,
+    me: &Task,
+) -> Result<(u64, Option<Evidence>), (&'static str, String)> {
     let Some(locks) = &core.rmw_locks else {
-        return Ok(0);
+        return Ok((0, None));
     };
+    if let Some(lock) = locks
+        .iter()
+        .find(|l| l.io && l.users.iter().any(|u| u.holder == me.name))
+    {
+        return Err((
+            "rmw-lock-io",
+            format!(
+                "`{}` holds RMW lock `{}` across a socket write, so its own execution time \
+                 rests on the network",
+                me.name, lock.name
+            ),
+        ));
+    }
     let mut ceiling_max = 0u64;
     let mut inherit_sum = 0u64;
+    let mut charged: Vec<Evidence> = Vec::new();
     for lock in locks {
         let mut reaches = false;
         let mut lower_cs = 0u64;
         for u in &lock.users {
             let Some(level) = holder_level(core, &u.holder) else {
-                return Err(format!(
-                    "RMW lock `{}` names a holder `{}` that is not on this core",
-                    lock.name, u.holder
+                return Err((
+                    "rmw-locks",
+                    format!(
+                        "RMW lock `{}` names a holder `{}` that is not on this core",
+                        lock.name, u.holder
+                    ),
                 ));
             };
             if level <= me.level {
@@ -1439,19 +1745,33 @@ fn rmw_lock_blocking(core: &Core, me: &Task) -> Result<u64, String> {
         if !reaches || lower_cs == 0 {
             continue;
         }
+        if lock.io {
+            return Err((
+                "rmw-lock-io",
+                format!(
+                    "RMW lock `{}` is held across a socket write at a less urgent level, so \
+                     the blocking it causes rests on the network",
+                    lock.name
+                ),
+            ));
+        }
         match lock.protocol {
             None => {
-                return Err(format!(
-                    "RMW lock `{}` is taken at its level and at a less urgent one, and states \
-                     no protocol, so the priority inversion it allows has no bound",
-                    lock.name
+                return Err((
+                    "rmw-locks",
+                    format!(
+                        "RMW lock `{}` is taken at its level and at a less urgent one, and \
+                         states no protocol, so the priority inversion it allows has no bound",
+                        lock.name
+                    ),
                 ));
             }
             Some(LockProtocol::Ceiling) => ceiling_max = ceiling_max.max(lower_cs),
             Some(LockProtocol::Inheritance) => inherit_sum += lower_cs,
         }
+        charged.push(lock.evidence);
     }
-    Ok(ceiling_max + inherit_sum)
+    Ok((ceiling_max + inherit_sum, Evidence::weakest(charged)))
 }
 
 fn settle(r: u64, d: u64) -> Outcome {
@@ -2020,6 +2340,8 @@ mod tests {
         RmwLock {
             name: name.into(),
             protocol,
+            io: false,
+            evidence: Evidence::Measured,
             users: users
                 .iter()
                 .map(|(h, cs)| LockUse {
@@ -2155,6 +2477,157 @@ mod tests {
             r_of(&analyse(&c), "hi"),
             Outcome::Unanalysable { .. }
         ));
+    }
+
+    // GitHub #6456: a lock held across a socket write bounds nothing. It
+    // refuses its holder's own verdict (its C rests on the network), on a
+    // single level as on several, and the verdict of a callback it can
+    // block; the dim is `rmw-lock-io`, never `rmw-locks`.
+    #[test]
+    fn an_rmw_lock_held_across_a_socket_write_refuses_its_holders_and_the_blocked() {
+        let io = |users: &[(&str, u64)]| {
+            let mut l = lock("tx", Some(LockProtocol::Inheritance), users);
+            l.io = true;
+            l
+        };
+        let io_refused = |v: &[Verdict], name: &str| {
+            let x = v.iter().find(|x| x.callback == name).unwrap();
+            matches!(x.outcome, Outcome::Unanalysable { .. })
+                && x.gaps.iter().any(|g| g.dim == "rmw-lock-io")
+        };
+        // One level: nothing is blocked across levels, and the holder is
+        // still refused.
+        let mut c = core(vec![task("only", 0, 0, 1, 10, 10)]);
+        c.rmw_locks = Some(vec![io(&[("only", 1)])]);
+        assert!(io_refused(&analyse(&c), "only"));
+        // `hi` takes no io lock but `lo` holds one that `mid` also takes:
+        // `mid` is blocked through it, `lo` holds it, `hi` is untouched.
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 10, 10),
+            task("mid", 1, 0, 1, 20, 20),
+            task("lo", 2, 0, 1, 40, 40),
+        ]);
+        c.rmw_locks = Some(vec![io(&[("mid", 1), ("lo", 3)])]);
+        let v = analyse(&c);
+        assert!(io_refused(&v, "mid"));
+        assert!(io_refused(&v, "lo"));
+        assert_eq!(r_of(&v, "hi"), Outcome::Meets { r_us: 1 });
+        // `mid` takes no lock itself, and is still blocked through one a
+        // more urgent `hi` and a less urgent `lo` hold.
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 10, 10),
+            task("mid", 1, 0, 1, 20, 20),
+            task("lo", 2, 0, 1, 40, 40),
+        ]);
+        c.rmw_locks = Some(vec![io(&[("hi", 1), ("lo", 3)])]);
+        assert!(io_refused(&analyse(&c), "mid"));
+        // The same lock without `io` blocks `mid` by `lo`'s section only.
+        let mut c = core(vec![
+            task("mid", 0, 0, 1, 20, 20),
+            task("lo", 1, 0, 1, 40, 40),
+        ]);
+        c.rmw_locks = Some(vec![lock(
+            "tx",
+            Some(LockProtocol::Inheritance),
+            &[("mid", 1), ("lo", 3)],
+        )]);
+        assert_eq!(r_of(&analyse(&c), "mid"), Outcome::Meets { r_us: 4 });
+    }
+
+    // GitHub #6456: a charged lock's evidence caps the verdict's, the way an
+    // execution time's does; one that blocks nothing leaves it alone.
+    #[test]
+    fn a_charged_lock_caps_the_verdicts_evidence() {
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 10, 10),
+            task("lo", 1, 0, 1, 50, 50),
+        ]);
+        let mut l = lock(
+            "s",
+            Some(LockProtocol::Inheritance),
+            &[("hi", 1), ("lo", 3)],
+        );
+        l.evidence = Evidence::Declared;
+        c.rmw_locks = Some(vec![l]);
+        let v = analyse(&c);
+        let ev = |n: &str| v.iter().find(|x| x.callback == n).unwrap().evidence;
+        assert_eq!(ev("hi"), Evidence::Declared);
+        assert_eq!(ev("lo"), task("lo", 1, 0, 1, 50, 50).evidence);
+    }
+
+    // GitHub #6456: a stated class names every task on the core; a backend
+    // task the core does not carry is left out (its work is the
+    // `rmw-backend` gap), and one it carries is kept.
+    #[test]
+    fn a_stated_lock_expands_against_the_core() {
+        let mut c = core(vec![task("a", 0, 0, 1, 10, 10), task("b", 1, 0, 1, 10, 10)]);
+        let fact = RmwLockFact {
+            name: "s".into(),
+            protocol: Some(LockProtocol::Inheritance),
+            io: false,
+            evidence: Evidence::Declared,
+            users: vec![
+                HolderUse {
+                    holder: Holder::Callbacks {
+                        class: CallbackClass::Callbacks,
+                    },
+                    cs_us: 2,
+                },
+                HolderUse {
+                    holder: Holder::Task { name: "rx".into() },
+                    cs_us: 7,
+                },
+            ],
+        };
+        let holders = |c: &Core| -> Vec<(String, u64)> {
+            expand_rmw_locks(c, std::slice::from_ref(&fact))[0]
+                .users
+                .iter()
+                .map(|u| (u.holder.clone(), u.cs_us))
+                .collect()
+        };
+        assert_eq!(holders(&c), [("a".into(), 2), ("b".into(), 2)]);
+        c.backend = Some(vec![BackendTask {
+            name: "rx".into(),
+            level: 0,
+            c_us: 1,
+            evidence: Evidence::Measured,
+            arrival: Arrival {
+                period_us: 100,
+                jitter_us: 0,
+            },
+        }]);
+        assert_eq!(
+            holders(&c),
+            [("a".into(), 2), ("b".into(), 2), ("rx".into(), 7)]
+        );
+    }
+
+    // GitHub #6456: the one spelling of a lock row refuses what it does not
+    // know, so a fact a reader would drop is never dropped silently.
+    #[test]
+    fn a_lock_row_refuses_an_unknown_key_or_value() {
+        let rows = |text: &str| -> Result<Vec<RmwLockFact>, String> {
+            let t: toml::Table = toml::from_str(text).unwrap();
+            RmwLockFact::parse_rows(&t["locks"], "locks")
+        };
+        let ok = "locks = [{ name = \"tx\", protocol = \"inheritance\", io = true, \
+                  evidence = \"declared\", users = [{ holder = { kind = \"callbacks\", \
+                  class = \"callbacks\" }, cs_us = 0 }] }]";
+        let got = rows(ok).unwrap();
+        assert_eq!(
+            RmwLockFact::parse_rows(&RmwLockFact::render_rows(&got), "x").unwrap(),
+            got
+        );
+        for bad in [
+            ok.replace("io = true", "io = true, color = 1"),
+            ok.replace("\"inheritance\"", "\"priority\""),
+            ok.replace("\"declared\"", "\"guessed\""),
+            ok.replace("class = \"callbacks\"", "class = \"publishers\""),
+            ok.replace("cs_us = 0", "cs_us = -1"),
+        ] {
+            assert!(rows(&bad).is_err(), "{bad}");
+        }
     }
 
     // #6458 (S7.R8-wh). κ (C 6, T 10) on level 1 under h (C 5, T 14) on
@@ -2997,6 +3470,7 @@ mod tests {
                 Some(false),
                 &Overheads::default(),
                 2,
+                None,
             );
             let names = |cv: &CoreVerdicts| {
                 cv.verdicts
@@ -3027,6 +3501,7 @@ mod tests {
                 Some(false),
                 &Overheads::default(),
                 1,
+                None,
             );
             alone.spans_cores = false;
             assert_eq!(single[0].verdicts, analyse(&alone));

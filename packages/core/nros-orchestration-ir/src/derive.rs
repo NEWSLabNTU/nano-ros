@@ -911,6 +911,8 @@ fn derive_sched_tasks_with_caps(
                     .as_ref()
                     .map(crate::timing_profile::TimingProfile::overheads)
                     .unwrap_or_default(),
+                // GitHub #6456 -- the backend's stated locks, as the road resolved them.
+                rmw_locks: facts.rmw_locks.as_deref(),
             },
         );
         out.degradations.extend(p.degradations);
@@ -2198,6 +2200,7 @@ mod tests {
                     timing: None,
                     clocks: Default::default(),
                     startup: Default::default(),
+                    rmw_locks: None,
                 },
             )
         };

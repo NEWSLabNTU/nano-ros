@@ -672,6 +672,13 @@ stated delay. nano-ros controls its RMW's threading, so both modes are kept and 
      platform port (POSIX needs `PTHREAD_PRIO_INHERIT`);
   4. bounded critical sections: no socket I/O under a lock an application callback also takes.
 
+  A backend states facts 3 and 4 as `[[rmw.facts.locks]]` rows in its `nros-rmw.toml`: each lock's
+  protocol, whether a holder writes to a socket under it (`io`), the evidence for its hold times, and its
+  holders, a class of callbacks or a backend task by name. The road hands them to the analysis through
+  the image facts (#6456). Zenoh states its locks so: the tx lock is `io` in every tx mode today, so its
+  holders' verdicts are Unanalysable (`rmw-lock-io`) until no path writes under it (#6679), and the
+  other locks carry hold times measured on a host, at `declared` evidence until a target measures them.
+
 Which mode a board class should use is measured, not assumed: latency, throughput, CPU, RAM and the callback
 length that starves the lease, in both modes on one board (#6456). The descriptor already states each mode's
 receive stage (`[rmw.realtime.rx]`, `drive = "executor-polled"` or `drive = "task"`), so the analysis reads the
