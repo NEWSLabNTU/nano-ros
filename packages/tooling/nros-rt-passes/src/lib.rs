@@ -29,6 +29,7 @@ use nros_orchestration_ir::{
 };
 pub use nros_rt_ir::{Diag, Dir, Finding, Ir, Level, Rir, Tir};
 
+pub mod fixed_point;
 pub mod merges;
 
 /// One analysis.
@@ -175,6 +176,7 @@ pub fn registry() -> &'static [Pass] {
     &[
         OUT_OF_ANALYSIS,
         MERGE_SEMANTICS,
+        FIXED_POINT,
         RTA,
         PREMISES,
         FTTI_REALIZED,
@@ -217,29 +219,83 @@ pub const OUT_OF_ANALYSIS: Pass = Pass {
     },
 };
 
+// RFC-0154 D7, #6649.
+/// The arrivals and response times of the image, iterated to their joint
+/// fixed point ([`fixed_point::iterate`]). Its result is an
+/// `Option<`[`fixed_point::FixedPoint`]`>`: every round's releases, and the
+/// last round's verdicts, which `rta` hands on. An image whose timing level
+/// states no merge runs one round.
+///
+/// A path whose release becomes unbounded in the iteration (an upstream path
+/// misses or has no bound, or a synchronised release lacks a fact only the
+/// iteration needs) is `RtPremiseUnstated` under `merge-release`, naming each
+/// fact that would bound it, where a callback that runs it carries a
+/// requirement. One already unbounded on the timing level is reported there,
+/// by `merge-semantics`.
+pub const FIXED_POINT: Pass = Pass {
+    name: "fixed-point",
+    level: Level::Realized,
+    needs: &[],
+    run: |ir, _, findings| {
+        use nros_rt_ir::merge::Released;
+        let Some(fp) = fixed_point::iterate(ir) else {
+            return Box::new(None::<fixed_point::FixedPoint>);
+        };
+        let carries = &ir.tir.m1.carries;
+        let required = |path: &str| {
+            ir.tir.callback_records.iter().any(|r| {
+                (r.deadline_stated || r.miss.is_some())
+                    && (r.callback == path || carries.contains(&(r.callback.clone(), path.into())))
+            })
+        };
+        for m in &ir.tir.merges {
+            let Some(Released::Missing { facts }) = fp.release_of(&m.callback) else {
+                continue;
+            };
+            if matches!(m.release(), Released::Missing { .. }) {
+                continue;
+            }
+            let path = fixed_point::key(&m.callback);
+            if !required(&path) {
+                continue;
+            }
+            findings.push(Finding {
+                diag: Diag::RtPremiseUnstated,
+                subject: path,
+                message: format!(
+                    "[merge-release] the path's release from its inputs has no bound once \
+                     response times are counted, so its response is not bounded: {}",
+                    facts
+                        .iter()
+                        .map(fixed_point::describe)
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                ),
+                help: help_for("merge-release"),
+            });
+        }
+        Box::new(Some(fp))
+    },
+};
+
 /// The response time of every callback on every core: the realized level's
-/// task set per core, analysed. Its result is a
-/// `Vec<`[`nros_orchestration_ir::rta::CoreVerdicts`]`>`, one per core, so
-/// every callback the dispatch level places has a verdict on every image,
-/// single-core included. It reports no findings yet: the verdicts are read by
-/// the passes and views after it.
+/// task set per core, analysed on the arrivals `fixed-point` settled on. Its
+/// result is a `Vec<`[`nros_orchestration_ir::rta::CoreVerdicts`]`>`, one per
+/// core, so every callback the dispatch level places has a verdict on every
+/// image, single-core included. It reports no findings: the verdicts are read
+/// by the passes and views after it.
 pub const RTA: Pass = Pass {
     name: "rta",
     level: Level::Realized,
-    needs: &[],
-    run: |ir, _, _| {
-        let (Some(dir), Some(rir)) = (&ir.dir, &ir.rir) else {
-            return Box::new(Vec::<nros_orchestration_ir::rta::CoreVerdicts>::new());
-        };
-        Box::new(nros_orchestration_ir::rta::analyse_levels(
-            &dir.levels,
-            &ir.tir.callback_records,
-            rir.kernel_budget,
-            rir.arrival_waits_a_pass,
-            &rir.overheads,
-            rir.cores.n_cores.unwrap_or(1),
-            rir.rmw_locks.as_deref(),
-        ))
+    needs: &["fixed-point"],
+    run: |_, results, _| {
+        Box::new(
+            results
+                .get::<Option<fixed_point::FixedPoint>>("fixed-point")
+                .and_then(Option::as_ref)
+                .map(|fp| fp.verdicts.clone())
+                .unwrap_or_default(),
+        )
     },
 };
 
@@ -713,6 +769,12 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
             "state whether an arrival waits one more pass of its level for each callback the \
              reason names: its trigger's semantics in the contract"
         }
+        "merge-release" => {
+            "state the facts the reason names: each input's rate or arrival bound in the \
+             contract (`rate`, `arrival_curve: { min_interarrival }`, `max_rate`, `min_rate`), \
+             or the path's `sync:` settings; a publisher that misses its deadline releases \
+             nothing bounded downstream, so bound it first"
+        }
         "served-release" => {
             "state the served callback's own release on its input in the contract: \
              `arrival_curve: { min_interarrival }` or `max_rate`"
@@ -798,11 +860,10 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         "priority" | "deadline" | "budget" | "placement" | "cores" | "sched_task"
         | "no_task_binding" => Diag::RtNotRealized,
         "kernel-overhead" | "rmw-backend" | "pass-facts" | "slot-rmw" | "floating-work"
-        | "served-release" | "rmw-locks" | "rmw-lock-io" | "self-suspension" | "interrupts"
-        | "queue-depth" | "level-order" | "tick" | "transport-delay" | "wake-granularity"
-        | "monitor-check-cost" | "clock-offset" | "startup" | "mode-change" => {
-            Diag::RtPremiseUnstated
-        }
+        | "served-release" | "merge-release" | "rmw-locks" | "rmw-lock-io" | "self-suspension"
+        | "interrupts" | "queue-depth" | "level-order" | "tick" | "transport-delay"
+        | "wake-granularity" | "monitor-check-cost" | "clock-offset" | "startup"
+        | "mode-change" => Diag::RtPremiseUnstated,
         "execution-time-evidence" => Diag::RtEvidenceWeak,
         "execution-time-headroom" => Diag::RtHeadroomTight,
         _ => return None,

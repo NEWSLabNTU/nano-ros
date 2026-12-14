@@ -2,6 +2,7 @@
   "report": {
     "findings": [],
     "passes": [
+      "fixed-point",
       "ftti-realized",
       "horizons",
       "merge-semantics",
