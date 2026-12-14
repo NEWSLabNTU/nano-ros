@@ -3801,6 +3801,18 @@ impl<'s> Executor<'s> {
             .then(|| self.active_groups.as_slice())
     }
 
+    /// Whether the current filter names any group of this node, i.e. whether
+    /// this executor runs the node as a BOUND node. `false` under the wildcard,
+    /// which binds nothing.
+    // GitHub #6664 -- the runtime half of the partly bound node report: an
+    // ungrouped callback of a bound node runs on the node's task, not the
+    // default task.
+    pub fn node_bound_here(&self, node_name: &str, node_namespace: &str) -> bool {
+        let key = super::storage::node_identity_hash(node_name, node_namespace);
+        self.active_group_filter()
+            .is_some_and(|v| v.iter().any(|(n, _)| *n == key))
+    }
+
     /// Whether a callback in `group` should register in this
     /// executor under the current filter. The wildcard accepts everything.
     pub fn group_active(&self, node_name: &str, node_namespace: &str, group: &str) -> bool {

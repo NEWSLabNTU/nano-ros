@@ -362,6 +362,20 @@ A deferred endpoint is analysed as if it existed from the first release. That is
   refuse the build where a pin (an authored task binding) splits g across levels or cores
 ```
 
+**The default task.** S2.R5's default task is the image's boot sched task: the first row of its resolved
+sched-task table (`sched_tasks[0]`), the one `run_sched_tasks` starts first. An image with no authored task has
+one task, the synthesized `default`, and it is that one. Both entry roads place an unbound node there through
+one rule, `ResolvedSchedTaskTable::placement_of`, and report the placement as "no task binding" (#6664).
+
+**A partly bound node (S2.R5 degraded).** A node may bind some groups to a task and leave other callbacks in no
+group. S2.R2 puts those callbacks in the node's default group, and S2.R5 would put that group on the default
+task. The executor builds a node on the task its bound groups name and cannot dispatch part of it on another,
+so the ungrouped callbacks run on the node's task instead. This is a degradation, reported per callback at
+registration ("in no callback group, so it runs on this sched task with its node's bound groups"); it is not
+refused, because it is the common shape of a node that groups only its real-time callbacks. A node whose
+groups bind it to two different tasks is a split node: the C and C++ entries give it a scheduling context per
+group, and a Rust entry, which has no such path, refuses the build naming each binding.
+
 S2.R10 and S2.R11 give one non-preemption relation for both causes of blocking: sharing a worker, and sharing a mutually exclusive group. Today the code computes the two separately (#6065).
 
 S2.R12 is how exclusion is enforced. The executor does not check group exclusion when it dispatches. A group is exclusive only because its members share one level, so one worker runs them in turn. Anything that moves one member to another level breaks it silently: a per-handle scheduling-context binding (#6076), and a per-callback rank binding (#6075) if it splits a group. So the derivation keeps a group in one level or refuses the build. It never relies on a dispatch-time check that does not exist.
