@@ -80,7 +80,10 @@ fn lower_timed(
     let mut merges = Vec::new();
     for (key, path) in &model.contracts.node_paths {
         let sampled = g.sampled_of(key, path);
-        if path.input.len() < 2 && sampled.is_empty() {
+        // Every path with an input gets a merge, a single triggering input
+        // included: C2's fixed point moves the jitter of every
+        // event-triggered hop (RFC-0154 D7), and it reads only these.
+        if path.input.is_empty() && sampled.is_empty() {
             continue;
         }
         let triggering: Vec<EventModel> = path
@@ -97,6 +100,7 @@ fn lower_timed(
                 callback: s.clone(),
                 topic: g.topic(s).to_string(),
                 kind: InputKind::Triggering,
+                publishers: g.publishers_of(s),
                 source,
             })
             .collect();
@@ -105,6 +109,7 @@ fn lower_timed(
                 callback: s.to_string(),
                 topic: g.topic(s).to_string(),
                 kind: InputKind::Sampled { buffer },
+                publishers: g.publishers_of(s),
                 source: g.source_model(s, &mut models),
             });
         }
@@ -210,7 +215,7 @@ pub fn merge_semantics(tir: &Tir, findings: &mut Vec<Finding>) -> Vec<(CallbackR
                 ),
                 help: None,
             }),
-            (MergeRule::TimeoutAny { .. }, _) => findings.push(Finding {
+            (MergeRule::TimeoutAny { .. }, _) if triggering.len() >= 2 => findings.push(Finding {
                 diag: Diag::RtMergeMayBeAbsent,
                 subject,
                 message: format!(
@@ -369,6 +374,15 @@ impl<'a> Graph<'a> {
             .filter(|r| r.is_finite() && *r > 0.0)
             .map(|r| ceil_us(1000.0 / r))
             .max()
+    }
+
+    /// The in-image paths publishing what subscription `s` receives, in
+    /// path key order: empty when its source is outside the image.
+    fn publishers_of(&self, s: &str) -> Vec<CallbackRef> {
+        self.producers_of(self.topic(s))
+            .into_iter()
+            .map(path_ref)
+            .collect()
     }
 
     /// The paths whose output reaches `topic`, in path key order.
@@ -787,13 +801,63 @@ mod tests {
     }
 
     #[test]
-    fn a_pair_with_no_sync_is_a_sum_and_a_single_input_path_is_no_merge() {
+    fn a_single_input_path_is_a_merge_released_by_its_input_and_names_its_publishers() {
         let b = pair(None)
             .input("/tail/on_tail", &["/tail/fused"], "/tail/out", None)
-            .wire("/fused", &[], &["/tail/fused"]);
+            .wire("/fused", &["/pair/fused"], &["/tail/fused"]);
+        let (merges, _) = b.lower(ROUTES);
+        assert_eq!(merges.len(), 2, "{merges:?}");
+        let pair_m = &merges[0];
+        assert_eq!(pair_m.rule, MergeRule::Sum);
+        let src = |n: &str| CallbackRef {
+            node: "/src".into(),
+            callback: n.into(),
+        };
+        assert_eq!(pair_m.inputs[0].publishers, vec![src("on_a")]);
+        assert_eq!(pair_m.inputs[1].publishers, vec![src("on_b")]);
+        let tail = &merges[1];
+        assert_eq!(tail.callback.node, "/tail");
+        assert_eq!(tail.triggering().len(), 1);
+        assert_eq!(
+            tail.inputs[0].publishers,
+            vec![CallbackRef {
+                node: "/pair".into(),
+                callback: "on_pair".into(),
+            }]
+        );
+        // A single input releases the path as it arrives.
+        match (tail.release(), pair_m.release()) {
+            (Released::Model { release, .. }, Released::Model { release: p, .. }) => {
+                // The same arrivals, named by the topic that carries them.
+                assert_eq!(release.source, "/fused");
+                assert_eq!(
+                    (
+                        release.period_us,
+                        release.jitter_us,
+                        release.d_min_us,
+                        release.max_gap_us
+                    ),
+                    (p.period_us, p.jitter_us, p.d_min_us, p.max_gap_us)
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        // Only the pair is a merge in M3's sense.
+        let tir = Tir::new(M1::default(), Vec::new()).with_merges(merges, Vec::new());
+        let mut findings = Vec::new();
+        merge_semantics(&tir, &mut findings);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].subject.starts_with("/pair/"), "{findings:?}");
+    }
+
+    #[test]
+    fn an_input_from_outside_the_image_names_no_publisher() {
+        let b = B::default()
+            .input("/tail/on_tail", &["/tail/ext"], "/tail/out", None)
+            .wire("/ext", &[], &["/tail/ext"]);
         let (merges, _) = b.lower(ROUTES);
         assert_eq!(merges.len(), 1, "{merges:?}");
-        assert_eq!(merges[0].rule, MergeRule::Sum);
+        assert!(merges[0].inputs[0].publishers.is_empty());
     }
 
     #[test]

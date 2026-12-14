@@ -492,6 +492,11 @@ pub struct MergeInput {
     pub topic: String,
     /// Whether it releases the callback or is sampled by it.
     pub kind: InputKind,
+    /// The in-image paths whose output it receives, in path key order:
+    /// empty when its source is outside the image. `source` is already
+    /// their combined arrival; these let an analysis bound each publisher
+    /// on its own.
+    pub publishers: Vec<CallbackRef>,
     /// What arrives.
     pub source: EventModel,
 }
