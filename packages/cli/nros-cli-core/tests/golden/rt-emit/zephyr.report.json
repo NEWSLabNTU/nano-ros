@@ -4,6 +4,7 @@
     "passes": [
       "ftti-realized",
       "horizons",
+      "merge-semantics",
       "out-of-analysis",
       "premises",
       "rta"
