@@ -2768,7 +2768,7 @@ pub const STRESS_ZENOH_PING_DONE: &str = "PING_DONE:";
 /// GitHub #6623 -- `MODE=source`'s summary line (`SOURCE_DONE: sent=N ...`).
 pub const STRESS_ZENOH_SOURCE_DONE: &str = "SOURCE_DONE:";
 /// GitHub #6623 -- `MODE=sink`'s summary line
-/// (`SINK_DONE: received=N invalid=I lost=L msgs_per_s=R ...`).
+/// (`SINK_DONE: received=N invalid=I lost=L msgs_per_s=R ... ring_drops=D`).
 pub const STRESS_ZENOH_SINK_DONE: &str = "SINK_DONE:";
 
 /// Phase 574 W2 -- `bins/large-msg`'s listener, once its subscription is live.
