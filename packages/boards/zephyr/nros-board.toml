@@ -153,3 +153,6 @@ inputs = [
 stack = "os"
 # RFC-0109 D3 — the link kinds this board carries.
 links = ["tcp", "udp", "serial", "can", "isotp"]
+# RFC-0132 (phase-478 I53 amendment) -- Zephyr's sockets (CONFIG_NET_SOCKETS; NSOS on native_sim): the CAN frame driver's
+# `udp` backend may run here.
+sockets = "bsd"

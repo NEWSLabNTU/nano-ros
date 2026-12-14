@@ -732,7 +732,29 @@ pub fn defaults_text(leaf: &LeafSystem, r: &Rendered) -> String {
             l.from
         ));
     }
+    s.push_str(&can_udp_text(leaf));
     s
+}
+
+// RFC-0132, phase-478 I53 amendment (A5).
+/// The resolved `[image.<id>.can] driver = "udp"` row as the four symbols the
+/// module declares without a prompt (`NROS_CAN_UDP`, `_PEER`, `_PORT`,
+/// `_LOCAL_PORT`): their one rendering on the west road, so an `os_config`
+/// fragment cannot state them. Empty when the image selects no `udp` backend.
+#[must_use]
+pub fn can_udp_text(leaf: &LeafSystem) -> String {
+    let Some((peer, port, local)) = leaf.network.can.udp_target() else {
+        return String::new();
+    };
+    let image = leaf.image.as_deref().unwrap_or("");
+    format!(
+        "\n# [image.{image}.can] driver = \"udp\": the CAN frame driver's udp\n\
+         # backend, linked in place of can.c; its target is these rows.\n\
+         config NROS_CAN_UDP\n    bool\n    default y\n\
+         config NROS_CAN_UDP_PEER\n    string\n    default \"{peer}\"\n\
+         config NROS_CAN_UDP_PORT\n    int\n    default {port}\n\
+         config NROS_CAN_UDP_LOCAL_PORT\n    int\n    default {local}\n"
+    )
 }
 
 /// `<build>/nros/Kconfig.packages` for a project with a `system.toml`

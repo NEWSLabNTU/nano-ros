@@ -1335,6 +1335,23 @@ test-live-peer-regression runner="all" verbose="":
         exit 2
     fi
 
+# RFC-0132, phase-478 I53 amendment (A7) — the CAN frame driver's `udp`
+# backend over loopback, no privileges. The build stage compiles the backend,
+# the device store and the loopback harness with the warnings the board
+# builds use; `scripts/test/can-frame-udp.sh` then runs it on random ports.
+[group("debug")]
+test-can-frames-udp:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out=target/can-frame-udp
+    mkdir -p "$out"
+    c=packages/boards/nros-board-common/c
+    cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -Wmissing-prototypes \
+        -Ipackages/platform/nros-platform-api/include -I"$c" \
+        "$c/test/can_udp_loopback.c" "$c/can_udp.c" "$c/nros_board_can_image.c" \
+        -o "$out/can-frame-udp"
+    exec scripts/test/can-frame-udp.sh "$out/can-frame-udp"
+
 # RFC-0132 / phase-560 W9.c — the CAN frame driver's SocketCAN backend on the
 # two Linux-process boards that run it. Builds each board's probe
 # (`can-probe` feature, `tests/can_socketcan_probe.rs`): `linux` always,

@@ -49,6 +49,9 @@ type = "::nros_board_linux::LinuxBoard"
 stack = "host"
 # RFC-0109 D3 — the link kinds this board carries.
 links = ["tcp", "udp", "serial", "can", "isotp"]
+# RFC-0132 (phase-478 I53 amendment) -- the host kernel's sockets: the CAN frame driver's
+# `udp` backend may run here.
+sockets = "bsd"
 
 # phase-528 W2 (RFC-0118 D4) — the image is a host process.
 [board.run]

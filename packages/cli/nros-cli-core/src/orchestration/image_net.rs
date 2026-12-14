@@ -137,6 +137,9 @@ pub struct CanDevice {
     pub device: Option<String>,
     /// `driver = "mock"` (RFC-0132 D5).
     pub mock: bool,
+    /// `driver = "udp"` (RFC-0132, phase-478 I53 amendment): `device` then
+    /// holds the target, `<peer>:<port>/<local_port>`.
+    pub udp: bool,
     /// The `[canN]` nominal bitrate.
     pub bitrate: Option<u32>,
     /// The `[canN]` data-phase bitrate.
@@ -149,6 +152,8 @@ impl CanDevice {
             device: self.device.as_deref(),
             driver: if self.mock {
                 text::CanDriver::Mock
+            } else if self.udp {
+                text::CanDriver::Udp
             } else {
                 text::CanDriver::Derived
             },
@@ -255,7 +260,14 @@ impl ImageNet {
         if let Some(c) = &self.can {
             // RFC-0132 D4.
             out.push_str("\n[can]\n");
-            if let Some(d) = &c.device {
+            if c.udp {
+                out.push_str("driver = \"udp\"\n");
+                if let Some((peer, port, local)) = text::udp_target(c.device.as_deref()) {
+                    out.push_str(&format!(
+                        "peer = {peer:?}\nport = {port}\nlocal_port = {local}\n"
+                    ));
+                }
+            } else if let Some(d) = &c.device {
                 out.push_str(&format!("device = {d:?}\n"));
             }
             if c.mock {
@@ -505,6 +517,33 @@ pub fn resolve_can(
             board.name
         ));
     }
+    // RFC-0132, phase-478 I53 amendment (A1, A6) -- the `udp` backend needs
+    // the board's BSD sockets and a UDP link; it names no device of its own.
+    if let Some((peer, port, local)) = can.udp_target() {
+        if !board.net.bsd_sockets()? {
+            return Err(format!(
+                "{at}: `[image.{image}.can] driver = \"udp\"` needs a board that offers BSD \
+                 sockets, and `{}` does not state `[board.net] sockets = \"bsd\"` -- the \
+                 `udp` backend is written against `socket` / `sendto` / `recvfrom`, and a \
+                 board gains it by stating that fact once its stack provides them",
+                board.name
+            ));
+        }
+        if !board.net.links()?.iter().any(|l| l == "udp") {
+            return Err(format!(
+                "{at}: `[image.{image}.can] driver = \"udp\"` sends its frames as UDP \
+                 datagrams, but board `{}` carries no `udp` link (`[board.net] links`)",
+                board.name
+            ));
+        }
+        return Ok(Some(CanDevice {
+            device: Some(format!("{peer}:{port}/{local}")),
+            mock: false,
+            udp: true,
+            bitrate: None,
+            dbitrate: None,
+        }));
+    }
     let owner = board.net.stack_owner()?;
     let overlay = "its devicetree overlay in `os_config` (`chosen { nros,can = &can1; };`, \
                    default `zephyr,canbus`), and the rates are the node's `bus-speed` / \
@@ -573,6 +612,7 @@ pub fn resolve_can(
     Ok(Some(CanDevice {
         device,
         mock: can.is_mock(),
+        udp: false,
         bitrate: frames.and_then(|(_, t)| t.bitrate),
         dbitrate: frames.and_then(|(_, t)| t.dbitrate),
     }))
@@ -1859,6 +1899,53 @@ mod tests {
 
     /// RFC-0132 D5/D6 (phase-560 W9.d) -- each fact stated in the wrong
     /// home is refused, naming the right one.
+    // RFC-0132, phase-478 I53 amendment (A1, A5, A6).
+    #[test]
+    fn the_udp_backend_resolves_on_a_bsd_sockets_board_only() {
+        let none = BTreeMap::new();
+        let udp = image_can(
+            "can = { driver = \"udp\", peer = \"10.0.0.2\", port = 5555, local_port = 5556 }",
+        );
+        let mut board = facts("os", &["tcp", "udp"], false);
+        board.net.sockets = Some("bsd".into());
+        let c = resolve_can("a", &udp, &none, &board).unwrap().unwrap();
+        assert!(c.udp && !c.mock);
+        let n = ImageNet {
+            interfaces: Vec::new(),
+            can: Some(c),
+        };
+        assert_eq!(n.text(), "10.0.0.2:5555/5556,can,udp,-,-");
+        let t = n.text();
+        let row = text::can(&t).unwrap().unwrap();
+        assert_eq!(row.driver, text::CanDriver::Udp);
+        assert!(
+            n.to_toml("a").contains(
+                "[can]\ndriver = \"udp\"\npeer = \"10.0.0.2\"\nport = 5555\nlocal_port = 5556"
+            ),
+            "{}",
+            n.to_toml("a")
+        );
+
+        // No BSD sockets stated: refused, naming the fact.
+        let plain = facts("os", &["tcp", "udp"], false);
+        let e = resolve_can("a", &udp, &none, &plain).unwrap_err();
+        assert!(e.contains("sockets = \"bsd\""), "{e}");
+        // Sockets but no UDP link.
+        let mut nolink = facts("os", &["tcp", "can"], false);
+        nolink.net.sockets = Some("bsd".into());
+        let e = resolve_can("a", &udp, &none, &nolink).unwrap_err();
+        assert!(e.contains("no `udp` link"), "{e}");
+        // An unknown socket API is the descriptor's error.
+        let mut odd = facts("os", &["udp"], false);
+        odd.net.sockets = Some("winsock".into());
+        let e = resolve_can("a", &udp, &none, &odd).unwrap_err();
+        assert!(e.contains("the one socket API"), "{e}");
+        // A board with a controller may still choose udp (not the mock's rule).
+        let mut ctl = facts("os", &["tcp", "udp", "can"], false);
+        ctl.net.sockets = Some("bsd".into());
+        assert!(resolve_can("a", &udp, &none, &ctl).unwrap().unwrap().udp);
+    }
+
     #[test]
     fn a_can_fact_in_the_wrong_home_is_refused_naming_the_right_one() {
         let none = BTreeMap::new();

@@ -49,6 +49,7 @@ GUARD_SITES = [
     "packages/boards/nros-board-linux/c/can_socketcan.c",
     "packages/platform/nros-platform-zephyr/src/can.c",
     "packages/drivers/can/nros-can-mock/c/census_mock.c",
+    "packages/boards/nros-board-common/c/can_udp.c",
 ]
 
 # RFC-0132 D2a -- every in-tree CAN backend must guard the CAN handle ITSELF:
@@ -59,6 +60,7 @@ CAN_BACKEND_SITES = [
     "packages/boards/nros-board-linux/c/can_socketcan.c",
     "packages/platform/nros-platform-zephyr/src/can.c",
     "packages/drivers/can/nros-can-mock/c/census_mock.c",
+    "packages/boards/nros-board-common/c/can_udp.c",
 ]
 
 # The CAN mock's guard, which the self-test removes to prove the gate notices.

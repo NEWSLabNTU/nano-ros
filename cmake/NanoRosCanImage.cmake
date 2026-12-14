@@ -235,8 +235,9 @@ function(nros_entry_can_defaults target board)
     if(NOT "$ENV{NROS_LEAF_CENSUS_HOST}" STREQUAL "")
         return()
     endif()
-    nros_board_net_c("${board}" _unused STACK_VAR _stack)
-    if(NOT _stack STREQUAL "host")
+    nros_board_net_c("${board}" _unused STACK_VAR _stack CAN_DRIVER_VAR _driver)
+    # A `udp` row links the `udp` backend instead (nros_entry_can_image).
+    if(NOT _stack STREQUAL "host" AND NOT _driver STREQUAL "udp")
         _nros_can_unsupported_defaults(${target} "${board}")
     endif()
 endfunction()
@@ -255,17 +256,46 @@ function(nros_entry_can_image target board)
     if("${_net}" STREQUAL "")
         return()
     endif()
-    nros_board_net_c("${board}" _unused CAN_DEVICE_VAR _dev STACK_VAR _stack)
+    nros_board_net_c("${board}" _unused CAN_DEVICE_VAR _dev CAN_DRIVER_VAR _driver
+        STACK_VAR _stack)
+    get_property(_langs GLOBAL PROPERTY ENABLED_LANGUAGES)
+    if(NOT "C" IN_LIST _langs)
+        enable_language(C)
+    endif()
+    # RFC-0132, phase-478 I53 amendment (A2, A5) -- `driver = "udp"`: the
+    # target rides the device store, and the `udp` backend is compiled as
+    # OBJECTS of the image (never an archive member: it must beat the weak
+    # fail-loud defaults, which are objects too, and no archive backend is
+    # linked beside it). `nros configure` refused the row on a board that does
+    # not state `[board.net] sockets = "bsd"`.
+    if(_driver STREQUAL "udp")
+        _nros_can_image_store_tu(${target} "${_dev}")
+        get_filename_component(_root "${_NROS_CAN_IMAGE_ROOT}" ABSOLUTE)
+        set(_udp_src
+            "${_root}/packages/boards/nros-board-common/c/can_udp.c"
+            "${_root}/packages/boards/nros-board-common/c/nros_board_can_image.c")
+        target_sources(${target} PRIVATE ${_udp_src})
+        set_source_files_properties(${_udp_src} TARGET_DIRECTORY ${target} PROPERTIES
+            COMPILE_DEFINITIONS "_DEFAULT_SOURCE"
+            INCLUDE_DIRECTORIES
+                "${_root}/packages/boards/nros-board-common/c;${_root}/packages/platform/nros-platform-api/include")
+        return()
+    endif()
     # A device rides only a host-stack board's text (`nros configure` refuses
     # it elsewhere); a "board" stack's `[canN]` name is the board package's.
     if("${_dev}" STREQUAL "" OR NOT _stack STREQUAL "host")
         return()
     endif()
-    get_property(_langs GLOBAL PROPERTY ENABLED_LANGUAGES)
-    if(NOT "C" IN_LIST _langs)
-        enable_language(C)
-    endif()
     _nros_can_socketcan_library()
+    _nros_can_image_store_tu(${target} "${_dev}")
+    _nros_can_link_backend(${target} nros_can_socketcan)
+endfunction()
+
+# The per-entry constructor that stores the image's device (or a `udp` row's
+# target) for the backend's open(NULL), before main.
+function(_nros_can_image_store_tu target dev)
+    set(_dev "${dev}")
+    get_filename_component(_root "${_NROS_CAN_IMAGE_ROOT}" ABSOLUTE)
     set(_tu "${CMAKE_CURRENT_BINARY_DIR}/${target}_nros_can_image.c")
     string(LENGTH "${_dev}" _len)
     string(CONCAT _content
@@ -290,5 +320,6 @@ function(nros_entry_can_image target board)
         file(WRITE "${_tu}" "${_content}")
     endif()
     target_sources(${target} PRIVATE "${_tu}")
-    _nros_can_link_backend(${target} nros_can_socketcan)
+    set_source_files_properties("${_tu}" TARGET_DIRECTORY ${target} PROPERTIES
+        INCLUDE_DIRECTORIES "${_root}/packages/boards/nros-board-common/c")
 endfunction()
