@@ -226,7 +226,7 @@ pub(crate) fn describe(a: &Absent) -> String {
     }
 }
 
-/// One triggering input this round: what its subscription callback is
+/// One input this round, of any kind: what its subscription callback is
 /// released by (one stream per publisher), the stamp and arrival models of
 /// the input as a whole, and its latency from stamp to arrival (`L⁺`; `L⁻` is
 /// 0), absent for a source outside the image.
@@ -238,7 +238,9 @@ struct Input {
 }
 
 /// The sum of `models` as one model named `source`; the model itself when
-/// there is one.
+/// there is one. A sum of several publishers' streams is not periodic, so a
+/// synchronised merge over such a topic finds no rate to match on and names
+/// it as missing: conservative, by intent.
 fn summed(models: &[EventModel], source: &str) -> Option<EventModel> {
     let one = match models {
         [] => return None,
@@ -270,8 +272,11 @@ fn emit_delay(m: &CallbackMerge) -> Option<Premised> {
     }
 }
 
-/// This round's triggering inputs of `m`. With `cores` `None` (round 0) every
-/// input is as the timing level states it.
+/// This round's inputs of `m`, one per entry of `m.inputs` and in its order.
+/// Every kind is built, because a sampled input's subscription callback still
+/// runs on every message of its topic and is charged as interference on its
+/// arrivals; only the triggering ones release the path ([`release_of`]). With
+/// `cores` `None` (round 0) every input is as the timing level states it.
 fn inputs_of(
     f: &Facts<'_>,
     m: &CallbackMerge,
@@ -280,7 +285,6 @@ fn inputs_of(
 ) -> Vec<Input> {
     m.inputs
         .iter()
-        .filter(|i| i.kind == InputKind::Triggering)
         .map(|i| {
             let Some(cores) = cores.filter(|_| !i.publishers.is_empty()) else {
                 // From outside the image, or round 0: the stated model, and
@@ -350,10 +354,18 @@ fn inputs_of(
 /// models and then moved onto arrivals: the inputs' largest latency and the
 /// emission delay are added to its jitter, and its load is the arrivals.
 /// Every other merge is released on arrivals; a timer path by its timer.
-fn release_of(m: &CallbackMerge, inputs: &[Input]) -> Released {
+/// `all` is [`inputs_of`]'s answer; only the triggering inputs release.
+fn release_of(m: &CallbackMerge, all: &[Input]) -> Released {
     if m.timer.is_some() {
         return m.release();
     }
+    let (topics, inputs): (Vec<&String>, Vec<&Input>) = m
+        .inputs
+        .iter()
+        .zip(all)
+        .filter(|(i, _)| i.kind == InputKind::Triggering)
+        .map(|(i, input)| (&i.topic, input))
+        .unzip();
     let mut facts: Vec<Absent> = inputs
         .iter()
         .filter_map(|i| i.streams.as_ref().err())
@@ -387,11 +399,6 @@ fn release_of(m: &CallbackMerge, inputs: &[Input]) -> Released {
         Released::Model { release, .. } => release,
         missing @ Released::Missing { .. } => return missing,
     };
-    let topics = m
-        .inputs
-        .iter()
-        .filter(|i| i.kind == InputKind::Triggering)
-        .map(|i| &i.topic);
     let mut spread: Option<Premised> = None;
     for (i, topic) in inputs.iter().zip(topics) {
         match i.latency {
@@ -429,8 +436,8 @@ fn release_of(m: &CallbackMerge, inputs: &[Input]) -> Released {
     }
 }
 
-/// One round: each merging path's release, and each triggering subscription
-/// callback's arrival streams. With `cores` `None` it is round 0.
+/// One round: each merging path's release, and each input's subscription
+/// callback's arrival streams, sampled ones included. With `cores` `None` it is round 0.
 fn round(
     f: &Facts<'_>,
     prev: &BTreeMap<String, Released>,
@@ -440,12 +447,7 @@ fn round(
     let mut arrivals = Arrivals::new();
     for m in &f.ir.tir.merges {
         let inputs = inputs_of(f, m, prev, cores);
-        for (i, input) in m
-            .inputs
-            .iter()
-            .filter(|i| i.kind == InputKind::Triggering)
-            .zip(&inputs)
-        {
+        for (i, input) in m.inputs.iter().zip(&inputs) {
             // A callback that carries several paths takes one topic: its
             // arrivals are the same from each.
             arrivals
@@ -479,7 +481,7 @@ fn periods(streams: &[EventModel]) -> Result<Vec<(u64, u64)>, String> {
 const STREAM: &str = "\u{0}stream ";
 
 /// The records the response-time analysis runs on this round: each
-/// triggering subscription callback's record replaced by one record per
+/// subscription callback's record replaced by one record per
 /// arrival stream (one per publisher of its topic), or by an unanalysable
 /// one when its arrivals have no bound.
 fn records_for(base: &[CallbackRecord], arrivals: &Arrivals) -> Vec<CallbackRecord> {
@@ -581,8 +583,9 @@ fn one_per_callback(cores: Vec<CoreVerdicts>) -> Vec<CoreVerdicts> {
 /// S3.R7 on a sampled queue: the samples that may arrive between two reads of
 /// the path against the queue's depth, as a finding on the verdict of each
 /// callback that runs the path, or a gap when the path's longest gap is not
-/// stated.
-fn sampled_backlog(f: &Facts<'_>, fp: &mut FixedPoint) {
+/// stated. The samples are counted on the input's settled arrivals, one stream
+/// per publisher, so a publisher's response time widens them.
+fn sampled_backlog(f: &Facts<'_>, arrivals: &Arrivals, fp: &mut FixedPoint) {
     for m in &f.ir.tir.merges {
         let Some(Released::Model { release, .. }) = fp.release_of(&m.callback).cloned() else {
             continue;
@@ -618,22 +621,29 @@ fn sampled_backlog(f: &Facts<'_>, fp: &mut FixedPoint) {
                         continue;
                     }
                 };
-                let arriving = match (input.source.period_us, input.source.jitter_us) {
-                    (Some(t), Some(j)) if t.us > 0 => (window + j.us) / t.us + 1,
-                    _ => match &input.source.d_min_us {
-                        Fact::Known(d) if d.us > 0 => window / d.us + 1,
-                        _ => {
-                            v.gaps.push(rta::Gap {
-                                dim: "queue-depth",
-                                reason: format!(
-                                    "`{}` is sampled from a queue of depth {depth} by `{id}`, \
-                                     and states no minimum inter-arrival time",
-                                    input.topic
-                                ),
-                            });
-                            continue;
-                        }
-                    },
+                let streams = match arrivals.get(&input.callback) {
+                    Some(Ok(s)) => periods(s),
+                    Some(Err(m)) => Err(m.iter().map(describe).collect::<Vec<_>>().join("; ")),
+                    None => periods(std::slice::from_ref(&input.source)),
+                };
+                let arriving = match streams {
+                    // Each stream is periodic (`t`, `j`), or sporadic with its
+                    // minimum inter-arrival time as `t` and no jitter.
+                    Ok(s) => s
+                        .iter()
+                        .map(|&(t, j)| (window + j) / t + 1)
+                        .fold(0u64, u64::saturating_add),
+                    Err(why) => {
+                        v.gaps.push(rta::Gap {
+                            dim: "queue-depth",
+                            reason: format!(
+                                "`{}` is sampled from a queue of depth {depth} by `{id}`, and \
+                                 its arrivals have no bound: {why}",
+                                input.topic
+                            ),
+                        });
+                        continue;
+                    }
                 };
                 if arriving > u64::from(depth) {
                     v.findings.push(rta::Finding {
@@ -712,7 +722,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             })
             .collect();
         let (_, again) = round(&f, &as_map(&rounds[last].releases), Some(&verdicts));
-        let arrivals: Arrivals = arrivals
+        arrivals = arrivals
             .into_iter()
             .map(|(cb, a)| {
                 let moved = again.get(&cb) != Some(&a);
@@ -727,7 +737,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
         verdicts,
         settled,
     };
-    sampled_backlog(&f, &mut fp);
+    sampled_backlog(&f, &arrivals, &mut fp);
     Some(fp)
 }
 
