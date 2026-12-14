@@ -180,19 +180,20 @@ pub fn enclosing_workspace(dir: &std::path::Path) -> Option<PathBuf> {
 /// refused with its reason: nothing else may guess a root for it. A start
 /// that is not under its nearest workspace's `src/` -- the workspace root
 /// itself, or a build directory below it -- is that workspace, found by
-/// [`workspace_root_from`] FIRST, whatever `src/` sits above it (issue 6616).
+/// [`workspace_root_from`] FIRST, whatever `src/` sits above it.
 pub fn facts_root(start: &std::path::Path) -> Result<PathBuf, String> {
     use nros_orchestration_ir::{leaf_system, model_location};
     let abs = start.canonicalize().unwrap_or_else(|_| start.to_path_buf());
-    // Issue 6616 -- a start that is NOT under its nearest workspace's `src/`
+    // GitHub #6616 -- a start that is NOT under its nearest workspace's `src/`
     // (the workspace root itself, or a build directory below it) is not a
     // bringup, so the bringup rule does not apply to it: that rule's "nearest
     // ancestor named `src`" walked past the workspace to whatever `src/` sat
-    // above it -- `/home/runner/src/nano-ros/...` answered `/home/runner`, and
+    // above it -- `<home>/src/nano-ros/...` answered `<home>`, and
     // the package walk scanned `$HOME` and the SDK store.
-    if let Some(ws) = workspace_root_from(&abs)
-        && !abs.starts_with(ws.join("src"))
     // source-root: workspace-recognition
+    let under_src = |ws: &std::path::Path| abs.starts_with(ws.join("src"));
+    if let Some(ws) = workspace_root_from(&abs)
+        && !under_src(&ws)
     {
         return Ok(ws);
     }
@@ -567,8 +568,8 @@ mod tests {
         assert!(!without.contains("ZEPHYR_MODULE_BACKEND"), "{without}");
     }
 
-    /// Issue 6616 -- a workspace that sits below some unrelated `src/` (a
-    /// runner's checkout is `/home/runner/src/nano-ros`) is its own facts
+    /// GitHub #6616 -- a workspace that sits below some unrelated `src/` (a
+    /// runner's checkout is `<home>/src/nano-ros`) is its own facts
     /// root, from the root and from a build dir below it; the root is never
     /// the directory above that `src/`, so the package walk never sees two
     /// same-named trees there (the SDK store's `0.2.src` pair).

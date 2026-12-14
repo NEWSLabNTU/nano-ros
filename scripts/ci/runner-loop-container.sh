@@ -241,7 +241,7 @@ while :; do
                     continue
                 fi
                 if [ "$heal_rc" -eq 3 ]; then
-                    # Issue 6616 — labels hold, a provisioning step failed. Register
+                    # GitHub #6616 — labels hold, a provisioning step failed. Register
                     # (issue 1276), but say so here, in the unit's own log.
                     echo "runner-loop-container: WARNING — re-provisioning was PARTIAL (exit 3):" >&2
                     echo "  the labels hold, so the runner registers; the failed step(s) are" >&2

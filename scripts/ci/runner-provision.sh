@@ -110,7 +110,7 @@ cd "$repo_root"
 # run does something else is worse than no dry-run: it is a second spelling.
 PLAN=()
 # The label each PLAN step is for, index-aligned, so a failure says which
-# labels it could affect (issue 6616).
+# labels it could affect (GitHub #6616).
 PLAN_LABEL=()
 _plan_label=""
 _plan() { PLAN+=("$*"); PLAN_LABEL+=("$_plan_label"); }
@@ -336,7 +336,7 @@ if [ "$wants_ros2" -eq 1 ]; then
 fi
 
 echo ""
-# Issue 6616 — the record the doctor warns from on every later run, so a
+# GitHub #6616 — the record the doctor warns from on every later run, so a
 # partial provisioning stays visible after this log scrolls away.
 partial_record="$(nros_runner_partial_record)"
 if [ "${#failed[@]}" -gt 0 ]; then

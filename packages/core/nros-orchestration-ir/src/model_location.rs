@@ -191,8 +191,8 @@ pub const WORKSPACE_MARKER: &str = ".colcon_workspace";
 /// A single-package leaf is its own root and never asks (see
 /// [`generated_launch_dir`]).
 ///
-/// Neither rule looks above the nano-ros checkout that holds the bringup
-/// (issue 6616): a checkout cloned under some `src/` is not inside a workspace.
+/// Neither rule looks above the nano-ros checkout that holds the bringup:
+/// a checkout cloned under some `src/` is not inside a workspace.
 ///
 /// # Errors
 ///
@@ -201,11 +201,11 @@ pub const WORKSPACE_MARKER: &str = ".colcon_workspace";
 /// that silently put a nested bringup's build output under `<ws>/src/build/`.
 pub fn workspace_root(bringup_dir: &Path) -> Result<PathBuf, String> {
     let bringup_dir = lexical(bringup_dir);
-    // Issue 6616 — never above the nano-ros checkout that holds the bringup.
+    // GitHub #6616 — never above the nano-ros checkout that holds the bringup.
     // A workspace inside the checkout (an in-tree example) never contains the
     // checkout, so an answer above it is a directory that merely happens to
-    // be named `src` above the clone: `/home/runner/src/nano-ros` answered
-    // `/home/runner`, and the package walk scanned `$HOME` and the SDK store.
+    // be named `src` above the clone: `<home>/src/nano-ros` answered
+    // `<home>`, and the package walk scanned `$HOME` and the SDK store.
     let checkout = nros_build_paths::checkout_root_of(&bringup_dir);
     let inside = |a: &Path| checkout.as_deref().is_none_or(|c| a.starts_with(c));
     let ancestors = || bringup_dir.ancestors().skip(1).take_while(|a| inside(a));
@@ -680,7 +680,7 @@ fn ladder_for_exe<'a>(exe: &'a Path, near: Option<&'a Path>) -> LaunchResolverLa
 }
 
 /// The inputs of the ONE `nros-launch-resolve` ladder, stated rather than
-/// read, so the ladder is testable without the process environment (issue
+/// read, so the ladder is testable without the process environment (GitHub
 /// 1850 folded `nros-cli-core`'s `resolver_from` onto this).
 #[derive(Debug, Clone, Default)]
 pub struct LaunchResolverLadder<'a> {
@@ -1178,7 +1178,7 @@ mod tests {
                 }
             }
         }
-        // Issue 6616 -- never above the nano-ros checkout holding the bringup,
+        // GitHub #6616 -- never above the nano-ros checkout holding the bringup,
         // whether the clone sits under a `src/` or is itself named `src`.
         for clone in ["home/src/nano-ros", "home2/src"] {
             mk(&format!("{clone}/packages/core/nros-core"));

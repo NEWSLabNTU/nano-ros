@@ -34,7 +34,7 @@
 #   4. `runner-doctor <labels>` -> the labels are TRUE, or this exits non-zero
 #
 # Exit: 0 provisioned and verified; 3 the labels hold but a provisioning step
-# failed (issue 6616 — registrable, recorded, never silent); other non-zero:
+# failed (GitHub #6616 — registrable, recorded, never silent); other non-zero:
 # the labels do not hold.
 #
 # Step 4 is the point. A bootstrap that "succeeded" without it is a claim; the
@@ -226,8 +226,8 @@ fi
 "$REPO_ROOT/scripts/ci/runner-store.sh" --ensure
 
 say "provisioning $LABELS in $IMAGE (first run downloads the SDKs; later runs are a fetch)"
-# Exit 3 from inside is "the labels hold, provisioning was PARTIAL" (issue
-# 6616): never a silent success, and never a refusal to register either —
+# Exit 3 from inside is "the labels hold, provisioning was PARTIAL"
+# (GitHub #6616): never a silent success, and never a refusal to register either —
 # issue 1276's contract is the labels. The caller (the loop's heal path)
 # registers on 3; a human reading `just runner-bootstrap` sees non-zero.
 bootstrap_rc=0
