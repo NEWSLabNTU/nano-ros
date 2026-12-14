@@ -658,9 +658,10 @@ impl RmwLockFact {
 }
 
 /// The stated locks against one core: a class names every task on it, a
-/// backend task its own row. A backend task the core does not carry is
-/// left out, since its level is unknown and the backend's work is already a
-/// gap of its own (`rmw-backend`).
+/// backend task its own row. While the core states no backend tasks, a task
+/// holder is left out: its level is unknown and the backend's work is
+/// already a gap of its own (`rmw-backend`). Once it states them, a task
+/// holder is kept by name, so one no task carries refuses the verdict.
 pub fn expand_rmw_locks(core: &Core, facts: &[RmwLockFact]) -> Vec<RmwLock> {
     facts
         .iter()
@@ -684,17 +685,18 @@ pub fn expand_rmw_locks(core: &Core, facts: &[RmwLockFact]) -> Vec<RmwLock> {
                                 cs_us: u.cs_us,
                             })
                             .collect(),
-                        Holder::Task { name } => core
-                            .backend
-                            .as_deref()
-                            .unwrap_or(&[])
-                            .iter()
-                            .filter(|b| &b.name == name)
-                            .map(|b| LockUse {
-                                holder: b.name.clone(),
+                        // Unstated backend: the holder's level is unknown,
+                        // and the backend's work is its own gap. Stated: the
+                        // holder is kept by name even when no task carries
+                        // it, so a misnamed one refuses as "not on this
+                        // core" instead of losing its blocking.
+                        Holder::Task { name } => match &core.backend {
+                            None => Vec::new(),
+                            Some(_) => vec![LockUse {
+                                holder: name.clone(),
                                 cs_us: u.cs_us,
-                            })
-                            .collect(),
+                            }],
+                        },
                     }
                 })
                 .collect(),
@@ -1726,6 +1728,9 @@ fn rmw_lock_blocking(
     for lock in locks {
         let mut reaches = false;
         let mut lower_cs = 0u64;
+        // A less urgent holder, whatever its stated section: under an io lock
+        // the stated length bounds nothing, so its existence is what blocks.
+        let mut lower_holder = false;
         for u in &lock.users {
             let Some(level) = holder_level(core, &u.holder) else {
                 return Err((
@@ -1739,10 +1744,11 @@ fn rmw_lock_blocking(
             if level <= me.level {
                 reaches = true;
             } else {
+                lower_holder = true;
                 lower_cs = lower_cs.max(u.cs_us);
             }
         }
-        if !reaches || lower_cs == 0 {
+        if !reaches || !lower_holder {
             continue;
         }
         if lock.io {
@@ -1754,6 +1760,9 @@ fn rmw_lock_blocking(
                     lock.name
                 ),
             ));
+        }
+        if lower_cs == 0 {
+            continue;
         }
         match lock.protocol {
             None => {
@@ -2521,6 +2530,15 @@ mod tests {
         ]);
         c.rmw_locks = Some(vec![io(&[("hi", 1), ("lo", 3)])]);
         assert!(io_refused(&analyse(&c), "mid"));
+        // With every stated section 0 (as an io row states it), the
+        // non-holder `mid` is still blocked: the length bounds nothing.
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 10, 10),
+            task("mid", 1, 0, 1, 20, 20),
+            task("lo", 2, 0, 1, 40, 40),
+        ]);
+        c.rmw_locks = Some(vec![io(&[("hi", 0), ("lo", 0)])]);
+        assert!(io_refused(&analyse(&c), "mid"));
         // The same lock without `io` blocks `mid` by `lo`'s section only.
         let mut c = core(vec![
             task("mid", 0, 0, 1, 20, 20),
@@ -2586,6 +2604,8 @@ mod tests {
                 .map(|u| (u.holder.clone(), u.cs_us))
                 .collect()
         };
+        // The backend's tasks unstated: the task holder is left out.
+        c.backend = None;
         assert_eq!(holders(&c), [("a".into(), 2), ("b".into(), 2)]);
         c.backend = Some(vec![BackendTask {
             name: "rx".into(),
@@ -2601,6 +2621,22 @@ mod tests {
             holders(&c),
             [("a".into(), 2), ("b".into(), 2), ("rx".into(), 7)]
         );
+        // Once the backend's tasks are stated, a holder none of them is
+        // stays, and the verdict refuses it by name.
+        c.backend.as_mut().unwrap()[0].name = "renamed".into();
+        assert_eq!(
+            holders(&c),
+            [("a".into(), 2), ("b".into(), 2), ("rx".into(), 7)]
+        );
+        c.rmw_locks = Some(expand_rmw_locks(&c, std::slice::from_ref(&fact)));
+        let v = analyse(&c);
+        let a = v.iter().find(|x| x.callback == "a").unwrap();
+        assert!(
+            matches!(&a.outcome, Outcome::Unanalysable { reason } if reason.contains("`rx`")),
+            "{:?}",
+            a.outcome
+        );
+        assert!(a.gaps.iter().any(|g| g.dim == "rmw-locks"));
     }
 
     // GitHub #6456: the one spelling of a lock row refuses what it does not
