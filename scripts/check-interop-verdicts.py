@@ -105,6 +105,7 @@ except ModuleNotFoundError:  # python < 3.11
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 from population import require_population  # noqa: E402  phase-472 W4
+import git_history  # noqa: E402  GitHub #6700: a closed issue main already answered
 import issue_status as issue_resolver  # noqa: E402  phase-596 W11f: the one issue lookup
 sys.path.insert(0, str(ROOT / "scripts" / "test"))
 import skip_marker  # noqa: E402  GitHub #6580: one "is this quarantined" predicate
@@ -1281,9 +1282,37 @@ def evaluate(
     issue_lookup=issue_status,
     today: datetime.date | None = None,
     owners: list[dict] | None = None,
+    main_ledger=None,
 ) -> tuple[list[str], dict]:
-    """(problems, stats). The whole rule, over data the caller supplied."""
+    """(problems, stats). The whole rule, over data the caller supplied.
+
+    `main_ledger`, when given, returns the ledger's text on upstream main (or
+    None when unreadable); it is asked only when a failing verdict's issue is
+    not open (GitHub #6700). If main no longer records that verdict, a merge
+    on main closed the issue and replaced the verdict, and this tree is a
+    stale base: listed in `stats["stale_base"]`, not a problem. Absent or
+    unreadable, the closed issue stays a problem.
+    """
     today = today or datetime.date.today()
+    upstream: list = []
+    stale_base: list[str] = []
+
+    def removed_on_main(cell_id: str, num: str) -> bool:
+        if main_ledger is None:
+            return False
+        if not upstream:
+            text = main_ledger()
+            try:
+                upstream.append(None if text is None else load_ledger(text))
+            except LedgerError:
+                upstream.append(None)
+        if upstream[0] is None:
+            return False
+        return not any(
+            str(m.get("cell")) == cell_id and str(m.get("verdict")).strip() == "fail"
+            and str(m.get("issue", "")).strip() == num
+            for m in upstream[0]
+        )
     owners = owners or []
     problems: list[str] = list(map_problems(cells, sources, owners))
     declared = case_map(owners)
@@ -1375,6 +1404,11 @@ def evaluate(
                         f"  {who}: issue {num} names no issue (no docs/issues file, "
                         f"and not in the issues mirror)."
                     )
+                elif status != "open" and removed_on_main(cid, num):
+                    stale_base.append(
+                        f"{who}: issue {num} is `{status}`, and main no longer "
+                        f"records this failing verdict"
+                    )
                 elif status != "open":
                     problems.append(
                         f"  {who}: issue {num} is `{status}`, not open. Re-run the "
@@ -1448,6 +1482,7 @@ def evaluate(
         "passed": sum(1 for e in verified.values() if e["verdict"] == "pass"),
         "failed": sum(1 for e in verified.values() if e["verdict"] == "fail"),
         "never": len(cells) - len(verified),
+        "stale_base": stale_base,
     }
 
 
@@ -2020,7 +2055,7 @@ def self_test(verbose: bool = False, tmp: Path | None = None) -> None:
 
     _self_test_unrecorded_cases(cells, src, look, today, owners)
     assert stats == {"runtime": 4, "verified": 1, "passed": 1, "failed": 0,
-                     "never": 3}, stats
+                     "never": 3, "stale_base": []}, stats
 
     def bad(text, want, why):
         got = evaluate(cells, text, src, look, today, owners)[0]
@@ -2057,6 +2092,20 @@ def self_test(verbose: bool = False, tmp: Path | None = None) -> None:
         "is `closed`, not open",
         "a failing verdict pointing at a closed GitHub issue was accepted",
     )
+    # GitHub #6700: a closed issue is excused only when main no longer records
+    # that failing verdict; main still holding it, or unreadable, stays a red.
+    closed = _OK_LEDGER.replace('verdict = "pass"', 'verdict = "fail"\nissue = "#5301"')
+    for desc, upstream, refused in (
+        ("main replaced the verdict", _OK_LEDGER, False),
+        ("main still records the failing verdict", closed, True),
+        ("main's ledger is unreadable", None, True),
+    ):
+        got, st = evaluate(cells, closed, src, look, today, owners,
+                           main_ledger=lambda _u=upstream: _u)
+        assert any("is `closed`, not open" in p for p in got) == refused, (
+            f"selftest: closed issue, {desc}: want refused={refused}, got {got}")
+        assert bool(st["stale_base"]) == (not refused), (
+            f"selftest: closed issue, {desc}: stale_base={st['stale_base']}")
     bad(
         _OK_LEDGER.replace('verdict = "pass"', 'verdict = "fail"\nissue = "#9999"'),
         "names no issue",
@@ -3078,8 +3127,12 @@ def main(argv: list[str]) -> int:
         return 0
 
     try:
+        # GitHub #6700: only the tracked ledger has a "main" to ask.
+        tracked = LEDGER == ROOT / ".config" / "interop-verdicts.toml"
         problems, stats = evaluate(
-            cells, text, sources, issue_status, today, owners
+            cells, text, sources, issue_status, today, owners,
+            main_ledger=(lambda: git_history.read_at_main(
+                ROOT, ".config/interop-verdicts.toml")) if tracked else None,
         )
     except LedgerError as e:
         print(f"check-interop-verdicts: {e}", file=sys.stderr)
@@ -3094,6 +3147,10 @@ def main(argv: list[str]) -> int:
                             gate="check-interop-verdicts") and ok
     if not ok:
         return 1
+    for note in stats["stale_base"]:
+        print(f"[stale-base] {note}. A merge on main closed the issue and replaced\n"
+              f"      the verdict; this tree predates it, and a rebase onto main\n"
+              f"      brings main's entry.")
     if problems:
         print("check-interop-verdicts: the live-peer verdict ledger is wrong\n")
         print("\n\n".join(problems))

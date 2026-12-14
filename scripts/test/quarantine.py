@@ -59,6 +59,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                 "lib"))
+import git_history  # noqa: E402  GitHub #6700: main's registry, read once and bounded
 import issue_status as issue_resolver  # noqa: E402  phase-596 W11f
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import skip_marker  # noqa: E402  GitHub #6580: the quarantine type has one spelling: the one issue lookup
@@ -113,6 +114,33 @@ def issue_status(num):
     return st is not None, st
 
 
+def main_entries():
+    """The registry's entries on upstream main, or None when they cannot be read.
+
+    GitHub #6700. A merge that fixes a quarantined flake closes its issue and
+    removes its entry together, so a tree based before that merge holds an
+    entry whose issue is now closed. Whether that is THIS tree's defect is a
+    question about main: if main no longer holds the entry, the next rebase
+    removes it here too. Read through `git_history.read_at_main`. None (fail closed: the closed issue stays a failure) when
+    the ref, its tree or the file is not here, or when a test points
+    `NROS_QUARANTINE_REGISTRY` at a registry that is not the tracked one.
+    """
+    if os.environ.get("NROS_QUARANTINE_REGISTRY"):
+        return None
+    text = git_history.read_at_main(ROOT, ".config/flake-quarantine.toml")
+    if text is None:
+        return None
+    try:
+        return tomllib.loads(text).get("quarantined", [])
+    except tomllib.TOMLDecodeError:
+        return None
+
+
+def _same_entry(a, b):
+    return (a.get("test"), a.get("binary"), a.get("issue")) == \
+        (b.get("test"), b.get("binary"), b.get("issue"))
+
+
 # The selftest exercises `check()`, and `check()` runs the selftest — so the
 # re-entry has to be broken explicitly or the two call each other forever.
 _IN_SELFTEST = False
@@ -126,6 +154,8 @@ def check():
     entries = load()
     today = datetime.date.today()
     errs = []
+    upstream = []  # [main's entries] once read; read only if an issue is not open
+    stale_base = []
 
     for i, e in enumerate(entries):
         who = e.get("test") or f"<entry {i}>"
@@ -173,11 +203,23 @@ def check():
                         f"      without an issue that choice has no owner."
                     )
                 elif status != "open":
+                    if not upstream:
+                        upstream.append(main_entries())
+                    on_main = upstream[0]
+                    if on_main is not None and not any(_same_entry(e, m) for m in on_main):
+                        stale_base.append(f"{who}: issue {num} is `{status}`, and main "
+                                          f"({git_history.main_ref()}) no longer quarantines it")
+                        continue
                     errs.append(
                         f"{who}: issue {num} is `{status}`, not open. If the defect is\n"
                         f"      resolved the test should be unquarantined, not left non-blocking."
                     )
 
+    for note in stale_base:
+        # GitHub #6700: not this tree's defect, and not silent either.
+        print(f"[stale-base] {note}.\n"
+              "      A merge on main closed the issue and removed the entry; this tree\n"
+              "      predates it, and a rebase onto main removes it here too.")
     if errs:
         print(f"check-flake-quarantine: {len(errs)} problem(s):\n", file=sys.stderr)
         for e in errs:
@@ -189,7 +231,10 @@ def check():
         return 0
     print(
         f"check-flake-quarantine OK — {len(entries)} quarantined test(s), "
-        f"each with an open issue and an unexpired review date."
+        + ("each with an open issue and an unexpired review date."
+           if not stale_base else
+           f"{len(stale_base)} of them already removed on main (stale base), the rest "
+           "each with an open issue and an unexpired review date.")
     )
     for e in entries:
         print(f"    {e['binary']} {e['test']}  (issue {e['issue']}, expires {e['expires']})")
@@ -349,8 +394,12 @@ def _selftest_body(quiet=False):
     today = datetime.date.today()
 
     (None if quiet else print("--check refuses what it must"))
-    global load
+    global load, main_entries
     real_load = load
+    real_main_entries = main_entries
+    # Main still holds every entry the cases below build, so a closed issue in
+    # them is this tree's defect, exactly as before GitHub #6700.
+    main_entries = lambda: [dict(base, issue=i) for i in fake] + [dict(base)]  # noqa: E731
     for desc, mutate, want in [
         ("an EXPIRED entry fails", {"expires": "2000-01-01"}, 1),
         ("a missing `evidence` fails", {"evidence": ""}, 1),
@@ -382,6 +431,25 @@ def _selftest_body(quiet=False):
         with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
             rc = check()
         ok(f"an entry on a RESOLVED issue ({resolved}) fails", rc == 1, f"rc={rc}")
+
+    (None if quiet else print("\na closed issue whose entry main already removed (GitHub #6700)"))
+    closed = dict(base, issue="#902")
+    for desc, upstream, want in [
+        ("main removed the entry: stale base, not a failure", [], 0),
+        ("main still holds the entry: a failure", [dict(closed)], 1),
+        ("main unreadable: a failure (fail closed)", None, 1),
+        ("main re-quarantined the test under another issue: stale base (the rebase brings main's entry)",
+         [dict(closed, issue="#901")], 0),
+    ]:
+        load = lambda _e=closed: [_e]
+        main_entries = lambda _u=upstream: _u
+        out = io.StringIO()
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(out):
+            rc = check()
+        ok(desc, rc == want, f"rc={rc}")
+        if want == 0 and upstream == []:
+            ok("...and says so", "[stale-base]" in out.getvalue(), out.getvalue()[:200])
+    main_entries = real_main_entries
     load = real_load
 
     (None if quiet else print("\n--demote rewrites exactly the quarantined failure"))

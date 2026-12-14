@@ -280,6 +280,24 @@ def history_git(cwd, *args, timeout: int = HISTORY_TIMEOUT_S,
     return r
 
 
+def read_at_main(cwd, relpath: str):
+    """The text of tracked file `relpath` on upstream main, or None.
+
+    GitHub #6700. For a check that compares a tracked registry with LIVE
+    state (an issue's open/closed): when the live state moved because a merge
+    on main also edited the registry, a tree based before that merge is
+    stale, not wrong, and only main can say which. One path at one commit,
+    bounded, lazy fetch allowed (a handful of objects by construction). None
+    when main's ref, tree or file is not readable here: a caller treats that
+    as "cannot excuse" and keeps its failure.
+    """
+    try:
+        r = history_git(cwd, "show", f"{main_ref()}:{relpath}", check=False, fetch=True)
+    except HistoryUnknown:
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
 def self_test() -> int:
     bad = 0
     for is_ancestor, truncated, want in TRUTH_TABLE:
