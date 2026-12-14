@@ -165,7 +165,12 @@ impl Tir {
     /// - each callback has exactly one record, so exactly one release;
     /// - no execution time is zero: an unknown one is `None`;
     /// - an execution time has an evidence level exactly when it is known;
-    /// - every topic a callback carries names a callback of the level.
+    /// - every topic a callback carries names a callback of the level;
+    /// - merges are in path order, once each, and each has an input; a
+    ///   timer-released merge has no triggering input, and every triggering
+    ///   input's callback carries its path;
+    /// - every route has a step, one hop into each step, and each chain's
+    ///   routes are numbered from 0 in order.
     pub fn validate(&self) -> Vec<Finding> {
         let mut out = Vec::new();
         for (what, records) in [
@@ -225,6 +230,81 @@ impl Tir {
                     "timing",
                     callback,
                     format!("it carries `{topic}` but has no timing record"),
+                ));
+            }
+        }
+        out.extend(self.validate_merges());
+        out
+    }
+
+    /// The merge and route invariants of [`Self::validate`].
+    fn validate_merges(&self) -> Vec<Finding> {
+        use merge::InputKind;
+        let mut out = Vec::new();
+        for pair in self.merges.windows(2) {
+            if pair[0].callback >= pair[1].callback {
+                out.push(invalid(
+                    "timing",
+                    &pair[1].callback.callback,
+                    "the merges are not in path order, or a path is merged twice".to_string(),
+                ));
+            }
+        }
+        for m in &self.merges {
+            let path = format!("{}/{}", m.callback.node, m.callback.callback);
+            if m.inputs.is_empty() {
+                out.push(invalid(
+                    "timing",
+                    &path,
+                    "the merge has no input".to_string(),
+                ));
+            }
+            for i in m.inputs.iter().filter(|i| i.kind == InputKind::Triggering) {
+                if m.timer.is_some() {
+                    out.push(invalid(
+                        "timing",
+                        &path,
+                        format!("a timer releases it, yet `{}` triggers it too", i.topic),
+                    ));
+                }
+                if !self
+                    .m1
+                    .carries
+                    .contains(&(i.callback.clone(), path.clone()))
+                {
+                    out.push(invalid(
+                        "timing",
+                        &path,
+                        format!(
+                            "its input `{}` triggers it, but `{}` does not carry it",
+                            i.topic, i.callback
+                        ),
+                    ));
+                }
+            }
+        }
+        let mut next: BTreeMap<&str, usize> = BTreeMap::new();
+        for r in &self.routes {
+            let index = next.entry(r.chain.as_str()).or_insert(0);
+            if r.input_route_index != *index {
+                out.push(invalid(
+                    "timing",
+                    &r.chain,
+                    format!("its route {} is numbered {}", index, r.input_route_index),
+                ));
+            }
+            *index += 1;
+            if r.steps.is_empty() || r.steps.len() != r.hops.len() {
+                out.push(invalid(
+                    "timing",
+                    &r.chain,
+                    format!(
+                        "its route {} has {} steps and {} hops; a route has a step and one hop \
+                         into each",
+                        r.input_route_index,
+                        r.steps.len(),
+                        r.hops.len()
+                    ),
                 ));
             }
         }
@@ -980,5 +1060,92 @@ mod tests {
         assert!(Level::System < Level::Timing);
         assert!(Level::Timing < Level::Dispatch);
         assert!(Level::Dispatch < Level::Realized);
+    }
+
+    fn sum_merge(carried: bool) -> Tir {
+        use merge::*;
+        let model = EventModel::periodic(
+            "/a",
+            Premised::new(100, Evidence::Declared),
+            Premised::new(0, Evidence::Declared),
+        );
+        let input = |e: &str, t: &str| MergeInput {
+            callback: e.to_string(),
+            topic: t.to_string(),
+            kind: InputKind::Triggering,
+            source: model.clone(),
+        };
+        let mut m1 = M1 {
+            callbacks: vec![record("/f/a", None), record("/f/b", None)],
+            carries: Default::default(),
+        };
+        if carried {
+            m1.carries
+                .insert(("/f/a".to_string(), "/f/fuse".to_string()));
+            m1.carries
+                .insert(("/f/b".to_string(), "/f/fuse".to_string()));
+        }
+        Tir::new(m1, Vec::new()).with_merges(
+            vec![CallbackMerge {
+                callback: CallbackRef {
+                    node: "/f".to_string(),
+                    callback: "fuse".to_string(),
+                },
+                rule: MergeRule::Sum,
+                inputs: vec![input("/f/a", "/a"), input("/f/b", "/b")],
+                timer: None,
+                downstream_min_period_us: None,
+            }],
+            vec![Route {
+                chain: "c".to_string(),
+                input_route_index: 0,
+                steps: vec![CallbackRef {
+                    node: "/f".to_string(),
+                    callback: "fuse".to_string(),
+                }],
+                hops: vec![Hop {
+                    topic: "/a".to_string(),
+                    kind: InputKind::Triggering,
+                }],
+            }],
+        )
+    }
+
+    #[test]
+    fn a_consistent_merge_and_route_have_no_finding() {
+        assert_eq!(sum_merge(true).validate(), vec![]);
+    }
+
+    #[test]
+    fn a_triggering_input_that_does_not_carry_its_path_is_refused() {
+        let found = sum_merge(false).validate();
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(
+            found[0].message.contains("`/f/a` does not carry it"),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn a_route_without_a_hop_into_each_step_or_misnumbered_is_refused() {
+        let mut t = sum_merge(true);
+        t.routes[0].hops.clear();
+        t.routes[0].input_route_index = 1;
+        let found: Vec<String> = t.validate().into_iter().map(|f| f.message).collect();
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found[0].contains("route 0 is numbered 1"), "{found:?}");
+        assert!(found[1].contains("1 steps and 0 hops"), "{found:?}");
+    }
+
+    #[test]
+    fn a_timer_merge_with_a_triggering_input_is_refused() {
+        let mut t = sum_merge(true);
+        t.merges[0].timer = Some(t.merges[0].inputs[0].source.clone());
+        let found = t.validate();
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(
+            found[0].message.contains("a timer releases it"),
+            "{found:?}"
+        );
     }
 }

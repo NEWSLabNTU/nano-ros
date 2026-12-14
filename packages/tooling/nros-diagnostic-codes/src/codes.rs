@@ -302,4 +302,52 @@ diagnostics! {
                  or bound the verdict it names",
         lint: ("rt-ftti", Warn),
     }
+
+    // #6648, RFC-0154 D3 M3: the merge-semantics pass at L2.
+    /// A path triggered by two or more inputs with no `sync:` is released
+    /// once per message on each, at the sum of their rates, not once per
+    /// pair. A note: the sum is correct ROS behaviour.
+    0033 RtMergeRateSum {
+        title: "a path is released at the sum of its inputs' rates",
+        surfaces: [Cli, BuildScript],
+        remedy: "nothing, if the path handles each input on its own; state `sync:` on the \
+                 path to release it once per matched set",
+        lint: ("rt-merge-rate-sum", Allow),
+    }
+
+    // #6648, RFC-0154 D3 M3.
+    /// As `RtMergeRateSum`, and a contract downstream states a lower rate
+    /// for what the path publishes: the sum is an error of intent.
+    0034 RtMergeRateMismatch {
+        title: "a path is released at the sum of its inputs' rates, above what its readers state",
+        surfaces: [Cli, BuildScript],
+        remedy: "state `sync:` on the path to release it once per matched set, or raise the rate \
+                 its readers state",
+        lint: ("rt-merge-rate-mismatch", Warn),
+    }
+
+    // #6648, RFC-0154 D3 M4.
+    /// A synchronised path cannot be shown to find a matched set for every
+    /// message of its slowest input: an `exact` policy with no common stamp
+    /// source, or an `approximate` window below the bound its inputs'
+    /// periods and jitters need. Its matched rate then has no lower bound.
+    0035 RtMergeUnmatched {
+        title: "a synchronised path's matched rate has no lower bound",
+        surfaces: [Cli, BuildScript],
+        remedy: "the reason names each missing fact; widen `sync.max_interval` to the bound it \
+                 names, or make the inputs' stamps share a source",
+        lint: ("rt-merge-unmatched", Warn),
+    }
+
+    // #6648, RFC-0154 D3 M5.
+    /// A `timeout_any` path publishes when its timeout expires, so an output
+    /// may lack an input: the age of that input is not bounded by the
+    /// output. A note.
+    0036 RtMergeMayBeAbsent {
+        title: "a `timeout_any` path's output may lack an input",
+        surfaces: [Cli, BuildScript],
+        remedy: "nothing, if a partial set is acceptable; use `approximate` if every output \
+                 needs every input",
+        lint: ("rt-merge-may-be-absent", Allow),
+    }
 }

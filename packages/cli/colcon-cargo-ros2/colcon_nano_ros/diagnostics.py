@@ -38,6 +38,10 @@ CODES = {
     "RtHeadroomTight": ("NROS-0030", "a deadline is met with little room for error in an execution time", "bound the execution time the reason names (measure it on the target or name the tool that bounded it), shorten it, or give the callback that misses first a longer deadline or a more urgent level"),
     "RtLevelInvalid": ("NROS-0031", "the real-time compiler built an inconsistent schedule level (a compiler bug)", "report it to nano-ros with the image's `system.toml`, its launch file and contracts, and the full message; the fact it names is the one the compiler got wrong"),
     "RtFttiRealized": ("NROS-0032", "a hazard's fault-tolerant time interval is not kept, or not shown, on this image", "the reason names the level, its deadline and each realized term; shorten the slowest term (the monitor's window, the reaction's period or response time), or bound the verdict it names"),
+    "RtMergeRateSum": ("NROS-0033", "a path is released at the sum of its inputs' rates", "nothing, if the path handles each input on its own; state `sync:` on the path to release it once per matched set"),
+    "RtMergeRateMismatch": ("NROS-0034", "a path is released at the sum of its inputs' rates, above what its readers state", "state `sync:` on the path to release it once per matched set, or raise the rate its readers state"),
+    "RtMergeUnmatched": ("NROS-0035", "a synchronised path's matched rate has no lower bound", "the reason names each missing fact; widen `sync.max_interval` to the bound it names, or make the inputs' stamps share a source"),
+    "RtMergeMayBeAbsent": ("NROS-0036", "a `timeout_any` path's output may lack an input", "nothing, if a partial set is acceptable; use `approximate` if every output needs every input"),
 }
 
 

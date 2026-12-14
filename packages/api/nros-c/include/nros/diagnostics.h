@@ -62,5 +62,13 @@
 #define NROS_DIAG_RT_LEVEL_INVALID "NROS-0031"
 /** a hazard's fault-tolerant time interval is not kept, or not shown, on this image */
 #define NROS_DIAG_RT_FTTI_REALIZED "NROS-0032"
+/** a path is released at the sum of its inputs' rates */
+#define NROS_DIAG_RT_MERGE_RATE_SUM "NROS-0033"
+/** a path is released at the sum of its inputs' rates, above what its readers state */
+#define NROS_DIAG_RT_MERGE_RATE_MISMATCH "NROS-0034"
+/** a synchronised path's matched rate has no lower bound */
+#define NROS_DIAG_RT_MERGE_UNMATCHED "NROS-0035"
+/** a `timeout_any` path's output may lack an input */
+#define NROS_DIAG_RT_MERGE_MAY_BE_ABSENT "NROS-0036"
 
 #endif /* NROS_DIAGNOSTICS_H */

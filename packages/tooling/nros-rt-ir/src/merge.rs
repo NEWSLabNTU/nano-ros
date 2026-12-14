@@ -484,6 +484,10 @@ pub struct CallbackRef {
 /// arrival model.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MergeInput {
+    /// The subscription's callback in the timing records: its endpoint ref
+    /// (`"<node FQN>/<endpoint>"`), which carries the path when the input
+    /// triggers it.
+    pub callback: String,
     /// The topic.
     pub topic: String,
     /// Whether it releases the callback or is sampled by it.
@@ -501,9 +505,31 @@ pub struct CallbackMerge {
     pub rule: MergeRule,
     /// Every input, triggering and sampled, in contract order.
     pub inputs: Vec<MergeInput>,
+    /// The path's own timer, when a timer releases it: its inputs are then
+    /// all sampled and release nothing.
+    pub timer: Option<EventModel>,
+    /// The longest of the shortest periods its output's readers accept (a
+    /// subscription's `max_rate`, or the topic's `rate`): the strictest
+    /// stated rate. `None` when no reader states one.
+    pub downstream_min_period_us: Option<u64>,
 }
 
 impl CallbackMerge {
+    /// The path's release: its timer's, when a timer releases it, otherwise
+    /// [`release_model`] over its triggering inputs. A timer path's load is
+    /// its timer: its sampled inputs' arrivals run their own subscription
+    /// callbacks, not the path.
+    #[must_use]
+    pub fn release(&self) -> Released {
+        match &self.timer {
+            Some(t) => Released::Model {
+                release: t.clone(),
+                load: vec![t.clone()],
+            },
+            None => release_model(&self.rule, &self.triggering()),
+        }
+    }
+
     /// The arrival models of the inputs that release the callback: what
     /// [`release_model`] takes.
     pub fn triggering(&self) -> Vec<EventModel> {

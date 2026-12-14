@@ -172,8 +172,27 @@ pub fn run(passes: &[Pass], ir: &Ir) -> Result<(Results, Vec<Finding>), OrderErr
 
 /// The compiler's passes.
 pub fn registry() -> &'static [Pass] {
-    &[OUT_OF_ANALYSIS, RTA, PREMISES, FTTI_REALIZED, HORIZONS]
+    &[
+        OUT_OF_ANALYSIS,
+        MERGE_SEMANTICS,
+        RTA,
+        PREMISES,
+        FTTI_REALIZED,
+        HORIZONS,
+    ]
 }
+
+// RFC-0154 D3 and D11: `merge-semantics` at L2 (#6648).
+/// M3 to M5 on every merge of the timing level: [`merges::merge_semantics`].
+/// Its result is each merge's release, a
+/// `Vec<(`[`nros_rt_ir::merge::CallbackRef`]`, `[`nros_rt_ir::merge::Released`]`)>`
+/// in merge order.
+pub const MERGE_SEMANTICS: Pass = Pass {
+    name: "merge-semantics",
+    level: Level::Timing,
+    needs: &[],
+    run: |ir, _, findings| Box::new(merges::merge_semantics(&ir.tir, findings)),
+};
 
 /// The callbacks that run once: the steady-state analysis does not cover
 /// them, so each is reported. Its result is their names, in record order.
