@@ -34,6 +34,8 @@ use nros_orchestration_ir::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod merge;
+
 use nros_orchestration_ir::budget_request::BudgetRequest;
 use serde::Serialize;
 
@@ -104,6 +106,14 @@ pub struct Tir {
     /// The image's managed (lifecycle) nodes, which do nothing until
     /// activated.
     pub managed: Vec<String>,
+    // RFC-0154 D3 (#6648).
+    /// Every callback with more than one input, or with a sampled one, in
+    /// node and callback order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub merges: Vec<merge::CallbackMerge>,
+    /// Every event chain's input routes, in chain and route order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<merge::Route>,
 }
 
 impl Tir {
@@ -115,6 +125,8 @@ impl Tir {
             hazards: Vec::new(),
             modes: Vec::new(),
             managed: Vec::new(),
+            merges: Vec::new(),
+            routes: Vec::new(),
         }
     }
 
