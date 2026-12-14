@@ -483,6 +483,16 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 filter = "binary(lane_build_covers_run) and (test(every_lane_codegen_scope_covers_its_fixture_build) or test(every_lane_and_shard_builds_exactly_the_fixture_rows_its_run_requires) or test(every_platform_scope_and_board_builds_exactly_the_fixture_rows_its_run_requires))"
 slow-timeout = { period = "60s", terminate-after = 3 }
 
+# GitHub #6662 -- the every-image rt views check walks each built row's build
+# tree for `nros/rt` level files (~20,000 directories on a tier-1 build). A
+# cmake entry writes its levels beside a TU in any CMAKE_CURRENT_BINARY_DIR,
+# so the walk cannot be pruned to a known depth without missing images. Warm
+# it takes 0.95 s; with a cold directory cache it measured 196 s and >60 s on
+# a 5.5 TB disk at 98 %. I/O, not a wait, so it gets longer periods.
+[[profile.default.overrides]]
+filter = "binary(rt_views_every_image)"
+slow-timeout = { period = "120s", terminate-after = 3 }
+
 # Two pair-image scans in the `nros-tests` library that read the fixture
 # manifest's derived rows through Python (`list-workspaces`, and for the second
 # also `row`). 0.35 s and 0.52 s solo on one CPU of a 24-core host; on the

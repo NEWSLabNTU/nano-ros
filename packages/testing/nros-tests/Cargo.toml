@@ -637,6 +637,10 @@ required-features = ["phase216-substrate"]
 workspace = true
 
 [dev-dependencies]
+# The every-image views check finds level files by their names and reads the
+# views' format version from the crates that define them.
+nros-rt-driver = { path = "../../tooling/nros-rt-driver" }
+nros-rt-views = { path = "../../tooling/nros-rt-views" }
 # phase-583 -- the census-fold test reads a built sizing descriptor through its
 # one reader, never by hand.
 nros-sizing-descriptor = { path = "../../tooling/nros-sizing-descriptor" }
