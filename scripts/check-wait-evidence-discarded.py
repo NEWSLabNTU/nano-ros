@@ -93,7 +93,6 @@ BASELINE = {
     "packages/testing/nros-tests/tests/emulator.rs": 2,
     "packages/testing/nros-tests/tests/entry_e2e.rs": 3,
     "packages/testing/nros-tests/tests/error_handling.rs": 9,
-    "packages/testing/nros-tests/tests/executor.rs": 1,
     "packages/testing/nros-tests/tests/interop_e2e.rs": 5,
     "packages/testing/nros-tests/tests/multi_node.rs": 2,
     "packages/testing/nros-tests/tests/linux_api.rs": 1,
