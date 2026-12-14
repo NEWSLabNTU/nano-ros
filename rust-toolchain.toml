@@ -76,4 +76,7 @@ targets = [
     "thumbv6m-none-eabi",
     # issue 2852 — the musl Linux cross board (`linux-aarch64-musl`).
     "aarch64-unknown-linux-musl",
+    # GitHub #6682 — the CLI on an arm64 Linux host, checked from x86
+    # (`just check cli-aarch64`).
+    "aarch64-unknown-linux-gnu",
 ]

@@ -2661,6 +2661,11 @@ triple = "x86_64-unknown-none"
 [rust.target.aarch64-linux-musl]
 triple = "aarch64-unknown-linux-musl"
 
+# GitHub #6682 -- the CLI on an arm64 glibc host, checked from x86 by
+# `just check cli-aarch64` (inside `check-test-targets`).
+[rust.target.aarch64-linux-gnu]
+triple = "aarch64-unknown-linux-gnu"
+
 [rust.target.thumbv7m]
 triple = "thumbv7m-none-eabi"
 
