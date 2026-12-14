@@ -84,14 +84,15 @@ pub fn report_html(levels: &Levels) -> String {
             "misses" => "miss",
             _ => "refused",
         };
+        let [core, level, prio] = r.placement.columns();
         let _ = writeln!(
             h,
             "<tr><td>{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td>\
              {}<td>{}</td>{}{}{}{}{}{}<td>{}</td><td class=\"{class}\">{}</td><td>{}</td></tr>",
             esc(&r.callback),
-            opt(r.core),
-            opt(r.level),
-            opt(r.priority),
+            esc(&core),
+            esc(&level),
+            esc(&prio),
             cell(&r.c),
             opt(r.c_evidence.as_deref()),
             cell(&r.t),
@@ -108,6 +109,12 @@ pub fn report_html(levels: &Levels) -> String {
     h.push_str("</table>\n");
     let mut reasons: Vec<String> = Vec::new();
     for r in &table.rows {
+        if let crate::Placement::Refused(why) = &r.placement {
+            let line = format!("placement of {} refused: {why}", r.node);
+            if !reasons.contains(&line) {
+                reasons.push(line);
+            }
+        }
         for (col, c) in [("B", &r.b), ("R", &r.r), ("slack", &r.slack)] {
             if let Cell::Refused(why) = c {
                 let line = format!("{col} refused: {why}");

@@ -16,6 +16,18 @@
 //! form with a versioned schema ([`VIEWS_VERSION`]), and all three render into
 //! one self-contained HTML page ([`report_html`]) that needs no network.
 //!
+//! The text is for people and nothing should parse it. A view's JSON is an
+//! interchange format: it is meant to be parsed by other tools, it is
+//! versioned on its own (`nros-rt-view-<name>`), apart from the levels it is
+//! drawn from, and every value that may be missing has one shape,
+//! `{"kind": ..., "value" | "reason": ...}`, whatever its kind.
+//!
+//! The views show the dispatch level's placement as it records it, which is
+//! per node. A node whose callback groups sit in more than one level is in
+//! each of them, and the levels do not say which group runs where, so its
+//! placement and every utilisation it touches read as refused
+//! ([`SPLIT_REFUSED`]) rather than counting it twice.
+//!
 //! A number the levels do not carry is never invented: a fact nobody stated
 //! reads as [`Cell::Unstated`], and one the analysis cannot give yet reads as
 //! [`Cell::Refused`] with the reason.
@@ -47,9 +59,28 @@ pub const BLOCKING_REFUSED: &str = "blocking is not recorded on its own yet: R i
      blocking from levels and the RMW's stated locks, and blocking from other shared resources \
      is not analysed";
 
-/// One value of a view.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+/// Why a node's placement, and any utilisation it is part of, is refused
+/// when the node sits in more than one level.
+// The dispatch level's members are per node; carrying the callback group is
+// #6668 (RFC-0150 S2 places per group).
+pub const SPLIT_REFUSED: &str = "the node is split across levels and the dispatch level does      not record which group runs where";
+
+/// The one JSON shape of every value that may be missing:
+/// `{"kind": "us" | "ppm", "value": n}`, `{"kind": "unstated"}`, or
+/// `{"kind": "refused", "reason": "..."}`.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Tagged<'a> {
+    Us { value: i64 },
+    Ppm { value: u64 },
+    Unstated,
+    Refused { reason: &'a str },
+}
+
+/// One value of a view. Its JSON has one shape whatever its kind:
+/// `{"kind": "us", "value": n}`, `{"kind": "unstated"}` or
+/// `{"kind": "refused", "reason": "..."}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cell {
     /// A duration in microseconds (negative only for a slack: a miss).
     Us(i64),
@@ -57,6 +88,17 @@ pub enum Cell {
     Unstated,
     /// The analysis cannot give it, for the reason given.
     Refused(String),
+}
+
+impl Serialize for Cell {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Cell::Us(value) => Tagged::Us { value: *value },
+            Cell::Unstated => Tagged::Unstated,
+            Cell::Refused(reason) => Tagged::Refused { reason },
+        }
+        .serialize(s)
+    }
 }
 
 impl Cell {
@@ -134,24 +176,47 @@ impl Levels {
         self.dir["levels"].as_array().map_or(&[], Vec::as_slice)
     }
 
-    /// The (core, level index, kernel priority) a node runs at, from the
-    /// dispatch level.
-    fn placement_of(&self, node: &str) -> Option<(Option<u64>, u64, Option<i64>)> {
-        self.plans().iter().find_map(|plan| {
-            plan["levels"].as_array()?.iter().find_map(|level| {
-                level["members"]
-                    .as_array()?
-                    .iter()
-                    .any(|m| m["node"].as_str() == Some(node))
-                    .then(|| {
-                        (
-                            plan["core"].as_u64(),
-                            level["index"].as_u64().unwrap_or(0),
-                            level["priority"].as_i64(),
-                        )
-                    })
-            })
-        })
+    /// Every level a node is a member of, as (core, level index, kernel
+    /// priority), from the dispatch level.
+    fn levels_of(&self, node: &str) -> Vec<(Option<u64>, u64, Option<i64>)> {
+        let mut out = Vec::new();
+        for plan in self.plans() {
+            for level in plan["levels"].as_array().map_or(&[][..], Vec::as_slice) {
+                let member = level["members"]
+                    .as_array()
+                    .is_some_and(|m| m.iter().any(|m| m["node"].as_str() == Some(node)));
+                if member {
+                    out.push((
+                        plan["core"].as_u64(),
+                        level["index"].as_u64().unwrap_or(0),
+                        level["priority"].as_i64(),
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    /// Where a node runs: its one level, or refused when it sits in more
+    /// than one ([`SPLIT_REFUSED`]).
+    fn placement_of(&self, node: &str) -> Placement {
+        let mut at = self.levels_of(node);
+        match at.len() {
+            0 => Placement::Unplaced,
+            1 => {
+                let (core, level, priority) = at.remove(0);
+                Placement::Placed {
+                    core,
+                    level,
+                    priority,
+                }
+            }
+            _ => Placement::Refused(SPLIT_REFUSED.into()),
+        }
+    }
+
+    fn is_split(&self, node: &str) -> bool {
+        self.levels_of(node).len() > 1
     }
 
     fn verdict_of(&self, callback: &str) -> Option<&Value> {
@@ -164,6 +229,72 @@ impl Levels {
     }
 }
 
+/// Where a callback runs, from the dispatch level.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Placement {
+    /// Its node's one level.
+    Placed {
+        /// The core, when the image places work on cores.
+        core: Option<u64>,
+        /// The level, 0 the most urgent.
+        level: u64,
+        /// The level's kernel priority.
+        priority: Option<i64>,
+    },
+    /// The dispatch level places nothing (it was not built, or holds no
+    /// level with this node).
+    Unplaced,
+    /// The node sits in more than one level ([`SPLIT_REFUSED`]).
+    Refused(String),
+}
+
+impl Serialize for Placement {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        #[serde(tag = "kind", rename_all = "snake_case")]
+        enum Shape<'a> {
+            Placed {
+                core: Option<u64>,
+                level: u64,
+                priority: Option<i64>,
+            },
+            Unplaced,
+            Refused {
+                reason: &'a str,
+            },
+        }
+        match self {
+            Placement::Placed {
+                core,
+                level,
+                priority,
+            } => Shape::Placed {
+                core: *core,
+                level: *level,
+                priority: *priority,
+            },
+            Placement::Unplaced => Shape::Unplaced,
+            Placement::Refused(reason) => Shape::Refused { reason },
+        }
+        .serialize(s)
+    }
+}
+
+impl Placement {
+    /// The (core, level, priority) columns as text.
+    fn columns(&self) -> [String; 3] {
+        match self {
+            Placement::Placed {
+                core,
+                level,
+                priority,
+            } => [opt(*core), level.to_string(), opt(*priority)],
+            Placement::Unplaced => ["-".into(), "-".into(), "-".into()],
+            Placement::Refused(_) => ["refused".into(), "refused".into(), "refused".into()],
+        }
+    }
+}
+
 /// One callback's row of the response-time table.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Row {
@@ -171,12 +302,8 @@ pub struct Row {
     pub callback: String,
     /// The node it belongs to.
     pub node: String,
-    /// The core its level runs on, when the image places work on cores.
-    pub core: Option<u64>,
-    /// Its level, 0 the most urgent, when the dispatch level placed it.
-    pub level: Option<u64>,
-    /// Its level's kernel priority.
-    pub priority: Option<i64>,
+    /// Its core, level and the level's kernel priority.
+    pub placement: Placement,
     /// C, its worst-case execution time.
     pub c: Cell,
     /// Where C comes from (declared, measured, ...), when stated.
@@ -249,9 +376,7 @@ impl Table {
                 Row {
                     callback,
                     node,
-                    core: placed.and_then(|p| p.0),
-                    level: placed.map(|p| p.1),
-                    priority: placed.and_then(|p| p.2),
+                    placement: placed,
                     c: Cell::of_us(&rec["exec_us"]),
                     c_evidence: evidence(&rec["exec_evidence"]),
                     t: Cell::of_us(&rec["period_us"]),
@@ -294,11 +419,12 @@ impl Table {
             .rows
             .iter()
             .map(|r| {
+                let [core, level, prio] = r.placement.columns();
                 vec![
                     r.callback.clone(),
-                    opt(r.core),
-                    opt(r.level),
-                    opt(r.priority),
+                    core,
+                    level,
+                    prio,
                     r.c.text(),
                     r.c_evidence.clone().unwrap_or_else(|| "-".into()),
                     r.t.text(),
@@ -320,6 +446,12 @@ impl Table {
         out.push_str(&aligned(&head, &rows));
         let mut reasons: Vec<String> = Vec::new();
         for r in &self.rows {
+            if let Placement::Refused(why) = &r.placement {
+                let line = format!("placement of {} refused: {why}", r.node);
+                if !reasons.contains(&line) {
+                    reasons.push(line);
+                }
+            }
             for (col, cell) in [("B", &r.b), ("R", &r.r), ("slack", &r.slack)] {
                 if let Cell::Refused(why) = cell {
                     let line = format!("{col} refused: {why}");
@@ -397,7 +529,12 @@ pub struct MapLevel {
     pub classes: Vec<String>,
     /// The nodes in it.
     pub nodes: Vec<String>,
-    /// Their callbacks.
+    /// Those of [`Self::nodes`] that also sit in another level
+    /// ([`SPLIT_REFUSED`]): their callbacks are not listed, since the levels
+    /// do not say which run here.
+    pub split_nodes: Vec<String>,
+    /// The callbacks that run in it: those of its nodes that sit in no other
+    /// level.
     pub callbacks: Vec<String>,
 }
 
@@ -467,13 +604,19 @@ impl LevelMap {
                             nodes.iter().filter_map(|n| class_of(n)).collect();
                         classes.sort();
                         classes.dedup();
+                        let split_nodes: Vec<String> = nodes
+                            .iter()
+                            .filter(|n| levels.is_split(n))
+                            .cloned()
+                            .collect();
                         let callbacks = levels
                             .records()
                             .iter()
                             .filter(|r| {
-                                r["node"]
-                                    .as_str()
-                                    .is_some_and(|n| nodes.iter().any(|m| m == n))
+                                r["node"].as_str().is_some_and(|n| {
+                                    nodes.iter().any(|m| m == n)
+                                        && !split_nodes.iter().any(|m| m == n)
+                                })
                             })
                             .filter_map(|r| r["callback"].as_str().map(str::to_string))
                             .collect();
@@ -482,6 +625,7 @@ impl LevelMap {
                             priority: l["priority"].as_i64(),
                             classes,
                             nodes,
+                            split_nodes,
                             callbacks,
                         }
                     })
@@ -531,7 +675,18 @@ impl LevelMap {
                         l.index.to_string(),
                         opt(l.priority),
                         dash_join(&l.classes),
-                        dash_join(&l.nodes),
+                        dash_join(
+                            &l.nodes
+                                .iter()
+                                .map(|n| {
+                                    if l.split_nodes.contains(n) {
+                                        format!("{n} (split)")
+                                    } else {
+                                        n.clone()
+                                    }
+                                })
+                                .collect::<Vec<_>>(),
+                        ),
                         dash_join(&l.callbacks),
                     ]
                 })
@@ -545,14 +700,24 @@ impl LevelMap {
     }
 }
 
-/// A utilisation: parts per million, or refused.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+/// A utilisation: parts per million, or refused. Its JSON is the one tagged
+/// shape of [`Cell`].
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Share {
     /// U in parts per million (1_000_000 is the whole core).
     Ppm(u64),
     /// The analysis cannot give it, for the reason given.
     Refused(String),
+}
+
+impl Serialize for Share {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Share::Ppm(value) => Tagged::Ppm { value: *value },
+            Share::Refused(reason) => Tagged::Refused { reason },
+        }
+        .serialize(s)
+    }
 }
 
 impl Share {
@@ -644,11 +809,29 @@ impl Utilisation {
                     .iter()
                     .map(|l| UtilLevel {
                         index: l.index,
-                        u: share_of(&l.callbacks),
+                        u: if l.split_nodes.is_empty() {
+                            share_of(&l.callbacks)
+                        } else {
+                            Share::Refused(format!("{SPLIT_REFUSED}: {}", l.split_nodes.join(", ")))
+                        },
                     })
                     .collect();
                 let all: Vec<String> = c.levels.iter().flat_map(|l| l.callbacks.clone()).collect();
-                let u = share_of(&all);
+                let mut split: Vec<String> = c
+                    .levels
+                    .iter()
+                    .flat_map(|l| l.split_nodes.clone())
+                    .collect();
+                split.sort();
+                split.dedup();
+                let u = if split.is_empty() {
+                    share_of(&all)
+                } else {
+                    Share::Refused(format!("{SPLIT_REFUSED}: {}", split.join(", ")))
+                };
+                // TODO(RFC-0151 D14): U <= 1 is the necessary bound for a
+                // partitioned core, which is every scheduler today; a cluster
+                // spanning m cores needs U <= m.
                 let bound = Share::Ppm(1_000_000);
                 let headroom = match &u {
                     Share::Ppm(p) if *p <= 1_000_000 => Share::Ppm(1_000_000 - p),

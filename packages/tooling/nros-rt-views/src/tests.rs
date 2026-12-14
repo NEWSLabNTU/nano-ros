@@ -58,10 +58,13 @@ fn the_table_takes_every_number_from_the_levels() {
     let t = Table::of(&levels());
     let a = &t.rows[0];
     assert_eq!(
-        (a.level, a.priority, &a.c, &a.r, &a.slack),
+        (&a.placement, &a.c, &a.r, &a.slack),
         (
-            Some(0),
-            Some(5),
+            &Placement::Placed {
+                core: None,
+                level: 0,
+                priority: Some(5)
+            },
             &Cell::Us(2_000),
             &Cell::Us(2_000),
             &Cell::Us(8_000)
@@ -171,13 +174,23 @@ fn the_json_of_each_view_is_versioned_and_tagged() {
     let t = serde_json::to_value(Table::of(&l)).unwrap();
     assert_eq!(t["schema"], "nros-rt-view-table");
     assert_eq!(t["version"], VIEWS_VERSION);
-    assert_eq!(t["rows"][0]["r"], json!({"us": 2000}));
-    assert_eq!(t["rows"][2]["c"], json!("unstated"));
-    assert!(t["rows"][0]["b"]["refused"].is_string());
+    // One tagged shape for every value that may be missing.
+    assert_eq!(t["rows"][0]["r"], json!({"kind": "us", "value": 2000}));
+    assert_eq!(t["rows"][2]["c"], json!({"kind": "unstated"}));
+    assert_eq!(t["rows"][0]["b"]["kind"], "refused");
+    assert!(t["rows"][0]["b"]["reason"].is_string());
+    assert_eq!(
+        t["rows"][0]["placement"],
+        json!({"kind": "placed", "core": null, "level": 0, "priority": 5})
+    );
     let m = serde_json::to_value(LevelMap::of(&l)).unwrap();
     assert_eq!(m["schema"], "nros-rt-view-levels");
     let u = serde_json::to_value(Utilisation::of(&l)).unwrap();
-    assert_eq!(u["cores"][0]["levels"][0]["u"], json!({"ppm": 200000}));
+    assert_eq!(
+        u["cores"][0]["levels"][0]["u"],
+        json!({"kind": "ppm", "value": 200000})
+    );
+    assert_eq!(u["cores"][0]["u"]["kind"], "refused");
 }
 
 /// One page, every view, no network: nothing it references is fetched.
@@ -232,11 +245,78 @@ fn every_view_renders_the_levels_of_a_real_bake() {
     assert!(
         t.rows
             .iter()
-            .all(|r| r.level.is_some() && r.priority.is_some())
+            .all(|r| matches!(r.placement, Placement::Placed { .. }))
     );
     // The fixture states no C, so every R is refused with the analysis' reason.
     assert!(t.rows.iter().all(|r| r.verdict == "unanalysable"));
     assert_eq!(LevelMap::of(&l).cores[0].levels.len(), 2);
     assert!(Utilisation::of(&l).cores[0].u.text() == "refused");
     assert!(report_html(&l).contains("/mrm_handler"));
+}
+
+/// A node whose groups sit in two levels is in both, and the levels do not
+/// say which group runs where: its placement and every U it touches are
+/// refused, never counted once per level.
+#[test]
+fn a_node_split_across_levels_is_refused_never_counted_twice() {
+    let rec = |cb: &str, node: &str, c: u64, t: u64| {
+        json!({"callback": cb, "node": node, "exec_us": c, "period_us": t,
+               "jitter_us": 0, "deadline_us": t})
+    };
+    let tir = file(
+        "tir",
+        json!({"callback_records": [
+            rec("/a/tick", "/a", 1_000, 10_000),
+            rec("/s/fast", "/s", 1_000, 10_000),
+            rec("/s/slow", "/s", 5_000, 100_000),
+        ]}),
+    );
+    let dir = file(
+        "dir",
+        json!({"levels": [{"core": null, "levels": [
+            {"index": 0, "priority": 5, "members": [{"node": "/a"}, {"node": "/s"}]},
+            {"index": 1, "priority": 6, "members": [{"node": "/s"}]},
+        ]}]}),
+    );
+    let none = |n: &str| file(n, Value::Null);
+    let report = file("report", json!({"passes": [], "findings": [], "rta": null}));
+    let l = Levels::from_files("img", &tir, &dir, &none("rir"), &report).unwrap();
+
+    let t = Table::of(&l);
+    assert!(matches!(
+        t.rows[0].placement,
+        Placement::Placed { level: 0, .. }
+    ));
+    for r in &t.rows[1..] {
+        assert_eq!(
+            r.placement,
+            Placement::Refused(SPLIT_REFUSED.into()),
+            "{}",
+            r.callback
+        );
+    }
+    assert!(t.text().contains("placement of /s refused"), "{}", t.text());
+
+    let m = LevelMap::of(&l);
+    let levels = &m.cores[0].levels;
+    assert_eq!(levels[0].split_nodes, ["/s"]);
+    assert_eq!(
+        levels[0].callbacks,
+        ["/a/tick"],
+        "a split node's callbacks are listed nowhere"
+    );
+    assert!(levels[1].callbacks.is_empty());
+    assert!(m.text().contains("/s (split)"));
+
+    let u = Utilisation::of(&l);
+    let c = &u.cores[0];
+    for (i, l) in c.levels.iter().enumerate() {
+        assert!(
+            matches!(&l.u, Share::Refused(why) if why.starts_with(SPLIT_REFUSED)),
+            "level {i}: {:?}",
+            l.u
+        );
+    }
+    assert!(matches!(&c.u, Share::Refused(why) if why.contains("/s")));
+    assert!(matches!(c.headroom, Share::Refused(_)));
 }

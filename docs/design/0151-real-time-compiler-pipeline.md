@@ -430,7 +430,12 @@ map), `nros rt util` and `nros rt report`, each drawn from the level files D7 wr
 versioned machine form. The response-time verdicts travel in the report's level file, so a view reads files
 and never runs the analysis. The formats start in nano-ros, in the `nros-rt-views` crate, and move to
 ros-launch-manifest once they settle, the path `rta.rs` took (user ruling). Until the analysis records the
-blocking term on its own, the table's B column reads as refused.
+blocking term on its own, the table's B column reads as refused. A view's JSON is versioned on its own
+(`nros-rt-view-<name>`), apart from the level JSON it is drawn from, and unlike D7's text it is meant to be
+parsed: every value that may be missing has one shape, `{"kind": ..., "value" | "reason": ...}`. The views
+show the dispatch level's placement as it records it, which is per node until DIR carries callback groups
+(#6668); a node whose groups sit in more than one level has its placement and every utilisation it touches
+refused, never counted twice.
 
 `nros rt why` is the inspection counterpart of `nros explain`: for one number it prints the terms that made
 it (every interfering callback with its count and C, the blocking callback, each hop stage), with each term's
