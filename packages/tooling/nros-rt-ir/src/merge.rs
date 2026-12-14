@@ -80,6 +80,7 @@ impl Absent {
 /// One time of an event model: known with its evidence, or absent with the
 /// fact that would state it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Fact {
     /// Known.
     Known(Premised),
@@ -171,15 +172,20 @@ impl EventModel {
 
 /// How a subscription keeps what it has not taken yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Buffer {
     /// The latest value only.
     Latest,
     /// A FIFO of this depth.
-    Queue(u32),
+    Queue {
+        /// How many it holds.
+        depth: u32,
+    },
 }
 
 /// How an input reaches its callback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum InputKind {
     /// Each message releases the callback.
     Triggering,
@@ -192,6 +198,7 @@ pub enum InputKind {
 
 /// A `sync:` policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SyncPolicy {
     /// Identical stamps only.
     Exact,
@@ -211,6 +218,7 @@ pub enum SyncPolicy {
 
 /// Whether the synchronised inputs are stamped on one clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Clock {
     /// One clock.
     Same,
@@ -220,6 +228,7 @@ pub enum Clock {
 
 /// How a callback combines its triggering inputs, read from its contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MergeRule {
     /// No `sync:`: one release per message on each input (M3).
     Sum,
@@ -240,6 +249,7 @@ pub enum MergeRule {
 
 /// What a callback's release model is, from its inputs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Released {
     /// The callback's release, and its load on others: every input's arrival
     /// model, whatever the merge (M6), so a sum is charged at the sum of its
@@ -256,7 +266,10 @@ pub enum Released {
         load: Vec<EventModel>,
     },
     /// The merge gives no release model: each fact would give one.
-    Missing(Vec<Absent>),
+    Missing {
+        /// The absent facts.
+        facts: Vec<Absent>,
+    },
 }
 
 impl Released {
@@ -266,8 +279,8 @@ impl Released {
     #[must_use]
     pub fn leq(&self, other: &Self) -> bool {
         match (self, other) {
-            (_, Released::Missing(_)) => true,
-            (Released::Missing(_), Released::Model { .. }) => false,
+            (_, Released::Missing { .. }) => true,
+            (Released::Missing { .. }, Released::Model { .. }) => false,
             (
                 Released::Model {
                     release: a,
@@ -358,10 +371,12 @@ fn aperiodic(inputs: &[EventModel], max_gap: Fact) -> EventModel {
 #[must_use]
 pub fn release_model(rule: &MergeRule, inputs: &[EventModel]) -> Released {
     if inputs.is_empty() {
-        return Released::Missing(vec![Absent::of_merge(
-            "trigger.input",
-            "the callback's release: it has no triggering input",
-        )]);
+        return Released::Missing {
+            facts: vec![Absent::of_merge(
+                "trigger.input",
+                "the callback's release: it has no triggering input",
+            )],
+        };
     }
     let load = inputs.to_vec();
     let release = match rule {
@@ -375,17 +390,19 @@ pub fn release_model(rule: &MergeRule, inputs: &[EventModel]) -> Released {
             policy: SyncPolicy::Exact,
             ..
         } => {
-            return Released::Missing(vec![Absent::of_merge(
-                "a common stamp source for the synchronised inputs",
-                "the matched rate: `exact` matches only identical stamps",
-            )]);
+            return Released::Missing {
+                facts: vec![Absent::of_merge(
+                    "a common stamp source for the synchronised inputs",
+                    "the matched rate: `exact` matches only identical stamps",
+                )],
+            };
         }
         MergeRule::SyncMin {
             policy: SyncPolicy::Approximate { window_us, .. },
             clock,
         } => match approximate(inputs, *window_us, *clock) {
             Ok(release) => release,
-            Err(missing) => return Released::Missing(missing),
+            Err(missing) => return Released::Missing { facts: missing },
         },
     };
     Released::Model { release, load }
@@ -562,7 +579,7 @@ mod tests {
 
     #[test]
     fn no_triggering_input_has_no_release() {
-        let Released::Missing(m) = release_model(&MergeRule::Sum, &[]) else {
+        let Released::Missing { facts: m } = release_model(&MergeRule::Sum, &[]) else {
             panic!("expected Missing");
         };
         assert_eq!(m[0].field, "trigger.input");
@@ -629,7 +646,7 @@ mod tests {
             },
             &[timer("/a", 10_000, 0), timer("/b", 10_000, 0)],
         );
-        let Released::Missing(m) = r else {
+        let Released::Missing { facts: m } = r else {
             panic!("expected Missing");
         };
         assert!(m[0].field.contains("common stamp source"), "{m:?}");
@@ -645,7 +662,8 @@ mod tests {
         };
         assert_eq!(release.period_us.unwrap().us, 100_000);
         assert_eq!(release.jitter_us.unwrap().us, 65_000, "J_s + W");
-        let Released::Missing(m) = release_model(&approx(59_999, Clock::Same), &inputs) else {
+        let Released::Missing { facts: m } = release_model(&approx(59_999, Clock::Same), &inputs)
+        else {
             panic!("expected Missing below the bound");
         };
         assert_eq!(m.len(), 1);
@@ -662,14 +680,16 @@ mod tests {
         ));
         assert!(matches!(
             release_model(&approx(7_999, Clock::Same), &inputs),
-            Released::Missing(_)
+            Released::Missing { .. }
         ));
     }
 
     #[test]
     fn on_two_clocks_below_the_bound_the_clock_relation_is_missing_too() {
         let inputs = [timer("/a", 10_000, 0), timer("/b", 10_000, 0)];
-        let Released::Missing(m) = release_model(&approx(1_000, Clock::Different), &inputs) else {
+        let Released::Missing { facts: m } =
+            release_model(&approx(1_000, Clock::Different), &inputs)
+        else {
             panic!("expected Missing");
         };
         assert_eq!(m.len(), 2);
@@ -690,7 +710,7 @@ mod tests {
                 external("/ext", Some(1_000), Some(50_000)),
             ],
         );
-        let Released::Missing(m) = r else {
+        let Released::Missing { facts: m } = r else {
             panic!("expected Missing");
         };
         assert_eq!(
@@ -715,7 +735,7 @@ mod tests {
     #[test]
     fn missing_is_above_every_model() {
         let m = release_model(&MergeRule::Sum, &[timer("/a", 10, 0)]);
-        let top = Released::Missing(vec![]);
+        let top = Released::Missing { facts: vec![] };
         assert!(m.leq(&top));
         assert!(!top.leq(&m));
     }
@@ -762,7 +782,7 @@ mod tests {
                                      {p:?} then {now:?}"
                                 );
                                 if matches!(p, Released::Model { .. })
-                                    && matches!(now, Released::Missing(_))
+                                    && matches!(now, Released::Missing { .. })
                                 {
                                     crossings += 1;
                                 }
