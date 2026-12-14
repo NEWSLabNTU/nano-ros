@@ -1008,6 +1008,27 @@ _nros_runner_selftest_guard() {
     return 0
 }
 
+# Issue 6616 — the record of a PARTIAL provisioning. runner-provision writes
+# it when a step fails and removes it when every step succeeds; the doctor
+# prints it as a WARNING on every run. It never fails the doctor (issue 1276:
+# a step can fail for a reason none of the labels depend on, and the labels
+# are the contract), but it keeps a silent partial provisioning visible in
+# every job's registration log rather than only in the bootstrap's.
+nros_runner_partial_record() {
+    printf '%s/runner-provision-partial.txt\n' "${NROS_HOME:-$HOME/.nros}"
+}
+
+_nros_runner_warn_partial() {
+    local rec
+    rec="$(nros_runner_partial_record)"
+    [ -f "$rec" ] || return 0
+    echo "" >&2
+    echo "runner-doctor: WARNING — the last provisioning was PARTIAL ($rec):" >&2
+    sed 's/^/    /' "$rec" >&2
+    echo "  The labels are checked below on their own; this warning does not fail" >&2
+    echo "  them. Re-run the failed step(s), or the bootstrap, to clear it." >&2
+}
+
 nros_runner_doctor() {
     local labels="$1" label fail=0 n=0
     if [ -z "$labels" ]; then
@@ -1016,6 +1037,7 @@ nros_runner_doctor() {
     fi
     _nros_runner_selftest_guard || return 1
     _nros_runner_activate
+    _nros_runner_warn_partial
     [ -n "${NROS_RUNNER_QUIET:-}" ] || printf '\n=== every runner ===\n'
     _nros_runner_check_cache_home || fail=1
     # The whole set, for the one label whose claim is about the OTHERS
@@ -1315,6 +1337,26 @@ _nros_runner_self_test() {
         _st_bad "free-space floor above the disk refuses" "did not name the work dir: $floor_out"
     else
         _st_ok "free-space floor above the disk refuses, naming the work dir"
+    fi
+
+    # Issue 6616 — a partial-provisioning record WARNS and never fails, and
+    # no record prints nothing (the negative control: the warning is keyed on
+    # the record, not printed unconditionally).
+    local pstore="$tmp/partial-store" pout=""
+    mkdir -p "$pstore"
+    if pout="$(NROS_HOME="$pstore" _nros_runner_warn_partial 2>&1)" && [ -z "$pout" ]; then
+        _st_ok "no partial-provisioning record: no warning"
+    else
+        _st_bad "no partial-provisioning record: no warning" "printed: $pout"
+    fi
+    printf 'failed: just setup qemu   (could affect: nros-qemu)\n' \
+        >"$(NROS_HOME="$pstore" nros_runner_partial_record)"
+    if ! pout="$(NROS_HOME="$pstore" _nros_runner_warn_partial 2>&1)"; then
+        _st_bad "a partial-provisioning record warns" "it failed instead of warning"
+    elif [ "${pout#*WARNING*just setup qemu*nros-qemu}" = "$pout" ]; then
+        _st_bad "a partial-provisioning record warns" "did not name the step and label: $pout"
+    else
+        _st_ok "a partial-provisioning record warns, naming the step and label"
     fi
 
     [ -n "$saved_env" ] && export ZEPHYR_SDK_INSTALL_DIR="$saved_env"

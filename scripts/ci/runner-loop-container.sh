@@ -235,7 +235,17 @@ while :; do
                 HEALED=1
                 say "the container refused to register (labels not true here);"
                 say "re-provisioning the store once, then retrying"
-                if NROS_RUNNER_NAME="$NAME" "$REPO_ROOT/scripts/ci/runner-bootstrap.sh" "$LABELS"; then
+                heal_rc=0
+                NROS_RUNNER_NAME="$NAME" "$REPO_ROOT/scripts/ci/runner-bootstrap.sh" "$LABELS" || heal_rc=$?
+                if [ "$heal_rc" -eq 0 ]; then
+                    continue
+                fi
+                if [ "$heal_rc" -eq 3 ]; then
+                    # Issue 6616 — labels hold, a provisioning step failed. Register
+                    # (issue 1276), but say so here, in the unit's own log.
+                    echo "runner-loop-container: WARNING — re-provisioning was PARTIAL (exit 3):" >&2
+                    echo "  the labels hold, so the runner registers; the failed step(s) are" >&2
+                    echo "  above and recorded in the store, and runner-doctor warns each job." >&2
                     continue
                 fi
                 echo "runner-loop-container: re-provisioning did not make the labels true." >&2
