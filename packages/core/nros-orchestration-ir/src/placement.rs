@@ -122,10 +122,11 @@ pub(crate) struct Analysis<'a> {
     /// ([`crate::derive::ImageFacts::timing`]); each unstated term is a gap
     /// on every verdict.
     pub overheads: crate::rta::Overheads,
-    /// The locks the image's RMW states
-    /// ([`crate::derive::ImageFacts::rmw_locks`]); `None` when it states
-    /// none, which every verdict then reports as a gap.
-    pub rmw_locks: Option<&'a [crate::rta::RmwLockFact]>,
+    /// The locks and tasks the image's RMW states
+    /// ([`crate::derive::ImageFacts::rmw_locks`],
+    /// [`crate::derive::ImageFacts::rmw_tasks`]); each unstated part is a
+    /// gap on every verdict.
+    pub rmw: crate::rta::RmwFacts<'a>,
 }
 
 /// What [`place_by_analysis`] decided: each placed node's core, and the
@@ -289,7 +290,7 @@ pub(crate) fn place_by_analysis(
         );
         // A release can come from another core: its IPI is a gap.
         input.spans_cores = n_cores > 1;
-        input.rmw_locks = a.rmw_locks.map(|f| crate::rta::expand_rmw_locks(&input, f));
+        a.rmw.apply(&mut input, a.m1);
         let verdicts = crate::rta::analyse(&input);
         // Judged: the trial's free nodes and the work pinned to THIS core.
         // Floating work only interferes here: a task that migrates is not
@@ -622,7 +623,7 @@ mod tests {
             budget_native: false,
             slot_rmw: Some(false),
             overheads: crate::rta::Overheads::default(),
-            rmw_locks: None,
+            rmw: Default::default(),
         };
         let p = place_by_analysis(&free, &[], 2, &a);
         assert_eq!(p.cores.get("/s"), Some(&0), "{:#?}", p.degradations);
@@ -695,7 +696,7 @@ mod tests {
                 cs_us: 0,
             }],
         }];
-        let analysis = |rmw_locks| Analysis {
+        let analysis = |locks| Analysis {
             m1: std::slice::from_ref(&tick),
             max_levels: 8,
             cap_source: "test",
@@ -705,7 +706,7 @@ mod tests {
             budget_native: false,
             slot_rmw: Some(false),
             overheads: crate::rta::Overheads::default(),
-            rmw_locks,
+            rmw: crate::rta::RmwFacts { locks, tasks: None },
         };
         let unchosen = |p: &Placed| {
             p.degradations

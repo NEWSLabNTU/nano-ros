@@ -56,6 +56,7 @@ fn image() -> (Vec<CallbackRecord>, Vec<CoreVerdicts>) {
                 verdict("/n/tick", Outcome::Meets { r_us: 4_000 }),
                 verdict("/n/scan", Outcome::Meets { r_us: 30_000 }),
             ],
+            backend: Vec::new(),
         }],
     )
 }
@@ -148,6 +149,7 @@ fn the_drain_wins_when_it_is_later() {
     let cores = vec![CoreVerdicts {
         core: Some(0),
         verdicts: vec![verdict("/n/scan", Outcome::Meets { r_us: 30_000 })],
+        backend: Vec::new(),
     }];
     let h = mode_change("m", &[("rt".to_string(), Some(10_000))], &recs, &cores);
     assert_eq!(h.us(), Some(10_000 + 30_000 + 30_000));

@@ -471,7 +471,7 @@ pub const FTTI_REALIZED: Pass = Pass {
             arrival_waits_a_pass: rir.arrival_waits_a_pass,
             overheads: &rir.overheads,
             n_cores: rir.cores.n_cores.unwrap_or(1),
-            rmw_locks: rir.rmw_locks.as_deref(),
+            rmw: rir.rmw(),
             clock_offsets: &rir.clock_offsets,
         };
         let realized: Vec<RealizedFtti> =
@@ -693,6 +693,7 @@ pub fn lower(
         overheads,
         facts.rmw_locks.clone(),
     )
+    .with_rmw_tasks(facts.rmw_tasks.clone())
     .with_clock_offsets(stamped_topics_offsets(model, &ir_hazards, facts))
     .with_startup(facts.startup.clone());
     let safety = !supervised_nodes(model).is_empty();

@@ -477,6 +477,10 @@ pub struct Rir {
     /// The locks inside the image's RMW library, as its backend states them;
     /// `None` when nobody states them (a gap).
     pub rmw_locks: Option<Vec<nros_orchestration_ir::rta::RmwLockFact>>,
+    // GitHub #6689.
+    /// The RMW backend's own tasks and their work, as it states them; `None`
+    /// when nobody states them (a gap).
+    pub rmw_tasks: Option<Vec<nros_orchestration_ir::rta::BackendTaskFact>>,
     // RFC-0150 S8.R5r's clock-offset term and S7.R6's per-crossing fact.
     /// For each stamped topic the image judges (an age monitor's, or a
     /// lateness detector's guard), the offset between the clock that wrote
@@ -504,6 +508,7 @@ impl Rir {
             kernel_budget: false,
             arrival_waits_a_pass: None,
             rmw_locks: None,
+            rmw_tasks: None,
             overheads: Overheads::default(),
             clock_offsets: Vec::new(),
             startup: Default::default(),
@@ -531,6 +536,25 @@ impl Rir {
         self.overheads = overheads;
         self.rmw_locks = rmw_locks;
         self
+    }
+
+    /// The same level, with the RMW backend's stated tasks.
+    #[must_use]
+    pub fn with_rmw_tasks(
+        mut self,
+        rmw_tasks: Option<Vec<nros_orchestration_ir::rta::BackendTaskFact>>,
+    ) -> Self {
+        self.rmw_tasks = rmw_tasks;
+        self
+    }
+
+    /// What the image's RMW states about its locks and tasks, for the
+    /// response-time analysis.
+    pub fn rmw(&self) -> nros_orchestration_ir::rta::RmwFacts<'_> {
+        nros_orchestration_ir::rta::RmwFacts {
+            locks: self.rmw_locks.as_deref(),
+            tasks: self.rmw_tasks.as_deref(),
+        }
     }
 
     /// The same level, with the stamped topics' clock offsets.

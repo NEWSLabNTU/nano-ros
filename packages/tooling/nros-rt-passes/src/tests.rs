@@ -187,6 +187,7 @@ fn a_gap_is_one_finding_per_kind_for_the_callbacks_that_require_it() {
                 verdict("/b", &[tick]),
                 verdict("/c", &[("interrupts", "no interrupt is stated")]),
             ],
+            backend: Vec::new(),
         }],
     );
     assert_eq!(findings.len(), 2, "{findings:#?}");
@@ -230,10 +231,12 @@ fn a_miss_tolerance_a_loss_and_floating_work_are_reported() {
             CoreVerdicts {
                 core: Some(0),
                 verdicts: vec![v],
+                backend: Vec::new(),
             },
             CoreVerdicts {
                 core: None,
                 verdicts: vec![],
+                backend: Vec::new(),
             },
         ],
     );
@@ -260,6 +263,7 @@ fn a_bound_on_a_c_stated_by_hand_is_a_gap_of_its_evidence() {
             vec![CoreVerdicts {
                 core: Some(0),
                 verdicts: vec![met(evidence)],
+                backend: Vec::new(),
             }],
         );
         assert_eq!(findings.len(), want, "{evidence}: {findings:#?}");
@@ -284,6 +288,7 @@ fn a_budget_served_callback_reports_its_own_response_as_a_gap() {
         vec![CoreVerdicts {
             core: Some(0),
             verdicts: vec![verdict("/s", &[])],
+            backend: Vec::new(),
         }],
     );
     assert_eq!(findings.len(), 1, "{findings:#?}");
@@ -432,6 +437,7 @@ fn the_horizons_name_what_their_onset_rests_on() {
             Box::new(vec![CoreVerdicts {
                 core: Some(0),
                 verdicts: vec![met],
+                backend: Vec::new(),
             }]),
         );
         let mut findings = Vec::new();
@@ -500,6 +506,7 @@ fn a_horizon_names_a_callback_without_a_bound() {
             Box::new(vec![CoreVerdicts {
                 core: Some(0),
                 verdicts: vec![verdict("/a/cb", &[])],
+                backend: Vec::new(),
             }]),
         );
         let mut findings = Vec::new();

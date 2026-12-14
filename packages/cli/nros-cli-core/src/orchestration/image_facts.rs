@@ -41,10 +41,16 @@ pub fn image_facts(
         .filter(|r| !r.is_empty())
         .and_then(|name| rmws.resolve(name).ok())
         .and_then(|r| r.lock_facts().map(<[_]>::to_vec));
+    // GitHub #6689 -- and its own tasks, the same way.
+    let rmw_tasks = rmw
+        .filter(|r| !r.is_empty())
+        .and_then(|name| rmws.resolve(name).ok())
+        .and_then(|r| r.task_facts().map(<[_]>::to_vec));
     ImageFacts {
         timing: timing.cloned(),
         clocks,
         rmw_locks,
+        rmw_tasks,
         startup: nros_orchestration_ir::horizons::StartupFacts {
             session_us,
             discovery_us,
@@ -131,6 +137,7 @@ pub fn image_facts_with(
         clocks: Default::default(),
         startup: Default::default(),
         rmw_locks: None,
+        rmw_tasks: None,
     }
 }
 
@@ -304,6 +311,33 @@ mod tests {
         );
         assert_eq!(
             image_facts(&idx, None, None, Default::default(), None).rmw_locks,
+            None
+        );
+    }
+
+    // GitHub #6689 -- the zenoh backend states its own tasks, and the road
+    // hands them on as written. Until their costs are measured, stating them
+    // charges nothing: the backend stays a gap, and the gap names the first
+    // part it cannot charge.
+    #[test]
+    fn the_zenoh_backends_stated_tasks_reach_the_image_facts() {
+        use nros_orchestration_ir::rta::WorkRelease;
+        let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
+        let f = image_facts(&idx, Some("zenoh"), None, Default::default(), None);
+        let tasks = f.rmw_tasks.expect("zenoh states its tasks");
+        let exec = tasks
+            .iter()
+            .find(|t| t.name == "zpico_exec")
+            .expect("the executor thread");
+        assert!(
+            exec.work
+                .iter()
+                .any(|w| w.name == "message" && w.release == WorkRelease::PerMessage)
+        );
+        let err = nros_orchestration_ir::rta::backend_rows(&tasks, &[]).unwrap_err();
+        assert!(err.contains("`zpico_exec`"), "{err}");
+        assert_eq!(
+            image_facts(&idx, None, None, Default::default(), None).rmw_tasks,
             None
         );
     }
