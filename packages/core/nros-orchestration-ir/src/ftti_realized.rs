@@ -249,6 +249,8 @@ pub struct Inputs<'a> {
     pub arrival_waits_a_pass: Option<bool>,
     pub overheads: &'a Overheads,
     pub n_cores: u16,
+    /// The locks the image's RMW states; `None` when it states none.
+    pub rmw_locks: Option<&'a [crate::rta::RmwLockFact]>,
     /// The offset each stamped topic the image judges carries
     /// ([`crate::clock_offset::stamp_crossings`]). A topic with no row is
     /// unstated, never one clock.
@@ -389,6 +391,7 @@ fn detection(d: &Detector, inp: &Inputs<'_>) -> Detection {
             inp.arrival_waits_a_pass,
             inp.overheads,
             inp.n_cores,
+            inp.rmw_locks,
             node,
             &d.endpoint,
             window_us,

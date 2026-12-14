@@ -143,6 +143,7 @@ fn every_denied_dimension_has_help() {
         "floating-work",
         "served-release",
         "rmw-locks",
+        "rmw-lock-io",
         "self-suspension",
         "interrupts",
         "tick",

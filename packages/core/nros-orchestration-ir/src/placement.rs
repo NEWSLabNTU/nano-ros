@@ -122,6 +122,10 @@ pub(crate) struct Analysis<'a> {
     /// ([`crate::derive::ImageFacts::timing`]); each unstated term is a gap
     /// on every verdict.
     pub overheads: crate::rta::Overheads,
+    /// The locks the image's RMW states
+    /// ([`crate::derive::ImageFacts::rmw_locks`]); `None` when it states
+    /// none, which every verdict then reports as a gap.
+    pub rmw_locks: Option<&'a [crate::rta::RmwLockFact]>,
 }
 
 /// What [`place_by_analysis`] decided: each placed node's core, and the
@@ -243,6 +247,8 @@ pub(crate) fn place_by_analysis(
     let mut accepted_gaps: std::collections::BTreeSet<crate::rta::Gap> = Default::default();
     // #6310: a Meets close to its limit, by the headroom of the C behind it.
     let mut accepted_tight: std::collections::BTreeSet<String> = Default::default();
+    // Per core: whether the trial it last accepted had no bounded verdict.
+    let mut accepted_unbounded: BTreeMap<u32, bool> = BTreeMap::new();
     let floating_gap = crate::rta::Gap {
         dim: "floating-work",
         reason: "authored work with no core runs on every core here, as interference; its \
@@ -283,6 +289,7 @@ pub(crate) fn place_by_analysis(
         );
         // A release can come from another core: its IPI is a gap.
         input.spans_cores = n_cores > 1;
+        input.rmw_locks = a.rmw_locks.map(|f| crate::rta::expand_rmw_locks(&input, f));
         let verdicts = crate::rta::analyse(&input);
         // Judged: the trial's free nodes and the work pinned to THIS core.
         // Floating work only interferes here: a task that migrates is not
@@ -305,6 +312,16 @@ pub(crate) fn place_by_analysis(
                 crate::rta::Outcome::Misses { why, .. } => Some(format!("`{}`: {why}", v.callback)),
                 crate::rta::Outcome::Unanalysable { .. }
                     if served_unstated.contains(v.callback.as_str()) =>
+                {
+                    None
+                }
+                // GitHub #6456: a callback that holds, or is blocked by, an RMW
+                // lock across a socket write is unanalysable on every core
+                // alike, so it says nothing about this one. Refusing would
+                // leave every image on such an RMW with no placement; its
+                // verdict stays unanalysable and its gap is carried below.
+                crate::rta::Outcome::Unanalysable { .. }
+                    if v.gaps.iter().any(|g| g.dim == "rmw-lock-io") =>
                 {
                     None
                 }
@@ -357,6 +374,17 @@ pub(crate) fn place_by_analysis(
         }
         tried_gaps.extend(gaps.iter().cloned());
         if refusals.is_empty() {
+            // GitHub #6456: a core whose judged callbacks were all skipped as
+            // unanalysable was accepted without the analysis choosing it.
+            let bounded = verdicts.iter().any(|v| {
+                judged(&v.callback)
+                    && matches!(
+                        v.outcome,
+                        crate::rta::Outcome::Meets { .. }
+                            | crate::rta::Outcome::MeetsWeaklyHard { .. }
+                    )
+            });
+            accepted_unbounded.insert(core, !bounded);
             accepted_gaps.extend(gaps);
             for h in crate::sensitivity::sensitivity(&input)
                 .iter()
@@ -413,6 +441,17 @@ pub(crate) fn place_by_analysis(
              miss{}",
             p.cores.len(),
             with_gaps(&accepted_gaps)
+        )));
+    }
+    for (core, _) in accepted_unbounded
+        .iter()
+        .filter(|(c, unbounded)| **unbounded && p.cores.values().any(|v| v == *c))
+    {
+        out.degradations.push(report(format!(
+            "core {core} accepted without a bounded verdict: every judged callback on it is \
+             unanalysable for a reason placement does not refuse (an RMW lock held across a \
+             socket write, or a served release with no rate of its own), so the response-time \
+             analysis did not choose this placement"
         )));
     }
     if !p.cores.is_empty() && !accepted_tight.is_empty() {
@@ -583,6 +622,7 @@ mod tests {
             budget_native: false,
             slot_rmw: Some(false),
             overheads: crate::rta::Overheads::default(),
+            rmw_locks: None,
         };
         let p = place_by_analysis(&free, &[], 2, &a);
         assert_eq!(p.cores.get("/s"), Some(&0), "{:#?}", p.degradations);
@@ -604,6 +644,89 @@ mod tests {
         };
         let p = place_by_analysis(&free, &[], 2, &a);
         assert!(p.cores.is_empty(), "{:#?}", p.degradations);
+    }
+
+    /// GitHub #6456: on an RMW whose every callback holds a lock across a
+    /// socket write, each judged verdict is unanalysable on every core
+    /// alike. The node is still placed (refusing would leave such an image
+    /// with no placement), its verdict's gap is carried, and the placement
+    /// says it was not chosen by the analysis.
+    #[test]
+    fn a_core_accepted_with_every_judged_callback_io_unanalysable_says_so() {
+        use crate::{
+            callback_record::{CallbackKind, CallbackRecord, ReleaseKind, ReleaseSource, Rule},
+            rta::{CallbackClass, Holder, HolderUse, LockProtocol, RmwLockFact},
+        };
+        let tick = CallbackRecord {
+            callback: "/p/tick".into(),
+            node: "/p".into(),
+            kind: CallbackKind::Timer,
+            rule: Rule::S1R1,
+            release_rule: None,
+            release: ReleaseKind::Periodic,
+            source: ReleaseSource::TimerRate,
+            reason: None,
+            period_us: Some(10_000),
+            jitter_us: Some(0),
+            deadline_us: Some(10_000),
+            deadline_stated: true,
+            exec_us: Some(100),
+            exec_evidence: None,
+            budget_us: None,
+            budget_period_us: None,
+            inherited_from: vec![],
+            miss: None,
+        };
+        let free = [crate::levels::LevelNode {
+            node: "/p".into(),
+            groups: Vec::new(),
+            priority: 5,
+            protected: None,
+        }];
+        let tx = [RmwLockFact {
+            name: "zp.tx".into(),
+            protocol: Some(LockProtocol::Inheritance),
+            io: true,
+            evidence: crate::evidence::Evidence::Declared,
+            users: vec![HolderUse {
+                holder: Holder::Callbacks {
+                    class: CallbackClass::Callbacks,
+                },
+                cs_us: 0,
+            }],
+        }];
+        let analysis = |rmw_locks| Analysis {
+            m1: std::slice::from_ref(&tick),
+            max_levels: 8,
+            cap_source: "test",
+            low_number_is_high: false,
+            time_slicing: false,
+            ranked_priorities: &[5],
+            budget_native: false,
+            slot_rmw: Some(false),
+            overheads: crate::rta::Overheads::default(),
+            rmw_locks,
+        };
+        let unchosen = |p: &Placed| {
+            p.degradations
+                .iter()
+                .any(|d| d.reason.contains("accepted without a bounded verdict"))
+        };
+        let p = place_by_analysis(&free, &[], 2, &analysis(Some(&tx)));
+        assert_eq!(p.cores.get("/p"), Some(&0), "{:#?}", p.degradations);
+        assert!(unchosen(&p), "{:#?}", p.degradations);
+        assert!(
+            p.degradations
+                .iter()
+                .any(|d| d.reason.contains("socket write")),
+            "the gap is carried: {:#?}",
+            p.degradations
+        );
+        // Without the io lock the analysis bounds it, and says nothing of
+        // the kind.
+        let p = place_by_analysis(&free, &[], 2, &analysis(None));
+        assert_eq!(p.cores.get("/p"), Some(&0), "{:#?}", p.degradations);
+        assert!(!unchosen(&p), "{:#?}", p.degradations);
     }
 
     #[test]

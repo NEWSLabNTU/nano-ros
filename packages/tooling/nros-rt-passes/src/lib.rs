@@ -238,6 +238,7 @@ pub const RTA: Pass = Pass {
             rir.arrival_waits_a_pass,
             &rir.overheads,
             rir.cores.n_cores.unwrap_or(1),
+            rir.rmw_locks.as_deref(),
         ))
     },
 };
@@ -414,6 +415,7 @@ pub const FTTI_REALIZED: Pass = Pass {
             arrival_waits_a_pass: rir.arrival_waits_a_pass,
             overheads: &rir.overheads,
             n_cores: rir.cores.n_cores.unwrap_or(1),
+            rmw_locks: rir.rmw_locks.as_deref(),
             clock_offsets: &rir.clock_offsets,
         };
         let realized: Vec<RealizedFtti> =
@@ -633,6 +635,7 @@ pub fn lower(
         nros_orchestration_ir::rtos_realizer::sched_caps_for(rtos).reservation,
         facts.arrival_waits_a_pass,
         overheads,
+        facts.rmw_locks.clone(),
     )
     .with_clock_offsets(stamped_topics_offsets(model, &ir_hazards, facts))
     .with_startup(facts.startup.clone());
@@ -694,6 +697,13 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
             "state each RMW lock's protocol and longest hold, measured through the platform's \
              mutex functions, or run the RMW executor-polled so its locks are not shared \
              across priorities"
+        }
+        "rmw-lock-io" => {
+            "this is configuration, not a fact to state: no hold time bounds a socket write. \
+             Build the RMW in a mode whose lock facts no longer mark the lock as held across \
+             the write (for zenoh, batching with the split tx lock: `zenoh.tx_batch` and \
+             `zenoh.tx_split_lock`), or run the RMW executor-polled; else accept the gap for \
+             this image"
         }
         "slot-rmw" => {
             "state whether an arrival waits one more pass, `arrival_waits_a_pass` under the RMW \
@@ -788,8 +798,8 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         "priority" | "deadline" | "budget" | "placement" | "cores" | "sched_task"
         | "no_task_binding" => Diag::RtNotRealized,
         "kernel-overhead" | "rmw-backend" | "pass-facts" | "slot-rmw" | "floating-work"
-        | "served-release" | "rmw-locks" | "self-suspension" | "interrupts" | "queue-depth"
-        | "level-order" | "tick" | "transport-delay" | "wake-granularity"
+        | "served-release" | "rmw-locks" | "rmw-lock-io" | "self-suspension" | "interrupts"
+        | "queue-depth" | "level-order" | "tick" | "transport-delay" | "wake-granularity"
         | "monitor-check-cost" | "clock-offset" | "startup" | "mode-change" => {
             Diag::RtPremiseUnstated
         }

@@ -52,6 +52,11 @@ pub struct ImageFacts {
     /// and discovery, and its managed nodes' activation. Each unstated part
     /// is `None`.
     pub startup: crate::horizons::StartupFacts,
+
+    // RFC-0151 D18; GitHub #6456.
+    /// The locks inside the image's RMW library, as its backend states them
+    /// (`[[rmw.facts.locks]]`); `None` when nobody states them.
+    pub rmw_locks: Option<Vec<crate::rta::RmwLockFact>>,
 }
 
 /// The table key for facts that answer when no image claims the adapter.
@@ -92,6 +97,13 @@ impl ImageFactsFile {
             }
             if let Some(v) = f.arrival_waits_a_pass {
                 out.push_str(&format!("arrival_waits_a_pass = {v}\n"));
+            }
+            // A stated empty list is not an absent one.
+            if let Some(locks) = &f.rmw_locks {
+                out.push_str(&format!(
+                    "rmw_locks = {}\n",
+                    crate::rta::RmwLockFact::render_rows(locks)
+                ));
             }
             if let Some(p) = &f.timing {
                 let table = match image {
@@ -228,11 +240,19 @@ impl ImageFactsFile {
                     )
                 })?,
             };
+            let rmw_locks = match t.get("rmw_locks") {
+                None => None,
+                Some(v) => Some(
+                    crate::rta::RmwLockFact::parse_rows(v, &format!("{at}.rmw_locks"))
+                        .map_err(|e| format!("{}: {e}", origin.display()))?,
+                ),
+            };
             Ok(ImageFacts {
                 arrival_waits_a_pass,
                 timing,
                 clocks,
                 startup,
+                rmw_locks,
             })
         };
         let mut images = BTreeMap::new();
@@ -305,6 +325,7 @@ mod tests {
             timing: None,
             clocks: crate::clock_offset::ClockFacts::default(),
             startup: Default::default(),
+            rmw_locks: None,
         }
     }
 
@@ -376,6 +397,36 @@ mod tests {
                     discovery_us: None,
                     lifecycle_activation_us: Some(10_000),
                 },
+                // GitHub #6456: both holder kinds, a lock with no protocol.
+                rmw_locks: Some(vec![
+                    crate::rta::RmwLockFact {
+                        name: "zp.tx".into(),
+                        protocol: Some(crate::rta::LockProtocol::Inheritance),
+                        io: true,
+                        evidence: crate::evidence::Evidence::Declared,
+                        users: vec![
+                            crate::rta::HolderUse {
+                                holder: crate::rta::Holder::Callbacks {
+                                    class: crate::rta::CallbackClass::Callbacks,
+                                },
+                                cs_us: 0,
+                            },
+                            crate::rta::HolderUse {
+                                holder: crate::rta::Holder::Task {
+                                    name: "zpico_exec".into(),
+                                },
+                                cs_us: 5,
+                            },
+                        ],
+                    },
+                    crate::rta::RmwLockFact {
+                        name: "plain".into(),
+                        protocol: None,
+                        io: false,
+                        evidence: crate::evidence::Evidence::Measured,
+                        users: vec![],
+                    },
+                ]),
             },
         );
         f.images.insert(
@@ -390,6 +441,8 @@ mod tests {
                     alongside: Some(vec![]),
                 },
                 startup: Default::default(),
+                // Stated as none, which is not unstated.
+                rmw_locks: Some(vec![]),
             },
         );
         let text = f.render();

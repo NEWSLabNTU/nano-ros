@@ -183,6 +183,7 @@ fn realized_with(
             arrival_waits_a_pass: Some(false),
             overheads: o,
             n_cores: 1,
+            rmw_locks: None,
             clock_offsets: &[],
         },
     )
@@ -340,6 +341,7 @@ fn the_check_waits_for_a_running_level_mate() {
         Some(false),
         &overheads(),
         1,
+        None,
         "/mon",
         "/mon/g",
         50_000,
@@ -378,6 +380,7 @@ fn a_lateness_detector_carries_the_clock_offset_of_its_stamps() {
                 arrival_waits_a_pass: Some(false),
                 overheads: &o,
                 n_cores: 1,
+                rmw_locks: None,
                 clock_offsets: x,
             },
         )

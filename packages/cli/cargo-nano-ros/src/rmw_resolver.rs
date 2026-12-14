@@ -41,6 +41,24 @@ use crate::{
     rmw_descriptor::{RMW_KIND, RmwDescriptor, agree_with_convention, parse_rmw_descriptor},
 };
 
+/// `[[rmw.facts.locks]]` of a descriptor's text, `None` when it has none.
+fn read_lock_facts(
+    text: &str,
+    origin: &str,
+) -> Result<Option<Vec<nros_orchestration_ir::rta::RmwLockFact>>, String> {
+    let doc: toml::Table = toml::from_str(text).map_err(|e| format!("{origin}: {e}"))?;
+    let Some(rows) = doc
+        .get("rmw")
+        .and_then(|r| r.get("facts"))
+        .and_then(|f| f.get("locks"))
+    else {
+        return Ok(None);
+    };
+    nros_orchestration_ir::rta::RmwLockFact::parse_rows(rows, "rmw.facts.locks")
+        .map(Some)
+        .map_err(|e| format!("{origin}: {e}"))
+}
+
 // phase-545 W1 (RFC-0071 D14) — the baked table is no longer an ANSWER
 // anywhere outside this module's tests. `build.rs` still generates it, which
 // is what checks the in-tree descriptors' convention fields at compile time
@@ -279,6 +297,9 @@ pub fn resolve_rmw_in(scan: &ScanResult, declared: &str) -> Result<ResolvedRmwIn
     d.startup_us = realtime
         .and_then(|p| p.startup)
         .map_or((None, None), |s| (s.session_us, s.discovery_us));
+    // GitHub #6456 -- the backend's stated locks, read by their one reader; a
+    // malformed row stops selection here, like a malformed profile.
+    let locks = read_lock_facts(&text, &origin).map_err(fail)?;
 
     // The same convention half `build.rs` applies to an in-tree descriptor, and
     // the same refusal of a restatement that disagrees (RFC-0087 D4).
@@ -356,6 +377,7 @@ pub fn resolve_rmw_in(scan: &ScanResult, declared: &str) -> Result<ResolvedRmwIn
         package_dir: pkg.dir.clone(),
         cmake_dir,
         descriptor: d,
+        locks,
     })
 }
 
@@ -381,6 +403,10 @@ pub struct ResolvedRmwIn {
     pub cmake_dir: PathBuf,
     /// Everything the descriptor itself declares.
     pub descriptor: RmwDescriptor,
+    /// `[[rmw.facts.locks]]`: the locks inside the backend's library
+    /// (RFC-0151 D18), `None` when it states none. Held here, not on the
+    /// descriptor, which `build.rs` also compiles.
+    pub locks: Option<Vec<nros_orchestration_ir::rta::RmwLockFact>>,
 }
 
 /// Why [`resolve_rmw_in`] could not lower a name.
@@ -498,6 +524,14 @@ impl ResolvedRmwIn {
     #[must_use]
     pub fn startup_us(&self) -> (Option<u64>, Option<u64>) {
         self.descriptor.startup_us
+    }
+
+    /// The locks inside the backend's library (`[[rmw.facts.locks]]`,
+    /// RFC-0151 D18); `None` when it states none, which the analysis reports
+    /// as a gap.
+    #[must_use]
+    pub fn lock_facts(&self) -> Option<&[nros_orchestration_ir::rta::RmwLockFact]> {
+        self.locks.as_deref()
     }
 
     /// What the descriptor states for `fact` (`[rmw.facts]`, issue 2174):

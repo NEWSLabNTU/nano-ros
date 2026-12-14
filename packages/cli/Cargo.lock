@@ -194,6 +194,7 @@ dependencies = [
  "nros-lang",
  "nros-launcher",
  "nros-msg-to-idl",
+ "nros-orchestration-ir",
  "nros-pkg-index",
  "nros-system-include",
  "quick-xml",
