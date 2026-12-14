@@ -374,6 +374,59 @@ fn a_timer_path_that_samples_keeps_its_timer_and_checks_its_queue() {
     );
 }
 
+#[test]
+fn a_sampled_input_from_a_slow_publisher_counts_its_moved_arrivals() {
+    // `/a/tick` publishes `/s` every 10 ms but takes 6 ms or more, so `/s`
+    // arrives with that much jitter. `/b/tick` reads it every 10 ms from a
+    // queue of 2. As stated (no jitter) two samples land between reads; on the
+    // arrivals the publisher's response time moves, three do.
+    let mut m = merge(
+        path("/b", "tick"),
+        MergeRule::Sum,
+        vec![MergeInput {
+            kind: InputKind::Sampled {
+                buffer: Buffer::Queue { depth: 2 },
+            },
+            ..trig(
+                "/b/sub_s",
+                "/s",
+                &[path("/a", "tick")],
+                periodic("/s", 10_000, 0),
+            )
+        }],
+    );
+    m.timer = Some(periodic("/b/tick", 10_000, 0));
+    let ir = ir(
+        vec![
+            timer_rec("/a", 10_000, 0, 6_000, 10_000),
+            timer_rec("/b", 10_000, 0, 1_000, 20_000),
+            sub_rec("/b", "sub_s", 10_000, 500, 20_000),
+        ],
+        &[
+            ("/a/tick", "/a/tick"),
+            ("/b/tick", "/b/tick"),
+            ("/b/sub_s", "/b/sub_s"),
+        ],
+        vec![m],
+    );
+    let fp = iterate(&ir).expect("built");
+    assert!(fp.settled, "{fp:?}");
+    let r_a = r_of(&fp, "/a/tick").expect("bounded");
+    assert!(r_a >= 6_000);
+    let v = fp
+        .verdicts
+        .iter()
+        .flat_map(|c| &c.verdicts)
+        .find(|v| v.callback == "/b/tick")
+        .unwrap();
+    assert!(
+        v.findings
+            .iter()
+            .any(|f| f.dim == "queue-depth" && f.reason.starts_with("up to 3 sample(s)")),
+        "{v:?}"
+    );
+}
+
 fn approx(emit_us: Option<Premised>) -> MergeRule {
     MergeRule::SyncMin {
         policy: SyncPolicy::Approximate {
