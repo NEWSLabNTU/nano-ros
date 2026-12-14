@@ -1943,6 +1943,8 @@ dependencies = [
  "nros-rmw-xrce-cffi",
  "nros-rmw-zenoh",
  "nros-rosgraph-msgs",
+ "nros-rt-driver",
+ "nros-rt-views",
  "nros-serdes",
  "nros-serdes-packed",
  "nros-sizing-descriptor",
