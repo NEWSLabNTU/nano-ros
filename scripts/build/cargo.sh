@@ -590,7 +590,8 @@ nros_cli_bin() {
         [ "$_checkout_only" = 1 ] && return 1
         if [ "$_cli" != "$NROS_CLI" ]; then
             echo "NROS_CLI names another checkout's CLI ($NROS_CLI); re-rooted onto this" >&2
-            echo "checkout as $_cli, which is not built (issue 1928). Run: just setup-cli" >&2
+            # Issue 1928.
+            echo "checkout as $_cli, which is not built. Run: just setup-cli" >&2
         else
             echo "NROS_CLI points to a non-executable path: $NROS_CLI" >&2
         fi
@@ -704,7 +705,8 @@ nros_require_sync() {
     # `test-all` reds ("fixture not prebuilt") that look like runtime bugs. Fail
     # LOUD instead: a stale/wrong CLI is an actionable setup error, not a
     # skippable lane.
-    echo "[ERROR] nros configure verb unavailable (CLI at '$bin' lacks Phase 210.D.1 / 210.E.3.d.native; rebuild via 'just setup-cli', or set \$NROS_CLI to a binary that carries the verb). Cannot build rust fixtures without it — failing loud (issue 0181) rather than skipping the lane and failing downstream tests." >&2
+    # Phase 210.D.1 / 210.E.3.d.native; issue 0181.
+    echo "[ERROR] nros configure verb unavailable (the CLI at '$bin' predates it; rebuild via 'just setup-cli', or set \$NROS_CLI to a binary that carries the verb). Cannot build rust fixtures without it — failing loud rather than skipping the lane and failing downstream tests." >&2
     exit 1
 }
 
