@@ -320,3 +320,12 @@ fn a_node_split_across_levels_is_refused_never_counted_twice() {
     assert!(matches!(&c.u, Share::Refused(why) if why.contains("/s")));
     assert!(matches!(c.headroom, Share::Refused(_)));
 }
+
+/// Every reason a view prints reads as one sentence: no run of spaces left
+/// by a lost line continuation.
+#[test]
+fn the_refusal_reasons_have_no_runs_of_spaces() {
+    for reason in [SPLIT_REFUSED, BLOCKING_REFUSED] {
+        assert!(!reason.contains("  "), "{reason:?}");
+    }
+}

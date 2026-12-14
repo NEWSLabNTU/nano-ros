@@ -63,7 +63,8 @@ pub const BLOCKING_REFUSED: &str = "blocking is not recorded on its own yet: R i
 /// when the node sits in more than one level.
 // The dispatch level's members are per node; carrying the callback group is
 // #6668 (RFC-0150 S2 places per group).
-pub const SPLIT_REFUSED: &str = "the node is split across levels and the dispatch level does      not record which group runs where";
+pub const SPLIT_REFUSED: &str =
+    "the node is split across levels and the dispatch level does not record which group runs where";
 
 /// The one JSON shape of every value that may be missing:
 /// `{"kind": "us" | "ppm", "value": n}`, `{"kind": "unstated"}`, or
