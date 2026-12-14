@@ -1431,20 +1431,39 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         .get(me.level)
         .copied()
         .unwrap_or(LevelOrder::FixedPriority);
-    let unanalysable = |reason: String, rule: &'static str, gaps: Vec<Gap>| Verdict {
-        callback: me.name.clone(),
-        rule,
-        outcome: Outcome::Unanalysable { reason },
-        evidence: me.evidence,
-        gaps,
-        findings: Vec::new(),
-        runs: Vec::new(),
+    // A callback already unanalysable (its release has no bound, say) has
+    // no R, but every gap the rest of the analysis can state about it is
+    // still its own: its locks, its suspension, its interferers. So the
+    // checks below still run and add their gaps, and the verdict keeps the
+    // reason it came with (GitHub #6705).
+    let derived = me.unanalysable.clone();
+    let unanalysable = |reason: String, rule: &'static str, gaps: Vec<Gap>| {
+        let (reason, rule) = match &derived {
+            Some(r) => (r.clone(), "S7.R5"),
+            None => (reason, rule),
+        };
+        Verdict {
+            callback: me.name.clone(),
+            rule,
+            outcome: Outcome::Unanalysable { reason },
+            evidence: me.evidence,
+            gaps,
+            findings: Vec::new(),
+            runs: Vec::new(),
+        }
     };
     if order == LevelOrder::Edf {
-        return unanalysable("EDF level analysis not implemented".into(), "S7.R3", gaps);
-    }
-    if let Some(r) = &me.unanalysable {
-        return unanalysable(r.clone(), "S7.R5", gaps);
+        return Verdict {
+            callback: me.name.clone(),
+            rule: "S7.R3",
+            outcome: Outcome::Unanalysable {
+                reason: "EDF level analysis not implemented".into(),
+            },
+            evidence: me.evidence,
+            gaps,
+            findings: Vec::new(),
+            runs: Vec::new(),
+        };
     }
     let own_c = match effective_c(me) {
         Ok(c) => c,
@@ -1456,11 +1475,16 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             return unanalysable(reason, "S7.R5", gaps);
         }
     };
-    let (Some(c), Some(d)) = (own_c, me.d_us) else {
-        let missing = if me.c_us.is_none() { "C" } else { "D" };
-        return unanalysable(format!("{missing} is not stated"), "S7.R5", gaps);
+    // With no R to compute, C and D are not needed: the gaps are.
+    let (c, d) = match (own_c, me.d_us) {
+        (Some(c), Some(d)) => (c, d),
+        _ if derived.is_some() => (0, 0),
+        _ => {
+            let missing = if me.c_us.is_none() { "C" } else { "D" };
+            return unanalysable(format!("{missing} is not stated"), "S7.R5", gaps);
+        }
     };
-    if me.arrival.is_none() && me.service == Service::Direct {
+    if me.arrival.is_none() && me.service == Service::Direct && derived.is_none() {
         return unanalysable("its release is not stated".into(), "S7.R5", gaps);
     }
 
@@ -1584,6 +1608,9 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         }
     };
     blocking += lock_blocking;
+    if derived.is_some() {
+        return unanalysable(String::new(), "S7.R5", gaps);
+    }
 
     // One more pass of its level: every other member once, as work that
     // runs before its job starts, so that more urgent levels preempt it
@@ -2486,6 +2513,40 @@ mod tests {
             r_of(&analyse(&c), "hi"),
             Outcome::Unanalysable { .. }
         ));
+    }
+
+    // GitHub #6705: a callback already unanalysable (its arrivals have no
+    // bound) keeps the reason it came with, and still gets every gap of its
+    // own: here, the io lock it holds.
+    #[test]
+    fn an_unanalysable_callback_keeps_its_reason_and_its_own_gaps() {
+        let mut sub = task("sub", 0, 0, 1, 10, 10);
+        sub.unanalysable = Some("its arrivals have no bound: upstream".into());
+        sub.arrival = None;
+        let mut c = core(vec![sub, task("lo", 1, 0, 1, 40, 40)]);
+        let mut l = lock("tx", Some(LockProtocol::Inheritance), &[("sub", 1)]);
+        l.io = true;
+        c.rmw_locks = Some(vec![l]);
+        let v = analyse(&c);
+        let sub = v.iter().find(|x| x.callback == "sub").unwrap();
+        assert!(
+            matches!(&sub.outcome, Outcome::Unanalysable { reason }
+                if reason == "its arrivals have no bound: upstream"),
+            "{:?}",
+            sub.outcome
+        );
+        assert_eq!(sub.rule, "S7.R5");
+        assert!(
+            sub.gaps.iter().any(|g| g.dim == "rmw-lock-io"),
+            "{:?}",
+            sub.gaps
+        );
+        // With nothing else wrong, it has no gap it did not have before.
+        c.rmw_locks = Some(vec![]);
+        let v = analyse(&c);
+        let sub = v.iter().find(|x| x.callback == "sub").unwrap();
+        assert!(sub.gaps.iter().all(|g| g.dim != "rmw-lock-io"));
+        assert!(matches!(sub.outcome, Outcome::Unanalysable { .. }));
     }
 
     // GitHub #6456: a lock held across a socket write bounds nothing. It
