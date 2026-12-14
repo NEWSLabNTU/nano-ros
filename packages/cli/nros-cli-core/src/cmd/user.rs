@@ -80,7 +80,10 @@ pub const GROUPS: &[(&str, &[&str])] = &[
             "trace",
         ],
     ),
-    ("Inspect", &["doctor", "config", "plan", "check", "explain"]),
+    (
+        "Inspect",
+        &["doctor", "config", "plan", "check", "explain", "rt"],
+    ),
     (
         "Toolchain",
         &["toolchain", "pin", "update", "self", "locate"],

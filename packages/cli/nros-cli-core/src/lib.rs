@@ -433,6 +433,7 @@ pub fn run(cmd: cmd::Cmd) -> Result<()> {
         cmd::Cmd::Plan(args) => cmd::plan::run(args),
         cmd::Cmd::Check(args) => cmd::check::run(args),
         cmd::Cmd::Explain(args) => cmd::explain::run(args),
+        cmd::Cmd::Rt(verb) => cmd::rt::run(verb),
         cmd::Cmd::Fix(args) => cmd::fix::run(args),
         cmd::Cmd::Config(args) => cmd::config::run(args),
         cmd::Cmd::Setup(args) => cmd::setup::run(args),

@@ -1,0 +1,20 @@
+[package]
+name = "nros-rt-views"
+version.workspace = true
+edition = "2024"
+license = "Apache-2.0"
+description = "The real-time compiler's views (response-time table, priority and level map, utilisation) and their formats: text, versioned JSON and a self-contained HTML report."
+
+[package.metadata.nros]
+host-only = true
+host-only-reason = "renders the real-time compiler's written levels for review, on the host (the nros CLI)"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

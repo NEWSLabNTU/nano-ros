@@ -425,6 +425,13 @@ nros rt export   [<image>] --format amalthea|cheddar|mast|dot|json
 nros rt compare  [<image>] <trace.pftrace|counters>  # observed against bound
 ```
 
+*Amended 2026-12-14 (M2-3).* The first views are `nros rt table`, `nros rt levels` (the priority and level
+map), `nros rt util` and `nros rt report`, each drawn from the level files D7 writes, with `--json` for the
+versioned machine form. The response-time verdicts travel in the report's level file, so a view reads files
+and never runs the analysis. The formats start in nano-ros, in the `nros-rt-views` crate, and move to
+ros-launch-manifest once they settle, the path `rta.rs` took (user ruling). Until the analysis records the
+blocking term on its own, the table's B column reads as refused.
+
 `nros rt why` is the inspection counterpart of `nros explain`: for one number it prints the terms that made
 it (every interfering callback with its count and C, the blocking callback, each hop stage), with each term's
 origin (D5), the way `rustc --explain` and a borrow checker's notes walk a user to the cause.

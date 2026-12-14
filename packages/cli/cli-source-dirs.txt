@@ -27,6 +27,7 @@ packages/tooling/nros-qemu-ladder
 packages/tooling/nros-rt-driver
 packages/tooling/nros-rt-ir
 packages/tooling/nros-rt-passes
+packages/tooling/nros-rt-views
 packages/tooling/nros-sizing-descriptor
 packages/tooling/nros-system-include
 packages/tooling/nros-zephyr-build

@@ -995,6 +995,7 @@ dependencies = [
  "nros-pkg-index",
  "nros-qemu-ladder",
  "nros-rt-driver",
+ "nros-rt-views",
  "nros-sizing-descriptor",
  "nros-system-include",
  "nros-zenoh-session-config",
@@ -1185,6 +1186,14 @@ dependencies = [
  "nros-diagnostic-codes",
  "nros-orchestration-ir",
  "nros-rt-ir",
+]
+
+[[package]]
+name = "nros-rt-views"
+version = "0.6.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

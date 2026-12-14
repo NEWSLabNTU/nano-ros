@@ -63,6 +63,7 @@ members = [
     # `no_std` crate's build script can depend on it.
     "packages/tooling/nros-sizing-descriptor",
     "packages/tooling/nros-rt-driver",
+    "packages/tooling/nros-rt-views",
     "packages/tooling/nros-rt-ir",
     "packages/tooling/nros-rt-passes",
     # phase-336 — the build-profile table (CMAKE_BUILD_TYPE mapping, cargo

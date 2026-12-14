@@ -7,6 +7,193 @@
       "out-of-analysis",
       "premises",
       "rta"
+    ],
+    "rta": [
+      {
+        "core": null,
+        "verdicts": [
+          {
+            "callback": "/mrm_emergency_stop_operator/on_timer",
+            "evidence": "Declared",
+            "findings": [],
+            "gaps": [
+              {
+                "dim": "kernel-overhead",
+                "reason": "the board's timing profile states no `release_us`, `scheduling_us`, `context_switch_us`, `tick_handler_us`, `interrupt_us`, `crpd_us`, so those kernel overheads are not in the bound"
+              },
+              {
+                "dim": "rmw-backend",
+                "reason": "the RMW backend's own work is not stated"
+              },
+              {
+                "dim": "pass-facts",
+                "reason": "whether an arrival waits one more pass of its level is not stated for every callback (logical execution time, a narrow or gated trigger)"
+              },
+              {
+                "dim": "slot-rmw",
+                "reason": "the image's RMW is not known here, so whether its slots make an arrival wait one more pass (XRCE, uORB) is not stated"
+              },
+              {
+                "dim": "self-suspension",
+                "reason": "whether every callback waits mid-run (a synchronous call, a blocking read) is not stated, so a wait is not in the bound"
+              },
+              {
+                "dim": "tick",
+                "reason": "the board's timing profile states no kernel tick, so a timer release's rounding to the tick (up to one tick of release jitter) is not in the bound"
+              },
+              {
+                "dim": "interrupts",
+                "reason": "the board states no interrupt sources, so their interference is not in the bound"
+              },
+              {
+                "dim": "rmw-locks",
+                "reason": "the locks inside the RMW library are not stated, so blocking through them (priority inversion) is not in the bound"
+              }
+            ],
+            "outcome": {
+              "Unanalysable": {
+                "reason": "C is not stated"
+              }
+            },
+            "rule": "S7.R5"
+          },
+          {
+            "callback": "/stop_mode_operator/on_timer",
+            "evidence": "Declared",
+            "findings": [],
+            "gaps": [
+              {
+                "dim": "kernel-overhead",
+                "reason": "the board's timing profile states no `release_us`, `scheduling_us`, `context_switch_us`, `tick_handler_us`, `interrupt_us`, `crpd_us`, so those kernel overheads are not in the bound"
+              },
+              {
+                "dim": "rmw-backend",
+                "reason": "the RMW backend's own work is not stated"
+              },
+              {
+                "dim": "pass-facts",
+                "reason": "whether an arrival waits one more pass of its level is not stated for every callback (logical execution time, a narrow or gated trigger)"
+              },
+              {
+                "dim": "slot-rmw",
+                "reason": "the image's RMW is not known here, so whether its slots make an arrival wait one more pass (XRCE, uORB) is not stated"
+              },
+              {
+                "dim": "self-suspension",
+                "reason": "whether every callback waits mid-run (a synchronous call, a blocking read) is not stated, so a wait is not in the bound"
+              },
+              {
+                "dim": "tick",
+                "reason": "the board's timing profile states no kernel tick, so a timer release's rounding to the tick (up to one tick of release jitter) is not in the bound"
+              },
+              {
+                "dim": "interrupts",
+                "reason": "the board states no interrupt sources, so their interference is not in the bound"
+              },
+              {
+                "dim": "rmw-locks",
+                "reason": "the locks inside the RMW library are not stated, so blocking through them (priority inversion) is not in the bound"
+              }
+            ],
+            "outcome": {
+              "Unanalysable": {
+                "reason": "C is not stated"
+              }
+            },
+            "rule": "S7.R5"
+          },
+          {
+            "callback": "/mrm_comfortable_stop_operator/on_timer",
+            "evidence": "Declared",
+            "findings": [],
+            "gaps": [
+              {
+                "dim": "kernel-overhead",
+                "reason": "the board's timing profile states no `release_us`, `scheduling_us`, `context_switch_us`, `tick_handler_us`, `interrupt_us`, `crpd_us`, so those kernel overheads are not in the bound"
+              },
+              {
+                "dim": "rmw-backend",
+                "reason": "the RMW backend's own work is not stated"
+              },
+              {
+                "dim": "pass-facts",
+                "reason": "whether an arrival waits one more pass of its level is not stated for every callback (logical execution time, a narrow or gated trigger)"
+              },
+              {
+                "dim": "slot-rmw",
+                "reason": "the image's RMW is not known here, so whether its slots make an arrival wait one more pass (XRCE, uORB) is not stated"
+              },
+              {
+                "dim": "self-suspension",
+                "reason": "whether every callback waits mid-run (a synchronous call, a blocking read) is not stated, so a wait is not in the bound"
+              },
+              {
+                "dim": "tick",
+                "reason": "the board's timing profile states no kernel tick, so a timer release's rounding to the tick (up to one tick of release jitter) is not in the bound"
+              },
+              {
+                "dim": "interrupts",
+                "reason": "the board states no interrupt sources, so their interference is not in the bound"
+              },
+              {
+                "dim": "rmw-locks",
+                "reason": "the locks inside the RMW library are not stated, so blocking through them (priority inversion) is not in the bound"
+              }
+            ],
+            "outcome": {
+              "Unanalysable": {
+                "reason": "C is not stated"
+              }
+            },
+            "rule": "S7.R5"
+          },
+          {
+            "callback": "/mrm_handler/on_timer",
+            "evidence": "Declared",
+            "findings": [],
+            "gaps": [
+              {
+                "dim": "kernel-overhead",
+                "reason": "the board's timing profile states no `release_us`, `scheduling_us`, `context_switch_us`, `tick_handler_us`, `interrupt_us`, `crpd_us`, so those kernel overheads are not in the bound"
+              },
+              {
+                "dim": "rmw-backend",
+                "reason": "the RMW backend's own work is not stated"
+              },
+              {
+                "dim": "pass-facts",
+                "reason": "whether an arrival waits one more pass of its level is not stated for every callback (logical execution time, a narrow or gated trigger)"
+              },
+              {
+                "dim": "slot-rmw",
+                "reason": "the image's RMW is not known here, so whether its slots make an arrival wait one more pass (XRCE, uORB) is not stated"
+              },
+              {
+                "dim": "self-suspension",
+                "reason": "whether every callback waits mid-run (a synchronous call, a blocking read) is not stated, so a wait is not in the bound"
+              },
+              {
+                "dim": "tick",
+                "reason": "the board's timing profile states no kernel tick, so a timer release's rounding to the tick (up to one tick of release jitter) is not in the bound"
+              },
+              {
+                "dim": "interrupts",
+                "reason": "the board states no interrupt sources, so their interference is not in the bound"
+              },
+              {
+                "dim": "rmw-locks",
+                "reason": "the locks inside the RMW library are not stated, so blocking through them (priority inversion) is not in the bound"
+              }
+            ],
+            "outcome": {
+              "Unanalysable": {
+                "reason": "C is not stated"
+              }
+            },
+            "rule": "S7.R5"
+          }
+        ]
+      }
     ]
   },
   "safety": false,

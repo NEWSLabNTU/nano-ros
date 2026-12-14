@@ -79,6 +79,7 @@ pub mod prepare;
 pub mod profile;
 pub mod reserved;
 pub mod rmw;
+pub mod rt;
 pub mod rt_levels;
 pub mod run_exec;
 pub mod run_plan;
@@ -405,6 +406,11 @@ pub enum Cmd {
 
     /// Explain a diagnostic code, or render a generated nros-plan.json
     Explain(explain::Args),
+
+    /// The real-time compiler's views of an image: the response-time table,
+    /// the priority and level map, utilisation, and an HTML report
+    #[command(subcommand)]
+    Rt(rt::Verb),
 
     /// Apply the mechanical remedies the build's refusals name; prints the
     /// change, and writes it with --apply
