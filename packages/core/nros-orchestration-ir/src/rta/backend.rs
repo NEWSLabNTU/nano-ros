@@ -279,10 +279,12 @@ fn message_streams(records: &[CallbackRecord]) -> Result<Vec<(String, Arrival)>,
                     jitter_us: r.jitter_us.unwrap_or(0),
                 },
             )),
-            _ => Err(format!(
-                "`{}` states no least spacing of its messages",
-                r.callback
-            )),
+            // A record already marked unanalysable says why itself (its
+            // arrivals have no bound upstream, say).
+            _ => Err(match (&r.release, &r.reason) {
+                (ReleaseKind::Unanalysable, Some(why)) => format!("`{}`: {why}", r.callback),
+                _ => format!("`{}` states no least spacing of its messages", r.callback),
+            }),
         })
         .collect()
 }
@@ -340,8 +342,13 @@ fn streams<'f>(facts: &'f [BackendTaskFact], records: &[CallbackRecord]) -> Vec<
 
 /// The interference the stated backend tasks cause every callback: one row
 /// per job stream, above every level. `Err` names the first part the bound
-/// cannot charge (an unstated cost, an unbounded release), which leaves the
-/// backend's work a gap rather than charged as zero.
+/// cannot charge (an unstated cost, an unbounded release, a suspension that
+/// is unstated or unbounded), which leaves the backend's work a gap rather
+/// than charged as zero.
+///
+/// A part that suspends mid-job interferes like one whose release jitter
+/// grows by its suspension (it can resume late and run back to back with
+/// its next job), so a bounded suspension is added to the row's jitter.
 pub fn backend_rows(
     facts: &[BackendTaskFact],
     records: &[CallbackRecord],
@@ -358,13 +365,33 @@ pub fn backend_rows(
                     s.task.name, s.work.name
                 )
             })?;
+            let suspended = match s.work.suspension {
+                Some(Suspension::None) => 0,
+                Some(Suspension::Bounded { s_us }) => s_us,
+                Some(Suspension::Unbounded) => {
+                    return Err(format!(
+                        "backend task `{}`: its `{}` work waits without a bound (a socket \
+                         write), so its interference has none",
+                        s.task.name, s.work.name
+                    ));
+                }
+                None => {
+                    return Err(format!(
+                        "backend task `{}` does not state whether its `{}` work waits mid-run",
+                        s.task.name, s.work.name
+                    ));
+                }
+            };
             Ok(BackendTask {
                 name: s.task.name.clone(),
                 // Above every executor level: it preempts them all.
                 level: 0,
                 c_us,
                 evidence: s.task.evidence,
-                arrival,
+                arrival: Arrival {
+                    period_us: arrival.period_us,
+                    jitter_us: arrival.jitter_us + suspended,
+                },
             })
         })
         .collect()
@@ -414,6 +441,11 @@ fn stream_name(task: &str, work: &str, of: Option<&str>) -> String {
 /// stated lock facts charge. Other backend tasks interfere as they do with a
 /// callback. Its response has no deadline of its own, so it is judged
 /// against the analysis horizon: a `Meets` carries R.
+///
+/// The verdict is the task's against THIS core's callbacks as lock holders.
+/// On an image of several cores every core's analysis carries one; while
+/// nothing states which core the task runs on, a reader takes the worst of
+/// them.
 pub fn backend_verdicts(
     core: &Core,
     facts: &[BackendTaskFact],
@@ -790,6 +822,46 @@ mod tests {
             g.reason.contains("`/n/sub_a` states no least spacing"),
             "{}",
             g.reason
+        );
+    }
+
+    #[test]
+    fn a_part_that_waits_mid_run_is_charged_with_its_wait_or_not_at_all() {
+        let recs = [rec("/n/sub_a", CallbackKind::Subscription, Some(1_000))];
+        let mut t = exec();
+        t.work[1].suspension = Some(Suspension::Unbounded);
+        let mut c = core(vec![cb_task("/n/tick", 10_000, 100)]);
+        apply_backend(&mut c, Some(&[t.clone()]), &recs);
+        assert_eq!(c.backend, None);
+        let why = c.backend_unstated.as_deref().unwrap();
+        assert!(
+            why.contains("`keep-alive` work waits without a bound"),
+            "{why}"
+        );
+
+        t.work[1].suspension = None;
+        let err = backend_rows(&[t.clone()], &recs).unwrap_err();
+        assert!(err.contains("whether its `keep-alive` work waits"), "{err}");
+
+        // A bounded wait is release jitter: the keep-alive can land twice in
+        // one window it would otherwise hit once.
+        t.work[1].suspension = Some(Suspension::Bounded { s_us: 9_950 });
+        let rows = backend_rows(&[t.clone()], &recs).unwrap();
+        assert_eq!(rows[1].arrival.jitter_us, 9_950);
+        apply_backend(&mut c, Some(&[t]), &recs);
+        // 100 + 10 + two keep-alives (5 each).
+        assert_eq!(r_of(&analyse(&c)[0]), 120);
+    }
+
+    #[test]
+    fn an_unanalysable_message_callback_gives_its_own_reason() {
+        let mut r = rec("/n/sub_a", CallbackKind::Subscription, None);
+        r.release = ReleaseKind::Unanalysable;
+        r.reason = Some("its arrivals have no bound: upstream".into());
+        let err = backend_rows(&[exec()], &[r]).unwrap_err();
+        assert!(
+            err.contains("`/n/sub_a`: its arrivals have no bound: upstream"),
+            "{err}"
         );
     }
 
