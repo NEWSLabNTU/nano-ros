@@ -14,7 +14,7 @@ m1:
     deadline_us: 10000
     deadline_stated: true
     exec_us: 800
-    exec_evidence: Declared
+    exec_evidence: declared
     budget_us: null
     budget_period_us: null
     inherited_from: []
@@ -31,7 +31,7 @@ m1:
     deadline_us: 40000
     deadline_stated: true
     exec_us: 9000
-    exec_evidence: Declared
+    exec_evidence: declared
     budget_us: null
     budget_period_us: null
     inherited_from: []
@@ -48,7 +48,7 @@ m1:
     deadline_us: 60000
     deadline_stated: true
     exec_us: 4000
-    exec_evidence: Declared
+    exec_evidence: declared
     budget_us: null
     budget_period_us: null
     inherited_from: []
@@ -64,7 +64,7 @@ m2:
     /camera/grab:
       node: /camera
       group: /camera/cam
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: derived
       core: null
@@ -74,7 +74,7 @@ m2:
     /detect/img:
       node: /detect
       group: /detect/vision
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: derived
       core: null
@@ -84,7 +84,7 @@ m2:
     /plan/det:
       node: /plan
       group: /plan/default
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: default
       core: null

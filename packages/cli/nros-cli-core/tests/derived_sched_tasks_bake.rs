@@ -615,6 +615,15 @@ fn the_bake_emits_every_level_and_two_bakes_write_the_same_bytes() {
 //
 // RFC-0151 D7, R8: the versioned JSON schema.
 fn golden_rt_emission(name: &str, actual: &str) {
+    let value: serde_json::Value = serde_json::from_str(actual).expect("valid JSON");
+    let mut rust_names = Vec::new();
+    rust_variant_names(&value, &mut rust_names);
+    assert!(
+        rust_names.is_empty(),
+        "{name} carries Rust variant names {rust_names:?}: give the enum a snake_case \
+         wire name (`#[serde(rename_all = \"snake_case\")]`, plus `tag = \"kind\"` when a \
+         variant carries data), so renaming the variant cannot change the file"
+    );
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden/rt-emit")
         .join(name);
@@ -638,4 +647,31 @@ fn golden_rt_emission(name: &str, actual: &str) {
         nros_rt_driver::SCHEMA_VERSION,
         nros_rt_driver::SCHEMA_VERSION,
     );
+}
+
+/// Every object key or string in `value` spelled like a Rust variant
+/// (`Meets`, `KeepLast`): serde's default for an enum, which a level file
+/// must never carry.
+//
+// #6669: the level files are read outside Rust.
+fn rust_variant_names(value: &serde_json::Value, out: &mut Vec<String>) {
+    fn is_variant(s: &str) -> bool {
+        let mut chars = s.chars();
+        chars.next().is_some_and(|c| c.is_ascii_uppercase())
+            && s.chars().all(|c| c.is_ascii_alphanumeric())
+            && s.chars().any(|c| c.is_ascii_lowercase())
+    }
+    match value {
+        serde_json::Value::String(s) if is_variant(s) => out.push(s.clone()),
+        serde_json::Value::Array(items) => items.iter().for_each(|v| rust_variant_names(v, out)),
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                if is_variant(k) {
+                    out.push(k.clone());
+                }
+                rust_variant_names(v, out);
+            }
+        }
+        _ => {}
+    }
 }

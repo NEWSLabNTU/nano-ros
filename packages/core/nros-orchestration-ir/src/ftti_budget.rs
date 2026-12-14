@@ -131,6 +131,7 @@ impl Reaction {
 
 /// Where a level's route term comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RouteSource {
     /// The resolver's charged route for the level
     /// (`hazards.<h>.degradation_levels[].route_ms`): detection fire to the

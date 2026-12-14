@@ -64,6 +64,7 @@ pub struct SchedCaps {
 
 /// How one requirement dimension was realized on this board.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DimRealization {
     /// Honored by a kernel-native primitive.
     Native,

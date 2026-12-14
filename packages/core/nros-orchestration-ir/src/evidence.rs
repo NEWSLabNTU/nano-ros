@@ -16,6 +16,7 @@ use serde::Serialize;
 
 /// How a fact was obtained, weakest first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Evidence {
     /// The author states it.
     Declared,

@@ -36,6 +36,7 @@ use crate::{
 
 /// One realized term, with where it comes from.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Fact {
     /// A bound, µs, and what states it.
     Known { us: u64, source: String },

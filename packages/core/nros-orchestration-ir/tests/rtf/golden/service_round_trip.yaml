@@ -32,7 +32,7 @@ m1:
     deadline_us: 200000
     deadline_stated: false
     exec_us: 150
-    exec_evidence: Declared
+    exec_evidence: declared
     budget_us: null
     budget_period_us: null
     inherited_from: []
@@ -49,7 +49,7 @@ m1:
     deadline_us: 25000
     deadline_stated: true
     exec_us: 6000
-    exec_evidence: Declared
+    exec_evidence: declared
     budget_us: null
     budget_period_us: null
     inherited_from: []
@@ -63,7 +63,7 @@ m2:
     /mission/ask:
       node: /mission
       group: /mission/mission
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: derived
       core: null
@@ -74,7 +74,7 @@ m2:
     /mission/tick:
       node: /mission
       group: /mission/mission
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: derived
       core: null
@@ -85,7 +85,7 @@ m2:
     /router/route:
       node: /router
       group: /router/srv
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: derived
       core: null

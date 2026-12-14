@@ -103,6 +103,7 @@ impl Arrival {
 
 /// What serves a callback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Service {
     /// It runs on each release.
     Direct,
@@ -116,6 +117,7 @@ pub enum Service {
 
 /// How a level dispatches its ready callbacks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LevelOrder {
     /// By rank, first in first out at equal rank.
     FixedPriority,
@@ -126,6 +128,7 @@ pub enum LevelOrder {
 /// Whether a callback waits in the middle of its run (a synchronous service
 /// or action call, a blocking read, socket I/O).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Suspension {
     /// It never waits mid-run.
     None,
@@ -137,6 +140,7 @@ pub enum Suspension {
 
 /// The queue a callback reads its samples from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Queue {
     /// It reads no sample queue (a timer, a one-shot path).
     NotAQueue,
@@ -226,6 +230,7 @@ pub struct IrqSource {
 
 /// Where a kernel fact comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TermEvidence {
     /// Written by hand, from the kernel's configuration.
     Stated,
@@ -399,6 +404,7 @@ pub struct Core {
 
 /// The protocol that realizes a lock, which decides its blocking term.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LockProtocol {
     /// Priority inheritance: blocked at most once per lock, by its longest
     /// less urgent critical section.
@@ -448,6 +454,7 @@ pub struct Gap {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Outcome {
     /// R ≤ D (S7.R4).
     Meets { r_us: u64 },

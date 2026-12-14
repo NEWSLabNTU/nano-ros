@@ -14,7 +14,7 @@ m1:
     deadline_us: 10000
     deadline_stated: true
     exec_us: 600
-    exec_evidence: Declared
+    exec_evidence: declared
     budget_us: null
     budget_period_us: null
     inherited_from: []
@@ -28,7 +28,7 @@ m2:
     /hub/state:
       node: /hub
       group: /hub/hub
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: derived
       core: null
