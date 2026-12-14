@@ -140,7 +140,7 @@ RFC-0150 S7.R6 names three per-step facts. Composition needs these, each with it
 | clock domain | stamp writer and reader | RFC-0150's `ε` per stamped crossing |
 
 These are L4 facts (they depend on the board) flowing back to an L2 analysis (which does not), and S3 needs
-`R⁺` while S7 needs S3's arrivals. D7 states how the driver runs that loop.
+`R⁺` while S7 needs S3's arrivals. D7 places that loop: one pass on the realized level, inside the image.
 
 ### D3 — Merges are analysed from the contract, per route
 
@@ -162,7 +162,10 @@ reaction through a fan-in (the maximum over branches, conservative without `sync
 age along a route through a sampled hop, adding the producer's longest gap (`min_rate`). What is not settled
 is which routes the derivation enumerates: `contract-theory.md` states that, without `sync:`, age "follows
 only the triggering branch", which leaves out a sampled input whose value reaches the output (as
-`island-shaped`'s `last_alive` reaches `diag`). Every such route is a chain, bounded by theorem 6. Q2 asks
+`island-shaped`'s `last_alive` reaches `diag`). Every such route is a chain, bounded by theorem 6. M1 therefore
+needs one edit to rlm's documentation: the sentence in `contract-theory.md` ("Age depends on whether the
+inputs are synchronised", around its line 274) is restated as "age along each input route", with the
+triggering route as one of them. Q2 asks
 whether `event_chains` should name the route it means, or the analysis should report every route.
 
 **M2 — Sampled hop.** A value read as the latest by a timer of period `T_r`, release jitter `J_r` and
@@ -192,6 +195,19 @@ own and a warning when the path's own `rate` or a downstream contract says `f`.
   missing fact is the clock relation (RFC-0150's `ε`), or a window at the bound.
 - **Different rates** `T_a < T_b` give at most one set per `T_b`, and a set exists for every `b` message
   when `W ≥ T_a/2 + J_a + J_b`.
+
+**M4 and rlm's `sync-feasibility` rule.** rlm v0.3.43 ships a check (`sync-feasibility`) that requires
+`max_interval` (or `timeout`) to be at least the **slowest** input's period, on the reasoning that otherwise
+"the synchronizer can never find a match window wide enough". For `exact` and `approximate` that reasoning
+does not hold: with equal periods and no jitter, every message of one input has a message of the other within
+`T/2`, so `W = 0.6 T` always has a set, and the rule refuses a window M4 shows is enough. The rule's condition
+is sufficient (it implies M4's whenever the jitters are below about a quarter of the slowest period) but not
+necessary, and it ignores jitter, so with large jitters it can also accept a window that is not enough. The two
+answer different questions only for `timeout_any`: there the rule asks whether the slowest input can contribute
+before the timeout expires, which M5 does not, and it stays. **Proposed: M4 replaces the rule for `exact` and
+`approximate`** (for `exact`, the window is not the question: a common stamp source is), and the rule keeps
+`timeout_any`. That is an rlm change both realizers consume, so it needs play_launch's agreement under RFC-0151
+D12; Q7 asks for the ruling. Until then, C1 leaves the rule in place and reports M4 beside it.
 
 **M5 — `timeout_any`.** An output follows the first input of a set within `τ` plus the response time, so a
 reaction bound exists through any input. The age of an input that did not arrive is not bounded by that
@@ -286,15 +302,15 @@ The data flow has one loop that soundness requires, and three that it does not.
 **Arrivals and response times (needed).** In an event-triggered chain, a callback's releases are its
 upstream callback's outputs, whose jitter is `J + R⁺ − R⁻` of that callback, and its own `R⁺` depends on the
 interference of every callback ahead of it, whose releases depend on theirs. So S3 needs S7's response times
-and S7 needs S3's arrivals: holistic analysis (Tindell and Clark 1994). One pass would either use jitters
+and S7 needs S3's arrivals: holistic analysis (Tindell and Clark 1994). A single round would either use jitters
 that are too small, which is unsound, or worst cases nobody can state. Where every hop is time-triggered
 (timers reading the latest value, or a logical execution time), releases depend on no response time, the
-arrivals are known before the analysis starts, and one pass suffices: the loop exists only for
+arrivals are known before the analysis starts, and one round suffices: the loop exists only for
 event-triggered hops.
 
-The loop runs **inside one image, in the realizer's driver**, not between rlm and the realizer.
-rlm's arithmetic (S3's rules and `sched::rta`, RFC-0151 D12) is a library the realizer's driver links, beside
-its own platform terms:
+The loop runs **inside one image, as one pass on RFC-0151's realized level** (RFC-0151, "Fixed points are
+passes too"), not between rlm and the realizer. rlm's arithmetic (S3's rules and `sched::rta`, RFC-0151 D12)
+is a library the pass links, beside the realizer's own platform terms. The pass's body is the iteration:
 
 1. Start every output jitter at its publisher's release jitter.
 2. Run the response-time analysis with the image's platform terms.
@@ -303,7 +319,8 @@ its own platform terms:
    horizon; then the affected callbacks miss and nothing downstream is `Bounded`.
 
 Every term is monotone non-decreasing in the jitters, so the iteration reaches the least fixed point or the
-bound. The passes stay pure; the loop is the driver's, and each round's facts can be emitted (RFC-0151 D7).
+bound. The pass is pure: it iterates internally and its result records each round, so each round's facts
+can be emitted (RFC-0151 D7), and the pass manager stays acyclic.
 The exchange between rlm and a realizer is then one request and one reply: the Timing IR down, the final
 step facts (D2) up, with the fixed-point values among them.
 
@@ -479,7 +496,7 @@ per realizer, as D12 ruled, until a third backend gives a reason to share it.
 | --- | --- | --- | --- |
 | L2 Timing IR | `merge-semantics`: M3 to M6 | rlm | `RLM-merge-*` |
 | L2 | `routes`: one chain per input route (M1) | rlm | |
-| L2 | `arrivals`: S3, rlm's rules run in the realizer's driver loop (D7) | rlm, as a library | |
+| L2 | `arrivals`: S3's rules, run inside L4's fixed-point pass (D7) | rlm, as a library | |
 | L2 | `chain-compose`: D5 and the certificate | rlm | `RLM-chain-*` |
 | L3 Dispatch IR | `chain-coupling` and `reservations` (D6) | nano-ros | `NROS-chain-coupled` |
 | L4 Realized IR | `rta`, transport delay, `ε` (D2's facts) | nano-ros | existing |
@@ -521,7 +538,7 @@ names the premises it rests on, with their kind.
 
 - **RFC-0150.** Fills in S7.R6 and S7.R7 (the chain rules), §7.2 (merges, now per route), and the evidence
   plan's timing half (section 5): the timing algorithms are now proved in Lean, not only cited.
-- **RFC-0151.** Places these passes per D11; adds the driver's cross-level iteration (D7), and makes D12's
+- **RFC-0151.** Places these passes per D11; states the arrivals/response-times loop as its one fixed-point pass on RIR (D7), and makes D12's
   boundary a versioned interface (D10).
 - **RFC-0153.** Its declared premises and their containment are the vocabulary D1's premises use.
 - **RFC-0079.** Priority allocation stays global per core; D6 adds reservations as the way to isolate.
@@ -551,6 +568,12 @@ names the premises it rests on, with their kind.
   (b) The certificate from the start. (c) No certificate. Recommended: (a). It matches the aim of proving
   the algorithms, the testing layers catch most implementation bugs at low cost, and the certificate is what
   then turns a tested answer into a proved one.
+
+- **Q7 — rlm's `sync-feasibility` rule (D3, after M4).** (a) M4 replaces the rule for `exact` and
+  `approximate`, and the rule keeps `timeout_any`: an rlm change, agreed with play_launch. (b) Keep both,
+  the rule as a stricter lint beside M4's guarantee. Recommended: (a). The rule refuses windows that always
+  match and ignores jitter, so it is neither the guarantee nor a safe approximation of it; one rule, with its
+  proof, is what both realizers should read.
 
 ## Design rationale
 
