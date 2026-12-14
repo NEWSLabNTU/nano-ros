@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-macros"
+kind = "block"
+from = 25
+delta = 1
+reason = "GitHub #6664: the generated guard that runs an unbound node's register call only on the boot sched task reads the executor through the runtime's handle, the same unsafe cast the group-member guard beside it already makes (one more expansion site of that one idiom)"

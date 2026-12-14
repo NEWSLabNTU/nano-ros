@@ -1208,7 +1208,8 @@ impl ResolvedSchedTaskTable {
         self.sched_tasks.len() == 1 && self.sched_tasks[0].name == DEFAULT_SCHED_TASK
     }
 
-    /// GitHub #6664 -- RFC-0150 S2.R5: where a node's callbacks run.
+    // GitHub #6664 -- RFC-0150 S2.R5.
+    /// Where a node's callbacks run.
     ///
     /// A node some sched task names a group of is bound there (its first such
     /// task; a node bound on two tasks is [`Self::has_group_split_node`]'s
@@ -1254,15 +1255,16 @@ impl ResolvedSchedTaskTable {
     }
 }
 
-/// GitHub #6664 -- the sched task a node runs on, from
+// GitHub #6664.
+/// The sched task a node runs on, from
 /// [`ResolvedSchedTaskTable::placement_of`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NodePlacement {
     /// Index into [`ResolvedSchedTaskTable::sched_tasks`].
     pub task: usize,
     /// `false`: no task names a group of the node, so it runs on the default
-    /// (boot) task, `task == 0`, and the placement must be reported
-    /// (RFC-0150 S2.R5, "no task binding").
+    /// (boot) task, `task == 0`, and the placement must be reported ("no task
+    /// binding").
     pub bound: bool,
 }
 
