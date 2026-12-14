@@ -61,11 +61,8 @@ pub fn probe_nros_sizes(crate_label: &str) -> SizeMap {
              constants that had already rotted ~11% below the real \n\
              `size_of::<Executor>()`.\n\
              \n\
-             The probe builds `nros` itself in an isolated target dir, so this \n\
-             failure means that nested build could not run — most often a \n\
-             target needing `-Z build-std` that `find_dep_rlib_isolated` has no \n\
-             branch for (it handles NuttX explicitly). Add the branch there \n\
-             rather than reinstating a fallback."
+             {}",
+            probe_failure_remedy(&e.to_string())
         ),
     };
     match nros_sizes_build::extract_sizes(&rlib, "__NROS_SIZE_") {
@@ -76,6 +73,47 @@ pub fn probe_nros_sizes(crate_label: &str) -> SizeMap {
             rlib.display()
         ),
     }
+}
+
+/// What to do about a failed nested build of `nros`, read from its error.
+///
+/// Two failures look alike from here and have different fixes. When the nested
+/// build never reached the compiler (a target needing `-Z build-std` that
+/// `find_dep_rlib_isolated` has no branch for), the fix is in the probe. When
+/// rustc ran and REFUSED `nros` (`could not compile`), the fix is in the
+/// feature set: a `compile_error!` from a feature guard, such as the one that
+/// refuses several ROS editions at once under `--all-features`. Blaming the
+/// probe for the second sent readers to a function that was not involved.
+fn probe_failure_remedy(err: &str) -> String {
+    if !err.contains("could not compile `") {
+        return "The probe builds `nros` itself in an isolated target dir, so this \n\
+                failure means that nested build could not run — most often a \n\
+                target needing `-Z build-std` that `find_dep_rlib_isolated` has no \n\
+                branch for (it handles NuttX explicitly). Add the branch there \n\
+                rather than reinstating a fallback."
+            .to_string();
+    }
+    let first = nested_first_error(err).unwrap_or("(see the full log named above)");
+    format!(
+        "The nested build of `nros` reached the compiler and was refused, so \n\
+         the cause is the feature set this build selected, not the probe. \n\
+         Its first error: {first}\n\
+         \n\
+         A `compile_error!` from a feature guard means that set is invalid. \n\
+         `--all-features` is never valid here: it turns on every ROS edition \n\
+         at once, and the edition axis is exclusive. To lint every set the \n\
+         tree builds, run `just check built-feature-sets-clippy`."
+    )
+}
+
+/// The nested build's first `error` line other than cargo's closing
+/// `could not compile` summary, from the one-line summary the probe reports
+/// (`... (full log: <path>): error: ... | error: could not compile ...`).
+fn nested_first_error(err: &str) -> Option<&str> {
+    let tail = err.split_once("): ").map_or(err, |(_, t)| t);
+    tail.split(" | ")
+        .map(str::trim)
+        .find(|p| p.starts_with("error") && !p.contains("could not compile"))
 }
 
 pub fn compile_c_stub(
@@ -848,6 +886,35 @@ pub fn variant_suffix_from_sizes(sizes: &[(&str, usize)]) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// An exclusive-axis refusal (several ROS editions under `--all-features`)
+    /// is reported as an invalid feature set naming the refusal, never as a
+    /// missing `-Z build-std` branch.
+    #[test]
+    fn a_refused_feature_set_is_named_not_blamed_on_build_std() {
+        let err = "cargo metadata failed: nested cargo build failed (full log: \
+                   /t/build/sizes-probe/x/k/nested-cargo-stderr.log): error: \
+                   `ros-{humble,iron,jazzy}` are mutually exclusive — select one ROS \
+                   edition. | error: could not compile `nros` (lib) due to 1 previous error";
+        let got = super::probe_failure_remedy(err);
+        assert!(
+            got.contains("`ros-{humble,iron,jazzy}` are mutually exclusive"),
+            "{got}"
+        );
+        assert!(got.contains("feature set"), "{got}");
+        assert!(!got.contains("build-std"), "{got}");
+        assert!(!got.contains("find_dep_rlib_isolated"), "{got}");
+    }
+
+    /// The negative control: a nested build that never reached the compiler
+    /// keeps the probe-side remedy.
+    #[test]
+    fn a_build_that_never_compiled_keeps_the_build_std_remedy() {
+        let err = "cargo metadata failed: nested cargo build failed (full log: /t/l): \
+                   error: \"-Z build-std\" is required for target `riscv64imac-unknown-nuttx-elf`";
+        let got = super::probe_failure_remedy(err);
+        assert!(got.contains("find_dep_rlib_isolated"), "{got}");
+    }
     use super::*;
 
     /// Issue 2041 -- the probe asks for exactly the dispatch features the outer
