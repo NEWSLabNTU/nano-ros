@@ -552,7 +552,7 @@ _nros_runner_check_qemu() {
         fail=1
     fi
 
-    # The riscv64 bare-metal prefix comes from the repo's ONE resolver (issue
+    # The riscv64 bare-metal prefix comes from the repo's ONE resolver (GitHub
     # 0657): the index provisions xPack `riscv-none-elf-*`, while Ubuntu's
     # package is `riscv64-unknown-elf-*`, and twenty files once hardcoded the
     # second. Asking the resolver is the only way to be right on both hosts.
@@ -1008,7 +1008,7 @@ _nros_runner_selftest_guard() {
     return 0
 }
 
-# Issue 6616 — the record of a PARTIAL provisioning. runner-provision writes
+# GitHub #6616 — the record of a PARTIAL provisioning. runner-provision writes
 # it when a step fails and removes it when every step succeeds; the doctor
 # prints it as a WARNING on every run. It never fails the doctor (issue 1276:
 # a step can fail for a reason none of the labels depend on, and the labels
@@ -1339,7 +1339,7 @@ _nros_runner_self_test() {
         _st_ok "free-space floor above the disk refuses, naming the work dir"
     fi
 
-    # Issue 6616 — a partial-provisioning record WARNS and never fails, and
+    # GitHub #6616 — a partial-provisioning record WARNS and never fails, and
     # no record prints nothing (the negative control: the warning is keyed on
     # the record, not printed unconditionally).
     local pstore="$tmp/partial-store" pout=""
