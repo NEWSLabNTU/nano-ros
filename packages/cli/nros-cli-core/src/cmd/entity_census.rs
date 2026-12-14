@@ -3219,6 +3219,32 @@ pub(crate) enum Freshness {
 }
 
 /// `system.toml`, read once, for both the waivers and the policy keys.
+/// The `[census.waive]` rows of a bringup's `system.toml`, for the contract
+/// join (#6615): the same table the census check reads, so one waiver answers
+/// both. None when the file is absent; a malformed file is an error.
+// Only the `[census]` table is read: the rest of the file is not this
+// reader's to judge, and a road that reads `system.toml` for its own facts
+// must not start refusing it over a field the join never uses.
+pub(crate) fn census_waivers(
+    system_toml: Option<&Path>,
+) -> Result<crate::contract_join::CensusWaivers> {
+    let Some(path) = system_toml.filter(|p| p.is_file()) else {
+        return Ok(Default::default());
+    };
+    let raw = std::fs::read_to_string(path)
+        .wrap_err_with(|| format!("cannot read `{}`", path.display()))?;
+    let table: toml::Table =
+        toml::from_str(&raw).wrap_err_with(|| format!("cannot parse `{}`", path.display()))?;
+    let Some(census) = table.get("census") else {
+        return Ok(Default::default());
+    };
+    let census: crate::orchestration::cargo_metadata_schema::SystemCensus = census
+        .clone()
+        .try_into()
+        .wrap_err_with(|| format!("`{}`: [census] does not parse", path.display()))?;
+    Ok(census.waivers())
+}
+
 fn read_system_toml(
     path: Option<&Path>,
 ) -> Result<Option<crate::orchestration::cargo_metadata_schema::SystemToml>> {
@@ -4214,6 +4240,33 @@ mod tests {
             "the root CMakeLists.txt no longer defaults NROS_RMW to `{}`; move \
              CENSUS_HOST_RMW with it",
             super::CENSUS_HOST_RMW
+        );
+    }
+
+    /// #6615 -- the contract join reads the same `[census.waive]` table the
+    /// census check does, from the bringup's `system.toml`; no file waives
+    /// nothing, and a malformed one is an error rather than an empty table.
+    #[test]
+    fn census_waivers_reads_the_bringups_table() {
+        let t = tempfile::tempdir().unwrap();
+        let toml = t.path().join("system.toml");
+        assert!(census_waivers(Some(&toml)).unwrap().is_empty());
+        std::fs::write(
+            &toml,
+            "[census.waive.\"controller:sub:/vehicle/driving_command\"]\n\
+             reason = \"created only when supervision_mode = vp\"\n",
+        )
+        .unwrap();
+        let w = census_waivers(Some(&toml)).unwrap();
+        assert_eq!(
+            w.get("controller:sub:/vehicle/driving_command")
+                .map(String::as_str),
+            Some("created only when supervision_mode = vp")
+        );
+        std::fs::write(&toml, "[census.waive.\"x\"]\n").unwrap();
+        assert!(
+            census_waivers(Some(&toml)).is_err(),
+            "a waiver with no reason"
         );
     }
 
