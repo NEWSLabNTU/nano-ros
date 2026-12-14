@@ -3,6 +3,7 @@
     "findings": [],
     "passes": [
       "ftti-realized",
+      "horizons",
       "out-of-analysis",
       "premises",
       "rta"
