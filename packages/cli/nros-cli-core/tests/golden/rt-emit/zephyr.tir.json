@@ -178,7 +178,9 @@
           "/stop_mode_operator/on_timer"
         ]
       ]
-    }
+    },
+    "managed": [],
+    "modes": []
   },
   "version": 1
 }

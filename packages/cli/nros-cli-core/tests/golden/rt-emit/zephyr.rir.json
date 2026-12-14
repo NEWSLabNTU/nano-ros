@@ -131,7 +131,8 @@
         "priority": 5,
         "sched_class": "fifo"
       }
-    ]
+    ],
+    "startup": {}
   },
   "safety": false,
   "schema": "nros-rt-rir",
