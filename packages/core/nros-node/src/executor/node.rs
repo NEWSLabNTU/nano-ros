@@ -4558,6 +4558,30 @@ mod builder_tests {
         }
     }
 
+    /// GitHub #6664 -- `node_bound_here` says whether this executor's filter
+    /// binds the node: true for a node with a group on this sched task, false
+    /// for one that has none here, and false under the wildcard (the negative
+    /// control: an unfiltered executor binds nothing).
+    #[test]
+    fn a_node_is_bound_here_only_when_the_filter_names_one_of_its_groups() {
+        let mut exec: Executor = Executor::from_session(MockSession::new());
+        assert!(
+            !exec.node_bound_here("ctrl", "/"),
+            "the wildcard binds nothing"
+        );
+        exec.set_active_groups(&[("ctrl", "/", "c")])
+            .expect("filter");
+        assert!(exec.node_bound_here("ctrl", "/"));
+        assert!(
+            !exec.node_bound_here("loose", "/"),
+            "a node with no group here"
+        );
+        assert!(
+            !exec.node_bound_here("ctrl", "/other"),
+            "another namespace's ctrl"
+        );
+    }
+
     /// A polling subscription tells the backend the receive buffer it copies
     /// into, typed and raw alike, so a size-classing backend gives it a slot
     /// that holds a sample of that size. Without the hint zenoh-pico chose its

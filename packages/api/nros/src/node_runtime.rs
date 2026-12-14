@@ -1950,6 +1950,23 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
         {
             return Ok(());
         }
+        // GitHub #6664 -- RFC-0150 S2.R5's partly bound node. A callback in no
+        // group is in the node's default group, which belongs on the default
+        // task; but a node whose other groups bind it to THIS task is built
+        // here only, so the ungrouped callback runs here with it. Reported,
+        // because the placement differs from the rule's.
+        if metadata.callback_group.is_none()
+            && !matches!(metadata.kind, EntityKind::Parameter | EntityKind::Publisher)
+            && executor.node_bound_here(node_name.as_str(), node_ns.as_str())
+        {
+            nros_log::log_info!(
+                nros_log::get_logger("nros"),
+                "nros: `{}` of node `{}` is in no callback group, so it runs on this sched \
+                 task with its node's bound groups, not on the default task",
+                metadata.id.as_str(),
+                node_name.as_str()
+            );
+        }
         // Phase 305 W3 (issue 0255) — expand `~`/relative source names against
         // the owning node's identity and apply the launch remap rules (shared
         // `nros_node::names` seam) before any name reaches the wire.
