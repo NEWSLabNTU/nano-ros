@@ -1976,8 +1976,9 @@ fn mark_unprobeable_with_reason(
     // without the sidecar (the safety island's DTCM overflowed by 2,548 B on
     // that bake) while the build's own warning says "run `nros sync`", which
     // could not help. No marker: the next sync retries, and fails fast and
-    // loud again until the source is provisioned.
-    if why.and_then(unprovisioned_source).is_some() {
+    // loud again until the source (or tool: `nros setup --tool <name>`) is
+    // provisioned.
+    if why.and_then(unprovisioned_host_input).is_some() {
         clear_unprobeable(sidecar);
         return;
     }
@@ -2035,6 +2036,14 @@ fn first_error_line(why: &str) -> String {
             || lower.contains("multiple definition of")
             || lower.contains("cannot find -l")
             || lower.contains("undefined symbol:")
+            // A host provisioning refusal names its own remedy and no
+            // "error": the compiler launcher's missing-sccache line is the
+            // cause, and the make lines after it only report exit 127.
+            || lower.contains("nros setup --tool ")
+            || lower.contains("nros setup --source ")
+            // make's own failure line, `gmake[2]: *** [<rule>] Error 127`:
+            // a last resort that still beats the probe's bare header.
+            || (l.contains("*** [") && lower.contains("] error "))
     })
     .or_else(|| {
         why.lines()
@@ -2078,23 +2087,36 @@ fn with_cmake_message(why: &str, pick: String) -> String {
     }
 }
 
-/// Issue 2097 -- the source a probe failure says to provision, `None` when it
-/// names none.
+/// Issue 2097 -- the source or tool a probe failure says to provision, `None`
+/// when it names none.
 ///
 /// Every "not provisioned" refusal in the tree names its remedy the same way:
 /// the zenoh-pico and mbedTLS build scripts (`Run: nros setup --source
 /// zenoh-pico`), `nros sdk-path`, and the Rust probe's own index-driven remedy
 /// (#0390). So the remedy text is the test, not a per-source path list. A
 /// false match costs one re-probe per sync, never a wrong sidecar.
-fn unprovisioned_source(why: &str) -> Option<&str> {
-    const REMEDY: &str = "nros setup --source ";
-    let at = why.find(REMEDY)? + REMEDY.len();
-    let rest = why[at..].trim_start();
-    let end = rest
-        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
-        .unwrap_or(rest.len());
-    let name = rest[..end].trim_end_matches('.');
-    (!name.is_empty()).then_some(name)
+///
+/// A missing TOOL is the same class as a missing source: the compiler launcher
+/// refuses with `run \`nros setup --tool sccache\``, and installing it changes
+/// nothing the key covers either. Recording that failure left a marker that
+/// outlived the tool install, so every later sync replayed "recorded on an
+/// earlier sync; the source is unchanged" over a probe that now passed.
+fn unprovisioned_host_input(why: &str) -> Option<&str> {
+    ["nros setup --source ", "nros setup --tool "]
+        .into_iter()
+        .find_map(|remedy| remedy_target(why, remedy))
+}
+
+/// The name after the first `remedy` in `why` that is followed by one.
+fn remedy_target<'a>(why: &'a str, remedy: &str) -> Option<&'a str> {
+    why.match_indices(remedy).find_map(|(at, _)| {
+        let rest = why[at + remedy.len()..].trim_start();
+        let end = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
+            .unwrap_or(rest.len());
+        let name = rest[..end].trim_end_matches('.');
+        (!name.is_empty()).then_some(name)
+    })
 }
 
 /// Drop the negative marker — the package probed successfully (or its sidecar
@@ -3479,16 +3501,19 @@ mod tests {
                    \x20 zenoh-pico source not provisioned at \"/ws/packages/rmw/zenoh/zpico-sys/zenoh-pico\". \
                    Run: nros setup --source zenoh-pico (or git submodule update --init \
                    packages/rmw/zenoh/zpico-sys/zenoh-pico). -- #0390\n";
-        assert_eq!(unprovisioned_source(log), Some("zenoh-pico"));
+        assert_eq!(unprovisioned_host_input(log), Some("zenoh-pico"));
         assert_eq!(
-            unprovisioned_source(
+            unprovisioned_host_input(
                 "harness failed\n  -> a vendored source it resolves is not provisioned -- \
                  run: nros setup --source px4-rs"
             ),
             Some("px4-rs")
         );
-        assert_eq!(unprovisioned_source("error[E0428]: defined twice"), None);
-        assert_eq!(unprovisioned_source("nros setup --source "), None);
+        assert_eq!(
+            unprovisioned_host_input("error[E0428]: defined twice"),
+            None
+        );
+        assert_eq!(unprovisioned_host_input("nros setup --source "), None);
 
         // A marker from an earlier genuine failure at the same key must not
         // survive either: the probe that just ran says nothing about it.
@@ -3505,6 +3530,84 @@ mod tests {
         // The negative control: a compile error still records.
         mark_unprobeable_with_reason(&sidecar, "k", Some(&dir), Some("error: real"));
         assert!(is_known_unprobeable(&sidecar, "k", Some(&dir)));
+    }
+
+    /// The real make log of a C/C++ probe built through a compiler launcher
+    /// whose pinned sccache is not installed: the cause names a TOOL remedy and
+    /// contains no "error", and the make lines after it say only `Error 127`.
+    const MISSING_SCCACHE_LOG: &str = "metadata probe build failed for `pkg::talker` (exit 2):\n\
+        [ 29%] Building C object pkg/CMakeFiles/builtin_interfaces__nano_ros_c.dir/duration.c.o\n\
+        nano-ros: sccache-no-jobserver: no usable sccache (pinned store copy or host install); \
+        run `nros setup --tool sccache`, or configure without the compiler launcher\n\
+        gmake[2]: *** [pkg/CMakeFiles/builtin_interfaces__nano_ros_c.dir/build.make:99: duration.c.o] Error 127\n\
+        gmake[1]: *** [CMakeFiles/Makefile2:608: pkg/CMakeFiles/builtin_interfaces__nano_ros_c.dir/all] Error 2\n\
+        gmake: *** [Makefile:91: all] Error 2\n";
+
+    /// A probe that failed because a TOOL was not provisioned leaves no
+    /// marker, exactly as a missing source does: installing the tool changes
+    /// nothing the key covers, so a marker outlived the install and every
+    /// later sync replayed the old failure over a probe that now passed.
+    #[test]
+    fn an_unprovisioned_tool_failure_leaves_no_marker() {
+        let dir = tmp("negcache-unprovisioned-tool");
+        let sidecar = dir.join("metadata").join("comp.json");
+        std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+
+        assert_eq!(
+            unprovisioned_host_input(MISSING_SCCACHE_LOG),
+            Some("sccache")
+        );
+        assert_eq!(unprovisioned_host_input("nros setup --tool "), None);
+
+        mark_unprobeable_with_reason(&sidecar, "k", Some(&dir), Some("error: real"));
+        assert!(is_known_unprobeable(&sidecar, "k", Some(&dir)));
+        mark_unprobeable_with_reason(&sidecar, "k", Some(&dir), Some(MISSING_SCCACHE_LOG));
+        assert!(
+            !is_known_unprobeable(&sidecar, "k", Some(&dir)),
+            "a missing tool is the host's state, outside the key: a marker \
+             would skip the probe after `nros setup --tool`"
+        );
+        assert!(!unprobeable_marker(&sidecar).exists());
+    }
+
+    /// The negative control: a failure of the package's OWN sources is still
+    /// cached, so only host provisioning skips the marker. A source-side
+    /// failure that merely MENTIONS setup elsewhere (no remedy target) and a
+    /// plain compile error in a make log both record.
+    #[test]
+    fn a_source_side_failure_is_still_cached() {
+        let dir = tmp("negcache-source-side");
+        let sidecar = dir.join("metadata").join("comp.json");
+        std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+
+        let compile = "metadata probe build failed for `p::c` (exit 2):\n\
+            /ws/src/p/src/c.c:12:5: error: implicit declaration of function 'nros_foo'\n\
+            gmake[2]: *** [p/CMakeFiles/c.dir/build.make:76: c.c.o] Error 1\n";
+        assert_eq!(unprovisioned_host_input(compile), None);
+        mark_unprobeable_with_reason(&sidecar, "k", Some(&dir), Some(compile));
+        assert!(is_known_unprobeable(&sidecar, "k", Some(&dir)));
+        assert_eq!(
+            recorded_unprobeable_reason(&sidecar).as_deref(),
+            Some("/ws/src/p/src/c.c:12:5: error: implicit declaration of function 'nros_foo'"),
+            "the compiler's line, not make's"
+        );
+    }
+
+    /// The recorded reason of a host provisioning failure is the line that
+    /// names the remedy, never the probe's bare header: that header was all the
+    /// marker held, and its "full error" pointer led to nothing more.
+    #[test]
+    fn the_recorded_line_of_a_missing_tool_names_the_remedy() {
+        let got = first_error_line(MISSING_SCCACHE_LOG);
+        assert!(got.contains("nros setup --tool sccache"), "{got}");
+        // With no remedy line, make's own failure beats the header.
+        let make_only = "metadata probe build failed for `p::c` (exit 2):\n\
+            [ 29%] Building C object x.c.o\n\
+            gmake[2]: *** [p/build.make:99: x.c.o] Error 127\n";
+        assert_eq!(
+            first_error_line(make_only),
+            "gmake[2]: *** [p/build.make:99: x.c.o] Error 127"
+        );
     }
 
     /// The pick is the ERROR line, and a failure with no error line still
