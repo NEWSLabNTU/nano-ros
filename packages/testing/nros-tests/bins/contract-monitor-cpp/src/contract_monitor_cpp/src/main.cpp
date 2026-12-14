@@ -40,9 +40,12 @@ constexpr const char* kPubFqn = "/cm/pub/cm_header";
 // `MIN_RATE_HZ_MILLI`.
 constexpr uint32_t kMinRateHzMilli = 10000u;
 
-// The one row, in the C spelling the generated entry bakes.
+// The one row, in the C spelling the generated entry bakes. The last two
+// fields state the producing timer's 5 ms release jitter, as the Rust twin
+// does: `min_rate` is a gap bound of 1 / min_rate plus it, and with none
+// stated the rate is unverified and never judged.
 const nros_cpp_monitor_row_t kRows[1] = {
-    {kHeaderTopic, kPubFqn, kMinRateHzMilli, 0u, nullptr, 0u},
+    {kHeaderTopic, kPubFqn, kMinRateHzMilli, 0u, nullptr, 0u, 0u, 0u, 0u, 1u, 5000u},
 };
 alignas(8) unsigned char g_row_storage[1 * NROS_CPP_MONITOR_ROW_STORAGE];
 

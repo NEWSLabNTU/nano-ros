@@ -2536,6 +2536,59 @@ fn staged_model_path(model: &Path) -> PathBuf {
 /// resolver change as staleness. Overwrites the resolver's own unreliable
 /// self-version (it stamped `0.1.0` at v0.1.4). Called on the STAGED file before
 /// it is promoted, so a mid-resolve failure leaves no half-stamped model.
+/// #6636 (rlm register K20) -- a model resolved against another target's
+/// platform file carries that target's `measured:` facts folded into its
+/// contracts, and `meta.target` names that target. The census borrow
+/// (#6091) files such a model for the host, so before it is written, its
+/// timer jitter is replaced by the host's own measured jitter: the host
+/// platform file beside the launch (`<stem>.system.<target>.yaml`), or none
+/// when the host has no platform file or measured nothing. Returns what it
+/// did, for the sync's own line.
+fn refold_for_own_target(staged: &Path, launch: &Path, own_target: &str) -> Result<String> {
+    let stem = launch
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.trim_end_matches(".launch.xml"))
+        .unwrap_or_default();
+    let platform = launch.with_file_name(format!("{stem}.system.{own_target}.yaml"));
+    let measured = if platform.is_file() {
+        Some(
+            ros_launch_manifest_sched::platform::parse_platform_file(&platform)
+                .map_err(|e| eyre::eyre!("read {}: {e}", platform.display()))?
+                .measured,
+        )
+    } else {
+        None
+    };
+    let raw = std::fs::read_to_string(staged)
+        .wrap_err_with(|| format!("read staged model {}", staged.display()))?;
+    let mut model = ros_launch_manifest_model::SystemModel::from_yaml_str(&raw)
+        .map_err(|e| eyre::eyre!("parse staged model {}: {e}", staged.display()))?;
+    let folded_for = model.meta.target.clone().unwrap_or_default();
+    if !nros_orchestration_ir::target_facts::refold_for_target(
+        &mut model,
+        own_target,
+        measured.as_ref(),
+    ) {
+        return Ok(String::new());
+    }
+    let yaml = model
+        .to_yaml_string()
+        .map_err(|e| eyre::eyre!("serialize staged model {}: {e}", staged.display()))?;
+    std::fs::write(staged, yaml)
+        .wrap_err_with(|| format!("write staged model {}", staged.display()))?;
+    Ok(match measured {
+        Some(_) => format!(
+            "; its timer jitter is {own_target}'s own `measured:` ({}), not {folded_for}'s",
+            platform.display()
+        ),
+        None => format!(
+            "; {folded_for}'s measured timer jitter was dropped, since {own_target} has no \
+             platform file measuring its own"
+        ),
+    })
+}
+
 fn stamp_resolver_pin(staged: &Path) -> Result<()> {
     let raw = std::fs::read_to_string(staged)
         .wrap_err_with(|| format!("read staged model {}", staged.display()))?;
@@ -4041,6 +4094,19 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
             verify_params_projected(&staged, &system_toml).wrap_err_with(|| {
                 format!("sync: resolved model for `{}` is missing data", pkg.name)
             })?;
+            // #6636 (K20) -- a borrowed resolve folded the cross target's
+            // facts; the model is filed for the host, so it carries the host's.
+            let refolded = match &borrowed {
+                Some(_) => refold_for_own_target(
+                    &staged,
+                    &launch,
+                    sched_target
+                        .as_deref()
+                        .unwrap_or(nros_orchestration_ir::model_location::HOST_SCHED_TARGET),
+                )
+                .wrap_err_with(|| format!("sync: re-fold the host's facts for `{}`", pkg.name))?,
+                None => String::new(),
+            };
             // Issue 0427 — stamp the resolver pin so a later resolver change makes
             // this model stale (`model_gate::provenance_stale`) instead of reading fresh
             // forever on unchanged inputs.
@@ -4071,7 +4137,7 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
                 eprintln!(
                     "sync: {}: the host image is this launch's census producer and runs no \
                      monitor; resolved against {cross}'s platform file ({}) for its \
-                     supervision terms",
+                     supervision terms{refolded}",
                     model.strip_prefix(&pkg.dir).unwrap_or(&model).display(),
                     file.as_deref().unwrap_or("none named by the resolver")
                 );
@@ -12850,6 +12916,50 @@ mod host_tick_remedy_tests {
         // No host image: no census producer to resolve.
         assert_eq!(census_borrow_candidate(&by(&["freertos", "zephyr"])), None);
         assert_eq!(census_borrow_candidate(&by(&["posix"])), None);
+    }
+
+    #[test]
+    fn k20_refolds_a_borrowed_model_with_the_hosts_own_facts() {
+        let t = tempfile::tempdir().unwrap();
+        let launch = t.path().join("system.launch.xml");
+        let staged = t.path().join("model.yaml");
+        let model = "meta:\n  version: 1\n  target: zephyr\n\
+                     structure:\n  scopes: {}\n  nodes: {}\n\
+                     contracts:\n  node_paths:\n    /ctrl/loop/tick:\n      input: []\n      \
+                     output: [/ctrl/loop/out]\n      trigger:\n        kind: timer\n        \
+                     value:\n          rate_hz: 10.0\n      timer_jitter_ms: 5.0\n";
+        let jitter = |p: &std::path::Path| {
+            let m = ros_launch_manifest_model::SystemModel::from_yaml_str(
+                &std::fs::read_to_string(p).unwrap(),
+            )
+            .unwrap();
+            (
+                nros_orchestration_ir::target_facts::timer_jitter_ms(&m, "/ctrl/loop/tick"),
+                m.meta.target,
+            )
+        };
+        // No host platform file: zephyr's jitter is dropped, not kept.
+        std::fs::write(&staged, model).unwrap();
+        let said = super::refold_for_own_target(&staged, &launch, "posix").unwrap();
+        assert!(said.contains("dropped"), "{said}");
+        assert_eq!(jitter(&staged), (None, Some("posix".into())));
+        // A host platform file that measured the timer: its jitter is read.
+        std::fs::write(
+            t.path().join("system.system.posix.yaml"),
+            "target: posix\npriority_assignment: rate_monotonic\nmeasured:\n  timers:\n    loop/tick: { jitter: 2ms }\n",
+        )
+        .unwrap();
+        std::fs::write(&staged, model).unwrap();
+        let said = super::refold_for_own_target(&staged, &launch, "posix").unwrap();
+        assert!(said.contains("posix's own"), "{said}");
+        assert_eq!(jitter(&staged), (Some(2.0), Some("posix".into())));
+        // A model already for the host is not rewritten.
+        let before = std::fs::read_to_string(&staged).unwrap();
+        assert_eq!(
+            super::refold_for_own_target(&staged, &launch, "posix").unwrap(),
+            ""
+        );
+        assert_eq!(std::fs::read_to_string(&staged).unwrap(), before);
     }
 
     #[test]

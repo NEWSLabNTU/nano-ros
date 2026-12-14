@@ -22,7 +22,7 @@
 {%- if m.rows %}
 static const ::nros_cpp_monitor_row_t __nros_mon_rows[{{ m.rows | length }}] = {
 {%- for r in m.rows %}
-    { "{{ r.topic | c_str }}", "{{ r.fqn | c_str }}", {{ r.min_rate_hz_milli }}u, {{ r.max_latency_ms }}u, {% if r.route_trigger %}"{{ r.route_trigger | c_str }}"{% else %}nullptr{% endif %}, {{ r.route_max_latency_ms }}u{% if r.route_deadline_ms %}, {{ r.route_deadline_ms }}u, {{ r.reaction_id }}u, {{ r.mechanism }}u{% endif %} },
+    { "{{ r.topic | c_str }}", "{{ r.fqn | c_str }}", {{ r.min_rate_hz_milli }}u, {{ r.max_latency_ms }}u, {% if r.route_trigger %}"{{ r.route_trigger | c_str }}"{% else %}nullptr{% endif %}, {{ r.route_max_latency_ms }}u{% if r.route_deadline_ms or r.min_rate_tolerance_us is not none %}, {{ r.route_deadline_ms }}u, {{ r.reaction_id }}u, {{ r.mechanism }}u{% endif %}{% if r.min_rate_tolerance_us is not none %}, 1u, {{ r.min_rate_tolerance_us }}u{% endif %} },
 {%- endfor %}
 };
 alignas(8) static unsigned char __nros_mon_storage[{{ m.rows | length }} * NROS_CPP_MONITOR_ROW_STORAGE];

@@ -14249,6 +14249,17 @@ impl<'s> Executor<'s> {
                     for v in swept_misses {
                         s.violations.record(v);
                     }
+                    // #6636 -- the `min_rate` gap rule judges each publish at
+                    // the end of the dispatch that made it.
+                    if let Some(end_us) = swept_end_us {
+                        let violations = &mut s.violations;
+                        super::monitor::stamp_publishes(
+                            mon_table,
+                            &mut s.monitor_states,
+                            end_us,
+                            |v| violations.record(v),
+                        );
+                    }
                     if let (Some(end_us), Some(t0), Some(_)) = (swept_end_us, start_us, lat_clock) {
                         let elapsed_us = end_us.saturating_sub(t0).min(u32::MAX as u64) as u32;
                         attribute_latency(mon_table, true, &counts_before, elapsed_us);
@@ -14982,6 +14993,18 @@ impl<'s> Executor<'s> {
                 }
                 if let Some(elapsed_us) = elapsed_us {
                     attribute_latency(mon_table, lat_active, &counts_before, elapsed_us);
+                }
+                // #6636 -- the `min_rate` gap rule judges each publish at the
+                // end of the dispatch that made it. Only with a real clock: a
+                // build without one reads every instant as 0.
+                if let (Some(end_us), Some(_)) = (end_us, mon_clock) {
+                    let violations = &mut s.violations;
+                    super::monitor::stamp_publishes(
+                        mon_table,
+                        &mut s.monitor_states,
+                        end_us,
+                        |v| violations.record(v),
+                    );
                 }
                 // #6572 -- the deadline is judged on the job's RESPONSE (end
                 // less release), not its execution; #6328 -- and recorded in

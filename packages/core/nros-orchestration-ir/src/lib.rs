@@ -111,6 +111,9 @@ pub mod system_net;
 // RFC-0118 D4/D5/D7 (phase-529 W1) — `[board|image.flash]`, `[board|image.console]`,
 // `prepare` steps and command templates, parsed one way for both levels.
 pub mod target_exec;
+/// Target facts in a model: which target its `measured:` facts hold for
+/// (rlm register K20), and the one reader of a timer path's jitter.
+pub mod target_facts;
 // phase-601 W13 (RFC-0150 §6.3, §6.5): one delay and loss rule per transport
 // component kind, and a hop's bound as the sum of its stages (S3).
 pub mod transport_delay;

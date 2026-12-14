@@ -7,9 +7,11 @@
 //! image bakes an empty table — every path below dead-code-eliminates.
 //!
 //! Publish counting is an atomic bump on the publisher handle (no clock,
-//! no lock on the hot path); the rate check runs on spin ticks over a
-//! ~[`RATE_CHECK_INTERVAL_US`] window and pushes violations into a small
-//! ring the entry glue drains into the `nros-diagnostics` reporter.
+//! no lock on the hot path). The executor stamps a publish at the end of the
+//! dispatch that made it, judges each gap between publishes against the
+//! row's `min_rate` gap bound, judges the silence after the last one on spin
+//! ticks, and pushes violations into a small ring the entry glue drains into
+//! the `nros-diagnostics` reporter.
 //!
 //! W3b.5 adds three more rules on the same drain:
 //! - `max-age-runtime` — subscriber take-age (epoch_now - header.stamp
@@ -232,6 +234,13 @@ pub struct MonitorSpec {
     /// Declared publisher guarantee, in milli-Hz (fixed point: Hz × 1000).
     /// 0 = no rate contract on this endpoint.
     pub min_rate_hz_milli: u32,
+    /// The rate's tolerance, µs: the release jitter of the timer that
+    /// produces this endpoint, on this target. The bound is `1 / min_rate`
+    /// plus it, judged on every gap and on silence. `None` when no fact
+    /// states it: the rate is then unverified and never judged, rather than
+    /// judged with a default.
+    // rlm contract-semantics 4.3 `min_rate`, register K14 (#6636).
+    pub min_rate_tolerance_us: Option<u32>,
     /// W3b.5 — node-path budget (ms) for paths whose OUTPUT is this
     /// endpoint (`contracts.node_paths[..].max_latency_ms`). 0 = no
     /// latency contract.
@@ -436,8 +445,9 @@ pub(crate) fn stack_headroom_check_due(
     }
 }
 
-/// Rate-check window (µs). Matches play_launch's ~5 s time-based trigger
-/// so both runtimes converge on comparable cadence.
+/// The `alive` rule's window (µs, [`check_alive`]). The `min_rate` rule used
+/// it too until it became a gap bound.
+// The gap bound is #6636.
 pub const RATE_CHECK_INTERVAL_US: u64 = 5_000_000;
 
 /// Max RATE/LATENCY-monitored endpoints per executor (inline table, no_std).
@@ -1247,27 +1257,44 @@ impl<'s> ViolationChannel<'s> {
 /// Per-spec accounting state (parallel to the spec table).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct MonitorState {
-    /// Window opened (a plain bool, not a 0-sentinel on the timestamp —
-    /// `now_us == 0` is a legitimate first sample on freshly-started
-    /// monotonic clocks).
+    /// `count_seen` holds a real reading of the publish counter (a plain bool,
+    /// not a 0-sentinel: a counter legitimately reads 0).
     pub(crate) opened: bool,
-    pub(crate) window_start_us: u64,
-    pub(crate) count_at_window_start: u32,
-    /// Suppress duplicate reports: only re-report after a clean window.
+    /// The publish counter as the rate rule last accounted for it.
+    pub(crate) count_seen: u32,
+    /// A publish has been seen since the row opened; until then no gap is
+    /// judged (the bound runs from the first event).
+    pub(crate) has_publish: bool,
+    /// When the last publish was seen, on the executor's monotonic clock.
+    pub(crate) last_publish_us: u64,
+    /// The rate row is in violation: the gap now open (or the one that just
+    /// closed) passed the bound and was reported. Cleared by the next publish
+    /// that closes a gap within the bound. The hazard observer reads it.
     pub(crate) violated_last_window: bool,
     /// W3b.5 — separate dedup for the latency rule on the same spec row.
     pub(crate) latency_violated_last_window: bool,
-    /// phase-474 I8 -- the open window has been moved onto the stream's
-    /// phase (or judged as opened). See [`check_rate`].
-    pub(crate) aligned: bool,
 }
 
-/// Time from now to the earliest close of an open `min-rate-runtime`
-/// window, in microseconds (0 when one is already due), or `None` when no
-/// rate row has a window open. The rate twin of [`silence_next_due_us`]
-/// (#6586): a window is judged when it closes, and a stream that stopped
-/// wakes nothing, so the close must end the park itself. An unaligned window
-/// is judged at the same close ([`check_rate`]), so one formula covers both.
+/// The `min_rate` gap bound of `spec`, µs: `1 / min_rate` plus the producing
+/// timer's release jitter on this target. `None` when the row has no rate
+/// promise or no tolerance is stated (unverified, never judged with a
+/// default).
+// rlm contract-semantics 4.3 `min_rate`, register K14 (#6636).
+pub(crate) fn rate_gap_bound_us(spec: &MonitorSpec) -> Option<u64> {
+    if spec.min_rate_hz_milli == 0 {
+        return None;
+    }
+    let tol = spec.min_rate_tolerance_us?;
+    // 1 / (milli / 1000) s = 1e9 / milli µs.
+    Some(1_000_000_000 / u64::from(spec.min_rate_hz_milli) + u64::from(tol))
+}
+
+/// Time from now to the moment the open gap of a `min_rate` row passes its
+/// bound, in microseconds (0 when one is already past), or `None` when no row
+/// has a gap open to judge. A stream that stopped wakes nothing, so the bound
+/// must end the park itself (#6586, the twin of [`silence_next_due_us`]). A
+/// row already reported waits for the next publish, which wakes the loop by
+/// itself.
 pub(crate) fn rate_next_due_us(
     table: &[MonitorSpec],
     states: &[MonitorState],
@@ -1277,92 +1304,123 @@ pub(crate) fn rate_next_due_us(
         .iter()
         .take(MAX_MONITORS)
         .zip(states)
-        .filter(|(spec, st)| spec.min_rate_hz_milli > 0 && st.opened)
-        .map(|(_, st)| (st.window_start_us + RATE_CHECK_INTERVAL_US).saturating_sub(now_us))
+        .filter(|(_, st)| st.has_publish && !st.violated_last_window)
+        .filter_map(|(spec, st)| {
+            let bound = rate_gap_bound_us(spec)?;
+            Some((st.last_publish_us + bound).saturating_sub(now_us))
+        })
         .min()
 }
 
-/// Pure rate check over one window boundary. Returns `Some(violation)`
-/// when the window elapsed AND the measured rate is below the declared
-/// minimum (and we didn't already report last window).
+/// The verdict on one gap of `gap_us` against `spec`'s rate: measured is the
+/// rate that gap is worth, in milli-Hz, against the declared minimum.
+fn rate_violation(spec: &MonitorSpec, gap_us: u64) -> Violation {
+    Violation {
+        rule: "rate-hierarchy-runtime",
+        fqn: spec.fqn,
+        measured: (1_000_000_000 / gap_us.max(1)).min(u32::MAX as u64) as u32,
+        declared: spec.min_rate_hz_milli,
+        level: "",
+    }
+}
+
+/// Account for a publish of `spec` seen at `at_us` (counter now `count`):
+/// the gap it closes is judged against the bound, then a new gap opens.
+/// Returns the violation when that gap passed the bound and the silence rule
+/// has not already reported it.
+fn note_publish(
+    spec: &MonitorSpec,
+    state: &mut MonitorState,
+    count: u32,
+    at_us: u64,
+) -> Option<Violation> {
+    let bound = rate_gap_bound_us(spec);
+    let gap = state
+        .has_publish
+        .then(|| at_us.saturating_sub(state.last_publish_us));
+    let already = state.violated_last_window;
+    state.opened = true;
+    state.count_seen = count;
+    state.has_publish = true;
+    state.last_publish_us = at_us;
+    match (gap, bound) {
+        (Some(g), Some(b)) if g > b => {
+            state.violated_last_window = true;
+            (!already).then(|| rate_violation(spec, g))
+        }
+        _ => {
+            state.violated_last_window = false;
+            None
+        }
+    }
+}
+
+/// Stamp the publishes a dispatch made, at its end (`end_us`), on every row
+/// whose counter moved since the rate rule last accounted for it. The rule
+/// is judged per publish (K14), and the dispatch end is the closest instant
+/// the executor has to the publish: the callback published within it. A
+/// publish made outside a dispatch (another thread) is stamped by the next
+/// [`check_rate`] instead. Rows with no gap bound are left to the check.
+pub(crate) fn stamp_publishes(
+    table: &[MonitorSpec],
+    states: &mut [MonitorState],
+    end_us: u64,
+    mut report: impl FnMut(Violation),
+) {
+    for (spec, state) in table.iter().take(MAX_MONITORS).zip(states.iter_mut()) {
+        if rate_gap_bound_us(spec).is_none() {
+            continue;
+        }
+        let count = spec.cell.count.load(Ordering::Relaxed);
+        if state.opened && count == state.count_seen {
+            continue;
+        }
+        if let Some(v) = note_publish(spec, state, count, end_us) {
+            report(v);
+        }
+    }
+}
+
+/// The `min_rate` rule on one tick (rlm contract-semantics 4.3, register
+/// K14): once the first publish is seen, every gap between publishes, and the
+/// silence from the last one to now, is at most `1 / min_rate` plus the
+/// producing timer's release jitter on this target. A row with no stated
+/// jitter is unverified and never judged.
 ///
-/// Extracted from the executor so the math is unit-testable without a
-/// session: publish counting is injected via the cell, time via `now_us`.
+/// It used to count publishes over a 5 s window and fire when fewer than the
+/// mean rate needs arrived, which accepts any gap the rest of the window
+/// makes up for: a 400 ms stall between on-time 20 Hz publishes passed a
+/// 10 Hz bound.
+///
+/// A gap is reported once, either while it is still open (silence past the
+/// bound) or when the publish that closes it is seen, never both.
 pub(crate) fn check_rate(
     spec: &MonitorSpec,
     state: &mut MonitorState,
     now_us: u64,
 ) -> Option<Violation> {
-    if spec.min_rate_hz_milli == 0 {
-        return None;
-    }
+    let bound = rate_gap_bound_us(spec)?;
     let count = spec.cell.count.load(Ordering::Relaxed);
     if !state.opened {
-        // First observation: open the window, no verdict yet.
+        // First observation: take the counter as it stands. A publish before
+        // this has no instant the rule can judge from.
         state.opened = true;
-        state.aligned = false;
-        state.window_start_us = now_us;
-        state.count_at_window_start = count;
+        state.count_seen = count;
         return None;
     }
-    let window_us = now_us.saturating_sub(state.window_start_us);
-    if !state.aligned && window_us < RATE_CHECK_INTERVAL_US {
-        // phase-474 I8 -- the first window starts at the first tick that sees
-        // a new sample, not where it was opened. The tick runs before the
-        // spin's dispatch, so in steady state every boundary sits one tick
-        // after a publish and the count matches the span. The window opened
-        // at boot or by arming sits wherever that spin fell: off the
-        // stream's phase it spans N samples over N periods plus the offset,
-        // and a stream at exactly its declared rate read short (the island:
-        // 9984 of 10000 mHz, once, after arming). Re-anchoring here puts the
-        // first window on the same phase the later ones have. A stream that
-        // stays silent is not held open: once a whole window passes with no
-        // sample it is judged as opened (below), at 0.
-        if count != state.count_at_window_start {
-            state.aligned = true;
-            state.window_start_us = now_us;
-            state.count_at_window_start = count;
-        }
+    if count != state.count_seen {
+        // A publish no dispatch stamped.
+        return note_publish(spec, state, count, now_us);
+    }
+    if !state.has_publish || state.violated_last_window {
         return None;
     }
-    state.aligned = true;
-    if window_us < RATE_CHECK_INTERVAL_US {
-        return None;
-    }
-    let published = count.wrapping_sub(state.count_at_window_start) as u64;
-    // milli-Hz = published * 1e3 / window_s = published * 1e9 / window_us
-    let measured_milli_hz =
-        (published.saturating_mul(1_000_000_000) / window_us.max(1)).min(u32::MAX as u64) as u32;
-    // phase-474 I9 -- judge the count, not the floored quotient. The window
-    // closes at the first tick that finds it elapsed, so `window_us` is the
-    // declared interval plus that tick's lateness, while a stream at exactly
-    // its declared minimum has published one sample per period: 50 over
-    // 5.0005 s reads 9999 of 10000 mHz and was judged slow (the island, every
-    // window, reported once thanks to `violated_last_window`). A stream at
-    // the declared minimum delivers at least floor(min_rate * window) samples
-    // in any window, whatever its phase; fewer than that is slow.
-    let required = (spec.min_rate_hz_milli as u64).saturating_mul(window_us) / 1_000_000_000;
-
-    // Roll the window.
-    state.window_start_us = now_us;
-    state.count_at_window_start = count;
-
-    if published < required {
-        if state.violated_last_window {
-            return None; // still violated — already reported
-        }
+    let gap = now_us.saturating_sub(state.last_publish_us);
+    if gap > bound {
         state.violated_last_window = true;
-        Some(Violation {
-            rule: "rate-hierarchy-runtime",
-            fqn: spec.fqn,
-            measured: measured_milli_hz,
-            declared: spec.min_rate_hz_milli,
-            level: "",
-        })
-    } else {
-        state.violated_last_window = false;
-        None
+        return Some(rate_violation(spec, gap));
     }
+    None
 }
 
 /// Pure latency check: drains the spec cell's window-max take→publish
@@ -2331,6 +2389,7 @@ mod hazard_tests {
             topic: "/scan",
             fqn: "/sensor/scan",
             min_rate_hz_milli: 10_000,
+            min_rate_tolerance_us: None,
             max_latency_ms: 0,
             route_trigger: "",
             route_max_latency_ms: 0,
@@ -2343,6 +2402,7 @@ mod hazard_tests {
             topic: "/stop",
             fqn: "/handler/stop",
             min_rate_hz_milli: 0,
+            min_rate_tolerance_us: None,
             max_latency_ms: 0,
             route_trigger: "",
             route_max_latency_ms: 0,
@@ -2465,6 +2525,7 @@ mod hazard_tests {
             topic: "/cmd",
             fqn: "/talker/cmd",
             min_rate_hz_milli: 10000u32,
+            min_rate_tolerance_us: None,
             max_latency_ms: 20u32,
             route_trigger: "",
             route_max_latency_ms: 0u32,
@@ -2481,6 +2542,7 @@ mod hazard_tests {
             topic: "/cmd",
             fqn: "/talker/cmd",
             min_rate_hz_milli: 5000u32,
+            min_rate_tolerance_us: None,
             max_latency_ms: 20u32,
             route_trigger: "",
             route_max_latency_ms: 0u32,
@@ -2546,6 +2608,7 @@ mod hazard_tests {
                 topic: "/stop",
                 fqn: "/handler/stop",
                 min_rate_hz_milli: 0u32,
+                min_rate_tolerance_us: None,
                 max_latency_ms: 20u32,
                 route_trigger: "/scan",
                 route_max_latency_ms: 20u32,
@@ -2558,6 +2621,7 @@ mod hazard_tests {
                 topic: "/scan",
                 fqn: "/sensor/scan",
                 min_rate_hz_milli: 10000u32,
+                min_rate_tolerance_us: None,
                 max_latency_ms: 0u32,
                 route_trigger: "",
                 route_max_latency_ms: 0u32,
@@ -2639,6 +2703,7 @@ mod hazard_tests {
             topic: "/brake",
             fqn: "/handler/brake",
             min_rate_hz_milli: 0,
+            min_rate_tolerance_us: None,
             max_latency_ms: 0,
             route_trigger: "",
             route_max_latency_ms: 0,
@@ -2784,6 +2849,7 @@ mod hazard_tests {
                 topic,
                 fqn: topic,
                 min_rate_hz_milli: 0,
+                min_rate_tolerance_us: None,
                 max_latency_ms: 0,
                 route_trigger: "",
                 route_max_latency_ms: 0,
@@ -3112,6 +3178,7 @@ mod tests {
             topic: "/chatter",
             fqn: "/demo/talker/chatter",
             min_rate_hz_milli: min_milli,
+            min_rate_tolerance_us: None,
             max_latency_ms: 0,
             route_trigger: "",
             route_max_latency_ms: 0,
@@ -3122,149 +3189,198 @@ mod tests {
         }
     }
 
-    #[test]
-    fn slow_publisher_fires_once_until_recovery() {
-        CELL.count.store(0, Ordering::Relaxed);
-        let s = spec(100_000); // 100 Hz declared
-        let mut st = MonitorState::default();
+    /// A 10 Hz row with a 5 ms jitter fact: the bound is 105 ms.
+    fn gap_spec(cell: &'static PubMonitorCell, tol_us: Option<u32>) -> MonitorSpec {
+        MonitorSpec {
+            min_rate_tolerance_us: tol_us,
+            cell,
+            ..spec(10_000)
+        }
+    }
 
-        // t=0: opens window.
+    /// Publish once at `at_us` (the dispatch end that made it) and return what
+    /// the gap rule reported.
+    fn publish(s: &MonitorSpec, st: &mut MonitorState, at_us: u64) -> Option<Violation> {
+        s.cell.count.fetch_add(1, Ordering::Relaxed);
+        let mut got = None;
+        stamp_publishes(
+            core::slice::from_ref(s),
+            core::slice::from_mut(st),
+            at_us,
+            |v| got = Some(v),
+        );
+        got
+    }
+
+    /// K14 (#6636): `min_rate` is a gap bound, 1 / min_rate plus the
+    /// producing timer's jitter, judged on every gap. A 400 ms stall between
+    /// on-time 20 Hz publishes is a violation, although the mean rate over
+    /// any 5 s window holds. Reported once, when the closing publish is seen;
+    /// the next on-time gap recovers.
+    #[test]
+    fn a_gap_past_the_bound_fires_once_and_recovers() {
+        static C: PubMonitorCell = PubMonitorCell::new();
+        let s = gap_spec(&C, Some(5_000));
+        assert_eq!(rate_gap_bound_us(&s), Some(105_000));
+        let mut st = MonitorState::default();
         assert!(check_rate(&s, &mut st, 0).is_none());
-        // 5 publishes in 5 s = 1 Hz — violation.
-        CELL.count.store(5, Ordering::Relaxed);
-        let v = check_rate(&s, &mut st, RATE_CHECK_INTERVAL_US).expect("fires");
+        for t in (0..=2_450_000u64).step_by(50_000) {
+            assert!(publish(&s, &mut st, t).is_none(), "on time at {t}");
+        }
+        let v = publish(&s, &mut st, 2_850_000).expect("the 400 ms gap fires");
         assert_eq!(v.rule, "rate-hierarchy-runtime");
-        assert_eq!(v.fqn, "/demo/talker/chatter");
-        assert_eq!(v.measured, 1_000);
-        assert_eq!(v.declared, 100_000);
-        // Still slow next window — suppressed (no re-report spam).
-        CELL.count.store(10, Ordering::Relaxed);
-        assert!(check_rate(&s, &mut st, 2 * RATE_CHECK_INTERVAL_US).is_none());
-        // Recovers (500 publishes in 5 s = 100 Hz) — clean window resets.
-        CELL.count.store(510, Ordering::Relaxed);
-        assert!(check_rate(&s, &mut st, 3 * RATE_CHECK_INTERVAL_US).is_none());
-        // Degrades again — fires again.
-        CELL.count.store(511, Ordering::Relaxed);
-        assert!(check_rate(&s, &mut st, 4 * RATE_CHECK_INTERVAL_US).is_some());
+        assert_eq!(
+            (v.measured, v.declared),
+            (2_500, 10_000),
+            "400 ms is 2.5 Hz"
+        );
+        assert!(st.violated_last_window, "the hazard observer sees it");
+        assert!(publish(&s, &mut st, 2_900_000).is_none());
+        assert!(!st.violated_last_window, "an on-time gap recovers");
+        // Exactly at the bound holds; one microsecond past it does not.
+        assert!(publish(&s, &mut st, 3_005_000).is_none());
+        assert!(publish(&s, &mut st, 3_110_001).is_some());
     }
 
-    /// phase-474 I8 -- the island's first window after arming read 10 Hz
-    /// publishers at 9984 mHz and never again. The monitor tick runs at the
-    /// top of a spin, before that spin's dispatch publishes, so in steady
-    /// state every window boundary sits one spin after a publish and the
-    /// count matches the span. The window arming opens sits wherever the
-    /// arming spin fell: off the publisher's phase, it spans 50 publishes
-    /// over 5007 ms and reads short. A stream at exactly its declared rate,
-    /// armed mid-period, must not be judged slow.
+    /// K14: the silence after the last publish is judged on the tick, before
+    /// any closing publish, and the gap is reported once: not again by the
+    /// publish that finally closes it.
     #[test]
-    fn a_stream_at_its_rate_armed_mid_period_is_not_judged_slow() {
-        static C8: PubMonitorCell = PubMonitorCell::new();
-        let s = MonitorSpec {
-            topic: "/i8",
-            fqn: "/n/i8",
-            min_rate_hz_milli: 10_000, // 10 Hz declared
-            max_latency_ms: 0,
-            route_trigger: "",
-            route_max_latency_ms: 0,
-            route_deadline_ms: 0,
-            reaction_id: 0,
-            mechanism: 0,
-            cell: &C8,
-        };
-        // Published at 0, 100 ms, ..., 50 s: 501 samples before arming.
-        C8.count.store(501, Ordering::Relaxed);
+    fn silence_past_the_bound_fires_once_while_open() {
+        static C: PubMonitorCell = PubMonitorCell::new();
+        let s = gap_spec(&C, Some(5_000));
         let mut st = MonitorState::default();
-        // Arming spin, off the 10 ms grid (a wake for another entry).
-        assert!(check_rate(&s, &mut st, 50_003_000).is_none());
-        let mut t = 50_010_000u64;
-        while t <= 80_000_000 {
-            // The tick, then the spin's dispatch: the 10 Hz timer publishes.
-            let v = check_rate(&s, &mut st, t);
-            assert!(v.is_none(), "judged slow at {t} us: {v:?}");
-            if t.is_multiple_of(100_000) {
-                C8.count.fetch_add(1, Ordering::Relaxed);
-            }
-            t += 10_000;
-        }
-        // And a stream that IS slow is still judged in the first window:
-        // half its rate from arming on.
-        static C9: PubMonitorCell = PubMonitorCell::new();
-        let slow = MonitorSpec { cell: &C9, ..s };
-        let mut st = MonitorState::default();
-        assert!(check_rate(&slow, &mut st, 50_003_000).is_none());
-        let mut t = 50_010_000u64;
-        let mut fired = None;
-        while t <= 60_000_000 && fired.is_none() {
-            fired = check_rate(&slow, &mut st, t).map(|v| (t, v.measured));
-            if t.is_multiple_of(200_000) {
-                C9.count.fetch_add(1, Ordering::Relaxed);
-            }
-            t += 10_000;
-        }
-        let (at, measured) = fired.expect("a 5 Hz stream against 10 Hz is judged");
-        assert!(measured <= 5_100, "{measured}");
-        // Judged one window after its first sample: at most one of its
-        // periods (200 ms) plus a tick later than the window arming opened.
-        assert!(at <= 50_003_000 + RATE_CHECK_INTERVAL_US + 210_000, "{at}");
-        // A stream silent from arming on is judged at the first window's end,
-        // not held open waiting for a sample that never comes.
-        static C10: PubMonitorCell = PubMonitorCell::new();
-        let dead = MonitorSpec { cell: &C10, ..s };
-        let mut st = MonitorState::default();
-        assert!(check_rate(&dead, &mut st, 50_003_000).is_none());
-        let v = check_rate(&dead, &mut st, 50_003_000 + RATE_CHECK_INTERVAL_US)
-            .expect("silent stream judged");
-        assert_eq!(v.measured, 0);
+        assert!(check_rate(&s, &mut st, 0).is_none());
+        assert!(publish(&s, &mut st, 1_000_000).is_none());
+        assert!(check_rate(&s, &mut st, 1_105_000).is_none(), "at the bound");
+        let v = check_rate(&s, &mut st, 1_105_001).expect("silence past the bound fires");
+        assert_eq!(v.declared, 10_000);
+        assert!(
+            check_rate(&s, &mut st, 5_000_000).is_none(),
+            "reported once"
+        );
+        assert!(
+            publish(&s, &mut st, 6_000_000).is_none(),
+            "not again on close"
+        );
+        assert!(publish(&s, &mut st, 6_100_000).is_none());
     }
 
-    /// phase-474 I9 -- the island's 10 Hz publishers read 9999 of 10000 mHz
-    /// in every window once I8 aligned the first one: the spin that closes a
-    /// window runs some hundreds of microseconds after the interval, so the
-    /// quotient floors under the declared rate while the count is exact. The
-    /// count judges; a stream at its declared rate checked late is not slow,
-    /// a stream at half its rate still is.
+    /// K14: the bound runs from the first publish. Before it, nothing is
+    /// judged, however long; a publish no dispatch stamped (another thread)
+    /// is stamped by the next check instead.
     #[test]
-    fn a_stream_at_its_rate_checked_late_is_not_judged_slow() {
-        static C11: PubMonitorCell = PubMonitorCell::new();
-        let s = MonitorSpec {
-            topic: "/i9",
-            fqn: "/n/i9",
-            min_rate_hz_milli: 10_000,
-            max_latency_ms: 0,
-            route_trigger: "",
-            route_max_latency_ms: 0,
-            route_deadline_ms: 0,
-            reaction_id: 0,
-            mechanism: 0,
-            cell: &C11,
-        };
+    fn the_bound_runs_from_the_first_publish() {
+        static C: PubMonitorCell = PubMonitorCell::new();
+        let s = gap_spec(&C, Some(0));
         let mut st = MonitorState::default();
-        // Publishes at 0, 100 ms, ...; the monitor tick runs 700 us after
-        // each publish, so every window spans the interval plus 700 us.
-        let mut t = 0u64;
-        while t <= 60_000_000 {
-            if t.is_multiple_of(100_000) {
-                C11.count.fetch_add(1, Ordering::Relaxed);
+        assert!(check_rate(&s, &mut st, 0).is_none());
+        assert!(
+            check_rate(&s, &mut st, 60_000_000).is_none(),
+            "no first event yet"
+        );
+        assert_eq!(
+            rate_next_due_us(core::slice::from_ref(&s), core::slice::from_ref(&st), 0),
+            None
+        );
+        C.count.fetch_add(1, Ordering::Relaxed);
+        assert!(
+            check_rate(&s, &mut st, 61_000_000).is_none(),
+            "stamped on the tick"
+        );
+        assert_eq!(
+            rate_next_due_us(
+                core::slice::from_ref(&s),
+                core::slice::from_ref(&st),
+                61_040_000
+            ),
+            Some(60_000),
+            "the park ends where the gap passes the 100 ms bound"
+        );
+        assert!(check_rate(&s, &mut st, 61_100_001).is_some());
+    }
+
+    /// K14 (#6636): rlm's run-time conformance cases for `pub.min_rate`
+    /// (`conformance/k9-*`) run through this monitor, which must give the
+    /// verdict rlm's definition gives on each trace. A case's publishes are
+    /// stamped as dispatch ends, and the silence to the trace's end is judged
+    /// on a tick there. `Unverified` is a row with no gap bound: the monitor
+    /// never judges it.
+    #[test]
+    fn rlm_min_rate_trace_cases_give_rlms_verdicts() {
+        use ros_launch_manifest_check::conformance::{TraceCheck, Verdict, trace_cases};
+        let mut ran = 0;
+        for case in trace_cases().expect("rlm's conformance suite loads") {
+            let TraceCheck::MinRate {
+                min_rate_hz,
+                tolerance_ms,
+                publish_at_ms,
+                end_ms,
+                ..
+            } = &case.check
+            else {
+                continue;
+            };
+            // A leaked cell per case: a spec holds a `'static` one.
+            let cell: &'static PubMonitorCell =
+                std::boxed::Box::leak(std::boxed::Box::new(PubMonitorCell::new()));
+            let s = MonitorSpec {
+                min_rate_hz_milli: (min_rate_hz * 1000.0).round() as u32,
+                min_rate_tolerance_us: tolerance_ms.map(|ms| (ms * 1000.0).round() as u32),
+                cell,
+                ..spec(0)
+            };
+            let mut st = MonitorState::default();
+            let mut fired = false;
+            assert!(check_rate(&s, &mut st, 0).is_none());
+            for at in publish_at_ms {
+                fired |= publish(&s, &mut st, at * 1000).is_some();
             }
-            let v = check_rate(&s, &mut st, t + 700);
-            assert!(v.is_none(), "judged slow at {t} us: {v:?}");
-            t += 10_000;
+            fired |= check_rate(&s, &mut st, end_ms * 1000).is_some();
+            let got = if rate_gap_bound_us(&s).is_none() {
+                Verdict::Unverified
+            } else if fired {
+                Verdict::Violated
+            } else {
+                Verdict::Holds
+            };
+            assert_eq!(
+                got,
+                case.verdict,
+                "{} ({})",
+                case.dir.display(),
+                case.register
+            );
+            ran += 1;
         }
-        // Half the rate, checked the same way: judged, measured about 5 Hz.
-        static C12: PubMonitorCell = PubMonitorCell::new();
-        let slow = MonitorSpec { cell: &C12, ..s };
+        assert!(ran >= 5, "the k9-* min_rate cases ran: {ran}");
+    }
+
+    /// K14: with no jitter fact for the producing timer the bound is
+    /// unverified (rlm 2.3 rule 3): never judged, never a violation, and
+    /// never a wake.
+    #[test]
+    fn an_unverified_rate_is_never_judged() {
+        static C: PubMonitorCell = PubMonitorCell::new();
+        let s = gap_spec(&C, None);
+        assert_eq!(rate_gap_bound_us(&s), None);
         let mut st = MonitorState::default();
-        let mut t = 0u64;
-        let mut fired = None;
-        while t <= 20_000_000 && fired.is_none() {
-            if t.is_multiple_of(200_000) {
-                C12.count.fetch_add(1, Ordering::Relaxed);
-            }
-            fired = check_rate(&slow, &mut st, t + 700).map(|v| v.measured);
-            t += 10_000;
-        }
-        let measured = fired.expect("a 5 Hz stream against 10 Hz is judged");
-        assert!((4_900..=5_100).contains(&measured), "{measured}");
+        assert!(check_rate(&s, &mut st, 0).is_none());
+        assert!(publish(&s, &mut st, 0).is_none());
+        assert!(publish(&s, &mut st, 10_000_000).is_none());
+        assert!(check_rate(&s, &mut st, 100_000_000).is_none());
+        assert_eq!(
+            rate_next_due_us(core::slice::from_ref(&s), core::slice::from_ref(&st), 0),
+            None
+        );
+        // No rate promise at all: no bound either.
+        assert_eq!(
+            rate_gap_bound_us(&MonitorSpec {
+                min_rate_tolerance_us: Some(0),
+                ..spec(0)
+            }),
+            None
+        );
     }
 
     #[test]
@@ -3274,6 +3390,7 @@ mod tests {
             topic: "/t",
             fqn: "/n/t",
             min_rate_hz_milli: 500, // 0.5 Hz
+            min_rate_tolerance_us: None,
             max_latency_ms: 0,
             route_trigger: "",
             route_max_latency_ms: 0,
@@ -3292,6 +3409,7 @@ mod tests {
             topic: "/t",
             fqn: "/n/t",
             min_rate_hz_milli: 0,
+            min_rate_tolerance_us: None,
             max_latency_ms: 0,
             route_trigger: "",
             route_max_latency_ms: 0,
@@ -3467,6 +3585,7 @@ mod tests {
             topic: "/cmd",
             fqn: "/ctrl/control/cmd",
             min_rate_hz_milli: 0,
+            min_rate_tolerance_us: None,
             max_latency_ms: 10,
             route_trigger: "",
             route_max_latency_ms: 0,
@@ -4179,6 +4298,7 @@ mod route_tests {
             topic: "/out",
             fqn: "/n/out",
             min_rate_hz_milli: 0,
+            min_rate_tolerance_us: None,
             max_latency_ms: 0,
             route_trigger: "/in",
             route_max_latency_ms: 149,
@@ -4191,6 +4311,7 @@ mod route_tests {
             topic: "/other",
             fqn: "/n/other",
             min_rate_hz_milli: 0,
+            min_rate_tolerance_us: None,
             max_latency_ms: 0,
             route_trigger: "",
             route_max_latency_ms: 0,
@@ -4317,6 +4438,7 @@ mod route_tests {
             topic: "/plain",
             fqn: "/n/plain",
             min_rate_hz_milli: 0,
+            min_rate_tolerance_us: None,
             max_latency_ms: 0,
             route_trigger: "/in",
             route_max_latency_ms: 149,
@@ -4330,6 +4452,7 @@ mod route_tests {
             topic: "/out",
             fqn: "/n/out",
             min_rate_hz_milli: 0,
+            min_rate_tolerance_us: None,
             max_latency_ms: 0,
             route_trigger: "/in",
             route_max_latency_ms: 149,
@@ -4415,6 +4538,7 @@ mod route_tests {
         topic: "/out",
         fqn: "/n/late",
         min_rate_hz_milli: 0,
+        min_rate_tolerance_us: None,
         max_latency_ms: 0,
         route_trigger: "/in",
         route_max_latency_ms: 149,

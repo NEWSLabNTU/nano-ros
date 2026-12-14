@@ -7421,6 +7421,7 @@ mod contract_monitor_tests {
             topic: topic.into(),
             fqn: fqn.into(),
             min_rate_hz_milli: 5_000,
+            min_rate_tolerance_us: None,
             max_latency_ms: 0,
             route_trigger: String::new(),
             route_max_latency_ms: 0,

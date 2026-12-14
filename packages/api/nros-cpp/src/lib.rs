@@ -5980,6 +5980,13 @@ pub struct nros_cpp_monitor_row_t {
     /// `NROS_CPP_MECHANISM_EXECUTOR` (0) or
     /// `NROS_CPP_MECHANISM_TIMER` (1).
     pub mechanism: u8,
+    /// Non-zero when `min_rate_tolerance_us` states the producing timer's
+    /// release jitter. A row baked before these two fields existed
+    /// initialises it to 0: its rate is then unverified and never judged.
+    pub min_rate_tolerance_stated: u8,
+    /// The `min_rate` tolerance, µs: the gap bound is `1 / min_rate` plus it,
+    /// judged on every gap between publishes and on silence.
+    pub min_rate_tolerance_us: u32,
 }
 
 /// One contracted subscriber age row (`sub_endpoints.max_age_ms`), the C
@@ -6015,22 +6022,26 @@ pub struct nros_cpp_age_row_t {
 /// 64-bit host, where the route's trigger topic made the spec three fat
 /// pointers. The supervised deadline, reaction id and
 /// mechanism (7 B and padding) were added since: the row needs 68 on a 32-bit target, so 72
-/// (8-aligned). Not exported by cbindgen (it cannot spell the `if`): the header
-/// states the same expression with `sizeof(void *)`, see `cbindgen.toml`.
+/// (8-aligned). The `min_rate` tolerance (8 B) makes it 76 there, so
+/// 80; the host's 128 still holds it. Not exported by cbindgen (it cannot
+/// spell the `if`): the header states the same expression with
+/// `sizeof(void *)`, see `cbindgen.toml`.
+// The `min_rate` tolerance is #6636.
 #[cfg(feature = "rmw-cffi")]
 pub const NROS_CPP_MONITOR_ROW_STORAGE: usize = if core::mem::size_of::<usize>() == 8 {
     128
 } else {
-    72
+    80
 };
 
 /// Bytes of caller storage ONE age row needs (`SubMonitorCell` +
 /// `AgeMonitorSpec`); same rule as [`NROS_CPP_MONITOR_ROW_STORAGE`].
 ///
-/// 72 on a 64-bit host, where the spec's `detector` flag (#6636) made it
-/// 56 beside a 16-byte cell; still 64 on a 32-bit target (16 + 32). Not
-/// exported by cbindgen (it cannot spell the `if`): the header states the
-/// same expression with `sizeof(void *)`, see `cbindgen.toml`.
+/// 72 on a 64-bit host, where the spec's `detector` flag made it 56 beside
+/// a 16-byte cell; still 64 on a 32-bit target (16 + 32). Not exported by
+/// cbindgen (it cannot spell the `if`): the header states the same
+/// expression with `sizeof(void *)`, see `cbindgen.toml`.
+// The `detector` flag is #6636.
 #[cfg(feature = "rmw-cffi")]
 pub const NROS_CPP_AGE_ROW_STORAGE: usize = if core::mem::size_of::<usize>() == 8 {
     72
@@ -6216,6 +6227,8 @@ unsafe fn install_monitor_tables(
                         topic,
                         fqn,
                         min_rate_hz_milli: row.min_rate_hz_milli,
+                        min_rate_tolerance_us: (row.min_rate_tolerance_stated != 0)
+                            .then_some(row.min_rate_tolerance_us),
                         max_latency_ms: row.max_latency_ms,
                         route_trigger,
                         route_max_latency_ms: row.route_max_latency_ms,
@@ -6760,16 +6773,20 @@ pub const NROS_CPP_MODE_TABLE_STORAGE: usize = if core::mem::size_of::<usize>() 
 #[cfg(feature = "rmw-cffi")]
 pub const NROS_CPP_MODE_DEADLINE_STORAGE: usize = 8;
 /// Bytes of caller storage one mode's rate/latency row needs (`MonitorSpec`).
+/// 88 on a 64-bit host and 56 on a 32-bit target since the spec's
+/// `min_rate_tolerance_us`.
+// #6636.
 #[cfg(feature = "rmw-cffi")]
 pub const NROS_CPP_MODE_ROW_STORAGE: usize = if core::mem::size_of::<usize>() == 8 {
-    80
+    88
 } else {
-    48
+    56
 };
 /// Bytes of caller storage one mode's age row needs (`AgeMonitorSpec`).
 /// 32 on a 32-bit target, where the spec's `deadline_ms`
 /// made it 28 (two fat pointers, two `u32`, the cell reference) and its
-/// `detector` flag 29; 56 on a 64-bit host since that flag (#6636).
+/// `detector` flag 29; 56 on a 64-bit host since that flag.
+// #6636.
 #[cfg(feature = "rmw-cffi")]
 pub const NROS_CPP_MODE_AGE_STORAGE: usize = if core::mem::size_of::<usize>() == 8 {
     56
@@ -6969,6 +6986,8 @@ unsafe fn carve_mode_tables(
             let rows = unsafe { core::slice::from_raw_parts(m.rows, m.n_rows) };
             for (i, (b, r)) in base_rows.iter().zip(rows).enumerate() {
                 let spec = MonitorSpec {
+                    // The tolerance is the producing timer's jitter, which
+                    // no mode changes: it comes from the base row.
                     min_rate_hz_milli: r.min_rate_hz_milli,
                     max_latency_ms: r.max_latency_ms,
                     route_max_latency_ms: r.route_max_latency_ms,
@@ -11961,6 +11980,7 @@ mod mode_alias_tests {
             topic: "/mode/status",
             fqn: "/mode/handler/status",
             min_rate_hz_milli: 9000,
+            min_rate_tolerance_us: None,
             max_latency_ms,
             route_trigger: "",
             route_max_latency_ms: 0,

@@ -720,6 +720,7 @@ fn c_monitor_fixture_rows() -> (Vec<MonitorRow>, Vec<AgeRow>) {
             topic: "/chatter".into(),
             fqn: "/talker/chatter".into(),
             min_rate_hz_milli: 10_000,
+            min_rate_tolerance_us: None,
             max_latency_ms: 30,
             // phase10-B3 -- a route row: the trigger topic and its budget.
             route_trigger: "/trigger".into(),
@@ -760,8 +761,8 @@ fn typed_emit_bakes_monitor_table_before_nodes() {
             r.topic, r.fqn, r.min_rate_hz_milli, r.max_latency_ms, trigger, r.route_max_latency_ms
         );
         let rust_row = format!(
-            "topic: {:?}, fqn: {:?}, min_rate_hz_milli: {}u32, max_latency_ms: {}u32, \
-             route_trigger: {:?}, route_max_latency_ms: {}u32",
+            "topic: {:?}, fqn: {:?}, min_rate_hz_milli: {}u32, min_rate_tolerance_us: None, \
+             max_latency_ms: {}u32, route_trigger: {:?}, route_max_latency_ms: {}u32",
             r.topic,
             r.fqn,
             r.min_rate_hz_milli,
