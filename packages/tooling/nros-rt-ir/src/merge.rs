@@ -238,9 +238,14 @@ pub enum Released {
     /// model, whatever the merge (M6), so a sum is charged at the sum of its
     /// inputs rather than at a single period.
     Model {
-        /// When the callback is released.
+        /// When the callback is released: its execution time is charged at
+        /// this model.
         release: EventModel,
-        /// The inputs whose arrivals load the callback's core.
+        /// The inputs whose arrivals load the callback's core: each arrival
+        /// is charged the receive cost of taking the message (the
+        /// synchroniser's, under a `sync:`), not the callback's execution
+        /// time, which is charged once per release. Under a sum every
+        /// arrival is a release, so the two charges are the same events.
         load: Vec<EventModel>,
     },
     /// The merge gives no release model: each fact would give one.
