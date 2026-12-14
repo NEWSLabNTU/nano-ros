@@ -110,14 +110,26 @@ def read_junit(root: Path) -> dict[tuple[str, str, str], str]:
     lane skips of the `rtos_e2e` Nuttx cases erased NuttxArm's passes every
     night, and the board read "no verdict".
     A `junit-real.xml` (lane skips rewritten as skips) wins over its sibling
-    `junit.xml`; a failure whose message is a lane skip is a skip."""
-    files = sorted(root.rglob("junit*.xml"))  # walk-ok: one run's downloaded artifacts
-    real_dirs = {f.parent for f in files if f.name == "junit-real.xml"}
+    `junit.xml`; a failure whose message is a lane skip is a skip.
+
+    GitHub #6632 -- EVERY junit, whatever its file name: the live-peer lanes
+    write one per test binary (`qos_event_interop.xml`), and a `junit*.xml`
+    glob read none of them, so every live-peer cell said "unknown". A file
+    counts as junit by its ROOT element, not its name."""
+    files = []
+    for f in sorted(root.rglob("*.xml")):  # walk-ok: one run's downloaded artifacts
+        try:
+            tree = ET.parse(f)
+        except ET.ParseError:
+            continue
+        if tree.getroot().tag in ("testsuites", "testsuite"):
+            files.append((f, tree))
+    real_dirs = {f.parent for f, _ in files if f.name == "junit-real.xml"}
     out = {}
-    for f in files:
+    for f, tree in files:
         if f.name == "junit.xml" and f.parent in real_dirs:
             continue
-        for case in ET.parse(f).getroot().iter("testcase"):
+        for case in tree.getroot().iter("testcase"):
             binary = (case.get("classname") or "").split("::")[-1]
             name = case.get("name") or ""
             fail = case.find("failure")
@@ -399,6 +411,19 @@ def self_test() -> int:
               j == {("a", "emulator", "ok"): "passed", ("a", "emulator", "bad"): "failed",
                     ("a", "emulator", "lane"): "skipped", ("a", "emulator", "bare"): "skipped",
                     ("a", "emulator", "quarantined"): "failed"})
+        # GitHub #6632 -- a junit named after its binary (live-peer's shape)
+        # is read; an XML file that is not junit is not.
+        (p / "b").mkdir()
+        (p / "b" / "qos_event_interop.xml").write_text(
+            '<testsuites><testsuite name="nros-tests::qos_event_interop">'
+            '<testcase classname="nros-tests::qos_event_interop" name="live"/>'
+            '</testsuite></testsuites>')
+        (p / "b" / "not-junit.xml").write_text('<config><testcase name="x"/></config>')
+        j = read_junit(p)
+        check("junit: a binary-named junit file is read, a non-junit XML is not "
+              "(GitHub #6632)",
+              j.get(("b", "qos_event_interop", "live")) == "passed"
+              and not any(k[0] == "b" and k[2] == "x" for k in j))
         (p / "a" / "1.jsonl").write_text('{"test": "ok"}\n\n{"test": "bad"}\n')
         check("ledgers: one record per line", len(read_ledgers(p)) == 2)
 
