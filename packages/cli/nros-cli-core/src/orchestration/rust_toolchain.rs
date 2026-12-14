@@ -293,7 +293,11 @@ fn offline_hint_for(output: &str, nros_offline: bool) -> Option<&'static str> {
     if nros_offline || !MARKS.iter().any(|m| output.contains(m)) {
         return None;
     }
-    Some("no network: set NROS_OFFLINE=1 to build from the carried stores")
+    Some(
+        "no network: this build fetches crates from crates.io. Run it once with \
+         network access, or provide the crates (vendored, or a registry mirror); \
+         NROS_OFFLINE=1 builds only from the crates the carried stores already hold",
+    )
 }
 
 fn cargo_bin_to_prepend_with(
@@ -583,6 +587,8 @@ mod tests {
                      (Could not resolve host: index.crates.io)";
         let hint = offline_hint_for(cargo, false).expect("a DNS failure gets the hint");
         assert!(hint.contains("NROS_OFFLINE=1"), "{hint}");
+        assert!(hint.contains("network access"), "{hint}");
+        assert!(hint.contains("vendored"), "{hint}");
         assert_eq!(offline_hint_for(cargo, true), None);
         assert_eq!(
             offline_hint_for("error[E0432]: unresolved import", false),
