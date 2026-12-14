@@ -123,14 +123,20 @@ pub struct LinkFlow {
     pub jitter_us: u64,
 }
 
+/// A message's wire bound, or why the sizing descriptor states none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MessageSize {
+    Known { bytes: u64 },
+    Unstated { reason: String },
+}
+
 /// The message a hop carries and how its publisher releases it, before the
 /// response-time analysis.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HopMessage {
-    /// The message's wire bound, bytes; `None` when the sizing descriptor
-    /// states none, with its reason.
-    pub bytes: Option<u64>,
-    pub bytes_unstated: Option<String>,
+    /// The message's wire bound.
+    pub size: MessageSize,
     /// The publishing callback's period and release jitter; `None` when it
     /// has no period (an event-driven publisher whose rate nobody states).
     pub period_us: Option<u64>,
@@ -180,20 +186,36 @@ pub struct ResolvedHop {
     pub delay: HopDelay,
 }
 
-/// A callback's response-time bound from the verdicts, if it has one.
-fn response_us(verdicts: &[CoreVerdicts], callback: &str) -> Result<u64, String> {
+/// Why a response time is not a bound.
+enum NoBound {
+    /// The analysis gives it no verdict: a fact nobody stated.
+    Gap(String),
+    /// Its verdict is a miss or unanalysable: the hop has no bound (RFC-0151
+    /// D7 step 4, as the fixed point reads a missing producer), never a gap
+    /// that reads as bounded once stated.
+    Unbounded(String),
+}
+
+/// A callback's response-time bound from the verdicts: only a met one is a
+/// bound (a weakly-hard met one included).
+fn response_us(verdicts: &[CoreVerdicts], callback: &str) -> Result<u64, NoBound> {
     let v = verdicts
         .iter()
         .flat_map(|c| &c.verdicts)
         .find(|v| v.callback == callback)
-        .ok_or_else(|| format!("the response-time analysis gives `{callback}` no verdict"))?;
+        .ok_or_else(|| {
+            NoBound::Gap(format!(
+                "the response-time analysis gives `{callback}` no verdict"
+            ))
+        })?;
     match &v.outcome {
         Outcome::Meets { r_us } | Outcome::MeetsWeaklyHard { r_us, .. } => Ok(*r_us),
-        Outcome::Misses { r_us: Some(r), .. } => Ok(*r),
-        Outcome::Misses { r_us: None, why } => Err(format!("`{callback}` has no bound: {why}")),
-        Outcome::Unanalysable { reason } => {
-            Err(format!("`{callback}`'s verdict is unanalysable: {reason}"))
-        }
+        Outcome::Misses { why, .. } => Err(NoBound::Unbounded(format!(
+            "`{callback}` misses its deadline: {why}"
+        ))),
+        Outcome::Unanalysable { reason } => Err(NoBound::Unbounded(format!(
+            "`{callback}`'s verdict is unanalysable: {reason}"
+        ))),
     }
 }
 
@@ -218,17 +240,14 @@ pub fn resolve_hops(hops: &[GuardHop], verdicts: &[CoreVerdicts]) -> Vec<Resolve
 
 fn resolve(h: &GuardHop, verdicts: &[CoreVerdicts]) -> HopDelay {
     let mut missing = Vec::new();
+    let mut unbounded = Vec::new();
     if h.stages.is_empty() {
         missing.push("no transmit, link or receive component is stated for this hop".to_string());
     }
-    let bytes = match (h.message.bytes, &h.message.bytes_unstated) {
-        (Some(b), _) => Some(b),
-        (None, why) => {
-            missing.push(format!(
-                "message-size: {}",
-                why.as_deref()
-                    .unwrap_or("the sizing descriptor states no wire bound")
-            ));
+    let bytes = match &h.message.size {
+        MessageSize::Known { bytes } => Some(*bytes),
+        MessageSize::Unstated { reason } => {
+            missing.push(format!("message-size: {reason}"));
             None
         }
     };
@@ -243,8 +262,12 @@ fn resolve(h: &GuardHop, verdicts: &[CoreVerdicts]) -> HopDelay {
         None => Some(h.message.jitter_us),
         Some(cb) => match response_us(verdicts, cb) {
             Ok(r) => Some(h.message.jitter_us + r),
-            Err(why) => {
+            Err(NoBound::Gap(why)) => {
                 missing.push(format!("the publisher's output jitter: {why}"));
+                None
+            }
+            Err(NoBound::Unbounded(why)) => {
+                unbounded.push(format!("the publisher's output jitter: {why}"));
                 None
             }
         },
@@ -264,7 +287,8 @@ fn resolve(h: &GuardHop, verdicts: &[CoreVerdicts]) -> HopDelay {
                     r_us: Some(r),
                     rmin_us: *rmin_us,
                 }),
-                Err(why) => missing.push(format!("server task: {why}")),
+                Err(NoBound::Gap(why)) => missing.push(format!("server task: {why}")),
+                Err(NoBound::Unbounded(why)) => unbounded.push(format!("server task: {why}")),
             },
             HopStage::Queue { depth, on_full } => stages.push(Stage::Queue {
                 on_full: (*on_full).into(),
@@ -310,6 +334,17 @@ fn resolve(h: &GuardHop, verdicts: &[CoreVerdicts]) -> HopDelay {
                 max_us: *max_us,
             }),
         }
+    }
+    if !unbounded.is_empty() {
+        return HopDelay::Unbounded {
+            why: format!(
+                "the hop of `{}` from `{}` to `{}`: {}",
+                h.topic,
+                h.publisher,
+                h.subscriber,
+                unbounded.join("; ")
+            ),
+        };
     }
     let (Some(bytes), Some(period_us), Some(jitter_us), true) =
         (bytes, period, jitter, missing.is_empty())
@@ -408,14 +443,7 @@ pub struct TransportFacts {
     /// Each topic's wire bound from the sizing descriptor; a topic it does
     /// not size is absent.
     #[serde(default)]
-    pub message_bytes: BTreeMap<String, MessageBytes>,
-}
-
-/// A topic's wire bound, or why the sizing descriptor states none.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MessageBytes {
-    pub bytes: Option<u64>,
-    pub unstated: Option<String>,
+    pub message_bytes: BTreeMap<String, MessageSize>,
 }
 
 /// The publisher node a guard hop names for a topic no node of this image
@@ -505,14 +533,13 @@ pub fn lower(
             }
         }
     };
-    let size = |topic: &str| match transport.and_then(|t| t.message_bytes.get(topic)) {
-        Some(m) => (m.bytes, m.unstated.clone()),
-        None => (
-            None,
-            Some(format!(
-                "the sizing descriptor states no wire bound for `{topic}`"
-            )),
-        ),
+    let size = |topic: &str| {
+        transport
+            .and_then(|t| t.message_bytes.get(topic))
+            .cloned()
+            .unwrap_or_else(|| MessageSize::Unstated {
+                reason: format!("the sizing descriptor states no wire bound for `{topic}`"),
+            })
     };
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
@@ -520,7 +547,7 @@ pub fn lower(
         if d.rule == "min-rate-runtime" || !seen.insert((d.topic.clone(), d.endpoint.clone())) {
             continue;
         }
-        let (bytes, bytes_unstated) = size(&d.topic);
+        let msg_size = size(&d.topic);
         let reliable = false; // TODO(#6597 part 2): the endpoint's QoS reliability.
         let publishers = model
             .structure
@@ -540,8 +567,7 @@ pub fn lower(
             let message = |callback: Option<&str>| {
                 let rec = callback.and_then(|c| records.iter().find(|r| r.callback == c));
                 HopMessage {
-                    bytes,
-                    bytes_unstated: bytes_unstated.clone(),
+                    size: msg_size.clone(),
                     period_us: rec.and_then(|r| r.period_us),
                     jitter_us: rec.and_then(|r| r.jitter_us).unwrap_or(0),
                     callback: callback.map(str::to_string),
@@ -574,8 +600,7 @@ pub fn lower(
                 publisher: OUTSIDE.to_string(),
                 subscriber: d.endpoint.clone(),
                 message: HopMessage {
-                    bytes,
-                    bytes_unstated,
+                    size: msg_size,
                     period_us: None,
                     jitter_us: 0,
                     callback: None,

@@ -24,8 +24,7 @@ fn core(vs: Vec<Verdict>) -> Vec<CoreVerdicts> {
 
 fn message() -> HopMessage {
     HopMessage {
-        bytes: Some(100),
-        bytes_unstated: None,
+        size: MessageSize::Known { bytes: 100 },
         period_us: Some(10_000),
         jitter_us: 0,
         callback: Some("/pub/tick".into()),
@@ -142,8 +141,9 @@ fn a_server_task_with_no_verdict_is_a_gap() {
 #[test]
 fn a_size_the_descriptor_refuses_is_a_message_size_gap() {
     let mut h = hop(vec![link()]);
-    h.message.bytes = None;
-    h.message.bytes_unstated = Some("an unbounded sequence in `Path`".into());
+    h.message.size = MessageSize::Unstated {
+        reason: "an unbounded sequence in `Path`".into(),
+    };
     let r = resolve_hops(&[h], &core(vec![meets("/pub/tick", 200)]));
     let HopDelay::Unstated { reason } = &r[0].delay else {
         panic!("{:?}", r[0].delay)
@@ -257,14 +257,7 @@ fn a_local_publisher_gets_its_callbacks_rate_and_the_rmws_local_path() {
             max_us: Some(40),
         }],
         remote: vec![],
-        message_bytes: [(
-            "/cmd".to_string(),
-            MessageBytes {
-                bytes: Some(4),
-                unstated: None,
-            },
-        )]
-        .into(),
+        message_bytes: [("/cmd".to_string(), MessageSize::Known { bytes: 4 })].into(),
     };
     let hops = lower(
         &m,
@@ -284,7 +277,7 @@ fn a_local_publisher_gets_its_callbacks_rate_and_the_rmws_local_path() {
         Some(33_333),
         "the record's T for 30 Hz"
     );
-    assert_eq!(h.message.bytes, Some(4));
+    assert_eq!(h.message.size, MessageSize::Known { bytes: 4 });
     assert_eq!(h.stages, t.local);
 }
 
@@ -333,5 +326,62 @@ fn a_sibling_image_adds_a_hop_from_outside_and_a_rate_row_adds_none() {
             true
         )
         .is_empty()
+    );
+}
+
+/// A publisher that misses is an unbounded hop, never a gap that would read
+/// as bounded once stated (RFC-0151 D7); one with no verdict is a gap.
+#[test]
+fn a_missing_publisher_is_an_unbounded_hop() {
+    let mut miss = meets("/pub/tick", 0);
+    miss.outcome = Outcome::Misses {
+        r_us: Some(12_000),
+        why: "R > D".into(),
+    };
+    let r = resolve_hops(&[hop(vec![link()])], &core(vec![miss]));
+    let HopDelay::Unbounded { why } = &r[0].delay else {
+        panic!("{:?}", r[0].delay)
+    };
+    assert!(why.contains("`/pub/tick` misses its deadline"), "{why}");
+
+    let r = resolve_hops(&[hop(vec![link()])], &core(vec![]));
+    assert!(
+        matches!(r[0].delay, HopDelay::Unstated { .. }),
+        "{:?}",
+        r[0].delay
+    );
+}
+
+/// The row's subscriber is spelled as the detector's endpoint, so `L` finds
+/// the lowered hop: lower, resolve, then look up by the hazard's own terms.
+#[test]
+fn the_detector_finds_its_lowered_hop_by_its_own_endpoint() {
+    let m = model();
+    let recs = records(&m);
+    let h = hazard("silence-runtime");
+    let t = TransportFacts {
+        local: vec![HopStage::BlackBox {
+            min_us: 0,
+            max_us: Some(40),
+        }],
+        remote: vec![],
+        message_bytes: [("/cmd".to_string(), MessageSize::Known { bytes: 4 })].into(),
+    };
+    let hops = lower(
+        &m,
+        std::slice::from_ref(&h),
+        &recs,
+        &Default::default(),
+        Some(&t),
+        false,
+    );
+    let resolved = resolve_hops(&hops, &core(vec![meets("/ctl/loop", 100)]));
+    let d = h.detection.as_ref().unwrap();
+    assert!(
+        matches!(
+            transport_delay_for(&resolved, &d.topic, &d.endpoint),
+            HopDelay::Known { dmax_us: 40, .. }
+        ),
+        "{resolved:?}"
     );
 }
