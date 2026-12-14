@@ -236,7 +236,12 @@ fn is_zero_u8(v: &u8) -> bool {
 /// The `min_rate` tolerance of publisher `ep_ref`, µs: the largest release
 /// jitter over the timer paths that output it, the reading rlm's own
 /// conformance judge makes when it resolves a `min_rate` trace case. `None`
-/// when no such path states a jitter.
+/// when no such path states a jitter. A path triggered by an input is no
+/// timer and contributes nothing ([`crate::target_facts::timer_jitter_ms`]).
+/// When two timer paths produce the endpoint and only one states a jitter,
+/// the stated one is the tolerance: rlm's judge reduces over the stated
+/// jitters the same way, and the other path does not make the rate
+/// unverified.
 fn rate_tolerance_us(model: &SystemModel, ep_ref: &str) -> Option<u32> {
     model
         .contracts
@@ -1383,6 +1388,19 @@ mod hazard_row_tests {
             "no jitter stated: unverified"
         );
         assert!(render_monitor_rs(&rows, &[]).contains("min_rate_tolerance_us: None"));
+
+        // A path the input triggers is no timer: a jitter it carries is not
+        // the rate's tolerance.
+        let by_input = model_yaml(AGE_100, "      timer_jitter_ms: 7.0\n", HAZARD, "").replace(
+            "pub_endpoints:\n",
+            "pub_endpoints:\n    /handler/stop:\n      min_rate_hz: 50.0\n",
+        );
+        let rows = monitor_rows(&parse(&by_input)).unwrap();
+        let stop = rows.iter().find(|r| r.fqn == "/handler/stop").unwrap();
+        assert_eq!(
+            stop.min_rate_tolerance_us, None,
+            "a subscription path: unverified"
+        );
     }
 
     /// K16 (#6636): an age bound without a `fault_reaction` still gets its

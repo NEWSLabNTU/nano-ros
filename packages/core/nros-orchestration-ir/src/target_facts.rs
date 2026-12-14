@@ -25,7 +25,11 @@ use ros_launch_manifest_types::measured::Measured;
 /// (`contract_monitors`) reads it here; `ftti_budget`'s release wait reads
 /// the same field off the path it already holds.
 pub fn timer_jitter_ms(model: &SystemModel, path_ref: &str) -> Option<f64> {
-    model.contracts.node_paths.get(path_ref)?.timer_jitter_ms
+    let path = model.contracts.node_paths.get(path_ref)?;
+    if !matches!(path.trigger, Some(EffectiveTrigger::Timer { .. })) {
+        return None;
+    }
+    path.timer_jitter_ms
 }
 
 /// Re-fold a model resolved for another target onto `target` (register K20).
@@ -88,8 +92,12 @@ mod tests {
         assert!(refold_for_target(&mut m, "posix", Some(&own)));
         assert_eq!(timer_jitter_ms(&m, "/ctrl/loop/tick"), Some(2.0));
         assert_eq!(m.meta.target.as_deref(), Some("posix"));
-        // Not a timer: left alone.
-        assert_eq!(timer_jitter_ms(&m, "/ctrl/loop/on_in"), Some(7.0));
+        // Not a timer: left alone, and never read as a timer's jitter.
+        assert_eq!(
+            m.contracts.node_paths["/ctrl/loop/on_in"].timer_jitter_ms,
+            Some(7.0)
+        );
+        assert_eq!(timer_jitter_ms(&m, "/ctrl/loop/on_in"), None);
     }
 
     /// K20: when this target measured nothing, the other target's jitter is
