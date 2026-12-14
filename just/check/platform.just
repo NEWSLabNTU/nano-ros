@@ -1319,6 +1319,17 @@ nuttx-export-machine:
 nuttx-distclean:
     @bash tests/nuttx-distclean-tests.sh
 
+# GitHub #6532 -- every NuttX kernel make takes its source archives (dtc, ...)
+# from the store: a script that uses a kernel-tree helper (own-tree.sh,
+# kconfig-frontend.sh) and runs a building make must call
+# `nros_nuttx_kernel_archives_env`. The first fix missed the nuttx-env-probe
+# fixture, whose offline build then tried to reach github.com. Self-test
+# first (the probe's pre-fix shape is refused). Buildless, <1 s.
+# guideline: none -- a NuttX build-script behaviour (#6532), not a code convention
+[private]
+nuttx-kernel-make-archives:
+    @python3 scripts/check-nuttx-kernel-make-archives.py
+
 # Issues 2914 / 2915 — `build-nuttx.sh` takes the board Make.defs from the
 # defconfig's CONFIG_ARCH/CHIP/BOARD (an override for another arch is refused;
 # it used to default to qemu-arm whatever the defconfig said), and reads a
