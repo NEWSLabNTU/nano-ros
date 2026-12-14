@@ -216,13 +216,19 @@ fn test_mixed_callbacks(zenohd_unique: ZenohRouter) {
         nros_tests::output::LISTENER_LOG_PREFIX,
         Duration::from_secs(10),
     );
+    // GitHub #6631 -- the talker publishes and THEN logs its `Publishing:`
+    // line, so a sample can reach the listener before the line is written.
+    // Killing the talker on the listener's signal alone lost that line under
+    // load (tier-1 run 49076058906: listener heard message 1, talker output
+    // ended at its boot lines). Wait for the talker's own line, on its own
+    // output, before stopping it.
+    let talker_output = talker.collect_until(
+        nros_tests::output::TALKER_LOG_PREFIX,
+        Duration::from_secs(10),
+    );
 
     talker.kill();
     listener.kill();
-
-    let talker_output = talker
-        .wait_for_all_output(Duration::from_secs(2))
-        .unwrap_or_default();
 
     println!("=== Talker output ===");
     println!("{}", talker_output);
