@@ -194,7 +194,7 @@ Every workspace has its own README; one line each. Recount with
 | `realtime-cpp/` | the C++ base of the same two-sched-task scheduling differentiator |
 | `realtime-cpp-subnode-portable/` | the identical `SubNode` under tiers renamed `fast`/`bulk` — tier names are deployment-owned |
 | `realtime-rust/` | the Rust projection of the scheduling-sched-tasks differentiator |
-| `chain-merges/` | real merges for RFC-0154's chain guarantees: an approximate pair at and below M4's bound, a multi-rate sampled pair, an external event with and without `min_rate`, two chains on one core, then in reservations |
+| `chain-merges/` | real merges for end-to-end chain analysis: an approximate pair at and below its matching bound, a multi-rate sampled pair, an external event with and without `min_rate`, two chains on one core, then in reservations |
 | `derived-sched-tasks-cpp/` | four C++ components and **no authored sched tasks** — a sizing fixture shaped like a real safety controller |
 | `sizing/` | a node the SystemModel cannot count (six timers, no subscription) — the executor-sizing showcase |
 | `island-shaped/` | the layouts a real safety-controller project hit, built in CI: sibling-package param files, C + Rust in one image, raised pools, census + board build |

@@ -51,15 +51,15 @@ impl ExecutableNode for PairSource {
         match callback.as_str() {
             "on_a" => {
                 match ctx.publish_to_topic::<Int32, 8>("/pair/a", &Int32 { data: stamp_ms() }) {
-                Ok(()) => {}
-                Err(e) => log::error!("pair_source: publish to /pair/a FAILED: {e:?}"),
-            }
+                    Ok(()) => {}
+                    Err(e) => log::error!("pair_source: publish to /pair/a FAILED: {e:?}"),
+                }
             }
             "on_b" => {
                 match ctx.publish_to_topic::<Int32, 8>("/pair/b", &Int32 { data: stamp_ms() }) {
-                Ok(()) => {}
-                Err(e) => log::error!("pair_source: publish to /pair/b FAILED: {e:?}"),
-            }
+                    Ok(()) => {}
+                    Err(e) => log::error!("pair_source: publish to /pair/b FAILED: {e:?}"),
+                }
             }
             _ => {}
         }
