@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<!-- RFC-0154 D9: the chain-merges example. The node `name`s match system.toml's
+     [[component]].name and the `nodes:` keys of system.contract.yaml beside
+     this file. -->
+<launch>
+    <node pkg="pair_src_pkg" exec="pair_source" name="pair_source"/>
+    <node pkg="sample_src_pkg" exec="sample_source" name="sample_source"/>
+    <node pkg="pair_pkg" exec="pair" name="pair"/>
+    <node pkg="pair_tight_pkg" exec="pair_tight" name="pair_tight"/>
+    <node pkg="sample_pkg" exec="sample" name="sample"/>
+    <node pkg="event_pkg" exec="event" name="event"/>
+    <node pkg="chain1_head_pkg" exec="chain1_head" name="chain1_head"/>
+    <node pkg="chain1_tail_pkg" exec="chain1_tail" name="chain1_tail"/>
+    <node pkg="chain2_head_pkg" exec="chain2_head" name="chain2_head"/>
+    <node pkg="chain2_tail_pkg" exec="chain2_tail" name="chain2_tail"/>
+</launch>

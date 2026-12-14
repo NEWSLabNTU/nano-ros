@@ -1,0 +1,53 @@
+# Chain-merges workspace
+
+The in-tree example with real merges that RFC-0154 (end-to-end chain
+guarantees) is demonstrated and tested on. Every case its D9 asks for runs in
+one image; `launch/system.contract.yaml` states it and the analysis judges it.
+
+```
+src/pair_src_pkg/    two 10 Hz sources, /pair/a and /pair/b, on one clock
+src/pair_pkg/        approximate pair AT M4's bound: 50 ms window = T/2      (M3, M4)
+src/pair_tight_pkg/  the same pair BELOW the bound: 20 ms window            (M3, M4)
+src/sample_src_pkg/  a 50 Hz and a 5 Hz source
+src/sample_pkg/      a 20 Hz timer sampling both, `sampled: true`          (M1, M2)
+src/event_pkg/       an external event with `min_rate` (/event/in) and
+                     without it (/event/in_unbounded)                       (D4)
+src/chain{1,2}_head_pkg/, src/chain{1,2}_tail_pkg/
+                     two unrelated chains, 20 Hz and 25 Hz, each on its own
+                     task, both on core 0                                   (D6)
+src/merges_bringup/  the image, `[image.linux]`; the chains share the core
+                     with no reservation, so they are coupled
+src/reserved_bringup/ the same nodes, `[image.linux_reserved]`; each chain's
+                     task has a budget per period (a reservation)
+```
+
+What the contract states and where:
+
+- **Merges** are node paths. The pair is `trigger: { input: [a, b] }` with
+  `sync: { policy: approximate, max_interval: … }`; M4's bound for two inputs
+  of period T with no stated jitter is T/2, so 50 ms is at it and 20 ms below
+  it. A sampled input is `sampled: true` on a subscription read by a timer
+  path, with no `sync:`.
+- **The external event's rate** is stated where the image receives it, on
+  `event`'s subscription: `min_rate` and `arrival_curve.min_interarrival`.
+  The unbounded copy states only the ceiling, so its chain names the missing
+  `min_rate` instead of a bound.
+- **Reservations** are `system.toml` facts on the task the chain binds to
+  (`[tasks.<name>] budget` and `period`), never contract keys.
+- **Chains** are `event_chains:` entries naming their two topics; the route
+  between them is derived.
+
+nano-ros has no message synchroniser, so `pair` and `pair_tight` match stamps
+in their own state. Each sample carries its publisher's clock in
+milliseconds, and every merged output publishes the older stamp, its data
+age.
+
+Every node states one callback group: a node with none registers on every
+task, and a node with two would register on both.
+
+Build and run (`tests/chain_merges_e2e.rs` does both, on both bringups):
+
+```bash
+nros build linux              # merges_bringup
+nros build linux_reserved     # reserved_bringup
+```

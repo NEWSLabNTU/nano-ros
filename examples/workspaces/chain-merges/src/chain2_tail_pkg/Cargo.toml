@@ -1,0 +1,20 @@
+[package]
+name = "chain2_tail_pkg"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Node pkg (RFC-0154 D9 example). The tail of chain2: forwards /chain2/mid to /chain2/out."
+
+[lib]
+path = "src/lib.rs"
+
+[package.metadata.nros.node]
+class = "chain2_tail_pkg::Chain2Tail"
+name = "chain2_tail"
+
+[dependencies]
+nros = { version = "*", default-features = false, features = [
+    "alloc",
+    "rmw-cffi", "macros"] }
+std_msgs = { path = "../../generated/std_msgs", default-features = false }  # nros-managed
+log = { version = "0.4", default-features = false }

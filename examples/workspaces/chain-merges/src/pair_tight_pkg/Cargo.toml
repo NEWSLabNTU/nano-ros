@@ -1,0 +1,20 @@
+[package]
+name = "pair_tight_pkg"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Node pkg (RFC-0154 D9 example). The approximate pair below M4's bound: matches the same inputs within 20 ms."
+
+[lib]
+path = "src/lib.rs"
+
+[package.metadata.nros.node]
+class = "pair_tight_pkg::PairTight"
+name = "pair_tight"
+
+[dependencies]
+nros = { version = "*", default-features = false, features = [
+    "alloc",
+    "rmw-cffi", "macros"] }
+std_msgs = { path = "../../generated/std_msgs", default-features = false }  # nros-managed
+log = { version = "0.4", default-features = false }

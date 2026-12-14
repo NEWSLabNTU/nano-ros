@@ -1,0 +1,102 @@
+[system]
+name = "reserved"
+rmw = "zenoh"
+domain_id = 0
+
+# RFC-0154 D6: the merges_bringup image with each chain inside a reservation.
+# Same nodes, launch and contract; what differs is configuration, so it is a
+# second bringup and not a second workspace (RFC-0066).
+#
+# A reservation is a served release, a budget Q per period P (RFC-0150
+# S7.R2b), stated on the task the chain's nodes bind to. The generic
+# `[tasks.<name>] budget/period` form gates every executor cooperatively
+# (sporadic); a `[tasks.<name>.nuttx]` budget would engage only NuttX's
+# SCHED_SPORADIC. Reservations are never contract keys.
+[[component]]
+pkg = "pair_src_pkg"
+class = "pair_src_pkg::PairSource"
+name = "pair_source"
+group_tasks = { merges = "merges" }
+
+[[component]]
+pkg = "sample_src_pkg"
+class = "sample_src_pkg::SampleSource"
+name = "sample_source"
+group_tasks = { merges = "merges" }
+
+[[component]]
+pkg = "pair_pkg"
+class = "pair_pkg::Pair"
+name = "pair"
+group_tasks = { merges = "merges" }
+
+[[component]]
+pkg = "pair_tight_pkg"
+class = "pair_tight_pkg::PairTight"
+name = "pair_tight"
+group_tasks = { merges = "merges" }
+
+[[component]]
+pkg = "sample_pkg"
+class = "sample_pkg::Sample"
+name = "sample"
+group_tasks = { merges = "merges" }
+
+[[component]]
+pkg = "event_pkg"
+class = "event_pkg::Event"
+name = "event"
+group_tasks = { merges = "merges" }
+
+[[component]]
+pkg = "chain1_head_pkg"
+class = "chain1_head_pkg::Chain1Head"
+name = "chain1_head"
+group_tasks = { chain1 = "chain1" }
+
+[[component]]
+pkg = "chain1_tail_pkg"
+class = "chain1_tail_pkg::Chain1Tail"
+name = "chain1_tail"
+group_tasks = { chain1 = "chain1" }
+
+[[component]]
+pkg = "chain2_head_pkg"
+class = "chain2_head_pkg::Chain2Head"
+name = "chain2_head"
+group_tasks = { chain2 = "chain2" }
+
+[[component]]
+pkg = "chain2_tail_pkg"
+class = "chain2_tail_pkg::Chain2Tail"
+name = "chain2_tail"
+group_tasks = { chain2 = "chain2" }
+
+# Each chain's task gets a budget per period, both on core 0. The periods
+# are the chains' own (chain1 20 Hz, chain2 25 Hz); the budgets are a tenth.
+[tasks.merges]
+class = "real_time"
+[tasks.merges.posix]
+priority = 10
+
+[tasks.chain1]
+class = "real_time"
+budget = "5000us"
+period = "50000us"
+[tasks.chain1.posix]
+priority = 20
+core = 0
+
+[tasks.chain2]
+class = "real_time"
+budget = "4000us"
+period = "40000us"
+[tasks.chain2.posix]
+priority = 30
+core = 0
+
+[image_defaults]
+rmw = "zenoh"
+
+[image.linux_reserved]
+board = "linux"

@@ -504,6 +504,33 @@ bringup = "src/derived_bringup"
 image = "linux_derived"
 target_dir = "target-fixtures"
 
+# RFC-0154 D9 (GitHub #6656) -- the chain-merges example, a workspace with
+# real merges: a same-rate approximate pair at and below M4's bound, a
+# multi-rate sampled pair, an external event source with and without
+# `min_rate`, and two unrelated chains on one core. Consumed by
+# tests/chain_merges_e2e.rs, which counts every merged output and both
+# chains. The second row is the same nodes with each chain inside a
+# reservation (D6).
+[[workspace_fixture]]
+id = "workspace-rust-native-chain-merges"
+platform = "linux"
+lang = "rust"
+rmw = "zenoh"
+dir = "examples/workspaces/chain-merges"
+bringup = "src/merges_bringup"
+image = "linux"
+target_dir = "target-fixtures"
+
+[[workspace_fixture]]
+id = "workspace-rust-native-chain-merges-reserved"
+platform = "linux"
+lang = "rust"
+rmw = "zenoh"
+dir = "examples/workspaces/chain-merges"
+bringup = "src/reserved_bringup"
+image = "linux_reserved"
+target_dir = "target-fixtures"
+
 # phase-263 B1 (Track D) — the cross-process E2E-safety demo. In-process node-to-node
 # delivery does not happen (same zenoh session; issue 0096), so the talker and
 # safe_listener run as two processes. Both entries bake `safety-e2e`, so the zenoh

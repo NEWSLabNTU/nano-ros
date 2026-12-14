@@ -628,6 +628,8 @@ const CELLS_GENERATED: &[Cell] = &[
     // RFC-0065 D5 amendment (issue 1511) — `[image.*] before_boot`. Rust
     // only: the hook is a `nros::main!` argument, and the C/C++ roads refuse it.
     cell(Linux, Rust, Zenoh, BeforeBoot, Workspace, Runtime),
+    // RFC-0154 D9 (GitHub #6656): the chain-merges workspace, both bringups.
+    cell(Linux, Rust, Zenoh, ChainMerges, Workspace, Runtime),
     cell(ZephyrNativeSim, Rust, Zenoh, Params, Workspace, Runtime),
     // Issue 1681 -- the C++ params entry: the one Zephyr C/C++ image that
     // declares `param_services` (+ `lifecycle`), which did not link before.

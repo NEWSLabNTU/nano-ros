@@ -1,0 +1,20 @@
+[package]
+name = "event_pkg"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Node pkg (RFC-0154 D9 example). An external event source, with a stated rate floor (/event/in) and without one (/event/in_unbounded)."
+
+[lib]
+path = "src/lib.rs"
+
+[package.metadata.nros.node]
+class = "event_pkg::Event"
+name = "event"
+
+[dependencies]
+nros = { version = "*", default-features = false, features = [
+    "alloc",
+    "rmw-cffi", "macros"] }
+std_msgs = { path = "../../generated/std_msgs", default-features = false }  # nros-managed
+log = { version = "0.4", default-features = false }
