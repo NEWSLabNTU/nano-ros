@@ -30,7 +30,7 @@ on:
       lane:
         description: "Which weekly lane to run"
         type: choice
-        options: [all, probe-platforms, zenoh-probe, next-stable, verify-verus, ros-editions, interface-corpus]
+        options: [all, probe-platforms, zenoh-probe, next-stable, verify-verus, verify-kani-merges, ros-editions, interface-corpus]
         default: all
       candidate:
         description: "next-stable: toolchain to try against the pin (stable, beta, 1.100.0, ...)"
@@ -333,6 +333,46 @@ jobs:
         run: |
           source ./activate.sh
           just verify-verus
+
+  # ===== verify-kani-merges (#6653) =====
+  #
+  # The Kani harnesses on the real-time compiler's merge arithmetic
+  # (`just verify-kani-merges`, `nros-rt-ir`'s `src/merge/proofs.rs`). Kani is
+  # not in the CI image, and provisioning the pinned prover (`just
+  # verification kani`: a `cargo install` plus `cargo kani setup`) costs more
+  # than the ~160 s the harnesses take, so they run here rather than per pull
+  # request. The property tests on the same arithmetic
+  # (`nros-rt-ir/tests/merge_props.rs`) run in every `test-unit`.
+  verify-kani-merges:
+    if: ${{ github.event_name == 'schedule' || inputs.lane == 'all' || inputs.lane == 'verify-kani-merges' }}
+    concurrency:
+      group: weekly-verify-kani-merges
+      cancel-in-progress: true
+    name: verify-kani-merges (advisory — gates nothing)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    container:
+      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout nano-ros
+        uses: actions/checkout@v4
+
+      # The pinned prover (`KANI_VERSION` in just/verification.just).
+      - name: Provision Kani
+        run: |
+          source ./activate.sh
+          just verification kani
+
+      - name: Run the merge-arithmetic proofs
+        run: |
+          source ./activate.sh
+          just verify-kani-merges
 
   # ===== ros-editions =====
   #

@@ -4610,7 +4610,7 @@ verify-kani:
     set -euo pipefail
     echo "=== Kani Verification ==="
     failed=0
-    for crate in nros-serdes nros-core nros-params nros-ghost-types nros-node; do
+    for crate in nros-serdes nros-core nros-params nros-ghost-types nros-node nros-rt-ir; do
         echo ""
         echo "--- Verifying $crate ---"
         cargo kani -p "$crate" || { echo "[FAIL] $crate"; failed=$((failed + 1)); }
@@ -4624,6 +4624,14 @@ verify-kani:
         exit 1
     fi
     echo "[OK] All Kani proofs verified"
+
+# The Kani harnesses on the merge arithmetic alone (nros-rt-ir: M4's window
+# bound): totality, the two-input reduction, the n-input rule, monotonicity in
+# jitter. About 160 s with the compile. The weekly `verify-kani-merges` lane
+# runs it; the property tests beside it run in every `test-unit`.
+[group("verification")]
+verify-kani-merges:
+    cargo kani -p nros-rt-ir
 
 # Run Verus unbounded deductive verification (requires Verus toolchain)
 # Proves properties for ALL inputs using Z3 SMT solver

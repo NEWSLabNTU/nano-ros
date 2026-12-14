@@ -1830,6 +1830,7 @@ version = "0.6.0"
 dependencies = [
  "nros-diagnostic-codes",
  "nros-orchestration-ir",
+ "proptest",
  "serde",
 ]
 

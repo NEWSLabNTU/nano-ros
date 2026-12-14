@@ -98,3 +98,4 @@
 - packages/core/nros-rmw/tests
 - packages/tooling/nros-platform-config/tests
 - packages/tooling/nros-rt-driver/tests
+- packages/tooling/nros-rt-ir/tests
