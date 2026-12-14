@@ -612,6 +612,11 @@ reason = "an example application's own variable, read by user code under `exampl
 
 [[exempt]]
 list = "read"
+name = "NROS_LOCK_HOLD_BT_US"
+reason = "a diagnostic of the lock hold-time probe, read at run time only in a build that defines NROS_LOCK_HOLD_PROBE (a measurement build); it prints call stacks, configures no image"
+
+[[exempt]]
+list = "read"
 name = "NROS_MODEL_DIR"
 reason = "a resource location (RFC-0103 D6), not a setting: where a SystemModel is read from (`nros_orchestration_ir::model_location`); it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
 

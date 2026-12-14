@@ -774,6 +774,206 @@ void nros_platform_task_free(void **task) {
 #endif
 
 
+/* GitHub #6456 (RFC-0151 D18, fact 4) -- the lock hold-time probe.
+ *
+ * Off unless the build defines NROS_LOCK_HOLD_PROBE (for a measurement run,
+ * `CFLAGS=-DNROS_LOCK_HOLD_PROBE=1`: cc-rs adds it to every C unit it
+ * compiles, this port's and the zenoh shim's alike). It times every hold of
+ * every mutex taken through this port, from the lock that acquired it to the
+ * unlock that released it. A condvar wait ends a hold and its wake-up starts
+ * the next one, because the wait releases the mutex. A recursive mutex is
+ * timed from its outermost lock to its outermost unlock.
+ *
+ * The accounting is written only by the thread that holds the mutex, so the
+ * mutex itself serialises it; only claiming a slot for a new mutex is atomic.
+ * A caller may name a mutex (`nros_lock_probe_name`); an unnamed one is
+ * reported by address. At exit it prints one `LOCK_HOLD` line per mutex
+ * that was held: count, mean, p50, p99 and max in microseconds. The
+ * percentiles come from 1 µs buckets up to NROS_LP_BUCKETS µs; a longer hold
+ * lands in the last bucket, and the max is always exact. */
+#if defined(NROS_LOCK_HOLD_PROBE)
+#define NROS_LP_SLOTS 256
+#define NROS_LP_BUCKETS 8192
+
+typedef struct {
+    _Atomic(uintptr_t) key;
+    const char* name;
+    uint32_t depth;
+    uint64_t start_ns;
+    uint64_t count;
+    uint64_t sum_ns;
+    uint64_t max_ns;
+    uint32_t hist[NROS_LP_BUCKETS];
+} nros_lp_slot_t;
+
+static nros_lp_slot_t nros_lp_tab[NROS_LP_SLOTS];
+static pthread_once_t nros_lp_once = PTHREAD_ONCE_INIT;
+
+static uint64_t nros_lp_now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+}
+
+static uint64_t nros_lp_percentile_us(const nros_lp_slot_t* e, uint64_t rank) {
+    uint64_t seen = 0;
+    for (uint32_t b = 0; b < NROS_LP_BUCKETS; b++) {
+        seen += e->hist[b];
+        if (seen >= rank) {
+            return b;
+        }
+    }
+    return NROS_LP_BUCKETS - 1;
+}
+
+static void nros_lp_report(void) {
+    for (uint32_t i = 0; i < NROS_LP_SLOTS; i++) {
+        const nros_lp_slot_t* e = &nros_lp_tab[i];
+        uintptr_t key = atomic_load(&e->key);
+        if (key == 0 || e->count == 0) {
+            continue;
+        }
+        uint64_t p50 = nros_lp_percentile_us(e, (e->count + 1) / 2);
+        uint64_t p99 = nros_lp_percentile_us(e, e->count - e->count / 100);
+        if (e->name != NULL) {
+            fprintf(stderr, "LOCK_HOLD name=%s", e->name);
+        } else {
+            fprintf(stderr, "LOCK_HOLD name=%#lx", (unsigned long)key);
+        }
+        fprintf(stderr, " count=%llu mean_us=%.2f p50_us=%llu p99_us=%llu max_us=%.2f\n",
+                (unsigned long long)e->count, (double)e->sum_ns / (double)e->count / 1000.0,
+                (unsigned long long)p50, (unsigned long long)p99, (double)e->max_ns / 1000.0);
+    }
+}
+
+static void nros_lp_register_report(void) {
+    atexit(nros_lp_report);
+}
+
+/* The slot of `m`, claimed on first sight; NULL when the table is full. */
+static nros_lp_slot_t* nros_lp_slot(const void* m) {
+    pthread_once(&nros_lp_once, nros_lp_register_report);
+    uintptr_t key = (uintptr_t)m;
+    uint32_t h = (uint32_t)((key >> 3) * 2654435761u) % NROS_LP_SLOTS;
+    for (uint32_t n = 0; n < NROS_LP_SLOTS; n++) {
+        nros_lp_slot_t* e = &nros_lp_tab[(h + n) % NROS_LP_SLOTS];
+        uintptr_t cur = atomic_load(&e->key);
+        if (cur == key) {
+            return e;
+        }
+        if (cur == 0) {
+            uintptr_t expected = 0;
+            if (atomic_compare_exchange_strong(&e->key, &expected, key) || expected == key) {
+                return e;
+            }
+        }
+    }
+    return NULL;
+}
+
+/* Called by the thread that now holds `m`. */
+static void nros_lp_acquired(const void* m) {
+    nros_lp_slot_t* e = nros_lp_slot(m);
+    if (e != NULL && e->depth++ == 0) {
+        e->start_ns = nros_lp_now_ns();
+    }
+}
+
+#if defined(__GLIBC__)
+#include <execinfo.h>
+/* NROS_LOCK_HOLD_BT_US=<n> (run time): a hold of a NAMED lock longer than
+ * n µs prints the releasing thread's call stack as raw addresses, beside the
+ * executable's load base, so `addr2line -f -e <bin> <addr - base>` names the
+ * path that held it. At most NROS_LP_BT_MAX stacks per run. glibc only. */
+#define NROS_LP_BT_MAX 32
+static _Atomic(int) nros_lp_bt_left = NROS_LP_BT_MAX;
+
+static void nros_lp_backtrace(const nros_lp_slot_t* e, uint64_t held) {
+    static long long threshold_us = -2;
+    if (threshold_us == -2) {
+        const char* v = getenv("NROS_LOCK_HOLD_BT_US");
+        threshold_us = v != NULL ? atoll(v) : -1;
+    }
+    if (threshold_us < 0 || e->name == NULL || held / 1000u <= (uint64_t)threshold_us ||
+        atomic_fetch_sub(&nros_lp_bt_left, 1) <= 0) {
+        return;
+    }
+    void* frames[24];
+    int n = backtrace(frames, 24);
+    unsigned long base = 0;
+    FILE* maps = fopen("/proc/self/maps", "r");
+    if (maps != NULL) {
+        if (fscanf(maps, "%lx", &base) != 1) {
+            base = 0;
+        }
+        fclose(maps);
+    }
+    fprintf(stderr, "LOCK_HOLD_BT name=%s held_us=%llu base=%#lx frames=", e->name,
+            (unsigned long long)(held / 1000u), base);
+    for (int i = 0; i < n; i++) {
+        fprintf(stderr, "%s%#lx", i ? "," : "", (unsigned long)frames[i]);
+    }
+    fputc('\n', stderr);
+}
+#else
+#define nros_lp_backtrace(e, held) ((void)0)
+#endif
+
+static void nros_lp_record(nros_lp_slot_t* e) {
+    uint64_t held = nros_lp_now_ns() - e->start_ns;
+    nros_lp_backtrace(e, held);
+    uint64_t b = held / 1000u;
+    e->hist[b < NROS_LP_BUCKETS ? b : NROS_LP_BUCKETS - 1]++;
+    e->count++;
+    e->sum_ns += held;
+    if (held > e->max_ns) {
+        e->max_ns = held;
+    }
+}
+
+/* Called by the thread that holds `m`, before it releases it. */
+static void nros_lp_releasing(const void* m) {
+    nros_lp_slot_t* e = nros_lp_slot(m);
+    if (e != NULL && e->depth > 0 && --e->depth == 0) {
+        nros_lp_record(e);
+    }
+}
+
+/* A condvar wait releases `m` whatever its depth: end the hold, and return
+ * the depth to restore once the wait has re-acquired it. */
+static uint32_t nros_lp_wait_begins(const void* m) {
+    nros_lp_slot_t* e = nros_lp_slot(m);
+    if (e == NULL || e->depth == 0) {
+        return 0;
+    }
+    uint32_t depth = e->depth;
+    nros_lp_record(e);
+    e->depth = 0;
+    return depth;
+}
+
+static void nros_lp_wait_ends(const void* m, uint32_t depth) {
+    nros_lp_slot_t* e = nros_lp_slot(m);
+    if (e != NULL && depth > 0) {
+        e->depth = depth;
+        e->start_ns = nros_lp_now_ns();
+    }
+}
+
+void nros_lock_probe_name(void* m, const char* name);
+void nros_lock_probe_name(void* m, const char* name) {
+    nros_lp_slot_t* e = nros_lp_slot(m);
+    if (e != NULL) {
+        e->name = name;
+    }
+}
+#define NROS_LP_ACQUIRED(m) nros_lp_acquired(m)
+#define NROS_LP_RELEASING(m) nros_lp_releasing(m)
+#else
+#define NROS_LP_ACQUIRED(m) ((void)0)
+#define NROS_LP_RELEASING(m) ((void)0)
+#endif
+
 /* Initialise `m` as a priority-inheriting mutex of `type`. */
 static int8_t nros_posix_pi_mutex_init(pthread_mutex_t *m, int type) {
     pthread_mutexattr_t attr;
@@ -828,6 +1028,7 @@ int8_t nros_platform_mutex_lock(void *m) {
         NROS_POSIX_REPORT("pthread_mutex_lock", rc, true);
         return -1;
     }
+    NROS_LP_ACQUIRED(m);
     return 0;
 }
 
@@ -836,7 +1037,10 @@ int8_t nros_platform_mutex_try_lock(void *m) {
         return -1;
     }
     int r = pthread_mutex_trylock((pthread_mutex_t *) m);
-    if (r == 0)        return 0;
+    if (r == 0) {
+        NROS_LP_ACQUIRED(m);
+        return 0;
+    }
     if (r == EBUSY)    return 1;
     NROS_POSIX_REPORT("pthread_mutex_trylock", r, true);
     return -1;
@@ -846,6 +1050,7 @@ int8_t nros_platform_mutex_unlock(void *m) {
     if (m == NULL) {
         return -1;
     }
+    NROS_LP_RELEASING(m);
     int rc = pthread_mutex_unlock((pthread_mutex_t *) m);
     if (rc != 0) {
         NROS_POSIX_REPORT("pthread_mutex_unlock", rc, true);
@@ -985,9 +1190,15 @@ int8_t nros_platform_condvar_wait_until(void *cv, void *m, uint64_t abstime_ms) 
     struct timespec deadline;
     deadline.tv_sec  = (time_t) (abstime_ms / 1000);
     deadline.tv_nsec = (long)   ((abstime_ms % 1000) * 1000000);
+#if defined(NROS_LOCK_HOLD_PROBE)
+    uint32_t lp_depth = nros_lp_wait_begins(m);
+#endif
     int r = pthread_cond_timedwait((pthread_cond_t *) cv,
                                    (pthread_mutex_t *) m,
                                    &deadline);
+#if defined(NROS_LOCK_HOLD_PROBE)
+    nros_lp_wait_ends(m, lp_depth);
+#endif
     if (r == 0)         return 0;
     if (r == ETIMEDOUT) return 1;
     NROS_POSIX_REPORT("pthread_cond_timedwait", r, true);

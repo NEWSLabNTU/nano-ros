@@ -23,8 +23,6 @@ _Z_SERIAL_MAX_COBS_BUF_SIZE
 _anyke
 _declaration_cache
 _mutex_rx
-_mutex_transport
-_mutex_tx
 _reconnecting
 _transmitted
 _z_cache_declaration
