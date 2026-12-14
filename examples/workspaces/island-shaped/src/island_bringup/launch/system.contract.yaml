@@ -48,3 +48,11 @@ topics:
     type: std_msgs/msg/String
     external: pub
     sub: [controller/status]
+
+# The monitor's beat reaches the controller's diagnostic through a sampled
+# read: the control tick republishes the latest `alive` in `diag`. That route
+# is a chain of its own (RFC-0154 M1), bounded through the sampled hop.
+event_chains:
+  alive.diag:
+    trigger: { input: [/monitor/alive] }
+    output: [/control/diag]

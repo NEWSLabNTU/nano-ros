@@ -1,0 +1,231 @@
+//! RFC-0154 C1 (#6648) over real contracts: the merge lowering and the
+//! merge-semantics pass, run on the resolved models of the two in-tree
+//! workspaces that state merges and chains, rather than on the builder
+//! fixtures `nros-rt-passes` tests itself with.
+//!
+//! - `examples/workspaces/chain-merges` (RFC-0154 D9): the approximate pair
+//!   at M4's bound matches, the same pair below it is reported with the
+//!   window it needs, the multi-rate sample is not a rate sum, and the
+//!   external event with no rate floor names the missing `min_rate`.
+//! - `examples/workspaces/island-shaped`: the `alive -> diag` route, which
+//!   enters the controller through a sampled subscription, is a chain of its
+//!   own.
+//!
+//! Each model is resolved with the pinned in-tree `nros-launch-resolve` into
+//! this process's scratch directory, so the tracked bringups are only read.
+
+mod common;
+
+use std::{fs, path::Path};
+
+use nros_orchestration_ir::image_facts::ImageFacts;
+use nros_rt_driver::{Compilation, Diag, Inputs, Options, Target};
+use ros_launch_manifest_model::SystemModel;
+
+/// The checkout this test binary was compiled from.
+fn repo() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .expect("repo root")
+}
+
+/// The resolved model of `bringup` (relative to the checkout), its contract
+/// applied, written to scratch.
+fn resolve(bringup: &str, tag: &str) -> SystemModel {
+    let bringup = repo().join(bringup);
+    let out = common::scratch_base().join(format!("{tag}-{}", common::unique_stamp()));
+    fs::create_dir_all(&out).expect("create the model out dir");
+    let model = out.join("system_model.yaml");
+    let output = std::process::Command::new(common::pinned_launch_resolver())
+        .env("AMENT_PREFIX_PATH", ament_prefix(&bringup, &out))
+        .arg(bringup.join("launch/system.launch.xml"))
+        .arg("--bringup-root")
+        .arg(&bringup)
+        .arg("-o")
+        .arg(&model)
+        .output()
+        .expect("spawn nros-launch-resolve");
+    assert!(
+        output.status.success(),
+        "nros-launch-resolve failed on {}:\nstdout:\n{}\nstderr:\n{}",
+        bringup.display(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = fs::read_to_string(&model).expect("read the resolved model");
+    SystemModel::from_yaml_str(&text).expect("the resolved model parses")
+}
+
+/// A throwaway ament prefix registering every package of the bringup's
+/// workspace (`<ws>/src/<pkg>` with a `package.xml`), so a launch file's
+/// `$(find-pkg-share <pkg>)` resolves from sources, as `nros sync` arranges.
+fn ament_prefix(bringup: &Path, out: &Path) -> std::path::PathBuf {
+    let src = bringup
+        .parent()
+        .expect("a bringup sits in its workspace's src/");
+    let prefix = out.join("ament");
+    let index = prefix.join("share/ament_index/resource_index/packages");
+    fs::create_dir_all(&index).expect("create the ament index");
+    for entry in fs::read_dir(src).expect("read the workspace's src/") {
+        let dir = entry.expect("a src/ entry").path();
+        let Ok(xml) = fs::read_to_string(dir.join("package.xml")) else {
+            continue;
+        };
+        let name = xml
+            .split_once("<name>")
+            .and_then(|(_, rest)| rest.split_once("</name>"))
+            .map(|(n, _)| n.trim().to_string())
+            .expect("a package.xml names its package");
+        std::os::unix::fs::symlink(&dir, prefix.join("share").join(&name))
+            .expect("link the package's share dir");
+        fs::write(index.join(&name), "").expect("register the package");
+    }
+    prefix
+}
+
+/// The real-time compiler over `model`, as a host image.
+fn compile(model: &SystemModel) -> Compilation {
+    nros_rt_driver::compile(
+        &Inputs {
+            model,
+            callback_groups: &Default::default(),
+            facts: &ImageFacts::default(),
+        },
+        &Target {
+            rtos: "posix",
+            priority_plan: None,
+        },
+        &Options::default(),
+    )
+}
+
+/// The resolved model of `chain-merges`' single-core bringup.
+const CHAIN_MERGES: &str = "examples/workspaces/chain-merges/src/merges_bringup";
+
+/// The resolved model of `island-shaped`'s bringup.
+const ISLAND: &str = "examples/workspaces/island-shaped/src/island_bringup";
+
+/// The merge-semantics codes found on `subject` (`<node>/<path>`).
+fn merge_codes(c: &Compilation, subject: &str) -> Vec<Diag> {
+    c.diagnostics
+        .iter()
+        .filter(|d| d.subject == subject)
+        .map(|d| d.diag)
+        .filter(|d| {
+            matches!(
+                d,
+                Diag::RtMergeRateSum
+                    | Diag::RtMergeRateMismatch
+                    | Diag::RtMergeUnmatched
+                    | Diag::RtMergeMayBeAbsent
+            )
+        })
+        .collect()
+}
+
+/// The timing level's merge for `node`'s `path`, as its JSON.
+fn merge(c: &Compilation, node: &str, path: &str) -> serde_json::Value {
+    let merges = serde_json::to_value(&c.ir.tir.merges).expect("the merges serialise");
+    merges
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|m| m["callback"]["node"] == node && m["callback"]["callback"] == path)
+        .unwrap_or_else(|| panic!("no merge for {node}/{path}: {merges:#}"))
+        .clone()
+}
+
+/// The approximate pair AT M4's bound (50 ms window, two 10 Hz inputs with no
+/// stated jitter) is matched: no finding.
+#[test]
+fn the_pair_at_the_bound_is_matched() {
+    let c = compile(&resolve(CHAIN_MERGES, "pair"));
+    assert_eq!(merge_codes(&c, "/pair/on_pair"), vec![]);
+    let m = merge(&c, "/pair", "on_pair");
+    assert_eq!(m["rule"]["kind"], "sync_min", "{m:#}");
+}
+
+/// The same pair BELOW the bound (20 ms) has no lower bound on its matched
+/// rate, and the finding names the window it needs.
+#[test]
+fn the_pair_below_the_bound_names_the_window_it_needs() {
+    let c = compile(&resolve(CHAIN_MERGES, "tight"));
+    assert_eq!(
+        merge_codes(&c, "/pair_tight/on_pair"),
+        vec![Diag::RtMergeUnmatched]
+    );
+    let d = c
+        .diagnostics
+        .iter()
+        .find(|d| d.subject == "/pair_tight/on_pair")
+        .expect("the finding");
+    assert!(
+        d.message
+            .contains("sync.max_interval of at least 50000 µs (it is 20000 µs)"),
+        "{}",
+        d.message
+    );
+}
+
+/// The 20 Hz timer sampling a 50 Hz and a 5 Hz input is released by its
+/// timer, not at the sum of its inputs' rates.
+#[test]
+fn the_multi_rate_sample_is_not_a_rate_sum() {
+    let c = compile(&resolve(CHAIN_MERGES, "sample"));
+    assert_eq!(merge_codes(&c, "/sample/on_tick"), vec![]);
+    let m = merge(&c, "/sample", "on_tick");
+    assert!(m["timer"].is_object(), "a timer releases it: {m:#}");
+    let kinds: Vec<&str> = m["inputs"]
+        .as_array()
+        .expect("inputs")
+        .iter()
+        .map(|i| i["kind"]["kind"].as_str().expect("an input kind"))
+        .collect();
+    assert_eq!(kinds, vec!["sampled", "sampled"], "{m:#}");
+}
+
+/// The external event read with no rate floor names the missing `min_rate`
+/// on its subscription; the bounded copy states its longest gap.
+#[test]
+fn the_unbounded_external_event_names_the_missing_min_rate() {
+    let c = compile(&resolve(CHAIN_MERGES, "event"));
+    let source = |path: &str| merge(&c, "/event", path)["inputs"][0]["source"].clone();
+    let unbounded = source("on_event_unbounded");
+    assert_eq!(unbounded["max_gap_us"]["kind"], "absent", "{unbounded:#}");
+    assert_eq!(
+        unbounded["max_gap_us"]["field"], "min_rate",
+        "{unbounded:#}"
+    );
+    assert_eq!(
+        unbounded["max_gap_us"]["endpoint"], "/event/in_unbounded",
+        "{unbounded:#}"
+    );
+    let bounded = source("on_event");
+    assert_eq!(bounded["max_gap_us"]["kind"], "known", "{bounded:#}");
+    assert_eq!(
+        bounded["max_gap_us"]["us"], 500_000,
+        "2 Hz at the least: {bounded:#}"
+    );
+}
+
+/// `alive -> diag` enters the controller through a sampled read, so it is a
+/// chain of its own, routed through the control timer.
+#[test]
+fn the_island_alive_to_diag_route_is_a_chain_of_its_own() {
+    let c = compile(&resolve(ISLAND, "island"));
+    let routes = serde_json::to_value(&c.ir.tir.routes).expect("the routes serialise");
+    let routes = routes.as_array().expect("a list");
+    assert_eq!(routes.len(), 1, "{routes:#?}");
+    let r = &routes[0];
+    assert!(
+        r["chain"]
+            .as_str()
+            .is_some_and(|c| c.ends_with("/alive.diag")),
+        "{r:#}"
+    );
+    assert_eq!(r["steps"][0]["node"], "/controller", "{r:#}");
+    assert_eq!(r["steps"][0]["callback"], "on_control", "{r:#}");
+    assert_eq!(r["hops"][0]["topic"], "/monitor/alive", "{r:#}");
+    assert_eq!(r["hops"][0]["kind"]["kind"], "sampled", "{r:#}");
+}
