@@ -2930,6 +2930,7 @@ mod tests {
         fn plan() -> LevelPlan {
             let member = |node: &str, rank| LevelMember {
                 node: node.into(),
+                groups: Vec::new(),
                 rank,
                 priority: 0,
                 sched_task: None,

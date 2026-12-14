@@ -569,6 +569,7 @@ mod tests {
         };
         let free = [crate::levels::LevelNode {
             node: "/s".into(),
+            groups: Vec::new(),
             priority: 5,
             protected: None,
         }];

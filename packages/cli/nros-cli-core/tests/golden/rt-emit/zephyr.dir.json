@@ -62,12 +62,18 @@
             "index": 0,
             "members": [
               {
+                "groups": [
+                  "main"
+                ],
                 "node": "/mrm_emergency_stop_operator",
                 "priority": 5,
                 "rank": 0,
                 "sched_task": null
               },
               {
+                "groups": [
+                  "main"
+                ],
                 "node": "/stop_mode_operator",
                 "priority": 5,
                 "rank": 0,
@@ -83,12 +89,18 @@
             "index": 1,
             "members": [
               {
+                "groups": [
+                  "main"
+                ],
                 "node": "/mrm_comfortable_stop_operator",
                 "priority": 6,
                 "rank": 1,
                 "sched_task": null
               },
               {
+                "groups": [
+                  "main"
+                ],
                 "node": "/mrm_handler",
                 "priority": 6,
                 "rank": 1,
