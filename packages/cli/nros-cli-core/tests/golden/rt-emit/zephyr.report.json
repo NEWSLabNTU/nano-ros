@@ -5,6 +5,7 @@
       "chain-compose",
       "fixed-point",
       "ftti-realized",
+      "hop-bounds",
       "horizons",
       "merge-semantics",
       "out-of-analysis",

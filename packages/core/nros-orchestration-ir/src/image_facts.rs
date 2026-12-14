@@ -62,6 +62,14 @@ pub struct ImageFacts {
     /// The image's RMW backend's own tasks and their work, as the backend
     /// states them (`[[rmw.facts.tasks]]`); `None` when nobody states them.
     pub rmw_tasks: Option<Vec<crate::rta::BackendTaskFact>>,
+
+    // RFC-0150 §6.3, S8.R5r's L; #6597.
+    /// What the image's RMW and links state about a guard topic's hop, as
+    /// the road resolves them; `None` when the road states nothing, which
+    /// leaves every hop a gap. Not in the facts file yet: no road resolves
+    /// it.
+    // #6597's second part resolves it.
+    pub transport: Option<crate::guard_hops::TransportFacts>,
 }
 
 /// The table key for facts that answer when no image claims the adapter.
@@ -266,6 +274,7 @@ impl ImageFactsFile {
                 ),
             };
             Ok(ImageFacts {
+                transport: None,
                 arrival_waits_a_pass,
                 timing,
                 clocks,
@@ -348,6 +357,7 @@ mod tests {
 
     fn facts(v: Option<bool>) -> ImageFacts {
         ImageFacts {
+            transport: None,
             arrival_waits_a_pass: v,
             timing: None,
             clocks: crate::clock_offset::ClockFacts::default(),
@@ -392,6 +402,7 @@ mod tests {
         f.images.insert(
             Some("ticked".into()),
             ImageFacts {
+                transport: None,
                 arrival_waits_a_pass: None,
                 timing: Some(
                     toml::from_str(
@@ -494,6 +505,7 @@ mod tests {
         f.images.insert(
             None,
             ImageFacts {
+                transport: None,
                 arrival_waits_a_pass: Some(true),
                 // A board that states it has no interrupt sources.
                 timing: Some(

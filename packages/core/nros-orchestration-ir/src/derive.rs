@@ -2202,6 +2202,7 @@ mod tests {
                 &mapper_input_from_model(&m),
                 &caps,
                 &ImageFacts {
+                    transport: None,
                     arrival_waits_a_pass: waits,
                     timing: None,
                     clocks: Default::default(),

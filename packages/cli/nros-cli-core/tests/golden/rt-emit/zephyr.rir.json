@@ -6,6 +6,7 @@
       "build_exceeds_board": null,
       "n_cores": null
     },
+    "guard_hops": [],
     "kernel_budget": false,
     "overheads": {
       "context_switch": null,

@@ -1,0 +1,337 @@
+// #6597.
+
+use super::*;
+use crate::rta::{CoreVerdicts, Evidence, Outcome, Verdict};
+
+fn meets(callback: &str, r_us: u64) -> Verdict {
+    Verdict {
+        callback: callback.into(),
+        rule: "S7.R1",
+        outcome: Outcome::Meets { r_us },
+        evidence: Evidence::Measured,
+        gaps: vec![],
+        findings: vec![],
+        runs: vec![],
+    }
+}
+
+fn core(vs: Vec<Verdict>) -> Vec<CoreVerdicts> {
+    vec![CoreVerdicts {
+        core: None,
+        verdicts: vs,
+    }]
+}
+
+fn message() -> HopMessage {
+    HopMessage {
+        bytes: Some(100),
+        bytes_unstated: None,
+        period_us: Some(10_000),
+        jitter_us: 0,
+        callback: Some("/pub/tick".into()),
+        reliable: false,
+    }
+}
+
+fn hop(stages: Vec<HopStage>) -> GuardHop {
+    GuardHop {
+        topic: "/guard".into(),
+        publisher: "/pub".into(),
+        subscriber: "/mon/take".into(),
+        message: message(),
+        stages,
+    }
+}
+
+/// 1 MB/s, 10 bytes a frame on top of the payload, the sole flow.
+fn link() -> HopStage {
+    HopStage::Link {
+        byte_rate: 1_000_000,
+        worst_w: 1,
+        worst_c: 10,
+        min_w: Some(1),
+        min_c: Some(10),
+        max_consecutive_loss: Some(0),
+        others: vec![],
+    }
+}
+
+#[test]
+fn a_fully_stated_hop_is_bounded_by_its_stages() {
+    let h = hop(vec![
+        HopStage::BlackBox {
+            min_us: 5,
+            max_us: Some(50),
+        },
+        link(),
+        HopStage::ServerTask {
+            task: "rmw_rx".into(),
+            rmin_us: 1,
+        },
+    ]);
+    let r = resolve_hops(
+        &[h],
+        &core(vec![meets("/pub/tick", 200), meets("rmw_rx", 300)]),
+    );
+    let HopDelay::Known {
+        dmin_us,
+        dmax_us,
+        stages,
+    } = &r[0].delay
+    else {
+        panic!("{:?}", r[0].delay)
+    };
+    // The link sends 110 wire bytes at 1 MB/s: 110 µs, as the sole flow.
+    assert_eq!(*dmin_us, 5 + 110 + 1);
+    assert_eq!(*dmax_us, 50 + 110 + 300);
+    assert_eq!(stages, &["black box", "link", "server (task)"]);
+}
+
+#[test]
+fn the_subscribers_own_level_pass_is_not_charged_twice() {
+    let with = hop(vec![link(), HopStage::ServerInLevel {}]);
+    let without = hop(vec![link()]);
+    let v = core(vec![meets("/pub/tick", 200)]);
+    assert_eq!(
+        resolve_hops(&[with], &v)[0].delay,
+        resolve_hops(&[without], &v)[0].delay
+    );
+}
+
+#[test]
+fn an_unstated_component_is_a_gap_never_zero() {
+    let h = hop(vec![
+        link(),
+        HopStage::Unstated {
+            component: "link".into(),
+            missing: vec!["no `nros-link.toml` for `tcp`".into()],
+        },
+    ]);
+    let r = resolve_hops(&[h], &core(vec![meets("/pub/tick", 200)]));
+    let HopDelay::Unstated { reason } = &r[0].delay else {
+        panic!("{:?}", r[0].delay)
+    };
+    assert!(reason.contains("no `nros-link.toml` for `tcp`"), "{reason}");
+}
+
+#[test]
+fn a_hop_with_no_stage_is_a_gap_not_local_and_free() {
+    let r = resolve_hops(&[hop(vec![])], &core(vec![meets("/pub/tick", 200)]));
+    let HopDelay::Unstated { reason } = &r[0].delay else {
+        panic!("{:?}", r[0].delay)
+    };
+    assert!(
+        reason.contains("no transmit, link or receive component"),
+        "{reason}"
+    );
+}
+
+#[test]
+fn a_server_task_with_no_verdict_is_a_gap() {
+    let h = hop(vec![HopStage::ServerTask {
+        task: "zpico_exec".into(),
+        rmin_us: 0,
+    }]);
+    let r = resolve_hops(&[h], &core(vec![meets("/pub/tick", 200)]));
+    let HopDelay::Unstated { reason } = &r[0].delay else {
+        panic!("{:?}", r[0].delay)
+    };
+    assert!(reason.contains("`zpico_exec` no verdict"), "{reason}");
+}
+
+#[test]
+fn a_size_the_descriptor_refuses_is_a_message_size_gap() {
+    let mut h = hop(vec![link()]);
+    h.message.bytes = None;
+    h.message.bytes_unstated = Some("an unbounded sequence in `Path`".into());
+    let r = resolve_hops(&[h], &core(vec![meets("/pub/tick", 200)]));
+    let HopDelay::Unstated { reason } = &r[0].delay else {
+        panic!("{:?}", r[0].delay)
+    };
+    assert!(
+        reason.contains("message-size: an unbounded sequence in `Path`"),
+        "{reason}"
+    );
+}
+
+#[test]
+fn the_publishers_response_time_widens_the_arrival() {
+    // A queue-free link shared with a flow is sensitive to the arrival's
+    // jitter: more jitter, more of this flow in the busy period.
+    let shared = |r: u64| {
+        let mut l = link();
+        if let HopStage::Link { others, .. } = &mut l {
+            others.push(LinkFlow {
+                bytes: 2_000,
+                period_us: 5_000,
+                jitter_us: 0,
+            });
+        }
+        let d = resolve_hops(&[hop(vec![l])], &core(vec![meets("/pub/tick", r)]));
+        match &d[0].delay {
+            HopDelay::Known { dmax_us, .. } => *dmax_us,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(shared(30_000) > shared(0));
+}
+
+#[test]
+fn l_is_the_worst_publisher_and_any_gap_makes_it_unstated() {
+    let known = |p: &str, d: u64| ResolvedHop {
+        topic: "/guard".into(),
+        publisher: p.into(),
+        subscriber: "/mon/take".into(),
+        delay: HopDelay::Known {
+            dmin_us: 1,
+            dmax_us: d,
+            stages: vec!["link".into()],
+        },
+    };
+    let hops = vec![known("/a", 10), known("/b", 40)];
+    assert!(matches!(
+        transport_delay_for(&hops, "/guard", "/mon/take"),
+        HopDelay::Known { dmax_us: 40, .. }
+    ));
+    let mut gap = hops.clone();
+    gap.push(ResolvedHop {
+        delay: HopDelay::Unstated {
+            reason: "outside".into(),
+        },
+        ..known("/c", 0)
+    });
+    assert!(matches!(
+        transport_delay_for(&gap, "/guard", "/mon/take"),
+        HopDelay::Unstated { .. }
+    ));
+    assert!(matches!(
+        transport_delay_for(&hops, "/guard", "/other/take"),
+        HopDelay::Unstated { .. }
+    ));
+}
+
+// ---- lowering (#6597) ----
+
+use crate::ftti_budget::{Detector, HazardBudget};
+
+fn hazard(rule: &'static str) -> HazardBudget {
+    HazardBudget {
+        hazard: "/h".into(),
+        ftti_ms: Some(200.0),
+        detection: Some(Detector {
+            topic: "/cmd".into(),
+            rule,
+            endpoint: "/mon/cmd".into(),
+            bound_ms: 50.0,
+        }),
+        unobserved: vec![],
+        reaction: None,
+        levels: vec![],
+    }
+}
+
+/// `/ctl` publishes `/cmd` from a 30 Hz timer path; `/mon` takes it.
+fn model() -> SystemModel {
+    let yaml = "meta:\n  version: 1\nstructure:\n  scopes:\n    d.launch.xml:\n      file: d.launch.xml\n  \
+         nodes:\n    /ctl:\n      scope: d.launch.xml\n      pkg: d\n      exec: ctl\n      \
+         node_name: ctl\n      namespace: /\n    /mon:\n      scope: d.launch.xml\n      \
+         pkg: d\n      exec: mon\n      node_name: mon\n      namespace: /\n  \
+         topics:\n    /cmd:\n      type: std_msgs/msg/Empty\n      pub: [/ctl/cmd]\n      \
+         sub: [/mon/cmd]\n\
+         contracts:\n  node_paths:\n    /ctl/loop:\n      output: [/ctl/cmd]\n      \
+         trigger:\n        kind: timer\n        value:\n          rate_hz: 30.0\n";
+    SystemModel::from_yaml_str(yaml).expect("fixture parses")
+}
+
+fn records(m: &SystemModel) -> Vec<CallbackRecord> {
+    crate::callback_record::s1(m, None).callbacks
+}
+
+#[test]
+fn a_local_publisher_gets_its_callbacks_rate_and_the_rmws_local_path() {
+    let m = model();
+    let recs = records(&m);
+    let t = TransportFacts {
+        local: vec![HopStage::BlackBox {
+            min_us: 0,
+            max_us: Some(40),
+        }],
+        remote: vec![],
+        message_bytes: [(
+            "/cmd".to_string(),
+            MessageBytes {
+                bytes: Some(4),
+                unstated: None,
+            },
+        )]
+        .into(),
+    };
+    let hops = lower(
+        &m,
+        &[hazard("silence-runtime")],
+        &recs,
+        &Default::default(),
+        Some(&t),
+        false,
+    );
+    assert_eq!(hops.len(), 1, "{hops:?}");
+    let h = &hops[0];
+    assert_eq!(h.publisher, "/ctl/loop");
+    assert_eq!(h.subscriber, "/mon/cmd");
+    assert_eq!(h.message.callback.as_deref(), Some("/ctl/loop"));
+    assert_eq!(
+        h.message.period_us,
+        Some(33_333),
+        "the record's T for 30 Hz"
+    );
+    assert_eq!(h.message.bytes, Some(4));
+    assert_eq!(h.stages, t.local);
+}
+
+#[test]
+fn a_local_path_the_rmw_does_not_state_is_a_gap() {
+    let m = model();
+    let hops = lower(
+        &m,
+        &[hazard("silence-runtime")],
+        &records(&m),
+        &Default::default(),
+        Some(&TransportFacts::default()),
+        false,
+    );
+    assert!(matches!(
+        &hops[0].stages[..],
+        [HopStage::Unstated { component, .. }] if component == "local delivery"
+    ));
+}
+
+#[test]
+fn a_sibling_image_adds_a_hop_from_outside_and_a_rate_row_adds_none() {
+    let m = model();
+    let recs = records(&m);
+    let hops = lower(
+        &m,
+        &[hazard("silence-runtime")],
+        &recs,
+        &Default::default(),
+        None,
+        true,
+    );
+    assert_eq!(
+        hops.iter()
+            .map(|h| h.publisher.as_str())
+            .collect::<Vec<_>>(),
+        ["/ctl/loop", OUTSIDE]
+    );
+    assert!(
+        lower(
+            &m,
+            &[hazard("min-rate-runtime")],
+            &recs,
+            &Default::default(),
+            None,
+            true
+        )
+        .is_empty()
+    );
+}

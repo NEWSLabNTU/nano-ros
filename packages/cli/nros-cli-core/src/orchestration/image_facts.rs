@@ -138,6 +138,9 @@ pub fn image_facts_with(
         startup: Default::default(),
         rmw_locks: None,
         rmw_tasks: None,
+        // #6597: no road resolves the transport profiles yet, so every guard
+        // hop is a gap that says so (the second part fills this).
+        transport: None,
     }
 }
 
