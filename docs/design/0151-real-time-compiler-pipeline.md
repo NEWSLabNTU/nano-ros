@@ -274,8 +274,8 @@ default of the Rust variant name: a value without data is a snake_case string (`
 renamed field and raises the version, which is why the format is 2: format 1 spelled enums by their Rust
 names, and some in kebab-case. The views refuse a level of another format and say to rebuild, since an older
 nros may have left it in the build. A test walks every type the levels serialise, from their roots through
-each field, and refuses an enum whose values are not snake_case; the emission test refuses a level that
-carries a Rust variant name.
+each field, and refuses an enum whose values are not snake_case, or one with data that is not tagged by
+`kind`; the emission test refuses a level that carries a Rust variant name.
 
 The `nros::main!` road writes no levels **from the macro**: a proc macro is expanded by every tool that reads
 the crate (a language server, `cargo check`), in parallel and with no build directory of its own, so nothing

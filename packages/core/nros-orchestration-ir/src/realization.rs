@@ -61,7 +61,7 @@ impl Dim {
 
 /// How the port answers one dimension of one level.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case", tag = "outcome")]
+#[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Outcome {
     /// A kernel or executor construct provides it as asked.
     Native { construct: String },
