@@ -588,13 +588,19 @@ fn run_sink() {
         0.0
     };
     println!(
-        "SINK_DONE: received={} invalid={} lost={} msgs_per_s={:.0} window_ms={} cpu_ms={}",
+        "SINK_DONE: received={} invalid={} lost={} msgs_per_s={:.0} window_ms={} cpu_ms={} \
+         ring_drops={}",
         received,
         invalid,
         span.saturating_sub(valid),
         rate,
         window.as_millis(),
-        cpu.as_millis()
+        cpu.as_millis(),
+        // GitHub #6626 -- the samples this process's KEEP_LAST receive ring
+        // evicted because the sink fell behind a burst. With a RELIABLE link
+        // these are the only losses there should be, so a reader can check
+        // `received + ring_drops == sent`.
+        nros_rmw_zenoh::ring_full_drops_total()
     );
 }
 

@@ -98,6 +98,8 @@ fn single_thread_flood_clears_the_old_read_cadence_cap(
     let sent = summary(&source_out, STRESS_ZENOH_SOURCE_DONE, "sent=");
     let received = summary(&sink_out, STRESS_ZENOH_SINK_DONE, "received=");
     let rate = summary(&sink_out, STRESS_ZENOH_SINK_DONE, "msgs_per_s=");
+    let invalid = summary(&sink_out, STRESS_ZENOH_SINK_DONE, "invalid=");
+    let ring_drops = summary(&sink_out, STRESS_ZENOH_SINK_DONE, "ring_drops=");
     assert_eq!(
         sent, FLOOD_COUNT,
         "the source sent {sent} of {FLOOD_COUNT}:\n{source_out}"
@@ -108,11 +110,27 @@ fn single_thread_flood_clears_the_old_read_cadence_cap(
          floor: the link is being read on the sleeping read future's cadence again \
          (about 2,000 msg/s; GitHub #6605).\n{sink_out}"
     );
-    assert!(
-        received * 100 >= sent * 95,
-        "the sink received {received} of {sent} (under 95 %):\n{sink_out}"
+    assert_eq!(invalid, 0, "the sink read corrupt payloads:\n{sink_out}");
+    // Where the messages the sink did not receive went. The link and the
+    // publisher are RELIABLE, so a message is either received or evicted by
+    // the sink's receive ring, which is KEEP_LAST by design: when the sink is
+    // descheduled for longer than a burst takes to fill the ring, the oldest
+    // samples are replaced. How many that is depends on the host's load, not
+    // on this build (175's gate, load about 15: 91.3 % and 91.9 % received,
+    // every miss an eviction). So the bound is the accounting, not a delivery
+    // percentage: every message sent is received or counted as evicted, and
+    // nothing is lost anywhere else. The defect itself is caught by the rate
+    // floor above.
+    assert_eq!(
+        received + ring_drops,
+        sent,
+        "the sink received {received} and its ring evicted {ring_drops}, which does not \
+         account for the {sent} sent: messages were lost outside the KEEP_LAST ring.\n{sink_out}"
     );
-    eprintln!("single-thread flood: {received}/{sent} at {rate} msg/s");
+    eprintln!(
+        "single-thread flood: {received}/{sent} received ({ring_drops} evicted by the ring) at \
+         {rate} msg/s"
+    );
 }
 
 #[rstest]
