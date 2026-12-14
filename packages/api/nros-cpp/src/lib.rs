@@ -11297,6 +11297,8 @@ mod census_funnel_tests {
             route_deadline_ms: 0,
             reaction_id: 0,
             mechanism: 0,
+            min_rate_tolerance_stated: 0,
+            min_rate_tolerance_us: 0,
         }];
         let tables = crate::nros_cpp_monitor_tables_t {
             rows: rows.as_ptr(),

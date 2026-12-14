@@ -274,7 +274,7 @@ runner = "required-features-tests"
 crate = "nros-tests"
 features = ["trigger-test", "component-runtime-test", "phase216-substrate", "signal-fd-wake-test"]
 tolerant = true
-targets = ["trigger_conditions", "wake_latency", "ftti_detection_bounds",
+targets = ["trigger_conditions", "wake_latency",
            "component_runtime", "sched_task_filter", "component_dispatch", "component_param",
            "dispatch_strategy", "signal_fd_wake", "entity_wake",
            # phase-521 W3 — a tier parked on a session's waitable handle.

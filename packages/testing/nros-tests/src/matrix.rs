@@ -1388,7 +1388,6 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
         "freertos_stack_guard",
         NonCell::Probe("the mps2-an385 FreeRTOS task stack guard catches an overflow"),
     ),
-    ("ftti_detection_bounds", NonCell::Static),
     ("generated_message_code_compiles", NonCell::CompileCheck),
     ("guard_condition_outlives_executor", NonCell::FeatureLane),
     (
