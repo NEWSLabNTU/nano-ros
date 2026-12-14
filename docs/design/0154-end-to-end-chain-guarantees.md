@@ -203,6 +203,18 @@ release's own model follow the list):
   counts `J_s` twice, and for equal periods n stamps on a circle of length `T` always fit in an arc of
   `(n−1)T/n`, which bounds the spread of *some* set per period, though not of one holding every message of
   `s`. That tighter form is an open refinement, not a requirement.
+- **What the bound is monotone in.** The required `W` never falls when a jitter grows, and never falls when
+  a period grows and `s` stays the slowest input. It can fall when a period change makes a different
+  input the slowest, because every `h_i` is measured from `s` and carries `J_s`. With `(T, J)` of
+  `(100, 50)`, `(99, 0)` and `(10, 0)` µs, `s` is the first input and the bound is 155 µs. Raise the
+  second period to 101 and it becomes `s`, with `J_s = 0`, and the bound is 105 µs. Both numbers are
+  sound for their own inputs; the drop is the pair sum's double count of `J_s` going away. Taking the
+  minimum over choices of `s` is not sound: the set per message, and the release period `T_s`, hold only
+  for the slowest input. A proof of monotonicity states the fixed reference. The evidence is in
+  `nros-rt-ir`'s `merge` module: the Kani proofs `the_bound_is_monotone_in_every_jitter` and
+  `the_bound_is_monotone_in_a_period_that_keeps_the_reference`, the Kani cover
+  `the_bound_can_fall_when_a_period_moves_the_reference` (which must stay satisfied), and the unit test
+  `a_period_that_moves_the_reference_can_lower_the_window_bound`, which pins the example above.
 - **Stamps, then arrivals.** `W` and the bound above are over **message stamps** (`header.stamp`), so the
   `J_i` in them are stamp jitters: the release jitter of whatever set the stamp, a sensor's capture or a
   timer's release. The synchroniser's callback is released on **arrivals**. Input `i`'s message arrives
@@ -346,8 +358,10 @@ is a library the pass links, beside the realizer's own platform terms. The pass'
    horizon; then the affected callbacks miss and nothing downstream is `Bounded`.
 
 Every term is monotone non-decreasing in the jitters, so the iteration reaches the least fixed point or the
-bound. The pass is pure: it iterates internally and its result records each round, so each round's facts
-can be emitted (RFC-0151 D7), and the pass manager stays acyclic.
+bound. The iteration moves jitters only, never periods, so M4's reference cannot change during it, and the
+bound's dependence on which input is slowest does not affect convergence. The pass is pure: it iterates
+internally and its result records each round, so each round's facts can be emitted (RFC-0151 D7), and
+the pass manager stays acyclic.
 The exchange between rlm and a realizer is then one request and one reply: the Timing IR down, the final
 step facts (D2) up, with the fixed-point values among them.
 
