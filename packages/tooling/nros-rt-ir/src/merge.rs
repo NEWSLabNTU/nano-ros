@@ -515,8 +515,7 @@ impl CallbackMerge {
     }
 }
 
-/// One hop of a route: the topic between two steps, and how the next step
-/// reads it.
+/// One hop of a route: the topic into a step, and how the step reads it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Hop {
     /// The topic.
@@ -536,7 +535,9 @@ pub struct Route {
     pub input_route_index: usize,
     /// The callbacks along it, source first.
     pub steps: Vec<CallbackRef>,
-    /// The hops between consecutive steps: one fewer than `steps`.
+    /// The hop into each step, one per step: the first is the chain's input
+    /// topic into the first step, so a route that enters by a sampled read
+    /// keeps that read.
     pub hops: Vec<Hop>,
 }
 
