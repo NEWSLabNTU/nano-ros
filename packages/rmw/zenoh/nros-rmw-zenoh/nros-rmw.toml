@@ -201,6 +201,40 @@ protocol = "inheritance"
 evidence = "declared"
 users = [{ holder = { kind = "callbacks", class = "callbacks" }, cs_us = 100 }, { holder = { kind = "task", name = "zpico_exec" }, cs_us = 100 }]
 
+# GitHub #6689 (#6456 items 1 and 2) -- the backend's own tasks and their
+# work, released as stated here. The analysis charges them above every
+# executor level, and gives each its own verdict (what a hop's server-task
+# stage reads). A part with no cost or no release bound charges nothing: the
+# backend stays the `rmw-backend` gap, naming the first such part.
+#
+# `zpico_exec` is zenoh-pico 1.10's executor thread on a multi-threaded build.
+# Its parts:
+# - `message`: once per message the image receives (a sample, a request, a
+#   reply): read, decode, and hand to the shim, which copies it into the
+#   subscriber's ring. No socket write.
+# - `keep-alive` (`_zp_unicast_keep_alive_task_fn`): every
+#   `Z_TRANSPORT_LEASE / Z_TRANSPORT_LEASE_EXPIRE_FACTOR` = 10000 / 3 ms
+#   (integer division, so 3333 ms), sending a KEEP_ALIVE when nothing went out
+#   since the last one: a socket write, so it can wait on the network.
+# - `lease` (`_zp_unicast_lease_task_fn`): paced on the PEER's announced
+#   lease, which no fact here states.
+# - `discovery`: declarations and liveliness from other nodes, at a rate the
+#   rest of the system decides.
+# The costs are not measured yet (#6456 item 2), so nothing is charged yet.
+#
+# `zpico_flush` exists only with tx batching on a multi-threaded build: one
+# flush every `zenoh.tx_batch_flush_ms` (50 ms default), a socket write. On
+# an image without it, this row over-charges, which is the safe direction.
+[[rmw.facts.tasks]]
+name = "zpico_exec"
+evidence = "declared"
+work = [{ name = "message", release = "per-message", suspension = "none" }, { name = "keep-alive", release = "periodic", period_us = 3333000, suspension = "unbounded" }, { name = "lease", release = "unstated" }, { name = "discovery", release = "unstated" }]
+
+[[rmw.facts.tasks]]
+name = "zpico_flush"
+evidence = "declared"
+work = [{ name = "flush", release = "periodic", period_us = 50000, suspension = "unbounded" }]
+
 # RFC-0071 D9 (phase-506 W4a) — the backend feature for each nros platform
 # feature an image may select. A generated C/C++ umbrella forwards the image's
 # platform through this table; `nros-c` used to with `nros-rmw-zenoh?/…` lines.

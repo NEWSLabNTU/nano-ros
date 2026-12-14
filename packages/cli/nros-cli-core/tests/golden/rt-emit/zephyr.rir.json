@@ -157,6 +157,7 @@
       }
     ],
     "rmw_locks": null,
+    "rmw_tasks": null,
     "startup": {}
   },
   "safety": false,

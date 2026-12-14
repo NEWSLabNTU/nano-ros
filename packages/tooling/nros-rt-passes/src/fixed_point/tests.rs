@@ -204,7 +204,7 @@ fn with_no_merge_it_is_one_round_of_the_plain_analysis() {
             rir.arrival_waits_a_pass,
             &rir.overheads,
             1,
-            rir.rmw_locks.as_deref(),
+            rir.rmw(),
         )
     );
 }

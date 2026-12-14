@@ -57,6 +57,11 @@ pub struct ImageFacts {
     /// The locks inside the image's RMW library, as its backend states them
     /// (`[[rmw.facts.locks]]`); `None` when nobody states them.
     pub rmw_locks: Option<Vec<crate::rta::RmwLockFact>>,
+
+    // GitHub #6689.
+    /// The image's RMW backend's own tasks and their work, as the backend
+    /// states them (`[[rmw.facts.tasks]]`); `None` when nobody states them.
+    pub rmw_tasks: Option<Vec<crate::rta::BackendTaskFact>>,
 }
 
 /// The table key for facts that answer when no image claims the adapter.
@@ -103,6 +108,12 @@ impl ImageFactsFile {
                 out.push_str(&format!(
                     "rmw_locks = {}\n",
                     crate::rta::RmwLockFact::render_rows(locks)
+                ));
+            }
+            if let Some(tasks) = &f.rmw_tasks {
+                out.push_str(&format!(
+                    "rmw_tasks = {}\n",
+                    crate::rta::BackendTaskFact::render_rows(tasks)
                 ));
             }
             if let Some(p) = &f.timing {
@@ -247,12 +258,20 @@ impl ImageFactsFile {
                         .map_err(|e| format!("{}: {e}", origin.display()))?,
                 ),
             };
+            let rmw_tasks = match t.get("rmw_tasks") {
+                None => None,
+                Some(v) => Some(
+                    crate::rta::BackendTaskFact::parse_rows(v, &format!("{at}.rmw_tasks"))
+                        .map_err(|e| format!("{}: {e}", origin.display()))?,
+                ),
+            };
             Ok(ImageFacts {
                 arrival_waits_a_pass,
                 timing,
                 clocks,
                 startup,
                 rmw_locks,
+                rmw_tasks,
             })
         };
         let mut images = BTreeMap::new();
@@ -326,6 +345,7 @@ mod tests {
             clocks: crate::clock_offset::ClockFacts::default(),
             startup: Default::default(),
             rmw_locks: None,
+            rmw_tasks: None,
         }
     }
 
@@ -427,6 +447,36 @@ mod tests {
                         users: vec![],
                     },
                 ]),
+                // GitHub #6689: every release kind, a stated and an
+                // unstated cost, each suspension spelling.
+                rmw_tasks: Some(vec![crate::rta::BackendTaskFact {
+                    name: "zpico_exec".into(),
+                    evidence: crate::evidence::Evidence::Measured,
+                    work: vec![
+                        crate::rta::BackendWork {
+                            name: "message".into(),
+                            release: crate::rta::WorkRelease::PerMessage,
+                            c_us: Some(40),
+                            suspension: Some(crate::rta::Suspension::None),
+                        },
+                        crate::rta::BackendWork {
+                            name: "keep-alive".into(),
+                            release: crate::rta::WorkRelease::Periodic {
+                                period_us: 3_333_000,
+                            },
+                            c_us: None,
+                            suspension: Some(crate::rta::Suspension::Bounded { s_us: 7 }),
+                        },
+                        crate::rta::BackendWork {
+                            name: "discovery".into(),
+                            release: crate::rta::WorkRelease::Unstated {
+                                why: "its `discovery` work states no release".into(),
+                            },
+                            c_us: Some(3),
+                            suspension: Some(crate::rta::Suspension::Unbounded),
+                        },
+                    ],
+                }]),
             },
         );
         f.images.insert(
@@ -443,6 +493,7 @@ mod tests {
                 startup: Default::default(),
                 // Stated as none, which is not unstated.
                 rmw_locks: Some(vec![]),
+                rmw_tasks: Some(vec![]),
             },
         );
         let text = f.render();

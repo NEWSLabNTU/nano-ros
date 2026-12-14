@@ -379,6 +379,11 @@ pub struct Core {
     pub level_order: Vec<LevelOrder>,
     /// The backend's tasks; `None` when the RMW has no profile yet (a gap).
     pub backend: Option<Vec<BackendTask>>,
+    /// Why `backend` is `None` although the RMW states its tasks: the part
+    /// the bound cannot charge ([`apply_backend`]). `None` when it states
+    /// none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backend_unstated: Option<String>,
     /// The kernel's facts, each term charged where it occurs; an unstated
     /// term is a gap.
     pub overheads: Overheads,
@@ -762,6 +767,13 @@ pub struct Verdict {
     pub runs: Vec<String>,
 }
 
+// GitHub #6689 -- the backend's own tasks: their facts, the interference
+// they cause, and their verdicts.
+mod backend;
+pub use backend::{
+    BackendTaskFact, BackendWork, WorkRelease, apply_backend, backend_rows, backend_verdicts,
+};
+
 /// Most jobs of one busy period examined before the analysis calls it
 /// unbounded.
 const MAX_JOBS: u64 = 100_000;
@@ -940,6 +952,7 @@ pub(crate) fn core_from_levels(
         tasks,
         level_order: Vec::new(),
         backend: None,
+        backend_unstated: None,
         overheads,
         spans_cores: false,
         pass_facts_unstated: true,
@@ -957,6 +970,40 @@ pub struct CoreVerdicts {
     pub core: Option<u32>,
     /// One verdict per analysed callback, in the order the core lists them.
     pub verdicts: Vec<Verdict>,
+    /// One verdict per task the RMW backend states, named for the task
+    /// ([`backend_verdicts`]); empty when it states none. Kept apart from
+    /// `verdicts`, which every consumer reads as callbacks.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub backend: Vec<Verdict>,
+}
+
+/// What the image's RMW states about its own library for the analysis: its
+/// locks (`[[rmw.facts.locks]]`) and its tasks (`[[rmw.facts.tasks]]`).
+/// Each `None` is unstated, a gap on every verdict.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RmwFacts<'a> {
+    pub locks: Option<&'a [RmwLockFact]>,
+    pub tasks: Option<&'a [BackendTaskFact]>,
+}
+
+impl RmwFacts<'_> {
+    /// Fill `core`'s backend, then its locks: a lock's task holder is kept
+    /// only once the backend is stated ([`expand_rmw_locks`]).
+    pub fn apply(&self, core: &mut Core, records: &[crate::callback_record::CallbackRecord]) {
+        apply_backend(core, self.tasks, records);
+        core.rmw_locks = self.locks.map(|f| expand_rmw_locks(core, f));
+    }
+
+    /// The verdicts of the stated tasks against `core` ([`backend_verdicts`]).
+    pub fn verdicts(
+        &self,
+        core: &Core,
+        records: &[crate::callback_record::CallbackRecord],
+    ) -> Vec<Verdict> {
+        self.tasks
+            .map(|t| backend_verdicts(core, t, records, self.locks))
+            .unwrap_or_default()
+    }
 }
 
 /// Analyse every core of a derived schedule: each level plan becomes one
@@ -970,8 +1017,8 @@ pub struct CoreVerdicts {
 /// - `overheads`: the board's kernel facts; each unstated term is a gap.
 /// - `n_cores`: on more than one core a release can come from another core,
 ///   so its inter-processor interrupt is a gap on every verdict.
-/// - `rmw_locks`: the locks the image's RMW states; `None` when it states
-///   none (a gap).
+/// - `rmw`: what the image's RMW states about its locks and tasks; each
+///   unstated part is a gap. Each stated task gets a verdict of its own.
 pub fn analyse_levels(
     plans: &[crate::levels::LevelPlan],
     records: &[crate::callback_record::CallbackRecord],
@@ -979,7 +1026,7 @@ pub fn analyse_levels(
     arrival_waits_a_pass: Option<bool>,
     overheads: &Overheads,
     n_cores: u16,
-    rmw_locks: Option<&[RmwLockFact]>,
+    rmw: RmwFacts<'_>,
 ) -> Vec<CoreVerdicts> {
     plans
         .iter()
@@ -992,10 +1039,11 @@ pub fn analyse_levels(
                 overheads.clone(),
             );
             core.spans_cores = n_cores > 1;
-            core.rmw_locks = rmw_locks.map(|f| expand_rmw_locks(&core, f));
+            rmw.apply(&mut core, records);
             CoreVerdicts {
                 core: plan.core,
                 verdicts: analyse(&core),
+                backend: rmw.verdicts(&core, records),
             }
         })
         .collect()
@@ -1055,7 +1103,7 @@ pub fn check_response(
     arrival_waits_a_pass: Option<bool>,
     overheads: &Overheads,
     n_cores: u16,
-    rmw_locks: Option<&[RmwLockFact]>,
+    rmw: RmwFacts<'_>,
     node: &str,
     row: &str,
     window_us: u64,
@@ -1071,7 +1119,7 @@ pub fn check_response(
     core.spans_cores = n_cores > 1;
     // The check takes no RMW lock, so the stated holders are the level's
     // callbacks alone.
-    core.rmw_locks = rmw_locks.map(|f| expand_rmw_locks(&core, f));
+    rmw.apply(&mut core, records);
     let name = format!("monitor check of `{row}`");
     let check = overheads.monitor_check.as_ref();
     core.tasks.push(Task {
@@ -1375,7 +1423,9 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         None => {
             gaps.push(gap(
                 "rmw-backend",
-                "the RMW backend's own work is not stated",
+                core.backend_unstated
+                    .as_deref()
+                    .unwrap_or("the RMW backend's own work is not stated"),
             ));
             &[]
         }
@@ -2087,6 +2137,7 @@ mod tests {
             tasks,
             level_order: vec![],
             backend: Some(vec![]),
+            backend_unstated: None,
             overheads: Overheads::zero(),
             spans_cores: false,
             pass_facts_unstated: false,
@@ -3506,7 +3557,7 @@ mod tests {
                 Some(false),
                 &Overheads::default(),
                 2,
-                None,
+                Default::default(),
             );
             let names = |cv: &CoreVerdicts| {
                 cv.verdicts
@@ -3537,7 +3588,7 @@ mod tests {
                 Some(false),
                 &Overheads::default(),
                 1,
-                None,
+                Default::default(),
             );
             alone.spans_cores = false;
             assert_eq!(single[0].verdicts, analyse(&alone));

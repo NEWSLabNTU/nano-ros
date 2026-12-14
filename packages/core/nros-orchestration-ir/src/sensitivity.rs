@@ -185,6 +185,7 @@ mod tests {
             tasks,
             level_order: vec![],
             backend: Some(vec![]),
+            backend_unstated: None,
             overheads: crate::rta::Overheads::zero(),
             spans_cores: false,
             pass_facts_unstated: false,

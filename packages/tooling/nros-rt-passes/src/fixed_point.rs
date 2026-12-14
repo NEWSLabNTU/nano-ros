@@ -575,6 +575,8 @@ fn one_per_callback(cores: Vec<CoreVerdicts>) -> Vec<CoreVerdicts> {
             CoreVerdicts {
                 core: c.core,
                 verdicts: out,
+                // The backend's verdicts name its own parts, never a stream.
+                backend: c.backend,
             }
         })
         .collect()
@@ -677,7 +679,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             rir.arrival_waits_a_pass,
             &rir.overheads,
             rir.cores.n_cores.unwrap_or(1),
-            rir.rmw_locks.as_deref(),
+            rir.rmw(),
         ))
     };
     let as_map = |r: &[(CallbackRef, Released)]| -> BTreeMap<String, Released> {

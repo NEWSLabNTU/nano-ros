@@ -312,6 +312,7 @@ fn a_silenced_gap_is_still_in_the_result() {
                     findings: vec![],
                     runs: vec![],
                 }],
+                backend: Vec::new(),
             }])
         },
     };
@@ -615,7 +616,7 @@ fn every_enum_in_a_level_has_a_stable_wire_name() {
         ftti_realized::Fact,
         rta::{
             CallbackClass, Holder, LevelOrder, LockProtocol, Outcome, Queue, Service, Suspension,
-            TermEvidence,
+            TermEvidence, WorkRelease,
         },
         rtos_realizer::DimRealization,
     };
@@ -652,6 +653,19 @@ fn every_enum_in_a_level_has_a_stable_wire_name() {
         (
             wire(Holder::Task { name: "t".into() }),
             json!({"kind": "task", "name": "t"}),
+        ),
+        // GitHub #6689: when a stated backend task's work is released.
+        (
+            wire(WorkRelease::Periodic { period_us: 5 }),
+            json!({"kind": "periodic", "period_us": 5}),
+        ),
+        (
+            wire(WorkRelease::PerMessage),
+            json!({"kind": "per_message"}),
+        ),
+        (
+            wire(WorkRelease::Unstated { why: "w".into() }),
+            json!({"kind": "unstated", "why": "w"}),
         ),
         (wire(Service::Direct), json!({"kind": "direct"})),
         (
