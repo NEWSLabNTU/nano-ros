@@ -144,10 +144,13 @@ pub const RECORDER_RMW: &str = "metadata";
 #[inline]
 pub fn recording_run() -> bool {
     #[cfg(all(feature = "metadata-mode", feature = "env"))]
-    if crate::env::rmw_selector().is_some_and(|s| s.as_str() == RECORDER_RMW) {
-        return true;
+    {
+        crate::env::rmw_selector().is_some_and(|s| s.as_str() == RECORDER_RMW)
     }
-    false
+    #[cfg(not(all(feature = "metadata-mode", feature = "env")))]
+    {
+        false
+    }
 }
 
 #[inline]

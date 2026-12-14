@@ -489,18 +489,18 @@ impl<
         // W5-endgame ctx slabs — run the placed ctxs' destructors (their
         // `CellHandle` may hold an `Arc` on the pooled arm). Monotonic
         // counters bound the initialized prefix exactly.
-        for i in 0..self.svc_ctxs_used.get() {
+        for ctx in &self.svc_ctxs[..self.svc_ctxs_used.get()] {
             // SAFETY: entries [0, used) were initialized by `place_service_ctx`
             // and are dropped exactly once, here.
-            unsafe { (*self.svc_ctxs[i].get()).assume_init_drop() };
+            unsafe { (*ctx.get()).assume_init_drop() };
         }
-        for i in 0..self.act_srv_ctxs_used.get() {
+        for ctx in &self.act_srv_ctxs[..self.act_srv_ctxs_used.get()] {
             // SAFETY: as above, for `place_action_server_ctx`.
-            unsafe { (*self.act_srv_ctxs[i].get()).assume_init_drop() };
+            unsafe { (*ctx.get()).assume_init_drop() };
         }
-        for i in 0..self.act_cli_ctxs_used.get() {
+        for ctx in &self.act_cli_ctxs[..self.act_cli_ctxs_used.get()] {
             // SAFETY: as above, for `place_action_client_ctx`.
-            unsafe { (*self.act_cli_ctxs[i].get()).assume_init_drop() };
+            unsafe { (*ctx.get()).assume_init_drop() };
         }
         let slot: &mut &'static mut dyn ComponentSlot = self.slot.get_mut();
         let p: *mut dyn ComponentSlot = &raw mut **slot;
