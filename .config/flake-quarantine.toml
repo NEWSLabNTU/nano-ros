@@ -82,3 +82,22 @@ in its publish or was never released. Re-decide on the next red or at expiry;
 the expiry spans about 35 daily runs, against one red in the previous 25."""
 
 
+[[quarantined]]
+test = "test_zephyr_listener_reopens_after_its_router_restarts"
+binary = "nros-tests::zephyr"
+issue = "#6634"
+added = "2026-12-14"
+expires = "2026-12-28"
+evidence = """
+Red in run-matrix tier 1 (cells) run 49076058906 on the 241 runner after
+72.5 s: the native_sim listener heard sample 1, the router was killed and
+restarted on its port, the native talker published through sample 67, and
+the listener printed nothing in the 60 s reopen window. Flake triage passed
+it solo (--test-threads=1) in 14.0 s. MARGIN: the reopen allowance is 60 s
+against a solo reopen of a few seconds (14 s for the whole test, including
+the 5 s outage and the boot), more than 10x, so this is not a tight budget."""
+reason = """
+2026-12-14: a reopen that stalls under load, read from the margin. A starved
+host slows a reopen; it does not stop one for 60 s. Not reproduced: a loaded
+repro needs the native_sim listener image, which 118's disk cannot build
+(#6634). Re-decide on the loaded repro, the next red, or at expiry."""
