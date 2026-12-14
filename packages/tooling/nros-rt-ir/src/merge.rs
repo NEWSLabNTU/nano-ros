@@ -1,0 +1,774 @@
+//! Merges and routes on the timing level: how a callback with several inputs
+//! is released, and the input routes a chain is analysed along.
+//!
+//! A callback's inputs each carry an [`EventModel`], the arrival model of what
+//! reaches it, and the callback carries a [`MergeRule`] read from its
+//! contract. [`release_model`] turns the triggering inputs' models into the
+//! callback's own release model. A sampled input does not release its reader:
+//! it feeds the reader's routes and the age along them, not the release.
+//!
+//! Times are integer microseconds, as in `rta`. A periodic model follows the
+//! response-time analysis convention: event `k` happens in
+//! `[k·T, k·T + J]`, so two events are at least `T − J` apart (zero when
+//! `J ≥ T`) and at most `T + J`.
+//!
+//! [`release_model`] is pure and total, and monotone in jitter: raising any
+//! input's jitter never yields a tighter model (see [`Released::leq`]). The
+//! response-time fixed point relies on that to converge.
+
+// RFC-0154 D3 (M1-M6) and D4; the seam with the realized-level fixed point
+// (#6649) is agreed in #6648 comment 7693790227. The analysis passes that
+// fill these types are C1 (#6648); the fixed point that calls
+// `release_model` every round is C2 (#6649).
+
+use nros_orchestration_ir::evidence::Evidence;
+use serde::Serialize;
+
+/// A known time and how it was obtained.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Premised {
+    /// The time, µs.
+    pub us: u64,
+    /// The weakest evidence it rests on.
+    pub evidence: Evidence,
+}
+
+impl Premised {
+    /// `us`, with `evidence`.
+    #[must_use]
+    pub fn new(us: u64, evidence: Evidence) -> Self {
+        Self { us, evidence }
+    }
+}
+
+/// A fact the analysis needs and nobody states: what the missing-fact report
+/// lists, in the user's vocabulary.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub struct Absent {
+    /// The endpoint or topic that would state it; `None` when it is a fact
+    /// about the merge itself (its synchroniser's settings, its inputs'
+    /// clocks).
+    pub endpoint: Option<String>,
+    /// The contract key to state, or the fact to establish.
+    pub field: String,
+    /// What it would bound.
+    pub bounds: String,
+}
+
+impl Absent {
+    /// `field` on `endpoint` would bound `bounds`.
+    #[must_use]
+    pub fn on(endpoint: impl Into<String>, field: &str, bounds: &str) -> Self {
+        Self {
+            endpoint: Some(endpoint.into()),
+            field: field.to_string(),
+            bounds: bounds.to_string(),
+        }
+    }
+
+    /// A fact about the merge itself.
+    #[must_use]
+    pub fn of_merge(field: impl Into<String>, bounds: impl Into<String>) -> Self {
+        Self {
+            endpoint: None,
+            field: field.into(),
+            bounds: bounds.into(),
+        }
+    }
+}
+
+/// One time of an event model: known with its evidence, or absent with the
+/// fact that would state it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Fact {
+    /// Known.
+    Known(Premised),
+    /// Nobody states it.
+    Absent(Absent),
+}
+
+impl Fact {
+    /// The time, when known.
+    #[must_use]
+    pub fn known(&self) -> Option<Premised> {
+        match self {
+            Fact::Known(p) => Some(*p),
+            Fact::Absent(_) => None,
+        }
+    }
+}
+
+/// The arrival model of an input, or the release model of a callback.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct EventModel {
+    /// What it describes: an input's topic, or the merge's inputs.
+    pub source: String,
+    /// The period; `None` when the events are not periodic (an external or
+    /// event-triggered source, or a sum of sources).
+    pub period_us: Option<Premised>,
+    /// The release jitter, for a periodic model; `None` otherwise. An
+    /// unstated jitter is 0 with `Declared` evidence, as rlm reads it.
+    pub jitter_us: Option<Premised>,
+    /// The minimum distance between two events: what bounds the load on
+    /// others.
+    pub d_min_us: Fact,
+    /// The longest gap between two events: what bounds the age of a value a
+    /// sampled reader takes.
+    pub max_gap_us: Fact,
+}
+
+impl EventModel {
+    /// A periodic source: period `period_us` and release jitter `jitter_us`,
+    /// so `d_min = max(0, T − J)` and the longest gap `T + J`.
+    #[must_use]
+    pub fn periodic(source: impl Into<String>, period: Premised, jitter: Premised) -> Self {
+        let evidence = weakest(&[period, jitter]);
+        Self {
+            source: source.into(),
+            period_us: Some(period),
+            jitter_us: Some(jitter),
+            d_min_us: Fact::Known(Premised::new(period.us.saturating_sub(jitter.us), evidence)),
+            max_gap_us: Fact::Known(Premised::new(period.us.saturating_add(jitter.us), evidence)),
+        }
+    }
+
+    /// A source with no period: its minimum distance (from
+    /// `arrival_curve.min_interarrival`, else `1 / max_rate`) and its
+    /// longest gap (from `min_rate`), each read on the receiving subscription
+    /// and absent when it states neither.
+    #[must_use]
+    pub fn sporadic(source: impl Into<String>, d_min: Fact, max_gap: Fact) -> Self {
+        Self {
+            source: source.into(),
+            period_us: None,
+            jitter_us: None,
+            d_min_us: d_min,
+            max_gap_us: max_gap,
+        }
+    }
+
+    /// Whether `other` is at least as loose as `self`: the same period, no
+    /// less jitter, no greater minimum distance and no smaller longest gap.
+    /// An absent time is looser than any known one. Evidence is not
+    /// compared.
+    #[must_use]
+    pub fn leq(&self, other: &Self) -> bool {
+        let us = |p: &Option<Premised>| p.map(|p| p.us);
+        us(&self.period_us) == us(&other.period_us)
+            && us(&self.jitter_us) <= us(&other.jitter_us)
+            && match (&self.d_min_us, &other.d_min_us) {
+                (_, Fact::Absent(_)) => true,
+                (Fact::Absent(_), Fact::Known(_)) => false,
+                (Fact::Known(a), Fact::Known(b)) => a.us >= b.us,
+            }
+            && match (&self.max_gap_us, &other.max_gap_us) {
+                (_, Fact::Absent(_)) => true,
+                (Fact::Absent(_), Fact::Known(_)) => false,
+                (Fact::Known(a), Fact::Known(b)) => a.us <= b.us,
+            }
+    }
+}
+
+/// How a subscription keeps what it has not taken yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Buffer {
+    /// The latest value only.
+    Latest,
+    /// A FIFO of this depth.
+    Queue(u32),
+}
+
+/// How an input reaches its callback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum InputKind {
+    /// Each message releases the callback.
+    Triggering,
+    /// The callback reads it when something else releases it.
+    Sampled {
+        /// What the reader keeps between reads.
+        buffer: Buffer,
+    },
+}
+
+/// A `sync:` policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum SyncPolicy {
+    /// Identical stamps only.
+    Exact,
+    /// Stamps within `window_us` of each other (`max_interval`).
+    Approximate {
+        /// The window, µs.
+        window_us: u64,
+    },
+}
+
+/// Whether the synchronised inputs are stamped on one clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Clock {
+    /// One clock.
+    Same,
+    /// Different clocks, with no stated relation between them.
+    Different,
+}
+
+/// How a callback combines its triggering inputs, read from its contract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum MergeRule {
+    /// No `sync:`: one release per message on each input (M3).
+    Sum,
+    /// `sync:` with `exact` or `approximate`: one release per matched set (M4).
+    SyncMin {
+        /// The policy.
+        policy: SyncPolicy,
+        /// The inputs' clocks.
+        clock: Clock,
+    },
+    /// `sync: { policy: timeout_any }`: a release per set, or when the
+    /// timeout expires after the set's first input (M5).
+    TimeoutAny {
+        /// The timeout, µs.
+        timeout_us: u64,
+    },
+}
+
+/// What a callback's release model is, from its inputs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Released {
+    /// The callback's release, and its load on others: every input's arrival
+    /// model, whatever the merge (M6), so a sum is charged at the sum of its
+    /// inputs rather than at a single period.
+    Model {
+        /// When the callback is released.
+        release: EventModel,
+        /// The inputs whose arrivals load the callback's core.
+        load: Vec<EventModel>,
+    },
+    /// The merge gives no release model: each fact would give one.
+    Missing(Vec<Absent>),
+}
+
+impl Released {
+    /// The analysis order: whether `other` is at least as loose as `self`.
+    /// `Missing` is above every model; two models compare by
+    /// [`EventModel::leq`] on the release and on each load, pairwise.
+    #[must_use]
+    pub fn leq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (_, Released::Missing(_)) => true,
+            (Released::Missing(_), Released::Model { .. }) => false,
+            (
+                Released::Model {
+                    release: a,
+                    load: la,
+                },
+                Released::Model {
+                    release: b,
+                    load: lb,
+                },
+            ) => a.leq(b) && la.len() == lb.len() && la.iter().zip(lb).all(|(x, y)| x.leq(y)),
+        }
+    }
+}
+
+/// The weakest evidence of `facts`; `Declared` when there are none.
+fn weakest(facts: &[Premised]) -> Evidence {
+    Evidence::weakest(facts.iter().map(|p| p.evidence)).unwrap_or(Evidence::Declared)
+}
+
+/// The sources of `inputs`, as one name.
+fn merged_source(inputs: &[EventModel]) -> String {
+    let names: Vec<&str> = inputs.iter().map(|i| i.source.as_str()).collect();
+    format!("merge of {}", names.join(", "))
+}
+
+/// The shortest known longest gap among `inputs`, plus `extra`: a merge
+/// releases at least as often as its most frequent input. Absent when no
+/// input states one; the first input's absence is reported, since any one
+/// input's `min_rate` would bound it.
+fn shortest_gap(inputs: &[EventModel], extra: Option<Premised>) -> Fact {
+    let best = inputs
+        .iter()
+        .filter_map(|i| i.max_gap_us.known())
+        .min_by_key(|p| p.us);
+    match best {
+        Some(p) => {
+            let (us, evidence) = match extra {
+                Some(e) => (p.us.saturating_add(e.us), weakest(&[p, e])),
+                None => (p.us, p.evidence),
+            };
+            Fact::Known(Premised::new(us, evidence))
+        }
+        None => match &inputs[0].max_gap_us {
+            Fact::Absent(a) => Fact::Absent(a.clone()),
+            Fact::Known(_) => unreachable!("no input has a known gap"),
+        },
+    }
+}
+
+/// A non-periodic release whose events may coincide (distance 0): the load
+/// is carried by the inputs' own models.
+fn aperiodic(inputs: &[EventModel], max_gap: Fact) -> EventModel {
+    EventModel::sporadic(
+        merged_source(inputs),
+        Fact::Known(Premised::new(0, Evidence::Derived)),
+        max_gap,
+    )
+}
+
+/// The callback's release model under `rule`, from the arrival models of its
+/// TRIGGERING inputs. A sampled input does not release its reader; leave it
+/// out.
+///
+/// - [`MergeRule::Sum`] (M3): one input is its own release; several give a
+///   release with no period and distance 0, whose load is their arrival
+///   models, and whose longest gap is the shortest of theirs.
+/// - [`MergeRule::SyncMin`] (M4): `exact` has no lower bound on its matched
+///   rate without a common stamp source, which no contract key states, so it
+///   is `Missing`. `approximate` with window W over periodic inputs,
+///   referenced to the slowest input s (period Tₛ, jitter Jₛ), finds input
+///   i's nearest message within hᵢ = Tᵢ/2 + Jᵢ + Jₛ of each of s's. A set
+///   exists for every message of s when W is at least every hᵢ and every
+///   hᵢ + hⱼ over two other inputs (for two inputs: W ≥ T_fast/2 + J_a +
+///   J_b). The set is released within W of s's message, so the release is
+///   periodic in Tₛ with jitter Jₛ + W. Below the bound it is `Missing`: the window, and on two
+///   clocks the clock relation. That the synchroniser emits every set that
+///   exists is a premise of `approximate`, not proved here.
+/// - [`MergeRule::TimeoutAny`] (M5): a release per set or per timeout, so no
+///   period, distance 0, and a longest gap of the shortest input gap plus
+///   the timeout.
+///
+/// With no triggering input the release is `Missing`.
+#[must_use]
+pub fn release_model(rule: &MergeRule, inputs: &[EventModel]) -> Released {
+    if inputs.is_empty() {
+        return Released::Missing(vec![Absent::of_merge(
+            "trigger.input",
+            "the callback's release: it has no triggering input",
+        )]);
+    }
+    let load = inputs.to_vec();
+    let release = match rule {
+        _ if inputs.len() == 1 => inputs[0].clone(),
+        MergeRule::Sum => aperiodic(inputs, shortest_gap(inputs, None)),
+        MergeRule::TimeoutAny { timeout_us } => aperiodic(
+            inputs,
+            shortest_gap(inputs, Some(Premised::new(*timeout_us, Evidence::Declared))),
+        ),
+        MergeRule::SyncMin {
+            policy: SyncPolicy::Exact,
+            ..
+        } => {
+            return Released::Missing(vec![Absent::of_merge(
+                "a common stamp source for the synchronised inputs",
+                "the matched rate: `exact` matches only identical stamps",
+            )]);
+        }
+        MergeRule::SyncMin {
+            policy: SyncPolicy::Approximate { window_us },
+            clock,
+        } => match approximate(inputs, *window_us, *clock) {
+            Ok(release) => release,
+            Err(missing) => return Released::Missing(missing),
+        },
+    };
+    Released::Model { release, load }
+}
+
+/// M4 for `approximate` over two or more inputs.
+fn approximate(
+    inputs: &[EventModel],
+    window_us: u64,
+    clock: Clock,
+) -> Result<EventModel, Vec<Absent>> {
+    let mut periodic = Vec::with_capacity(inputs.len());
+    let mut missing = Vec::new();
+    for i in inputs {
+        match (i.period_us, i.jitter_us) {
+            (Some(t), Some(j)) => periodic.push((t, j)),
+            _ => missing.push(Absent::on(
+                &i.source,
+                "rate",
+                "the synchroniser's matched rate: a set is guaranteed only over periodic inputs",
+            )),
+        }
+    }
+    if !missing.is_empty() {
+        return Err(missing);
+    }
+    // The reference: the slowest input, the first of equals.
+    let s = (0..periodic.len())
+        .max_by_key(|&k| (periodic[k].0.us, std::cmp::Reverse(k)))
+        .expect("two or more inputs");
+    let (t_s, j_s) = periodic[s];
+    // Each other input's reach from a message of `s`, rounded up.
+    let reach: Vec<u64> = periodic
+        .iter()
+        .enumerate()
+        .filter(|&(k, _)| k != s)
+        .map(|(_, (t, j))| t.us.div_ceil(2).saturating_add(j.us).saturating_add(j_s.us))
+        .collect();
+    let mut need = reach.iter().copied().max().unwrap_or(0);
+    for (a, ra) in reach.iter().enumerate() {
+        for rb in &reach[a + 1..] {
+            need = need.max(ra.saturating_add(*rb));
+        }
+    }
+    if window_us < need {
+        let mut missing = vec![Absent::of_merge(
+            format!("sync.max_interval of at least {need} µs (it is {window_us} µs)"),
+            "a matched set for every message of the slowest input",
+        )];
+        if clock == Clock::Different {
+            missing.push(Absent::of_merge(
+                "the relation between the inputs' clocks",
+                "the phase between the inputs, which drifts on two clocks",
+            ));
+        }
+        return Err(missing);
+    }
+    // The window is declared, the weakest level, so the release is too.
+    let evidence = Evidence::Declared;
+    Ok(EventModel::periodic(
+        merged_source(inputs),
+        Premised::new(t_s.us, evidence),
+        Premised::new(j_s.us.saturating_add(window_us), evidence),
+    ))
+}
+
+/// A callback, by node and name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub struct CallbackRef {
+    /// Its node.
+    pub node: String,
+    /// The callback.
+    pub callback: String,
+}
+
+/// One input of a callback: the topic, how it reaches the callback, and its
+/// arrival model.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MergeInput {
+    /// The topic.
+    pub topic: String,
+    /// Whether it releases the callback or is sampled by it.
+    pub kind: InputKind,
+    /// What arrives.
+    pub source: EventModel,
+}
+
+/// A callback with its inputs and the rule that combines them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CallbackMerge {
+    /// The callback.
+    pub callback: CallbackRef,
+    /// How its triggering inputs combine.
+    pub rule: MergeRule,
+    /// Every input, triggering and sampled, in contract order.
+    pub inputs: Vec<MergeInput>,
+}
+
+impl CallbackMerge {
+    /// The arrival models of the inputs that release the callback: what
+    /// [`release_model`] takes.
+    pub fn triggering(&self) -> Vec<EventModel> {
+        self.inputs
+            .iter()
+            .filter(|i| i.kind == InputKind::Triggering)
+            .map(|i| i.source.clone())
+            .collect()
+    }
+}
+
+/// One hop of a route: the topic between two steps, and how the next step
+/// reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Hop {
+    /// The topic.
+    pub topic: String,
+    /// How the receiving step reads it: a sampled hop adds the reader's
+    /// period, jitter and response time (M2).
+    pub kind: InputKind,
+}
+
+/// One input route of an event chain (M1): a chain whose route passes a
+/// merge is analysed once per input route that reaches it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Route {
+    /// The `event_chains` entry.
+    pub chain: String,
+    /// Which of the chain's input routes this is, from 0.
+    pub input_route_index: usize,
+    /// The callbacks along it, source first.
+    pub steps: Vec<CallbackRef>,
+    /// The hops between consecutive steps: one fewer than `steps`.
+    pub hops: Vec<Hop>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const D: Evidence = Evidence::Declared;
+
+    fn timer(name: &str, t: u64, j: u64) -> EventModel {
+        EventModel::periodic(name, Premised::new(t, D), Premised::new(j, D))
+    }
+
+    fn external(name: &str, d_min: Option<u64>, max_gap: Option<u64>) -> EventModel {
+        let fact = |v: Option<u64>, field: &str| match v {
+            Some(us) => Fact::Known(Premised::new(us, D)),
+            None => Fact::Absent(Absent::on(name, field, "a bound")),
+        };
+        EventModel::sporadic(name, fact(d_min, "max_rate"), fact(max_gap, "min_rate"))
+    }
+
+    fn approx(window_us: u64, clock: Clock) -> MergeRule {
+        MergeRule::SyncMin {
+            policy: SyncPolicy::Approximate { window_us },
+            clock,
+        }
+    }
+
+    #[test]
+    fn a_timer_is_at_least_t_minus_j_apart_and_at_most_t_plus_j() {
+        let m = timer("/a", 10_000, 3_000);
+        assert_eq!(m.d_min_us.known().unwrap().us, 7_000);
+        assert_eq!(m.max_gap_us.known().unwrap().us, 13_000);
+        let late = timer("/a", 10_000, 12_000);
+        assert_eq!(late.d_min_us.known().unwrap().us, 0, "never negative");
+    }
+
+    #[test]
+    fn no_triggering_input_has_no_release() {
+        let Released::Missing(m) = release_model(&MergeRule::Sum, &[]) else {
+            panic!("expected Missing");
+        };
+        assert_eq!(m[0].field, "trigger.input");
+    }
+
+    #[test]
+    fn one_input_is_its_own_release_under_every_rule() {
+        let a = timer("/a", 10_000, 0);
+        for rule in [
+            MergeRule::Sum,
+            approx(1, Clock::Same),
+            MergeRule::TimeoutAny { timeout_us: 5 },
+        ] {
+            let Released::Model { release, load } = release_model(&rule, std::slice::from_ref(&a))
+            else {
+                panic!("{rule:?}: expected a model");
+            };
+            assert_eq!(release, a, "{rule:?}");
+            assert_eq!(load, vec![a.clone()], "{rule:?}");
+        }
+    }
+
+    #[test]
+    fn a_sum_has_no_period_its_load_is_every_input_and_its_gap_the_shortest() {
+        let (a, b) = (timer("/a", 100_000, 0), timer("/b", 100_000, 0));
+        let Released::Model { release, load } =
+            release_model(&MergeRule::Sum, &[a.clone(), b.clone()])
+        else {
+            panic!("expected a model");
+        };
+        assert_eq!(release.period_us, None, "M3: 2f, not f");
+        assert_eq!(release.d_min_us.known().unwrap().us, 0);
+        assert_eq!(release.max_gap_us.known().unwrap().us, 100_000);
+        assert_eq!(load, vec![a, b], "M6: charged at the sum of its inputs");
+    }
+
+    #[test]
+    fn a_sum_of_silent_sources_names_the_missing_min_rate() {
+        let r = release_model(
+            &MergeRule::Sum,
+            &[
+                external("/x", Some(1_000), None),
+                external("/y", Some(1_000), None),
+            ],
+        );
+        let Released::Model { release, .. } = r else {
+            panic!("expected a model");
+        };
+        let Fact::Absent(a) = release.max_gap_us else {
+            panic!("expected an absent gap");
+        };
+        assert_eq!(
+            (a.endpoint.as_deref(), a.field.as_str()),
+            (Some("/x"), "min_rate")
+        );
+    }
+
+    #[test]
+    fn exact_without_a_common_stamp_source_is_missing() {
+        let r = release_model(
+            &MergeRule::SyncMin {
+                policy: SyncPolicy::Exact,
+                clock: Clock::Same,
+            },
+            &[timer("/a", 10_000, 0), timer("/b", 10_000, 0)],
+        );
+        let Released::Missing(m) = r else {
+            panic!("expected Missing");
+        };
+        assert!(m[0].field.contains("common stamp source"), "{m:?}");
+    }
+
+    #[test]
+    fn approximate_at_the_m4_bound_matches_and_below_it_is_missing() {
+        // Two 10 Hz inputs with 5 ms jitter each: W >= 50 + 5 + 5 ms.
+        let inputs = [timer("/a", 100_000, 5_000), timer("/b", 100_000, 5_000)];
+        let Released::Model { release, .. } = release_model(&approx(60_000, Clock::Same), &inputs)
+        else {
+            panic!("expected a model at the bound");
+        };
+        assert_eq!(release.period_us.unwrap().us, 100_000);
+        assert_eq!(release.jitter_us.unwrap().us, 65_000, "J_s + W");
+        let Released::Missing(m) = release_model(&approx(59_999, Clock::Same), &inputs) else {
+            panic!("expected Missing below the bound");
+        };
+        assert_eq!(m.len(), 1);
+        assert!(m[0].field.contains("60000 µs"), "{m:?}");
+    }
+
+    #[test]
+    fn approximate_over_different_rates_is_bounded_by_the_faster_half_period() {
+        // T_a = 10 ms < T_b = 50 ms: W >= 5 + J_a + J_b, one set per T_b.
+        let inputs = [timer("/fast", 10_000, 1_000), timer("/slow", 50_000, 2_000)];
+        assert!(matches!(
+            release_model(&approx(8_000, Clock::Same), &inputs),
+            Released::Model { ref release, .. } if release.period_us.unwrap().us == 50_000
+        ));
+        assert!(matches!(
+            release_model(&approx(7_999, Clock::Same), &inputs),
+            Released::Missing(_)
+        ));
+    }
+
+    #[test]
+    fn on_two_clocks_below_the_bound_the_clock_relation_is_missing_too() {
+        let inputs = [timer("/a", 10_000, 0), timer("/b", 10_000, 0)];
+        let Released::Missing(m) = release_model(&approx(1_000, Clock::Different), &inputs) else {
+            panic!("expected Missing");
+        };
+        assert_eq!(m.len(), 2);
+        assert!(m[1].field.contains("clocks"), "{m:?}");
+        // At the bound, two clocks still match: the bound holds for any phase.
+        assert!(matches!(
+            release_model(&approx(5_000, Clock::Different), &inputs),
+            Released::Model { .. }
+        ));
+    }
+
+    #[test]
+    fn approximate_over_an_input_with_no_period_names_its_rate() {
+        let r = release_model(
+            &approx(1_000_000, Clock::Same),
+            &[
+                timer("/a", 10_000, 0),
+                external("/ext", Some(1_000), Some(50_000)),
+            ],
+        );
+        let Released::Missing(m) = r else {
+            panic!("expected Missing");
+        };
+        assert_eq!(
+            (m[0].endpoint.as_deref(), m[0].field.as_str()),
+            (Some("/ext"), "rate")
+        );
+    }
+
+    #[test]
+    fn timeout_any_adds_the_timeout_to_the_shortest_gap() {
+        let r = release_model(
+            &MergeRule::TimeoutAny { timeout_us: 7_000 },
+            &[timer("/a", 20_000, 0), timer("/b", 50_000, 0)],
+        );
+        let Released::Model { release, .. } = r else {
+            panic!("expected a model");
+        };
+        assert_eq!(release.max_gap_us.known().unwrap().us, 27_000);
+        assert_eq!(release.period_us, None);
+    }
+
+    #[test]
+    fn missing_is_above_every_model() {
+        let m = release_model(&MergeRule::Sum, &[timer("/a", 10, 0)]);
+        let top = Released::Missing(vec![]);
+        assert!(m.leq(&top));
+        assert!(!top.leq(&m));
+    }
+
+    /// Every rule, over a grid of inputs and jitters: raising one input's
+    /// jitter never gives a tighter release, an approximate sync crosses from
+    /// a model to `Missing` as the jitter grows, and once `Missing` it stays.
+    #[test]
+    fn the_release_is_monotone_in_jitter_and_missing_never_goes_back() {
+        let periods = [10_000_u64, 20_000, 50_000];
+        let jitters = [0_u64, 1_000, 2_500, 5_000, 10_000, 30_000, 60_000];
+        let rules = [
+            MergeRule::Sum,
+            MergeRule::TimeoutAny { timeout_us: 4_000 },
+            MergeRule::SyncMin {
+                policy: SyncPolicy::Exact,
+                clock: Clock::Same,
+            },
+            approx(8_000, Clock::Same),
+            approx(30_000, Clock::Same),
+            approx(30_000, Clock::Different),
+        ];
+        let mut crossings = 0;
+        let mut checked = 0;
+        for rule in &rules {
+            for n in 2..=3 {
+                // Every assignment of periods to n inputs.
+                let mut shape = vec![0_usize; n];
+                loop {
+                    for raised in 0..n {
+                        let mut prev: Option<Released> = None;
+                        for &j in &jitters {
+                            let inputs: Vec<EventModel> = (0..n)
+                                .map(|k| {
+                                    let jk = if k == raised { j } else { 1_000 };
+                                    timer(&format!("/i{k}"), periods[shape[k]], jk)
+                                })
+                                .collect();
+                            let now = release_model(rule, &inputs);
+                            if let Some(p) = &prev {
+                                assert!(
+                                    p.leq(&now),
+                                    "{rule:?}, periods {shape:?}, raising input {raised} to {j}: \
+                                     {p:?} then {now:?}"
+                                );
+                                if matches!(p, Released::Model { .. })
+                                    && matches!(now, Released::Missing(_))
+                                {
+                                    crossings += 1;
+                                }
+                                checked += 1;
+                            }
+                            prev = Some(now);
+                        }
+                    }
+                    // Next assignment.
+                    let mut k = 0;
+                    while k < n {
+                        shape[k] += 1;
+                        if shape[k] < periods.len() {
+                            break;
+                        }
+                        shape[k] = 0;
+                        k += 1;
+                    }
+                    if k == n {
+                        break;
+                    }
+                }
+            }
+        }
+        assert!(checked > 1_000, "the grid ran {checked} steps");
+        assert!(
+            crossings > 0,
+            "no step crossed from a model to Missing, so the transition went untested"
+        );
+    }
+}
