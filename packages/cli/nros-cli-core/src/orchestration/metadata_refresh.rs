@@ -2051,7 +2051,12 @@ fn first_error_line(why: &str) -> String {
 /// where it failed and not why. The record of a probe refused for a
 /// `project()` that did not match its `package.xml` read only
 /// `CMake Error at …/NanoRosPackageXml.cmake:96 (message):`. Append those
-/// lines, joined, up to the first blank or unindented one.
+/// lines, joined, up to the first unindented one (`Call Stack …`, `-- …`, the
+/// next header). A blank line inside the block is a paragraph break, not its
+/// end.
+// #6364 -- stopping at the first blank line cut a message whose interpolated
+// part was empty (`"…rmw '${rmw}'.\n${_err}\n…"` with no `_err`) right after
+// its first sentence, and dropped the rest, which said what to check.
 fn with_cmake_message(why: &str, pick: String) -> String {
     if !pick.to_ascii_lowercase().starts_with("cmake error") {
         return pick;
@@ -2062,8 +2067,9 @@ fn with_cmake_message(why: &str, pick: String) -> String {
     };
     let body: Vec<&str> = lines[at + 1..]
         .iter()
-        .take_while(|l| !l.trim().is_empty() && l.starts_with(char::is_whitespace))
+        .take_while(|l| l.trim().is_empty() || l.starts_with(char::is_whitespace))
         .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
         .collect();
     if body.is_empty() {
         pick
@@ -3535,6 +3541,24 @@ mod tests {
         let got = first_error_line(cm);
         assert!(got.contains("does not match the package name `p`"), "{got}");
         assert!(!got.contains("Configuring incomplete"), "{got}");
+        // #6364 -- a blank line INSIDE the message (an empty interpolation) is
+        // a paragraph break: the text after it is kept, and the call stack
+        // after the block is not.
+        let gap = "CMake Error at /x/cmake/NanoRosRmwDispatch.cmake:237 (message):\n  \
+            nros_rmw_dispatch: no provider announces rmw 'zenoh'.\n\
+            \n  \
+            A backend announces itself in its package.xml.\n\
+            Call Stack (most recent call first):\n  \
+            CMakeLists.txt:4 (nros_rmw_dispatch)\n\
+            \n\
+            -- Configuring incomplete, errors occurred!\n";
+        let got = first_error_line(gap);
+        assert!(got.contains("rmw 'zenoh'."), "{got}");
+        assert!(got.contains("A backend announces itself"), "{got}");
+        assert!(
+            !got.contains("Call Stack") && !got.contains("CMakeLists.txt:4"),
+            "{got}"
+        );
         // At real path lengths the 300-character cap still keeps the mismatch.
         let real = "CMake Error at /mnt/renegade/aeon/nros-wt-orph/cmake/NanoRosPackageXml.cmake:96 (message):\n  \
             nano-ros: project(c_typed_carrier) in\n  \
