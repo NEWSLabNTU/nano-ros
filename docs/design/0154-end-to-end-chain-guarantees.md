@@ -225,7 +225,7 @@ service-triggered path and an external event input). The analysis needs, per sou
 | Source | For its load on others (interference) | For reaction time and data age | Missing fact when absent |
 | --- | --- | --- | --- |
 | periodic (`timer`) | `rate` | `rate`, `jitter` | none beyond `jitter` (0 when unstated, as rlm reads it) |
-| sporadic or event-triggered from outside (`input` from no publisher in the image) | `arrival_curve.min_interarrival` or `max_rate` | `min_rate` (its **longest** gap: a sampled reader of a source that may fall silent has no age bound) | `min_rate` for age; `max_rate` for interference |
+| sporadic or event-triggered from outside (`input` from no publisher in the image), its keys read on the **receiving subscription** (the resolver refuses `min_rate` and `max_rate` on `topics.<name>`) | `arrival_curve.min_interarrival` or `max_rate` | `min_rate` (its **longest** gap: a sampled reader of a source that may fall silent has no age bound) | `min_rate` for age; `max_rate` for interference |
 | `aperiodic` | as above | as above | both, named |
 | fault-triggered (a `max_age` or `min_rate` fault's reaction) | the detection's rate | the detection time: the monitor's period plus its response time | the monitor's period |
 | a service or action request | the client's rate, through the request topic | the client's rate and the server's `R⁺` | the client's rate |
