@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 
 fn file(name: &str, body: Value) -> Value {
-    json!({"schema": format!("nros-rt-{name}"), "version": 1, "safety": false, name: body})
+    json!({"schema": format!("nros-rt-{name}"), "version": LEVELS_VERSION, "safety": false, name: body})
 }
 
 /// Three callbacks on one core, two levels: one meets, one misses, one has
@@ -23,7 +23,7 @@ fn levels() -> Levels {
     );
     let dir = file(
         "dir",
-        json!({"levels": [{"core": null, "method": "per-rank", "max_levels": 8,
+        json!({"levels": [{"core": null, "method": "per_rank", "max_levels": 8,
         "cap_source": "platform", "levels": [
             {"index": 0, "priority": 5, "members": [{"node": "/a"}]},
             {"index": 1, "priority": 6, "members": [{"node": "/b"}, {"node": "/c"}]},
@@ -163,9 +163,10 @@ fn a_file_of_another_level_or_format_is_refused() {
     let e = Levels::from_files("img", &dir, &dir, &dir, &dir).unwrap_err();
     assert!(e.contains("not the tir level"), "{e}");
     let mut old = tir.clone();
-    old["version"] = json!(2);
+    let newer = LEVELS_VERSION + 1;
+    old["version"] = json!(newer);
     let e = Levels::from_files("img", &old, &dir, &dir, &dir).unwrap_err();
-    assert!(e.contains("format 2"), "{e}");
+    assert!(e.contains(&format!("format {newer}")), "{e}");
 }
 
 #[test]
@@ -335,4 +336,23 @@ fn the_refusal_reasons_have_no_runs_of_spaces() {
     for reason in [SPLIT_REFUSED, BLOCKING_REFUSED] {
         assert!(!reason.contains("  "), "{reason:?}");
     }
+}
+
+/// A level file of an older format (an older nros left it in the build) is
+/// refused, saying which file and to rebuild, never read as current.
+#[test]
+fn a_level_of_an_older_format_is_refused_saying_to_rebuild() {
+    let mut old = file("rir", json!({}));
+    old["version"] = json!(LEVELS_VERSION - 1);
+    let current = |n: &str| file(n, json!({}));
+    let e = Levels::from_files(
+        "zephyr",
+        &current("tir"),
+        &current("dir"),
+        &old,
+        &current("report"),
+    )
+    .unwrap_err();
+    assert!(e.contains("the rir file is format 1"), "{e}");
+    assert!(e.contains("rebuild the image with this nros"), "{e}");
 }

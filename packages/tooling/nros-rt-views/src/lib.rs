@@ -51,7 +51,7 @@ pub use html::report_html;
 pub const VIEWS_VERSION: u32 = 1;
 
 /// The level-file format these views read.
-pub const LEVELS_VERSION: u64 = 1;
+pub const LEVELS_VERSION: u64 = 2;
 
 /// Why the blocking column has no value yet. The analysis charges blocking
 /// from levels and the RMW's locks inside R, but does not record the term on

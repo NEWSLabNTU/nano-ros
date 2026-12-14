@@ -114,7 +114,7 @@ pub struct PinnedBand {
 
 /// How the bands were chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum LevelMethod {
     /// Rule 1: one level per distinct rank, nothing merged.
     PerRank,

@@ -1821,6 +1821,7 @@ dependencies = [
  "nros-rt-passes",
  "serde",
  "serde_json",
+ "syn",
 ]
 
 [[package]]

@@ -29,18 +29,18 @@
               "outcome": "native"
             },
             "budget": {
-              "outcome": "not-requested"
+              "outcome": "not_requested"
             },
             "deadline": {
               "construct": "fixed priority, checked by the response-time analysis",
               "outcome": "native"
             },
-            "non-preempt-scope": {
+            "non_preempt_scope": {
               "construct": "one worker per level: a started callback runs to completion",
               "outcome": "native"
             },
             "placement": {
-              "outcome": "not-requested"
+              "outcome": "not_requested"
             },
             "urgency": {
               "construct": "kernel priority 5",
@@ -58,18 +58,18 @@
               "outcome": "native"
             },
             "budget": {
-              "outcome": "not-requested"
+              "outcome": "not_requested"
             },
             "deadline": {
               "construct": "fixed priority, checked by the response-time analysis",
               "outcome": "native"
             },
-            "non-preempt-scope": {
+            "non_preempt_scope": {
               "construct": "one worker per level: a started callback runs to completion",
               "outcome": "native"
             },
             "placement": {
-              "outcome": "not-requested"
+              "outcome": "not_requested"
             },
             "urgency": {
               "construct": "kernel priority 6",
@@ -160,5 +160,5 @@
   },
   "safety": false,
   "schema": "nros-rt-rir",
-  "version": 1
+  "version": 2
 }

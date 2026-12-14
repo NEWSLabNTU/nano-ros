@@ -97,3 +97,4 @@
 - packages/core/nros-orchestration-ir/tests
 - packages/core/nros-rmw/tests
 - packages/tooling/nros-platform-config/tests
+- packages/tooling/nros-rt-driver/tests

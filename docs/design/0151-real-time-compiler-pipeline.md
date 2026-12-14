@@ -271,8 +271,11 @@ The level files are read outside Rust, so an enum value in them has a wire name 
 default of the Rust variant name: a value without data is a snake_case string (`"declared"`,
 `"mutually_exclusive"`), and a value with data is an object whose `kind` is its snake_case name
 (`{"kind": "meets", "r_us": 2000}`). Renaming a variant then cannot change a file; changing a wire name is a
-renamed field and raises the version. A test pins every wire name, and the emission test refuses a level
-that carries a Rust variant name.
+renamed field and raises the version, which is why the format is 2: format 1 spelled enums by their Rust
+names, and some in kebab-case. The views refuse a level of another format and say to rebuild, since an older
+nros may have left it in the build. A test walks every type the levels serialise, from their roots through
+each field, and refuses an enum whose values are not snake_case; the emission test refuses a level that
+carries a Rust variant name.
 
 The `nros::main!` road writes no levels **from the macro**: a proc macro is expanded by every tool that reads
 the crate (a language server, `cargo check`), in parallel and with no build directory of its own, so nothing

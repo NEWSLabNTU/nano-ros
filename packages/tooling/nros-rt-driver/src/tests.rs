@@ -597,7 +597,9 @@ fn a_run_that_stops_before_writing_leaves_its_mark() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The wire name of every enum a level file carries, pinned: the levels are
+/// The wire names of the level files' result enums, pinned as examples; the
+/// walk in `tests/wire_names.rs` is what covers every enum a level reaches.
+/// The levels are
 /// read outside Rust (the `nros rt` views, and later other tools), so a
 /// renamed variant must not change what a file says. A unit variant is a
 /// snake_case string; a variant with data is an object whose `kind` is its

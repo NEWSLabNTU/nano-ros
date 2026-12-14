@@ -24,7 +24,7 @@ use crate::{
 
 /// A scheduling dimension a level may ask the port for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum Dim {
     Urgency,
     Activation,
@@ -61,7 +61,7 @@ impl Dim {
 
 /// How the port answers one dimension of one level.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case", tag = "outcome")]
+#[serde(rename_all = "snake_case", tag = "outcome")]
 pub enum Outcome {
     /// A kernel or executor construct provides it as asked.
     Native { construct: String },

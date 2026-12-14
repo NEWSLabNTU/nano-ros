@@ -241,6 +241,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Levels an older nros left in the build dir are a different format:
+    /// refused, saying to rebuild, never read as if they were current.
+    #[test]
+    fn a_level_an_older_nros_wrote_is_refused_with_a_rebuild_hint() {
+        assert_eq!(
+            nros_rt_views::LEVELS_VERSION,
+            u64::from(nros_rt_driver::SCHEMA_VERSION),
+            "the views read the format the compiler writes"
+        );
+        let root = crate::test_support::scratch_dir("nros-rt-views-old");
+        let rt = root.join("a/nros/rt");
+        put(&rt, "zephyr");
+        let path = rt.join("zephyr.report.json");
+        let mut old: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        old["version"] = 1.into();
+        std::fs::write(&path, old.to_string()).unwrap();
+        let e = load(&sel(&root, None)).unwrap_err().to_string();
+        assert!(e.contains("format 1"), "{e}");
+        assert!(e.contains("rebuild the image"), "{e}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_missing_level_names_the_level_and_says_to_rebuild() {
         let root = crate::test_support::scratch_dir("nros-rt-views-missing");

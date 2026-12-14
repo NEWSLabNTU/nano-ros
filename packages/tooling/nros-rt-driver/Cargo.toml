@@ -19,5 +19,8 @@ nros-rt-passes = { path = "../nros-rt-passes" }
 serde = "1"
 serde_json = "1"
 
+[dev-dependencies]
+syn = { version = "2", features = ["full"] }
+
 [lints]
 workspace = true
