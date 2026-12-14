@@ -2277,6 +2277,17 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
     let multi_sched_task = resolved_sched_tasks
         .as_ref()
         .filter(|t| !t.is_single_sched_task());
+    // GitHub #6664 -- a node whose callback groups run on two sched tasks. The
+    // sched-task runner builds a node once per task it registers on, and this
+    // road has no per-group dispatch inside one node (the C/C++ packs take the
+    // sched-context path for it, `has_group_split_node`), so the image built
+    // and then failed its boot as `NodeRegister("<pkg>")`. Refused here, by
+    // name, instead.
+    if let Some(table) = multi_sched_task
+        && let Some(msg) = split_node_refusal(table)
+    {
+        return Err(syn::Error::new(proc_macro2::Span::call_site(), msg));
+    }
     // Issue 1943 -- the sched-task closure runs once per sched task executor, and each
     // register call installs its component into a per-class store of
     // `NROS_RUNTIME_MAX_CLASS_INSTANCES` slots. Run unguarded, every sched task
@@ -6355,8 +6366,14 @@ fn pkg_to_crate_ident(pkg: &str) -> String {
 /// Issue 1943 -- `calls` (one per node of `nodes`, in order), each run only on a
 /// sched task executor that admits one of the node's groups in `table`.
 ///
-/// A node the table names no group for is registered on every sched task, as
-/// before: its entities carry no group, so every sched task's filter admits them.
+/// GitHub #6664 -- a node the table names no group for runs on the DEFAULT
+/// task, the boot sched task (RFC-0150 S2.R5, `placement_of`), and its setup
+/// logs that. It used to register on every sched task: each register call
+/// installs the component in its class store, so the second install failed
+/// the boot as an opaque `NodeRegister("<pkg>")`. Its guard asks whether this
+/// executor is the boot task's: the boot task's first member is admitted only
+/// there, and a boot task with no members is the wildcard, which admits a
+/// group no node declares where a filtered task does not.
 pub(crate) fn sched_task_guarded_register_calls(
     nodes: &[LoweredNode],
     calls: &[proc_macro2::TokenStream],
@@ -6381,7 +6398,7 @@ pub(crate) fn sched_task_guarded_register_calls(
             groups.sort_unstable();
             groups.dedup();
             if groups.is_empty() {
-                return call.clone();
+                return default_task_guarded_call(nodes, node_name, call, table);
             }
             let name = LitStr::new(node_name, Span::call_site());
             let ns = LitStr::new(node_ns, Span::call_site());
@@ -6399,6 +6416,96 @@ pub(crate) fn sched_task_guarded_register_calls(
             }
         })
         .collect()
+}
+
+/// GitHub #6664 -- the refusal for a node whose callback groups the table puts
+/// on more than one sched task, or `None`.
+pub(crate) fn split_node_refusal(table: &ResolvedSchedTaskTable) -> Option<String> {
+    let mut tasks_of: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+    for t in &table.sched_tasks {
+        for (node, group) in &t.members {
+            tasks_of
+                .entry(node.as_str())
+                .or_default()
+                .push((group.as_str(), t.name.as_str()));
+        }
+    }
+    let (node, bindings) = tasks_of.into_iter().find(|(_, b)| {
+        let first = b[0].1;
+        b.iter().any(|(_, t)| *t != first)
+    })?;
+    let list = bindings
+        .iter()
+        .map(|(g, t)| format!("`{g}` -> `{t}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "nros::main!: node `{node}` binds its callback groups to more than one sched task \
+         ({list}). A Rust entry builds a node once on each task it runs on and cannot \
+         dispatch one node's groups on different tasks, so the image would fail its boot.\n  \
+         Give each group its own node (one node per task), or bind all of the node's groups \
+         to one sched task in `[[component]] group_tasks`."
+    ))
+}
+
+/// GitHub #6664 -- the register call of a node no sched task names, run only on
+/// the boot sched task's executor (the default task, RFC-0150 S2.R5), with the
+/// placement reported where it happens.
+fn default_task_guarded_call(
+    nodes: &[LoweredNode],
+    node_name: &str,
+    call: &proc_macro2::TokenStream,
+    table: &ResolvedSchedTaskTable,
+) -> proc_macro2::TokenStream {
+    let Some(boot) = table.sched_tasks.first() else {
+        return call.clone();
+    };
+    // The boot task's first member identifies its executor; with none, the
+    // boot task is the wildcard and admits a group no node declares.
+    let (probe_node, probe_ns, probe_group) = match boot.members.first() {
+        Some((n, g)) => {
+            let ns = nodes
+                .iter()
+                .find_map(|l| {
+                    let (name, ns) = l
+                        .identity_pair()
+                        .unwrap_or((l.name.as_str(), l.namespace.as_str()));
+                    (name == n).then(|| ns.to_string())
+                })
+                .unwrap_or_else(|| "/".to_string());
+            (n.clone(), ns, g.clone())
+        }
+        None => (
+            node_name.to_string(),
+            "/".to_string(),
+            "\u{0}nros-default-task".to_string(),
+        ),
+    };
+    let (pn, pns, pg) = (
+        LitStr::new(&probe_node, Span::call_site()),
+        LitStr::new(&probe_ns, Span::call_site()),
+        LitStr::new(&probe_group, Span::call_site()),
+    );
+    let note = LitStr::new(
+        &format!(
+            "nros: node `{node_name}` binds no callback group to a sched task, so it runs on \
+             the default task `{}` (no task binding)",
+            boot.name
+        ),
+        Span::call_site(),
+    );
+    quote! {
+        if {
+            let __nros_sched_task_exec = unsafe {
+                &*(runtime.runtime.executor_handle()
+                    as *const ::nros::Executor<'static>)
+            };
+            __nros_sched_task_exec.group_active(#pn, #pns, #pg)
+        } {
+            ::nros::log_info!(::nros::get_logger("nros"), #note);
+            #call
+        }
+    }
 }
 
 /// phase-535 W6 — the node registration inside the RTIC run task, where
@@ -7503,8 +7610,9 @@ mod contract_monitor_tests {
 
     /// Issue 1943 -- a sched task registers a node only when it admits one of the
     /// node's groups, so three sched tasks no longer install each component three
-    /// times; a node the table names no group for keeps registering on every
-    /// sched task (the negative control).
+    /// times. GitHub #6664 -- a node the table names no group for registers on
+    /// the boot task only (RFC-0150 S2.R5), guarded on the boot task's first
+    /// member and reported; it used to be emitted bare, on every task.
     #[test]
     fn a_sched_task_registers_only_the_nodes_whose_groups_it_runs() {
         // The Rust road's shape: the name rides the launch identity only.
@@ -7541,7 +7649,62 @@ mod contract_monitor_tests {
             "{}",
             out[1]
         );
-        assert_eq!(out[2], "LOOSE () ;", "a groupless node is not guarded");
+        assert!(
+            out[2].contains("group_active (\"ctrl\" , \"/\" , \"c\")"),
+            "a groupless node runs on the boot task `high`, probed by its member: {}",
+            out[2]
+        );
+        assert!(out[2].contains("LOOSE ()"), "{}", out[2]);
+        assert!(
+            out[2].contains("the default task `high` (no task binding)"),
+            "the placement is reported: {}",
+            out[2]
+        );
+        assert_ne!(out[2], "LOOSE () ;", "the bare, every-task call is gone");
+
+        // A boot task with no members is the wildcard: the probe is a group no
+        // node declares, which only the wildcard admits.
+        let wild = ResolvedSchedTaskTable {
+            sched_tasks: vec![
+                sched_task("boot", &[]),
+                sched_task("high", &[("ctrl", "c")]),
+            ],
+        };
+        let out = sched_task_guarded_register_calls(&nodes, &calls, &wild)[2].to_string();
+        assert!(out.contains("nros-default-task"), "{out}");
+        assert!(out.contains("the default task `boot`"), "{out}");
+    }
+
+    /// GitHub #6664 -- a node whose groups run on two sched tasks is refused,
+    /// naming the node and each binding; one task per node passes (the
+    /// negative control).
+    #[test]
+    fn a_node_split_across_sched_tasks_is_refused_by_name() {
+        let split = ResolvedSchedTaskTable {
+            sched_tasks: vec![
+                sched_task("chain1", &[("chain_source", "chain1")]),
+                sched_task("chain2", &[("chain_source", "chain2")]),
+            ],
+        };
+        let msg = split_node_refusal(&split).expect("a split node is refused");
+        assert!(msg.contains("node `chain_source`"), "{msg}");
+        assert!(msg.contains("`chain1` -> `chain1`"), "{msg}");
+        assert!(msg.contains("`chain2` -> `chain2`"), "{msg}");
+
+        let one_each = ResolvedSchedTaskTable {
+            sched_tasks: vec![
+                sched_task("chain1", &[("chain1_head", "chain1")]),
+                sched_task("chain2", &[("chain2_head", "chain2")]),
+            ],
+        };
+        assert_eq!(split_node_refusal(&one_each), None);
+        let two_groups_one_task = ResolvedSchedTaskTable {
+            sched_tasks: vec![
+                sched_task("high", &[("ctrl", "a"), ("ctrl", "b")]),
+                sched_task("low", &[("telem", "t")]),
+            ],
+        };
+        assert_eq!(split_node_refusal(&two_groups_one_task), None);
     }
 
     /// Issue 1676 — an uncontracted image carries none of it: both streams

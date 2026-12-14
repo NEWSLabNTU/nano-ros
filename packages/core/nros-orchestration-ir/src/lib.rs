@@ -1208,6 +1208,29 @@ impl ResolvedSchedTaskTable {
         self.sched_tasks.len() == 1 && self.sched_tasks[0].name == DEFAULT_SCHED_TASK
     }
 
+    /// GitHub #6664 -- RFC-0150 S2.R5: where a node's callbacks run.
+    ///
+    /// A node some sched task names a group of is bound there (its first such
+    /// task; a node bound on two tasks is [`Self::has_group_split_node`]'s
+    /// case). A node no task names has no task binding: its callbacks are in
+    /// its default group, which runs on the default task, the boot sched task
+    /// `sched_tasks[0]` (`run_sched_tasks` runs it first), and the placement is
+    /// reported. It is never registered on EVERY task, which installed the
+    /// component once per task and overflowed its class store, failing the
+    /// boot as `NodeRegister`; nor on NO task, which dropped it unseen.
+    pub fn placement_of(&self, node: &str) -> NodePlacement {
+        self.sched_tasks
+            .iter()
+            .position(|t| t.members.iter().any(|(n, _)| n == node))
+            .map_or(
+                NodePlacement {
+                    task: 0,
+                    bound: false,
+                },
+                |task| NodePlacement { task, bound: true },
+            )
+    }
+
     /// True when at least one node has callback groups on MORE THAN ONE sched task
     /// (the callback-group sched-context capability: `group_tasks = { ctrl = "high",
     /// telem = "low" }`). Such a node cannot be expressed by the run_sched_tasks
@@ -1229,6 +1252,18 @@ impl ResolvedSchedTaskTable {
         }
         false
     }
+}
+
+/// GitHub #6664 -- the sched task a node runs on, from
+/// [`ResolvedSchedTaskTable::placement_of`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NodePlacement {
+    /// Index into [`ResolvedSchedTaskTable::sched_tasks`].
+    pub task: usize,
+    /// `false`: no task names a group of the node, so it runs on the default
+    /// (boot) task, `task == 0`, and the placement must be reported
+    /// (RFC-0150 S2.R5, "no task binding").
+    pub bound: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

@@ -179,6 +179,13 @@ fn c_sched_task_plan(board: &str) -> Plan {
     p
 }
 
+/// GitHub #6664 -- `p` plus a node with no callback group, which no sched
+/// task names.
+fn with_unbound_node(mut p: Plan) -> Plan {
+    p.nodes.push(c_node("aux_pkg", "aux"));
+    p
+}
+
 /// RFC-0047 sub-node split of a two-sched-task plan: `ctrl` gains a second callback
 /// group on the LOW sched task, so one node's groups span two sched tasks. `run_sched_tasks`
 /// cannot express it (its per-sched-task setups construct whole nodes), so the plan
@@ -398,6 +405,13 @@ pub(super) fn cases() -> Vec<(&'static str, Plan, Emitter)> {
     out.push((
         "c_native_sched_tasks",
         c_sched_task_plan("linux"),
+        Emitter::C,
+    ));
+    // GitHub #6664 -- a node no sched task names a group of runs on the
+    // default (boot) task `high`, not on no task at all.
+    out.push((
+        "c_native_sched_tasks_unbound_node",
+        with_unbound_node(c_sched_task_plan("linux")),
         Emitter::C,
     ));
     out.push((
@@ -1372,4 +1386,34 @@ fn a_zenoh_rmw_file_bakes_its_session_properties_and_no_locator() {
             "{lang:?}: locator kept"
         );
     }
+}
+
+/// GitHub #6664 -- a node no sched task names is set up on the boot task, and
+/// only there. Before, `lower_sched_tasks` placed nodes from the members
+/// alone, so the node was in no setup and never registered.
+#[test]
+fn an_unbound_node_is_set_up_on_the_boot_sched_task() {
+    let src = render(&with_unbound_node(c_sched_task_plan("linux")), Emitter::C).expect("emit");
+    let setup = |i: usize| {
+        let start = src
+            .find(&format!(
+                "__nros_entry_setup_sched_task_{i}_nodes(void* executor"
+            ))
+            .unwrap_or_else(|| panic!("no setup {i}:\n{src}"));
+        let end = src[start..].find("\n}\n").map_or(src.len(), |e| start + e);
+        &src[start..end]
+    };
+    assert!(
+        setup(0).contains("nros_cpp_node_create(executor, \"aux\""),
+        "the unbound node is created on the boot task `high`:\n{}",
+        setup(0)
+    );
+    assert!(
+        !setup(1).contains("\"aux\""),
+        "and on no other task:\n{}",
+        setup(1)
+    );
+    // The negative control: the plan without it sets up only its members.
+    let plain = render(&c_sched_task_plan("linux"), Emitter::C).expect("emit");
+    assert!(!plain.contains("\"aux\""));
 }

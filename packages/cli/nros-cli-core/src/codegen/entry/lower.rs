@@ -543,15 +543,26 @@ fn lower_sched_tasks(
     }
 
     // node name → sched task index, for per-sched-task node filtering.
-    let node_to_sched_task: HashMap<&str, usize> = sched_tasks
-        .sched_tasks
+    //
+    // GitHub #6664 -- every deployed node gets a task: the one that names a
+    // group of it, or, when none does, the default (boot) task, reported
+    // (RFC-0150 S2.R5, one rule with `nros::main!`: `placement_of`). Built
+    // from the members alone, a node no task named was in no setup and was
+    // never registered, with nothing said.
+    let node_to_sched_task: HashMap<&str, usize> = plan
+        .nodes
         .iter()
-        .enumerate()
-        .flat_map(|(ti, sched_task)| {
-            sched_task
-                .members
-                .iter()
-                .map(move |(node, _)| (node.as_str(), ti))
+        .map(|n| {
+            let name = node_name(n);
+            let placed = sched_tasks.placement_of(name);
+            if !placed.bound {
+                eprintln!(
+                    "codegen entry: node `{name}` binds no callback group to a sched task, so \
+                     it runs on the default task `{}` (no task binding)",
+                    sched_tasks.sched_tasks[placed.task].name
+                );
+            }
+            (name, placed.task)
         })
         .collect();
 
