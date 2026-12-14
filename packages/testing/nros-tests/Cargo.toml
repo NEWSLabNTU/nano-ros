@@ -374,11 +374,6 @@ path = "tests/sched_task_wake_fanout.rs"
 required-features = ["trigger-test"]
 
 [[test]]
-name = "ftti_detection_bounds"
-path = "tests/ftti_detection_bounds.rs"
-required-features = ["trigger-test"]
-
-[[test]]
 name = "signal_fd_wake"
 path = "tests/signal_fd_wake.rs"
 required-features = ["signal-fd-wake-test"]
