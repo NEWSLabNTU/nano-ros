@@ -436,8 +436,15 @@ fn write_from_model(args: &SizingDescriptorArgs, model_path: &std::path::Path) -
         // descriptor over an observation would be the regression RFC-0100 D6
         // forbids. Every row then stays unobserved, which refuses.
         Some(ws) => {
+            // #6615 -- the bringup's `[census.waive]` rows, which the join
+            // honours for an endpoint this boot never creates.
+            let waivers = crate::cmd::entity_census::census_waivers(
+                crate::model_gate::infer_bringup_dir(model_path)
+                    .map(|b| b.join("system.toml"))
+                    .as_deref(),
+            )?;
             match crate::contract_join::observe_workspace_registrations(
-                &inventory, &model, ws, None,
+                &inventory, &model, ws, None, &waivers,
             ) {
                 Ok(o) => {
                     for n in &o.notes {
@@ -698,10 +705,17 @@ fn write_runtime_from_models(args: &SizingDescriptorArgs) -> Result<()> {
                 for n in notes {
                     eprintln!("nros dev image sizing-descriptor: {n}");
                 }
-                for (_, model) in &models {
-                    inventory =
-                        crate::contract_join::observe_registrations(&inventory, &probe, model)
-                            .inventory;
+                for (path, model) in &models {
+                    // #6615 -- each model's own bringup waivers.
+                    let waivers = crate::cmd::entity_census::census_waivers(
+                        crate::model_gate::infer_bringup_dir(path)
+                            .map(|b| b.join("system.toml"))
+                            .as_deref(),
+                    )?;
+                    inventory = crate::contract_join::observe_registrations_waived(
+                        &inventory, &probe, model, &waivers,
+                    )
+                    .inventory;
                 }
                 observation_inputs = read;
             }

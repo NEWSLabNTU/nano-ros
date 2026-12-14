@@ -8595,6 +8595,9 @@ struct ResolvedImage {
     /// observation join needs its contract and its remaps. `Some` exactly when
     /// `inventory` is.
     model: Option<nros_orchestration_ir::overlay::LoadedModel>,
+    /// The bringup's `[census.waive]` rows, which the observation join
+    /// honours for an endpoint this boot never creates (#6615).
+    waivers: crate::contract_join::CensusWaivers,
     /// Issue 1706 -- the bringup's parameter-store families, whenever the
     /// model RESOLVED, wiring or not: a model with no wiring writes no full
     /// descriptor, and still says whether the image builds a store.
@@ -9078,6 +9081,9 @@ fn resolve_image(
             Ok(Some(ResolvedImage {
                 dir,
                 resolved: w.resolved,
+                waivers: crate::cmd::entity_census::census_waivers(Some(
+                    &bringup_dir.join("system.toml"),
+                ))?,
                 model: composed.as_ref().map(|(_, m)| m.clone()),
                 inventory: composed.map(|(i, _)| i),
                 store_infra,
@@ -9156,11 +9162,13 @@ fn compose_image_descriptor(
         // observation, joined by the contract join's own rule. Not fatal: an
         // unreadable workspace leaves every row unobserved, which refuses
         // `registration_path` (the over-size, never the under-size).
+        let waivers = resolved.map(|r| r.waivers.clone()).unwrap_or_default();
         let observed = match crate::contract_join::observe_workspace_registrations(
             inv,
             model,
             root,
             nano_ros_path,
+            &waivers,
         ) {
             Ok(o) => {
                 // A skipped sidecar names its remedy, so it always prints; the

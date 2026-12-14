@@ -241,6 +241,50 @@ pub fn join(
     probe: &EntityInventory,
     model: &nros_orchestration_ir::overlay::LoadedModel,
 ) -> Joined {
+    join_waived(probe, model, &CensusWaivers::new())
+}
+
+/// The `[census.waive]` rows of the bringup's `system.toml`: waiver key
+/// (`<node>:<kind>:<name>`, the census's [`crate::entity_census::Row::key`])
+/// to the reason a person gave.
+pub type CensusWaivers = BTreeMap<String, String>;
+
+// #6615 -- an endpoint the code creates only in some parameter-selected modes
+// is declared (so a boot in that mode is sized and passes its registration
+// check), and the probe's default boot creates it zero times. The census
+// already lets a person waive exactly that row, with a reason, in
+// `[census.waive]`; the join refused it anyway, so the descriptor was refused
+// and the image fell back to default sizes. The join now applies the census's
+// rule for that one case, from the same table.
+
+/// The census waiver key for a contract entry, when its kind has one.
+fn waiver_key(node: &str, kind: EntityKind, name: &str) -> Option<String> {
+    use crate::entity_census::Kind;
+    let kind = match kind {
+        EntityKind::Subscription => Kind::Sub,
+        EntityKind::Publisher => Kind::Pub,
+        EntityKind::ServiceServer => Kind::Srv,
+        EntityKind::ServiceClient => Kind::Cli,
+        EntityKind::ActionServer => Kind::ActionServer,
+        EntityKind::ActionClient => Kind::ActionClient,
+        _ => return None,
+    };
+    Some(format!("{node}:{}:{name}", kind.tag()))
+}
+
+/// [`join`], with the bringup's census waivers.
+///
+/// A waiver excuses one thing only: an `init` entry the code creates ZERO
+/// times (S1.R12's "declared but never created"), which is the census's
+/// waivable `phantom` verdict. It says why that boot does not create the
+/// endpoint. It never excuses an over-count, a partial count, a QoS or a type:
+/// those are disagreements about a fact, which the census does not waive either.
+#[must_use]
+pub fn join_waived(
+    probe: &EntityInventory,
+    model: &nros_orchestration_ir::overlay::LoadedModel,
+    waivers: &CensusWaivers,
+) -> Joined {
     let Some(contract) = EntityInventory::from_model("contract", model) else {
         return Joined {
             inventory: probe.clone(),
@@ -319,6 +363,7 @@ pub fn join(
                 entries.get(&inst.fqn).unwrap_or(&empty),
                 exact,
                 complete,
+                waivers,
                 &mut notes,
                 &mut refusals,
             );
@@ -644,6 +689,7 @@ fn join_instance(
     entries: &[Entry],
     exact: bool,
     complete: bool,
+    waivers: &CensusWaivers,
     notes: &mut Vec<String>,
     refusals: &mut Vec<String>,
 ) -> Vec<EntityDecl> {
@@ -785,6 +831,21 @@ fn join_instance(
                      could not be resolved",
                     inst.fqn,
                     describe_entry(e)
+                ));
+                None
+            }
+            // Declared and never created, and the census waiver for exactly
+            // this row says why this boot does not create it (#6615).
+            Created::Init
+                if created == 0
+                    && let Some(reason) =
+                        waiver_key(&inst.name, e.key.0, &e.key.2).and_then(|k| waivers.get(&k)) =>
+            {
+                notes.push(format!(
+                    "node `{}`: {} is never created by this boot, which `[census.waive]` in \
+                     system.toml accepts: {reason}",
+                    inst.fqn,
+                    describe_entry(e),
                 ));
                 None
             }
@@ -1035,7 +1096,18 @@ pub fn observe_registrations(
     probe: &EntityInventory,
     model: &nros_orchestration_ir::overlay::LoadedModel,
 ) -> Observed {
-    let joined = join(probe, model);
+    observe_registrations_waived(target, probe, model, &CensusWaivers::new())
+}
+
+/// [`observe_registrations`], with the bringup's census waivers
+/// ([`join_waived`]).
+pub fn observe_registrations_waived(
+    target: &EntityInventory,
+    probe: &EntityInventory,
+    model: &nros_orchestration_ir::overlay::LoadedModel,
+    waivers: &CensusWaivers,
+) -> Observed {
+    let joined = join_waived(probe, model, waivers);
 
     // (component, key) -> what the probe observed, for attributed rows only.
     // `join` already refused every key that is not unique on both sides, so a
@@ -1205,6 +1277,7 @@ pub fn observe_workspace_registrations(
     model: &nros_orchestration_ir::overlay::LoadedModel,
     ws_root: &std::path::Path,
     nano_ros_path: Option<std::path::PathBuf>,
+    waivers: &CensusWaivers,
 ) -> eyre::Result<WorkspaceObservation> {
     // Ruling R45: the root sync stamped the sidecars against.
     let nano_ros =
@@ -1213,7 +1286,7 @@ pub fn observe_workspace_registrations(
         ws_root,
         nano_ros.as_deref(),
     )?;
-    let observed = observe_registrations(target, &probe, model);
+    let observed = observe_registrations_waived(target, &probe, model, waivers);
     notes.push(format!(
         "registration observed for {} of {} subscription row(s), from {} fresh probe sidecar(s)",
         observed.observed,
@@ -2179,6 +2252,65 @@ mod tests {
         }
     }
 
+    /// #6615 -- an endpoint only some modes create is declared, and the
+    /// census waiver for exactly that row says why this boot does not create
+    /// it. The join takes the waiver, says so, and refuses nothing.
+    #[test]
+    fn a_census_waiver_excuses_a_never_created_entry() {
+        let m = model_yaml("listener", "/chatter", "std_msgs/msg/String", "");
+        let waivers: CensusWaivers = [(
+            "listener:sub:/chatter".to_string(),
+            "created only when mode = vp".to_string(),
+        )]
+        .into();
+        let j = join_waived(&probe("listener", vec![]), &loaded(&m), &waivers);
+        assert!(j.refusals.is_empty(), "{:?}", j.refusals);
+        assert!(j.check().is_ok());
+        let note = j
+            .notes
+            .iter()
+            .find(|n| n.contains("[census.waive]"))
+            .unwrap_or_else(|| panic!("the waiver is reported: {:?}", j.notes));
+        for needle in ["`/listener`", "/chatter", "created only when mode = vp"] {
+            assert!(note.contains(needle), "{needle} in {note}");
+        }
+    }
+
+    /// A waiver names one row: another node's, another kind's or another
+    /// topic's waiver excuses nothing, and no waiver excuses an over-count.
+    #[test]
+    fn a_census_waiver_excuses_only_its_own_row_and_only_zero() {
+        let m = model_yaml("listener", "/chatter", "std_msgs/msg/String", "");
+        for key in [
+            "talker:sub:/chatter",
+            "listener:pub:/chatter",
+            "listener:sub:/other",
+        ] {
+            let waivers: CensusWaivers = [(key.to_string(), "r".to_string())].into();
+            let j = join_waived(&probe("listener", vec![]), &loaded(&m), &waivers);
+            assert!(
+                j.refusals.iter().any(|r| r.contains("never created")),
+                "{key} must not excuse /listener's subscription: {:?}",
+                j.refusals
+            );
+        }
+        let waivers: CensusWaivers =
+            [("listener:sub:/chatter".to_string(), "r".to_string())].into();
+        let p = probe(
+            "listener",
+            vec![
+                probe_sub("std_msgs/msg/String", "a", Some("/chatter")),
+                probe_sub("std_msgs/msg/String", "b", Some("/chatter")),
+            ],
+        );
+        let j = join_waived(&p, &loaded(&m), &waivers);
+        assert!(
+            j.refusals.iter().any(|r| r.contains("created 1 time(s)")),
+            "an over-count still refuses: {:?}",
+            j.refusals
+        );
+    }
+
     /// S1.R12, the over-count: two registrations of a count-1 entry. Neither
     /// row takes the declaration -- which one it would govern is what the
     /// count leaves open -- and the build fails naming both.
@@ -2466,6 +2598,7 @@ mod tests {
                 std::slice::from_ref(&entry),
                 true,
                 true,
+                &CensusWaivers::new(),
                 &mut notes,
                 &mut refusals,
             );

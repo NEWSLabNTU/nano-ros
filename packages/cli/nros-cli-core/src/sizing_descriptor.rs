@@ -2261,7 +2261,11 @@ pub fn write_for_leaf(
         crate::leaf_entity_env::leaf_infra(model.as_ref(), manifest).map(families_of);
     let inventory = match (inventory, model) {
         (Some(inv), Some(model)) => {
-            let joined = crate::contract_join::join(&inv, &model);
+            // #6615 -- a leaf's `system.toml` sits beside it, with its
+            // `[census.waive]` rows.
+            let waivers =
+                crate::cmd::entity_census::census_waivers(Some(&leaf.join("system.toml")))?;
+            let joined = crate::contract_join::join_waived(&inv, &model, &waivers);
             for note in &joined.notes {
                 eprintln!(
                     "{who}: {}: sizing descriptor: {note}",
