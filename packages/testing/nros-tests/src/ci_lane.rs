@@ -37,11 +37,11 @@
 //!
 //! | lane | selection | cells | coords | cost |
 //! | --- | --- | --- | --- | --- |
-//! | [`CiLane::Tier1`] | host-exec, 1-wise p,w,k,config + pairwise l × r | 33 | 12 | 21 % |
+//! | [`CiLane::Tier1`] | host-exec, 1-wise p,w,k,config + pairwise l × r | 34 | 12 | 21 % |
 //! | [`CiLane::Tier2`] | 1-wise p, l, r, k, config + the violation-channel cell | 20 | 14 | 23 % |
 //! | [`CiLane::Tier2Nightly`] | pairwise p × l × r × k + platform × config + every realtime-tiers cell | 55 | 42 | 75 % |
 //! | [`CiLane::Merge`] | every zenoh Example cell, Rust/C/C++, on each host witness board (not a cover) | 54 | 9 | 16 % |
-//! | tier 3 | everything | 303 | 57 | 100 % |
+//! | tier 3 | everything | 304 | 57 | 100 % |
 //!
 //! Added 2026-11-12 (phase-535 W8, RFC-0122 D8): the merge lane. It is not
 //! a rung of the ladder below: it is the set a per-merge cadence on the host
@@ -58,6 +58,10 @@
 //! Re-measured 2026-12-04 (phase-581 W18): the FreeRTOS POSIX Rust runtime
 //! cell joined, at a coordinate of its own (freertos-posix, Rust). The lane
 //! rows are unchanged; tier 3 went 301 -> 302 cells and 56 -> 57 coordinates.
+//!
+//! Re-measured 2026-12-14 (GitHub #6656): the chain-merges cell (Linux, Rust,
+//! zenoh, Workspace) joined at an existing coordinate. Tier 1 went 33 -> 34
+//! cells over the same 12 coordinates, tier 3 303 -> 304 over the same 57.
 //!
 //! Re-measured 2026-12-12 (issue #6315): the mps3-an536 Rust pub/sub cell
 //! joined at an existing coordinate (freertos, Rust, zenoh; the board has no
@@ -1495,7 +1499,7 @@ _tier-build:
 
         // (lane, cells, coords) exactly as the module docs above state them.
         let documented = [
-            (CiLane::Tier1, 33, 12),
+            (CiLane::Tier1, 34, 12),
             (CiLane::Tier2, 20, 14),
             (CiLane::Tier2Nightly, 55, 42),
             (CiLane::Merge, 54, 9),
@@ -1520,8 +1524,8 @@ _tier-build:
         // tier-3 row was only ever checked for its coordinates.
         let total_cells = all_runtime_cells().count();
         assert_eq!(
-            total_cells, 303,
-            "the table's tier-3 cell count (303) is stale; recomputed {total_cells}"
+            total_cells, 304,
+            "the table's tier-3 cell count (304) is stale; recomputed {total_cells}"
         );
         assert_eq!(
             total_coords, 57,
