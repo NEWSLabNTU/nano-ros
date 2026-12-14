@@ -141,6 +141,7 @@ fn budget(rule: &'static str, bound_ms: f64, ftti_ms: f64) -> HazardBudget {
             bound_ms,
         }),
         unobserved: vec![],
+        detector_remedy: vec![],
         reaction: None,
         levels: vec![LevelBudget {
             level: "stop".into(),
@@ -150,6 +151,7 @@ fn budget(rule: &'static str, bound_ms: f64, ftti_ms: f64) -> HazardBudget {
                 via_mode: None,
                 max_latency_ms: Some(20.0),
                 release: None,
+                release_unknown: None,
             }),
             route: None,
             settle_ms: 0.0,

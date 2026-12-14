@@ -314,6 +314,7 @@ fn a_hazards_realized_gaps_reach_their_codes() {
             bound_ms,
         }),
         unobserved: vec![],
+        detector_remedy: vec![],
         reaction: None,
         levels: vec![],
     };

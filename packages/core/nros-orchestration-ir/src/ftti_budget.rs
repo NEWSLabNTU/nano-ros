@@ -110,12 +110,21 @@ pub struct Reaction {
     pub max_latency_ms: Option<f64>,
     /// How long the path may wait to be released, ms, and what says so.
     pub release: Option<(f64, String)>,
+    /// Why the release wait is UNKNOWN, when it is: a timer path that states
+    /// no release jitter for this target. An unknown wait is never read as
+    /// zero, so the level abstains rather than coming out short.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_unknown: Option<String>,
 }
 
 impl Reaction {
     /// The path's own route, ms: `max_latency_ms` plus its release wait.
-    /// `None` when the path states no latency.
+    /// `None` when the path states no latency, or its release wait is
+    /// unknown.
     pub fn own_route_ms(&self) -> Option<f64> {
+        if self.release_unknown.is_some() {
+            return None;
+        }
         Some(self.max_latency_ms? + self.release.as_ref().map_or(0.0, |(ms, _)| *ms))
     }
 }
@@ -183,6 +192,10 @@ pub struct HazardBudget {
     pub detection: Option<Detector>,
     /// `(topic, class)` pairs with no executor-side detector in this image.
     pub unobserved: Vec<(String, FaultKind)>,
+    /// For each unobserved guard topic an executor-side detector could watch
+    /// (omission, loss, late), what would make it observed.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub detector_remedy: Vec<String>,
     /// The minimal risk condition's reaction, when the hazard names one.
     pub reaction: Option<Reaction>,
     /// Every level the hazard runs, the first level of the fallback sequence
@@ -358,11 +371,18 @@ impl fmt::Display for HazardBudget {
                                 writeln!(f, "    release {}: {why}", ms(*wait))?;
                             }
                         }
-                        None => writeln!(
-                            f,
-                            "    route: path `{}`{via} states no max_latency_ms",
-                            r.path
-                        )?,
+                        None => match &r.release_unknown {
+                            Some(why) => writeln!(
+                                f,
+                                "    route: path `{}`{via}, release wait unknown: {why}",
+                                r.path
+                            )?,
+                            None => writeln!(
+                                f,
+                                "    route: path `{}`{via} states no max_latency_ms",
+                                r.path
+                            )?,
+                        },
                     }
                 }
                 (None, _) => writeln!(f, "    route: the level names no reaction path")?,
@@ -376,6 +396,9 @@ impl fmt::Display for HazardBudget {
         }
         for (topic, kind) in &self.unobserved {
             writeln!(f, "  unobserved here: {kind:?} on `{topic}` (not counted)")?;
+        }
+        for r in &self.detector_remedy {
+            writeln!(f, "  to observe it: {r}")?;
         }
         Ok(())
     }
@@ -493,6 +516,43 @@ fn detector(model: &SystemModel, topic: &str, kind: FaultKind) -> Option<Detecto
     best
 }
 
+/// What would give `topic` an executor-side detector (rlm register K16): a
+/// subscriber's `max_age` with a `fault_reaction`. Names the subscriber that
+/// states a `max_age` without one when there is such a subscriber, since
+/// adding the reaction is then the whole change.
+fn detector_remedy_for(model: &SystemModel, topic: &str) -> String {
+    let subs: Vec<&String> = model
+        .structure
+        .topics
+        .get(topic)
+        .map(|w| w.subscribers.iter().collect())
+        .unwrap_or_default();
+    let aged: Vec<&str> = subs
+        .iter()
+        .filter(|s| {
+            model
+                .contracts
+                .sub_endpoints
+                .get(s.as_str())
+                .is_some_and(|c| c.max_age_ms.is_some() && c.on_violation.is_none())
+        })
+        .map(|s| s.as_str())
+        .collect();
+    if aged.is_empty() {
+        format!(
+            "no subscriber on `{topic}` states a `max_age` with a `fault_reaction`, and a \
+             publisher's `min_rate` is never a detector: give a subscriber on `{topic}` a \
+             `max_age` and a `fault_reaction`, and its `max_age` becomes the detector"
+        )
+    } else {
+        format!(
+            "`{}` states a `max_age` on `{topic}` but no `fault_reaction`, so it judges no \
+             silence: add a `fault_reaction` and its `max_age` becomes the detector",
+            aged.join("`, `")
+        )
+    }
+}
+
 /// The node FQN a contract ref belongs to (`/a/node/ep` -> `/a/node`).
 fn node_of(reference: &str) -> &str {
     reference
@@ -504,16 +564,32 @@ fn node_of(reference: &str) -> &str {
 /// How long `path` may wait to be released: a timer's period (plus its
 /// stated jitter), else the period of the sched task that runs its first input's
 /// node.
-fn release(model: &SystemModel, path: &PathContract) -> Option<(f64, String)> {
+fn release(model: &SystemModel, path: &PathContract) -> Result<Option<(f64, String)>, String> {
     if let EffectiveTrigger::Timer { .. } = path.effective_trigger()
         && let Some(period) = path.effective_trigger().period_ms()
     {
-        let jitter = path.timer_jitter_ms.unwrap_or(0.0);
-        return Some((
+        // #6636 -- a timer that states no jitter is an unknown term, never
+        // 0 ms: a model re-folded for its own target drops another target's
+        // stated jitter (K20), and reading that as zero would let a budget
+        // pass that the stated jitter refused.
+        let Some(jitter) = path.timer_jitter_ms else {
+            return Err(format!(
+                "its timer period ({period:.1} ms) plus a release jitter this target does not \
+                 state: give the timer a `jitter` in the target's platform file (`measured: \
+                 {{ timers: ... }}`)"
+            ));
+        };
+        return Ok(Some((
             period + jitter,
             format!("its timer period ({period:.1} ms) plus stated jitter ({jitter:.1} ms)"),
-        ));
+        )));
     }
+    Ok(release_of_input(model, path))
+}
+
+/// A non-timer path's release wait: the period of the sched task that runs
+/// its first input's node, when one is bound.
+fn release_of_input(model: &SystemModel, path: &PathContract) -> Option<(f64, String)> {
     let node = node_of(path.input.first()?);
     let sched_task = model
         .execution
@@ -642,7 +718,8 @@ fn reaction_of(model: &SystemModel, key: &str, path: &PathContract, via: Option<
         path: key.to_string(),
         via_mode: via.map(str::to_string),
         max_latency_ms: path.max_latency_ms,
-        release: release(model, path),
+        release: release(model, path).unwrap_or_default(),
+        release_unknown: release(model, path).err(),
     }
 }
 
@@ -849,6 +926,18 @@ pub fn hazard_budgets(model: &SystemModel) -> Result<Vec<HazardBudget>, FttiBudg
                 }
             }
         }
+        let mut detector_remedy: Vec<String> = Vec::new();
+        for (topic, kind) in &unobserved {
+            if matches!(
+                kind,
+                FaultKind::Omission | FaultKind::Loss | FaultKind::Late
+            ) {
+                let r = detector_remedy_for(model, topic);
+                if !detector_remedy.contains(&r) {
+                    detector_remedy.push(r);
+                }
+            }
+        }
         let levels = level_budgets(model, key, h, detection.as_ref().map(|d| d.bound_ms))?;
         let reaction = levels
             .iter()
@@ -859,6 +948,7 @@ pub fn hazard_budgets(model: &SystemModel) -> Result<Vec<HazardBudget>, FttiBudg
             ftti_ms: h.ftti_ms,
             detection,
             unobserved,
+            detector_remedy,
             reaction,
             levels,
         });
@@ -991,7 +1081,45 @@ pub(crate) mod tests {
             let b = &hazard_budgets(&m).expect("resolves")[0];
             assert!(b.detection.is_none(), "{sub:?}: {:?}", b.detection);
             assert_eq!(b.total_ms(), None, "{sub:?}: nothing to judge");
+            // The abstention says what would make the guard observed.
+            let text = b.to_string();
+            assert!(text.contains("fault_reaction"), "{sub:?}: {text}");
+            assert!(text.contains("`/scan`"), "{sub:?}: {text}");
         }
+        // A subscriber stating a bare `max_age` is named: the reaction is
+        // the whole change.
+        let m = parse(&model_yaml(
+            AGE_100_NO_REACTION,
+            "",
+            &hazard_with_ftti("500.0"),
+            "",
+        ));
+        let text = hazard_budgets(&m).expect("resolves")[0].to_string();
+        assert!(
+            text.contains("`/handler/scan` states a `max_age` on `/scan` but no `fault_reaction`"),
+            "{text}"
+        );
+    }
+
+    /// A timer reaction whose jitter this target does not state is an
+    /// unknown term, never 0 ms: the level abstains, and says why.
+    #[test]
+    fn an_unstated_timer_jitter_is_unknown_not_zero() {
+        let m = parse(&model_yaml(
+            AGE_100,
+            "      trigger:\n        kind: timer\n        value:\n          rate_hz: 50.0\n",
+            &hazard_with_ftti("30.0"),
+            "",
+        ));
+        let b = &hazard_budgets(&m).expect("resolves")[0];
+        let r = b.reaction.as_ref().unwrap();
+        assert_eq!(r.release, None);
+        assert!(r.release_unknown.is_some());
+        assert_eq!(b.total_ms(), None, "an unknown release is not judged");
+        assert!(!b.misses_a_deadline());
+        let text = b.to_string();
+        assert!(text.contains("release wait unknown"), "{text}");
+        assert!(text.contains("platform file"), "{text}");
     }
 
     /// A timer-triggered reaction waits for its tick: period plus jitter.
