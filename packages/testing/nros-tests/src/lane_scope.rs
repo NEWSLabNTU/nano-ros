@@ -118,6 +118,12 @@ pub const EXEMPT: &[(&str, &str)] = &[
          through that predicate",
     ),
     (
+        "chain_merges_e2e.rs",
+        "the same, for the ChainMerges cell (GitHub #6656): `is_chain_merges_cell` \
+         requires `PlatformId::Linux`, and the test and its tripwire read cells \
+         only through that predicate",
+    ),
+    (
         "lane_build_covers_run.rs",
         "a lane-contract GATE: it reads the violation-channel cells' platforms \
          to name their coordinates in the tier-2 build, and boots nothing",

@@ -44,8 +44,8 @@ in their own state. Each sample carries its publisher's clock in
 milliseconds, and every merged output publishes the older stamp, its data
 age.
 
-Every node states one callback group: a node with none registers on every
-task, and a node with two would register on both.
+Every node states one callback group, so each runs on the task its group is
+bound to; a node's groups never span two tasks.
 
 Build and run (`packages/testing/nros-tests/tests/chain_merges_e2e.rs` does
 both, on both bringups):
