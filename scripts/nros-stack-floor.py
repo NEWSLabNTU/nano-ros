@@ -834,6 +834,49 @@ def walk_orders(g: Graph, root: str, orders, **kw) -> list[Path_]:
     return out
 
 
+def walk_basis_cached(g: Graph, root: str, *, recursion_allowance: int | None,
+                      cuts: tuple[str, ...] = ()) -> dict:
+    """`walk_basis`, answered from the walk cache when this exact search was
+    done before (GitHub #6659).
+
+    The exact search is the expensive half of a bind walk: on a NuttX image
+    whose largest call cycle holds hundreds of functions it runs its whole
+    `EXACT_BUDGET` (10^7 expansions, ~200 s) and then answers with the
+    per-cycle bound. Its answer is a function of the graph, the root, the
+    allowance, the cuts and the budget, all of which the key holds (the
+    budget as an `orders` entry, which keeps it apart from every walk-orders
+    key), so a hit is the same dict, and a refusal (`WalkRefused`) is never
+    cached."""
+    d = walk_cache_dir()
+    if d is None:
+        return walk_basis(g, root, recursion_allowance=recursion_allowance, cuts=cuts)
+    key = walk_cache_key(g, root, ("basis", f"budget={EXACT_BUDGET}"),
+                         {"recursion_allowance": recursion_allowance, "cuts": cuts})
+    f = d / f"{key}.json"
+    try:
+        out = json.loads(f.read_text())
+        if not isinstance(out, dict) or "basis" not in out:
+            raise ValueError("not a basis entry")
+        os.utime(f)
+        print(f"nros-stack-floor: basis from `{root}` answered from the walk cache "
+              f"({f})", file=sys.stderr)
+        return out
+    except (OSError, ValueError, TypeError):
+        pass
+    out = walk_basis(g, root, recursion_allowance=recursion_allowance, cuts=cuts)
+    # JSON's shape, so a miss returns exactly what a later hit will.
+    out = json.loads(json.dumps(out))
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(f".tmp{os.getpid()}")
+        tmp.write_text(json.dumps(out))
+        tmp.replace(f)
+        _cache_prune(d)
+    except OSError:
+        pass
+    return out
+
+
 def walk_orders_uncached(g: Graph, root: str, orders, **kw) -> list[Path_]:
     """`worst_path` for each order, IN ORDER. In parallel when the token pool
     grants more than this process's own token, else serially; the results
@@ -5455,9 +5498,8 @@ def run(args: argparse.Namespace) -> int:
                 p = walked[root]
                 if mode == "bind":
                     if root not in bases:
-                        bases[root] = walk_basis(g, root,
-                                                 recursion_allowance=args.recursion_allowance,
-                                                 cuts=cuts)
+                        bases[root] = walk_basis_cached(
+                            g, root, recursion_allowance=args.recursion_allowance, cuts=cuts)
                         # the old answer (deepest of WALK_ORDERS), kept beside
                         # the order-independent one so the difference shows
                         bases[root]["heuristic"] = p.depth
@@ -6706,6 +6748,31 @@ def self_test() -> int:
                 check("walk cache: it holds every field of a path",
                       [f.name for f in __import__("dataclasses").fields(Path_)]
                       == ["depth", "chain", "indirect"])
+                # GitHub #6659 -- the exact-search basis is cached beside the
+                # walk orders: a hit is the same dict, and an exhausted search's
+                # budget, the allowance and the graph each move its key.
+                n0 = len(os.listdir(cdir))
+                b1 = walk_basis_cached(gwb, "r", recursion_allowance=None)
+                b2 = walk_basis_cached(gwb, "r", recursion_allowance=None)
+                check("basis cache: a second identical search is a hit with the same answer",
+                      len(os.listdir(cdir)) == n0 + 1 and b1 == b2
+                      and b1 == json.loads(json.dumps(walk_basis(gwb, "r",
+                                                                 recursion_allowance=None))))
+                saved_budget = EXACT_BUDGET
+                try:
+                    globals()["EXACT_BUDGET"] = 1
+                    b_small = walk_basis_cached(gwb, "r", recursion_allowance=None)
+                finally:
+                    globals()["EXACT_BUDGET"] = saved_budget
+                b_allow = walk_basis_cached(gwb, "r", recursion_allowance=16)
+                check("basis cache: the budget and the allowance each MISS (negative control)",
+                      len(os.listdir(cdir)) == n0 + 3
+                      and b_small["basis"] == "cycle_bound" and b1["basis"] == "exact")
+                check("basis cache: a basis key never answers a walk-orders lookup",
+                      walk_cache_key(gwb, "r", ("basis", f"budget={EXACT_BUDGET}"),
+                                     {"recursion_allowance": None, "cuts": ()})
+                      != walk_cache_key(gwb, "r", WALK_ORDERS, {"recursion_allowance": None}))
+                del b_allow
                 pd = Path(td, "prune")
                 pd.mkdir()
                 for i in range(WALK_CACHE_MAX + 10):
