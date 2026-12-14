@@ -613,7 +613,10 @@ fn every_enum_in_a_level_has_a_stable_wire_name() {
         evidence::Evidence,
         ftti_budget::RouteSource,
         ftti_realized::Fact,
-        rta::{LevelOrder, LockProtocol, Outcome, Queue, Service, Suspension, TermEvidence},
+        rta::{
+            CallbackClass, Holder, LevelOrder, LockProtocol, Outcome, Queue, Service, Suspension,
+            TermEvidence,
+        },
         rtos_realizer::DimRealization,
     };
     use serde_json::{Value, json};
@@ -638,6 +641,18 @@ fn every_enum_in_a_level_has_a_stable_wire_name() {
         (wire(LevelOrder::Edf), json!("edf")),
         (wire(LockProtocol::Inheritance), json!("inheritance")),
         (wire(LockProtocol::Ceiling), json!("ceiling")),
+        // GitHub #6456: a stated RMW lock's holder, carried on the RIR.
+        (wire(CallbackClass::Callbacks), json!("callbacks")),
+        (
+            wire(Holder::Callbacks {
+                class: CallbackClass::Callbacks,
+            }),
+            json!({"kind": "callbacks", "class": "callbacks"}),
+        ),
+        (
+            wire(Holder::Task { name: "t".into() }),
+            json!({"kind": "task", "name": "t"}),
+        ),
         (wire(Service::Direct), json!({"kind": "direct"})),
         (
             wire(Service::KernelServer { q: 1, p: 2 }),
