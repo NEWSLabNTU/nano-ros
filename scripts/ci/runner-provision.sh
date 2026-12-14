@@ -109,7 +109,11 @@ cd "$repo_root"
 # real run would do. A dry-run that describes the plan in prose while the real
 # run does something else is worse than no dry-run: it is a second spelling.
 PLAN=()
-_plan() { PLAN+=("$*"); }
+# The label each PLAN step is for, index-aligned, so a failure says which
+# labels it could affect (issue 6616).
+PLAN_LABEL=()
+_plan_label=""
+_plan() { PLAN+=("$*"); PLAN_LABEL+=("$_plan_label"); }
 
 _plan_for_label() {
     case "$1" in
@@ -216,6 +220,7 @@ while read -r label; do
     if [ "$label" = "nros-ros2" ]; then
         wants_ros2=1
     fi
+    _plan_label="$label"
     _plan_for_label "$label"
 done < <(nros_runner_labels_split "$labels")
 
@@ -316,12 +321,13 @@ nros_setup_session_begin "$repo_root"
 failed=()
 if [ "${#base_plan[@]}" -gt 0 ]; then
     for cmd in "${base_plan[@]}"; do
-        _run "$cmd" || failed+=("$cmd")
+        # The CLI every platform verb shells: it can affect every label.
+        _run "$cmd" || failed+=("$cmd   (could affect: every label — $labels)")
     done
 fi
 if [ "${#PLAN[@]}" -gt 0 ]; then
-    for cmd in "${PLAN[@]}"; do
-        _run "$cmd" || failed+=("$cmd")
+    for i in "${!PLAN[@]}"; do
+        _run "${PLAN[$i]}" || failed+=("${PLAN[$i]}   (could affect: ${PLAN_LABEL[$i]})")
     done
 fi
 
@@ -330,12 +336,22 @@ if [ "$wants_ros2" -eq 1 ]; then
 fi
 
 echo ""
+# Issue 6616 — the record the doctor warns from on every later run, so a
+# partial provisioning stays visible after this log scrolls away.
+partial_record="$(nros_runner_partial_record)"
 if [ "${#failed[@]}" -gt 0 ]; then
     echo "runner-provision: ${#failed[@]} step(s) failed:" >&2
     for cmd in "${failed[@]}"; do echo "    $cmd" >&2; done
     echo "  Re-run them individually — each is an ordinary contributor verb." >&2
+    if mkdir -p "$(dirname "$partial_record")" 2>/dev/null; then
+        {
+            echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) labels=$labels commit=$(git -C "$repo_root" rev-parse --short HEAD 2>/dev/null || echo '?')"
+            for cmd in "${failed[@]}"; do echo "failed: $cmd"; done
+        } >"$partial_record"
+    fi
     exit 1
 fi
+rm -f "$partial_record"
 
 # --- verify ------------------------------------------------------------------
 #

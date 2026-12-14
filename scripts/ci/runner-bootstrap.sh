@@ -33,6 +33,10 @@
 #   3. `runner-provision.sh <labels>` -> the `.nros` store
 #   4. `runner-doctor <labels>` -> the labels are TRUE, or this exits non-zero
 #
+# Exit: 0 provisioned and verified; 3 the labels hold but a provisioning step
+# failed (issue 6616 — registrable, recorded, never silent); other non-zero:
+# the labels do not hold.
+#
 # Step 4 is the point. A bootstrap that "succeeded" without it is a claim; the
 # entrypoint runs the same check again before registering, so a store that rots
 # later still cannot produce a lying runner.
@@ -204,8 +208,10 @@ fi
 
 if [ "$provision_rc" -ne 0 ]; then
     echo ""
-    echo "runner-bootstrap: the labels hold, but provisioning exited $provision_rc."
-    echo "  Read the failure above — it is not about these labels, and it is not fixed."
+    echo "runner-bootstrap: the labels hold, but provisioning exited $provision_rc." >&2
+    echo "  Read the failure above (each failed step names the labels it could" >&2
+    echo "  affect) — it is not fixed. Exiting 3: labels hold, provisioning partial." >&2
+    exit 3
 fi
 '
 
@@ -220,6 +226,11 @@ fi
 "$REPO_ROOT/scripts/ci/runner-store.sh" --ensure
 
 say "provisioning $LABELS in $IMAGE (first run downloads the SDKs; later runs are a fetch)"
+# Exit 3 from inside is "the labels hold, provisioning was PARTIAL" (issue
+# 6616): never a silent success, and never a refusal to register either —
+# issue 1276's contract is the labels. The caller (the loop's heal path)
+# registers on 3; a human reading `just runner-bootstrap` sees non-zero.
+bootstrap_rc=0
 docker run --rm \
     --user runner \
     --cap-drop ALL --security-opt no-new-privileges \
@@ -232,7 +243,15 @@ docker run --rm \
     -v "nros-runner-nros:/home/runner/.nros" \
     -v "nros-runner-src:/home/runner/src" \
     -e REMOTE="$REMOTE" -e REF="$REF" -e LABELS="$LABELS" \
-    --entrypoint bash "$IMAGE" -c "$BOOTSTRAP_SH"
+    --entrypoint bash "$IMAGE" -c "$BOOTSTRAP_SH" || bootstrap_rc=$?
+if [ "$bootstrap_rc" -eq 3 ]; then
+    say "PARTIAL: the labels are verified, but provisioning step(s) FAILED (above)."
+    say "  The runner may register on these labels; the failure is recorded in the"
+    say "  store and every runner-doctor run (each job's registration) warns about it."
+    exit 3
+elif [ "$bootstrap_rc" -ne 0 ]; then
+    exit "$bootstrap_rc"
+fi
 
 say "store is provisioned and the labels verified — start runners with:"
 echo "    just runner-loop-container $LABELS"
