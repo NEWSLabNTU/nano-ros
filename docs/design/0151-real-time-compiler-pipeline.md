@@ -681,6 +681,10 @@ action is unanalysable (#6069), as today.
 - **RFC-0150** keeps the rules: what each step computes and why it is sound. This RFC is the structure that
   runs them. Where the two describe one artifact, RFC-0150 owns its meaning and this RFC owns its type, its
   level and its validator. The gaps in D8 become RFC-0150 rules, added there with their soundness argument.
+- **RFC-0154** places the chain analyses on these levels: merge semantics, routes, arrivals and chain
+  composition on L2 (rlm), coupling between chains and reservations on L3, the per-step facts from L4. It also
+  gives the driver the loop between L2's arrivals and L4's response times (its D7), which this RFC's passes
+  cannot run themselves.
 - **RFC-0129** owns diagnostic codes, `nros explain` and the location of a refusal. This RFC amends it with
   lint levels (D4), with origins for derived nodes (D5), and by extending the located surface from
   `system.toml` to contracts.

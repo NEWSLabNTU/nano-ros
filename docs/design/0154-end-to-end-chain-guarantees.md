@@ -1,0 +1,585 @@
+---
+rfc: 0154
+title: "End-to-end chain guarantees: a proved bound when the contract is enough, the missing fact named when it is not"
+status: Draft
+area: build-toolchain-codegen
+since: 2026-12
+last-reviewed: 2026-12-14
+tracked-by: ["#6647"]
+amends: [0150, 0151]
+supersedes: []
+superseded-by: null
+---
+
+# RFC-0154 — End-to-end chain guarantees
+
+**Status:** Draft (proposed 2026-12-14 at the user's direction; the questions at the end await rulings).
+Tracking: #6647; its work items become sub-issues once the questions are ruled.
+
+## Summary
+
+When a contract states enough, the build gives a **mathematical guarantee** of a cause-effect chain's
+end-to-end latency and data age, computed by algorithms whose correctness is **proved in Lean**, with the
+Rust analyser tested against an executable model of them and, once the composition settles, each answer
+checked by a certificate (D8). When the contract does not state
+enough, the build says **which fact is missing, on which path, and which bound it would close**. It never
+passes silently, and never assumes zero.
+
+The work is built on RFC-0151's compiler: each analysis is a pass on the level whose facts it needs, every
+missing fact is an `Absent` premise in the one diagnostic stream, and the runner-agnostic half lives in
+ros-launch-manifest (rlm) while the RTOS half stays in nano-ros, as RFC-0151 D12 ruled.
+
+The RFC settles six things RFC-0150 and RFC-0151 leave open or state only in outline:
+
+1. **Merges** (D3). A node with two or more inputs is analysed from what its contract states about the
+   merge (`sync:`, `sampled:`, `buffer:`), never from its code. Each input route is its own chain. A merge the
+   author expects to run at one rate but whose contract cannot guarantee it is reported.
+2. **Source kinds** (D4). Periodic, sporadic, event-triggered, aperiodic, fault-triggered and one-shot
+   sources may mix in one chain. Each needs a stated set of facts, and the table of those facts is what the
+   "missing" report quotes.
+3. **Composition** (D5). Chains are cut at transport hops and clock domains, each segment is bounded by a
+   published lemma, and one bound answers both reaction time and data age.
+4. **Coupling** (D6). Two chains that share a callback, a level, a lock, a core, the transport or a link are
+   coupled, and the build names what couples them. Real-time settings can be chosen per chain only where the
+   chains are isolated: by disjoint resources, or by a reservation.
+5. **Verification** (D8). The algorithms are proved correct in Lean, from rlm's written semantics and
+   proofs. Differential testing against the executable Lean model, bounded checks and run-time premise
+   monitors tie the proof to the shipped analyser; a per-build certificate is the layer that makes each
+   answer provably sound, added once the composition settles.
+6. **The boundary** (D10). rlm is the shared front and middle end and nano-ros and play_launch are its
+   backends, as in rustc and its code generators; the interface between them is a versioned crate in rlm,
+   two-way because the backends hand timing facts back.
+
+## Motivation
+
+### What exists
+
+- **Per callback, analysed.** RFC-0150 S7 and `rta.rs` give each callback a response time under
+  fixed-priority scheduling with preemption thresholds, with blocking, backend tasks, locks and interrupts,
+  and a gap for each fact that is missing.
+- **Per chain, specified but not built.** RFC-0150 S7.R6 hands each step's response time and hop delay to
+  rlm to compose; S7.R7 says a chain missing either is unbounded and names the step. Neither is
+  implemented. Arrival models along topics (S3) are not built either, so sporadic and event-triggered hops
+  have no propagated model.
+- **Measured at run time.** The executor's monitors check `max_age`, `max_latency`, deadline misses and
+  route latency on the target.
+- **Proved in writing, in rlm.** rlm defines a contract semantics over timed traces
+  ([contract-semantics.md](https://github.com/NEWSLabNTU/ros-launch-manifest/blob/fa4ae3a/docs/design/contract-semantics.md), section 4.3) and proves each composition rule it uses against it, in
+  prose ([composition-proofs.md](https://github.com/NEWSLabNTU/ros-launch-manifest/blob/fa4ae3a/docs/design/composition-proofs.md)): series latency, the timer boundary (period plus jitter),
+  fork-join with `sync:`, fan-in without it (conservative), rate propagation, drop along a route, and data
+  age along a route with a sampled hop's longest producer gap (its theorems 1 to 6). Its `oracle` crate is
+  a second implementation of the checker's rules in Datalog, run differentially. Its open question 1 asks
+  whether to mechanise the proofs, and recommends written proofs first.
+- **Proved mechanically: nothing about timing.** nano-ros's Verus proofs cover trigger and timer logic and
+  time arithmetic. RFC-0150's evidence plan (section 5) puts only the construction lemmas into a Lean model;
+  its timing lemmas cite the analyses they instantiate.
+
+### What the user graphs contain
+
+A survey of the in-repo graphs (2026-12-14):
+
+| Shape | Where | Count |
+| --- | --- | --- |
+| One source, one sink, or a request round trip | most bringups | about 40 |
+| Independent periodic chains in one image | `realtime-{rust,c,cpp}`, `levels`, `derived-sched-tasks-cpp` | 7 |
+| A merge in code | `island-shaped`: a 30 ms timer reads the cached 10 Hz `alive` and republishes it in `diag` | 1 |
+| A merge in a contract only | the `mode_ladder` fixture: `brake` has inputs fed from 100 Hz, two 20 Hz sources and a 50 Hz timer | 1 |
+| Event and periodic inputs on one node | the `census_borrow` handler, `island-shaped`'s `/status`, the PX4 uORB demo | 3 |
+
+No example uses `message_filters`, and no example contract states `sync:` or `arrival_curve`. The shapes the
+user names (multi-rate merges, two sources at one rate expected to merge at that rate, event sources mixed
+with periodic ones, independent chains on shared resources) are where real systems such as Autoware's
+fusion nodes live, and where the repository has almost no coverage. D9 adds it.
+
+### Why a proof, and why per build
+
+A response-time bound is only as good as the argument that composes it. Published compositions have been
+wrong before (the self-suspension review RFC-0150 cites found a large share of its analyses flawed), and the
+composition here is new code. Proving the algorithms once, and testing the analyser against an executable
+model of them, catches errors in both the argument and the code; checking each build's answer by
+certificate later shrinks what has to be trusted to the Lean definitions and a small checker.
+
+## Design
+
+### D1 — Every chain gets one of three verdicts
+
+| Verdict | Meaning | Carries |
+| --- | --- | --- |
+| `Bounded(b)` | every reaction and every data age along the chain is at most `b` | the premises it rests on, each with its kind (stated, measured, tool-bounded), and its certificate once D8's L-d is in place |
+| `Unbounded` | no finite bound follows from what is stated | every missing fact, each as an `Absent` premise naming the path or endpoint, the field, and which segment it would bound |
+| `Unanalysable` | a construct the analysis has no sound rule for (a plain mutex, an unanalysed multi-core cluster, an unbounded self-suspension) | the construct and the rule that refuses it |
+
+`Bounded` against the chain's `max_latency` or `max_age` gives meets or misses. A bound that rests on a
+premise of kind `Absent` is never `Bounded`; RFC-0151's lint levels decide whether `Unbounded` warns or
+denies (deny on a safety image, as RFC-0151 Q8 ruled for the other real-time lints).
+
+**The missing-fact report is the product, not an error path.** It lists, per chain, the smallest set of facts
+that would make it `Bounded`, in the user's own vocabulary:
+
+```
+warning[RLM-chain-unbounded]: event chain `sensing_to_actuation` has no bound
+  --> launch/system.contract.yaml:41:3
+   = route 2 of 2: /radar/points -> fusion.fuse -> planner.plan -> /control/cmd
+   = missing: `min_rate` on input `radar_points` of `fusion` (an event-triggered source needs its longest gap)
+   = missing: `sync.max_interval` cannot guarantee a match: 20 ms < 50 ms needed for two 10 Hz inputs with 5 ms jitter each
+   = route 1 of 2 is bounded: 84.0 ms
+```
+
+### D2 — The facts nano-ros hands up, per step
+
+RFC-0150 S7.R6 names three per-step facts. Composition needs these, each with its premise kind:
+
+| Fact | Per | Source in nano-ros |
+| --- | --- | --- |
+| `R⁺`, `R⁻` | callback | S7 response time; `R⁻` is 0 until a best-case analysis exists |
+| activation | callback | S1's release kind: periodic `T` with jitter `J`, sporadic `T_min`, served `(Q, P)`, event-triggered by topic, one-shot |
+| read semantics | subscription | latest value (`sampled`, `buffer: latest`), or a FIFO of depth `d` with S3.R7's no-overwrite verdict |
+| output event model | output endpoint | S3.R1: period, jitter `J + R⁺ − R⁻`, minimum distance |
+| `δ⁺`, `δ⁻` | hop | the transport-delay pass (RFC-0150 section 6) |
+| receiver sampling | hop | whether the receiver polls (a zenoh-pico or XRCE-DDS spin), and its period: a polled hop adds one sampling term |
+| clock domain | stamp writer and reader | RFC-0150's `ε` per stamped crossing |
+
+These are L4 facts (they depend on the board) flowing back to an L2 analysis (which does not), and S3 needs
+`R⁺` while S7 needs S3's arrivals. D7 states how the driver runs that loop.
+
+### D3 — Merges are analysed from the contract, per route
+
+A merge's semantics come from its contract. nano-ros does not inspect the merging code, and does not need to:
+the contract's vocabulary already says how the node combines its inputs.
+
+| Contract on the merging path | Release rate | Output stamp | Each input route |
+| --- | --- | --- | --- |
+| `trigger: { input: [a, b] }`, no `sync:` | `f_a + f_b` (one release per message on each) | the triggering input's | a hop of its own; the other input interferes |
+| a timer, with `a` and `b` `sampled` (`buffer: latest`) | the timer's | the timer's, carrying the latest of each | a **sampled hop**: the value waits at most one reader period plus its jitter, then the reader's response time |
+| `sampled` with `buffer: queue` | the timer's | as above | a sampled hop whose backlog, not staleness, is the failure: S3.R7's check over one reader period |
+| `sync: { policy: exact }` | at most `min(f_a, f_b)` | the matched set's | one segment per input up to the synchroniser |
+| `sync: { policy: approximate, max_interval: W }` | at most `min(f_a, f_b)`; a lower bound only under rule M4 | the oldest of the set | as above |
+| `sync: { policy: timeout_any, timeout: τ }` | bounded by the inputs and `τ` | the present inputs' | as above; a reaction includes `τ` |
+
+**M1 — Each input route is its own chain.** An `event_chains` entry whose route passes a merge is analysed
+once per input route that reaches it. rlm's proofs already bound each kind of route: its theorem 3 the
+reaction through a fan-in (the maximum over branches, conservative without `sync:`), and its theorem 6 the
+age along a route through a sampled hop, adding the producer's longest gap (`min_rate`). What is not settled
+is which routes the derivation enumerates: `contract-theory.md` states that, without `sync:`, age "follows
+only the triggering branch", which leaves out a sampled input whose value reaches the output (as
+`island-shaped`'s `last_alive` reaches `diag`). Every such route is a chain, bounded by theorem 6. Q2 asks
+whether `event_chains` should name the route it means, or the analysis should report every route.
+
+**M2 — Sampled hop.** A value read as the latest by a timer of period `T_r`, release jitter `J_r` and
+response time `R_r` reaches the reader's output within `T_r + J_r + R_r` of its publication (Davare et al.
+2007; for consecutive hops on one processor, Dürr et al. 2019 tighten it). Needs: the reader's `rate` (and
+`jitter` when nonzero), its `R⁺`, and `buffer: latest` or depth at least 1.
+
+**M3 — Two sources at the same rate, no `sync:`.** The merging callback runs at `2f`, not `f`. When an
+author writes the same rate on both sources, the build reports `RLM-merge-rate-sum` once: "path `fuse` is
+released at 20 Hz (the sum of its inputs); to emit one output per pair, state `sync:`". It is a note on its
+own and a warning when the path's own `rate` or a downstream contract says `f`.
+
+**M4 — A matched set exists in every window only under a stated relation.** For two inputs of equal period
+`T`, release jitters `J_a` and `J_b`, on one clock and with no stated phase:
+
+- **`exact`** matches only identical stamps. Two independent timers produce identical stamps only if they
+  share a stamp source, which no contract key states today. With no such fact the matched rate has no lower
+  bound, and every route through the synchroniser is `Unbounded`, missing "a common stamp source for `a`
+  and `b`".
+- **`approximate`** can match whenever some stamp of `b` lies within `W` of a stamp of `a`. Any stamp of
+  `a` has a stamp of `b` within `T/2`, so a set exists for every message when `W ≥ T/2 + J_a + J_b`.
+  Below that it holds only for a stated phase relation. That the synchroniser emits every set that exists
+  is a property of its policy, recorded as a premise of `approximate` (message_filters' ApproximateTime),
+  not proved here.
+- **On two clocks**, with periods `T` and `T + ΔT` as measured, the phase drifts by `ΔT` per period, so a
+  window below the bound misses for part of every `T²/|ΔT|`, and the matched rate has no lower bound. The
+  missing fact is the clock relation (RFC-0150's `ε`), or a window at the bound.
+- **Different rates** `T_a < T_b` give at most one set per `T_b`, and a set exists for every `b` message
+  when `W ≥ T_a/2 + J_a + J_b`.
+
+**M5 — `timeout_any`.** An output follows the first input of a set within `τ` plus the response time, so a
+reaction bound exists through any input. The age of an input that did not arrive is not bounded by that
+output; the route through it is reported as "may be absent from the output".
+
+**M6 — Interference.** Whatever the merge, every input releases or wakes the merging callback, so its load on
+other callbacks is charged at the sum of its inputs' arrival curves (RFC-0150 §7.2), even where only one
+route is on the chain.
+
+### D4 — Source kinds, and the facts each needs
+
+Sources of different kinds may meet in one chain or one node (the `census_borrow` handler has a timer, a
+service-triggered path and an external event input). The analysis needs, per source:
+
+| Source | For its load on others (interference) | For reaction time and data age | Missing fact when absent |
+| --- | --- | --- | --- |
+| periodic (`timer`) | `rate` | `rate`, `jitter` | none beyond `jitter` (0 when unstated, as rlm reads it) |
+| sporadic or event-triggered from outside (`input` from no publisher in the image) | `arrival_curve.min_interarrival` or `max_rate` | `min_rate` (its **longest** gap: a sampled reader of a source that may fall silent has no age bound) | `min_rate` for age; `max_rate` for interference |
+| `aperiodic` | as above | as above | both, named |
+| fault-triggered (a `max_age` or `min_rate` fault's reaction) | the detection's rate | the detection time: the monitor's period plus its response time | the monitor's period |
+| a service or action request | the client's rate, through the request topic | the client's rate and the server's `R⁺` | the client's rate |
+| `once` | none | out of the steady-state analysis (RFC-0150 S7.R11 covers start-up) | none |
+
+An event source and a periodic source on one node are no special case: each route is its own chain (M1),
+each source's load is charged by M6, and each route needs its own source's row.
+
+### D5 — Composition
+
+For each chain route:
+
+1. **Derive the route** from the contract's `trigger:` and `output:` facts through the topic graph (rlm
+   already derives event-chain routes).
+2. **Cut it** at every transport hop and every change of clock domain. Günzel et al. (ACM TECS 22(4), 2023)
+   prove that the reaction-time and data-age bounds of a chain are at most the sum of its segments' bounds,
+   and that each cut costs at most one maximum inter-arrival time plus one worst-case response time of the
+   crossing, with no assumption about clock synchronisation. A stamp compared across a crossing adds `ε`
+   (RFC-0150 S7.R6).
+3. **Bound each segment** with the lemma that matches its hops:
+   - a sampled hop: M2 (Davare et al. 2007; Dürr et al. 2019);
+   - an event-triggered hop into a FIFO with S3.R7's no-overwrite verdict: `δ⁺ + R⁺` of the reader;
+   - a hop with a logical execution time: the period plus the LET (Hamann et al. 2017), independent of `R`;
+   - a synchroniser: the input segment's bound, plus M4's wait for the set or M5's `τ`, plus the fusing
+     callback's `R⁺`.
+4. **One bound for both metrics.** Günzel et al. (ECRTS 2023) prove that the maximum reaction time and the
+   maximum data age of a cause-effect chain are equal under almost any scheduler, so the bound answers both
+   `max_latency` and `max_age`. The rule's premises are recorded with the verdict, and a chain outside them
+   is analysed for each metric apart.
+5. **Emit the certificate** (D8).
+
+Every step that lacks a fact contributes its `Absent` premise to the verdict instead of a number, so one run
+reports every missing fact of every route at once.
+
+### D6 — Coupling between chains, and when settings can be chosen per chain
+
+**Coupling is a relation the build computes.** Chains `A` and `B` in one image are coupled through:
+
+| Shared | Effect on the other chain | Level |
+| --- | --- | --- |
+| a callback (RFC-0150 §7.1) | runs at the more urgent chain's rank | L3 |
+| a level's worker | one started, less urgent callback blocks (preemption thresholds) | L3 |
+| a resource of RFC-0151 D13 (the executor lock, an RMW session mutex, a driver) | blocking by the resource's protocol | L3 |
+| a core or a scheduler cluster | interference from every more urgent callback | L3 |
+| the transport tasks of one RMW session | they run above every tier, so a burst on one chain delays all (issue 0506) | L4 |
+| a network link | the link carries every flow of the session (RFC-0150 section 6) | L4 |
+| a queue | backlog and loss | L2 |
+
+An L3 pass, `chain-coupling`, reports the coupling graph: its connected parts are the groups of chains that
+are actually independent, and each edge names its cause. A chain coupled to another is still analysed soundly
+(the other chain's work is interference or blocking in its response times); the report is what lets an
+author see why one chain's change moved another's bound.
+
+**Choosing settings per chain.** Fixed priority on one core is one total order, so priorities on a shared
+core are allocated globally (RFC-0079's chain-aware ranking already is). Settings can be chosen per chain
+only where chains are isolated:
+
+- **by disjoint resources**: different cores or clusters, no shared lock, and no shared transport session
+  (which, with one session per image today, means different images); or
+- **by a reservation**: each chain, or each group of coupled chains, runs inside a served release (budget
+  `Q` per period `P`, RFC-0150 S7.R2b). The reservation is checked once against the core; inside it, the
+  chain is analysed against its own supply alone (compositional scheduling with a periodic resource model,
+  Shin and Lee 2003), so its settings can change without re-analysing the others.
+
+The transport cannot be isolated by a reservation on the callbacks. It stays a coupling unless the traffic
+that reaches it is bounded per chain: by the senders' stated rates, or by run-time rate enforcement
+(arrival-curve monitors, Neukirchner et al. 2012). Q4 asks which default applies when an image states
+neither.
+
+### D7 — Feedback loops: one is needed, and it stays inside one image
+
+The data flow has one loop that soundness requires, and three that it does not.
+
+**Arrivals and response times (needed).** In an event-triggered chain, a callback's releases are its
+upstream callback's outputs, whose jitter is `J + R⁺ − R⁻` of that callback, and its own `R⁺` depends on the
+interference of every callback ahead of it, whose releases depend on theirs. So S3 needs S7's response times
+and S7 needs S3's arrivals: holistic analysis (Tindell and Clark 1994). One pass would either use jitters
+that are too small, which is unsound, or worst cases nobody can state. Where every hop is time-triggered
+(timers reading the latest value, or a logical execution time), releases depend on no response time, the
+arrivals are known before the analysis starts, and one pass suffices: the loop exists only for
+event-triggered hops.
+
+The loop runs **inside one image, in the realizer's driver**, not between rlm and the realizer.
+rlm's arithmetic (S3's rules and `sched::rta`, RFC-0151 D12) is a library the realizer's driver links, beside
+its own platform terms:
+
+1. Start every output jitter at its publisher's release jitter.
+2. Run the response-time analysis with the image's platform terms.
+3. Propagate arrivals with the new `R⁺` and `R⁻`.
+4. Repeat until nothing changes, or until a response time passes its deadline or a jitter passes a stated
+   horizon; then the affected callbacks miss and nothing downstream is `Bounded`.
+
+Every term is monotone non-decreasing in the jitters, so the iteration reaches the least fixed point or the
+bound. The passes stay pure; the loop is the driver's, and each round's facts can be emitted (RFC-0151 D7).
+The exchange between rlm and a realizer is then one request and one reply: the Timing IR down, the final
+step facts (D2) up, with the fixed-point values among them.
+
+**Across images (not needed).** The cutting theorem (D5 step 2) bounds each crossing between images by one
+maximum inter-arrival time plus one worst-case response time of the crossing, so separate images need no
+joint fixed point. The exception is a medium several images share, such as a CAN bus, where each image's
+traffic jitter loads the others: that link gets a bandwidth reservation per image, which breaks the loop, or
+one system-level iteration of the same monotone kind, run by whichever driver composes the system.
+
+**Allocation and analysis (not needed: an optimisation).** Priorities, levels and reservations chosen at L3
+change the response times, and a chain that misses could be fixed by allocating differently. Any allocation,
+analysed once, gives sound verdicts, so this loop is a search, not a soundness requirement. Allocation stays
+deterministic and once (RFC-0079's chain-aware ranking), with S7.R10's sensitivity reporting the headroom; a
+bounded search (such as Audsley's optimal priority assignment, with chains as constraints) may be added
+later, outside the analysis, analysing each candidate with the same passes.
+
+**The running system and the model (between builds only).** The monitors detect a premise that is false on
+the target (G9), and traces measure real execution times and delays. A measurement updates the versioned
+per-board timing profile, with premise kind "measured", and a rebuild re-verifies everything. A person
+approves the profile change. The running image never rewrites its own model: that would make the guarantee
+depend on the behaviour it bounds.
+
+### D8 — Verification: the algorithms proved in Lean, and layers that carry the proof to each answer
+
+The user's aim is that **the algorithms are proved correct in Lean**. That proof is the base of the plan. On
+its own it says nothing about the analyser that ships, which is Rust code: a proved algorithm with a buggy
+implementation still gives wrong answers. The layers above the base close that gap at different costs; each
+is a choice, listed with what it guarantees.
+
+**Base — the algorithms, proved in Lean.**
+
+- the semantics: rlm's contract semantics (timed traces, `pub`, `recv`, a path's bound, a hop's transport
+  bound; contract-semantics.md section 4.3), extended with jobs and job chains so reaction time and data age
+  are stated as in Günzel et al.'s tutorial (ACM TECS 24(1), 2024), which defines both over one model;
+- rlm's written theorems 1 to 6, mechanised (this answers rlm's open question 1, written or mechanised);
+- the soundness of each algorithm the build runs: fixed-priority response-time analysis with preemption
+  thresholds (S7.R1, after Prosa's abstract response-time analysis, Bozhko and Brandenburg, ECRTS 2020,
+  which is in Coq and has to be redone), arrival propagation and its fixed point (S3, D7), the merge rules
+  (D3), and chain composition with the cutting and equivalence theorems (D5);
+- that a set of values the equations cannot raise bounds the real behaviour (Knaster and Tarski: the least
+  fixed point of a monotone operator is its least such point), which lets the iteration be checked without
+  repeating it;
+- the definitions written so they also **execute**, so the Lean model doubles as a test oracle (below).
+
+No Lean library covers schedulability, network calculus, holistic analysis or cause-effect chains today; the
+surveys found mechanisations of response-time analysis and network calculus in Coq and Isabelle only, and of
+holistic propagation and chain composition nowhere. The development builds its own definitions, taken from
+rlm's written semantics so the two cannot drift. Q1 asks where it lives.
+
+**Layers that tie the proof to the shipped answers:**
+
+| Layer | What it adds | Cost | Recommended |
+| --- | --- | --- | --- |
+| L-a Differential testing | the Rust analyser and the executable Lean model run on generated contracts and must agree; also against rlm's Datalog oracle and an independent analyser (MAST implements holistic analysis); `cargo-mutants` measures whether the oracles catch injected bugs | low; the pattern AWS used for Cedar, whose Lean proofs found 4 bugs and differential testing 21 more (Disselkoen et al., FSE 2024) | yes, first |
+| L-b Bounded checks | Kani harnesses (already set up in this repository) and property tests on the arithmetic: monotonicity, no overflow, totality | low | yes |
+| L-c Model-checking cross-check | small examples modelled exactly as timed automata in UPPAAL, so an over-approximation that is not a bound shows up | medium, small examples only | for the worked examples |
+| L-d Per-build certificate | rlm emits each bounded chain's route, cuts, lemma per segment, numbers and fixed-point values; a checker proved in Lean accepts it or the build fails. Every shipped answer is then sound whatever the analyser's bugs (the POET approach: Maida, Bozhko and Brandenburg, ECRTS 2022; CertiCAN did the same for an industrial CAN tool, RTAS 2019) | medium: a certificate format and a small checker, run from Lean or as a Verus-verified Rust twin | yes once composition settles; Q6 |
+| L-e Verified implementation | translate the Rust analyser into Lean (Aeneas, Ho and Protzenko, ICFP 2022) and prove it equal to the algorithm | high while the code still changes | deferred |
+| L-f Run-time premise checks | monitors on the target for what every proof assumes: arrival curves (Neukirchner et al., RTSS 2012), `min_rate`, `max_age`, execution budgets; Copilot and its Ogma front end generate RTOS monitors and already target ROS 2 | low to medium; the executor already has the age, rate and deadline monitors | yes: G9 |
+
+The base plus L-a, L-b and L-f is the plan the user's aim needs. L-d is what makes each build's answer
+provably sound rather than tested, and is recommended once the composition stops moving. L-e is deferred.
+
+**Inside the compiler: validators and specification items.** The layers above sit on the verification
+RFC-0151 already gives every pass, and the new passes use it the same way:
+
+- **Validators (RFC-0151 D2).** The Timing IR gains invariants the `routes`, `merge-semantics` and
+  `chain-compose` passes rely on, checked after the lowering that produces them, always in tests and debug
+  builds: every route is a sequence of paths joined by topics and ends at an output its `event_chains` entry
+  names; every merge path has a release rate by D3's table; every route's segments cover it with no gap and no
+  overlap; no verdict is `Bounded` while one of its premises is `Absent` (G3 as an invariant, not only a
+  test). A failed validation is an internal compiler error, never a user diagnostic.
+- **Specification items (RFC-0151 D17).** Each rule here is an item with an id, its statement, the code it
+  can raise and a validation test: a minimal contract for which it must fire and one for which it must not.
+  The items are D3's M1 to M6, each row of D4's table, each step of D5, D6's coupling causes and the
+  reservation rule, and D7's fixed point. The traceability table (rule, code, test, RFC section) is generated,
+  and an item with no test is a gate failure. D9's fixtures are those validation tests.
+- **Proof references.** Each specification item names the Lean theorem that proves it (or says that none does
+  yet), so the generated table reads rule, code, test, theorem. A rule whose theorem is missing is reported in
+  the table, never hidden; the table is what tells a reviewer which verdicts rest on a proved rule and which on
+  a tested one.
+- **The executable model in the test suite.** L-a's differential test runs the executable Lean definitions
+  over every validation test's contract, beside the Rust passes, so each specification item is checked against
+  the proved definition as well as against its expected diagnostic.
+
+**What is assumed, and said so.** Per-callback execution times and per-hop transport bounds are premises with
+their evidence kind (RFC-0150 A1, A2), never proved; L-f is what catches one that is false on the target.
+
+**The contract theory to formalise rlm in.** rlm's contracts read naturally as assume-guarantee contracts
+(Benveniste et al., "Contracts for System Design", 2018): a node assumes its inputs' rates and arrivals and
+guarantees its outputs' bounds, and refinement and composition are the theory's own operations. The
+assumptions and guarantees about timing are best written as arrival curves, as in real-time interfaces
+(Thiele, Wandeler and Stoimenov, EMSOFT 2006), which is also the form S3 already uses. Timed interface
+automata (de Alfaro, Henzinger and Stoelinga) are more expressive than rlm needs. The surveys found no
+published work that combines assume-guarantee contracts with ROS 2 timing: rlm fills that gap.
+
+**Vocabulary.** rlm keeps its own semantics as the normative one and publishes a mapping to the automotive
+timing standards, so users coming from them can read a contract: `max_latency` to AUTOSAR TIMEX's latency
+constraint (reaction), `max_age` to its age constraint, `sync:` to its synchronisation constraint, triggers to
+its event-triggering constraint, with EAST-ADL TADL2 alongside. CCSL (MARTE's clock constraint language) is a
+useful reference semantics for the `sync:` policies only.
+
+### D9 — Examples that exercise each rule
+
+One workspace example with real merges, built and run like the others:
+
+| Node | Shape | Rules it exercises |
+| --- | --- | --- |
+| `fusion.pair` | two 10 Hz sources, `sync: approximate` with `max_interval` at M4's bound, and a variant below it | M3, M4 |
+| `fusion.sample` | a 20 Hz timer sampling a 50 Hz and a 5 Hz source | M1, M2 |
+| `fusion.event` | an external event source with `min_rate` and `max_rate`, and the same node without `min_rate` | D4, the missing-fact report |
+| two unrelated chains on one core, then inside reservations | coupling reported, then isolated | D6 |
+
+Each diagnostic code gets a contract-only fixture beside the RTF fixtures in `nros-orchestration-ir`, so a
+rule is tested before the example builds.
+
+### D10 — The interface between rlm and its realizers
+
+The pipeline has the shape of rustc and its code generators: a shared front and middle end, and one backend
+per target behind a common interface (rustc's `rustc_codegen_ssa`, implemented by the LLVM, Cranelift and
+GCC backends). Here rlm is the front and middle end (L0 to L2 and the passes on them), and nano-ros and
+play_launch are the backends (each its own L3 and L4). RFC-0151 D12 ruled that split; this section makes
+the boundary a versioned interface, because chain composition needs it in both directions.
+
+| Direction | Content |
+| --- | --- |
+| down: rlm to a realizer | the Timing IR (L2) and the verdicts of the shared passes |
+| up: a realizer to rlm | D2's step facts for the hops it realizes, each with its premise kind, in the shared term list of D12 |
+| shared | the diagnostic type and origins, the premise vocabulary, the certificate format |
+
+Two things differ from a compiler's code generators and decide where the composition runs:
+
+- **The facts flow back.** A code generator returns code. A realizer returns timing facts that the shared
+  analysis needs (D7), so the interface is two-way.
+- **One chain can cross backends.** A chain from an RTOS image to a Linux host has steps realized by
+  nano-ros and by play_launch, so it can be composed only above both, in rlm, much as link-time
+  optimisation sees object files from more than one compiler.
+
+**Inputs** (L0), and which side reads each:
+
+| Input | Read by | Feeds |
+| --- | --- | --- |
+| launch files (XML, Python, YAML) | play_launch's resolver | L1, the SystemModel |
+| contracts (`*.contract.yaml`, `system.contract.yaml`): triggers, rates, `sync:`, `sampled:`, `buffer:`, latency, age, event chains, QoS | rlm | L1 and L2 |
+| `system.toml`: images, boards, tiers, knobs | nano-ros | L1 (image configuration) to L3 |
+| `package.xml` and interface files (`.msg`, `.srv`, `.action`, `.idl`) | nano-ros codegen | types and sizes |
+| board descriptors | nano-ros | L3 and L4 |
+| RMW descriptor (`nros-rmw.toml`, its `[realtime]` part) | nano-ros | L4: transport tasks, locks, delays |
+| per-board timing profile and WCET profile | nano-ros | L4: execution times and overheads |
+| play_launch's platform file (`realization:`, `overrides:`, host model) | play_launch | its L3 and L4 |
+| lint configuration (safety image or not) | each driver | every level |
+
+**Outputs**, by producer:
+
+| Output | Producer |
+| --- | --- |
+| SystemModel and Timing IR, each emittable | rlm |
+| chain verdicts, missing-fact diagnostics (`RLM-`), certificates and the Lean checker's verdict on each | rlm |
+| shared views (chain waterfall, AMALTHEA export) | rlm, incubated in nano-ros |
+| generated entry code, sched task tables, priorities, executor and pool sizes, the sizing descriptor, rendered cargo configuration and Kconfig | nano-ros |
+| monitor rows (age, rate, latency, deadline), `nros-plan.json`, `NROS-` diagnostics, Perfetto timelines | nano-ros |
+| step facts for the hops it realizes, back to rlm | nano-ros and play_launch |
+| process and container plan, `SCHED_FIFO` priorities, affinity, cgroups, run-time rule interception, `PL-` diagnostics | play_launch |
+
+The interface lives in rlm as one crate, versioned with its tag, holding the L2 types, the step-fact and
+target-term types and the certificate format. A new target is then a new backend: its L3 and L4 lowerings,
+its target record and its step-fact export. Everything at L2 and above is reused unchanged. The driver stays
+per realizer, as D12 ruled, until a third backend gives a reason to share it.
+
+### D11 — Where each piece runs
+
+| Level | Pass | Owner | Codes |
+| --- | --- | --- | --- |
+| L2 Timing IR | `merge-semantics`: M3 to M6 | rlm | `RLM-merge-*` |
+| L2 | `routes`: one chain per input route (M1) | rlm | |
+| L2 | `arrivals`: S3, rlm's rules run in the realizer's driver loop (D7) | rlm, as a library | |
+| L2 | `chain-compose`: D5 and the certificate | rlm | `RLM-chain-*` |
+| L3 Dispatch IR | `chain-coupling` and `reservations` (D6) | nano-ros | `NROS-chain-coupled` |
+| L4 Realized IR | `rta`, transport delay, `ε` (D2's facts) | nano-ros | existing |
+| outside the build | the Lean development and checker | Q1 | |
+
+The response-time arithmetic and the composition are incubated in nano-ros and move to rlm `sched::rta`
+once settled, as RFC-0151 D12 ruled; the same holds for these passes.
+
+## What the design promises
+
+Each promise holds on the running image under RFC-0150's assumptions (A1: every execution time used bounds
+the real one; A2: every external input honours its stated keys and every transport bound used is true; A3:
+every kernel construct behaves as its capability row says; P-group, P-lock, P-inventory), and each verdict
+names the premises it rests on, with their kind.
+
+| | Promise | Rule it comes from | Checked by |
+| --- | --- | --- | --- |
+| G1 | A callback with verdict Meets(R) completes every job within R ≤ D of its release | RFC-0150 S7.R1 to S7.R5, L7.1 | `rta`, proved in Lean (D8 base), tested against the executable model (L-a) |
+| G2 | A chain route with verdict Bounded(b) has every reaction time and every data age at most b | D5, rlm theorems 1 to 6, the cutting and equivalence theorems | the proved composition (D8 base), differential testing (L-a), and the certificate checker once L-d lands |
+| G3 | No verdict is Bounded or Meets while it rests on an absent fact; every chain reaches exactly one verdict, and an Unbounded one lists every missing fact, with path, field and the segment it would bound | D1, RFC-0150 L7.3 and its totality rule | the pass's totality tests; with L-d, the certificate format cannot carry an `Absent` premise |
+| G4 | A `sync:` merge has a lower bound on its output rate only where M4 shows a matched set always exists; otherwise the rate is reported unguaranteed | D3 M4 | `merge-semantics` |
+| G5 | A subscription that passes S3.R7 never overwrites an unread sample | RFC-0150 S3.R7, L3.3 | `arrivals` with `rta` |
+| G6 | A requirement of at most m misses in K jobs that is met holds over every window of K | RFC-0150 S7.R8-wh | `rta` |
+| G7 | Every coupling between two chains is reported with its cause; a chain inside a reservation keeps its verdict whatever another chain inside its own reservation does | D6 | `chain-coupling`, `reservations` |
+| G8 | Verdicts hold from the start-up horizon, and after a mode change from its horizon | RFC-0150 S7.R11, S7.R12 | `horizons` |
+| G9 | A requirement in mode Monitored has each violation detected within its detection time, which is how a premise that turns out false on the target is caught | RFC-0150 S8, L8.2 | the executor's monitors (`max_age`, rate, latency, deadline) |
+
+**Not promised, and reported as such:**
+
+- a bound through an RMW or link with no timing profile: zenoh-pico and XRCE-DDS have no published delay
+  analysis, so their hops carry an `Absent` transport premise until nano-ros profiles them;
+- a multi-core cluster with no sound analysis for its policy (RFC-0151 D14), or a lock with no protocol
+  (D13): Unanalysable;
+- best-case response times (R⁻ is 0 until an analysis exists), so jitter bounds are conservative;
+- the truth of a stated or measured execution time: A1 is a premise, displayed with its evidence kind, never
+  proved.
+
+## Relationship to other RFCs
+
+- **RFC-0150.** Fills in S7.R6 and S7.R7 (the chain rules), §7.2 (merges, now per route), and the evidence
+  plan's timing half (section 5): the timing algorithms are now proved in Lean, not only cited.
+- **RFC-0151.** Places these passes per D11; adds the driver's cross-level iteration (D7), and makes D12's
+  boundary a versioned interface (D10).
+- **RFC-0153.** Its declared premises and their containment are the vocabulary D1's premises use.
+- **RFC-0079.** Priority allocation stays global per core; D6 adds reservations as the way to isolate.
+
+## Questions for the ruling
+
+- **Q1 — Where the Lean development lives.** (a) A directory in rlm, beside the semantics and the written
+  proofs it mechanises. (b) Its own repository, pinned by rlm. Recommended: (a). The definitions, the
+  composition (and later the certificate format) change together, and rlm's conformance suite already runs the cases
+  each realizer pins.
+- **Q2 — Which route an `event_chains` entry means at a merge.** (a) Every input route, each reported
+  (M1). (b) The author names the route (a `via:` key, proposed to rlm). Recommended: (a) by default, with (b)
+  as an option, because the triggering-input-only rule rlm uses today under-reports a sampled input whose
+  value reaches the output.
+- **Q3 — `RLM-merge-rate-sum`'s level.** (a) A note, a warning only when a contract downstream says the
+  single rate. (b) Always a warning. Recommended: (a); the sum is correct ROS behaviour, and only the
+  mismatch is an error of intent.
+- **Q4 — The default when coupled chains state no reservation and no rate bound reaches the transport.**
+  (a) Analyse them coupled and report the coupling (sound, no isolation). (b) Require reservations on a safety
+  image. Recommended: (a) everywhere, plus (b) on a safety image through RFC-0151's lint levels.
+- **Q5 — Same-rate sources with no stated phase.** (a) Assume no relation and apply M4. (b) Add a contract
+  key for a common stamp source or a phase (a proposal to rlm). Recommended: (a) now, (b) proposed, because
+  only a stated relation can make `exact` analysable.
+
+- **Q6 — The per-build certificate (D8, L-d).** (a) Prove the algorithms in Lean and test the Rust against
+  the executable model (base, L-a, L-b, L-f), and add the certificate checker once the composition settles.
+  (b) The certificate from the start. (c) No certificate. Recommended: (a). It matches the aim of proving
+  the algorithms, the testing layers catch most implementation bugs at low cost, and the certificate is what
+  then turns a tested answer into a proved one.
+
+## Design rationale
+
+- **Contract, not code, for merges.** The merging code is the user's and may be any ROS pattern; reading it
+  would need a front end per language and still miss intent. The contract already has the vocabulary
+  (`sync:`, `sampled:`, `buffer:`), and an analysis that reads only the contract gives the same answer on
+  every runner, which is what rlm's place requires.
+- **Per route, not per node.** A node's output may carry data from every input. Analysing only the
+  triggering input is the natural shortcut and is unsound for age whenever a sampled value is republished.
+- **Prove the algorithm, test the implementation, certify the answer later.** Proving the Rust analyser
+  itself correct (Aeneas) would mean verifying code that is still changing. Proving the algorithms and
+  testing the code against an executable model of them catches most bugs at low cost (Cedar's experience);
+  checking each answer against the proved theorem by certificate then moves the remaining trust to a small
+  checker and lets the analyser change freely (the POET approach).
+- **Reservations for independence.** The alternative, assigning priorities per chain and hoping they do not
+  interfere, is unsound on a shared core. A reservation is the standard construct that makes one chain's
+  analysis independent of another's, and the executor already enforces one (RFC-0150 S7.R2b).
+
+## References
+
+- Davare et al. "Period Optimization for Hard Real-time Distributed Automotive Systems." DAC 2007. doi:10.1145/1278480.1278553
+- Dürr, von der Brüggen, Chen, Chen. "End-to-End Timing Analysis of Sporadic Cause-Effect Chains in Distributed Systems." ACM TECS 18(5s), 2019. doi:10.1145/3358181
+- Hamann, Dasari, Kramer, Pressler, Wurst. "Communication Centric Design in Complex Automotive Embedded Systems." ECRTS 2017.
+- Günzel et al. "Timing Analysis of Asynchronized Distributed Cause-Effect Chains." RTAS 2021.
+- Günzel et al. "Compositional Timing Analysis of Asynchronized Distributed Cause-Effect Chains." ACM TECS 22(4), 2023. doi:10.1145/3587036
+- Günzel, Teper, Chen, von der Brüggen, Chen. "On the Equivalence of Maximum Reaction Time and Maximum Data Age for Cause-Effect Chains." ECRTS 2023. doi:10.4230/LIPIcs.ECRTS.2023.10
+- Günzel, Teper, von der Brüggen, Chen. "End-to-End Latency of Cause-Effect Chains: A Tutorial." ACM TECS 24(1), 2024. doi:10.1145/3703630
+- Tindell and Clark. "Holistic Schedulability Analysis for Distributed Hard Real-Time Systems." Microprocessing and Microprogramming 40, 1994.
+- Shin and Lee. "Periodic Resource Model for Compositional Real-Time Guarantees." RTSS 2003.
+- Neukirchner et al. "Monitoring Arbitrary Activation Patterns in Real-Time Systems." RTSS 2012.
+- Bozhko and Brandenburg. "Abstract Response-Time Analysis: A Formal Foundation for the Busy-Window Principle." ECRTS 2020. doi:10.4230/LIPIcs.ECRTS.2020.22
+- Maida, Bozhko, Brandenburg. "Foundational Response-Time Analysis as Explainable Evidence of Timeliness." ECRTS 2022. doi:10.4230/LIPIcs.ECRTS.2022.19
