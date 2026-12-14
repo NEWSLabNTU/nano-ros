@@ -101,11 +101,11 @@
           }
         ],
         "max_levels": 8,
-        "method": "per-rank"
+        "method": "per_rank"
       }
     ]
   },
   "safety": false,
   "schema": "nros-rt-dir",
-  "version": 1
+  "version": 2
 }

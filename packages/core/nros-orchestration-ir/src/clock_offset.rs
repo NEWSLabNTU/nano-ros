@@ -92,7 +92,7 @@ pub struct ClockFacts {
 
 /// Why a stamp on a topic may come from a clock that is not the image's own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
+#[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Foreign {
     /// An upstream topic no node of the image publishes.
