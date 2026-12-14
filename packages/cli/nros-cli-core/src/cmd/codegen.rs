@@ -474,6 +474,12 @@ fn entry_levels_to(args: &EntryArgs) -> nros_rt_driver::LevelsTo {
 }
 
 fn run_entry(args: EntryArgs) -> Result<()> {
+    // RFC-0151 D7 -- until this run writes or clears the entry's levels, any
+    // there are flagged as older than it: a run that stops before the
+    // compiler must not leave earlier levels reading as current.
+    entry_levels_to(&args)
+        .begin()
+        .map_err(|e| eyre!("codegen entry: marking the real-time levels: {e}"))?;
     let lang = entry_codegen::Lang::parse(&args.lang)?;
 
     // R-code.1 — `--args` was a launch-arm concept (launch-time `<arg>`

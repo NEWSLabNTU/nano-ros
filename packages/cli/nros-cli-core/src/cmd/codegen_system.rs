@@ -453,6 +453,9 @@ pub fn run(args: Args) -> Result<()> {
         written: Default::default(),
     };
 
+    // RFC-0151 D7 -- until this bake writes or clears its levels, any there
+    // are flagged as older than it.
+    rt.begin().map_err(|e| eyre::eyre!("codegen-system: {e}"))?;
     let component_kinds = classify_components(&cfg, &bringup.system.components);
 
     // Phase 228.B (RFC-0015) — resolve the per-sched-task table. Node packages declare

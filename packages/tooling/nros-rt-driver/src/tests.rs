@@ -571,3 +571,28 @@ fn writing_the_levels_twice_leaves_unchanged_files_untouched() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A run that starts marks the image's levels as pending; writing or
+/// clearing them removes the mark, and a run that stops in between leaves
+/// it, so a reader can tell levels from an earlier run.
+#[test]
+fn a_run_that_stops_before_writing_leaves_its_mark() {
+    let dir = std::env::temp_dir().join(format!("nros-rt-pending-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let to = LevelsTo {
+        dir: dir.clone(),
+        image: "img".into(),
+    };
+    let mark = dir.join(LevelsTo::pending_file_name("img"));
+    let c = every_level();
+    to.begin().unwrap();
+    assert!(mark.exists());
+    c.write_levels(&to).unwrap();
+    assert!(!mark.exists(), "writing the levels ends the run");
+    to.begin().unwrap();
+    assert!(mark.exists(), "a run that stops here leaves the mark");
+    assert!(dir.join("img.tir.json").exists(), "the earlier levels stay");
+    to.clear().unwrap();
+    assert!(!mark.exists() && !dir.join("img.tir.json").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
