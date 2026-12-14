@@ -4,7 +4,7 @@ title: "The RTOS real-time foundation: a constructive derivation from ROS entiti
 status: Draft
 area: runtime-api
 since: 2026-12
-last-reviewed: 2026-12-13
+last-reviewed: 2026-12-15
 implements-tracked-by: [phase-601]
 amends: []
 supersedes: []
@@ -303,7 +303,19 @@ A deferred endpoint is analysed as if it existed from the first release. That is
 
 ### 3.2 S2 — From callbacks to the dispatch structure
 
-**Input.** M1, the callback groups each node's code declares (with their type, mutually exclusive or reentrant, and their task binding), the model's group-to-task bindings, the authored sched tasks, and the target's capability record (`SchedCaps`).
+**Input.** M1, the callback groups each node's code declares (with their type, mutually exclusive or reentrant, their members and their task binding), the model's group-to-task bindings, the authored sched tasks, and the target's capability record (`SchedCaps`).
+
+**What a group means.** A mutually exclusive group is a guarantee about time: **at most one callback of the group runs at any moment.** Keeping the whole group on one level of one core (S2.R12), so that one worker runs it to completion, is how S2 enforces that today; it is a construction, not the definition. Any other construction that keeps the guarantee is admissible, such as Option A's ceiling per group (9.16). The guarantee is a scheduling one, not only a memory-safety one, so it holds in Rust as in C and C++:
+- a callback runs whole, never interleaved with another member;
+- messages are taken in order;
+- non-reentrant hardware and foreign code are not entered twice;
+- the group adds no lock-blocking term;
+- the group runs on one stack;
+- its behaviour is deterministic.
+
+**Where membership comes from.** A group's members come from the code, in every language (C, C++ and Rust), and are extracted at build time from each registration site; no configuration file declares them. A callback the code registers in no group is in its node's default group (S2.R2). A callback whose group the extraction cannot work out refuses the build, naming the callback, on every image (#6693).
+
+> **Ruled (2026-12-15, user, relayed by the 241 manager):** membership from the code on every road, refusal when it cannot be worked out, no `system.toml` declaration; groups kept for Rust; and the definition above, with one task per group as today's enforcement rather than the definition.
 
 **The core count.** `SchedCaps.n_cores` is the number of cores in the SMP domain that one image's kernel schedules; a lockstep pair counts as one. Two sources state it. The board descriptor states `[board.sched] cores`. The image's resolved kernel configuration states it too (`CONFIG_MP_MAX_NUM_CPUS` on Zephyr), and that value wins, because the build is what runs (6.6). A build count below the board's is legitimate: the image uses fewer cores, and there is no finding. A build count above the board's refuses the build on any image, naming both sources, because such an image is defective, not merely unanalysable: its kernel waits for cores that do not exist. With neither source stated, `n_cores` is unknown, and an authored core pin on that image is a finding, since nothing can check it. An emulator's core count is never a source; it is checked against the descriptor, so that a run that cannot exercise the placement is reported.
 
@@ -1042,7 +1054,7 @@ Each decision below states what was chosen, the alternatives, the argument that 
 **Alternatives.** (a) Ignore groups: treat callbacks as independent. (b) Treat a whole node as one group. (c) Enforce exclusion at dispatch with a lock per group.
 
 **Argument.**
-1. *A group is the only fact the author gives about shared state.* ROS defines a mutually exclusive group as "no two of these callbacks run at the same time", and node authors rely on it to protect data their callbacks share without locks. It is a correctness requirement of the user's code, not a performance hint.
+1. *A group is the only fact the author gives about shared state.* ROS defines a mutually exclusive group as "no two of these callbacks run at the same time", and node authors rely on it to protect data their callbacks share without locks. It is a correctness requirement of the user's code, not a performance hint. S2 states it in the same terms ("at most one callback of the group runs at any moment", section 3.2, ruled 2026-12-15), and the rule below is one way to keep it, not its definition.
 2. *Against (a).* If the derivation ignores groups and places two callbacks of one exclusive group on different levels, they can run concurrently: preemption between levels on one core, or two cores. The user's unlocked shared data is then raced. That is a functional failure the timing analysis cannot see. And if the executor does enforce exclusion some other way, ignoring it makes the blocking term too small, so the response-time bound is unsound. Either way (a) is wrong.
 3. *Against (b).* Treating a node as one group is sound but over-serialises: a node that declares a reentrant group, or two exclusive groups, for independent work loses the concurrency its author asked for, and every callback of the node blocks every other. It is strictly more pessimistic than modelling the declared groups.
 4. *Against (c), for now.* A lock per group checked at dispatch lets members sit on different levels, but a lock shared across priority levels needs a resource protocol to bound blocking and avoid priority inversion: the stack resource policy (Baker 1991) or priority ceilings. The executor implements neither (W4 confirmed it never checks exclusion at dispatch, #6055). Keeping a group on one level gets exclusion with no new mechanism, because one worker runs a level and runs callbacks to completion. Its blocking term is exactly the preemption-threshold one, which is already analysed. So S2.R12 is the smallest construction that is correct today.
