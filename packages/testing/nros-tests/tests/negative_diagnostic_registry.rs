@@ -170,12 +170,8 @@ fn rs_invokes_build(text: &str) -> bool {
         }
     }
     // cargo, but only with a build/check SUBCOMMAND (not `cargo tree`/`metadata`).
-    if joined.contains(r#"Command::new("cargo")"#)
+    joined.contains(r#"Command::new("cargo")"#)
         && (joined.contains(r#""build""#) || joined.contains(r#""check""#))
-    {
-        return true;
-    }
-    false
 }
 
 /// Is this `cmake` invocation a CONFIGURE/BUILD, or one of its non-building modes?

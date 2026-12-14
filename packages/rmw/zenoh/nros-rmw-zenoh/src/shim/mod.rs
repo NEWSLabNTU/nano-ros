@@ -1334,8 +1334,8 @@ mod tests {
 
         assert_eq!(att.sequence_number, 123);
         assert_eq!(att.timestamp, 456789);
-        for i in 0..16 {
-            assert_eq!(att.rmw_gid[i], (i + 1) as u8);
+        for (i, byte) in att.rmw_gid.iter().enumerate() {
+            assert_eq!(*byte, (i + 1) as u8);
         }
     }
 
