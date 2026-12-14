@@ -27,23 +27,26 @@ use nros_orchestration_ir::{
         BufferContract, PathContract, SubContract, SyncPolicy as Policy, SystemModel,
     },
 };
-use nros_rt_ir::merge::{
-    Absent, Buffer, CallbackMerge, CallbackRef, Clock, EventModel, Fact, Hop, InputKind,
-    MergeInput, MergeRule, Premised, Released, Route, SyncPolicy, release_model,
+use nros_rt_ir::{
+    Diag, Finding, Tir,
+    merge::{
+        Absent, Buffer, CallbackMerge, CallbackRef, Clock, EventModel, Fact, Hop, InputKind,
+        MergeInput, MergeRule, Premised, Released, Route, SyncPolicy, release_model,
+    },
 };
 
-/// Which input routes an `event_chains` entry means at a merge (RFC-0154
-/// Q2).
+// RFC-0154 Q2.
+/// Which input routes an `event_chains` entry means at a merge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RouteSet {
-    /// Every input route, sampled ones included (M1; Q2 (a), recommended).
+    /// Every input route, sampled ones included (M1).
     EveryInputRoute,
     /// Only routes through triggering inputs, as rlm reads a chain today.
     TriggeringOnly,
 }
 
-/// The routes this build enumerates. One switch, so the ruling on Q2 is one
-/// line.
+// The RFC-0154 Q2 ruling is this one line: (a) is `EveryInputRoute`.
+/// The routes this build enumerates.
 pub const ROUTES: RouteSet = RouteSet::EveryInputRoute;
 
 /// The merges and routes of `model`, over the timing records `m1`.
@@ -91,6 +94,7 @@ fn lower_timed(
             .iter()
             .zip(triggering)
             .map(|(s, source)| MergeInput {
+                callback: s.clone(),
                 topic: g.topic(s).to_string(),
                 kind: InputKind::Triggering,
                 source,
@@ -98,6 +102,7 @@ fn lower_timed(
             .collect();
         for (s, buffer) in sampled {
             inputs.push(MergeInput {
+                callback: s.to_string(),
                 topic: g.topic(s).to_string(),
                 kind: InputKind::Sampled { buffer },
                 source: g.source_model(s, &mut models),
@@ -107,6 +112,14 @@ fn lower_timed(
             callback: path_ref(key),
             rule,
             inputs,
+            timer: timers.get(key).map(|&(period, jitter)| {
+                EventModel::periodic(
+                    key.as_str(),
+                    Premised::new(period, Evidence::Declared),
+                    Premised::new(jitter, Evidence::Declared),
+                )
+            }),
+            downstream_min_period_us: g.downstream_min_period(path),
         });
     }
     let mut out_routes = Vec::new();
@@ -127,6 +140,99 @@ fn lower_timed(
         }
     }
     (merges, out_routes)
+}
+
+/// M3 to M5 on every merge of `tir`: each merge's release from its
+/// triggering inputs, in merge order, and a finding for
+///
+/// - a path released at the sum of its inputs' rates (M3): a note, or a
+///   warning when a reader of its output states a lower rate;
+/// - a synchronised path whose matched rate has no lower bound (M4), naming
+///   each fact that would give one;
+/// - a `timeout_any` path, whose output may lack an input (M5).
+///
+/// M4 assumes no phase relation between inputs of one rate, since no
+/// contract key states one.
+pub fn merge_semantics(tir: &Tir, findings: &mut Vec<Finding>) -> Vec<(CallbackRef, Released)> {
+    let mut out = Vec::with_capacity(tir.merges.len());
+    for m in &tir.merges {
+        let subject = format!("{}/{}", m.callback.node, m.callback.callback);
+        let triggering = m.triggering();
+        let released = m.release();
+        let topics = |kind: Option<InputKind>| {
+            m.inputs
+                .iter()
+                .filter(|i| kind.is_none_or(|k| i.kind == k))
+                .map(|i| format!("`{}`", i.topic))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        match (&m.rule, &released) {
+            (MergeRule::Sum, _) if triggering.len() >= 2 => {
+                let rate = triggering
+                    .iter()
+                    .map(|i| i.period_us.map(|p| 1e6 / p.us.max(1) as f64))
+                    .sum::<Option<f64>>();
+                let what = match rate {
+                    Some(r) => format!("{r:.3} times a second, the sum"),
+                    None => "at the sum".to_string(),
+                };
+                let reader = m.downstream_min_period_us.map(|p| 1e6 / p.max(1) as f64);
+                let base = format!(
+                    "it is released {what} of its inputs' rates ({}), once per message on each, \
+                     not once per set",
+                    topics(Some(InputKind::Triggering))
+                );
+                match (rate, reader) {
+                    (Some(r), Some(q)) if r > q * (1.0 + 1e-9) => findings.push(Finding {
+                        diag: Diag::RtMergeRateMismatch,
+                        subject,
+                        message: format!(
+                            "{base}, while a reader of its output states at most {q:.3} a second"
+                        ),
+                        help: None,
+                    }),
+                    _ => findings.push(Finding {
+                        diag: Diag::RtMergeRateSum,
+                        subject,
+                        message: base,
+                        help: None,
+                    }),
+                }
+            }
+            (MergeRule::SyncMin { .. }, Released::Missing { facts }) => findings.push(Finding {
+                diag: Diag::RtMergeUnmatched,
+                subject,
+                message: format!(
+                    "it cannot be shown to match every message of its slowest input, so its \
+                     matched rate has no lower bound; missing: {}",
+                    facts.iter().map(describe).collect::<Vec<_>>().join("; ")
+                ),
+                help: None,
+            }),
+            (MergeRule::TimeoutAny { .. }, _) => findings.push(Finding {
+                diag: Diag::RtMergeMayBeAbsent,
+                subject,
+                message: format!(
+                    "it publishes when its timeout expires, so an output may lack any of {}, \
+                     whose age it then does not bound",
+                    topics(Some(InputKind::Triggering))
+                ),
+                help: None,
+            }),
+            _ => {}
+        }
+        out.push((m.callback.clone(), released));
+    }
+    out
+}
+
+/// A missing fact, as the report prints it.
+fn describe(a: &Absent) -> String {
+    match &a.endpoint {
+        Some(e) => format!("`{}` on `{e}` ({})", a.field, a.bounds),
+        None => format!("{} ({})", a.field, a.bounds),
+    }
 }
 
 /// A node path key, `"<node FQN>/<path>"`, as a reference.
@@ -229,6 +335,42 @@ impl<'a> Graph<'a> {
             .collect()
     }
 
+    /// The shortest period a reader of `path`'s output accepts: the lowest
+    /// `max_rate` a subscription of it states, or the topic's `rate`, as a
+    /// period rounded up. `None` when no reader states one.
+    fn downstream_min_period(&self, path: &PathContract) -> Option<u64> {
+        let mut rates = Vec::new();
+        for o in &path.output {
+            let topic = self.topic(o);
+            if let Some(r) = self
+                .model
+                .contracts
+                .topics
+                .get(topic)
+                .and_then(|t| t.rate_hz)
+            {
+                rates.push(r);
+            }
+            for s in self
+                .model
+                .structure
+                .topics
+                .get(topic)
+                .into_iter()
+                .flat_map(|w| &w.subscribers)
+            {
+                if let Some(r) = self.sub(s).and_then(|c| c.max_rate_hz) {
+                    rates.push(r);
+                }
+            }
+        }
+        rates
+            .into_iter()
+            .filter(|r| r.is_finite() && *r > 0.0)
+            .map(|r| ceil_us(1000.0 / r))
+            .max()
+    }
+
     /// The paths whose output reaches `topic`, in path key order.
     fn producers_of(&self, topic: &str) -> Vec<&'a str> {
         let mut out: Vec<&str> = self
@@ -305,8 +447,9 @@ impl<'a> Graph<'a> {
         m
     }
 
-    /// A source outside the image, as the receiving subscription states it
-    /// (RFC-0154 D4): its minimum distance from
+    // RFC-0154 D4, with its correction: read on the subscription.
+    /// A source outside the image, as the receiving subscription states it:
+    /// its minimum distance from
     /// `arrival_curve.min_interarrival`, its arrival curve or `max_rate`, and
     /// its longest gap from `min_rate`.
     fn external(&self, sub: &str) -> EventModel {
@@ -616,6 +759,14 @@ mod tests {
             },
             "both inputs are published in the image, so on one clock"
         );
+        assert_eq!(
+            m.inputs
+                .iter()
+                .map(|i| i.callback.as_str())
+                .collect::<Vec<_>>(),
+            vec!["/pair/a", "/pair/b"],
+            "each input names the subscription callback that carries the path"
+        );
         assert!(m.inputs.iter().all(|i| i.kind == InputKind::Triggering
             && i.source.period_us.map(|p| p.us) == Some(100_000)));
         assert!(matches!(
@@ -828,5 +979,111 @@ mod tests {
             1,
             "the walk stops at the first path publishing `/loop`"
         );
+    }
+
+    /// The merge-semantics findings of `b`'s image, by code.
+    fn judged(b: &B) -> Vec<(Diag, String)> {
+        let (merges, routes) = b.lower(ROUTES);
+        let tir = Tir::new(M1::default(), Vec::new()).with_merges(merges, routes);
+        let mut findings = Vec::new();
+        merge_semantics(&tir, &mut findings);
+        findings.into_iter().map(|f| (f.diag, f.message)).collect()
+    }
+
+    fn codes(b: &B) -> Vec<Diag> {
+        judged(b).into_iter().map(|(d, _)| d).collect()
+    }
+
+    #[test]
+    fn m3_a_sum_is_a_note_and_a_sync_is_not_a_sum() {
+        let sum = judged(&pair(None));
+        assert_eq!(sum.len(), 1);
+        assert_eq!(sum[0].0, Diag::RtMergeRateSum);
+        assert!(sum[0].1.contains("20.000 times a second"), "{}", sum[0].1);
+        assert_eq!(
+            codes(&pair(approximate(50.0))),
+            vec![],
+            "at M4's bound: no finding"
+        );
+    }
+
+    #[test]
+    fn m3_a_sum_above_what_a_reader_states_is_a_mismatch() {
+        let reader = |hz: f64| {
+            pair(None).wire("/fused", &[], &["/r/fused"]).sub(
+                "/r/fused",
+                SubContract {
+                    max_rate_hz: Some(hz),
+                    ..Default::default()
+                },
+            )
+        };
+        assert_eq!(codes(&reader(10.0)), vec![Diag::RtMergeRateMismatch]);
+        assert_eq!(
+            codes(&reader(20.0)),
+            vec![Diag::RtMergeRateSum],
+            "20 Hz is what it gets"
+        );
+    }
+
+    #[test]
+    fn m4_a_window_below_the_bound_is_reported_with_its_missing_fact() {
+        let tight = judged(&pair(approximate(20.0)));
+        assert_eq!(tight.len(), 1);
+        assert_eq!(tight[0].0, Diag::RtMergeUnmatched);
+        assert!(
+            tight[0]
+                .1
+                .contains("sync.max_interval of at least 50000 µs (it is 20000 µs)"),
+            "{}",
+            tight[0].1
+        );
+        let exact = judged(&pair(Some(SyncContract {
+            policy: Policy::Exact,
+            max_interval_ms: None,
+            timeout_ms: None,
+        })));
+        assert_eq!(exact[0].0, Diag::RtMergeUnmatched);
+        assert!(exact[0].1.contains("common stamp source"), "{}", exact[0].1);
+    }
+
+    #[test]
+    fn m5_timeout_any_may_lack_an_input_and_m6_loads_every_input() {
+        let b = pair(Some(SyncContract {
+            policy: Policy::TimeoutAny,
+            max_interval_ms: None,
+            timeout_ms: Some(30.0),
+        }));
+        let found = judged(&b);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, Diag::RtMergeMayBeAbsent);
+        assert!(found[0].1.contains("`/a`, `/b`"), "{}", found[0].1);
+
+        // M6: every merge is charged at every input, whatever its rule.
+        for b in [b, pair(None), pair(approximate(50.0))] {
+            let (merges, _) = b.lower(ROUTES);
+            let Released::Model { load, .. } =
+                release_model(&merges[0].rule, &merges[0].triggering())
+            else {
+                panic!("a model");
+            };
+            assert_eq!(load.len(), 2);
+        }
+    }
+
+    #[test]
+    fn a_sampled_merge_is_not_a_sum() {
+        let b = island();
+        assert_eq!(
+            codes(&b),
+            vec![],
+            "one timer and a sampled input: no rate sum"
+        );
+        let (merges, _) = b.lower(ROUTES);
+        let Released::Model { release, load } = merges[0].release() else {
+            panic!("a timer path is released by its timer");
+        };
+        assert_eq!(release.period_us.map(|p| p.us), Some(1_000_000));
+        assert_eq!(load.len(), 1, "the sampled arrival runs its own callback");
     }
 }

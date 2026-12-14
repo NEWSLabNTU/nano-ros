@@ -236,6 +236,10 @@ packages/tooling/nros-diagnostic-codes/explain/NROS-0029.md
 packages/tooling/nros-diagnostic-codes/explain/NROS-0030.md
 packages/tooling/nros-diagnostic-codes/explain/NROS-0031.md
 packages/tooling/nros-diagnostic-codes/explain/NROS-0032.md
+packages/tooling/nros-diagnostic-codes/explain/NROS-0033.md
+packages/tooling/nros-diagnostic-codes/explain/NROS-0034.md
+packages/tooling/nros-diagnostic-codes/explain/NROS-0035.md
+packages/tooling/nros-diagnostic-codes/explain/NROS-0036.md
 packages/tooling/nros-knob-catalog/Cargo.toml
 packages/tooling/nros-knob-catalog/config-exemptions.toml
 packages/tooling/nros-knob-catalog/config-names.toml

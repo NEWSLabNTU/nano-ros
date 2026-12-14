@@ -38,3 +38,7 @@ NROS-0029 RtEvidenceWeak live
 NROS-0030 RtHeadroomTight live
 NROS-0031 RtLevelInvalid live
 NROS-0032 RtFttiRealized live
+NROS-0033 RtMergeRateSum live
+NROS-0034 RtMergeRateMismatch live
+NROS-0035 RtMergeUnmatched live
+NROS-0036 RtMergeMayBeAbsent live

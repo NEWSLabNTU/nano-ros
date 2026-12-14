@@ -45,6 +45,10 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0030](#NROS-0030) | a deadline is met with little room for error in an execution time |
 | [NROS-0031](#NROS-0031) | the real-time compiler built an inconsistent schedule level (a compiler bug) |
 | [NROS-0032](#NROS-0032) | a hazard's fault-tolerant time interval is not kept, or not shown, on this image |
+| [NROS-0033](#NROS-0033) | a path is released at the sum of its inputs' rates |
+| [NROS-0034](#NROS-0034) | a path is released at the sum of its inputs' rates, above what its readers state |
+| [NROS-0035](#NROS-0035) | a synchronised path's matched rate has no lower bound |
+| [NROS-0036](#NROS-0036) | a `timeout_any` path's output may lack an input |
 
 <a id="NROS-0001"></a>
 
@@ -979,5 +983,135 @@ rt-ftti = "warn"   # or "deny"
 The refusal's `help` line, unless the site gives a more specific one:
 
 > the reason names the level, its deadline and each realized term; shorten the slowest term (the monitor's window, the reaction's period or response time), or bound the verdict it names
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0033"></a>
+
+## NROS-0033: a path is released at the sum of its inputs' rates
+
+A path triggered by two or more inputs, with no `sync:`, is released once for
+every message on each input. Two 10 Hz sources make it run at 20 Hz, not
+10 Hz. This note is not shown by default (its lint, `rt-merge-rate-sum`, is at
+`allow`).
+
+That is how ROS runs a callback per subscription, so it is correct when the
+path handles each input on its own. The analysis charges the path at the sum
+of its inputs' rates, and gives what it publishes the release of every input.
+
+### How to fix it
+
+Nothing, if each input is handled on its own. To publish once per pair of
+messages, state `sync:` on the path:
+
+```yaml
+paths:
+  fuse:
+    trigger: { input: [a, b] }
+    sync: { policy: approximate, max_interval: 50ms }
+```
+
+To show this note, raise its level in `system.toml`:
+
+```toml
+[lints]
+rt-merge-rate-sum = "warn"
+```
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> nothing, if the path handles each input on its own; state `sync:` on the path to release it once per matched set
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0034"></a>
+
+## NROS-0034: a path is released at the sum of its inputs' rates, above what its readers state
+
+A path triggered by two or more inputs, with no `sync:`, is released once for
+every message on each input, so it publishes at the sum of their rates. A
+reader of what it publishes states a lower rate: a `max_rate` on its
+subscription, or a `rate` on the topic. The path publishes more often than
+that reader expects.
+
+### How to fix it
+
+If the path is meant to publish once per set of inputs, state `sync:` on it:
+
+```yaml
+sync: { policy: approximate, max_interval: 50ms }
+```
+
+If the sum is meant, raise the rate the reader states. The reason names the
+path, the summed rate and the rate the reader states.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> state `sync:` on the path to release it once per matched set, or raise the rate its readers state
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0035"></a>
+
+## NROS-0035: a synchronised path's matched rate has no lower bound
+
+A synchronised path is released once per matched set of its inputs, at most
+at the rate of its slowest input. The analysis cannot show it finds a set for
+every message of that input, so its matched rate has no lower bound, and every
+chain through it has no bound either.
+
+- An `exact` policy matches only identical stamps. Two independent sources
+  produce identical stamps only when they share a stamp source, and no contract
+  key states one.
+- An `approximate` policy with window `max_interval` finds a set for every
+  message of the slowest input when the window is at least half the faster
+  input's period plus both inputs' release jitters. Below that, a set exists
+  only for a phase relation nothing states. With more than two inputs, the
+  window must also cover each pair of the other inputs.
+- On two clocks, the phase between the inputs drifts, so a window below the
+  bound misses for part of every drift cycle.
+
+### How to fix it
+
+The reason names each missing fact. Widen `max_interval` to the bound it
+names:
+
+```yaml
+sync: { policy: approximate, max_interval: 60ms }
+```
+
+or, for `exact`, make the inputs' stamps come from one source.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> the reason names each missing fact; widen `sync.max_interval` to the bound it names, or make the inputs' stamps share a source
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0036"></a>
+
+## NROS-0036: a `timeout_any` path's output may lack an input
+
+A `timeout_any` path publishes the inputs that arrived when its timeout
+expires after the first one. An output may then lack an input, so the age of
+that input is not bounded by the output. A reaction through any input is still
+bounded: by the timeout plus the path's response time. This note is not shown
+by default (its lint, `rt-merge-may-be-absent`, is at `allow`).
+
+### How to fix it
+
+Nothing, if a partial set is acceptable. If every output needs every input,
+use `approximate` with a window, and check it with `NROS-0035`.
+
+To show this note, raise its level in `system.toml`:
+
+```toml
+[lints]
+rt-merge-may-be-absent = "warn"
+```
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> nothing, if a partial set is acceptable; use `approximate` if every output needs every input
 
 [Back to the list of codes](#diagnostic-codes)
