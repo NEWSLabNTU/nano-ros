@@ -430,11 +430,11 @@ nano-ros builds `third-party/nuttx/nuttx` from the fork [jerry73204/nuttx](https
 | | |
 | --- | --- |
 | Upstream base | `nuttx-12.13.0` (merge base [b9b5d9afbf5a](https://github.com/apache/nuttx/commit/b9b5d9afbf5a88f3c52830d4ce88ae038be0fd35)) |
-| Commits on top | 6 |
+| Commits on top | 7 |
 | Upstream commits the pin lacks | 0 |
-| Files changed | 5, +236/−32 |
+| Files changed | 9, +279/−33 |
 
-**Pinned commit:** `aea00d736d698994a7c0a7339b56b04af30ec21e`
+**Pinned commit:** `0826af79c5f59ee0377693aa1d4bfc6da9b8c886`
 
 ### Commits on top of upstream
 
@@ -446,12 +446,13 @@ nano-ros builds `third-party/nuttx/nuttx` from the fork [jerry73204/nuttx](https
 | [d230b7d383](https://github.com/jerry73204/nuttx/commit/d230b7d38380b65351fd5acc8d8c9d25473ec967) | drivers/virtio/virtio-net: negotiate CTRL_VQ+CTRL_RX, enable ALLMULTI/PROMISC |
 | [c3fa5dfb06](https://github.com/jerry73204/nuttx/commit/c3fa5dfb067364733aa2f77b6e044aba3b2fa8d2) | drivers/virtio/virtio-net: move ctrl-queue DMA buffers off the stack |
 | [aea00d736d](https://github.com/jerry73204/nuttx/commit/aea00d736d698994a7c0a7339b56b04af30ec21e) | qemu-armv7a: give .bss its own program header |
+| [0826af79c5](https://github.com/jerry73204/nuttx/commit/0826af79c5f59ee0377693aa1d4bfc6da9b8c886) | build: archives from NUTTX_DL_DIR, and no bad download left as a target |
 
 Reproduce:
 
 ```bash
 base=nuttx-12.13.0
-head=jerry73204:nuttx:aea00d736d698994a7c0a7339b56b04af30ec21e
+head=jerry73204:nuttx:0826af79c5f59ee0377693aa1d4bfc6da9b8c886
 gh api "repos/apache/nuttx/compare/$base...$head" --jq '.ahead_by'
 ```
 

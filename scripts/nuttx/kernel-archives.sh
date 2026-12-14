@@ -14,7 +14,8 @@ nros_nuttx_kernel_archives_env() {
     local cli="${1:-${NROS_CLI:-nros}}" dir rc=0
     dir="$("$cli" locate source-archives nuttx-kernel)" || rc=$?
     if [ "$rc" -ne 0 ] || [ -z "$dir" ]; then
-        echo "ERROR: the NuttX kernel's pinned source archives are not provisioned (issue #6532)." >&2
+        # GitHub #6532 -- the kernel's archives come from the store, never a fetch.
+        echo "ERROR: the NuttX kernel's pinned source archives are not provisioned." >&2
         echo "  Run: nros setup --source nuttx-kernel" >&2
         return 1
     fi

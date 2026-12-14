@@ -2434,7 +2434,7 @@ Usage: nros locate [OPTIONS] [NAMES]...
 
 Arguments:
   [NAMES]...
-          Resources to locate: a `[source.<name>]` of the index, or `store` / `nano-ros` for the two roots. `artifact <name>…` instead locates a cargo-built artifact (`c-archive`, `cpp-archive`, `c-include`, `cpp-include`, `c-config-header`, `cpp-config-header`); `tool <name>` a host binary (`nros-launch-resolve`, `renode`, or `qemu-system-<arch>` through the one QEMU ladder), the install directory of an SDK tool `nros setup <board>` provisioned (`tool zephyr-sdk`), `configured` where `nros configure` put an image's answer (with `--project` and `--image`), or `nuttx-cargo-config`, the cargo settings a NuttX make build with no project takes from its board (with `--target`, `--nuttx-board`, `--target-dir` and `--out`)
+          Resources to locate: a `[source.<name>]` of the index, or `store` / `nano-ros` for the two roots. `artifact <name>…` instead locates a cargo-built artifact (`c-archive`, `cpp-archive`, `c-include`, `cpp-include`, `c-config-header`, `cpp-config-header`); `tool <name>` a host binary (`nros-launch-resolve`, `renode`, or `qemu-system-<arch>` through the one QEMU ladder), the install directory of an SDK tool `nros setup <board>` provisioned (`tool zephyr-sdk`), `configured` where `nros configure` put an image's answer (with `--project` and `--image`), or `nuttx-cargo-config`, the cargo settings a NuttX make build with no project takes from its board (with `--target`, `--nuttx-board`, `--target-dir` and `--out`). `source-archives <source>` the verified directory of the archives a source's own build reads (`[source.<source>] archives`)
 
 Options:
       --all
