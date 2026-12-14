@@ -203,3 +203,10 @@ ZEPHYR_SCHED_TASK_STACK_BYTES	n/a	n/a	yes	zephyr only: the Zephyr module reads i
 ZEPHYR_STACKS_IN_DTCM	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 ZEPHYR_TASK_SLOTS	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 ZEPHYR_TASK_STACK_BYTES	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
+ZEPHYR_THREAD_STATS_MAX_REPORTS	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
+ZEPHYR_THREAD_STATS_PERIOD_MS	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
+ZEPHYR_THREAD_STATS_STACK_BYTES	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
+ZEPHYR_THREAD_STATS_START_DELAY_MS	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
+ZEPHYR_TRACE_RING_AUTODUMP_S	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
+ZEPHYR_TRACE_RING_BYTES	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
+ZEPHYR_TRACE_RING_DUMP_ON_FATAL	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it

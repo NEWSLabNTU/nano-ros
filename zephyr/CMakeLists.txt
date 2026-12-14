@@ -310,6 +310,42 @@ endif()
 if(CONFIG_NROS_ZEPHYR_EDMA_WARM_RESET_QUIESCE)
     zephyr_library_sources(${CMAKE_CURRENT_LIST_DIR}/nros_edma_warm_reset.c)
 endif()
+# Issue #6199 -- the RAM trace ring (`zephyr.trace_ring_bytes`) and the periodic
+# thread-statistics report (`zephyr.thread_stats_period_ms`). Each needs Zephyr
+# settings a knob cannot select (a choice member, a subsystem), so an image that
+# sets the knob without them is refused here, naming the line to add, rather
+# than built with the feature silently missing.
+if(CONFIG_NROS_ZEPHYR_TRACE_RING_BYTES GREATER 0)
+    if(NOT CONFIG_TRACING OR NOT CONFIG_TRACING_BACKEND_CUSTOM
+       OR NOT CONFIG_TRACING_BACKEND_CUSTOM_NAME STREQUAL "nros_trace_ring")
+        message(FATAL_ERROR
+            "nano-ros: zephyr.trace_ring_bytes = ${CONFIG_NROS_ZEPHYR_TRACE_RING_BYTES} "
+            "needs the ring selected as Zephyr's tracing backend. Add to the "
+            "image's os_config: CONFIG_TRACING=y, CONFIG_TRACING_BACKEND_UART=n, "
+            "CONFIG_TRACING_BACKEND_CUSTOM=y, "
+            "CONFIG_TRACING_BACKEND_CUSTOM_NAME=\"nros_trace_ring\" "
+            "(Kconfig cannot select a choice member).")
+    endif()
+    if(CONFIG_NROS_ZEPHYR_TRACE_RING_DUMP_ON_FATAL AND CONFIG_NROS_FAULT_LOG)
+        message(FATAL_ERROR
+            "nano-ros: zephyr.trace_ring_dump_on_fatal and CONFIG_NROS_FAULT_LOG "
+            "both define k_sys_fatal_error_handler; turn one off.")
+    endif()
+    zephyr_library_sources(${CMAKE_CURRENT_LIST_DIR}/nros_trace_ring.c)
+    # TRACING_BACKEND_DEFINE() lives in Zephyr's private tracing include
+    # directory; there is no public header for an out-of-tree backend.
+    zephyr_library_include_directories(${ZEPHYR_BASE}/subsys/tracing/include)
+endif()
+if(CONFIG_NROS_ZEPHYR_THREAD_STATS_PERIOD_MS GREATER 0)
+    if(NOT CONFIG_THREAD_ANALYZER OR CONFIG_THREAD_ANALYZER_AUTO)
+        message(FATAL_ERROR
+            "nano-ros: zephyr.thread_stats_period_ms needs CONFIG_THREAD_ANALYZER=y "
+            "and CONFIG_THREAD_ANALYZER_AUTO=n in the image's os_config (the "
+            "report is thread_analyzer_print(); AUTO prints during boot, which "
+            "this reporter exists to avoid).")
+    endif()
+    zephyr_library_sources(${CMAKE_CURRENT_LIST_DIR}/nros_thread_stats.c)
+endif()
 zephyr_include_directories(${NROS_REPO_DIR}/packages/platform/nros-platform-api/include)
 # RFC-0140 D11 (phase-581 W15) — <nros/env.h>, which the C/C++ backends'
 # environment reads go through. On Zephyr every function in it is an inline

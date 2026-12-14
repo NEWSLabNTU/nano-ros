@@ -1629,6 +1629,116 @@ config NROS_ZEPHYR_TASK_STACK_BYTES
       region (CONFIG_HW_STACK_PROTECTION) names the thread that overflows.
 
 
+# prompt: Stop after this many thread-statistics reports (0 = no cap)
+config NROS_ZEPHYR_THREAD_STATS_MAX_REPORTS
+    int
+    default 3
+    range 0 1000000
+    help
+      Bounds the log. An emulator that fast-forwards through WFI (the Arm FVP)
+      races guest time ahead of host time once the workload idles, and an
+      uncapped reporter then floods the console: 2000 reports in a 130 s host
+      run, measured.
+
+
+# prompt: Period of the thread-statistics report in ms (0 = off)
+config NROS_ZEPHYR_THREAD_STATS_PERIOD_MS
+    int
+    default 0
+    range 0 86400000
+    help
+      Print Zephyr's thread analyzer report (one line per thread: stack unused,
+      used, size and percentage, and CPU share) every N ms from a
+      lowest-priority thread that first waits `zephyr.thread_stats_start_delay_ms`;
+      0 builds no reporter.
+
+      Zephyr's own CONFIG_THREAD_ANALYZER_AUTO cannot stand in for it: its worker
+      prints before its first sleep, behind a zero start delay, so the first
+      report always lands during boot, and on a networked image it pushed network
+      init past a timeout inside nros (measured on the AEMv8-R FVP; the interval
+      does not change it). The build needs CONFIG_THREAD_ANALYZER=y with
+      CONFIG_THREAD_ANALYZER_AUTO=n and refuses the knob otherwise; stack
+      figures need CONFIG_THREAD_STACK_INFO and CPU figures
+      CONFIG_THREAD_RUNTIME_STATS.
+
+
+# prompt: Stack of the thread-statistics reporter in bytes
+config NROS_ZEPHYR_THREAD_STATS_STACK_BYTES
+    int
+    default 16384
+    range 2048 1048576
+    help
+      thread_analyzer_print walks every thread and formats each line on this
+      stack. Measured on the AEMv8-R FVP (about 40 threads): 9,040 of 16,384 B
+      used (55 %). Zephyr's own THREAD_ANALYZER_AUTO_STACK_SIZE default, 4096 B,
+      overflowed there: the reporter showed itself at 95 % (3,920 of 4,096 B) a few
+      threads in, then took a CPU exception. An image with fewer threads can lower
+      it; its own report shows the reporter's high-water as `nros_thread_stats`.
+
+
+# prompt: Delay before the first thread-statistics report in ms
+config NROS_ZEPHYR_THREAD_STATS_START_DELAY_MS
+    int
+    default 20000
+    range 0 86400000
+    help
+      How long the reporter waits after boot before its first report. Set it past
+      the image's initialisation, DHCP or SNTP included: the default is what the
+      AEMv8-R FVP needed (its network settles by about 12 s).
+
+
+# prompt: Seconds after boot to dump the RAM trace ring (0 = never)
+config NROS_ZEPHYR_TRACE_RING_AUTODUMP_S
+    int
+    default 0
+    range 0 86400
+    help
+      With a trace ring, dump it once this many seconds after boot, from a
+      lowest-priority thread. It exists so the ring can be exercised end to end
+      (let it wrap, dump, decode) with no debugger and no deliberate fault.
+
+
+# prompt: RAM trace ring size in bytes (0 = off)
+config NROS_ZEPHYR_TRACE_RING_BYTES
+    int
+    default 0
+    range 0 16777216
+    help
+      Keep the LAST N bytes of Zephyr's CTF tracing stream in a RAM ring, the
+      out-of-tree tracing backend `nros_trace_ring`; 0 builds no ring.
+
+      Zephyr's own TRACING_BACKEND_RAM is fill-once: it stops at the first full
+      buffer and stays silent. A recorder meant to explain a fault needs the
+      last events, which are exactly the ones it drops. Records are stored
+      length-prefixed and evicted whole, so the ring always holds complete
+      events (the CTF stream has no packet header to resynchronise on), and the
+      dump emits them oldest-first as an ordinary CTF stream on the
+      `zephyr,tracing-uart` chosen, by polled UART.
+
+      The image's os_config states the tracing choice itself, since Kconfig
+      cannot select a choice member: CONFIG_TRACING=y,
+      CONFIG_TRACING_BACKEND_UART=n, CONFIG_TRACING_BACKEND_CUSTOM=y and
+      CONFIG_TRACING_BACKEND_CUSTOM_NAME="nros_trace_ring". The build refuses a
+      non-zero size without them. Size it by the window a fault needs: a larger
+      ring buys a longer history, not fewer drops. The buffer is `.noinit`, so a
+      warm reset keeps it until the next boot's tracing init.
+
+
+# prompt: Dump the RAM trace ring from k_sys_fatal_error_handler
+config NROS_ZEPHYR_TRACE_RING_DUMP_ON_FATAL
+    bool
+    default y
+    help
+      With a trace ring (`zephyr.trace_ring_bytes` > 0), override
+      k_sys_fatal_error_handler to dump the ring, then do what Zephyr's weak
+      default does (LOG_PANIC, halt). The dump runs before LOG_PANIC, since
+      flushing the log can itself fault, and uses polled UART, which needs no
+      interrupts and no scheduler. A fault inside the dump is not retried.
+
+      It is the second overrider of k_sys_fatal_error_handler beside
+      CONFIG_NROS_FAULT_LOG; the build refuses an image that turns on both.
+
+
 if NROS_RMW_CYCLONEDDS
 
 # prompt: Cyclone raw config XML (empty = default)

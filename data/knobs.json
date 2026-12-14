@@ -6037,6 +6037,227 @@
         "kconfig:CONFIG_NROS_ZEPHYR_TASK_STACK_SIZE"
       ],
       "prompt": "nano-ros Zephyr task stack size (bytes)"
+    },
+    {
+      "id": "ZEPHYR_THREAD_STATS_MAX_REPORTS",
+      "name": "zephyr.thread_stats_max_reports",
+      "table": "zephyr",
+      "field": "thread_stats_max_reports",
+      "surface": "[image.<id>.knobs.zephyr] thread_stats_max_reports",
+      "env": "NROS_ZEPHYR_THREAD_STATS_MAX_REPORTS",
+      "kconfig": "CONFIG_NROS_ZEPHYR_THREAD_STATS_MAX_REPORTS",
+      "cmake_override": "NROS_OVERRIDE_ZEPHYR_THREAD_STATS_MAX_REPORTS",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        0,
+        1000000
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "3",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_platform_zephyr",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Stop after this many thread-statistics reports (0 = no cap)"
+    },
+    {
+      "id": "ZEPHYR_THREAD_STATS_PERIOD_MS",
+      "name": "zephyr.thread_stats_period_ms",
+      "table": "zephyr",
+      "field": "thread_stats_period_ms",
+      "surface": "[image.<id>.knobs.zephyr] thread_stats_period_ms",
+      "env": "NROS_ZEPHYR_THREAD_STATS_PERIOD_MS",
+      "kconfig": "CONFIG_NROS_ZEPHYR_THREAD_STATS_PERIOD_MS",
+      "cmake_override": "NROS_OVERRIDE_ZEPHYR_THREAD_STATS_PERIOD_MS",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        0,
+        86400000
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "0",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_platform_zephyr",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Period of the thread-statistics report in ms (0 = off)"
+    },
+    {
+      "id": "ZEPHYR_THREAD_STATS_STACK_BYTES",
+      "name": "zephyr.thread_stats_stack_bytes",
+      "table": "zephyr",
+      "field": "thread_stats_stack_bytes",
+      "surface": "[image.<id>.knobs.zephyr] thread_stats_stack_bytes",
+      "env": "NROS_ZEPHYR_THREAD_STATS_STACK_BYTES",
+      "kconfig": "CONFIG_NROS_ZEPHYR_THREAD_STATS_STACK_BYTES",
+      "cmake_override": "NROS_OVERRIDE_ZEPHYR_THREAD_STATS_STACK_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        2048,
+        1048576
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "16384",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_platform_zephyr",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Stack of the thread-statistics reporter in bytes"
+    },
+    {
+      "id": "ZEPHYR_THREAD_STATS_START_DELAY_MS",
+      "name": "zephyr.thread_stats_start_delay_ms",
+      "table": "zephyr",
+      "field": "thread_stats_start_delay_ms",
+      "surface": "[image.<id>.knobs.zephyr] thread_stats_start_delay_ms",
+      "env": "NROS_ZEPHYR_THREAD_STATS_START_DELAY_MS",
+      "kconfig": "CONFIG_NROS_ZEPHYR_THREAD_STATS_START_DELAY_MS",
+      "cmake_override": "NROS_OVERRIDE_ZEPHYR_THREAD_STATS_START_DELAY_MS",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        0,
+        86400000
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "20000",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_platform_zephyr",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Delay before the first thread-statistics report in ms"
+    },
+    {
+      "id": "ZEPHYR_TRACE_RING_AUTODUMP_S",
+      "name": "zephyr.trace_ring_autodump_s",
+      "table": "zephyr",
+      "field": "trace_ring_autodump_s",
+      "surface": "[image.<id>.knobs.zephyr] trace_ring_autodump_s",
+      "env": "NROS_ZEPHYR_TRACE_RING_AUTODUMP_S",
+      "kconfig": "CONFIG_NROS_ZEPHYR_TRACE_RING_AUTODUMP_S",
+      "cmake_override": "NROS_OVERRIDE_ZEPHYR_TRACE_RING_AUTODUMP_S",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        0,
+        86400
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "0",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_platform_zephyr",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Seconds after boot to dump the RAM trace ring (0 = never)"
+    },
+    {
+      "id": "ZEPHYR_TRACE_RING_BYTES",
+      "name": "zephyr.trace_ring_bytes",
+      "table": "zephyr",
+      "field": "trace_ring_bytes",
+      "surface": "[image.<id>.knobs.zephyr] trace_ring_bytes",
+      "env": "NROS_ZEPHYR_TRACE_RING_BYTES",
+      "kconfig": "CONFIG_NROS_ZEPHYR_TRACE_RING_BYTES",
+      "cmake_override": "NROS_OVERRIDE_ZEPHYR_TRACE_RING_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        0,
+        16777216
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "0",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_platform_zephyr",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "RAM trace ring size in bytes (0 = off)"
+    },
+    {
+      "id": "ZEPHYR_TRACE_RING_DUMP_ON_FATAL",
+      "name": "zephyr.trace_ring_dump_on_fatal",
+      "table": "zephyr",
+      "field": "trace_ring_dump_on_fatal",
+      "surface": "[image.<id>.knobs.zephyr] trace_ring_dump_on_fatal",
+      "env": "NROS_ZEPHYR_TRACE_RING_DUMP_ON_FATAL",
+      "kconfig": "CONFIG_NROS_ZEPHYR_TRACE_RING_DUMP_ON_FATAL",
+      "cmake_override": "NROS_OVERRIDE_ZEPHYR_TRACE_RING_DUMP_ON_FATAL",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "y",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_platform_zephyr",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Dump the RAM trace ring from k_sys_fatal_error_handler"
     }
   ]
 }

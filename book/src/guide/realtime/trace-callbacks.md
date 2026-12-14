@@ -116,6 +116,47 @@ CONFIG_TRACING_BACKEND_CUSTOM_NAME="my_trace_ring"
 The name is the first argument of `TRACING_BACKEND_DEFINE()`. No in-tree
 backend is built.
 
+### The ready-made ring on Zephyr
+
+nano-ros ships one such backend: `nros_trace_ring` keeps the last N bytes of
+the stream in RAM. Records are evicted whole, so a dump is always a decodable
+CTF stream, written oldest-first on the `zephyr,tracing-uart` chosen. It dumps
+on a fatal error, and optionally on a timer:
+
+```toml
+[image.fvp-trace-ring.knobs.zephyr]
+trace_ring_bytes = 65536      # 0 = no ring
+trace_ring_autodump_s = 25    # 0 = never; the fatal-error dump is on by default
+```
+
+```text
+CONFIG_TRACING=y
+CONFIG_TRACING_CTF=y
+CONFIG_TRACING_SYNC=y
+CONFIG_TRACING_BACKEND_UART=n
+CONFIG_TRACING_BACKEND_CUSTOM=y
+CONFIG_TRACING_BACKEND_CUSTOM_NAME="nros_trace_ring"
+```
+
+A dump ends with a line saying how many records it wrote and how many were
+evicted (`nros: trace ring: dumped 4544 records, 65536 bytes retained, 321763
+evicted`). The fatal-error dump overrides `k_sys_fatal_error_handler`, so it
+cannot be combined with `CONFIG_NROS_FAULT_LOG`; the build refuses an image
+that sets both. A size without the Kconfig lines above is refused too, naming
+them.
+
+### A periodic thread report on Zephyr
+
+`[image.<id>.knobs.zephyr] thread_stats_period_ms = 10000` prints Zephyr's
+thread analyzer report every period from a lowest-priority thread. Each report
+is one line per thread: stack unused, used, size and percentage, and CPU share.
+The thread waits `thread_stats_start_delay_ms` (default 20000) before the first
+report, and stops after `thread_stats_max_reports` (default 3; 0 = no cap). Use
+it instead of `CONFIG_THREAD_ANALYZER_AUTO`, whose first report runs during
+boot and can push network start-up past a timeout. The image states
+`CONFIG_THREAD_ANALYZER=y` and `CONFIG_THREAD_ANALYZER_AUTO=n`, plus
+`CONFIG_THREAD_STACK_INFO` and `CONFIG_THREAD_RUNTIME_STATS` for the figures.
+
 ## Decode a capture from a tool
 
 A decoder needs the marker ids, what each event's `arg` holds, and the rule

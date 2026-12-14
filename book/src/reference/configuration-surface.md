@@ -17,7 +17,7 @@ A knob has other spellings inside the build, such as an environment
 variable or a Kconfig symbol. Those carry the value between build
 layers. They are not places to set it, so this page does not list them.
 
-181 knobs in 29 groups.
+188 knobs in 29 groups.
 
 ## `action`
 
@@ -4040,6 +4040,13 @@ session. DEFAULT ON for Zephyr; mirrors config/zephyr/nros-platform.toml
 | [`zephyr.stacks_in_dtcm`](#zephyrstacks_in_dtcm) | board | `false` | Place nano-ros task stacks in DTCM |
 | [`zephyr.task_slots`](#zephyrtask_slots) | image | `4` (varies) | nano-ros Zephyr task stack slots |
 | [`zephyr.task_stack_bytes`](#zephyrtask_stack_bytes) | image | `16384` | nano-ros Zephyr task stack size (bytes) |
+| [`zephyr.thread_stats_max_reports`](#zephyrthread_stats_max_reports) | image | `3` | Stop after this many thread-statistics reports (0 = no cap) |
+| [`zephyr.thread_stats_period_ms`](#zephyrthread_stats_period_ms) | image | `0` | Period of the thread-statistics report in ms (0 = off) |
+| [`zephyr.thread_stats_stack_bytes`](#zephyrthread_stats_stack_bytes) | image | `16384` | Stack of the thread-statistics reporter in bytes |
+| [`zephyr.thread_stats_start_delay_ms`](#zephyrthread_stats_start_delay_ms) | image | `20000` | Delay before the first thread-statistics report in ms |
+| [`zephyr.trace_ring_autodump_s`](#zephyrtrace_ring_autodump_s) | image | `0` | Seconds after boot to dump the RAM trace ring (0 = never) |
+| [`zephyr.trace_ring_bytes`](#zephyrtrace_ring_bytes) | image | `0` | RAM trace ring size in bytes (0 = off) |
+| [`zephyr.trace_ring_dump_on_fatal`](#zephyrtrace_ring_dump_on_fatal) | image | `true` | Dump the RAM trace ring from k_sys_fatal_error_handler |
 
 ### `zephyr.edma_warm_reset_quiesce`
 
@@ -4313,3 +4320,135 @@ CONFIG_MAIN_STACK_SIZE: a stack's depth is a property of the deepest
 call chain, not of what the image declares. Measure instead:
 CONFIG_THREAD_ANALYZER prints each thread's peak use, and a guard
 region (CONFIG_HW_STACK_PROTECTION) names the thread that overflows.
+
+### `zephyr.thread_stats_max_reports`
+
+Stop after this many thread-statistics reports (0 = no cap)
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.zephyr] thread_stats_max_reports`
+- **Scope:** image
+- **Package:** `nros_platform_zephyr`
+- **Values:** an integer from 0 to 1000000
+- **Default:** `3`
+
+Bounds the log. An emulator that fast-forwards through WFI (the Arm FVP)
+races guest time ahead of host time once the workload idles, and an
+uncapped reporter then floods the console: 2000 reports in a 130 s host
+run, measured.
+
+### `zephyr.thread_stats_period_ms`
+
+Period of the thread-statistics report in ms (0 = off)
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.zephyr] thread_stats_period_ms`
+- **Scope:** image
+- **Package:** `nros_platform_zephyr`
+- **Values:** an integer from 0 to 86400000
+- **Default:** `0`
+
+Print Zephyr's thread analyzer report (one line per thread: stack unused,
+used, size and percentage, and CPU share) every N ms from a
+lowest-priority thread that first waits `zephyr.thread_stats_start_delay_ms`;
+0 builds no reporter.
+
+Zephyr's own CONFIG_THREAD_ANALYZER_AUTO cannot stand in for it: its worker
+prints before its first sleep, behind a zero start delay, so the first
+report always lands during boot, and on a networked image it pushed network
+init past a timeout inside nros (measured on the AEMv8-R FVP; the interval
+does not change it). The build needs CONFIG_THREAD_ANALYZER=y with
+CONFIG_THREAD_ANALYZER_AUTO=n and refuses the knob otherwise; stack
+figures need CONFIG_THREAD_STACK_INFO and CPU figures
+CONFIG_THREAD_RUNTIME_STATS.
+
+### `zephyr.thread_stats_stack_bytes`
+
+Stack of the thread-statistics reporter in bytes
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.zephyr] thread_stats_stack_bytes`
+- **Scope:** image
+- **Package:** `nros_platform_zephyr`
+- **Values:** an integer from 2048 to 1048576
+- **Default:** `16384`
+
+thread_analyzer_print walks every thread and formats each line on this
+stack. Measured on the AEMv8-R FVP (about 40 threads): 9,040 of 16,384 B
+used (55 %). Zephyr's own THREAD_ANALYZER_AUTO_STACK_SIZE default, 4096 B,
+overflowed there: the reporter showed itself at 95 % (3,920 of 4,096 B) a few
+threads in, then took a CPU exception. An image with fewer threads can lower
+it; its own report shows the reporter's high-water as `nros_thread_stats`.
+
+### `zephyr.thread_stats_start_delay_ms`
+
+Delay before the first thread-statistics report in ms
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.zephyr] thread_stats_start_delay_ms`
+- **Scope:** image
+- **Package:** `nros_platform_zephyr`
+- **Values:** an integer from 0 to 86400000
+- **Default:** `20000`
+
+How long the reporter waits after boot before its first report. Set it past
+the image's initialisation, DHCP or SNTP included: the default is what the
+AEMv8-R FVP needed (its network settles by about 12 s).
+
+### `zephyr.trace_ring_autodump_s`
+
+Seconds after boot to dump the RAM trace ring (0 = never)
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.zephyr] trace_ring_autodump_s`
+- **Scope:** image
+- **Package:** `nros_platform_zephyr`
+- **Values:** an integer from 0 to 86400
+- **Default:** `0`
+
+With a trace ring, dump it once this many seconds after boot, from a
+lowest-priority thread. It exists so the ring can be exercised end to end
+(let it wrap, dump, decode) with no debugger and no deliberate fault.
+
+### `zephyr.trace_ring_bytes`
+
+RAM trace ring size in bytes (0 = off)
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.zephyr] trace_ring_bytes`
+- **Scope:** image
+- **Package:** `nros_platform_zephyr`
+- **Values:** an integer from 0 to 16777216
+- **Default:** `0`
+
+Keep the LAST N bytes of Zephyr's CTF tracing stream in a RAM ring, the
+out-of-tree tracing backend `nros_trace_ring`; 0 builds no ring.
+
+Zephyr's own TRACING_BACKEND_RAM is fill-once: it stops at the first full
+buffer and stays silent. A recorder meant to explain a fault needs the
+last events, which are exactly the ones it drops. Records are stored
+length-prefixed and evicted whole, so the ring always holds complete
+events (the CTF stream has no packet header to resynchronise on), and the
+dump emits them oldest-first as an ordinary CTF stream on the
+`zephyr,tracing-uart` chosen, by polled UART.
+
+The image's os_config states the tracing choice itself, since Kconfig
+cannot select a choice member: CONFIG_TRACING=y,
+CONFIG_TRACING_BACKEND_UART=n, CONFIG_TRACING_BACKEND_CUSTOM=y and
+CONFIG_TRACING_BACKEND_CUSTOM_NAME="nros_trace_ring". The build refuses a
+non-zero size without them. Size it by the window a fault needs: a larger
+ring buys a longer history, not fewer drops. The buffer is `.noinit`, so a
+warm reset keeps it until the next boot's tracing init.
+
+### `zephyr.trace_ring_dump_on_fatal`
+
+Dump the RAM trace ring from k_sys_fatal_error_handler
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.zephyr] trace_ring_dump_on_fatal`
+- **Scope:** image
+- **Package:** `nros_platform_zephyr`
+- **Values:** true or false
+- **Default:** `true`
+
+With a trace ring (`zephyr.trace_ring_bytes` > 0), override
+k_sys_fatal_error_handler to dump the ring, then do what Zephyr's weak
+default does (LOG_PANIC, halt). The dump runs before LOG_PANIC, since
+flushing the log can itself fault, and uses polled UART, which needs no
+interrupts and no scheduler. A fault inside the dump is not retried.
+
+It is the second overrider of k_sys_fatal_error_handler beside
+`fault.log`; the build refuses an image that turns on both.
