@@ -765,11 +765,6 @@ typedef void (*zpico_graph_change_fn)(int32_t session_index);
 #endif
 
 struct zpico_session {
-#if defined(ZPICO_POSIX_LINK_FD)
-    /* The link descriptor made non-blocking for the park, plus one (0: none
-     * yet), so a reconnect's new socket is noticed and made non-blocking too. */
-    int32_t nonblock_fd_plus1;
-#endif
 #if Z_FEATURE_MULTI_THREAD == 1
     /* issue 1711 -- guards CLAIMING an entity slot (publishers, subscribers,
      * liveliness, queryables). See `zpico_claim_slot`. */
@@ -4120,6 +4115,18 @@ int32_t zpico_spin_once(zpico_session_t* session, uint32_t timeout_ms) {
 #else
     z_clock_t start = z_clock_now();
 #endif
+#if defined(ZPICO_POSIX_LINK_FD)
+    // GitHub #6605 -- the executor's park already ends when the link's descriptor is
+    // readable (`zpico_link_fd`), but zenoh-pico's read future sleeps for
+    // Z_RUNTIME_IDLE_READ_TASK_SLEEP after a read that found nothing, so the
+    // drive after that park found only a sleeper and read nothing: the park
+    // ended again at once (a busy loop) and the link was read on the sleep's
+    // ~2 ms cadence, which a 4-slot subscriber ring cannot absorb (a flat
+    // ~2,000 msg/s). Wake the read future here, so every drive reads. A read
+    // that finds nothing sleeps again, so `zp_spin_once` still reports an idle
+    // executor (RFC-0110 D3) and an idle park still blocks on the descriptor.
+    zp_wake_link_read(z_session_loan(&s->session));
+#endif
     for (;;) {
         _zpico_run_executor(s);
         if (s->spin_delivered || timeout_ms == 0) {
@@ -4253,12 +4260,18 @@ int32_t zpico_link_fd(zpico_session_t* session) {
     // Z_CONFIG_SOCKET_TIMEOUT, 100 ms) would hold every deadline-expired drive
     // for that long, so the descriptor is made non-blocking. zenoh-pico reads
     // EAGAIN as "no data yet" and its writes already pass MSG_DONTWAIT.
-    if (s->nonblock_fd_plus1 != fd + 1) {
-        int flags = fcntl(fd, F_GETFL, 0);
-        if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-            return -1;
-        }
-        s->nonblock_fd_plus1 = fd + 1;
+    //
+    // GitHub #6567 -- checked on every call, never cached by descriptor NUMBER: a
+    // reconnect closes the link's socket and opens a new one, which the kernel
+    // usually gives the same number. A cache keyed on the number left that new
+    // socket blocking, so after a lease-outlasting callback every drive with
+    // nothing to read waited out the 100 ms receive timeout.
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0) {
+        return -1;
+    }
+    if ((flags & O_NONBLOCK) == 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+        return -1;
     }
     return fd;
 #else
