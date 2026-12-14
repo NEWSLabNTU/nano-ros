@@ -196,6 +196,27 @@ config NROS_ZEPHYR_LOG_SINK_BUFFERS
 config NROS_ZEPHYR_TASK_STACK_BYTES
     int "nano-ros Zephyr task stack size (bytes)"
 
+config NROS_ZEPHYR_THREAD_STATS_MAX_REPORTS
+    int "Stop after this many thread-statistics reports (0 = no cap)"
+
+config NROS_ZEPHYR_THREAD_STATS_PERIOD_MS
+    int "Period of the thread-statistics report in ms (0 = off)"
+
+config NROS_ZEPHYR_THREAD_STATS_STACK_BYTES
+    int "Stack of the thread-statistics reporter in bytes"
+
+config NROS_ZEPHYR_THREAD_STATS_START_DELAY_MS
+    int "Delay before the first thread-statistics report in ms"
+
+config NROS_ZEPHYR_TRACE_RING_AUTODUMP_S
+    int "Seconds after boot to dump the RAM trace ring (0 = never)"
+
+config NROS_ZEPHYR_TRACE_RING_BYTES
+    int "RAM trace ring size in bytes (0 = off)"
+
+config NROS_ZEPHYR_TRACE_RING_DUMP_ON_FATAL
+    bool "Dump the RAM trace ring from k_sys_fatal_error_handler"
+
 if NROS_RMW_CYCLONEDDS
 
 config NROS_CYCLONEDDS_CONFIG_XML

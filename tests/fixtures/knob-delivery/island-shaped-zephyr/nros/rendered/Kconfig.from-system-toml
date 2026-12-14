@@ -267,6 +267,34 @@ config NROS_ZEPHYR_LOG_SINK_BUFFERS
 config NROS_ZEPHYR_TASK_STACK_BYTES
     int
 
+# ZEPHYR_THREAD_STATS_MAX_REPORTS not stated: the module default (`knobs zephyr.thread_stats_max_reports`, `-DNROS_OVERRIDE_ZEPHYR_THREAD_STATS_MAX_REPORTS`)
+config NROS_ZEPHYR_THREAD_STATS_MAX_REPORTS
+    int
+
+# ZEPHYR_THREAD_STATS_PERIOD_MS not stated: the module default (`knobs zephyr.thread_stats_period_ms`, `-DNROS_OVERRIDE_ZEPHYR_THREAD_STATS_PERIOD_MS`)
+config NROS_ZEPHYR_THREAD_STATS_PERIOD_MS
+    int
+
+# ZEPHYR_THREAD_STATS_STACK_BYTES not stated: the module default (`knobs zephyr.thread_stats_stack_bytes`, `-DNROS_OVERRIDE_ZEPHYR_THREAD_STATS_STACK_BYTES`)
+config NROS_ZEPHYR_THREAD_STATS_STACK_BYTES
+    int
+
+# ZEPHYR_THREAD_STATS_START_DELAY_MS not stated: the module default (`knobs zephyr.thread_stats_start_delay_ms`, `-DNROS_OVERRIDE_ZEPHYR_THREAD_STATS_START_DELAY_MS`)
+config NROS_ZEPHYR_THREAD_STATS_START_DELAY_MS
+    int
+
+# ZEPHYR_TRACE_RING_AUTODUMP_S not stated: the module default (`knobs zephyr.trace_ring_autodump_s`, `-DNROS_OVERRIDE_ZEPHYR_TRACE_RING_AUTODUMP_S`)
+config NROS_ZEPHYR_TRACE_RING_AUTODUMP_S
+    int
+
+# ZEPHYR_TRACE_RING_BYTES not stated: the module default (`knobs zephyr.trace_ring_bytes`, `-DNROS_OVERRIDE_ZEPHYR_TRACE_RING_BYTES`)
+config NROS_ZEPHYR_TRACE_RING_BYTES
+    int
+
+# ZEPHYR_TRACE_RING_DUMP_ON_FATAL not stated: the module default (`knobs zephyr.trace_ring_dump_on_fatal`, `-DNROS_OVERRIDE_ZEPHYR_TRACE_RING_DUMP_ON_FATAL`)
+config NROS_ZEPHYR_TRACE_RING_DUMP_ON_FATAL
+    bool
+
 if NROS_RMW_CYCLONEDDS
 
 # CYCLONEDDS_CONFIG_XML not stated: the module default (`knobs cyclonedds.config_xml`, `-DNROS_OVERRIDE_CYCLONEDDS_CONFIG_XML`)
