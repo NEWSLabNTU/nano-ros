@@ -31,7 +31,8 @@ impl Component for SampleSource {
         let fast = node.create_publisher_for_topic::<Int32>("/sample/fast")?;
         let slow = node.create_publisher_for_topic::<Int32>("/sample/slow")?;
         let _tf = node.create_timer_for_callback_name("on_fast", TimerDuration::from_millis(20))?;
-        let _ts = node.create_timer_for_callback_name("on_slow", TimerDuration::from_millis(200))?;
+        let _ts =
+            node.create_timer_for_callback_name("on_slow", TimerDuration::from_millis(200))?;
         node.callback_for_name("on_fast").publishes_entity(&fast)?;
         node.callback_for_name("on_slow").publishes_entity(&slow)?;
         Ok(())
@@ -47,16 +48,18 @@ impl ExecutableNode for SampleSource {
     fn on_callback(_state: &mut Self::State, callback: Callback<'_>, ctx: &mut CallbackCtx<'_>) {
         match callback.as_str() {
             "on_fast" => {
-                match ctx.publish_to_topic::<Int32, 8>("/sample/fast", &Int32 { data: stamp_ms() }) {
-                Ok(()) => {}
-                Err(e) => log::error!("sample_source: publish to /sample/fast FAILED: {e:?}"),
-            }
+                match ctx.publish_to_topic::<Int32, 8>("/sample/fast", &Int32 { data: stamp_ms() })
+                {
+                    Ok(()) => {}
+                    Err(e) => log::error!("sample_source: publish to /sample/fast FAILED: {e:?}"),
+                }
             }
             "on_slow" => {
-                match ctx.publish_to_topic::<Int32, 8>("/sample/slow", &Int32 { data: stamp_ms() }) {
-                Ok(()) => {}
-                Err(e) => log::error!("sample_source: publish to /sample/slow FAILED: {e:?}"),
-            }
+                match ctx.publish_to_topic::<Int32, 8>("/sample/slow", &Int32 { data: stamp_ms() })
+                {
+                    Ok(()) => {}
+                    Err(e) => log::error!("sample_source: publish to /sample/slow FAILED: {e:?}"),
+                }
             }
             _ => {}
         }

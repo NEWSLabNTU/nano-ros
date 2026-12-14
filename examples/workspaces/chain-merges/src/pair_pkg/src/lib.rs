@@ -70,13 +70,17 @@ impl ExecutableNode for Pair {
         if msg.data.wrapping_sub(other).abs() > WINDOW_MS {
             return;
         }
-        let age = if msg.data.wrapping_sub(other) < 0 { msg.data } else { other };
+        let age = if msg.data.wrapping_sub(other) < 0 {
+            msg.data
+        } else {
+            other
+        };
         state.a = None;
         state.b = None;
         match ctx.publish_to_topic::<Int32, 8>("/pair/fused", &Int32 { data: age }) {
-                Ok(()) => {}
-                Err(e) => log::error!("pair: publish to /pair/fused FAILED: {e:?}"),
-            }
+            Ok(()) => {}
+            Err(e) => log::error!("pair: publish to /pair/fused FAILED: {e:?}"),
+        }
     }
 }
 

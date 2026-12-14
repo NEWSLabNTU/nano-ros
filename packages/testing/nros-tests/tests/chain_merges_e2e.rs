@@ -173,9 +173,9 @@ fn every_guaranteed_merge_and_both_chains_deliver(#[case] bringup: &str, #[case]
     for (_, s) in sinks.iter_mut() {
         s.kill();
     }
-    let image_out = image
-        .wait_for_all_output(Duration::from_secs(2))
-        .unwrap_or_default();
+    // What the image printed, for the failure message; `collect_until` returns
+    // the output read so far whether or not the pattern appears.
+    let image_out = image.collect_until("chain-merges: never printed", Duration::from_secs(2));
     eprintln!("chain-merges {bringup}:\n{}", report.join("\n"));
     assert!(
         failures.is_empty(),

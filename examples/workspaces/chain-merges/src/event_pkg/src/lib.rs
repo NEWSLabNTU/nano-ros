@@ -31,7 +31,8 @@ impl Component for Event {
             "/event/in_unbounded",
         )?;
         node.callback_for_name("on_event").publishes_entity(&out)?;
-        node.callback_for_name("on_event_unbounded").publishes_entity(&out_u)?;
+        node.callback_for_name("on_event_unbounded")
+            .publishes_entity(&out_u)?;
         Ok(())
     }
 }
@@ -50,15 +51,17 @@ impl ExecutableNode for Event {
         match callback.as_str() {
             "on_event" => {
                 match ctx.publish_to_topic::<Int32, 8>("/event/out", &Int32 { data: data }) {
-                Ok(()) => {}
-                Err(e) => log::error!("event: publish to /event/out FAILED: {e:?}"),
-            }
+                    Ok(()) => {}
+                    Err(e) => log::error!("event: publish to /event/out FAILED: {e:?}"),
+                }
             }
             "on_event_unbounded" => {
-                match ctx.publish_to_topic::<Int32, 8>("/event/out_unbounded", &Int32 { data: data }) {
-                Ok(()) => {}
-                Err(e) => log::error!("event: publish to /event/out_unbounded FAILED: {e:?}"),
-            }
+                match ctx
+                    .publish_to_topic::<Int32, 8>("/event/out_unbounded", &Int32 { data: data })
+                {
+                    Ok(()) => {}
+                    Err(e) => log::error!("event: publish to /event/out_unbounded FAILED: {e:?}"),
+                }
             }
             _ => {}
         }

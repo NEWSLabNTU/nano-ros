@@ -63,11 +63,15 @@ impl ExecutableNode for Sample {
                 let (Some(fast), Some(slow)) = (state.fast, state.slow) else {
                     return;
                 };
-                let age = if fast.wrapping_sub(slow) < 0 { fast } else { slow };
+                let age = if fast.wrapping_sub(slow) < 0 {
+                    fast
+                } else {
+                    slow
+                };
                 match ctx.publish_to_topic::<Int32, 8>("/sample/fused", &Int32 { data: age }) {
-                Ok(()) => {}
-                Err(e) => log::error!("sample: publish to /sample/fused FAILED: {e:?}"),
-            }
+                    Ok(()) => {}
+                    Err(e) => log::error!("sample: publish to /sample/fused FAILED: {e:?}"),
+                }
             }
             _ => {}
         }

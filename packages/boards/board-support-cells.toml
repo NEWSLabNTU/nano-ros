@@ -1609,6 +1609,13 @@ at = ["Linux", "Rust", "Zenoh", "BeforeBoot", "Workspace"]
 status = 'Runtime'
 
 [[cell]]
+comment = '''
+// RFC-0154 D9 (GitHub #6656): the chain-merges workspace, both bringups.
+'''
+at = ["Linux", "Rust", "Zenoh", "ChainMerges", "Workspace"]
+status = 'Runtime'
+
+[[cell]]
 at = ["ZephyrNativeSim", "Rust", "Zenoh", "Params", "Workspace"]
 status = 'Runtime'
 
