@@ -152,10 +152,16 @@ fn nros11_scaffold_configures_after_migrate(lang: &str) {
     );
     let body = fs::read_to_string(&contract).unwrap();
     assert!(body.contains("trigger: { timer: { rate: 1Hz } }"), "{body}");
+    // The renamed key moved, and the root `version:` the spec retired (rlm
+    // K27) is gone; nothing else changed.
+    assert!(
+        !body.contains("version:"),
+        "the retired root `version:` is dropped: {body}"
+    );
     assert_eq!(
         body.replace("rate: 1Hz", "rate_hz: 1"),
-        nros11_talker_contract("app_node"),
-        "only the renamed key moved"
+        nros11_talker_contract("app_node").replace("version: 1\n", ""),
+        "only the renamed key moved and the retired `version:` went"
     );
 
     // And a plain configure is clean from here.

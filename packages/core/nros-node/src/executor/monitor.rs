@@ -445,7 +445,7 @@ pub(crate) fn stack_headroom_check_due(
     }
 }
 
-/// The `alive` rule's window (µs, [`check_alive`]). The `min_rate` rule used
+/// The `alive` rule's window (µs, `check_alive`). The `min_rate` rule used
 /// it too until it became a gap bound.
 // The gap bound is #6636.
 pub const RATE_CHECK_INTERVAL_US: u64 = 5_000_000;
