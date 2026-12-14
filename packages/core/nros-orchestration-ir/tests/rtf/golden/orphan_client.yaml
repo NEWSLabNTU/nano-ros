@@ -43,7 +43,7 @@ m2:
     /probe/ping:
       node: /probe
       group: /probe/default
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: default
       core: null
@@ -54,7 +54,7 @@ m2:
     /probe/tick:
       node: /probe
       group: /probe/default
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: default
       core: null

@@ -84,50 +84,74 @@
     },
     "realized": [
       {
-        "budget_real": "NotRequested",
+        "budget_real": {
+          "kind": "not_requested"
+        },
         "budget_us": null,
         "core": null,
-        "deadline_real": "NotRequested",
+        "deadline_real": {
+          "kind": "not_requested"
+        },
         "deadline_us": null,
         "name": "/mrm_comfortable_stop_operator",
         "period_us": 100000,
-        "placement_real": "NotRequested",
+        "placement_real": {
+          "kind": "not_requested"
+        },
         "priority": 6,
         "sched_class": "fifo"
       },
       {
-        "budget_real": "NotRequested",
+        "budget_real": {
+          "kind": "not_requested"
+        },
         "budget_us": null,
         "core": null,
-        "deadline_real": "NotRequested",
+        "deadline_real": {
+          "kind": "not_requested"
+        },
         "deadline_us": null,
         "name": "/mrm_emergency_stop_operator",
         "period_us": 33333,
-        "placement_real": "NotRequested",
+        "placement_real": {
+          "kind": "not_requested"
+        },
         "priority": 5,
         "sched_class": "fifo"
       },
       {
-        "budget_real": "NotRequested",
+        "budget_real": {
+          "kind": "not_requested"
+        },
         "budget_us": null,
         "core": null,
-        "deadline_real": "NotRequested",
+        "deadline_real": {
+          "kind": "not_requested"
+        },
         "deadline_us": null,
         "name": "/mrm_handler",
         "period_us": 100000,
-        "placement_real": "NotRequested",
+        "placement_real": {
+          "kind": "not_requested"
+        },
         "priority": 6,
         "sched_class": "fifo"
       },
       {
-        "budget_real": "NotRequested",
+        "budget_real": {
+          "kind": "not_requested"
+        },
         "budget_us": null,
         "core": null,
-        "deadline_real": "NotRequested",
+        "deadline_real": {
+          "kind": "not_requested"
+        },
         "deadline_us": null,
         "name": "/stop_mode_operator",
         "period_us": 33333,
-        "placement_real": "NotRequested",
+        "placement_real": {
+          "kind": "not_requested"
+        },
         "priority": 5,
         "sched_class": "fifo"
       }

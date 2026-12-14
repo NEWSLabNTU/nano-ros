@@ -14,7 +14,7 @@ m1:
     deadline_us: 20000
     deadline_stated: true
     exec_us: 1200
-    exec_evidence: Declared
+    exec_evidence: declared
     budget_us: null
     budget_period_us: null
     inherited_from: []
@@ -48,7 +48,7 @@ m1:
     deadline_us: 50000
     deadline_stated: false
     exec_us: 50
-    exec_evidence: Declared
+    exec_evidence: declared
     budget_us: null
     budget_period_us: null
     inherited_from: []
@@ -83,7 +83,7 @@ m1:
     deadline_us: 100000
     deadline_stated: false
     exec_us: 300
-    exec_evidence: Declared
+    exec_evidence: declared
     budget_us: null
     budget_period_us: null
     inherited_from: []
@@ -101,7 +101,7 @@ m2:
     /filter/in:
       node: /filter
       group: /filter/ctrl
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: authored
         name: ctrl
@@ -113,7 +113,7 @@ m2:
     /logger/calibrate:
       node: /logger
       group: /logger/io
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: derived
       core: null
@@ -124,7 +124,7 @@ m2:
     /logger/log:
       node: /logger
       group: /logger/io
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: derived
       core: null
@@ -135,7 +135,7 @@ m2:
     /sensor/ask:
       node: /sensor
       group: /sensor/default
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: default
       core: null
@@ -146,7 +146,7 @@ m2:
     /sensor/tick:
       node: /sensor
       group: /sensor/default
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: default
       core: null

@@ -69,6 +69,7 @@ pub struct DeclaredGroup {
 
 /// A callback group's type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum GroupType {
     MutuallyExclusive,
     Reentrant,

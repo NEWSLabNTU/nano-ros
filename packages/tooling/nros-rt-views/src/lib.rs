@@ -471,50 +471,37 @@ impl Table {
 
 fn outcome(o: &Value) -> (Cell, &'static str) {
     let us = |v: &Value| Cell::of_us(v);
-    if let Some(m) = o.get("Meets") {
-        (us(&m["r_us"]), "meets")
-    } else if let Some(m) = o.get("MeetsWeaklyHard") {
-        (us(&m["r_us"]), "meets-weakly-hard")
-    } else if let Some(m) = o.get("Misses") {
-        match m["r_us"].as_u64() {
-            Some(_) => (us(&m["r_us"]), "misses"),
+    match o["kind"].as_str() {
+        Some("meets") => (us(&o["r_us"]), "meets"),
+        Some("meets_weakly_hard") => (us(&o["r_us"]), "meets-weakly-hard"),
+        Some("misses") => match o["r_us"].as_u64() {
+            Some(_) => (us(&o["r_us"]), "misses"),
             None => (
                 Cell::Refused(format!(
                     "no bound: {}",
-                    m["why"]
+                    o["why"]
                         .as_str()
                         .unwrap_or("the work above it never lets up")
                 )),
                 "misses",
             ),
-        }
-    } else if let Some(m) = o.get("Unanalysable") {
-        (
-            Cell::Refused(m["reason"].as_str().unwrap_or("unanalysable").to_string()),
+        },
+        Some("unanalysable") => (
+            Cell::Refused(o["reason"].as_str().unwrap_or("unanalysable").to_string()),
             "unanalysable",
-        )
-    } else {
-        (
+        ),
+        _ => (
             Cell::Refused("an outcome these views do not know".into()),
             "unknown",
-        )
+        ),
     }
 }
 
-/// Evidence as one word or a word and its run: `"Declared"`, or
-/// `{"Measured": {"run": "..."}}`.
+/// Evidence as the level writes it, one word: `"declared"`, `"measured"`.
 fn evidence(v: &Value) -> Option<String> {
     match v {
         Value::Null => None,
-        Value::String(s) => Some(s.to_lowercase()),
-        Value::Object(m) => m.iter().next().map(|(k, inner)| {
-            let detail = inner
-                .as_object()
-                .and_then(|o| o.values().find_map(Value::as_str))
-                .map(|d| format!(" ({d})"))
-                .unwrap_or_default();
-            format!("{}{detail}", k.to_lowercase())
-        }),
+        Value::String(s) => Some(s.clone()),
         other => Some(other.to_string()),
     }
 }

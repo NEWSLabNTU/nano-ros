@@ -267,6 +267,13 @@ run, never as current; the levels themselves stay, so an unchanged level keeps i
 in each file was considered: printed, it still leaves the reader to tell whether it is current, since the
 renderer has no current digest to compare it with; the mark answers that.)
 
+The level files are read outside Rust, so an enum value in them has a wire name of its own, never serde's
+default of the Rust variant name: a value without data is a snake_case string (`"declared"`,
+`"mutually_exclusive"`), and a value with data is an object whose `kind` is its snake_case name
+(`{"kind": "meets", "r_us": 2000}`). Renaming a variant then cannot change a file; changing a wire name is a
+renamed field and raises the version. A test pins every wire name, and the emission test refuses a level
+that carries a Rust variant name.
+
 The `nros::main!` road writes no levels **from the macro**: a proc macro is expanded by every tool that reads
 the crate (a language server, `cargo check`), in parallel and with no build directory of its own, so nothing
 it wrote would be the build's. Writing them for that road from the CLI (`nros build` and `nros check` running

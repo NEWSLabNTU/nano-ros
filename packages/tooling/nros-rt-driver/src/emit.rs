@@ -15,6 +15,12 @@
 //! The text is stable within a release and is not an interchange format;
 //! nothing should parse it. The JSON carries [`SCHEMA_VERSION`], which moves
 //! whenever a field is renamed or removed.
+//!
+//! An enum value in the JSON has a stable wire name, never the Rust variant
+//! name: a value without data is a snake_case string (`"declared"`), and a
+//! value with data an object whose `kind` is its snake_case name
+//! (`{"kind": "meets", "r_us": 2000}`). Changing a wire name moves
+//! [`SCHEMA_VERSION`] like renaming a field.
 
 // RFC-0151 D7 (emission) and R8 (text beside versioned JSON); M2-2 and M2-2b
 // of #6327. M2-2b: JSON always, text rendered by the CLI.

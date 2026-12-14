@@ -14,7 +14,7 @@ m1:
     deadline_us: 20000
     deadline_stated: true
     exec_us: 700
-    exec_evidence: Declared
+    exec_evidence: declared
     budget_us: null
     budget_period_us: null
     inherited_from: []
@@ -31,7 +31,7 @@ m1:
     deadline_us: 50000
     deadline_stated: true
     exec_us: 3000
-    exec_evidence: Declared
+    exec_evidence: declared
     budget_us: null
     budget_period_us: null
     inherited_from: []
@@ -48,7 +48,7 @@ m1:
     deadline_us: 50000
     deadline_stated: true
     exec_us: 3000
-    exec_evidence: Declared
+    exec_evidence: declared
     budget_us: null
     budget_period_us: null
     inherited_from: []
@@ -64,7 +64,7 @@ m2:
     /ctrl/pose:
       node: /ctrl
       group: /ctrl/loop
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: derived
       core: null
@@ -74,7 +74,7 @@ m2:
     /fuse/imu:
       node: /fuse
       group: /fuse/sensors
-      group_type: Reentrant
+      group_type: reentrant
       task:
         kind: derived
       core: null
@@ -85,7 +85,7 @@ m2:
     /fuse/lidar:
       node: /fuse
       group: /fuse/sensors
-      group_type: Reentrant
+      group_type: reentrant
       task:
         kind: derived
       core: null

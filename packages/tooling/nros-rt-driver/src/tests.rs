@@ -596,3 +596,144 @@ fn a_run_that_stops_before_writing_leaves_its_mark() {
     assert!(!mark.exists() && !dir.join("img.tir.json").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The wire name of every enum a level file carries, pinned: the levels are
+/// read outside Rust (the `nros rt` views, and later other tools), so a
+/// renamed variant must not change what a file says. A unit variant is a
+/// snake_case string; a variant with data is an object whose `kind` is its
+/// snake_case name.
+#[test]
+fn every_enum_in_a_level_has_a_stable_wire_name() {
+    use nros_orchestration_ir::{
+        clock_offset::OffsetFact,
+        dispatch::GroupType,
+        evidence::Evidence,
+        ftti_budget::RouteSource,
+        ftti_realized::Fact,
+        rta::{LevelOrder, LockProtocol, Outcome, Queue, Service, Suspension, TermEvidence},
+        rtos_realizer::DimRealization,
+    };
+    use serde_json::{Value, json};
+    fn wire<T: serde::Serialize>(v: T) -> Value {
+        serde_json::to_value(v).expect("serialises")
+    }
+    let cases: Vec<(Value, Value)> = vec![
+        (wire(Evidence::Declared), json!("declared")),
+        (wire(Evidence::Derived), json!("derived")),
+        (wire(Evidence::Tested), json!("tested")),
+        (wire(Evidence::Measured), json!("measured")),
+        (wire(Evidence::Probabilistic), json!("probabilistic")),
+        (wire(Evidence::Static), json!("static")),
+        (
+            wire(GroupType::MutuallyExclusive),
+            json!("mutually_exclusive"),
+        ),
+        (wire(GroupType::Reentrant), json!("reentrant")),
+        (wire(RouteSource::Model), json!("model")),
+        (wire(RouteSource::Path), json!("path")),
+        (wire(LevelOrder::FixedPriority), json!("fixed_priority")),
+        (wire(LevelOrder::Edf), json!("edf")),
+        (wire(LockProtocol::Inheritance), json!("inheritance")),
+        (wire(LockProtocol::Ceiling), json!("ceiling")),
+        (wire(Service::Direct), json!({"kind": "direct"})),
+        (
+            wire(Service::KernelServer { q: 1, p: 2 }),
+            json!({"kind": "kernel_server", "q": 1, "p": 2}),
+        ),
+        (
+            wire(Service::ExecutorServer { q: 1, p: 2 }),
+            json!({"kind": "executor_server", "q": 1, "p": 2}),
+        ),
+        (wire(Suspension::None), json!({"kind": "none"})),
+        (
+            wire(Suspension::Bounded { s_us: 3 }),
+            json!({"kind": "bounded", "s_us": 3}),
+        ),
+        (wire(Suspension::Unbounded), json!({"kind": "unbounded"})),
+        (wire(Queue::NotAQueue), json!({"kind": "not_a_queue"})),
+        (
+            wire(Queue::KeepLast { depth: 4 }),
+            json!({"kind": "keep_last", "depth": 4}),
+        ),
+        (wire(Queue::Unstated), json!({"kind": "unstated"})),
+        (wire(TermEvidence::Stated), json!({"kind": "stated"})),
+        (
+            wire(TermEvidence::Measured { run: "r".into() }),
+            json!({"kind": "measured", "run": "r"}),
+        ),
+        (
+            wire(Outcome::Meets { r_us: 5 }),
+            json!({"kind": "meets", "r_us": 5}),
+        ),
+        (
+            wire(Outcome::Misses {
+                r_us: None,
+                why: "w".into(),
+            }),
+            json!({"kind": "misses", "r_us": null, "why": "w"}),
+        ),
+        (
+            wire(Outcome::MeetsWeaklyHard {
+                r_us: 5,
+                misses_in_k: Some((1, 10)),
+                consecutive: None,
+            }),
+            json!({"kind": "meets_weakly_hard", "r_us": 5, "misses_in_k": [1, 10],
+                   "consecutive": null}),
+        ),
+        (
+            wire(Outcome::Unanalysable { reason: "r".into() }),
+            json!({"kind": "unanalysable", "reason": "r"}),
+        ),
+        (wire(DimRealization::Native), json!({"kind": "native"})),
+        (wire(DimRealization::Backfill), json!({"kind": "backfill"})),
+        (
+            wire(DimRealization::Degrade { reason: "r".into() }),
+            json!({"kind": "degrade", "reason": "r"}),
+        ),
+        (
+            wire(DimRealization::NotRequested),
+            json!({"kind": "not_requested"}),
+        ),
+        (
+            wire(Fact::Known {
+                us: 1,
+                source: "s".into(),
+            }),
+            json!({"kind": "known", "us": 1, "source": "s"}),
+        ),
+        (
+            wire(Fact::NotApplicable { why: "w".into() }),
+            json!({"kind": "not_applicable", "why": "w"}),
+        ),
+        (
+            wire(Fact::Unstated {
+                dim: "d",
+                reason: "r".into(),
+            }),
+            json!({"kind": "unstated", "dim": "d", "reason": "r"}),
+        ),
+        (
+            wire(Fact::Unbounded {
+                subject: "s".into(),
+                why: "w".into(),
+            }),
+            json!({"kind": "unbounded", "subject": "s", "why": "w"}),
+        ),
+        (wire(OffsetFact::OneClock), json!({"kind": "one_clock"})),
+        (
+            wire(OffsetFact::Bounded {
+                us: 1,
+                source: "s".into(),
+            }),
+            json!({"kind": "bounded", "us": 1, "source": "s"}),
+        ),
+        (
+            wire(OffsetFact::Unstated { why: "w".into() }),
+            json!({"kind": "unstated", "why": "w"}),
+        ),
+    ];
+    for (got, want) in cases {
+        assert_eq!(got, want);
+    }
+}

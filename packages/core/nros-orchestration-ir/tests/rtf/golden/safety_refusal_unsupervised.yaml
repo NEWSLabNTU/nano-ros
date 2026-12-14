@@ -45,7 +45,7 @@ m2:
     /guard/cmd:
       node: /guard
       group: /guard/default
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: default
       core: null
@@ -56,7 +56,7 @@ m2:
     /guard/watch:
       node: /guard
       group: /guard/default
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: default
       core: null

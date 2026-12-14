@@ -14,7 +14,7 @@
         "verdicts": [
           {
             "callback": "/mrm_emergency_stop_operator/on_timer",
-            "evidence": "Declared",
+            "evidence": "declared",
             "findings": [],
             "gaps": [
               {
@@ -51,15 +51,14 @@
               }
             ],
             "outcome": {
-              "Unanalysable": {
-                "reason": "C is not stated"
-              }
+              "kind": "unanalysable",
+              "reason": "C is not stated"
             },
             "rule": "S7.R5"
           },
           {
             "callback": "/stop_mode_operator/on_timer",
-            "evidence": "Declared",
+            "evidence": "declared",
             "findings": [],
             "gaps": [
               {
@@ -96,15 +95,14 @@
               }
             ],
             "outcome": {
-              "Unanalysable": {
-                "reason": "C is not stated"
-              }
+              "kind": "unanalysable",
+              "reason": "C is not stated"
             },
             "rule": "S7.R5"
           },
           {
             "callback": "/mrm_comfortable_stop_operator/on_timer",
-            "evidence": "Declared",
+            "evidence": "declared",
             "findings": [],
             "gaps": [
               {
@@ -141,15 +139,14 @@
               }
             ],
             "outcome": {
-              "Unanalysable": {
-                "reason": "C is not stated"
-              }
+              "kind": "unanalysable",
+              "reason": "C is not stated"
             },
             "rule": "S7.R5"
           },
           {
             "callback": "/mrm_handler/on_timer",
-            "evidence": "Declared",
+            "evidence": "declared",
             "findings": [],
             "gaps": [
               {
@@ -186,9 +183,8 @@
               }
             ],
             "outcome": {
-              "Unanalysable": {
-                "reason": "C is not stated"
-              }
+              "kind": "unanalysable",
+              "reason": "C is not stated"
             },
             "rule": "S7.R5"
           }

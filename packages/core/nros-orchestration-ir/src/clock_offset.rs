@@ -140,6 +140,7 @@ impl std::fmt::Display for Foreign {
 /// The offset between the clock that wrote a topic's stamps and the clock
 /// that judges them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum OffsetFact {
     /// Both are this image's epoch clock: the offset is zero.

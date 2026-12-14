@@ -14,7 +14,7 @@ m1:
     deadline_us: 10000
     deadline_stated: true
     exec_us: 120
-    exec_evidence: Declared
+    exec_evidence: declared
     budget_us: null
     budget_period_us: null
     inherited_from: []
@@ -31,7 +31,7 @@ m1:
     deadline_us: 10000
     deadline_stated: true
     exec_us: 120
-    exec_evidence: Declared
+    exec_evidence: declared
     budget_us: null
     budget_period_us: null
     inherited_from: []
@@ -45,7 +45,7 @@ m2:
     /mux/auto:
       node: /mux
       group: /mux/default
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: default
       core: null
@@ -56,7 +56,7 @@ m2:
     /mux/teleop:
       node: /mux
       group: /mux/default
-      group_type: MutuallyExclusive
+      group_type: mutually_exclusive
       task:
         kind: default
       core: null

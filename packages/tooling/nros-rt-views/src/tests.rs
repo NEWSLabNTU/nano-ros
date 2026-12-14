@@ -11,7 +11,7 @@ fn levels() -> Levels {
     let rec = |cb: &str, node: &str, c: Option<u64>, t: u64, d: u64| {
         json!({"callback": cb, "node": node, "exec_us": c, "period_us": t,
                "jitter_us": 0, "deadline_us": d,
-               "exec_evidence": c.map(|_| json!({"Measured": {"run": "bench-1"}}))})
+               "exec_evidence": c.map(|_| json!("measured"))})
     };
     let tir = file(
         "tir",
@@ -42,12 +42,12 @@ fn levels() -> Levels {
         json!({"passes": ["rta"], "findings": [
         {"code": "NROS-0024", "level": "warn", "subject": "/c", "message": "C <unstated>"}],
         "rta": [{"core": null, "verdicts": [
-            {"callback": "/a/tick", "rule": "S7.R1", "outcome": {"Meets": {"r_us": 2_000}},
+            {"callback": "/a/tick", "rule": "S7.R1", "outcome": {"kind": "meets", "r_us": 2_000},
              "gaps": [{"dim": "tick", "reason": "-"}]},
             {"callback": "/b/tick", "rule": "S7.R1",
-             "outcome": {"Misses": {"r_us": 11_000, "why": "late"}}, "gaps": []},
+             "outcome": {"kind": "misses", "r_us": 11_000, "why": "late"}, "gaps": []},
             {"callback": "/c/sub", "rule": "S7.R5",
-             "outcome": {"Unanalysable": {"reason": "C is not stated"}}, "gaps": []},
+             "outcome": {"kind": "unanalysable", "reason": "C is not stated"}, "gaps": []},
         ]}]}),
     );
     Levels::from_files("img", &tir, &dir, &rir, &report).expect("the levels read")
@@ -70,7 +70,7 @@ fn the_table_takes_every_number_from_the_levels() {
             &Cell::Us(8_000)
         )
     );
-    assert_eq!(a.c_evidence.as_deref(), Some("measured (bench-1)"));
+    assert_eq!(a.c_evidence.as_deref(), Some("measured"));
     assert_eq!(a.verdict, "meets");
     assert_eq!(a.gaps, ["tick"]);
     let b = &t.rows[1];
