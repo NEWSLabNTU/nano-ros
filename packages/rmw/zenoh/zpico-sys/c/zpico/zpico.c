@@ -2656,6 +2656,35 @@ int32_t zpico_set_connect_timeout(zpico_session_t* session, int32_t timeout_ms) 
     return ZPICO_OK;
 }
 
+#if defined(NROS_LOCK_HOLD_PROBE) && Z_FEATURE_MULTI_THREAD == 1
+// GitHub #6456 -- the platform port's lock hold-time probe (nros-platform-posix,
+// built with NROS_LOCK_HOLD_PROBE) reports a mutex by address unless it is
+// named. These are the locks the RMW takes at run time; the background
+// executor's own mutex is private to zenoh-pico and stays unnamed.
+void nros_lock_probe_name(void* m, const char* name);
+
+static void _zpico_lock_probe_names(struct zpico_session* s) {
+    _z_session_t* zs = _Z_RC_IN_VAL(z_session_loan(&s->session));
+    nros_lock_probe_name(&zs->_mutex_inner, "zp.session_inner");
+    nros_lock_probe_name(&zs->_mutex_transport, "zp.session_transport");
+    nros_lock_probe_name(&zs->_mutex_tp_users, "zp.tp_users");
+    _z_transport_common_t* common = _z_transport_get_common(&zs->_tp);
+    if (common != NULL) {
+        nros_lock_probe_name(&common->_mutex_tx, "zp.tx");
+        nros_lock_probe_name(&common->_mutex_peer, "zp.peer");
+#if Z_FEATURE_TX_SPLIT_LOCK == 1
+        nros_lock_probe_name(&common->_mutex_link_tx, "zp.link_tx");
+#endif
+    }
+    if (s->slot_mutex_initialized) {
+        nros_lock_probe_name(&s->slot_mutex, "shim.slot");
+    }
+    if (s->declare_mutex_initialized) {
+        nros_lock_probe_name(&s->declare_mutex, "shim.declare");
+    }
+}
+#endif
+
 int32_t zpico_open(zpico_session_t* session) {
     struct zpico_session* s = (struct zpico_session*)session;
     if (!s->initialized) {
@@ -2769,6 +2798,9 @@ int32_t zpico_open(zpico_session_t* session) {
     }
 #elif !defined(ZPICO_SMOLTCP)
     _z_mutex_init(&s->spin_mutex);
+#if defined(NROS_LOCK_HOLD_PROBE)
+    nros_lock_probe_name(&s->spin_mutex, "shim.spin");
+#endif
     _z_condvar_init(&s->spin_cv);
     s->spin_cv_initialized = true;
 #endif
@@ -2819,6 +2851,9 @@ int32_t zpico_open(zpico_session_t* session) {
     if (!s->declare_mutex_initialized && _z_mutex_rec_init(&s->declare_mutex) == 0) {
         s->declare_mutex_initialized = true;
     }
+#endif
+#if defined(NROS_LOCK_HOLD_PROBE) && Z_FEATURE_MULTI_THREAD == 1
+    _zpico_lock_probe_names(s);
 #endif
     s->link_tx_failures_seen = zp_session_link_tx_failures(z_session_loan(&s->session));
     s->session_open = true;
@@ -5497,6 +5532,9 @@ int32_t zpico_graph_cache_start(zpico_session_t* session, const char* keyexpr) {
     if (_z_mutex_init(&c->mutex) != _Z_RES_OK) {
         return ZPICO_ERR_INVALID;
     }
+#if defined(NROS_LOCK_HOLD_PROBE)
+    nros_lock_probe_name(&c->mutex, "shim.graph_cache");
+#endif
 #endif
     z_view_keyexpr_t ke;
     if (z_view_keyexpr_from_str(&ke, keyexpr) != _Z_RES_OK) {
