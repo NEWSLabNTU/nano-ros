@@ -199,6 +199,13 @@ pub enum SyncPolicy {
     Approximate {
         /// The window, µs.
         window_us: u64,
+        /// The synchroniser's emission delay: from a set's last member
+        /// arriving to the set's release, which a policy that waits for a
+        /// later message to rule out a better set makes nonzero. `None` when
+        /// nobody states it: the release-time analysis then has an absent
+        /// premise, "the synchroniser's emission delay". [`release_model`]
+        /// does not read it; the realized-level fixed point does.
+        emit_us: Option<Premised>,
     },
 }
 
@@ -334,8 +341,13 @@ fn aperiodic(inputs: &[EventModel], max_gap: Fact) -> EventModel {
 ///   i's nearest message within hᵢ = Tᵢ/2 + Jᵢ + Jₛ of each of s's. A set
 ///   exists for every message of s when W is at least every hᵢ and every
 ///   hᵢ + hⱼ over two other inputs (for two inputs: W ≥ T_fast/2 + J_a +
-///   J_b). The set is released within W of s's message, so the release is
-///   periodic in Tₛ with jitter Jₛ + W. Below the bound it is `Missing`: the window, and on two
+///   J_b). The release is periodic in Tₛ, and its jitter here is the
+///   STAMP-LEVEL part, Jₛ + W: W and M4 are over message stamps, and a set's
+///   stamps lie within W of s's. The callback is released on arrivals, so
+///   the arrival spread and the emission delay
+///   ([`SyncPolicy::Approximate::emit_us`]) are added by the realized-level
+///   fixed point, not here; the inputs' jitters passed in are stamp jitters.
+///   Below the bound it is `Missing`: the window, and on two
 ///   clocks the clock relation. That the synchroniser emits every set that
 ///   exists is a premise of `approximate`, not proved here.
 /// - [`MergeRule::TimeoutAny`] (M5): a release per set or per timeout, so no
@@ -369,7 +381,7 @@ pub fn release_model(rule: &MergeRule, inputs: &[EventModel]) -> Released {
             )]);
         }
         MergeRule::SyncMin {
-            policy: SyncPolicy::Approximate { window_us },
+            policy: SyncPolicy::Approximate { window_us, .. },
             clock,
         } => match approximate(inputs, *window_us, *clock) {
             Ok(release) => release,
@@ -431,6 +443,8 @@ fn approximate(
         }
         return Err(missing);
     }
+    // The stamp-level part of the matched release's jitter (142's ruling on
+    // #6672, comment 7702674879); C2 adds the arrival spread and D_emit.
     // The window is declared, the weakest level, so the release is too.
     let evidence = Evidence::Declared;
     Ok(EventModel::periodic(
@@ -529,7 +543,10 @@ mod tests {
 
     fn approx(window_us: u64, clock: Clock) -> MergeRule {
         MergeRule::SyncMin {
-            policy: SyncPolicy::Approximate { window_us },
+            policy: SyncPolicy::Approximate {
+                window_us,
+                emit_us: None,
+            },
             clock,
         }
     }
