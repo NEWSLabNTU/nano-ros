@@ -3505,6 +3505,16 @@ lang = "rust"
 dir = "packages/testing/nros-bench/stress-zenoh"
 env = { NROS_SUBSCRIBER_BUFFER_BYTES = "8192" }
 
+# GitHub #6623 -- the single-threaded (CALLER-mode) build of stress-zenoh: the
+# executor reads the link inside `spin_once` and parks on its descriptor.
+# `zenoh_single_thread` pins that mode's read cadence and its reconnect.
+[[fixture]]
+id = "stress-zenoh-single-thread"
+platform = "linux"
+lang = "rust"
+dir = "packages/testing/nros-bench/stress-zenoh"
+env = { NROS_ZENOH_MULTI_THREAD = "0" }
+
 # phase-384 W2 — large-ring variant of stress-xrce. The XRCE receive ring entry
 # is a fixed `uint8_t data[XRCE_BUFFER_SIZE]`, so a subscription's own RX_BUF
 # cannot raise it; this env knob is the only lever, and this row is what proves

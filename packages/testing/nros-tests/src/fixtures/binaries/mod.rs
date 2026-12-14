@@ -164,6 +164,7 @@ static ZENOH_STRESS_TEST_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
 /// Cached path to the zenoh-stress-test binary built with large subscriber buffer
 static ZENOH_STRESS_TEST_LARGE_BUF_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static ZENOH_STRESS_TEST_SINGLE_THREAD_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
 /// Cached path to the xrce-stress-test binary
 static XRCE_STRESS_TEST_BINARY: OnceCell<PathBuf> = OnceCell::new();
@@ -8865,6 +8866,33 @@ pub fn build_zenoh_stress_test_large_buf() -> TestResult<&'static Path> {
 pub fn zenoh_stress_test_large_buf_binary() -> PathBuf {
     build_zenoh_stress_test_large_buf()
         .require("zenoh-stress-test (large-buf)")
+        .to_path_buf()
+}
+
+/// The zenoh-stress-test binary built single-threaded (cached).
+///
+/// GitHub #6623 -- `NROS_ZENOH_MULTI_THREAD=0`: zenoh-pico runs in CALLER mode,
+/// so the executor reads the link inside `spin_once`. Selected by its row's
+/// `env`, like the large-buffer sibling above.
+pub fn build_zenoh_stress_test_single_thread() -> TestResult<&'static Path> {
+    ZENOH_STRESS_TEST_SINGLE_THREAD_BINARY
+        .get_or_try_init(|| {
+            let row = crate::fixtures::groups::select_row(
+                "packages/testing/nros-bench/stress-zenoh",
+                &crate::fixtures::groups::FixtureVariant::plain()
+                    .with_env(&[("NROS_ZENOH_MULTI_THREAD", "0")]),
+            )?;
+            let rel = PathBuf::from(format!("{}/zenoh-stress-test", cargo_target_profile_dir()));
+            require_prebuilt_row_binary_fresh(row, &rel)
+        })
+        .map(|p| p.as_path())
+}
+
+/// rstest fixture that provides the single-threaded zenoh-stress-test binary.
+#[rstest::fixture]
+pub fn zenoh_stress_test_single_thread_binary() -> PathBuf {
+    build_zenoh_stress_test_single_thread()
+        .require("zenoh-stress-test (single-thread)")
         .to_path_buf()
 }
 

@@ -1707,6 +1707,12 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
             "the zenoh link-write stall bound: a router that stops reading ends the session with a visible close (issue 2389), through a proxy over the stress-zenoh bench image",
         ),
     ),
+    (
+        "zenoh_single_thread",
+        NonCell::Probe(
+            "the single-threaded zenoh session's link reads: a 64-byte flood floor above the old read-cadence cap, and round trips back near a millisecond after a lease-outlasting callback forces a reconnect (GitHub #6605/#6567), over the single-threaded stress-zenoh bench image",
+        ),
+    ),
     ("zephyr_leaf_staleness", NonCell::Static),
     ("zephyr_link_layout", NonCell::CompileCheck),
     // Reads the built nucleo_serial west image's RAM against its linker map;

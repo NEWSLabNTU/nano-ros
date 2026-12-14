@@ -2758,6 +2758,19 @@ pub const ZEPHYR_LOG_MESSAGES_DROPPED: &str = "messages dropped";
 /// the one-shot counts records carrying this, never every record a sink saw.
 pub const EXECUTOR_ARENA_ADVISORY: &str = "arena larger than needed";
 
+/// GitHub #6623 -- `nros-bench/stress-zenoh`'s ready line for `MODE=pong`.
+pub const STRESS_ZENOH_PONG_READY: &str = "Ready: pong";
+/// GitHub #6623 -- `MODE=sink`'s ready line.
+pub const STRESS_ZENOH_SINK_READY: &str = "Ready: sink";
+/// GitHub #6623 -- `MODE=ping`'s summary line
+/// (`PING_DONE: samples=N lost=L rtt_us_min=.. median=M p99=.. ...`).
+pub const STRESS_ZENOH_PING_DONE: &str = "PING_DONE:";
+/// GitHub #6623 -- `MODE=source`'s summary line (`SOURCE_DONE: sent=N ...`).
+pub const STRESS_ZENOH_SOURCE_DONE: &str = "SOURCE_DONE:";
+/// GitHub #6623 -- `MODE=sink`'s summary line
+/// (`SINK_DONE: received=N invalid=I lost=L msgs_per_s=R ...`).
+pub const STRESS_ZENOH_SINK_DONE: &str = "SINK_DONE:";
+
 /// Phase 574 W2 -- `bins/large-msg`'s listener, once its subscription is live.
 pub const LARGE_MSG_READY_MARKER: &str = "Ready: large-msg listener";
 /// Phase 574 W2 -- `bins/large-msg`'s talker summary line

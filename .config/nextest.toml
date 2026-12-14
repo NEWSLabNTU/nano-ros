@@ -466,6 +466,13 @@ slow-timeout = { period = "45s", terminate-after = 3 }
 success-output = "final"
 junit.store-success-output = true
 
+# GitHub #6623 -- the reconnect case measures 300 round trips at 100 ms across
+# a router restart, plus the replies lost to the outage: about 40 s by design,
+# near the default 60 s ceiling on a loaded host. The flood case takes ~10 s.
+[[profile.default.overrides]]
+filter = "binary(zenoh_single_thread)"
+slow-timeout = { period = "60s", terminate-after = 3 }
+
 # Issue 2548 -- two lane-contract scans that run the fixture manifest's
 # Python once per lane and per merge shard (11 and 13 cases); the platform-scope
 # twin (re-cut 6) once per platform module and board. 7.5 s and 9.1 s
