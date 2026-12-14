@@ -521,6 +521,11 @@ pub struct MonitorRow {
     pub reaction_id: u16,
     #[serde(default)]
     pub mechanism: u8,
+    /// The `min_rate` tolerance, µs (the producing timer's release jitter);
+    /// `None` when no fact states it, which leaves the rate unverified (rlm
+    /// register K14).
+    #[serde(default)]
+    pub min_rate_tolerance_us: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

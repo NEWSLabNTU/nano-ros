@@ -895,6 +895,7 @@ fn golden_monitor_rows() -> (
         topic: topic.into(),
         fqn: fqn.into(),
         min_rate_hz_milli: hz_milli,
+        min_rate_tolerance_us: Some(2_000),
         max_latency_ms: lat,
         route_trigger: String::new(),
         route_max_latency_ms: 0,

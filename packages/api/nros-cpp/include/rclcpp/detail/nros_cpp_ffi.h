@@ -31,7 +31,7 @@
  * short one. 64 on a 32-bit target, 128 on a 64-bit host (phase10-B3: the
  * route's trigger topic is a third string in the spec).
  */
-#define NROS_CPP_MONITOR_ROW_STORAGE (sizeof(void *) == 8 ? 128 : 72)
+#define NROS_CPP_MONITOR_ROW_STORAGE (sizeof(void *) == 8 ? 128 : 80)
 
 /**
  * Bytes of caller storage ONE age row needs (its `SubMonitorCell` plus its
@@ -63,7 +63,7 @@
  * checks the real requirement and refuses a short buffer.
  */
 #define NROS_CPP_MODE_TABLE_STORAGE (sizeof(void *) == 8 ? 72 : 40)
-#define NROS_CPP_MODE_ROW_STORAGE (sizeof(void *) == 8 ? 80 : 48)
+#define NROS_CPP_MODE_ROW_STORAGE (sizeof(void *) == 8 ? 88 : 56)
 #define NROS_CPP_MODE_AGE_STORAGE (sizeof(void *) == 8 ? 56 : 32)
 
 
@@ -714,6 +714,17 @@ typedef struct nros_cpp_monitor_row_t {
    * `NROS_CPP_MECHANISM_TIMER` (1).
    */
   uint8_t mechanism;
+  /**
+   * Non-zero when `min_rate_tolerance_us` states the producing timer's
+   * release jitter. A row baked before these two fields existed
+   * initialises it to 0: its rate is then unverified and never judged.
+   */
+  uint8_t min_rate_tolerance_stated;
+  /**
+   * The `min_rate` tolerance, µs: the gap bound is `1 / min_rate` plus it,
+   * judged on every gap between publishes and on silence.
+   */
+  uint32_t min_rate_tolerance_us;
 } nros_cpp_monitor_row_t;
 
 /**

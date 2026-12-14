@@ -1866,6 +1866,7 @@ fn monitor_fixture_rows() -> (Vec<MonitorRow>, Vec<AgeRow>) {
             topic: "/chatter".into(),
             fqn: "/talker/chatter".into(),
             min_rate_hz_milli: 10_000,
+            min_rate_tolerance_us: None,
             max_latency_ms: 30,
             // phase10-B3 -- a route row: the trigger topic and its budget.
             route_trigger: "/trigger".into(),
@@ -1923,8 +1924,8 @@ fn typed_emit_bakes_monitor_table_before_nodes() {
             r.topic, r.fqn, r.min_rate_hz_milli, r.max_latency_ms, trigger, r.route_max_latency_ms
         );
         let rust_row = format!(
-            "topic: {:?}, fqn: {:?}, min_rate_hz_milli: {}u32, max_latency_ms: {}u32, \
-             route_trigger: {:?}, route_max_latency_ms: {}u32",
+            "topic: {:?}, fqn: {:?}, min_rate_hz_milli: {}u32, min_rate_tolerance_us: None, \
+             max_latency_ms: {}u32, route_trigger: {:?}, route_max_latency_ms: {}u32",
             r.topic,
             r.fqn,
             r.min_rate_hz_milli,
@@ -2080,6 +2081,7 @@ fn typed_emit_keeps_only_rows_of_nodes_it_constructs() {
         topic: "/x".into(),
         fqn: "/elsewhere/x".into(),
         min_rate_hz_milli: 1_000,
+        min_rate_tolerance_us: None,
         max_latency_ms: 0,
         route_trigger: String::new(),
         route_max_latency_ms: 0,
@@ -2101,6 +2103,7 @@ fn typed_emit_monitor_rows_match_namespaced_nodes() {
         topic: "/cm_header".into(),
         fqn: "/cm/pub/cm_header".into(),
         min_rate_hz_milli: 10_000,
+        min_rate_tolerance_us: None,
         max_latency_ms: 0,
         route_trigger: String::new(),
         route_max_latency_ms: 0,
@@ -2154,6 +2157,7 @@ fn typed_emit_levels_install_one_monitor_table() {
         topic: topic.into(),
         fqn: fqn.into(),
         min_rate_hz_milli: 1_000,
+        min_rate_tolerance_us: None,
         max_latency_ms: 0,
         route_trigger: String::new(),
         route_max_latency_ms: 0,

@@ -11890,11 +11890,11 @@ private_test_clock!(stalled_timer_clock);
 
 /// Issue 0505 — a stalled sched task must SAY it dropped activations.
 ///
-/// The rate rule cannot: `check_rate` samples publish counts over a ~5 s
-/// window, so an isolated stall is a fraction of a percent, and under
-/// `CatchUp` the replayed activations refill the window entirely. The
-/// overrun counter is exact and immediate, and `run_contract_monitors`
-/// turns its delta into a `timer-overrun-runtime` violation.
+/// The rate rule sees a stall only on a contracted publisher with a stated
+/// jitter, and under `CatchUp` the replayed activations close the gap as
+/// soon as the stall ends. The overrun counter is exact and immediate, and
+/// `run_contract_monitors` turns its delta into a `timer-overrun-runtime`
+/// violation.
 #[test]
 fn a_stalled_timer_reports_a_timer_overrun_violation() {
     // A PRIVATE clock the test moves by hand (issue 1945): on the real clock
@@ -15619,6 +15619,7 @@ fn a_raw_publisher_on_a_contracted_topic_bumps_its_cell() {
         topic: "/chatter",
         fqn: "/talker/chatter",
         min_rate_hz_milli: 1_000,
+        min_rate_tolerance_us: None,
         max_latency_ms: 0,
         route_trigger: "",
         route_max_latency_ms: 0,
@@ -16542,6 +16543,7 @@ fn t4_an_overrun_after_arming_is_the_one_stored_violation() {
         topic: "/t4/status",
         fqn: "/t4/handler/status",
         min_rate_hz_milli: 0,
+        min_rate_tolerance_us: None,
         max_latency_ms: 5,
         route_trigger: "",
         route_max_latency_ms: 0,
@@ -16803,6 +16805,7 @@ fn t4_a_timer_overrun_beside_an_idle_subscription_is_judged() {
         topic: "/t4i6/mrm_state",
         fqn: "/t4i6/handler/mrm_state",
         min_rate_hz_milli: 0,
+        min_rate_tolerance_us: None,
         max_latency_ms: 5,
         route_trigger: "",
         route_max_latency_ms: 0,
@@ -17198,6 +17201,7 @@ fn i7_a_slow_report_breeds_no_overrun_or_jitter_verdict() {
             topic: "/i7/mrm_state",
             fqn: "/i7/handler/mrm_state",
             min_rate_hz_milli: 0,
+            min_rate_tolerance_us: None,
             max_latency_ms: 5,
             route_trigger: "",
             route_max_latency_ms: 0,
@@ -17210,6 +17214,7 @@ fn i7_a_slow_report_breeds_no_overrun_or_jitter_verdict() {
             topic: "/i7/takeover_request_state",
             fqn: "/i7/handler/takeover_request_state",
             min_rate_hz_milli: 0,
+            min_rate_tolerance_us: None,
             max_latency_ms: 5,
             route_trigger: "",
             route_max_latency_ms: 0,
@@ -17897,6 +17902,7 @@ fn b3_a_late_tick_exceeds_the_route_while_every_callback_passes() {
         topic: "/b3/state",
         fqn: "/b3/handler/state",
         min_rate_hz_milli: 0,
+        min_rate_tolerance_us: None,
         max_latency_ms: 150,
         route_trigger: "/b3/availability",
         route_max_latency_ms: 149,
@@ -18064,6 +18070,7 @@ fn route_deadline_fires_when_the_output_never_comes() {
         topic: "/s3/state",
         fqn: "/s3/handler/state",
         min_rate_hz_milli: 0,
+        min_rate_tolerance_us: None,
         max_latency_ms: 0,
         route_trigger: "/s3/availability",
         route_max_latency_ms: 149,
@@ -18194,6 +18201,7 @@ fn a_late_completion_of_a_supervised_route_calls_the_reaction_hook() {
         topic: "/late/state",
         fqn: "/late/handler/state",
         min_rate_hz_milli: 0,
+        min_rate_tolerance_us: None,
         max_latency_ms: 0,
         route_trigger: "/late/availability",
         route_max_latency_ms: 149,
@@ -18306,6 +18314,7 @@ fn a_route_answered_before_its_due_reads_answered_while_the_spin_runs_on() {
         topic: "/rw/state",
         fqn: "/rw/handler/state",
         min_rate_hz_milli: 0,
+        min_rate_tolerance_us: None,
         max_latency_ms: 0,
         route_trigger: "/rw/availability",
         route_max_latency_ms: 149,
@@ -18664,6 +18673,7 @@ fn a_requested_mode_judges_by_its_variant_table() {
             topic: "/mode/status",
             fqn: "/mode/handler/status",
             min_rate_hz_milli: 0,
+            min_rate_tolerance_us: None,
             max_latency_ms,
             route_trigger: "",
             route_max_latency_ms: 0,
@@ -18781,6 +18791,7 @@ fn a_mode_aliasing_the_base_is_entered_and_a_differing_one_still_applies() {
             topic: "/alias/status",
             fqn: "/alias/handler/status",
             min_rate_hz_milli: 0,
+            min_rate_tolerance_us: None,
             max_latency_ms,
             route_trigger: "",
             route_max_latency_ms: 0,
@@ -19194,20 +19205,22 @@ fn the_silence_check_runs_before_the_pass_dispatches() {
 
 private_test_clock!(rate_wake_clock);
 
-/// The rate twin of [`a_silence_window_ends_the_park`] (#6586): a
-/// `min-rate-runtime` window is judged when it closes, and a stream that has
-/// stopped wakes nothing, so the close must end the park. A contracted 1 Hz
-/// publisher that never publishes, with no timer: the park ends at the 5 s
-/// window's close and the verdict lands on that spin.
+/// The rate twin of [`a_silence_window_ends_the_park`] (#6586): a `min_rate`
+/// gap is judged when it passes its bound (#6636: 1 / min_rate plus the
+/// producing timer's jitter, from the last publish), and a stream that has
+/// stopped wakes nothing, so the bound must end the park. A contracted 1 Hz
+/// publisher with a 0 ms jitter fact publishes once and stops, with no timer:
+/// the park ends 1 s after that publish and the verdict lands on that spin.
 #[test]
-fn a_rate_window_ends_the_park() {
-    use super::monitor::{MonitorSpec, PubMonitorCell, RATE_CHECK_INTERVAL_US};
+fn a_rate_gap_ends_the_park() {
+    use super::monitor::{MonitorSpec, PubMonitorCell};
     let _g = arming_lock();
     static CELL: PubMonitorCell = PubMonitorCell::new();
     static TABLE: [MonitorSpec; 1] = [MonitorSpec {
         topic: "/rate_wake/out",
         fqn: "/rate_wake/talker/out",
         min_rate_hz_milli: 1_000,
+        min_rate_tolerance_us: Some(0),
         max_latency_ms: 0,
         route_trigger: "",
         route_max_latency_ms: 0,
@@ -19216,6 +19229,7 @@ fn a_rate_window_ends_the_park() {
         mechanism: 0,
         cell: &CELL,
     }];
+    const BOUND_US: u64 = 1_000_000;
 
     rate_wake_clock::claim_at_us(1_000_000);
     let mut executor = executor_with_clock_fn(MockSession::new(), rate_wake_clock::now_us);
@@ -19225,24 +19239,33 @@ fn a_rate_window_ends_the_park() {
         .node_mut(nid)
         .create_generic_publisher("/rate_wake/out", "std_msgs::msg::dds_::Int32_", "")
         .expect("contracted publisher");
-    // The first spin opens the window at 1 s; nothing is ever published.
+    // The first spin opens the row at 1 s. Before any publish the bound has
+    // not started, so the rate wakes nothing.
     let _ = executor.spin_once(core::time::Duration::from_millis(0));
-
     let idle_budget_us = super::types::ENTRY_IDLE_BUDGET.as_micros() as u64;
+    assert_ne!(
+        executor
+            .next_wake_bound_attributed_us(idle_budget_us, None)
+            .1,
+        super::spin::WakeSourceId::MonitorWindow,
+        "no publish yet: no gap to judge"
+    );
+    // One publish (the bump the publisher handle makes), outside a dispatch:
+    // the next spin's check stamps it at 1 s.
+    CELL.count
+        .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
     assert_eq!(
         executor.next_wake_bound_attributed_us(idle_budget_us, None),
-        (
-            RATE_CHECK_INTERVAL_US,
-            super::spin::WakeSourceId::MonitorWindow
-        ),
-        "the park must end when the rate window closes"
+        (BOUND_US, super::spin::WakeSourceId::MonitorWindow),
+        "the park must end where the gap passes the bound"
     );
     let mut got = alloc::vec::Vec::new();
-    rate_wake_clock::set_us(1_000_000 + RATE_CHECK_INTERVAL_US - 1);
+    rate_wake_clock::set_us(1_000_000 + BOUND_US);
     let _ = executor.spin_once(core::time::Duration::from_millis(0));
     executor.drain_violations(|v| got.push(v.rule));
-    assert!(got.is_empty(), "{got:?}");
-    rate_wake_clock::set_us(1_000_000 + RATE_CHECK_INTERVAL_US);
+    assert!(got.is_empty(), "exactly at the bound holds: {got:?}");
+    rate_wake_clock::set_us(1_000_000 + BOUND_US + 1);
     let _ = executor.spin_once(core::time::Duration::from_millis(0));
     executor.drain_violations(|v| got.push(v.rule));
     assert_eq!(got, ["rate-hierarchy-runtime"]);

@@ -958,6 +958,7 @@ fn monitor_table(
                 reaction: r.reaction.clone(),
                 reaction_id: r.reaction_id,
                 mechanism: r.mechanism,
+                min_rate_tolerance_us: r.min_rate_tolerance_us,
             })
             .collect(),
         ages: ir_ages

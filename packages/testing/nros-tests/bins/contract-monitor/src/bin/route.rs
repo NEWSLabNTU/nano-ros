@@ -56,6 +56,7 @@ fn main() {
         topic: ROUTE_OUT_TOPIC,
         fqn: "/cm/route/out",
         min_rate_hz_milli: 0,
+        min_rate_tolerance_us: None,
         max_latency_ms: 0,
         route_trigger: HEADER_TOPIC,
         route_max_latency_ms: 150,

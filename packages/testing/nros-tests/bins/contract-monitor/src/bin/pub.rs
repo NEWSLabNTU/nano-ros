@@ -27,6 +27,11 @@ static MONITORS: &[MonitorSpec] = &[MonitorSpec {
     topic: HEADER_TOPIC,
     fqn: "/cm/pub/cm_header",
     min_rate_hz_milli: MIN_RATE_HZ_MILLI,
+    // The producing timer's release jitter, as a platform file's `measured:`
+    // would state it: `min_rate` is a gap bound of 1 / min_rate plus it
+    // (#6636), so with none stated the rate would be unverified and never
+    // judged. 2 Hz under a 10 Hz contract is a 500 ms gap against 105 ms.
+    min_rate_tolerance_us: Some(5_000),
     max_latency_ms: 0,
     route_trigger: "",
     route_max_latency_ms: 0,

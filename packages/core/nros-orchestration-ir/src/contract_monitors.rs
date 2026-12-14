@@ -29,6 +29,14 @@ pub struct MonitorRow {
     /// Declared publisher guarantee, milli-Hz. 0 = no rate contract
     /// (latency-only row).
     pub min_rate_hz_milli: u32,
+    /// The rate's tolerance, µs: the largest release jitter of the timer
+    /// paths that output this endpoint, as the model states it for this
+    /// target (rlm contract-semantics 4.3 `min_rate`, register K14). The
+    /// executor judges every gap against `1 / min_rate` plus it. `None` when
+    /// no producing timer states a jitter: the rate is unverified there and
+    /// never judged with a default.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub min_rate_tolerance_us: Option<u32>,
     /// W3b.5 — node-path budget (ms) for paths whose output is this
     /// endpoint (`contracts.node_paths`). 0 = no latency contract.
     #[serde(skip_serializing_if = "is_zero", default)]
@@ -225,6 +233,21 @@ fn is_zero_u8(v: &u8) -> bool {
     *v == 0
 }
 
+/// The `min_rate` tolerance of publisher `ep_ref`, µs: the largest release
+/// jitter over the timer paths that output it, the reading rlm's own
+/// conformance judge makes when it resolves a `min_rate` trace case. `None`
+/// when no such path states a jitter.
+fn rate_tolerance_us(model: &SystemModel, ep_ref: &str) -> Option<u32> {
+    model
+        .contracts
+        .node_paths
+        .iter()
+        .filter(|(_, p)| p.output.iter().any(|o| o == ep_ref))
+        .filter_map(|(path_ref, _)| crate::target_facts::timer_jitter_ms(model, path_ref))
+        .reduce(f64::max)
+        .map(|ms| (ms * 1000.0).round().max(0.0).min(u32::MAX as f64) as u32)
+}
+
 /// W3b.5 — one contracted-subscriber age row (`sub_endpoints.max_age_ms`).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct AgeRow {
@@ -358,10 +381,16 @@ pub fn monitor_rows(model: &SystemModel) -> Result<Vec<MonitorRow>, ContractRowE
         if let Some(s) = supervision {
             sup.insert(ep_ref.clone(), s);
         }
+        let min_rate_tolerance_us = if min_milli > 0 {
+            rate_tolerance_us(model, &ep_ref)
+        } else {
+            None
+        };
         rows.push(MonitorRow {
             topic,
             fqn: ep_ref,
             min_rate_hz_milli: min_milli,
+            min_rate_tolerance_us,
             max_latency_ms: lat_ms,
             route_trigger,
             route_max_latency_ms,
@@ -1021,12 +1050,16 @@ pub(crate) fn render_spec_tables(
     for (i, r) in rows.iter().enumerate() {
         out.push_str(&format!(
             "    MonitorSpec {{ topic: {t:?}, fqn: {f:?}, min_rate_hz_milli: {m}u32, \
-             max_latency_ms: {l}u32, route_trigger: {rt:?}, route_max_latency_ms: {rl}u32, \
+             min_rate_tolerance_us: {tol}, max_latency_ms: {l}u32, route_trigger: {rt:?}, route_max_latency_ms: {rl}u32, \
              route_deadline_ms: {rd}u32, reaction_id: {ri}u16, mechanism: {mc}u8, \
              cell: &NROS_MONITOR_CELL_{i} }},\n",
             t = r.topic,
             f = r.fqn,
             m = r.min_rate_hz_milli,
+            tol = match r.min_rate_tolerance_us {
+                Some(us) => format!("Some({us}u32)"),
+                None => "None".to_string(),
+            },
             l = r.max_latency_ms,
             rt = r.route_trigger,
             rl = r.route_max_latency_ms,
@@ -1101,6 +1134,7 @@ mod route_supervision_tests {
             topic: format!("{fqn}_topic"),
             fqn: fqn.into(),
             min_rate_hz_milli: 0,
+            min_rate_tolerance_us: None,
             max_latency_ms: 0,
             route_trigger: if route_ms > 0 {
                 "/in".into()
@@ -1310,6 +1344,45 @@ mod hazard_row_tests {
         assert_eq!((ages[0].max_age_ms, ages[0].deadline_ms), (100, 40));
         let (_, none, _) = lowered("      qos:\n        depth: 1\n", HAZARD);
         assert!(none.is_empty(), "{none:?}");
+    }
+
+    /// K14 (#6636): a `min_rate` row's tolerance is the release jitter of the
+    /// timer path that produces it, in µs, and is rendered on the spec. A
+    /// producer that states no jitter leaves the rate unverified (`None`).
+    #[test]
+    fn a_rate_row_takes_its_producing_timers_jitter() {
+        let timer =
+            "      trigger:\n        kind: timer\n        value:\n          rate_hz: 50.0\n";
+        let with_rate = |extra: &str| {
+            model_yaml(AGE_100, &format!("{timer}{extra}"), HAZARD, "").replace(
+                "pub_endpoints:\n",
+                "pub_endpoints:\n    /handler/stop:\n      min_rate_hz: 50.0\n",
+            )
+        };
+        let rows = monitor_rows(&parse(&with_rate("      timer_jitter_ms: 2.5\n"))).unwrap();
+        let stop = rows.iter().find(|r| r.fqn == "/handler/stop").unwrap();
+        assert_eq!(
+            (stop.min_rate_hz_milli, stop.min_rate_tolerance_us),
+            (50_000, Some(2_500))
+        );
+        let text = render_monitor_rs(&rows, &[]);
+        assert!(
+            text.contains("min_rate_tolerance_us: Some(2500u32)"),
+            "{text}"
+        );
+        let scan = rows.iter().find(|r| r.fqn == "/sensor/scan").unwrap();
+        assert_eq!(
+            scan.min_rate_tolerance_us, None,
+            "no producing path: unverified"
+        );
+
+        let rows = monitor_rows(&parse(&with_rate(""))).unwrap();
+        let stop = rows.iter().find(|r| r.fqn == "/handler/stop").unwrap();
+        assert_eq!(
+            stop.min_rate_tolerance_us, None,
+            "no jitter stated: unverified"
+        );
+        assert!(render_monitor_rs(&rows, &[]).contains("min_rate_tolerance_us: None"));
     }
 
     /// K16 (#6636): an age bound without a `fault_reaction` still gets its
