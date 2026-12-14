@@ -121,7 +121,7 @@ warning[RLM-chain-unbounded]: event chain `sensing_to_actuation` has no bound
   --> launch/system.contract.yaml:41:3
    = route 2 of 2: /radar/points -> fusion.fuse -> planner.plan -> /control/cmd
    = missing: `min_rate` on input `radar_points` of `fusion` (an event-triggered source needs its longest gap)
-   = missing: `sync.max_interval` cannot guarantee a match: 20 ms < 50 ms needed for two 10 Hz inputs with 5 ms jitter each
+   = missing: `sync.max_interval` cannot guarantee a match: 20 ms < 60 ms needed for two 10 Hz inputs with 5 ms jitter each
    = route 1 of 2 is bounded: 84.0 ms
 ```
 
@@ -179,7 +179,8 @@ released at 20 Hz (the sum of its inputs); to emit one output per pair, state `s
 own and a warning when the path's own `rate` or a downstream contract says `f`.
 
 **M4 — A matched set exists in every window only under a stated relation.** For two inputs of equal period
-`T`, release jitters `J_a` and `J_b`, on one clock and with no stated phase:
+`T`, release jitters `J_a` and `J_b`, on one clock and with no stated phase (more inputs and the matched
+release's own model follow the list):
 
 - **`exact`** matches only identical stamps. Two independent timers produce identical stamps only if they
   share a stamp source, which no contract key states today. With no such fact the matched rate has no lower
@@ -195,6 +196,31 @@ own and a warning when the path's own `rate` or a downstream contract says `f`.
   missing fact is the clock relation (RFC-0150's `ε`), or a window at the bound.
 - **Different rates** `T_a < T_b` give at most one set per `T_b`, and a set exists for every `b` message
   when `W ≥ T_a/2 + J_a + J_b`.
+- **More than two inputs.** Take the slowest input `s` (period `T_s`, jitter `J_s`) as the reference. Every
+  other input `i` has a stamp within `h_i = T_i/2 + J_i + J_s` of each message of `s`, and two of them may
+  sit on opposite sides of it, so a set exists for every message of `s` when `W ≥ h_i` for every `i` and
+  `W ≥ h_i + h_j` for every pair. With two inputs this is the rule above. It is conservative: the pair sum
+  counts `J_s` twice, and for equal periods n stamps on a circle of length `T` always fit in an arc of
+  `(n−1)T/n`, which bounds the spread of *some* set per period, though not of one holding every message of
+  `s`. That tighter form is an open refinement, not a requirement.
+- **Stamps, then arrivals.** `W` and the bound above are over **message stamps** (`header.stamp`), so the
+  `J_i` in them are stamp jitters: the release jitter of whatever set the stamp, a sensor's capture or a
+  timer's release. The synchroniser's callback is released on **arrivals**. Input `i`'s message arrives
+  `L_i ∈ [L_i⁻, L_i⁺]` after its stamp, where `L_i` is that input segment's own bound (upstream response
+  times and transport, D5).
+- **The matched release.** When the bound holds, the callback is released once per message of `s`, so its
+  period is `T_s`. A set holds `s`'s message, and every other member's stamp lies within `W` of it, so the
+  last member arrives at most `J_s + W + max_i L_i⁺` after `s`'s nominal release, and the set cannot be
+  released before `s`'s own arrival at `L_s⁻`.
+- **Emission.** When the policy emits a complete set is a separate fact, `D_emit`: the time from the arrival
+  that completes the set to the callback's release. message_filters' ApproximateTime can hold a complete set
+  until later messages rule out a better candidate. A policy that emits on completion states
+  `D_emit = 0`; one that states nothing leaves it `Absent`, and the route `Unbounded`, missing "the
+  synchroniser's emission delay".
+- **Together**, the matched release is periodic in `T_s` with jitter
+  `J_s + W + (max_i L_i⁺ − L_s⁻) + D_emit`, measured on arrivals. The stamp-level part, `J_s + W`, is
+  what C1's `release_model` computes from the stamps. The arrival spread and `D_emit` are added where the
+  input segments' bounds are known: in the fixed point (D7), whose iterates move `L_i`.
 
 **M4 and rlm's `sync-feasibility` rule.** rlm v0.3.43 ships a check (`sync-feasibility`) that requires
 `max_interval` (or `timeout`) to be at least the **slowest** input's period, on the reasoning that otherwise
@@ -249,8 +275,9 @@ For each chain route:
    - a sampled hop: M2 (Davare et al. 2007; Dürr et al. 2019);
    - an event-triggered hop into a FIFO with S3.R7's no-overwrite verdict: `δ⁺ + R⁺` of the reader;
    - a hop with a logical execution time: the period plus the LET (Hamann et al. 2017), independent of `R`;
-   - a synchroniser: the input segment's bound, plus M4's wait for the set or M5's `τ`, plus the fusing
-     callback's `R⁺`.
+   - a synchroniser: the input segment's bound, plus M4's wait for the set (`W` past the route's own
+     message, then the other members' arrival spread and `D_emit`, as M4's matched release states) or M5's
+     `τ`, plus the fusing callback's `R⁺`.
 4. **One bound for both metrics.** Günzel et al. (ECRTS 2023) prove that the maximum reaction time and the
    maximum data age of a cause-effect chain are equal under almost any scheduler, so the bound answers both
    `max_latency` and `max_age`. The rule's premises are recorded with the verdict, and a chain outside them
