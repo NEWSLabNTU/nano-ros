@@ -225,6 +225,7 @@ fn hazard(rule: &'static str) -> HazardBudget {
             bound_ms: 50.0,
         }),
         unobserved: vec![],
+        detector_remedy: vec![],
         reaction: None,
         levels: vec![],
     }
