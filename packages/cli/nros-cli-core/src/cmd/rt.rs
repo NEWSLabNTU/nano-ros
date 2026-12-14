@@ -1,0 +1,271 @@
+//! `nros rt`: the real-time compiler's views of an image, drawn from the
+//! levels its last build wrote.
+//!
+//! Every view is rendered from those files and computes nothing of its own,
+//! so it always agrees with the verdicts the build printed. Build the image
+//! first; a view of an image with no levels says why it has none.
+
+// RFC-0151 D10, M2-3 of #6327. The formats live in `nros-rt-views`.
+
+use crate::cmd::rt_levels::{self, LevelFile};
+use clap::{Args as ClapArgs, Subcommand};
+use eyre::{Result, WrapErr, bail, eyre};
+use nros_rt_driver::Emit;
+use nros_rt_views::{LevelMap, Levels, Table, Utilisation};
+use std::path::{Path, PathBuf};
+
+/// The `nros rt` verbs.
+#[derive(Debug, Subcommand)]
+pub enum Verb {
+    /// The response-time table: per callback, C with its evidence, T, J, D,
+    /// B, R, the slack, the rule that gave R and its verdict.
+    Table(ViewArgs),
+    /// The priority and level map: per core, the levels, their kernel
+    /// priorities and classes, and the callbacks in each.
+    Levels(ViewArgs),
+    /// Utilisation: per core and per level, U, the bound that applies and
+    /// the headroom.
+    Util(ViewArgs),
+    /// Write every view and the findings into one self-contained HTML page
+    /// that needs no network, for review or to attach to a pull request.
+    Report(ReportArgs),
+}
+
+/// Which image's levels to read.
+#[derive(Debug, ClapArgs)]
+pub struct Selection {
+    /// The image, as its level files are named. Omitted: the one image the
+    /// build directory holds levels for.
+    pub image: Option<String>,
+
+    /// The build directory the levels are read from.
+    #[arg(long, value_name = "DIR", default_value = "build")]
+    pub build_dir: PathBuf,
+}
+
+/// A view's arguments.
+#[derive(Debug, ClapArgs)]
+pub struct ViewArgs {
+    #[command(flatten)]
+    pub selection: Selection,
+
+    /// Print the view's versioned JSON instead of text.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// The report's arguments.
+#[derive(Debug, ClapArgs)]
+pub struct ReportArgs {
+    #[command(flatten)]
+    pub selection: Selection,
+
+    /// Where to write the page. Defaults to `<image>.report.html` beside the
+    /// image's levels.
+    #[arg(long, short = 'o', value_name = "FILE")]
+    pub out: Option<PathBuf>,
+}
+
+pub fn run(verb: Verb) -> Result<()> {
+    match verb {
+        Verb::Table(a) => view(&a, |l| (Table::of(l).text(), json(&Table::of(l)))),
+        Verb::Levels(a) => view(&a, |l| (LevelMap::of(l).text(), json(&LevelMap::of(l)))),
+        Verb::Util(a) => view(&a, |l| {
+            (Utilisation::of(l).text(), json(&Utilisation::of(l)))
+        }),
+        Verb::Report(a) => {
+            let (levels, dir) = load(&a.selection)?;
+            let out = a
+                .out
+                .unwrap_or_else(|| dir.join(format!("{}.report.html", levels.image)));
+            std::fs::write(&out, nros_rt_views::report_html(&levels))
+                .wrap_err_with(|| format!("writing {}", out.display()))?;
+            println!("nros rt report: wrote {}", out.display());
+            Ok(())
+        }
+    }
+}
+
+fn json<T: serde::Serialize>(v: &T) -> String {
+    let mut s = serde_json::to_string_pretty(v).expect("a view always serialises");
+    s.push('\n');
+    s
+}
+
+fn view(a: &ViewArgs, render: impl Fn(&Levels) -> (String, String)) -> Result<()> {
+    let (levels, _) = load(&a.selection)?;
+    let (text, json) = render(&levels);
+    print!("{}", if a.json { json } else { text });
+    Ok(())
+}
+
+/// The selected image's levels, and the directory they sit in.
+fn load(sel: &Selection) -> Result<(Levels, PathBuf)> {
+    if !sel.build_dir.is_dir() {
+        bail!(
+            "nros rt: there is no build directory at {}; build the image first",
+            sel.build_dir.display()
+        );
+    }
+    let files = rt_levels::find(&sel.build_dir, &Emit::ALL)?;
+    let (image, dir) = select(&files, sel.image.as_deref(), &sel.build_dir)?;
+    let of = |what: Emit| -> Result<(serde_json::Value, bool)> {
+        let f = files
+            .iter()
+            .find(|f| f.image == image && f.what == what && f.path.parent() == Some(&dir))
+            .ok_or_else(|| {
+                eyre!(
+                    "nros rt: {} has no {} level in {}; rebuild the image",
+                    image,
+                    what.name(),
+                    dir.display()
+                )
+            })?;
+        let text = std::fs::read_to_string(&f.path)
+            .wrap_err_with(|| format!("reading {}", f.path.display()))?;
+        let v = serde_json::from_str(&text)
+            .wrap_err_with(|| format!("{} is not valid JSON", f.path.display()))?;
+        Ok((v, f.stale))
+    };
+    let (tir, s1) = of(Emit::Tir)?;
+    let (dirl, s2) = of(Emit::Dir)?;
+    let (rir, s3) = of(Emit::Rir)?;
+    let (report, s4) = of(Emit::Report)?;
+    if s1 || s2 || s3 || s4 {
+        eprintln!(
+            "nros rt: note: the last run for {image} stopped before the real-time compiler \
+             ran, so these levels are from an earlier run and may not describe the image as it is"
+        );
+    }
+    let levels = Levels::from_files(&image, &tir, &dirl, &rir, &report)
+        .map_err(|e| eyre!("nros rt: {}: {e}", dir.display()))?;
+    Ok((levels, dir))
+}
+
+/// The one (image, directory) the selection names among the level files.
+fn select(files: &[LevelFile], image: Option<&str>, root: &Path) -> Result<(String, PathBuf)> {
+    let mut found: Vec<(String, PathBuf)> = Vec::new();
+    for f in files {
+        let key = (
+            f.image.clone(),
+            f.path.parent().unwrap_or(root).to_path_buf(),
+        );
+        if image.is_none_or(|i| i == f.image) && !found.contains(&key) {
+            found.push(key);
+        }
+    }
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        0 => match image {
+            Some(i) => bail!(
+                "nros rt: no levels of `{i}` under {}{}",
+                root.display(),
+                listing(files)
+            ),
+            None => bail!(
+                "nros rt: no real-time levels under {}. Levels are written by every build \
+                 whose entry derives its schedule from contracts on a CMake, Zephyr or \
+                 system-bake road; an image built by `nros::main!` has none yet",
+                root.display()
+            ),
+        },
+        _ => bail!(
+            "nros rt: levels of more than one image (or one image in more than one place) are \
+             under {}; name one, or narrow `--build-dir`:{}",
+            root.display(),
+            found
+                .iter()
+                .map(|(i, d)| format!("\n  {i} in {}", d.display()))
+                .collect::<String>()
+        ),
+    }
+}
+
+fn listing(files: &[LevelFile]) -> String {
+    let mut names: Vec<&str> = files.iter().map(|f| f.image.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    if names.is_empty() {
+        String::new()
+    } else {
+        format!("; images with levels: {}", names.join(", "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Write the four levels of the bake fixture's golden copies as `image`
+    /// into `dir`.
+    fn put(dir: &Path, image: &str) {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/rt-emit");
+        std::fs::create_dir_all(dir).unwrap();
+        for e in Emit::ALL {
+            std::fs::copy(
+                golden.join(format!("zephyr.{}.json", e.name())),
+                dir.join(e.file_name(image)),
+            )
+            .unwrap();
+        }
+    }
+
+    fn sel(root: &Path, image: Option<&str>) -> Selection {
+        Selection {
+            image: image.map(str::to_string),
+            build_dir: root.to_path_buf(),
+        }
+    }
+
+    #[test]
+    fn the_one_image_with_levels_is_chosen_and_read() {
+        let root = crate::test_support::scratch_dir("nros-rt-views-one");
+        put(&root.join("a/nros/rt"), "zephyr");
+        let (levels, dir) = load(&sel(&root, None)).unwrap();
+        assert_eq!(levels.image, "zephyr");
+        assert!(dir.ends_with("a/nros/rt"));
+        assert_eq!(Table::of(&levels).rows.len(), 4);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn two_images_need_a_name_and_a_wrong_name_lists_them() {
+        let root = crate::test_support::scratch_dir("nros-rt-views-two");
+        put(&root.join("a/nros/rt"), "one");
+        put(&root.join("b/nros/rt"), "two");
+        let e = load(&sel(&root, None)).unwrap_err().to_string();
+        assert!(e.contains("more than one image"), "{e}");
+        assert!(load(&sel(&root, Some("two"))).is_ok());
+        let e = load(&sel(&root, Some("three"))).unwrap_err().to_string();
+        assert!(e.contains("images with levels: one, two"), "{e}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_missing_level_names_the_level_and_says_to_rebuild() {
+        let root = crate::test_support::scratch_dir("nros-rt-views-missing");
+        let rt = root.join("a/nros/rt");
+        put(&rt, "zephyr");
+        std::fs::remove_file(rt.join("zephyr.rir.json")).unwrap();
+        let e = load(&sel(&root, None)).unwrap_err().to_string();
+        assert!(e.contains("no rir level"), "{e}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_report_is_written_beside_the_levels_by_default() {
+        let root = crate::test_support::scratch_dir("nros-rt-views-report");
+        let rt = root.join("a/nros/rt");
+        put(&rt, "zephyr");
+        run(Verb::Report(ReportArgs {
+            selection: sel(&root, None),
+            out: None,
+        }))
+        .unwrap();
+        let html = std::fs::read_to_string(rt.join("zephyr.report.html")).unwrap();
+        assert!(html.contains("Response-time table"));
+        // The page is not a level: the finder still sees four files.
+        assert_eq!(rt_levels::find(&root, &Emit::ALL).unwrap().len(), 4);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

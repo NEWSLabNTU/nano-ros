@@ -240,9 +240,17 @@ impl Compilation {
                 })
             })
             .collect();
+        // The response-time verdicts, one entry per core, for the views to
+        // read: `null` when the analysis did not run (a level above it
+        // stopped). Adding the field keeps `SCHEMA_VERSION`.
+        let rta = self
+            .results
+            .get::<Vec<nros_orchestration_ir::rta::CoreVerdicts>>("rta")
+            .map_or(Value::Null, to_value);
         json!({
             "passes": self.results.names().collect::<Vec<_>>(),
             "findings": findings,
+            "rta": rta,
         })
     }
 }

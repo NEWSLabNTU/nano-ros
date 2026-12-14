@@ -1825,6 +1825,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nros-rt-views"
+version = "0.6.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nros-serdes"
 version = "0.6.0"
 dependencies = [

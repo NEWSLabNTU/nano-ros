@@ -1,0 +1,242 @@
+use super::*;
+use serde_json::json;
+
+fn file(name: &str, body: Value) -> Value {
+    json!({"schema": format!("nros-rt-{name}"), "version": 1, "safety": false, name: body})
+}
+
+/// Three callbacks on one core, two levels: one meets, one misses, one has
+/// no C, so every kind of cell appears.
+fn levels() -> Levels {
+    let rec = |cb: &str, node: &str, c: Option<u64>, t: u64, d: u64| {
+        json!({"callback": cb, "node": node, "exec_us": c, "period_us": t,
+               "jitter_us": 0, "deadline_us": d,
+               "exec_evidence": c.map(|_| json!({"Measured": {"run": "bench-1"}}))})
+    };
+    let tir = file(
+        "tir",
+        json!({"callback_records": [
+            rec("/a/tick", "/a", Some(2_000), 10_000, 10_000),
+            rec("/b/tick", "/b", Some(9_000), 20_000, 5_000),
+            rec("/c/sub", "/c", None, 50_000, 50_000),
+        ]}),
+    );
+    let dir = file(
+        "dir",
+        json!({"levels": [{"core": null, "method": "per-rank", "max_levels": 8,
+        "cap_source": "platform", "levels": [
+            {"index": 0, "priority": 5, "members": [{"node": "/a"}]},
+            {"index": 1, "priority": 6, "members": [{"node": "/b"}, {"node": "/c"}]},
+        ]}]}),
+    );
+    let rir = file(
+        "rir",
+        json!({"realized": [
+            {"name": "/a", "sched_class": "fifo"},
+            {"name": "/b", "sched_class": "fifo"},
+            {"name": "/c", "sched_class": "rr"},
+        ]}),
+    );
+    let report = file(
+        "report",
+        json!({"passes": ["rta"], "findings": [
+        {"code": "NROS-0024", "level": "warn", "subject": "/c", "message": "C <unstated>"}],
+        "rta": [{"core": null, "verdicts": [
+            {"callback": "/a/tick", "rule": "S7.R1", "outcome": {"Meets": {"r_us": 2_000}},
+             "gaps": [{"dim": "tick", "reason": "-"}]},
+            {"callback": "/b/tick", "rule": "S7.R1",
+             "outcome": {"Misses": {"r_us": 11_000, "why": "late"}}, "gaps": []},
+            {"callback": "/c/sub", "rule": "S7.R5",
+             "outcome": {"Unanalysable": {"reason": "C is not stated"}}, "gaps": []},
+        ]}]}),
+    );
+    Levels::from_files("img", &tir, &dir, &rir, &report).expect("the levels read")
+}
+
+#[test]
+fn the_table_takes_every_number_from_the_levels() {
+    let t = Table::of(&levels());
+    let a = &t.rows[0];
+    assert_eq!(
+        (a.level, a.priority, &a.c, &a.r, &a.slack),
+        (
+            Some(0),
+            Some(5),
+            &Cell::Us(2_000),
+            &Cell::Us(2_000),
+            &Cell::Us(8_000)
+        )
+    );
+    assert_eq!(a.c_evidence.as_deref(), Some("measured (bench-1)"));
+    assert_eq!(a.verdict, "meets");
+    assert_eq!(a.gaps, ["tick"]);
+    let b = &t.rows[1];
+    assert_eq!(
+        (&b.slack, b.verdict.as_str()),
+        (&Cell::Us(-6_000), "misses")
+    );
+    let c = &t.rows[2];
+    assert_eq!(c.c, Cell::Unstated);
+    assert_eq!(c.r, Cell::Refused("C is not stated".into()));
+    assert_eq!(c.verdict, "unanalysable");
+}
+
+/// B is not recorded on its own yet, so it reads as refused on every row,
+/// never as a number the analysis did not give.
+#[test]
+fn blocking_reads_as_refused_until_the_analysis_records_it() {
+    let t = Table::of(&levels());
+    assert!(
+        t.rows
+            .iter()
+            .all(|r| r.b == Cell::Refused(BLOCKING_REFUSED.into()))
+    );
+    assert!(t.text().contains("B refused: blocking is not recorded"));
+}
+
+#[test]
+fn the_table_text_has_a_row_per_callback_and_each_reason_once() {
+    let text = Table::of(&levels()).text();
+    assert!(
+        text.starts_with("# response-time table: img (times in us)\n"),
+        "{text}"
+    );
+    assert_eq!(text.matches("/a/tick").count(), 1);
+    assert_eq!(text.matches("B refused").count(), 1, "{text}");
+    assert!(text.contains("-6000"), "{text}");
+}
+
+#[test]
+fn the_map_lists_each_levels_priority_class_and_callbacks() {
+    let m = LevelMap::of(&levels());
+    assert_eq!(m.cores.len(), 1);
+    let l1 = &m.cores[0].levels[1];
+    assert_eq!(l1.priority, Some(6));
+    assert_eq!(l1.classes, ["fifo", "rr"]);
+    assert_eq!(l1.callbacks, ["/b/tick", "/c/sub"]);
+    assert!(matches!(m.cores[0].reserved, Cell::Refused(_)));
+    assert!(
+        m.text()
+            .contains("core -: 2 levels of at most 8 (platform)")
+    );
+}
+
+#[test]
+fn utilisation_is_refused_where_a_c_is_unstated_and_summed_where_not() {
+    let u = Utilisation::of(&levels());
+    let c = &u.cores[0];
+    assert_eq!(c.levels[0].u, Share::Ppm(200_000));
+    assert_eq!(c.levels[0].u.text(), "20.0%");
+    assert_eq!(
+        c.levels[1].u,
+        Share::Refused("C or T is not stated for /c/sub".into())
+    );
+    assert!(matches!(c.u, Share::Refused(_)));
+    assert!(matches!(c.headroom, Share::Refused(_)));
+    assert_eq!(c.bound, Share::Ppm(1_000_000));
+}
+
+/// Without a dispatch level nothing is placed: the map and the utilisation
+/// say so, and the table still lists the callbacks, not analysed.
+#[test]
+fn levels_that_stopped_at_timing_still_give_every_view() {
+    let l = levels();
+    let tir = file("tir", l.tir.clone());
+    let none = |n: &str| file(n, Value::Null);
+    let report = file("report", json!({"passes": [], "findings": [], "rta": null}));
+    let l = Levels::from_files("img", &tir, &none("dir"), &none("rir"), &report).unwrap();
+    assert!(LevelMap::of(&l).refused.is_some());
+    assert!(Utilisation::of(&l).refused.is_some());
+    let t = Table::of(&l);
+    assert_eq!(t.rows.len(), 3);
+    assert!(t.rows.iter().all(|r| r.verdict == "not-analysed"));
+}
+
+#[test]
+fn a_file_of_another_level_or_format_is_refused() {
+    let l = levels();
+    let tir = file("tir", l.tir.clone());
+    let dir = file("dir", l.dir.clone());
+    let e = Levels::from_files("img", &dir, &dir, &dir, &dir).unwrap_err();
+    assert!(e.contains("not the tir level"), "{e}");
+    let mut old = tir.clone();
+    old["version"] = json!(2);
+    let e = Levels::from_files("img", &old, &dir, &dir, &dir).unwrap_err();
+    assert!(e.contains("format 2"), "{e}");
+}
+
+#[test]
+fn the_json_of_each_view_is_versioned_and_tagged() {
+    let l = levels();
+    let t = serde_json::to_value(Table::of(&l)).unwrap();
+    assert_eq!(t["schema"], "nros-rt-view-table");
+    assert_eq!(t["version"], VIEWS_VERSION);
+    assert_eq!(t["rows"][0]["r"], json!({"us": 2000}));
+    assert_eq!(t["rows"][2]["c"], json!("unstated"));
+    assert!(t["rows"][0]["b"]["refused"].is_string());
+    let m = serde_json::to_value(LevelMap::of(&l)).unwrap();
+    assert_eq!(m["schema"], "nros-rt-view-levels");
+    let u = serde_json::to_value(Utilisation::of(&l)).unwrap();
+    assert_eq!(u["cores"][0]["levels"][0]["u"], json!({"ppm": 200000}));
+}
+
+/// One page, every view, no network: nothing it references is fetched.
+#[test]
+fn the_report_is_one_self_contained_page() {
+    let html = report_html(&levels());
+    assert!(html.starts_with("<!DOCTYPE html>"));
+    for section in [
+        "Response-time table",
+        "Priority and level map",
+        "Utilisation",
+        "Findings",
+    ] {
+        assert!(html.contains(section), "{section}");
+    }
+    for fetch in ["<script", "<link", "src=", "http://", "https://", "@import"] {
+        assert!(!html.contains(fetch), "the page fetches nothing: {fetch}");
+    }
+    assert!(
+        html.contains("C &lt;unstated&gt;"),
+        "text is escaped: {html}"
+    );
+    assert_eq!(
+        html,
+        report_html(&levels()),
+        "the same levels, the same bytes"
+    );
+}
+
+/// The views of a real bake: the derived-sched-tasks fixture's levels, as
+/// the bake test records them.
+#[test]
+fn every_view_renders_the_levels_of_a_real_bake() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../cli/nros-cli-core/tests/golden/rt-emit");
+    let read = |l: &str| -> Value {
+        serde_json::from_str(
+            &std::fs::read_to_string(dir.join(format!("zephyr.{l}.json"))).unwrap(),
+        )
+        .unwrap()
+    };
+    let l = Levels::from_files(
+        "zephyr",
+        &read("tir"),
+        &read("dir"),
+        &read("rir"),
+        &read("report"),
+    )
+    .expect("the bake's levels read");
+    let t = Table::of(&l);
+    assert_eq!(t.rows.len(), 4);
+    assert!(
+        t.rows
+            .iter()
+            .all(|r| r.level.is_some() && r.priority.is_some())
+    );
+    // The fixture states no C, so every R is refused with the analysis' reason.
+    assert!(t.rows.iter().all(|r| r.verdict == "unanalysable"));
+    assert_eq!(LevelMap::of(&l).cores[0].levels.len(), 2);
+    assert!(Utilisation::of(&l).cores[0].u.text() == "refused");
+    assert!(report_html(&l).contains("/mrm_handler"));
+}

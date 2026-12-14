@@ -89,6 +89,7 @@ Inspect:
   plan         Resolve launch files, manifests, and metadata into nros-plan.json
   check        Check a runner, command or board package, a plan, a system.toml or a workspace
   explain      Explain a diagnostic code, or render a generated nros-plan.json
+  rt           The real-time compiler's views of an image: the response-time table, the priority and level map, utilisation, and an HTML report
 
 Toolchain:
   toolchain    List, remove and garbage-collect installed toolchains and SDK packages
@@ -2210,6 +2211,93 @@ Arguments:
 Options:
   -h, --help     Print help
   -V, --version  Print version
+```
+
+### `nros rt`
+
+```text
+The real-time compiler's views of an image: the response-time table, the priority and level map, utilisation, and an HTML report
+
+Usage: nros rt <COMMAND>
+
+Commands:
+  table   The response-time table: per callback, C with its evidence, T, J, D, B, R, the slack, the rule that gave R and its verdict
+  levels  The priority and level map: per core, the levels, their kernel priorities and classes, and the callbacks in each
+  util    Utilisation: per core and per level, U, the bound that applies and the headroom
+  report  Write every view and the findings into one self-contained HTML page that needs no network, for review or to attach to a pull request
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+```
+
+#### `nros rt table`
+
+```text
+The response-time table: per callback, C with its evidence, T, J, D, B, R, the slack, the rule that gave R and its verdict
+
+Usage: nros rt table [OPTIONS] [IMAGE]
+
+Arguments:
+  [IMAGE]  The image, as its level files are named. Omitted: the one image the build directory holds levels for
+
+Options:
+      --build-dir <DIR>  The build directory the levels are read from [default: build]
+      --json             Print the view's versioned JSON instead of text
+  -h, --help             Print help
+  -V, --version          Print version
+```
+
+#### `nros rt levels`
+
+```text
+The priority and level map: per core, the levels, their kernel priorities and classes, and the callbacks in each
+
+Usage: nros rt levels [OPTIONS] [IMAGE]
+
+Arguments:
+  [IMAGE]  The image, as its level files are named. Omitted: the one image the build directory holds levels for
+
+Options:
+      --build-dir <DIR>  The build directory the levels are read from [default: build]
+      --json             Print the view's versioned JSON instead of text
+  -h, --help             Print help
+  -V, --version          Print version
+```
+
+#### `nros rt util`
+
+```text
+Utilisation: per core and per level, U, the bound that applies and the headroom
+
+Usage: nros rt util [OPTIONS] [IMAGE]
+
+Arguments:
+  [IMAGE]  The image, as its level files are named. Omitted: the one image the build directory holds levels for
+
+Options:
+      --build-dir <DIR>  The build directory the levels are read from [default: build]
+      --json             Print the view's versioned JSON instead of text
+  -h, --help             Print help
+  -V, --version          Print version
+```
+
+#### `nros rt report`
+
+```text
+Write every view and the findings into one self-contained HTML page that needs no network, for review or to attach to a pull request
+
+Usage: nros rt report [OPTIONS] [IMAGE]
+
+Arguments:
+  [IMAGE]  The image, as its level files are named. Omitted: the one image the build directory holds levels for
+
+Options:
+      --build-dir <DIR>  The build directory the levels are read from [default: build]
+  -o, --out <FILE>       Where to write the page. Defaults to `<image>.report.html` beside the image's levels
+  -h, --help             Print help
+  -V, --version          Print version
 ```
 
 ## Toolchain
