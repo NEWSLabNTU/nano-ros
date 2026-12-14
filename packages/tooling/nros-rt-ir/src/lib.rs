@@ -1073,6 +1073,7 @@ mod tests {
             callback: e.to_string(),
             topic: t.to_string(),
             kind: InputKind::Triggering,
+            publishers: Vec::new(),
             source: model.clone(),
         };
         let mut m1 = M1 {
