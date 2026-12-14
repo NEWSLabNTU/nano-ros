@@ -34,11 +34,11 @@ nano-ros builds `packages/rmw/zenoh/zpico-sys/zenoh-pico` from the fork [jerry73
 | | |
 | --- | --- |
 | Upstream base | `1.10.1` (merge base [e1ab223a28aa](https://github.com/eclipse-zenoh/zenoh-pico/commit/e1ab223a28aaebb5dec1e70d98eab152332f777a)) |
-| Commits on top | 104 |
+| Commits on top | 105 |
 | Upstream commits the pin lacks | 0 |
-| Files changed | 131, +12004/−314 |
+| Files changed | 131, +12030/−315 |
 
-**Pinned commit:** `45aae9b1ba1b48234550336b32acde2f9dc9722c`
+**Pinned commit:** `901cc6c829cca56c1ca9914e18b78352cef94364`
 
 ### Commits on top of upstream
 
@@ -148,12 +148,13 @@ nano-ros builds `packages/rmw/zenoh/zpico-sys/zenoh-pico` from the fork [jerry73
 | [9cec430c55](https://github.com/jerry73204/zenoh-pico/commit/9cec430c55dd54990066ab8919e1552662b9ba48) | feat(api): source info on publisher puts and query replies without the unstable API |
 | [f307c74c5d](https://github.com/jerry73204/zenoh-pico/commit/f307c74c5d462caae2830d942fdd233ca3e83723) | fix(serial/zephyr): hand uart_fifo_fill at most 255 bytes per call |
 | [45aae9b1ba](https://github.com/jerry73204/zenoh-pico/commit/45aae9b1ba1b48234550336b32acde2f9dc9722c) | feat(api): zp_wake_link_read moves sleeping link reads to ready |
+| [901cc6c829](https://github.com/jerry73204/zenoh-pico/commit/901cc6c829cca56c1ca9914e18b78352cef94364) | fix(runtime): the background executor never spins out a timed wait |
 
 Reproduce:
 
 ```bash
 base=1.10.1
-head=jerry73204:zenoh-pico:45aae9b1ba1b48234550336b32acde2f9dc9722c
+head=jerry73204:zenoh-pico:901cc6c829cca56c1ca9914e18b78352cef94364
 gh api "repos/eclipse-zenoh/zenoh-pico/compare/$base...$head" --jq '.ahead_by'
 ```
 
