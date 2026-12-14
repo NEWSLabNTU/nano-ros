@@ -4,8 +4,6 @@
 # (RFC-0108 D4 rule 1): 1000 Hz is level 0, 10 Hz level 1. The code's timer
 # periods (1 and 100 ms) state the same loops.
 
-version: 1
-
 nodes:
   attitude:
     # No parameters: stated, so the store is sized from every node.

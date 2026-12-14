@@ -16,8 +16,6 @@
 # names WHICH side is elsewhere: `external: client` would not excuse a missing
 # server, because it says nothing about one.
 
-version: 1
-
 nodes:
   add_client:
     # One request per tick. This is the callback slot `ENTITIES timer` used to

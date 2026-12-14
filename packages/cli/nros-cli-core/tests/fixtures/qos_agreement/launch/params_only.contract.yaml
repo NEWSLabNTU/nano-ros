@@ -11,8 +11,6 @@
 # and whose contract says nothing is sized as if best-effort -- on XRCE that is
 # two 64 KiB reliable buffers nobody reserved.
 
-version: 1
-
 nodes:
   talker:
     pub:

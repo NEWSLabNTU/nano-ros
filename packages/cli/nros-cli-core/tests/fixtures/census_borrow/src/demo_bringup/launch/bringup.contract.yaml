@@ -13,7 +13,6 @@
 # Every overrun case fits its hazard's interval (`supervised-fit` info);
 # both budgets lower to route monitors with their reactions; stop_now is
 # measured and nothing supervises it (`measured-unsupervised`, warning).
-version: 1
 use:
   vehicle.braking: "^1"
   iso26262: "^1"

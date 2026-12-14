@@ -5,8 +5,6 @@
 # agreement check is what stops the image running a deadline the contract
 # does not describe.
 
-version: 1
-
 nodes:
   talker:
     pub:

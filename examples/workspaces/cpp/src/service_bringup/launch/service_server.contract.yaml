@@ -1,8 +1,6 @@
 # Node interface contract for service_server.launch.xml (phase-412).
 # Replaces `nano_ros_node_register(ENTITIES service_server:...)`.
 
-version: 1
-
 nodes:
   add_server:
     srv:

@@ -10,8 +10,6 @@
 # baseline, so a check that fired on silence would be caught here rather than in
 # a divergence fixture where a red is expected.
 
-version: 1
-
 nodes:
   talker:
     pub:

@@ -5,8 +5,6 @@
 # census to reconcile). Each component creates one timer, at the period its
 # launch `<param>` sets: 20 ms (50 Hz) and 25 ms (40 Hz).
 
-version: 1
-
 nodes:
   seeds_c:
     paths:

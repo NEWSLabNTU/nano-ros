@@ -5,8 +5,6 @@
 #
 # `nodes:` keys are LOCAL endpoint names.
 
-version: 1
-
 nodes:
   controller:
     paths:

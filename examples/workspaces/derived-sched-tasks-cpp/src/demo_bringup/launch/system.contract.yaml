@@ -26,8 +26,6 @@
 # declare as their `update_rate` parameters, and they are what the ranker
 # orders by.
 
-version: 1
-
 nodes:
   mrm_emergency_stop_operator:
     paths:

@@ -11,8 +11,6 @@
 # number" license opposite actions, and a fixture that only exercised the
 # declaring case could not tell them apart.
 
-version: 1
-
 nodes:
   talker:
     pub:
