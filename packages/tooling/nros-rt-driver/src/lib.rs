@@ -16,7 +16,7 @@
 // RFC-0151 M1 (#6326).
 
 mod emit;
-pub use emit::{Emit, EmitTo, Emitted, SCHEMA_VERSION};
+pub use emit::{Emit, Emitted, LevelsTo, SCHEMA_VERSION, render_text};
 
 use std::collections::BTreeMap;
 

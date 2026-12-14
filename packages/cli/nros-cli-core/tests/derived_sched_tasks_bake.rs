@@ -533,8 +533,9 @@ fn a_groupless_node_is_a_persisted_verdict() {
     }
 }
 
-/// RFC-0151 D7: `codegen-system --emit` writes every level of a real bake,
-/// each built, and two bakes of one image write the same bytes.
+/// RFC-0151 D7: every bake writes every level of a real bake as JSON, each
+/// built, two bakes of one image write the same bytes, and the text rendered
+/// from those files names what was built.
 #[test]
 fn the_bake_emits_every_level_and_two_bakes_write_the_same_bytes() {
     let fixture = Fixture::copy("bake-emit");
@@ -545,10 +546,9 @@ fn the_bake_emits_every_level_and_two_bakes_write_the_same_bytes() {
         let mut system = system_toml(&fixture.bringup());
         let groups = collect_callback_groups(&cfg, &system.components);
         let rt = nros_cli_core::codegen::entry::RtRequest {
-            emit: Some(nros_rt_driver::EmitTo {
+            levels: Some(nros_rt_driver::LevelsTo {
                 dir: into.to_path_buf(),
                 image: "zephyr".into(),
-                what: nros_rt_driver::Emit::ALL.to_vec(),
             }),
             ..Default::default()
         };
@@ -563,7 +563,7 @@ fn the_bake_emits_every_level_and_two_bakes_write_the_same_bytes() {
         )
         .expect("the derived bake succeeds");
         assert!(
-            rt.emitted.get(),
+            rt.written.get(),
             "the compiler ran, so the levels were written"
         );
         let mut files: Vec<(String, String)> = fs::read_dir(into)
@@ -582,24 +582,27 @@ fn the_bake_emits_every_level_and_two_bakes_write_the_same_bytes() {
     let root = fixture.bake_workspace().join("build/nros/rt");
     let first = bake(&root.join("a"));
     let second = bake(&root.join("b"));
-    assert_eq!(first.len(), 8, "text and JSON for tir, dir, rir and report");
+    assert_eq!(first.len(), 4, "JSON for tir, dir, rir and report");
     assert_eq!(first, second, "two bakes of one image write the same bytes");
     let text = |name: &str| &first.iter().find(|(n, _)| n == name).expect(name).1;
     for level in ["tir", "dir", "rir", "report"] {
         let name = format!("zephyr.{level}.json");
         golden_rt_emission(&name, text(&name));
     }
+    let rendered = |level: &str| {
+        let v: serde_json::Value =
+            serde_json::from_str(text(&format!("zephyr.{level}.json"))).expect("valid JSON");
+        nros_rt_driver::render_text(&v).expect("a written level renders")
+    };
     for level in ["dir", "rir"] {
         assert!(
-            !text(&format!("zephyr.{level}.txt")).contains("not built"),
+            !rendered(level).contains("not built"),
             "the bake builds the {level} level"
         );
     }
+    let tir = rendered("tir");
     for node in FAST.iter().chain(SLOW.iter()) {
-        assert!(
-            text("zephyr.tir.txt").contains(node),
-            "the timing level names {node}"
-        );
+        assert!(tir.contains(node), "the timing level names {node}");
     }
 }
 

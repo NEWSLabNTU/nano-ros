@@ -258,16 +258,13 @@ pub struct EntryArgs {
     #[arg(long, value_name = "DIR")]
     pub bringup_dir: Option<PathBuf>,
 
-    /// Write these levels of the real-time compiler, each as text and as
-    /// versioned JSON: a comma-separated list of `tir`, `dir`, `rir` and
-    /// `report`. They are written even when a finding stops the build.
+    /// Where the real-time compiler writes its levels: each level, and the
+    /// report, as versioned JSON, on every run that compiles a schedule (even
+    /// one a finding stops). Defaults to `nros/rt/` beside `--out`. `nros
+    /// build --emit` and `nros check --emit` render them as text.
     // RFC-0151 D7.
-    #[arg(long, value_name = "LIST")]
-    pub emit: Option<String>,
-
-    /// Where `--emit` writes. Defaults to `nros/rt/` beside `--out`.
-    #[arg(long, value_name = "DIR", requires = "emit")]
-    pub emit_dir: Option<PathBuf>,
+    #[arg(long, value_name = "DIR")]
+    pub levels_dir: Option<PathBuf>,
 
     /// Check each level of the real-time compiler for consistency in a
     /// release build too. A debug build always checks.
@@ -451,15 +448,12 @@ pub fn run(args: Args) -> Result<()> {
 }
 
 /// `nros codegen entry --lang {rust|c|cpp}` — Phase 219.A/B/C.
-/// Where `codegen entry --emit` writes: `--emit-dir`, else `nros/rt/` beside
-/// the TU, named after `--image`, else the TU's file stem.
+/// Where `codegen entry` writes the real-time compiler's levels:
+/// `--levels-dir`, else `nros/rt/` beside the TU, named after `--image`, else
+/// the TU's file stem.
 // RFC-0151 D7.
-fn entry_emit_to(args: &EntryArgs) -> Result<Option<nros_rt_driver::EmitTo>> {
-    let Some(list) = &args.emit else {
-        return Ok(None);
-    };
-    let what = nros_rt_driver::Emit::parse_list(list).map_err(|e| eyre!("--emit: {e}"))?;
-    let dir = match &args.emit_dir {
+fn entry_levels_to(args: &EntryArgs) -> nros_rt_driver::LevelsTo {
+    let dir = match &args.levels_dir {
         Some(d) => d.clone(),
         None => args
             .out
@@ -476,7 +470,7 @@ fn entry_emit_to(args: &EntryArgs) -> Result<Option<nros_rt_driver::EmitTo>> {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "entry".to_string()),
     };
-    Ok(Some(nros_rt_driver::EmitTo { dir, image, what }))
+    nros_rt_driver::LevelsTo { dir, image }
 }
 
 fn run_entry(args: EntryArgs) -> Result<()> {
@@ -655,8 +649,8 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                 lints,
                 validate_levels: args.validate_levels,
             },
-            emit: entry_emit_to(&args)?,
-            emitted: Default::default(),
+            levels: Some(entry_levels_to(&args)),
+            written: Default::default(),
         };
         let derivation = entry_codegen::resolve_plan_sched_recorded(
             &mut plan,
@@ -679,12 +673,8 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                 )
             }),
         )?;
-        if rt.emit.is_some() && !rt.emitted.get() {
-            eprintln!(
-                "codegen entry: --emit wrote nothing: this entry derives no schedule from \
-                 contracts, so the real-time compiler did not run"
-            );
-        }
+        rt.clear_unwritten()
+            .map_err(|e| eyre!("codegen entry: {e}"))?;
         let image_plan_direction;
         // RFC-0079 section 5 - the plan and the priorities this entry runs at,
         // recorded beside the TU (JSON + a C header) and printed, so the image
@@ -839,12 +829,11 @@ fn run_entry(args: EntryArgs) -> Result<()> {
             .map_err(|e| eyre!("{e}"))?
         }
     } else {
-        if args.emit.is_some() {
-            eprintln!(
-                "codegen entry: --emit wrote nothing: only a typed entry (`--typed`) derives \
-                 its schedule"
-            );
-        }
+        // Only a typed entry derives its schedule: an untyped one compiles
+        // none, so no level of an earlier typed build may stay behind.
+        entry_levels_to(&args)
+            .clear()
+            .map_err(|e| eyre!("codegen entry: removing stale real-time levels: {e}"))?;
         match lang {
             // phase-432 W2.4 (RFC-0091 §7) — the Rust entry VERB is retired.
             //

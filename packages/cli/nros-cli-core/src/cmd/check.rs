@@ -124,6 +124,17 @@ pub struct Args {
     #[arg(long)]
     pub nano_ros_path: Option<PathBuf>,
 
+    /// Print these levels of the real-time compiler, as the last build wrote
+    /// them under `--build-dir`, as text: a comma-separated list of `tir`,
+    /// `dir`, `rir` and `report`. Builds nothing and checks nothing else.
+    // RFC-0151 D7.
+    #[arg(long, value_name = "LIST")]
+    pub emit: Option<String>,
+
+    /// With `--emit`: the build directory the levels are read from.
+    #[arg(long, value_name = "DIR", default_value = "build", requires = "emit")]
+    pub build_dir: PathBuf,
+
     /// Check, without building, whether the image whose `board` is this
     /// board can build for it: its framework, its RMW's needs, its links and
     /// network, its toolchain and the board's vendor SDK. Every reason is
@@ -150,6 +161,12 @@ pub(crate) fn package_name_of(arg: &Path) -> Option<&str> {
 }
 
 pub fn run(args: Args) -> Result<()> {
+    // RFC-0151 D7 -- the levels the last build wrote, rendered.
+    if let Some(list) = &args.emit {
+        let what = crate::cmd::rt_levels::parse(list)?;
+        print!("{}", crate::cmd::rt_levels::render(&args.build_dir, &what)?);
+        return Ok(());
+    }
     // RFC-0135 D8 -- the pre-build compatibility check on its own: stages 1
     // to 3 of `nros build`, which write nothing.
     if let Some(board) = &args.board {

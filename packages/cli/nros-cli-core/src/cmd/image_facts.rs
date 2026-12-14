@@ -350,6 +350,7 @@ fn query_args(
         // can be chosen.
         board: None,
         all,
+        emit: None,
         dry_run: true,
         verbose: false,
         explain_sizing: false,

@@ -822,6 +822,7 @@ pub(crate) fn build_args(
         zephyr_workspace: None,
         board: None,
         all: false,
+        emit: None,
         dry_run,
         verbose: false,
         explain_sizing: false,

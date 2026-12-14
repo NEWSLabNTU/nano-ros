@@ -251,10 +251,19 @@ second derivation is how two answers about one system arise (rlm's design issue 
 
 ### D7 — Every level can be emitted
 
-`nros build --emit=tir,dir,rir,report` (and the same flag on `nros check`) writes each level as a readable
-text file beside the build, as `rustc --emit=mir` and `-Zunpretty` do. The response-time table, the derived
-levels and the realization are things a reviewer needs to read; today only a test can. The `report` file is
-RFC-0150's M8, the assurance plan, written once per image.
+`nros build --emit=tir,dir,rir,report` (and the same flag on `nros check`) prints each level as readable
+text, as `rustc --emit=mir` and `-Zunpretty` do. The response-time table, the derived levels and the
+realization are things a reviewer needs to read; today only a test can. The `report` is RFC-0150's M8, the
+assurance plan, written once per image.
+
+*Amended 2026-12-14 (M2-2b).* Every `compile()` writes every level, and the report, as versioned JSON to
+`nros/rt/<image>.<level>.json` in the build, write-if-changed; `--emit` renders the text from those files on
+the CLI side. Writing always means no request has to reach the compiler: an environment variable or flag
+carried into a build is a request no rebuild edge carries, so a build that was already current would answer
+it with nothing. Measured on the derived-sched-tasks fixture (4 callbacks): about 11.6 KB of JSON and about
+0.3 ms a bake. The `nros::main!` road writes no levels: a proc macro is expanded by every tool that reads the
+crate (a language server, `cargo check`), in parallel and with no build directory of its own, so nothing it
+wrote would be the build's; `--emit` says so.
 
 The text format is stable within a release, so a reviewer can diff two builds of one image. It is not an
 interchange format; nothing parses it.

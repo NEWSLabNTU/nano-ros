@@ -116,6 +116,7 @@ fn args(ws: &Path, images: &[&str], select: &[&str], up_to: &[&str]) -> Args {
         zephyr_workspace: None,
         board: None,
         all: false,
+        emit: None,
         dry_run: true,
         verbose: false,
         explain_sizing: false,

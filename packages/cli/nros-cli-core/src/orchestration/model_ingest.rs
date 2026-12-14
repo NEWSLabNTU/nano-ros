@@ -336,12 +336,8 @@ pub fn derive_execution_in_plan(
         },
     );
     // RFC-0151 D7 -- written before any stop below, as the entry road does.
-    if let Some(to) = &rt.emit {
-        compiled
-            .write_emitted(to)
-            .map_err(|e| eyre::eyre!("codegen-system: writing {}: {e}", to.dir.display()))?;
-        rt.emitted.set(true);
-    }
+    rt.write(&compiled)
+        .map_err(|e| eyre::eyre!("codegen-system: {e}"))?;
     let report = compiled.report("codegen-system");
     let derived = compiled.schedule;
     // Issue 0259 — surface on stderr AND carry into the plan. stderr is for the

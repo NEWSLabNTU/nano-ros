@@ -131,6 +131,7 @@ fn selected_args(ws: &Path, images: &[&str], select: &[&str], up_to: &[&str]) ->
         zephyr_workspace: None,
         board: None,
         all: false,
+        emit: None,
         dry_run: true,
         verbose: false,
         explain_sizing: false,

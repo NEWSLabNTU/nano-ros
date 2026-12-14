@@ -71,6 +71,7 @@ fn args(ws: &Path, images: &[&str], all: bool) -> Args {
         zephyr_workspace: None,
         board: None,
         all,
+        emit: None,
         dry_run: true,
         verbose: false,
         explain_sizing: false,

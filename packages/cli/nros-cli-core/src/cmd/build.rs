@@ -90,6 +90,16 @@ pub struct Args {
     #[arg(long)]
     pub dry_run: bool,
 
+    /// After the build, print these levels of the real-time compiler as
+    /// text: a comma-separated list of `tir`, `dir`, `rir` and `report`.
+    ///
+    /// Every build that derives a schedule from contracts writes the levels
+    /// as versioned JSON under the build directory; this renders them. An
+    /// image built by `nros::main!` writes none, and says so.
+    // RFC-0151 D7.
+    #[arg(long, value_name = "LIST")]
+    pub emit: Option<String>,
+
     /// Also print the explanation behind each configure note.
     ///
     /// That is: why a pass re-runs, why a size was not derived. Sets
@@ -4732,6 +4742,12 @@ pub fn run(args: Args) -> Result<()> {
     // (package.xml and Cargo.toml are stamp inputs) reaches its managed row
     // and its generated crate there; build no longer runs that step itself.
     let (root, stale) = configure_implicitly(&args, "build")?;
+    // Parsed before building, so a misspelt level fails in a second.
+    let emit = args
+        .emit
+        .as_deref()
+        .map(crate::cmd::rt_levels::parse)
+        .transpose()?;
 
     // RFC-0104 D5 / issue 1780 — the generated message crates are the LOCAL
     // half, a function of the host's ament install. The configure stamp keys
@@ -4806,6 +4822,13 @@ pub fn run(args: Args) -> Result<()> {
                 }
                 if args.check.is_none() {
                     print_next_steps(&args, &plans);
+                }
+                // RFC-0151 D7 -- the levels this build's compilations wrote.
+                if let Some(what) = &emit {
+                    print!(
+                        "{}",
+                        crate::cmd::rt_levels::render(&root.join("build"), what)?
+                    );
                 }
             }
             Ok(())
@@ -14294,6 +14317,7 @@ mod selection_wiring_tests {
             zephyr_workspace: None,
             board: None,
             all: false,
+            emit: None,
             dry_run: true,
             verbose: false,
             explain_sizing: false,
@@ -15136,6 +15160,7 @@ mod single_package_tests {
             zephyr_workspace: None,
             board: None,
             all: false,
+            emit: None,
             dry_run: true,
             verbose: false,
             explain_sizing: false,
