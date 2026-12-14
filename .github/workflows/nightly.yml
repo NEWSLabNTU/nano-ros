@@ -1805,6 +1805,7 @@ jobs:
           sparse-checkout: |
             scripts/ci
             scripts/lib
+            scripts/test/skip_marker.py
             packages/boards/board-support-status.json
             packages/testing/nros-tests/src/matrix.rs
           sparse-checkout-cone-mode: false
