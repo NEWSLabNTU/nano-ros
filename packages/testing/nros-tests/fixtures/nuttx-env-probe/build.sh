@@ -54,6 +54,8 @@ source "$ROOT/scripts/lib/grep-q.sh"
 source "$ROOT/scripts/nuttx/kconfig-frontend.sh"
 # shellcheck source=scripts/nuttx/own-tree.sh
 source "$ROOT/scripts/nuttx/own-tree.sh"
+# shellcheck source=scripts/nuttx/kernel-archives.sh
+source "$ROOT/scripts/nuttx/kernel-archives.sh"
 
 echo "== nuttx-env-probe fixture: an NSH kernel with the nros_env_probe builtin =="
 
@@ -63,6 +65,9 @@ if ! NROS_CLI="$(nros_cli_bin)"; then
 fi
 export NROS_CLI
 nros_nuttx_kconfig_frontend || exit 1
+# GitHub #6532 -- the kernel's make takes its source archives (dtc, ...) from
+# the store, never the network: an offline build must not reach github.com.
+nros_nuttx_kernel_archives_env "$NROS_CLI" || exit 1
 
 board_defconfig="$ROOT/packages/boards/nros-board-nuttx-qemu/nuttx-config/arm/defconfig"
 fragment="$script_dir/nsh-entry.defconfig"
@@ -158,7 +163,7 @@ cp -f "$elf" "$out_dir/nuttx"
     printf 'nuttx:'
     printf ' %s' "$board_defconfig"
     git -C "$ROOT" ls-files -z -- integrations/nuttx scripts/nuttx/stage-external-apps.sh \
-        scripts/nuttx/kconfig-frontend.sh scripts/nuttx/own-tree.sh \
+        scripts/nuttx/kconfig-frontend.sh scripts/nuttx/own-tree.sh scripts/nuttx/kernel-archives.sh \
         | while IFS= read -r -d '' f; do printf ' %s' "$ROOT/$f"; done
     printf '\n'
 } > "$out_dir/nuttx-inputs.d"
