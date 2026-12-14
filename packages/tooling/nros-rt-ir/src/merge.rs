@@ -408,6 +408,37 @@ pub fn release_model(rule: &MergeRule, inputs: &[EventModel]) -> Released {
     Released::Model { release, load }
 }
 
+/// M4's window bound over periodic inputs, each `(period, jitter)` in µs:
+/// the reference input s (the slowest, the first of equals) and the smallest
+/// window W that finds a set for every message of s. Input i's nearest
+/// message lies within hᵢ = ⌈Tᵢ/2⌉ + Jᵢ + Jₛ of each of s's, and a set
+/// exists when W is at least every hᵢ and every hᵢ + hⱼ over two inputs
+/// other than s; for two inputs that is ⌈T_fast/2⌉ + J_a + J_b. `None` with
+/// no input. Saturates rather than overflows, so it is total.
+///
+/// The bound is monotone in every jitter. It is NOT monotone in a period
+/// when raising one changes which input is slowest: the reference, and with
+/// it the Jₛ every hᵢ carries, moves. The fixed point moves only jitters.
+#[must_use]
+pub fn window_bound(inputs: &[(u64, u64)]) -> Option<(usize, u64)> {
+    let s = (0..inputs.len()).max_by_key(|&k| (inputs[k].0, std::cmp::Reverse(k)))?;
+    let j_s = inputs[s].1;
+    // Each other input's reach from a message of `s`, rounded up.
+    let reach: Vec<u64> = inputs
+        .iter()
+        .enumerate()
+        .filter(|&(k, _)| k != s)
+        .map(|(_, &(t, j))| t.div_ceil(2).saturating_add(j).saturating_add(j_s))
+        .collect();
+    let mut need = reach.iter().copied().max().unwrap_or(0);
+    for (a, ra) in reach.iter().enumerate() {
+        for rb in &reach[a + 1..] {
+            need = need.max(ra.saturating_add(*rb));
+        }
+    }
+    Some((s, need))
+}
+
 /// M4 for `approximate` over two or more inputs.
 fn approximate(
     inputs: &[EventModel],
@@ -429,24 +460,9 @@ fn approximate(
     if !missing.is_empty() {
         return Err(missing);
     }
-    // The reference: the slowest input, the first of equals.
-    let s = (0..periodic.len())
-        .max_by_key(|&k| (periodic[k].0.us, std::cmp::Reverse(k)))
-        .expect("two or more inputs");
+    let times: Vec<(u64, u64)> = periodic.iter().map(|(t, j)| (t.us, j.us)).collect();
+    let (s, need) = window_bound(&times).expect("two or more inputs");
     let (t_s, j_s) = periodic[s];
-    // Each other input's reach from a message of `s`, rounded up.
-    let reach: Vec<u64> = periodic
-        .iter()
-        .enumerate()
-        .filter(|&(k, _)| k != s)
-        .map(|(_, (t, j))| t.us.div_ceil(2).saturating_add(j.us).saturating_add(j_s.us))
-        .collect();
-    let mut need = reach.iter().copied().max().unwrap_or(0);
-    for (a, ra) in reach.iter().enumerate() {
-        for rb in &reach[a + 1..] {
-            need = need.max(ra.saturating_add(*rb));
-        }
-    }
     if window_us < need {
         let mut missing = vec![Absent::of_merge(
             format!("sync.max_interval of at least {need} µs (it is {window_us} µs)"),
@@ -571,6 +587,9 @@ pub struct Route {
     /// keeps that read.
     pub hops: Vec<Hop>,
 }
+
+#[cfg(kani)]
+mod proofs;
 
 #[cfg(test)]
 mod tests {
@@ -775,6 +794,19 @@ mod tests {
     /// Every rule, over a grid of inputs and jitters: raising one input's
     /// jitter never gives a tighter release, an approximate sync crosses from
     /// a model to `Missing` as the jitter grows, and once `Missing` it stays.
+    #[test]
+    fn a_period_that_moves_the_reference_can_lower_the_window_bound() {
+        // Deliberate, not a defect: every reach carries the reference's
+        // jitter, and the reference must be the slowest input, so moving it
+        // re-bases them all. Both bounds are sound for their own inputs; the
+        // first is the looser one because the pair term counts Jₛ twice.
+        assert_eq!(window_bound(&[(100, 50), (99, 0), (10, 0)]), Some((0, 155)));
+        assert_eq!(
+            window_bound(&[(100, 50), (101, 0), (10, 0)]),
+            Some((1, 105))
+        );
+    }
+
     #[test]
     fn the_release_is_monotone_in_jitter_and_missing_never_goes_back() {
         let periods = [10_000_u64, 20_000, 50_000];

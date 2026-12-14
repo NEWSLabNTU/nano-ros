@@ -17,5 +17,9 @@ nros-diagnostic-codes = { path = "../nros-diagnostic-codes" }
 nros-orchestration-ir = { path = "../../core/nros-orchestration-ir" }
 serde = { version = "1", features = ["derive"] }
 
+[dev-dependencies]
+# The property tests on the merge arithmetic (RFC-0154 L-b).
+proptest = "1.5"
+
 [lints]
 workspace = true
