@@ -484,6 +484,11 @@ Options:
           
           Safe by construction: a `Handoff` performs no I/O until `exec`. It still GENERATES (stage 4 writes each image's generated files), which regenerates an application without building it.
 
+      --emit <LIST>
+          After the build, print these levels of the real-time compiler as text: a comma-separated list of `tir`, `dir`, `rir` and `report`.
+          
+          Every build that derives a schedule from contracts writes the levels as versioned JSON under the build directory; this renders them. An image built by `nros::main!` writes none, and says so.
+
   -v, --verbose
           Also print the explanation behind each configure note.
           
@@ -2173,6 +2178,14 @@ Options:
 
       --nano-ros-path <NANO_ROS_PATH>
           Package form: nano-ros checkout (auto-detected if omitted)
+
+      --emit <LIST>
+          Print these levels of the real-time compiler, as the last build wrote them under `--build-dir`, as text: a comma-separated list of `tir`, `dir`, `rir` and `report`. Builds nothing and checks nothing else
+
+      --build-dir <DIR>
+          With `--emit`: the build directory the levels are read from
+          
+          [default: build]
 
       --board <BOARD>
           Check, without building, whether the image whose `board` is this board can build for it: its framework, its RMW's needs, its links and network, its toolchain and the board's vendor SDK. Every reason is printed at once. The image is chosen as `nros build --board` chooses it

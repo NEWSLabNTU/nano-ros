@@ -830,12 +830,8 @@ fn derive_entry_sched_tasks(
     );
     // RFC-0151 D7 -- the levels are written before any stop below, so a
     // build that stops on a finding still leaves the levels to read.
-    if let Some(to) = &rt.emit {
-        compiled
-            .write_emitted(to)
-            .map_err(|e| eyre::eyre!("codegen entry: writing {}: {e}", to.dir.display()))?;
-        rt.emitted.set(true);
-    }
+    rt.write(&compiled)
+        .map_err(|e| eyre::eyre!("codegen entry: {e}"))?;
     let report = compiled.report("codegen entry");
     let derived = compiled.schedule;
     // A safety image whose schedule cannot back its guarantee stops here,
@@ -1044,16 +1040,50 @@ pub fn derived_stack_table(
 
 /// What the build asks of the real-time compiler on this road: its options
 /// (the `[lints]` table, whether to validate each level in a release build)
-/// and the levels to write, when any.
+/// and where its levels go.
 #[derive(Clone, Debug, Default)]
 pub struct RtRequest {
     /// How to compile.
     pub options: nros_rt_driver::Options,
-    /// Where to write the levels the build asked for (`--emit`).
-    pub emit: Option<nros_rt_driver::EmitTo>,
-    /// Set once the levels were written, so a road can say when `--emit`
-    /// wrote nothing because the compiler never ran.
-    pub emitted: std::cell::Cell<bool>,
+    /// Where every compilation writes its levels. `None` writes none: a
+    /// caller with no build directory to put them in (a test).
+    pub levels: Option<nros_rt_driver::LevelsTo>,
+    /// Set once the levels were written.
+    pub written: std::cell::Cell<bool>,
+}
+
+impl RtRequest {
+    /// Write a compilation's levels, when this road has somewhere to put
+    /// them. Called before any stop, so a build a finding stops still leaves
+    /// its levels to read.
+    // RFC-0151 D7.
+    pub fn write(&self, compiled: &nros_rt_driver::Compilation) -> std::io::Result<()> {
+        if let Some(to) = &self.levels {
+            compiled.write_levels(to).map_err(|e| {
+                std::io::Error::new(e.kind(), format!("writing {}: {e}", to.dir.display()))
+            })?;
+            self.written.set(true);
+        }
+        Ok(())
+    }
+
+    /// After a road ran: remove the levels an earlier run wrote when this
+    /// one compiled no schedule, so they never describe a schedule the image
+    /// no longer has.
+    pub fn clear_unwritten(&self) -> std::io::Result<()> {
+        match &self.levels {
+            Some(to) if !self.written.get() => to.clear().map_err(|e| {
+                std::io::Error::new(
+                    e.kind(),
+                    format!(
+                        "removing stale real-time levels in {}: {e}",
+                        to.dir.display()
+                    ),
+                )
+            }),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// [`resolve_plan_sched_in`], returning what the derivation did (if anything)

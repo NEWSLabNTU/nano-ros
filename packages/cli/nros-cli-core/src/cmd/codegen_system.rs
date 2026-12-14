@@ -167,16 +167,14 @@ pub struct Args {
     #[arg(long, value_name = "PATH")]
     pub dotconfig: Option<PathBuf>,
 
-    /// Write these levels of the real-time compiler, each as text and as
-    /// versioned JSON: a comma-separated list of `tir`, `dir`, `rir` and
-    /// `report`. They are written even when a finding stops the bake.
+    /// Where the real-time compiler writes its levels: each level, and the
+    /// report, as versioned JSON, on every bake that compiles a schedule
+    /// (even one a finding stops). Defaults to `nros/rt/` in the output
+    /// directory. `nros build --emit` and `nros check --emit` render them as
+    /// text.
     // RFC-0151 D7.
-    #[arg(long, value_name = "LIST")]
-    pub emit: Option<String>,
-
-    /// Where `--emit` writes. Defaults to `nros/rt/` in the output directory.
-    #[arg(long, value_name = "DIR", requires = "emit")]
-    pub emit_dir: Option<PathBuf>,
+    #[arg(long, value_name = "DIR")]
+    pub levels_dir: Option<PathBuf>,
 
     /// Check each level of the real-time compiler for consistency in a
     /// release build too. A debug build always checks.
@@ -445,19 +443,14 @@ pub fn run(args: Args) -> Result<()> {
             validate_levels: args.validate_levels,
             ..Default::default()
         },
-        emit: match &args.emit {
-            Some(list) => Some(nros_rt_driver::EmitTo {
-                dir: args
-                    .emit_dir
-                    .clone()
-                    .unwrap_or_else(|| out_dir.join("nros").join("rt")),
-                image: target.clone().unwrap_or_else(|| bringup.name.clone()),
-                what: nros_rt_driver::Emit::parse_list(list)
-                    .map_err(|e| eyre::eyre!("--emit: {e}"))?,
-            }),
-            None => None,
-        },
-        emitted: Default::default(),
+        levels: Some(nros_rt_driver::LevelsTo {
+            dir: args
+                .levels_dir
+                .clone()
+                .unwrap_or_else(|| out_dir.join("nros").join("rt")),
+            image: target.clone().unwrap_or_else(|| bringup.name.clone()),
+        }),
+        written: Default::default(),
     };
 
     let component_kinds = classify_components(&cfg, &bringup.system.components);
@@ -967,12 +960,8 @@ pub fn run(args: Args) -> Result<()> {
         model_transports,
     )?;
 
-    if rt.emit.is_some() && !rt.emitted.get() {
-        eprintln!(
-            "codegen-system: --emit wrote nothing: this bake derives no schedule from \
-             contracts, so the real-time compiler did not run"
-        );
-    }
+    rt.clear_unwritten()
+        .map_err(|e| eyre::eyre!("codegen-system: {e}"))?;
 
     if let Some(mode) = args.ahead_of_vendor {
         emit_ahead_of_vendor(&out_dir, bringup, mode)?;
@@ -2270,8 +2259,7 @@ execution:
             exec: None,
             rmw: None,
             dotconfig: None,
-            emit: None,
-            emit_dir: None,
+            levels_dir: None,
             validate_levels: false,
             model: None,
             for_entry: None,
@@ -2317,8 +2305,7 @@ execution:
             exec: None,
             rmw: None,
             dotconfig: None,
-            emit: None,
-            emit_dir: None,
+            levels_dir: None,
             validate_levels: false,
             model: None,
             for_entry: None,
@@ -2461,8 +2448,7 @@ execution:
                 exec: None,
                 rmw: Some("zenoh".into()),
                 dotconfig: None,
-                emit: None,
-                emit_dir: None,
+                levels_dir: None,
                 validate_levels: false,
                 model: None,
             })
@@ -2654,8 +2640,7 @@ execution:
                 exec: None,
                 rmw: Some("zenoh".into()),
                 dotconfig: None,
-                emit: None,
-                emit_dir: None,
+                levels_dir: None,
                 validate_levels: false,
                 model: None,
             })
@@ -2816,8 +2801,7 @@ contracts:
             exec: None,
             rmw: None,
             dotconfig: None,
-            emit: None,
-            emit_dir: None,
+            levels_dir: None,
             validate_levels: false,
             model: None,
             for_entry: None,
@@ -3187,8 +3171,7 @@ structure:
             exec: None,
             rmw: None,
             dotconfig: None,
-            emit: None,
-            emit_dir: None,
+            levels_dir: None,
             validate_levels: false,
             model: None,
             for_entry: None,
@@ -3254,8 +3237,7 @@ structure:
             exec: None,
             rmw: None,
             dotconfig: None,
-            emit: None,
-            emit_dir: None,
+            levels_dir: None,
             validate_levels: false,
             model: None,
             for_entry: None,
@@ -3295,8 +3277,7 @@ structure:
             exec: None,
             rmw: None,
             dotconfig: None,
-            emit: None,
-            emit_dir: None,
+            levels_dir: None,
             validate_levels: false,
             model: None,
             for_entry: None,
@@ -3341,8 +3322,7 @@ structure:
             exec: None,
             rmw: None,
             dotconfig: None,
-            emit: None,
-            emit_dir: None,
+            levels_dir: None,
             validate_levels: false,
             model: None,
             for_entry: None,
@@ -3430,8 +3410,7 @@ structure:
             exec: None,
             rmw: None,
             dotconfig: None,
-            emit: None,
-            emit_dir: None,
+            levels_dir: None,
             validate_levels: false,
             model: None,
             for_entry: None,
@@ -3535,8 +3514,7 @@ path = "src/lib.rs"
             exec: None,
             rmw: None,
             dotconfig: None,
-            emit: None,
-            emit_dir: None,
+            levels_dir: None,
             validate_levels: false,
             model: None,
             for_entry: None,
@@ -3614,8 +3592,7 @@ path = "src/lib.rs"
             exec: None,
             rmw: None,
             dotconfig: None,
-            emit: None,
-            emit_dir: None,
+            levels_dir: None,
             validate_levels: false,
             model: None,
             for_entry: None,
@@ -3651,8 +3628,7 @@ path = "src/lib.rs"
             exec: None,
             rmw: None,
             dotconfig: None,
-            emit: None,
-            emit_dir: None,
+            levels_dir: None,
             validate_levels: false,
             model: None,
             for_entry: None,

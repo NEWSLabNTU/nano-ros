@@ -727,6 +727,7 @@ fn build_args(project: &Path, image: &str) -> nros_cli_core::cmd::build::Args {
         zephyr_workspace: None,
         board: None,
         all: false,
+        emit: None,
         dry_run: true,
         verbose: false,
         explain_sizing: false,

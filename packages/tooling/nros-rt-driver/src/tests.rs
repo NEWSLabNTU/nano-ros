@@ -446,27 +446,61 @@ fn an_unknown_or_empty_emission_is_refused_naming_the_choices() {
 }
 
 #[test]
-fn each_emission_is_a_text_file_and_a_versioned_json_file() {
-    let files = every_level().emit_files("img", &Emit::ALL);
+fn every_compilation_writes_each_level_as_a_versioned_json_file() {
+    let files = every_level().level_files("img");
     let names: Vec<&str> = files.iter().map(|f| f.file_name.as_str()).collect();
     assert_eq!(
         names,
         [
-            "img.tir.txt",
             "img.tir.json",
-            "img.dir.txt",
             "img.dir.json",
-            "img.rir.txt",
             "img.rir.json",
-            "img.report.txt",
-            "img.report.json",
+            "img.report.json"
         ]
     );
-    for f in files.iter().filter(|f| f.file_name.ends_with(".json")) {
+    for f in &files {
         let v: serde_json::Value = serde_json::from_str(&f.contents).expect("valid JSON");
         assert_eq!(v["version"], SCHEMA_VERSION, "{}", f.file_name);
         assert!(v["schema"].as_str().unwrap().starts_with("nros-rt-"));
     }
+}
+
+#[test]
+fn a_level_file_name_reads_back_as_its_image_and_level() {
+    for e in Emit::ALL {
+        assert_eq!(Emit::parse_file_name(&e.file_name("a.b")), Some(("a.b", e)));
+    }
+    for other in [
+        "img.mir.json",
+        "img.tir.txt",
+        ".tir.json",
+        "tir.json",
+        "plan.json",
+    ] {
+        assert_eq!(Emit::parse_file_name(other), None, "{other}");
+    }
+}
+
+/// The text a reader renders from a written file is the compilation's own
+/// text, so `nros build --emit` shows exactly what the compiler built.
+#[test]
+fn text_rendered_from_a_written_file_is_the_compilations_own_text() {
+    let c = every_level();
+    for (e, f) in Emit::ALL.into_iter().zip(c.level_files("img")) {
+        let v: serde_json::Value = serde_json::from_str(&f.contents).unwrap();
+        assert_eq!(render_text(&v).unwrap(), c.emit_text(e), "{}", f.file_name);
+    }
+}
+
+#[test]
+fn text_is_refused_for_json_that_is_not_a_level_of_this_format() {
+    let mut v = every_level().emit_json(Emit::Tir);
+    v["version"] = serde_json::json!(SCHEMA_VERSION + 1);
+    let e = render_text(&v).unwrap_err();
+    assert!(e.contains("rebuild the image"), "{e}");
+    let e = render_text(&serde_json::json!({"schema": "nros-plan"})).unwrap_err();
+    assert!(e.contains("not a level"), "{e}");
+    assert!(render_text(&serde_json::json!({"a": 1})).is_err());
 }
 
 #[test]
@@ -507,34 +541,33 @@ fn the_report_records_every_finding_at_its_level_even_an_allowed_one() {
 /// shows only what changed.
 #[test]
 fn two_compilations_of_one_image_emit_the_same_bytes() {
-    let a = every_level().emit_files("img", &Emit::ALL);
-    let b = every_level().emit_files("img", &Emit::ALL);
+    let a = every_level().level_files("img");
+    let b = every_level().level_files("img");
     assert_eq!(a, b);
 }
 
 /// A road writes each file once and leaves an unchanged one alone, so a
 /// rebuild that changes nothing moves no timestamp.
 #[test]
-fn writing_the_emissions_twice_leaves_unchanged_files_untouched() {
+fn writing_the_levels_twice_leaves_unchanged_files_untouched() {
     let dir = std::env::temp_dir().join(format!("nros-rt-emit-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let to = EmitTo {
+    let to = LevelsTo {
         dir: dir.join("nros/rt"),
         image: "img".into(),
-        what: vec![Emit::Tir, Emit::Report],
     };
     let c = every_level();
-    let paths = c.write_emitted(&to).expect("write");
+    let paths = c.write_levels(&to).expect("write");
     assert_eq!(paths.len(), 4);
     let stamp = |p: &std::path::Path| std::fs::metadata(p).unwrap().modified().unwrap();
     let before: Vec<_> = paths.iter().map(|p| stamp(p)).collect();
     std::thread::sleep(std::time::Duration::from_millis(20));
-    c.write_emitted(&to).expect("write again");
+    c.write_levels(&to).expect("write again");
     let after: Vec<_> = paths.iter().map(|p| stamp(p)).collect();
     assert_eq!(before, after);
     assert_eq!(
         std::fs::read_to_string(&paths[0]).unwrap(),
-        c.emit_text(Emit::Tir)
+        c.level_files("img")[0].contents
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

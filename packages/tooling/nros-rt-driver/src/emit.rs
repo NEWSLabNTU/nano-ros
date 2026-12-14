@@ -1,15 +1,23 @@
 //! Writing the levels a compilation built, for a reviewer to read.
 //!
-//! Each level, and the report, is written twice from one value: as text for a
-//! reviewer to diff, and as JSON with a versioned schema for a tool to read.
-//! Both are deterministic: every level holds its collections in a stable
-//! order, so two compilations of one image write the same bytes.
+//! Every compilation writes each level, and the report, as JSON with a
+//! versioned schema: `<image>.<tir|dir|rir|report>.json`. Writing them always,
+//! rather than when asked, means the files are a product of the build like
+//! any other, current whenever the image is, so no request has to reach the
+//! compiler and no rebuild has to be forced to answer one.
+//!
+//! The text a reviewer reads is rendered from those files
+//! ([`render_text`]), by whoever reads them; `nros build --emit` and
+//! `nros check --emit` do. Both forms are deterministic: every level holds its
+//! collections in a stable order, so two compilations of one image write the
+//! same bytes and render the same text.
 //!
 //! The text is stable within a release and is not an interchange format;
 //! nothing should parse it. The JSON carries [`SCHEMA_VERSION`], which moves
 //! whenever a field is renamed or removed.
 
-// RFC-0151 D7 (emission) and R8 (text beside versioned JSON); M2-2 of #6327.
+// RFC-0151 D7 (emission) and R8 (text beside versioned JSON); M2-2 and M2-2b
+// of #6327. M2-2b: JSON always, text rendered by the CLI.
 
 use crate::Compilation;
 use serde_json::{Map, Value, json};
@@ -53,7 +61,7 @@ impl Emit {
     pub fn parse_list(list: &str) -> Result<Vec<Emit>, String> {
         let mut out = Vec::new();
         for name in list.split(',').map(str::trim) {
-            let Some(e) = Emit::ALL.into_iter().find(|e| e.name() == name) else {
+            let Some(e) = Emit::from_name(name) else {
                 return Err(format!(
                     "`{name}` is not something the real-time compiler can emit; use a \
                      comma-separated list of {}",
@@ -67,36 +75,70 @@ impl Emit {
         out.sort();
         Ok(out)
     }
+
+    fn from_name(name: &str) -> Option<Emit> {
+        Emit::ALL.into_iter().find(|e| e.name() == name)
+    }
+
+    /// The file a compilation writes this emission of `image` to.
+    #[must_use]
+    pub fn file_name(self, image: &str) -> String {
+        format!("{image}.{}.json", self.name())
+    }
+
+    /// The image and emission a file name written by [`Emit::file_name`]
+    /// names, or `None` for any other file.
+    #[must_use]
+    pub fn parse_file_name(file_name: &str) -> Option<(&str, Emit)> {
+        let stem = file_name.strip_suffix(".json")?;
+        let (image, what) = stem.rsplit_once('.')?;
+        (!image.is_empty())
+            .then_some(())
+            .and(Emit::from_name(what).map(|e| (image, e)))
+    }
 }
 
 /// One file to write.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Emitted {
-    /// Its file name, `<image>.<emission>.<txt|json>`.
+    /// Its file name, [`Emit::file_name`].
     pub file_name: String,
     /// Its whole contents.
     pub contents: String,
 }
 
-/// Where a road writes the emissions a build asked for.
+/// Where a road writes a compilation's levels.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EmitTo {
+pub struct LevelsTo {
     /// The directory, created when missing.
     pub dir: std::path::PathBuf,
     /// The image the files are named after.
     pub image: String,
-    /// What to write, as [`Emit::parse_list`] returns it.
-    pub what: Vec<Emit>,
+}
+
+impl LevelsTo {
+    /// Remove any level of this image a previous compilation wrote. A road
+    /// whose compiler did not run this time calls it, so the directory never
+    /// holds levels of a schedule the image no longer has.
+    pub fn clear(&self) -> std::io::Result<()> {
+        for e in Emit::ALL {
+            match std::fs::remove_file(self.dir.join(e.file_name(&self.image))) {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Compilation {
-    /// Write each file of [`Self::emit_files`] into `to.dir`, leaving a file
-    /// whose contents are unchanged untouched, so an unchanged level keeps
-    /// its timestamp. Returns the paths, in write order.
-    pub fn write_emitted(&self, to: &EmitTo) -> std::io::Result<Vec<std::path::PathBuf>> {
+    /// Write every file of [`Self::level_files`] into `to.dir`, leaving a
+    /// file whose contents are unchanged untouched, so an unchanged level
+    /// keeps its timestamp. Returns the paths, in lowering order.
+    pub fn write_levels(&self, to: &LevelsTo) -> std::io::Result<Vec<std::path::PathBuf>> {
         std::fs::create_dir_all(&to.dir)?;
         let mut paths = Vec::new();
-        for f in self.emit_files(&to.image, &to.what) {
+        for f in self.level_files(&to.image) {
             let path = to.dir.join(&f.file_name);
             if std::fs::read(&path).ok().as_deref() != Some(f.contents.as_bytes()) {
                 std::fs::write(&path, &f.contents)?;
@@ -125,42 +167,29 @@ impl Compilation {
         }))
     }
 
-    /// The text of `what`: the same value as [`Self::emit_json`], laid out
-    /// one fact per line for a reviewer to read and diff.
+    /// The text of `what`: [`render_text`] of [`Self::emit_json`], so it is
+    /// the same text a reader renders from the written file.
     #[must_use]
     pub fn emit_text(&self, what: Emit) -> String {
-        let mut out = format!(
-            "# nano-ros real-time compiler: the {} ({}), format {SCHEMA_VERSION}\n",
-            what.title(),
-            what.name()
-        );
-        out.push_str(&format!("safety: {}\n", self.safety));
-        let value = self.emit_json(what);
-        match &value[what.name()] {
-            Value::Null => out.push_str("not built: the level above it stopped with an error\n"),
-            body => write_text(&mut out, body, 0),
-        }
-        out
+        render_text(&self.emit_json(what)).expect("this compiler's own JSON always renders")
     }
 
-    /// Both files of each emission in `what`, named after `image`.
+    /// The JSON file of every emission, named after `image`, in lowering
+    /// order.
     #[must_use]
-    pub fn emit_files(&self, image: &str, what: &[Emit]) -> Vec<Emitted> {
-        let mut out = Vec::new();
-        for &e in what {
-            out.push(Emitted {
-                file_name: format!("{image}.{}.txt", e.name()),
-                contents: self.emit_text(e),
-            });
-            let mut json = serde_json::to_string_pretty(&self.emit_json(e))
-                .expect("a JSON value always serialises");
-            json.push('\n');
-            out.push(Emitted {
-                file_name: format!("{image}.{}.json", e.name()),
-                contents: json,
-            });
-        }
-        out
+    pub fn level_files(&self, image: &str) -> Vec<Emitted> {
+        Emit::ALL
+            .into_iter()
+            .map(|e| {
+                let mut json = serde_json::to_string_pretty(&self.emit_json(e))
+                    .expect("a JSON value always serialises");
+                json.push('\n');
+                Emitted {
+                    file_name: e.file_name(image),
+                    contents: json,
+                }
+            })
+            .collect()
     }
 
     fn report_value(&self) -> Value {
@@ -184,6 +213,41 @@ impl Compilation {
             "findings": findings,
         })
     }
+}
+
+/// The text of one written level: its JSON, as [`Compilation::emit_json`]
+/// returns it and a compilation writes it, laid out one fact per line for a
+/// reviewer to read and diff. Refused, saying why, for JSON that is not a
+/// level or that a different [`SCHEMA_VERSION`] wrote.
+pub fn render_text(value: &Value) -> Result<String, String> {
+    let schema = value["schema"]
+        .as_str()
+        .ok_or("it has no `schema`, so it is not a level the real-time compiler wrote")?;
+    let what = schema
+        .strip_prefix("nros-rt-")
+        .and_then(Emit::from_name)
+        .ok_or_else(|| format!("`{schema}` is not a level the real-time compiler writes"))?;
+    match value["version"].as_u64() {
+        Some(v) if v == u64::from(SCHEMA_VERSION) => {}
+        Some(v) => {
+            return Err(format!(
+                "it is format {v}, and this nros reads format {SCHEMA_VERSION}; rebuild the \
+                 image with this nros to rewrite it"
+            ));
+        }
+        None => return Err("it has no `version`".into()),
+    }
+    let mut out = format!(
+        "# nano-ros real-time compiler: the {} ({}), format {SCHEMA_VERSION}\n",
+        what.title(),
+        what.name()
+    );
+    out.push_str(&format!("safety: {}\n", scalar(&value["safety"])));
+    match &value[what.name()] {
+        Value::Null => out.push_str("not built: the level above it stopped with an error\n"),
+        body => write_text(&mut out, &sorted(body.clone()), 0),
+    }
+    Ok(out)
 }
 
 impl Emit {

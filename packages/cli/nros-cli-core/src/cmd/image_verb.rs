@@ -661,6 +661,7 @@ fn query_args(root: &Path, qualified: &str) -> crate::cmd::build::Args {
         zephyr_workspace: None,
         board: None,
         all: false,
+        emit: None,
         dry_run: true,
         verbose: false,
         explain_sizing: false,
