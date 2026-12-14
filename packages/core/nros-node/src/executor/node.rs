@@ -721,8 +721,14 @@ impl<'a> NodeHandle<'a> {
         type_name: &str,
         type_hash: &str,
     ) -> Result<crate::executor::handles::RawSubscription, NodeError> {
-        self.create_subscription_raw_sized::<{ crate::config::DEFAULT_RX_BUF_SIZE }>(
-            topic_name, type_name, type_hash,
+        // GitHub #6639 -- the DEFAULT buffer is not a statement about the
+        // samples, so it is not handed to the backend as one. An image whose
+        // zenoh payload classes are derived from its declared types (12 bytes
+        // for an Int32 bridge, no large class) refused a 1024-byte hint, and
+        // the declarative bridge died at start. No hint lets the backend use
+        // the class the image derived, as the raw callback path does.
+        self.create_subscription_raw_hinted::<{ crate::config::DEFAULT_RX_BUF_SIZE }>(
+            topic_name, type_name, type_hash, None,
         )
     }
 
@@ -732,6 +738,24 @@ impl<'a> NodeHandle<'a> {
         topic_name: &str,
         type_name: &str,
         type_hash: &str,
+    ) -> Result<crate::executor::handles::RawSubscription<RX_BUF>, NodeError> {
+        // The caller STATED `RX_BUF`, so it is the backend's hint (#6456).
+        self.create_subscription_raw_hinted::<RX_BUF>(
+            topic_name,
+            type_name,
+            type_hash,
+            Some(RX_BUF),
+        )
+    }
+
+    /// The raw subscription, with the receive size the caller stated for the
+    /// backend's payload class, or `None` for no opinion (GitHub #6639).
+    fn create_subscription_raw_hinted<const RX_BUF: usize>(
+        &mut self,
+        topic_name: &str,
+        type_name: &str,
+        type_hash: &str,
+        backend_hint: Option<usize>,
     ) -> Result<crate::executor::handles::RawSubscription<RX_BUF>, NodeError> {
         // Phase 211.H — apply plan qos_overrides (subscription side) before
         // validate, mirroring `create_publisher_raw_with_qos`. The raw entity
@@ -769,7 +793,10 @@ impl<'a> NodeHandle<'a> {
         // sample of that size; without it the backend picks its small class
         // and drops every larger sample (#6456). As the executor's
         // registration does in `spin.rs`.
-        let topic = topic.with_rx_buffer_hint(RX_BUF);
+        let topic = match backend_hint {
+            Some(hint) if hint != 0 => topic.with_rx_buffer_hint(hint),
+            _ => topic,
+        };
         // The declared endpoint inventory, before anything exists.
         let claim = crate::declared_inventory::admit(
             crate::declared_inventory::InventoryKind::Subscription,
@@ -4545,12 +4572,18 @@ mod builder_tests {
         let _raw = node
             .create_polling_subscription_raw_sized::<8192>("raw", "test/msg/TestMsg", "test_hash")
             .expect("raw subscription");
+        // GitHub #6639 -- the unsized raw form states nothing: its default
+        // buffer is not a claim about the samples.
+        let _unsized = node
+            .create_polling_subscription_raw("unsized", "test/msg/TestMsg", "test_hash")
+            .expect("unsized raw subscription");
         let hints = exec.session().rx_hints.borrow().clone();
         assert_eq!(
             hints,
             [
                 (std::string::String::from("typed"), 4352),
-                (std::string::String::from("raw"), 8192)
+                (std::string::String::from("raw"), 8192),
+                (std::string::String::from("unsized"), 0)
             ]
         );
     }
