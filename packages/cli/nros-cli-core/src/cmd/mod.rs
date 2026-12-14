@@ -21,6 +21,7 @@ pub mod bringup;
 pub mod build;
 pub mod build_next;
 pub mod build_size;
+pub mod can_gateway;
 pub mod check;
 pub mod check_workspace;
 pub mod code_verb;
