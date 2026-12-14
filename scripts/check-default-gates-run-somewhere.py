@@ -169,6 +169,9 @@ EXEMPT_NO_PLACEMENT: "dict[str, tuple]" = {
                          "just/nuttx.just", "just check nuttx-libc-graph"),
     "cli-clippy": ("caller", "part of a lane gate's body",
                    "just/check/lanes.just", "just check cli-clippy"),
+    # GitHub #6682 -- the CLI checked for an arm64 host, inside `test-targets`.
+    "cli-aarch64": ("caller", "part of a lane gate's body",
+                    "just/check/lanes.just", "just check cli-aarch64"),
     "board-runner-resolves": ("caller", "its test is in `cli-tests`' `--workspace` run",
                               "just/check/lanes.just",
                               "gate-nextest.sh cli-tests-cli --manifest-path packages/cli/Cargo.toml --workspace"),

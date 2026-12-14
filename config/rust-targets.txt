@@ -123,3 +123,7 @@ thumbv6m-none-eabi              rustup
 # issue 2852 -- the musl Linux cross board (`linux-aarch64-musl`): a hosted
 # image for an aarch64 SoC's musl userland, linked statically by rust-lld.
 aarch64-unknown-linux-musl      rustup
+# GitHub #6682 -- the CLI on an arm64 Linux (glibc) host: `just check
+# cli-aarch64` checks `packages/cli` for it from x86, so an ABI-dependent type
+# (`c_char` is `u8` there) cannot merge broken for the aarch64 gate hosts.
+aarch64-unknown-linux-gnu       rustup

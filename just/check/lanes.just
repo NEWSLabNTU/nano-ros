@@ -1413,6 +1413,36 @@ cli-clippy:
         --locked -- -D warnings
     echo "CLI clippy passed!"
 
+# guideline: none -- a compile check of one workspace for one more target; no guideline names cross-host ABI checks
+# GitHub #6682 -- the CLI on an arm64 Linux host. Every other gate compiles the
+# CLI for x86_64 only, so a type that follows the host's C ABI could merge
+# broken for arm64: `c_char` is `i8` on x86_64 Linux and `u8` on aarch64, and
+# a `cast_signed()` into `ifreq::ifr_name` took `just setup-cli`, and with it
+# every gate, down on the aarch64 gate host. A `cargo check` for
+# `aarch64-unknown-linux-gnu` sees it from an x86 host: the target's rust-std
+# is in the pinned toolchain, and clang stands in as its C compiler for the
+# few `cc` build scripts (psm, stacker). The gnu target, not musl: an arm64
+# host here runs glibc, and musl's `ioctl` takes a `c_int` request where
+# glibc's takes a `c_ulong`, which would fail code that is right for the
+# hosts the CLI runs on. `colcon-nano-ros` is out: it links a Python, and
+# pyo3 cannot configure a cross build without the target's interpreter.
+# Measured on host 118: 28 s cold (rust-std download included), 13 s warm.
+[private]
+[metadata("tier", "exempt", "called by `check-test-targets`'s body, not run standalone")]
+cli-aarch64:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    CC_aarch64_unknown_linux_gnu=clang \
+    CFLAGS_aarch64_unknown_linux_gnu=--target=aarch64-linux-gnu \
+    cargo check --quiet --manifest-path packages/cli/Cargo.toml --workspace \
+        --target aarch64-unknown-linux-gnu \
+        --exclude colcon-nano-ros \
+        --exclude ros-launch-manifest-model \
+        --exclude ros-launch-manifest-sched \
+        --exclude ros-launch-manifest-types \
+        --locked
+    echo "CLI checks for aarch64-unknown-linux-gnu."
+
 # Issue 0363 — a stale in-tree `nros` used to surface at `check-dep-chain`,
 # minutes in, as nine failed cells whose printed cause was a cargo resolution
 # error. Same predicate (it CALLS `nros_cli_bin`), better position. Buildless.
@@ -5712,6 +5742,8 @@ test-targets:
     # The CLI is its own workspace (own manifest + lock) and its exclusions have
     # a single home in `check-cli-clippy` — call it rather than restate them.
     just check cli-clippy
+    # GitHub #6682 -- and for an arm64 host, whose C ABI differs.
+    just check cli-aarch64
     echo "clippy + test targets clean (root + cli)."
 
 # Clippy every feature of the API and core crates, one feature at a time over
