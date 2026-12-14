@@ -13,8 +13,6 @@
 # contract does not describe, and the contract is what every other size consumer
 # reads.
 
-version: 1
-
 nodes:
   talker:
     pub:

@@ -4,8 +4,6 @@
 # lower `background`), so their rates derive nothing; `load_boot` is the boot
 # level.
 
-version: 1
-
 nodes:
   load_capped:
     params:

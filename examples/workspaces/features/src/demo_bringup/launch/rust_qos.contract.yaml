@@ -21,8 +21,6 @@
 # `nodes:` keys are LOCAL endpoint names, resolved under each node's root
 # namespace to the absolute topics below.
 
-version: 1
-
 nodes:
   reliable_talker:
     # `ReliableTalker::on_tick` publishes one Int32 per tick at 1 Hz.

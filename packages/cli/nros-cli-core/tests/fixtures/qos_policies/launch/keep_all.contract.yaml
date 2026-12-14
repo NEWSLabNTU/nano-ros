@@ -12,8 +12,6 @@
 # one row: a table missing the keep_all endpoint would read as "nobody declared
 # it" and the remaining rows would size the arena from a subset of the image.
 
-version: 1
-
 nodes:
   talker:
     pub:

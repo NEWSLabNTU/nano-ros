@@ -2,7 +2,6 @@
 # for rust_params_xrce.launch.xml: 25 integers with 35-byte names (issue
 # 1352's measured case) plus the talker's own period. `nros configure` renders it as
 # the sizing descriptor's `[params] service_shape`, which the XRCE build reads.
-version: 1
 
 nodes:
   param_talker:

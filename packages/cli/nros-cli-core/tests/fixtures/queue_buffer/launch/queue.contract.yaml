@@ -25,8 +25,6 @@
 # the timer's OUTPUT makes -- the same convention
 # `nros_orchestration_ir::mapper_input::pub_rate_hz` already uses.
 
-version: 1
-
 nodes:
   talker:
     pub:

@@ -4,8 +4,6 @@
 # system.toml binds both components to the authored `flat` sched task, and an
 # authored sched task wins (RFC-0108 D4 rule 6), so both run on one level.
 
-version: 1
-
 nodes:
   attitude_flat:
     # No parameters: stated, so the store is sized from every node.

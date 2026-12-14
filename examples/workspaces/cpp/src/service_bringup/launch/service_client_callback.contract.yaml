@@ -2,8 +2,6 @@
 # W6, the callback variant of service_client.contract.yaml). The server is the
 # separate add_server image, hence `external: server` (see that file).
 
-version: 1
-
 nodes:
   add_callback_client:
     # The resend timer; the reply arrives through the client's response

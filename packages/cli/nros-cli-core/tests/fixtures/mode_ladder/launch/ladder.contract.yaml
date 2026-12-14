@@ -18,8 +18,6 @@
 # one detector nano-ros's image and play_launch's checker both count as the
 # subscriber's age limit, so the two realizers' rows have the same terms.
 
-version: 1
-
 capabilities:
   hpc_alive: [/hpc/heartbeat]
   lanes: [/camera/lanes]

@@ -27,8 +27,6 @@
 # `nros configure` carries this beside the launch file it synthesises from
 # `system.toml`, where the resolver's provider-sidecar channel finds it.
 
-version: 1
-
 nodes:
   listener:
     sub:

@@ -9,8 +9,6 @@
 # `nodes:` keys are LOCAL endpoint names. An absolute path here would be
 # concatenated onto the node FQN and match no topic.
 
-version: 1
-
 nodes:
   talker:
     # `Talker::on_tick` publishes one std_msgs/String per tick (the tutorial

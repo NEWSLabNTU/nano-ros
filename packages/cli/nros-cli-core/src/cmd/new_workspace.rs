@@ -586,7 +586,7 @@ fn bringup_contract(node: &NodePackage<'_>) -> String {
          # node creates: when you add a timer, a publisher, a subscription or a\n\
          # parameter in the code, state it here too.\n\
          # `nros build --explain-sizing` lists anything still left to a default.\n\
-         \nversion: 1\n\nnodes:\n\
+         \nnodes:\n\
          {rows}\
          \n{section}:\n\
          \x20 {name}:\n\

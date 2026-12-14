@@ -19,8 +19,6 @@
 # No endpoint here says `keep_all` -- that one REFUSES the depth table, and its
 # fixture is `qos_keep_all` beside this one.
 
-version: 1
-
 nodes:
   talker:
     pub:

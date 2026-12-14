@@ -5,8 +5,6 @@
 # handler, and the entry must bake it. (A unitless policy on purpose: the
 # duration policies are issue 1855.)
 
-version: 1
-
 nodes:
   talker:
     pub:

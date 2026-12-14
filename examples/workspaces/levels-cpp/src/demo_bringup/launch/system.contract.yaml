@@ -6,8 +6,6 @@
 # level 1, 5 Hz level 2. The code's timer periods (20, 50 and 200 ms) state the
 # same loops.
 
-version: 1
-
 nodes:
   urgent:
     params:

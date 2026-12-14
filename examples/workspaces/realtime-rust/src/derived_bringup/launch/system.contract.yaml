@@ -11,8 +11,6 @@
 # 1372); here it happens to equal the timer. derived-sched-tasks-cpp's contract makes
 # the two differ, and its bake test is what proves the trigger is the one read.
 
-version: 1
-
 nodes:
   control_node:
     paths:

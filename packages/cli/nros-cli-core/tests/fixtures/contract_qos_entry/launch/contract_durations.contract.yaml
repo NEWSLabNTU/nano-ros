@@ -5,8 +5,6 @@
 # milliseconds. Before the issue the lease baked as 500,000,000 ms and the
 # deadline overflowed the u32 and was refused.
 
-version: 1
-
 nodes:
   talker:
     pub:

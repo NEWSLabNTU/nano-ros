@@ -4,8 +4,6 @@
 # parameter in the code, state it here too.
 # `nros build --explain-sizing` lists anything still left to a default.
 
-version: 1
-
 nodes:
   talker_node:
     params: {}

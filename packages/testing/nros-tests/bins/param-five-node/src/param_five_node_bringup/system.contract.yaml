@@ -1,7 +1,6 @@
 # Issue 2812 -- the five nodes' declarations, so the parameter store is
 # carved from the executor backing as on the one-node sibling, and what is left
 # on the byte pool is the parameter SERVICES' cost: six servers per node.
-version: 1
 
 nodes:
   param_a:

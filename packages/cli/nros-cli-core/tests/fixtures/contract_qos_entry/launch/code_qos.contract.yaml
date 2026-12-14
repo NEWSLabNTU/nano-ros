@@ -3,8 +3,6 @@
 # no table. `contract_liveliness.contract.yaml` differs from this file ONLY in
 # the subscriber's liveliness line.
 
-version: 1
-
 nodes:
   talker:
     pub:

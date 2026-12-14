@@ -18,7 +18,6 @@
 # tick 6's (the take waits for tick 6, which then busy-waits 110 ms) and
 # tick 10's (the take of tick 9's sample busy-waits 250 ms, so tick 10 is
 # late and short).
-version: 1
 
 nodes:
   handler:

@@ -2,8 +2,6 @@
 # W6, the callback variant of action_client.contract.yaml). The server is the
 # separate fib_server image.
 
-version: 1
-
 nodes:
   fib_callback_client:
     # The 100 ms poll timer: it drains the client's replies into the
