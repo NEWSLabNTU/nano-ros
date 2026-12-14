@@ -34,6 +34,13 @@
 #define NROS_CPP_MONITOR_ROW_STORAGE (sizeof(void *) == 8 ? 128 : 72)
 
 /**
+ * Bytes of caller storage ONE age row needs (its `SubMonitorCell` plus its
+ * `AgeMonitorSpec`), the same kind of bound: 72 on a 64-bit host, 64 on a
+ * 32-bit target (the spec's `detector` flag made it 56 on the host).
+ */
+#define NROS_CPP_AGE_ROW_STORAGE (sizeof(void *) == 8 ? 72 : 64)
+
+/**
  * Bytes of caller storage ONE hazard row needs (its
  * `HazardCell` plus its `HazardSpec`), the same kind of bound: 112 on a 64-bit
  * host, 80 on a 32-bit target. `nros_cpp_install_hazards` checks the real
@@ -57,7 +64,7 @@
  */
 #define NROS_CPP_MODE_TABLE_STORAGE (sizeof(void *) == 8 ? 72 : 40)
 #define NROS_CPP_MODE_ROW_STORAGE (sizeof(void *) == 8 ? 80 : 48)
-#define NROS_CPP_MODE_AGE_STORAGE (sizeof(void *) == 8 ? 48 : 32)
+#define NROS_CPP_MODE_AGE_STORAGE (sizeof(void *) == 8 ? 56 : 32)
 
 
 /**
@@ -116,12 +123,6 @@
  * below, so the header constant cannot drift from the executor.
  */
 #define NROS_CPP_ENTRY_IDLE_BUDGET_MS 60000
-
-/**
- * Bytes of caller storage ONE age row needs (`SubMonitorCell` +
- * `AgeMonitorSpec`); same rule as [`NROS_CPP_MONITOR_ROW_STORAGE`].
- */
-#define NROS_CPP_AGE_ROW_STORAGE 64
 
 /**
  * A guard member that names an AGE row (`nros_cpp_hazard_member_t::kind`).
@@ -737,6 +738,13 @@ typedef struct nros_cpp_age_row_t {
    * judges it with the silence rule only where the backend cannot.
    */
   uint32_t deadline_ms;
+  /**
+   * Non-zero when the subscriber states a `fault_reaction`: only then is
+   * silence past `max_age_ms` judged. A row baked before this field
+   * existed initialises it to 0, which judges the age of what is taken
+   * and no silence.
+   */
+  uint8_t detector;
 } nros_cpp_age_row_t;
 
 /**

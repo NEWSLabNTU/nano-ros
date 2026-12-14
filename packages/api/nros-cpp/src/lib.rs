@@ -5997,6 +5997,11 @@ pub struct nros_cpp_age_row_t {
     /// The contract's `deadline`, ms (0 = none). The executor
     /// judges it with the silence rule only where the backend cannot.
     pub deadline_ms: u32,
+    /// Non-zero when the subscriber states a `fault_reaction`: only then is
+    /// silence past `max_age_ms` judged. A row baked before this field
+    /// existed initialises it to 0, which judges the age of what is taken
+    /// and no silence.
+    pub detector: u8,
 }
 
 /// Bytes of caller storage ONE publisher row needs: its `PubMonitorCell` plus
@@ -6021,8 +6026,17 @@ pub const NROS_CPP_MONITOR_ROW_STORAGE: usize = if core::mem::size_of::<usize>()
 
 /// Bytes of caller storage ONE age row needs (`SubMonitorCell` +
 /// `AgeMonitorSpec`); same rule as [`NROS_CPP_MONITOR_ROW_STORAGE`].
+///
+/// 72 on a 64-bit host, where the spec's `detector` flag (#6636) made it
+/// 56 beside a 16-byte cell; still 64 on a 32-bit target (16 + 32). Not
+/// exported by cbindgen (it cannot spell the `if`): the header states the
+/// same expression with `sizeof(void *)`, see `cbindgen.toml`.
 #[cfg(feature = "rmw-cffi")]
-pub const NROS_CPP_AGE_ROW_STORAGE: usize = 64;
+pub const NROS_CPP_AGE_ROW_STORAGE: usize = if core::mem::size_of::<usize>() == 8 {
+    72
+} else {
+    64
+};
 
 #[cfg(feature = "rmw-cffi")]
 const _: () = {
@@ -6244,6 +6258,7 @@ unsafe fn install_monitor_tables(
                         fqn,
                         max_age_ms: row.max_age_ms,
                         deadline_ms: row.deadline_ms,
+                        detector: row.detector != 0,
                         cell: &*cell,
                     },
                 );
@@ -6753,10 +6768,11 @@ pub const NROS_CPP_MODE_ROW_STORAGE: usize = if core::mem::size_of::<usize>() ==
 };
 /// Bytes of caller storage one mode's age row needs (`AgeMonitorSpec`).
 /// 32 on a 32-bit target, where the spec's `deadline_ms`
-/// made it 28 (two fat pointers, two `u32`, the cell reference).
+/// made it 28 (two fat pointers, two `u32`, the cell reference) and its
+/// `detector` flag 29; 56 on a 64-bit host since that flag (#6636).
 #[cfg(feature = "rmw-cffi")]
 pub const NROS_CPP_MODE_AGE_STORAGE: usize = if core::mem::size_of::<usize>() == 8 {
-    48
+    56
 } else {
     32
 };
@@ -11960,6 +11976,7 @@ mod mode_alias_tests {
         fqn: "/mode/handler/in",
         max_age_ms: 500,
         deadline_ms: 0,
+        detector: true,
         cell: &AGE_CELL,
     }];
     static RELAXED: [nros_cpp_mode_row_t; 2] = [

@@ -382,7 +382,10 @@ pub(crate) fn hazard_fixture_model_reacting(
                 namespace: /\n  topics:\n    /chatter:\n      type: std_msgs/msg/String\n      \
                 pub: [/talker/chatter]\n      sub: [/listener/chatter]\n\
                 contracts:\n  pub_endpoints:\n    /talker/chatter:\n      min_rate_hz: 10.0\n  \
-                sub_endpoints:\n    /listener/chatter:\n      max_age_ms: 150.0\n  \
+                sub_endpoints:\n    /listener/chatter:\n      max_age_ms: 150.0\n      \
+                on_violation:\n        on: [omission]\n        reaction: /listener/react\n  \
+                node_paths:\n    /listener/react:\n      input: [/listener/chatter]\n      \
+                output: [/talker/chatter]\n  \
                 hazards:\n    d.launch.xml/chatter_lost:\n      monitors:\n        \
                 - members: [/chatter]\n      ftti_ms: 400.0\n";
     let yaml = if reacting {
@@ -393,9 +396,8 @@ pub(crate) fn hazard_fixture_model_reacting(
              starts_at: /listener\n          output: [/chatter]\n",
         )
         .replace(
-            "\n  hazards:",
-            "\n  node_paths:\n    /listener/react:\n      input: [/listener/chatter]\n      \
-             output: [/talker/chatter]\n      safe_state:\n        emits: /talker/chatter\n  \
+            "      output: [/talker/chatter]\n  hazards:",
+            "      output: [/talker/chatter]\n      safe_state:\n        emits: /talker/chatter\n  \
              hazards:",
         )
     } else {

@@ -734,6 +734,7 @@ fn c_monitor_fixture_rows() -> (Vec<MonitorRow>, Vec<AgeRow>) {
             fqn: "/listener/chatter".into(),
             max_age_ms: 150,
             deadline_ms: 0,
+            detector: true,
         }],
     )
 }
@@ -773,8 +774,12 @@ fn typed_emit_bakes_monitor_table_before_nodes() {
     }
     for a in &ages {
         let c_row = format!(
-            "{{ .topic = \"{}\", .fqn = \"{}\", .max_age_ms = {}u, .deadline_ms = {}u }},",
-            a.topic, a.fqn, a.max_age_ms, a.deadline_ms
+            "{{ .topic = \"{}\", .fqn = \"{}\", .max_age_ms = {}u, .deadline_ms = {}u, .detector = {}u }},",
+            a.topic,
+            a.fqn,
+            a.max_age_ms,
+            a.deadline_ms,
+            u8::from(a.detector)
         );
         assert!(
             src.contains(&c_row),
@@ -902,8 +907,8 @@ fn typed_emit_bakes_the_hazard_table_after_the_monitors() {
     )
     .expect("hazard emit ok");
     assert!(
-        src.contains("{ .kind = 0u, .row = 0u },") && src.contains("{ .kind = 1u, .row = 0u },"),
-        "members: age row 0 and rate row 0; src:\n{src}"
+        src.contains("{ .kind = 0u, .row = 0u },") && !src.contains("{ .kind = 1u, .row = 0u },"),
+        "members: the reacting age row 0 alone, never a rate row (K16); src:\n{src}"
     );
     assert!(
         src.contains(
@@ -911,7 +916,7 @@ fn typed_emit_bakes_the_hazard_table_after_the_monitors() {
         ),
         "hazard row (no safe_state: no sink; no rungs: no route); src:\n{src}"
     );
-    assert!(src.contains("static uint64_t __nros_hz_storage[(1u * NROS_CPP_HAZARD_ROW_STORAGE + 1u * NROS_CPP_HAZARD_MONITOR_STORAGE + 2u * NROS_CPP_HAZARD_MEMBER_STORAGE + 0u * NROS_CPP_HAZARD_RUNG_STORAGE + 7u) / 8u];"), "{src}");
+    assert!(src.contains("static uint64_t __nros_hz_storage[(1u * NROS_CPP_HAZARD_ROW_STORAGE + 1u * NROS_CPP_HAZARD_MONITOR_STORAGE + 1u * NROS_CPP_HAZARD_MEMBER_STORAGE + 0u * NROS_CPP_HAZARD_RUNG_STORAGE + 7u) / 8u];"), "{src}");
     let monitors = src
         .find("nros_cpp_install_monitors(")
         .expect("monitor install");

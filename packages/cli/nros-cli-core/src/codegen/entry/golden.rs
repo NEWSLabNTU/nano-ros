@@ -894,6 +894,7 @@ fn golden_monitor_rows() -> (
         fqn: fqn.into(),
         max_age_ms: ms,
         deadline_ms: 0,
+        detector: true,
     };
     (
         vec![

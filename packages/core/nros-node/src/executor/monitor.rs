@@ -325,6 +325,14 @@ pub struct AgeMonitorSpec {
     /// [`admit_contract_deadline`]); otherwise the backend's own deadline
     /// event is the detector and this row carries the number unread.
     pub deadline_ms: u32,
+    /// The subscriber states a `fault_reaction`, which makes it a detector:
+    /// silence past `max_age_ms` is an omission it reports
+    /// (`silence-runtime`). A subscriber without one is judged on the age of
+    /// what it takes and on no silence, since a subscriber that takes nothing
+    /// satisfies its age bound. An armed `deadline` judges silence either way:
+    /// that is what a deadline is.
+    // rlm contract-semantics 4.3 `sub.max_age`, register K16 (#6636).
+    pub detector: bool,
     /// The endpoint's age accumulator.
     pub cell: &'static SubMonitorCell,
 }
@@ -1810,7 +1818,9 @@ pub(crate) fn credit_silence_evidence(
 /// likes; [`silence_window`] (the judging side) reads the same window here.
 fn silence_window_ms(spec: &AgeMonitorSpec) -> Option<u32> {
     let armed = spec.deadline_ms > 0 && spec.cell.deadline_slot.load(Ordering::Relaxed) != 0;
-    match (spec.max_age_ms, armed) {
+    // Only a detector's age bound is a silence window (K16).
+    let age = if spec.detector { spec.max_age_ms } else { 0 };
+    match (age, armed) {
         (0, false) => None,
         (0, true) => Some(spec.deadline_ms),
         (age, false) => Some(age),
@@ -1858,8 +1868,10 @@ pub(crate) fn check_age(
     state: &mut AgeState,
     now_us: Option<u64>,
 ) -> Option<Violation> {
-    let (window_ms, took) = silence_window(spec)?;
-    if let Some(now_us) = now_us
+    // A row with no silence window (a non-detector's age bound, K16) still
+    // judges the age of what it takes, below.
+    if let Some((window_ms, took)) = silence_window(spec)
+        && let Some(now_us) = now_us
         && check_silence(window_ms, state, took, now_us)
     {
         return Some(Violation {
@@ -2346,6 +2358,7 @@ mod hazard_tests {
         fqn: "/handler/scan",
         max_age_ms: 100,
         deadline_ms: 0,
+        detector: true,
         cell: &SUB_CELL,
     };
 
@@ -2560,6 +2573,7 @@ mod hazard_tests {
             fqn: "/handler/scan",
             max_age_ms: 100u32,
             deadline_ms: 0,
+            detector: true,
             cell: &NROS_AGE_CELL_0,
         }];
 
@@ -3298,6 +3312,7 @@ mod tests {
             fqn: "/perc/detector/scan",
             max_age_ms: 100,
             deadline_ms: 0,
+            detector: true,
             cell: &SC,
         };
         let mut st = AgeState::default();
@@ -3323,6 +3338,39 @@ mod tests {
         assert!(check_age(&s, &mut st, Some(4_000)).is_some());
     }
 
+    /// K16 (#6636) -- an age bound on a subscriber with no `fault_reaction`
+    /// implies no liveness: a subscriber that takes nothing satisfies it. Its
+    /// row judges the age of what it takes and never silence, and opens no
+    /// silence window for the executor to wake on.
+    #[test]
+    fn a_non_detector_age_row_judges_age_and_never_silence() {
+        static SC3: SubMonitorCell = SubMonitorCell::new();
+        let s = AgeMonitorSpec {
+            topic: "/scan",
+            fqn: "/perc/detector/scan",
+            max_age_ms: 100,
+            deadline_ms: 0,
+            detector: false,
+            cell: &SC3,
+        };
+        let mut st = AgeState::default();
+        SC3.observe(1_000_000_000, 1_000_005_000);
+        assert!(check_age(&s, &mut st, Some(0)).is_none());
+        for t in [120_000, 10_000_000, 100_000_000] {
+            assert!(
+                check_age(&s, &mut st, Some(t)).is_none(),
+                "silent for {t} us is no violation"
+            );
+        }
+        assert_eq!(
+            silence_next_due_us(core::slice::from_ref(&s), core::slice::from_ref(&st), 0),
+            None
+        );
+        SC3.observe(1_000_000_000, 1_000_250_000);
+        let v = check_age(&s, &mut st, Some(100_001_000)).expect("a stale take fires");
+        assert_eq!(v.rule, "max-age-runtime");
+    }
+
     /// phase-462 W2 -- an input that stops coming is a violation of the same
     /// `max_age_ms` promise, and the age rule cannot see it.
     #[test]
@@ -3333,6 +3381,7 @@ mod tests {
             fqn: "/perc/detector/scan",
             max_age_ms: 100,
             deadline_ms: 0,
+            detector: true,
             cell: &SC2,
         };
         let mut st = AgeState::default();
@@ -3368,6 +3417,7 @@ mod tests {
             fqn: "/n/t",
             max_age_ms: 0,
             deadline_ms: 0,
+            detector: true,
             cell: &SC3,
         };
         let mut st = AgeState::default();
@@ -3378,6 +3428,7 @@ mod tests {
         let s = AgeMonitorSpec {
             max_age_ms: 100,
             deadline_ms: 0,
+            detector: true,
             ..uncontracted
         };
         let mut st = AgeState::default();
@@ -4459,6 +4510,7 @@ mod unserved_deadline_tests {
         fqn: "/h/scan",
         max_age_ms: 0,
         deadline_ms: 50,
+        detector: true,
         cell: &CELL,
     }];
     const ALL: QoSPolicyMask = QoSPolicyMask(u32::MAX);
@@ -4508,6 +4560,7 @@ mod unserved_deadline_tests {
             fqn: "/n/t",
             max_age_ms: 0,
             deadline_ms: 10,
+            detector: true,
             cell: &C,
         }];
         use crate::executor::slot_mask::SlotMask;
@@ -4535,6 +4588,7 @@ mod unserved_deadline_tests {
             fqn: "/n/t",
             max_age_ms: 0,
             deadline_ms: 10,
+            detector: true,
             cell: &C,
         }];
         C.deadline_slot.store(101, Ordering::Relaxed);
@@ -4554,6 +4608,7 @@ mod unserved_deadline_tests {
             fqn: "/n/t",
             max_age_ms: 0,
             deadline_ms: 10,
+            detector: true,
             cell: &C,
         };
         let mut st = AgeState::default();
