@@ -243,8 +243,10 @@ mod linux {
         // SAFETY: zeroed ifreq with the name copied in, then SIOCGIFMTU.
         let mtu = unsafe {
             let mut req: libc::ifreq = std::mem::zeroed();
+            // `c_char` is `i8` on x86_64 and `u8` on aarch64 Linux: copy the
+            // byte's bits, never a signedness cast, so both targets build.
             for (d, s) in req.ifr_name.iter_mut().zip(iface.bytes()) {
-                *d = s.cast_signed();
+                *d = libc::c_char::from_ne_bytes([s]);
             }
             if libc::ioctl(raw, libc::SIOCGIFMTU, &mut req) < 0 {
                 return Err(std::io::Error::last_os_error())
