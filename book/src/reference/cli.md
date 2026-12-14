@@ -487,7 +487,7 @@ Options:
       --emit <LIST>
           After the build, print these levels of the real-time compiler as text: a comma-separated list of `tir`, `dir`, `rir` and `report`.
           
-          Every build that derives a schedule from contracts writes the levels as versioned JSON under the build directory; this renders them. An image built by `nros::main!` writes none, and says so.
+          Every build that derives a schedule from contracts writes the levels as versioned JSON under the build directory; this renders every one it finds, each under its file, so an image whose levels sit in two places (built on two roads, or under an old name) is printed twice. Levels a stopped build left from an earlier run are flagged. An image built by `nros::main!` has no levels yet, and this says so.
 
   -v, --verbose
           Also print the explanation behind each configure note.

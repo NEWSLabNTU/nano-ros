@@ -117,9 +117,40 @@ pub struct LevelsTo {
 }
 
 impl LevelsTo {
-    /// Remove any level of this image a previous compilation wrote. A road
-    /// whose compiler did not run this time calls it, so the directory never
-    /// holds levels of a schedule the image no longer has.
+    /// The name of the marker a run leaves while it has not yet written or
+    /// cleared `image`'s levels.
+    #[must_use]
+    pub fn pending_file_name(image: &str) -> String {
+        format!("{image}.pending")
+    }
+
+    fn pending(&self) -> std::path::PathBuf {
+        self.dir.join(Self::pending_file_name(&self.image))
+    }
+
+    /// Mark this image's levels as not yet written by the run that is
+    /// starting. Writing them ([`Compilation::write_levels`]) or clearing
+    /// them ([`Self::clear`]) removes the mark, so a mark still there means
+    /// the last run stopped before the compiler ran, and whatever levels the
+    /// directory holds are from an earlier run. A reader says so rather than
+    /// passing them off as current. The levels themselves are left in place,
+    /// so an unchanged level keeps its timestamp.
+    pub fn begin(&self) -> std::io::Result<()> {
+        std::fs::create_dir_all(&self.dir)?;
+        std::fs::write(self.pending(), "")
+    }
+
+    fn end(&self) -> std::io::Result<()> {
+        match std::fs::remove_file(self.pending()) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
+            _ => Ok(()),
+        }
+    }
+
+    /// Remove any level of this image a previous compilation wrote, and the
+    /// mark of [`Self::begin`]. A road whose compiler did not run this time
+    /// calls it, so the directory never holds levels of a schedule the image
+    /// no longer has.
     pub fn clear(&self) -> std::io::Result<()> {
         for e in Emit::ALL {
             match std::fs::remove_file(self.dir.join(e.file_name(&self.image))) {
@@ -127,7 +158,7 @@ impl LevelsTo {
                 _ => {}
             }
         }
-        Ok(())
+        self.end()
     }
 }
 
@@ -145,6 +176,7 @@ impl Compilation {
             }
             paths.push(path);
         }
+        to.end()?;
         Ok(paths)
     }
 

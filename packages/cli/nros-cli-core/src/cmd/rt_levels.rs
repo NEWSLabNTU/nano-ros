@@ -7,12 +7,19 @@
 //! renders the ones asked for, so the text is always the build's own levels
 //! and no request has to reach the compiler.
 //!
-//! The `nros::main!` road writes no levels: a proc macro is expanded by every
-//! tool that reads the crate (an editor's language server, `cargo check`), in
-//! parallel and with no build directory it could name, so nothing it wrote
-//! would be the build's. That road says so instead.
+//! The `nros::main!` macro writes no levels: a proc macro is expanded by
+//! every tool that reads the crate (an editor's language server, `cargo
+//! check`), in parallel and with no build directory it could name, so nothing
+//! it wrote would be the build's. Writing that road's levels from the CLI is
+//! open; until then `--emit` says the road has none.
+//!
+//! A road marks an image's levels as pending when it starts and clears the
+//! mark when it writes or clears them, so levels whose mark is still there
+//! are from an earlier run than the last one, which stopped before the
+//! compiler ran. They are rendered, and flagged as such.
 
-// RFC-0151 D7; M2-2b of #6327 (JSON always, text rendered here).
+// RFC-0151 D7; M2-2b of #6327 (JSON always, text rendered here). The
+// macro road's levels from the CLI: #6645.
 
 use eyre::{Result, WrapErr, bail, eyre};
 use nros_rt_driver::Emit;
@@ -27,6 +34,9 @@ pub struct LevelFile {
     pub image: String,
     /// Which level it is.
     pub what: Emit,
+    /// The last run for this image stopped before the compiler ran, so this
+    /// level is from an earlier run.
+    pub stale: bool,
 }
 
 /// Directories a build writes in bulk and never puts levels in. Skipping them
@@ -72,6 +82,9 @@ fn walk(dir: &Path, what: &[Emit], out: &mut Vec<LevelFile>) -> std::io::Result<
                 path: entry.path(),
                 image: image.to_string(),
                 what: level,
+                stale: dir
+                    .join(nros_rt_driver::LevelsTo::pending_file_name(image))
+                    .exists(),
             });
         }
     }
@@ -91,10 +104,10 @@ pub fn render(build_root: &Path, what: &[Emit]) -> Result<String> {
     if files.is_empty() {
         bail!(
             "--emit: no real-time level was written under {}. Levels are written by every \
-             build whose entry derives its schedule from contracts (a CMake, Zephyr or \
-             system-bake road); an image with no contracts derives none, and the \
-             `nros::main!` road writes none, because a proc macro has no build directory of \
-             its own",
+             build whose entry derives its schedule from contracts on a CMake, Zephyr or \
+             system-bake road; an image with no contracts derives none. An image built by \
+             `nros::main!` has none yet: the macro writes none, because a proc macro has no \
+             build directory of its own, and writing them from `nros build` is not done yet",
             build_root.display()
         );
     }
@@ -112,6 +125,12 @@ pub fn render(build_root: &Path, what: &[Emit]) -> Result<String> {
             f.image,
             f.what.name()
         ));
+        if f.stale {
+            out.push_str(
+                "!! from an earlier run: the last run for this image stopped before the \
+                 real-time compiler ran, so these levels may not describe the image as it is\n",
+            );
+        }
         out.push_str(&body);
         out.push('\n');
     }
@@ -182,11 +201,28 @@ mod tests {
         let root = tree();
         let e = render(&root, &[Emit::Report]).unwrap_err().to_string();
         assert!(e.contains("no real-time level was written"), "{e}");
-        assert!(e.contains("`nros::main!` road writes none"), "{e}");
+        assert!(e.contains("the macro writes none"), "{e}");
         let e = render(&root.join("missing"), &Emit::ALL)
             .unwrap_err()
             .to_string();
         assert!(e.contains("build the image first"), "{e}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn levels_a_stopped_run_left_are_flagged_as_from_an_earlier_run() {
+        let root = tree();
+        let rt = root.join("img/cmake/entry/nros/rt");
+        let fresh = render(&root, &[Emit::Tir]).unwrap();
+        assert!(!fresh.contains("from an earlier run"), "{fresh}");
+        std::fs::write(
+            rt.join(nros_rt_driver::LevelsTo::pending_file_name("img")),
+            "",
+        )
+        .unwrap();
+        assert!(find(&root, &[Emit::Tir]).unwrap()[0].stale);
+        let stale = render(&root, &[Emit::Tir]).unwrap();
+        assert!(stale.contains("!! from an earlier run"), "{stale}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

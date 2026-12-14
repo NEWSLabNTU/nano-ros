@@ -261,9 +261,18 @@ assurance plan, written once per image.
 the CLI side. Writing always means no request has to reach the compiler: an environment variable or flag
 carried into a build is a request no rebuild edge carries, so a build that was already current would answer
 it with nothing. Measured on the derived-sched-tasks fixture (4 callbacks): about 11.6 KB of JSON and about
-0.3 ms a bake. The `nros::main!` road writes no levels: a proc macro is expanded by every tool that reads the
-crate (a language server, `cargo check`), in parallel and with no build directory of its own, so nothing it
-wrote would be the build's; `--emit` says so.
+0.3 ms a bake. A road marks an image's levels pending when it starts and clears the mark when it writes or
+clears them, so levels a run left after stopping before the compiler are rendered flagged as from an earlier
+run, never as current; the levels themselves stay, so an unchanged level keeps its timestamp. (An input digest
+in each file was considered: printed, it still leaves the reader to tell whether it is current, since the
+renderer has no current digest to compare it with; the mark answers that.)
+
+The `nros::main!` road writes no levels **from the macro**: a proc macro is expanded by every tool that reads
+the crate (a language server, `cargo check`), in parallel and with no build directory of its own, so nothing
+it wrote would be the build's. Writing them for that road from the CLI (`nros build` and `nros check` running
+`compile()` over the same inputs, which the deterministic driver makes byte-identical to the macro's) is open,
+tracked by #6645. Until then a safety image on that road has no report, which is a premise gap, not
+silence.
 
 The text format is stable within a release, so a reviewer can diff two builds of one image. It is not an
 interchange format; nothing parses it.

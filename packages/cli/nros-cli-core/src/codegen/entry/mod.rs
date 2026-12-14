@@ -1053,6 +1053,19 @@ pub struct RtRequest {
 }
 
 impl RtRequest {
+    /// Mark this road's levels as not yet written by this run
+    /// ([`nros_rt_driver::LevelsTo::begin`]). Called as soon as the road
+    /// knows where they go, so a run that stops before the compiler leaves
+    /// the mark, and a reader flags the levels as older than that run.
+    pub fn begin(&self) -> std::io::Result<()> {
+        match &self.levels {
+            Some(to) => to.begin().map_err(|e| {
+                std::io::Error::new(e.kind(), format!("marking {}: {e}", to.dir.display()))
+            }),
+            None => Ok(()),
+        }
+    }
+
     /// Write a compilation's levels, when this road has somewhere to put
     /// them. Called before any stop, so a build a finding stops still leaves
     /// its levels to read.
