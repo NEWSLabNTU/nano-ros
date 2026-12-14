@@ -493,6 +493,23 @@ jobs:
       # row. Before this the first red row ended the job and withheld every
       # cell verdict on the platform (run 36977810939: one `realtime-cpp` link
       # failure hid issue 1657's six red FreeRTOS cells).
+      # GitHub #6659 -- the stack-floor walk cache, kept across nights. A NuttX
+      # image's exact stack search runs its whole 10^7-expansion budget (about
+      # 200 s a row, 36 rows a night) before answering with the per-cycle
+      # bound; the answer is a function of the image's call graph, so a night
+      # whose image did not move reads it back instead. The cache is keyed on
+      # the graph and the walker's own code, so a stale entry is a MISS, never
+      # a wrong answer. Small JSON (bounded at 512 entries by the walker).
+      # RESTORE here, SAVE right after the build, on the schedule only: the
+      # schedule runs on `main`, the one ref every later night can restore from.
+      - name: Restore stack-floor walk cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/nros-stack-floor
+          key: stack-floor-${{ runner.os }}-${{ matrix.board }}-${{ github.run_id }}
+          restore-keys: |
+            stack-floor-${{ runner.os }}-${{ matrix.board }}-
+
       - name: Build (${{ matrix.board }})
         id: build
         run: |
@@ -542,6 +559,26 @@ jobs:
       # reports. A failed row's own cell fails on its missing fixture and names
       # it. `test` depends on `build-fixtures`, which re-visits the failed row;
       # the same wrapper keeps that rebuild from ending the step before nextest.
+      - name: Save stack-floor walk cache
+        if: ${{ always() && github.event_name == 'schedule' }}
+        # A board that walks no NuttX stack has no cache to save; losing a
+        # cache must never turn the night red.
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/nros-stack-floor
+          key: stack-floor-${{ runner.os }}-${{ matrix.board }}-${{ github.run_id }}
+
+      # GitHub #6659 -- evidence only: what the in-run sccache served and how
+      # big its directory grew. sccache is the image's RUSTC_WRAPPER; whether
+      # to keep its directory across nights is decided on these numbers,
+      # against the repository's 10 GB cache pool. Changes nothing.
+      - name: sccache stats (evidence only)
+        if: ${{ always() }}
+        run: |
+          sccache --show-stats 2>&1 || echo "sccache: no server answered"
+          du -sh ~/.cache/sccache ~/.cache/sccache-nano-ros ~/.cache/nros-stack-floor 2>/dev/null || true
+
       - name: Test / e2e (${{ matrix.board }})
         id: e2e
         if: ${{ !cancelled() && steps.build.outcome != 'skipped' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_e2e)) }}
