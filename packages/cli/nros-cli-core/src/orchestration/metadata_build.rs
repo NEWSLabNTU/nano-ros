@@ -735,9 +735,10 @@ pub fn build_metadata_staged(o: &MetadataBuildOptions) -> Result<PathBuf> {
     // #0390 — capture stderr (still echoed live below) so a harness that dies
     // because a vendored `[source.*]` tree is absent can be translated from cargo's
     // raw four-`Caused by:` path error into `nros setup --source <name>`, the
-    // vocabulary a CLI-provisioned user actually has. stdout stays inherited, so
-    // only stderr is buffered (spawn + wait_with_output, not `.output()`, which
-    // would pipe stdout too).
+    // vocabulary a CLI-provisioned user actually has. stdout is buffered too:
+    // a failure whose cause reached stdout, or neither stream, used to be
+    // reported as "no diagnostic captured", which names nothing a user can act
+    // on. Both are echoed when the probe succeeds.
     // Issue 1603 — the probe takes the BUILD road's config convention: cargo
     // runs from outside the leaf (the nano-ros checkout it already points its
     // `nros` path dep at), and the leaf's `[patch]` rows -- the only part of
@@ -799,7 +800,7 @@ pub fn build_metadata_staged(o: &MetadataBuildOptions) -> Result<PathBuf> {
             "NROS_METADATA_OUT",
             crate::orchestration::metadata_refresh::probe_staging_path(&o.output_path),
         )
-        .stdout(Stdio::inherit())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .wrap_err_with(|| format!("run metadata-mode harness for '{}'", o.component_id))?;
@@ -818,16 +819,21 @@ pub fn build_metadata_staged(o: &MetadataBuildOptions) -> Result<PathBuf> {
     // as the degradation; see the excerpt folded into `bail!` below.
     if out.status.success() {
         use std::io::Write;
+        let _ = std::io::stdout().write_all(&out.stdout);
         let _ = std::io::stderr().write_all(&out.stderr);
     }
     if !out.status.success() {
         let code = out.status.code().unwrap_or(-1);
         let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
         // The first rustc diagnostic is what identifies the cause; the rest is
         // notes and a second copy under `--message-format`. Keep it short — this
         // rides inside a one-line "probe failed" report — but keep a cargo
         // error's root cause with it (issue 1898).
-        let excerpt = first_diagnostic(&stderr);
+        let excerpt = harness_diagnostic(&stderr, &stdout, &rerun_line(&cmd));
+        // The remedies below read both streams: a cause is a cause wherever
+        // the harness printed it.
+        let stderr = format!("{stderr}\n{stdout}");
         // #0390 — if the failure is a missing vendored `[source.*]` tree, name
         // the remedy in the user's vocabulary rather than leaving cargo's raw
         // path error. Index-driven (dest → package name), so it stays correct
@@ -958,7 +964,7 @@ fn probe_cwd(o: &MetadataBuildOptions) -> PathBuf {
 /// Issue 1898 — a cargo error carries the root cause of its `Caused by:` chain
 /// on the same line: `failed to get <dep>` alone cannot tell a network flake
 /// from a resolution defect, and nothing else keeps the harness stderr.
-fn first_diagnostic(stderr: &str) -> String {
+fn first_diagnostic(stderr: &str) -> Option<String> {
     nros_cargo_profile::diagnostic::first_error_with_cause(stderr, |l| l.starts_with("error"))
         .or_else(|| panic_message(stderr))
         .or_else(|| {
@@ -968,7 +974,38 @@ fn first_diagnostic(stderr: &str) -> String {
                 .rfind(|l| !l.is_empty())
                 .map(str::to_string)
         })
-        .unwrap_or_else(|| "no diagnostic captured".to_string())
+}
+
+/// The cause of a failed harness run, from whichever stream carried it.
+///
+/// stderr first, as cargo and a panic print there; then stdout, for a harness
+/// that reported its failure there. When neither stream holds a line, say so
+/// and give the command that reproduces the run, rather than a placeholder that
+/// names nothing to do: an offline host reached that placeholder with no word
+/// about the network or the crate it needed.
+fn harness_diagnostic(stderr: &str, stdout: &str, rerun: &str) -> String {
+    first_diagnostic(stderr)
+        .or_else(|| first_diagnostic(stdout).map(|d| format!("{d} (on stdout)")))
+        .unwrap_or_else(|| {
+            format!(
+                "the harness printed nothing on stderr or stdout; run it by hand to \
+                 see why: {rerun}"
+            )
+        })
+}
+
+/// The probe's cargo command as a line a user can paste: the directory it ran
+/// in, then the program and its arguments.
+fn rerun_line(cmd: &std::process::Command) -> String {
+    let args = std::iter::once(cmd.get_program())
+        .chain(cmd.get_args())
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(" ");
+    match cmd.get_current_dir() {
+        Some(dir) => format!("cd {} && {args}", dir.display()),
+        None => args,
+    }
 }
 
 /// The message of a Rust panic in the harness — the line AFTER `panicked at …`.
@@ -1420,7 +1457,7 @@ thread 'main' panicked at src/main.rs:7:10:
 component register (metadata mode): Metadata(NameTooLong)
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 ";
-        let got = first_diagnostic(stderr);
+        let got = first_diagnostic(stderr).unwrap();
         assert!(
             got.contains("Metadata(NameTooLong)"),
             "the panic message must survive, got {got:?}"
@@ -1453,7 +1490,7 @@ Caused by:
 Caused by:
   failed to resolve address for github.com: Temporary failure in name resolution; class=Net (12)
 ";
-        let got = first_diagnostic(stderr);
+        let got = first_diagnostic(stderr).unwrap();
         assert!(
             got.starts_with("error: failed to get `ros-launch-manifest-model`"),
             "{got}"
@@ -1465,6 +1502,34 @@ Caused by:
         assert!(!got.contains('\n'), "still one line: {got}");
     }
 
+    /// A failed harness run always says why or how to find out: stderr's cause
+    /// first, then stdout's, and with neither the command that reproduces the
+    /// run. "no diagnostic captured" told an offline host nothing.
+    #[test]
+    fn a_harness_failure_names_its_cause_or_the_rerun_command() {
+        let rerun = "cd /w && cargo run --quiet --manifest-path /h/Cargo.toml";
+        let both = harness_diagnostic(
+            "error: failed to get `log`\n",
+            "error: from stdout\n",
+            rerun,
+        );
+        assert_eq!(both, "error: failed to get `log`");
+        let out = harness_diagnostic("", "error: metadata write failed\n", rerun);
+        assert_eq!(out, "error: metadata write failed (on stdout)");
+        let none = harness_diagnostic("", "  \n", rerun);
+        assert!(none.contains("printed nothing"), "{none}");
+        assert!(none.ends_with(rerun), "{none}");
+        assert!(!none.contains("no diagnostic captured"), "{none}");
+    }
+
+    /// The rerun line is the directory and the full command, pasteable.
+    #[test]
+    fn the_rerun_line_is_the_directory_and_the_command() {
+        let mut cmd = crate::builder::handoff::build_tool_command("cargo");
+        cmd.current_dir("/w").arg("run").arg("--quiet");
+        assert_eq!(rerun_line(&cmd), "cd /w && cargo run --quiet");
+    }
+
     /// A build failure still wins: a rustc diagnostic is the more specific
     /// answer, and it is the common case (#0426).
     #[test]
@@ -1474,7 +1539,11 @@ error[E0432]: unresolved import `std_msgs`
 thread 'main' panicked at src/main.rs:7:10:
 some later noise
 ";
-        assert!(first_diagnostic(stderr).starts_with("error[E0432]"));
+        assert!(
+            first_diagnostic(stderr)
+                .unwrap()
+                .starts_with("error[E0432]")
+        );
     }
 
     #[test]
