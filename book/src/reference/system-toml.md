@@ -331,7 +331,11 @@ named in exactly one place, chosen by the board's `[board.net] stack`:
 `driver = "udp"` sends each frame as one UDP datagram to `peer:port` and
 receives from that address only, for an image with a network and no CAN
 controller (an emulator such as the Arm FVP) or a rig that wants its frames on
-the host. A host gateway puts them on a SocketCAN interface. Every datagram
+the host. A host gateway puts them on a SocketCAN interface, both ways: it
+listens on the image's `peer:port`, sends to the image's address and
+`local_port`, takes frames only from that address, and on exit reports what
+it forwarded and what it refused, with the sequence numbers the image skipped
+or reordered. Every datagram
 carries a 14-byte header (magic `NC`, version 1, a 16-bit sequence number, id,
 flags and length) followed by the payload, little-endian; each frame can be
 lost on its own, as on a bus. The boards that state `sockets = "bsd"` today

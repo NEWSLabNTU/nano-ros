@@ -67,6 +67,7 @@ user version
 user ws
 dev bindings
 dev board
+dev can-gateway
 dev codegen
 dev command
 dev image

@@ -99,6 +99,32 @@ pub enum Noun {
     // Issue 3045. Born under `nros dev`: no old spelling. `nros run --router
     // own` names it in a QEMU `guestfwd=...-cmd:` so a test needs no socat.
     Relay(RelayArgs),
+    /// Forward between the CAN frame driver's `udp` datagrams and a SocketCAN
+    /// interface, both ways, for an image whose `[image.<id>.can] driver =
+    /// "udp"`. Counts what it refuses; prints the counters on exit.
+    // RFC-0132, phase-478 I53 amendment (A4). Born under `nros dev`: a
+    // test-bench tool, no old spelling.
+    CanGateway(CanGatewayArgs),
+}
+
+/// `nros dev can-gateway`.
+#[derive(Debug, ClapArgs)]
+pub struct CanGatewayArgs {
+    /// Where the gateway receives the image's frames: the image's `peer` and
+    /// `port`, as the host sees them (`192.168.10.1:5555`).
+    #[arg(long)]
+    pub listen: String,
+    /// Where frames from the bus go, and the one source a frame is taken
+    /// from: the image's address and its `local_port` (`192.168.10.2:5555`).
+    #[arg(long)]
+    pub image: String,
+    /// The SocketCAN interface (`vcan0`). FD frames pass when its MTU is the
+    /// CAN FD MTU; on a classic interface an FD frame is refused and counted.
+    #[arg(long)]
+    pub can: String,
+    /// Stop after this many seconds (default: until SIGINT or SIGTERM).
+    #[arg(long)]
+    pub duration: Option<u64>,
 }
 
 /// `nros dev relay`.
@@ -346,7 +372,8 @@ pub fn lower(args: Args) -> Cmd {
         | Noun::Jobserver(_)
         | Noun::SharedBuildDirCheck(_)
         | Noun::ZephyrToolchain(_)
-        | Noun::Relay(_)) => Cmd::Dev(Args { noun }),
+        | Noun::Relay(_)
+        | Noun::CanGateway(_)) => Cmd::Dev(Args { noun }),
     }
 }
 
@@ -361,6 +388,7 @@ pub const BORN_IN_DEV: &[&str] = &[
     "dev shared-build-dir-check",
     "dev zephyr-toolchain",
     "dev relay",
+    "dev can-gateway",
     "dev image entity-facts",
     "dev image system-toml",
     "dev image adapter",
@@ -402,6 +430,7 @@ pub fn run_unlowered(args: Args) -> eyre::Result<()> {
             }
         }
         Noun::Relay(a) => relay(&a.to, std::io::stdin(), std::io::stdout()),
+        Noun::CanGateway(a) => crate::cmd::can_gateway::run(&a),
         other => unreachable!("`nros dev` lowers {other:?}"),
     }
 }

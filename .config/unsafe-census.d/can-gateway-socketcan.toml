@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-cli-core"
+kind = "block"
+from = 49
+delta = 11
+reason = "nros dev can-gateway (issue #6198) speaks raw SocketCAN through libc: socket, if_nametoindex, SIOCGIFMTU, setsockopt CAN_RAW_FD_FRAMES, bind, read/write of can_frame/canfd_frame, poll and the SIGINT/SIGTERM handler. std has no SocketCAN, and a socketcan crate dependency for one dev verb is a heavier decision than eleven reviewed FFI calls, each with its SAFETY comment"
