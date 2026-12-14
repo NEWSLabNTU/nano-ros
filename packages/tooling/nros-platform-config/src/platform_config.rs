@@ -2979,6 +2979,15 @@ pub struct BoardNet {
     /// [`LINK_KINDS`]. Read through [`BoardNet::links`].
     #[serde(default)]
     pub links: Vec<String>,
+    /// RFC-0132 (phase-478 I53 amendment, A1) -- the socket API this board's
+    /// network stack offers an image, as the board configures it: `"bsd"`
+    /// when the BSD socket calls the CAN frame driver's `udp` backend is
+    /// written against are there (`socket`, `bind`, `sendto`, `recvfrom`,
+    /// `poll` or `select`). Read through [`BoardNet::bsd_sockets`]. Absent:
+    /// the board offers none an image may rely on, and `[image.<id>.can]
+    /// driver = "udp"` is refused on it.
+    #[serde(default)]
+    pub sockets: Option<String>,
     /// Issue 2064 — for a `stack = "os"` board, the kernel configuration that
     /// states its address (`CONFIG_NETINIT_*`), relative to the descriptor.
     /// The board crate's build script and `nros board net` (hence the cmake
@@ -3115,6 +3124,9 @@ pub const INTERFACE_KINDS: &[&str] = &["ethernet", "wifi", "serial", "custom"];
 /// an image's `transport` (`nros_orchestration_ir::leaf_system::TRANSPORT_KINDS`)
 /// names a subset of it, and zenoh-pico's `link-*` features map onto it
 /// (`tcp` / `udp` → `link-ip`).
+/// `[board.net] sockets`: the one value (RFC-0132, phase-478 I53 amendment).
+pub const SOCKETS_BSD: &str = "bsd";
+
 pub const LINK_KINDS: &[&str] = &[
     "serial", "tcp", "udp", "can", "isotp", "ivc", "raweth", "custom",
 ];
@@ -3195,6 +3207,19 @@ impl BoardNet {
     /// (`stack = "host"`), checked.
     pub fn host_stack(&self) -> Result<bool, String> {
         Ok(self.stack_owner()? == Some(StackOwner::Host))
+    }
+
+    /// `sockets`, checked: `Ok(true)` for `"bsd"`, `Ok(false)` when absent,
+    /// and an error naming the key for any other value.
+    pub fn bsd_sockets(&self) -> Result<bool, String> {
+        match self.sockets.as_deref() {
+            None => Ok(false),
+            Some(SOCKETS_BSD) => Ok(true),
+            Some(other) => Err(format!(
+                // RFC-0132, phase-478 I53 amendment, A1
+                "[board.net] sockets = {other:?}: the one socket API a board states is \"bsd\""
+            )),
+        }
     }
 
     /// `links`, checked against [`LINK_KINDS`].
@@ -3802,6 +3827,18 @@ mod tests {
         );
         let parsed: BoardNet = toml::from_str("stack = \"board\"\nlinks = [\"udp\"]\n").unwrap();
         assert_eq!(parsed.links().unwrap(), ["udp"]);
+    }
+
+    /// RFC-0132 (phase-478 I53 amendment, A1) -- `[board.net] sockets`.
+    #[test]
+    fn board_net_sockets_is_bsd_or_absent() {
+        let parsed: BoardNet =
+            toml::from_str("stack = \"os\"\nlinks = [\"udp\"]\nsockets = \"bsd\"\n").unwrap();
+        assert_eq!(parsed.bsd_sockets(), Ok(true));
+        assert_eq!(BoardNet::default().bsd_sockets(), Ok(false));
+        let odd: BoardNet = toml::from_str("sockets = \"lwip-raw\"\n").unwrap();
+        let e = odd.bsd_sockets().unwrap_err();
+        assert!(e.contains("\"lwip-raw\"") && e.contains("\"bsd\""), "{e}");
     }
 
     /// RFC-0103 D10c/D10e (phase-497 W1) — an image's interface against its

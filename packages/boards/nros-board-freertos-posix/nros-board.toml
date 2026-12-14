@@ -61,6 +61,9 @@ stack = "host"
 # RFC-0132 D6 (phase-560 W9.c) -- `can`: the image is a Linux process, and
 # the CAN frame driver's `socketcan` backend (nros-board-linux/c/) is compiled in.
 links = ["tcp", "udp", "can"]
+# RFC-0132 (phase-478 I53 amendment) -- the host kernel's sockets (the FreeRTOS POSIX port runs as a Linux process): the CAN frame driver's
+# `udp` backend may run here.
+sockets = "bsd"
 
 # phase-548 W1 — the Rust entry's `main`: the C runtime's, as on threadx-linux.
 [board.entry]

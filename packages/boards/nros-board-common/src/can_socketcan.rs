@@ -33,11 +33,38 @@ pub fn can_image_source() -> PathBuf {
     nros_build_paths::repo_root().join("packages/boards/nros-board-common/c/nros_board_can_image.c")
 }
 
-/// Compile the SocketCAN backend and the image-device store into
-/// `libnros_can_socketcan.a` and link it. Call only for a Linux target: the
-/// backend includes `<linux/can.h>`.
+// RFC-0132, phase-478 I53 amendment (A2).
+/// The `udp` backend source, by its workspace path.
+pub fn udp_source() -> PathBuf {
+    nros_build_paths::repo_root().join("packages/boards/nros-board-common/c/can_udp.c")
+}
+
+/// Whether the image this build serves selects the `udp` backend: its
+/// `NROS_IMAGE_NET` text (the cargo road's `[env]` row) carries a `udp` CAN
+/// row. A text the codec cannot decode is a build defect and panics, naming
+/// it, as the boot hand-off would.
+fn image_selects_udp() -> bool {
+    println!("cargo:rerun-if-env-changed=NROS_IMAGE_NET");
+    let Ok(text) = env::var("NROS_IMAGE_NET") else {
+        return false;
+    };
+    match crate::image_net::can(&text) {
+        Ok(row) => row.is_some_and(|r| r.driver == crate::image_net::CanDriver::Udp),
+        Err(e) => panic!("NROS_IMAGE_NET: {e}"),
+    }
+}
+
+/// Compile the host board's CAN backend and the image-device store into
+/// `libnros_can_socketcan.a` and link it: the SocketCAN backend, or the
+/// `udp` backend when the image's `NROS_IMAGE_NET` selects it (the archive
+/// keeps its name, so a board's link order is the same either way). Call
+/// only for a Linux target: the SocketCAN backend includes `<linux/can.h>`.
 pub fn compile_socketcan_backend() {
-    let src = socketcan_source();
+    let src = if image_selects_udp() {
+        udp_source()
+    } else {
+        socketcan_source()
+    };
     let store = can_image_source();
     println!("cargo:rerun-if-changed={}", src.display());
     println!("cargo:rerun-if-changed={}", store.display());

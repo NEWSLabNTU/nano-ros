@@ -541,31 +541,50 @@ pub fn frames_table<'a>(
     }
 }
 
-// RFC-0132 D4/D5.
-/// `[image.<id>.can]`: the image's CAN frame device on a
-/// host-stack board, and the one authored backend, the mock. It never holds
-/// a bitrate, a dbitrate or an FD capability.
+// RFC-0132 D4/D5, and the phase-478 I53 amendment (A1).
+/// `[image.<id>.can]`: the image's CAN frame device on a host-stack board,
+/// and the two authored backends, the mock and `udp`. It never holds a
+/// bitrate, a dbitrate or an FD capability.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImageCan {
     /// The host interface the frame driver opens (`vcan0`, `can0`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
-    /// `"mock"`, the one backend an image chooses; every other backend is
-    /// derived from the board.
+    /// `"mock"` or `"udp"`, the backends an image chooses; every other
+    /// backend is derived from the board.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub driver: Option<String>,
+    /// `driver = "udp"`: the peer's IPv4 address, a literal (the image has
+    /// no resolver).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<String>,
+    /// `driver = "udp"`: the peer's UDP port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// `driver = "udp"`: the port the image binds; `port` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_port: Option<u16>,
 }
 
 // RFC-0132 D5.
-/// The one authored CAN backend.
+/// The mock, an authored CAN backend for a host-process board.
 pub const CAN_MOCK_DRIVER: &str = "mock";
+
+// RFC-0132, phase-478 I53 amendment (A1).
+/// CAN frames as UDP datagrams, an authored backend for a board that offers
+/// BSD sockets.
+pub const CAN_UDP_DRIVER: &str = "udp";
 
 impl ImageCan {
     /// Whether the table states nothing.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.device.is_none() && self.driver.is_none()
+        self.device.is_none()
+            && self.driver.is_none()
+            && self.peer.is_none()
+            && self.port.is_none()
+            && self.local_port.is_none()
     }
 
     /// Whether it selects the mock.
@@ -574,16 +593,36 @@ impl ImageCan {
         self.driver.as_deref() == Some(CAN_MOCK_DRIVER)
     }
 
+    /// Whether it selects the `udp` backend.
+    #[must_use]
+    pub fn is_udp(&self) -> bool {
+        self.driver.as_deref() == Some(CAN_UDP_DRIVER)
+    }
+
+    /// The `udp` target, `(peer, port, local_port)`, once [`Self::validate`]
+    /// has passed; `None` for any other driver.
+    #[must_use]
+    pub fn udp_target(&self) -> Option<(std::net::Ipv4Addr, u16, u16)> {
+        if !self.is_udp() {
+            return None;
+        }
+        let peer = self.peer.as_deref()?.parse().ok()?;
+        let port = self.port?;
+        Some((peer, port, self.local_port.unwrap_or(port)))
+    }
+
     /// Check the stated facts. `at` names the table.
     pub fn validate(&self, at: &str) -> Result<(), String> {
         if let Some(d) = &self.driver
             && d != CAN_MOCK_DRIVER
+            && d != CAN_UDP_DRIVER
         {
             return Err(format!(
                 // RFC-0132 D4
                 "{at}: driver = {d:?} -- the backend is derived from the board (`zephyr` \
                  on a Zephyr board, `socketcan` on a host-stack board, `board` on a \
-                 \"board\"-stack board); the one driver an image chooses is \"mock\""
+                 \"board\"-stack board); the drivers an image chooses are \"mock\" and \
+                 \"udp\""
             ));
         }
         if let Some(d) = &self.device
@@ -596,6 +635,42 @@ impl ImageCan {
                 "{at}: device = {d:?} is not a device name (`vcan0`, `can0`)"
             ));
         }
+        if self.is_udp() {
+            // RFC-0132, phase-478 I53 amendment (A6)
+            if self.device.is_some() {
+                return Err(format!(
+                    "{at}: device is not stated with driver = \"udp\": its frames go to `peer` \
+                     and `port`, so there is no device to name"
+                ));
+            }
+            let Some(peer) = &self.peer else {
+                return Err(format!(
+                    "{at}: driver = \"udp\" needs `peer`, the IPv4 address the frames go to"
+                ));
+            };
+            if peer.parse::<std::net::Ipv4Addr>().is_err() {
+                return Err(format!(
+                    "{at}: peer = {peer:?} is not an IPv4 address literal (the image has no \
+                     resolver)"
+                ));
+            }
+            match self.port {
+                None => {
+                    return Err(format!(
+                        "{at}: driver = \"udp\" needs `port`, the peer's UDP port"
+                    ));
+                }
+                Some(0) => return Err(format!("{at}: port = 0 is not a UDP port (1..65535)")),
+                Some(_) => {}
+            }
+            if self.local_port == Some(0) {
+                return Err(format!("{at}: local_port = 0 is not a UDP port (1..65535)"));
+            }
+        } else if self.peer.is_some() || self.port.is_some() || self.local_port.is_some() {
+            return Err(format!(
+                "{at}: peer, port and local_port are stated only with driver = \"udp\""
+            ));
+        }
         Ok(())
     }
 
@@ -605,6 +680,9 @@ impl ImageCan {
         ImageCan {
             device: self.device.clone().or_else(|| base.device.clone()),
             driver: self.driver.clone().or_else(|| base.driver.clone()),
+            peer: self.peer.clone().or_else(|| base.peer.clone()),
+            port: self.port.or(base.port),
+            local_port: self.local_port.or(base.local_port),
         }
     }
 }
@@ -1316,5 +1394,45 @@ mod tests {
         assert!(parse_can(None, "image.z").unwrap().is_empty());
         let over = ImageCan::default().over(&a);
         assert_eq!(over.device.as_deref(), Some("vcan7"));
+    }
+
+    // RFC-0132, phase-478 I53 amendment (A1, A6).
+    #[test]
+    fn image_can_udp_takes_a_peer_and_ports_and_nothing_else() {
+        let d: toml::Table = "[image.ok.can]\ndriver = \"udp\"\npeer = \"192.168.10.1\"\n\
+             port = 5555\n\n\
+             [image.lp.can]\ndriver = \"udp\"\npeer = \"10.0.0.2\"\nport = 5555\n\
+             local_port = 5556\n\n\
+             [image.nopeer.can]\ndriver = \"udp\"\nport = 5555\n\n\
+             [image.noport.can]\ndriver = \"udp\"\npeer = \"10.0.0.2\"\n\n\
+             [image.name.can]\ndriver = \"udp\"\npeer = \"gw.local\"\nport = 5555\n\n\
+             [image.zero.can]\ndriver = \"udp\"\npeer = \"10.0.0.2\"\nport = 0\n\n\
+             [image.dev.can]\ndriver = \"udp\"\npeer = \"10.0.0.2\"\nport = 5555\n\
+             device = \"vcan0\"\n\n\
+             [image.stray.can]\ndevice = \"vcan0\"\nport = 5555\n"
+            .parse()
+            .unwrap();
+        let img = |id: &str| d["image"][id].as_table();
+        let ok = parse_can(img("ok"), "image.ok").unwrap();
+        assert!(ok.is_udp() && !ok.is_mock());
+        assert_eq!(
+            ok.udp_target(),
+            Some(("192.168.10.1".parse().unwrap(), 5555, 5555))
+        );
+        let lp = parse_can(img("lp"), "image.lp").unwrap();
+        assert_eq!(lp.udp_target().unwrap().2, 5556);
+        for (id, want) in [
+            ("nopeer", "needs `peer`"),
+            ("noport", "needs `port`"),
+            ("name", "not an IPv4 address literal"),
+            ("zero", "port = 0"),
+            ("dev", "device is not stated with driver = \"udp\""),
+            ("stray", "only with driver = \"udp\""),
+        ] {
+            let e = parse_can(img(id), &format!("image.{id}")).unwrap_err();
+            assert!(e.contains(want), "{id}: {e}");
+        }
+        let over = ImageCan::default().over(&lp);
+        assert_eq!(over.udp_target(), lp.udp_target());
     }
 }

@@ -43,10 +43,12 @@
 //! vcan0,can,-,-,-              # a host board: the interface `ip link` brought up
 //! can1,can,-,500000,2000000    # a "board"-stack board: its D4 file's `[can1]`
 //! -,can,mock,-,-               # `[image.<id>.can] driver = "mock"`, no device
+//! 10.0.0.2:5555/5556,can,udp,-,-   # `driver = "udp"`: peer:port/local_port
 //! ```
 //!
-//! `<device>` is `-` when the image names none; `<driver>` is `mock` or `-`
-//! (the backend the board derives); a rate is `-` when unstated.
+//! `<device>` is `-` when the image names none; `<driver>` is `mock`, `udp`
+//! or `-` (the backend the board derives); a rate is `-` when unstated. A
+//! `udp` row's `<device>` is its target, `<peer>:<port>/<local_port>`.
 //! [`interfaces`] and [`primary`] skip the row, so an Ethernet reader never
 //! sees it; [`can`] reads it.
 
@@ -230,6 +232,9 @@ pub enum CanDriver {
     Derived,
     /// `[image.<id>.can] driver = "mock"`, on a host-process board only.
     Mock,
+    /// `[image.<id>.can] driver = "udp"` (phase-478 I53 amendment): frames as
+    /// UDP datagrams to the target the row's device field carries.
+    Udp,
 }
 
 // RFC-0132 D4.
@@ -271,12 +276,18 @@ fn decode_can(s: &str) -> Result<CanRow<'_>, DecodeError> {
     let driver = match next("a CAN row has no driver field")? {
         "-" => CanDriver::Derived,
         "mock" => CanDriver::Mock,
-        _ => return Err(DecodeError("a CAN driver is not mock or -")),
+        "udp" => CanDriver::Udp,
+        _ => return Err(DecodeError("a CAN driver is not mock, udp or -")),
     };
     let bitrate = parse_rate(next("a CAN row has no bitrate field")?)?;
     let dbitrate = parse_rate(next("a CAN row has no dbitrate field")?)?;
     if f.next().is_some() {
         return Err(DecodeError("a CAN row has more than five fields"));
+    }
+    if driver == CanDriver::Udp && udp_target(device).is_none() {
+        return Err(DecodeError(
+            "a udp CAN row's device is not <peer>:<port>/<local_port>",
+        ));
     }
     Ok(CanRow {
         device,
@@ -284,6 +295,30 @@ fn decode_can(s: &str) -> Result<CanRow<'_>, DecodeError> {
         bitrate,
         dbitrate,
     })
+}
+
+// RFC-0132, phase-478 I53 amendment (A5).
+/// A `udp` row's target, `(peer, port, local_port)`, from its device field
+/// `<peer>:<port>/<local_port>`: a dotted IPv4 literal and two ports in
+/// 1..=65535. `None` when the field is absent or not that shape.
+#[must_use]
+pub fn udp_target(device: Option<&str>) -> Option<(&str, u16, u16)> {
+    let (peer, ports) = device?.split_once(':')?;
+    let (port, local) = ports.split_once('/')?;
+    let octets = peer.split('.');
+    let mut n = 0;
+    for o in octets {
+        if o.is_empty() || o.len() > 3 || o.parse::<u8>().is_err() {
+            return None;
+        }
+        n += 1;
+    }
+    if n != 4 {
+        return None;
+    }
+    let port = port.parse::<u16>().ok().filter(|p| *p != 0)?;
+    let local = local.parse::<u16>().ok().filter(|p| *p != 0)?;
+    Some((peer, port, local))
 }
 
 /// The image's CAN frame device, if the text carries one. Two CAN rows are
@@ -375,6 +410,7 @@ pub fn encode_can(row: &CanRow<'_>) -> String {
         match row.driver {
             CanDriver::Derived => "-",
             CanDriver::Mock => "mock",
+            CanDriver::Udp => "udp",
         },
         rate(row.bitrate),
         rate(row.dbitrate)
@@ -593,9 +629,28 @@ mod tests {
             "vcan0,can,-,fast,-",
             ",can,-,-,-",
             "vcan0,can,-,-,-|vcan1,can,-,-,-",
+            "-,can,udp,-,-",
+            "10.0.0.2:5555,can,udp,-,-",
+            "10.0.0.2:0/5555,can,udp,-,-",
+            "10.0.2:5555/5555,can,udp,-,-",
+            "gw.local:5555/5555,can,udp,-,-",
+            "10.0.0.256:5555/5555,can,udp,-,-",
         ] {
             assert!(can(bad).is_err(), "{bad}");
         }
+    }
+
+    // RFC-0132, phase-478 I53 amendment (A5).
+    #[test]
+    fn a_udp_can_row_carries_its_target() {
+        let row = can("eth0,ethernet,qemu,10.0.2.5,24,-,02:00:00:00:00:01,slirp|\
+                       10.0.0.2:5555/5556,can,udp,-,-")
+        .unwrap()
+        .unwrap();
+        assert_eq!(row.driver, CanDriver::Udp);
+        assert_eq!(udp_target(row.device), Some(("10.0.0.2", 5555, 5556)));
+        #[cfg(feature = "build-helpers")]
+        assert_eq!(encode_can(&row), "10.0.0.2:5555/5556,can,udp,-,-");
     }
 
     #[test]

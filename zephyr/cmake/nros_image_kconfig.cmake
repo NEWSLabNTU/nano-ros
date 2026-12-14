@@ -1335,6 +1335,13 @@ function(_nros_image_kconfig_refuse_conf_knobs files system image)
                         "\"stock\" | \"none\"; the stock set is param_services, rosout "
                         "and sim_time), with the `${_axis}` entry of `features`; the build "
                         "sets this symbol from them, merged after every conf file")
+                elseif(_sym MATCHES "^NROS_CAN_UDP(_PEER|_PORT|_LOCAL_PORT)?$")
+                    # RFC-0132, phase-478 I53 amendment (A5): renderings of
+                    # the image's one `[image.<id>.can]` row.
+                    string(APPEND _found
+                        "\n  ${_f}: ${_as}  ->  `[image.${image}.can] driver = \"udp\"` "
+                        "with `peer`, `port` and `local_port` in system.toml, the one "
+                        "home of the CAN frame driver's udp target")
                 elseif(_sym IN_LIST _syms)
                     set(_id "${_id_of_${_sym}}")
                     _nros_image_knob_spelling(_spell "${image}" "${_id}" "${_val}")

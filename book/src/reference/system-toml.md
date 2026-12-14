@@ -320,16 +320,33 @@ named in exactly one place, chosen by the board's `[board.net] stack`:
 | Key | Table | Meaning |
 | --- | --- | --- |
 | `device` | `[image.<id>.can]` | The host interface the driver opens. Host boards only |
-| `driver` | `[image.<id>.can]` | `"mock"`, the one backend an image chooses. Only on a board that runs as a host process: `[board.run] host = true` and no `[board.flash]` (`linux`, `freertos-posix`, `threadx-linux`, `zephyr` on `native_sim`) |
+| `driver` | `[image.<id>.can]` | `"mock"` or `"udp"`, the backends an image chooses. `"mock"` only on a board that runs as a host process: `[board.run] host = true` and no `[board.flash]` (`linux`, `freertos-posix`, `threadx-linux`, `zephyr` on `native_sim`). `"udp"` on a board whose descriptor states `[board.net] sockets = "bsd"` and a `udp` link |
+| `peer` | `[image.<id>.can]` | With `driver = "udp"`: the IPv4 address the frames go to, a literal. Required |
+| `port` | `[image.<id>.can]` | With `driver = "udp"`: the peer's UDP port. Required |
+| `local_port` | `[image.<id>.can]` | With `driver = "udp"`: the port the image binds and receives on. Default `port` |
 | `bitrate` | `[canN]` | The nominal bitrate, bit/s. Required |
 | `dbitrate` | `[canN]` | The CAN FD data-phase bitrate, bit/s |
 | `frames` | `[canN]` | With several `[canN]` tables, marks the one the driver opens |
+
+`driver = "udp"` sends each frame as one UDP datagram to `peer:port` and
+receives from that address only, for an image with a network and no CAN
+controller (an emulator such as the Arm FVP) or a rig that wants its frames on
+the host. A host gateway puts them on a SocketCAN interface. Every datagram
+carries a 14-byte header (magic `NC`, version 1, a 16-bit sequence number, id,
+flags and length) followed by the payload, little-endian; each frame can be
+lost on its own, as on a bus. The boards that state `sockets = "bsd"` today
+are `linux`, `freertos-posix`, `zephyr` (`native_sim`) and `fvp-aemv8r-smp`.
+On Zephyr the image's os_config needs `CONFIG_NET_SOCKETS`, `CONFIG_NET_UDP`
+and `CONFIG_NET_IPV4`; the build refuses a `udp` row without them.
 
 Every other backend is derived from the board, never stated. Refused, each
 naming the right home: `device` on an `"os"` or `"board"` board, a `[canN]` on
 a host or `"os"` board, `driver = "mock"` on a board that is not a host
 process, several `[canN]` with none marked (or more than one marked), any
-other `driver`, and a device on a board whose `[board.net] links` lack `can`.
+other `driver`, a device on a board whose `[board.net] links` lack `can`, and
+for `driver = "udp"`: a missing `peer` or `port`, a `peer` that is not an IPv4
+literal, a `device` beside it, `peer`, `port` or `local_port` without it, and a
+board without `sockets = "bsd"` or a `udp` link.
 The resolved device rides `NROS_IMAGE_NET` as a `can` row and is written to
 `build/nros/net/<image>.toml` under `[can]`. The application opens it with
 `nros_platform_can_open(&can, NULL, want_fd)`: on a host board the board

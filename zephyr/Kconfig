@@ -4063,3 +4063,32 @@ config LOG_BLOCK_IN_THREAD
 
 config LOG_BLOCK_IN_THREAD_TIMEOUT_MS
     default 10000 if NROS && LOG_MODE_DEFERRED
+
+# RFC-0132, phase-478 I53 amendment (A5, A6) -- the CAN frame driver's `udp`
+# backend. These four symbols are renderings of the image's one
+# `[image.<id>.can] driver = "udp"` row (`peer`, `port`, `local_port`), which
+# `Kconfig.from-system-toml` (sourced above) gives as `default`s. They have NO
+# prompt, so an os_config fragment cannot state them: system.toml is their one
+# home. With NROS_CAN_UDP on, zephyr/CMakeLists.txt links can_udp.c in place
+# of can.c (can_start.c still follows CONFIG_CAN), and a resolved udp row
+# whose NROS_CAN_UDP a dependency turned off is a configure error there. The
+# `default`s below only keep the symbols non-empty (the generated defaults
+# come first and win); 0 or "" is no target, which open() reports as ENODEV.
+config NROS_CAN_UDP
+    bool
+    depends on NET_SOCKETS && NET_UDP && NET_IPV4
+
+config NROS_CAN_UDP_PEER
+    string
+    default ""
+    depends on NROS_CAN_UDP
+
+config NROS_CAN_UDP_PORT
+    int
+    default 0
+    depends on NROS_CAN_UDP
+
+config NROS_CAN_UDP_LOCAL_PORT
+    int
+    default 0
+    depends on NROS_CAN_UDP

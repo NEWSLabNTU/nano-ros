@@ -1002,6 +1002,21 @@ fn net(args: NetArgs) -> Result<()> {
             .map(str::to_string),
         None => None,
     };
+    // RFC-0132 (phase-478 I53 amendment) -- the row's authored driver, so the
+    // cmake road links the `udp` backend for a `udp` row ("" when derived).
+    let can_driver = match args.image_net.as_deref().filter(|t| !t.is_empty()) {
+        Some(t) => {
+            match nros_board_common::image_net::can(t).map_err(|e| eyre!("--image-net: {e}"))? {
+                Some(row) => match row.driver {
+                    nros_board_common::image_net::CanDriver::Derived => "",
+                    nros_board_common::image_net::CanDriver::Mock => "mock",
+                    nros_board_common::image_net::CanDriver::Udp => "udp",
+                },
+                None => "",
+            }
+        }
+        None => "",
+    };
     let n = match args.image_net.as_deref().filter(|t| !t.is_empty()) {
         Some(t) => match nros_board_common::image_net::primary(t) {
             Ok(Some(i)) => n.with_interface(&i),
@@ -1040,11 +1055,15 @@ fn net(args: NetArgs) -> Result<()> {
                 "set(NROS_BOARD_NET_DEFAULT_LOCATOR \"{}\")",
                 locator.unwrap_or_default()
             );
-            // RFC-0132 D4 -- "" when the image names no device (or the mock).
+            // RFC-0132 D4 -- "" when the image names no device (or the mock);
+            // a `udp` row's target.
             println!(
                 "set(NROS_BOARD_NET_CAN_DEVICE \"{}\")",
                 can_device.unwrap_or_default()
             );
+            // The row's authored driver: "udp", "mock" or "" (derived). A
+            // `udp` row's device is its target, `<peer>:<port>/<local_port>`.
+            println!("set(NROS_BOARD_NET_CAN_DRIVER \"{can_driver}\")");
             // RFC-0132 D4 -- the board's stack, which picks the backend the
             // device goes to (`socketcan` on "host").
             let stack = nros_board_common::board_net::stack(&desc, Some(&args.name))

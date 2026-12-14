@@ -359,7 +359,35 @@ endif()
 # bitrate) before any session opens; the zenoh-pico CAN and ISO-TP links no
 # longer do. RFC-0132 D3 — `can.c` is the CAN frame driver's `zephyr` backend
 # (`<nros/platform_can.h>`); an image that sends no frames links none of it.
-if(CONFIG_CAN)
+# RFC-0132, phase-478 I53 amendment (A6) -- `[image.<id>.can] driver = "udp"`,
+# rendered as CONFIG_NROS_CAN_UDP: the `udp` backend replaces both `can.c` and
+# the weak defaults, while `can_start.c` still follows CONFIG_CAN (bring-up is
+# layer 1's), so the five calls keep one strong definition. A resolved udp row
+# whose NROS_CAN_UDP a dependency (NET_SOCKETS, NET_UDP, NET_IPV4) turned off
+# would link no backend at all: refused here, naming the row.
+set(_nros_can_udp_row FALSE)
+get_filename_component(_nros_kgen "${KCONFIG_BINARY_DIR}/../nros/Kconfig.from-system-toml"
+    ABSOLUTE)
+if(EXISTS "${_nros_kgen}")
+    file(STRINGS "${_nros_kgen}" _nros_can_udp_lines REGEX "^config NROS_CAN_UDP$")
+    if(_nros_can_udp_lines)
+        set(_nros_can_udp_row TRUE)
+    endif()
+endif()
+if(_nros_can_udp_row AND NOT CONFIG_NROS_CAN_UDP)
+    message(FATAL_ERROR
+        "nano-ros: this image states [image.<id>.can] driver = \"udp\" in system.toml, "
+        "but CONFIG_NROS_CAN_UDP is off: it needs CONFIG_NET_SOCKETS=y, CONFIG_NET_UDP=y "
+        "and CONFIG_NET_IPV4=y in the image's os_config. Without them the image would "
+        "link no CAN backend.")
+endif()
+if(CONFIG_NROS_CAN_UDP)
+    if(CONFIG_CAN)
+        zephyr_library_sources(
+            ${NROS_REPO_DIR}/packages/platform/nros-platform-zephyr/src/can_start.c)
+    endif()
+    zephyr_library_sources(${NROS_REPO_DIR}/packages/boards/nros-board-common/c/can_udp.c)
+elseif(CONFIG_CAN)
     zephyr_library_sources(
         ${NROS_REPO_DIR}/packages/platform/nros-platform-zephyr/src/can_start.c
         ${NROS_REPO_DIR}/packages/platform/nros-platform-zephyr/src/can.c

@@ -14,16 +14,17 @@
 
 use crate::image_net::{self, CanDriver};
 
-/// The device a board hands to its derived backend: the `can` row's device
-/// when the row selects no other backend. `None` when the text carries no
-/// `can` row, names no device, or selects the mock (whose `open` ignores the
-/// device).
+/// The device a board hands to its backend: the `can` row's device when the
+/// row selects the derived backend, or its target `<peer>:<port>/<local_port>`
+/// when it selects `udp` (the `udp` backend reads it from the same store).
+/// `None` when the text carries no `can` row, names no device, or selects the
+/// mock (whose `open` ignores the device).
 ///
 /// # Errors
 /// A text the codec cannot decode (a malformed row, two `can` rows).
 pub fn device(text: &str) -> Result<Option<&str>, image_net::DecodeError> {
     Ok(match image_net::can(text)? {
-        Some(row) if row.driver == CanDriver::Derived => row.device,
+        Some(row) if matches!(row.driver, CanDriver::Derived | CanDriver::Udp) => row.device,
         _ => None,
     })
 }
@@ -72,6 +73,14 @@ mod tests {
     #[test]
     fn the_mock_takes_no_device() {
         assert_eq!(device("-,can,mock,-,-"), Ok(None));
+    }
+
+    #[test]
+    fn a_udp_row_hands_its_target() {
+        assert_eq!(
+            device("10.0.0.2:5555/5556,can,udp,-,-"),
+            Ok(Some("10.0.0.2:5555/5556"))
+        );
     }
 
     #[test]
