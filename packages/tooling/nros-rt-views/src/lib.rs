@@ -22,11 +22,13 @@
 //! drawn from, and every value that may be missing has one shape,
 //! `{"kind": ..., "value" | "reason": ...}`, whatever its kind.
 //!
-//! The views show the dispatch level's placement as it records it, which is
-//! per node. A node whose callback groups sit in more than one level is in
-//! each of them, and the levels do not say which group runs where, so its
-//! placement and every utilisation it touches read as refused
-//! ([`SPLIT_REFUSED`]) rather than counting it twice.
+//! The views show the dispatch level's placement as it records it: per node,
+//! with the node's callback groups each level runs. A node whose groups sit
+//! in more than one level is in each of them with its own groups, but no
+//! group declaration names its callbacks, so which callbacks run where is not
+//! known: its placement and every utilisation it touches read as refused
+//! ([`SPLIT_REFUSED`]) rather than counting it twice, and the map lists its
+//! groups under each level.
 //!
 //! A number the levels do not carry is never invented: a fact nobody stated
 //! reads as [`Cell::Unstated`], and one the analysis cannot give yet reads as
@@ -61,10 +63,10 @@ pub const BLOCKING_REFUSED: &str = "blocking is not recorded on its own yet: R i
 
 /// Why a node's placement, and any utilisation it is part of, is refused
 /// when the node sits in more than one level.
-// The dispatch level's members are per node; carrying the callback group is
-// #6668 (RFC-0150 S2 places per group).
-pub const SPLIT_REFUSED: &str =
-    "the node is split across levels and the dispatch level does not record which group runs where";
+// #6668: members carry their groups; a producer of group member lists is the
+// follow-up that lets a split node's callbacks be placed.
+pub const SPLIT_REFUSED: &str = "the node's callback groups sit in different levels, and no group \
+     declaration names its callbacks, so which callbacks run in which level is not known";
 
 /// The one JSON shape of every value that may be missing:
 /// `{"kind": "us" | "ppm", "value": n}`, `{"kind": "unstated"}`, or
@@ -530,6 +532,9 @@ pub struct MapLevel {
     pub classes: Vec<String>,
     /// The nodes in it.
     pub nodes: Vec<String>,
+    /// For each of [`Self::nodes`] whose groups the level records, the ids
+    /// of the groups it runs here.
+    pub groups: std::collections::BTreeMap<String, Vec<String>>,
     /// Those of [`Self::nodes`] that also sit in another level
     /// ([`SPLIT_REFUSED`]): their callbacks are not listed, since the levels
     /// do not say which run here.
@@ -601,6 +606,19 @@ impl LevelMap {
                             .iter()
                             .filter_map(|m| m["node"].as_str().map(str::to_string))
                             .collect();
+                        let groups = l["members"]
+                            .as_array()
+                            .map_or(&[][..], Vec::as_slice)
+                            .iter()
+                            .filter_map(|m| {
+                                let ids: Vec<String> = m["groups"]
+                                    .as_array()?
+                                    .iter()
+                                    .filter_map(|g| g.as_str().map(str::to_string))
+                                    .collect();
+                                Some((m["node"].as_str()?.to_string(), ids))
+                            })
+                            .collect();
                         let mut classes: Vec<String> =
                             nodes.iter().filter_map(|n| class_of(n)).collect();
                         classes.sort();
@@ -626,6 +644,7 @@ impl LevelMap {
                             priority: l["priority"].as_i64(),
                             classes,
                             nodes,
+                            groups,
                             split_nodes,
                             callbacks,
                         }
@@ -681,7 +700,10 @@ impl LevelMap {
                                 .iter()
                                 .map(|n| {
                                     if l.split_nodes.contains(n) {
-                                        format!("{n} (split)")
+                                        match l.groups.get(n).filter(|g| !g.is_empty()) {
+                                            Some(g) => format!("{n} (split: {})", g.join(", ")),
+                                            None => format!("{n} (split)"),
+                                        }
                                     } else {
                                         n.clone()
                                     }

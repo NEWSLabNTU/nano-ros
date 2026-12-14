@@ -274,8 +274,11 @@ fn a_node_split_across_levels_is_refused_never_counted_twice() {
     let dir = file(
         "dir",
         json!({"levels": [{"core": null, "levels": [
-            {"index": 0, "priority": 5, "members": [{"node": "/a"}, {"node": "/s"}]},
-            {"index": 1, "priority": 6, "members": [{"node": "/s"}]},
+            {"index": 0, "priority": 5, "members": [
+                {"node": "/a", "groups": ["main"]},
+                {"node": "/s", "groups": ["ctrl"]},
+            ]},
+            {"index": 1, "priority": 6, "members": [{"node": "/s", "groups": ["telemetry"]}]},
         ]}]}),
     );
     let none = |n: &str| file(n, Value::Null);
@@ -306,7 +309,11 @@ fn a_node_split_across_levels_is_refused_never_counted_twice() {
         "a split node's callbacks are listed nowhere"
     );
     assert!(levels[1].callbacks.is_empty());
-    assert!(m.text().contains("/s (split)"));
+    // The map names the groups each level runs, though not their callbacks.
+    assert_eq!(levels[0].groups["/s"], ["ctrl"]);
+    assert_eq!(levels[1].groups["/s"], ["telemetry"]);
+    assert!(m.text().contains("/s (split: ctrl)"), "{}", m.text());
+    assert!(m.text().contains("/s (split: telemetry)"), "{}", m.text());
 
     let u = Utilisation::of(&l);
     let c = &u.cores[0];

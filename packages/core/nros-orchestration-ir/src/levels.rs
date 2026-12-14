@@ -90,6 +90,10 @@ pub fn time_slices_equal_priorities(target_rtos: &str) -> bool {
 pub struct LevelNode {
     /// The node FQN.
     pub node: String,
+    /// The ids of the node's callback groups this band runs: a node whose
+    /// groups are bound to different sched tasks is in several bands, each
+    /// with its own groups.
+    pub groups: Vec<String>,
     /// Its allocated kernel priority, in the board's direction.
     pub priority: i64,
     /// Why a capped merge must not add blocking to it: `"deadline"` (the
@@ -143,6 +147,15 @@ impl LevelMethod {
 pub struct LevelMember {
     /// The node FQN.
     pub node: String,
+    // #6668: which callbacks each group runs is not known on any build road
+    // (a group declaration names no members), so a member carries its groups,
+    // not its callbacks.
+    /// The ids of the node's callback groups this level runs. A node whose
+    /// groups are bound to different sched tasks is a member of several
+    /// levels, each with its own groups; empty only where a caller builds a
+    /// member by hand.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
     /// Its normalised rank (0 = most urgent), the dispatch key inside the
     /// level.
     pub rank: u8,
@@ -844,6 +857,7 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
             .flat_map(|&g| nodes_at(free_prios[g]))
             .map(|n| LevelMember {
                 node: n.node.clone(),
+                groups: n.groups.clone(),
                 rank: rank_of(n.priority),
                 priority: n.priority,
                 sched_task: None,
@@ -864,6 +878,7 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
             .iter()
             .map(|n| LevelMember {
                 node: n.node.clone(),
+                groups: n.groups.clone(),
                 rank: rank_of(n.priority),
                 priority: n.priority,
                 sched_task: Some(pin.sched_task.clone()),
@@ -1060,6 +1075,7 @@ mod tests {
     fn node(name: &str, priority: i64) -> LevelNode {
         LevelNode {
             node: name.to_string(),
+            groups: Vec::new(),
             priority,
             protected: None,
         }

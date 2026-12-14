@@ -251,14 +251,18 @@ impl Dir {
     /// - each level's index is its place in its core's plan;
     /// - a level's members are most urgent first, and its threshold is its
     ///   most urgent member's rank;
-    /// - each node lies in one level on one core, so a mutually exclusive
-    ///   group is never split;
+    /// - each callback group lies in one level on one core, so a mutually
+    ///   exclusive group is never split; a node whose groups differ may be in
+    ///   several levels, one per set of groups;
     /// - each callback has one rank;
     /// - a reservation's budget is positive and no longer than its period,
     ///   and an enforced budget is positive.
     pub fn validate(&self) -> Vec<Finding> {
         let mut out = Vec::new();
-        let mut placed: BTreeMap<&str, (Option<u32>, usize)> = BTreeMap::new();
+        // Node -> each (core, level, group) it is placed in; `None` is the whole
+        // node.
+        type At<'a> = (Option<u32>, usize, Option<&'a str>);
+        let mut placed: BTreeMap<&str, Vec<At<'_>>> = BTreeMap::new();
         for plan in &self.levels {
             for (k, l) in plan.levels.iter().enumerate() {
                 let at = level_name(plan.core, l.index);
@@ -289,21 +293,37 @@ impl Dir {
                     ));
                 }
                 for m in &l.members {
-                    if let Some(&(core, index)) = placed.get(m.node.as_str())
-                        && (core, index) != (plan.core, l.index)
-                    {
-                        out.push(invalid(
-                            "dispatch",
-                            &m.node,
-                            format!(
-                                "the node is in {} and in {}, so its callbacks, which \
-                                 exclude each other, are split",
-                                level_name(core, index),
-                                at
-                            ),
-                        ));
+                    // A member with no groups stands for the whole node.
+                    let here: Vec<Option<&str>> = if m.groups.is_empty() {
+                        vec![None]
+                    } else {
+                        m.groups.iter().map(|g| Some(g.as_str())).collect()
+                    };
+                    for &(core, index, group) in placed.get(m.node.as_str()).into_iter().flatten() {
+                        let shared = here
+                            .iter()
+                            .find(|&&g| g.is_none() || group.is_none() || g == group);
+                        if (core, index) != (plan.core, l.index)
+                            && let Some(&g) = shared
+                        {
+                            let what = match g.or(group) {
+                                Some(g) => format!("its group `{g}`"),
+                                None => "the node".to_string(),
+                            };
+                            out.push(invalid(
+                                "dispatch",
+                                &m.node,
+                                format!(
+                                    "{what} is in {} and in {}, so its callbacks, which \
+                                     exclude each other, are split",
+                                    level_name(core, index),
+                                    at
+                                ),
+                            ));
+                        }
                     }
-                    placed.entry(&m.node).or_insert((plan.core, l.index));
+                    let entry = placed.entry(&m.node).or_default();
+                    entry.extend(here.into_iter().map(|g| (plan.core, l.index, g)));
                 }
             }
         }
@@ -622,6 +642,7 @@ mod tests {
     fn member(node: &str, rank: u8) -> LevelMember {
         LevelMember {
             node: node.to_string(),
+            groups: Vec::new(),
             rank,
             priority: 5,
             sched_task: None,
@@ -802,6 +823,40 @@ mod tests {
             .levels
             .push(realized_at(1, 4));
         one(&ir, "split");
+    }
+
+    #[test]
+    fn a_node_whose_groups_differ_may_be_in_two_levels_but_a_group_may_not() {
+        let with = |groups: &[&str]| LevelMember {
+            groups: groups.iter().map(|g| (*g).to_string()).collect(),
+            ..member("/n", 1)
+        };
+        let split = |first: &[&str], second: &[&str]| {
+            let mut ir = consistent();
+            let d = ir.dir.as_mut().unwrap();
+            for m in &mut d.levels[0].levels[0].members {
+                if m.node == "/n" {
+                    *m = LevelMember {
+                        rank: m.rank,
+                        ..with(first)
+                    };
+                }
+            }
+            d.levels[0].levels.push(band(1, 4, 1, vec![with(second)]));
+            ir.rir
+                .as_mut()
+                .unwrap()
+                .realization
+                .levels
+                .push(realized_at(1, 4));
+            ir
+        };
+        assert!(split(&["ctrl"], &["telemetry"]).validate().is_empty());
+        one(
+            &split(&["ctrl", "telemetry"], &["telemetry"]),
+            "group `telemetry`",
+        );
+        one(&split(&[], &["telemetry"]), "split");
     }
 
     #[test]

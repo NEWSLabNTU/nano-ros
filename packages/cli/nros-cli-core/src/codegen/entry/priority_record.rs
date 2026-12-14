@@ -653,16 +653,19 @@ mod tests {
         let free = [
             LevelNode {
                 node: "/mrm_handler".to_string(),
+                groups: Vec::new(),
                 priority: 5,
                 protected: Some("supervised"),
             },
             LevelNode {
                 node: "/mrm_emergency_stop_operator".to_string(),
+                groups: Vec::new(),
                 priority: 7,
                 protected: None,
             },
             LevelNode {
                 node: "/mrm_comfortable_stop_operator".to_string(),
+                groups: Vec::new(),
                 priority: 8,
                 protected: None,
             },

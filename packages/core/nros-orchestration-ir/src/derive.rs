@@ -708,10 +708,11 @@ fn derive_sched_tasks_with_caps(
     // the levels' pins: `pins` keeps each one's authored priority, authored
     // core and members.
     let mut free: Vec<(&crate::rtos_realizer::RealizedNode, Vec<&CallbackGroupDecl>)> = Vec::new();
+    // Each pinned node with the ids of its groups the pin runs (#6668).
     type Pin<'n> = (
         Option<i64>,
         Option<u32>,
-        Vec<&'n crate::rtos_realizer::RealizedNode>,
+        Vec<(&'n crate::rtos_realizer::RealizedNode, Vec<String>)>,
     );
     let mut pins: BTreeMap<String, Pin<'_>> = BTreeMap::new();
 
@@ -747,8 +748,9 @@ fn derive_sched_tasks_with_caps(
                             authored.core,
                             Vec::new(),
                         ));
-                        if !pin.2.iter().any(|m| m.name == n.name) {
-                            pin.2.push(n);
+                        match pin.2.iter_mut().find(|(m, _)| m.name == n.name) {
+                            Some((_, ids)) => ids.push(g.id.clone()),
+                            None => pin.2.push((n, vec![g.id.clone()])),
                         }
                     } else if authors_any_placement(t) {
                         // Rule 3 — placed, for another board. `resolve_sched_tasks`
@@ -763,8 +765,9 @@ fn derive_sched_tasks_with_caps(
                         let pin =
                             pins.entry(g.sched_task.clone())
                                 .or_insert((None, None, Vec::new()));
-                        if !pin.2.iter().any(|m| m.name == n.name) {
-                            pin.2.push(n);
+                        match pin.2.iter_mut().find(|(m, _)| m.name == n.name) {
+                            Some((_, ids)) => ids.push(g.id.clone()),
+                            None => pin.2.push((n, vec![g.id.clone()])),
                         }
                     }
                 }
@@ -836,34 +839,41 @@ fn derive_sched_tasks_with_caps(
         ),
     };
     let ranked_priorities: Vec<i64> = plan.nodes.iter().map(|n| n.priority).collect();
-    let level_node = |n: &crate::rtos_realizer::RealizedNode| crate::levels::LevelNode {
-        node: n.name.clone(),
-        priority: n.priority,
-        protected: if supervised.contains(&n.name) {
-            Some("supervised")
-        } else if n.deadline_us.is_some() {
-            Some("deadline")
-        } else {
-            None
-        },
-    };
-    let pin_band = |sched_task: &String,
-                    authored: &Option<i64>,
-                    members: &[&crate::rtos_realizer::RealizedNode]| {
-        let priority = authored.or_else(|| most_urgent(&mut members.iter().map(|m| m.priority)))?;
-        Some(crate::levels::PinnedBand {
-            sched_task: sched_task.clone(),
-            priority,
-            members: members
-                .iter()
-                .map(|m| crate::levels::LevelNode {
-                    node: m.name.clone(),
-                    priority: m.priority,
-                    protected: None,
-                })
-                .collect(),
-        })
-    };
+    let level_node =
+        |(n, groups): &(&crate::rtos_realizer::RealizedNode, Vec<&CallbackGroupDecl>)| {
+            crate::levels::LevelNode {
+                node: n.name.clone(),
+                groups: groups.iter().map(|g| g.id.clone()).collect(),
+                priority: n.priority,
+                protected: if supervised.contains(&n.name) {
+                    Some("supervised")
+                } else if n.deadline_us.is_some() {
+                    Some("deadline")
+                } else {
+                    None
+                },
+            }
+        };
+    let pin_band =
+        |sched_task: &String,
+         authored: &Option<i64>,
+         members: &[(&crate::rtos_realizer::RealizedNode, Vec<String>)]| {
+            let priority =
+                authored.or_else(|| most_urgent(&mut members.iter().map(|(m, _)| m.priority)))?;
+            Some(crate::levels::PinnedBand {
+                sched_task: sched_task.clone(),
+                priority,
+                members: members
+                    .iter()
+                    .map(|(m, groups)| crate::levels::LevelNode {
+                        node: m.name.clone(),
+                        groups: groups.clone(),
+                        priority: m.priority,
+                        protected: None,
+                    })
+                    .collect(),
+            })
+        };
 
     // RFC-0150 S2.R13 - on a multicore target with affinity, the free nodes
     // are placed core by core, a core accepted only where the response-time
@@ -873,8 +883,7 @@ fn derive_sched_tasks_with_caps(
     let n_cores = caps.n_cores.or(out.cores.n_cores).unwrap_or(1);
     let mut placed: BTreeMap<String, u32> = BTreeMap::new();
     if caps.affinity && n_cores >= 2 && !free.is_empty() {
-        let free_nodes: Vec<crate::levels::LevelNode> =
-            free.iter().map(|(n, _)| level_node(n)).collect();
+        let free_nodes: Vec<crate::levels::LevelNode> = free.iter().map(level_node).collect();
         let pinned: Vec<(Option<u32>, crate::levels::PinnedBand)> = pins
             .iter()
             .filter_map(|(t, (authored, core, members))| {
@@ -929,7 +938,7 @@ fn derive_sched_tasks_with_caps(
         let level_nodes: Vec<crate::levels::LevelNode> = free
             .iter()
             .filter(|(n, _)| core_of(n) == core)
-            .map(|(n, _)| level_node(n))
+            .map(level_node)
             .collect();
         let pinned: Vec<crate::levels::PinnedBand> = pins
             .iter()

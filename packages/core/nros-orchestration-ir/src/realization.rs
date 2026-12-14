@@ -640,6 +640,7 @@ mod facts_tests {
             threshold: 0,
             members: vec![LevelMember {
                 node: node.to_string(),
+                groups: Vec::new(),
                 rank: 0,
                 priority,
                 sched_task: None,
