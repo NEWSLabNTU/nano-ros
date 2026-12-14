@@ -11,8 +11,8 @@
 //! nano-ros builds a model for another target in one place: a host census
 //! model the host's own resolve refused is resolved again against the first
 //! cross target's platform file (the census borrow, in `nros sync`).
-//! [`refold_for_target`] puts the host's own facts back before that model is
-//! written, so every reader of [`timer_jitter_ms`] reads the facts of the
+//! [`refold_for_target`](crate::target_facts::refold_for_target) puts the host's own facts back before that model is
+//! written, so every reader of [`timer_jitter_ms`](crate::target_facts::timer_jitter_ms) reads the facts of the
 //! target the model is filed for.
 
 use ros_launch_manifest_model::SystemModel;
