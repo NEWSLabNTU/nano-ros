@@ -1,0 +1,1 @@
+On Zephyr, the warning that a stated knob is below the value the build derives now names the `system.toml` row or board setting that states it. It used to point at a `.conf` line, which such a knob refuses.

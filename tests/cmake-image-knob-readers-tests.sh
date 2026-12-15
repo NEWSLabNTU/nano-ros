@@ -23,6 +23,10 @@
 #      configure that included nothing else.
 #   H. a byte count that is not whole KiB is refused naming the nearest
 #      valid values.
+#   I. on the WEST road, a stated value below its derivation warns naming the
+#      row that stated it (phase-478 T3): the knob has no prompt there, so a
+#      .conf line, which the warning used to name, is an error. A knob with no
+#      row keeps the Kconfig wording.
 #
 # Usage: ./tests/cmake-image-knob-readers-tests.sh
 # Exit:  0 all assertions held; 1 otherwise.
@@ -135,9 +139,38 @@ if [ "$RC" -ne 0 ] || ! nros_grep_q 'PIN=512$' "$TEST_TMPDIR/g.log"; then
     tail -8 "$TEST_TMPDIR/g.log" >&2
 fi
 
+mkdir -p "$TEST_TMPDIR/west/nros"
+printf '%s\n' \
+    '# knobs entity.max_liveliness = 8 (ENTITY_MAX_LIVELINESS)' \
+    'config NROS_ENTITY_MAX_LIVELINESS' \
+    '    int' \
+    '    default 8' > "$TEST_TMPDIR/west/nros/Kconfig.from-system-toml"
+printf '%s\n' \
+    'cmake_minimum_required(VERSION 3.22)' \
+    'include("${NROS_REPO_DIR}/zephyr/cmake/nros_cargo_build.cmake")' \
+    'set(CMAKE_BINARY_DIR "${WEST}")' \
+    'set(D 24)' \
+    'foreach(_k NROS_ENTITY_MAX_LIVELINESS NROS_ENTITY_MAX_SUBSCRIBERS)' \
+    '  _nros_kconfig_statement(${_k} _in)' \
+    '  _nros_compare_stated_to_derived(${_k} 8 "${_in}" D "entity inventory")' \
+    'endforeach()' > "$TEST_TMPDIR/west.cmake"
+RC=0
+cmake -DNROS_REPO_DIR="$PROJECT_ROOT" -DWEST="$TEST_TMPDIR/west" -P "$TEST_TMPDIR/west.cmake" \
+    >"$TEST_TMPDIR/i.log" 2>&1 || RC=$?
+# CMake wraps a warning at its own width; compare it unwrapped.
+WARNED="$(tr -s ' \n' ' ' < "$TEST_TMPDIR/i.log")"
+for want in \
+    "NROS_ENTITY_MAX_LIVELINESS=8, stated by the image's settings (knobs entity.max_liveliness = 8), is BELOW the 24" \
+    "NROS_ENTITY_MAX_SUBSCRIBERS=8, stated by Kconfig (CONFIG_NROS_ENTITY_MAX_SUBSCRIBERS in a .conf fragment or -D), is BELOW the 24"; do
+    if [ "$RC" -ne 0 ] || [[ "$WARNED" != *"$want"* ]]; then
+        fail "I: the configure did not warn \"$want\" (rc=$RC)"
+        tail -20 "$TEST_TMPDIR/i.log" >&2
+    fi
+done
+
 if [ "$FAILURES" -ne 0 ]; then
     log_error "cmake-image-knob-readers: $FAILURES failure(s)"
     exit 1
 fi
-log_success "cmake-image-knob-readers: A-H (issue 2496)"
+log_success "cmake-image-knob-readers: A-I (issue 2496)"
 exit 0
