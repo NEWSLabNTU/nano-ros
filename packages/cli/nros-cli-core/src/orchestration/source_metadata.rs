@@ -263,12 +263,31 @@ pub struct SourceSubscriber {
     /// makes every source-metadata parse fail outright.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub buffered: Option<String>,
+    // GitHub #6693.
+    /// Schema v12 -- the callback group the executor placed
+    /// this callback in, observed at the registration. Absent means nobody
+    /// observed it, which a consumer placing callbacks by group refuses.
+    /// Declared here for the `deny_unknown_fields` reason `in_place` is
+    /// (issue 0518).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered_group: Option<RegisteredGroup>,
     /// Schema v8 -- `runtime` when the RUNTIME created this endpoint for its
     /// own use (parameter services, `/rosout`, lifecycle services, an action's
     /// internal endpoints); absent when the application did. Declared here
     /// for the `deny_unknown_fields` reason `in_place` is (issue 0518).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator: Option<EndpointCreator>,
+}
+
+// GitHub #6693.
+/// Schema v12 -- where the executor placed one callback.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegisteredGroup {
+    /// The node whose group table holds the group, fully qualified.
+    pub node: String,
+    /// The group; `None` (`null`) is that node's default group.
+    pub group: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -301,6 +320,14 @@ pub struct SourceTimer {
     pub callback: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callback_slot: Option<u32>,
+    // GitHub #6693.
+    /// Schema v12 -- the callback group the executor placed
+    /// this callback in, observed at the registration. Absent means nobody
+    /// observed it, which a consumer placing callbacks by group refuses.
+    /// Declared here for the `deny_unknown_fields` reason `in_place` is
+    /// (issue 0518).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered_group: Option<RegisteredGroup>,
 }
 
 /// Schema v8 -- who created an endpoint row, when it was not the

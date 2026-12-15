@@ -332,6 +332,153 @@ pub(crate) fn observe_callback_slot(reg: ObservedCallbackSlot) {
     }
 }
 
+// GitHub #6693 (RFC-0150 S2).
+/// The callback that one group observation is about: the two kinds of
+/// callback a registration can place in a named group.
+///
+/// Every other kind of callback (a service, a client, an action, a guard
+/// condition) registers with no group, so it is in its node's default group
+/// by construction and is not observed here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupedCallback<'a> {
+    /// A subscription, named as [`ObservedRegistration`] names it.
+    Subscription {
+        /// The topic name as the registration resolved it.
+        topic: &'a str,
+        /// The message type name.
+        type_name: &'a str,
+    },
+    /// A timer, by its slot sequence ([`ObservedCallbackSlot::seq`]).
+    Timer {
+        /// The slot's number among every timer and guard condition.
+        seq: usize,
+    },
+}
+
+/// Which callback group the executor placed one callback in.
+///
+/// Reported by the registration itself, after the executor recorded the
+/// group, so it states what the image does, not what the code meant: the
+/// node is the one whose group table the executor used, which for a C
+/// timer is the executor's primary node, because the C timer carries none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObservedGroupMembership<'a> {
+    /// The node's final name.
+    pub name: &'a str,
+    /// The node's namespace, as the node table holds it.
+    pub namespace: &'a str,
+    /// The callback.
+    pub callback: GroupedCallback<'a>,
+    /// The group, or `None` for the node's default group.
+    pub group: Option<&'a str>,
+}
+
+/// A sink a metadata probe installs to hear every group placement.
+pub type GroupObserver = fn(ObservedGroupMembership<'_>);
+
+static GROUP_OBSERVER: Mutex<Option<GroupObserver>> = Mutex::new(None);
+
+/// Install the group sink. Same contract as [`set_observer`]: only
+/// `nros::metadata_mode` calls it, and the last caller wins.
+pub fn set_group_observer(observer: GroupObserver) {
+    GROUP_OBSERVER.with(|slot| *slot = Some(observer));
+}
+
+/// Remove the group sink.
+pub fn clear_group_observer() {
+    GROUP_OBSERVER.with(|slot| *slot = None);
+}
+
+/// Report one group placement. A no-op when nothing is listening.
+///
+/// Called only after the registration succeeded: a callback the sidecar
+/// places in a group is one the image really registered there.
+#[cfg(any(has_rmw, test))]
+pub(crate) fn observe_group(reg: ObservedGroupMembership<'_>) {
+    // Released before the sink runs, as in `observe`.
+    let sink = GROUP_OBSERVER.with(|slot| *slot);
+    if let Some(sink) = sink {
+        sink(reg);
+    }
+}
+
+/// The longest topic or type name a pending callback keeps. A longer one is
+/// not noted, so its placement is not observed, and the consumer refuses it
+/// as unobserved rather than matching it on a truncated name.
+#[cfg(all(feature = "registration-observer", any(has_rmw, test)))]
+const PENDING_NAME_BYTES: usize = 256;
+
+/// A callback the executor has taken a slot for and has not yet placed in a
+/// group, owned so it outlives the borrow its registration was handed.
+#[cfg(all(feature = "registration-observer", any(has_rmw, test)))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one value, in one static, compiled only into a metadata probe"
+)]
+pub(crate) enum PendingCallback {
+    /// A subscription.
+    Subscription {
+        topic: heapless::String<PENDING_NAME_BYTES>,
+        type_name: heapless::String<PENDING_NAME_BYTES>,
+    },
+    /// A timer.
+    Timer { seq: usize },
+}
+
+#[cfg(all(feature = "registration-observer", any(has_rmw, test)))]
+impl PendingCallback {
+    /// The borrowed form an observation carries.
+    pub(crate) fn as_grouped(&self) -> GroupedCallback<'_> {
+        match self {
+            Self::Subscription { topic, type_name } => GroupedCallback::Subscription {
+                topic: topic.as_str(),
+                type_name: type_name.as_str(),
+            },
+            Self::Timer { seq } => GroupedCallback::Timer { seq: *seq },
+        }
+    }
+}
+
+// The registration that knows a callback's name (the subscription prologue,
+// the timer primitive) is not the one that places it in a group (the group
+// funnel, which every registration calls with only its slot). The first notes
+// the callback here, keyed by slot; the funnel takes it. Registration runs on
+// one thread, so the note the funnel takes is the one its own registration
+// left; a registration that failed between the two leaves a note the next one
+// overwrites.
+#[cfg(all(feature = "registration-observer", any(has_rmw, test)))]
+static PENDING: Mutex<Option<(usize, PendingCallback)>> = Mutex::new(None);
+
+/// Note the callback that is about to occupy `slot`.
+#[cfg(all(feature = "registration-observer", any(has_rmw, test)))]
+pub(crate) fn note_pending(slot: usize, callback: GroupedCallback<'_>) {
+    let pending = match callback {
+        GroupedCallback::Subscription { topic, type_name } => {
+            match (
+                heapless::String::try_from(topic),
+                heapless::String::try_from(type_name),
+            ) {
+                (Ok(topic), Ok(type_name)) => {
+                    Some(PendingCallback::Subscription { topic, type_name })
+                }
+                _ => None,
+            }
+        }
+        GroupedCallback::Timer { seq } => Some(PendingCallback::Timer { seq }),
+    };
+    PENDING.with(|p| *p = pending.map(|c| (slot, c)));
+}
+
+/// Take the callback noted for `slot`, if the last note was for it.
+#[cfg(all(feature = "registration-observer", any(has_rmw, test)))]
+pub(crate) fn take_pending(slot: usize) -> Option<PendingCallback> {
+    PENDING.with(|p| match p.take() {
+        Some((s, c)) if s == slot => Some(c),
+        _ => None,
+    })
+}
+
 // Issue 2670.
 /// A parameter that Rust code declared through one of the executor's own
 /// declaration routes.
