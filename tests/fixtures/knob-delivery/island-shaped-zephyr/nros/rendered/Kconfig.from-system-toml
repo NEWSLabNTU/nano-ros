@@ -631,9 +631,10 @@ config NROS_ZENOH_SUBSCRIBER_RING_DEPTH
 config NROS_ZENOH_SUBSCRIPTION
     bool
 
-# ZENOH_TX_BATCH not stated: the module default (`knobs zenoh.tx_batch`, `-DNROS_OVERRIDE_ZENOH_TX_BATCH`)
+# board `zephyr` [knobs] zenoh.tx_batch = 1 (ZENOH_TX_BATCH)
 config NROS_ZENOH_TX_BATCH
     bool
+    default y
 
 # ZENOH_TX_BATCH_FLUSH_MS not stated: the module default (`knobs zenoh.tx_batch_flush_ms`, `-DNROS_OVERRIDE_ZENOH_TX_BATCH_FLUSH_MS`)
 config NROS_ZENOH_TX_BATCH_FLUSH_MS

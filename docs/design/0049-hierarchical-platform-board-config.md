@@ -227,7 +227,7 @@ reverted or parked"), defaults flip only where measured:
 
 | platform | zenoh.tx defaults | why |
 | --- | --- | --- |
-| zephyr | `batch + split_lock` on, `flush_ms = 50` | measured 15–20× (phase-282 W2); per-fd ceiling |
+| zephyr | `batch` off; on for native_sim (NSOS), with `split_lock`, `flush_ms = 50` | the 15–20× (phase-282 W2) was NSOS's held fd mutex; on Zephyr's own stack batching lost 21 % of a 100 Hz topic (#6760) |
 | freertos / nuttx | off | threads exist, plausible win — **unmeasured**; flip is one line in their own toml after a bench run |
 | threadx / bare-metal / serial | off | no flush thread (spin-driven only) |
 | native / posix | off | no fd ceiling; phase-279 W3 negative result for timer-paced systems |

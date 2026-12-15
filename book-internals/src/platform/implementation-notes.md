@@ -280,7 +280,11 @@ Two consequences worth knowing:
 
 ## Zephyr zsock per-fd serialization vs zenoh-pico (issues 0129/0139)
 
-Zephyr's socket layer takes a per-fd `fdtable` mutex for the ENTIRE blocking call —
+**Scope (#6760): offloaded sockets, meaning native_sim's NSOS.** Zephyr's own TCP
+stack releases the mutex while a read waits (`zsock_wait_data`), so none of the
+numbers below apply there, and batching is off by default on it.
+
+With an offloaded socket, Zephyr takes a per-fd `fdtable` mutex for the ENTIRE blocking call —
 NSOS offload included — so zenoh-pico's blocking read task holds the session socket
 for a full `SO_RCVTIMEO` window between inbound packets, and every tx (entity or
 liveliness declare, lease keepalive, publish, query reply) queues behind it.
