@@ -599,7 +599,9 @@ pub fn inventory_gaps(
                 refusals.push(format!(
                     "node `{node}` is held to its declared inventory, but {kind} `{topic}` on \
                      it is an edge inferred from a launch remap with no type, so it would be \
-                     refused at boot; declare it in the contract (`topics.<name>.type`)"
+                     refused at boot; declare it in the contract (`topics.<name>.type`), or, \
+                     if `{topic}` is a service or an action, under `services:` or `actions:` \
+                     (a remap names a stream, not its kind)"
                 ));
             } else {
                 notes.push(format!(
@@ -2334,6 +2336,83 @@ mod tests {
         let rows = declared_inventory(&contract, &lm).expect("the typed row");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].topic, "/typed");
+    }
+
+    /// GitHub #6804 -- a launch remap of a SERVICE is not an untyped topic.
+    ///
+    /// The resolver infers an untyped topic from every remap the `~/input` /
+    /// `~/output` convention gives a direction, and the remaps here name two
+    /// services the contracts declare: one whose client and server are in two
+    /// contracts of the image, and one whose server is outside it (only the
+    /// client side is wired). Both nodes are held to their declared inventory.
+    /// Before the fix each remap was a publisher on the client's node and a
+    /// subscription on the server's, both untyped, refused at boot.
+    #[test]
+    fn a_remapped_service_is_its_service_not_an_untyped_topic() {
+        let text = "meta:\n\
+             \x20 version: 1\n\
+             structure:\n\
+             \x20 nodes:\n\
+             \x20   /mrm_handler:\n\
+             \x20     scope: system.launch.xml\n\
+             \x20     pkg: demo\n\
+             \x20     exec: handler\n\
+             \x20     node_name: mrm_handler\n\
+             \x20   /mrm_emergency_stop_operator:\n\
+             \x20     scope: system.launch.xml\n\
+             \x20     pkg: demo\n\
+             \x20     exec: operator\n\
+             \x20     node_name: mrm_emergency_stop_operator\n\
+             \x20 topics:\n\
+             \x20   /system/mrm/emergency_stop/operate:\n\
+             \x20     type: ''\n\
+             \x20     pub:\n\
+             \x20     - /mrm_handler/output_mrm_emergency_stop_operate\n\
+             \x20     sub:\n\
+             \x20     - /mrm_emergency_stop_operator/input_mrm_emergency_stop_operate\n\
+             \x20   /system/mrm/comfortable_stop/operate:\n\
+             \x20     type: ''\n\
+             \x20     pub:\n\
+             \x20     - /mrm_handler/output_mrm_comfortable_stop_operate\n\
+             \x20 services:\n\
+             \x20   /system/mrm/emergency_stop/operate:\n\
+             \x20     type: tier4_system_msgs/srv/OperateMrm\n\
+             \x20     server:\n\
+             \x20     - /mrm_emergency_stop_operator/operate\n\
+             \x20     client:\n\
+             \x20     - /mrm_handler/operate_emergency_stop\n\
+             \x20   /system/mrm/comfortable_stop/operate:\n\
+             \x20     type: tier4_system_msgs/srv/OperateMrm\n\
+             \x20     client:\n\
+             \x20     - /mrm_handler/operate_comfortable_stop\n";
+        let m = SystemModel::from_yaml_str(text).expect("parses");
+        let lm = loaded(&m);
+        let contract = EntityInventory::from_model("contract", &lm).expect("a contract");
+        let (notes, refusals) = inventory_gaps(&contract, &lm);
+        assert!(refusals.is_empty(), "{refusals:?}");
+        assert!(notes.is_empty(), "{notes:?}");
+        let rows = declared_inventory(&contract, &lm).expect("the service rows");
+        let mut got: Vec<(&str, &str)> = rows
+            .iter()
+            .map(|r| (r.node.as_str(), r.topic.as_str()))
+            .collect();
+        got.sort_unstable();
+        assert_eq!(
+            got,
+            [
+                (
+                    "/mrm_emergency_stop_operator",
+                    "/system/mrm/emergency_stop/operate"
+                ),
+                ("/mrm_handler", "/system/mrm/comfortable_stop/operate"),
+                ("/mrm_handler", "/system/mrm/emergency_stop/operate"),
+            ],
+            "one row per service endpoint, and no topic row: {rows:?}"
+        );
+        assert!(
+            rows.iter().all(|r| !r.type_name.is_empty()),
+            "every row is typed: {rows:?}"
+        );
     }
 
     /// #6461 (b1) -- a contract file that states a topic with an empty type is
