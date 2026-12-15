@@ -42,7 +42,7 @@ use nros_orchestration_ir::{
 use nros_rt_ir::{
     Ir,
     merge::{
-        Absent, Buffer, CallbackMerge, CallbackRef, EventModel, Fact, InputKind, MergeRule,
+        Absent, Buffer, CallbackMerge, CallbackRef, Cause, EventModel, Fact, InputKind, MergeRule,
         Premised, Released, SyncPolicy, release_model,
     },
 };
@@ -220,10 +220,71 @@ fn behind(model: &EventModel, source: &str, r: Premised) -> EventModel {
 
 /// A missing fact, in the words of the report.
 pub(crate) fn describe(a: &Absent) -> String {
-    match &a.endpoint {
+    let fact = match &a.endpoint {
         Some(e) => format!("`{}` on `{e}` would bound {}", a.field, a.bounds),
         None => format!("{} would bound {}", a.field, a.bounds),
+    };
+    match &a.cause {
+        None => fact,
+        Some(c) if c.gaps.is_empty() => {
+            format!("{fact}; `{}` has no bound: {}", c.callback, c.reason)
+        }
+        Some(c) => format!(
+            "{fact}; `{}` has no bound ({}): {}",
+            c.callback,
+            c.gaps.join(", "),
+            c.reason
+        ),
     }
+}
+
+/// Why `v` gives no bound, as a root cause: the dimensions of the gaps that
+/// refused it, and its reason. `None` when it is bounded.
+fn cause_of_verdict(v: &Verdict) -> Option<Cause> {
+    let reason = match &v.outcome {
+        Outcome::Meets { .. } | Outcome::MeetsWeaklyHard { .. } => return None,
+        Outcome::Misses { why, .. } => format!("it misses its deadline: {why}"),
+        Outcome::Unanalysable { reason } => reason.clone(),
+    };
+    // The gaps that refused it carry its reason as theirs; the others are
+    // every verdict's (an unstated kernel term, say) and explain nothing.
+    let mut gaps: Vec<String> = v
+        .gaps
+        .iter()
+        .filter(|g| g.reason == reason)
+        .map(|g| g.dim.to_string())
+        .collect();
+    gaps.sort();
+    gaps.dedup();
+    Some(Cause {
+        callback: v.callback.clone(),
+        gaps,
+        reason,
+    })
+}
+
+/// The root cause of `path` having no bounded response: the first of its
+/// callbacks without a bound, or, when that callback is itself unbounded
+/// only because its arrivals are (`upstream`), the cause those carry.
+// GitHub #6705: a derived Unanalysable names the callback it comes from.
+fn cause_of(
+    f: &Facts<'_>,
+    cores: &[CoreVerdicts],
+    upstream: &Arrivals,
+    path: &CallbackRef,
+) -> Option<Cause> {
+    f.runners(path).into_iter().find_map(|c| {
+        let v = cores
+            .iter()
+            .flat_map(|core| &core.verdicts)
+            .find(|v| v.callback == c)?;
+        let own = cause_of_verdict(v)?;
+        let inherited = match upstream.get(&c) {
+            Some(Err(facts)) => facts.iter().find_map(|a| a.cause.as_deref().cloned()),
+            _ => None,
+        };
+        Some(inherited.unwrap_or(own))
+    })
 }
 
 /// One input this round, of any kind: what its subscription callback is
@@ -282,6 +343,7 @@ fn inputs_of(
     m: &CallbackMerge,
     prev: &BTreeMap<String, Released>,
     cores: Option<&[CoreVerdicts]>,
+    upstream: &Arrivals,
 ) -> Vec<Input> {
     m.inputs
         .iter()
@@ -304,25 +366,33 @@ fn inputs_of(
             for p in &i.publishers {
                 // A merging publisher releases as its own merge says; any
                 // other as its record states.
-                let release = match prev.get(&key(p)) {
-                    Some(Released::Model { release, .. }) => Some(release.clone()),
-                    Some(Released::Missing { .. }) => None,
-                    None => f.base_release(p),
+                let (release, cause) = match prev.get(&key(p)) {
+                    Some(Released::Model { release, .. }) => (Some(release.clone()), None),
+                    Some(Released::Missing { facts }) => {
+                        (None, facts.iter().find_map(|a| a.cause.as_deref().cloned()))
+                    }
+                    None => (f.base_release(p), None),
                 };
                 let Some(release) = release else {
-                    missing.push(Absent::on(
-                        i.topic.clone(),
-                        &format!("a bounded release of its publisher `{}`", key(p)),
-                        &format!("the release of `{}`", i.callback),
-                    ));
+                    missing.push(
+                        Absent::on(
+                            i.topic.clone(),
+                            &format!("a bounded release of its publisher `{}`", key(p)),
+                            &format!("the release of `{}`", i.callback),
+                        )
+                        .because(cause),
+                    );
                     continue;
                 };
                 let Some(r) = path_response(f, cores, p) else {
-                    missing.push(Absent::on(
-                        i.topic.clone(),
-                        &format!("a response time of `{}` within its deadline", key(p)),
-                        &format!("the release jitter of `{}`", i.callback),
-                    ));
+                    missing.push(
+                        Absent::on(
+                            i.topic.clone(),
+                            &format!("a response time of `{}` within its deadline", key(p)),
+                            &format!("the release jitter of `{}`", i.callback),
+                        )
+                        .because(cause_of(f, cores, upstream, p)),
+                    );
                     continue;
                 };
                 if latency.is_none_or(|l| r.us > l.us) {
@@ -438,15 +508,17 @@ fn release_of(m: &CallbackMerge, all: &[Input]) -> Released {
 
 /// One round: each merging path's release, and each input's subscription
 /// callback's arrival streams, sampled ones included. With `cores` `None` it is round 0.
+/// `upstream` is the arrivals `cores` was analysed with.
 fn round(
     f: &Facts<'_>,
     prev: &BTreeMap<String, Released>,
     cores: Option<&[CoreVerdicts]>,
+    upstream: &Arrivals,
 ) -> (Vec<(CallbackRef, Released)>, Arrivals) {
     let mut releases = Vec::new();
     let mut arrivals = Arrivals::new();
     for m in &f.ir.tir.merges {
-        let inputs = inputs_of(f, m, prev, cores);
+        let inputs = inputs_of(f, m, prev, cores, upstream);
         for (i, input) in m.inputs.iter().zip(&inputs) {
             // A callback that carries several paths takes one topic: its
             // arrivals are the same from each.
@@ -686,13 +758,13 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
         r.iter().map(|(c, rel)| (key(c), rel.clone())).collect()
     };
     // Round 0: every input as the timing level states it.
-    let (first, mut arrivals) = round(&f, &BTreeMap::new(), None);
+    let (first, mut arrivals) = round(&f, &BTreeMap::new(), None, &Arrivals::new());
     let mut verdicts = analyse(&arrivals);
     let mut rounds = vec![Round { releases: first }];
     let mut settled = ir.tir.merges.is_empty();
     while !settled && rounds.len() < MAX_ROUNDS {
         let prev = &rounds.last().expect("round 0").releases;
-        let (next, next_arrivals) = round(&f, &as_map(prev), Some(&verdicts));
+        let (next, next_arrivals) = round(&f, &as_map(prev), Some(&verdicts), &arrivals);
         settled = &next == prev && next_arrivals == arrivals;
         if !settled {
             verdicts = analyse(&next_arrivals);
@@ -723,7 +795,12 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
                 (c.clone(), r)
             })
             .collect();
-        let (_, again) = round(&f, &as_map(&rounds[last].releases), Some(&verdicts));
+        let (_, again) = round(
+            &f,
+            &as_map(&rounds[last].releases),
+            Some(&verdicts),
+            &arrivals,
+        );
         arrivals = arrivals
             .into_iter()
             .map(|(cb, a)| {

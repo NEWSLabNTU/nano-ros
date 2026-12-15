@@ -335,6 +335,80 @@ fn a_publisher_that_misses_leaves_its_reader_unbounded_and_reported() {
     );
 }
 
+/// The reason of `callback`'s verdict when it has no bound.
+fn unbounded_reason(fp: &FixedPoint, callback: &str) -> String {
+    let v = fp
+        .verdicts
+        .iter()
+        .flat_map(|c| &c.verdicts)
+        .find(|v| v.callback == callback)
+        .unwrap();
+    match &v.outcome {
+        Outcome::Unanalysable { reason } => reason.clone(),
+        o => panic!("`{callback}` is bounded: {o:?}"),
+    }
+}
+
+// GitHub #6705: a derived unbounded release names the callback it comes
+// from, at every hop downstream of it.
+#[test]
+fn an_unbounded_release_names_its_root_cause_at_every_hop() {
+    let mut ir = chain();
+    ir.tir.callback_records[0].deadline_us = Some(500);
+    ir.tir.m1.callbacks[0].deadline_us = Some(500);
+    let fp = iterate(&ir).expect("built");
+    for p in [path("/b", "p"), path("/c", "q")] {
+        let Some(Released::Missing { facts }) = fp.release_of(&p) else {
+            panic!("unbounded: {fp:?}");
+        };
+        let cause = facts[0].cause.as_ref().expect("a root cause");
+        assert_eq!(cause.callback, "/a/tick", "{p:?}");
+        assert!(
+            cause.reason.starts_with("it misses its deadline"),
+            "{cause:?}"
+        );
+        assert!(cause.gaps.is_empty(), "a miss is refused by no gap");
+    }
+    for sub in ["/b/sub_x", "/c/sub_y"] {
+        let reason = unbounded_reason(&fp, sub);
+        assert!(
+            reason.contains("`/a/tick` has no bound: it misses its deadline"),
+            "{sub}: {reason}"
+        );
+    }
+}
+
+// A publisher refused by a gap names that gap's dimension, and only it.
+#[test]
+fn a_root_cause_names_the_gap_that_refused_it() {
+    use nros_orchestration_ir::rta::{CallbackClass, Holder, HolderUse, RmwLockFact};
+    let mut ir = chain();
+    ir.rir.as_mut().unwrap().rmw_locks = Some(vec![RmwLockFact {
+        name: "tx".into(),
+        protocol: Some(rta::LockProtocol::Inheritance),
+        io: true,
+        evidence: D,
+        users: vec![HolderUse {
+            holder: Holder::Callbacks {
+                class: CallbackClass::Callbacks,
+            },
+            cs_us: 0,
+        }],
+    }]);
+    let fp = iterate(&ir).expect("built");
+    let Some(Released::Missing { facts }) = fp.release_of(&path("/b", "p")) else {
+        panic!("unbounded: {fp:?}");
+    };
+    let cause = facts[0].cause.as_ref().expect("a root cause");
+    assert_eq!(cause.callback, "/a/tick");
+    assert_eq!(cause.gaps, vec!["rmw-lock-io".to_string()]);
+    let reason = unbounded_reason(&fp, "/c/sub_y");
+    assert!(
+        reason.contains("`/a/tick` has no bound (rmw-lock-io)"),
+        "{reason}"
+    );
+}
+
 #[test]
 fn a_timer_path_that_samples_keeps_its_timer_and_checks_its_queue() {
     // `/b/tick` reads `/s` every 10 ms from a queue of 4 while `/s` arrives

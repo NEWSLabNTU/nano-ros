@@ -53,6 +53,26 @@ pub struct Absent {
     pub field: String,
     /// What it would bound.
     pub bounds: String,
+    /// The callback whose own verdict leaves the fact unknown, when it is
+    /// one: a publisher with no bounded response, or the first such callback
+    /// upstream of it. `None` when the fact is simply unstated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    // Boxed: an `Absent` sits inside every `Fact`, and most carry none.
+    pub cause: Option<Box<Cause>>,
+}
+
+// GitHub #6705.
+/// The root cause of an [`Absent`] fact: a callback the analysis gave no
+/// bound, its gaps' dimensions and its own reason.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub struct Cause {
+    /// The callback, as its verdict names it.
+    pub callback: String,
+    /// The dimensions of the gaps that refused its verdict (`rmw-lock-io`,
+    /// ...), sorted; empty when none did (it misses its deadline, say).
+    pub gaps: Vec<String>,
+    /// Why its verdict has no bound.
+    pub reason: String,
 }
 
 impl Absent {
@@ -63,6 +83,7 @@ impl Absent {
             endpoint: Some(endpoint.into()),
             field: field.to_string(),
             bounds: bounds.to_string(),
+            cause: None,
         }
     }
 
@@ -73,7 +94,15 @@ impl Absent {
             endpoint: None,
             field: field.into(),
             bounds: bounds.into(),
+            cause: None,
         }
+    }
+
+    /// The same fact, with the callback whose verdict leaves it unknown.
+    #[must_use]
+    pub fn because(mut self, cause: Option<Cause>) -> Self {
+        self.cause = cause.map(Box::new);
+        self
     }
 }
 
@@ -250,6 +279,10 @@ pub enum MergeRule {
 /// What a callback's release model is, from its inputs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+// A model is a few hundred bytes and a release is built once per merge per
+// round, never stored in bulk; boxing it would add an indirection at all 27
+// sites that match it for nothing measurable.
+#[allow(clippy::large_enum_variant)]
 pub enum Released {
     /// The callback's release, and its load on others: every input's arrival
     /// model, whatever the merge (M6), so a sum is charged at the sum of its
