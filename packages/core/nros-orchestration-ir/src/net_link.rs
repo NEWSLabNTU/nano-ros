@@ -1,0 +1,143 @@
+// RFC-0150 §6.3, §6.5: an IP network as a shared medium, stated per interface
+// (the `stream` and `datagram` link profiles' facts table; the CAN bus's
+// `[bus.<name>]` is the precedent).
+//! An IP interface's facts: the `[net.<name>]` table a `stream` (TCP) or
+//! `datagram` (UDP) hop is analysed with.
+//!
+//! The link profiles (`packages/drivers/net/links/{stream,datagram}`) are
+//! written once and state only what the IP stack puts around a segment. What
+//! differs between a loopback and a NIC, or between two deployments, is the
+//! interface's: its rate, its MTU, the layer-2 framing around each packet, the
+//! propagation and switching delay of its path, and the other traffic on it.
+//! Which table a hop uses is the deployment's (the hop's locator or the
+//! board's interface), never the profile's.
+//!
+//! Stack processing is not here: it is CPU work at each end, charged by the
+//! response-time analysis as the profile's `[[link.tasks]]` stack task.
+//!
+//! An IP path is shared (other hosts, other flows, a switch's queues), so like
+//! a CAN bus it is unbounded until its other traffic is stated: `background`
+//! absent is unbounded, an empty list states there is none.
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+
+use crate::evidence::Evidence;
+
+/// The propagation and switching delay of the interface's path, one way, µs.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PathLatency {
+    pub min_us: u64,
+    pub max_us: u64,
+}
+
+/// Another flow on the interface's path: another image's, another host's.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetFlow {
+    pub name: String,
+    /// The bytes one release puts on the wire, layer-2 framing included.
+    pub bytes: u64,
+    pub period_us: u64,
+}
+
+/// `[net.<name>]`'s body.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetTable {
+    /// The rate the interface carries, bits a second.
+    pub bandwidth_bps: u64,
+    /// The largest IP packet, bytes (the interface MTU: IP header included,
+    /// layer-2 framing not).
+    pub mtu: u64,
+    /// The bytes layer 2 adds around each packet on the wire: 38 on Ethernet
+    /// (preamble and start delimiter 8, header 14, FCS 4, inter-frame gap
+    /// 12), 0 on a loopback.
+    pub l2_overhead: u64,
+    /// Absent: the path's delay is unstated.
+    #[serde(default)]
+    pub latency: Option<PathLatency>,
+    /// Absent: unbounded. An empty list states that there is none.
+    #[serde(default)]
+    pub background: Option<Vec<NetFlow>>,
+    /// Claim (`bandwidth_bps`, `mtu`, `l2_overhead`, `latency`, `background`)
+    /// -> the level it is stated at. A claim not listed is declared.
+    #[serde(default)]
+    pub evidence: BTreeMap<String, Evidence>,
+    /// How a measured claim was obtained: the tool, host, kernel, load, date
+    /// and numbers. Required when any claim is measured.
+    #[serde(default)]
+    pub basis: Option<String>,
+}
+
+const CLAIMS: &[&str] = &[
+    "bandwidth_bps",
+    "mtu",
+    "l2_overhead",
+    "latency",
+    "background",
+];
+
+impl NetTable {
+    /// The level a claim is stated at.
+    #[must_use]
+    pub fn evidence_of(&self, claim: &str) -> Evidence {
+        self.evidence
+            .get(claim)
+            .copied()
+            .unwrap_or(Evidence::Declared)
+    }
+
+    /// The bytes a packet carrying `ip_bytes` (IP header included) takes on
+    /// the wire.
+    #[must_use]
+    pub fn wire_bytes(&self, ip_bytes: u64) -> u64 {
+        ip_bytes + self.l2_overhead
+    }
+}
+
+/// Parse an interface facts table (`[net.<name>]`'s body).
+pub fn parse_net_table(text: &str) -> Result<NetTable, String> {
+    let t: NetTable = toml::from_str(text).map_err(|e| e.to_string())?;
+    if t.bandwidth_bps == 0 {
+        return Err("`bandwidth_bps` is above zero".into());
+    }
+    if t.mtu == 0 {
+        return Err("`mtu` is above zero".into());
+    }
+    if let Some(l) = &t.latency
+        && l.min_us > l.max_us
+    {
+        return Err("`latency.min_us` is at most `latency.max_us`".into());
+    }
+    if let Some(k) = t.evidence.keys().find(|k| !CLAIMS.contains(&k.as_str())) {
+        return Err(format!(
+            "`evidence` names {k:?}, not a claim (one of {CLAIMS:?})"
+        ));
+    }
+    if t.evidence.values().any(|e| *e >= Evidence::Measured) && t.basis.is_none() {
+        return Err("a measured claim states its `basis`".into());
+    }
+    Ok(t)
+}
+
+/// Every `[net.<name>]` table of a facts file.
+pub fn parse_net_tables(text: &str) -> Result<BTreeMap<String, NetTable>, String> {
+    let file: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
+    let Some(net) = file.get("net") else {
+        return Ok(BTreeMap::new());
+    };
+    let net = net.as_table().ok_or("`net` is a table of interfaces")?;
+    net.iter()
+        .map(|(name, body)| {
+            let text = toml::to_string(body).map_err(|e| format!("[net.{name}]: {e}"))?;
+            parse_net_table(&text)
+                .map(|t| (name.clone(), t))
+                .map_err(|e| format!("[net.{name}]: {e}"))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

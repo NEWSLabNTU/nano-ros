@@ -1,0 +1,36 @@
+# RFC-0150 §6.3, §6.5: a TCP connection over IP, as every IP stack nano-ros
+# runs on presents it (POSIX sockets, Zephyr's stack, lwIP). Written once for
+# the medium, so it serves zenoh-pico over TCP and any custom RMW over TCP
+# alike; what a protocol puts inside the byte stream (zenoh-pico's 2-byte
+# length prefix, its batching) is that protocol's profile, not this one.
+#
+# An IP path is shared (other flows, a switch's queues), so a hop's delay is
+# not this file's to state: the analysis takes the deployment's `[net.<name>]`
+# table (its rate, MTU, layer-2 framing, path latency and the other traffic on
+# it; `nros_orchestration_ir::net_link`). Which table a hop uses is the
+# deployment's (the hop's locator, `tcp/<addr>:<port>`, or the board's
+# interface), never this file's.
+#
+# Loss is the path's, not the stack's: TCP retransmits, so a lost segment is
+# a delay, and nothing here bounds how many are lost in a row. With
+# `max_consecutive_loss` unstated a reliable hop over this link is unbounded
+# in time until the deployment states it.
+[link]
+class = "stream"
+medium = "shared"
+bus = "net"
+# The bytes the IP stack puts around one segment's payload, layer 2 not
+# included (the `[net.<name>]` table's `l2_overhead` adds it):
+#   worst = IPv6 40 + TCP 20 + options 40 (the most any of our stacks may
+#           send: timestamps, SACK blocks, window scale)  = payload + 100
+#   min   = IPv4 20 + TCP 20, no options                 = payload + 40
+# A segment's payload is at most the interface MTU less the worst header.
+overhead = { worst = { expr = "frame.payload + 100" }, min = { expr = "frame.payload + 40" } }
+
+# The IP stack's processing at each end: CPU work, charged by the
+# response-time analysis, not as link latency. On lwIP it is a real task
+# (`tcpip_thread`); on a POSIX host or Zephyr it runs in the kernel's or the
+# network work queue's context.
+# Its per-packet cost is not stated yet (#6722).
+[[link.tasks]]
+name = "ip_stack"

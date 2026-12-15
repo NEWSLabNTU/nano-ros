@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# RFC-0150 §6.3, §6.5: the Linux host's IP interfaces, as the `stream` and
+# `datagram` link profiles (packages/drivers/net/links) read them. A hop's
+# locator or the board's interface picks the table.
+#
+# A NIC is the deployment's (its rate, its switch, its other traffic), so it
+# is not stated here; a deployment adds its own `[net.<name>]` table for it.
+#
+# A Linux host gives a MEASUREMENT, not a guarantee: the kernel schedules the
+# stack beside everything else on the host, and nothing bounds that.
+
+[net.lo]
+# The loopback carries a packet through memory: no wire, no layer-2 framing,
+# no propagation. The stack's own processing at each end is the link profile's
+# stack task, not this table's latency.
+bandwidth_bps = 10_000_000_000
+mtu = 65536
+l2_overhead = 0
+latency = { min_us = 0, max_us = 0 }
+# Only the host's own processes use it; a deployment that shares the host with
+# other traffic on `lo` states that traffic here.
+background = []
+evidence = { bandwidth_bps = "measured" }
+basis = """
+Measured 2026-12-15T04:39Z on a 20-CPU x86_64 host, Linux 6.5.0-41-generic,
+1-minute load 7.3 to 9.3 during the run, with other users' work running.
+- iperf 3.9, TCP to 127.0.0.1, 10 s, one stream: 82.49 Gbit/s received.
+- iperf 3.9, UDP to 127.0.0.1, unthrottled (-b 0), 1400-byte datagrams, 10 s:
+  10.11 Gbit/s, with 499376 of 9023290 datagrams (5.5%) lost to the
+  receiver's socket buffer.
+- ping (iputils 20211215), 3000 echoes at 2 ms to 127.0.0.1: round trip min
+  1 us, mean 3 us, max 41 us. That is two passes through the stack, which
+  is the stack task's, not this table's latency.
+`bandwidth_bps` takes the lower rate (UDP, one sender core-bound), rounded
+down. `mtu` is `ip link show lo`. A loopback's rate is CPU and memory
+bandwidth, so it falls with host load; the UDP loss shows that even `lo`
+drops datagrams under overload, which is why the datagram profile states no
+loss bound.
+"""

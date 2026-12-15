@@ -1,0 +1,62 @@
+use super::*;
+
+const LO: &str = "bandwidth_bps = 1000\nmtu = 1500\nl2_overhead = 38\n";
+
+#[test]
+fn a_bare_table_parses_with_everything_else_unstated() {
+    let t = parse_net_table(LO).unwrap();
+    assert_eq!(t.wire_bytes(1500), 1538);
+    assert!(t.latency.is_none());
+    assert!(
+        t.background.is_none(),
+        "absent background is unbounded, not none"
+    );
+    assert_eq!(t.evidence_of("bandwidth_bps"), Evidence::Declared);
+}
+
+#[test]
+fn a_measured_claim_states_its_basis() {
+    let e = parse_net_table(&format!("{LO}evidence = {{ mtu = \"measured\" }}\n")).unwrap_err();
+    assert!(e.contains("basis"), "{e}");
+    let t = parse_net_table(&format!(
+        "{LO}evidence = {{ mtu = \"measured\" }}\nbasis = \"ip link\"\n"
+    ))
+    .unwrap();
+    assert_eq!(t.evidence_of("mtu"), Evidence::Measured);
+}
+
+#[test]
+fn evidence_names_only_claims() {
+    let e = parse_net_table(&format!("{LO}evidence = {{ speed = \"declared\" }}\n")).unwrap_err();
+    assert!(e.contains("\"speed\""), "{e}");
+}
+
+#[test]
+fn nonsense_is_refused() {
+    assert!(parse_net_table("bandwidth_bps = 0\nmtu = 1500\nl2_overhead = 0\n").is_err());
+    assert!(parse_net_table("bandwidth_bps = 1\nmtu = 0\nl2_overhead = 0\n").is_err());
+    let e = parse_net_table(&format!("{LO}latency = {{ min_us = 5, max_us = 1 }}\n")).unwrap_err();
+    assert!(e.contains("latency"), "{e}");
+    assert!(parse_net_table(&format!("{LO}speed = 1\n")).is_err());
+}
+
+/// The Linux host board's own table parses, and its measured rate says how
+/// it was measured.
+#[test]
+fn the_linux_host_states_its_loopback() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../boards/nros-board-linux/nros-net.toml"
+    );
+    let text = std::fs::read_to_string(path).unwrap();
+    let all = parse_net_tables(&text).unwrap();
+    let lo = &all["lo"];
+    assert_eq!(lo.l2_overhead, 0);
+    assert_eq!(lo.background.as_deref(), Some(&[][..]));
+    assert_eq!(lo.evidence_of("bandwidth_bps"), Evidence::Measured);
+    assert!(
+        lo.basis
+            .as_deref()
+            .is_some_and(|b| b.contains("not a guarantee") || b.contains("iperf"))
+    );
+}

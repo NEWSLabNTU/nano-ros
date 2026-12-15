@@ -12,10 +12,10 @@
 
 // RFC-0150 §6.7 (the scale); #6457 (execution times carry it).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// How a fact was obtained, weakest first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Evidence {
     /// The author states it.
