@@ -21,6 +21,9 @@ use crate::{
 // SubscriberBuffer
 // ============================================================================
 
+/// [`SubscriberBuffer::ring_drops_at_start`] after the first loss was logged.
+const RING_LOSS_REPORTED: usize = usize::MAX;
+
 /// Shared buffer for subscriber callbacks.
 ///
 /// Phase 124.D.3.c — SPSC ring. The C shim is the sole producer
@@ -73,6 +76,9 @@ pub(super) struct SubscriberBuffer {
     /// slot. The first such drop is logged, once per subscription, so a
     /// mis-sized receive buffer is visible rather than silent (#6589).
     pub(super) size_refusal_reported: AtomicBool,
+    /// `ring_full_drops` when this subscription started, or
+    /// [`RING_LOSS_REPORTED`] once its first eviction was logged.
+    pub(super) ring_drops_at_start: AtomicUsize,
     /// Descriptor handed to the C shim at subscribe time. The raw
     /// pointers reference this same `SubscriberBuffer` (a
     /// `static mut` element — its address is stable for the
@@ -110,6 +116,7 @@ impl SubscriberBuffer {
             ring_claimed: AtomicUsize::new(0),
             ring_full_drops: AtomicUsize::new(0),
             size_refusal_reported: AtomicBool::new(false),
+            ring_drops_at_start: AtomicUsize::new(0),
             ring_desc: zpico_ring_desc_t {
                 payload_base: core::ptr::null_mut(),
                 payload_stride: 0,
@@ -148,11 +155,32 @@ impl SubscriberBuffer {
         if self.ring_head.load(Ordering::Acquire) == self.ring_tail.load(Ordering::Acquire) {
             return None;
         }
+        self.report_first_ring_loss();
         let desc = (&raw const self.ring_desc).cast_mut();
         // Safety: `ring_desc` points into this buffer's own fields (or is
         // all-null, which the C side refuses).
         let slot = unsafe { zpico_sys::zpico_ring_claim_head(desc) };
         usize::try_from(slot).ok()
+    }
+
+    /// Log the first sample a full ring evicted, once per subscription; later
+    /// ones only count. Called by the consumer, so the log never runs on the
+    /// transport's read task.
+    // GitHub #6760.
+    fn report_first_ring_loss(&self) {
+        let start = self.ring_drops_at_start.load(Ordering::Relaxed);
+        if start == RING_LOSS_REPORTED || self.ring_full_drops.load(Ordering::Relaxed) == start {
+            return;
+        }
+        self.ring_drops_at_start
+            .store(RING_LOSS_REPORTED, Ordering::Relaxed);
+        nros_log::log_warn!(
+            nros_log::get_logger("nros_rmw_zenoh"),
+            "a subscription lost a sample: its receive ring of {} was full and kept the newest. \
+             Fine if only the latest value matters; else raise \
+             NROS_ZENOH_SUBSCRIBER_RING_DEPTH or turn off the publisher's zenoh.tx_batch",
+            SUBSCRIBER_RING_DEPTH
+        );
     }
 
     /// Consume the slot returned by the most recent
@@ -171,6 +199,10 @@ impl SubscriberBuffer {
     /// metadata struct.
     pub(super) fn init_ring_desc(&mut self, payload_base: *mut u8, payload_stride: usize) {
         self.size_refusal_reported.store(false, Ordering::Relaxed);
+        self.ring_drops_at_start.store(
+            self.ring_full_drops.load(Ordering::Relaxed),
+            Ordering::Relaxed,
+        );
         self.ring_desc = zpico_ring_desc_t {
             payload_base,
             payload_stride,
@@ -2207,6 +2239,7 @@ pub(super) mod tests {
         buffer.ring_claimed.store(0, Ordering::Release);
         buffer.ring_full_drops.store(0, Ordering::Release);
         buffer.size_refusal_reported.store(false, Ordering::Relaxed);
+        buffer.ring_drops_at_start.store(0, Ordering::Relaxed);
     }
 
     /// Try to receive one message from a subscriber ring slot.
@@ -2599,6 +2632,51 @@ pub(super) mod tests {
         // And the eviction is counted, not silent.
         let buffer_ref = SubscriberBufferRef::new(slot);
         assert_eq!(buffer_ref.get().ring_full_drops.load(Ordering::Relaxed), 1);
+    }
+
+    // GitHub #6760.
+    /// A full ring's first eviction is reported once per
+    /// subscription, when it next takes a sample.
+    #[test]
+    fn sub_buf_first_ring_loss_is_reported_once() {
+        let slot = 6;
+        let _slot = reset_subscriber_buffer(slot);
+        let mut recv_buf = [0u8; 16];
+        let reported = || {
+            let buffer_ref = SubscriberBufferRef::new(slot);
+            buffer_ref.get().ring_drops_at_start.load(Ordering::Relaxed) == RING_LOSS_REPORTED
+        };
+
+        // A ring that is exactly full lost nothing.
+        for _ in 0..SUBSCRIBER_RING_DEPTH {
+            simulate_subscription_callback(slot, b"a");
+        }
+        assert!(matches!(
+            take_subscription(slot, &mut recv_buf),
+            Ok(Some(1))
+        ));
+        assert!(!reported());
+
+        // The producer only counts; the consumer's next take reports.
+        simulate_subscription_callback(slot, b"b");
+        simulate_subscription_callback(slot, b"c");
+        assert!(!reported());
+        assert!(matches!(
+            take_subscription(slot, &mut recv_buf),
+            Ok(Some(1))
+        ));
+        assert!(reported());
+
+        // A later subscription on this slot starts from the count it finds.
+        let mut buffer_ref = SubscriberBufferRef::new(slot);
+        buffer_ref
+            .get_mut()
+            .init_ring_desc(core::ptr::null_mut(), SUBSCRIBER_BUFFER_SIZE);
+        assert!(!reported());
+        assert_eq!(
+            buffer_ref.get().ring_drops_at_start.load(Ordering::Relaxed),
+            buffer_ref.get().ring_full_drops.load(Ordering::Relaxed)
+        );
     }
 
     #[test]

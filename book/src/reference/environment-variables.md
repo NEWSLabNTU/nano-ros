@@ -219,7 +219,7 @@ in an `[image.<id>] env` row, it stops the build with an error naming the
 
 Build-time knobs of the zenoh-pico transmit path. The defaults are the
 platform's (`[knobs.zenoh] tx_*` in its `nros-platform.toml`, over a built-in
-default of off): Zephyr turns batching and split locking on.
+default of off): the `native_sim` board turns batching and split locking on.
 `nros knob list --platform <name>` prints the value each one resolves
 to and the rung that set it.
 

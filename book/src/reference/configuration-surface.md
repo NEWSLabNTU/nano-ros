@@ -2989,7 +2989,7 @@ would be 4096 — 2 x 4096 x 16 = 131,072 bytes of stream buffer, twice the whol
 | [`zenoh.subscription`](#zenohsubscription) | image | `true` | Subscription support |
 | [`zenoh.tl_retain_bytes`](#zenohtl_retain_bytes) | image | chosen by the build | (no description yet) |
 | [`zenoh.tl_retain_depth`](#zenohtl_retain_depth) | image | chosen by the build | (no description yet) |
-| [`zenoh.tx_batch`](#zenohtx_batch) | image | `true` | zenoh-pico tx batching (one send per executor spin) |
+| [`zenoh.tx_batch`](#zenohtx_batch) | image | `false` (varies) | zenoh-pico tx batching (one send per executor spin) |
 | [`zenoh.tx_batch_flush_ms`](#zenohtx_batch_flush_ms) | image | `50` | zenoh-pico tx batch flush cadence (ms) |
 | [`zenoh.tx_split_lock`](#zenohtx_split_lock) | image | `true` | zenoh-pico split tx locking (append while sending) |
 
@@ -3981,21 +3981,23 @@ zenoh-pico tx batching (one send per executor spin)
 - **Scope:** image
 - **Package:** `nros_rmw_zenoh`
 - **Values:** true or false
-- **Default:** `true`
+- **Default:** the first that applies:
+  - `true` if NET_NATIVE_OFFLOADED_SOCKETS
+  - `false` otherwise
 
 Tx batching (`zenoh.tx_batch`). Publishes queue in the transport write
-buffer and ship as ONE socket send per executor spin (zpico_spin_once
-flush), so total tx throughput scales with messages-per-flush instead of
-being capped at ~1 send per socket recv window (the zsock per-fd-mutex
-ceiling above). Adds up to FLUSH_MS of publish latency; service/query
-requests and replies bypass the batch (express), as do publishers
-declared express (tx_express QoS). DEFAULT ON for Zephyr, the only
-platform with the per-fd tx ceiling, where it measured 15-20x streaming.
-Requires the zenoh-pico fork's fix that makes declarations bypass the
-batch (otherwise a server's readiness banner outruns its still-batched
-queryable declares and immediately-fired queries miss). This default
-MUST mirror config/zephyr/nros-platform.toml [knobs.zenoh] tx_* — the
-kconfig_platform_default_drift test asserts the mirror.
+buffer and ship as one socket send per flush (ZENOH_TX_BATCH_FLUSH_MS).
+Turn it on when an image publishes many small messages and its CPU or link
+cannot afford one packet each.
+A batch reaches a subscriber all at once, so each subscription needs a
+receive ring of at least rate x flush period, rounded up, plus one:
+100 Hz x 50 ms = 5, so 6. The default ring of 4 loses samples there. Raise
+`zenoh.subscriber_ring_depth` in the SUBSCRIBING image, or shorten the
+flush.
+It also adds up to one flush period of latency. Service requests and
+replies bypass the batch, as do publishers declared express (tx_express).
+Off by default, except under native_sim's host sockets (NSOS), where an
+unbatched send waits out the socket's receive window.
 
 ### `zenoh.tx_batch_flush_ms`
 
@@ -4031,8 +4033,7 @@ performs the socket write under a separate link-write mutex, so
 publishers keep appending to the fresh batch while the (up to one
 recv-window) send is in flight. Wire order still equals SN order.
 Requires TX_BATCH. Costs a second wbuf (Z_BATCH_UNICAST_SIZE) of RAM per
-session. DEFAULT ON for Zephyr; mirrors config/zephyr/nros-platform.toml
-(drift-tested).
+session. On by default on Zephyr whenever TX_BATCH is on.
 
 ## `zephyr`
 

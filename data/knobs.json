@@ -5645,6 +5645,10 @@
         "choices": [
           {
             "value": "y",
+            "when": "NET_NATIVE_OFFLOADED_SOCKETS"
+          },
+          {
+            "value": "n",
             "when": null
           }
         ]
