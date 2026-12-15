@@ -220,20 +220,38 @@ users = [{ holder = { kind = "callbacks", class = "callbacks" }, cs_us = 100 }, 
 #   lease, which no fact here states.
 # - `discovery`: declarations and liveliness from other nodes, at a rate the
 #   rest of the system decides.
-# The costs are not measured yet (#6456 item 2), so nothing is charged yet.
+#
+# `c_us` (GitHub #6456 item 2) is the longest job measured on a Linux host,
+# rounded up, so the evidence stays `declared`: an RTOS must re-measure it,
+# as for the lock rows above. Measured with a probe around each job of the
+# task (`native-rs-zenoh-stress-test`, release, threaded, round trip and
+# flood at 64 and 4096 B, both tx modes; host 118, cores pinned, load 4-5):
+# - `message`: the decode and hand-off of one received frame's messages,
+#   divided by the messages it carried (up to 321 in one read under
+#   batching). p99 9-47 us, p99.9 up to 1.2 ms; the longest was 2.9 ms, a
+#   single-message job preempted on the shared host. The read syscall that
+#   fetches the bytes is not in it (its time is mostly the wait for them).
+# - `keep-alive`: under 1 us when something went out since the last one;
+#   up to 131 us when it ships a frame.
+# - `lease`: a few us; still `unstated`, because it is paced on the peer's
+#   lease, which no fact here states.
+# - `discovery`: not measured (the bench declares nothing at run time).
+# So `zpico_exec` stays the `rmw-backend` gap, naming `lease`, until the
+# peer's lease and the discovery rate are stated.
 #
 # `zpico_flush` exists only with tx batching on a multi-threaded build: one
 # flush every `zenoh.tx_batch_flush_ms` (50 ms default), a socket write. On
 # an image without it, this row over-charges, which is the safe direction.
+# Its cost, measured the same way: up to 133 us per flush.
 [[rmw.facts.tasks]]
 name = "zpico_exec"
 evidence = "declared"
-work = [{ name = "message", release = "per-message", suspension = "none" }, { name = "keep-alive", release = "periodic", period_us = 3333000, suspension = "unbounded" }, { name = "lease", release = "unstated" }, { name = "discovery", release = "unstated" }]
+work = [{ name = "message", release = "per-message", c_us = 3000, suspension = "none" }, { name = "keep-alive", release = "periodic", period_us = 3333000, c_us = 200, suspension = "unbounded" }, { name = "lease", release = "unstated", c_us = 10 }, { name = "discovery", release = "unstated" }]
 
 [[rmw.facts.tasks]]
 name = "zpico_flush"
 evidence = "declared"
-work = [{ name = "flush", release = "periodic", period_us = 50000, suspension = "unbounded" }]
+work = [{ name = "flush", release = "periodic", period_us = 50000, c_us = 200, suspension = "unbounded" }]
 
 # RFC-0071 D9 (phase-506 W4a) — the backend feature for each nros platform
 # feature an image may select. A generated C/C++ umbrella forwards the image's
