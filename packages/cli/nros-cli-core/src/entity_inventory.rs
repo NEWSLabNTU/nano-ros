@@ -4619,9 +4619,38 @@ impl EntityInventory {
             );
             side_is_external && !model.structure.nodes.contains_key(&node_of(ep))
         };
+        // GitHub #6804 -- a launch remap names a stream, not its kind. The
+        // resolver infers an UNTYPED topic from a remap by the `~/input` /
+        // `~/output` convention, and it skips one only when a contract states
+        // that name as a topic, so the remap of a service or an action the
+        // contract declares came in as a second, untyped topic endpoint on the
+        // same node: a phantom publisher that a node held to its declared
+        // inventory refuses at boot. A service or action endpoint on the same
+        // node and name is what the remap really names, so the untyped topic
+        // endpoint beside it is not an entity. A TYPED topic is a contract's
+        // statement and is never dropped.
+        let remapped_endpoints: std::collections::BTreeSet<(String, &str)> = model
+            .structure
+            .services
+            .iter()
+            .chain(model.structure.actions.iter())
+            .flat_map(|(name, w)| {
+                w.server
+                    .iter()
+                    .chain(w.client.iter())
+                    .map(move |ep| (node_of(ep), name.as_str()))
+            })
+            .collect();
+        let is_service_remap =
+            |topic: &str, wiring: &ros_launch_manifest_model::TopicWiring, ep: &str| {
+                wiring.msg_type.is_empty() && remapped_endpoints.contains(&(node_of(ep), topic))
+            };
         for (topic, wiring) in &model.structure.topics {
             let publish_rate = publish_rate_of(topic, wiring);
             for ep in &wiring.subscribers {
+                if is_service_remap(topic, wiring, ep) {
+                    continue;
+                }
                 if is_external(topic, ep, ros_launch_manifest_model::ExternalSide::Sub) {
                     continue;
                 }
@@ -4654,6 +4683,9 @@ impl EntityInventory {
                 });
             }
             for ep in &wiring.publishers {
+                if is_service_remap(topic, wiring, ep) {
+                    continue;
+                }
                 if is_external(topic, ep, ros_launch_manifest_model::ExternalSide::Pub) {
                     continue;
                 }
