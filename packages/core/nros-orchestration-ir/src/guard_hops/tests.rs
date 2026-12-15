@@ -292,6 +292,16 @@ fn a_settled_release_replaces_the_stated_jitter_and_an_unbounded_one_is_unbounde
         settled > stated,
         "the settled jitter reaches the hop: {settled} vs {stated}"
     );
+    // A settled period replaces the message's: a denser release, more of
+    // this flow in the busy period.
+    let denser = dmax_of(dmax(SettledRelease::Release {
+        period_us: Some(1_000),
+        jitter_us: 30_000,
+    }));
+    assert!(
+        denser > settled,
+        "the settled period reaches the hop: {denser} vs {settled}"
+    );
     let HopDelay::Unbounded { why } = dmax(SettledRelease::Unbounded("`x` would bound y".into()))
     else {
         panic!("an unbounded release leaves the hop unbounded")

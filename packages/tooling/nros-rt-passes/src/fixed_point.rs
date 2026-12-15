@@ -742,8 +742,9 @@ fn sampled_backlog(f: &Facts<'_>, arrivals: &Arrivals, fp: &mut FixedPoint) {
 /// worst over the merging paths it carries (the largest jitter, the shortest
 /// period), since the hop does not say which of them publishes. A callback
 /// that carries no merging path (a timer) keeps its record's release
-/// ([`SettledRelease::Stated`]); one with a path whose release is missing has
-/// none ([`SettledRelease::Unbounded`], naming the facts). A sporadic release
+/// ([`SettledRelease::Stated`]); one with a path whose release is missing, or
+/// absent from the fixed point, has none ([`SettledRelease::Unbounded`],
+/// naming why). A sporadic release
 /// is taken at its least distance with no jitter, which is never sparser.
 #[must_use]
 pub fn settled_release(ir: &Ir, fp: Option<&FixedPoint>, callback: &str) -> SettledRelease {
@@ -757,7 +758,14 @@ pub fn settled_release(ir: &Ir, fp: Option<&FixedPoint>, callback: &str) -> Sett
             continue;
         };
         let (t, j) = match fp.release_of(&m.callback) {
-            None => continue,
+            // Every merge has a release in the last round; one without is a
+            // broken invariant, and falling back to the record would charge
+            // the round-0 jitter this function exists to replace.
+            None => {
+                return SettledRelease::Unbounded(format!(
+                    "the fixed point gives `{path}` no release"
+                ));
+            }
             Some(Released::Missing { facts }) => {
                 return SettledRelease::Unbounded(
                     facts.iter().map(describe).collect::<Vec<_>>().join("; "),
