@@ -67,6 +67,28 @@ for cmd in $choices; do
     fi
 done
 
+# GitHub #6743 -- `lane-boards` takes exactly one of `--coords-from` and
+# `--every-row`. A caller that lost its scope is refused, never handed every
+# board, and `--every-row` (the `all` lane) names a board each coordinate
+# file does: the tier-preconditions check reads its boards from it.
+for bad in "" "--coords-from $WORK/coords --every-row"; do
+    # shellcheck disable=SC2086  # deliberately word-split
+    if python3 "$manifest_py" lane-boards $bad >/dev/null 2>&1; then
+        echo "FAIL: lane-boards ${bad:-with no scope} was not refused" >&2
+        fail=1
+    fi
+done
+every="$(python3 "$manifest_py" lane-boards --every-row)"
+some="$(python3 "$manifest_py" lane-boards --coords-from "$WORK/coords")"
+if [ -z "$some" ] || [ -n "$(comm -23 <(sort <<< "$some") <(sort <<< "$every"))" ]; then
+    echo "FAIL: lane-boards --every-row is not a superset of a lane's boards:" >&2
+    echo "       every-row: $(tr '\n' ' ' <<< "$every")" >&2
+    echo "       linux,rust,zenoh: $(tr '\n' ' ' <<< "$some")" >&2
+    fail=1
+else
+    echo "ok   lane-boards scope (refused without one; --every-row holds every lane's boards)"
+fi
+
 if [ "$fail" -ne 0 ]; then
     exit 1
 fi

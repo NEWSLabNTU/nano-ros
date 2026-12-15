@@ -2681,6 +2681,10 @@ def main():
     # each of which checks its coordinate before it resolves anything (issue
     # 1758), so another platform's unattributable row is not in its run.
     p.add_argument("--strict-coords", action="store_true")
+    # GitHub #6743 -- `lane-boards` for a lane that selects every row (`all`):
+    # it has no coordinate file, and it must say so rather than omit the flag,
+    # which stays an error.
+    p.add_argument("--every-row", action="store_true")
     p.add_argument("--core-only", action="store_true")
     # phase-319 W2 — narrow `list-compile-checks` to one builder, so the shell
     # lane can keep its per-builder loops.
@@ -2697,13 +2701,15 @@ def main():
         # predicate (`row_in_coords`), so setup provisions exactly the boards
         # the build will reach. Required, so a caller that lost its scope gets
         # an error, never every board.
-        if not a.coords_from:
-            sys.exit("fixtures-manifest: lane-boards needs --coords-from FILE (a scope's coordinates)")
-        coords = _coords_for(a.coords_from)
+        # `--every-row` is the explicit answer for a lane that selects all rows.
+        if bool(a.coords_from) == a.every_row:
+            sys.exit("fixtures-manifest: lane-boards needs exactly one of --coords-from FILE "
+                     "(a scope's coordinates) or --every-row")
+        coords = None if a.every_row else _coords_for(a.coords_from)
         boards = {
             e["board_key"]
             for e in load_workspace_fixtures(a.manifest)
-            if e.get("derived") and row_in_coords(e, coords)
+            if e.get("derived") and (coords is None or row_in_coords(e, coords))
         }
         for key in sorted(boards):
             sys.stdout.write(f"{key}\n")

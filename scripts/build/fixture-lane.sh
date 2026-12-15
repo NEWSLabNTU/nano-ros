@@ -488,6 +488,43 @@ nros_setup_lane_boards() {
     done
 }
 
+# nros_lane_boards <build lane>
+#
+# GitHub #6743 -- the boards whose examples a fixture build of `<lane>` reaches,
+# one per line, by the same `lane-boards` answer `nros_setup_lane_boards` uses,
+# so the preflight checks exactly the boards setup provisions. `all` selects
+# every row and `linux` is the `linux` module's scope; every other lane is its
+# coordinate file.
+nros_lane_boards() {
+    local lane coords
+    lane="$(nros_lane_arg "${1:?usage: nros_lane_boards <build lane>}")"
+    case "$lane" in
+        all)
+            python3 scripts/build/fixtures-manifest.py lane-boards --every-row
+            return
+            ;;
+        linux) coords="$(nros_scope_coords_file linux)" || return 1 ;;
+        *) coords="$(nros_lane_coords_file "$lane")" || return 1 ;;
+    esac
+    [ -n "$coords" ] || return 0
+    python3 scripts/build/fixtures-manifest.py lane-boards --coords-from "$coords"
+}
+
+# nros_board_tools_missing <nros CLI> <board>
+#
+# The `[tool.*]` packages a board's index entry names that `nros setup --tool
+# <t> --check` does not find at the pin, space-separated; empty when all are.
+# A package with no `[tool.*]` row (a source, a target) is setup's to judge.
+nros_board_tools_missing() {
+    local cli="$1" board="$2" pkgs t missing=""
+    pkgs="$(python3 scripts/lib/index_tool.py board-packages "$board")" || return 1
+    for t in $pkgs; do
+        python3 scripts/lib/index_tool.py version "$t" >/dev/null 2>&1 || continue
+        "$cli" setup --tool "$t" --check >/dev/null 2>&1 || missing="$missing $t"
+    done
+    printf '%s' "${missing# }"
+}
+
 # The fixture BUILD lane a RUN of `<lane>` needs — issue 0482.
 #
 # `nros_lane_coords_file` answers "which fixtures must be FRESH": the lane's own

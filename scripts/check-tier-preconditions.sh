@@ -219,6 +219,32 @@ case "${NROS_FIXTURE_LANE:-all}" in
             test -f third-party/px4/PX4-Autopilot/msg/DebugKeyValue.msg
         ;;
 esac
+# 4b. GitHub #6743 -- the tools of each board whose examples this lane's fixture
+#     build reaches. A host provisioned before a board joined the lane (zig, for
+#     `linux-aarch64-musl`) read as ready, then lost the `linux` stage 28 minutes
+#     in, and make started none of the 33 rows queued behind it. The boards
+#     come from `nros_lane_boards`, the answer `just setup` provisions from, and
+#     each board's tools from its index entry, so neither list is written here.
+#     Skipped when the CLI is stale, for the reason item 4 gives.
+if [ "$cli_stale" -eq 0 ]; then
+    # shellcheck source=scripts/build/cargo.sh
+    source scripts/build/cargo.sh 2>/dev/null || true
+    if cli="$(nros_cli_bin 2>/dev/null)" && [ -x "$cli" ]; then
+        _lane_boards_err="$(mktemp)"
+        if _lane_boards="$(nros_lane_boards "$_fixture_build_lane" 2>"$_lane_boards_err")"; then
+            for _board in $_lane_boards; do
+                probe "board \`$_board\` (its examples are in this lane's fixtures) is missing a pinned tool" \
+                    "nros setup $_board" \
+                    bash -c '. scripts/build/fixture-lane.sh && m="$(nros_board_tools_missing "$1" "$2")" || exit 1; [ -z "$m" ] || { echo "not at the pin: $m"; exit 1; }' _ "$cli" "$_board"
+            done
+        else
+            probe "could not read which boards this lane's fixtures reach" \
+                "fix the error below (the fixture manifest or lane-coords); it fails the fixture build too" \
+                bash -c 'cat "$1"; exit 1' _ "$_lane_boards_err"
+        fi
+        rm -f "$_lane_boards_err"
+    fi
+fi
 probe "test fixtures not ready for this lane (missing, or stale under the stamp)" \
     "just build-test-fixtures lane=${_fixture_build_lane}   (bypass: NROS_SKIP_FIXTURE_CHECK=1)" \
     just _require-fixtures-ready
