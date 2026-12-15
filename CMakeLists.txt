@@ -9,6 +9,8 @@ nros_refuse_retired_names()
 # nano_rosConfig.cmake, so it re-roots another root's cached paths too.
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/NanoRosCheckoutRoot.cmake")
 nros_reroot_cached_checkout_paths("${CMAKE_CURRENT_LIST_DIR}")
+# GitHub #6662 -- the real-time levels record, written by every configure.
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/NanoRosRtRecord.cmake")
 
 # phase-530 W5 (RFC-0120 D5) -- a project that pulls nano-ros in with a bare
 # `add_subdirectory(<nano-ros>)` (no `find_package(nano_ros)`) is a hooked
