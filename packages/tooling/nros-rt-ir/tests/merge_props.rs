@@ -102,6 +102,7 @@ proptest! {
         match release_model(&rule, &inputs) {
             Released::Model { load, .. } => prop_assert_eq!(load.len(), inputs.len()),
             Released::Missing { facts } => prop_assert!(!facts.is_empty()),
+            Released::Refused { refusals } => prop_assert!(!refusals.is_empty()),
         }
         if inputs.is_empty() {
             let missing = matches!(release_model(&rule, &inputs), Released::Missing { .. });
@@ -171,6 +172,9 @@ proptest! {
                     facts.iter().any(|f| f.field.contains("clocks")),
                     clock == Clock::Different
                 );
+            }
+            Released::Refused { refusals } => {
+                prop_assert!(false, "periodic inputs are never refused: {:?}", refusals);
             }
         }
     }

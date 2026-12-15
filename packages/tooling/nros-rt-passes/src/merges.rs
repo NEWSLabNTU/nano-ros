@@ -651,6 +651,8 @@ fn released_or_absent(r: Released, subject: &str) -> EventModel {
                 .unwrap_or_else(|| Absent::on(subject, "trigger", "its release"));
             EventModel::sporadic(subject, Fact::Absent(a.clone()), Fact::Absent(a))
         }
+        // A refused release stays refused in the model it becomes.
+        Released::Refused { refusals } => crate::fixed_point::refused_model(subject, &refusals),
     }
 }
 
