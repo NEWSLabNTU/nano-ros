@@ -946,6 +946,7 @@ This extends what exists: each backend already states the policies it honours (`
 
 **Profile shape.** The schema is W11's; it holds to these rules:
 - A hop's components are an ordered list in hop order, one list per direction.
+- A sample published and taken in the same image has its own list, `local`. It holds no link, fragment, retransmit or relay. A backend that states none leaves a gap: local delivery is never assumed free (#6688).
 - Component kinds are those of 6.3: `queue`, `server` (a task, or polled by the executor), `link`, `retransmit`, `fragment`, `relay`, and the black box.
 - A parameter is a reference, never a value: a build knob by its name in the knob registry, a board fact by `board = "<key>"`. A literal value is a parse error (6.6).
 - A Conditional status carries its condition as a boolean expression over facts, with conjunction and simple arithmetic, for example `ceil(max_message / fragment.mtu) <= queue.depth`.
@@ -975,6 +976,7 @@ Each white-box kind of 6.3 has one rule from a message of b bytes arriving as η
 |---|---|---|---|---|
 | queue | 0 | 0: its wait is the next server's busy period, so its guarantee is its loss: η_in(δmax(server)) ≤ depth, else overwrite-oldest and refuse-write lose the excess and block pushes back on the publisher (a blocking term in its S7 R) | (∞, 0) | the next server's δmax is |
 | server, task | Rmin | R from S7, which covers its own backlog through the busy period | (∞, R) | S7 gives no R |
+| server, publisher (`local` only) | 0 | R from S7 of the publishing callback, which does the work inside its publish call and can be preempted before it is done | (∞, R) | S7 gives no R |
 | server, executor-polled | Rmin(io) | P + R(io): a message landing just after a poll waits a spin period P, then the io pseudo-callback's response, measured from its periodic release. Assumes η_in(P + R(io)) ≤ n, the messages one poll drains | (∞, P + R(io)) | P or R(io) is unknown |
 | fragment | 0 | 0: it sets k | (∞, 0) | – |
 | link, point-to-point | least wire bytes / B (0 when the least framing is unstated) | the FIFO busy period over every flow the link carries: the session's other topics and its control frames, not this hop alone, each cut at the fragment stage's payload; assumes one FIFO transmit queue | sole flow only: R = B·b / (w·b + k·c), L = (w·p_max + c) / B, for worst wire bytes w·p + c a frame | bandwidth or worst overhead is unstated, or the flows need more than B |
@@ -983,7 +985,7 @@ Each white-box kind of 6.3 has one rule from a message of b bytes arriving as η
 | relay | 0 | its stated turnaround under load | (∞, turnaround) | the turnaround is unstated |
 | black box | stated δmin | stated δmax | (∞, δmax) | δmax is unstated |
 
-Each stage counts its arrivals as the stages before it deliver them: the hop's jitter plus every earlier stage's δmax − δmin (S3.R3's rule, applied inside the hop), and unbounded after an unbounded stage. A hop served by a retransmit stage puts each message on the link up to 1 + r times, r = min(n, the round limit), so the link's load counts every copy; the other flows a link carries are stated with their own resends. The link's curve charges the framing per message, so a burst of several messages is never served faster than the wire carries it. A reliable endpoint on a hop with no retransmit stage is a finding, and its loss is the link's, as for best effort. δmin must be a lower bound, because S3.R3 turns δmax − δmin into jitter, so a link states its least framing (`overhead.min`) for it. The hop's δmax is the stages' sum (S3); S3.R8 composes their curves when every stage states one.
+Each stage counts its arrivals as the stages before it deliver them: the hop's jitter plus every earlier stage's δmax − δmin (S3.R3's rule, applied inside the hop), and unbounded after an unbounded stage. A publisher server is the exception: the hop's input is already released at J + R (S3.R1), so the stage widens no arrival. It does count in the hop's δmax, because L8.4 measures L from the publish call, and a sample sent just before a fault can land as late as the callback's completion. A hop served by a retransmit stage puts each message on the link up to 1 + r times, r = min(n, the round limit), so the link's load counts every copy; the other flows a link carries are stated with their own resends. The link's curve charges the framing per message, so a burst of several messages is never served faster than the wire carries it. A reliable endpoint on a hop with no retransmit stage is a finding, and its loss is the link's, as for best effort. δmin must be a lower bound, because S3.R3 turns δmax − δmin into jitter, so a link states its least framing (`overhead.min`) for it. The hop's δmax is the stages' sum (S3); S3.R8 composes their curves when every stage states one.
 
 ### 6.8 How the derivation uses it
 
