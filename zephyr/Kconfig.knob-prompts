@@ -499,6 +499,9 @@ config NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES
 config NROS_ZEPHYR_MAX_SCHED_TASKS
     int "nano-ros Zephyr sched task thread slots"
 
+config NROS_ZEPHYR_RUST_LEVEL_STACK_BYTES
+    int "nano-ros Zephyr Rust level stack when no member states one (bytes)"
+
 config NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM
     bool "Place nano-ros sched task (level) stacks in DTCM"
 

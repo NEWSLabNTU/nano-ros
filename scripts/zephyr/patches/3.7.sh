@@ -62,6 +62,10 @@ bash ./scripts/zephyr/zephyr-lang-rust-gpio-patch.sh "$WORKSPACE"
 # on both lines so the include path bindgen sees does not differ by line.
 echo "[zephyr setup] applying zephyr-lang-rust bindgen include patch (idempotent)..."
 bash ./scripts/zephyr/zephyr-lang-rust-bindgen-include-patch.sh "$WORKSPACE"
+# GitHub #6757 -- the `zephyr` crate's build script watches `.config` (its
+# rerun directive was spelled with a hyphen, so cargo ignored it).
+echo "[zephyr setup] applying zephyr-lang-rust .config rerun patch (idempotent)..."
+bash ./scripts/zephyr/zephyr-lang-rust-rerun-dotconfig-patch.sh "$WORKSPACE"
 echo "[zephyr setup] applying Phase 168.1 cargo-features patch (idempotent)..."
 bash ./scripts/zephyr/cargo-features-patch.sh "$WORKSPACE"
 echo "[zephyr setup] applying Phase 97.4 native_sim IPPROTO_IP patch (idempotent)..."

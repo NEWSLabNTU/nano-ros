@@ -217,3 +217,25 @@ patches:
       integer" for mps2/an385 and xiao_rp2350/rp2350a/m33 before, both images
       link after. Zephyr 3.7's bindings are byte-identical with and without it.
       UPSTREAMABLE: yes — human follow-up per book-internals/src/platform/zephyr-upstreaming.md.
+
+  # GitHub #6757 -- the `zephyr` crate's build script reruns when the image's
+  #    `.config` changes. Upstream spells the directive `cargo-rerun-if-changed`
+  #    (a hyphen), which cargo ignores, so a Kconfig change never reached the
+  #    crate's `CONFIG_*` cfgs on an incremental build.
+  #
+  #    In-tree builds get the same change from
+  #    `scripts/zephyr/zephyr-lang-rust-rerun-dotconfig-patch.sh`.
+  - path: zephyr-lang-rust-rerun-dotconfig.patch
+    sha256sum: a68db97685046f8e7539bc34fc7d337d31b1784a69a3445dd74c2028bdaa4a9f
+    module: zephyr-lang-rust
+    author: nano-ros contributors
+    email: nano-ros@newslab.csie.ntu.edu.tw
+    date: 2026-12-15
+    upstreamable: true
+    comments: |
+      GitHub #6757. Generic zephyr-lang-rust bug: `zephyr-build`'s
+      `export_kconfig_bool_options` prints `cargo-rerun-if-changed=<.config>`,
+      which cargo does not read. Measured on qemu_cortex_a53 (Zephyr 3.7):
+      after CONFIG_RUST went from unset to y, the crate kept failing
+      "CONFIG_RUST must be set" until its build-script output was deleted.
+      UPSTREAMABLE: yes — human follow-up per book-internals/src/platform/zephyr-upstreaming.md.

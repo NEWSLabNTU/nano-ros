@@ -38,7 +38,8 @@ run() {
 }
 
 rust_only=(aarch64-rust-patch cortex-r-rust-patch cargo-features-patch
-    zephyr-lang-rust-gpio-patch zephyr-lang-rust-bindgen-include-patch)
+    zephyr-lang-rust-gpio-patch zephyr-lang-rust-bindgen-include-patch
+    zephyr-lang-rust-rerun-dotconfig-patch)
 
 # 1. C-only workspace: `zephyr/` present, no `modules/lang/rust`. Every
 #    Rust-module patch exits 0 AND says it skipped.

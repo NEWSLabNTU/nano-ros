@@ -75,6 +75,10 @@ bash ./scripts/zephyr/zephyr-lang-rust-gpio-patch.sh "$WORKSPACE"
 # Cortex-M image builds on this line without it.
 echo "[zephyr setup] 4.4 line: applying zephyr-lang-rust bindgen include patch (idempotent)..."
 bash ./scripts/zephyr/zephyr-lang-rust-bindgen-include-patch.sh "$WORKSPACE"
+# GitHub #6757 -- the `zephyr` crate's build script watches `.config` (its
+# rerun directive was spelled with a hyphen, so cargo ignored it).
+echo "[zephyr setup] applying zephyr-lang-rust .config rerun patch (idempotent)..."
+bash ./scripts/zephyr/zephyr-lang-rust-rerun-dotconfig-patch.sh "$WORKSPACE"
 # Issue 2185 -- the one carrier of nano-ros's settings to a Rust image's cargo
 # (`${NROS_BOARD_FACTS_ENV}`). `scripts/zephyr/setup.sh` applies it on both
 # lines, and the module refuses a Rust image without it, so a workspace that

@@ -1151,6 +1151,21 @@ void nros_zephyr_log_2int(const char* tag, int64_t a, int64_t b) {
 #define NROS_ZEPHYR_SCHED_TASK_STACK_SIZE 16384
 #endif
 
+/* GitHub #6753 -- a Rust (`nros::main!`) level whose members state no stack
+ * runs on a slot of this pool: an image with an MPU stack guard accepts only
+ * kernel stack objects, so it cannot run on a stack the Rust entry defines.
+ * The Rust runner's frame is 56 KiB (32-bit) to 79 KiB (64-bit), measured, so
+ * a slot sized for the C runner (16 KiB) overflowed during setup. The slot is
+ * the larger of the two knobs; 0 here means no Rust floor. */
+#ifndef NROS_ZEPHYR_RUST_LEVEL_STACK_SIZE
+#define NROS_ZEPHYR_RUST_LEVEL_STACK_SIZE 0
+#endif
+#if NROS_ZEPHYR_RUST_LEVEL_STACK_SIZE > NROS_ZEPHYR_SCHED_TASK_STACK_SIZE
+#define NROS_ZEPHYR_SCHED_TASK_POOL_SLOT NROS_ZEPHYR_RUST_LEVEL_STACK_SIZE
+#else
+#define NROS_ZEPHYR_SCHED_TASK_POOL_SLOT NROS_ZEPHYR_SCHED_TASK_STACK_SIZE
+#endif
+
 /* Issue 2084 -- the sched task pool follows its own knob,
  * CONFIG_NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM, which defaults to
  * CONFIG_NROS_ZEPHYR_STACKS_IN_DTCM. Before, only `nros_thread_stacks` moved:
@@ -1162,22 +1177,22 @@ void nros_zephyr_log_2int(const char* tag, int64_t a, int64_t b) {
  * (its own input section, so an image with no sched task drops it: issue
  * 2793), same NOLOAD placement, same devicetree check (above). */
 #if defined(NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM) && NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM
-Z_KERNEL_STACK_ARRAY_DEFINE_IN(nros_sched_task_stacks, NROS_ZEPHYR_MAX_SCHED_TASKS, NROS_ZEPHYR_SCHED_TASK_STACK_SIZE,
+Z_KERNEL_STACK_ARRAY_DEFINE_IN(nros_sched_task_stacks, NROS_ZEPHYR_MAX_SCHED_TASKS, NROS_ZEPHYR_SCHED_TASK_POOL_SLOT,
                                __attribute__((section(".nros_dtcm_stacks.nros_sched_task_stacks"))));
 #else
-K_THREAD_STACK_ARRAY_DEFINE(nros_sched_task_stacks, NROS_ZEPHYR_MAX_SCHED_TASKS, NROS_ZEPHYR_SCHED_TASK_STACK_SIZE);
+K_THREAD_STACK_ARRAY_DEFINE(nros_sched_task_stacks, NROS_ZEPHYR_MAX_SCHED_TASKS, NROS_ZEPHYR_SCHED_TASK_POOL_SLOT);
 #endif
 
 /* The stack a spawned sched task thread ACTUALLY gets.
  *
- * `k_thread_create` below is passed NROS_ZEPHYR_SCHED_TASK_STACK_SIZE, not the
+ * `k_thread_create` below is passed NROS_ZEPHYR_SCHED_TASK_POOL_SLOT, not the
  * sched task's declared `stack_bytes` — the pool slots are fixed at compile time, so
  * a declared size can only be checked against the slot (and warned about),
  * never honoured. That gap is issue 1232. Anything deriving a bound FROM the stack has to ask for this
  * number rather than the declared one, or it measures against a stack that
  * does not exist. */
 size_t nros_zephyr_sched_task_stack_size(void) {
-    return (size_t)NROS_ZEPHYR_SCHED_TASK_STACK_SIZE;
+    return (size_t)NROS_ZEPHYR_SCHED_TASK_POOL_SLOT;
 }
 
 /* The stack the BOOT sched task runs on.
@@ -1236,15 +1251,15 @@ int nros_zephyr_sched_task_create(void* (*entry)(void*), void* arg, int32_t prio
     if (entry == NULL || nros_sched_task_index >= NROS_ZEPHYR_MAX_SCHED_TASKS) {
         return -1;
     }
-    if (stack_bytes > (size_t)NROS_ZEPHYR_SCHED_TASK_STACK_SIZE) {
+    if (stack_bytes > (size_t)NROS_ZEPHYR_SCHED_TASK_POOL_SLOT) {
         printk("nros: sched task stack request %u > fixed slot %u sched_task=`%s` — running with the "
                "slot; raise CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_BYTES\n",
-               (unsigned)stack_bytes, (unsigned)NROS_ZEPHYR_SCHED_TASK_STACK_SIZE,
+               (unsigned)stack_bytes, (unsigned)NROS_ZEPHYR_SCHED_TASK_POOL_SLOT,
                (name != NULL) ? name : "?");
     }
     int idx = nros_sched_task_index++;
     return nros_zephyr_sched_task_thread_start(&nros_sched_task_threads[idx], nros_sched_task_stacks[idx],
-                                         NROS_ZEPHYR_SCHED_TASK_STACK_SIZE, entry, arg, priority, name,
+                                         NROS_ZEPHYR_SCHED_TASK_POOL_SLOT, entry, arg, priority, name,
                                          core_plus1, pin_rc);
 }
 

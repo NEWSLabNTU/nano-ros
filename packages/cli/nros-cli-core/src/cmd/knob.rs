@@ -717,6 +717,7 @@ const CONDITIONS: &[(&str, &str)] = &[
         "the image uses zenoh with batched sends",
     ),
     ("SMP", "the image runs on more than one core"),
+    ("64BIT", "the target is 64-bit"),
     (
         "(NROS_ZENOH_LINK_SERIAL || NROS_ZENOH_LINK_CAN || NROS_ZENOH_LINK_ISOTP) && \
          !NROS_ZENOH_LINK_TCP && !NROS_ZENOH_LINK_UDP_UNICAST && \

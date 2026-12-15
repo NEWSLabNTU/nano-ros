@@ -225,6 +225,30 @@ socket_timeout_ms = 5
 [image.zephyr.knobs.memory]
 heap_bytes = 262144
 
+# GitHub #6753 -- the same bringup on a 64-bit hardware-shaped board, the
+# in-tree Rust level image no lane had: on 64-bit the default level stack
+# overflowed during a Rust level's setup, and only an out-of-tree FVP image
+# found it. Its Kconfig lives in `boards/qemu_cortex_a53_qemu_cortex_a53_smp/`.
+[image.zephyr_a53]
+board = "qemu-cortex-a53"
+os_config = ["prj-zenoh.conf"]
+locator = "tcp/10.0.2.2:7491"
+
+[image.zephyr_a53.knobs.zenoh]
+socket_timeout_ms = 5
+connect_timeout_ms = 10000
+
+# GitHub #6753 -- and on a 32-bit one (mps2/an385, Cortex-M3, QEMU), where the
+# same level overflowed the 16 KiB C pool slot it used to get.
+[image.zephyr_mps2]
+board = "mps2-an385-zephyr"
+os_config = ["prj-zenoh.conf"]
+locator = "tcp/10.0.2.2:7491"
+
+[image.zephyr_mps2.knobs.zenoh]
+socket_timeout_ms = 5
+connect_timeout_ms = 10000
+
 # SITE config for this board (RFC-0072 §5): where THIS checkout keeps the
 # SDK roots it builds against. Keyed by BOARD, not by a deploy or image
 # name, because that is what the fact is about (issue 0951). Generated

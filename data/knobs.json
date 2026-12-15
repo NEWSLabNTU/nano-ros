@@ -5902,6 +5902,42 @@
       "prompt": "nano-ros Zephyr sched task thread slots"
     },
     {
+      "id": "ZEPHYR_RUST_LEVEL_STACK_BYTES",
+      "name": "zephyr.rust_level_stack_bytes",
+      "table": "zephyr",
+      "field": "rust_level_stack_bytes",
+      "surface": "[image.<id>.knobs.zephyr] rust_level_stack_bytes",
+      "env": "NROS_ZEPHYR_RUST_LEVEL_STACK_BYTES",
+      "kconfig": "CONFIG_NROS_ZEPHYR_RUST_LEVEL_STACK_BYTES",
+      "cmake_override": "NROS_OVERRIDE_ZEPHYR_RUST_LEVEL_STACK_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        512,
+        16777216
+      ],
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "81912",
+            "when": "64BIT"
+          },
+          {
+            "value": "59144",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": "nros_platform_zephyr",
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "nano-ros Zephyr Rust level stack when no member states one (bytes)"
+    },
+    {
       "id": "ZEPHYR_SCHED_TASK_STACKS_IN_DTCM",
       "name": "zephyr.sched_task_stacks_in_dtcm",
       "table": "zephyr",

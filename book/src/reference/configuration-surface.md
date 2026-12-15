@@ -17,7 +17,7 @@ A knob has other spellings inside the build, such as an environment
 variable or a Kconfig symbol. Those carry the value between build
 layers. They are not places to set it, so this page does not list them.
 
-189 knobs in 29 groups.
+190 knobs in 29 groups.
 
 ## `action`
 
@@ -4066,6 +4066,7 @@ session. DEFAULT ON for Zephyr; mirrors config/zephyr/nros-platform.toml
 | [`zephyr.level_worker_frame_bytes`](#zephyrlevel_worker_frame_bytes) | image | `13312` | nano-ros level worker frame (bytes) |
 | [`zephyr.log_sink_buffers`](#zephyrlog_sink_buffers) | image | `2` (varies) | Log sink buffers (records formatted at once) |
 | [`zephyr.max_sched_tasks`](#zephyrmax_sched_tasks) | image | `4` | nano-ros Zephyr sched task thread slots |
+| [`zephyr.rust_level_stack_bytes`](#zephyrrust_level_stack_bytes) | image | `59144` (varies) | nano-ros Zephyr Rust level stack when no member states one (bytes) |
 | [`zephyr.sched_task_stack_bytes`](#zephyrsched_task_stack_bytes) | image | `16384` | nano-ros Zephyr level thread stack size when no member states one (bytes) |
 | [`zephyr.sched_task_stacks_in_dtcm`](#zephyrsched_task_stacks_in_dtcm) | board | `CONFIG_NROS_ZEPHYR_STACKS_IN_DTCM` | Place nano-ros sched task (level) stacks in DTCM |
 | [`zephyr.stacks_in_dtcm`](#zephyrstacks_in_dtcm) | board | `false` | Place nano-ros task stacks in DTCM |
@@ -4124,9 +4125,12 @@ registration, so it bounds the frame from above for that fixture; a
 board whose members register more measures its own (the thread
 analyzer's high-water at the first pass) and sets this.
 
-The Rust runner (nros::main!) does not read this knob: it derives
-over level_worker_frame_bytes("zephyr", LevelRunner::Rust), 51,200 B (mps2/an385 under QEMU, setup peak 50,968 B debug,
-47,456 B release; steady 5,952 B / 5,816 B).
+The Rust runner (nros::main!) does not read this knob, nor the pool
+slot below: it derives over rust_level_frame_bytes("zephyr", width),
+the measured debug setup peak plus 10 %: 56,072 B on a 32-bit target
+(mps2/an385, 50,968 B) and 78,840 B on a 64-bit one (the FVP aarch64,
+71,666 B). A Rust level whose members state no stack gets that frame
+plus 3,072 B.
 
 It must stay below `zephyr.sched_task_stack_bytes`, whose difference
 with it is the per-callback default.
@@ -4186,6 +4190,34 @@ tierless image (87 of 91 images measured carried none).
 The floor of 1 is the pool's own: zero would make the FIRST
 sched_task's spawn fail. Before this symbol existed the C define had no
 producer at all, so the diagnostic named a knob nobody could set.
+
+### `zephyr.rust_level_stack_bytes`
+
+nano-ros Zephyr Rust level stack when no member states one (bytes)
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.zephyr] rust_level_stack_bytes`
+- **Scope:** image
+- **Package:** `nros_platform_zephyr`
+- **Values:** an integer from 512 to 16777216
+- **Default:** the first that applies:
+  - `81912` if the target is 64-bit
+  - `59144` otherwise
+
+The stack of a Rust (nros::main!) level whose members state none: a slot of
+the shim's pool (`nros_sched_task_stacks`), which a Rust level runs on
+because an image with an MPU stack guard accepts only kernel stack objects.
+The pool slot is the larger of this and `zephyr.sched_task_stack_bytes`.
+
+The default is the Rust runner's measured worker frame plus the C knob's
+per-callback default (3,072 B), and must equal
+`rust_level_frame_bytes("zephyr", width) + 3072` in nros-orchestration-ir
+(a test holds them equal): the debug setup peak plus 10 %, 56,072 B on a
+32-bit target (mps2/an385, 50,968 B) and 78,840 B on a 64-bit one (the FVP
+aarch64, 71,666 B). It was 16 KiB, the C runner's size, and every Rust level
+overflowed it during setup on hardware targets.
+
+The pool holds `zephyr.max_sched_tasks` of these, and links only when a
+Rust level spawns on it; a C or C++ entry declares its own level stacks.
 
 ### `zephyr.sched_task_stack_bytes`
 

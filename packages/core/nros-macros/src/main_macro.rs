@@ -1536,11 +1536,15 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             // member's (`[[component]] stack_bytes`, from the overlay beside
             // the model) plus the port's worker frame, the C headers'
             // `NROS_LEVEL_STACK_BYTES(member)`.
+            // GitHub #6753 -- over the TARGET's pointer width, which the
+            // build's sizing descriptor states; unknown, the widest frame.
             nros_orchestration_ir::derive_level_stacks(
                 &mut table,
                 &model.overlay.component_stacks,
                 &rtos,
-            );
+                descriptor_pointer_bytes(),
+            )
+            .map_err(|e| syn::Error::new(model_lit.span(), format!("nros::main!: {e}")))?;
             nros_orchestration_ir::validate_sched_task_platform_applicability(&table, &rtos)
                 .map_err(|e| syn::Error::new(model_lit.span(), format!("nros::main!: {e}")))?;
             // Issue 2732 -- the build sized the allocator that holds these
@@ -4736,6 +4740,23 @@ mod image_plan_tests {
             .to_string();
         assert!(err.contains("could not be read"), "{err}");
     }
+}
+
+// GitHub #6753.
+/// The target's pointer width, as the image's sizing
+/// descriptor states it (`[target] pointer_bytes`), for the Rust level frame.
+/// `None` when no descriptor is named or it states none: the derivation then
+/// takes the widest measured frame, which over-reserves and never under-sizes.
+/// A proc macro runs on the host, so this is the one place it learns the
+/// target's width.
+fn descriptor_pointer_bytes() -> Option<u32> {
+    let path = std::path::PathBuf::from(std::env::var_os(nros_sizing_descriptor::DESCRIPTOR_ENV)?);
+    let text = std::fs::read_to_string(&path).ok()?;
+    let desc = nros_sizing_descriptor::parse(&text, &path).ok()?;
+    desc.target
+        .pointer_bytes()
+        .stated()
+        .and_then(|&b| u32::try_from(b).ok())
 }
 
 /// Issue 2732 -- refuse a table whose SPAWNED sched tasks take other stacks

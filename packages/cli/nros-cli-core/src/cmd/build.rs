@@ -7153,7 +7153,20 @@ fn generate_entry(
     } else {
         nros_orchestration_ir::LevelRunner::Rust
     };
-    let stack_table = crate::codegen::entry::derived_stack_table(&plan, plan_rtos, runner);
+    // GitHub #6753 -- the Rust frame is per pointer width; the board's triple
+    // says which (the triple `[target] pointer_bytes` is read from too).
+    let pointer_bytes = descriptor
+        .target
+        .clone()
+        .or_else(|| {
+            descriptor
+                .zephyr
+                .as_ref()
+                .and_then(|z| z.rust_target_for_host())
+        })
+        .and_then(|t| crate::sizing_descriptor::pointer_bytes_for_triple(&t));
+    let stack_table =
+        crate::codegen::entry::derived_stack_table(&plan, plan_rtos, runner, pointer_bytes)?;
     // Issue 2784 -- the sched tasks and their stacks, for the stack-floor
     // check's per-task roles (the C/C++ road reads `nros_priority_plan.json`).
     crate::cmd::stack_floor::write_sched_tasks(&dir, plan_rtos, &plan.board, stack_table.as_ref())?;

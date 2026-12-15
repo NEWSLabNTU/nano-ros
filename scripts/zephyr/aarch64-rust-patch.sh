@@ -122,4 +122,38 @@ with open(path, "w") as f:
 PY
 fi
 
+# ---- Patch 2b: modules/lang/rust/Kconfig, ARM64 ----
+# GitHub #6753 -- Patch 2 named the two AArch64 CPU families, but Zephyr 3.7's
+# Cortex-A53 and A72 SoCs (qemu_cortex_a53) select CPU_CORTEX_A53 / CPU_CORTEX_A72
+# under CPU_CORTEX_A, not CPU_AARCH64_CORTEX_A. RUST_SUPPORTED stayed n there,
+# so `CONFIG_RUST=y` was dropped with a Kconfig warning and the Rust build
+# failed on `CONFIG_RUST must be set`. ARM64 covers every AArch64 core, as
+# Patch 1's CMake branch already does. Its own step, so a workspace that had
+# Patch 2 applied before gets it too.
+# shellcheck source=scripts/lib/grep-q.sh
+source "$NROS_REPO_DIR/scripts/lib/grep-q.sh"
+arm64_rc=0
+nros_grep_q -E '(^|[^_A-Z0-9])ARM64([^_A-Z0-9]|$)' "$KCONFIG_FILE" || arm64_rc=$?
+case "$arm64_rc" in
+    0) echo "[skip] Kconfig already lists ARM64 in RUST_SUPPORTED" ;;
+    1) ;;
+    *) echo "aarch64-rust-patch: cannot read $KCONFIG_FILE" >&2; exit 1 ;;
+esac
+if [ "$arm64_rc" -eq 1 ]; then
+    nros_patch_would_apply aarch64-rust-patch "$KCONFIG_FILE: ARM64 in RUST_SUPPORTED"
+    echo "[apply] Kconfig += ARM64 to RUST_SUPPORTED"
+    python3 - "$KCONFIG_FILE" <<'PY'
+import sys
+path = sys.argv[1]
+with open(path) as f:
+    src = f.read()
+old = "CPU_AARCH64_CORTEX_R ||"
+if old not in src:
+    sys.exit("Kconfig anchor missing -- RUST_SUPPORTED has no CPU_AARCH64_CORTEX_R term")
+src = src.replace(old, "CPU_AARCH64_CORTEX_R || ARM64 ||", 1)
+with open(path, "w") as f:
+    f.write(src)
+PY
+fi
+
 echo "AArch64 Rust patch applied to $WORKSPACE"

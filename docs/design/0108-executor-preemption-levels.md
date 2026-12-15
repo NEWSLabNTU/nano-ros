@@ -951,7 +951,16 @@ executor's lock and the thread identity:
   | NuttX (virt, cortex-a7) | C | 10,384 B | 11,264 B |
   | NuttX (virt, cortex-a7) | Rust | 32,384 B | 32,768 B |
   | Zephyr (S32K344 island) | C | 12,464 B | 13,312 B |
-  | Zephyr (mps2/an385) | Rust | 50,968 B | 51,200 B |
+  | Zephyr (mps2/an385, 32-bit) | Rust | 50,968 B (debug) | 56,072 B |
+  | Zephyr (FVP aarch64, 64-bit) | Rust | 71,666 B (debug) | 78,840 B |
+
+  GitHub #6753 amended the Rust rows: the Rust frame is per pointer width,
+  the DEBUG setup peak plus 10 % rounded up to 8 B (the derivation cannot
+  see the profile), and a Rust level whose members state no stack gets the
+  frame plus 3,072 B on Zephyr instead of the C runner's 16 KiB pool slot,
+  which it overflowed during setup on every hardware target. A port with no
+  measured Rust frame (ThreadX; FreeRTOS and NuttX on 64-bit) refuses to
+  derive a member-stated level rather than guess.
 
   The C frames are the headers' defaults (`NROS_FREERTOS_LEVEL_WORKER_FRAME`,
   `NROS_NUTTX_LEVEL_WORKER_FRAME`; a `-D` still overrides) and Zephyr's

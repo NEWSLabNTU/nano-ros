@@ -62,7 +62,9 @@ use nros_tests::{
         build_threadx_workspace_rust_realtime_entry, build_zephyr_workspace_c_realtime_entry,
         build_zephyr_workspace_cpp_derived_sched_tasks_entry,
         build_zephyr_workspace_cpp_levels_entry, build_zephyr_workspace_cpp_realtime_entry,
-        build_zephyr_workspace_rust_realtime_entry, freertos, is_qemu_available, require_zenohd,
+        build_zephyr_workspace_rust_realtime_entry, build_zephyr_workspace_rust_realtime_entry_a53,
+        build_zephyr_workspace_rust_realtime_entry_mps2, freertos, is_qemu_available,
+        require_zenohd,
     },
     levels::level_order_verdict,
     matrix::{
@@ -83,6 +85,11 @@ enum Boot {
     Native,
     /// Zephyr native_sim image (west-lane fixture; skips when absent).
     ZephyrNativeSim,
+    /// GitHub #6753 -- a Zephyr image on a QEMU target with an MPU stack guard
+    /// (slirp gateway 10.0.2.2 -> host router), where a Rust level runs on the
+    /// shim's pool slot: `qemu_cortex_a53/smp` (64-bit) or `mps2/an385`
+    /// (32-bit). Observed on the serial console.
+    ZephyrQemu(ZephyrQemuTarget),
     /// NuttX QEMU arm-virt guest (slirp gateway 10.0.2.2 → host router).
     NuttxArm,
     /// NuttX QEMU rv-virt riscv32 guest (slirp, `-icount`).
@@ -95,6 +102,13 @@ enum Boot {
     /// fixture bakes the allocator locator, so the router runs on the cell's
     /// `port` instead of an ephemeral one.
     ThreadxLinux,
+}
+
+/// GitHub #6753 -- which QEMU target a [`Boot::ZephyrQemu`] row boots.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum ZephyrQemuTarget {
+    A53Smp,
+    Mps2An385,
 }
 
 /// The per-cell assertion, preserved 1:1 from the pre-consolidation files.
@@ -272,14 +286,35 @@ fn exec_for(platform: MP, lang: ML) -> Vec<Exec> {
                        per boot to NROS_ZENOH_MAX_PUBLISHERS sized for one reporter",
             },
         ],
-        (MP::ZephyrNativeSim, ML::Rust) => vec![Exec {
-            label: "rust",
-            resolver: build_zephyr_workspace_rust_realtime_entry,
-            port,
-            boot: Boot::ZephyrNativeSim,
-            proof: Proof::CountStrict,
-            note: "phase-276 W2 / #128 half 2: ZephyrBoard::run_sched_tasks (RFC-0015 Model 1)",
-        }],
+        (MP::ZephyrNativeSim, ML::Rust) => vec![
+            Exec {
+                label: "rust",
+                resolver: build_zephyr_workspace_rust_realtime_entry,
+                port,
+                boot: Boot::ZephyrNativeSim,
+                proof: Proof::CountStrict,
+                note: "phase-276 W2 / #128 half 2: ZephyrBoard::run_sched_tasks (RFC-0015 Model 1)",
+            },
+            // GitHub #6753 -- the same image where the level thread runs on the
+            // shim's pool slot, which must hold the Rust runner's frame. Both
+            // overflowed the old 16 KiB slot during setup.
+            Exec {
+                label: "rust-a53",
+                resolver: build_zephyr_workspace_rust_realtime_entry_a53,
+                port,
+                boot: Boot::ZephyrQemu(ZephyrQemuTarget::A53Smp),
+                proof: Proof::SerialDispatch(&["high", "low"]),
+                note: "#6753: a 64-bit Rust level on the pool slot (frame 78,840 B)",
+            },
+            Exec {
+                label: "rust-mps2",
+                resolver: build_zephyr_workspace_rust_realtime_entry_mps2,
+                port,
+                boot: Boot::ZephyrQemu(ZephyrQemuTarget::Mps2An385),
+                proof: Proof::SerialDispatch(&["high", "low"]),
+                note: "#6753: a 32-bit Rust level on the pool slot (frame 56,072 B)",
+            },
+        ],
         (MP::ZephyrNativeSim, ML::Cpp) => vec![
             Exec {
                 label: "cpp",
@@ -631,7 +666,7 @@ fn require_cell_env(boot: Boot) {
         }
         // The zephyr cells historically gate on the router START (below)
         // rather than a zenohd probe — keep that shape.
-        Boot::ZephyrNativeSim => {}
+        Boot::ZephyrNativeSim | Boot::ZephyrQemu(_) => {}
     }
     match boot {
         Boot::NuttxArm => {
@@ -663,6 +698,16 @@ fn require_cell_env(boot: Boot) {
                 nros_tests::unmet!("qemu-system-arm not found");
             }
         }
+        Boot::ZephyrQemu(ZephyrQemuTarget::A53Smp) => {
+            if !nros_tests::qemu::is_qemu_aarch64_virt_available() {
+                nros_tests::unmet!("qemu-system-aarch64 with the `virt` machine not found");
+            }
+        }
+        Boot::ZephyrQemu(ZephyrQemuTarget::Mps2An385) => {
+            if !is_qemu_available() {
+                nros_tests::unmet!("qemu-system-arm not found");
+            }
+        }
         Boot::Native | Boot::ZephyrNativeSim | Boot::ThreadxLinux => {}
     }
 }
@@ -676,7 +721,9 @@ fn anchor_timeout(boot: Boot) -> Duration {
         Boot::Native | Boot::ThreadxLinux => Duration::from_secs(20),
         Boot::ZephyrNativeSim => Duration::from_secs(60),
         // Freertos cells never take this path (serial proof).
-        Boot::NuttxArm | Boot::NuttxRiscv | Boot::FreertosMps2 => Duration::from_secs(90),
+        Boot::NuttxArm | Boot::NuttxRiscv | Boot::FreertosMps2 | Boot::ZephyrQemu(_) => {
+            Duration::from_secs(90)
+        }
     }
 }
 
@@ -799,6 +846,52 @@ fn run_one(pcell: &MCell, cell: &Exec) {
     // Observers always dial the host loopback (the guest side dials the
     // slirp gateway / native_sim host address baked into the fixture).
     let observer_locator = format!("tcp/127.0.0.1:{}", router.port());
+
+    // GitHub #6753 -- a Zephyr QEMU guest: each level's dispatch marker on the
+    // serial console, and no level failing the boot or overflowing its stack.
+    if let (Proof::SerialDispatch(sched_tasks), Boot::ZephyrQemu(target)) = (cell.proof, cell.boot)
+    {
+        let mut z = match target {
+            ZephyrQemuTarget::A53Smp => {
+                ZephyrProcess::start(&entry, ZephyrPlatform::QemuCortexA53Smp).map(Guest::Zephyr)
+            }
+            ZephyrQemuTarget::Mps2An385 => {
+                QemuProcess::start_zephyr_networked(nros_tests::qemu::MPS2_AN385_ZEPHYR, &entry)
+                    .map(Guest::Qemu)
+            }
+        }
+        .unwrap_or_else(|e| panic!("boot {platform} {lang} QEMU: {e}"));
+        let markers: Vec<String> = sched_tasks
+            .iter()
+            .map(nros_tests::output::sched_task_dispatch_marker)
+            .collect();
+        let deadline = std::time::Instant::now() + Duration::from_secs(90);
+        let mut seen = String::new();
+        while std::time::Instant::now() < deadline && !markers.iter().all(|m| seen.contains(m)) {
+            seen.push_str(&z.drain(Duration::from_secs(5)));
+            if seen.contains("FATAL") || seen.contains("failing the boot") {
+                break;
+            }
+        }
+        z.kill();
+        for m in &markers {
+            assert!(
+                seen.contains(m),
+                "[{platform} {lang}] `{m}` absent -- {}\n         console:\n           {}",
+                cell.note,
+                console_excerpt(&seen)
+            );
+        }
+        for bad in ["FATAL", "failing the boot", "Stack overflow"] {
+            assert!(
+                !seen.contains(bad),
+                "[{platform} {lang}] `{bad}` on the console -- {}\n         console:\n           {}",
+                cell.note,
+                console_excerpt(&seen)
+            );
+        }
+        return;
+    }
 
     // FreeRTOS: serial-tick proof, no host observers.
     if let Proof::SerialDispatch(sched_tasks) = cell.proof {
@@ -1131,6 +1224,7 @@ fn run_one(pcell: &MCell, cell: &Exec) {
             )
         }
         Boot::FreertosMps2 => unreachable!("freertos cells use SerialTicks"),
+        Boot::ZephyrQemu(_) => unreachable!("zephyr QEMU cells use SerialDispatch"),
     };
 
     // Anchor on the SLOW sched task: once telem (100 ms) has delivered 5 samples,

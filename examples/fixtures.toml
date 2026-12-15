@@ -8142,6 +8142,41 @@ west_id = "zephyr/native_sim/native/64/workspace-realtime-entry"
 west_zenoh_locator = "tcp/127.0.0.1:7491"
 skip_probe = true
 
+# GitHub #6753 -- the same Rust level image on HARDWARE-shaped targets, where a
+# level thread runs on the shim's pool slot (an MPU stack guard accepts only
+# kernel stack objects) and the slot must hold the Rust runner's frame: a
+# 64-bit one (qemu_cortex_a53 SMP) and a 32-bit one (mps2/an385). Both
+# overflowed the old 16 KiB slot during setup. Same port as the native_sim
+# Rust row (`port_of(ZephyrNativeSim, Rust, RealtimeSchedTasks)`), dialled
+# through the slirp gateway; the test starts one router per row.
+[[workspace_fixture]]
+id = "workspace-zephyr-rs-realtime-a53"
+platform = "zephyr"
+lang = "rust"
+rmw = "zenoh"
+dir = "examples/workspaces/realtime-rust"
+bringup = "src/demo_bringup"
+image = "zephyr_a53"
+board = "qemu_cortex_a53/qemu_cortex_a53/smp"
+west_build_name = "build-ws-rs-realtime-entry-a53"
+west_id = "zephyr/qemu_cortex_a53/smp/workspace-realtime-entry-rs"
+west_zenoh_locator = "tcp/10.0.2.2:7491"
+skip_probe = true
+
+[[workspace_fixture]]
+id = "workspace-zephyr-rs-realtime-mps2"
+platform = "zephyr"
+lang = "rust"
+rmw = "zenoh"
+dir = "examples/workspaces/realtime-rust"
+bringup = "src/demo_bringup"
+image = "zephyr_mps2"
+board = "mps2/an385"
+west_build_name = "build-ws-rs-realtime-entry-mps2"
+west_id = "zephyr/mps2/an385/workspace-realtime-entry-rs"
+west_zenoh_locator = "tcp/10.0.2.2:7491"
+skip_probe = true
+
 # issue 1537 — the DERIVED-sched-task Rust Zephyr image: the only one in the tree
 # whose sched task table `nros::main!` derives instead of reading authored
 # `[tasks.*]`. Same workspace and node packages as the row above; the axis is

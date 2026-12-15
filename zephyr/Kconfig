@@ -3395,9 +3395,12 @@ config NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES
       board whose members register more measures its own (the thread
       analyzer's high-water at the first pass) and sets this.
 
-      The Rust runner (nros::main!) does not read this knob: it derives
-      over level_worker_frame_bytes("zephyr", LevelRunner::Rust), 51,200 B (mps2/an385 under QEMU, setup peak 50,968 B debug,
-      47,456 B release; steady 5,952 B / 5,816 B).
+      The Rust runner (nros::main!) does not read this knob, nor the pool
+      slot below: it derives over rust_level_frame_bytes("zephyr", width),
+      the measured debug setup peak plus 10 %: 56,072 B on a 32-bit target
+      (mps2/an385, 50,968 B) and 78,840 B on a 64-bit one (the FVP aarch64,
+      71,666 B). A Rust level whose members state no stack gets that frame
+      plus 3,072 B.
 
       It must stay below NROS_ZEPHYR_SCHED_TASK_STACK_BYTES, whose difference
       with it is the per-callback default.
@@ -3420,6 +3423,30 @@ config NROS_ZEPHYR_MAX_SCHED_TASKS
       The floor of 1 is the pool's own: zero would make the FIRST
       sched_task's spawn fail. Before this symbol existed the C define had no
       producer at all, so the diagnostic named a knob nobody could set.
+
+
+# prompt: nano-ros Zephyr Rust level stack when no member states one (bytes)
+config NROS_ZEPHYR_RUST_LEVEL_STACK_BYTES
+    int
+    default 81912 if 64BIT
+    default 59144
+    range 512 16777216
+    help
+      The stack of a Rust (nros::main!) level whose members state none: a slot of
+      the shim's pool (`nros_sched_task_stacks`), which a Rust level runs on
+      because an image with an MPU stack guard accepts only kernel stack objects.
+      The pool slot is the larger of this and NROS_ZEPHYR_SCHED_TASK_STACK_BYTES.
+
+      The default is the Rust runner's measured worker frame plus the C knob's
+      per-callback default (3,072 B), and must equal
+      `rust_level_frame_bytes("zephyr", width) + 3072` in nros-orchestration-ir
+      (a test holds them equal): the debug setup peak plus 10 %, 56,072 B on a
+      32-bit target (mps2/an385, 50,968 B) and 78,840 B on a 64-bit one (the FVP
+      aarch64, 71,666 B). It was 16 KiB, the C runner's size, and every Rust level
+      overflowed it during setup on hardware targets.
+
+      The pool holds NROS_ZEPHYR_MAX_SCHED_TASKS of these, and links only when a
+      Rust level spawns on it; a C or C++ entry declares its own level stacks.
 
 
 # prompt: Place nano-ros sched task (level) stacks in DTCM

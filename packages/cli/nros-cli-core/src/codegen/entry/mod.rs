@@ -1041,8 +1041,11 @@ pub fn derived_stack_table(
     plan: &Plan,
     target_rtos: &str,
     runner: nros_orchestration_ir::LevelRunner,
-) -> Option<ResolvedSchedTaskTable> {
-    let mut table = plan.resolved_sched_tasks.clone()?;
+    pointer_bytes: Option<u32>,
+) -> Result<Option<ResolvedSchedTaskTable>> {
+    let Some(mut table) = plan.resolved_sched_tasks.clone() else {
+        return Ok(None);
+    };
     let member_stacks: BTreeMap<String, u32> = plan
         .nodes
         .iter()
@@ -1051,8 +1054,15 @@ pub fn derived_stack_table(
             n.stack_bytes.map(|b| (name.to_string(), b))
         })
         .collect();
-    nros_orchestration_ir::derive_level_stacks_for(&mut table, &member_stacks, target_rtos, runner);
-    Some(table)
+    nros_orchestration_ir::derive_level_stacks_for(
+        &mut table,
+        &member_stacks,
+        target_rtos,
+        runner,
+        pointer_bytes,
+    )
+    .map_err(|e| eyre::eyre!("{e}"))?;
+    Ok(Some(table))
 }
 
 /// What the build asks of the real-time compiler on this road: its options
@@ -1583,22 +1593,36 @@ contracts: {}
             core: None,
             members: vec![("ctrl".into(), "g".into())],
         };
+        let rust = nros_orchestration_ir::LevelRunner::Rust;
         assert!(
-            derived_stack_table(&plan, "threadx", nros_orchestration_ir::LevelRunner::Rust)
+            derived_stack_table(&plan, "zephyr", rust, Some(4))
+                .unwrap()
                 .is_none()
         );
         let table = ResolvedSchedTaskTable {
             sched_tasks: vec![task("high", None), task("low", Some(9000))],
         };
         plan.resolved_sched_tasks = Some(table.clone());
-        let got = derived_stack_table(&plan, "threadx", nros_orchestration_ir::LevelRunner::Rust)
+        let got = derived_stack_table(&plan, "zephyr", rust, Some(4))
+            .unwrap()
             .unwrap();
-        let mut by_macro = table;
+        let mut by_macro = table.clone();
         let member_stacks: BTreeMap<String, u32> = [("ctrl".to_string(), 6144)].into();
-        nros_orchestration_ir::derive_level_stacks(&mut by_macro, &member_stacks, "threadx");
+        nros_orchestration_ir::derive_level_stacks(
+            &mut by_macro,
+            &member_stacks,
+            "zephyr",
+            Some(4),
+        )
+        .unwrap();
         assert_eq!(got, by_macro);
-        assert_eq!(got.sched_tasks[0].stack_bytes, Some(6144 + 4096));
+        assert_eq!(got.sched_tasks[0].stack_bytes, Some(6144 + 56_072));
         assert_eq!(got.sched_tasks[1].stack_bytes, Some(9000));
+        // GitHub #6753 -- ThreadX has no measured Rust frame: a member-stated
+        // level is refused, never sized on a guess.
+        plan.resolved_sched_tasks = Some(table);
+        let err = derived_stack_table(&plan, "threadx", rust, Some(8)).unwrap_err();
+        assert!(err.to_string().contains("nothing measured"), "{err}");
     }
 
     /// Helper that builds a single-node [`Plan`] with the given node name.
