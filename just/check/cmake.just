@@ -1217,9 +1217,11 @@ zephyr-sdk-dir:
 # is read, the kind is the immediate parent folder, nested packages and build
 # output are not entered, and one name defined twice stops the configure. A
 # search-path entry's package under an ignore marker gets no Find stub and no
-# lookup hit.
+# lookup hit, and the workspace's copy of a package wins over an underlay's
+# (#6333).
 # `project(NONE)` configures, no compiler; seconds.
 # guideline: none -- rosidl's interface-file layout rule (#6218); no guideline states it yet
+[group('needs:cli')]
 [group('needs:cmake')]
 interface-files:
     #!/usr/bin/env bash
@@ -1230,7 +1232,16 @@ interface-files:
         nros_check_skip interface-files "missing host tool(s): cmake"
         exit 0
     fi
-    ./tests/cmake-interface-files-tests.sh
+    # shellcheck source=scripts/build/cargo.sh
+    source scripts/build/cargo.sh
+    # #6333 -- the CLI answers where a package is; this checkout's, never PATH.
+    if ! _cli="$(nros_cli_bin --checkout-only)"; then
+        # shellcheck source=scripts/build/check-skip.sh
+        source scripts/build/check-skip.sh
+        nros_check_skip interface-files "no in-tree CLI -- run \`just setup-cli\`"
+        exit 0
+    fi
+    NROS_CLI="$_cli" ./tests/cmake-interface-files-tests.sh
 
 # #6332 -- the recording configure (RFC-0152 D1): CMake runs a source
 # interface package's own CMakeLists.txt with `cmake/recording/` stand-ins,

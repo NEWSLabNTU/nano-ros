@@ -42,7 +42,7 @@ crates.io, which only carries a yanked, unrelated `std_msgs` crate.
   a distro silently, and a peer built from another one disagrees on layout
   and type hash, issue 2275). A build uses them only when
   `NROS_INTERFACE_SEARCH_PATH` names this directory. The test
-  `runtime_interface_packages_resolve_from_the_opted_in_bundle`
+  `runtime_interface_packages_resolve_from_the_bundle`
   (nros-cli-core) checks both halves for the runtime's packages.
 - A sourced ROS 2 environment always **takes precedence**: the ament index
   is loaded first and these fill gaps only

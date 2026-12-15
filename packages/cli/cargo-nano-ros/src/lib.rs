@@ -2242,8 +2242,8 @@ pub fn resolve_interface_package_names_in(
 /// Write every package the search list resolves as a CMake script: the names,
 /// and for each `_NROS_INTERFACE_PACKAGE_DIR_<name>` and
 /// `_NROS_INTERFACE_PACKAGE_ORIGIN_<name>`. `_NROS_INTERFACE_WATCH` is what a
-/// configure must re-run for: each workspace or underlay root, and the
-/// `package.xml` of each package under one.
+/// configure must re-run for: each directory searched in the workspace and its
+/// underlays, and the `package.xml` of each package found there.
 pub fn write_interface_packages(output: &Path) -> Result<()> {
     use interface_paths::{Origin, interface_paths_of, packages};
     // search-path-edge: the codegen subprocess's form, as `resolve-deps`.
@@ -2255,10 +2255,12 @@ pub fn write_interface_packages(output: &Path) -> Result<()> {
         Origin::Bundled => "bundled",
         _ => "workspace",
     };
+    // Every directory the search looked in: one gaining a package changes its
+    // mtime. Never a package's own directory, which a build writes into.
     let mut watch: std::collections::BTreeSet<PathBuf> = paths
         .iter()
         .filter(|p| origin(p.origin) == "workspace" && p.dir.is_dir())
-        .map(|p| p.dir.clone())
+        .flat_map(|p| nros_pkg_index::package_dirs(&p.dir).walked)
         .collect();
     let mut body = String::from("# Written by nros; do not edit.\n");
     let names: Vec<&str> = found.keys().map(String::as_str).collect();
@@ -2269,8 +2271,6 @@ pub fn write_interface_packages(output: &Path) -> Result<()> {
     for (name, at) in &found {
         let kind = origin(at.origin);
         if kind == "workspace" {
-            // The directory too: a package added beside this one changes it.
-            watch.extend(at.dir.parent().map(Path::to_path_buf));
             watch.insert(at.dir.join("package.xml"));
         }
         body.push_str(&format!(

@@ -15,6 +15,8 @@
 # Both are no-ops unless `CONFIG_NROS_RMW_CYCLONEDDS`.
 
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosInterfaceFiles.cmake")  # #6218
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosInterfacePackages.cmake")  # #6333
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosBundledInterfaces.cmake")
 
 # _nros_zephyr_cyclonedds_typesupport(<pkg> INTERFACE_FILES <files…> DEPENDENCIES <pkgs…>)
 #
@@ -219,15 +221,14 @@ function(nros_zephyr_interface_typesupport)
       endif()
     else()
       set(_pkg "${_spec}")
-      set(_dirs "")
-      if(DEFINED ENV{AMENT_PREFIX_PATH})
-        string(REPLACE ":" ";" _ament_paths "$ENV{AMENT_PREFIX_PATH}")
-        foreach(_prefix ${_ament_paths})
-          if(IS_DIRECTORY "${_prefix}/share/${_pkg}")
-            set(_dirs "${_prefix}/share/${_pkg}")
-            break()
-          endif()
-        endforeach()
+      nros_interface_package(${_pkg} _dirs _origin)
+      if(_origin STREQUAL "bundled")
+        # The bundled copy only behind the opt-in (issue 2278).
+        get_filename_component(_nros_repo "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
+        _nros_bundled_interfaces_opted_in("${_nros_repo}" _opted)
+        if(NOT _opted)
+          set(_dirs "")
+        endif()
       endif()
     endif()
     set(_files "")

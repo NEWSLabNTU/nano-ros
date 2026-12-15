@@ -346,13 +346,9 @@ impl AmentIndex {
         for entry in std::fs::read_dir(dir)
             .wrap_err_with(|| format!("Failed to read directory: {}", dir.display()))?
         {
-            let entry = entry?;
-            let path = entry.path();
-            // The walk follows no link, so a package linked into the entry
-            // directly is read here.
-            let linked = entry.file_type().is_ok_and(|t| t.is_symlink());
+            let path = entry?.path();
             if path.is_dir()
-                && (linked || !path.join("package.xml").is_file())
+                && !path.join("package.xml").is_file()
                 && !nros_pkg_index::walk_prunes(&path)
                 && let Ok(package) = Package::from_share_dir(path)
                 && package.has_interfaces()
