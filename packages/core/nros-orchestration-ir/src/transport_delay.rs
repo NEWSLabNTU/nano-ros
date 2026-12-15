@@ -132,6 +132,12 @@ pub enum Stage {
         r_us: Option<u64>,
         rmin_us: u64,
     },
+    /// Work the publishing callback does itself, inside its publish call:
+    /// done by the time the callback completes, `r_us` its response time.
+    // GitHub #6688.
+    ServerPublisher {
+        r_us: u64,
+    },
     ServerPolled {
         /// The executor's spin period P.
         period_us: Option<u64>,
@@ -200,6 +206,7 @@ impl Stage {
         match self {
             Stage::Queue { .. } => "queue",
             Stage::ServerTask { .. } => "server (task)",
+            Stage::ServerPublisher { .. } => "server (publisher)",
             Stage::ServerPolled { .. } => "server (executor-polled)",
             Stage::Fragment { .. } => "fragment",
             Stage::Link { .. } => "link",
@@ -532,6 +539,12 @@ fn stage_pass(
             },
             next_server,
         ));
+        // The publishing callback's own work does not widen the arrivals: the
+        // hop's input is released at J + R, which already holds its response
+        // time. Widening by R here would count it twice (GitHub #6688).
+        if matches!(s, Stage::ServerPublisher { .. }) {
+            continue;
+        }
         let b = out.last().expect("just pushed");
         arrival = match (arrival, &b.dmax) {
             (Some(a), Bound::Us(x)) => Some(Arrival {
@@ -678,6 +691,7 @@ fn stage_bound(
                 None,
             ),
         },
+        Stage::ServerPublisher { r_us } => (0, Bound::Us(*r_us), Loss::None, delay(*r_us)),
         Stage::ServerPolled {
             period_us,
             r_io_us,
@@ -1260,6 +1274,36 @@ mod tests {
         );
         assert_eq!(block.loss[0], Loss::None);
         assert!(block.stages[0].findings[0].contains("blocks the publisher"));
+    }
+
+    // GitHub #6688: the input is released at J + R already.
+    #[test]
+    fn the_publishers_own_delivery_counts_in_the_delay_and_not_in_the_arrivals() {
+        let h = input(10);
+        let arrivals = |first: Stage| {
+            let stages = [
+                first,
+                Stage::Queue {
+                    on_full: OnFull::OverwriteOldest,
+                    depth: 1,
+                },
+            ];
+            let (bounds, seen) = stage_pass(&h, &stages, &[100], 1, None, None, false);
+            assert_eq!(bounds[0].dmax, Bound::Us(5_000));
+            seen[1].expect("bounded").jitter_us
+        };
+        assert_eq!(
+            arrivals(Stage::ServerPublisher { r_us: 5_000 }),
+            h.arrival.jitter_us
+        );
+        // A task of its own does widen them.
+        assert_eq!(
+            arrivals(Stage::ServerTask {
+                r_us: Some(5_000),
+                rmin_us: 0,
+            }),
+            h.arrival.jitter_us + 5_000
+        );
     }
 
     #[test]

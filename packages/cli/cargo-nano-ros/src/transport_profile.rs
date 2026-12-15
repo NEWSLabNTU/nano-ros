@@ -8,9 +8,10 @@
 // Rules this schema holds to, as RFC-0150 §6.4 states them:
 // - Components form an ORDERED list in hop order, one per direction (`tx`,
 //   `rx`), because a hop's delay is a sum in order and fragment-before-link
-//   matters.
-// - Kinds: queue, server (task or executor-polled), link, retransmit,
-//   fragment, relay, black-box.
+//   matters. `local` is the whole path of a sample published and taken in the
+//   same image; absent, the backend states none, which is a gap.
+// - Kinds: queue, server (task, executor-polled or, in `local`, publisher),
+//   link, retransmit, fragment, relay, black-box.
 // - Parameters are REFERENCES only: a knob's registry name, a board fact, or
 //   an expression over facts. A literal value is a parse error, because a
 //   value restated here would drift from the build that really sets it
@@ -169,6 +170,13 @@ pub enum Drive {
     /// No task of its own: the work is an `io` pseudo-callback the executor's
     /// spin releases (RFC-0150 §6.8, S7).
     ExecutorPolled,
+    /// The publishing callback itself, inside its publish call: no hand-off
+    /// to another thread. `local` only. The stage is done by the time that
+    /// callback completes, so it takes at most the callback's response time
+    /// in a hop's delay bound, and nothing in an arrival model, where the
+    /// publisher's response time is already in the release jitter.
+    // GitHub #6688.
+    Publisher,
 }
 
 /// The level a claim is held to (RFC-0150 §6.7). A profile states it per
@@ -494,6 +502,11 @@ pub struct RealtimeProfile {
     pub tx: Vec<Component>,
     #[serde(default)]
     pub rx: Vec<Component>,
+    /// The path of a sample published and taken in the SAME image, in hop
+    /// order. Empty: the backend states none, never "no delay".
+    // GitHub #6688.
+    #[serde(default)]
+    pub local: Vec<Component>,
     #[serde(default)]
     pub tasks: Vec<TaskRow>,
     #[serde(default)]
@@ -518,6 +531,13 @@ pub struct RealtimeProfile {
     /// [`digest`] of this table, set by [`parse_rmw_realtime`].
     #[serde(skip)]
     pub digest: String,
+}
+
+impl RealtimeProfile {
+    /// Every component list with the name its rows and claims go by.
+    pub fn directions(&self) -> [(&'static str, &Vec<Component>); 3] {
+        [("tx", &self.tx), ("rx", &self.rx), ("local", &self.local)]
+    }
 }
 
 // ------------------------------------------------------------ link profile
@@ -652,7 +672,7 @@ pub fn digest(table: Option<&toml::Value>) -> String {
 /// pointing a level at the other one.
 pub fn realtime_claims(p: &RealtimeProfile) -> Vec<String> {
     let mut out = Vec::new();
-    for (dir, list) in [("tx", &p.tx), ("rx", &p.rx)] {
+    for (dir, list) in p.directions() {
         for (i, c) in list.iter().enumerate() {
             let stated: Vec<&str> = match c {
                 Component::Server { cost, .. } => cost.iter().map(|_| "cost").collect(),
@@ -726,7 +746,7 @@ fn check_evidence_keys(
 
 fn validate_realtime(p: &RealtimeProfile) -> Result<(), String> {
     if p.status == ProfileStatus::Unprofiled
-        && (!p.tx.is_empty() || !p.rx.is_empty() || !p.lowering.is_empty())
+        && (p.directions().iter().any(|(_, list)| !list.is_empty()) || !p.lowering.is_empty())
     {
         return Err(
             "`status = \"unprofiled\"` states no components and no lowering; \
@@ -738,8 +758,22 @@ fn validate_realtime(p: &RealtimeProfile) -> Result<(), String> {
         validate_describes(d)?;
     }
     let tasks: Vec<&str> = p.tasks.iter().map(|t| t.name.as_str()).collect();
-    for (dir, list) in [("tx", &p.tx), ("rx", &p.rx)] {
+    for (dir, list) in p.directions() {
         for (i, c) in list.iter().enumerate() {
+            if dir == "local"
+                && matches!(
+                    c,
+                    Component::Link { .. }
+                        | Component::Fragment { .. }
+                        | Component::Retransmit { .. }
+                        | Component::Relay { .. }
+                )
+            {
+                return Err(format!(
+                    "local[{i}]: a sample that stays in the image meets no `{}`",
+                    c.kind()
+                ));
+            }
             if let Component::Server {
                 drive, task, cost, ..
             } = c
@@ -757,6 +791,18 @@ fn validate_realtime(p: &RealtimeProfile) -> Result<(), String> {
                         return Err(format!(
                             "{dir}[{i}]: an executor-polled server has no task of its own; \
                              state its `cost` instead"
+                        ));
+                    }
+                    (Drive::Publisher, _, _) if dir != "local" => {
+                        return Err(format!(
+                            "{dir}[{i}]: only a `local` server runs inside the publishing \
+                             callback"
+                        ));
+                    }
+                    (Drive::Publisher, t, c) if t.is_some() || c.is_some() => {
+                        return Err(format!(
+                            "{dir}[{i}]: a `publisher` server states no `task` and no `cost`: \
+                             it runs in the publishing callback, whose execution time holds it"
                         ));
                     }
                     _ => {}
@@ -846,7 +892,7 @@ fn validate_link(l: &LinkProfile) -> Result<(), String> {
 /// catalog can refuse a name it does not know.
 pub fn knob_refs(p: &RealtimeProfile) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    for (dir, list) in [("tx", &p.tx), ("rx", &p.rx)] {
+    for (dir, list) in p.directions() {
         for (i, c) in list.iter().enumerate() {
             for (field, param) in c.params() {
                 if let Param::Knob(k) = param {
@@ -1652,6 +1698,65 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
         keys
     }
 
+    // GitHub #6688.
+    #[test]
+    fn a_local_path_is_its_own_list_and_holds_nothing_a_link_needs() {
+        let base = "[rmw.realtime]\nstatus = \"profiled\"\n";
+        let parse = |rows: &str| parse_rmw_realtime(&format!("{base}{rows}"), "x");
+        let publisher = "kind = \"server\"\ndrive = \"publisher\"\n";
+
+        let p = parse(&format!("[[rmw.realtime.local]]\n{publisher}"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(p.local.len(), 1);
+        assert!(p.tx.is_empty() && p.rx.is_empty());
+
+        let refused = |rows: &str, why: &str| {
+            let e = parse(rows).expect_err(rows);
+            assert!(e.contains(why), "{e}");
+        };
+        refused(
+            "[[rmw.realtime.local]]\nkind = \"link\"\n",
+            "local[0]: a sample that stays in the image meets no `link`",
+        );
+        for dir in ["tx", "rx"] {
+            refused(
+                &format!("[[rmw.realtime.{dir}]]\n{publisher}"),
+                "only a `local` server runs inside the publishing callback",
+            );
+        }
+        refused(
+            &format!("[[rmw.realtime.local]]\n{publisher}cost = {{ board = \"a.b\" }}\n"),
+            "states no `task` and no `cost`",
+        );
+        let unprofiled =
+            format!("[rmw.realtime]\nstatus = \"unprofiled\"\n[[rmw.realtime.local]]\n{publisher}");
+        assert!(parse_rmw_realtime(&unprofiled, "x").is_err());
+    }
+
+    // GitHub #6688: zenoh delivers in the publish call, into the receive ring
+    // its remote samples use too.
+    #[test]
+    fn zenoh_states_its_same_image_path() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../rmw/zenoh/nros-rmw-zenoh/nros-rmw.toml");
+        let text = std::fs::read_to_string(path).unwrap();
+        let p = parse_rmw_realtime(&text, "zenoh").unwrap().unwrap();
+        assert!(
+            matches!(
+                p.local[0],
+                Component::Server {
+                    drive: Drive::Publisher,
+                    ..
+                }
+            ),
+            "{:?}",
+            p.local
+        );
+        assert_eq!(p.local.len(), 2);
+        assert_eq!(Some(&p.local[1]), p.rx.last());
+    }
+
     // phase-601 W13: XRCE over serial, as the backend's descriptor states it.
     #[test]
     fn the_xrce_profile_is_written_in_hop_order_and_names_real_knobs() {
@@ -1761,7 +1866,7 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
     fn every_knob(p: &RealtimeProfile) -> Vec<(String, String)> {
         let mut out = knob_refs(p);
         let mut exprs: Vec<(String, &Expr)> = Vec::new();
-        for (dir, list) in [("tx", &p.tx), ("rx", &p.rx)] {
+        for (dir, list) in p.directions() {
             for (i, c) in list.iter().enumerate() {
                 if let Some(w) = c.when() {
                     exprs.push((format!("{dir}[{i}].when"), w));

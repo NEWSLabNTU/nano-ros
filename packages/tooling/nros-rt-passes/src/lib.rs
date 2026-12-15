@@ -913,7 +913,7 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
             // #6597: the hop's components come from the RMW profile and the
             // link profile; the road that resolves them is #6597's second part.
             "state the components the reason names: the RMW's transmit and receive components \
-             in its `[rmw.realtime]` profile (`tx`, `rx`, and a path for a sample published in \
+             in its `[rmw.realtime]` profile (`tx`, `rx`, and `local` for a sample published in \
              the same image), and the link's in its `nros-link.toml`; until the road resolves \
              them for this image, accept it with `[lints] rt-premise = \"warn\"` and a comment \
              naming #6597"

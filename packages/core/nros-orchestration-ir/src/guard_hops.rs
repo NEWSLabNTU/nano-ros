@@ -17,7 +17,11 @@
 //! - a hop with no stated stage, or one whose component nobody states, is
 //!   unstated ([`HopDelay::Unstated`]), naming what is missing;
 //! - a publisher in the same image is not `L = 0`: local delivery is the
-//!   RMW's, and its profile states it or it is a gap;
+//!   RMW's, and its profile states it (`[[rmw.realtime.local]]`) or it is a
+//!   gap. A backend that delivers inside the publish call
+//!   ([`HopStage::ServerInPublisher`]) still takes up to the publishing
+//!   callback's response time: the callback can be preempted between the call
+//!   and the delivery, so a sample sent before a fault can land after it;
 //! - a topic no publisher of this image writes arrives from outside, over a
 //!   link the image's facts must state.
 //!
@@ -78,6 +82,11 @@ pub enum HopStage {
     /// pass the subscriber's response time already charges, so it adds 0 to
     /// `L` (see the module notes).
     ServerInLevel {},
+    /// Work the publishing callback does inside its publish call: at most that
+    /// callback's response time, from the response-time analysis. It adds
+    /// nothing to an arrival model, whose release jitter already holds it.
+    // GitHub #6688.
+    ServerInPublisher {},
     Fragment {
         /// Message bytes one frame carries.
         payload: u64,
@@ -362,6 +371,18 @@ fn resolve(
                 missing.push(format!("{component}: {}", m.join(", ")));
             }
             HopStage::ServerInLevel {} => {}
+            HopStage::ServerInPublisher {} => match &h.message.callback {
+                None => missing.push(format!(
+                    "the callback of `{}` that publishes `{}`, which delivers the sample itself",
+                    h.publisher, h.topic
+                )),
+                // With no bound, the publisher's output jitter above says why.
+                Some(cb) => {
+                    if let Ok(r_us) = response_us(verdicts, cb) {
+                        stages.push(Stage::ServerPublisher { r_us });
+                    }
+                }
+            },
             HopStage::ServerTask { task, rmin_us } => match task_response_us(verdicts, task) {
                 Ok(r) => stages.push(Stage::ServerTask {
                     r_us: Some(r),
@@ -592,8 +613,8 @@ pub fn lower(
         Some(t) if local && t.local.is_empty() => vec![HopStage::Unstated {
             component: "local delivery".to_string(),
             missing: vec![
-                "the RMW profile (`[rmw.realtime]`) states no path for a sample published in \
-                 the same image"
+                "the RMW profile states no path for a sample published in the same image \
+                 (`[[rmw.realtime.local]]`)"
                     .to_string(),
             ],
         }],

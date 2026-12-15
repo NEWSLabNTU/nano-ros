@@ -523,3 +523,57 @@ fn the_detector_finds_its_lowered_hop_by_its_own_endpoint() {
         "{resolved:?}"
     );
 }
+
+// GitHub #6688.
+fn local_path() -> Vec<HopStage> {
+    vec![
+        HopStage::ServerInPublisher {},
+        HopStage::Queue {
+            depth: 4,
+            on_full: QueueFull::OverwriteOldest,
+        },
+    ]
+}
+
+/// The publishing callback can be preempted between its publish call and the
+/// delivery, so a sample sent just before a fault lands up to R later.
+#[test]
+fn a_delivery_inside_the_publish_call_takes_up_to_the_publishers_response_time() {
+    for r_us in [200, 900] {
+        let r = resolve_hops(&[hop(local_path())], &core(vec![meets("/pub/tick", r_us)]));
+        let HopDelay::Known {
+            dmin_us,
+            dmax_us,
+            stages,
+        } = &r[0].delay
+        else {
+            panic!("{:?}", r[0].delay)
+        };
+        assert_eq!((*dmin_us, *dmax_us), (0, r_us));
+        assert_eq!(stages, &["server (publisher)", "queue"]);
+    }
+}
+
+#[test]
+fn a_local_hop_whose_publisher_has_no_bound_or_no_callback_has_none() {
+    let mut refused = meets("/pub/tick", 0);
+    refused.outcome = Outcome::Misses {
+        r_us: None,
+        why: "the level is overloaded".into(),
+    };
+    let r = resolve_hops(&[hop(local_path())], &core(vec![refused]));
+    assert!(
+        matches!(&r[0].delay, HopDelay::Unbounded { why } if why.contains("/pub/tick")),
+        "{:?}",
+        r[0].delay
+    );
+
+    let mut unknown = hop(local_path());
+    unknown.message.callback = None;
+    let r = resolve_hops(&[unknown], &core(vec![meets("/pub/tick", 200)]));
+    assert!(
+        matches!(&r[0].delay, HopDelay::Unstated { reason } if reason.contains("the callback of `/pub`")),
+        "{:?}",
+        r[0].delay
+    );
+}
