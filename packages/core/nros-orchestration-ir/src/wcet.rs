@@ -87,6 +87,17 @@ pub struct BoundaryWcet {
     /// somebody wrote down, so it is `declared` evidence whatever its value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bound_method: Option<BoundMethod>,
+    /// Whether this code waits in the middle of its run (a synchronous call,
+    /// a blocking read, socket I/O): `"none"`, `"unbounded"`, or
+    /// `{ s_us = N }`, the most it waits in all per run, in microseconds. A
+    /// wait is not in the cycles above, so it is stated beside them. Absent
+    /// is unstated, which the response-time analysis reports as a gap.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::rta::stated_suspension"
+    )]
+    pub suspension: Option<crate::rta::Suspension>,
 }
 
 /// How an explicit bound was obtained: the tool that produced it, so a
@@ -369,6 +380,13 @@ impl WcetProfile {
         Some((cycles as f64) / (hz as f64) * 1000.0)
     }
 
+    /// Whether this boundary waits mid-run, `None` when it is not declared or
+    /// does not say.
+    #[must_use]
+    pub fn suspension(&self, boundary: &str) -> Option<crate::rta::Suspension> {
+        self.boundaries.get(boundary)?.suspension
+    }
+
     /// The evidence level of this boundary's bound, `None` when it has none
     /// ([`Self::exec_ms`] is `None`).
     ///
@@ -399,6 +417,7 @@ mod tests {
             iterations: iters,
             bound_cycles: None,
             bound_method: None,
+            suspension: None,
         }
     }
 
@@ -665,5 +684,31 @@ mod tests {
         let m: BoundMethod =
             serde_json::from_str(r#"{"kind":"static","tool":"ait"}"#).expect("parse");
         assert_eq!(m.evidence(), Evidence::Static);
+    }
+
+    #[test]
+    fn a_boundary_states_its_wait_beside_its_bound() {
+        let row = |extra: &str| {
+            toml::from_str::<BoundaryWcet>(&format!(
+                "min_observed_cycles = 1\nmax_observed_cycles = 2\niterations = 3\n{extra}"
+            ))
+        };
+        use crate::rta::Suspension;
+        assert_eq!(row("").unwrap().suspension, None);
+        assert_eq!(
+            row("suspension = \"none\"\n").unwrap().suspension,
+            Some(Suspension::None)
+        );
+        assert_eq!(
+            row("suspension = \"unbounded\"\n").unwrap().suspension,
+            Some(Suspension::Unbounded)
+        );
+        let bounded = row("suspension = { s_us = 40 }\n").unwrap();
+        assert_eq!(bounded.suspension, Some(Suspension::Bounded { s_us: 40 }));
+        // It writes back the way it was read.
+        let again: BoundaryWcet = toml::from_str(&toml::to_string(&bounded).unwrap()).unwrap();
+        assert_eq!(again, bounded);
+        let bad = row("suspension = \"sometimes\"\n").unwrap_err();
+        assert!(bad.to_string().contains("s_us = N"), "{bad}");
     }
 }

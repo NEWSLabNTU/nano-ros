@@ -1761,6 +1761,7 @@ mod tests {
                     (
                         b.clone(),
                         crate::wcet::BoundaryWcet {
+                            suspension: None,
                             min_observed_cycles: *us,
                             max_observed_cycles: *us,
                             iterations: 1,
@@ -2096,6 +2097,7 @@ mod tests {
                     (
                         b,
                         crate::wcet::BoundaryWcet {
+                            suspension: None,
                             min_observed_cycles: us,
                             max_observed_cycles: us,
                             iterations: 1,

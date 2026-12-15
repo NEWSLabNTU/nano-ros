@@ -138,6 +138,98 @@ pub enum Suspension {
     Unbounded,
 }
 
+impl Suspension {
+    /// Its spelling in a TOML file a project writes: `"none"`,
+    /// `"unbounded"` or `{ s_us = N }`.
+    #[must_use]
+    pub fn to_toml(self) -> toml::Value {
+        match self {
+            Self::None => "none".into(),
+            Self::Unbounded => "unbounded".into(),
+            Self::Bounded { s_us } => {
+                let mut b = toml::Table::new();
+                b.insert(
+                    "s_us".into(),
+                    toml::Value::Integer(i64::try_from(s_us).unwrap_or(i64::MAX)),
+                );
+                b.into()
+            }
+        }
+    }
+
+    /// Read [`Self::to_toml`]'s spelling; `at` names the key in an error.
+    ///
+    /// # Errors
+    ///
+    /// Anything other than the three spellings, named at `at`.
+    pub fn from_toml(v: &toml::Value, at: &str) -> Result<Self, String> {
+        match (v.as_str(), v.as_table()) {
+            (Some("none"), _) => Ok(Self::None),
+            (Some("unbounded"), _) => Ok(Self::Unbounded),
+            (None, Some(b)) if b.len() == 1 => Ok(Self::Bounded {
+                s_us: b
+                    .get("s_us")
+                    .and_then(toml::Value::as_integer)
+                    .and_then(|n| u64::try_from(n).ok())
+                    .ok_or_else(|| format!("`{at}.s_us` is not a non-negative integer"))?,
+            }),
+            _ => Err(format!(
+                "`{at}` is not `none`, `unbounded` or {{ s_us = N }}"
+            )),
+        }
+    }
+
+    /// The suspension of a callback that runs several pieces of code one
+    /// after another, from each piece's: unbounded when any can wait without
+    /// a bound, unstated when any states nothing, otherwise their waits
+    /// added. `None` for no pieces.
+    #[must_use]
+    pub fn sum(parts: impl IntoIterator<Item = Option<Self>>) -> Option<Self> {
+        let mut any = false;
+        let mut unstated = false;
+        let mut total = 0u64;
+        for p in parts {
+            any = true;
+            match p {
+                Some(Self::Unbounded) => return Some(Self::Unbounded),
+                None => unstated = true,
+                Some(Self::None) => {}
+                Some(Self::Bounded { s_us }) => total = total.saturating_add(s_us),
+            }
+        }
+        match (any, unstated, total) {
+            (false, _, _) | (_, true, _) => None,
+            (true, false, 0) => Some(Self::None),
+            (true, false, s_us) => Some(Self::Bounded { s_us }),
+        }
+    }
+}
+
+/// Serde for a stated [`Suspension`] in a file a project writes, spelled as
+/// [`Suspension::to_toml`] spells it; absent is unstated.
+pub mod stated_suspension {
+    use super::Suspension;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    /// # Errors
+    ///
+    /// The serializer's.
+    #[allow(clippy::ref_option)]
+    pub fn serialize<S: Serializer>(v: &Option<Suspension>, s: S) -> Result<S::Ok, S::Error> {
+        v.map(Suspension::to_toml).serialize(s)
+    }
+
+    /// # Errors
+    ///
+    /// Anything other than the three spellings.
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Suspension>, D::Error> {
+        let v = Option::<toml::Value>::deserialize(d)?;
+        v.map(|v| Suspension::from_toml(&v, "suspension"))
+            .transpose()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 /// The queue a callback reads its samples from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -946,8 +1038,9 @@ pub(crate) fn core_from_levels(
                     level: level.index,
                     rank: usize::from(m.rank),
                     c_us: r.exec_us,
-                    // Nothing states it yet: a gap on every verdict.
-                    suspension: None,
+                    // From the execution-time declaration of the paths it
+                    // runs; unstated there is a gap here.
+                    suspension: r.suspension,
                     // Nor a subscription's depth: a gap on each subscription.
                     queue: if r.kind == crate::callback_record::CallbackKind::Subscription {
                         Queue::Unstated
@@ -1473,7 +1566,8 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         gaps.push(gap(
             "self-suspension",
             "whether every callback waits mid-run (a synchronous call, a blocking read) \
-             is not stated, so a wait is not in the bound",
+             is not stated (`suspension` beside each path's execution-time bound), so a \
+             wait is not in the bound",
         ));
     }
     if core.overheads.tick.is_none() && core.tasks.iter().any(|t| t.tick_released) {
@@ -2320,6 +2414,22 @@ mod tests {
 
     // #6301: no interrupt sources stated is a typed gap; the bound is the
     // one without them, and the verdict says so.
+    #[test]
+    fn a_callbacks_wait_is_the_sum_of_its_paths() {
+        use Suspension::{Bounded, None as NoWait, Unbounded};
+        let b = |s_us| Some(Bounded { s_us });
+        assert_eq!(Suspension::sum([]), None);
+        assert_eq!(Suspension::sum([Some(NoWait), Some(NoWait)]), Some(NoWait));
+        assert_eq!(Suspension::sum([b(10), Some(NoWait), b(5)]), b(15));
+        // One that does not say leaves the sum unstated ...
+        assert_eq!(Suspension::sum([b(10), None]), None);
+        // ... unless another can wait without a bound, whatever the rest say.
+        assert_eq!(
+            Suspension::sum([None, Some(Unbounded), b(1)]),
+            Some(Unbounded)
+        );
+    }
+
     #[test]
     fn unstated_interrupts_are_a_typed_gap() {
         let mut c = core(vec![task("k", 0, 0, 2, 10, 10)]);
@@ -3559,6 +3669,7 @@ mod tests {
 
         fn record(callback: &str, node: &str, release: ReleaseKind) -> CallbackRecord {
             CallbackRecord {
+                suspension: None,
                 callback: callback.into(),
                 node: node.into(),
                 kind: CallbackKind::Timer,
@@ -3741,6 +3852,34 @@ mod tests {
             for t in &c.tasks {
                 assert_eq!(t.tick_released, t.name.ends_with("/tick"), "{}", t.name);
             }
+        }
+
+        #[test]
+        fn a_callbacks_stated_wait_reaches_its_task() {
+            let mut records = m1();
+            for r in &mut records {
+                r.suspension = Some(Suspension::None);
+            }
+            let c = core_from_levels(&plan(), &records, &|_| false, None, Overheads::default());
+            assert!(
+                c.tasks
+                    .iter()
+                    .all(|t| t.suspension == Some(Suspension::None))
+            );
+            assert!(
+                analyse(&c)
+                    .iter()
+                    .all(|v| v.gaps.iter().all(|g| g.dim != "self-suspension"))
+            );
+            // One callback that does not say keeps the gap for the core.
+            records[0].suspension = None;
+            let c = core_from_levels(&plan(), &records, &|_| false, None, Overheads::default());
+            assert!(
+                analyse(&c)[0]
+                    .gaps
+                    .iter()
+                    .any(|g| g.dim == "self-suspension")
+            );
         }
 
         #[test]

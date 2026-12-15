@@ -823,8 +823,10 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
              `arrival_curve: { min_interarrival }` or `max_rate`"
         }
         "self-suspension" => {
-            "remove the blocking call from the callback, or declare the suspension and its \
-             longest wait"
+            "state whether each path the callback runs waits mid-run, beside its bound in \
+             `[wcet.profiles.<name>.boundaries]`: `suspension = \"none\"`, \
+             `suspension = { s_us = N }` for its longest wait in all, or `\"unbounded\"`; or \
+             remove the blocking call"
         }
         "queue-depth" => {
             "state the input's queue depth (QoS `depth`) and the arrival bound that sizes it"

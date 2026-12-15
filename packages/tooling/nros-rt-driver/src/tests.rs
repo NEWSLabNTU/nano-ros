@@ -177,6 +177,7 @@ fn an_allowed_finding_is_not_printed() {
     let mut s = DerivedSchedule::default();
     s.callback_records
         .push(nros_orchestration_ir::callback_record::CallbackRecord {
+            suspension: None,
             callback: "/n/load".into(),
             node: "/n".into(),
             kind: nros_orchestration_ir::callback_record::CallbackKind::Once,
@@ -317,6 +318,7 @@ fn a_silenced_gap_is_still_in_the_result() {
         },
     };
     let record = CallbackRecord {
+        suspension: None,
         callback: "/n/in".into(),
         node: "/n".into(),
         kind: CallbackKind::Subscription,
@@ -386,6 +388,7 @@ fn a_silenced_gap_is_still_in_the_result() {
 fn timer(callback: &str) -> nros_orchestration_ir::callback_record::CallbackRecord {
     use nros_orchestration_ir::callback_record::{CallbackKind, ReleaseSource, Rule};
     nros_orchestration_ir::callback_record::CallbackRecord {
+        suspension: None,
         callback: callback.to_string(),
         node: "/n".to_string(),
         kind: CallbackKind::Timer,
