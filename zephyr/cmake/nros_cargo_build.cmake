@@ -617,6 +617,30 @@ function(_nros_load_west_sizing_descriptor)
     endif()
 endfunction()
 
+# _nros_kconfig_statement(<env_name> <out_var>)
+#
+# Where a knob's Kconfig value was stated, for a message. `nros configure`
+# writes each stated knob into `<build>/nros/Kconfig.from-system-toml` under a
+# comment naming its row (`# knobs entity.max_liveliness = 8
+# (ENTITY_MAX_LIVELINESS)`). Such a knob has no prompt, so a .conf line for it
+# is an error: name the row instead. A knob with no row there (an application
+# with no system.toml) was stated in Kconfig itself.
+function(_nros_kconfig_statement env_name out_var)
+    set(${out_var} "Kconfig (CONFIG_${env_name} in a .conf fragment or -D)" PARENT_SCOPE)
+    set(_kgen "${CMAKE_BINARY_DIR}/nros/Kconfig.from-system-toml")
+    if(NOT EXISTS "${_kgen}")
+        return()
+    endif()
+    string(REGEX REPLACE "^NROS_" "" _id "${env_name}")
+    file(STRINGS "${_kgen}" _rows REGEX "^# .* \\(${_id}\\)$")
+    list(LENGTH _rows _n)
+    if(NOT _n EQUAL 1)
+        return()
+    endif()
+    string(REGEX REPLACE "^# (.*) \\(${_id}\\)$" "\\1" _row "${_rows}")
+    set(${out_var} "the image's settings (${_row})" PARENT_SCOPE)
+endfunction()
+
 # _nros_compare_stated_to_derived(<env_name> <stated> <rung> <derived_var> <source>)
 #
 # phase-478 D2 (landed with phase-474 I5): a stated value of a DERIVABLE knob
@@ -701,9 +725,9 @@ function(_nros_resolve_derivable_knob env_name kconfig_value derived_var)
         # not in silence any more (phase-478 D2, landed with phase-474 I5):
         # the island's stated liveliness demand of 32 went 26 short of the
         # derivation the day `params:` was declared, and nothing said so.
+        _nros_kconfig_statement(${env_name} _stated_in)
         _nros_compare_stated_to_derived(${env_name} "${kconfig_value}"
-            "Kconfig (CONFIG_${env_name} in a .conf fragment or -D)"
-            ${derived_var} "${_src}")
+            "${_stated_in}" ${derived_var} "${_src}")
         _nros_resolve_knob(${env_name} "${kconfig_value}")
         return()
     endif()
