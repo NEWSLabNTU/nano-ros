@@ -41,7 +41,19 @@ fn evidence_names_only_claims() {
 
 #[test]
 fn nonsense_is_refused() {
-    assert!(parse_net_table("bandwidth_bps = 0\nmtu = 1500\nl2_overhead = 0\n").is_err());
+    for bps in [0, 1, 7] {
+        let e = parse_net_table(&format!(
+            "bandwidth_bps = {bps}\nmtu = 1500\nl2_overhead = 0\n"
+        ))
+        .unwrap_err();
+        assert!(e.contains("below 8 bit/s"), "{bps}: {e}");
+    }
+    assert_eq!(
+        parse_net_table("bandwidth_bps = 8\nmtu = 1\nl2_overhead = 0\n")
+            .unwrap()
+            .byte_rate(),
+        1
+    );
     assert!(parse_net_table("bandwidth_bps = 1\nmtu = 0\nl2_overhead = 0\n").is_err());
     let e = parse_net_table(&format!("{LO}latency = {{ min_us = 5, max_us = 1 }}\n")).unwrap_err();
     assert!(e.contains("latency"), "{e}");
