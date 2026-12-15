@@ -105,14 +105,12 @@ uxTaskNumber
 vPortDisableInterrupts
 vPortStartFirstTask
 vTaskGetInfo
-vTaskSuspendAll
 xBlockSize
 xHeapStructSize
 xMinimumEverFreeBytesRemaining
 xPortSetInterruptMask
 xSemaphoreBinary
 xSemaphoreHandle
-xTaskResumeAll
 xTimerPendFunctionCall
 
 # lwIP
