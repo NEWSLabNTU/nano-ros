@@ -784,8 +784,9 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
              selects: `[timing.profiles.<name>]` and `[timing.select]` in `system.toml`"
         }
         "interrupts" => {
-            "state each interrupt source's rate and handler cost for this board in its timing \
-             profile"
+            "state the board's interrupt sources in the timing profile this image selects, one \
+             `[[timing.profiles.<name>.interrupts]]` row each (`name`, `handler_us`, \
+             `min_interarrival_us`), or `interrupts = []` for a board with none"
         }
         "rmw-backend" => {
             "state the RMW backend's own work, its tasks' costs and releases, in its \
