@@ -197,6 +197,12 @@ fn path_response(f: &Facts<'_>, cores: &[CoreVerdicts], path: &CallbackRef) -> O
 /// `model` behind a path whose response time is `r`: its jitter grows by `r`
 /// (`R⁻` is 0), so a periodic model keeps its period, and a sporadic one's
 /// minimum distance shrinks and its longest gap grows by `r`.
+///
+/// `r` covers a delivery the path's callback makes inside its publish call
+/// (`HopStage::ServerInPublisher`). Only a hop's delay bound charges that
+/// stage; if hop delays ever join the arrivals here, skip it, or `r` counts
+/// twice.
+// GitHub #6688.
 fn behind(model: &EventModel, source: &str, r: Premised) -> EventModel {
     let weak = |e: Evidence| Evidence::weakest([e, r.evidence]).unwrap_or(Evidence::Declared);
     let add = |p: Premised| Premised::new(p.us.saturating_add(r.us), weak(p.evidence));

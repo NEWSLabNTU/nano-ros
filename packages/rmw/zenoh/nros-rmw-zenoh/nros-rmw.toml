@@ -744,6 +744,22 @@ depth = { knob = "zenoh.subscriber_ring_depth" }
 slot = { knob = "subscriber.buffer_bytes" }
 on_full = "overwrite-oldest"
 
+# local[0] -- the publish call itself. With `Z_FEATURE_LOCAL_SUBSCRIBER`, which
+# nano-ros always sets, `_z_write` hands a put to this session's own
+# subscribers before the remote send and whatever that send does (zenoh-pico
+# fork, GitHub #6688): `_z_session_deliver_push_locally` -> `_z_trigger_push`
+# -> the subscriber's callback, all on the publishing thread. local[1] -- the
+# receive ring that callback fills, the one rx ends in.
+[[rmw.realtime.local]]
+kind = "server"
+drive = "publisher"
+
+[[rmw.realtime.local]]
+kind = "queue"
+depth = { knob = "zenoh.subscriber_ring_depth" }
+slot = { knob = "subscriber.buffer_bytes" }
+on_full = "overwrite-oldest"
+
 [[rmw.realtime.tasks]]
 name = "zpico_exec"
 priority = { knob = "zenoh.read_priority" }
