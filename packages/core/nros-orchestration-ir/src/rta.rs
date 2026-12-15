@@ -1103,6 +1103,22 @@ pub(crate) fn core_from_levels(
                 let mut unbounded = None;
                 let (arrival, service) = match r.release {
                     ReleaseKind::OneShot => continue,
+                    // GitHub #6812 -- a release derived later is charged as
+                    // unbounded by an analysis that runs before the fixed
+                    // point (the placement trial, the monitor check): the
+                    // record states no number that would not under-bound it.
+                    ReleaseKind::Unanalysable if r.release_derived_later() => {
+                        unbounded = Some(gap(
+                            "release",
+                            &format!(
+                                "`{}` has no bounded release before the realized-level \
+                                 analysis, which derives its arrivals from its in-image \
+                                 publishers' releases and response times",
+                                r.callback
+                            ),
+                        ));
+                        (None, Service::Direct)
+                    }
                     ReleaseKind::Unanalysable => {
                         unbounded = Some(gap(
                             "release",

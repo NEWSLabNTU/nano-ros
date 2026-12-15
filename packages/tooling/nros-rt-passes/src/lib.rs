@@ -277,9 +277,39 @@ pub const FIXED_POINT: Pass = Pass {
                 help: help_for("merge-release"),
             });
         }
+        // GitHub #6812 -- a release derived later is reported here, not at
+        // S1: a sampled subscription whose arrivals the iteration could not
+        // bound has no bounded release, as an unanalysable input at S1 has,
+        // under the same code, on every image whether or not anything it
+        // delays states a requirement (denied on a safety image).
+        for r in fp.records.iter().filter(|r| {
+            r.release == ReleaseKind::Unanalysable
+                && ir
+                    .tir
+                    .callback_records
+                    .iter()
+                    .any(|b| b.callback == r.callback && b.release_derived_later())
+        }) {
+            findings.push(Finding {
+                diag: Diag::RtUnboundedRelease,
+                subject: r.callback.clone(),
+                message: format!(
+                    "[unanalysable] this sampled subscription takes its in-image publishers' \
+                     releases, and {}",
+                    r.reason.as_deref().unwrap_or("its arrivals have no bound")
+                ),
+                help: Some(DERIVED_RELEASE_HELP),
+            });
+        }
         Box::new(Some(fp))
     },
 };
+
+/// What bounds a sampled subscription whose in-image publishers' releases
+/// reach it with no bound.
+const DERIVED_RELEASE_HELP: &str = "bound what reaches it: have a path of its node read it, and \
+     bound the response of each path that publishes its topic; or declare \
+     `arrival_curve: { min_interarrival: <duration> }` (or `max_rate`) on the subscription";
 
 /// The response time of every callback on every core: the realized level's
 /// task set per core, analysed on the arrivals `fixed-point` settled on. Its

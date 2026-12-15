@@ -569,12 +569,17 @@ fn derive_sched_tasks_with_caps(
     // On a safety image an unanalysable callback refuses the build (S1/S2);
     // elsewhere it is reported.
     let mut refusals: Vec<BuildRefusal> = Vec::new();
-    let unanalysable =
-        if supervised_nodes(model).is_empty() {
-            crate::callback_record::unanalysable_degradations(&callback_records)
-        } else {
-            refusals.extend(crate::dispatch::safety_refusals(&m1).into_iter().map(|r| {
-                BuildRefusal {
+    let unanalysable = if supervised_nodes(model).is_empty() {
+        crate::callback_record::unanalysable_degradations(&callback_records)
+    } else {
+        // GitHub #6812 -- the derivation is lowered by the real-time
+        // driver, whose fixed point and safety lints follow on this image,
+        // so a release derived later is theirs.
+        let follows = crate::callback_record::FixedPointFollows::Yes;
+        refusals.extend(
+            crate::dispatch::safety_refusals(&m1, follows)
+                .into_iter()
+                .map(|r| BuildRefusal {
                     subject: r.callback.clone(),
                     kind: RefusalKind::Unanalysable,
                     reason: format!(
@@ -586,10 +591,10 @@ fn derive_sched_tasks_with_caps(
                             format!("; state {} to bound it", r.missing_keys.join(" or "))
                         }
                     ),
-                }
-            }));
-            Vec::new()
-        };
+                }),
+        );
+        Vec::new()
+    };
     let ranked = chain_aware_rank(input);
     // RFC-0150 S4: the callbacks' urgency, projected from the path ranking,
     // and the one rank per node the runtime binds today.

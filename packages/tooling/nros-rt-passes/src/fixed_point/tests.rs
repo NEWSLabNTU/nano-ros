@@ -776,6 +776,16 @@ fn sampled_model(publishers: &[(&str, f64, f64)], rate: Option<f64>) -> SystemMo
 /// [`sampled_model`] through S1 and the merge lowering, each publisher path
 /// costing 1 ms, `/r/read` 2 ms and `/r/x` 0.5 ms: `/a` most urgent, then `/r`.
 fn sampled_image(publishers: &[(&str, f64, f64)], rate: Option<f64>) -> Ir {
+    sampled_image_with(publishers, rate, Vec::new())
+}
+
+/// [`sampled_image`] with the timer callbacks `below`, each its own path,
+/// on levels less urgent than `/r`'s, in order.
+fn sampled_image_with(
+    publishers: &[(&str, f64, f64)],
+    rate: Option<f64>,
+    below: Vec<CallbackRecord>,
+) -> Ir {
     use nros_orchestration_ir::{
         callback_record::s1,
         wcet::{BoundaryWcet, WcetProfile},
@@ -819,11 +829,17 @@ fn sampled_image(publishers: &[(&str, f64, f64)], rate: Option<f64>) -> Ir {
             }
             r
         })
+        .chain(below.iter().cloned())
         .collect();
     let carries: Vec<(&str, &str)> = m1
         .carries
         .iter()
         .map(|(c, p)| (c.as_str(), p.as_str()))
+        .chain(
+            below
+                .iter()
+                .map(|r| (r.callback.as_str(), r.callback.as_str())),
+        )
         .collect();
     ir(records, &carries, merges)
 }
@@ -1139,4 +1155,137 @@ fn a_stated_rate_exactly_equal_to_its_publishers_passes_and_one_microsecond_less
     ];
     assert_eq!(stated_rate_covers(10, primes.into_iter()), None);
     assert_eq!(stated_rate_covers(10, [0].into_iter()), None);
+}
+
+// ---- a release derived later (GitHub #6812) ----
+
+/// S1 states no release for a sampled subscription whose in-image publishers
+/// are bounded; the fixed point analyses one sporadic record per publisher
+/// stream, so a callback below it is charged both streams. The record S1 had
+/// before, one sporadic release at the least spacing, charges one, and gives
+/// that callback a smaller response time than the image can have.
+#[test]
+fn a_sampled_subscriptions_interference_counts_every_publishers_stream() {
+    let ir = sampled_image_with(
+        &[("fast", 100.0, 0.5), ("slow", 40.0, 0.0)],
+        None,
+        vec![timer_rec("/z", 100_000, 0, 1_000, 100_000)],
+    );
+    let base = ir
+        .tir
+        .callback_records
+        .iter()
+        .find(|r| r.callback == "/r/x")
+        .expect("its record");
+    assert!(base.release_derived_later(), "{base:?}");
+    let fp = iterate(&ir).expect("built");
+    let streams: Vec<(ReleaseKind, Option<u64>)> = fp
+        .records
+        .iter()
+        .filter(|r| r.callback.starts_with("/r/x"))
+        .map(|r| (r.release, r.period_us))
+        .collect();
+    assert_eq!(
+        streams,
+        [
+            (ReleaseKind::Sporadic, Some(10_000)),
+            (ReleaseKind::Sporadic, Some(25_000))
+        ]
+    );
+    let r_z = r_of(&fp, "/z/tick").expect("bounded");
+
+    // The least-spacing record alone: the fast publisher's stream only.
+    let mut least = settled_arrivals(&ir, &fp);
+    if let Some(Ok(s)) = least.get_mut("/r/x") {
+        s.truncate(1);
+    }
+    let (dir, rir) = (ir.dir.as_ref().unwrap(), ir.rir.as_ref().unwrap());
+    let one = one_per_callback(rta::analyse_levels(
+        &dir.levels,
+        &records_for(&ir.tir.callback_records, &least),
+        rir.kernel_budget,
+        rir.arrival_waits_a_pass,
+        &rir.overheads,
+        rir.cores.n_cores.unwrap_or(1),
+        rir.rmw(),
+        rir.executors.as_ref(),
+    ));
+    let r_one = one
+        .iter()
+        .flat_map(|c| &c.verdicts)
+        .find(|v| v.callback == "/z/tick")
+        .and_then(bounded_response)
+        .expect("bounded")
+        .us;
+    assert!(
+        r_z >= r_one + 500,
+        "both streams charge `/r/x`'s 500 µs at least once more: {r_z} vs {r_one}"
+    );
+}
+
+/// What the compiler's passes find on `ir` as a safety image.
+fn safety_findings(mut ir: Ir) -> (Vec<crate::Finding>, crate::Results) {
+    ir.safety = true;
+    let (results, findings) = crate::run(crate::registry(), &ir).expect("the passes have an order");
+    (findings, results)
+}
+
+/// A sampled subscription the fixed point bounds leaves no trace of the
+/// internal "derived later" reason, and no unbounded release, in anything the
+/// passes report on a safety image.
+#[test]
+fn a_bounded_sampled_subscription_reports_no_derived_release() {
+    use nros_orchestration_ir::callback_record::DERIVED_LATER;
+    let (findings, results) = safety_findings(sampled_image(&[("fast", 100.0, 0.5)], None));
+    assert!(
+        findings.iter().all(
+            |f| f.diag != crate::Diag::RtUnboundedRelease && !f.message.contains(DERIVED_LATER)
+        ),
+        "{findings:#?}"
+    );
+    let cores = results.get::<Vec<CoreVerdicts>>("rta").expect("rta ran");
+    let x = cores
+        .iter()
+        .flat_map(|c| &c.verdicts)
+        .find(|v| v.callback == "/r/x")
+        .expect("a verdict");
+    assert!(bounded_response(x).is_some(), "{:?}", x.outcome);
+    assert!(
+        cores
+            .iter()
+            .flat_map(|c| &c.verdicts)
+            .flat_map(|v| &v.gaps)
+            .all(|g| !g.reason.contains(DERIVED_LATER))
+    );
+}
+
+/// A sampled subscription the fixed point cannot bound is an unbounded
+/// release, the code a safety image denies, on an image where nothing it
+/// delays states a requirement: the S1 stop that left it to the fixed point
+/// does not let it pass.
+#[test]
+fn a_sampled_subscription_the_fixed_point_cannot_bound_is_an_unbounded_release() {
+    use nros_orchestration_ir::callback_record::DERIVED_LATER;
+    let mut ir = sampled_image(&[("fast", 100.0, 0.5)], None);
+    ir.tir.merges.clear();
+    assert!(
+        ir.tir
+            .callback_records
+            .iter()
+            .all(|r| !r.deadline_stated && r.miss.is_none()),
+        "no requirement"
+    );
+    let (findings, _) = safety_findings(ir);
+    let found: Vec<_> = findings
+        .iter()
+        .filter(|f| f.diag == crate::Diag::RtUnboundedRelease)
+        .collect();
+    assert_eq!(found.len(), 1, "{findings:#?}");
+    assert_eq!(found[0].subject, "/r/x");
+    assert!(
+        found[0].message.contains("no path of its node reads it")
+            && !found[0].message.contains(DERIVED_LATER),
+        "{}",
+        found[0].message
+    );
 }

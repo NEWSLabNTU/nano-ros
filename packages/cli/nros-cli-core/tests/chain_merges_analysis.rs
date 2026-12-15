@@ -345,11 +345,13 @@ fn the_in_tree_chain_requirement_is_refused_with_its_terms() {
 /// in-image timers that publish them, so each is analysed on its publisher's
 /// arrivals with an implicit deadline: what stands between it and a bound is
 /// its publisher's response time (no C is stated here), never a release or a
-/// deadline of its own.
+/// deadline of its own. S1 states no release for them: the fixed point
+/// derives it, and reports the one it cannot bound, never in the internal
+/// words S1 marks it with.
 #[test]
 fn the_sampled_inputs_inherit_their_in_image_publishers_release() {
     use nros_orchestration_ir::{
-        callback_record::{ReleaseKind, ReleaseSource},
+        callback_record::{DERIVED_LATER, ReleaseKind, ReleaseSource},
         rta::{CoreVerdicts, Outcome},
     };
     let c = compile_placed(&resolve(CHAIN_MERGES, "sampled-release"));
@@ -367,12 +369,21 @@ fn the_sampled_inputs_inherit_their_in_image_publishers_release() {
         assert_eq!(
             (r.release, r.source, r.period_us, r.deadline_us),
             (
-                ReleaseKind::Sporadic,
+                ReleaseKind::Unanalysable,
                 ReleaseSource::Publishers,
-                Some(period),
+                None,
                 Some(period)
             ),
             "{sub}"
+        );
+        assert!(r.release_derived_later(), "{sub}");
+        // The fixed point reports it under the S1 code, naming the publisher.
+        assert!(
+            c.diagnostics.iter().any(|d| d.subject == sub
+                && d.diag == Diag::RtUnboundedRelease
+                && d.message.contains(publisher)),
+            "{sub}: {:#?}",
+            c.diagnostics
         );
         assert_eq!(r.inherited_from, vec![publisher.to_string()], "{sub}");
         let v = rta
@@ -396,4 +407,18 @@ fn the_sampled_inputs_inherit_their_in_image_publishers_release() {
             "{sub}: {missing:?}"
         );
     }
+    // Nothing the compilation reports carries the internal reason.
+    assert!(
+        c.diagnostics
+            .iter()
+            .all(|d| !d.message.contains(DERIVED_LATER)),
+        "{:#?}",
+        c.diagnostics
+    );
+    assert!(
+        rta.iter()
+            .flat_map(|core| &core.verdicts)
+            .flat_map(|v| &v.gaps)
+            .all(|g| !g.reason.contains(DERIVED_LATER))
+    );
 }

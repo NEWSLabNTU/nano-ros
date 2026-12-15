@@ -68,6 +68,9 @@ pub struct FixedPoint {
     pub verdicts: Vec<CoreVerdicts>,
     /// Whether the iteration settled within [`MAX_ROUNDS`].
     pub settled: bool,
+    /// The records the last round's verdicts were analysed on: one per arrival
+    /// stream of a subscription, and every release derived later resolved.
+    pub records: Vec<CallbackRecord>,
 }
 
 impl FixedPoint {
@@ -783,11 +786,26 @@ const STREAM: &str = rta::STREAM;
 /// subscription callback's record replaced by one record per
 /// arrival stream (one per publisher of its topic), or by an unanalysable
 /// one when its arrivals have no bound.
+///
+/// A release derived later (a sampled subscription that inherits its
+/// in-image publishers', which S1 leaves unanalysable) is resolved here:
+/// each stream is a sporadic release at that stream's period and jitter, so
+/// the analysis charges the sum of the streams, or it stays unanalysable
+/// with what is missing, and is derived later no more.
 fn records_for(base: &[CallbackRecord], arrivals: &Arrivals) -> Vec<CallbackRecord> {
     let mut out = Vec::with_capacity(base.len());
     for r in base {
+        // GitHub #6812 -- the fixed point has run, so its verdict on a
+        // release derived later is final: sporadic per stream, or a plain
+        // unanalysable one.
+        let source = if r.release_derived_later() {
+            ReleaseSource::None
+        } else {
+            r.source
+        };
         let unanalysable = |why: String| CallbackRecord {
             release: ReleaseKind::Unanalysable,
+            source,
             reason: Some(format!("its arrivals have no bound: {why}")),
             period_us: None,
             jitter_us: None,
@@ -815,7 +833,7 @@ fn records_for(base: &[CallbackRecord], arrivals: &Arrivals) -> Vec<CallbackReco
         match streams {
             Err(why) => out.push(unanalysable(why)),
             Ok(s) => out.extend(s.into_iter().enumerate().map(|(k, (t, j))| {
-                CallbackRecord {
+                let mut stream = CallbackRecord {
                     // Each stream after the first is its own task, so the
                     // analysis charges it as interference on the others; the
                     // verdicts are joined again under the callback's id.
@@ -827,7 +845,14 @@ fn records_for(base: &[CallbackRecord], arrivals: &Arrivals) -> Vec<CallbackReco
                     period_us: Some(t),
                     jitter_us: Some(j),
                     ..r.clone()
+                };
+                if r.release_derived_later() {
+                    // GitHub #6812 -- each publisher's stream is a sporadic
+                    // release at its (T, J + R).
+                    stream.release = ReleaseKind::Sporadic;
+                    stream.reason = None;
                 }
+                stream
             })),
         }
     }
@@ -1117,6 +1142,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
         rounds,
         verdicts,
         settled,
+        records: records_for(&ir.tir.callback_records, &arrivals),
     };
     sampled_backlog(&f, &arrivals, &mut fp);
     Some(fp)

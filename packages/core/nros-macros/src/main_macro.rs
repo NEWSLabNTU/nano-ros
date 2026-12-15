@@ -1047,14 +1047,6 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                 format!("nros::main!: model `{}`: {e}", model_path.display()),
             )
         })?;
-        // phase-509 P4 (RFC-0108 D1) -- an unanalysable callback on a safety
-        // image, the same refusal the CLI's entry emitter makes.
-        nros_orchestration_ir::callback_record::check_model(&model).map_err(|e| {
-            syn::Error::new(
-                model_lit.span(),
-                format!("nros::main!: model `{}`: {e}", model_path.display()),
-            )
-        })?;
 
         // Bridge entry (phase-267 / R-code.1): the model's `execution.bridges`
         // is the SSoT for "this bringup relays between two RMW sessions". When
@@ -1357,6 +1349,17 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         if let Some(why) = &declined {
             eprintln!("nros::main!: {why}");
         }
+        // phase-509 P4 (RFC-0108 D1) -- an unanalysable callback on a safety
+        // image, the same refusal the CLI's entry emitter makes. GitHub #6812
+        // -- made once this expansion knows whether it derives the schedule:
+        // a release derived later is left to the driver's fixed point and
+        // safety lints when it runs them below.
+        s1_safety_stop(&model, declined.is_none()).map_err(|e| {
+            syn::Error::new(
+                model_lit.span(),
+                format!("nros::main!: model `{}`: {e}", model_path.display()),
+            )
+        })?;
         if declined.is_none() {
             // #6375 -- the facts the CLI resolved for this image from its RMW's
             // descriptor, read from the adapter crate it wrote them into: the
@@ -4832,6 +4835,98 @@ mod spawned_task_stack_tests {
             "{e}"
         );
         assert!(e.contains("`nros build`"), "{e}");
+    }
+}
+
+/// The S1 safety stop (RFC-0108 D1) this expansion makes, where `derives`
+/// says whether it runs the real-time driver on the image afterwards.
+fn s1_safety_stop(
+    model: &ros_launch_manifest_model::SystemModel,
+    derives: bool,
+) -> Result<(), nros_orchestration_ir::callback_record::UnanalysableOnSafetyImage> {
+    use nros_orchestration_ir::callback_record::{FixedPointFollows, check_model};
+    check_model(model, FixedPointFollows::when(derives)).map(drop)
+}
+
+#[cfg(test)]
+mod s1_safety_stop_tests {
+    use super::*;
+    use nros_orchestration_ir::callback_record::DERIVED_LATER;
+
+    /// A safety image (`/r/read` supervises a deadline) where `/r` samples
+    /// `/x` (`sampled: true`, no key of its own), which `/a/fast`, a 100 Hz
+    /// timer, publishes: its release is derived later. No execution time is
+    /// stated, so the fixed point cannot bound it.
+    fn model() -> ros_launch_manifest_model::SystemModel {
+        let timer = |hz: u32| {
+            format!(
+                "      trigger:\n        kind: timer\n        value:\n          rate_hz: {hz}\n"
+            )
+        };
+        let yaml = format!(
+            "meta:\n  version: 1\nstructure:\n  scopes:\n    /: {{}}\n  nodes:\n\
+             \x20   /a:\n      scope: /\n      pkg: a_pkg\n      exec: a\n\
+             \x20   /r:\n      scope: /\n      pkg: r_pkg\n      exec: r\n\
+             \x20 topics:\n    /x:\n      type: std_msgs/msg/Empty\n      pub: [/a/out]\n\
+             \x20     sub: [/r/x]\n\
+             execution: {{}}\ncontracts:\n  node_paths:\n\
+             \x20   /a/fast:\n      output: [/a/out]\n{}\
+             \x20   /r/read:\n      output: []\n{}\
+             \x20     supervise:\n        route_deadline_ms: 30.0\n        reaction: /r/read\n\
+             \x20       mechanism: timer\n\
+             \x20 sub_endpoints:\n    /r/x:\n      state: true\n",
+            timer(100),
+            timer(10)
+        );
+        ros_launch_manifest_model::SystemModel::from_yaml_str(&yaml).expect("the model parses")
+    }
+
+    // GitHub #6812.
+    /// The macro's S1 stop for a release derived later. When the expansion
+    /// declines to derive (no callback group), nothing derives it, so the
+    /// stop is made. When it derives, the stop leaves it to the driver, whose
+    /// fixed point cannot bound it here and whose safety lints deny it: the
+    /// build stops either way.
+    #[test]
+    fn a_safety_image_whose_derived_release_is_unbounded_stops_the_macro() {
+        let model = model();
+        let rtos = "zephyr";
+        let groupless = BTreeMap::new();
+        assert!(nros_orchestration_ir::entry_groups::declined(&model, rtos, &groupless).is_some());
+        let err = s1_safety_stop(&model, false).expect_err("nothing derives it");
+        let msg = err.to_string();
+        assert!(msg.contains("`/r/x`"), "{msg}");
+        assert!(!msg.contains(DERIVED_LATER), "{msg}");
+
+        // The macro's own row builder, each node stating group `main`.
+        let groups = nros_orchestration_ir::entry_groups::model_node_groups(
+            &model,
+            |_| true,
+            |_, _| vec!["main".to_string()],
+        );
+        assert!(nros_orchestration_ir::entry_groups::declined(&model, rtos, &groups).is_none());
+        s1_safety_stop(&model, true).expect("left to the driver");
+        let compiled = nros_rt_driver::compile(
+            &nros_rt_driver::Inputs {
+                model: &model,
+                callback_groups: &groups,
+                facts: &Default::default(),
+            },
+            &nros_rt_driver::Target {
+                rtos,
+                priority_plan: None,
+            },
+            &nros_rt_driver::Options::default(),
+        );
+        let error = compiled
+            .report("nros::main!")
+            .error
+            .expect("the safety image stops");
+        assert!(
+            error.contains("rt-unbounded-release") && error.contains("/r/x"),
+            "{error}"
+        );
+        assert!(!error.contains(DERIVED_LATER), "{error}");
     }
 }
 
