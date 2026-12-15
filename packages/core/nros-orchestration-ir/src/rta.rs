@@ -520,6 +520,24 @@ pub enum LockProtocol {
     /// all, by the longest less urgent critical section of a lock whose
     /// ceiling reaches its level.
     Ceiling,
+    // RFC-0151 D13 (#6327): the two protocols a resource of the dispatch
+    // level also names. `None` (no protocol) stays `Option::None`.
+    /// Every holder runs at one level of one core, so the level's own
+    /// run-to-completion blocking already covers the lock and it adds
+    /// nothing. Premise: no holder is at another level. A holder at a less
+    /// urgent level makes the claim false, and the analysis refuses it
+    /// rather than counting the lock as free.
+    SameLevel,
+    /// The multiprocessor resource sharing protocol: holders on several
+    /// cores; on each core a holder runs its critical section at the lock's
+    /// ceiling, so a callback is blocked locally as under [`Self::Ceiling`];
+    /// a holder waiting for a remote one spins. Premise: the spin is bounded
+    /// by the contending cores times the section. The local charge is the
+    /// holder's own critical section WITHOUT that spin, so it is not a
+    /// complete bound: the spin is reported as a gap until it is charged,
+    /// never silently left out.
+    #[serde(rename = "mrsp")]
+    MrsP,
 }
 
 /// One holder of an RMW lock: a callback or a backend task, by name, and its
@@ -596,7 +614,7 @@ impl RmwLockFact {
     ///
     /// ```toml
     /// name = "zp.tx"
-    /// protocol = "inheritance"   # or "ceiling"; absent: none stated
+    /// protocol = "inheritance"   # "ceiling", "same_level", "mrsp"; absent: none stated
     /// io = true                  # a holder writes to a socket under it
     /// evidence = "declared"      # how `cs_us` was obtained
     /// users = [
@@ -637,9 +655,12 @@ impl RmwLockFact {
             Some(_) => Some(match str_of("protocol")? {
                 "inheritance" => LockProtocol::Inheritance,
                 "ceiling" => LockProtocol::Ceiling,
+                "same_level" => LockProtocol::SameLevel,
+                "mrsp" => LockProtocol::MrsP,
                 other => {
                     return Err(format!(
-                        "`{at}.protocol` is `{other}`, expected `inheritance` or `ceiling`"
+                        "`{at}.protocol` is `{other}`, expected `inheritance`, `ceiling`, \
+                         `same_level` or `mrsp`"
                     ));
                 }
             }),
@@ -724,6 +745,8 @@ impl RmwLockFact {
                 let p = match p {
                     LockProtocol::Inheritance => "inheritance",
                     LockProtocol::Ceiling => "ceiling",
+                    LockProtocol::SameLevel => "same_level",
+                    LockProtocol::MrsP => "mrsp",
                 };
                 t.insert("protocol".into(), p.into());
             }
@@ -1787,11 +1810,16 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
 
     // Blocking through the RMW library's locks.
     let lock_blocking = match rmw_lock_blocking(core, me) {
-        Ok((b, lock_evidence)) => {
+        Ok(LockBlocking {
+            us,
+            evidence: lock_evidence,
+            gaps: lock_gaps,
+        }) => {
             if let Some(e) = lock_evidence {
                 evidence = evidence.min(e);
             }
-            b
+            gaps.extend(lock_gaps);
+            us
         }
         Err((dim, reason)) => {
             // The dim travels with the refusal, so a reader keys on it and
@@ -1907,30 +1935,43 @@ fn holder_level(core: &Core, holder: &str) -> Option<usize> {
         })
 }
 
+/// What the RMW library's locks cost one callback.
+#[derive(Default)]
+struct LockBlocking {
+    us: u64,
+    /// The weakest evidence of the locks charged; `None` when none was.
+    evidence: Option<Evidence>,
+    /// What the charge leaves out: an MrsP lock's remote spin.
+    gaps: Vec<Gap>,
+}
+
 /// S7.R1's blocking through the RMW library's locks, for `me`.
 ///
 /// A lock can block `me` only when a holder at `me`'s level or more urgent
 /// takes it (its ceiling reaches `me`; under inheritance, the push-through
 /// case) and a holder of a less urgent level takes it too. A less urgent
 /// member of `me`'s own level is already one full blocking job, so only less
-/// urgent LEVELS count here. Under a ceiling protocol `me` is blocked once in
-/// all, by the longest such critical section; under inheritance once per
-/// lock, by each lock's longest. The two are added to the run-to-completion
-/// blocking rather than maxed with it: a plain RMW mutex is not realized by
-/// the stack resource policy, so both can be in progress when `me` arrives.
-/// A lock with no stated protocol allows unbounded inversion: no bound.
+/// urgent LEVELS count here. Under a ceiling protocol (and MrsP, locally)
+/// `me` is blocked once in all, by the longest such critical section; under
+/// inheritance once per lock, by each lock's longest. The two are added to
+/// the run-to-completion blocking rather than maxed with it: a plain RMW
+/// mutex is not realized by the stack resource policy, so both can be in
+/// progress when `me` arrives.
+///
+/// A lock with no stated protocol allows unbounded inversion: no bound. A
+/// lock stated `SameLevel` that a less urgent level takes is a false claim:
+/// no bound either, naming that holder. A holder on another core is refused
+/// unless the lock is MrsP, where it is expected; MrsP's remote spin is a
+/// gap until it is charged.
 ///
 /// GitHub #6456: a lock whose critical section contains a socket write
 /// (`io`) bounds nothing, so it refuses with the dim `rmw-lock-io` both a
-/// holder (its own C rests on the network) and a callback it can block.
-/// Returns the blocking and the weakest evidence of the locks it charged;
-/// a refusal carries its dim.
-fn rmw_lock_blocking(
-    core: &Core,
-    me: &Task,
-) -> Result<(u64, Option<Evidence>), (&'static str, String)> {
+/// holder (its own C rests on the network) and a callback it can block, from
+/// a less urgent level or, under MrsP, from another core. A refusal carries
+/// its dim.
+fn rmw_lock_blocking(core: &Core, me: &Task) -> Result<LockBlocking, (&'static str, String)> {
     let Some(locks) = &core.rmw_locks else {
-        return Ok((0, None));
+        return Ok(LockBlocking::default());
     };
     if let Some(lock) = locks
         .iter()
@@ -1948,14 +1989,21 @@ fn rmw_lock_blocking(
     let mut ceiling_max = 0u64;
     let mut inherit_sum = 0u64;
     let mut charged: Vec<Evidence> = Vec::new();
+    let mut gaps = Vec::new();
     for lock in locks {
+        let mrsp = lock.protocol == Some(LockProtocol::MrsP);
         let mut reaches = false;
         let mut lower_cs = 0u64;
         // A less urgent holder, whatever its stated section: under an io lock
         // the stated length bounds nothing, so its existence is what blocks.
-        let mut lower_holder = false;
+        let mut lower_holder: Option<&str> = None;
+        let mut remote: Vec<&str> = Vec::new();
         for u in &lock.users {
             let Some(level) = holder_level(core, &u.holder) else {
+                if mrsp {
+                    remote.push(&u.holder);
+                    continue;
+                }
                 return Err((
                     "rmw-locks",
                     format!(
@@ -1966,28 +2014,62 @@ fn rmw_lock_blocking(
             };
             if level <= me.level {
                 reaches = true;
-            } else {
-                lower_holder = true;
-                lower_cs = lower_cs.max(u.cs_us);
+            } else if lower_holder.is_none() || u.cs_us > lower_cs {
+                lower_holder = Some(&u.holder);
+                lower_cs = u.cs_us;
             }
         }
-        if !reaches || !lower_holder {
+        // A spin can delay `me` only when the lock reaches it: a more urgent
+        // holder spins at its own priority (interference on `me`), and a less
+        // urgent one spins at the ceiling, which stretches the section that
+        // blocks `me` only if that ceiling reaches `me`'s level. So "remote
+        // holders AND reaches" is every case a spin can delay `me`, and no
+        // other.
+        if !reaches || (lower_holder.is_none() && remote.is_empty()) {
             continue;
         }
         if lock.io {
+            let at = if lower_holder.is_some() {
+                "at a less urgent level"
+            } else {
+                "on another core"
+            };
             return Err((
                 "rmw-lock-io",
                 format!(
-                    "RMW lock `{}` is held across a socket write at a less urgent level, so \
-                     the blocking it causes rests on the network",
+                    "RMW lock `{}` is held across a socket write {at}, so the blocking it \
+                     causes rests on the network",
                     lock.name
                 ),
             ));
         }
-        if lower_cs == 0 {
-            continue;
+        if !remote.is_empty() {
+            gaps.push(Gap {
+                dim: "rmw-locks",
+                reason: format!(
+                    "RMW lock `{}` is shared under MrsP with {} on another core; the spin \
+                     waiting for them is not in the bound",
+                    lock.name,
+                    remote.join(", ")
+                ),
+            });
         }
+        let Some(lower_holder) = lower_holder else {
+            continue;
+        };
         match lock.protocol {
+            // A false claim whatever the section's stated length.
+            Some(LockProtocol::SameLevel) => {
+                return Err((
+                    "rmw-locks",
+                    format!(
+                        "RMW lock `{}` states SameLevel, but `{lower_holder}` takes it at a \
+                         less urgent level",
+                        lock.name
+                    ),
+                ));
+            }
+            _ if lower_cs == 0 => continue,
             None => {
                 return Err((
                     "rmw-locks",
@@ -1998,12 +2080,18 @@ fn rmw_lock_blocking(
                     ),
                 ));
             }
-            Some(LockProtocol::Ceiling) => ceiling_max = ceiling_max.max(lower_cs),
+            Some(LockProtocol::Ceiling | LockProtocol::MrsP) => {
+                ceiling_max = ceiling_max.max(lower_cs);
+            }
             Some(LockProtocol::Inheritance) => inherit_sum += lower_cs,
         }
         charged.push(lock.evidence);
     }
-    Ok((ceiling_max + inherit_sum, Evidence::weakest(charged)))
+    Ok(LockBlocking {
+        us: ceiling_max + inherit_sum,
+        evidence: Evidence::weakest(charged),
+        gaps,
+    })
 }
 
 fn settle(r: u64, d: u64) -> Outcome {
@@ -2652,6 +2740,138 @@ mod tests {
         assert_eq!(r_of(&analyse(&c), "hi"), Outcome::Meets { r_us: 6 });
     }
 
+    fn unanalysable_reason(v: &[Verdict], name: &str) -> String {
+        match &v.iter().find(|x| x.callback == name).unwrap().outcome {
+            Outcome::Unanalysable { reason } => reason.clone(),
+            other => panic!("{name}: expected no bound, got {other:?}"),
+        }
+    }
+
+    // #6327 (RFC-0151 D13): a SameLevel lock whose holders really share a
+    // level adds nothing beyond the level's own blocking.
+    #[test]
+    fn a_same_level_lock_held_on_one_level_adds_nothing() {
+        let tasks = vec![
+            task("a", 0, 0, 1, 10, 10),
+            task("b", 0, 1, 2, 10, 10),
+            task("lo", 1, 0, 5, 50, 50),
+        ];
+        let plain = analyse(&core(tasks.clone()));
+        let mut c = core(tasks);
+        c.rmw_locks = Some(vec![lock(
+            "session",
+            Some(LockProtocol::SameLevel),
+            &[("a", 1), ("b", 2)],
+        )]);
+        let locked = analyse(&c);
+        for n in ["a", "b", "lo"] {
+            assert_eq!(r_of(&locked, n), r_of(&plain, n), "{n}");
+        }
+    }
+
+    // #6327: a SameLevel claim a less urgent level breaks is refused,
+    // naming that holder, never counted as free.
+    #[test]
+    fn a_false_same_level_lock_is_refused_naming_its_holder() {
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 10, 10),
+            task("lo", 1, 0, 5, 50, 50),
+        ]);
+        c.rmw_locks = Some(vec![lock(
+            "session",
+            Some(LockProtocol::SameLevel),
+            &[("hi", 1), ("lo", 3)],
+        )]);
+        let reason = unanalysable_reason(&analyse(&c), "hi");
+        assert!(
+            reason.contains("SameLevel") && reason.contains("`lo`"),
+            "{reason}"
+        );
+    }
+
+    // #6327: under MrsP the local part blocks as a ceiling does (hi: 1 + 3),
+    // a holder on another core is expected rather than refused, and the
+    // spin waiting for it is a typed gap.
+    #[test]
+    fn mrsp_charges_the_local_section_and_leaves_the_spin_a_gap() {
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 10, 10),
+            task("lo", 1, 0, 5, 50, 50),
+        ]);
+        c.rmw_locks = Some(vec![lock(
+            "session",
+            Some(LockProtocol::MrsP),
+            &[("hi", 1), ("lo", 3), ("remote", 2)],
+        )]);
+        let v = analyse(&c);
+        assert_eq!(r_of(&v, "hi"), Outcome::Meets { r_us: 4 });
+        let hi = v.iter().find(|x| x.callback == "hi").unwrap();
+        assert!(
+            hi.gaps
+                .iter()
+                .any(|g| g.dim == "rmw-locks" && g.reason.contains("remote")),
+            "{:?}",
+            hi.gaps
+        );
+    }
+
+    // #6327: a SameLevel claim is false however short the section is stated.
+    #[test]
+    fn a_false_same_level_lock_with_a_zero_section_is_refused() {
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 10, 10),
+            task("lo", 1, 0, 5, 50, 50),
+        ]);
+        c.rmw_locks = Some(vec![lock(
+            "session",
+            Some(LockProtocol::SameLevel),
+            &[("hi", 0), ("lo", 0)],
+        )]);
+        assert!(unanalysable_reason(&analyse(&c), "hi").contains("SameLevel"));
+    }
+
+    // #6327 with #6456: a holder on another core that writes to a socket
+    // under an MrsP lock makes the spin unbounded: refused, not a gap.
+    #[test]
+    fn an_mrsp_lock_held_remotely_across_a_socket_write_is_refused() {
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 10, 10),
+            task("mid", 1, 0, 1, 50, 50),
+        ]);
+        let mut l = lock(
+            "session",
+            Some(LockProtocol::MrsP),
+            &[("hi", 0), ("remote", 0)],
+        );
+        l.io = true;
+        c.rmw_locks = Some(vec![l]);
+        let v = analyse(&c);
+        // `mid` does not take the lock, and `hi`, which does, is above it.
+        let reason = unanalysable_reason(&v, "mid");
+        assert!(reason.contains("on another core"), "{reason}");
+        let mid = v.iter().find(|x| x.callback == "mid").unwrap();
+        assert!(mid.gaps.iter().any(|g| g.dim == "rmw-lock-io"));
+    }
+
+    // #6327: only MrsP expects a holder on another core; a ceiling or an
+    // inheritance lock naming one is still refused.
+    #[test]
+    fn a_remote_holder_is_refused_unless_the_lock_is_mrsp() {
+        for protocol in [LockProtocol::Ceiling, LockProtocol::Inheritance] {
+            let mut c = core(vec![task("hi", 0, 0, 1, 10, 10)]);
+            c.rmw_locks = Some(vec![lock(
+                "session",
+                Some(protocol),
+                &[("hi", 1), ("remote", 2)],
+            )]);
+            let reason = unanalysable_reason(&analyse(&c), "hi");
+            assert!(
+                reason.contains("not on this core"),
+                "{protocol:?}: {reason}"
+            );
+        }
+    }
+
     // #6303: a lock no holder at or above `me`'s level takes cannot block
     // it, and the least urgent level is never blocked by a lock.
     #[test]
@@ -2929,6 +3149,18 @@ mod tests {
             RmwLockFact::parse_rows(&RmwLockFact::render_rows(&got), "x").unwrap(),
             got
         );
+        for (word, protocol) in [
+            ("ceiling", LockProtocol::Ceiling),
+            ("same_level", LockProtocol::SameLevel),
+            ("mrsp", LockProtocol::MrsP),
+        ] {
+            let got = rows(&ok.replace("inheritance", word)).unwrap();
+            assert_eq!(got[0].protocol, Some(protocol));
+            assert_eq!(
+                RmwLockFact::parse_rows(&RmwLockFact::render_rows(&got), "x").unwrap(),
+                got
+            );
+        }
         for bad in [
             ok.replace("io = true", "io = true, color = 1"),
             ok.replace("\"inheritance\"", "\"priority\""),

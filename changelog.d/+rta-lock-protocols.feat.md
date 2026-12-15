@@ -1,0 +1,1 @@
+A lock inside the RMW library can now state two more protocols. `SameLevel` (every holder on one level) adds no blocking, and is refused, naming the holder, if a less urgent level also takes the lock. `MrsP` (holders on several cores) blocks locally like a ceiling lock; the time spent waiting for a holder on another core is reported as a gap in the bound.
