@@ -6,7 +6,7 @@
 //!
 //! | Archive                  | Contents                                          |
 //! |--------------------------|---------------------------------------------------|
-//! | `libfreertos.a`          | kernel core + port + heap_4                       |
+//! | `libnros_freertos_kernel.a` | kernel core + port + heap_4 (`freertos_build::KERNEL_ARCHIVE`) |
 //! | `liblwip.a`              | core + IPv4 + API + netif + ethernet + sys_arch   |
 //! | `libnros_platform_freertos.a` | C port providing the `nros_platform_*` ABI   |
 //! | `libfreertos_glue.a`     | `c/freertos_hooks.c` + `c/network_glue.c` + `c/freertos_task_glue.c` + `c/freertos_run_sched_tasks.c` + `../nros-board-common/c/nros_rtos_run_components.c` |
@@ -331,7 +331,11 @@ fn main() {
     // through neither shared helper, so the policy has to be named here.
     nros_cc_flags::gcc_safe_frame_pointer(&mut freertos);
     nros_cc_flags::header_deps::track_header_deps(&mut freertos);
-    nros_cc_flags::compile_commands::compile(&mut freertos, "freertos");
+    // GitHub #6795 -- the one kernel-archive name zpico-sys's link edge names.
+    nros_cc_flags::compile_commands::compile(
+        &mut freertos,
+        nros_board_common::freertos_build::KERNEL_ARCHIVE,
+    );
 
     // --- Build lwIP ---
     let mut lwip = cc::Build::new();
@@ -491,7 +495,10 @@ fn main() {
     println!("cargo:rustc-link-lib=static=nros_platform_freertos");
     println!("cargo:rustc-link-lib=static=freertos_glue");
     println!("cargo:rustc-link-lib=static=lwip");
-    println!("cargo:rustc-link-lib=static=freertos");
+    println!(
+        "cargo:rustc-link-lib=static={}",
+        nros_board_common::freertos_build::KERNEL_ARCHIVE
+    );
 
     // --- Rerun triggers ---
     // Compiled inputs are declared by `emit_header_deps` above (issue 1580);

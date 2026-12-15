@@ -130,7 +130,12 @@ fn main() {
     // for theirs, so a TU on another FreeRTOSConfig.h branch fails the link.
     nros_board_common::freertos_build::kernel_layout_definition(&mut kernel);
     nros_cc_flags::header_deps::track_header_deps(&mut kernel);
-    nros_cc_flags::compile_commands::compile(&mut kernel, "freertos_posix_kernel");
+    // GitHub #6795 -- the family's one kernel-archive name, which zpico-sys's
+    // FreeRTOS backend names for its own link edge to the kernel.
+    nros_cc_flags::compile_commands::compile(
+        &mut kernel,
+        nros_board_common::freertos_build::KERNEL_ARCHIVE,
+    );
 
     // ---- the FreeRTOS platform C port, host-network shape -----------------
     let mut platform = cc::Build::new();
@@ -187,7 +192,7 @@ fn main() {
     for lib in [
         "freertos_posix_glue",
         "nros_platform_freertos",
-        "freertos_posix_kernel",
+        nros_board_common::freertos_build::KERNEL_ARCHIVE,
     ] {
         println!("cargo:rustc-link-lib=static={lib}");
     }
