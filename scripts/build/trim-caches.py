@@ -162,10 +162,38 @@ def cli_target_units(area: Path) -> list[Path]:
     return sorted(out)
 
 
+# What a build dir's recency is read from: files only a build that RAN
+# something writes. `.ninja_log` gains a line per edge that ran, `.ninja_deps`
+# per edge that recorded deps. Not a stamp a script writes on every visit
+# (`nros-ament-prefix.txt`, written by `zephyr-fixture-run-one.sh` whether or
+# not anything rebuilt), and no access time (a no-op `ninja` reads
+# `build.ninja`): 243 measured 27 Zephyr dirs sharing one last-used second.
+BUILD_DIR_WITNESSES = (".ninja_log", ".ninja_deps")
+
+
+def build_dir_last_used(unit: Path) -> float:
+    """When a build last RAN in `unit`: the newest modification time of its
+    ninja witnesses. A dir with neither (never built) falls back to its newest
+    file modification one level down, never an access time."""
+    best = 0.0
+    for w in BUILD_DIR_WITNESSES:
+        try:
+            best = max(best, (unit / w).stat().st_mtime)
+        except OSError:
+            pass
+    if best:
+        return best
+    for d in (unit, *[Path(e.path) for e in _scandir(unit) if e.is_dir(follow_symlinks=False)]):
+        for e in _scandir(d):
+            if e.is_file(follow_symlinks=False) and e.name != "nros-ament-prefix.txt":
+                best = max(best, e.stat(follow_symlinks=False).st_mtime)
+    return best or unit.stat().st_mtime
+
+
 def shallow_last_used(unit: Path) -> float:
-    """Newest atime/mtime of a unit's own files and of one level below: a
-    build dir's `.ninja_log`, `CMakeCache.txt` and `zephyr/` outputs move on
-    every build. Directories are not read for times (a scan refreshes them)."""
+    """Newest atime/mtime of a unit's own files and of one level below (a
+    CLI-target unit with no `.fingerprint`). Directories are not read for
+    times (a scan refreshes them)."""
     best = 0.0
     for d in (unit, *[Path(e.path) for e in _scandir(unit) if e.is_dir(follow_symlinks=False)]):
         for e in _scandir(d):
@@ -399,7 +427,10 @@ def plan(units: list[tuple[Path, int, float]], budget: int,
     (used by the current run) is skipped: age never exempts one."""
     total = sum(s for _, s, _ in units)
     out = []
-    for path, size, _used in sorted(units, key=lambda u: u[2]):
+    # Lower tier first (a unit's stated priority: `release/`'s caches go
+    # last), then least recently used, then the larger of two units used in
+    # the same second, so a tie evicts fewer units.
+    for path, size, _used in sorted(units, key=lambda u: (tier_of(u[0]), u[2], -u[1])):
         if total <= budget:
             break
         if path in busy:
@@ -407,6 +438,17 @@ def plan(units: list[tuple[Path, int, float]], budget: int,
         out.append(path)
         total -= size
     return out
+
+
+# A unit whose path has one of these as a component is evicted only after
+# every other unit of its area: the CLI's `release/` caches, whose loss costs a
+# cold release build of the binary every gate runs (243 measured cli-target
+# evicting `release/` first, by recency alone, when `debug/` was enough).
+LAST_TIER_PARTS = {"release"}
+
+
+def tier_of(unit: Path) -> int:
+    return 1 if LAST_TIER_PARTS & set(unit.parts[-2:-1]) else 0
 
 
 LOG_KEEP = 20
@@ -455,7 +497,7 @@ def area_units(area: Path, spec: dict, triples: set[str]) -> list[tuple[Path, fl
     if unit == "cargo":
         return [(u, last_used(u)) for u in units_in(area, triples)]
     if unit == "depth":
-        return [(u, shallow_last_used(u)) for u in units_at_depth(area, int(spec["depth"]))]
+        return [(u, build_dir_last_used(u)) for u in units_at_depth(area, int(spec["depth"]))]
     if unit == "cli-target":
         return [(u, last_used(u) if (u / ".fingerprint").is_dir() or any(u.glob("*/.fingerprint"))
                  else shallow_last_used(u)) for u in cli_target_units(area)]
@@ -657,6 +699,26 @@ def self_test() -> None:
         got = [u.relative_to(ct).as_posix() for u in cli_target_units(ct)]
         assert got == ["debug", "nextest", "release/build", "release/deps"], got
         assert all("nros" != u.name for u in cli_target_units(ct)), "the gate's CLI is never a unit"
+        # GitHub #6735 follow-up: `release/`'s caches go last whatever their
+        # age, and only once `debug/` alone does not fit.
+        crow = [(ct / "release" / "deps", 10, now - 90 * 3600), (ct / "debug", 10, now)]
+        assert [p.name for p in plan(crow, 10)] == ["debug"], "release/ went before debug/"
+        assert [p.name for p in plan(crow, 0)] == ["debug", "deps"]
+        # Of two units last used in the same second, the larger goes first.
+        tie = [(t / "a", 5, now), (t / "b", 9, now)]
+        assert [p.name for p in plan(tie, 9)] == ["b"]
+        # A build dir's recency is its ninja witnesses, not a per-visit stamp.
+        bd = t / "zw" / "3.7" / "build-a"
+        (bd / ".ninja_log").write_text("")
+        os.utime(bd / ".ninja_log", (now - 48 * 3600, now - 48 * 3600))
+        (bd / "nros-ament-prefix.txt").write_text("/opt/ros")
+        assert now - build_dir_last_used(bd) > 47 * 3600, "a visit stamp refreshed a build dir"
+        bare = t / "zw" / "3.7" / "build-b"
+        (bare / "nros-ament-prefix.txt").write_text("/opt/ros")
+        os.utime(bare / "nros-ament-prefix.txt", (now, now))
+        (bare / "CMakeCache.txt").write_text("")
+        os.utime(bare / "CMakeCache.txt", (now - 24 * 3600, now - 24 * 3600))
+        assert now - build_dir_last_used(bare) > 23 * 3600, "a never-built dir read the visit stamp"
         # A hardlinked file is counted once, not once per link.
         blob = t / "area" / "old" / "debug" / "blob"
         os.link(blob, t / "area" / "old" / "debug" / "blob-link")
