@@ -145,3 +145,75 @@ function(nros_interface_packages names_out origin)
     endforeach()
     set(${names_out} "${_names}" PARENT_SCOPE)
 endfunction()
+
+# nros_workspace_package_dir(<workspace> <pkg> <out>)
+#
+# The directory of a workspace's own package, at any depth under its `src/` or
+# a root on the search path, or NOTFOUND. Never spell it
+# `<workspace>/src/<pkg>`: the package may sit in a group folder, and then a
+# reader guarded by `if(EXISTS ...)` skips it without a word.
+function(nros_workspace_package_dir workspace pkg out)
+    set(NROS_INTERFACE_SEARCH_PATH "${workspace}/src;${NROS_INTERFACE_SEARCH_PATH}")
+    nros_interface_package(${pkg} _dir _origin)
+    if(_origin STREQUAL "workspace")
+        set(${out} "${_dir}" PARENT_SCOPE)
+        return()
+    endif()
+    # A directory named for the package whose package.xml says another name, or
+    # a package at the workspace root.
+    foreach(_c "${workspace}/src/${pkg}" "${workspace}/${pkg}")
+        if(EXISTS "${_c}/package.xml" OR EXISTS "${_c}/system.toml")
+            set(${out} "${_c}" PARENT_SCOPE)
+            return()
+        endif()
+    endforeach()
+    set(${out} "NOTFOUND" PARENT_SCOPE)
+endfunction()
+
+# nros_workspace_bringup_dir(<who> <workspace> <system> <out>)
+#
+# [`nros_workspace_package_dir`] for the bringup a root names as SYSTEM. One
+# that is not there, or has no system.toml, stops the configure naming where it
+# looked: going on would build without the settings it declares.
+function(nros_workspace_bringup_dir who workspace system out)
+    nros_workspace_package_dir("${workspace}" "${system}" _dir)
+    if(NOT _dir)
+        message(FATAL_ERROR
+            "${who}: SYSTEM `${system}` is not a package of this workspace. Looked at any "
+            "depth under ${workspace}/src and the directories in NROS_INTERFACE_SEARCH_PATH, "
+            "and at ${workspace}/${system}. `nros ws interface-paths --packages` lists the "
+            "packages found.")
+    endif()
+    if(NOT EXISTS "${_dir}/system.toml")
+        message(FATAL_ERROR
+            "${who}: SYSTEM `${system}` has no ${_dir}/system.toml, so the settings it would "
+            "declare cannot reach the build. Name the bringup package that holds the "
+            "system.toml.")
+    endif()
+    set(${out} "${_dir}" PARENT_SCOPE)
+endfunction()
+
+# nros_workspace_of(<dir> <out>)
+#
+# The workspace the package at <dir> is in, at any depth under its `src/`, by
+# the CLI's one rule, or "" when it is in none.
+function(nros_workspace_of dir out)
+    get_filename_component(_abs "${dir}" ABSOLUTE)
+    get_property(_have GLOBAL PROPERTY "_NROS_WORKSPACE_OF_${_abs}" SET)
+    if(NOT _have)
+        nros_resolve_cli(_cli CONTEXT "nros_workspace_of")
+        execute_process(
+            COMMAND "${_cli}" dev codegen workspace-root "${_abs}"
+            RESULT_VARIABLE _rc
+            OUTPUT_VARIABLE _root
+            ERROR_VARIABLE _err
+            OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(NOT _rc EQUAL 0)
+            message(FATAL_ERROR
+                "nano-ros: `${_cli} dev codegen workspace-root ${_abs}` failed (exit ${_rc}):\n${_err}")
+        endif()
+        set_property(GLOBAL PROPERTY "_NROS_WORKSPACE_OF_${_abs}" "${_root}")
+    endif()
+    get_property(_root GLOBAL PROPERTY "_NROS_WORKSPACE_OF_${_abs}")
+    set(${out} "${_root}" PARENT_SCOPE)
+endfunction()

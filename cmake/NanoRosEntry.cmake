@@ -180,23 +180,19 @@ function(_nros_entry_require_fresh_census)
         return()
     endif()
 
-    # The workspace the census's recorded input paths are relative to. A
-    # bringup lives at `<ws>/src/<pkg>` -- the same layout
-    # `nros_cli_core::orchestration::workspace::Workspace::discover` walks --
-    # so its grandparent is the root. A bringup somewhere else is not a
-    # workspace this rule can name, and the census is left unchecked rather
-    # than checked against the wrong root.
+    # The workspace the census's recorded input paths are relative to, by the
+    # CLI's one rule, at any depth under `src/` (#6333). A bringup in no
+    # workspace leaves the census unchecked rather than checked against the
+    # wrong root.
     # Issue 2435 -- normalized first: a hand-written entry spells its bringup
     # relative to itself (`${CMAKE_CURRENT_SOURCE_DIR}/../<bringup>`), and the
     # parent of an unnormalized path is `<entry>/..`, whose NAME is `..`, not
     # `src`.
     get_filename_component(_rfc_bringup_abs "${_RFC_BRINGUP}" ABSOLUTE)
-    get_filename_component(_rfc_parent "${_rfc_bringup_abs}" DIRECTORY)
-    get_filename_component(_rfc_parent_name "${_rfc_parent}" NAME)
-    if(NOT _rfc_parent_name STREQUAL "src")
+    nros_workspace_of("${_rfc_bringup_abs}" _rfc_ws)
+    if(_rfc_ws STREQUAL "")
         return()
     endif()
-    get_filename_component(_rfc_ws "${_rfc_parent}" DIRECTORY)
 
     # Issue 1419 -- WHERE the census is, asked of the CLI rather than spelled
     # here. It is keyed by the MODEL (beside it), because the census is written
@@ -1711,8 +1707,8 @@ function(_nros_entry_invoke_codegen)
     # `NROS_WORKSPACE_DIR` (it never calls `nano_ros_workspace()`), so this
     # fell to `_ws_root` there, every probe sidecar went unread, and the floor
     # stage 3.5 applies to the same image was missing here. The bringup names
-    # the workspace by the layout `_nros_entry_require_fresh_census` already
-    # reads it by: a bringup at `<ws>/src/<pkg>` is in `<ws>`. Not published as
+    # the workspace by the rule `_nros_entry_require_fresh_census` already
+    # reads it by (`nros_workspace_of`). Not published as
     # `NROS_WORKSPACE_DIR`, which board facts would then resolve from instead
     # of the application.
     set(_nrx_bringup_ws "")
@@ -1721,12 +1717,7 @@ function(_nros_entry_invoke_codegen)
         # does: `<entry>/../<bringup>` has the parent `<entry>/..`, whose NAME
         # is `..`, so a hand-written entry composed its inventory without the
         # workspace (and without the model) and the promise check refused.
-        get_filename_component(_nrx_bp_abs "${_NRX_BRINGUP}" ABSOLUTE)
-        get_filename_component(_nrx_bp "${_nrx_bp_abs}" DIRECTORY)
-        get_filename_component(_nrx_bp_name "${_nrx_bp}" NAME)
-        if(_nrx_bp_name STREQUAL "src")
-            get_filename_component(_nrx_bringup_ws "${_nrx_bp}" DIRECTORY)
-        endif()
+        nros_workspace_of("${_NRX_BRINGUP}" _nrx_bringup_ws)
     endif()
     if(DEFINED NROS_WORKSPACE_DIR AND IS_DIRECTORY "${NROS_WORKSPACE_DIR}/src")
         set(_nrx_colcon_ws "${NROS_WORKSPACE_DIR}")

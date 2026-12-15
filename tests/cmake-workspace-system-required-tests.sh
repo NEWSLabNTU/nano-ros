@@ -23,6 +23,13 @@
 #      Bringup pkg are valid", so the refusal does not fire and the configure
 #      succeeds.
 #
+#   M. A GROUPED BRINGUP (#6333). The bringup at `src/<group>/demo_bringup`
+#      states per-image knob rows and the root names no image: refused as the
+#      flat one is. A reader that looked only at `src/demo_bringup` skipped it
+#      and built with the defaults.
+#   N. SYSTEM NOT THERE, or with no system.toml: refused, naming where it
+#      looked, never configured without the settings.
+#
 # A is the case the gate exists for, and B and C keep the refusal from being a
 # blanket "SYSTEM is required", which would break every bringup-less
 # workspace `nros build` generates.
@@ -137,6 +144,45 @@ configure "$C" "$TEST_TMPDIR/c.log"
 if [ "$RC" -ne 0 ] || nros_grep_q 'no SYSTEM argument' "$TEST_TMPDIR/c.log"; then
     fail "C: a bringup-less workspace did not configure cleanly (rc=$RC)"
     tail -15 "$TEST_TMPDIR/c.log" >&2
+fi
+
+# ---- M: a grouped bringup is read, not skipped -------------------------------
+for at in src/demo_bringup src/grp/demo_bringup; do
+    MG="$TEST_TMPDIR/m-$(basename "$(dirname "$at")")"
+    write_ws "$MG" 1
+    printf '%s\n' '' '[image.linux]' 'board = "linux"' '[image.linux.knobs.zenoh]' \
+        'max_queryables = 9' >> "$MG/src/demo_bringup/system.toml"
+    if [ "$at" != src/demo_bringup ]; then
+        mkdir -p "$MG/src/grp"
+        mv "$MG/src/demo_bringup" "$MG/src/grp/"
+    fi
+    write_root "$MG" "    SYSTEM demo_bringup
+    NO_PLAN"
+    configure "$MG" "$MG.log"
+    if [ "$RC" -eq 0 ] || ! nros_grep_q 'states per-image' "$MG.log"; then
+        fail "M: per-image rows of a bringup at $at did not refuse a configure that names no image (rc=$RC)"
+        tail -15 "$MG.log" >&2
+    fi
+done
+
+# ---- N: a missing bringup or system.toml is refused, naming the path ----------
+N="$TEST_TMPDIR/n"
+write_ws "$N" 1
+write_root "$N" "    SYSTEM other_bringup"
+configure "$N" "$TEST_TMPDIR/n1.log"
+# CMake wraps a message at its own width: match with the spaces taken out.
+tr -d '[:space:]' <"$TEST_TMPDIR/n1.log" >"$TEST_TMPDIR/n1.flat"
+if [ "$RC" -eq 0 ] || ! nros_grep_q 'SYSTEM`other_bringup`isnotapackage' "$TEST_TMPDIR/n1.flat"; then
+    fail "N: a SYSTEM that is no package was not refused by name (rc=$RC)"
+    tail -15 "$TEST_TMPDIR/n1.log" >&2
+fi
+rm "$N/src/demo_bringup/system.toml"
+write_root "$N" "    SYSTEM demo_bringup"
+configure "$N" "$TEST_TMPDIR/n2.log"
+tr -d '[:space:]' <"$TEST_TMPDIR/n2.log" >"$TEST_TMPDIR/n2.flat"
+if [ "$RC" -eq 0 ] || ! nros_grep_q 'n/src/demo_bringup/system.toml,sothesettings' "$TEST_TMPDIR/n2.flat"; then
+    fail "N: a SYSTEM with no system.toml was not refused naming the file (rc=$RC)"
+    tail -15 "$TEST_TMPDIR/n2.log" >&2
 fi
 
 # ---- D-G: the WEST road (zephyr module's `nros_resolve_image_features`) -----
@@ -267,6 +313,7 @@ printf '%s\n' \
     'include("${NROS_REPO_DIR}/cmake/NanoRosEntryAgreement.cmake")' \
     'set_property(GLOBAL PROPERTY NROS_WORKSPACE_SYSTEM demo_bringup)' \
     'set_property(GLOBAL PROPERTY NROS_WORKSPACE_ROOT_DIR "${WS}")' \
+    'set_property(GLOBAL PROPERTY NROS_WORKSPACE_SYSTEM_DIR "${WS}/src/demo_bringup")' \
     'set(NROS_FEATURES param_services)' \
     'nros_entry_axes_agree("nano_ros_entry(e)" BRINGUP "${WS}/src/${BRINGUP}")' \
     'message(STATUS "AGREED")' > "$TEST_TMPDIR/axes.cmake"

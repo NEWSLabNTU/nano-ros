@@ -86,6 +86,13 @@ pub enum Sub {
         output_cmake: PathBuf,
     },
 
+    /// Print the workspace the package at `dir` is in, or nothing when it is
+    /// in none. The one rule, for CMake.
+    WorkspaceRoot {
+        /// The package directory.
+        dir: PathBuf,
+    },
+
     /// Emit per-example Cyclone-DDS topic descriptors.
     ///
     /// Synthesises Cyclone-shaped IDL from one or more `.msg` sources,
@@ -398,6 +405,12 @@ pub fn run(args: Args) -> Result<()> {
         }
         Some(Sub::InterfacePackages { output_cmake }) => {
             cargo_nano_ros::write_interface_packages(&output_cmake)
+        }
+        Some(Sub::WorkspaceRoot { dir }) => {
+            if let Ok(root) = nros_orchestration_ir::model_location::workspace_root(&dir) {
+                println!("{}", root.display());
+            }
+            Ok(())
         }
         Some(Sub::CycloneddsDescriptors(sub_args)) => {
             super::codegen_cyclonedds_descriptors::run(sub_args)

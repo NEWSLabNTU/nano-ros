@@ -16,6 +16,10 @@
 #      image of the C and Rust components, runs it and records the census
 #   B  `nros build island_bringup:freertos`, the board build, with its pools
 #      stated above the derived counts
+#   G  the same workspace with its packages in group folders
+#      (`src/<group>/<pkg>`, the bringup two deep) and no `package_paths`
+#      builds the same board image: the same declared capabilities, and the
+#      same RAM to the byte, so no setting was lost on the way (#6333)
 #   K  check-knob-delivery over the committed snapshot of the Zephyr image's
 #      configured build dir, whose Kconfig fragment states the pools above the
 #      derived counts (issue 2618). The merge queue has no west workspace; the
@@ -103,7 +107,36 @@ n=$(grep -cE "^  - path: /.*/src/c_controller_pkg/config/.*\\.param\\.yaml$" "$M
     fail "expected the 2 sibling param files as absolute inputs in $MODEL, found $n -- the workspace no longer has the issue-2615 shape"
 
 step "B: board build (island_bringup:freertos, pools raised)"
-nros build island_bringup:freertos ||
+FLAT_LOG="$WS/build/island-flat-build.log"
+nros build island_bringup:freertos 2>&1 | tee "$FLAT_LOG"
+[ "${PIPESTATUS[0]}" -eq 0 ] ||
     fail "the board build refused the workspace (see the output above)"
+
+# ram_of <log> -- the `(text .. data N + bss N in RAM ..)` pair of a build.
+ram_of() { grep -oE 'data [0-9]+ \+ bss [0-9]+ in RAM' "$1" | tail -1; }
+# caps_of <workspace> -- the capability axes the CMake configure was given.
+caps_of() { find "$1/build" -name nros_capabilities.cmake -path '*freertos*' -exec grep -h '^set(NROS_FEATURES' {} +; }
+
+step "G: the same image from group folders"
+GROUPED="$PROJECT_ROOT/build/island-shaped-grouped"
+rm -rf "$GROUPED"
+mkdir -p "$GROUPED"
+git ls-files -z | xargs -0 cp --parents -t "$GROUPED" ||
+    fail "could not copy the workspace to $GROUPED"
+mkdir -p "$GROUPED/src/system/control" "$GROUPED/src/nodes"
+# The bringup's `$(dirname)`-relative param file climbs to its sibling, so the
+# two move together.
+mv "$GROUPED/src/island_bringup" "$GROUPED/src/c_controller_pkg" "$GROUPED/src/system/control/"
+mv "$GROUPED/src/rust_monitor_pkg" "$GROUPED/src/nodes/"
+cd "$GROUPED" || fail "no workspace at $GROUPED"
+nros configure --census island_bringup:freertos ||
+    fail "configure --census refused the grouped workspace"
+nros build island_bringup:freertos 2>&1 | tee build/island-grouped-build.log
+[ "${PIPESTATUS[0]}" -eq 0 ] ||
+    fail "the board build refused a bringup in a group folder (see the output above)"
+[ -n "$(caps_of "$WS")" ] && [ "$(caps_of "$GROUPED")" = "$(caps_of "$WS")" ] ||
+    fail "the grouped image was configured with other capabilities: \`$(caps_of "$GROUPED")\`, flat \`$(caps_of "$WS")\`"
+[ -n "$(ram_of "$FLAT_LOG")" ] && [ "$(ram_of build/island-grouped-build.log)" = "$(ram_of "$FLAT_LOG")" ] ||
+    fail "the grouped image's RAM differs: \`$(ram_of build/island-grouped-build.log)\`, flat \`$(ram_of "$FLAT_LOG")\`"
 
 printf '\nisland-shaped-workspace: every step held.\n'

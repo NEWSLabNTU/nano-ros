@@ -67,6 +67,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosRosEdition.cmake")
 # phase-530 W5 -- `nros_configure_hook`, the one `nros configure` call every
 # hooked host makes (RFC-0120 D5).
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosConfigureHook.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosInterfacePackages.cmake")  # #6333
 # phase-484 W8 — refuse a retired `NANO_ROS_*` name the workspace set.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosRetiredNames.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosSystemInclude.cmake")  # issue 2587
@@ -284,6 +285,14 @@ function(nano_ros_workspace)
     set(NROS_WORKSPACE_DIR "${_NRW_WORKSPACE_ROOT}"
         CACHE INTERNAL "issue 0949: the workspace root board-facts resolves from")
 
+    # Where the bringup is, once, for every reader below (#6333): it may sit in
+    # a group folder. Refused when it is missing, never skipped.
+    set(_nrw_system_dir "")
+    if(_NRW_SYSTEM)
+        nros_workspace_bringup_dir(nano_ros_workspace "${_NRW_WORKSPACE_ROOT}" "${_NRW_SYSTEM}"
+            _nrw_system_dir)
+    endif()
+
     # phase-530 W5 (RFC-0120 D5) -- `nros configure` for the image this
     # configure builds, BEFORE the import below and every reader in it, so a
     # plain `cmake -S build/<coord>` takes one pass. The project is this
@@ -304,7 +313,7 @@ function(nano_ros_workspace)
         else()
             set(_nrw_image_arg ALL_IMAGES)
         endif()
-        nros_configure_hook(DIR "${_NRW_WORKSPACE_ROOT}/src/${_NRW_SYSTEM}"
+        nros_configure_hook(DIR "${_nrw_system_dir}"
             PROJECT "${_NRW_WORKSPACE_ROOT}" ${_nrw_image_arg}
             ROAD "nano_ros_workspace()")
     endif()
@@ -318,15 +327,14 @@ function(nano_ros_workspace)
     # generated root (`NROS_CONFIGURED_IMAGE`) already set the carrier, so it is
     # not read twice. A hand-written root that names no image is refused when
     # its bringup states such rows, rather than building with the defaults.
-    if(_NRW_SYSTEM AND NOT DEFINED NROS_CONFIGURED_IMAGE
-       AND EXISTS "${_NRW_WORKSPACE_ROOT}/src/${_NRW_SYSTEM}/system.toml")
+    if(_NRW_SYSTEM AND NOT DEFINED NROS_CONFIGURED_IMAGE)
         nros_configure_hook_image(_nrw_image)
         if(NOT "${_nrw_image}" STREQUAL "")
-            nano_ros_read_leaf_system(DIR "${_NRW_WORKSPACE_ROOT}/src/${_NRW_SYSTEM}"
+            nano_ros_read_leaf_system(DIR "${_nrw_system_dir}"
                 IMAGE "${_nrw_image}" CLAIM)
         else()
             nros_system_toml_expanded(
-                "${_NRW_WORKSPACE_ROOT}/src/${_NRW_SYSTEM}/system.toml" _nrw_system_read
+                "${_nrw_system_dir}/system.toml" _nrw_system_read
                 nano_ros_workspace)
             file(STRINGS "${_nrw_system_read}"
                 _nrw_image_rows REGEX "^[ \t]*\\[image\\.[^]]+\\.(knobs|env)[].]")
@@ -338,10 +346,10 @@ function(nano_ros_workspace)
                 # which is no declared image, so its per-image rows are not this
                 # build's to apply: say so, and go on.
                 nros_resolve_cli(_nrw_nros CONTEXT
-                    "nano_ros_workspace (src/${_NRW_SYSTEM}/system.toml)")
+                    "nano_ros_workspace (${_nrw_system_dir}/system.toml)")
                 execute_process(
                     COMMAND "${_nrw_nros}" dev image leaf-system
-                            "${_NRW_WORKSPACE_ROOT}/src/${_NRW_SYSTEM}"
+                            "${_nrw_system_dir}"
                             --nano-ros-path "${_NROS_CONFIGURE_HOOK_ROOT}" --host-images
                     OUTPUT_VARIABLE _nrw_hi_out ERROR_VARIABLE _nrw_hi_err
                     RESULT_VARIABLE _nrw_hi_rc OUTPUT_STRIP_TRAILING_WHITESPACE)
@@ -350,7 +358,7 @@ function(nano_ros_workspace)
                 endif()
                 if(NOT _nrw_hi_rc EQUAL 0)
                     nros_cli_failure(_nrw_hi_why "${_nrw_hi_rc}" "${_nrw_hi_err}")
-                    message(FATAL_ERROR "nano_ros_workspace: src/${_NRW_SYSTEM}/system.toml: "
+                    message(FATAL_ERROR "nano_ros_workspace: ${_nrw_system_dir}/system.toml: "
                         "${_nrw_hi_why}")
                 endif()
                 set(_nrw_all_images "")
@@ -364,7 +372,7 @@ function(nano_ros_workspace)
                 if("${_nrw_host_images}" STREQUAL "")
                     string(REPLACE ";" ", " _nrw_all_text "${_nrw_all_images}")
                     message(STATUS
-                        "nano_ros_workspace: src/${_NRW_SYSTEM} declares only board images "
+                        "nano_ros_workspace: ${_nrw_system_dir} declares only board images "
                         "(${_nrw_all_text}), so this native configure builds none of them: "
                         "it is a host build of the bringup's components, and the images' "
                         "per-image knob and env rows do not apply to it. Build an image with "
@@ -376,7 +384,7 @@ function(nano_ros_workspace)
                 else()
                     string(REPLACE ";" ", " _nrw_host_text "${_nrw_host_images}")
                     message(FATAL_ERROR
-                        "nano_ros_workspace: src/${_NRW_SYSTEM}/system.toml states per-image "
+                        "nano_ros_workspace: ${_nrw_system_dir}/system.toml states per-image "
                         "knob or env rows, but this configure names no image, so they would "
                         "not reach the build. Configure with -DNROS_IMAGE=<id> to build one "
                         "of its host images (${_nrw_host_text}), or build it with "
@@ -490,11 +498,12 @@ function(nano_ros_workspace)
         nros_lower_system_features("${NROS_FEATURES}")
         # Re-configure when the declaration changes.
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-            "${_NRW_WORKSPACE_ROOT}/src/${_NRW_SYSTEM}/system.toml")
+            "${_nrw_system_dir}/system.toml")
         set(NROS_FEATURES "${NROS_FEATURES}" PARENT_SCOPE)
         # Issue 2557: which bringup this configure's libraries are built for,
         # so `nano_ros_entry(BRINGUP <other>)` can compare (nros_entry_axes_agree).
         set_property(GLOBAL PROPERTY NROS_WORKSPACE_SYSTEM "${_NRW_SYSTEM}")
+        set_property(GLOBAL PROPERTY NROS_WORKSPACE_SYSTEM_DIR "${_nrw_system_dir}")
         set_property(GLOBAL PROPERTY NROS_WORKSPACE_ROOT_DIR "${_NRW_WORKSPACE_ROOT}")
     else()
         # Issue 1261 — no SYSTEM, so no capability axes reach the library
