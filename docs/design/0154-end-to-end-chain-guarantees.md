@@ -187,7 +187,9 @@ release's own model follow the list):
   bound, and every route through the synchroniser is `Unbounded`, missing "a common stamp source for `a`
   and `b`".
 - **`approximate`** can match whenever some stamp of `b` lies within `W` of a stamp of `a`. Any stamp of
-  `a` has a stamp of `b` within `T/2`, so a set exists for every message when `W ≥ T/2 + J_a + J_b`.
+  `a` has a stamp of `b` within `T/2`, so a set exists for every message when `W ≥ T/2 + J_a + J_b`, each
+  `J` a timer's release jitter with the kernel tick in it (D5): two 10 Hz timers on a 1 ms tick need
+  `W ≥ 50 + 1 + 1 = 52 ms`.
   Below that it holds only for a stated phase relation. That the synchroniser emits every set that exists
   is a property of its policy, recorded as a premise of `approximate` (message_filters' ApproximateTime),
   not proved here.
@@ -483,7 +485,7 @@ One workspace example with real merges, built and run like the others:
 
 | Node | Shape | Rules it exercises |
 | --- | --- | --- |
-| `fusion.pair` | two 10 Hz sources, `sync: approximate` with `max_interval` at M4's bound, and a variant below it | M3, M4 |
+| `fusion.pair` | two 10 Hz sources on a stated 1 ms tick, `sync: approximate` with `max_interval` at M4's bound (52 ms), and a variant below it | M3, M4 |
 | `fusion.sample` | a 20 Hz timer sampling a 50 Hz and a 5 Hz source | M1, M2 |
 | `fusion.event` | an external event source with `min_rate` and `max_rate`, and the same node without `min_rate` | D4, the missing-fact report |
 | two unrelated chains on one core, then inside reservations | coupling reported, then isolated | D6 |

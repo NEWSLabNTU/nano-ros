@@ -8,7 +8,7 @@ real merges to judge.
 
 ```
 src/pair_src_pkg/    two 10 Hz sources, /pair/a and /pair/b, on one clock
-src/pair_pkg/        approximate pair AT the bound: 50 ms window = T/2
+src/pair_pkg/        approximate pair AT the bound: 52 ms = T/2 + 2 ticks
 src/pair_tight_pkg/  the same pair BELOW the bound: 20 ms window
 src/sample_src_pkg/  a 50 Hz and a 5 Hz source
 src/sample_pkg/      a 20 Hz timer sampling both, `sampled: true`
@@ -27,8 +27,9 @@ What the contract states and where:
 
 - **Merges** are node paths. The pair is `trigger: { input: [a, b] }` with
   `sync: { policy: approximate, max_interval: … }`. Two inputs of period T
-  with no stated jitter always find a match within T/2, so 50 ms is at that
-  bound and 20 ms is below it. A sampled input is `sampled: true` on a subscription read by a timer
+  with no stated jitter always find a match within T/2, plus one kernel tick
+  of release lateness each: with the 1 ms tick `system.toml` states
+  (`[timing.profiles]`), 52 ms is at that bound and 20 ms is below it. A sampled input is `sampled: true` on a subscription read by a timer
   path, with no `sync:`.
 - **The external event's rate** is stated where the image receives it, on
   `event`'s subscription: `min_rate` and `arrival_curve.min_interarrival`.

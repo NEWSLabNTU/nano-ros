@@ -3,7 +3,7 @@ name = "pair_pkg"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Node pkg (RFC-0154 D9 example). The approximate pair at M4's bound: matches /pair/a with /pair/b within 50 ms."
+description = "Node pkg (RFC-0154 D9 example). The approximate pair at M4's bound: matches /pair/a with /pair/b within 52 ms."
 
 [lib]
 path = "src/lib.rs"

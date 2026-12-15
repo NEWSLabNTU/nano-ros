@@ -3,7 +3,8 @@
 # Every case RFC-0154 asks an example of, in one image:
 #
 # - fusion pair: two 10 Hz sources matched by `pair` with an approximate
-#   window AT M4's bound (T/2 = 50 ms with no stated jitter) and by
+#   window AT M4's bound (T/2 + 2 ticks = 52 ms, no stated jitter, the
+#   1 ms tick system.toml states) and by
 #   `pair_tight` BELOW it (20 ms), rules M3 and M4;
 # - multi-rate sample: a 20 Hz timer in `sample` reading a 50 Hz and a 5 Hz
 #   input, both `sampled: true`, rules M1 and M2;
@@ -47,7 +48,7 @@ nodes:
     paths:
       on_pair:
         trigger: { input: [a, b] }
-        sync: { policy: approximate, max_interval: 50ms }
+        sync: { policy: approximate, max_interval: 52ms }
         output: [fused]
     sub:
       a: {}
