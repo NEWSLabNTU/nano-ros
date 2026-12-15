@@ -250,10 +250,30 @@ fn check_stated_rates(f: &Facts<'_>, cores: &mut [CoreVerdicts]) {
             .into_iter()
             .filter_map(|(p, t)| t.map(|t| (p, t)))
             .collect();
-        // Messages per stated period, summed over the publishers.
-        let per_stated: f64 = periods.iter().map(|(_, t)| stated as f64 / *t as f64).sum();
-        if per_stated <= 1.0 + 1e-9 {
-            continue;
+        // Messages per stated period, summed over the publishers, compared
+        // exactly: a refusal is never decided by a float's rounding.
+        match stated_rate_covers(stated, periods.iter().map(|(_, t)| *t)) {
+            Some(true) => continue,
+            Some(false) => {}
+            None => {
+                let gap = rta::Gap {
+                    dim: "topic-rate",
+                    reason: format!(
+                        "the stated rate of `{}` is unchecked: its publishers' periods are too \
+                         large to compare exactly",
+                        i.topic
+                    ),
+                };
+                for v in cores
+                    .iter_mut()
+                    .flat_map(|c| &mut c.verdicts)
+                    .filter(|v| v.callback == i.callback)
+                    .filter(|v| !v.gaps.contains(&gap))
+                {
+                    v.gaps.push(gap.clone());
+                }
+                continue;
+            }
         }
         let publishers = periods
             .iter()
@@ -277,6 +297,30 @@ fn check_stated_rates(f: &Facts<'_>, cores: &mut [CoreVerdicts]) {
             v.outcome = refused.clone();
         }
     }
+}
+
+/// Whether a stated topic period `stated` (µs) admits publishers with
+/// `periods` (µs): Σ stated/Tᵢ ≤ 1, decided exactly over the integers as
+/// Σ stated·(L/Tᵢ) ≤ L with L the periods' least common multiple. `None`
+/// when that does not fit in a `u128`, or a period is 0.
+// GitHub #6789 -- 241's review: no epsilon decides a refusal.
+fn stated_rate_covers(stated: u64, periods: impl Iterator<Item = u64> + Clone) -> Option<bool> {
+    fn gcd(a: u128, b: u128) -> u128 {
+        if b == 0 { a } else { gcd(b, a % b) }
+    }
+    let mut l: u128 = 1;
+    for t in periods.clone() {
+        let t = u128::from(t);
+        if t == 0 {
+            return None;
+        }
+        l = (l / gcd(l, t)).checked_mul(t)?;
+    }
+    let mut sum: u128 = 0;
+    for t in periods {
+        sum = sum.checked_add(u128::from(stated).checked_mul(l / u128::from(t))?)?;
+    }
+    Some(sum <= l)
 }
 
 /// A bounded response time, with the evidence of the execution times it rests

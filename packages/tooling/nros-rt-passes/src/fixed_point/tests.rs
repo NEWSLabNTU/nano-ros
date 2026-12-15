@@ -1108,3 +1108,35 @@ fn a_publisher_with_no_bounded_release_leaves_the_stated_rate_a_named_gap() {
         vec!["the stated rate of `/y` is unchecked: `/b/p` has no decidable rate".to_string()]
     );
 }
+
+/// The stated-rate check is exact over the integer µs: a stated period equal
+/// to what the publishers sum to passes, and one µs short of it refuses,
+/// with no epsilon deciding either.
+#[test]
+fn a_stated_rate_exactly_equal_to_its_publishers_passes_and_one_microsecond_less_refuses() {
+    // One publisher at the stated period: equal.
+    assert_eq!(stated_rate_covers(10_000, [10_000].into_iter()), Some(true));
+    assert_eq!(stated_rate_covers(10_000, [9_999].into_iter()), Some(false));
+    // Three publishers each a third as frequent: 1/3 + 1/3 + 1/3 = 1 exactly,
+    // which a float sum need not give.
+    assert_eq!(
+        stated_rate_covers(10_000, [30_000, 30_000, 30_000].into_iter()),
+        Some(true)
+    );
+    assert_eq!(
+        stated_rate_covers(10_000, [30_000, 30_000, 29_999].into_iter()),
+        Some(false)
+    );
+    // Periods whose common multiple does not fit: unchecked, never guessed.
+    let primes = [
+        1_000_003u64,
+        1_000_033,
+        1_000_037,
+        1_000_039,
+        1_000_081,
+        1_000_099,
+        1_000_117,
+    ];
+    assert_eq!(stated_rate_covers(10, primes.into_iter()), None);
+    assert_eq!(stated_rate_covers(10, [0].into_iter()), None);
+}
