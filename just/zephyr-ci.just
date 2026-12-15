@@ -124,6 +124,8 @@ build-fixtures:
     bash ./scripts/zephyr/zephyr-lang-rust-gpio-patch.sh "$workspace"
     # issue 2203 — keep the compiler's builtin include dir out of bindgen.
     bash ./scripts/zephyr/zephyr-lang-rust-bindgen-include-patch.sh "$workspace"
+    # GitHub #6757 -- the `zephyr` crate's build script watches `.config`.
+    bash ./scripts/zephyr/zephyr-lang-rust-rerun-dotconfig-patch.sh "$workspace"
     # Phase 117.11/13 — add Cortex-R AArch32 (ARMv7-R / ARMv8-R)
     # support to zephyr-lang-rust for the NXP S32Z R52 target.
     bash ./scripts/zephyr/cortex-r-rust-patch.sh "$workspace"

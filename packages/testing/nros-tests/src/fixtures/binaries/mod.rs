@@ -6614,6 +6614,28 @@ pub fn build_zephyr_workspace_rust_realtime_entry() -> TestResult<PathBuf> {
     )
 }
 
+/// GitHub #6753 -- `realtime-rust`'s `[image.zephyr_a53]`: the Rust level image
+/// on `qemu_cortex_a53/smp`, a 64-bit target whose level threads run on the
+/// shim's pool slot. Consumed by `tests/realtime_sched_tasks_e2e.rs`.
+pub fn build_zephyr_workspace_rust_realtime_entry_a53() -> TestResult<PathBuf> {
+    let binary_path = zephyr_build_root().join("build-ws-rs-realtime-entry-a53/zephyr/zephyr.elf");
+    require_prebuilt_binary_fresh_zephyr(
+        &binary_path,
+        ZephyrLeafSource::zenoh("examples/workspaces/realtime-rust", "rust"),
+    )
+}
+
+/// GitHub #6753 -- `realtime-rust`'s `[image.zephyr_mps2]`: the same image on
+/// `mps2/an385`, the 32-bit sibling. Consumed by
+/// `tests/realtime_sched_tasks_e2e.rs`.
+pub fn build_zephyr_workspace_rust_realtime_entry_mps2() -> TestResult<PathBuf> {
+    let binary_path = zephyr_build_root().join("build-ws-rs-realtime-entry-mps2/zephyr/zephyr.elf");
+    require_prebuilt_binary_fresh_zephyr(
+        &binary_path,
+        ZephyrLeafSource::zenoh("examples/workspaces/realtime-rust", "rust"),
+    )
+}
+
 /// issue 1537 — the Zephyr (native_sim) DERIVED-sched-task Rust workspace Entry
 /// (`realtime-rust`'s `derived_bringup`, `[image.zephyr_derived]`): no authored
 /// `[tasks.*]`, a contract, and an image whose `env` NROS_ZENOH_READ_PRIORITY row moves the

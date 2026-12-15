@@ -614,6 +614,8 @@ build-fvp-board-import:
     bash ./scripts/zephyr/zephyr-lang-rust-gpio-patch.sh "$workspace"
     # issue 2203 — keep the compiler's builtin include dir out of bindgen.
     bash ./scripts/zephyr/zephyr-lang-rust-bindgen-include-patch.sh "$workspace"
+    # GitHub #6757 -- the `zephyr` crate's build script watches `.config`.
+    bash ./scripts/zephyr/zephyr-lang-rust-rerun-dotconfig-patch.sh "$workspace"
     nros_root="$(pwd)"
     # issue 1379 — resolved BEFORE the `cd "$workspace"` below, like the SDK
     # prefixes: the root handed to the helper is this checkout.

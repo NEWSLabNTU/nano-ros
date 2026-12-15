@@ -221,6 +221,7 @@ pub const IN_TREE_PACKAGES: &[InTreePackage] = &[
             "zephyr.level_worker_frame_bytes",
             "zephyr.log_sink_buffers",
             "zephyr.max_sched_tasks",
+            "zephyr.rust_level_stack_bytes",
             "zephyr.sched_task_stacks_in_dtcm",
             "zephyr.sched_task_stack_bytes",
             "zephyr.stacks_in_dtcm",

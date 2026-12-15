@@ -1497,32 +1497,103 @@ pub enum LevelRunner {
 /// (`<rclc/detail/sched_task_memory_<rtos>.h>`), which `mem-report --levels`
 /// checks against; a test keeps them equal.
 pub fn level_worker_frame_bytes(rtos: &str, runner: LevelRunner) -> Option<u32> {
-    match (rtos, runner) {
-        ("freertos", LevelRunner::C) => Some(10 * 1024),
-        ("freertos", LevelRunner::Rust) => Some(47 * 1024),
-        ("nuttx", LevelRunner::C) => Some(11 * 1024),
-        ("nuttx", LevelRunner::Rust) => Some(32 * 1024),
-        ("zephyr", LevelRunner::C) => Some(13 * 1024),
-        ("zephyr", LevelRunner::Rust) => Some(50 * 1024),
-        ("threadx", _) => Some(4096),
+    match runner {
+        LevelRunner::C => match rtos {
+            "freertos" => Some(10 * 1024),
+            "nuttx" => Some(11 * 1024),
+            "zephyr" => Some(13 * 1024),
+            "threadx" => Some(4096),
+            _ => None,
+        },
+        // The widest target's frame: what a caller that cannot name the
+        // target's pointer width must assume.
+        LevelRunner::Rust => rust_level_frame_bytes(rtos, None),
+    }
+}
+
+// GitHub #6753.
+/// The Rust runner's worker frame for a target whose pointers
+/// are `pointer_bytes` wide, or `None` where nothing was MEASURED for it:
+/// a level that needs the frame then refuses to derive
+/// ([`derive_level_stacks_for`]) rather than guess.
+///
+/// Each value is the measured setup peak plus 10 %, rounded up to 8 bytes
+/// (the stack-floor table's margin), of the DEBUG build, because the
+/// derivation cannot see the profile and debug is the deeper one:
+///
+/// - Zephyr, 32-bit: `realtime-rust` `derived_bringup` on mps2/an385 under
+///   QEMU, setup 50,968 B debug (47,456 B release), so 56,072 B.
+/// - Zephyr, 64-bit: `realtime-rust` `demo_bringup` on the FVP
+///   `fvp_aemv8r_aarch64/smp` (ASI, 2026-12-15), setup 71,666 B debug
+///   (26,176 B release; 26,228 B release on `qemu_cortex_a53/smp`), so
+///   78,840 B. The same at poll maximums 3 to 1024: a zenoh level does not
+///   park in `zsock_poll`.
+/// - FreeRTOS and NuttX, 32-bit: the measurements above (46,840 B and
+///   32,384 B, rounded up to the next KiB then).
+/// - Not measured, so `None`: ThreadX (its Linux port runs threads on host
+///   pthreads, which nothing can measure) and every 64-bit FreeRTOS or NuttX
+///   target. `pointer_bytes` of `None` means "unknown": the widest measured
+///   frame where the port has one.
+pub fn rust_level_frame_bytes(rtos: &str, pointer_bytes: Option<u32>) -> Option<u32> {
+    match (rtos, pointer_bytes) {
+        ("zephyr", Some(4)) => Some(56_072),
+        ("zephyr", Some(8) | None) => Some(78_840),
+        ("freertos", Some(4) | None) => Some(47 * 1024),
+        ("nuttx", Some(4) | None) => Some(32 * 1024),
         _ => None,
     }
+}
+
+// GitHub #6753.
+/// The stack a Rust level needs when NONE of its members
+/// states one: the Rust frame plus the per-callback default. Such a level
+/// runs on the PORT's default stack, and this is what that default must hold.
+///
+/// The sweep, port by port (each pinned by a test):
+/// - Zephyr: the level runs on a slot of the shim's pool, because an image
+///   with an MPU stack guard accepts only kernel stack objects. The slot was
+///   `CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_BYTES` (16 KiB, the C runner's
+///   size), and every Rust level overflowed it during setup on hardware
+///   targets. It is now at least `CONFIG_NROS_ZEPHYR_RUST_LEVEL_STACK_BYTES`,
+///   whose Kconfig defaults are this value (`+ 3,072 B`, the C knob's
+///   per-callback default), per pointer width.
+/// - FreeRTOS: 256 KiB (`<rclc/detail/sched_task_memory_freertos.h>`).
+/// - NuttX: 64 KiB (`NUTTX_SCHED_TASK_STACK_DEFAULT_BYTES`).
+/// - ThreadX: the board's app stack (512 KiB on the QEMU RISC-V board,
+///   64 KiB on Linux).
+pub fn rust_no_member_level_stack_bytes(rtos: &str, pointer_bytes: Option<u32>) -> Option<u32> {
+    const ZEPHYR_PER_CALLBACK_DEFAULT: u32 = 16_384 - 13_312;
+    match rtos {
+        "zephyr" => rust_level_frame_bytes(rtos, pointer_bytes)
+            .map(|frame| frame + ZEPHYR_PER_CALLBACK_DEFAULT),
+        _ => rust_level_frame_bytes(rtos, pointer_bytes),
+    }
+}
+
+/// Whether `rtos` is an RTOS port whose level threads take a derived stack.
+/// Every other target is a host, whose threads' stacks are the process's to
+/// map.
+fn rtos_with_level_stacks(rtos: &str) -> bool {
+    matches!(rtos, "freertos" | "nuttx" | "zephyr" | "threadx")
 }
 
 /// Derive the stack of every sched task (level) that authors none
 /// from its members: the largest `member_stacks` entry among the sched task's
 /// members (`system.toml [[component]] stack_bytes`, keyed by component name)
-/// plus the Rust runner's [`level_worker_frame_bytes`]. A sched task none of whose members states a
-/// stack keeps `None` (the port's default, which is the per-callback default
-/// plus the frame), and an authored `stack_bytes` is the expert override.
+/// plus the Rust runner's [`rust_level_frame_bytes`]. A sched task none of
+/// whose members states a stack keeps `None`, the port's default, which holds
+/// [`rust_no_member_level_stack_bytes`] on every port; an authored
+/// `stack_bytes` is the expert override.
 /// The Rust pack's spelling of the C headers' `NROS_LEVEL_STACK_BYTES(member)`.
-/// Returns how many sched tasks were derived.
+/// `pointer_bytes` is the target's, `None` when unknown. Returns how many sched
+/// tasks were derived, or why a level cannot be (no measured frame).
 pub fn derive_level_stacks(
     table: &mut ResolvedSchedTaskTable,
     member_stacks: &BTreeMap<String, u32>,
     rtos: &str,
-) -> usize {
-    derive_level_stacks_for(table, member_stacks, rtos, LevelRunner::Rust)
+    pointer_bytes: Option<u32>,
+) -> Result<usize, String> {
+    derive_level_stacks_for(table, member_stacks, rtos, LevelRunner::Rust, pointer_bytes)
 }
 
 // Issues 2732, 2784.
@@ -1537,9 +1608,14 @@ pub fn derive_level_stacks_for(
     member_stacks: &BTreeMap<String, u32>,
     rtos: &str,
     runner: LevelRunner,
-) -> usize {
-    let Some(frame) = level_worker_frame_bytes(rtos, runner) else {
-        return 0;
+    pointer_bytes: Option<u32>,
+) -> Result<usize, String> {
+    if !rtos_with_level_stacks(rtos) {
+        return Ok(0);
+    }
+    let frame = match runner {
+        LevelRunner::C => level_worker_frame_bytes(rtos, runner),
+        LevelRunner::Rust => rust_level_frame_bytes(rtos, pointer_bytes),
     };
     let mut derived = 0;
     for sched_task in &mut table.sched_tasks {
@@ -1551,12 +1627,29 @@ pub fn derive_level_stacks_for(
             .iter()
             .filter_map(|(node, _)| member_stacks.get(node).copied())
             .max();
-        if let Some(m) = member {
-            sched_task.stack_bytes = Some(m.saturating_add(frame));
+        let bytes = match member {
+            Some(m) => {
+                let Some(frame) = frame else {
+                    return Err(format!(
+                        "sched task `{}`: a member states its stack, but nothing measured the \
+                         Rust level runner's own frame on {rtos}{}, so the level's stack cannot \
+                         be derived; state `stack_bytes` on the sched task",
+                        sched_task.name,
+                        pointer_bytes
+                            .map(|p| format!(" ({}-bit)", p * 8))
+                            .unwrap_or_default()
+                    ));
+                };
+                Some(m.saturating_add(frame))
+            }
+            None => None,
+        };
+        if let Some(b) = bytes {
+            sched_task.stack_bytes = Some(b);
             derived += 1;
         }
     }
-    derived
+    Ok(derived)
 }
 
 /// Reject sched task knobs the SELECTED target cannot honor — a bake-time error,
@@ -2638,8 +2731,7 @@ mod applicability_tests {
     }
 
     /// Issue 2019 -- a sched task that authors no stack takes its largest stated
-    /// member's plus the worker frame; one whose members state none, an
-    /// authored one, and a host keep theirs.
+    /// member's plus the worker frame; an authored one and a host keep theirs.
     #[test]
     fn a_level_derives_its_stack_from_its_largest_member() {
         let mut urgent = base();
@@ -2657,68 +2749,137 @@ mod applicability_tests {
         let mut t = ResolvedSchedTaskTable {
             sched_tasks: vec![urgent.clone(), lazy.clone(), authored.clone()],
         };
-        assert_eq!(derive_level_stacks(&mut t, &stacks, "zephyr"), 1);
-        assert_eq!(t.sched_tasks[0].stack_bytes, Some(6144 + 51_200));
-        assert_eq!(t.sched_tasks[1].stack_bytes, None, "no member states one");
+        assert_eq!(
+            derive_level_stacks(&mut t, &stacks, "zephyr", Some(4)),
+            Ok(1)
+        );
+        assert_eq!(t.sched_tasks[0].stack_bytes, Some(6144 + 56_072));
+        assert_eq!(
+            t.sched_tasks[1].stack_bytes, None,
+            "no member states one: the port's default, which holds the Rust frame"
+        );
         assert_eq!(
             t.sched_tasks[2].stack_bytes,
             Some(9000),
             "the authored override wins"
         );
         let mut host = ResolvedSchedTaskTable {
-            sched_tasks: vec![urgent],
+            sched_tasks: vec![urgent, lazy],
         };
-        assert_eq!(derive_level_stacks(&mut host, &stacks, "posix"), 0);
+        assert_eq!(
+            derive_level_stacks(&mut host, &stacks, "posix", Some(8)),
+            Ok(0)
+        );
         assert_eq!(host.sched_tasks[0].stack_bytes, None);
+        assert_eq!(host.sched_tasks[1].stack_bytes, None);
     }
 
-    /// Issue 2019 -- the Rust pack derives over the Rust runner's measured
-    /// frame, which differs from the C runner's on FreeRTOS and NuttX.
+    /// GitHub #6753 -- the Rust runner's frame is per pointer width, from
+    /// measured debug peaks; an unknown width takes the widest; a port with no
+    /// measurement refuses a member-stated level instead of guessing.
     #[test]
-    fn the_rust_pack_derives_over_the_rust_runner_frame() {
+    fn the_rust_pack_derives_over_the_measured_rust_frame_per_width() {
         let mut urgent = base();
         urgent.name = "urgent".into();
         urgent.members = vec![("a".into(), "g".into())];
         let stacks: BTreeMap<String, u32> = [("a".to_string(), 2048)].into();
-        for (rtos, frame) in [
-            ("freertos", 48_128),
-            ("nuttx", 32_768),
-            ("zephyr", 51_200),
-            ("threadx", 4096),
+        for (rtos, width, frame) in [
+            ("freertos", Some(4), 48_128),
+            ("nuttx", Some(4), 32_768),
+            ("zephyr", Some(4), 56_072),
+            ("zephyr", Some(8), 78_840),
+            ("zephyr", None, 78_840),
         ] {
             let mut t = table(urgent.clone());
-            assert_eq!(derive_level_stacks(&mut t, &stacks, rtos), 1);
-            assert_eq!(t.sched_tasks[0].stack_bytes, Some(2048 + frame), "{rtos}");
+            assert_eq!(derive_level_stacks(&mut t, &stacks, rtos, width), Ok(1));
             assert_eq!(
-                level_worker_frame_bytes(rtos, LevelRunner::Rust),
-                Some(frame)
+                t.sched_tasks[0].stack_bytes,
+                Some(2048 + frame),
+                "{rtos} {width:?}"
+            );
+        }
+        for (rtos, width) in [
+            ("threadx", Some(8)),
+            ("nuttx", Some(8)),
+            ("freertos", Some(8)),
+        ] {
+            let mut t = table(urgent.clone());
+            let err = derive_level_stacks(&mut t, &stacks, rtos, width).unwrap_err();
+            assert!(
+                err.contains("nothing measured") && err.contains("stack_bytes"),
+                "{rtos}: {err}"
             );
         }
         assert_eq!(level_worker_frame_bytes("posix", LevelRunner::C), None);
     }
 
+    /// GitHub #6753 -- the sweep: a Rust level whose members state no stack
+    /// runs on its port's default, and every port's default holds the Rust
+    /// frame plus the per-callback default. Zephyr's is the pool slot's
+    /// Kconfig default, read here so the two cannot drift apart.
+    #[test]
+    fn every_ports_default_holds_a_rust_level_with_no_member_stacks() {
+        let need = |rtos, w| rust_no_member_level_stack_bytes(rtos, w).unwrap();
+        assert!(
+            262_144 >= need("freertos", Some(4)),
+            "sched_task_memory_freertos.h"
+        );
+        assert!(
+            65_536 >= need("nuttx", Some(4)),
+            "NUTTX_SCHED_TASK_STACK_DEFAULT_BYTES"
+        );
+        let kconfig =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../zephyr/Kconfig");
+        let text = std::fs::read_to_string(&kconfig)
+            .unwrap_or_else(|e| panic!("{}: {e}", kconfig.display()));
+        let defaults: Vec<String> = text
+            .lines()
+            .skip_while(|l| l.trim() != "config NROS_ZEPHYR_RUST_LEVEL_STACK_BYTES")
+            .skip(1)
+            .take_while(|l| !l.trim().starts_with("config "))
+            .filter_map(|l| l.trim().strip_prefix("default ").map(str::to_string))
+            .collect();
+        assert_eq!(
+            defaults,
+            [
+                format!("{} if 64BIT", need("zephyr", Some(8))),
+                need("zephyr", Some(4)).to_string(),
+            ],
+            "CONFIG_NROS_ZEPHYR_RUST_LEVEL_STACK_BYTES's defaults"
+        );
+        assert!(
+            16_384 < rust_level_frame_bytes("zephyr", Some(4)).unwrap(),
+            "the defect"
+        );
+    }
+
     /// Issue 2732 -- the runner-named derivation is the one rule: the macro's
     /// `derive_level_stacks` is its Rust case, and a C runner gets the C
-    /// frame.
+    /// frame (and keeps the header's default for a level whose members
+    /// state nothing).
     #[test]
     fn the_runner_named_derivation_is_the_macros_rule() {
         let mut urgent = base();
         urgent.name = "urgent".into();
         urgent.members = vec![("a".into(), "g".into())];
         let stacks: BTreeMap<String, u32> = [("a".to_string(), 2048)].into();
-        for rtos in ["freertos", "nuttx", "zephyr", "threadx"] {
+        for rtos in ["freertos", "nuttx", "zephyr"] {
             let mut by_macro = table(urgent.clone());
             let mut by_cli = table(urgent.clone());
-            derive_level_stacks(&mut by_macro, &stacks, rtos);
-            derive_level_stacks_for(&mut by_cli, &stacks, rtos, LevelRunner::Rust);
+            derive_level_stacks(&mut by_macro, &stacks, rtos, Some(4)).unwrap();
+            derive_level_stacks_for(&mut by_cli, &stacks, rtos, LevelRunner::Rust, Some(4))
+                .unwrap();
             assert_eq!(by_macro, by_cli, "{rtos}");
             let mut by_c = table(urgent.clone());
-            derive_level_stacks_for(&mut by_c, &stacks, rtos, LevelRunner::C);
+            derive_level_stacks_for(&mut by_c, &stacks, rtos, LevelRunner::C, Some(4)).unwrap();
             assert_eq!(
                 by_c.sched_tasks[0].stack_bytes,
                 level_worker_frame_bytes(rtos, LevelRunner::C).map(|f| 2048 + f),
                 "{rtos}"
             );
+            let mut none_c = table(base());
+            derive_level_stacks_for(&mut none_c, &stacks, rtos, LevelRunner::C, Some(4)).unwrap();
+            assert_eq!(none_c.sched_tasks[0].stack_bytes, None, "{rtos}");
         }
     }
 

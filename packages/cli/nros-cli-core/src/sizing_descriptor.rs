@@ -594,6 +594,14 @@ pub(crate) const HEAP_UNSTATED_REASON: &str = "the board states no `[knobs.memor
 /// [`abi_for_triple`] has somewhere to be argued with.
 const HOST_MAX_ALIGN: usize = 8;
 
+// GitHub #6753.
+/// The pointer width of a rustc target triple, by the same
+/// table as `[target] pointer_bytes`; `None` for an architecture it does not
+/// model.
+pub fn pointer_bytes_for_triple(triple: &str) -> Option<u32> {
+    abi_for_triple(triple).and_then(|(p, _)| u32::try_from(p).ok())
+}
+
 /// `(pointer_bytes, max_align)` for a rustc target triple.
 ///
 /// Keyed on the ARCHITECTURE, which is the first dash-separated component and

@@ -662,6 +662,10 @@ config NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES
 config NROS_ZEPHYR_MAX_SCHED_TASKS
     int
 
+# ZEPHYR_RUST_LEVEL_STACK_BYTES not stated: the module default (`knobs zephyr.rust_level_stack_bytes`, `-DNROS_OVERRIDE_ZEPHYR_RUST_LEVEL_STACK_BYTES`)
+config NROS_ZEPHYR_RUST_LEVEL_STACK_BYTES
+    int
+
 # ZEPHYR_SCHED_TASK_STACKS_IN_DTCM not stated: the module default (`knobs zephyr.sched_task_stacks_in_dtcm`, `-DNROS_OVERRIDE_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM`)
 config NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM
     bool
