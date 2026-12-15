@@ -223,7 +223,7 @@ fn node_of(reference: &str) -> &str {
 /// The node a `execution.bindings` key names. The key is `"<node FQN>"` or
 /// `"<node FQN>/<callback group>"`, and a node FQN contains slashes, so the
 /// model's own node list decides which of the two it is.
-fn bound_node<'a>(key: &'a str, model: &SystemModel) -> &'a str {
+pub(crate) fn bound_node<'a>(key: &'a str, model: &SystemModel) -> &'a str {
     if model.structure.nodes.contains_key(key) {
         key
     } else {

@@ -7028,6 +7028,60 @@ mod tests {
             }
         }
 
+        /// `faulter` runs under a sched context whose deadline action is
+        /// `fault` (when `fault`), beside `other`, which does not.
+        fn faulting(fault: bool, c: Option<u64>) -> Core {
+            let mut core = core(vec![
+                task("faulter", 0, 0, 10, 1_000, 1_000),
+                task("other", 1, 0, 10, 1_000, 1_000),
+            ]);
+            let hook = ReactionHook {
+                c_us: c,
+                evidence: Some(Evidence::Measured),
+                suspension: Some(Suspension::None),
+                on_fault: if fault {
+                    [("faulter".to_string(), "rt".to_string())].into()
+                } else {
+                    std::collections::BTreeMap::new()
+                },
+                ..ReactionHook::default()
+            };
+            apply_reaction_hook(&mut core, &hook);
+            core
+        }
+
+        // GitHub #6820 R6 fix: the deadline-miss check's call.
+        #[test]
+        fn a_fault_deadline_action_charges_the_hook_to_its_callback() {
+            let v = analyse(&faulting(true, Some(300)));
+            assert_eq!(r_of(&v, "faulter"), Outcome::Meets { r_us: 310 });
+            // Its load on the less urgent level carries it too.
+            assert_eq!(r_of(&v, "other"), Outcome::Meets { r_us: 310 + 10 });
+            // Another action: no call, nothing charged.
+            let quiet = analyse(&faulting(false, Some(300)));
+            assert_eq!(r_of(&quiet, "faulter"), Outcome::Meets { r_us: 10 });
+        }
+
+        // GitHub #6820 R6 fix.
+        #[test]
+        fn a_fault_deadline_action_with_the_hook_unstated_names_it() {
+            let v = analyse(&faulting(true, None));
+            let Outcome::Unbounded { missing } = r_of(&v, "faulter") else {
+                panic!("{v:?}");
+            };
+            assert!(
+                missing.iter().any(|g| g.dim == "execution-time"
+                    && g.reason.contains("misses the deadline of sched task `rt`")
+                    && g.reason.contains("`[hooks.reaction]`")),
+                "{missing:?}"
+            );
+            let quiet = analyse(&faulting(false, None));
+            assert!(
+                matches!(r_of(&quiet, "faulter"), Outcome::Meets { .. }),
+                "{quiet:?}"
+            );
+        }
+
         #[test]
         fn a_tail_blocks_only_more_urgent_levels() {
             let mut c = measured_case(None, 10_000_000);

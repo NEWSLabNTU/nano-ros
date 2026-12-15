@@ -5,6 +5,9 @@
 // judged (`route_judge`). Its cost is its own entry in the WCET profile
 // (`[hooks.reaction]`), never a reaction path's boundary, and every call one
 // check can make is charged: R6 supersedes #6714's "at most once per pass".
+// The deadline-miss check after a callback (`check_deadline_miss`) is a
+// third caller: a sched context whose action is `fault` calls the hook when
+// no fault handler is set (GitHub #6820, 142's R6 fix).
 //! The contract monitors' reaction hook: application code the executor calls
 //! under its lock, with no release between calls.
 //!
@@ -14,7 +17,12 @@
 //!   whose reaction states a safe state and once for each supervised route
 //!   past its deadline. One check can find all of them at once;
 //! - **after a callback**, once for each supervised route whose output that
-//!   callback published past its deadline.
+//!   callback published past its deadline, and once more when the callback
+//!   runs under a sched context whose deadline action is `fault` and it
+//!   missed that deadline: with no fault handler set, the executor calls the
+//!   hook in its place. Whether a fault handler is set is a fact of the
+//!   application's code the model does not carry, so the analysis counts the
+//!   call as made.
 //!
 //! A reaction runs exactly when a fault is happening, when the bound matters
 //! most, so every call one check can make is charged as made. The calls at
@@ -58,6 +66,11 @@ pub struct ReactionHook {
     /// supervised routes whose output a path it runs publishes.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub after: BTreeMap<String, u32>,
+    /// The callbacks a sched context whose deadline action is `fault` runs,
+    /// each with that sched task's name: the deadline check after each of
+    /// their jobs can call the hook once.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub on_fault: BTreeMap<String, String>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -68,7 +81,7 @@ impl ReactionHook {
     /// Whether nothing calls it.
     #[must_use]
     pub fn is_quiet(&self) -> bool {
-        self.at_check == 0 && self.after.is_empty()
+        self.at_check == 0 && self.after.is_empty() && self.on_fault.is_empty()
     }
 }
 
@@ -76,6 +89,13 @@ impl ReactionHook {
 /// `[hooks.reaction]`, and its calls from the model's monitor rows. `m1`
 /// says which callback runs which path. A model whose rows do not lower is
 /// refused by every road before this, so it reads as calling nothing.
+///
+/// A callback's sched context is the sched task its node is bound to
+/// (`execution.bindings`, by node or by one of its groups), and its deadline
+/// action that task's `deadline_policy` as the contract states it or, where
+/// the contract abstains, as the task table authors it. Group membership is a
+/// fact of the node's code, so a node with any group bound to a `fault` task
+/// has every callback counted.
 #[must_use]
 pub fn reaction_hook(
     model: &ros_launch_manifest_model::SystemModel,
@@ -113,6 +133,7 @@ pub fn reaction_hook(
             .into_iter()
             .map(|(cb, outs)| (cb, u32::try_from(outs.len()).unwrap_or(u32::MAX)))
             .collect(),
+        on_fault: on_fault(model, m1),
         ..ReactionHook::default()
     };
     if let Some(cost) = wcet.and_then(crate::wcet::WcetProfile::reaction_hook) {
@@ -121,6 +142,46 @@ pub fn reaction_hook(
         hook.suspension = cost.suspension;
     }
     hook
+}
+
+/// The callbacks whose sched context faults on a missed deadline, each with
+/// its sched task ([`ReactionHook::on_fault`]).
+fn on_fault(
+    model: &ros_launch_manifest_model::SystemModel,
+    m1: &crate::callback_record::M1,
+) -> BTreeMap<String, String> {
+    use crate::violation_agreement::{ViolationAction, bound_node, contract_deadline_policies};
+    // A divergent contract refuses the build before this; read it as the
+    // authored table alone.
+    let contract = contract_deadline_policies(model).unwrap_or_default();
+    let faults = |task: &str| {
+        contract
+            .get(task)
+            .map(String::as_str)
+            .or_else(|| {
+                model
+                    .execution
+                    .tasks
+                    .get(task)
+                    .and_then(|t| t.deadline_policy.as_deref())
+            })
+            .and_then(ViolationAction::from_sched_task_str)
+            == Some(ViolationAction::Fault)
+    };
+    let mut by_node: BTreeMap<&str, &str> = BTreeMap::new();
+    for (key, task) in &model.execution.bindings {
+        if faults(task) {
+            by_node.entry(bound_node(key, model)).or_insert(task);
+        }
+    }
+    m1.callbacks
+        .iter()
+        .filter_map(|c| {
+            by_node
+                .get(c.node.as_str())
+                .map(|t| (c.callback.clone(), (*t).to_string()))
+        })
+        .collect()
 }
 
 /// What the head-of-pass calls add to the boot level's hold
@@ -189,20 +250,33 @@ fn unstated_wait() -> Gap {
 
 /// Add the hook's calls after each callback to that callback's C: each
 /// callback `core.reaction_hook` names runs the hook once per supervised
-/// route it can judge late, inside its own hold. With the hook's cost
-/// unstated, the callback's C is unstated too, and its gap names the hook.
+/// route it can judge late, and once if its sched context faults on a missed
+/// deadline, inside its own hold. With the hook's cost unstated, the
+/// callback's C is unstated too, and its gap names the hook.
 pub(super) fn apply_after_callbacks(core: &mut Core) {
     let hook = core.reaction_hook.clone();
     for t in &mut core.tasks {
-        let Some(&n) = hook.after.get(&t.name).filter(|n| **n > 0) else {
+        let routes = hook.after.get(&t.name).copied().unwrap_or(0);
+        let fault = hook.on_fault.get(&t.name);
+        let n = u64::from(routes) + u64::from(fault.is_some());
+        if n == 0 {
             continue;
-        };
-        let n = u64::from(n);
+        }
+        let mut why = Vec::new();
+        if routes > 0 {
+            why.push("once for each supervised route it publishes past its deadline".to_string());
+        }
+        if let Some(task) = fault {
+            why.push(format!(
+                "once when it misses the deadline of sched task `{task}`, whose action is \
+                 `fault`, with no fault handler known to be set"
+            ));
+        }
         let shown = format!(
-            "the reaction hook, which `{}` can call {n} time{} after it runs (once for each \
-             supervised route it publishes past its deadline)",
+            "the reaction hook, which `{}` can call {n} time{} after it runs ({})",
             t.name,
-            if n == 1 { "" } else { "s" }
+            if n == 1 { "" } else { "s" },
+            why.join("; ")
         );
         let Some(c) = hook.c_us else {
             let mut g = unstated(&shown);
@@ -296,6 +370,35 @@ mod tests {
         // A hazard whose reaction states no safe state starts nothing.
         assert_eq!(hook_of("").at_check, 0);
         assert!(hook_of("").is_quiet());
+    }
+
+    /// The handler's callbacks, under a sched task whose deadline action is
+    /// `policy`.
+    fn on_fault_of(policy: &str) -> BTreeMap<String, String> {
+        let m = parse(&model_yaml(
+            AGE_100,
+            "",
+            &two_hazards(),
+            &format!("      deadline_policy: {policy}\n"),
+        ));
+        let m1 = crate::callback_record::s1(&m, None);
+        reaction_hook(&m, None, &m1).on_fault
+    }
+
+    // GitHub #6820 R6 fix.
+    #[test]
+    fn a_fault_sched_task_counts_one_call_after_each_of_its_callbacks() {
+        let fault = on_fault_of("fault");
+        assert!(!fault.is_empty());
+        assert!(
+            fault
+                .iter()
+                .all(|(cb, task)| cb.starts_with("/handler/") && task == "rt"),
+            "{fault:?}"
+        );
+        for policy in ["warn", "skip", "ignore"] {
+            assert!(on_fault_of(policy).is_empty(), "{policy}");
+        }
     }
 
     #[test]
