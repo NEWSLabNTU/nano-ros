@@ -689,6 +689,8 @@ fn every_enum_in_a_level_has_a_stable_wire_name() {
         (wire(LevelOrder::Edf), json!("edf")),
         (wire(LockProtocol::Inheritance), json!("inheritance")),
         (wire(LockProtocol::Ceiling), json!("ceiling")),
+        (wire(LockProtocol::SameLevel), json!("same_level")),
+        (wire(LockProtocol::MrsP), json!("mrsp")),
         // GitHub #6456: a stated RMW lock's holder, carried on the RIR.
         (wire(CallbackClass::Callbacks), json!("callbacks")),
         (
