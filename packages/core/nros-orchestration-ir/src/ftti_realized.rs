@@ -309,7 +309,7 @@ fn node_of<'r>(records: &'r [CallbackRecord], endpoint: &'r str) -> &'r str {
 }
 
 fn ms_to_us(ms: f64) -> u64 {
-    (ms * 1_000.0).ceil() as u64
+    crate::callback_record::ceil_up(ms * 1_000.0)
 }
 
 fn detection(d: &Detector, inp: &Inputs<'_>) -> Detection {

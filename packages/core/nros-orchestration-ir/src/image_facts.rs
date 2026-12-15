@@ -257,6 +257,18 @@ impl ImageFactsFile {
                             origin.display()
                         ));
                     }
+                    // Re-validated as `system.toml`'s selection is: a file is
+                    // no less able to state a bad margin. A zero clock rate
+                    // only withholds `exec_ms`, and a host profile states one
+                    // by convention.
+                    let errors: Vec<_> = p
+                        .validate()
+                        .into_iter()
+                        .filter(|e| *e != crate::wcet::WcetError::ClockRateZero)
+                        .collect();
+                    if let Some(e) = errors.first() {
+                        return Err(format!("{}: `{at}.wcet`: {e}", origin.display()));
+                    }
                     Some(p)
                 }
             };
@@ -668,7 +680,7 @@ mod tests {
                 wcet: Some(
                     toml::from_str(
                         "cpu = \"host\"\nprofile = \"host-x86_64-dev\"\n\
-                         measured_at_commit = \"c\"\ncounter_valid = false\nsource = \"s\"\n",
+                         measured_at_commit = \"c\"\ncounter_valid = true\nsource = \"s\"\n",
                     )
                     .unwrap(),
                 ),
@@ -734,6 +746,20 @@ mod tests {
             err.contains("`system.wcet.boundaries.\"/n/p\".blocking_us`"),
             "a cost term this reader does not know is refused, never dropped: {err}"
         );
+        // A margin that would make a bound 0 is refused here too, not only
+        // where `system.toml` selects the profile.
+        for m in ["nan", "inf", "-1.0"] {
+            std::fs::write(
+                dir.join(IMAGE_FACTS_FILE),
+                format!(
+                    "[system.wcet]\ncpu = \"c\"\nprofile = \"p\"\nmeasured_at_commit = \"c\"\n\
+                     counter_valid = true\nsource = \"s\"\nmargin_percent = {m}\n"
+                ),
+            )
+            .unwrap();
+            let err = read_in(&dir, None).unwrap_err();
+            assert!(err.contains("margin_percent"), "{m}: {err}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

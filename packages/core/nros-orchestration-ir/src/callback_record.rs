@@ -337,11 +337,26 @@ fn in_us(ms: f64) -> (f64, Option<f64>) {
     )
 }
 
+/// An upper bound as a whole number, rounded up and never shrunk: NaN (which
+/// an `as` cast would make 0, an under-bound) is the largest bound, and a
+/// negative value is 0. GitHub #6763: every f64 upper bound on a timing path
+/// goes through this.
+pub(crate) fn ceil_up(x: f64) -> u64 {
+    if x.is_nan() {
+        u64::MAX
+    } else {
+        x.ceil().max(0.0) as u64
+    }
+}
+
 /// An upper bound in whole µs (an execution time, a release jitter): rounded
 /// up, so the bound never shrinks. A positive bound under 1 µs is 1, never 0.
 pub(crate) fn us_up(ms: f64) -> u64 {
     let (x, whole) = in_us(ms);
-    whole.unwrap_or_else(|| x.ceil()).max(0.0) as u64
+    match whole {
+        Some(w) => w.max(0.0) as u64,
+        None => ceil_up(x),
+    }
 }
 
 /// A lower bound in whole µs (a period, a minimum inter-arrival time, a
@@ -1355,6 +1370,10 @@ mod tests {
             let whole = (ms * 1000.0_f64).round() as u64;
             assert_eq!((us_up(ms), us_down(ms)), (whole, whole), "{ms} ms");
         }
+        // A NaN or infinite upper bound is the largest one, never 0.
+        assert_eq!(us_up(f64::NAN), u64::MAX);
+        assert_eq!(us_up(f64::INFINITY), u64::MAX);
+        assert_eq!(ceil_up(f64::NAN), u64::MAX);
         // Nothing negative reaches the analysis.
         assert_eq!((us_up(-0.5), us_down(-0.5)), (0, 0));
         // Q and P keep the nearest µs: a stated approximation.
