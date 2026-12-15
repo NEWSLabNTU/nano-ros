@@ -13,6 +13,7 @@ owner = "threadx"
 # A board's `[knobs.memory] heap_bytes` states it too (the ladder's rung).
 [[knob]]
 key = "threadx.byte_pool_bytes"
+unit = "bytes"
 scope = "board"
 class = "carrier"
 carries = "memory.heap_bytes"

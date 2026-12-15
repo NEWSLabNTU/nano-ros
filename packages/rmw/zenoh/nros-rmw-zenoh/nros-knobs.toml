@@ -45,6 +45,7 @@ fix is pending.
 
 [[knob]]
 key = "zenoh.batch_multicast_bytes"
+unit = "bytes"
 scope = "board"
 class = "public"
 retired = [
@@ -56,6 +57,7 @@ ladder = true
 
 [[knob]]
 key = "zenoh.batch_unicast_bytes"
+unit = "bytes"
 scope = "board"
 class = "public"
 retired = [
@@ -89,6 +91,7 @@ ladder_type = "bool"
 
 [[knob]]
 key = "zenoh.connect_timeout_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 retired = [
@@ -109,6 +112,7 @@ by nros-zpico-build when it builds the C shim.
 
 [[knob]]
 key = "zenoh.frag_max_bytes"
+unit = "bytes"
 scope = "board"
 class = "public"
 retired = [
@@ -132,6 +136,7 @@ Maps to ZPICO_FRAG_MAX_SIZE.
 
 [[knob]]
 key = "zenoh.get_poll_interval_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 retired = [
@@ -153,6 +158,7 @@ Maps to ZPICO_GET_POLL_INTERVAL_MS.
 
 [[knob]]
 key = "zenoh.get_reply_buffer_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -176,6 +182,7 @@ Maps to ZPICO_GET_REPLY_BUF_SIZE.
 
 [[knob]]
 key = "zenoh.graph_cache_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -271,6 +278,7 @@ compiles an IP link keeps the old default.
 
 [[knob]]
 key = "zenoh.graph_max_entities"
+unit = "count"
 scope = "image"
 class = "public"
 retired = [
@@ -311,6 +319,7 @@ answer.
 
 [[knob]]
 key = "zenoh.keyexpr_string_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -340,6 +349,7 @@ peer with a short lease of its own.
 
 [[knob]]
 key = "zenoh.lease_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -571,6 +581,7 @@ Maps to Z_FEATURE_LINK_WS.
 
 [[knob]]
 key = "zenoh.max_large_subscribers"
+unit = "count"
 scope = "image"
 class = "carrier"
 carries = "ENTITY_MAX_LARGE_SUBSCRIBERS"
@@ -584,6 +595,7 @@ demand, entity.max_large_subscribers, as is. State
 
 [[knob]]
 key = "zenoh.max_liveliness"
+unit = "count"
 scope = "image"
 class = "carrier"
 carries = "ENTITY_MAX_LIVELINESS"
@@ -599,6 +611,7 @@ State `[image.<id>.knobs.entity] max_liveliness` instead.
 
 [[knob]]
 key = "zenoh.max_pending_gets"
+unit = "count"
 scope = "image"
 class = "carrier"
 carries = "ENTITY_MAX_PENDING_GETS"
@@ -611,6 +624,7 @@ as is. State `[image.<id>.knobs.entity] max_pending_gets` instead.
 
 [[knob]]
 key = "zenoh.max_publishers"
+unit = "count"
 scope = "image"
 class = "carrier"
 carries = "ENTITY_MAX_PUBLISHERS"
@@ -626,6 +640,7 @@ State `[image.<id>.knobs.entity] max_publishers` instead.
 
 [[knob]]
 key = "zenoh.max_queryables"
+unit = "count"
 scope = "image"
 class = "carrier"
 carries = "ENTITY_MAX_QUERYABLES"
@@ -641,12 +656,14 @@ State `[image.<id>.knobs.entity] max_queryables` instead.
 
 [[knob]]
 key = "zenoh.max_sessions"
+unit = "count"
 scope = "image"
 class = "public"
 retired = [{ spelling = "env:ZPICO_MAX_SESSIONS" }]
 
 [[knob]]
 key = "zenoh.max_subscribers"
+unit = "count"
 scope = "image"
 class = "carrier"
 carries = "ENTITY_MAX_SUBSCRIBERS"
@@ -662,6 +679,7 @@ State `[image.<id>.knobs.entity] max_subscribers` instead.
 
 [[knob]]
 key = "zenoh.max_tl_publishers"
+unit = "count"
 scope = "image"
 class = "public"
 retired = [{ spelling = "env:ZPICO_MAX_TL_PUBLISHERS" }]
@@ -765,6 +783,7 @@ Maps to Z_FEATURE_PUBLICATION.
 
 [[knob]]
 key = "zenoh.publisher_tx_buffer_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -883,6 +902,7 @@ modes with real cost.
 
 [[knob]]
 key = "zenoh.rx_task_budget_frames"
+unit = "count"
 scope = "image"
 class = "public"
 retired = [
@@ -916,6 +936,7 @@ sched_task's slack. Maps to Z_RX_TASK_BUDGET_FRAMES.
 
 [[knob]]
 key = "zenoh.rx_task_budget_rest_us"
+unit = "us"
 scope = "image"
 class = "public"
 retired = [
@@ -1041,6 +1062,7 @@ k_cycle_get_32 per call; off by default.
 
 [[knob]]
 key = "zenoh.serial_rx_ring_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -1114,6 +1136,7 @@ it needs both TCMs, room in them, and CODE_DATA_RELOCATION.
 
 [[knob]]
 key = "zenoh.serial_tx_ring_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -1187,6 +1210,7 @@ Maps to _Z_ZEPHYR_SERIAL_UART_ASYNC.
 
 [[knob]]
 key = "zenoh.serial_uart_async_rx_timeout_us"
+unit = "us"
 scope = "board"
 class = "public"
 only_on = "zephyr"
@@ -1210,6 +1234,7 @@ _Z_ZEPHYR_SERIAL_ASYNC_RX_TIMEOUT_US.
 
 [[knob]]
 key = "zenoh.service_buffer_bytes"
+unit = "bytes"
 scope = "image"
 class = "carrier"
 carries = "SERVICE_INBOX_BYTES"
@@ -1234,6 +1259,7 @@ NROS_SERVICE_INBOX_BYTES. Set that symbol for the inbox slot size.
 
 [[knob]]
 key = "zenoh.socket_timeout_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -1258,6 +1284,7 @@ read-task wakeups.
 
 [[knob]]
 key = "zenoh.subscriber_large_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -1288,6 +1315,7 @@ The crate default then applies and costs nothing.
 
 [[knob]]
 key = "zenoh.subscriber_large_threshold_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -1298,6 +1326,7 @@ retired = [
 
 [[knob]]
 key = "zenoh.subscriber_ring_depth"
+unit = "count"
 scope = "image"
 class = "public"
 retired = [
@@ -1340,12 +1369,14 @@ Maps to Z_FEATURE_SUBSCRIPTION.
 
 [[knob]]
 key = "zenoh.tl_retain_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [{ spelling = "env:ZPICO_TL_RETAIN_BYTES" }]
 
 [[knob]]
 key = "zenoh.tl_retain_depth"
+unit = "count"
 scope = "image"
 class = "public"
 retired = [{ spelling = "env:ZPICO_TL_RETAIN_DEPTH" }]
@@ -1385,6 +1416,7 @@ kconfig_platform_default_drift test asserts the mirror.
 
 [[knob]]
 key = "zenoh.tx_batch_flush_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 retired = [

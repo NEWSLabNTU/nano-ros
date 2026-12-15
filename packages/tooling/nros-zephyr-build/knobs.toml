@@ -40,6 +40,11 @@
 #   scope    image | board | platform: what the value describes.
 #   class    public | carrier | internal | retired. A carrier also names what
 #            it carries (`carries`).
+#   unit     ms | us | s | bytes | count: the unit an integer value is in, so
+#            a reader checks it rather than assumes it. A name ending in
+#            `_ms`, `_us`, `_s` or `_bytes` states that unit, and a time unit
+#            is always spelled in the name. A row that is not a quantity (a
+#            port, a priority, a factor) states none.
 # and the generator DERIVES three, which a row never states (it refuses one
 # that does): the default (from the Kconfig definition, else the ladder's
 # builtin), the values (the Kconfig type, range and names) and the surface (a
@@ -101,6 +106,7 @@ violation = "contract violations"
 
 [[knob]]
 key = "action.inbox_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 type = "int"
@@ -123,6 +129,7 @@ the service family's resolved size. Maps to NROS_ACTION_INBOX_BYTES.
 
 [[knob]]
 key = "action.inbox_depth"
+unit = "count"
 scope = "image"
 class = "public"
 type = "int"
@@ -282,6 +289,7 @@ cargo feature: every node serving parameters then declares
 
 [[knob]]
 key = "clock.board_resync_interval_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 type = "int"
@@ -307,6 +315,7 @@ paced on the server's clock to keep the rate it asks a server at real.
 
 [[knob]]
 key = "clock.board_resync_stack_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 type = "int"
@@ -345,6 +354,7 @@ there.
 
 [[knob]]
 key = "clock.fallback_settle_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 type = "int"
@@ -370,6 +380,7 @@ its first wall-clock read (POSIX, FreeRTOS), that read waits instead of boot.
 
 [[knob]]
 key = "clock.hlc_interval_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 type = "int"
@@ -388,6 +399,7 @@ one low-latency sample.
 
 [[knob]]
 key = "clock.sntp_attempts"
+unit = "count"
 scope = "image"
 class = "public"
 type = "int"
@@ -403,6 +415,7 @@ sntp.timeout_ms, before the source counts as not answering.
 
 [[knob]]
 key = "clock.sntp_resync_interval_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 type = "int"
@@ -428,6 +441,7 @@ less often.
 
 [[knob]]
 key = "clock.sntp_resync_stack_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 type = "int"
@@ -551,6 +565,7 @@ mid-line, but that was not observed, so it is off there.
 
 [[knob]]
 key = "console.whole_lines_buffer_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -571,6 +586,7 @@ pieces, each still whole.
 
 [[knob]]
 key = "declared.max_array_len"
+unit = "count"
 scope = "image"
 class = "carrier"
 carries = "the parameter array bound the image's contract declares"
@@ -593,6 +609,7 @@ derived from the declaration.
 
 [[knob]]
 key = "declared.max_string_array_len"
+unit = "count"
 scope = "image"
 class = "carrier"
 carries = "the parameter string-array bound the image's contract declares"
@@ -615,6 +632,7 @@ derived from the declaration.
 
 [[knob]]
 key = "entity.app_queryables"
+unit = "count"
 scope = "image"
 class = "carrier"
 carries = "the queryables the application's components declare"
@@ -638,6 +656,7 @@ setting: the depths are the contract's.
 
 [[knob]]
 key = "entity.max_large_subscribers"
+unit = "count"
 scope = "image"
 class = "public"
 retired = [
@@ -678,6 +697,7 @@ NROS_SUBSCRIBER_BUFFER_BYTES for the rest of that caveat.
 
 [[knob]]
 key = "entity.max_liveliness"
+unit = "count"
 scope = "image"
 class = "public"
 retired = [
@@ -715,6 +735,7 @@ state it.
 
 [[knob]]
 key = "entity.max_pending_gets"
+unit = "count"
 scope = "image"
 class = "public"
 retired = [
@@ -737,6 +758,7 @@ derived from it.
 
 [[knob]]
 key = "entity.max_publishers"
+unit = "count"
 scope = "image"
 class = "public"
 retired = [
@@ -777,6 +799,7 @@ this knob.
 
 [[knob]]
 key = "entity.max_queryables"
+unit = "count"
 scope = "image"
 class = "public"
 retired = [
@@ -823,6 +846,7 @@ Two nodes already need 12, which is over the historical default of 8.
 
 [[knob]]
 key = "entity.max_subscribers"
+unit = "count"
 scope = "image"
 class = "public"
 retired = [
@@ -859,6 +883,7 @@ carrying either must state this knob.
 
 [[knob]]
 key = "executor.action_clients"
+unit = "count"
 scope = "image"
 class = "public"
 ladder = true
@@ -894,6 +919,7 @@ read the advisory, then set this.
 
 [[knob]]
 key = "executor.arena_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -935,6 +961,7 @@ registration that does not fit, not at link.
 
 [[knob]]
 key = "executor.backing_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -1015,6 +1042,7 @@ reaches the assembler verbatim, so it must be [A-Za-z0-9._$]+.
 
 [[knob]]
 key = "executor.extra_sessions"
+unit = "count"
 scope = "image"
 class = "public"
 type = "int"
@@ -1038,6 +1066,7 @@ backend that allows it); a full table is NodeError::NodeTableFull.
 
 [[knob]]
 key = "executor.max_age_monitors"
+unit = "count"
 scope = "image"
 class = "public"
 type = "int"
@@ -1056,6 +1085,7 @@ terms, and a longer table is refused naming this knob.
 
 [[knob]]
 key = "executor.max_cbs"
+unit = "count"
 scope = "image"
 class = "public"
 ladder = true
@@ -1099,6 +1129,7 @@ been built, and honouring it would have grown a native_sim listener's
 
 [[knob]]
 key = "executor.max_levels"
+unit = "count"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -1121,6 +1152,7 @@ the cap. The Zephyr runner spawns one worker thread per level, so this also boun
 
 [[knob]]
 key = "executor.max_monitors"
+unit = "count"
 scope = "image"
 class = "public"
 type = "int"
@@ -1146,6 +1178,7 @@ NROS_CPP_RET_FULL; a Rust entry fails to compile), never truncated.
 
 [[knob]]
 key = "executor.max_nodes"
+unit = "count"
 scope = "image"
 class = "public"
 ladder = true
@@ -1160,6 +1193,7 @@ Nodes attachable to one executor (nros-node build.rs MAX_NODES).
 
 [[knob]]
 key = "executor.max_sc"
+unit = "count"
 scope = "image"
 class = "public"
 ladder = true
@@ -1185,6 +1219,7 @@ create_sched_context, which names this knob.
 
 [[knob]]
 key = "executor.max_shutdown_cbs"
+unit = "count"
 scope = "image"
 class = "public"
 ladder = true
@@ -1209,6 +1244,7 @@ dropped.
 
 [[knob]]
 key = "executor.max_violations"
+unit = "count"
 scope = "image"
 class = "public"
 type = "int"
@@ -1233,6 +1269,7 @@ the record. Raise it only when a burst must be kept whole.
 
 [[knob]]
 key = "executor.param_service_buffer_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -1263,6 +1300,7 @@ once per service.
 
 [[knob]]
 key = "executor.runtime_remaps"
+unit = "count"
 scope = "image"
 class = "public"
 type = "int"
@@ -1287,6 +1325,7 @@ NROS_CPP_RET_FULL); state a count here to restore runtime slots.
 
 [[knob]]
 key = "executor.subscription_buffer_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -1426,6 +1465,7 @@ allocation -- and then make sure something checks the return.
 
 [[knob]]
 key = "init.delay_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -1454,6 +1494,7 @@ state the locator.
 
 [[knob]]
 key = "log.buffer_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -1481,6 +1522,7 @@ deprecated buffer-size-<N> cargo features.
 
 [[knob]]
 key = "log.dynamic_loggers"
+unit = "count"
 scope = "image"
 class = "public"
 ladder = true
@@ -1509,6 +1551,7 @@ this Kconfig value outranks it, and the environment outranks both.
 
 [[knob]]
 key = "log.early_records"
+unit = "count"
 scope = "image"
 class = "public"
 ladder = true
@@ -1555,6 +1598,7 @@ beneath it. Replaces the retired max-level-* cargo features.
 
 [[knob]]
 key = "log.rosout_records"
+unit = "count"
 scope = "image"
 class = "public"
 ladder = true
@@ -1574,6 +1618,7 @@ cargo features.
 
 [[knob]]
 key = "memory.app_stack_bytes"
+unit = "bytes"
 scope = "board"
 class = "public"
 retired = [
@@ -1599,6 +1644,7 @@ build walks one.
 
 [[knob]]
 key = "memory.heap_bytes"
+unit = "bytes"
 scope = "board"
 class = "public"
 retired = [
@@ -1779,6 +1825,7 @@ them, and it names the value to state.
 
 [[knob]]
 key = "monitor.arm_grace_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 type = "int"
@@ -1828,6 +1875,7 @@ never calls is still monitored.
 
 [[knob]]
 key = "net.buffer_bytes"
+unit = "bytes"
 scope = "board"
 class = "public"
 retired = [
@@ -1839,6 +1887,7 @@ ladder = true
 
 [[knob]]
 key = "net.connect_timeout_ms"
+unit = "ms"
 scope = "board"
 class = "public"
 retired = [
@@ -1849,6 +1898,7 @@ ladder = true
 
 [[knob]]
 key = "net.max_sockets"
+unit = "count"
 scope = "board"
 class = "public"
 retired = [
@@ -1859,6 +1909,7 @@ ladder = true
 
 [[knob]]
 key = "net.max_udp_sockets"
+unit = "count"
 scope = "board"
 class = "public"
 retired = [
@@ -1869,6 +1920,7 @@ ladder = true
 
 [[knob]]
 key = "net.socket_timeout_ms"
+unit = "ms"
 scope = "board"
 class = "public"
 retired = [
@@ -1879,6 +1931,7 @@ ladder = true
 
 [[knob]]
 key = "params.events_depth"
+unit = "count"
 scope = "image"
 class = "public"
 retired = [
@@ -1905,6 +1958,7 @@ matches.
 
 [[knob]]
 key = "params.max_array_len"
+unit = "count"
 scope = "image"
 class = "public"
 retired = [
@@ -1931,6 +1985,7 @@ declaration the crate default of 32 stands.
 
 [[knob]]
 key = "params.max_byte_array_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -1956,6 +2011,7 @@ the crate default of 256 stands.
 
 [[knob]]
 key = "params.max_constraints_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -1990,6 +2046,7 @@ naming this knob.
 
 [[knob]]
 key = "params.max_description_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -2019,6 +2076,7 @@ character boundary and logged once per parameter, naming this knob.
 
 [[knob]]
 key = "params.max_name_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -2043,6 +2101,7 @@ the crate default of 64 stands.
 
 [[knob]]
 key = "params.max_parameters"
+unit = "count"
 scope = "image"
 class = "public"
 retired = [
@@ -2072,6 +2131,7 @@ crate default of 32. Stating a number here WINS.
 
 [[knob]]
 key = "params.max_string_array_len"
+unit = "count"
 scope = "image"
 class = "public"
 retired = [
@@ -2101,6 +2161,7 @@ the crate default of 32 stands.
 
 [[knob]]
 key = "params.max_string_value_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -2132,6 +2193,7 @@ declaration the crate default of 256 stands.
 
 [[knob]]
 key = "params.service_inbox_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -2175,6 +2237,7 @@ Maps to NROS_PARAMS_SERVICE_INBOX_BYTES.
 
 [[knob]]
 key = "params.service_inbox_depth"
+unit = "count"
 scope = "image"
 class = "public"
 retired = [
@@ -2227,6 +2290,7 @@ build and is refused at run time, with the size it asked for.
 
 [[knob]]
 key = "pubsub.qos_depth"
+unit = "count"
 scope = "image"
 class = "public"
 type = "int"
@@ -2324,24 +2388,28 @@ one published after discovery matched it. Off by default.
 
 [[knob]]
 key = "rmw.max_backends"
+unit = "count"
 scope = "image"
 class = "public"
 ladder = true
 
 [[knob]]
 key = "rmw.max_nodes"
+unit = "count"
 scope = "image"
 class = "public"
 ladder = true
 
 [[knob]]
 key = "rmw.message_info_slots"
+unit = "count"
 scope = "image"
 class = "public"
 ladder = true
 
 [[knob]]
 key = "rmw.subscriber_slots"
+unit = "count"
 scope = "image"
 class = "public"
 type = "int"
@@ -2374,12 +2442,14 @@ carrying either must state this knob.
 
 [[knob]]
 key = "rmw.subscriber_slot_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 ladder = true
 
 [[knob]]
 key = "runtime.component_slot_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 ladder = true
@@ -2399,24 +2469,28 @@ instead = "it sized nothing (no code read the value) -- remove it"
 
 [[knob]]
 key = "runtime.max_cell_entities"
+unit = "count"
 scope = "image"
 class = "public"
 ladder = true
 
 [[knob]]
 key = "runtime.max_class_instances"
+unit = "count"
 scope = "image"
 class = "public"
 ladder = true
 
 [[knob]]
 key = "runtime.max_components"
+unit = "count"
 scope = "image"
 class = "public"
 ladder = true
 
 [[knob]]
 key = "service.inbox_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 type = "int"
@@ -2451,6 +2525,7 @@ exactly.
 
 [[knob]]
 key = "service.inbox_depth"
+unit = "count"
 scope = "image"
 class = "public"
 type = "int"
@@ -2469,6 +2544,7 @@ NROS_SERVICE_INBOX_DEPTH.
 
 [[knob]]
 key = "service.timeout_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 retired = [
@@ -2492,6 +2568,7 @@ host address, where an emulated board reaches a host-side time source.
 
 [[knob]]
 key = "sntp.timeout_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 type = "int"
@@ -2507,6 +2584,7 @@ many queries boot sends.
 
 [[knob]]
 key = "subscriber.buffer_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [

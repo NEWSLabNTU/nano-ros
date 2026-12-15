@@ -623,7 +623,7 @@ def self_test() -> int:
         if got != want:
             bad += 1
             print(f"  self-test: {'missed' if want else 'false hit on'} (toml prose, {lang}): {text!r}")
-    tt = retired_toml_names('owner = "core"\n[owners]\nmemory = "y"\n[[knob]]\nkey = "memory.heap_bytes"\n'
+    tt = retired_toml_names('owner = "core"\n[owners]\nmemory = "y"\n[[knob]]\nkey = "memory.heap_bytes"\nunit = "bytes"\n'
                             'scope = "board"\nclass = "internal"\n'
                             'retired = [{ spelling = "toml:zephyr.heap_size" }]\n')
     if tt != {"zephyr.heap_size": "memory.heap_bytes"}:

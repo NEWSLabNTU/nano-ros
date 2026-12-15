@@ -14,6 +14,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -43,6 +44,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -72,6 +74,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -105,6 +108,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -138,6 +142,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -167,6 +172,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -196,6 +202,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -225,6 +232,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -257,6 +265,7 @@
         0,
         86400000
       ],
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -289,6 +298,7 @@
         1024,
         1048576
       ],
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -318,6 +328,7 @@
       "board_key": null,
       "type": "enum",
       "range": null,
+      "unit": null,
       "choices": [
         "unstamped",
         "halt"
@@ -353,6 +364,7 @@
         0,
         600000
       ],
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -385,6 +397,7 @@
         10,
         3600000
       ],
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -419,6 +432,7 @@
         1,
         100
       ],
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -451,6 +465,7 @@
         0,
         86400000
       ],
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -483,6 +498,7 @@
         1024,
         1048576
       ],
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -512,6 +528,7 @@
       "board_key": null,
       "type": "enum_list",
       "range": null,
+      "unit": null,
       "choices": [
         "platform",
         "sntp",
@@ -549,6 +566,7 @@
       "board_key": null,
       "type": "enum",
       "range": null,
+      "unit": null,
       "choices": [
         "never",
         "monotonic"
@@ -581,6 +599,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -617,6 +636,7 @@
         16,
         1024
       ],
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -648,6 +668,7 @@
       "board_key": null,
       "type": "string",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -682,6 +703,7 @@
         0,
         232
       ],
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -713,6 +735,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "build"
@@ -736,6 +759,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -759,6 +783,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -782,6 +807,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -805,6 +831,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -828,6 +855,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -851,6 +879,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -874,6 +903,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "build"
@@ -897,6 +927,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -920,6 +951,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "build"
@@ -943,6 +975,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -966,6 +999,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "build"
@@ -989,6 +1023,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1022,6 +1057,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1055,6 +1091,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1088,6 +1125,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1121,6 +1159,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1154,6 +1193,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1187,6 +1227,7 @@
       "board_key": "executor.action_clients",
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1216,6 +1257,7 @@
       "board_key": "executor.arena_bytes",
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1250,6 +1292,7 @@
       "board_key": "executor.backing_bytes",
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1284,6 +1327,7 @@
       "board_key": "executor.backing_section",
       "type": null,
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "ladder"
@@ -1307,6 +1351,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1336,6 +1381,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1365,6 +1411,7 @@
       "board_key": "executor.max_cbs",
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1397,6 +1444,7 @@
         1,
         32
       ],
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1426,6 +1474,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1455,6 +1504,7 @@
       "board_key": "executor.max_nodes",
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1484,6 +1534,7 @@
       "board_key": "executor.max_sc",
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1513,6 +1564,7 @@
       "board_key": "executor.max_shutdown_cbs",
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1545,6 +1597,7 @@
         1,
         256
       ],
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1574,6 +1627,7 @@
       "board_key": "executor.param_service_buffer_bytes",
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1608,6 +1662,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1637,6 +1692,7 @@
       "board_key": "executor.subscription_buffer_bytes",
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1671,6 +1727,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1700,6 +1757,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1729,6 +1787,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "build"
@@ -1752,6 +1811,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "build"
@@ -1777,6 +1837,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1810,6 +1871,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1839,6 +1901,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "build"
@@ -1865,6 +1928,7 @@
         128,
         4096
       ],
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1902,6 +1966,7 @@
         0,
         1024
       ],
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1934,6 +1999,7 @@
         0,
         256
       ],
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1966,6 +2032,7 @@
         0,
         6
       ],
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -1998,6 +2065,7 @@
         1,
         1024
       ],
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2027,6 +2095,7 @@
       "board_key": "memory.app_stack_bytes",
       "type": null,
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -2056,6 +2125,7 @@
       "board_key": "memory.heap_bytes",
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2116,6 +2186,7 @@
         0,
         3600000
       ],
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2145,6 +2216,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2174,6 +2246,7 @@
       "board_key": "net.buffer_bytes",
       "type": null,
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -2201,6 +2274,7 @@
       "board_key": "net.connect_timeout_ms",
       "type": null,
       "range": null,
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -2227,6 +2301,7 @@
       "board_key": "net.max_sockets",
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -2253,6 +2328,7 @@
       "board_key": "net.max_udp_sockets",
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -2279,6 +2355,7 @@
       "board_key": "net.socket_timeout_ms",
       "type": null,
       "range": null,
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -2308,6 +2385,7 @@
         1,
         1000
       ],
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2342,6 +2420,7 @@
       "board_key": "params.max_array_len",
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2375,6 +2454,7 @@
       "board_key": "params.max_byte_array_bytes",
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2412,6 +2492,7 @@
         0,
         256
       ],
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2449,6 +2530,7 @@
         0,
         256
       ],
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2483,6 +2565,7 @@
       "board_key": "params.max_name_bytes",
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2517,6 +2600,7 @@
       "board_key": "params.max_parameters",
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2550,6 +2634,7 @@
       "board_key": "params.max_string_array_len",
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2583,6 +2668,7 @@
       "board_key": "params.max_string_value_bytes",
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2617,6 +2703,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2651,6 +2738,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2685,6 +2773,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2717,6 +2806,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2749,6 +2839,7 @@
         -1,
         1
       ],
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2778,6 +2869,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2807,6 +2899,7 @@
       "board_key": "rmw.max_backends",
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -2830,6 +2923,7 @@
       "board_key": "rmw.max_nodes",
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -2853,6 +2947,7 @@
       "board_key": "rmw.message_info_slots",
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -2876,6 +2971,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -2905,6 +3001,7 @@
       "board_key": "rmw.subscriber_slot_bytes",
       "type": null,
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -2928,6 +3025,7 @@
       "board_key": "runtime.component_slot_bytes",
       "type": null,
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -2951,6 +3049,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "build"
@@ -2977,6 +3076,7 @@
       "board_key": "runtime.max_cell_entities",
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -3000,6 +3100,7 @@
       "board_key": "runtime.max_class_instances",
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -3023,6 +3124,7 @@
       "board_key": "runtime.max_components",
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -3046,6 +3148,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3075,6 +3178,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3104,6 +3208,7 @@
       "board_key": "service.timeout_ms",
       "type": null,
       "range": null,
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -3129,6 +3234,7 @@
       "board_key": null,
       "type": "string",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3161,6 +3267,7 @@
         100,
         60000
       ],
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3190,6 +3297,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3224,6 +3332,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "build"
@@ -3250,6 +3359,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3279,6 +3389,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3311,6 +3422,7 @@
         0,
         65534
       ],
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3340,6 +3452,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3369,6 +3482,7 @@
       "board_key": null,
       "type": "string",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3398,6 +3512,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3427,6 +3542,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3461,6 +3577,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "build"
@@ -3487,6 +3604,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -3513,6 +3631,7 @@
         128,
         65535
       ],
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3545,6 +3664,7 @@
         1000,
         600000
       ],
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3577,6 +3697,7 @@
         0,
         3600000
       ],
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3609,6 +3730,7 @@
         1,
         60000
       ],
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3638,6 +3760,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3667,6 +3790,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3696,6 +3820,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3725,6 +3850,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3759,6 +3885,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3796,6 +3923,7 @@
         2,
         16
       ],
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3825,6 +3953,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3862,6 +3991,7 @@
         1,
         1024
       ],
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3891,6 +4021,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3920,6 +4051,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -3949,6 +4081,7 @@
       "board_key": "zenoh.batch_multicast_bytes",
       "type": null,
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -3976,6 +4109,7 @@
       "board_key": "zenoh.batch_unicast_bytes",
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4011,6 +4145,7 @@
       "board_key": "zenoh.connect_forever",
       "type": null,
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "ladder"
@@ -4036,6 +4171,7 @@
       "board_key": "zenoh.connect_timeout_ms",
       "type": null,
       "range": null,
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -4061,6 +4197,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "build"
@@ -4086,6 +4223,7 @@
       "board_key": "zenoh.frag_max_bytes",
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4121,6 +4259,7 @@
       "board_key": "zenoh.get_poll_interval_ms",
       "type": "int",
       "range": null,
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4154,6 +4293,7 @@
       "board_key": "zenoh.get_reply_buffer_bytes",
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4189,6 +4329,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4224,6 +4365,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4259,6 +4401,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4293,6 +4436,7 @@
       "board_key": "zenoh.keyexpr_string_bytes",
       "type": null,
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "ladder"
@@ -4319,6 +4463,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4348,6 +4493,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4377,6 +4523,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "build"
@@ -4402,6 +4549,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4431,6 +4579,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4460,6 +4609,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4491,6 +4641,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4520,6 +4671,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4549,6 +4701,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4578,6 +4731,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4607,6 +4761,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -4632,6 +4787,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -4657,6 +4813,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -4682,6 +4839,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -4707,6 +4865,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -4732,6 +4891,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -4757,6 +4917,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -4782,6 +4943,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -4807,6 +4969,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "build"
@@ -4832,6 +4995,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4861,6 +5025,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "build"
@@ -4886,6 +5051,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4915,6 +5081,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "build"
@@ -4942,6 +5109,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -4971,6 +5139,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5000,6 +5169,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5029,6 +5199,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5063,6 +5234,7 @@
         -1,
         65535
       ],
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5097,6 +5269,7 @@
         -1,
         1000000
       ],
+      "unit": "us",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5128,6 +5301,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5160,6 +5334,7 @@
         0,
         3
       ],
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5189,6 +5364,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5218,6 +5394,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5250,6 +5427,7 @@
         64,
         16384
       ],
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5279,6 +5457,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5311,6 +5490,7 @@
         32,
         16384
       ],
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5340,6 +5520,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5372,6 +5553,7 @@
         1,
         100000
       ],
+      "unit": "us",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5401,6 +5583,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5436,6 +5619,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5465,6 +5649,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5500,6 +5685,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "build"
@@ -5527,6 +5713,7 @@
       "board_key": "zenoh.subscriber_ring_depth",
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5560,6 +5747,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5589,6 +5777,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "build"
@@ -5614,6 +5803,7 @@
       "board_key": null,
       "type": null,
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "build"
@@ -5639,6 +5829,7 @@
       "board_key": "zenoh.tx_batch",
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5671,6 +5862,7 @@
       "board_key": "zenoh.tx_batch_flush_ms",
       "type": "int",
       "range": null,
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5703,6 +5895,7 @@
       "board_key": "zenoh.tx_split_lock",
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5735,6 +5928,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5769,6 +5963,7 @@
         0,
         1048576
       ],
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5803,6 +5998,7 @@
         0,
         32
       ],
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5847,6 +6043,7 @@
         1,
         64
       ],
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5881,6 +6078,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5918,6 +6116,7 @@
         512,
         16777216
       ],
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5950,6 +6149,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -5979,6 +6179,7 @@
       "board_key": null,
       "type": "int",
       "range": null,
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -6019,6 +6220,7 @@
         1024,
         1048576
       ],
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -6053,6 +6255,7 @@
         0,
         1000000
       ],
+      "unit": "count",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -6085,6 +6288,7 @@
         0,
         86400000
       ],
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -6117,6 +6321,7 @@
         2048,
         1048576
       ],
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -6149,6 +6354,7 @@
         0,
         86400000
       ],
+      "unit": "ms",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -6181,6 +6387,7 @@
         0,
         86400
       ],
+      "unit": "s",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -6213,6 +6420,7 @@
         0,
         16777216
       ],
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
@@ -6242,6 +6450,7 @@
       "board_key": null,
       "type": "bool",
       "range": null,
+      "unit": null,
       "choices": [],
       "default": {
         "from": "kconfig",

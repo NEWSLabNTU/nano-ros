@@ -528,6 +528,8 @@ def render(rows):
         out.append(f"        retired: {'Some(' + q(why) + ')' if why else 'None'},")
         only = r.get("only_on")
         out.append(f"        only_on: {'Some((' + q(only) + ', ' + q(r['only_on_why']) + '))' if only else 'None'},")
+        unit = r.get("unit")
+        out.append(f"        unit: {'Some(crate::KnobUnit::' + UNIT_VARIANTS[unit] + ')' if unit else 'None'},")
         out += render_catalog(r)
         out += render_retired_spellings(r.get("retired_entries", []), "        ")
         out.append("    },")
@@ -583,6 +585,10 @@ def render(rows):
     out.append(f"pub const IMAGE_ENV_RETIRED_TEMPLATE: &str = {q(IMAGE_ENV_RETIRED)};")
     out.append("")
     return "\n".join(out)
+
+
+# `knobs.toml`'s `unit` words, as `KnobUnit` variants.
+UNIT_VARIANTS = {"ms": "Ms", "us": "Us", "s": "S", "bytes": "Bytes", "count": "Count"}
 
 
 def rs_str(s):
@@ -1216,6 +1222,7 @@ def render_knobs_json(rows, reg):
             "board_key": r.get("toml"),
             "type": r.get("type"),
             "range": list(rng) if rng else None,
+            "unit": r.get("unit"),
             "choices": list(r.get("choices", [])),
             "default": default,
             "scope": r.get("scope", "image"),
@@ -1584,6 +1591,21 @@ def self_test():
     for want in ("`stated = \"domian_id\"` is neither a statement key nor a knob key",
                  "`transitional` was deleted", "sorted by variable name"):
         assert want in text, f"selftest: no `{want}` error in {errs!r}"
+    # The `unit` column: a suffixed name states its unit, a
+    # time unit is spelled in the name, a unit is a known word on a numeric row.
+    _, errs = load_from_text(HDR + (
+        '[[knob]]\nkey = "a.p_bytes"\nscope = "image"\nclass = "internal"\ntype = "int"\n\n'
+        '[[knob]]\nkey = "a.q"\nunit = "ms"\nscope = "image"\nclass = "internal"\ntype = "int"\n\n'
+        '[[knob]]\nkey = "a.r"\nunit = "kib"\nscope = "image"\nclass = "internal"\ntype = "int"\n\n'
+        '[[knob]]\nkey = "a.s"\nunit = "count"\nscope = "image"\nclass = "internal"\ntype = "bool"\n'))
+    text = "\n".join(errs)
+    for want in ("the name ends in `_bytes`, so it states `unit = \"bytes\"`",
+                 "a `ms` value spells its unit in the name",
+                 "`unit` is one of", "`unit` belongs to a numeric knob"):
+        assert want in text, f"selftest: no `{want}` error in {errs!r}"
+    _, errs = load_from_text(HDR + '[[knob]]\nkey = "a.t_ms"\nunit = "ms"\nscope = "image"\n'
+                             'class = "internal"\ntype = "int"\n')
+    assert not any("unit" in e for e in errs), errs
     _, errs = load_from_text(HDR + '[[knob]]\nkey = "nowhere.x"\nscope = "image"\nclass = "internal"\n')
     assert any("owner word `nowhere` is not in [owners]" in e for e in errs), errs
     good = HDR + ('[[knob]]\nkey = "a.y"\nscope = "image"\nclass = "internal"\n'
