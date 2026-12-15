@@ -3808,12 +3808,13 @@ fn build_zenoh_pico_unified(
     nros_cc_flags::header_deps::track_header_deps(&mut build);
     nros_cc_flags::compile_commands::compile(&mut build, "zenohpico");
     // GitHub #6795 -- zenoh-pico's FreeRTOS backend calls the kernel
-    // (`xEventGroupSetBits` in `src/system/freertos/system.c`), and the board crate
-    // that bundles the kernel is linked BEFORE this crate. The edge puts the
-    // kernel after us, so the link no longer depends on which kernel members
-    // something earlier happened to pull.
+    // (`xEventGroupSetBits` in `src/system/freertos/system.c`) and the platform
+    // port (`nros_platform_random_u32` and the other scalar funnels), and the
+    // board crate that bundles both is linked BEFORE this crate. The edge puts
+    // them after us, platform then kernel, so the link no longer depends on
+    // which members something earlier happened to pull.
     if freertos {
-        nros_board_common::freertos_build::link_kernel_after_users();
+        nros_board_common::freertos_build::link_board_archives_after_users();
     }
     nros_cc_flags::header_deps::emit_header_deps(out_dir);
 
