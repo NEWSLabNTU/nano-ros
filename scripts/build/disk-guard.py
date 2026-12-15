@@ -75,6 +75,16 @@ def _int_env(name, default):
         return default
 
 
+GUARD_MIN_FREE_GIB_DEFAULT = 10
+
+
+def guard_min_free_gib():
+    """The run guard's floor for the run's dirs: NROS_DISK_GUARD_MIN_FREE_GIB,
+    else the default. `trim-caches.py --start-free` adds it to a run's
+    measured floor, so a host's start check and its guard read one number."""
+    return _int_env("NROS_DISK_GUARD_MIN_FREE_GIB", GUARD_MIN_FREE_GIB_DEFAULT)
+
+
 def free_gib(path):
     try:
         return shutil.disk_usage(path).free // (1024 ** 3)
@@ -211,7 +221,7 @@ def main(argv):
     cmd = a.cmd[1:] if a.cmd[:1] == ["--"] else a.cmd
     if not cmd:
         ap.error("no command given after --")
-    floor = _int_env("NROS_DISK_GUARD_MIN_FREE_GIB", 10)
+    floor = guard_min_free_gib()
     if floor <= 0:
         os.execvp(cmd[0], cmd)
     tmp_floor = _int_env("NROS_DISK_GUARD_MIN_FREE_TMP_GIB", 2)

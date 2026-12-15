@@ -2156,11 +2156,18 @@ build-compile-check-fixtures builder="":
 # error about something else and takes the host's other builds down too.
 # `NROS_FIXTURE_MIN_FREE_GIB` / `NROS_FIXTURE_MIN_FREE_TMP_GIB` move the floors.
 [private]
-_require-fixture-disk-floor:
+_require-fixture-disk-floor lane="all":
     #!/usr/bin/env bash
     set -euo pipefail
     source scripts/build/disk-floor.sh
-    nros_disk_floor build-test-fixtures "$PWD" 60 NROS_FIXTURE_MIN_FREE_GIB
+    # GitHub #6735: the lane's measured floor plus this host's run guard
+    # (`trim-caches.py --start-free`, `[floor.fixtures-<lane>]`), or the old
+    # fixed 60 G while the lane is unmeasured.
+    min=60
+    if start="$(python3 scripts/build/trim-caches.py --start-free "fixtures-{{lane}}" 2>/dev/null)"; then
+        min="$start"
+    fi
+    nros_disk_floor build-test-fixtures "$PWD" "$min" NROS_FIXTURE_MIN_FREE_GIB
     nros_disk_floor build-test-fixtures "${TMPDIR:-/tmp}" 4 NROS_FIXTURE_MIN_FREE_TMP_GIB
 
 # Pre-build every example binary the test suite reaches.
@@ -2212,7 +2219,7 @@ _require-fixture-disk-floor:
 # tracked edits, whose HEAD a successful `gate` run already checked. Then it
 # names that run and skips. Every other case, including any doubt, runs it.
 [group("full-matrix")]
-build-test-fixtures lane="all": (_require-owned-provisioned-roots lane) _require-fixture-disk-floor _shared-cache-pull _check-fast-unless-green-gate _require-build-sources _clear-fixture-stamp (_codegen lane) build-zenoh-posix-fixture (build-test-fixtures-leaves lane)
+build-test-fixtures lane="all": (_require-owned-provisioned-roots lane) (_require-fixture-disk-floor lane) _shared-cache-pull _check-fast-unless-green-gate _require-build-sources _clear-fixture-stamp (_codegen lane) build-zenoh-posix-fixture (build-test-fixtures-leaves lane)
     #!/usr/bin/env bash
     set -e
     source scripts/build/fixture-lane.sh

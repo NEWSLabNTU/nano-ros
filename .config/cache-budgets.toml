@@ -58,12 +58,25 @@ budget_gib = 80
 base = "repo"
 path = "target"
 
-# The pre-gate free-space floor: one gate's measured peak write plus 25 %,
-# measured with `just trim-caches --measure-run 'just ci gate'`. It covers the
-# gate alone, nothing running beside it. `trim-caches.py --floor` prints it.
-# Measured cold: target 49.9 G, sizes-probe 6.8 G, metadata-probe 1.7 G,
-# corrosion-cargo 0.4 G, and nothing in fixture-classes, the Zephyr builds or
-# the CLI target.
-[floor]
+# Free-space floors, one per kind of run: what the run WRITES at its peak,
+# plus 25 %, measured with `just trim-caches --measure-run '<the run>'`. A
+# floor is the write alone. What a host needs free to START is that plus the
+# host's during-run guard (`disk-guard.py`, NROS_DISK_GUARD_MIN_FREE_GIB),
+# which `trim-caches.py --start-free <run>` adds, so no host does the sum by
+# hand (243's 70 G guard: 75 + 70 = 145 G before a gate). A run with no
+# `free_gib` is unmeasured: its entry check keeps its old fixed floor.
+#
+# `just ci gate`, measured cold: target 49.9 G, sizes-probe 6.8 G,
+# metadata-probe 1.7 G, corrosion-cargo 0.4 G, and nothing in fixture-classes,
+# the Zephyr builds or the CLI target. It covers the gate alone.
+[floor.gate]
 free_gib = 75
 source = "243 (m596), 2026-12-16, cold `just ci gate` at #6816 head 966816be5f: peak write 59.7 G + 25 %"
+
+# `just build-test-fixtures lane=tier1`. Unmeasured: on 175 a gate worktree
+# plus a tier-1 build took 255 G down to 16 G and #6781's fixture step died
+# on ENOSPC, and GitHub #5770 records that a tier-1 build needs more than
+# 127 G. Measure with
+#   just trim-caches --measure-run 'just build-test-fixtures lane=tier1'
+# on a gate host and record `free_gib` and `source` here.
+[floor.fixtures-tier1]
