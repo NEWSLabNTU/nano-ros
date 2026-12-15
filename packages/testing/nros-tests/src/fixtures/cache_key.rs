@@ -446,11 +446,12 @@ fn declared_env_names() -> &'static [String] {
     static NAMES: OnceLock<Vec<String>> = OnceLock::new();
     NAMES.get_or_init(|| {
         let root = project_root();
-        let out = std::process::Command::new("python3")
-            .arg(root.join("scripts/check-path-env-fingerprints.py"))
-            .arg("--list-env-names")
-            .current_dir(&root)
-            .output();
+        let out = crate::run_shared::output(
+            std::process::Command::new("python3")
+                .arg(root.join("scripts/check-path-env-fingerprints.py"))
+                .arg("--list-env-names")
+                .current_dir(&root),
+        );
         match out {
             Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
                 .lines()
@@ -518,8 +519,9 @@ fn kconfig_files(build_root: &Path) -> Vec<(String, u64)> {
 /// which is I/O-bound: measured 19 s for one `git status --porcelain=2 -uno`
 /// on a host at load ~55, at 2 % CPU. Asked per observation, the unit test
 /// that observes three times passed in 10 s alone and hit its 60 s timeout
-/// in a gate (issue 2683). The CLI's sources do not move while a test process
-/// runs; the observations this process makes all describe one tree.
+/// in a gate (issue 2683). The CLI's sources do not move while a test run
+/// runs; the observations every test process makes all describe one tree, so
+/// the answer is shared across the run ([`crate::run_shared`]).
 fn cli_source_stamp() -> Option<u64> {
     static STAMP: OnceLock<Option<u64>> = OnceLock::new();
     *STAMP.get_or_init(cli_source_stamp_uncached)
@@ -533,11 +535,12 @@ fn cli_source_stamp_uncached() -> Option<u64> {
     if !bin.is_file() {
         return None;
     }
-    let out = std::process::Command::new(&bin)
-        .arg("source-stamp")
-        .current_dir(&root)
-        .output()
-        .ok()?;
+    let out = crate::run_shared::output(
+        std::process::Command::new(&bin)
+            .arg("source-stamp")
+            .current_dir(&root),
+    )
+    .ok()?;
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),

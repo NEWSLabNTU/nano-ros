@@ -153,16 +153,17 @@ static ROWS: OnceLock<Vec<GroupRow>> = OnceLock::new();
 ///
 /// Shelling into the manifest reader is the point — see the module docs.
 /// Measured 111 ms on the shipped manifest (122 cargo rows, 19 distinct slugs),
-/// read at most once per test process and only when [`redirect`] is actually
-/// reached.
+/// read at most once per nextest RUN ([`crate::run_shared`]) and only when
+/// [`redirect`] is actually reached.
 pub fn manifest_rows() -> &'static [GroupRow] {
     ROWS.get_or_init(|| {
         let root = project_root();
-        let out = std::process::Command::new("python3")
-            .arg(root.join("scripts/build/fixtures-manifest.py"))
-            .arg("fixture-groups")
-            .current_dir(&root)
-            .output();
+        let out = crate::run_shared::output(
+            std::process::Command::new("python3")
+                .arg(root.join("scripts/build/fixtures-manifest.py"))
+                .arg("fixture-groups")
+                .current_dir(&root),
+        );
         let out = match out {
             Ok(o) if o.status.success() => o,
             // A table we cannot read must NOT degrade to "redirect nothing".

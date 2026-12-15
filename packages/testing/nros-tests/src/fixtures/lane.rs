@@ -151,16 +151,17 @@ static RUN_COORDS: OnceLock<Option<BTreeSet<Coord>>> = OnceLock::new();
 /// is the point: `row_coord` and `row_artifact_root` stay the single
 /// computations. `nros-tests` already shells into this script for
 /// `current_workspace_fixture_record`, so the precedent and the cost are known.
-/// Read at most once per test process, and only when a lane actually narrows
-/// the run.
+/// Read at most once per nextest RUN ([`crate::run_shared`]), and only when a
+/// lane actually narrows the run.
 pub fn manifest_rows() -> &'static [Row] {
     ROWS.get_or_init(|| {
         let root = project_root();
-        let out = std::process::Command::new("python3")
-            .arg(root.join("scripts/build/fixtures-manifest.py"))
-            .arg("coords")
-            .current_dir(&root)
-            .output();
+        let out = crate::run_shared::output(
+            std::process::Command::new("python3")
+                .arg(root.join("scripts/build/fixtures-manifest.py"))
+                .arg("coords")
+                .current_dir(&root),
+        );
         let out = match out {
             Ok(o) if o.status.success() => o,
             // A manifest we cannot read must not silently mean "attribute
@@ -253,11 +254,12 @@ static WEST_LEAF_FIELDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock:
 pub fn west_leaf_fields() -> &'static [String] {
     WEST_LEAF_FIELDS.get_or_init(|| {
         let root = project_root();
-        let out = std::process::Command::new("python3")
-            .arg(root.join("scripts/build/fixtures-manifest.py"))
-            .arg("west-leaf-fields")
-            .current_dir(&root)
-            .output();
+        let out = crate::run_shared::output(
+            std::process::Command::new("python3")
+                .arg(root.join("scripts/build/fixtures-manifest.py"))
+                .arg("west-leaf-fields")
+                .current_dir(&root),
+        );
         match out {
             Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
                 .lines()
@@ -280,11 +282,12 @@ static WEST_LEAVES: std::sync::OnceLock<Vec<WestLeaf>> = std::sync::OnceLock::ne
 pub fn west_leaves() -> &'static [WestLeaf] {
     WEST_LEAVES.get_or_init(|| {
         let root = project_root();
-        let out = std::process::Command::new("python3")
-            .arg(root.join("scripts/build/fixtures-manifest.py"))
-            .arg("west-leaves")
-            .current_dir(&root)
-            .output();
+        let out = crate::run_shared::output(
+            std::process::Command::new("python3")
+                .arg(root.join("scripts/build/fixtures-manifest.py"))
+                .arg("west-leaves")
+                .current_dir(&root),
+        );
         let out = match out {
             Ok(o) if o.status.success() => o,
             Ok(o) => panic!(
@@ -426,11 +429,12 @@ static WEST_LEAF_LINES: OnceLock<BTreeMap<String, Vec<String>>> = OnceLock::new(
 pub fn west_leaf_lines() -> &'static BTreeMap<String, Vec<String>> {
     WEST_LEAF_LINES.get_or_init(|| {
         let root = project_root();
-        let out = std::process::Command::new("python3")
-            .arg(root.join("scripts/build/fixtures-manifest.py"))
-            .arg("west-leaf-lines")
-            .current_dir(&root)
-            .output();
+        let out = crate::run_shared::output(
+            std::process::Command::new("python3")
+                .arg(root.join("scripts/build/fixtures-manifest.py"))
+                .arg("west-leaf-lines")
+                .current_dir(&root),
+        );
         let out = match out {
             Ok(o) if o.status.success() => o,
             Ok(o) => panic!(
