@@ -11286,6 +11286,40 @@ fn test_bind_group_sched_unmapped_group_falls_back_to_node_default() {
     );
 }
 
+// GitHub #6693.
+/// A group the group table cannot hold is an error the
+/// registration returns, never a callback quietly filed under its node's
+/// default group: a name past the table's 32 bytes is `NameTooLong`, and a
+/// name that fits is reserved, so the funnel then finds it.
+#[test]
+fn a_group_the_table_cannot_hold_is_refused_at_registration() {
+    let session = MockSession::new();
+    let mut executor = executor_with_clock(session);
+    let nid = executor.node_builder("node").build().unwrap();
+
+    let long = "g".repeat(33);
+    assert!(matches!(
+        executor.reserve_group(Some(nid), Some(&long)),
+        Err(NodeError::NameTooLong)
+    ));
+    assert!(
+        executor.group_sched_table.is_empty(),
+        "a refused group takes no table entry"
+    );
+
+    executor
+        .reserve_group(Some(nid), Some("ctrl"))
+        .expect("a group that fits is reserved");
+    assert_eq!(executor.group_sched_table.len(), 1);
+    // Reserving twice, as two registrations into one group do, is one entry.
+    executor.reserve_group(Some(nid), Some("ctrl")).unwrap();
+    assert_eq!(executor.group_sched_table.len(), 1);
+    // No group, or no node, reserves nothing.
+    executor.reserve_group(Some(nid), None).unwrap();
+    executor.reserve_group(None, Some("other")).unwrap();
+    assert_eq!(executor.group_sched_table.len(), 1);
+}
+
 /// Group table entry wins over node default when both are seeded (precedence).
 #[test]
 fn test_bind_group_sched_group_beats_node_default() {

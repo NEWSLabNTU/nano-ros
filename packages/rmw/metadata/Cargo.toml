@@ -54,6 +54,11 @@ required-features = ["census-param-store-test"]
 name = "imperative_timer_census"
 required-features = ["census-param-store-test"]
 
+# GitHub #6693 -- each subscription and timer reports its callback group.
+[[test]]
+name = "callback_group_census"
+required-features = ["census-param-store-test"]
+
 # phase-566 W4 -- seeds reach the store, which needs `param-store`.
 [[test]]
 name = "probe_launch_seeds"
