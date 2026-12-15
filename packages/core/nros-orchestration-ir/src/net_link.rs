@@ -92,7 +92,8 @@ impl NetTable {
 
     /// The interface's rate in bytes a second: `bandwidth_bps / 8`, rounded
     /// DOWN, so a transmission time computed from it is never shorter than
-    /// the stated rate allows.
+    /// the stated rate allows. Never zero: [`parse_net_table`] refuses a
+    /// rate below 8 bit/s.
     #[must_use]
     pub fn byte_rate(&self) -> u64 {
         self.bandwidth_bps / 8
@@ -109,8 +110,13 @@ impl NetTable {
 /// Parse an interface facts table (`[net.<name>]`'s body).
 pub fn parse_net_table(text: &str) -> Result<NetTable, String> {
     let t: NetTable = toml::from_str(text).map_err(|e| e.to_string())?;
-    if t.bandwidth_bps == 0 {
-        return Err("`bandwidth_bps` is above zero".into());
+    // Below 8 bit/s the byte rate rounds to zero, which a bound would read
+    // as a silent zero rather than a refusal.
+    if t.bandwidth_bps < 8 {
+        return Err(format!(
+            "`bandwidth_bps` = {} is below 8 bit/s, less than one byte a second",
+            t.bandwidth_bps
+        ));
     }
     if t.mtu == 0 {
         return Err("`mtu` is above zero".into());
