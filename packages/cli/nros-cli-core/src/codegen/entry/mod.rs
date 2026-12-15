@@ -746,8 +746,8 @@ pub fn board_to_rtos(board: &str) -> Result<&'static str, nros_entry_lower::Unkn
 /// a sched task the model does not declare reaches the derivation as rule 4 (see
 /// `placement_is_unauthored`), exactly as it did when this map bound every
 /// such group to [`DEFAULT_SCHED_TASK`].
-// The last three arguments are the image's facts (timing, clocks, start-up),
-// each from its own road.
+// The last four arguments are the image's facts (timing, WCET, clocks,
+// start-up), each from its own road.
 #[allow(clippy::too_many_arguments)]
 fn derive_entry_sched_tasks(
     plan: &mut Plan,
@@ -756,6 +756,7 @@ fn derive_entry_sched_tasks(
     priority_plan: Option<&nros_orchestration_ir::priority_plan::PriorityPlan>,
     rt: &RtRequest,
     timing: Option<&crate::orchestration::cargo_metadata_schema::TimingProfile>,
+    wcet: Option<&crate::orchestration::cargo_metadata_schema::WcetProfile>,
     clocks: &nros_orchestration_ir::clock_offset::ClockFacts,
     lifecycle_activation_us: Option<u64>,
 ) -> Result<Option<EntryDerivation>> {
@@ -808,10 +809,12 @@ fn derive_entry_sched_tasks(
             .unwrap_or_else(|| std::path::Path::new(".")),
     )?;
     // #6305 -- the tick, from the timing profile the caller resolved.
+    // GitHub #6763 -- and each callback's C, from its WCET profile.
     let mut facts = crate::orchestration::image_facts::image_facts(
         &rmws,
         plan.session.rmw.as_deref(),
         timing,
+        wcet,
         clocks.clone(),
         lifecycle_activation_us,
     );
@@ -1014,6 +1017,7 @@ pub fn resolve_plan_sched_in(
         priority_plan,
         &RtRequest::default(),
         None,
+        None,
         &Default::default(),
         None,
     )
@@ -1114,12 +1118,14 @@ impl RtRequest {
 
 /// [`resolve_plan_sched_in`], returning what the derivation did (if anything)
 /// for the priority record.
+#[allow(clippy::too_many_arguments)]
 pub fn resolve_plan_sched_recorded(
     plan: &mut Plan,
     target_rtos: &str,
     priority_plan: Option<&nros_orchestration_ir::priority_plan::PriorityPlan>,
     rt: &RtRequest,
     timing: Option<&crate::orchestration::cargo_metadata_schema::TimingProfile>,
+    wcet: Option<&crate::orchestration::cargo_metadata_schema::WcetProfile>,
     clocks: &nros_orchestration_ir::clock_offset::ClockFacts,
     lifecycle_activation_us: Option<u64>,
 ) -> Result<Option<EntryDerivation>> {
@@ -1173,6 +1179,7 @@ pub fn resolve_plan_sched_recorded(
         priority_plan,
         rt,
         timing,
+        wcet,
         clocks,
         lifecycle_activation_us,
     )?;

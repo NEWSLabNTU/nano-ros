@@ -494,8 +494,9 @@ pub fn derive_sched_tasks_with_named(
 /// [`derive_sched_tasks_with_named`] with a WCET measurement profile: the task
 /// records carry C where it declares a bound, and the level derivation's
 /// analysed merge (rule 2 of the level rules) engages when every derived callback
-/// has one. The bake roads select no profile yet, so they pass `None` and the
-/// levels come from rules 1 and 3.
+/// has one. The bake roads carry the image's profile in its facts instead
+/// ([`derive_sched_tasks_in_plan_with_facts`]); this entry point states no
+/// other fact about the image.
 pub fn derive_sched_tasks_with_wcet(
     model: &SystemModel,
     target_rtos: &str,
@@ -521,8 +522,10 @@ pub fn derive_sched_tasks_with_wcet(
 pub use crate::image_facts::ImageFacts;
 
 /// [`derive_sched_tasks_in_plan`] with the facts the calling road resolved
-/// about the image ([`ImageFacts`]). The entry and system roads call this; the
-/// other entry points state no facts.
+/// about the image ([`ImageFacts`]), including the WCET profile it selects
+/// ([`ImageFacts::wcet`]): the callback records carry C and the suspension
+/// where it declares them. The entry and system roads call this; the other
+/// entry points state no facts.
 pub fn derive_sched_tasks_in_plan_with_facts(
     model: &SystemModel,
     target_rtos: &str,
@@ -536,7 +539,7 @@ pub fn derive_sched_tasks_in_plan_with_facts(
         callback_groups,
         priority_plan,
         &sched_tasks_named_above_transport(model, target_rtos),
-        None,
+        facts.wcet.as_ref(),
         &mapper_input_from_model(model),
         &sched_caps_for(target_rtos),
         facts,
@@ -2120,6 +2123,45 @@ mod tests {
         (m, g, profile)
     }
 
+    /// The image's selected WCET profile, carried in its facts, is what
+    /// gives each callback its C and suspension on the roads that derive
+    /// through the facts; with no profile both stay unstated.
+    #[test]
+    fn the_facts_wcet_profile_states_each_callbacks_cost_and_suspension() {
+        let (m, g, mut profile) = rate_nodes(&[("a", 100.0, 0.3)]);
+        for b in profile.boundaries.values_mut() {
+            b.suspension = Some(crate::rta::Suspension::Bounded { s_us: 7 });
+        }
+        let run = |wcet: Option<crate::wcet::WcetProfile>| {
+            derive_sched_tasks_in_plan_with_facts(
+                &m,
+                "zephyr",
+                &g,
+                &island_plan(),
+                &ImageFacts {
+                    wcet,
+                    ..ImageFacts::default()
+                },
+            )
+        };
+        let record = |d: &DerivedSchedule| {
+            d.callback_records
+                .iter()
+                .find(|r| r.callback == "/a/loop")
+                .cloned()
+                .unwrap_or_else(|| panic!("no record for /a/loop: {:#?}", d.callback_records))
+        };
+        let stated = record(&run(Some(profile)));
+        assert_eq!(stated.exec_us, Some(3_000));
+        assert_eq!(
+            stated.suspension,
+            Some(crate::rta::Suspension::Bounded { s_us: 7 })
+        );
+        let unstated = record(&run(None));
+        assert_eq!(unstated.exec_us, None);
+        assert_eq!(unstated.suspension, None);
+    }
+
     fn derive_on(
         nodes: &[(&str, f64, f64)],
         n_cores: Option<u16>,
@@ -2214,6 +2256,7 @@ mod tests {
                     executors: None,
                     arrival_waits_a_pass: waits,
                     timing: None,
+                    wcet: None,
                     clocks: Default::default(),
                     startup: Default::default(),
                     rmw_locks: None,

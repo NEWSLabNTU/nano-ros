@@ -401,6 +401,7 @@ fn a_one_sched_task_entry_seeds_each_nodes_rank() {
         None,
         &nros_cli_core::codegen::entry::RtRequest::default(),
         None,
+        None,
         &Default::default(),
         None,
     )
