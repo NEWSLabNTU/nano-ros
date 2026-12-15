@@ -1,0 +1,1 @@
+When the real-time analysis cannot bound a callback because something upstream has no bound, the reason now names the callback where it starts and the gap that stopped it, for example `/a/tick` has no bound (rmw-lock-io). Every hop downstream names the same root cause, rather than only the hop before it.
