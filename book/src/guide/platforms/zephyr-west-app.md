@@ -478,9 +478,7 @@ package, west's host configure stops and says so, as `nros configure` does. nano
 own copies of a few standard packages are read only if you add the directory
 the refusal names to `NROS_INTERFACE_SEARCH_PATH`, and ROS 2 still comes
 first. For your own messages, put their interface package anywhere on disk
-and add its directory, or any directory above it, to
-`NROS_INTERFACE_SEARCH_PATH`. Every package below that directory is read, so
-name one that holds your sources and little else.
+and add its directory to `NROS_INTERFACE_SEARCH_PATH`.
 
 ### Finish a Rust application
 

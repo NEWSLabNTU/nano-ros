@@ -231,7 +231,9 @@ def configure_inputs(build_dir, root):
     <glob>` line per directory search the configure depended on
     (`NROS_CONFIGURED_LISTINGS` in the cache), checkout-relative: a file
     ADDED or REMOVED there can change the answer, though editing one that
-    was only scanned cannot."""
+    was only scanned cannot. A DIRECTORY on the edge is such a search too: the
+    package lookup watches each one it walked (#6333), so it is a listing of
+    the `package.xml` files below it, never every file it holds."""
     ninja = os.path.join(build_dir, "build.ninja")
     if not os.path.exists(ninja):
         return None
@@ -245,7 +247,10 @@ def configure_inputs(build_dir, root):
                 found.add(os.path.relpath(path, root))
     if not found:
         return None
-    return sorted(_tracked(root, found)) + configure_listings(build_dir, root)
+    tracked = _tracked(root, found)
+    walked = {LISTING + d + "/*/package.xml" for d in found - tracked
+              if any(t.startswith(d + os.sep) for t in tracked)}
+    return sorted(tracked & found) + sorted(walked | set(configure_listings(build_dir, root)))
 
 
 #: The inputs.txt prefix of a directory search's line (issue 2957).
@@ -748,7 +753,10 @@ def _self_test_inputs(tmp):
         with open(os.path.join(repo, name), "w") as fh:
             fh.write(text)
     git("init", "-q")
-    git("add", "cmake/A.cmake", "Kconfig")
+    os.makedirs(os.path.join(repo, "src", "pkg"))
+    with open(os.path.join(repo, "src", "pkg", "main.c"), "w") as fh:
+        fh.write("c\n")
+    git("add", "cmake/A.cmake", "Kconfig", "src/pkg/main.c")
     # A submodule root on the edge: a gitlink, listed and hashed by its pin.
     git("update-index", "--add", "--cacheinfo",
         "160000,0123456789abcdef0123456789abcdef01234567,sub")
@@ -760,15 +768,17 @@ def _self_test_inputs(tmp):
         fh.write("u\n")
     with open(os.path.join(build, "build.ninja"), "w") as fh:
         fh.write("build build.ninja: RERUN_CMAKE | %s/cmake/A.cmake $\n    %s/Kconfig "
-                 "%s/untracked.cmake %s/sub /usr/share/cmake/x.cmake\nbuild other: CC %s/cmake/B.c\n"
-                 % (repo, repo, repo, repo, repo))
+                 "%s/untracked.cmake %s/sub %s/src /usr/share/cmake/x.cmake\nbuild other: CC %s/cmake/B.c\n"
+                 % (repo, repo, repo, repo, repo, repo))
     old = os.environ.copy()
     os.environ.clear()
     os.environ.update(env)
     try:
         got = configure_inputs(build, repo)
-        if got != ["Kconfig", "cmake/A.cmake", "sub"]:
-            print("self-test: configure_inputs read %r, want the three tracked edge inputs" % got)
+        walked = LISTING + "src/*/package.xml"
+        if got != ["Kconfig", "cmake/A.cmake", "sub", walked]:
+            print("self-test: configure_inputs read %r, want the three tracked edge inputs and "
+                  "the walked directory as a listing, not its files" % got)
             failures += 1
         # Issue 2957: the configure's searches, from the cache, as listing
         # lines after the files; a glob outside the checkout is dropped.
@@ -776,7 +786,8 @@ def _self_test_inputs(tmp):
             fh.write("NROS_CONFIGURED_LISTINGS:INTERNAL=%s/boards/**/nros-board.toml;"
                      "/elsewhere/**/nros-board.toml\n" % repo)
         with_listing = configure_inputs(build, repo)
-        if with_listing != got + [LISTING + "boards/**/nros-board.toml"]:
+        got = ["Kconfig", "cmake/A.cmake", "sub"]
+        if with_listing != got + [LISTING + "boards/**/nros-board.toml", walked]:
             print("self-test: configure_inputs with a search read %r" % with_listing)
             failures += 1
         os.remove(os.path.join(build, "CMakeCache.txt"))

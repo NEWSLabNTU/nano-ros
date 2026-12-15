@@ -44,6 +44,7 @@ cmake/NanoRosImageCrate.cmake
 cmake/NanoRosImageEnv.cmake
 cmake/NanoRosImageRmw.cmake
 cmake/NanoRosInterfaceFiles.cmake
+cmake/NanoRosInterfacePackages.cmake
 cmake/NanoRosKnobEnv.cmake
 cmake/NanoRosKnobPackages.cmake
 cmake/NanoRosKnobRegistry.cmake
@@ -143,4 +144,5 @@ zephyr/snippets/nros-nsos/nsos.conf
 zephyr/snippets/nros-nsos/snippet.yml
 zephyr/snippets/nros-xrce/snippet.yml
 zephyr/snippets/nros-zenoh/snippet.yml
+listing examples/workspaces/island-shaped/src/*/package.xml
 listing packages/boards/**/nros-board.toml

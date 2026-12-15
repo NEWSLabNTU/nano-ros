@@ -252,7 +252,7 @@ run_order() {
         cmake -S "$o/proj" -B "$o/b" -D_NANO_ROS_CODEGEN_TOOL="$NROS_BIN" 2>&1)" || rc=$?
 }
 # The three roads' answers: CMake's, the west generator's, and the index
-# `nros sync` generates a cargo image's messages from.
+# `nros configure` generates a cargo image's messages from.
 at_is() { # <origin> <dir> <field>
     local shown
     shown="$(cd "$o/ws" && AMENT_PREFIX_PATH="$o/ament" NROS_INTERFACE_SEARCH_PATH="$o/under" \
