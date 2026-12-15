@@ -29,7 +29,10 @@ use crate::Compilation;
 use serde_json::{Map, Value, json};
 
 /// The version of the JSON every emitted file carries. Raised when a field
-/// is renamed, removed or changes meaning; adding a field keeps it.
+/// is renamed, removed or changes meaning; adding a field keeps it. An added
+/// enum value keeps it too when no reader interprets that field, and a test
+/// pins that (a reader that does interpret it would misread the new value,
+/// so that case raises it).
 // 2: enum values took stable snake_case wire names (#6669).
 pub const SCHEMA_VERSION: u32 = 2;
 

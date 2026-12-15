@@ -356,3 +356,28 @@ fn a_level_of_an_older_format_is_refused_saying_to_rebuild() {
     assert!(e.contains("the rir file is format 1"), "{e}");
     assert!(e.contains("rebuild the image with this nros"), "{e}");
 }
+
+/// A timing level whose merges hold a refused time loads unchanged, and the
+/// views read it as before: no view interprets the merges' facts, which is
+/// why that value was added without a format change.
+#[test]
+fn a_timing_level_holding_a_refused_time_loads_unchanged() {
+    let l = levels();
+    let mut body = l.tir.clone();
+    let refused = json!({"kind": "refused", "refusals": [
+        {"origin": "/s/srv", "construct": "c", "rule": "r"}
+    ]});
+    body["merges"] = json!([{"inputs": [{"source": {"max_gap_us": refused}}]}]);
+    let tir = file("tir", body.clone());
+    let at = |n: &str, v: &Value| file(n, v.clone());
+    let loaded = Levels::from_files(
+        "img",
+        &tir,
+        &at("dir", &l.dir),
+        &at("rir", &l.rir),
+        &at("report", &l.report),
+    )
+    .expect("a refused time is a value a timing level may hold");
+    assert_eq!(loaded.tir, body);
+    assert_eq!(Table::of(&loaded).rows.len(), Table::of(&l).rows.len());
+}

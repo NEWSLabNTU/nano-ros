@@ -173,36 +173,16 @@ impl Fact {
         Fact::Refused { refusals }
     }
 
-    /// The looseness order of an UPPER bound (a longest gap, a jitter): a
-    /// known time, then an absent one, then a refused one. Two known
-    /// times compare by value.
+    /// The looseness order: a known time, then an absent one, then a
+    /// refused one. Where upper bounds meet in a maximum (a route source's
+    /// worst publisher gap), a refusal dominates an absence, which dominates
+    /// a known time; a combinator over a minimum or a lower bound states its
+    /// own rule (see [`shortest_gap`]).
     fn rank(&self) -> u8 {
         match self {
             Fact::Known(_) => 0,
             Fact::Absent(_) => 1,
             Fact::Refused { .. } => 2,
-        }
-    }
-
-    /// The looser of two UPPER bounds, as a merge that takes their maximum
-    /// combines them: a refusal dominates an absence, which dominates a
-    /// known time, and two refusals keep every refusal of both. A
-    /// combinator over LOWER bounds must not use this; it states its own
-    /// rule (see [`shortest_gap`]).
-    #[must_use]
-    pub fn max_upper(self, other: Self) -> Self {
-        match (self, other) {
-            (Fact::Refused { refusals: a }, Fact::Refused { refusals: b }) => {
-                Fact::refused(a.into_iter().chain(b))
-            }
-            (Fact::Known(a), Fact::Known(b)) => Fact::Known(if b.us > a.us { b } else { a }),
-            (a, b) => {
-                if b.rank() > a.rank() {
-                    b
-                } else {
-                    a
-                }
-            }
         }
     }
 }
@@ -383,15 +363,24 @@ pub enum Released {
         /// The absent facts.
         facts: Vec<Absent>,
     },
+    /// The merge gives no release model, and no statement would: an input's
+    /// time is refused. Every refusal, sorted and without repeats.
+    Refused {
+        /// The refusals.
+        refusals: Vec<Refused>,
+    },
 }
 
 impl Released {
     /// The analysis order: whether `other` is at least as loose as `self`.
-    /// `Missing` is above every model; two models compare by
-    /// [`EventModel::leq`] on the release and on each load, pairwise.
+    /// `Missing` is above every model and `Refused` above `Missing`; two
+    /// models compare by [`EventModel::leq`] on the release and on each
+    /// load, pairwise.
     #[must_use]
     pub fn leq(&self, other: &Self) -> bool {
         match (self, other) {
+            (_, Released::Refused { .. }) => true,
+            (Released::Refused { .. }, _) => false,
             (_, Released::Missing { .. }) => true,
             (Released::Missing { .. }, Released::Model { .. }) => false,
             (
@@ -524,7 +513,8 @@ pub fn release_model(rule: &MergeRule, inputs: &[EventModel]) -> Released {
             clock,
         } => match approximate(inputs, *window_us, *clock) {
             Ok(release) => release,
-            Err(missing) => return Released::Missing { facts: missing },
+            Err(NoModel::Missing(facts)) => return Released::Missing { facts },
+            Err(NoModel::Refused(refusals)) => return Released::Refused { refusals },
         },
     };
     Released::Model { release, load }
@@ -561,17 +551,24 @@ pub fn window_bound(inputs: &[(u64, u64)]) -> Option<(usize, u64)> {
     Some((s, need))
 }
 
-/// M4 for `approximate` over two or more inputs.
-fn approximate(
-    inputs: &[EventModel],
-    window_us: u64,
-    clock: Clock,
-) -> Result<EventModel, Vec<Absent>> {
+/// Why a merge gives no model: what [`Released`] says instead of one.
+enum NoModel {
+    Missing(Vec<Absent>),
+    Refused(Vec<Refused>),
+}
+
+/// M4 for `approximate` over two or more inputs. `Err` says why there is no
+/// model: refused when a non-periodic input's longest gap is refused (its
+/// rate cannot be stated either, so asking for one would name what no
+/// statement gives), ahead of any missing fact; else missing.
+fn approximate(inputs: &[EventModel], window_us: u64, clock: Clock) -> Result<EventModel, NoModel> {
     let mut periodic = Vec::with_capacity(inputs.len());
     let mut missing = Vec::new();
+    let mut refused = Vec::new();
     for i in inputs {
-        match (i.period_us, i.jitter_us) {
-            (Some(t), Some(j)) => periodic.push((t, j)),
+        match (i.period_us, i.jitter_us, &i.max_gap_us) {
+            (Some(t), Some(j), _) => periodic.push((t, j)),
+            (_, _, Fact::Refused { refusals }) => refused.extend(refusals.iter().cloned()),
             _ => missing.push(Absent::on(
                 &i.source,
                 "rate",
@@ -579,8 +576,14 @@ fn approximate(
             )),
         }
     }
+    if !refused.is_empty() {
+        let Fact::Refused { refusals } = Fact::refused(refused) else {
+            unreachable!("Fact::refused builds a refusal");
+        };
+        return Err(NoModel::Refused(refusals));
+    }
     if !missing.is_empty() {
-        return Err(missing);
+        return Err(NoModel::Missing(missing));
     }
     let times: Vec<(u64, u64)> = periodic.iter().map(|(t, j)| (t.us, j.us)).collect();
     let (s, need) = window_bound(&times).expect("two or more inputs");
@@ -596,7 +599,7 @@ fn approximate(
                 "the phase between the inputs, which drifts on two clocks",
             ));
         }
-        return Err(missing);
+        return Err(NoModel::Missing(missing));
     }
     // The stamp-level part of the matched release's jitter (142's ruling on
     // #6672, comment 7702674879); C2 adds the arrival spread and D_emit.
@@ -755,25 +758,57 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_dominates_where_upper_bounds_combine_and_keeps_every_origin() {
-        // Refused > Absent > Known, either order.
-        for (a, b) in [(refused("/s"), absent("/t")), (absent("/t"), refused("/s"))] {
-            assert_eq!(a.max_upper(b), refused("/s"));
-        }
-        for (a, b) in [(absent("/t"), known(5)), (known(5), absent("/t"))] {
-            assert_eq!(a.max_upper(b), absent("/t"));
-        }
-        assert_eq!(known(5).max_upper(known(9)), known(9));
-        // Two refusals keep both, sorted and without repeats, whatever order
-        // they meet in.
-        let both = refused("/z")
-            .max_upper(refused("/a"))
-            .max_upper(refused("/z"));
-        let Fact::Refused { refusals } = both else {
-            panic!("two refusals stay a refusal");
+    fn refusals_that_meet_are_kept_sorted_without_repeats() {
+        let Fact::Refused { refusals } = Fact::refused([
+            Refused::new("/z", "c", "r"),
+            Refused::new("/a", "c", "r"),
+            Refused::new("/z", "c", "r"),
+        ]) else {
+            panic!("Fact::refused builds a refusal");
         };
         let origins: Vec<&str> = refusals.iter().map(|r| r.origin.as_str()).collect();
         assert_eq!(origins, ["/a", "/z"]);
+    }
+
+    #[test]
+    fn an_approximate_sync_over_a_refused_input_is_refused_ahead_of_a_missing_rate() {
+        // The refused input states no rate and none could be stated, so the
+        // merge must not ask for one; another input's missing rate does not
+        // turn the refusal into a missing fact.
+        let rule = MergeRule::SyncMin {
+            policy: SyncPolicy::Approximate {
+                window_us: 50_000,
+                emit_us: None,
+            },
+            clock: Clock::Same,
+        };
+        let inputs = [
+            timer("/t", 10_000, 0),
+            gapped("/s", refused("/s")),
+            gapped("/u", absent("/u")),
+        ];
+        let Released::Refused { refusals } = release_model(&rule, &inputs) else {
+            panic!(
+                "a refused input refuses the sync: {:?}",
+                release_model(&rule, &inputs)
+            );
+        };
+        assert_eq!(refusals.len(), 1);
+        assert_eq!(refusals[0].origin, "/s");
+        // Without the refused input it is the missing rate, as before.
+        let missing = release_model(&rule, &[timer("/t", 10_000, 0), gapped("/u", absent("/u"))]);
+        assert!(matches!(missing, Released::Missing { .. }), "{missing:?}");
+    }
+
+    #[test]
+    fn a_refused_release_is_looser_than_a_missing_one() {
+        let refused = Released::Refused {
+            refusals: vec![Refused::new("/s", "c", "r")],
+        };
+        let missing = Released::Missing {
+            facts: vec![Absent::of_merge("f", "b")],
+        };
+        assert!(missing.leq(&refused) && !refused.leq(&missing) && refused.leq(&refused));
     }
 
     #[test]

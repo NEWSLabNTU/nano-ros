@@ -903,3 +903,144 @@ fn a_refusal_upstream_reaches_a_route_downstream_with_every_origin() {
     let z = r.construct.find("`/a/sub_z`").expect("names /a/sub_z");
     assert!(m < z, "{r:?}");
 }
+
+/// `/a/p` synchronises (`approximate`) a timer's `/t` with an outside input
+/// `/s` whose longest gap is refused, and publishes `/x` into `/b/q`.
+fn refused_sync() -> Ir {
+    let known = || Fact::Known(Premised::new(20_000, Evidence::Declared));
+    let approximate = MergeRule::SyncMin {
+        policy: SyncPolicy::Approximate {
+            window_us: 50_000,
+            emit_us: Some(Premised::new(0, Evidence::Declared)),
+        },
+        clock: Clock::Same,
+    };
+    ir(
+        vec![
+            timer_rec("/t", 10_000, 0, 1_000, 10_000),
+            sub_rec("/a", "sub_t", 10_000, 1_000, 10_000),
+            sub_rec("/a", "sub_s", 20_000, 1_000, 10_000),
+            sub_rec("/b", "sub_x", 20_000, 1_000, 10_000),
+        ],
+        &[
+            ("/a/sub_t", "/a/p"),
+            ("/a/sub_s", "/a/p"),
+            ("/b/sub_x", "/b/q"),
+        ],
+        vec![
+            merge(
+                path("/a", "p"),
+                approximate,
+                vec![
+                    trig(
+                        "/a/sub_t",
+                        "/tt",
+                        &[path("/t", "tick")],
+                        periodic("/tt", 10_000, 0),
+                    ),
+                    trig(
+                        "/a/sub_s",
+                        "/s",
+                        &[],
+                        EventModel::sporadic("/s", known(), refused_fact("/a/sub_s")),
+                    ),
+                ],
+            ),
+            merge(
+                path("/b", "q"),
+                MergeRule::Sum,
+                vec![trig(
+                    "/b/sub_x",
+                    "/x",
+                    &[path("/a", "p")],
+                    periodic("/x", 20_000, 0),
+                )],
+            ),
+        ],
+        vec![route(
+            &[path("/b", "q")],
+            vec![hop("/x", InputKind::Triggering)],
+            Some(1_000_000),
+        )],
+    )
+}
+
+#[test]
+fn a_sync_over_a_refused_input_refuses_the_routes_behind_it() {
+    let (_, routes) = composed(&refused_sync());
+    let Verdict::Unanalysable(r) = &routes[0].verdict else {
+        panic!("a refused sync input is refused downstream, never a missing rate: {routes:?}");
+    };
+    assert!(r.construct.contains("on `/a/sub_s`"), "{r:?}");
+    assert!(
+        routes[0].missing().iter().all(|a| a.field != "rate"),
+        "{routes:?}"
+    );
+}
+
+#[test]
+fn one_refused_publisher_refuses_the_source_over_another_ones_missing_gap() {
+    // The source's gap is the worst of its publishers' (a maximum of upper
+    // bounds): a refusal dominates a missing fact there. `/x` has two
+    // publishers: `/a/p`, whose gap is refused, and `/c/r`, whose gap is only
+    // missing.
+    let known = || Fact::Known(Premised::new(20_000, Evidence::Declared));
+    let ir = ir(
+        vec![
+            sub_rec("/a", "sub_s", 20_000, 1_000, 10_000),
+            sub_rec("/c", "sub_w", 20_000, 1_000, 10_000),
+            sub_rec("/b", "sub_x", 20_000, 1_000, 10_000),
+        ],
+        &[
+            ("/a/sub_s", "/a/p"),
+            ("/c/sub_w", "/c/r"),
+            ("/b/sub_x", "/b/q"),
+        ],
+        vec![
+            merge(
+                path("/a", "p"),
+                MergeRule::Sum,
+                vec![trig(
+                    "/a/sub_s",
+                    "/s",
+                    &[],
+                    EventModel::sporadic("/s", known(), refused_fact("/a/sub_s")),
+                )],
+            ),
+            merge(
+                path("/c", "r"),
+                MergeRule::Sum,
+                vec![trig(
+                    "/c/sub_w",
+                    "/w",
+                    &[],
+                    EventModel::sporadic(
+                        "/w",
+                        known(),
+                        Fact::Absent(Absent::on("/c/sub_w", "min_rate", "its longest gap")),
+                    ),
+                )],
+            ),
+            merge(
+                path("/b", "q"),
+                MergeRule::Sum,
+                vec![trig(
+                    "/b/sub_x",
+                    "/x",
+                    &[path("/a", "p"), path("/c", "r")],
+                    periodic("/x", 20_000, 0),
+                )],
+            ),
+        ],
+        vec![route(
+            &[path("/b", "q")],
+            vec![hop("/x", InputKind::Triggering)],
+            Some(1_000_000),
+        )],
+    );
+    let (_, routes) = composed(&ir);
+    let Verdict::Unanalysable(r) = &routes[0].verdict else {
+        panic!("a refusal dominates a missing fact at the worst gap: {routes:?}");
+    };
+    assert!(r.construct.contains("on `/a/sub_s`"), "{r:?}");
+}
