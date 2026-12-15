@@ -81,6 +81,7 @@ pub mod runtime_env_names;
 // Issue 2779 -- a client's session across a hard router restart.
 pub mod router_outage;
 pub mod run;
+pub mod run_shared;
 pub mod sdk_tree;
 pub mod tcp_listener;
 pub mod treewalk;

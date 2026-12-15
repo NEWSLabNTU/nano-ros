@@ -77,14 +77,15 @@ fn cached_rows(root: &Path) -> Result<std::sync::Arc<Vec<toml::Value>>, String> 
     }
     let manifest = root.join("examples/fixtures.toml");
     let script = crate::project_root().join("scripts/build/fixtures-manifest.py");
-    let out = std::process::Command::new("python3")
-        .arg(&script)
-        .arg("--manifest")
-        .arg(&manifest)
-        .arg("row")
-        .current_dir(crate::project_root())
-        .output()
-        .map_err(|e| format!("run {}: {e}", script.display()))?;
+    let out = crate::run_shared::output(
+        std::process::Command::new("python3")
+            .arg(&script)
+            .arg("--manifest")
+            .arg(&manifest)
+            .arg("row")
+            .current_dir(crate::project_root()),
+    )
+    .map_err(|e| format!("run {}: {e}", script.display()))?;
     if !out.status.success() {
         return Err(format!(
             "{} row: {}",
