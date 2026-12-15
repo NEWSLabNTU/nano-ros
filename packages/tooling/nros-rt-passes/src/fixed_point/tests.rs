@@ -236,6 +236,39 @@ fn every_hop_of_a_single_input_chain_carries_its_publishers_jitter_and_response(
     assert_eq!(fp.rounds[n - 1], fp.rounds[n - 2], "the last round repeats");
 }
 
+// GitHub #6718: a guard hop's publisher is taken at its settled release.
+#[test]
+fn a_publishers_settled_release_carries_every_upstream_response() {
+    let ir = chain();
+    let fp = iterate(&ir).expect("built");
+    let (r_a, r_b) = (
+        r_of(&fp, "/a/tick").unwrap(),
+        r_of(&fp, "/b/sub_x").unwrap(),
+    );
+    assert_eq!(
+        settled_release(&ir, Some(&fp), "/c/sub_y"),
+        SettledRelease::Release {
+            period_us: Some(10_000),
+            jitter_us: 500 + r_a + r_b,
+        },
+        "the record states 0; the hop must see J + R_a + R_b"
+    );
+    // A timer carries no merging path: its record's release stands.
+    assert_eq!(
+        settled_release(&ir, Some(&fp), "/a/tick"),
+        SettledRelease::Stated
+    );
+    // A missing release leaves the hop unbounded, naming the fact.
+    let mut miss = chain();
+    miss.tir.callback_records[0].deadline_us = Some(500);
+    miss.tir.m1.callbacks[0].deadline_us = Some(500);
+    let fp = iterate(&miss).expect("built");
+    let SettledRelease::Unbounded(why) = settled_release(&miss, Some(&fp), "/c/sub_y") else {
+        panic!("unbounded")
+    };
+    assert!(why.contains("/y"), "{why}");
+}
+
 #[test]
 fn every_round_is_at_least_as_loose_as_the_one_before() {
     let fp = iterate(&chain()).expect("built");

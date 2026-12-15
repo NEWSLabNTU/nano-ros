@@ -248,6 +248,60 @@ fn the_publishers_response_time_widens_the_arrival() {
     assert!(shared(30_000) > shared(0));
 }
 
+// GitHub #6718: a publisher released by its inputs is taken at its settled
+// release, whose jitter already carries the upstream response times; the
+// message's own (round-0) jitter is not used for it.
+#[test]
+fn a_settled_release_replaces_the_stated_jitter_and_an_unbounded_one_is_unbounded() {
+    let shared = || {
+        let mut l = link();
+        if let HopStage::Link { others, .. } = &mut l {
+            others.push(LinkFlow {
+                bytes: 2_000,
+                period_us: 5_000,
+                jitter_us: 0,
+            });
+        }
+        hop(vec![l])
+    };
+    let dmax = |settled: SettledRelease| {
+        let d = resolve_hops_settled(&[shared()], &core(vec![meets("/pub/tick", 0)]), &|_| {
+            settled.clone()
+        });
+        d[0].delay.clone()
+    };
+    let dmax_of = |d: HopDelay| match d {
+        HopDelay::Known { dmax_us, .. } => dmax_us,
+        other => panic!("{other:?}"),
+    };
+    let stated = dmax_of(dmax(SettledRelease::Stated));
+    assert_eq!(
+        stated,
+        dmax_of(
+            resolve_hops(&[shared()], &core(vec![meets("/pub/tick", 0)]))[0]
+                .delay
+                .clone()
+        ),
+        "Stated is the record's release"
+    );
+    let settled = dmax_of(dmax(SettledRelease::Release {
+        period_us: None,
+        jitter_us: 30_000,
+    }));
+    assert!(
+        settled > stated,
+        "the settled jitter reaches the hop: {settled} vs {stated}"
+    );
+    let HopDelay::Unbounded { why } = dmax(SettledRelease::Unbounded("`x` would bound y".into()))
+    else {
+        panic!("an unbounded release leaves the hop unbounded")
+    };
+    assert!(
+        why.contains("the publisher's release: `x` would bound y"),
+        "{why}"
+    );
+}
+
 #[test]
 fn l_is_the_worst_publisher_and_any_gap_makes_it_unstated() {
     let known = |p: &str, d: u64| ResolvedHop {

@@ -489,13 +489,20 @@ pub const PREMISES: Pass = Pass {
 pub const HOP_BOUNDS: Pass = Pass {
     name: "hop-bounds",
     level: Level::Realized,
-    needs: &["rta"],
+    // `rta`'s verdicts are the fixed point's; the publishers' settled
+    // releases come from the fixed point itself (GitHub #6718).
+    needs: &["fixed-point", "rta"],
     run: |ir, results, _findings| {
-        use nros_orchestration_ir::{guard_hops::resolve_hops, rta::CoreVerdicts};
+        use nros_orchestration_ir::{guard_hops::resolve_hops_settled, rta::CoreVerdicts};
         let (Some(rir), Some(cores)) = (&ir.rir, results.get::<Vec<CoreVerdicts>>("rta")) else {
             return Box::new(Vec::<nros_orchestration_ir::guard_hops::ResolvedHop>::new());
         };
-        Box::new(resolve_hops(&rir.guard_hops, cores))
+        let fp = results
+            .get::<Option<fixed_point::FixedPoint>>("fixed-point")
+            .and_then(Option::as_ref);
+        Box::new(resolve_hops_settled(&rir.guard_hops, cores, &|callback| {
+            fixed_point::settled_release(ir, fp, callback)
+        }))
     },
 };
 
