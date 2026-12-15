@@ -894,10 +894,10 @@ setup-worktree:
         echo "  [INSTALL] cargo-nextest at the pin -> $(dirname "$(dirname "$nx")")"
         python3 scripts/lib/index_tool.py install cargo-nextest --prefix "$(dirname "$(dirname "$nx")")" || rc=1
     fi
-    # Issue 2611 - record whoever provisions this worktree as its owner, so
-    # just worktree-prune can remove it once its work is on main. Only when no
-    # owner is recorded: an owned worktree is never re-attributed, the main
-    # checkout is never marked, and it never fails this recipe.
+    # Issue 2611 / GitHub #6736 - say when this worktree has no owner a tool
+    # may act for. Setting a tree up does NOT make it yours: the marker is
+    # written when `git worktree add` creates it (.githooks/post-checkout), or
+    # by an explicit `just worktree-prune --mark .`. Never fails this recipe.
     python3 scripts/worktree-prune.py --mark-if-absent . || true
     echo ""
     python3 scripts/check/gate-lane-preflight.py dev || rc=1

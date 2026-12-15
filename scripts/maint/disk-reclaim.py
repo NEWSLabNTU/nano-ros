@@ -188,9 +188,9 @@ def assess(repo: str, me: str, prs: dict, procs=None):
         if not me:
             rows.append((path, "skip: no caller id (NROS_WORKTREE_OWNER)", [], None))
             continue
-        owner = wp.owner_of(str(path))
+        owner, problem = wp.ownership(str(path))
         if owner != me:
-            rows.append((path, "skip: " + ("not yours" if owner else "no nros-owner marker"), [],
+            rows.append((path, "skip: " + ("not yours" if owner else problem), [],
                          None))
             continue
         if busy(path, procs):
@@ -477,7 +477,8 @@ def _self_test(quiet: bool) -> int:
         for n, w in wt.items():
             sh("git", "worktree", "add", "-q", "-b", f"b-{n}", str(w))
             if n != "bare":
-                (wp.private_git_dir(str(w)) / wp.MARKER).write_text("me" if n != "theirs" else "other")
+                (wp.private_git_dir(str(w)) / wp.MARKER).write_text(
+                    ("me" if n != "theirs" else "other") + "\norigin=created\n")
             # In each: a cargo target dir, a cmake build dir two levels down,
             # an ignored scratch dir and an ignored nested repo.
             (w / "target" / "debug").mkdir(parents=True)

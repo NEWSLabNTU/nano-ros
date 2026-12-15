@@ -67,9 +67,9 @@ def plan(repo: str, me: str):
         if not me:
             rows.append((path, "skip: no caller id (NROS_WORKTREE_OWNER)", []))
             continue
-        owner = wp.owner_of(str(path))
+        owner, problem = wp.ownership(str(path))
         if owner != me:
-            rows.append((path, "skip: " + ("not yours" if owner else "no nros-owner marker"), []))
+            rows.append((path, "skip: " + ("not yours" if owner else problem), []))
             continue
         rows.append((path, "sweep", candidates(path)))
     return rows
@@ -212,7 +212,7 @@ def self_test(quiet: bool = False) -> int:
             git_dir = subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=w,
                                      check=True, capture_output=True, text=True,
                                      env=env).stdout.strip()
-            Path(git_dir, wp.MARKER).write_text(who)
+            Path(git_dir, wp.MARKER).write_text(who + "\norigin=created\n")
         # The per-run proof: an ignored file may go, a visible one may not.
         (mine / "target" / "artifact").write_text("built")
         (mine / "notes.txt").write_text("untracked, unignored")
