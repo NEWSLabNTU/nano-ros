@@ -163,22 +163,37 @@ impl SubscriberBuffer {
         usize::try_from(slot).ok()
     }
 
-    /// Log the first sample a full ring evicted, once per subscription; later
-    /// ones only count. Called by the consumer, so the log never runs on the
-    /// transport's read task.
+    /// This buffer's slot, which is its subscription's creation order.
+    fn slot_index(&self) -> usize {
+        let base = (&raw const SUBSCRIBER_BUFFERS) as usize;
+        ((&raw const *self) as usize - base) / core::mem::size_of::<Self>()
+    }
+
+    /// Log what a full ring has evicted the first time it is seen, once per
+    /// subscription; later losses only count. Called by the consumer, so the
+    /// log never runs on the transport's read task.
     // GitHub #6760.
     fn report_first_ring_loss(&self) {
         let start = self.ring_drops_at_start.load(Ordering::Relaxed);
-        if start == RING_LOSS_REPORTED || self.ring_full_drops.load(Ordering::Relaxed) == start {
+        if start == RING_LOSS_REPORTED {
+            return;
+        }
+        let lost = self
+            .ring_full_drops
+            .load(Ordering::Relaxed)
+            .wrapping_sub(start);
+        if lost == 0 {
             return;
         }
         self.ring_drops_at_start
             .store(RING_LOSS_REPORTED, Ordering::Relaxed);
         nros_log::log_warn!(
             nros_log::get_logger("nros_rmw_zenoh"),
-            "a subscription lost a sample: its receive ring of {} was full and kept the newest. \
-             Fine if only the latest value matters; else raise \
+            "subscription {} (in creation order, from 0) lost {} sample(s): its receive ring of \
+             {} filled. Fine if only the latest value matters; else raise \
              NROS_ZENOH_SUBSCRIBER_RING_DEPTH or turn off the publisher's zenoh.tx_batch",
+            self.slot_index(),
+            lost,
             SUBSCRIBER_RING_DEPTH
         );
     }
@@ -2666,6 +2681,9 @@ pub(super) mod tests {
             Ok(Some(1))
         ));
         assert!(reported());
+
+        // The line names the subscription by its slot.
+        assert_eq!(SubscriberBufferRef::new(slot).get().slot_index(), slot);
 
         // A later subscription on this slot starts from the count it finds.
         let mut buffer_ref = SubscriberBufferRef::new(slot);
