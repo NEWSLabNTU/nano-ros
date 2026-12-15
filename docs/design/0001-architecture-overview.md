@@ -28,13 +28,13 @@ three stale answers and no authoritative list.
 | --- | --- | --- |
 | `packages/api/` | `nros`, `nros-c`, `nros-cpp` | the three user-facing language surfaces |
 | `packages/boards/` | `nros-board-*` | the RMW × platform selection point (RFC-0012) |
-| `packages/cli/` | the `nros` CLI, `colcon_nano_ros`, orchestration | a **sub-workspace**, own `Cargo.toml`/`Cargo.lock`; `just setup-cli` builds it |
+| `packages/cli/` | the `nros` CLI, the `colcon-nano-ros` plugin, orchestration | a **sub-workspace**, own `Cargo.toml`/`Cargo.lock`; `just setup-cli` builds it |
 | `packages/core/` | the crates that must run with no OS, plus `nros-rmw-abi` | membership is derived, not listed — see below |
-| `packages/drivers/` | `net/` `serial/` `ipc/` `sys/` | split by what a crate talks to (`packages/drivers/README.md`) |
+| `packages/drivers/` | `packages/drivers/{can,ipc,net,serial}/` | split by what a crate talks to; members per category in `packages/drivers/README.md` |
 | `packages/interfaces/` | pre-generated core msg packages | committed under `nros-`-prefixed names; the one `generated/` tree that IS tracked |
 | `packages/platform/` | `nros-platform-*` | six of the RTOS ports are pure C, with no `Cargo.toml` |
 | `packages/reference/` | reference / comparison material | |
-| `packages/rmw/` | `zenoh/` `xrce/` `cyclonedds/` `uorb/` `cffi/` `bridge/` `metadata/` `transport-callbacks/` | the three transports that used to be `packages/{zpico,xrce,dds}/` |
+| `packages/rmw/` | `packages/rmw/{bridge,cffi,cyclonedds,metadata,transport-callbacks,uorb,xrce,zenoh}/` | the three transports that used to be `packages/{zpico,xrce,dds}/` |
 | `packages/runners/` | `nros-extension`, and the first-party runner packages (`nros_runner_*`) | a **sub-workspace**, own `Cargo.toml`/`Cargo.lock`, host tools (RFC-0119 D5); `just setup-cli` builds it |
 | `packages/testing/` | `nros-tests`, `nros-bench`, `nros-smoke`, `nros-build-profile` | |
 | `packages/tooling/` | `nros-build-*`, `nros-cc-flags`, `nros-zephyr-build`, … | build-support crates for this repo |
@@ -57,6 +57,42 @@ The diagrams below group crates by LAYER, and a layer does not always match a di
 `nros-rmw-cffi` (`packages/rmw/cffi/`) and `nros-c` (`packages/api/nros-c/`) are drawn inside the
 core stack because that is where they sit in the dependency order, not because they live in
 `packages/core/`.
+
+## Crate names
+
+A crate's name should say what it is, and its directory should carry the same name. Issue #6845's
+audit found names that said something else (`nros-zephyr-build` is the configuration-knob registry
+every build reads, not a Zephyr build driver; `cargo-nano-ros` is a library, not a cargo
+subcommand) and directories that differed from the crate they hold.
+
+**Directory = crate name.** A crate's directory is named exactly as its `[package] name`, and a
+Python package's directory as its distribution name. `check-package-directories` enforces it; its
+exception list names every crate that does not conform yet, each with the issue that renames it or
+the reason it stays.
+
+**One meaning per suffix.** For a new crate, pick the suffix by this table; if none fits, use no
+suffix and let the stem say it.
+
+| Suffix | Means | Examples |
+| --- | --- | --- |
+| `-sys` | raw bindings to a C library we do not own; nothing else in the crate | `zpico-sys`, `cyclonedds-sys` |
+| `-cffi` | the Rust side of a C ABI that nano-ros defines, generated from our own headers (RFC-0054) | `nros-rmw-cffi`, `nros-platform-cffi`, `nros-board-cffi` |
+| `-build` | build-time code that a build script or another build tool links, never linked into an image | `nros-knob-build`, `nros-sizes-build`, `nros-zpico-build` |
+| `-core` | the logic a family's other crates share | `nros-core`, `nros-cli-core` |
+| `-macros` | a proc-macro crate | `nros-macros`, `nros-log-macros` |
+| `-ir` | an intermediate representation and its schema | `nros-orchestration-ir`, `nros-rt-ir` |
+| `-api` | the trait or function surface of a seam, with no implementation | `nros-platform-api` |
+
+Not used for new crates:
+- **`-common`**: say what is shared instead.
+- **`-ffi`**: a binding to someone else's C library is `-sys`; our own ABI is `-cffi`.
+
+The existing crates that still use them are listed in #6845:
+- `nros-baremetal-common`, `nros-board-common` and `qemu-rs-common`;
+- `nros-nuttx-ffi` and `nros-nuttx-riscv-ffi`;
+- `nros-build`, a CLI component that is not a build-script helper despite its suffix.
+
+They stay until a ruling there renames them.
 
 ## High-Level Layer Diagram
 
@@ -150,11 +186,11 @@ graph TD
     end
 
     subgraph "Board Crates"
-        BOARD["nros-board-mps2-an385<br/>nros-board-esp32<br/>nros-threadx-*<br/>nros-nuttx-*"]
+        BOARD["nros-board-mps2-an385<br/>nros-board-freertos-*<br/>nros-board-threadx-*<br/>nros-board-nuttx-*"]
     end
 
     subgraph "Drivers"
-        DRV["lan9118-smoltcp<br/>lan9118-lwip<br/>openeth-smoltcp<br/>virtio-net-netx"]
+        DRV["lan9118-smoltcp<br/>lan9118-lwip<br/>virtio-net-netx"]
     end
 
     subgraph "Interfaces"
@@ -462,14 +498,11 @@ graph TD
 
 ### Supported Boards
 
-| Board Crate                 | Target         | RTOS       | Network Stack | Ethernet Driver       |
-|-----------------------------|----------------|------------|---------------|-----------------------|
-| `nros-board-mps2-an385`           | QEMU Cortex-M3 | Bare-metal | smoltcp       | lan9118-smoltcp       |
-| `nros-board-mps2-an385-freertos`  | QEMU Cortex-M3 | FreeRTOS   | lwIP          | lan9118-lwip          |
-| `nros-board-esp32`                | ESP32-C3       | Bare-metal | smoltcp       | WiFi (esp-hal)        |
-| `nros-board-esp32-qemu`           | QEMU ESP32-C3  | Bare-metal | smoltcp       | openeth-smoltcp       |
-| `nros-board-nuttx-qemu`           | QEMU Cortex-A7 · rv-virt | NuttX      | NuttX sockets | virtio-net (built-in) |
-| `nros-board-threadx-qemu-riscv64` | QEMU RISC-V    | ThreadX    | NetX Duo      | virtio-net-netx       |
+Which boards exist, and the evidence held for each, is not restated here: a hand-kept table in
+this section listed two retired ESP32 boards and six of the twenty-odd board packages. The one
+registry is `packages/boards/board-support.toml` (RFC-0114), from which `scripts/gen-board-support.py`
+writes the book's support pages ([board support levels](../../book/src/reference/board-support-levels.md))
+and `just check board-registry` holds every view to it.
 
 ### Platform Primitives
 
@@ -731,7 +764,7 @@ block-beta
   end
 
   block:row7:3
-    G1["Board Crates — HW init, network stack, run() API\nDrivers — lan9118, openeth, virtio-net"]
+    G1["Board Crates — HW init, network stack, run() API\nDrivers — lan9118, virtio-net"]
   end
 
   row1 --> row2

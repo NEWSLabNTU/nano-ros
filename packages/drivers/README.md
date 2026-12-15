@@ -9,20 +9,23 @@ pointed at RFC-0012 for a "category split" that RFC-0012 does not define. So
 
 ## Categories
 
+The category directories are `packages/drivers/{can,ipc,net,serial}/`; `check-package-directories`
+holds this list, and the Members column below, to the tree.
+
 | Directory | Holds | Members |
 | --- | --- | --- |
-| `net/` | MAC/PHY drivers and the network-stack adapters they feed | `lan9118-smoltcp`, `openeth-smoltcp`, `lan9118-lwip` (C), `virtio-net-netx` (C), `nros-smoltcp`, `nsos-netx` (C) |
+| `net/` | MAC/PHY drivers and the network-stack adapters they feed, plus the medium descriptors for IP links | `lan9118-smoltcp`, `lan9118-lwip` (C), `virtio-net-netx` (C), `nros-smoltcp`, `nsos-netx` (C), `links` (`nros-link.toml` for `datagram` and `stream`, RFC-0150 §6.3) |
 | `serial/` | UART peripherals | `cmsdk-uart`, `stm32f4-usart` |
 | `ipc/` | Inter-processor channels | `nvidia-ivc` |
-| `can/` | CAN frame driver backends that are crates (RFC-0132) | `nros-can-mock` (host-only) |
-| `sys/` | `-sys` FFI bindings to a KERNEL or vendor stack — not to hardware | *(none — see below)* |
+| `can/` | CAN frame driver backends that are crates (RFC-0132), and the CAN FD medium descriptor (`nros-link.toml`) | `nros-can-mock` (host-only) |
+| `sys/` | `-sys` FFI bindings to a KERNEL or vendor stack — not to hardware | *(no directory — see below)* |
 
 `sys/` is its own category on purpose: those crates bind a kernel or a vendored
 network stack, so they behave like platform glue rather than device drivers, and
 lumping them with real drivers is what made the flat list unreadable.
 
 
-### `sys/` is currently empty, and that is a statement, not an oversight
+### `sys/` has no directory today, and that is a statement, not an oversight
 
 It held four bindgen crates — `freertos-lwip-sys`, `nuttx-sys`,
 `threadx-netx-sys`, `zephyr-posix-sys` — deleted 2026-08-30 (phase-400). All four
