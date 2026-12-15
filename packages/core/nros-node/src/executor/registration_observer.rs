@@ -457,9 +457,59 @@ pub(crate) fn observe_undeclared_parameters(reg: ObservedUndeclaredParameters<'_
     }
 }
 
+// GitHub #6713 -- the executor's pass facts, from the code that sets them.
+/// A setting the code gave an executor that decides whether an arrival can
+/// wait one more pass of its level: the response-time analysis needs it,
+/// and only the code knows it.
+///
+/// The build learns it the way it learns `in_place`: the probe runs the code,
+/// and the executor's own constructor and setters say what they were given.
+/// No source is scanned for calls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObservedExecutorSetting {
+    /// An executor was opened, with the standard semantics and the any-trigger.
+    Opened,
+    /// Its semantics were set; `true` for logical execution time.
+    Semantics { logical_execution_time: bool },
+    /// Its trigger was set; `true` for the any-trigger (the default), `false`
+    /// for one that can hold a ready callback back.
+    Trigger { any: bool },
+}
+
+/// A sink a metadata probe installs to hear every executor setting.
+pub type ExecutorSettingObserver = fn(ObservedExecutorSetting);
+
+static EXECUTOR_SETTING_OBSERVER: Mutex<Option<ExecutorSettingObserver>> = Mutex::new(None);
+
+/// Install the executor-setting sink. Same contract as [`set_observer`]: only
+/// `nros::metadata_mode` calls it, and the last caller wins.
+pub fn set_executor_setting_observer(observer: ExecutorSettingObserver) {
+    EXECUTOR_SETTING_OBSERVER.with(|slot| *slot = Some(observer));
+}
+
+/// Remove the executor-setting sink.
+pub fn clear_executor_setting_observer() {
+    EXECUTOR_SETTING_OBSERVER.with(|slot| *slot = None);
+}
+
+/// Report one executor setting. A no-op when nothing is listening.
+pub(crate) fn observe_executor_setting(setting: ObservedExecutorSetting) {
+    // Released before the sink runs, as in `observe`.
+    let sink = EXECUTOR_SETTING_OBSERVER.with(|slot| *slot);
+    if let Some(sink) = sink {
+        sink(setting);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn observing_an_executor_setting_with_no_sink_is_a_no_op() {
+        clear_executor_setting_observer();
+        observe_executor_setting(ObservedExecutorSetting::Opened);
+    }
 
     #[test]
     fn observing_a_lifecycle_registration_with_no_sink_is_a_no_op() {

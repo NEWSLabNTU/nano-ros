@@ -101,6 +101,9 @@ mod hosted {
         // this point, which is the condition `set_var` asks for (the C++
         // funnel's argument).
         unsafe { env::set_var("NROS_RMW", nros::census_hooks::RECORDER_RMW) };
+        // GitHub #6713 -- the census runs the application's own `main`, so
+        // the executors it reports are the image's.
+        nros::metadata_mode::watch_whole_program();
         ARMED.store(true, Ordering::Release);
         Ok(())
     }

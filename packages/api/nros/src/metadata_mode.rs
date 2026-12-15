@@ -453,6 +453,7 @@ pub fn listen_for_registrations() {
     #[cfg(feature = "param-store")]
     listen_for_parameter_declarations();
     listen_for_descriptor_text();
+    listen_for_executor_settings();
     // Issue 2681 -- a node the imperative Rust builder creates opens its row,
     // as `census_hooks::on_node_create` does for every other route. It records
     // domain 0, because the builder holds none (the 2670 rule).
@@ -564,6 +565,50 @@ fn listen_for_parameter_declarations() {
             );
         }
     });
+}
+
+// GitHub #6713.
+/// Hear what the code sets on its executors -- each open, and each semantics
+/// or trigger it sets -- so the sidecar states the facts that decide whether
+/// an arrival waits one more pass. Armed as a watch over the components'
+/// registration; a census that runs the whole program says so with
+/// [`watch_whole_program`].
+fn listen_for_executor_settings() {
+    state().with(|st| st.recorder.arm_executor_watch(false));
+    nros_node::executor::registration_observer::set_executor_setting_observer(|setting| {
+        use nros_node::executor::registration_observer::ObservedExecutorSetting as S;
+        state().with(|st| match setting {
+            S::Opened => st.recorder.observe_executor_opened(),
+            S::Semantics {
+                logical_execution_time,
+            } => st
+                .recorder
+                .observe_executor_semantics(logical_execution_time),
+            S::Trigger { any } => st.recorder.observe_executor_trigger(any),
+        });
+    });
+}
+
+/// Start the executor watch afresh over the components' registration: what
+/// the probe's own setup opened before it is not the code's.
+pub fn restart_executor_watch() {
+    state().with(|st| {
+        st.recorder.clear_executor_watch();
+        st.recorder.arm_executor_watch(false);
+    });
+}
+
+/// What the executor watch saw, or `None` when nothing watched.
+pub fn executor_settings_seen() -> Option<crate::node_metadata::ExecutorWatch> {
+    state().with(|st| st.recorder.executor_watch())
+}
+
+/// This run executes the image's own program (a census), not only its
+/// components' registration: the executors the sidecar reports are the
+/// image's. Called by each census funnel before the program opens one.
+pub fn watch_whole_program() {
+    listen_for_executor_settings();
+    state().with(|st| st.recorder.arm_executor_watch(true));
 }
 
 // Issue 2650.

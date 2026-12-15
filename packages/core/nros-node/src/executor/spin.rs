@@ -3098,6 +3098,11 @@ impl<'s> Executor<'s> {
     /// non-storage field and reserves SC slot 0 for the default Fifo SC (carve
     /// left it `None`). The single builder shared by every constructor path.
     fn assemble(session: SessionStore, slices: super::storage::ExecutorSlices<'s>) -> Self {
+        // Every constructor passes here, with the defaults set below.
+        #[cfg(feature = "registration-observer")]
+        super::registration_observer::observe_executor_setting(
+            super::registration_observer::ObservedExecutorSetting::Opened,
+        );
         let super::storage::ExecutorSlices {
             arena,
             entries,
@@ -8879,6 +8884,12 @@ impl<'s> Executor<'s> {
     /// Controls which handles must be ready before `spin_once` dispatches
     /// callbacks. Defaults to [`Trigger::Any`](crate::Trigger).
     pub fn set_trigger(&mut self, trigger: Trigger) {
+        #[cfg(feature = "registration-observer")]
+        super::registration_observer::observe_executor_setting(
+            super::registration_observer::ObservedExecutorSetting::Trigger {
+                any: matches!(trigger, Trigger::Any),
+            },
+        );
         self.trigger = trigger;
     }
 
@@ -8887,6 +8898,15 @@ impl<'s> Executor<'s> {
     /// Choose between `Direct` (process in place) and `LET`
     /// (snapshot-then-process) semantics. See [`ExecutorSemantics`].
     pub fn set_semantics(&mut self, semantics: ExecutorSemantics) {
+        #[cfg(feature = "registration-observer")]
+        super::registration_observer::observe_executor_setting(
+            super::registration_observer::ObservedExecutorSetting::Semantics {
+                logical_execution_time: matches!(
+                    semantics,
+                    ExecutorSemantics::LogicalExecutionTime
+                ),
+            },
+        );
         self.semantics = semantics;
     }
 
