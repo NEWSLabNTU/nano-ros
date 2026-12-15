@@ -1573,8 +1573,11 @@ jobs:
       # Since phase-489 W1 this sibling no longer follows `check fast` in one
       # job, so read its warm figure as sccache-warm, not target-dir-warm.
       - name: just check node-std-tests
+        # A manual run (`workflow_dispatch`) runs what the batch runs: the job
+        # is enabled there, so a step that skips it would report green having
+        # checked nothing (GitHub #6775).
         if: >-
-          ${{ contains(fromJSON('["pull_request","merge_group"]'), github.event_name)
+          ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name)
               && !cancelled() }}
         run: |
           source ./activate.sh
@@ -1586,7 +1589,7 @@ jobs:
       # starts building it. Merge group only, beside the other per-batch
       # compiles: two errors sat on main in a set only a build-tier gate built.
       - name: just check built-feature-sets-clippy
-        if: ${{ github.event_name == 'merge_group' && !cancelled() }}
+        if: ${{ contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name) && !cancelled() }}
         run: |
           source ./activate.sh
           just check built-feature-sets-clippy
@@ -2618,14 +2621,17 @@ jobs:
       # the rows its admitted tests read (issue 1656); that needs the launch
       # resolver built above, for the rows that run `nros sync`.
       #
-      # merge_group, not pull_request: same "PR cheap, batch thorough" split as
-      # `test-unit` directly above, and the same consequence — an orphan row is
-      # caught by the queue, and `automation.yml`'s `notify` job comments on the PR.
+      # On every event the job runs on, the pull request included (phase-489 W9,
+      # the job's comment above). GitHub #6775: these steps kept a
+      # merge_group-only condition after the job moved onto pull requests, so a
+      # PR got a green check that had run none of them (#6724 was red here in
+      # `just ci gate` and green in CI). `check-workflow-steps-run-on-job-events`
+      # now refuses a job whose every checking step skips on one of its events.
       # #5204: `just test-lane-contracts` goes through scripts/test/gate-nextest.sh, which takes
       # the PINNED cargo-nextest from the index's store path (or a PATH copy that
       # passes the pin's smoke probe) and refuses anything else.
       - name: Install the pinned cargo-nextest
-        if: ${{ contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name) && !cancelled() }}
+        if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) && !cancelled() }}
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -2636,7 +2642,7 @@ jobs:
           fi
 
       - name: just test-lane-contracts (completes the gate lane)
-        if: ${{ contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name) && !cancelled() }}
+        if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) && !cancelled() }}
         run: |
           source ./activate.sh
           just test-lane-contracts
@@ -2646,7 +2652,7 @@ jobs:
       # fixture (an out-of-lane test stops at its first statement); the cost
       # is the `nros-tests` test-binary build, ~30 s of run on top.
       - name: just check out-of-lane-deselected (completes the gate lane)
-        if: ${{ contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name) && !cancelled() }}
+        if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) && !cancelled() }}
         run: |
           source ./activate.sh
           just check out-of-lane-deselected

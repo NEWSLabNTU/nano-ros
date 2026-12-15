@@ -1022,6 +1022,16 @@ workflow-runner-isolation:
 workflow-job-timeouts:
     @python3 scripts/check-workflow-job-timeouts.py
 
+# GitHub #6775 -- a job enabled on an event runs at least one of its checking
+# steps there. `test-lane-contracts` ran on every pull request with all its
+# test steps conditioned to the merge group, so a PR got a green check that
+# had run nothing (issue 1226's shape). Reads each `if:` for the event alone;
+# a step that MIGHT run is never a finding.
+# guideline: GL-0057
+[private]
+workflow-steps-run-on-job-events:
+    @python3 scripts/check-workflow-steps-run-on-job-events.py
+
 # The merge queue's self-hosted runners carry `nros-queue` and never
 # `nros-qemu`. Only queue-event jobs may request `nros-queue`, and every
 # scheduled self-hosted job requests `nros-qemu`, so a scheduled run can never
