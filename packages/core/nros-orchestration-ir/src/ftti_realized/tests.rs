@@ -182,6 +182,7 @@ fn realized_with(
         &Inputs {
             executors: None,
             tail: &[],
+            reaction_hook: &Default::default(),
             carries: &c,
             records: recs,
             verdicts: v,
@@ -355,6 +356,7 @@ fn the_check_waits_for_a_running_level_mate() {
         Default::default(),
         None,
         &[],
+        &Default::default(),
         "/mon",
         "/mon/g",
         50_000,
@@ -386,6 +388,7 @@ fn the_check_states_that_it_never_waits() {
         Default::default(),
         None,
         &[],
+        &Default::default(),
         "/mon",
         "/mon/g",
         50_000,
@@ -418,6 +421,7 @@ fn a_lateness_detector_carries_the_clock_offset_of_its_stamps() {
             &Inputs {
                 executors: None,
                 tail: &[],
+                reaction_hook: &Default::default(),
                 carries: &c,
                 records: &recs,
                 verdicts: &v,
@@ -519,6 +523,7 @@ fn a_lowered_hop_is_l_and_a_gap_stays_a_gap() {
                 rmw: Default::default(),
                 executors: None,
                 tail: &[],
+                reaction_hook: &Default::default(),
                 hops,
             },
         )

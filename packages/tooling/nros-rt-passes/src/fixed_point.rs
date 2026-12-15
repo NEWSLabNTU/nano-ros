@@ -1458,6 +1458,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             rir.rmw(),
             rir.executors.as_ref(),
             &ir.tir.tail,
+            &ir.tir.reaction_hook,
             &loads,
         ));
         check_stated_rates(&f, &mut cores);

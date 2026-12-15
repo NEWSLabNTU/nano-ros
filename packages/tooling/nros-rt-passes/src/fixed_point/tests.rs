@@ -220,6 +220,7 @@ fn with_no_merge_it_is_one_round_of_the_plain_analysis() {
             rir.rmw(),
             rir.executors.as_ref(),
             &ir.tir.tail,
+            &ir.tir.reaction_hook,
         )
     );
 }
@@ -1299,6 +1300,7 @@ fn sampled_image_with(
         coverage: None,
         boundaries,
         pieces: BTreeMap::new(),
+        hooks: Default::default(),
     };
     let m1 = s1(&model, Some(&wcet));
     let (merges, _) = crate::merges::lower(
@@ -1700,6 +1702,7 @@ fn a_sampled_subscriptions_interference_counts_every_publishers_stream() {
         rir.rmw(),
         rir.executors.as_ref(),
         &ir.tir.tail,
+        &ir.tir.reaction_hook,
     ));
     let r_one = one
         .iter()

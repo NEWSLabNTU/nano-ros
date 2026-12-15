@@ -257,6 +257,8 @@ pub struct Inputs<'a> {
     pub executors: Option<&'a crate::rta::ExecutorFacts>,
     /// The cost of each node's pass-tail pieces ([`crate::rta::tail_pieces`]).
     pub tail: &'a [crate::rta::TailPiece],
+    /// The contract monitors' reaction hook ([`crate::rta::reaction_hook`]).
+    pub reaction_hook: &'a crate::rta::ReactionHook,
     /// The offset each stamped topic the image judges carries
     /// ([`crate::clock_offset::stamp_crossings`]). A topic with no row is
     /// unstated, never one clock.
@@ -418,6 +420,7 @@ fn detection(d: &Detector, inp: &Inputs<'_>) -> Detection {
             inp.rmw,
             inp.executors,
             inp.tail,
+            inp.reaction_hook,
             node,
             &d.endpoint,
             window_us,

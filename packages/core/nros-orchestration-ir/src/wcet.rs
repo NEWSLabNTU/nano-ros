@@ -180,6 +180,33 @@ pub struct WcetProfile {
     /// space could not be told from a path.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pieces: BTreeMap<String, NodePieces>,
+    /// The cost of the application's hooks the executor calls under its
+    /// lock, outside any callback's own code: `[hooks.reaction]`, shaped as a
+    /// boundary's. Not keyed by node: an executor, not a node, holds a hook.
+    #[serde(default, skip_serializing_if = "Hooks::is_empty")]
+    pub hooks: Hooks,
+}
+
+/// The application's hooks in a [`WcetProfile`], each stated as a boundary
+/// is. An entry left out is unstated, never zero.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hooks {
+    /// One run of the reaction hook the contract monitors call when a
+    /// supervised route passes its deadline or a hazard is detected: the
+    /// longest over every reaction it starts. Every executor the image's
+    /// entry installs a hook on runs the same application function, so one
+    /// entry states them all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reaction: Option<BoundaryWcet>,
+}
+
+impl Hooks {
+    /// Whether it states no hook.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.reaction.is_none()
+    }
 }
 
 /// One node's pass-tail pieces in a [`WcetProfile`], each stated as a
@@ -381,6 +408,9 @@ impl WcetProfile {
                 }
             }
         }
+        if let Some(b) = &self.hooks.reaction {
+            validate_entry("hooks.reaction", b, &mut out);
+        }
         out
     }
 
@@ -470,7 +500,19 @@ impl WcetProfile {
     /// clock rate.
     #[must_use]
     pub fn piece(&self, node: &str, kind: crate::rta::PieceKind) -> Option<StatedCost> {
-        let b = self.pieces.get(node)?.get(kind)?;
+        self.stated(self.pieces.get(node)?.get(kind)?)
+    }
+
+    /// What the profile states for one run of the reaction hook
+    /// (`[hooks.reaction]`); `None` when it has no entry. Read as a boundary
+    /// is.
+    #[must_use]
+    pub fn reaction_hook(&self) -> Option<StatedCost> {
+        self.stated(self.hooks.reaction.as_ref()?)
+    }
+
+    /// What one entry states, read as a boundary is.
+    fn stated(&self, b: &BoundaryWcet) -> Option<StatedCost> {
         Some(StatedCost {
             exec_ms: self.entry_exec_ms(b),
             evidence: self.entry_evidence(b),
@@ -544,6 +586,7 @@ mod tests {
             margin_percent: None,
             coverage: None,
             pieces: Default::default(),
+            hooks: Default::default(),
             boundaries: BTreeMap::from([(
                 "/perception_node/on_scan".to_string(),
                 observed(41_120, 68_940, 1000),
@@ -901,6 +944,36 @@ iterations = 30
                 "{node}: {errs:?}"
             );
         }
+    }
+
+    // GitHub #6820 R6 -- the reaction hook, an executor's, keyed by no node.
+    #[test]
+    fn the_reaction_hook_is_read_from_its_own_entry_and_validated() {
+        let text = format!(
+            "{WITH_PIECES}\n[hooks.reaction]\nmin_observed_cycles = 1\nmax_observed_cycles = \
+             2\niterations = 3\nbound_cycles = 250\n"
+        );
+        let mut p: WcetProfile = toml::from_str(&text).expect("parse");
+        assert!(p.validate().is_empty(), "{:?}", p.validate());
+        let hook = p.reaction_hook().expect("stated");
+        assert_eq!(hook.exec_ms, Some(0.25));
+        assert_eq!(hook.suspension, None);
+        let back: WcetProfile = toml::from_str(&toml::to_string(&p).unwrap()).unwrap();
+        assert_eq!(p, back);
+        p.hooks.reaction.as_mut().unwrap().iterations = 0;
+        assert!(p.validate().contains(&WcetError::NoIterations {
+            boundary: "hooks.reaction".into()
+        }));
+        // A profile with no hook writes no `hooks` key; a hook it does not
+        // know is refused.
+        assert!(
+            !toml::to_string(&profile(Some(1)))
+                .unwrap()
+                .contains("hooks")
+        );
+        let typo = text.replace("[hooks.reaction]", "[hooks.reactoin]");
+        let err = toml::from_str::<WcetProfile>(&typo).unwrap_err();
+        assert!(err.to_string().contains("reactoin"), "{err}");
     }
 
     #[test]

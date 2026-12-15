@@ -580,6 +580,7 @@ pub const FTTI_REALIZED: Pass = Pass {
             rmw: rir.rmw(),
             executors: rir.executors.as_ref(),
             tail: &ir.tir.tail,
+            reaction_hook: &ir.tir.reaction_hook,
             clock_offsets: &rir.clock_offsets,
             hops,
         };
@@ -786,7 +787,8 @@ pub fn lower(
         .with_hazards(hazards)
         .with_modes(modes, managed)
         .with_merges(merges, routes)
-        .with_tail(schedule.tail.clone());
+        .with_tail(schedule.tail.clone())
+        .with_reaction_hook(schedule.reaction_hook.clone());
     let dir = Dir::new(
         schedule.levels.clone(),
         schedule.callback_ranks.clone(),

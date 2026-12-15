@@ -308,6 +308,10 @@ pub struct Task {
     /// up to one tick of release jitter beyond `arrival.jitter_us`
     /// ([`Overheads::tick`]).
     pub tick_released: bool,
+    /// Why C is unstated when what is missing is not the callback's own
+    /// bound (the reaction hook it calls after it runs); `None` otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub c_unstated: Option<Gap>,
 }
 
 /// Work of the RMW backend on this core, at a level's priority.
@@ -588,6 +592,10 @@ pub struct Core {
     /// wake sources; `None` when no drain is charged on the core.
     #[serde(skip)]
     pub drain_link: Option<DrainLink>,
+    /// The contract monitors' reaction hook: its cost, and the calls each
+    /// place the executor calls it from can make ([`reaction_hook`]).
+    #[serde(skip_serializing_if = "ReactionHook::is_quiet")]
+    pub reaction_hook: ReactionHook,
 }
 
 /// The protocol that realizes a lock, which decides its blocking term.
@@ -1062,6 +1070,7 @@ pub mod test_support {
             np_with: vec![],
             extra_pass: false,
             tick_released: false,
+            c_unstated: None,
         }
     }
 
@@ -1085,12 +1094,14 @@ pub mod test_support {
             boot_level: None,
             drain_link: None,
             pass_wake: None,
+            reaction_hook: super::ReactionHook::default(),
         }
     }
 }
 
 mod backend;
 mod executors;
+mod reaction;
 mod tail;
 mod wake;
 pub use backend::{
@@ -1099,6 +1110,7 @@ pub use backend::{
 pub use executors::{
     ExecutorFacts, ExecutorPass, apply_executor_facts, component_key, executors_by_node,
 };
+pub use reaction::{ReactionHook, reaction_hook};
 pub use tail::{
     Handoff, LevelPiece, PassTail, PieceKind, TailLock, TailPiece, apply_tail_costs, tail_pieces,
 };
@@ -1291,10 +1303,12 @@ fn unstated_c(t: &Task) -> Gap {
     {
         return g.clone();
     }
-    gap(
-        "execution-time",
-        &format!("`{}` states no execution time (C)", t.name),
-    )
+    t.c_unstated.clone().unwrap_or_else(|| {
+        gap(
+            "execution-time",
+            &format!("`{}` states no execution time (C)", t.name),
+        )
+    })
 }
 
 /// What a task costs the others, with the kernel's overheads each of its
@@ -1516,6 +1530,7 @@ pub(crate) fn core_from_levels(
                     extra_pass: slot_rmw == Some(true),
                     // A timer path is released by the kernel's timer.
                     tick_released: r.tick_released(),
+                    c_unstated: None,
                 });
             }
         }
@@ -1542,7 +1557,16 @@ pub(crate) fn core_from_levels(
         boot_level: None,
         drain_link: None,
         pass_wake: None,
+        reaction_hook: ReactionHook::default(),
     }
+}
+
+/// Give `core` the contract monitors' reaction hook: its calls after a
+/// callback join that callback's C, and its calls at the head of the boot
+/// level's pass join that level's hold ([`reaction_hook`]).
+pub fn apply_reaction_hook(core: &mut Core, hook: &ReactionHook) {
+    core.reaction_hook = hook.clone();
+    reaction::apply_after_callbacks(core);
 }
 
 /// The analysis of every callback on one core.
@@ -1606,6 +1630,7 @@ impl RmwFacts<'_> {
 ///   ([`apply_executor_facts`]); a level nobody states is a gap.
 /// - `tail`: the cost of each node's pass-tail pieces ([`tail_pieces`]); a
 ///   piece it does not list keeps its cost unstated.
+/// - `hook`: the contract monitors' reaction hook ([`reaction_hook`]).
 #[allow(clippy::too_many_arguments)]
 pub fn analyse_levels(
     plans: &[crate::levels::LevelPlan],
@@ -1617,6 +1642,7 @@ pub fn analyse_levels(
     rmw: RmwFacts<'_>,
     executors: Option<&ExecutorFacts>,
     tail: &[TailPiece],
+    hook: &ReactionHook,
 ) -> Vec<CoreVerdicts> {
     analyse_levels_charged(
         plans,
@@ -1628,6 +1654,7 @@ pub fn analyse_levels(
         rmw,
         executors,
         tail,
+        hook,
         &std::collections::BTreeMap::new(),
     )
 }
@@ -1647,6 +1674,7 @@ pub fn analyse_levels_charged(
     rmw: RmwFacts<'_>,
     executors: Option<&ExecutorFacts>,
     tail: &[TailPiece],
+    hook: &ReactionHook,
     drains: &std::collections::BTreeMap<usize, Drain>,
 ) -> Vec<CoreVerdicts> {
     plans
@@ -1669,6 +1697,7 @@ pub fn analyse_levels_charged(
             {
                 charge_drain(&mut core, boot, d);
             }
+            apply_reaction_hook(&mut core, hook);
             CoreVerdicts {
                 core: plan.core,
                 verdicts: analyse(&core)
@@ -1738,6 +1767,7 @@ pub fn check_response(
     rmw: RmwFacts<'_>,
     executors: Option<&ExecutorFacts>,
     tail: &[TailPiece],
+    hook: &ReactionHook,
     node: &str,
     row: &str,
     window_us: u64,
@@ -1756,6 +1786,7 @@ pub fn check_response(
     rmw.apply(&mut core, records);
     apply_executor_facts(&mut core, records, executors);
     apply_tail_costs(&mut core, tail);
+    apply_reaction_hook(&mut core, hook);
     let name = format!("monitor check of `{row}`");
     let check = overheads.monitor_check.as_ref();
     core.tasks.push(Task {
@@ -1770,7 +1801,8 @@ pub fn check_response(
         // `executor/monitor.rs`, whose `check_never_waits` test keeps it so).
         // It also reads the board's clock hook, and that the hook never waits
         // is the board's premise, not this code's. The reaction hook a miss
-        // calls is the application's, and is not charged here.
+        // calls runs after the detection, so it is not in the check's own
+        // response; it lengthens the boot level's hold (GitHub #6820 R6).
         suspension: Some(Suspension::None),
         queue: Queue::NotAQueue,
         evidence: match check.map(|t| &t.evidence) {
@@ -1793,6 +1825,7 @@ pub fn check_response(
         np_with: Vec::new(),
         extra_pass: false,
         tick_released: true,
+        c_unstated: None,
     });
     analyse(&core).into_iter().find(|v| v.callback == name)
 }
@@ -2055,6 +2088,7 @@ pub fn charge_drain(core: &mut Core, boot: usize, drain: &Drain) {
         np_with: Vec::new(),
         extra_pass: false,
         tick_released: false,
+        c_unstated: None,
     });
     for t in core.tasks.iter_mut().filter(|t| t.level < boot) {
         t.np_with.push(DRAIN.to_string());
@@ -5705,6 +5739,7 @@ mod tests {
                     .iter()
                     .map(|(n, p)| (n.to_string(), p.clone()))
                     .collect(),
+                hooks: Default::default(),
             }
         }
 
@@ -5807,6 +5842,7 @@ mod tests {
                 Default::default(),
                 None,
                 &[],
+                &ReactionHook::default(),
             );
             let names = |cv: &CoreVerdicts| {
                 cv.verdicts
@@ -5840,6 +5876,7 @@ mod tests {
                 Default::default(),
                 None,
                 &[],
+                &ReactionHook::default(),
             );
             alone.spans_cores = false;
             assert_eq!(single[0].verdicts, analyse(&alone));
@@ -6876,6 +6913,119 @@ mod tests {
             assert_eq!(r_us(&c), base + 70 + 3 * polled);
             c.overheads.pass_chores = stated(5);
             assert_eq!(r_us(&c), base + 70 + 3 * polled + 5);
+        }
+
+        /// The measured case with the boot level, less urgent, serving one
+        /// node's parameter services, and a reaction hook of `c` µs that its
+        /// monitor check can call `calls` times.
+        fn with_hook(calls: u32, c: Option<u64>) -> Core {
+            let mut core = measured_case(Some(PER_PIECE_HANDOFF), 10_000_000);
+            core.tail_pieces
+                .push(piece("/tick1", PieceKind::Parameters, Some(10), None));
+            core.boot_level = Some(1);
+            core.reaction_hook = ReactionHook {
+                c_us: c,
+                evidence: Some(Evidence::Measured),
+                suspension: Some(Suspension::None),
+                at_check: calls,
+                ..ReactionHook::default()
+            };
+            core
+        }
+
+        // GitHub #6820 R6.
+        #[test]
+        fn a_stated_reaction_hook_is_in_the_response_of_the_callbacks_its_check_blocks() {
+            let base = r_us(&with_hook(0, Some(500)));
+            assert_eq!(r_us(&with_hook(1, Some(500))), base + 500);
+            // Held whole, the hook is in the hold all the same.
+            let mut whole = with_hook(1, Some(500));
+            whole.pass_tail = Some(WHOLE);
+            let mut quiet = whole.clone();
+            quiet.reaction_hook.at_check = 0;
+            assert_eq!(r_us(&whole), r_us(&quiet) + 500);
+        }
+
+        // GitHub #6820 R6.
+        #[test]
+        fn two_hazards_that_can_fire_in_one_check_charge_the_hook_twice() {
+            let base = r_us(&with_hook(0, Some(500)));
+            assert_eq!(r_us(&with_hook(2, Some(500))), base + 2 * 500);
+        }
+
+        // GitHub #6820 R6.
+        #[test]
+        fn an_unstated_reaction_hook_is_a_gap_naming_it() {
+            let m = missing(&with_hook(1, None), "urgent");
+            assert!(
+                m.iter().any(|g| g.dim == "execution-time"
+                    && g.reason.contains("the reaction hook")
+                    && g.reason.contains("`[hooks.reaction]`")),
+                "{m:?}"
+            );
+            // Nothing calls it: no gap, whatever its cost.
+            let quiet = analyse(&with_hook(0, None));
+            assert!(
+                matches!(quiet[0].outcome, Outcome::Meets { .. }),
+                "{quiet:?}"
+            );
+        }
+
+        /// `first` and `judge` share the urgent level, `judge` behind; `lo`
+        /// is less urgent. `judge` can call the hook once after it runs.
+        fn judged(c: Option<u64>) -> Core {
+            let mut core = core(vec![
+                task("first", 0, 0, 10, 1_000, 1_000),
+                task("judge", 0, 1, 10, 1_000, 1_000),
+                task("lo", 1, 0, 10, 1_000, 1_000),
+            ]);
+            let hook = ReactionHook {
+                c_us: c,
+                evidence: Some(Evidence::Measured),
+                suspension: Some(Suspension::None),
+                after: [("judge".to_string(), 1)].into(),
+                ..ReactionHook::default()
+            };
+            apply_reaction_hook(&mut core, &hook);
+            core
+        }
+
+        // GitHub #6820 R6.
+        #[test]
+        fn the_hook_after_a_callback_raises_that_callbacks_own_response() {
+            let v = analyse(&judged(Some(300)));
+            // Its own: first's job ahead of it, then its C and the hook.
+            assert_eq!(r_of(&v, "judge"), Outcome::Meets { r_us: 10 + 310 });
+            // The piece in progress `first` waits for.
+            assert_eq!(r_of(&v, "first"), Outcome::Meets { r_us: 10 + 310 });
+            // Its load on a less urgent level.
+            assert_eq!(
+                r_of(&v, "lo"),
+                Outcome::Meets {
+                    r_us: 10 + 310 + 10
+                }
+            );
+            // A callback with no judged route is not charged.
+            let quiet = analyse(&judged(Some(0)));
+            assert_eq!(r_of(&quiet, "judge"), Outcome::Meets { r_us: 20 });
+        }
+
+        // GitHub #6820 R6.
+        #[test]
+        fn an_unstated_hook_after_a_callback_leaves_its_c_unstated_by_name() {
+            let v = analyse(&judged(None));
+            for name in ["judge", "first", "lo"] {
+                let Outcome::Unbounded { missing } = r_of(&v, name) else {
+                    panic!("{name}: {v:?}");
+                };
+                assert!(
+                    missing.iter().any(|g| g.dim == "execution-time"
+                        && g.reason
+                            .contains("the reaction hook, which `judge` can call 1 time")
+                        && g.reason.contains("`[hooks.reaction]`")),
+                    "{name}: {missing:?}"
+                );
+            }
         }
 
         #[test]

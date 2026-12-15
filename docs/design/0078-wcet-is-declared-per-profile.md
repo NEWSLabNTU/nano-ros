@@ -423,6 +423,40 @@ measurement tool emits a piece yet (the host profiler times executor
 slots, and a tick or a service request is not one), so a `pieces` entry is
 written by hand from a measurement taken another way.
 
+### Amendment 2026-12-16 — the reaction hook (#6820 R6, #6714)
+
+The contract monitors' reaction hook is application code the executor runs
+under its lock, outside any callback: at the head of the boot level's pass
+for each detected hazard and each overdue supervised route, and after a
+callback for each supervised route it answered late. Its execution time is
+declared here too, in a `hooks` table beside `pieces`:
+
+```toml
+[wcet.profiles.stm32f4-168mhz-release.hooks.reaction]
+min_observed_cycles = 900
+max_observed_cycles = 1_300
+iterations          = 200
+bound_cycles        = 1_600
+suspension          = "none"
+```
+
+* It is not a kind under `pieces`, because no node holds it.
+  `set_reaction_hook` installs it on one executor, and a generated entry
+  installs the application's one hook function on every executor that holds
+  the monitor tables, so one entry states the image's hook: the longest run
+  over every reaction it starts. A key under a node would name a node the
+  hook does not belong to, and would leave it unread under every other one.
+* It is not the reaction path's `[boundaries]` entry either (the first
+  proposal in #6714). That boundary is the reaction path's own callback,
+  which the hook starts or hands off; the hook's synchronous run inside the
+  executor is separate code with its own cost.
+* `reaction` is the only kind; any other key under `hooks` is refused at
+  parse. The entry is shaped and validated as a boundary entry is, and left
+  out it is unstated: the analysis names the missing `execution-time` fact
+  for the hook wherever something calls it, never zero.
+* Like `pieces`, the table is optional and writes no key when empty, so an
+  older reader leaves the hook unstated. No measurement tool emits it yet.
+
 ## Review (2026-11-13, phase-555 W2)
 
 **Verdict: keep.** Fixed: the rlm pin in the first paragraph now says it
