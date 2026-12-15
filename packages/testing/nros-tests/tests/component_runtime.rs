@@ -480,6 +480,148 @@ fn runtime_propagates_init_failure(zenohd_unique: ZenohRouter) {
 }
 
 // =============================================================================
+// GitHub #6820 -- the runtime's own component ticks, on a level runner.
+// =============================================================================
+
+/// A recursive lock that serves its waiters in turn, standing in for the
+/// port's priority-inheriting mutex.
+#[derive(Default)]
+struct FairLock {
+    /// Owner thread, depth, the next ticket and the one whose turn it is.
+    state: std::sync::Mutex<(usize, u32, u64, u64)>,
+    cv: std::sync::Condvar,
+}
+
+static TICK_LOCK: std::sync::OnceLock<FairLock> = std::sync::OnceLock::new();
+static TICK_LOG: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+
+unsafe extern "C" fn tick_thread_id() -> usize {
+    std::thread_local!(static ID: u8 = const { 0 });
+    ID.with(|x| x as *const u8 as usize)
+}
+
+unsafe extern "C" fn tick_lock(_: *mut core::ffi::c_void) -> i8 {
+    let l = TICK_LOCK.get_or_init(FairLock::default);
+    // SAFETY: callable from any thread.
+    let me = unsafe { tick_thread_id() };
+    let mut g = l.state.lock().unwrap();
+    if g.1 == 0 || g.0 != me {
+        let mine = g.2;
+        g.2 += 1;
+        while g.3 != mine {
+            g = l.cv.wait(g).unwrap();
+        }
+        g.0 = me;
+    }
+    g.1 += 1;
+    0
+}
+
+unsafe extern "C" fn tick_unlock(_: *mut core::ffi::c_void) -> i8 {
+    let l = TICK_LOCK.get_or_init(FairLock::default);
+    let mut g = l.state.lock().unwrap();
+    g.1 -= 1;
+    if g.1 == 0 {
+        g.3 += 1;
+        l.cv.notify_all();
+    }
+    0
+}
+
+/// Wait for `done`, 10 s at most.
+fn tick_wait(what: &str, done: impl Fn() -> bool) {
+    let t = std::time::Instant::now();
+    while !done() {
+        assert!(t.elapsed() < Duration::from_secs(10), "{what}");
+        std::thread::yield_now();
+    }
+}
+
+/// Log this tick and, the first time, hold on until another thread waits for
+/// the lock the tick runs under.
+fn slow_tick(name: &'static str) {
+    if TICK_LOG.lock().unwrap().contains(&name) {
+        return;
+    }
+    TICK_LOG.lock().unwrap().push(name);
+    tick_wait("nobody asked for the lock", || {
+        let g = TICK_LOCK.get().unwrap().state.lock().unwrap();
+        g.1 > 0 && g.2 > g.3 + 1
+    });
+}
+
+macro_rules! slow_component {
+    ($ty:ident, $name:literal) => {
+        struct $ty;
+        impl Component for $ty {
+            const NAME: &'static str = $name;
+            fn register(ctx: &mut NodeContext<'_>) -> NodeResult<()> {
+                ctx.create_node(NodeOptions::new($name)).map(|_| ())
+            }
+        }
+        impl ExecutableNode for $ty {
+            type State = ();
+            fn init() -> Self::State {}
+            fn on_callback(_s: &mut (), _cb: Callback<'_>, _ctx: &mut CallbackCtx<'_>) {}
+            fn tick(_s: &mut (), _ctx: &mut nros::TickCtx<'_>) {
+                slow_tick($name);
+            }
+        }
+    };
+}
+slow_component!(SlowOne, "slow_one");
+slow_component!(SlowTwo, "slow_two");
+
+/// Two components tick at the end of the boot level's pass, and another level
+/// asks for the executor during the first. It gets it before the second.
+#[rstest]
+fn a_level_gets_the_executor_between_two_component_ticks(zenohd_unique: ZenohRouter) {
+    require_zenohd();
+    let locator = zenohd_unique.locator();
+    let config = ExecutorConfig::new(&locator)
+        .node_name("tick_hold")
+        .domain_id(178);
+    let executor = Executor::open(&config).expect("Executor::open failed");
+    let mut runtime = ExecutorNodeRuntime::from_executor(executor);
+    runtime.register_node::<SlowOne>().expect("register_node");
+    runtime.register_node::<SlowTwo>().expect("register_node");
+    // SAFETY: no other thread reaches the runtime yet; the lock is a static,
+    // its context unused; a thread-local's address tells live threads apart.
+    let core = unsafe {
+        nros::levels::LevelCore::new(
+            runtime,
+            2,
+            1,
+            core::ptr::NonNull::<u8>::dangling().as_ptr().cast(),
+            tick_lock,
+            tick_unlock,
+            tick_thread_id,
+        )
+    }
+    .expect("a two-level core");
+    std::thread::scope(|sc| {
+        sc.spawn(|| {
+            tick_wait("no component ticked", || {
+                !TICK_LOG.lock().unwrap().is_empty()
+            });
+            for _ in 0..2 {
+                // SAFETY: nothing borrowed leaves the closure.
+                unsafe { core.with_runtime(|_| TICK_LOG.lock().unwrap().push("level")) };
+                tick_wait("the second component never ticked", || {
+                    TICK_LOG.lock().unwrap().contains(&"slow_two")
+                });
+            }
+        });
+        // SAFETY: this is the boot level's thread.
+        let _ = unsafe { core.spin_boot_once(Duration::from_millis(10)) };
+    });
+    assert_eq!(
+        *TICK_LOG.lock().unwrap(),
+        ["slow_one", "level", "slow_two", "level"]
+    );
+}
+
+// =============================================================================
 // Note on absent e2e pub→sub test
 // =============================================================================
 //

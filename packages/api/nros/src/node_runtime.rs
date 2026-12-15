@@ -1046,10 +1046,10 @@ impl ExecutorNodeRuntime {
         // SAFETY: the caller's contract; the lock is taken before any
         // reference to the runtime exists.
         let exec = unsafe { Self::executor_ptr(this) };
-        let _g = unsafe { nros_node::executor::exec_lock::ExecGuard::acquire(exec) };
+        let mut guard = unsafe { nros_node::executor::exec_lock::ExecGuard::acquire(exec) };
         let result = unsafe { Executor::spin_once_shared(exec, timeout) };
-        // SAFETY: under the lock no other thread touches the runtime.
-        unsafe { (*this).run_ticks() };
+        // SAFETY: the lock is held, and no reference to the runtime lives.
+        unsafe { Self::run_ticks_for(this, None, Some(&mut guard)) };
         result
     }
 
@@ -1405,25 +1405,53 @@ impl ExecutorNodeRuntime {
     }
 
     fn run_ticks(&mut self) {
-        self.run_ticks_for(None);
+        // SAFETY: the only reference to the runtime, not used during the call.
+        unsafe { Self::run_ticks_for(self, None, None) };
     }
 
     /// The registered components' ticks for one pass. Issue 2020 -- only
     /// those the pass's level owns (`Executor::pass_ticks_owner`):
     /// `band_level` is a level worker's band pass, `None` the executor's own
     /// worker (the boot level, or the only one).
-    pub(crate) fn run_ticks_for(&mut self, band_level: Option<u8>) {
-        // Per-component tick — each component's resolver is its own cell.
+    ///
+    /// `guard` is the lock the caller holds, when levels share the runtime: it
+    /// is held across each tick and given up before it, so another level waits
+    /// for one tick and not for all of them.
+    ///
+    /// # Safety
+    /// `this` points at a live runtime, its lock held once by `guard` when
+    /// another thread can reach it, and no reference to it is live in the
+    /// caller.
+    pub(crate) unsafe fn run_ticks_for(
+        this: *mut Self,
+        band_level: Option<u8>,
+        mut guard: Option<&mut nros_node::executor::exec_lock::ExecGuard>,
+    ) {
         // Phase 212.M-F.23: the tick reaches the executor (service-client
         // call_raw poll, action-server complete/feedback) through a raw
-        // pointer so `&self.components` and `&mut self.executor` (disjoint
-        // fields) can be live at once.
-        let exec_ptr: *mut Executor<'static> = &mut self.executor;
-        for (cell, owner) in self.components.iter().zip(&self.component_levels) {
-            // SAFETY: a shared read of the executor between ticks; no tick
-            // is running and the `&mut` above is not used meanwhile.
-            if !unsafe { &*exec_ptr }.pass_ticks_owner(band_level, *owner) {
+        // pointer, and the cell is held by its own `Arc`, so no reference to
+        // the runtime is live during a tick or while the lock is given up.
+        // SAFETY: the caller's contract; a field address only.
+        let exec_ptr = unsafe { Self::executor_ptr(this) };
+        let mut i = 0;
+        loop {
+            // SAFETY: the lock is held; both references end with the block.
+            let next = {
+                let rt = unsafe { &*this };
+                rt.components
+                    .get(i)
+                    .map(|cell| (cell.clone(), rt.component_levels[i]))
+            };
+            let Some((cell, owner)) = next else { break };
+            i += 1;
+            // SAFETY: a shared read of the executor between ticks.
+            if !unsafe { &*exec_ptr }.pass_ticks_owner(band_level, owner) {
                 continue;
+            }
+            // Before the first too: the executor's pass may have ended in a
+            // tick of a component it holds itself.
+            if let Some(g) = guard.as_deref_mut() {
+                g.yield_between();
             }
             tick_one_cell(cell.as_ref(), exec_ptr);
         }

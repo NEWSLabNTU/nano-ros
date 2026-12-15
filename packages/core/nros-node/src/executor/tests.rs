@@ -19723,9 +19723,36 @@ mod p9b_windows {
 
     /// A recursive lock standing in for the port's
     /// (`nros_platform_mutex_rec_*`): owner thread and depth under a mutex.
+    /// First come, first served, so a thread that gives it and takes it again
+    /// waits for one that was already waiting, as the port's does for a more
+    /// urgent level.
     struct RecLock {
-        state: Mutex<(usize, u32)>,
+        state: Mutex<RecState>,
         cv: Condvar,
+    }
+
+    #[derive(Default)]
+    struct RecState {
+        owner: usize,
+        depth: u32,
+        /// The next ticket to give, and the one whose turn it is.
+        next: u64,
+        turn: u64,
+    }
+
+    impl RecLock {
+        fn leak() -> &'static Self {
+            std::boxed::Box::leak(std::boxed::Box::new(Self {
+                state: Mutex::new(RecState::default()),
+                cv: Condvar::new(),
+            }))
+        }
+
+        /// Whether a thread waits for the lock while another holds it.
+        fn contended(&self) -> bool {
+            let g = self.state.lock().unwrap();
+            g.depth > 0 && g.next > g.turn + 1
+        }
     }
 
     unsafe extern "C" fn thread_id() -> usize {
@@ -19739,11 +19766,15 @@ mod p9b_windows {
         // SAFETY: `thread_id` is callable from any thread.
         let me = unsafe { thread_id() };
         let mut g = l.state.lock().unwrap();
-        while g.1 > 0 && g.0 != me {
-            g = l.cv.wait(g).unwrap();
+        if g.depth == 0 || g.owner != me {
+            let mine = g.next;
+            g.next += 1;
+            while g.turn != mine {
+                g = l.cv.wait(g).unwrap();
+            }
+            g.owner = me;
         }
-        g.0 = me;
-        g.1 += 1;
+        g.depth += 1;
         0
     }
 
@@ -19751,10 +19782,11 @@ mod p9b_windows {
         // SAFETY: as `rec_lock`.
         let l = unsafe { &*(c as *const RecLock) };
         let mut g = l.state.lock().unwrap();
-        assert!(g.1 > 0, "unlock of a lock this thread does not hold");
-        g.1 -= 1;
-        if g.1 == 0 {
-            g.0 = 0;
+        assert!(g.depth > 0, "unlock of a lock this thread does not hold");
+        g.depth -= 1;
+        if g.depth == 0 {
+            g.owner = 0;
+            g.turn += 1;
             l.cv.notify_all();
         }
         0
@@ -19762,10 +19794,10 @@ mod p9b_windows {
 
     /// The executor's lock, with a thread identity: passes open windows.
     pub(super) fn install_lock(executor: &mut Executor<'static>) {
-        let lock: &'static RecLock = std::boxed::Box::leak(std::boxed::Box::new(RecLock {
-            state: Mutex::new((0, 0)),
-            cv: Condvar::new(),
-        }));
+        install(executor, RecLock::leak());
+    }
+
+    fn install(executor: &mut Executor<'static>, lock: &'static RecLock) {
         // SAFETY: the lock is leaked, so it outlives the executor; `thread_id`
         // tells live threads apart (a thread-local's address).
         let l = unsafe {
@@ -19824,6 +19856,316 @@ mod p9b_windows {
                 f,
             )
             .unwrap()
+    }
+
+    // GitHub #6820 -- the user code a pass runs holding the lock, after its
+    // callbacks: parameter requests, lifecycle requests, component ticks. They
+    // ran under ONE hold, so a more urgent level waited for all of them, and
+    // the response-time analysis charges it one callback.
+    /// One pass's tail under test: each piece logs its name and returns once
+    /// another thread waits for the lock.
+    struct Tail {
+        log: Mutex<Vec<&'static str>>,
+        started: AtomicUsize,
+        lock: &'static RecLock,
+    }
+
+    impl Tail {
+        fn leak() -> &'static Self {
+            std::boxed::Box::leak(std::boxed::Box::new(Self {
+                log: Mutex::new(Vec::new()),
+                started: AtomicUsize::new(0),
+                lock: RecLock::leak(),
+            }))
+        }
+
+        fn piece(&self, name: &'static str) {
+            self.log.lock().unwrap().push(name);
+            self.started.fetch_add(1, Ordering::SeqCst);
+            wait_until("nobody asks for the lock", || self.lock.contended());
+        }
+    }
+
+    fn wait_until(what: &str, done: impl Fn() -> bool) {
+        let t = std::time::Instant::now();
+        while !done() {
+            assert!(t.elapsed() < std::time::Duration::from_secs(10), "{what}");
+            std::thread::yield_now();
+        }
+    }
+
+    /// Run `pass`, which runs `pieces` pieces of `tail`, while another thread
+    /// asks for the lock as soon as each starts. The order they went in.
+    fn tail_order(
+        tail: &'static Tail,
+        shared: Shared,
+        pieces: usize,
+        pass: impl FnOnce(Shared) -> SpinOnceResult,
+    ) -> Vec<&'static str> {
+        std::thread::scope(|sc| {
+            sc.spawn(move || {
+                for n in 1..=pieces {
+                    wait_until("a piece never ran", || {
+                        tail.started.load(Ordering::SeqCst) >= n
+                    });
+                    // SAFETY: the executor outlives the scope.
+                    let _g = unsafe { ExecGuard::acquire(shared.ptr()) };
+                    tail.log.lock().unwrap().push("lock");
+                }
+            });
+            pass(shared);
+        });
+        tail.log.lock().unwrap().clone()
+    }
+
+    /// A component whose tick is the piece `name` of `tail`.
+    fn enrol_piece(executor: &mut Executor<'static>, tail: &'static Tail, name: &'static str) {
+        type Piece = (&'static Tail, &'static str);
+        unsafe extern "C" fn tick(st: *mut core::ffi::c_void, _: *mut core::ffi::c_void) {
+            // SAFETY: the leaked pair enrolled below.
+            let (tail, name) = unsafe { *(st as *const Piece) };
+            tail.piece(name);
+        }
+        let st: &'static mut Piece = std::boxed::Box::leak(std::boxed::Box::new((tail, name)));
+        // SAFETY: the state is leaked, and `ticker_drop` does nothing to it.
+        unsafe { executor.enroll_component(st as *mut Piece as *mut _, tick, ticker_drop) }
+            .unwrap();
+    }
+
+    #[cfg(feature = "param-services")]
+    fn on_set_piece(
+        _node: nros_params::NodeKey,
+        name: &str,
+        _old: Option<&nros_params::ParameterValue>,
+        _new: Option<&nros_params::ParameterValue>,
+        ctx: nros_params::OnSetContext,
+    ) -> bool {
+        // SAFETY: `ctx.a` is the test's leaked `Tail`.
+        let tail = unsafe { &*(ctx.a as *const Tail) };
+        tail.piece(if name == "one" { "param-1" } else { "param-2" });
+        true
+    }
+
+    /// Each lifecycle service answers one request a pass: the piece.
+    #[cfg(feature = "lifecycle-services")]
+    struct Transitions(&'static Tail);
+    #[cfg(feature = "lifecycle-services")]
+    impl crate::lifecycle_services::LifecycleServiceProcessor for Transitions {
+        fn service_names(&self) -> [alloc::string::String; 5] {
+            Default::default()
+        }
+        unsafe fn process_service(
+            &mut self,
+            which: crate::lifecycle_services::LifecycleService,
+            _sm: &mut crate::lifecycle::LifecyclePollingNodeCtx,
+        ) -> Result<bool, crate::NodeError> {
+            use crate::lifecycle_services::LifecycleService as S;
+            match which {
+                S::ChangeState => self.0.piece("transition"),
+                S::GetState => self.0.piece("get-state"),
+                _ => return Ok(false),
+            }
+            Ok(true)
+        }
+    }
+
+    /// The boot level's pass: every kind of piece, each its own hold.
+    #[test]
+    fn the_boot_pass_gives_up_the_lock_between_two_pieces_of_user_code() {
+        let mut executor = executor_with_clock(MockSession::new());
+        let tail = Tail::leak();
+        install(&mut executor, tail.lock);
+        let mut want = Vec::new();
+        #[cfg(feature = "param-services")]
+        {
+            for (node, param) in [("a", "one"), ("b", "two")] {
+                let id = executor.node_builder(node).build().unwrap();
+                let mut node = executor.node_mut(id);
+                node.declare_parameter::<i64>(param)
+                    .unwrap()
+                    .default(1)
+                    .mandatory()
+                    .expect("declared");
+                let ctx = nros_params::OnSetContext::new(tail as *const Tail as usize);
+                node.add_on_set_parameters_callback(on_set_piece, ctx)
+                    .expect("an on-set slot");
+            }
+            executor.register_parameter_services().expect("services");
+            let params = executor.params.as_deref().expect("a parameter store");
+            for (set, name) in params.services.iter().zip(["one", "two"]) {
+                crate::parameter_services::queue_set_integer(set, name, 2);
+            }
+            want.extend(["param-1", "param-2"]);
+        }
+        #[cfg(feature = "lifecycle-services")]
+        {
+            let id = executor.node_builder("managed").build().unwrap();
+            executor.register_lifecycle_services_on(id).unwrap();
+            executor.lifecycle[0].state.services = std::boxed::Box::new(Transitions(tail));
+            want.extend(["transition", "get-state"]);
+        }
+        enrol_piece(&mut executor, tail, "tick-1");
+        enrol_piece(&mut executor, tail, "tick-2");
+        want.extend(["tick-1", "tick-2"]);
+        let order = tail_order(tail, Shared(&mut executor), want.len(), |s| s.spin_shared());
+        let want: Vec<_> = want.into_iter().flat_map(|p| [p, "lock"]).collect();
+        assert_eq!(order, want);
+        drop(executor);
+    }
+
+    /// A request whose callbacks ran and whose reply then failed was a piece
+    /// too, though it counts as no answer.
+    #[cfg(all(feature = "param-services", feature = "lifecycle-services"))]
+    #[test]
+    fn the_boot_pass_gives_up_the_lock_after_a_request_whose_reply_failed() {
+        struct Fails(&'static Tail);
+        impl crate::lifecycle_services::LifecycleServiceProcessor for Fails {
+            fn service_names(&self) -> [alloc::string::String; 5] {
+                Default::default()
+            }
+            unsafe fn process_service(
+                &mut self,
+                _which: crate::lifecycle_services::LifecycleService,
+                _sm: &mut crate::lifecycle::LifecyclePollingNodeCtx,
+            ) -> Result<bool, crate::NodeError> {
+                self.0.piece("transition");
+                Err(crate::NodeError::ServiceReplyFailed)
+            }
+        }
+        let mut executor = executor_with_clock(MockSession::new());
+        let tail = Tail::leak();
+        install(&mut executor, tail.lock);
+        let id = executor.node_builder("a").build().unwrap();
+        let mut node = executor.node_mut(id);
+        node.declare_parameter::<i64>("one")
+            .unwrap()
+            .default(1)
+            .mandatory()
+            .expect("declared");
+        let ctx = nros_params::OnSetContext::new(tail as *const Tail as usize);
+        node.add_on_set_parameters_callback(on_set_piece, ctx)
+            .expect("an on-set slot");
+        executor.register_parameter_services().expect("services");
+        let params = executor.params.as_deref_mut().expect("a parameter store");
+        crate::parameter_services::queue_set_integer(&params.services[0], "one", 2);
+        // Room for the request, and in the reply for the number of results
+        // and for no result.
+        params.buffers = Some(crate::parameter_services::ParamServiceBuffers::carved(
+            std::boxed::Box::leak(std::vec![0u8; 1024].into_boxed_slice()),
+            std::boxed::Box::leak(std::vec![0u8; 8].into_boxed_slice()),
+        ));
+        executor.register_lifecycle_services_on(id).unwrap();
+        executor.lifecycle[0].state.services = std::boxed::Box::new(Fails(tail));
+        enrol_piece(&mut executor, tail, "tick-1");
+        let order = tail_order(tail, Shared(&mut executor), 3, |s| {
+            let r = s.spin_shared();
+            assert_eq!(r.services_handled, 0, "no request was answered");
+            r
+        });
+        assert_eq!(
+            order,
+            ["param-1", "lock", "transition", "lock", "tick-1", "lock"]
+        );
+        drop(executor);
+    }
+
+    /// A spawned level's pass ticks its own components, the same way.
+    #[test]
+    fn a_band_pass_gives_up_the_lock_between_two_ticks() {
+        let mut executor = executor_with_clock(MockSession::new());
+        let tail = Tail::leak();
+        install(&mut executor, tail.lock);
+        executor.set_registering_level(0);
+        enrol_piece(&mut executor, tail, "tick-1");
+        enrol_piece(&mut executor, tail, "tick-2");
+        let order = tail_order(tail, Shared(&mut executor), 2, |s| {
+            s.spin_band(&mut BandWorker::new(0, Band::ALL))
+        });
+        assert_eq!(order, ["tick-1", "lock", "tick-2", "lock"]);
+        drop(executor);
+    }
+
+    /// The case the issue measured: an urgent level's 1 ms timer comes due
+    /// while a less urgent level ticks two slow components. It waits for the
+    /// first tick and not for both. Told by how many ticks had ended when it
+    /// ran, not by a clock.
+    #[test]
+    fn an_urgent_level_waits_for_one_tick_of_a_less_urgent_one() {
+        use core::sync::atomic::AtomicBool;
+        struct Slow {
+            lock: &'static RecLock,
+            started: AtomicUsize,
+            ended: AtomicUsize,
+            urgent_ran: AtomicBool,
+        }
+        unsafe extern "C" fn tick(st: *mut core::ffi::c_void, _: *mut core::ffi::c_void) {
+            // SAFETY: the leaked `Slow` enrolled below.
+            let s = unsafe { &*(st as *const Slow) };
+            if s.started.fetch_add(1, Ordering::SeqCst) == 0 {
+                wait_until("the urgent level never asked", || s.lock.contended());
+            } else {
+                // As long as it takes for the urgent callback to run, which it
+                // can only do without the lock this pass would be holding.
+                let t = std::time::Instant::now();
+                while !s.urgent_ran.load(Ordering::SeqCst)
+                    && t.elapsed() < std::time::Duration::from_secs(5)
+                {
+                    std::thread::yield_now();
+                }
+            }
+            s.ended.fetch_add(1, Ordering::SeqCst);
+        }
+        let mut executor = executor_with_clock(MockSession::new());
+        let slow: &'static Slow = std::boxed::Box::leak(std::boxed::Box::new(Slow {
+            lock: RecLock::leak(),
+            started: AtomicUsize::new(0),
+            ended: AtomicUsize::new(0),
+            urgent_ran: AtomicBool::new(false),
+        }));
+        install(&mut executor, slow.lock);
+        // A level runner's layout: the boot level is the less urgent one.
+        assert!(executor.set_level(1));
+        executor.set_registering_level(0);
+        let ended_before = Arc::new(AtomicUsize::new(usize::MAX));
+        let seen = ended_before.clone();
+        ranked_timer(&mut executor, "urgent", 0, move |_| {
+            if slow.started.load(Ordering::SeqCst) > 0
+                && !slow.urgent_ran.swap(true, Ordering::SeqCst)
+            {
+                seen.store(slow.ended.load(Ordering::SeqCst), Ordering::SeqCst);
+            }
+        });
+        executor.set_registering_level(1);
+        for _ in 0..2 {
+            // SAFETY: the state is leaked, and `ticker_drop` does nothing to it.
+            unsafe { executor.enroll_component(slow as *const Slow as *mut _, tick, ticker_drop) }
+                .unwrap();
+        }
+        let shared = Shared(&mut executor);
+        let mut urgent = BandWorker::new(0, Band::ALL);
+        shared.spin_band(&mut urgent); // dates the timer
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::scope(|sc| {
+            sc.spawn(move || {
+                wait_until("no tick ran", || slow.started.load(Ordering::SeqCst) > 0);
+                let t = std::time::Instant::now();
+                while !slow.urgent_ran.load(Ordering::SeqCst) {
+                    assert!(
+                        t.elapsed() < std::time::Duration::from_secs(10),
+                        "the urgent timer never ran"
+                    );
+                    shared.spin_band(&mut urgent);
+                }
+            });
+            shared.spin_shared();
+        });
+        assert_eq!(slow.ended.load(Ordering::SeqCst), 2, "both ticks ran");
+        assert_eq!(
+            ended_before.load(Ordering::SeqCst),
+            1,
+            "ticks that ended before the urgent callback ran"
+        );
+        drop(executor);
     }
 
     /// Item 2, test 1 -- two threads spin one executor and one timer is due

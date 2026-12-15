@@ -201,10 +201,12 @@ impl LevelCore {
     ) -> nros_node::SpinOnceResult {
         let exec = self.exec();
         // SAFETY: the lock is held once; no reference to the executor lives.
-        let _g = unsafe { ExecGuard::acquire(exec) };
+        let mut guard = unsafe { ExecGuard::acquire(exec) };
         let result = unsafe { Executor::spin_band_once(exec, worker, timeout) };
-        // SAFETY: under the lock no other thread touches the runtime.
-        unsafe { (*self.rt).run_ticks_for(Some(worker.level())) };
+        // SAFETY: the lock is held, and no reference to the runtime lives.
+        unsafe {
+            ExecutorNodeRuntime::run_ticks_for(self.rt, Some(worker.level()), Some(&mut guard))
+        };
         result
     }
 

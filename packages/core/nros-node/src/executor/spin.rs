@@ -14373,81 +14373,16 @@ impl<'s> Executor<'s> {
             // components' ticks are the band's.
             if is_band_pass {
                 // SAFETY: the pass's contract; `s` is not used after it.
-                unsafe { Self::tick_components(this, Some(level)) };
+                unsafe { Self::tick_components(this, Some(level), window_lock) };
                 return SpinOnceResult::new();
             }
 
-            let mut user_rec = super::exec_lock::Running {
-                slot: super::exec_lock::NOT_A_SLOT,
-                thread: 0,
-                next: core::ptr::null_mut(),
-            };
-            // #5771 -- the parameter and lifecycle callbacks below run with
-            // the lock held and no window, so mark this thread as in user
-            // code: an in-callback refusal asked from inside one must hold on
-            // the band road too, where no `in_dispatch` flag is set.
-            // #6379 -- a guard: unlinked on every exit, an unwind too. Marked
-            // through `this`, the pass's root pointer, and `s` derived afresh
-            // after: the guard's stored pointer then outlives every later use
-            // of `s`, so the unlink an unwind runs writes through a pointer no
-            // reference has invalidated. The normal path releases through `s`.
-            // SAFETY: the pass holds the lock across the region; `user_rec`
-            // outlives the mark; `s` is not used between the two lines.
-            let user_mark = unsafe { Self::mark_user_code(this, &mut user_rec) };
+            // Parameter and lifecycle services live outside the arena and
+            // are served whatever the trigger state, or `ros2 param` and
+            // `ros2 lifecycle get` time out while no callback fires.
+            // SAFETY: the pass's contract; `s` is derived again after it.
+            let _ = unsafe { Self::serve_node_services(this, window_lock) };
             s = unsafe { &mut *this };
-
-            // Parameter services live outside the arena and must be processed
-            // regardless of trigger state, otherwise ROS 2 param queries time out.
-            #[cfg(feature = "param-store")]
-            {
-                #[allow(unused_mut)] // only the services add to it
-                let mut handled = 0usize;
-                #[cfg(feature = "param-services")]
-                if let Some(params) = &mut s.params {
-                    {
-                        let crate::param_store::ParamState {
-                            server,
-                            services,
-                            buffers,
-                            staged,
-                            ..
-                        } = &mut **params;
-                        // phase-426 W3 — one set per node; every set is pumped,
-                        // because `ros2 param list` addresses each node's own
-                        // six and a set nobody polls times out.
-                        //
-                        // Issue 1270 -- all of them through ONE buffer pair.
-                        // Issue 1271 -- a request that got no reply is logged
-                        // inside, once per service; there is no error to drop.
-                        if let Some(buffers) = buffers {
-                            for set in services.iter_mut() {
-                                handled += set.process(server, staged, buffers);
-                            }
-                        }
-                    }
-                }
-                // phase-425 W3b — a `ros2 param set … use_sim_time true` arrives
-                // through this path.
-                s.note_param_services_ran(handled);
-            }
-
-            // Same treatment for lifecycle services — `ros2 lifecycle get`
-            // must succeed even when no callbacks fired this tick.
-            //
-            // Issue 1587 — `process` also drains the state machine's
-            // announcement queue onto `~/transition_event`, so a transition
-            // triggered from application code between two spins (autostart is
-            // the common one) reaches a watching supervisor here.
-            // SAFETY: see the matching invariant on the later call site.
-            #[cfg(feature = "lifecycle-services")]
-            for lc in s.lifecycle.iter_mut() {
-                let _ = unsafe { lc.state.process(&s.session, s.domain_id) };
-            }
-            // SAFETY: as at the mark.
-            if let Some(m) = user_mark {
-                // SAFETY: the lock is held; a pointer fresh from `s`.
-                unsafe { m.release_via(&mut *s as *mut Self) };
-            }
 
             // phase-474 I7 -- an idle spin is the natural slot for the queued
             // reports.
@@ -15122,7 +15057,7 @@ impl<'s> Executor<'s> {
         // own components' ticks are the band's.
         if is_band_pass {
             // SAFETY: the pass's contract; `s` is not used after it.
-            unsafe { Self::tick_components(this, Some(level)) };
+            unsafe { Self::tick_components(this, Some(level), window_lock) };
             return result;
         }
 
@@ -15142,70 +15077,10 @@ impl<'s> Executor<'s> {
         // this spin has had its say.
         s.violations.drain_and_report();
 
-        let mut user_rec = super::exec_lock::Running {
-            slot: super::exec_lock::NOT_A_SLOT,
-            thread: 0,
-            next: core::ptr::null_mut(),
-        };
-        // #5771 -- the parameter and lifecycle callbacks below run with
-        // the lock held and no window, so mark this thread as in user
-        // code: an in-callback refusal asked from inside one must hold on
-        // the band road too, where no `in_dispatch` flag is set.
-        // #6379 -- a guard: unlinked on every exit, an unwind too. Marked
-        // through `this`, the pass's root pointer, and `s` derived afresh
-        // after: the guard's stored pointer then outlives every later use
-        // of `s`, so the unlink an unwind runs writes through a pointer no
-        // reference has invalidated. The normal path releases through `s`.
-        // SAFETY: the pass holds the lock across the region; `user_rec`
-        // outlives the mark; `s` is not used between the two lines.
-        let user_mark = unsafe { Self::mark_user_code(this, &mut user_rec) };
+        // Parameter and lifecycle services (outside the arena).
+        // SAFETY: the pass's contract; `s` is derived again after it.
+        result.services_handled += unsafe { Self::serve_node_services(this, window_lock) };
         s = unsafe { &mut *this };
-
-        // Process parameter services (outside the arena)
-        #[cfg(feature = "param-store")]
-        #[allow(unused_mut)] // only the services add to it
-        let mut handled = 0usize;
-        #[cfg(feature = "param-services")]
-        if let Some(params) = &mut s.params {
-            {
-                let crate::param_store::ParamState {
-                    server,
-                    services,
-                    buffers,
-                    staged,
-                    ..
-                } = &mut **params;
-                // phase-426 W3 -- one set per node; see the sibling site above,
-                // including why nothing here can discard an error (1270/1271).
-                if let Some(buffers) = buffers {
-                    for set in services.iter_mut() {
-                        let n = set.process(server, staged, buffers);
-                        result.services_handled += n;
-                        handled += n;
-                    }
-                }
-            }
-        }
-        #[cfg(feature = "param-store")]
-        s.note_param_services_ran(handled);
-
-        // Process lifecycle services (outside the arena).
-        //
-        // SAFETY: `change_state` dispatches a user-supplied C callback through a
-        // raw function pointer stored in `LifecyclePollingNodeCtx`. The caller
-        // of `register_lifecycle_services` guarantees the callback/context pair
-        // stays live for as long as the executor (see that method's docs).
-        #[cfg(feature = "lifecycle-services")]
-        for lc in s.lifecycle.iter_mut() {
-            if let Ok(n) = unsafe { lc.state.process(&s.session, s.domain_id) } {
-                result.services_handled += n;
-            }
-        }
-        // SAFETY: as at the mark.
-        if let Some(m) = user_mark {
-            // SAFETY: the lock is held; a pointer fresh from `s`.
-            unsafe { m.release_via(&mut *s as *mut Self) };
-        }
 
         // Phase 258 (Track 2, 2a) — executor-owned component tick pass.
         // Mirrors `ExecutorNodeRuntime::run_ticks`: after the transport +
@@ -15224,9 +15099,150 @@ impl<'s> Executor<'s> {
 
         // Issue 2020 -- only the components this pass's level owns.
         // SAFETY: the pass's contract; `s` is not used after the call.
-        unsafe { Self::tick_components(this, None) };
+        unsafe { Self::tick_components(this, None, window_lock) };
 
         result
+    }
+
+    // GitHub #6820 -- RFC-0150's P-lock: another level waits for one callback.
+    /// Give up the lock for an instant, between two pieces of user code a pass
+    /// runs holding it. The port's mutex passes to a more urgent level that
+    /// waits. The caller derives every reference to the executor again after
+    /// this. With no `window_lock` the pass is alone and this does nothing.
+    fn between_pieces(window_lock: Option<super::exec_lock::ExecLock>) {
+        drop(window_lock.map(super::exec_lock::Window::open));
+    }
+
+    /// Serve each node's parameter services, then each managed node's
+    /// lifecycle services, and the number of requests answered. One request of
+    /// one service is a piece: the lock is held across it, its user callbacks
+    /// included, and given up before the next. A request that sets several
+    /// parameters is one piece.
+    ///
+    /// # Safety
+    /// As [`Self::pass`], called with the lock held once (when installed) and
+    /// no reference to the executor live in the caller.
+    #[allow(unused_variables, unused_mut, unused_assignments)] // by feature
+    unsafe fn serve_node_services(
+        this: *mut Self,
+        window_lock: Option<super::exec_lock::ExecLock>,
+    ) -> usize {
+        let mut answered = 0usize;
+        #[cfg(feature = "param-services")]
+        {
+            use crate::parameter_services::ParamService;
+            // phase-426 W3 -- one set per node, every set pumped: `ros2 param
+            // list` addresses each node's own six, and a set nobody polls
+            // times out. Issue 1270 -- all through ONE buffer pair. Issue
+            // 1271 -- a request that got no reply is logged inside.
+            let mut set = 0;
+            loop {
+                let mut served = false;
+                for which in ParamService::ALL {
+                    let one = unsafe {
+                        Self::one_piece(this, |s| {
+                            let crate::param_store::ParamState {
+                                server,
+                                services,
+                                buffers: Some(buffers),
+                                staged,
+                                ..
+                            } = &mut **s.params.as_mut()?
+                            else {
+                                return None;
+                            };
+                            let services = services.get_mut(set)?;
+                            Some(services.process_one(which, server, staged, buffers))
+                        })
+                    };
+                    let Some(one) = one else { break };
+                    served = true;
+                    answered += usize::from(matches!(one, Ok(true)));
+                    // After an error too: the request's callbacks ran if it
+                    // was the reply that failed.
+                    if !matches!(one, Ok(false)) {
+                        Self::between_pieces(window_lock);
+                    }
+                }
+                if !served {
+                    break;
+                }
+                set += 1;
+            }
+        }
+        // phase-425 W3b -- a `ros2 param set … use_sim_time true` arrives
+        // through this path.
+        #[cfg(feature = "param-store")]
+        // SAFETY: the lock is held; no other reference is live.
+        unsafe { &mut *this }.note_param_services_ran(answered);
+
+        // Issue 1587 -- `process_one` also drains the state machine's
+        // announcement queue onto `~/transition_event`, so a transition
+        // triggered from application code between two spins (autostart is the
+        // common one) reaches a watching supervisor here.
+        #[cfg(feature = "lifecycle-services")]
+        {
+            use crate::lifecycle_services::LifecycleService;
+            let mut machine = 0;
+            // SAFETY: the lock is held; the reference ends with the read.
+            while machine < unsafe { &*this }.lifecycle.len() {
+                for which in LifecycleService::ALL {
+                    // SAFETY: the caller's contract. `change_state` calls the
+                    // user's C callback through a pointer that the caller of
+                    // `register_lifecycle_services` keeps live as long as the
+                    // executor.
+                    let one = unsafe {
+                        Self::one_piece(this, |s| {
+                            let lc = s.lifecycle.get_mut(machine)?;
+                            Some(lc.state.process_one(which, &s.session, s.domain_id))
+                        })
+                    };
+                    let Some(one) = one else { break };
+                    answered += usize::from(matches!(one, Ok(true)));
+                    if !matches!(one, Ok(false)) {
+                        Self::between_pieces(window_lock);
+                    }
+                    // A machine whose service failed is left for the next pass.
+                    if one.is_err() {
+                        break;
+                    }
+                }
+                machine += 1;
+            }
+        }
+        answered
+    }
+
+    /// Run `f` on the executor, with this thread marked as in user code.
+    ///
+    /// #5771 -- parameter and lifecycle callbacks run with the lock held and
+    /// no window, so an in-callback refusal asked from inside one must hold on
+    /// the band road too, where no `in_dispatch` flag is set. #6379 -- a guard:
+    /// unlinked on every exit, an unwind too.
+    ///
+    /// # Safety
+    /// As [`Self::serve_node_services`].
+    #[cfg(any(feature = "param-services", feature = "lifecycle-services"))]
+    unsafe fn one_piece<R>(this: *mut Self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let mut user_rec = super::exec_lock::Running {
+            slot: super::exec_lock::NOT_A_SLOT,
+            thread: 0,
+            next: core::ptr::null_mut(),
+        };
+        // Marked through `this`, the pass's root pointer, and `s` derived
+        // afresh after: the guard's stored pointer then outlives every later
+        // use of `s`, so the unlink an unwind runs writes through a pointer no
+        // reference has invalidated. The normal path releases through `s`.
+        // SAFETY: the lock is held across the region; `user_rec` outlives the
+        // mark; no reference to the executor is live here.
+        let user_mark = unsafe { Self::mark_user_code(this, &mut user_rec) };
+        let s = unsafe { &mut *this };
+        let out = f(s);
+        if let Some(m) = user_mark {
+            // SAFETY: the lock is held; a pointer fresh from `s`.
+            unsafe { m.release_via(s as *mut Self) };
+        }
+        out
     }
 
     /// Phase 258 (Track 2, 2a) -- the component tick pass at the tail of a
@@ -15236,15 +15252,21 @@ impl<'s> Executor<'s> {
     /// ([`Self::pass_ticks_owner`]): `band_level` is a band pass's level,
     /// `None` for the executor's own worker.
     ///
-    /// The lock stays held across every tick, as it always was: a component
-    /// is ticked by one level's thread only, and never by two at once.
+    /// The lock is held across each tick, and given up between two, so
+    /// another level waits for one tick and not for all of them. A
+    /// component is ticked by one level's thread only, never by two at once.
     ///
     /// # Safety
     /// As [`Self::pass`], called with the lock held (when installed) and no
     /// reference to the executor live in the caller.
-    unsafe fn tick_components(this: *mut Self, band_level: Option<u8>) {
+    unsafe fn tick_components(
+        this: *mut Self,
+        band_level: Option<u8>,
+        window_lock: Option<super::exec_lock::ExecLock>,
+    ) {
         let exec_ctx = this as *mut core::ffi::c_void;
         let mut i = 0;
+        let mut ticked = false;
         loop {
             // SAFETY: re-derived after each tick, which aliases the executor
             // through `exec_ctx`; the slot is copied out, so no borrow of
@@ -15257,6 +15279,9 @@ impl<'s> Executor<'s> {
             let owner = (slot.level != super::scheduler::NO_OWNING_LEVEL).then_some(slot.level);
             if !s.pass_ticks_owner(band_level, owner) {
                 continue;
+            }
+            if core::mem::replace(&mut ticked, slot.ticks) {
+                Self::between_pieces(window_lock);
             }
             // SAFETY: `slot.state` is the leaked cell the matching `tick`
             // expects (enrolled via `enroll_component`); `exec_ctx` is a live
@@ -20220,6 +20245,7 @@ impl<'s> RunningLink<'_, 's> {
     ///
     /// # Safety
     /// `exec` points at the same live executor, its lock held.
+    #[cfg(any(feature = "param-services", feature = "lifecycle-services"))]
     unsafe fn release_via(mut self, exec: *mut Executor<'s>) {
         self.exec = exec;
     }

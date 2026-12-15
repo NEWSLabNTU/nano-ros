@@ -1738,6 +1738,16 @@ pub(crate) enum ParamService {
 }
 
 impl ParamService {
+    /// Every service, in polling order.
+    pub(crate) const ALL: [Self; 6] = [
+        Self::Get,
+        Self::Set,
+        Self::SetAtomically,
+        Self::List,
+        Self::Describe,
+        Self::GetTypes,
+    ];
+
     /// The service name under the node, as a ROS 2 tool addresses it.
     fn suffix(self) -> &'static str {
         match self {
@@ -1840,88 +1850,83 @@ impl ParameterServiceServers {
     /// the next service is polled. It used to end the pass with `?`, and both
     /// spin sites then discarded the error, so the client timed out and
     /// nothing on the image said why.
+    #[cfg(all(test, not(feature = "rmw-cffi")))]
     pub(crate) fn process(
         &mut self,
         server: &mut ParameterServer,
         staged: &mut InternalValue,
         buffers: &mut ParamServiceBuffers<'_>,
     ) -> usize {
+        ParamService::ALL
+            .into_iter()
+            .filter(|&which| matches!(self.process_one(which, server, staged, buffers), Ok(true)))
+            .count()
+    }
+
+    // GitHub #6820.
+    /// Take at most one request of service `which`: `Ok(true)` when it was
+    /// answered, `Ok(false)` when there was none. On an error, logged here,
+    /// its callbacks may have run. One service at a time, so a pass that
+    /// shares its executor can give up the lock between two requests.
+    pub(crate) fn process_one(
+        &mut self,
+        which: ParamService,
+        server: &mut ParameterServer,
+        staged: &mut InternalValue,
+        buffers: &mut ParamServiceBuffers<'_>,
+    ) -> Result<bool, TransportError> {
         // phase-426 W1 — every handler below is scoped to THIS set's node, so
         // a sibling node's identically-named parameter is invisible to it.
         let node = self.node;
         let request: &mut [u8] = &mut buffers.request;
         let reply: &mut [u8] = &mut buffers.reply;
         let cap = reply.len();
-        let mut count = 0;
 
         // phase-382 W1' — every one of these STREAMS. `handle_request_boxed`
         // boxed only the reply and left the request as a by-value stack local,
         // so `ros2 param set` put 1.19 MB on the calling task's stack.
-        let r = self.get_parameters.handle.handle_request_raw(
-            &mut request[..],
-            &mut reply[..],
-            |reader, writer| stream_get_parameters(server, node, reader, writer),
-        );
-        count += self.settle(ParamService::Get, r, cap);
-
-        let r = self.set_parameters.handle.handle_request_raw(
-            &mut request[..],
-            &mut reply[..],
-            |reader, writer| stream_set_parameters(server, staged, node, reader, writer),
-        );
-        count += self.settle(ParamService::Set, r, cap);
-
-        let r = self.set_parameters_atomically.handle.handle_request_raw(
-            &mut request[..],
-            &mut reply[..],
-            |reader, writer| stream_set_parameters_atomically(server, staged, node, reader, writer),
-        );
-        count += self.settle(ParamService::SetAtomically, r, cap);
-
-        let r = self.list_parameters.handle.handle_request_raw(
-            &mut request[..],
-            &mut reply[..],
-            |reader, writer| stream_list_parameters(server, node, reader, writer),
-        );
-        count += self.settle(ParamService::List, r, cap);
-
-        let r = self.describe_parameters.handle.handle_request_raw(
-            &mut request[..],
-            &mut reply[..],
-            |reader, writer| stream_describe_parameters(server, node, reader, writer),
-        );
-        count += self.settle(ParamService::Describe, r, cap);
-
-        let r = self.get_parameter_types.handle.handle_request_raw(
-            &mut request[..],
-            &mut reply[..],
-            |reader, writer| stream_get_parameter_types(server, node, reader, writer),
-        );
-        count += self.settle(ParamService::GetTypes, r, cap);
-
-        count
-    }
-
-    /// One service's outcome, as a count of answered requests.
-    #[inline]
-    fn settle(
-        &mut self,
-        service: ParamService,
-        r: Result<bool, TransportError>,
-        cap: usize,
-    ) -> usize {
-        match r {
-            Ok(answered) => usize::from(answered),
-            Err(e) => {
-                // phase-461 W4 -- an inbox overflow keeps the request's length
-                // in the backend, so the line can say how big it was.
-                let request_len = matches!(e, TransportError::MessageTooLarge)
-                    .then(|| self.refused_request_len(service))
-                    .flatten();
-                self.note_failure(service, &e, cap, request_len);
-                0
-            }
+        let r = match which {
+            ParamService::Get => self.get_parameters.handle.handle_request_raw(
+                &mut request[..],
+                &mut reply[..],
+                |reader, writer| stream_get_parameters(server, node, reader, writer),
+            ),
+            ParamService::Set => self.set_parameters.handle.handle_request_raw(
+                &mut request[..],
+                &mut reply[..],
+                |reader, writer| stream_set_parameters(server, staged, node, reader, writer),
+            ),
+            ParamService::SetAtomically => self
+                .set_parameters_atomically
+                .handle
+                .handle_request_raw(&mut request[..], &mut reply[..], |reader, writer| {
+                    stream_set_parameters_atomically(server, staged, node, reader, writer)
+                }),
+            ParamService::List => self.list_parameters.handle.handle_request_raw(
+                &mut request[..],
+                &mut reply[..],
+                |reader, writer| stream_list_parameters(server, node, reader, writer),
+            ),
+            ParamService::Describe => self.describe_parameters.handle.handle_request_raw(
+                &mut request[..],
+                &mut reply[..],
+                |reader, writer| stream_describe_parameters(server, node, reader, writer),
+            ),
+            ParamService::GetTypes => self.get_parameter_types.handle.handle_request_raw(
+                &mut request[..],
+                &mut reply[..],
+                |reader, writer| stream_get_parameter_types(server, node, reader, writer),
+            ),
+        };
+        if let Err(e) = &r {
+            // phase-461 W4 -- an inbox overflow keeps the request's length in
+            // the backend, so the line can say how big it was.
+            let request_len = matches!(e, TransportError::MessageTooLarge)
+                .then(|| self.refused_request_len(which))
+                .flatten();
+            self.note_failure(which, e, cap, request_len);
         }
+        r
     }
 
     /// The length of the request `service`'s last take refused, when its

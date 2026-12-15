@@ -1,0 +1,37 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros"
+kind = "block"
+from = 145
+delta = 3
+reason = "#6820: a pass gives up the executor's lock between two pieces of its tail, so the tail runs through the executor's raw pointer and derives each reference again after a release (serve_node_services, one_piece, tick_components in nros-node; run_ticks_for in nros). The two copies of the parameter and lifecycle block are one. The rest is test code: leaked component state behind extern \"C\" ticks."
+
+[[change]]
+crate = "nros"
+kind = "fn"
+from = 36
+delta = 1
+reason = "#6820: a pass gives up the executor's lock between two pieces of its tail, so the tail runs through the executor's raw pointer and derives each reference again after a release (serve_node_services, one_piece, tick_components in nros-node; run_ticks_for in nros). The two copies of the parameter and lifecycle block are one. The rest is test code: leaked component state behind extern \"C\" ticks."
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 9
+reason = "#6820: a pass gives up the executor's lock between two pieces of its tail, so the tail runs through the executor's raw pointer and derives each reference again after a release (serve_node_services, one_piece, tick_components in nros-node; run_ticks_for in nros). The two copies of the parameter and lifecycle block are one. The rest is test code: leaked component state behind extern \"C\" ticks."
+
+[[change]]
+crate = "nros-node"
+kind = "fn"
+from = 290
+delta = 4
+reason = "#6820: a pass gives up the executor's lock between two pieces of its tail, so the tail runs through the executor's raw pointer and derives each reference again after a release (serve_node_services, one_piece, tick_components in nros-node; run_ticks_for in nros). The two copies of the parameter and lifecycle block are one. The rest is test code: leaked component state behind extern \"C\" ticks."
+
+[[change]]
+crate = "nros-node"
+kind = "extern"
+from = 204
+delta = 2
+reason = "#6820: a pass gives up the executor's lock between two pieces of its tail, so the tail runs through the executor's raw pointer and derives each reference again after a release (serve_node_services, one_piece, tick_components in nros-node; run_ticks_for in nros). The two copies of the parameter and lifecycle block are one. The rest is test code: leaked component state behind extern \"C\" ticks."
