@@ -332,6 +332,20 @@ pub fn parse_rmw_descriptor(text: &str, origin: &str) -> Result<RmwDescriptor, S
             }
             ("rmw.link", "edition_feature") => d.edition_feature = scalar(),
             ("rmw.capabilities", k) => d.capabilities.push((k.to_string(), scalar())),
+            // GitHub #6765 -- a backend that runs no task of its own, or holds
+            // no lock a callback takes, says so with an empty list. That is a
+            // stated fact, read by the resolver's TOML reader like any
+            // `[[rmw.facts.tasks]]` / `[[rmw.facts.locks]]` rows; leaving the
+            // key out still means nobody stated it. Rows are written as
+            // tables, so an inline list here is only ever the empty one.
+            ("rmw.facts", k @ ("tasks" | "locks")) => {
+                if value.replace(char::is_whitespace, "") != "[]" {
+                    return Err(format!(
+                        "{origin}: [rmw.facts].{k} = {value} — `{k} = []` states that the \
+                         backend has none; state each one as a `[[rmw.facts.{k}]]` row"
+                    ));
+                }
+            }
             ("rmw.facts", k) => {
                 let v = match value {
                     "true" => true,

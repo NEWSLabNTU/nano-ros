@@ -1180,4 +1180,50 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{name} is announced but does not dispatch: {e}"));
         }
     }
+
+    /// A backend that runs no task of its own and holds no lock a callback
+    /// takes says so with `tasks = []` / `locks = []`: a stated empty set,
+    /// which is not the same answer as leaving the keys out (unstated).
+    #[test]
+    fn an_empty_task_and_lock_list_is_stated_none_and_absence_stays_unstated() {
+        let ws = tempfile::tempdir().unwrap();
+        let idx = test_support::acme_index(ws.path());
+        let acme = idx.resolve("acme").unwrap();
+        assert!(acme.task_facts().is_none() && acme.lock_facts().is_none());
+
+        let ws = tempfile::tempdir().unwrap();
+        test_support::write_acme_provider(&ws.path().join("src/acme_rmw"));
+        let desc = ws.path().join("src/acme_rmw/nros-rmw.toml");
+        let text = std::fs::read_to_string(&desc).unwrap().replace(
+            "[rmw.facts]\nrequest_source_timestamp = false\n",
+            "[rmw.facts]\nrequest_source_timestamp = false\ntasks = []\nlocks = [ ]\n",
+        );
+        assert!(text.contains("tasks = []"));
+        std::fs::write(&desc, text).unwrap();
+        let roots = vec![ws.path().to_path_buf()];
+        let idx = RmwIndex::new(crate::provider_scan::scan_roots(&roots).unwrap(), roots);
+        let acme = idx
+            .resolve("acme")
+            .expect("an empty list is a fact the reader takes");
+        assert_eq!(acme.task_facts().map(<[_]>::len), Some(0));
+        assert_eq!(acme.lock_facts().map(<[_]>::len), Some(0));
+        assert_eq!(acme.states_fact("request_source_timestamp"), Some(false));
+    }
+
+    /// Rows are written as `[[rmw.facts.tasks]]` tables, so the only inline
+    /// list the descriptor takes is the empty one.
+    #[test]
+    fn an_inline_task_row_is_refused_naming_the_row_spelling() {
+        for k in ["tasks", "locks"] {
+            let err = crate::rmw_descriptor::parse_rmw_descriptor(
+                &format!(
+                    "[rmw]\ncpp_define = \"X\"\n[rmw.link]\nrlib_dep = \"x\"\n\
+                     [rmw.facts]\n{k} = [{{ name = \"t\" }}]\n"
+                ),
+                "acme",
+            )
+            .unwrap_err();
+            assert!(err.contains(&format!("[[rmw.facts.{k}]]")), "{err}");
+        }
+    }
 }
