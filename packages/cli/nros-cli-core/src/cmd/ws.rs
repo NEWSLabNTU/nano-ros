@@ -4342,7 +4342,8 @@ fn generate_facade_crates(
     build_root: &std::path::Path,
     sdk_root: Option<&std::path::Path>,
     verbose: bool,
-) -> Result<()> {
+) -> Result<Vec<PathBuf>> {
+    let mut written: Vec<PathBuf> = Vec::new();
     // The bringups: every package that declares a system. Issue 2556 — a
     // workspace may hold several (RFC-0121 D2), and each entry takes its
     // facade from the bringup whose images claim it (`write_facade_in` returns
@@ -4363,7 +4364,7 @@ fn generate_facade_crates(
         bringups.push((p, sys));
     }
     if bringups.is_empty() {
-        return Ok(());
+        return Ok(written);
     }
 
     // Entry packages come from CARGO's member list, not from `scan`.
@@ -4482,6 +4483,7 @@ fn generate_facade_crates(
         let Some(f) = write(bringup, sys, build_root)? else {
             continue;
         };
+        written.push(f.dir.clone());
         if f.changed || verbose {
             println!(
                 "sync: selection facade {} → nros[{}] {}",
@@ -4494,6 +4496,32 @@ fn generate_facade_crates(
                 },
             );
         }
+    }
+    Ok(written)
+}
+
+// GitHub #6713.
+/// State in each facade's image facts what its components' code set on
+/// their executors, from the probe sidecars the refresh just made current:
+/// the facade is written before the refresh (the probe build needs it), so
+/// its facts would otherwise describe the previous sync's sidecars. Only the
+/// image-facts file is rewritten, and only when it changes.
+fn restate_facade_executor_facts(
+    ws_root: &std::path::Path,
+    nano_ros: Option<&std::path::Path>,
+    facades: &[PathBuf],
+) -> Result<()> {
+    if facades.is_empty() {
+        return Ok(());
+    }
+    let Some(by_component) =
+        crate::orchestration::image_facts::executor_facts_in(ws_root, nano_ros)
+    else {
+        return Ok(());
+    };
+    for dir in facades {
+        crate::orchestration::facade::restate_executor_facts(dir, &by_component)
+            .wrap_err_with(|| format!("sync: restate the executor facts in {}", dir.display()))?;
     }
     Ok(())
 }
@@ -5133,7 +5161,7 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
     // resolves to the same crate for the facade as for cargo (issue 2152).
     let facade_sdk_root =
         crate::orchestration::nano_ros_root::resolve(args.nano_ros_path.clone(), &ws_root);
-    generate_facade_crates(
+    let facades = generate_facade_crates(
         &ws_root,
         &base_paths,
         &scan,
@@ -5171,12 +5199,13 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
         // exists to serve.
         let probes = refresh_source_metadata(
             &ws_root,
-            nano_ros_for_probes,
+            nano_ros_for_probes.clone(),
             no_metadata,
             args.reprobe,
             verbose,
             args.model_dir.as_deref(),
         )?;
+        restate_facade_executor_facts(&ws_root, nano_ros_for_probes.as_deref(), &facades)?;
         finish_probes(&probes)?;
         println!("sync: done.");
         return Ok(());
@@ -5356,6 +5385,7 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
         verbose,
         args.model_dir.as_deref(),
     )?;
+    restate_facade_executor_facts(&ws_root, nano_ros_for_probes.as_deref(), &facades)?;
 
     // phase-445 W4b (RFC-0098 D1/D2) — a single-package leaf is a workspace of
     // one, and sync is what a user who drives cargo runs before `cargo build
@@ -9395,6 +9425,40 @@ mod synth_ament_prefix_tests {
                 .starts_with(&*prefix.to_string_lossy()),
             "the synthesised prefix is searched first"
         );
+    }
+}
+
+// GitHub #6713 -- the facade's executor facts come from the sidecars the
+// refresh makes current, so every refresh in `run_sync` is followed by the
+// restate, and the restate never runs ahead of one.
+#[cfg(test)]
+mod executor_facts_order_tests {
+    #[test]
+    fn every_probe_refresh_in_sync_is_followed_by_the_executor_facts_restate() {
+        let src = include_str!("ws.rs");
+        let body = &src[src.find("fn run_sync(").expect("run_sync")..];
+        let body = &body[..body.find("\n}\n").expect("run_sync's end")];
+        let refreshes: Vec<usize> = body
+            .match_indices("refresh_source_metadata(")
+            .map(|(i, _)| i)
+            .collect();
+        let restates: Vec<usize> = body
+            .match_indices("restate_facade_executor_facts(")
+            .map(|(i, _)| i)
+            .collect();
+        assert!(
+            !refreshes.is_empty(),
+            "run_sync refreshes the probe sidecars"
+        );
+        assert_eq!(
+            refreshes.len(),
+            restates.len(),
+            "one restate per refresh: {refreshes:?} vs {restates:?}"
+        );
+        for (r, s) in refreshes.iter().zip(&restates) {
+            // The restate follows its refresh, before any later refresh.
+            assert!(s > r, "the restate at {s} runs before the refresh at {r}");
+        }
     }
 }
 

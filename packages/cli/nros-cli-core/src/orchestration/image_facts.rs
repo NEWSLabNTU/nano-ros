@@ -126,6 +126,59 @@ pub fn lifecycle_activation_us(sys: &SystemToml, image: Option<&str>) -> Option<
     sys.image_for(image?)?.startup?.lifecycle_activation_us
 }
 
+// GitHub #6713.
+/// What each probed component's code set on its executor, keyed by its
+/// package and executable ([`nros_orchestration_ir::rta::component_key`]),
+/// from the workspace's FRESH probe sidecars: the facts a level's pass depends
+/// on. The analysis joins them to the nodes that launch each component.
+///
+/// For an entry this road GENERATES only: the generated entry opens its
+/// executors with the standard semantics and the any-trigger and sets
+/// nothing after, so what a node's executor runs is what its component's
+/// registration set, which the probe watched. A component with no fresh
+/// sidecar, one whose sidecar did not watch, or one with two sidecars is left
+/// out, and the levels its nodes run on stay a gap. A hand-written `main` is
+/// not this road: it is never handed these facts.
+pub fn executor_facts(
+    rows: &[crate::orchestration::metadata_refresh::ProbeRow],
+) -> std::collections::BTreeMap<String, nros_orchestration_ir::rta::ExecutorPass> {
+    use crate::orchestration::source_metadata::{ExecutorSemanticsSeen, ExecutorTriggerSeen};
+    let key = |r: &crate::orchestration::metadata_refresh::ProbeRow| {
+        r.executable
+            .as_deref()
+            .map(|exe| nros_orchestration_ir::rta::component_key(&r.entities.pkg, exe))
+    };
+    rows.iter()
+        .filter_map(|r| {
+            let k = key(r)?;
+            // Two sidecars for one executable: neither is attributed.
+            if rows.iter().filter(|o| key(o).as_ref() == Some(&k)).count() > 1 {
+                return None;
+            }
+            let seen = r.executor?;
+            Some((
+                k,
+                nros_orchestration_ir::rta::ExecutorPass {
+                    logical_execution_time: seen.semantics
+                        == ExecutorSemanticsSeen::LogicalExecutionTime,
+                    narrow_trigger: seen.trigger == ExecutorTriggerSeen::Narrow,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// [`executor_facts`] over the fresh sidecars of the workspace at `ws_root`.
+/// `None` when they cannot be read at all.
+pub fn executor_facts_in(
+    ws_root: &std::path::Path,
+    nano_ros: Option<&std::path::Path>,
+) -> Option<std::collections::BTreeMap<String, nros_orchestration_ir::rta::ExecutorPass>> {
+    let (rows, _, _) =
+        crate::orchestration::metadata_refresh::fresh_probe_rows(ws_root, nano_ros).ok()?;
+    Some(executor_facts(&rows))
+}
+
 /// [`image_facts`] with the fact lookup injected, for tests.
 pub fn image_facts_with(
     rmw: Option<&str>,
@@ -141,12 +194,73 @@ pub fn image_facts_with(
         // #6597: no road resolves the transport profiles yet, so every guard
         // hop is a gap that says so (the second part fills this).
         transport: None,
+        executors: None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_component_states_its_observed_executor_settings_and_nothing_else() {
+        use crate::orchestration::{
+            metadata_refresh::ProbeRow,
+            source_metadata::{
+                ExecutorSemanticsSeen as Sem, ExecutorSettings, ExecutorTriggerSeen as Trig,
+            },
+        };
+        use nros_orchestration_ir::rta::ExecutorPass;
+        let row = |pkg: &str, exe: &str, executor| ProbeRow {
+            executable: Some(exe.into()),
+            entities: crate::entity_inventory::ComponentEntities {
+                pkg: pkg.into(),
+                component: exe.into(),
+                class: exe.into(),
+                declaration: crate::entity_inventory::Declaration::None,
+            },
+            description_max_len: None,
+            parameters: Vec::new(),
+            parameters_watched: None,
+            executor,
+        };
+        let seen = |semantics, trigger| {
+            Some(ExecutorSettings {
+                whole_program: false,
+                opened: false,
+                semantics,
+                trigger,
+            })
+        };
+        let rows = [
+            row("demo", "talker", seen(Sem::Standard, Trig::Any)),
+            row(
+                "demo",
+                "snapshot",
+                seen(Sem::LogicalExecutionTime, Trig::Narrow),
+            ),
+            // A sidecar from before the probe watched: no executor key.
+            row("demo", "old", None),
+            // Two sidecars for one executable: neither is attributed.
+            row("demo", "twice", seen(Sem::Standard, Trig::Any)),
+            row("demo", "twice", seen(Sem::Standard, Trig::Any)),
+        ];
+        let facts = executor_facts(&rows);
+        assert_eq!(
+            facts,
+            [
+                (
+                    "demo/snapshot".to_string(),
+                    ExecutorPass {
+                        logical_execution_time: true,
+                        narrow_trigger: true,
+                    }
+                ),
+                ("demo/talker".to_string(), ExecutorPass::default()),
+            ]
+            .into()
+        );
+    }
 
     #[test]
     fn an_unknown_rmw_or_an_unstated_fact_is_none() {
