@@ -189,6 +189,8 @@ export NROS_KIND_FAILED_RUN_LOGS="failed-run-logs"
 # Issue 0787 — host build dirs for the two C backends that had no lane.
 export NROS_KIND_XRCE_CHECK="xrce-check"
 export NROS_KIND_UORB_CHECK="uorb-check"
+# GitHub #6679 — the zenoh-pico fork's split-lock C test, built with the lock on.
+export NROS_KIND_ZPICO_SPLIT_LOCK_CHECK="zpico-split-lock-check"
 
 # nros_build_dir <kind> [<coordinate>...]
 # RFC-0070 R2 — `<root>/<kind>/<coordinate>`, the ONE naming shape.
