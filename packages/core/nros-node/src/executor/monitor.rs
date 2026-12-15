@@ -2376,6 +2376,48 @@ fn check_rung(
     }
 }
 
+// GitHub #6713 -- the response-time analysis states the contract-monitor
+// check's suspension as none, on the strength of this module's code: atomic
+// loads and stores on the publisher and subscriber cells, and a push into a
+// fixed ring the entry glue drains later. This keeps that claim true.
+#[cfg(test)]
+mod check_never_waits {
+    /// Calls that would make the check wait mid-run: a lock, a condition
+    /// variable, a sleep, a socket, a blocking read, a yield.
+    const WAITS: &[&str] = &[
+        "Mutex",
+        "RwLock",
+        ".lock(",
+        "Condvar",
+        "condvar",
+        "sleep",
+        "socket",
+        "recv(",
+        "block_on",
+        ".wait(",
+        "yield_now",
+        "nros_platform_",
+    ];
+
+    #[test]
+    fn the_monitor_check_takes_no_lock_and_never_waits() {
+        let src = include_str!("monitor.rs");
+        let code = &src[..src.find("// GitHub #6713 -- the response-time").unwrap()];
+        for (n, line) in code.lines().enumerate() {
+            let line = line.split("//").next().unwrap_or("");
+            for w in WAITS {
+                assert!(
+                    !line.contains(w),
+                    "monitor.rs:{} calls `{w}`: the contract-monitor check would wait \
+                     mid-run, and the analysis states that it never does (`check_response` \
+                     in nros-orchestration-ir's rta)",
+                    n + 1
+                );
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod hazard_tests {
     use super::*;

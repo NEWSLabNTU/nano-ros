@@ -1245,7 +1245,12 @@ pub fn check_response(
         level: level.index,
         rank: 0,
         c_us: check.map(|t| t.us),
-        suspension: None,
+        // The check is nano-ros's own code, the same on every board: atomic
+        // loads and stores, and a push into a fixed ring (nros-node's
+        // `executor/monitor.rs`, whose `check_never_waits` test keeps it so).
+        // The reaction hook a miss calls is the application's, and is not
+        // charged here.
+        suspension: Some(Suspension::None),
         queue: Queue::NotAQueue,
         evidence: match check.map(|t| &t.evidence) {
             Some(TermEvidence::Measured { .. }) => Evidence::Measured,
