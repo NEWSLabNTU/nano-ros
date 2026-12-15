@@ -71,9 +71,8 @@ fn deployed_native_system_publishes_to_ros_graph(zenohd_unique: ZenohRouter) {
         .expect("listener did not become ready");
 
     // The PLANNED deploy: spins for ~10 s (NROS_ENTRY_SPIN_MS) publishing
-    // /chatter on its 1 Hz timer. Its own in-process listener sees nothing
-    // (zenoh-pico in-process limitation) — that's expected; delivery is
-    // asserted on the cross-process listener below.
+    // /chatter on its 1 Hz timer. Delivery is asserted on the cross-process
+    // listener below; its own in-process listener is the next test's.
     let mut entry_cmd = Command::new(&entry);
     entry_cmd
         .env("RUST_LOG", "info")
@@ -99,6 +98,65 @@ fn deployed_native_system_publishes_to_ros_graph(zenohd_unique: ZenohRouter) {
     assert!(
         received >= 1,
         "deployed native system must publish to the ROS graph (cross-process Received = {received}):\n{listener_output}"
+    );
+}
+
+/// The deployed system's own listener hears its talker in the same image,
+/// and keeps hearing it while the router is down: delivery inside one
+/// session does not depend on the network (#6688). Before, zenoh-pico
+/// delivered a put locally only when its send to the router succeeded, so
+/// the same-image listener went silent with the router.
+#[rstest]
+fn deployed_native_system_hears_itself_through_a_router_kill(mut zenohd_unique: ZenohRouter) {
+    require_zenohd();
+    let entry = build_native_workspace_rust_entry()
+        .require("linux_entry")
+        .to_path_buf();
+    let locator = zenohd_unique.locator();
+
+    let mut entry_cmd = Command::new(&entry);
+    entry_cmd
+        .env("RUST_LOG", "info")
+        .env("NROS_LOCATOR", &locator)
+        .env("NROS_SESSION_MODE", "client")
+        .env("NROS_ENTRY_SPIN_MS", "40000")
+        .env("NROS_ENTRY_SPIN_STEP_MS", "10");
+    let mut deploy =
+        ManagedProcess::spawn_image(entry_cmd, "linux_entry").expect("spawn linux_entry");
+
+    // Router up: the in-process listener hears the 1 Hz talker.
+    deploy
+        .wait_for_output_count(
+            nros_tests::output::LISTENER_LOG_PREFIX,
+            2,
+            Duration::from_secs(20),
+        )
+        .expect("the deployed system's own listener heard nothing with the router up");
+
+    // Router KILLED (no CLOSE): the talker's sends to it fail from here on.
+    // The listener in the same session must keep hearing it. A wait of 12 s
+    // at 1 Hz expects about 12 samples; the unfixed delivery let through at
+    // most the one already in flight.
+    zenohd_unique.kill_hard();
+    let during = deploy
+        .wait_for_output_count(
+            nros_tests::output::LISTENER_LOG_PREFIX,
+            4,
+            Duration::from_secs(12),
+        )
+        .unwrap_or_else(|e| {
+            deploy.kill();
+            panic!(
+                "the deployed system's own listener went silent with the router: \
+                 same-session delivery must not depend on the network send ({e})"
+            )
+        });
+    deploy.kill();
+
+    let heard = count_pattern(&during, nros_tests::output::LISTENER_LOG_PREFIX);
+    assert!(
+        heard >= 4,
+        "own listener heard {heard} samples with the router down:\n{during}"
     );
 }
 
