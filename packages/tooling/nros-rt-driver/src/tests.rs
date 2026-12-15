@@ -517,6 +517,26 @@ fn text_is_refused_for_json_that_is_not_a_level_of_this_format() {
     assert!(render_text(&serde_json::json!({"a": 1})).is_err());
 }
 
+/// The text renderer prints whatever a level holds, so a refused time
+/// reads as itself, with each refusal: it interprets no fact, which is why
+/// that value was added without a format change.
+#[test]
+fn the_text_prints_a_refused_time_verbatim() {
+    let mut v = every_level().emit_json(Emit::Tir);
+    v["tir"]["merges"] = serde_json::json!([{"max_gap_us": {"kind": "refused", "refusals": [
+        {"origin": "/s/srv", "construct": "a request with no key", "rule": "no key states it"}
+    ]}}]);
+    let text = render_text(&v).expect("a level of this format");
+    for want in [
+        "kind: refused",
+        "/s/srv",
+        "a request with no key",
+        "no key states it",
+    ] {
+        assert!(text.contains(want), "missing `{want}` in:\n{text}");
+    }
+}
+
 #[test]
 fn the_timing_text_names_each_callback_and_its_facts() {
     let text = every_level().emit_text(Emit::Tir);

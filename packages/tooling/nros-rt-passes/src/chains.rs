@@ -374,6 +374,7 @@ fn source_terms(f: &Facts<'_>, route: &Route) -> Result<Vec<Term>, Refusal> {
                 Fact::Refused { refusals } => refused.extend(refusals),
             },
             Released::Missing { facts } => gaps.extend(missing_terms("source-gap", &facts)),
+            Released::Refused { refusals } => refused.extend(refusals),
         }
     }
     if !refused.is_empty() {
@@ -400,6 +401,7 @@ fn wait_terms(f: &Facts<'_>, step: &CallbackRef, kind: InputKind) -> Result<Vec<
     let release = match release {
         Released::Model { release, .. } => release,
         Released::Missing { facts } => return Ok(missing_terms("release", &facts)),
+        Released::Refused { refusals } => return Err(refusal_of(&refusals)),
     };
     if let InputKind::Sampled { .. } = kind {
         return Ok(vec![gap_term("sampling", &release.max_gap_us)?]);
