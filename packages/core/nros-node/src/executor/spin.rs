@@ -5029,6 +5029,154 @@ impl<'s> Executor<'s> {
         false
     }
 
+    /// One pass's transport I/O: the primary session for up to `timeout_ms`,
+    /// then each extra session without waiting. Called with the executor's
+    /// lock held, on every road.
+    fn drive_sessions(&mut self, timeout_ms: i32) {
+        // issue 0324 — the primary session's I/O result is TRACKED, not
+        // discarded. See `consecutive_io_failures` for why this is a counter
+        // rather than an early return.
+        match self.drive_primary(timeout_ms) {
+            Ok(()) => self.consecutive_io_failures = 0,
+            Err(e) => {
+                // Issue 2576 — the one failure that is a verdict, kept apart
+                // from the tally so a caller can tell it from a transient.
+                if e == TransportError::SessionLost {
+                    self.session_lost = true;
+                }
+                self.consecutive_io_failures = self.consecutive_io_failures.saturating_add(1)
+            }
+        }
+        for extra in self.extra_sessions.iter_mut() {
+            // Best-effort BY DESIGN: extra sessions are bridge / multi-domain
+            // attachments, and one of them failing must not stall the primary
+            // spin. The old code expressed this the same way it expressed the
+            // primary's discarded error — identically — so the intent was
+            // invisible. It is now the only `let _ =` of the two.
+            let _ = extra.drive_io(0);
+        }
+    }
+
+    // GitHub #6833.
+    /// Whether a blocking call through the service client `client` (an entry
+    /// index) can never be answered: levels share this executor, and a server
+    /// of that service is on the client's own level, which runs no callback
+    /// until the call returns. Logs an error that names both nodes.
+    #[doc(hidden)]
+    #[cfg(any(has_rmw, test))]
+    pub fn refuses_call_to_own_level(&self, client: usize) -> bool {
+        let Some((node, service, server)) = self.server_on_own_level(client) else {
+            return false;
+        };
+        nros_log::log_error!(
+            nros_log::get_logger("nros"),
+            "node `{}` calls service `{}` and waits for the reply, but the server is node `{}` on \
+             the same priority level, which cannot run until the call returns: the call is \
+             refused; put the two nodes on different levels",
+            node,
+            service,
+            server
+        );
+        true
+    }
+
+    /// The client's node, the service and the server's node, when a server of
+    /// the service client `client` (an entry index) is on the client's own
+    /// level and levels share this executor. A node name is empty when the
+    /// entry was registered without one.
+    #[cfg(any(has_rmw, test))]
+    pub(crate) fn server_on_own_level(&self, client: usize) -> Option<(&str, &str, &str)> {
+        self.exec_lock.filter(|l| l.opens_windows())?;
+        self.registering_level()?;
+        let slot = self.slot_of_raw(client)?;
+        // SAFETY: an index this executor handed out, and nothing re-enters
+        // the arena while `self` is borrowed.
+        let service = unsafe { self.service_client_handle(client) }?.service_name();
+        let level = self.slot_tags[slot].level;
+        let node =
+            |slot: usize| self.node_name_at(usize::from(self.slot_tags[slot].owner).checked_sub(1));
+        if level == self.worker.level
+            && let Some(server) = self.node_serving(service)
+        {
+            return Some((node(slot), service, server));
+        }
+        let arena = self.arena.as_ptr() as *const u8;
+        let server = self.entries.iter().enumerate().position(|(i, e)| {
+            e.as_ref().is_some_and(|meta| {
+                matches!(meta.kind, EntryKind::Service) && self.slot_tags[i].level == level && {
+                    // SAFETY: as `service_server_handle`: a service entry
+                    // begins with its handle, at an offset inside the arena.
+                    let handle = unsafe {
+                        &*(arena.add(meta.offset) as *const crate::session::RmwServiceServer)
+                    };
+                    handle.service_name() == service
+                }
+            })
+        })?;
+        Some((node(slot), service, node(server)))
+    }
+
+    /// The node of this executor that answers `service` with its own parameter
+    /// or lifecycle services. They have no entry: the executor's own worker
+    /// serves them, at the end of its pass.
+    #[cfg(any(has_rmw, test))]
+    #[allow(unused_variables)] // by feature
+    fn node_serving(&self, service: &str) -> Option<&str> {
+        #[cfg(feature = "param-services")]
+        if let Some(set) = self
+            .params
+            .iter()
+            .flat_map(|p| &p.services)
+            .find(|s| s.serves(service))
+        {
+            return Some(self.node_name_at(Some(set.node().index())));
+        }
+        #[cfg(feature = "lifecycle-services")]
+        if let Some(lc) = self
+            .lifecycle
+            .iter()
+            .find(|lc| lc.state.services.serves(service))
+        {
+            return Some(self.node_name_at(lc.served_on.map(|n| n.index())));
+        }
+        None
+    }
+
+    /// The name of node `index`, empty when there is none.
+    #[cfg(any(has_rmw, test))]
+    fn node_name_at(&self, index: Option<usize>) -> &str {
+        index
+            .and_then(|n| self.nodes.get(n))
+            .map_or("", |r| r.name.as_str())
+    }
+
+    /// Wait a moment for something another thread or the transport brings, from
+    /// user code that a pass runs holding the executor's lock (a component's
+    /// tick). It drives the transport once without waiting, then gives up the
+    /// lock and sleeps, so other levels run meanwhile. It dispatches nothing.
+    ///
+    /// `false`, and nothing done, when no other level shares this executor.
+    /// The caller may spin it then.
+    ///
+    /// # Safety
+    /// `exec` points at a live executor whose lock, if it has one, the calling
+    /// thread holds exactly once. No reference to the executor is live in the
+    /// caller, and each is derived again after this.
+    #[doc(hidden)]
+    #[cfg(any(has_rmw, test))]
+    pub unsafe fn wait_in_pass(exec: *mut Self, slice: core::time::Duration) -> bool {
+        // SAFETY: the caller's contract; read raw.
+        let lock = unsafe { core::ptr::read(core::ptr::addr_of!((*exec).exec_lock)) };
+        let Some(lock) = lock.filter(|l| l.opens_windows()) else {
+            return false;
+        };
+        // SAFETY: the lock is held, and the reference ends with the call.
+        unsafe { &mut *exec }.drive_sessions(0);
+        let _window = super::exec_lock::Window::open(lock);
+        platform_sleep(slice);
+        true
+    }
+
     /// #5771 -- mark the calling thread as running user code the pass calls
     /// while HOLDING the lock (no window): parameter on-set callbacks,
     /// lifecycle transitions, component ticks. `rec` names no slot
@@ -15729,28 +15877,7 @@ impl<'s> Executor<'s> {
         ))]
         let primary_drive_timeout_ms = timeout_ms;
 
-        // issue 0324 — the primary session's I/O result is TRACKED, not
-        // discarded. See `consecutive_io_failures` for why this is a counter
-        // rather than an early return.
-        match s.drive_primary(primary_drive_timeout_ms) {
-            Ok(()) => s.consecutive_io_failures = 0,
-            Err(e) => {
-                // Issue 2576 — the one failure that is a verdict, kept apart
-                // from the tally so a caller can tell it from a transient.
-                if e == TransportError::SessionLost {
-                    s.session_lost = true;
-                }
-                s.consecutive_io_failures = s.consecutive_io_failures.saturating_add(1)
-            }
-        }
-        for extra in s.extra_sessions.iter_mut() {
-            // Best-effort BY DESIGN: extra sessions are bridge / multi-domain
-            // attachments, and one of them failing must not stall the primary
-            // spin. The old code expressed this the same way it expressed the
-            // primary's discarded error — identically — so the intent was
-            // invisible. It is now the only `let _ =` of the two.
-            let _ = extra.drive_io(0);
-        }
+        s.drive_sessions(primary_drive_timeout_ms);
 
         // phase-359 W4 — ONE clock read per spin, shared by the delta below and
         // every consumer further down. Replaces the std/no_std delta pair AND
@@ -20886,7 +21013,7 @@ fn default_platform_clock_us() -> u64 {
 /// the same way. The µs entry point is used rather than `_ms` because
 /// `spin_one_period_timed` sleeps off a remainder, which rounds badly at
 /// millisecond granularity on short periods.
-#[cfg(feature = "alloc")]
+#[cfg(any(feature = "alloc", has_rmw, test))]
 pub(crate) fn platform_sleep(d: core::time::Duration) {
     unsafe extern "C" {
         fn nros_platform_sleep_us(us: usize);

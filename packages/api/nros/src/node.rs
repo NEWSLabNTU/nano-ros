@@ -144,6 +144,11 @@ pub enum NodeDeclError {
     /// declares (the timers past the bound still run; they just cannot be
     /// reset or cancelled by id).
     UnknownTimer,
+    /// A tick called a service whose server is on the calling component's own
+    /// priority level, in an image with several levels. No callback of that
+    /// level runs until the call returns, so it could never be answered: it is
+    /// refused at once, and nothing is sent. Put the two on different levels.
+    ServerOnOwnLevel,
 }
 
 impl NodeDeclError {
@@ -168,6 +173,10 @@ impl NodeDeclError {
                 "no controllable timer for that entity — it was not declared, or \
                  the class's ENTITY_BOUNDS.timers (EntityBounds::with_timers) holds \
                  fewer timers than it declares"
+            }
+            Self::ServerOnOwnLevel => {
+                "the service's server is on the calling component's own priority level, \
+                 which cannot answer while the call waits; put them on different levels"
             }
             Self::ParameterRejected => {
                 "the parameter store refused the declaration (the store is full, or it \

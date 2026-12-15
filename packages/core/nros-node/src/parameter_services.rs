@@ -1838,6 +1838,28 @@ pub struct ParameterServiceServers {
 }
 
 impl ParameterServiceServers {
+    /// The service name of each of the six.
+    fn names(&self) -> [&str; 6] {
+        [
+            self.get_parameters.handle.service_name(),
+            self.set_parameters.handle.service_name(),
+            self.set_parameters_atomically.handle.service_name(),
+            self.list_parameters.handle.service_name(),
+            self.describe_parameters.handle.service_name(),
+            self.get_parameter_types.handle.service_name(),
+        ]
+    }
+
+    /// Whether one of the six is `service`, a resolved name.
+    pub(crate) fn serves(&self, service: &str) -> bool {
+        self.names().contains(&service)
+    }
+
+    /// The node the six belong to.
+    pub(crate) fn node(&self) -> NodeKey {
+        self.node
+    }
+
     /// Process all six, answering at most one pending request each, through
     /// the executor's shared `buffers` (issue 1270).
     ///

@@ -19951,6 +19951,9 @@ mod p9b_windows {
     struct Transitions(&'static Tail);
     #[cfg(feature = "lifecycle-services")]
     impl crate::lifecycle_services::LifecycleServiceProcessor for Transitions {
+        fn serves(&self, _service: &str) -> bool {
+            false
+        }
         fn service_names(&self) -> [alloc::string::String; 5] {
             Default::default()
         }
@@ -20020,6 +20023,9 @@ mod p9b_windows {
     fn the_boot_pass_gives_up_the_lock_after_a_request_whose_reply_failed() {
         struct Fails(&'static Tail);
         impl crate::lifecycle_services::LifecycleServiceProcessor for Fails {
+            fn serves(&self, _service: &str) -> bool {
+                false
+            }
             fn service_names(&self) -> [alloc::string::String; 5] {
                 Default::default()
             }
@@ -20165,6 +20171,198 @@ mod p9b_windows {
             1,
             "ticks that ended before the urgent callback ran"
         );
+        drop(executor);
+    }
+
+    // GitHub #6833.
+    /// A tick that waits for a reply gives up the lock while it waits: the
+    /// urgent level runs before the wait ends, and no callback of the waiting
+    /// level runs inside it.
+    #[test]
+    fn an_urgent_level_runs_while_a_tick_waits_for_a_reply() {
+        use core::sync::atomic::AtomicBool;
+        #[derive(Default)]
+        struct Call {
+            waiting: AtomicBool,
+            answered: AtomicBool,
+            own_ran: AtomicUsize,
+            own_ran_inside: AtomicUsize,
+            answered_inside: AtomicBool,
+            waited: AtomicBool,
+        }
+        unsafe extern "C" fn tick(st: *mut core::ffi::c_void, exec: *mut core::ffi::c_void) {
+            // SAFETY: the leaked `Call` enrolled below.
+            let c = unsafe { &*(st as *const Call) };
+            let before = c.own_ran.load(Ordering::SeqCst);
+            c.waiting.store(true, Ordering::SeqCst);
+            let t = std::time::Instant::now();
+            while !c.answered.load(Ordering::SeqCst) && t.elapsed().as_secs() < 5 {
+                // SAFETY: a tick holds the lock once, and no reference to the
+                // executor is live here.
+                let gave = unsafe {
+                    Executor::wait_in_pass(
+                        exec as *mut Executor<'static>,
+                        std::time::Duration::from_millis(1),
+                    )
+                };
+                c.waited.store(gave, Ordering::SeqCst);
+            }
+            c.answered_inside
+                .store(c.answered.load(Ordering::SeqCst), Ordering::SeqCst);
+            c.own_ran_inside
+                .store(c.own_ran.load(Ordering::SeqCst) - before, Ordering::SeqCst);
+        }
+        let mut executor = executor_with_clock(MockSession::new());
+        install_lock(&mut executor);
+        let call: &'static Call = std::boxed::Box::leak(std::boxed::Box::default());
+        assert!(executor.set_level(1));
+        executor.set_registering_level(0);
+        ranked_timer(&mut executor, "urgent", 0, move |_| {
+            if call.waiting.load(Ordering::SeqCst) {
+                call.answered.store(true, Ordering::SeqCst);
+            }
+        });
+        executor.set_registering_level(1);
+        ranked_timer(&mut executor, "own", 1, move |_| {
+            call.own_ran.fetch_add(1, Ordering::SeqCst);
+        });
+        // SAFETY: the state is leaked, and `ticker_drop` does nothing to it.
+        unsafe { executor.enroll_component(call as *const Call as *mut _, tick, ticker_drop) }
+            .unwrap();
+        let shared = Shared(&mut executor);
+        let mut urgent = BandWorker::new(0, Band::ALL);
+        shared.spin_band(&mut urgent); // dates its timer
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::scope(|sc| {
+            sc.spawn(move || {
+                let t = std::time::Instant::now();
+                while !call.answered.load(Ordering::SeqCst) && t.elapsed().as_secs() < 5 {
+                    shared.spin_band(&mut urgent);
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            });
+            shared.spin_shared();
+        });
+        assert!(
+            call.waited.load(Ordering::SeqCst),
+            "the wait gave up the lock"
+        );
+        assert!(
+            call.answered_inside.load(Ordering::SeqCst),
+            "the urgent level never ran during the wait"
+        );
+        assert_eq!(call.own_ran_inside.load(Ordering::SeqCst), 0);
+        drop(executor);
+    }
+
+    /// With no other level on the executor there is nothing to give way to,
+    /// and the caller is told so.
+    #[test]
+    fn a_wait_in_a_pass_is_refused_on_an_executor_no_level_shares() {
+        let mut executor = executor_with_clock(MockSession::new());
+        // SAFETY: the test's own executor, and no lock to hold.
+        assert!(!unsafe {
+            Executor::wait_in_pass(&mut executor, std::time::Duration::from_millis(1))
+        });
+    }
+
+    /// A call that waits for a server on its own level is found before it is
+    /// sent, with both nodes' names; one to another level's server is not.
+    #[test]
+    fn a_server_on_the_callers_own_level_is_found_with_both_names() {
+        unsafe extern "C" fn serve(
+            _req: *const u8,
+            _req_len: usize,
+            _resp: *mut u8,
+            _resp_cap: usize,
+            _resp_len: *mut usize,
+            _ctx: *mut core::ffi::c_void,
+        ) -> bool {
+            false
+        }
+        let mut executor = executor_with_clock(MockSession::new());
+        assert!(executor.set_level(1));
+        let add = |exec: &mut Executor<'static>, level: u8, node: &str, service: &str, server| {
+            exec.set_registering_level(level);
+            let id = exec.node_builder(node).build().unwrap();
+            let qos = QoSProfile::services_default();
+            let null = core::ptr::null_mut();
+            let hid = if server {
+                exec.register_service_raw_sized_on::<64, 64>(
+                    id, service, "T", "H", qos, serve, null,
+                )
+            } else {
+                exec.register_service_client_raw_sized_on::<64>(
+                    id, service, "T", "H", qos, None, null,
+                )
+            }
+            .unwrap();
+            assert!(exec.set_entry_owner(hid, id));
+            hid.slot()
+        };
+        add(&mut executor, 1, "near", "/same", true);
+        add(&mut executor, 0, "far", "/other", true);
+        let same = add(&mut executor, 1, "asks_near", "/same", false);
+        let other = add(&mut executor, 1, "asks_far", "/other", false);
+        // Alone on its executor a client may spin it, and is answered.
+        assert_eq!(executor.server_on_own_level(same), None);
+        install_lock(&mut executor);
+        assert_eq!(
+            executor.server_on_own_level(same),
+            Some(("asks_near", "/same", "near"))
+        );
+        assert_eq!(executor.server_on_own_level(other), None);
+        assert!(executor.refuses_call_to_own_level(same));
+        assert!(!executor.refuses_call_to_own_level(other));
+        drop(executor);
+    }
+
+    /// The image's own parameter and lifecycle services are the boot level's:
+    /// a call to one from the boot level waits for itself, and one from
+    /// another level does not.
+    #[cfg(all(feature = "param-services", feature = "lifecycle-services"))]
+    #[test]
+    fn a_call_to_the_boot_levels_own_services_is_found() {
+        let mut executor = executor_with_clock(MockSession::new());
+        assert!(executor.set_level(1));
+        executor.set_registering_level(1);
+        let tuned = executor.node_builder("tuned").build().unwrap();
+        executor.register_parameter_services().expect("services");
+        executor.register_lifecycle_services_on(tuned).unwrap();
+        let asks = executor.node_builder("asks").build().unwrap();
+        let client = |exec: &mut Executor<'static>, level: u8, service: &str| {
+            exec.set_registering_level(level);
+            let hid = exec
+                .register_service_client_raw_sized_on::<64>(
+                    asks,
+                    service,
+                    "T",
+                    "H",
+                    QoSProfile::services_default(),
+                    None,
+                    core::ptr::null_mut(),
+                )
+                .unwrap();
+            assert!(exec.set_entry_owner(hid, asks));
+            hid.slot()
+        };
+        let found: Vec<_> = [
+            "/tuned/set_parameters",
+            "/tuned/change_state",
+            "/else/set_parameters",
+        ]
+        .into_iter()
+        .map(|s| (s, client(&mut executor, 1, s)))
+        .collect();
+        let urgent = client(&mut executor, 0, "/tuned/get_parameters");
+        install_lock(&mut executor);
+        for (service, slot) in found {
+            let want = service
+                .starts_with("/tuned/")
+                .then_some(("asks", service, "tuned"));
+            assert_eq!(executor.server_on_own_level(slot), want, "{service}");
+        }
+        assert_eq!(executor.server_on_own_level(urgent), None);
         drop(executor);
     }
 

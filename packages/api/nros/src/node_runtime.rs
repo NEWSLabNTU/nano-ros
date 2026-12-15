@@ -2217,7 +2217,7 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                         callback_id: id_str(cb_id.as_str())?,
                     })
                     .map_err(|_| cell_full("service servers"))?;
-                executor
+                let hid = executor
                     .register_service_raw_sized_on::<1024, 1024>(
                         node,
                         entity_name,
@@ -2228,6 +2228,8 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                         ctx,
                     )
                     .map_err(decl_err_from_node)?;
+                // So a refused call can name the server's node.
+                executor.set_entry_owner(hid, node);
                 Ok(())
             }),
             EntityKind::ServiceClient => out_of_line(|| {
@@ -2242,6 +2244,7 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                         core::ptr::null_mut(),
                     )
                     .map_err(decl_err_from_node)?;
+                executor.set_entry_owner(hid, node);
                 self.cell
                     .view()
                     .push_service_client(id_str(metadata.id.as_str())?, hid)
@@ -2978,6 +2981,9 @@ impl ClientDispatch for RuntimeClientDispatch<'_> {
         {
             let executor = unsafe { &mut *self.executor };
             let slot = executor.resolve_handle(hid).ok_or(NodeDeclError::Runtime)?;
+            if executor.refuses_call_to_own_level(slot) {
+                return Err(NodeDeclError::ServerOnOwnLevel);
+            }
             let entry =
                 unsafe { executor.service_client_entry_mut(slot) }.ok_or(NodeDeclError::Runtime)?;
             let seq = entry
@@ -2989,9 +2995,27 @@ impl ClientDispatch for RuntimeClientDispatch<'_> {
             entry.record_send(seq, false);
         }
         // Bounded wait — caps total time so the tick loop stays responsive.
-        for _ in 0..200 {
+        //
+        // GitHub #6833 -- a spin here holds the executor's lock for the whole
+        // wait, so on an executor that levels share the call waits with the
+        // lock given up instead, and no callback of its own level runs.
+        const WAIT: core::time::Duration = core::time::Duration::from_secs(2);
+        const SPIN: core::time::Duration = core::time::Duration::from_millis(10);
+        const POLL: core::time::Duration = core::time::Duration::from_millis(1);
+        let start = crate::time::now();
+        let mut slices = 0;
+        // A platform with no clock counts the slices it asked for.
+        while slices < WAIT.as_millis() as u32 && crate::time::now().saturating_sub(start) < WAIT {
+            // SAFETY: a tick runs holding the lock once, and no reference to
+            // the executor is live here.
+            if unsafe { Executor::wait_in_pass(self.executor, POLL) } {
+                slices += POLL.as_millis() as u32;
+            } else {
+                let executor = unsafe { &mut *self.executor };
+                executor.spin_once(SPIN);
+                slices += SPIN.as_millis() as u32;
+            }
             let executor = unsafe { &mut *self.executor };
-            executor.spin_once(core::time::Duration::from_millis(10));
             let slot = executor.resolve_handle(hid).ok_or(NodeDeclError::Runtime)?;
             let entry =
                 unsafe { executor.service_client_entry_mut(slot) }.ok_or(NodeDeclError::Runtime)?;
