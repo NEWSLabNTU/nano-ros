@@ -250,10 +250,82 @@ def missing_cache_paths(build_dir):
     return found
 
 
+# GitHub #6782 -- the cache entries through which a configured dir runs make
+# (jobserver.rs CACHED_MAKE_KEYS), and the version a make must be to read a
+# FIFO jobserver (MAKE_FIFO).
+CACHED_MAKE_KEYS = ("CMAKE_MAKE_PROGRAM", "MAKE")
+MAKE_FIFO = (4, 4)
+_VERSIONS = {}
+
+
+def make_version(path):
+    """-> (major, minor) of a make, or None when it does not answer."""
+    if path not in _VERSIONS:
+        import re
+        import subprocess
+
+        try:
+            out = subprocess.run(
+                [path, "--version"], capture_output=True, text=True, timeout=10
+            ).stdout
+            m = re.search(r"(\d+)\.(\d+)", out.splitlines()[0] if out else "")
+            _VERSIONS[path] = (int(m.group(1)), int(m.group(2))) if m else None
+        except (OSError, subprocess.SubprocessError, IndexError):
+            _VERSIONS[path] = None
+    return _VERSIONS[path]
+
+
+def make_on_path():
+    """-> the first `make` on PATH, or None."""
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        cand = os.path.join(d, "make")
+        if d and os.path.isfile(cand):
+            return cand
+    return None
+
+
+def old_cached_makes(build_dir, path_make=None):
+    """-> [(cache variable, path)] for a cached make that EXISTS but cannot read
+    a FIFO jobserver (older than 4.4) while the make on PATH can.
+
+    A path that exists is not stale by `missing_cache_paths`, so a dir
+    configured before the pinned make came first on PATH keeps running the old
+    one, and a FIFO jobserver then kills it (GitHub #6782). Re-running cmake
+    does not move a cached make: the repair passes `-D<KEY>=<make on PATH>`.
+    """
+    path_make = path_make or make_on_path()
+    if not path_make or (make_version(path_make) or (0, 0)) < MAKE_FIFO:
+        return []
+    cache = os.path.join(build_dir, "CMakeCache.txt")
+    if not os.path.isfile(cache):
+        return []
+    found = []
+    with open(cache, "r", errors="replace") as fh:
+        for line in fh:
+            if line.lstrip().startswith(("#", "//")) or "=" not in line:
+                continue
+            lhs, _, value = line.partition("=")
+            key = lhs.split(":", 1)[0]
+            value = value.strip()
+            name = os.path.basename(value)
+            if key not in CACHED_MAKE_KEYS or not os.path.isabs(value):
+                continue
+            if not (name.startswith("make") or name.startswith("gmake")):
+                continue
+            if not os.path.exists(value) or os.path.realpath(value) == os.path.realpath(path_make):
+                continue
+            v = make_version(value)
+            if v is not None and v < MAKE_FIFO:
+                found.append((key, value))
+    return found
+
+
 def stale_references(build_dir):
-    """-> [(kind, path)] — everything this dir names that is not there."""
+    """-> [(kind, path)] — everything this dir names that is not there, or that
+    is there and cannot run under the build's jobserver."""
     out = [("input", p) for p in missing_inputs(build_dir)]
     out.extend((f"cache:{k}", p) for k, p in missing_cache_paths(build_dir))
+    out.extend((f"cache-old-make:{k}", p) for k, p in old_cached_makes(build_dir))
     return out
 
 
@@ -343,6 +415,31 @@ def self_test():
         empty = os.path.join(tmp, "empty")
         os.makedirs(empty)
         assert stale_references(empty) == []
+
+        # 10. GitHub #6782: a cached make that EXISTS but is older than 4.4 is
+        #     a finding while the make on PATH reads a FIFO jobserver; the same
+        #     make 4.4, or an old make on PATH too, is not.
+        def fake_make(name, version):
+            path = os.path.join(tmp, "bin", name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write(f"#!/bin/sh\necho 'GNU Make {version}'\n")
+            os.chmod(path, 0o755)
+            return path
+
+        old_make = fake_make("gmake", "4.3")
+        new_make = fake_make("make", "4.4.1")
+        b2 = os.path.join(tmp, "b2")
+        os.makedirs(b2)
+        with open(os.path.join(b2, "CMakeCache.txt"), "w") as fh:
+            fh.write(f"CMAKE_MAKE_PROGRAM:FILEPATH={old_make}\n")
+        assert old_cached_makes(b2, new_make) == [
+            ("CMAKE_MAKE_PROGRAM", old_make)
+        ], old_cached_makes(b2, new_make)
+        assert old_cached_makes(b2, old_make) == [], "no FIFO-capable make on PATH"
+        with open(os.path.join(b2, "CMakeCache.txt"), "w") as fh:
+            fh.write(f"CMAKE_MAKE_PROGRAM:FILEPATH={new_make}\n")
+        assert old_cached_makes(b2, new_make) == []
 
 
 def main(argv):

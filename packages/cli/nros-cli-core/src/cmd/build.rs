@@ -5208,7 +5208,20 @@ fn build_jobserver(
         }
     }
     let pool = match pool {
-        Some(p) => p,
+        Some(p) => {
+            // GitHub #6782 -- a joined pool's style is the CALLER's, not ours to
+            // pick. A FIFO pool kills a make older than 4.4, and a configured
+            // build dir runs the make its cache recorded, which a configure
+            // stamp counts as current. So point those caches at the make on
+            // PATH, or refuse naming both, before any child reaches them.
+            if p.style() == Style::Fifo {
+                if let Err(e) = repair_makes_for_fifo(plans) {
+                    eprintln!("nros build: {e}");
+                    std::process::exit(2);
+                }
+            }
+            p
+        }
         None => {
             // Every driver, not only CMake: a west/Ninja build runs make
             // too (native_sim's runner), and a FIFO pool is fatal to a make
@@ -5260,11 +5273,9 @@ fn build_jobserver(
     Some(pool)
 }
 
-/// The oldest make the plans can run, and a phrase naming it: the make on
-/// PATH, and every make a configured build dir's CMake cache recorded
-/// (issue 2241). `None` when no make answers `--version`.
-fn oldest_reachable_make(plans: &[ResolvedBuild]) -> (Option<(u32, u32)>, String) {
-    use crate::builder::jobserver as js;
+/// Every build dir the plans reach (their records, CMake build dirs and
+/// outputs), the dirs whose caches [`oldest_reachable_make`] reads.
+fn planned_build_dirs(plans: &[ResolvedBuild]) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     for p in plans {
         dirs.extend(p.record.build_dirs.iter().cloned());
@@ -5278,6 +5289,83 @@ fn oldest_reachable_make(plans: &[ResolvedBuild]) -> (Option<(u32, u32)>, String
             _ => {}
         }
     }
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
+// GitHub #6782.
+/// Under a joined FIFO jobserver, point every planned build dir's cached make
+/// that cannot read one (older than 4.4, or gone) at the make on PATH, and say
+/// so naming both; or refuse, naming both, when the make on PATH cannot read
+/// it either. The rewrite is the configure the cached make makes necessary:
+/// `CMakeCache.txt` is an input of the build system's own re-run check, so the
+/// next `cmake --build` regenerates with the new make (`nros dev jobserver
+/// repair-makes` does the same by hand).
+fn repair_makes_for_fifo(plans: &[ResolvedBuild]) -> Result<()> {
+    use crate::builder::jobserver as js;
+    for line in repair_makes_for_fifo_in(&planned_build_dirs(plans), js::make_on_path(), &|m| {
+        js::tool_version(m)
+    })? {
+        eprintln!("{line}");
+    }
+    Ok(())
+}
+
+/// [`repair_makes_for_fifo`] over named dirs, the make on PATH and a version
+/// oracle, so a test names all three. Returns one line per rewritten entry.
+fn repair_makes_for_fifo_in(
+    dirs: &[PathBuf],
+    path_make: Option<PathBuf>,
+    version_of: &dyn Fn(&std::path::Path) -> Option<(u32, u32)>,
+) -> Result<Vec<String>> {
+    use crate::builder::jobserver as js;
+    let cannot_join = |m: &std::path::Path| version_of(m).is_none_or(|v| v < js::MAKE_FIFO);
+    let stale: Vec<(PathBuf, PathBuf)> = dirs
+        .iter()
+        .flat_map(|d| js::cached_makes(d).into_iter().map(move |m| (d.clone(), m)))
+        .filter(|(_, m)| cannot_join(m))
+        .collect();
+    if stale.is_empty() {
+        return Ok(Vec::new());
+    }
+    let describe = |m: &std::path::Path| match version_of(m) {
+        Some((a, b)) => format!("{} (make {a}.{b})", m.display()),
+        None => format!("{} (gone)", m.display()),
+    };
+    let new = path_make.filter(|m| !cannot_join(m)).ok_or_else(|| {
+        eyre::eyre!(
+            "the calling make's jobserver is a FIFO, which a make older than 4.4 cannot \
+             read, and no make on PATH can: build dir {} was configured with {}. Put the \
+             pinned make (4.4 or later) first on PATH, or run without the outer make's \
+             jobserver.",
+            stale[0].0.display(),
+            describe(&stale[0].1)
+        )
+    })?;
+    let mut lines = Vec::new();
+    for d in dirs {
+        for r in js::repair_cached_makes(d, &new, version_of)? {
+            lines.push(format!(
+                "nros build: {} was configured with {}, which cannot read the calling \
+                 make's FIFO jobserver; its cache now names {} ({}), and the next build \
+                 regenerates with it",
+                d.display(),
+                describe(&r.was),
+                new.display(),
+                r.key
+            ));
+        }
+    }
+    Ok(lines)
+}
+
+/// The oldest make the plans can run, and a phrase naming it: the make on
+/// PATH, and every make a configured build dir's CMake cache recorded
+/// (issue 2241). `None` when no make answers `--version`.
+fn oldest_reachable_make(plans: &[ResolvedBuild]) -> (Option<(u32, u32)>, String) {
+    use crate::builder::jobserver as js;
+    let dirs = planned_build_dirs(plans);
     let mut makes: Vec<PathBuf> = dirs.iter().flat_map(|d| js::cached_makes(d)).collect();
     makes.sort();
     makes.dedup();
@@ -18343,5 +18431,59 @@ mod owned_entry_launch_tests {
         );
         let img = crate::orchestration::image::ImageBlock::default();
         assert_eq!(launch_exec_for(&b, &img, "two_programs"), None);
+    }
+}
+
+#[cfg(test)]
+mod fifo_cached_make_tests {
+    use super::*;
+
+    // GitHub #6782 -- under a joined FIFO jobserver, a build dir whose cache
+    // names a make older than 4.4 is pointed at the make on PATH and said;
+    // with no FIFO-capable make on PATH it is refused, naming both.
+    #[test]
+    fn a_cached_make_too_old_for_a_fifo_jobserver_is_replaced_or_refused() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("b");
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("CMakeCache.txt");
+        std::fs::write(&cache, "CMAKE_MAKE_PROGRAM:FILEPATH=/usr/bin/gmake\n").unwrap();
+        let version = |m: &std::path::Path| match m.to_str() {
+            Some("/usr/bin/gmake") => Some((4, 3)),
+            Some("/sdk/make/bin/make") => Some((4, 4)),
+            _ => None,
+        };
+        let dirs = vec![dir.clone()];
+
+        let err = repair_makes_for_fifo_in(&dirs, Some("/usr/bin/gmake".into()), &version)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("/usr/bin/gmake (make 4.3)"), "{err}");
+        assert!(err.contains(&dir.display().to_string()), "{err}");
+        assert!(
+            std::fs::read_to_string(&cache)
+                .unwrap()
+                .contains("/usr/bin/gmake")
+        );
+
+        let lines =
+            repair_makes_for_fifo_in(&dirs, Some("/sdk/make/bin/make".into()), &version).unwrap();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains("/usr/bin/gmake (make 4.3)"),
+            "{}",
+            lines[0]
+        );
+        assert!(lines[0].contains("/sdk/make/bin/make"), "{}", lines[0]);
+        assert_eq!(
+            std::fs::read_to_string(&cache).unwrap(),
+            "CMAKE_MAKE_PROGRAM:FILEPATH=/sdk/make/bin/make\n"
+        );
+        assert!(
+            repair_makes_for_fifo_in(&dirs, Some("/sdk/make/bin/make".into()), &version)
+                .unwrap()
+                .is_empty(),
+            "current now: nothing more to say"
+        );
     }
 }
