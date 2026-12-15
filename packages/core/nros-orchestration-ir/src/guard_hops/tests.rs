@@ -19,7 +19,20 @@ fn core(vs: Vec<Verdict>) -> Vec<CoreVerdicts> {
     vec![CoreVerdicts {
         core: None,
         verdicts: vs,
+        backend: vec![],
     }]
+}
+
+/// One core per entry: its callbacks' verdicts and its RMW tasks' verdicts.
+fn cores(each: Vec<(Vec<Verdict>, Vec<Verdict>)>) -> Vec<CoreVerdicts> {
+    each.into_iter()
+        .enumerate()
+        .map(|(i, (verdicts, backend))| CoreVerdicts {
+            core: Some(u32::try_from(i).unwrap()),
+            verdicts,
+            backend,
+        })
+        .collect()
 }
 
 fn message() -> HopMessage {
@@ -70,7 +83,10 @@ fn a_fully_stated_hop_is_bounded_by_its_stages() {
     ]);
     let r = resolve_hops(
         &[h],
-        &core(vec![meets("/pub/tick", 200), meets("rmw_rx", 300)]),
+        &cores(vec![(
+            vec![meets("/pub/tick", 200)],
+            vec![meets("rmw_rx", 300)],
+        )]),
     );
     let HopDelay::Known {
         dmin_us,
@@ -136,6 +152,62 @@ fn a_server_task_with_no_verdict_is_a_gap() {
         panic!("{:?}", r[0].delay)
     };
     assert!(reason.contains("`zpico_exec` no verdict"), "{reason}");
+}
+
+#[test]
+fn a_server_task_reads_the_backend_verdicts_not_the_callbacks() {
+    let h = hop(vec![HopStage::ServerTask {
+        task: "zpico_exec".into(),
+        rmin_us: 0,
+    }]);
+    // A callback of the same name is not the backend's task.
+    let r = resolve_hops(
+        &[h],
+        &core(vec![meets("/pub/tick", 200), meets("zpico_exec", 10)]),
+    );
+    assert!(
+        matches!(&r[0].delay, HopDelay::Unstated { .. }),
+        "{:?}",
+        r[0].delay
+    );
+}
+
+#[test]
+fn a_server_task_takes_its_worst_verdict_across_cores() {
+    let h = || {
+        hop(vec![HopStage::ServerTask {
+            task: "zpico_exec".into(),
+            rmin_us: 0,
+        }])
+    };
+    let r = resolve_hops(
+        &[h()],
+        &cores(vec![
+            (vec![meets("/pub/tick", 200)], vec![meets("zpico_exec", 40)]),
+            (vec![], vec![meets("zpico_exec", 90)]),
+        ]),
+    );
+    let HopDelay::Known { dmax_us, .. } = &r[0].delay else {
+        panic!("{:?}", r[0].delay)
+    };
+    assert_eq!(*dmax_us, 90);
+
+    // One unanalysable core's verdict makes the stage unbounded.
+    let mut unanalysable = meets("zpico_exec", 0);
+    unanalysable.outcome = Outcome::Unanalysable {
+        reason: "rmw-lock-io".into(),
+    };
+    let r = resolve_hops(
+        &[h()],
+        &cores(vec![
+            (vec![meets("/pub/tick", 200)], vec![meets("zpico_exec", 40)]),
+            (vec![], vec![unanalysable]),
+        ]),
+    );
+    let HopDelay::Unbounded { why } = &r[0].delay else {
+        panic!("{:?}", r[0].delay)
+    };
+    assert!(why.contains("rmw-lock-io"), "{why}");
 }
 
 #[test]

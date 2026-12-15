@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     callback_record::CallbackRecord,
     ftti_budget::HazardBudget,
-    rta::{CoreVerdicts, Outcome},
+    rta::{CoreVerdicts, Outcome, Verdict},
     transport_delay::{self as td, Arrival, Bound, Framing, HopInput, OnFull, RoundTime, Stage},
 };
 
@@ -196,8 +196,21 @@ enum NoBound {
     Unbounded(String),
 }
 
-/// A callback's response-time bound from the verdicts: only a met one is a
-/// bound (a weakly-hard met one included).
+/// A verdict's response-time bound: only a met one is a bound (a weakly-hard
+/// met one included).
+fn bound_of(v: &Verdict, name: &str) -> Result<u64, NoBound> {
+    match &v.outcome {
+        Outcome::Meets { r_us } | Outcome::MeetsWeaklyHard { r_us, .. } => Ok(*r_us),
+        Outcome::Misses { why, .. } => Err(NoBound::Unbounded(format!(
+            "`{name}` misses its deadline: {why}"
+        ))),
+        Outcome::Unanalysable { reason } => Err(NoBound::Unbounded(format!(
+            "`{name}`'s verdict is unanalysable: {reason}"
+        ))),
+    }
+}
+
+/// A callback's response-time bound from the verdicts.
 fn response_us(verdicts: &[CoreVerdicts], callback: &str) -> Result<u64, NoBound> {
     let v = verdicts
         .iter()
@@ -208,14 +221,33 @@ fn response_us(verdicts: &[CoreVerdicts], callback: &str) -> Result<u64, NoBound
                 "the response-time analysis gives `{callback}` no verdict"
             ))
         })?;
-    match &v.outcome {
-        Outcome::Meets { r_us } | Outcome::MeetsWeaklyHard { r_us, .. } => Ok(*r_us),
-        Outcome::Misses { why, .. } => Err(NoBound::Unbounded(format!(
-            "`{callback}` misses its deadline: {why}"
-        ))),
-        Outcome::Unanalysable { reason } => Err(NoBound::Unbounded(format!(
-            "`{callback}`'s verdict is unanalysable: {reason}"
-        ))),
+    bound_of(v, callback)
+}
+
+/// An RMW backend task's response-time bound, from the verdicts the backend's
+/// stated tasks get (`CoreVerdicts::backend`, named for the task).
+///
+/// A multi-core image has one such verdict per core and nothing yet states
+/// which core runs the task, so this takes the worst of them: any unbounded
+/// one makes the stage unbounded, otherwise the largest response time.
+// #6707 states the task's core; then this reads that core's verdict only.
+fn task_response_us(verdicts: &[CoreVerdicts], task: &str) -> Result<u64, NoBound> {
+    let mut found = false;
+    let mut worst = 0u64;
+    for v in verdicts
+        .iter()
+        .flat_map(|c| &c.backend)
+        .filter(|v| v.callback == task)
+    {
+        found = true;
+        worst = worst.max(bound_of(v, task)?);
+    }
+    if found {
+        Ok(worst)
+    } else {
+        Err(NoBound::Gap(format!(
+            "the response-time analysis gives the RMW task `{task}` no verdict"
+        )))
     }
 }
 
@@ -224,8 +256,9 @@ fn response_us(verdicts: &[CoreVerdicts], callback: &str) -> Result<u64, NoBound
 ///
 /// The publisher's output jitter is its release jitter plus its response
 /// time (S3.R1).
-// TODO(#6674): read the settled output arrival from the fixed-point result
-// when it lands, not the record's jitter plus `R`.
+// TODO: read the settled output arrival from the fixed point (#6674) once
+// it gives one per path; today it gives merges' releases, so this stays the
+// record's jitter plus `R`.
 #[must_use]
 pub fn resolve_hops(hops: &[GuardHop], verdicts: &[CoreVerdicts]) -> Vec<ResolvedHop> {
     hops.iter()
@@ -282,7 +315,7 @@ fn resolve(h: &GuardHop, verdicts: &[CoreVerdicts]) -> HopDelay {
                 missing.push(format!("{component}: {}", m.join(", ")));
             }
             HopStage::ServerInLevel {} => {}
-            HopStage::ServerTask { task, rmin_us } => match response_us(verdicts, task) {
+            HopStage::ServerTask { task, rmin_us } => match task_response_us(verdicts, task) {
                 Ok(r) => stages.push(Stage::ServerTask {
                     r_us: Some(r),
                     rmin_us: *rmin_us,
