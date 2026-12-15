@@ -650,6 +650,8 @@ fn run_entry(args: EntryArgs) -> Result<()> {
             }
             None => None,
         };
+        // GitHub #6763 -- and the WCET profile it selects.
+        let wcet = entry_wcet_profile(system.as_ref(), args.image.as_deref(), family)?;
         let rt = entry_codegen::RtRequest {
             options: nros_rt_driver::Options {
                 lints,
@@ -664,6 +666,7 @@ fn run_entry(args: EntryArgs) -> Result<()> {
             image_plan.as_ref(),
             &rt,
             timing,
+            wcet,
             // #6308 -- the image's networks and their clock facts.
             &match (&system, &args.bringup_dir) {
                 (Some(sys), Some(dir)) => {
@@ -1146,9 +1149,61 @@ fn write_link_libs_sidecar(
     Ok(())
 }
 
+/// The WCET profile the entry's image selects in its `system.toml`, held to
+/// its board's platform (the host family runs on `posix`); `None` with no
+/// `system.toml` or no image.
+fn entry_wcet_profile<'a>(
+    system: Option<&'a crate::orchestration::cargo_metadata_schema::SystemToml>,
+    image: Option<&str>,
+    family: nros_entry_lower::BoardFamily,
+) -> Result<Option<&'a crate::orchestration::cargo_metadata_schema::WcetProfile>> {
+    match system {
+        Some(sys) => crate::orchestration::image_facts::wcet_profile(
+            sys,
+            image,
+            Some(crate::orchestration::image_facts::family_platform(family)),
+        )
+        .map_err(|e| eyre!("codegen entry: {e}")),
+        None => Ok(None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The typed entry takes the WCET profile its image selects, held to the
+    /// board family's platform: a host profile is the host image's alone.
+    #[test]
+    fn the_entry_takes_its_images_wcet_profile_on_its_platform() {
+        use nros_entry_lower::BoardFamily;
+        let sys: crate::orchestration::cargo_metadata_schema::SystemToml = toml::from_str(
+            "[system]\nname = \"s\"\nrmw = \"zenoh\"\ndomain_id = 0\n\
+             [wcet.profiles.host-x86_64-release]\ncpu = \"x86_64\"\nclock_hz = 0\n\
+             profile = \"release\"\nmeasured_at_commit = \"c\"\ncounter_valid = true\n\
+             source = \"s\"\n\
+             [wcet.select]\napp = \"host-x86_64-release\"\n",
+        )
+        .unwrap();
+        let got = entry_wcet_profile(Some(&sys), Some("app"), BoardFamily::Linux)
+            .expect("the host image may select a host profile")
+            .expect("selected");
+        assert_eq!(got.cpu, "x86_64");
+        let err = entry_wcet_profile(Some(&sys), Some("app"), BoardFamily::Zephyr)
+            .expect_err("a host profile on a Zephyr entry is refused")
+            .to_string();
+        assert!(err.contains("host-x86_64-release"), "{err}");
+        assert!(
+            entry_wcet_profile(Some(&sys), None, BoardFamily::Zephyr)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            entry_wcet_profile(None, Some("app"), BoardFamily::Zephyr)
+                .unwrap()
+                .is_none()
+        );
+    }
 
     /// A language with no typed entry pack is REFUSED by name, not sent to
     /// the C++ pack.

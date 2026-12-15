@@ -734,6 +734,18 @@ impl AdapterSite<'_> {
                         .as_deref(),
                 )
                 .map_err(|e| eyre::eyre!("{e}"))?,
+                // GitHub #6763 -- and the WCET profile it selects, held to
+                // its board's platform.
+                crate::orchestration::image_facts::wcet_profile(
+                    sys,
+                    image_id,
+                    image_id
+                        .and_then(|id| sys.image_for(id))
+                        .and_then(|img| img.board)
+                        .and_then(|b| crate::orchestration::board_key::board_family(&b).ok())
+                        .map(crate::orchestration::image_facts::family_platform),
+                )
+                .map_err(|e| eyre::eyre!("{e}"))?,
                 // #6308 -- the networks' clock facts.
                 crate::orchestration::image_facts::image_clocks(sys, bringup_dir, image_id),
                 crate::orchestration::image_facts::lifecycle_activation_us(sys, image_id),
@@ -2193,7 +2205,8 @@ mod tests {
     /// system road resolves for the same image (`image_facts` over
     /// `resolved_rmw`), for a slot-dispatching RMW and a queueing one. The
     /// derivation is one function of (model, facts), so equal facts are equal
-    /// placements on every road.
+    /// placements on every road. The timing and WCET profiles the image
+    /// selects ride along.
     #[test]
     fn the_adapter_states_the_image_facts_the_system_road_resolves() {
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
@@ -2208,7 +2221,14 @@ mod tests {
                  [image.linux]\nboard = \"linux\"\nrmw = \"{rmw}\"\n\n\
                  [timing.profiles.linux-1khz]\nboard = \"linux\"\nsource = \"stated\"\n\
                  tick_us = 1000\ncontext_switch_us = 3\ncrpd_us = 0\n\n\
-                 [timing.select]\nlinux = \"linux-1khz\"\n"
+                 [timing.select]\nlinux = \"linux-1khz\"\n\n\
+                 [wcet.profiles.host-x86_64-release]\ncpu = \"x86_64\"\nclock_hz = 0\n\
+                 profile = \"release\"\nmeasured_at_commit = \"c\"\ncounter_valid = true\n\
+                 source = \"nros.wcet.measurements/1\"\n\
+                 [wcet.profiles.host-x86_64-release.boundaries.\"/talker/on_timer\"]\n\
+                 min_observed_cycles = 1\nmax_observed_cycles = 2\niterations = 3\n\
+                 bound_cycles = 40\nsuspension = {{ s_us = 5 }}\n\n\
+                 [wcet.select]\nlinux = \"host-x86_64-release\"\n"
             );
             std::fs::write(bringup.join("system.toml"), &system).unwrap();
             let sys: SystemToml = toml::from_str(&system).unwrap();
@@ -2250,6 +2270,8 @@ mod tests {
                     Some("linux"),
                 )
                 .unwrap(),
+                crate::orchestration::image_facts::wcet_profile(&sys, Some("linux"), Some("posix"))
+                    .unwrap(),
                 crate::orchestration::image_facts::image_clocks(&sys, &bringup, Some("linux")),
                 crate::orchestration::image_facts::lifecycle_activation_us(&sys, Some("linux")),
             );
@@ -2260,6 +2282,18 @@ mod tests {
             assert_eq!(
                 (timing.tick_us, timing.context_switch_us, timing.crpd_us),
                 (Some(1000), Some(3), Some(0)),
+                "{rmw}"
+            );
+            // GitHub #6763 -- and so does the WCET profile it selects: each
+            // callback's bound and suspension.
+            let wcet = system_road
+                .wcet
+                .as_ref()
+                .expect("the selected WCET profile");
+            assert_eq!(wcet.bound_cycles("/talker/on_timer"), Some(40), "{rmw}");
+            assert_eq!(
+                wcet.suspension("/talker/on_timer"),
+                Some(nros_orchestration_ir::rta::Suspension::Bounded { s_us: 5 }),
                 "{rmw}"
             );
             for image in [Some("linux"), None] {

@@ -14,7 +14,7 @@
 use nros_orchestration_ir::derive::ImageFacts;
 
 use crate::orchestration::cargo_metadata_schema::{
-    SystemToml, TimingProfile, TimingSelectionError,
+    SystemToml, TimingProfile, TimingSelectionError, WcetProfile, WcetSelectionError,
 };
 
 /// The `[rmw.facts]` key for whether an arrival waits one more pass.
@@ -22,11 +22,13 @@ pub const ARRIVAL_WAITS_A_PASS: &str = "arrival_waits_a_pass";
 
 /// The facts for an image on `rmw`, resolved through `rmws`, with the
 /// timing profile it selects ([`timing_profile`]): its tick and kernel
-/// overheads.
+/// overheads; and the WCET profile it selects ([`wcet_profile`]): each
+/// callback's execution-time bound and suspension.
 pub fn image_facts(
     rmws: &crate::orchestration::rmw_index::RmwIndex,
     rmw: Option<&str>,
     timing: Option<&TimingProfile>,
+    wcet: Option<&WcetProfile>,
     clocks: nros_orchestration_ir::clock_offset::ClockFacts,
     lifecycle_activation_us: Option<u64>,
 ) -> ImageFacts {
@@ -48,6 +50,7 @@ pub fn image_facts(
         .and_then(|r| r.task_facts().map(<[_]>::to_vec));
     ImageFacts {
         timing: timing.cloned(),
+        wcet: wcet.cloned(),
         clocks,
         rmw_locks,
         rmw_tasks,
@@ -74,6 +77,35 @@ pub fn timing_profile<'a>(
     match (image, board) {
         (Some(image), Some(board)) => sys.timing_profile_for_image(image, board),
         _ => Ok(None),
+    }
+}
+
+// GitHub #6763 -- the selection `nros build` validates, now carried.
+/// The WCET measurement profile `image` selects in `sys`
+/// (`[wcet.select]`), validated, or `None` when the road does not know the
+/// image or the image selects none. `platform` is the image board's
+/// platform (`posix` for the host board), which refuses a host profile on
+/// any other; a road that cannot name it passes `None`, and the selection
+/// is still validated but not held to the image's platform. A selection
+/// that names no profile, or one that cannot be believed, is an error.
+pub fn wcet_profile<'a>(
+    sys: &'a SystemToml,
+    image: Option<&str>,
+    platform: Option<&str>,
+) -> Result<Option<&'a WcetProfile>, WcetSelectionError> {
+    match (image, platform) {
+        (Some(image), Some(platform)) => sys.wcet_profile_for_image(image, platform),
+        (Some(image), None) => sys.wcet_profile_for(image),
+        (None, _) => Ok(None),
+    }
+}
+
+/// The platform a board family's images run on, as [`wcet_profile`] reads
+/// it: the host family's is `posix`.
+pub fn family_platform(family: nros_entry_lower::BoardFamily) -> &'static str {
+    match family {
+        nros_entry_lower::BoardFamily::Linux => "posix",
+        other => other.as_str(),
     }
 }
 
@@ -191,6 +223,7 @@ pub fn image_facts_with(
     ImageFacts {
         arrival_waits_a_pass: rmw.filter(|r| !r.is_empty()).and_then(arrival_waits_a_pass),
         timing: None,
+        wcet: None,
         clocks: Default::default(),
         startup: Default::default(),
         rmw_locks: None,
@@ -319,7 +352,7 @@ mod tests {
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
         let tick = |image, board| {
             timing_profile(&sys, image, board).map(|p| {
-                image_facts(&idx, Some("zenoh"), p, Default::default(), None)
+                image_facts(&idx, Some("zenoh"), p, None, Default::default(), None)
                     .timing
                     .and_then(|t| t.tick_us)
             })
@@ -337,13 +370,78 @@ mod tests {
         ));
     }
 
+    /// The image's selected WCET profile reaches its facts, held to the
+    /// image's platform; an image that selects none, or a road that does not
+    /// know the image, has none, and a bad selection is an error.
+    #[test]
+    fn the_wcet_profile_is_the_images_selection_on_its_platform() {
+        let sys: SystemToml = toml::from_str(
+            "[system]\nname = \"s\"\nrmw = \"zenoh\"\ndomain_id = 0\n\
+             [wcet.profiles.m4]\ncpu = \"cortex-m4\"\nclock_hz = 1000000\nprofile = \"release\"\n\
+             measured_at_commit = \"c\"\ncounter_valid = true\nsource = \"s\"\n\
+             [wcet.profiles.m4.boundaries.\"/talker/tick\"]\nmin_observed_cycles = 1\n\
+             max_observed_cycles = 2\niterations = 3\nbound_cycles = 40\nsuspension = \"none\"\n\
+             [wcet.profiles.host-x86_64-release]\ncpu = \"x86_64\"\nclock_hz = 0\n\
+             profile = \"release\"\nmeasured_at_commit = \"c\"\ncounter_valid = true\n\
+             source = \"s\"\n\
+             [wcet.select]\ntalker = \"m4\"\nghost = \"nope\"\nnative = \"host-x86_64-release\"\n",
+        )
+        .unwrap();
+        let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
+        let wcet = |image, platform| {
+            wcet_profile(&sys, image, platform).map(|p| {
+                image_facts(&idx, Some("zenoh"), None, p, Default::default(), None)
+                    .wcet
+                    .map(|w| w.cpu)
+            })
+        };
+        assert_eq!(
+            wcet(Some("talker"), Some("zephyr")),
+            Ok(Some("cortex-m4".to_string()))
+        );
+        assert_eq!(
+            wcet(Some("native"), Some("posix")),
+            Ok(Some("x86_64".to_string()))
+        );
+        assert_eq!(wcet(Some("listener"), Some("zephyr")), Ok(None));
+        assert_eq!(wcet(None, Some("zephyr")), Ok(None));
+        assert!(matches!(
+            wcet(Some("native"), Some("zephyr")),
+            Err(WcetSelectionError::HostProfileOnTarget { .. })
+        ));
+        assert!(matches!(
+            wcet(Some("ghost"), Some("zephyr")),
+            Err(WcetSelectionError::UnknownProfile { .. })
+        ));
+        // A road that cannot name the platform still validates the selection.
+        assert!(matches!(
+            wcet(Some("ghost"), None),
+            Err(WcetSelectionError::UnknownProfile { .. })
+        ));
+        let facts = image_facts(
+            &idx,
+            Some("zenoh"),
+            None,
+            wcet_profile(&sys, Some("talker"), Some("zephyr")).unwrap(),
+            Default::default(),
+            None,
+        );
+        let p = facts.wcet.expect("selected");
+        assert_eq!(p.bound_cycles("/talker/tick"), Some(40));
+        assert_eq!(
+            p.suspension("/talker/tick"),
+            Some(nros_orchestration_ir::rta::Suspension::None)
+        );
+    }
+
     /// The in-tree backends' own descriptors, through the real index: the
     /// slot-dispatching ones wait a pass, the queueing ones do not.
     #[test]
     fn the_in_tree_backends_state_the_fact() {
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
-        let fact =
-            |rmw| image_facts(&idx, Some(rmw), None, Default::default(), None).arrival_waits_a_pass;
+        let fact = |rmw| {
+            image_facts(&idx, Some(rmw), None, None, Default::default(), None).arrival_waits_a_pass
+        };
         assert_eq!(fact("xrce"), Some(true));
         assert_eq!(fact("uorb"), Some(true));
         assert_eq!(fact("zenoh"), Some(false));
@@ -419,7 +517,7 @@ mod tests {
         // No in-tree backend states its start-up yet, so the horizon is a gap
         // for every image until one does.
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
-        let f = image_facts(&idx, Some("zenoh"), None, Default::default(), Some(1));
+        let f = image_facts(&idx, Some("zenoh"), None, None, Default::default(), Some(1));
         assert_eq!(
             (
                 f.startup.session_us,
@@ -437,7 +535,7 @@ mod tests {
     #[test]
     fn the_zenoh_backends_stated_locks_reach_the_image_facts() {
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
-        let f = image_facts(&idx, Some("zenoh"), None, Default::default(), None);
+        let f = image_facts(&idx, Some("zenoh"), None, None, Default::default(), None);
         let locks = f.rmw_locks.expect("zenoh states its locks");
         let tx = locks
             .iter()
@@ -450,7 +548,7 @@ mod tests {
                 .all(|l| l.protocol == Some(nros_orchestration_ir::rta::LockProtocol::Inheritance))
         );
         assert_eq!(
-            image_facts(&idx, None, None, Default::default(), None).rmw_locks,
+            image_facts(&idx, None, None, None, Default::default(), None).rmw_locks,
             None
         );
     }
@@ -463,7 +561,7 @@ mod tests {
     fn the_zenoh_backends_stated_tasks_reach_the_image_facts() {
         use nros_orchestration_ir::rta::WorkRelease;
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
-        let f = image_facts(&idx, Some("zenoh"), None, Default::default(), None);
+        let f = image_facts(&idx, Some("zenoh"), None, None, Default::default(), None);
         let tasks = f.rmw_tasks.expect("zenoh states its tasks");
         let exec = tasks
             .iter()
@@ -477,7 +575,7 @@ mod tests {
         let err = nros_orchestration_ir::rta::backend_rows(&tasks, &[]).unwrap_err();
         assert!(err.contains("`zpico_exec`"), "{err}");
         assert_eq!(
-            image_facts(&idx, None, None, Default::default(), None).rmw_tasks,
+            image_facts(&idx, None, None, None, Default::default(), None).rmw_tasks,
             None
         );
     }

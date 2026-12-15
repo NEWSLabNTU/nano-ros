@@ -769,6 +769,14 @@ pub fn run(args: Args) -> Result<()> {
                 board.as_deref(),
             )
             .map_err(|e| eyre::eyre!("codegen-system: {e}"))?;
+            // GitHub #6763 -- and the WCET profile it selects, held to its
+            // platform: each callback's C and suspension.
+            let wcet = crate::orchestration::image_facts::wcet_profile(
+                &bringup.system,
+                target.as_deref(),
+                Some(target_platform.kebab()),
+            )
+            .map_err(|e| eyre::eyre!("codegen-system: {e}"))?;
             let mut facts = crate::orchestration::image_facts::image_facts(
                 &rmws,
                 Some(
@@ -777,6 +785,7 @@ pub fn run(args: Args) -> Result<()> {
                         .resolved_rmw(target.as_deref(), args.rmw.as_deref()),
                 ),
                 timing,
+                wcet,
                 // #6308 -- the image's networks and their clock facts.
                 bringup
                     .manifest_path
@@ -2841,6 +2850,194 @@ contracts:
             ctrl < telem,
             "the tighter-deadline control sched task must precede telem (priority order): {plan}"
         );
+    }
+
+    /// The WCET profile the image selects reaches the bake's derivation: the
+    /// timing level the real-time compiler writes carries each callback's C
+    /// and suspension from it, and a host profile on a non-host image is
+    /// refused before anything is derived.
+    #[test]
+    fn codegen_system_states_each_callbacks_cost_from_the_images_wcet_profile() {
+        crate::test_support::isolate_model_discovery();
+        let dir = scratch_dir("wcet_from_selection");
+        write_derived_workspace(&dir);
+        let toml = dir.join("demo_bringup/system.toml");
+        let mut sys = nros_system_include::read_own_text(&toml).unwrap();
+        sys.push_str(
+            r#"
+[wcet.profiles.x86-1mhz]
+cpu = "x86_64"
+clock_hz = 1000000
+profile = "release"
+measured_at_commit = "c0ffee"
+counter_valid = true
+source = "nros.wcet.measurements/1"
+
+[wcet.profiles.x86-1mhz.boundaries."/control_node/loop"]
+min_observed_cycles = 100
+max_observed_cycles = 200
+iterations = 1000
+bound_cycles = 400
+suspension = { s_us = 9 }
+
+[wcet.select]
+linux = "x86-1mhz"
+"#,
+        );
+        fs::write(&toml, &sys).unwrap();
+        let out = dir.join("build/demo_bringup");
+        let args = || Args {
+            workspace: Some(dir.clone()),
+            bringup: None,
+            target: Some("linux".into()),
+            out: Some(out.clone()),
+            ahead_of_vendor: None,
+            file: None,
+            exec: None,
+            rmw: None,
+            dotconfig: None,
+            levels_dir: None,
+            validate_levels: false,
+            model: None,
+            for_entry: None,
+            nano_ros_path: None,
+        };
+        run(args()).expect("codegen runs with a selected WCET profile");
+        let tir: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(out.join("nros/rt/linux.tir.json")).unwrap())
+                .unwrap();
+        let mut stated = Vec::new();
+        let mut unstated = Vec::new();
+        find_records(
+            &tir,
+            &mut |r| match r.get("callback").and_then(|c| c.as_str()) {
+                Some("/control_node/loop") => stated.push(r.clone()),
+                Some("/telem_node/loop") => unstated.push(r.clone()),
+                _ => {}
+            },
+        );
+        assert!(
+            !stated.is_empty(),
+            "no record for /control_node/loop: {tir:#}"
+        );
+        for r in &stated {
+            assert_eq!(r["exec_us"], 400, "{r:#}");
+            assert_eq!(
+                r["suspension"],
+                serde_json::json!({"kind": "bounded", "s_us": 9}),
+                "{r:#}"
+            );
+        }
+        assert!(
+            !unstated.is_empty(),
+            "no record for /telem_node/loop: {tir:#}"
+        );
+        for r in &unstated {
+            assert!(
+                r["exec_us"].is_null(),
+                "a boundary the profile omits: {r:#}"
+            );
+        }
+
+        // A host profile is a fact about the build host, never a target's.
+        let sys = sys
+            .replace(
+                "[wcet.profiles.x86-1mhz",
+                "[wcet.profiles.host-x86_64-release",
+            )
+            .replace("linux = \"x86-1mhz\"", "linux = \"host-x86_64-release\"")
+            .replace("board = \"linux\"", "board = \"mps2-an385\"");
+        fs::write(&toml, sys).unwrap();
+        let e = run(args()).expect_err("a host profile on a target image is refused");
+        assert!(e.to_string().contains("host-x86_64-release"), "{e}");
+    }
+
+    /// The entry road (`codegen entry` over the same model) carries the WCET
+    /// profile it is given into its derivation the same way: the timing level
+    /// it writes states the callback's C and suspension.
+    #[test]
+    fn the_entry_road_states_each_callbacks_cost_from_its_wcet_profile() {
+        use crate::codegen::entry::{RtRequest, metadata, plan_from_model};
+        crate::test_support::isolate_model_discovery();
+        let dir = scratch_dir("entry_wcet");
+        write_derived_workspace(&dir);
+        let model = dir.join("demo_bringup/config/system_model.yaml");
+        let mut plan = plan_from_model(&model, Some("linux".into()), None).expect("plan");
+        let index = metadata::ComponentIndex::load(&dir.join("build/nros-metadata.json"))
+            .expect("metadata");
+        metadata::enrich_plan(&mut plan, &index).expect("enrich");
+        let profile: crate::orchestration::cargo_metadata_schema::WcetProfile = toml::from_str(
+            r#"
+cpu = "x86_64"
+clock_hz = 1000000
+profile = "release"
+measured_at_commit = "c0ffee"
+counter_valid = true
+source = "nros.wcet.measurements/1"
+
+[boundaries."/control_node/loop"]
+min_observed_cycles = 100
+max_observed_cycles = 200
+iterations = 1000
+bound_cycles = 400
+suspension = "none"
+"#,
+        )
+        .unwrap();
+        let levels = dir.join("rt");
+        let rt = RtRequest {
+            levels: Some(nros_rt_driver::LevelsTo {
+                dir: levels.clone(),
+                image: "linux".into(),
+            }),
+            ..RtRequest::default()
+        };
+        crate::codegen::entry::resolve_plan_sched_recorded(
+            &mut plan,
+            "posix",
+            None,
+            &rt,
+            None,
+            Some(&profile),
+            &Default::default(),
+            None,
+        )
+        .expect("resolve");
+        let tir: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(levels.join("linux.tir.json")).unwrap())
+                .unwrap();
+        let mut stated = Vec::new();
+        find_records(&tir, &mut |r| {
+            if r.get("callback").and_then(|c| c.as_str()) == Some("/control_node/loop") {
+                stated.push(r.clone());
+            }
+        });
+        assert!(
+            !stated.is_empty(),
+            "no record for /control_node/loop: {tir:#}"
+        );
+        for r in &stated {
+            assert_eq!(r["exec_us"], 400, "{r:#}");
+            assert_eq!(
+                r["suspension"],
+                serde_json::json!({"kind": "none"}),
+                "{r:#}"
+            );
+        }
+    }
+
+    /// Every JSON object under `v` that names a `callback` and an `exec_us`.
+    fn find_records(v: &serde_json::Value, f: &mut impl FnMut(&serde_json::Value)) {
+        match v {
+            serde_json::Value::Object(m) => {
+                if m.contains_key("callback") && m.contains_key("exec_us") {
+                    f(v);
+                }
+                m.values().for_each(|x| find_records(x, f));
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|x| find_records(x, f)),
+            _ => {}
+        }
     }
 
     /// Workspace whose components live in non-Rust (C/C++) packages — i.e.
