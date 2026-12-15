@@ -478,7 +478,7 @@ fn periods(streams: &[EventModel]) -> Result<Vec<(u64, u64)>, String> {
 
 /// What separates a callback's id from the index of its extra stream, in the
 /// records the analysis runs on; never in a verdict this pass returns.
-const STREAM: &str = "\u{0}stream ";
+const STREAM: &str = rta::STREAM;
 
 /// The records the response-time analysis runs on this round: each
 /// subscription callback's record replaced by one record per

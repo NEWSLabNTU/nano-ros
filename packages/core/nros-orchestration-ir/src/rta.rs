@@ -774,6 +774,22 @@ pub use backend::{
     BackendTaskFact, BackendWork, WorkRelease, apply_backend, backend_rows, backend_verdicts,
 };
 
+/// What separates a callback's id from the index of one of its extra arrival
+/// streams, in records a caller splits per stream (one per publisher of the
+/// callback's topic). Never part of a name a reader sees: [`shown_callback`]
+/// renders it.
+pub const STREAM: &str = "\u{0}stream ";
+
+/// A record's callback id as a reader names it, quoted: the callback alone, or
+/// the callback and the index of its stream for a split record.
+#[must_use]
+pub fn shown_callback(id: &str) -> String {
+    match id.split_once(STREAM) {
+        Some((callback, k)) => format!("`{callback}` (stream {k})"),
+        None => format!("`{id}`"),
+    }
+}
+
 /// Most jobs of one busy period examined before the analysis calls it
 /// unbounded.
 const MAX_JOBS: u64 = 100_000;

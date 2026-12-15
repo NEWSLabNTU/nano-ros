@@ -282,8 +282,13 @@ fn message_streams(records: &[CallbackRecord]) -> Result<Vec<(String, Arrival)>,
             // A record already marked unanalysable says why itself (its
             // arrivals have no bound upstream, say).
             _ => Err(match (&r.release, &r.reason) {
-                (ReleaseKind::Unanalysable, Some(why)) => format!("`{}`: {why}", r.callback),
-                _ => format!("`{}` states no least spacing of its messages", r.callback),
+                (ReleaseKind::Unanalysable, Some(why)) => {
+                    format!("{}: {why}", super::shown_callback(&r.callback))
+                }
+                _ => format!(
+                    "{} states no least spacing of its messages",
+                    super::shown_callback(&r.callback)
+                ),
             }),
         })
         .collect()
@@ -424,7 +429,7 @@ pub fn apply_backend(
 /// The name of one job stream of `task`, as a task of its own analysis.
 fn stream_name(task: &str, work: &str, of: Option<&str>) -> String {
     match of {
-        Some(cb) => format!("{task}: {work} of `{cb}`"),
+        Some(cb) => format!("{task}: {work} of {}", super::shown_callback(cb)),
         None => format!("{task}: {work}"),
     }
 }
@@ -888,6 +893,28 @@ mod tests {
         // Its own message, the other stream's, and a keep-alive: the
         // callback below never runs ahead of it.
         assert_eq!(r_of(&v[0]), 25, "{:#?}", v[0]);
+    }
+
+    #[test]
+    fn a_callback_split_per_publisher_releases_the_task_once_per_stream() {
+        // The fixed point splits a subscription into one record per
+        // publisher of its topic; each is a stream of messages for the task.
+        let split = format!("/n/sub_a{}1", super::super::STREAM);
+        let recs = [
+            rec("/n/sub_a", CallbackKind::Subscription, Some(1_000)),
+            rec(&split, CallbackKind::Subscription, Some(1_000)),
+        ];
+        let c = core(vec![cb_task("/n/tick", 10_000, 100)]);
+        let v = backend_verdicts(&c, &[exec()], &recs, Some(&[]));
+        assert_eq!(r_of(&v[0]), 25, "{:#?}", v[0]);
+        // A reason names the stream as a reader would, never by the
+        // separator the split records carry.
+        let mut r = rec(&split, CallbackKind::Subscription, None);
+        r.release = ReleaseKind::Unanalysable;
+        r.reason = Some("its arrivals have no bound: upstream".into());
+        let err = backend_rows(&[exec()], &[r]).unwrap_err();
+        assert!(err.contains("`/n/sub_a` (stream 1): its arrivals"), "{err}");
+        assert!(!err.contains('\u{0}'), "{err:?}");
     }
 
     fn lock(name: &str, io: bool, users: &[(Holder, u64)]) -> RmwLockFact {
