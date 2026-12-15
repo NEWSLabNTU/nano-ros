@@ -38,7 +38,7 @@
               },
               {
                 "dim": "self-suspension",
-                "reason": "whether every callback waits mid-run (a synchronous call, a blocking read) is not stated, so a wait is not in the bound"
+                "reason": "whether every callback waits mid-run (a synchronous call, a blocking read) is not stated (`suspension` beside each path's execution-time bound), so a wait is not in the bound"
               },
               {
                 "dim": "tick",
@@ -46,7 +46,7 @@
               },
               {
                 "dim": "interrupts",
-                "reason": "the board states no interrupt sources, so their interference is not in the bound"
+                "reason": "the board's timing profile states no interrupt sources (`interrupts`), so their interference is not in the bound"
               },
               {
                 "dim": "rmw-locks",
@@ -82,7 +82,7 @@
               },
               {
                 "dim": "self-suspension",
-                "reason": "whether every callback waits mid-run (a synchronous call, a blocking read) is not stated, so a wait is not in the bound"
+                "reason": "whether every callback waits mid-run (a synchronous call, a blocking read) is not stated (`suspension` beside each path's execution-time bound), so a wait is not in the bound"
               },
               {
                 "dim": "tick",
@@ -90,7 +90,7 @@
               },
               {
                 "dim": "interrupts",
-                "reason": "the board states no interrupt sources, so their interference is not in the bound"
+                "reason": "the board's timing profile states no interrupt sources (`interrupts`), so their interference is not in the bound"
               },
               {
                 "dim": "rmw-locks",
@@ -126,7 +126,7 @@
               },
               {
                 "dim": "self-suspension",
-                "reason": "whether every callback waits mid-run (a synchronous call, a blocking read) is not stated, so a wait is not in the bound"
+                "reason": "whether every callback waits mid-run (a synchronous call, a blocking read) is not stated (`suspension` beside each path's execution-time bound), so a wait is not in the bound"
               },
               {
                 "dim": "tick",
@@ -134,7 +134,7 @@
               },
               {
                 "dim": "interrupts",
-                "reason": "the board states no interrupt sources, so their interference is not in the bound"
+                "reason": "the board's timing profile states no interrupt sources (`interrupts`), so their interference is not in the bound"
               },
               {
                 "dim": "rmw-locks",
@@ -170,7 +170,7 @@
               },
               {
                 "dim": "self-suspension",
-                "reason": "whether every callback waits mid-run (a synchronous call, a blocking read) is not stated, so a wait is not in the bound"
+                "reason": "whether every callback waits mid-run (a synchronous call, a blocking read) is not stated (`suspension` beside each path's execution-time bound), so a wait is not in the bound"
               },
               {
                 "dim": "tick",
@@ -178,7 +178,7 @@
               },
               {
                 "dim": "interrupts",
-                "reason": "the board states no interrupt sources, so their interference is not in the bound"
+                "reason": "the board's timing profile states no interrupt sources (`interrupts`), so their interference is not in the bound"
               },
               {
                 "dim": "rmw-locks",
