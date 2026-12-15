@@ -11,10 +11,18 @@ each one has a negative control in --self-test:
   OWNERSHIP   only the caller's own worktrees. Git records no creator, so
               ownership is a MARKER: `nros-owner` in the worktree's private git
               dir (`.git/worktrees/<name>/`, never in the tree, never
-              committed), written automatically by `just setup-worktree`
-              when absent, or by `--mark <path>`. The caller is
-              `$NROS_WORKTREE_OWNER`, else `$CLAUDE_CODE_SESSION_ID`. No marker,
-              or another owner's, means LISTED AND SKIPPED, never removed: an
+              committed), written when the worktree is CREATED (the
+              `post-checkout` hook `git worktree add` runs, `--mark-new`), or
+              by an explicit `--mark <path>`. The caller is
+              `$NROS_WORKTREE_OWNER`, else `$CLAUDE_CODE_SESSION_ID`; the
+              marker also records the caller's claude.ai session
+              (`$NROS_WORKTREE_SESSION`, else `$CLAUDE_CODE_BRIDGE_SESSION_ID`),
+              the id commit `Claude-Session:` trailers carry. No marker, a
+              marker from before markers were written at creation (GitHub
+              #6736: `just setup-worktree` used to write one for whichever
+              session first set a tree up), a marker whose session disagrees
+              with a `Claude-Session:` trailer on HEAD's own commits, or
+              another owner's: LISTED AND SKIPPED, never removed. An
               ownership that cannot be proven is not assumed.
   MERGED      every commit on the worktree's HEAD is already in `origin/main`
               by patch-id (`git cherry`, so a queue rebase-merge counts), or
@@ -37,10 +45,12 @@ Dry run by default.
   worktree-prune.py                    list every linked worktree and what would happen
   worktree-prune.py --apply            remove the ones that qualify
   worktree-prune.py --mark <path>      record the caller as the owner of <path>
+  worktree-prune.py --mark-new <path>  the same, only for a tree with no marker; never fails
+                                       (the `post-checkout` hook runs it when `git worktree add`
+                                       creates a tree, the one moment its creator is known)
   worktree-prune.py --mark-if-absent <path>
-                                       the same, only if <path> has no owner yet; never fails
-                                       (`just setup-worktree` runs it, so a worktree is marked
-                                       by the session that provisions it)
+                                       marks NOTHING: says when <path> has no owner, so no tool
+                                       will remove or reclaim it (`just setup-worktree` runs it)
   worktree-prune.py --reminder         one line, only if a removable worktree is over 10 GB (the gate's)
   worktree-prune.py --self-test        the negative controls, on scratch repositories
   worktree-prune.py --gate             self-test, then the wiring above is still in place
@@ -48,6 +58,7 @@ Dry run by default.
 Every invocation runs the self-test first and refuses to act if it fails.
 """
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -56,6 +67,7 @@ import tempfile
 import time
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
 
@@ -94,11 +106,76 @@ def private_git_dir(path):
     return Path(git(["rev-parse", "--absolute-git-dir"], path).stdout.strip())
 
 
-def owner_of(path):
+def caller_session():
+    """The caller's claude.ai session id, the one `Claude-Session:` trailers
+    carry; empty for a caller that has none (a person)."""
+    return (os.environ.get("NROS_WORKTREE_SESSION")
+            or os.environ.get("CLAUDE_CODE_BRIDGE_SESSION_ID") or "")
+
+
+# A marker is the owner on its first line, then `key=value` lines. `origin` is
+# how it was written: `created` (by `--mark-new`, when `git worktree add` made
+# the tree) or `claimed` (an explicit `--mark`). A marker with no `origin` was
+# written by `just setup-worktree` for whichever session first set the tree up
+# (GitHub #6736), and proves nothing about who made it.
+ORIGINS = ("created", "claimed")
+SESSION_RE = re.compile(r"session_[A-Za-z0-9]+")
+
+
+def write_marker(path, me, origin):
+    lines = [me, f"origin={origin}"]
+    if caller_session():
+        lines.append(f"claude-session={caller_session()}")
+    (private_git_dir(path) / MARKER).write_text("\n".join(lines) + "\n")
+
+
+def read_marker(path):
+    """The marker's fields (`owner`, then its `key=value` lines), or None."""
     try:
-        return (private_git_dir(path) / MARKER).read_text().strip()
+        text = (private_git_dir(path) / MARKER).read_text()
     except (OSError, RuntimeError):
-        return ""
+        return None
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return None
+    fields = {"owner": lines[0]}
+    for ln in lines[1:]:
+        key, sep, val = ln.partition("=")
+        if sep:
+            fields[key] = val
+    return fields
+
+
+def trailer_sessions(path, base="origin/main"):
+    """The claude.ai sessions named by `Claude-Session:` trailers on the
+    commits HEAD has that `base` does not (by commit, so a branch that was
+    rebase-merged still shows its own)."""
+    out = git(["log", f"{base}..HEAD", "--format=%(trailers:key=Claude-Session,valueonly)"],
+              path, check=False).stdout
+    return set(SESSION_RE.findall(out))
+
+
+def ownership(path, base="origin/main"):
+    """(owner, problem): the owner a tool may act for, or "" and why not."""
+    m = read_marker(path)
+    if m is None:
+        return "", "no nros-owner marker"
+    owner = m["owner"]
+    if m.get("origin") not in ORIGINS:
+        return "", (f"marker names {owner} but was not written when the tree was created "
+                    "(re-mark with `just worktree-prune --mark <path>` if you made it)")
+    mine = m.get("claude-session", "")
+    if mine:
+        others = sorted(trailer_sessions(path, base) - {mine})
+        if others:
+            return "", (f"marker names {owner} ({mine}) but HEAD's commits name "
+                        f"{', '.join(others)}")
+    return owner, ""
+
+
+def owner_of(path):
+    """The owner a tool may act for, or "" (see `ownership`)."""
+    return ownership(path)[0]
 
 
 # Each remote gets LS_REMOTE_TIMEOUT_S, and one invocation spends at most
@@ -332,12 +409,12 @@ def assess(repo, base, me, prs, here):
         if here and os.path.realpath(path) == os.path.realpath(here):
             rows.append((path, "skip", "this is the worktree you are in", []))
             continue
-        owner = owner_of(path)
+        owner, problem = ownership(path, base)
         if not me:
             rows.append((path, "skip", "no caller identity (set NROS_WORKTREE_OWNER)", []))
             continue
         if not owner:
-            rows.append((path, "skip", "ownership unproven (no nros-owner marker)", []))
+            rows.append((path, "skip", f"ownership unproven ({problem})", []))
             continue
         if owner != me:
             rows.append((path, "skip", f"owned by {owner}", []))
@@ -379,38 +456,53 @@ def run(argv, cwd=None):
     if "--base" in argv:
         base = argv[argv.index("--base") + 1]
     me = caller_id()
+    if "--mark-new" in argv:
+        # GitHub #6736 -- from the post-checkout hook `git worktree add` runs:
+        # the tree was just made, by this caller. Silent, never fails.
+        target = argv[argv.index("--mark-new") + 1]
+        try:
+            top = git(["rev-parse", "--show-toplevel"], target).stdout.strip()
+            if (me and os.path.realpath(top) != os.path.realpath(common_root(target))
+                    and read_marker(target) is None):
+                write_marker(target, me, "created")
+        except (OSError, RuntimeError):
+            pass
+        return 0
     if "--mark-if-absent" in argv:
+        # GitHub #6736 -- setting a tree up no longer makes it yours: a marker
+        # is written only when the tree is created, or by an explicit --mark.
         target = argv[argv.index("--mark-if-absent") + 1]
         try:
             top = git(["rev-parse", "--show-toplevel"], target).stdout.strip()
             if os.path.realpath(top) == os.path.realpath(common_root(target)):
                 return 0  # the main checkout is nobody's to prune
-            have = owner_of(target)
-            if have:
-                return 0  # already owned; never re-attributed
-            if not me:
-                print("  [NOTE]    worktree not marked as yours: no caller identity "
-                      "(set NROS_WORKTREE_OWNER; issue 2611)")
-                return 0
-            (private_git_dir(target) / MARKER).write_text(me + "\n")
-            print(f"  [MARK]    this worktree is owned by {me} (just worktree-prune; issue 2611)")
+            owner, problem = ownership(target, base)
+            if not owner:
+                print(f"  [NOTE]    this worktree is nobody's ({problem}), so no tool will "
+                      "remove or reclaim it; if you made it: just worktree-prune --mark .")
         except (OSError, RuntimeError) as e:
-            print(f"  [NOTE]    worktree owner not recorded: {e}")
+            print(f"  [NOTE]    worktree owner not read: {e}")
         return 0
     if "--mark" in argv:
         target = argv[argv.index("--mark") + 1]
         if not me:
             print("worktree-prune: no caller identity; set NROS_WORKTREE_OWNER", file=sys.stderr)
             return 2
-        have = owner_of(target)
-        if have and have != me:
+        m = read_marker(target)
+        have = m["owner"] if m else ""
+        if have and have != me and m.get("origin") in ORIGINS:
             print(f"worktree-prune: {target} is already owned by {have}; not re-marked", file=sys.stderr)
             return 1
         if os.path.realpath(git(["rev-parse", "--show-toplevel"], target).stdout.strip()) \
                 == os.path.realpath(common_root(target)):
             print("worktree-prune: that is the main checkout, which is nobody's to prune", file=sys.stderr)
             return 1
-        (private_git_dir(target) / MARKER).write_text(me + "\n")
+        write_marker(target, me, "claimed")
+        owner, problem = ownership(target, base)
+        if not owner:
+            print(f"worktree-prune: {target} marked, but still not yours to remove: {problem}",
+                  file=sys.stderr)
+            return 1
         print(f"worktree-prune: {target} is owned by {me}")
         return 0
     repo = common_root(cwd)
@@ -510,6 +602,8 @@ def self_test():
                 G("fetch", "-q", "origin", cwd=m)
 
             os.environ["NROS_WORKTREE_OWNER"] = "me"
+            os.environ["NROS_WORKTREE_SESSION"] = "session_me"
+            os.environ.pop("CLAUDE_CODE_BRIDGE_SESSION_ID", None)
             os.environ["NROS_WORKTREE_PRUNE_MERGED_PRS"] = json.dumps({"prmerged": 7, "prunpushed": 8})
 
             cases = {}
@@ -519,7 +613,7 @@ def self_test():
             # 2 merged, no marker -> skip
             p = wt("nomarker"); cases["nomarker"] = "skip:ownership unproven"
             # 3 merged, other owner -> skip
-            p = wt("other"); (private_git_dir(p) / MARKER).write_text("someone\n"); cases["other"] = "skip:owned by someone"
+            p = wt("other"); (private_git_dir(p) / MARKER).write_text("someone\norigin=created\n"); cases["other"] = "skip:owned by someone"
             # 4 owned, merged, tracked edit -> skip
             p = wt("dirty"); (p / "base").write_text("edited"); cases["dirty"] = "skip:unsaved change"
             # 5 owned, merged, untracked plain file -> skip
@@ -638,7 +732,21 @@ def self_test():
             # everything except nomarker/other is ours
             for name in cases:
                 if name not in ("nomarker", "other"):
-                    (private_git_dir(t / name) / MARKER).write_text("me\n")
+                    write_marker(t / name, "me", "created")
+            # GitHub #6736 -- 24 merged and clean, but its marker was written by
+            # setup, not when the tree was made -> skip
+            p = wt("legacy"); commit(p, "lg"); G("push", "-q", "origin", "HEAD:legacy", cwd=p)
+            merge_to_main("legacy"); (private_git_dir(p) / MARKER).write_text("me\n")
+            cases["legacy"] = "skip:not written when the tree was created"
+            # 25 merged and clean, marked at creation by this session, but HEAD's
+            #    own commits are another session's -> skip, naming both
+            p = wt("adopted")
+            (p / "ad").write_text("x"); G("add", "ad", cwd=p)
+            G("commit", "-q", "-m", "theirs\n\nClaude-Session: https://claude.ai/code/session_other",
+              cwd=p)
+            G("push", "-q", "origin", "HEAD:adopted", cwd=p)
+            merge_to_main("adopted"); write_marker(p, "me", "created")
+            cases["adopted"] = "skip:(session_me) but HEAD's commits name session_other"
 
             def verdicts(me_override=None):
                 if me_override is not None:
@@ -701,26 +809,60 @@ def self_test():
                 fails.append("--mark took over another owner's worktree")
             if quiet(run, ["--mark", str(m)], cwd=str(m)) == 0:
                 fails.append("--mark marked the main checkout")
-            # --mark-if-absent: marks an unmarked worktree, never re-attributes
-            # one, never marks the main checkout, needs an identity
+            # --mark-if-absent marks nothing (GitHub #6736)
             quiet(run, ["--mark-if-absent", str(t / "nomarker")], cwd=str(m))
-            if owner_of(t / "nomarker") != "me":
-                fails.append("--mark-if-absent did not mark an unmarked worktree")
+            if read_marker(t / "nomarker") is not None:
+                fails.append("--mark-if-absent marked a worktree it only set up")
+            # --mark-new marks an unmarked tree as created, never re-attributes
+            # one, never marks the main checkout, needs an identity
+            quiet(run, ["--mark-new", str(t / "nomarker")], cwd=str(m))
+            got_m = read_marker(t / "nomarker") or {}
+            if (got_m.get("owner"), got_m.get("origin"), got_m.get("claude-session")) \
+                    != ("me", "created", "session_me"):
+                fails.append(f"--mark-new did not mark a new worktree as created: {got_m}")
             (private_git_dir(t / "nomarker") / MARKER).unlink()
-            quiet(run, ["--mark-if-absent", str(t / "other")], cwd=str(m))
+            quiet(run, ["--mark-new", str(t / "other")], cwd=str(m))
             if owner_of(t / "other") != "someone":
-                fails.append("--mark-if-absent re-attributed another owner's worktree")
-            quiet(run, ["--mark-if-absent", str(m)], cwd=str(m))
+                fails.append("--mark-new re-attributed another owner's worktree")
+            quiet(run, ["--mark-new", str(m)], cwd=str(m))
             if (private_git_dir(m) / MARKER).exists():
-                fails.append("--mark-if-absent marked the main checkout")
+                fails.append("--mark-new marked the main checkout")
             os.environ["NROS_WORKTREE_OWNER"] = ""
             sid = os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
-            quiet(run, ["--mark-if-absent", str(t / "nomarker")], cwd=str(m))
+            quiet(run, ["--mark-new", str(t / "nomarker")], cwd=str(m))
             if (private_git_dir(t / "nomarker") / MARKER).exists():
-                fails.append("--mark-if-absent wrote a marker with no caller identity")
+                fails.append("--mark-new wrote a marker with no caller identity")
             os.environ["NROS_WORKTREE_OWNER"] = "me"
             if sid:
                 os.environ["CLAUDE_CODE_SESSION_ID"] = sid
+            # an explicit --mark of an adopted tree is still refused by its commits
+            if quiet(run, ["--mark", str(t / "adopted")], cwd=str(m)) == 0:
+                fails.append("--mark claimed a tree whose commits are another session's")
+            # GitHub #6736 -- the real hook: a repository that carries it, its
+            # lib and this script, run by git itself on `git worktree add`.
+            # A new tree is marked as created by the caller; a checkout of an
+            # existing branch in it is not a creation and changes nothing.
+            if (ROOT / ".githooks" / "post-checkout").is_file():
+                h = t / "hooked"
+                G("init", "-q", "-b", "main", str(h), cwd=t)
+                for rel in (".githooks/post-checkout", "scripts/worktree-prune.py",
+                            "scripts/lib/git-hook-env.sh", "scripts/lib/git_hook_env.py"):
+                    (h / rel).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(ROOT / rel, h / rel)
+                G("add", "-A", cwd=h)
+                G("commit", "-q", "-m", "hooked", cwd=h)
+                G("config", "core.hooksPath", ".githooks", cwd=h)
+                as_me = dict(env, NROS_WORKTREE_OWNER="me", NROS_WORKTREE_SESSION="session_me")
+                _sh(["git", "worktree", "add", "-q", "-b", "fresh", str(t / "hookedwt")], h, as_me)
+                hm = read_marker(t / "hookedwt") or {}
+                if (hm.get("owner"), hm.get("origin")) != ("me", "created"):
+                    fails.append(f"`git worktree add` did not mark the tree it created: {hm}")
+                if (private_git_dir(h) / MARKER).exists():
+                    fails.append("the hook marked the main checkout")
+                (private_git_dir(t / "hookedwt") / MARKER).unlink()
+                _sh(["git", "checkout", "-q", "-b", "other-branch"], t / "hookedwt", as_me)
+                if read_marker(t / "hookedwt") is not None:
+                    fails.append("an ordinary checkout marked the tree")
             # the worktree you are in is never removed
             here_rows = assess(str(m), "origin/main", "me", merged_prs(), str(t / "merged"))
             if any(Path(r[0]).name == "merged" and r[1] == "remove" for r in here_rows):
@@ -752,12 +894,13 @@ def self_test():
         print(f"worktree-prune self-test FAIL: {f}", file=sys.stderr)
     if fails:
         return 1
-    print("worktree-prune self-test: OK (23 worktree cases, the no-remote negative control, a hanging remote, dry run, identity, --mark, --mark-if-absent, current worktree, --apply)")
+    print("worktree-prune self-test: OK (25 worktree cases, the no-remote negative control, a hanging remote, dry run, identity, --mark, --mark-new, the creation hook, --mark-if-absent, current worktree, --apply)")
     return 0
 
 
 WIRING = (
-    ("justfile", "--mark-if-absent .", "`just setup-worktree` no longer marks the worktree it provisions"),
+    ("justfile", "--mark-if-absent .", "`just setup-worktree` no longer says when a worktree is nobody's"),
+    (".githooks/post-checkout", "worktree-prune.py --mark-new", "`git worktree add` no longer marks the tree it creates"),
     ("just/ci.just", "worktree-prune.py --reminder", "`just ci gate` no longer prints the merged-worktree reminder"),
 )
 
@@ -777,6 +920,11 @@ def main(argv):
     # The negative controls run on EVERY path (check-gate-selftests): a
     # removal tool whose refusals have decayed must not remove anything. They
     # take ~0.5 s on scratch repositories and touch nothing else.
+    if "--mark-new" in argv:
+        # Writes one marker, removes nothing, and runs inside `git worktree
+        # add` (the post-checkout hook): no self-test on this path.
+        nros_clear_inherited_git_env()
+        return run(argv)
     advisory = "--mark-if-absent" in argv or "--reminder" in argv
     rc = quiet(self_test) if (advisory or "--gate" not in argv) else self_test()
     if rc != 0:
@@ -794,7 +942,7 @@ def main(argv):
             print(f"check-worktree-prune: {p}", file=sys.stderr)
         if probs:
             return 1
-        print("check-worktree-prune: OK (self-test, setup-worktree marks, ci gate reminds)")
+        print("check-worktree-prune: OK (self-test, creation marks, setup-worktree says, ci gate reminds)")
         return 0
     nros_clear_inherited_git_env()
     return run(argv)

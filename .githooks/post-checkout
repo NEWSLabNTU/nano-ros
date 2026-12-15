@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# GitHub #6736 -- record who CREATED a linked worktree, the one moment that is
+# known. `git worktree add` (and `git clone`) run this hook in the new tree
+# with an all-zero previous HEAD; an ordinary checkout or switch never does.
+# The marker is what `just worktree-prune`, `just disk-reclaim` and the disk
+# sweep act on; `just setup-worktree` no longer writes one, because the first
+# session to set a tree up is not the session that made it.
+#
+# Never fails and never prints: a checkout must not depend on this.
+case "${1:-}" in
+    *[!0]* | '') exit 0 ;;
+esac
+[ "${3:-0}" = 1 ] || exit 0
+# shellcheck source=scripts/lib/git-hook-env.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../scripts/lib/git-hook-env.sh" 2>/dev/null || exit 0
+nros_clear_inherited_git_env
+[ -f scripts/worktree-prune.py ] || exit 0
+python3 scripts/worktree-prune.py --mark-new . >/dev/null 2>&1 || true
+exit 0
