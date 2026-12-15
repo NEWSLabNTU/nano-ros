@@ -1114,9 +1114,22 @@ pub(crate) fn core_from_levels(
                         ));
                         (None, Service::Direct)
                     }
+                    // GitHub #6786: a timer's unstated jitter is unknown,
+                    // never 0, as on the chain path.
+                    ReleaseKind::Periodic if r.jitter_us.is_none() => {
+                        unbounded = Some(gap(
+                            "release",
+                            &format!(
+                                "`{}` states no release jitter (`timer_jitter_ms`)",
+                                r.callback
+                            ),
+                        ));
+                        (None, Service::Direct)
+                    }
                     ReleaseKind::Periodic | ReleaseKind::Sporadic => (
                         r.period_us.map(|t| Arrival {
                             period_us: t,
+                            // A sporadic release has no jitter of its own.
                             jitter_us: r.jitter_us.unwrap_or(0),
                         }),
                         Service::Direct,
@@ -1160,7 +1173,7 @@ pub(crate) fn core_from_levels(
                     np_with: Vec::new(),
                     extra_pass: slot_rmw == Some(true),
                     // A timer path is released by the kernel's timer.
-                    tick_released: r.release == ReleaseKind::Periodic,
+                    tick_released: r.tick_released(),
                 });
             }
         }
@@ -1410,14 +1423,115 @@ pub fn analyse(core: &Core) -> Vec<Verdict> {
 /// the gap.
 fn with_tick_jitter(core: &Core) -> Core {
     let mut c = core.clone();
-    if let Some(tick) = core.overheads.tick.as_ref().map(|t| t.us) {
-        for t in c.tasks.iter_mut().filter(|t| t.tick_released) {
-            if let Some(a) = t.arrival.as_mut() {
-                a.jitter_us += tick;
-            }
+    for t in c.tasks.iter_mut().filter(|t| t.tick_released) {
+        if let Some(a) = t.arrival.as_mut() {
+            a.jitter_us = tick_charged(a.jitter_us, &core.overheads);
         }
     }
     c
+}
+
+/// `jitter_us` of a tick-released release with the kernel tick in it: the
+/// release falls due between ticks and is made ready at the next one.
+/// Unchanged when `overheads` states no tick.
+// GitHub #6786: the one charge rta and the chain path both make.
+fn tick_charged(jitter_us: u64, overheads: &Overheads) -> u64 {
+    overheads
+        .tick
+        .as_ref()
+        .map_or(jitter_us, |t| jitter_us.saturating_add(t.us))
+}
+
+/// The release jitter, µs, that `r` is released with on a kernel with
+/// `overheads`: its stated jitter, plus one tick when the kernel's timer
+/// releases it ([`CallbackRecord::tick_released`]) and the tick is stated.
+/// It is the jitter [`analyse`] charges the record's task, so every model of
+/// a record's release built from it agrees with the response-time analysis.
+/// An unstated tick adds nothing; the analysis reports that gap. `None` when
+/// a tick-released record states no jitter: unknown, never 0. Any other
+/// record's unstated jitter is 0, as it has none.
+///
+/// [`CallbackRecord::tick_released`]: crate::callback_record::CallbackRecord::tick_released
+pub fn release_jitter_us(
+    r: &crate::callback_record::CallbackRecord,
+    overheads: &Overheads,
+) -> Option<u64> {
+    if r.tick_released() {
+        r.jitter_us.map(|j| tick_charged(j, overheads))
+    } else {
+        Some(r.jitter_us.unwrap_or(0))
+    }
+}
+
+/// A tick-released record whose release jitter is not stated: its release
+/// has no bound, and a model of it names the missing jitter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JitterUnstated;
+
+/// The release of a tick-released record (a timer) on a kernel with
+/// `overheads`: its period, with [`release_jitter_us`], or
+/// [`JitterUnstated`] when it states no jitter. `None` when the kernel's
+/// timer does not release it, or it states no period.
+pub fn timer_release(
+    r: &crate::callback_record::CallbackRecord,
+    overheads: &Overheads,
+) -> Option<Result<Arrival, JitterUnstated>> {
+    if !r.tick_released() {
+        return None;
+    }
+    let period_us = r.period_us?;
+    Some(
+        release_jitter_us(r, overheads)
+            .map(|jitter_us| Arrival {
+                period_us,
+                jitter_us,
+            })
+            .ok_or(JitterUnstated),
+    )
+}
+
+/// The release [`analyse`] analyses `r` with on a kernel with `overheads`,
+/// built the way a schedule's core builds it: what any model of `r`'s
+/// release must agree with. `None` when the analysis gives it no release (a
+/// served, one-shot or unanalysable callback, or one with no period).
+pub fn analysed_release(
+    r: &crate::callback_record::CallbackRecord,
+    overheads: &Overheads,
+) -> Option<Arrival> {
+    use crate::levels::{Level, LevelMember, LevelMethod, LevelPlan};
+    let plan = LevelPlan {
+        core: None,
+        max_levels: 1,
+        cap_source: "platform",
+        method: LevelMethod::PerRank,
+        levels: vec![Level {
+            index: 0,
+            priority: 0,
+            threshold: 0,
+            members: vec![LevelMember {
+                node: r.node.clone(),
+                groups: Vec::new(),
+                rank: 0,
+                priority: 0,
+                sched_task: None,
+            }],
+            sched_tasks: Vec::new(),
+            best_effort: Vec::new(),
+        }],
+        degradations: Vec::new(),
+    };
+    let core = core_from_levels(
+        &plan,
+        std::slice::from_ref(r),
+        &|_| false,
+        None,
+        overheads.clone(),
+    );
+    with_tick_jitter(&core)
+        .tasks
+        .iter()
+        .find(|t| t.name == r.callback)?
+        .arrival
 }
 
 /// S3.R7: a KEEP_LAST(d) queue never overwrites an unread sample iff
@@ -4081,6 +4195,116 @@ mod tests {
             for t in &c.tasks {
                 assert_eq!(t.tick_released, t.name.ends_with("/tick"), "{}", t.name);
             }
+        }
+
+        /// A kernel whose timing profile states a 1000 µs tick.
+        fn tick_1ms() -> Overheads {
+            Overheads {
+                tick: Some(Term {
+                    us: 1_000,
+                    evidence: TermEvidence::Stated,
+                }),
+                ..Overheads::default()
+            }
+        }
+
+        /// `Ok` when `model` is the release rta analyses `r` with.
+        fn agrees_with_rta(
+            r: &CallbackRecord,
+            ov: &Overheads,
+            model: Option<Arrival>,
+        ) -> Result<(), String> {
+            let rta = analysed_release(r, ov);
+            if model == rta {
+                Ok(())
+            } else {
+                Err(format!("model {model:?}, rta {rta:?}"))
+            }
+        }
+
+        /// T = 1500 µs, J = 0: on a 1000 µs tick, released at 0, 2000, 3000,
+        /// 5000 µs.
+        fn minimal_timer() -> CallbackRecord {
+            let mut r = record("/a/tick", "/a", ReleaseKind::Periodic);
+            r.period_us = Some(1_500);
+            r.jitter_us = Some(0);
+            r
+        }
+
+        #[test]
+        fn a_timers_release_model_agrees_with_rtas_tick_charge() {
+            let r = minimal_timer();
+            let ov = tick_1ms();
+            let model = timer_release(&r, &ov).expect("a timer").unwrap();
+            assert_eq!(
+                model,
+                Arrival {
+                    period_us: 1_500,
+                    jitter_us: 1_000
+                }
+            );
+            agrees_with_rta(&r, &ov, Some(model)).unwrap();
+            // The longest gap T + J covers the 2000 µs a tick makes.
+            assert!(model.period_us + model.jitter_us >= 2_000);
+            // The mutant: the record's bare jitter fails the same check.
+            let bare = Arrival {
+                period_us: 1_500,
+                jitter_us: r.jitter_us.unwrap(),
+            };
+            assert!(agrees_with_rta(&r, &ov, Some(bare)).is_err());
+        }
+
+        #[test]
+        fn an_unstated_tick_leaves_a_timers_release_its_own_jitter() {
+            let r = record("/a/tick", "/a", ReleaseKind::Periodic);
+            let ov = Overheads::default();
+            let model = timer_release(&r, &ov).expect("a timer").unwrap();
+            assert_eq!(model.jitter_us, 50);
+            agrees_with_rta(&r, &ov, Some(model)).unwrap();
+        }
+
+        #[test]
+        fn only_a_tick_released_record_is_charged_the_tick() {
+            let mut sub = record("/a/sub", "/a", ReleaseKind::Sporadic);
+            sub.kind = CallbackKind::Subscription;
+            assert!(!sub.tick_released());
+            assert_eq!(release_jitter_us(&sub, &tick_1ms()), Some(50));
+            assert_eq!(timer_release(&sub, &tick_1ms()), None);
+            agrees_with_rta(
+                &sub,
+                &tick_1ms(),
+                Some(Arrival {
+                    period_us: 10_000,
+                    jitter_us: 50,
+                }),
+            )
+            .unwrap();
+        }
+
+        #[test]
+        fn a_timer_that_states_no_jitter_has_no_release_model() {
+            let mut r = minimal_timer();
+            r.jitter_us = None;
+            assert_eq!(timer_release(&r, &tick_1ms()), Some(Err(JitterUnstated)));
+            assert_eq!(release_jitter_us(&r, &tick_1ms()), None);
+            // Nor does rta analyse it with a jitter of 0.
+            agrees_with_rta(&r, &tick_1ms(), None).unwrap();
+            // A missing fact, stating it gives a bound (#6711): unbounded,
+            // never refused.
+            let core = core_from_levels(
+                &plan(),
+                std::slice::from_ref(&r),
+                &|_| false,
+                Some(false),
+                tick_1ms(),
+            );
+            let t = core.tasks.iter().find(|t| t.name == "/a/tick").unwrap();
+            assert!(
+                matches!(&t.unbounded, Some(g) if g.dim == "release"
+                    && g.reason.contains("timer_jitter_ms")),
+                "{:?}",
+                t.unbounded
+            );
         }
 
         #[test]

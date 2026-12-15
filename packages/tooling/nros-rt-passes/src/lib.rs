@@ -744,7 +744,12 @@ pub fn lower(
         .map(|(fqn, _)| fqn.clone())
         .collect();
     // RFC-0154 D3: the merges and the chains' input routes (#6648).
-    let (merges, routes) = merges::lower(model, &schedule.m1, merges::ROUTES);
+    let overheads = facts
+        .timing
+        .as_ref()
+        .map(nros_orchestration_ir::timing_profile::TimingProfile::overheads)
+        .unwrap_or_default();
+    let (merges, routes) = merges::lower(model, &schedule.m1, &overheads, merges::ROUTES);
     let tir = Tir::new(schedule.m1.clone(), schedule.callback_records.clone())
         .with_hazards(hazards)
         .with_modes(modes, managed)
@@ -754,11 +759,6 @@ pub fn lower(
         schedule.callback_ranks.clone(),
         schedule.budget_requests.clone(),
     );
-    let overheads = facts
-        .timing
-        .as_ref()
-        .map(nros_orchestration_ir::timing_profile::TimingProfile::overheads)
-        .unwrap_or_default();
     let rir = Rir::new(
         schedule.realized.clone(),
         schedule.realization.clone(),
@@ -767,7 +767,7 @@ pub fn lower(
     .with_kernel(
         nros_orchestration_ir::rtos_realizer::sched_caps_for(rtos).reservation,
         facts.arrival_waits_a_pass,
-        overheads,
+        overheads.clone(),
         facts.rmw_locks.clone(),
     )
     .with_rmw_tasks(facts.rmw_tasks.clone())
@@ -786,6 +786,7 @@ pub fn lower(
         &schedule.callback_records,
         &schedule.m1.carries,
         facts.transport.as_ref(),
+        &overheads,
         facts
             .clocks
             .alongside

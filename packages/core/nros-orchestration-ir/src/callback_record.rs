@@ -298,6 +298,15 @@ pub struct CallbackRecord {
     pub inherited_from: Vec<String>,
 }
 
+impl CallbackRecord {
+    /// Whether the kernel's timer releases it, so the kernel rounds its
+    /// release to its tick: a timer path's periodic release. The release
+    /// models of [`crate::rta::release_jitter_us`] read it here.
+    pub fn tick_released(&self) -> bool {
+        self.release == ReleaseKind::Periodic
+    }
+}
+
 /// S1's output, M1: the callbacks, ordered by callback id, and the carries
 /// relation `(callback, "<node>/<path>")`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

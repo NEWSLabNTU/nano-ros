@@ -149,7 +149,8 @@ pub struct HopMessage {
     /// The publishing callback's period and release jitter; `None` when it
     /// has no period (an event-driven publisher whose rate nobody states).
     pub period_us: Option<u64>,
-    pub jitter_us: u64,
+    /// `None` when a timer publisher states no jitter: unknown, never 0.
+    pub jitter_us: Option<u64>,
     /// The publishing callback, whose response time widens the jitter of
     /// what it sends; `None` for a publisher outside this image.
     pub callback: Option<String>,
@@ -329,7 +330,15 @@ fn resolve(
         }
     };
     let (stated_period, release_jitter) = match h.message.callback.as_deref().map(settled) {
-        None | Some(SettledRelease::Stated) => (h.message.period_us, Some(h.message.jitter_us)),
+        None | Some(SettledRelease::Stated) => {
+            if h.message.jitter_us.is_none() {
+                missing.push(format!(
+                    "the release jitter of `{}` (`timer_jitter_ms`) is not stated",
+                    h.publisher
+                ));
+            }
+            (h.message.period_us, h.message.jitter_us)
+        }
         Some(SettledRelease::Release {
             period_us,
             jitter_us,
@@ -588,7 +597,8 @@ fn publishing_callbacks(
 /// (`alongside_unknown_or_some`, as [`crate::clock_offset`] reads it).
 ///
 /// `transport` is what the road states; `None`, a road that states nothing,
-/// leaves every hop a gap that says so.
+/// leaves every hop a gap that says so. `overheads` are the kernel's facts: a
+/// timer publisher's release jitter carries the tick they state.
 #[must_use]
 pub fn lower(
     model: &SystemModel,
@@ -596,6 +606,7 @@ pub fn lower(
     records: &[CallbackRecord],
     carries: &BTreeSet<(String, String)>,
     transport: Option<&TransportFacts>,
+    overheads: &crate::rta::Overheads,
     alongside_unknown_or_some: bool,
 ) -> Vec<GuardHop> {
     let unstated = |what: &str| {
@@ -670,7 +681,9 @@ pub fn lower(
                 HopMessage {
                     size: msg_size.clone(),
                     period_us: rec.and_then(|r| r.period_us),
-                    jitter_us: rec.and_then(|r| r.jitter_us).unwrap_or(0),
+                    // GitHub #6786: a timer's release jitter with the
+                    // kernel tick in it, as rta charges it.
+                    jitter_us: rec.map_or(Some(0), |r| crate::rta::release_jitter_us(r, overheads)),
                     callback: callback.map(str::to_string),
                     reliable,
                 }
@@ -703,7 +716,7 @@ pub fn lower(
                 message: HopMessage {
                     size: msg_size,
                     period_us: None,
-                    jitter_us: 0,
+                    jitter_us: Some(0),
                     callback: None,
                     reliable,
                 },

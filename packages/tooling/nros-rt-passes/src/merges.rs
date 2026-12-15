@@ -20,12 +20,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::fixed_point::timer_model;
 use nros_orchestration_ir::{
-    callback_record::{CallbackKind, M1},
+    callback_record::M1,
     evidence::Evidence,
     ros_launch_manifest_model::{
         BufferContract, PathContract, SubContract, SyncPolicy as Policy, SystemModel,
     },
+    rta::Overheads,
 };
 use nros_rt_ir::{
     Diag, Finding, Tir,
@@ -49,25 +51,32 @@ pub enum RouteSet {
 /// The routes this build enumerates.
 pub const ROUTES: RouteSet = RouteSet::EveryInputRoute;
 
-/// The merges and routes of `model`, over the timing records `m1`.
+/// The merges and routes of `model`, over the timing records `m1`, on a
+/// kernel with `overheads` (a timer's release is rounded to its tick).
 ///
 /// A merge is a node path with two or more triggering inputs, or with a
 /// sampled one, in path key order. Routes are in chain order, then in the
 /// order they are found from each chain's input topics.
 #[must_use]
-pub fn lower(model: &SystemModel, m1: &M1, routes: RouteSet) -> (Vec<CallbackMerge>, Vec<Route>) {
+pub fn lower(
+    model: &SystemModel,
+    m1: &M1,
+    overheads: &Overheads,
+    routes: RouteSet,
+) -> (Vec<CallbackMerge>, Vec<Route>) {
+    // GitHub #6786: a timer's release with the kernel tick in it, as rta
+    // charges it.
     let timers: Timers = m1
         .callbacks
         .iter()
-        .filter(|r| r.kind == CallbackKind::Timer)
-        .filter_map(|r| Some((r.callback.clone(), (r.period_us?, r.jitter_us.unwrap_or(0)))))
+        .filter_map(|r| Some((r.callback.clone(), timer_model(&r.callback, r, overheads)?)))
         .collect();
     lower_timed(model, &timers, routes)
 }
 
-/// The timer paths' periods and release jitters, µs, by path key: S1.R1's
-/// records.
-type Timers = BTreeMap<String, (u64, u64)>;
+/// The timer paths' releases by path key, from S1.R1's records: period and
+/// release jitter, the kernel tick in it when the tick is stated.
+type Timers = BTreeMap<String, EventModel>;
 
 /// [`lower`], over the timer paths `timers`.
 fn lower_timed(
@@ -119,13 +128,7 @@ fn lower_timed(
             callback: path_ref(key),
             rule,
             inputs,
-            timer: timers.get(key).map(|&(period, jitter)| {
-                EventModel::periodic(
-                    key.as_str(),
-                    Premised::new(period, Evidence::Declared),
-                    Premised::new(jitter, Evidence::Declared),
-                )
-            }),
+            timer: timers.get(key).cloned(),
             downstream_min_period_us: g.downstream_min_period(path),
         });
     }
@@ -528,11 +531,7 @@ impl<'a> Graph<'a> {
         }
         let path = &self.model.contracts.node_paths[key];
         let m = match self.timers.get(key) {
-            Some(&(period, jitter)) => EventModel::periodic(
-                key,
-                Premised::new(period, Evidence::Declared),
-                Premised::new(jitter, Evidence::Declared),
-            ),
+            Some(m) => m.clone(),
             _ if !path.input.is_empty() => {
                 let inputs: Vec<EventModel> = path
                     .input
@@ -690,7 +689,12 @@ mod tests {
                     ..Default::default()
                 },
             );
-            self.timers.insert(key.to_string(), (period_us, 0));
+            let model = EventModel::periodic(
+                key,
+                Premised::new(period_us, Evidence::Declared),
+                Premised::new(0, Evidence::Declared),
+            );
+            self.timers.insert(key.to_string(), model);
             self
         }
 
@@ -1159,5 +1163,67 @@ mod tests {
         };
         assert_eq!(release.period_us.map(|p| p.us), Some(1_000_000));
         assert_eq!(load.len(), 1, "the sampled arrival runs its own callback");
+    }
+
+    /// The timer `/src/on_a` (T = 1500 µs, jitter `jitter_us`) publishes
+    /// `/a`, which `/sink/on_a` reads, lowered from its record on a kernel
+    /// with `overheads`: the input's model of `/sink/on_a`.
+    fn timer_input(jitter_us: Option<u64>, overheads: &Overheads) -> EventModel {
+        use nros_orchestration_ir::callback_record::{
+            CallbackKind, CallbackRecord, ReleaseKind, ReleaseSource, Rule,
+        };
+        let b = B::default()
+            .timer("/src/on_a", 1_500, "/src/a")
+            .wire("/a", &["/src/a"], &["/sink/a"])
+            .input("/sink/on_a", &["/sink/a"], "/sink/out", None);
+        let m1 = M1 {
+            callbacks: vec![CallbackRecord {
+                suspension: None,
+                callback: "/src/on_a".into(),
+                node: "/src".into(),
+                kind: CallbackKind::Timer,
+                rule: Rule::S1R1,
+                release_rule: None,
+                release: ReleaseKind::Periodic,
+                source: ReleaseSource::TimerRate,
+                reason: None,
+                period_us: Some(1_500),
+                jitter_us,
+                deadline_us: Some(1_500),
+                deadline_stated: false,
+                miss: None,
+                exec_us: Some(100),
+                exec_evidence: None,
+                budget_us: None,
+                budget_period_us: None,
+                inherited_from: vec![],
+            }],
+            carries: Default::default(),
+        };
+        let (merges, _) = lower(&b.m, &m1, overheads, ROUTES);
+        merges[0].inputs[0].source.clone()
+    }
+
+    #[test]
+    fn a_timer_sources_model_carries_the_kernel_tick() {
+        let tick = timer_input(Some(0), &crate::fixed_point::stated_tick(1_000));
+        assert_eq!(tick.jitter_us.map(|j| j.us), Some(1_000));
+        assert_eq!(
+            tick.max_gap_us,
+            Fact::Known(Premised::new(2_500, Evidence::Declared))
+        );
+        let none = timer_input(Some(0), &Overheads::default());
+        assert_eq!(none.jitter_us.map(|j| j.us), Some(0), "no tick, no charge");
+    }
+
+    #[test]
+    fn a_timer_source_that_states_no_jitter_names_it_and_is_never_zero() {
+        let m = timer_input(None, &crate::fixed_point::stated_tick(1_000));
+        assert_eq!(m.jitter_us, None);
+        let Fact::Absent(a) = &m.max_gap_us else {
+            panic!("an unknown jitter has no longest gap: {m:?}");
+        };
+        assert_eq!(a.field, "timer_jitter_ms");
+        assert_eq!(a.endpoint.as_deref(), Some("/src/on_a"));
     }
 }
