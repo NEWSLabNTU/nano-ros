@@ -200,7 +200,9 @@ fn main() {
     // nothing here had to say it. A `#![no_std]` entry (`entry_kind =
     // "board-run"`) links no libstd, and the link failed on `__libc_start_main`,
     // `memcpy`, `socket`, … — the board's own C dependency, stated by the board.
-    println!("cargo:rustc-link-lib=c");
+    // GitHub #6830 -- with the unwinder the sysroot `liballoc` needs, which
+    // the same missing libstd used to name.
+    nros_board_common::hosted_runtime::link_no_std_host_runtime();
 
     // ---- Rerun triggers ----
     println!("cargo:rerun-if-changed=build.rs");

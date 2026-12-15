@@ -297,6 +297,7 @@ R_RISCV_PCREL_HI20
 _GLIBCXX_CHRONO
 _GLIBCXX_USE_CLOCK_MONOTONIC
 _Sp_counted_deleter
+_Unwind_Resume
 bad_function_call
 bad_weak_ptr
 include_next
