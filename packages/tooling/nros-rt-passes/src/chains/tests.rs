@@ -167,8 +167,20 @@ fn r_of(fp: &FixedPoint, callback: &str) -> u64 {
     }
 }
 
+/// `fp` with every premise of its verdicts stated: the level road leaves
+/// the backend, interrupts and pass facts unstated on every image (and these
+/// fixtures state no timing profile), so a test of the composition's
+/// arithmetic states them here, and the tests of the premises themselves
+/// leave one out.
+fn stated(mut fp: FixedPoint) -> FixedPoint {
+    for v in fp.verdicts.iter_mut().flat_map(|c| &mut c.verdicts) {
+        v.gaps.clear();
+    }
+    fp
+}
+
 fn composed(ir: &Ir) -> (FixedPoint, Vec<RouteVerdict>) {
-    let fp = iterate(ir).expect("both levels built");
+    let fp = stated(iterate(ir).expect("both levels built"));
     let routes = compose(ir, &fp);
     for r in &routes {
         r.check().expect("a verdict that follows from its segments");
@@ -478,7 +490,7 @@ fn a_step_outside_the_image_is_not_analysed_and_is_no_missing_fact() {
     ir.tir.routes[0].hops.push(hop("/z", InputKind::Triggering));
     let (_, routes) = composed(&ir);
     let r = &routes[0];
-    let Verdict::Unbounded { gaps } = &r.verdict else {
+    let Verdict::Unbounded { gaps, .. } = &r.verdict else {
         panic!("{r:?}")
     };
     assert!(
@@ -543,7 +555,7 @@ fn a_queue_too_shallow_for_its_burst_overwrites_and_a_deep_one_does_not() {
         ir
     };
     let (_, shallow) = composed(&fast(1));
-    let Verdict::Unbounded { gaps } = &shallow[0].verdict else {
+    let Verdict::Unbounded { gaps, .. } = &shallow[0].verdict else {
         panic!("{:?}", shallow[0].verdict)
     };
     assert!(
@@ -554,7 +566,7 @@ fn a_queue_too_shallow_for_its_burst_overwrites_and_a_deep_one_does_not() {
     // No fire: a queue deep enough for every message within the response.
     let (_, deep) = composed(&fast(64));
     assert!(
-        !matches!(&deep[0].verdict, Verdict::Unbounded { gaps }
+        !matches!(&deep[0].verdict, Verdict::Unbounded { gaps, .. }
             if gaps.iter().any(|(_, g)| matches!(g, Gap::Overwrite { .. }))),
         "{:?}",
         deep[0].verdict
@@ -564,7 +576,7 @@ fn a_queue_too_shallow_for_its_burst_overwrites_and_a_deep_one_does_not() {
 #[test]
 fn the_queue_analysis_verdict_wins_when_it_judged_the_queue() {
     let ir = chain(None);
-    let mut fp = iterate(&ir).expect("built");
+    let mut fp = stated(iterate(&ir).expect("built"));
     for v in fp.verdicts.iter_mut().flat_map(|c| &mut c.verdicts) {
         if v.callback == "/b/sub_x" {
             v.findings.push(RtaFinding {
@@ -574,7 +586,7 @@ fn the_queue_analysis_verdict_wins_when_it_judged_the_queue() {
         }
     }
     let routes = compose(&ir, &fp);
-    let Verdict::Unbounded { gaps } = &routes[0].verdict else {
+    let Verdict::Unbounded { gaps, .. } = &routes[0].verdict else {
         panic!("{:?}", routes[0].verdict)
     };
     assert!(
@@ -587,7 +599,7 @@ fn the_queue_analysis_verdict_wins_when_it_judged_the_queue() {
 #[test]
 fn an_unsettled_fixed_point_is_its_own_gap_not_a_missing_fact() {
     let ir = chain(None);
-    let mut fp = iterate(&ir).expect("built");
+    let mut fp = stated(iterate(&ir).expect("built"));
     let cap = Absent::of_merge(
         format!("arrivals that settle within {MAX_ROUNDS} rounds"),
         "the release jitter, which kept growing",
@@ -601,7 +613,7 @@ fn an_unsettled_fixed_point_is_its_own_gap_not_a_missing_fact() {
         }
     }
     let routes = compose(&ir, &fp);
-    let Verdict::Unbounded { gaps } = &routes[0].verdict else {
+    let Verdict::Unbounded { gaps, .. } = &routes[0].verdict else {
         panic!("{:?}", routes[0].verdict)
     };
     assert!(
@@ -641,7 +653,7 @@ fn a_step_with_no_stated_execution_time_names_it_as_a_missing_fact() {
         "{r:?}"
     );
     // Named as a fact, not as an opaque step gap.
-    let Verdict::Unbounded { gaps } = &r.verdict else {
+    let Verdict::Unbounded { gaps, .. } = &r.verdict else {
         panic!("{:?}", r.verdict)
     };
     assert!(
@@ -688,5 +700,89 @@ fn a_service_source_with_no_stated_gap_is_a_missing_fact_never_zero() {
         matches!(&first.value, Err(Gap::Fact(a)) if a.field == "min_rate"
             && a.endpoint.as_deref() == Some("/s/srv")),
         "{first:?}"
+    );
+}
+
+/// `chain`'s fixed point with every premise stated but, on `/b/sub_x`, the
+/// kernel tick when `tick_unstated`.
+fn with_tick(tick_unstated: bool) -> (Ir, FixedPoint) {
+    let ir = chain(None);
+    let mut fp = stated(iterate(&ir).expect("built"));
+    if tick_unstated {
+        for v in fp.verdicts.iter_mut().flat_map(|c| &mut c.verdicts) {
+            if v.callback == "/b/sub_x" {
+                v.gaps.push(nros_orchestration_ir::rta::Gap {
+                    dim: "tick",
+                    reason: "the board's timing profile states no kernel tick".into(),
+                });
+            }
+        }
+    }
+    (ir, fp)
+}
+
+#[test]
+fn a_met_response_on_an_unstated_tick_is_no_bound_and_names_the_tick() {
+    // Fire: `/b/sub_x` meets its deadline, but on an unstated tick.
+    let (ir, fp) = with_tick(true);
+    let routes = compose(&ir, &fp);
+    let r = &routes[0];
+    r.check().unwrap();
+    let Verdict::Unbounded { would_be, .. } = &r.verdict else {
+        panic!("{:?}", r.verdict)
+    };
+    assert!(
+        r.missing()
+            .iter()
+            .any(|a| a.field == "the `tick` fact" && a.endpoint.as_deref() == Some("/b/sub_x")),
+        "{:?}",
+        r.missing()
+    );
+    // The number is held back, not lost: it is what stating the tick shows.
+    let (_, stated_fp) = with_tick(false);
+    let want = 10_500 + r_of(&stated_fp, "/b/sub_x") + r_of(&stated_fp, "/c/sub_y");
+    assert_eq!(would_be.map(|b| b.us), Some(want));
+    let mut findings = Vec::new();
+    report(&routes, &mut findings);
+    assert!(
+        findings[0]
+            .message
+            .contains(&format!("would be bounded at {want} µs")),
+        "{}",
+        findings[0].message
+    );
+}
+
+#[test]
+fn a_met_response_with_its_tick_stated_is_bounded() {
+    // No fire: the same chain with the tick stated.
+    let (ir, fp) = with_tick(false);
+    let routes = compose(&ir, &fp);
+    assert!(
+        matches!(routes[0].verdict, Verdict::Bounded { .. }),
+        "{:?}",
+        routes[0].verdict
+    );
+}
+
+#[test]
+fn a_missing_fact_two_chains_share_names_both_once() {
+    let (mut ir, fp) = with_tick(true);
+    let mut second = ir.tir.routes[0].clone();
+    second.chain = "d".into();
+    ir.tir.routes.push(second);
+    let routes = compose(&ir, &fp);
+    let mut findings = Vec::new();
+    report(&routes, &mut findings);
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert!(
+        findings[0].message.contains("(it also blocks `d`)"),
+        "{}",
+        findings[0].message
+    );
+    assert!(
+        findings[1].message.contains("(it also blocks `c`)"),
+        "{}",
+        findings[1].message
     );
 }

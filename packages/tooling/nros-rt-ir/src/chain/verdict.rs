@@ -74,6 +74,12 @@ pub struct Term {
     /// `{"gap": …}`, never Rust's `Ok`/`Err`.
     #[serde(serialize_with = "wire_value")]
     pub value: Result<Premised, Gap>,
+    /// For a term with a gap, what it would add once the gap is closed: an
+    /// analysis's number held back because it rests on an unstated premise.
+    /// A term whose number is already held by another (a second premise of
+    /// one response time) holds 0. `None` when nothing is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held: Option<Premised>,
 }
 
 /// A term's value as its wire form names it.
@@ -94,7 +100,11 @@ impl Term {
     /// A known term.
     #[must_use]
     pub fn known(name: &'static str, p: Premised) -> Self {
-        Self { name, value: Ok(p) }
+        Self {
+            name,
+            value: Ok(p),
+            held: None,
+        }
     }
 
     /// A term with no bound.
@@ -103,6 +113,18 @@ impl Term {
         Self {
             name,
             value: Err(g),
+            held: None,
+        }
+    }
+
+    /// A term with no bound, whose number `held` is held back until `g` is
+    /// closed.
+    #[must_use]
+    pub fn held(name: &'static str, g: Gap, held: Premised) -> Self {
+        Self {
+            name,
+            value: Err(g),
+            held: Some(held),
         }
     }
 }
@@ -142,6 +164,11 @@ pub enum Verdict {
     Unbounded {
         /// Every term with no bound: its segment's index and the gap.
         gaps: Vec<(usize, Gap)>,
+        /// What the bound would be once every gap is stated, when each gap's
+        /// term holds a number: never a bound, only what stating the
+        /// missing facts would show.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        would_be: Option<Premised>,
     },
     /// The route holds a construct the analysis has no sound rule for.
     Unanalysable(Refusal),
@@ -244,7 +271,7 @@ impl RouteVerdict {
     #[must_use]
     pub fn missing(&self) -> Vec<&Absent> {
         let mut out: Vec<&Absent> = Vec::new();
-        if let Verdict::Unbounded { gaps } = &self.verdict {
+        if let Verdict::Unbounded { gaps, .. } = &self.verdict {
             for (_, g) in gaps {
                 if let Some(a) = g.missing_fact()
                     && !out.contains(&a)
@@ -277,7 +304,7 @@ impl RouteVerdict {
                 }
                 Ok(())
             }
-            Verdict::Unbounded { gaps: stated } => {
+            Verdict::Unbounded { gaps: stated, .. } => {
                 if stated.is_empty() {
                     return Err("it is unbounded, and names no gap".to_string());
                 }
@@ -323,13 +350,36 @@ fn sum_of(segments: &[Segment]) -> Option<Premised> {
     ))
 }
 
+/// The sum of every term's bound or held number; `None` when a term with a
+/// gap holds none.
+fn would_be(segments: &[Segment]) -> Option<Premised> {
+    let mut us: u64 = 0;
+    let mut evidence = Vec::new();
+    for t in segments.iter().flat_map(|s| &s.terms) {
+        let p = match &t.value {
+            Ok(p) => *p,
+            Err(_) => t.held?,
+        };
+        us = us.saturating_add(p.us);
+        evidence.push(p.evidence);
+    }
+    Some(Premised::new(
+        us,
+        nros_orchestration_ir::evidence::Evidence::weakest(evidence)
+            .unwrap_or(nros_orchestration_ir::evidence::Evidence::Declared),
+    ))
+}
+
 fn verdict_of(segments: &[Segment], refusal: Option<Refusal>) -> Verdict {
     if let Some(r) = refusal {
         return Verdict::Unanalysable(r);
     }
     let gaps = gaps_of(segments);
     if !gaps.is_empty() {
-        return Verdict::Unbounded { gaps };
+        return Verdict::Unbounded {
+            gaps,
+            would_be: would_be(segments),
+        };
     }
     match sum_of(segments) {
         Some(bound) => Verdict::Bounded { bound },
@@ -420,7 +470,7 @@ mod tests {
             }
         );
         assert_eq!(r.missing(), vec![&min_rate]);
-        let Verdict::Unbounded { gaps } = &r.verdict else {
+        let Verdict::Unbounded { gaps, .. } = &r.verdict else {
             panic!("{:?}", r.verdict)
         };
         assert_eq!(gaps.len(), 2);
@@ -505,7 +555,10 @@ mod tests {
             bound: us(4, Evidence::Measured),
         };
         assert!(r.check().unwrap_err().contains("not the sum"));
-        r.verdict = Verdict::Unbounded { gaps: vec![] };
+        r.verdict = Verdict::Unbounded {
+            gaps: vec![],
+            would_be: None,
+        };
         assert!(r.check().unwrap_err().contains("names no gap"));
     }
 }
