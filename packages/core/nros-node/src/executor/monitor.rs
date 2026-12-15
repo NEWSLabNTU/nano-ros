@@ -2377,11 +2377,19 @@ fn check_rung(
 }
 
 // GitHub #6713 -- the response-time analysis states the contract-monitor
-// check's suspension as none, on the strength of this module's code: atomic
-// loads and stores on the publisher and subscriber cells, and a push into a
-// fixed ring the entry glue drains later. This keeps that claim true.
+// check's suspension as none, on the strength of the code the check runs:
+// the spin's `run_contract_monitors` and `check_route_deadlines`, and this
+// module (the per-rule checks, and the violation ring they record into),
+// which are atomic loads and stores and a push into a fixed ring. This keeps
+// that claim true. Two things are outside it: the board's clock hook
+// (`clock_us_fn`), whose never waiting is the board's premise, not our code's;
+// and the application's reaction hook (`call_route_reaction`,
+// `call_hazard_reaction`), whose run is GitHub #6714.
 #[cfg(test)]
 mod check_never_waits {
+    extern crate std;
+    use std::format;
+
     /// Calls that would make the check wait mid-run: a lock, a condition
     /// variable, a sleep, a socket, a blocking read, a yield.
     const WAITS: &[&str] = &[
@@ -2399,22 +2407,87 @@ mod check_never_waits {
         "nros_platform_",
     ];
 
+    /// The reaction hook's calls: the application's code, charged elsewhere.
+    const EXEMPT: &[&str] = &["call_route_reaction(", "call_hazard_reaction("];
+
+    /// The first line of `code` that calls something in [`WAITS`], comments
+    /// and the [`EXEMPT`] calls aside.
+    fn first_wait(code: &str) -> Option<(usize, &'static str)> {
+        code.lines().enumerate().find_map(|(n, line)| {
+            let line = line.split("//").next().unwrap_or("");
+            if EXEMPT.iter().any(|e| line.contains(e)) {
+                return None;
+            }
+            WAITS
+                .iter()
+                .find(|w| line.contains(**w))
+                .map(|w| (n + 1, *w))
+        })
+    }
+
+    /// The body of `fn name(` in `src`, braces matched from its first `{`.
+    fn body<'a>(src: &'a str, name: &str) -> &'a str {
+        let at = src
+            .find(&format!("fn {name}("))
+            .unwrap_or_else(|| panic!("`fn {name}` moved: scan the code the check runs now"));
+        let open = at + src[at..].find('{').expect("a body");
+        let mut depth = 0usize;
+        for (i, c) in src[open..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &src[open..=open + i];
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("`fn {name}` has no closing brace")
+    }
+
     #[test]
     fn the_monitor_check_takes_no_lock_and_never_waits() {
-        let src = include_str!("monitor.rs");
-        let code = &src[..src.find("// GitHub #6713 -- the response-time").unwrap()];
-        for (n, line) in code.lines().enumerate() {
-            let line = line.split("//").next().unwrap_or("");
-            for w in WAITS {
-                assert!(
-                    !line.contains(w),
-                    "monitor.rs:{} calls `{w}`: the contract-monitor check would wait \
-                     mid-run, and the analysis states that it never does (`check_response` \
-                     in nros-orchestration-ir's rta)",
-                    n + 1
+        let monitor = include_str!("monitor.rs");
+        let monitor = &monitor[..monitor
+            .find("// GitHub #6713 -- the response-time")
+            .unwrap()];
+        let spin = include_str!("spin.rs");
+        let scanned = [
+            ("monitor.rs", monitor),
+            (
+                "spin.rs: run_contract_monitors",
+                body(spin, "run_contract_monitors"),
+            ),
+            (
+                "spin.rs: check_route_deadlines",
+                body(spin, "check_route_deadlines"),
+            ),
+        ];
+        for (what, code) in scanned {
+            if let Some((line, w)) = first_wait(code) {
+                panic!(
+                    "{what}, line {line} of the scanned code, calls `{w}`: the contract-monitor \
+                     check would wait mid-run, and the analysis states that it never does \
+                     (`check_response` in nros-orchestration-ir's rta)"
                 );
             }
         }
+    }
+
+    /// The scan finds a planted lock, and lets the reaction hook's call pass.
+    #[test]
+    fn the_scan_catches_a_planted_lock() {
+        let planted = "fn run_contract_monitors(&mut self) {\n    let g = self.m.lock();\n}\n";
+        assert_eq!(
+            first_wait(body(planted, "run_contract_monitors")),
+            Some((2, ".lock("))
+        );
+        assert_eq!(
+            first_wait("call_route_reaction(hook, t, r, &v, now); // sleep"),
+            None
+        );
     }
 }
 
