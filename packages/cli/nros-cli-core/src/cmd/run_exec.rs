@@ -244,8 +244,9 @@ pub struct ExecArgs {
     #[command(flatten)]
     pub sources: crate::cmd::build::BasePathsArgs,
     // RFC-0118 D9.
-    /// The ELF a fault line's addresses are looked up in (else the image's
-    /// own, when the verb selected one).
+    /// The ELF a fault line's addresses are looked up in, and compact log
+    /// lines are decoded with (else the image's own, when the verb selected
+    /// one).
     #[arg(long, value_name = "FILE")]
     pub elf: Option<PathBuf>,
 }

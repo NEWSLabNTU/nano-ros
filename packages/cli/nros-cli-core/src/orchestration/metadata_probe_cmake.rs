@@ -1737,7 +1737,7 @@ mod tests {
     /// nros-log would refuse it.
     #[test]
     fn the_probe_logs_in_text_whatever_the_image_states() {
-        let mut cmd = Command::new("cmake");
+        let mut cmd = crate::builder::handoff::build_tool_command("cmake");
         cmd.env("NROS_LOG_FORMAT", "compact");
         pin_probe_env(&mut cmd, Path::new("/nano-ros"));
         let format = cmd

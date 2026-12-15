@@ -160,6 +160,10 @@ config NROS_LOG_DYNAMIC_LOGGERS
 config NROS_LOG_EARLY_RECORDS
     int
 
+# LOG_FORMAT not stated: the module default (`knobs log.format`, `-DNROS_OVERRIDE_LOG_FORMAT`)
+config NROS_LOG_FORMAT
+    string
+
 # LOG_MAX_LEVEL not stated: the module default (`knobs log.max_level`, `-DNROS_OVERRIDE_LOG_MAX_LEVEL`)
 config NROS_LOG_MAX_LEVEL
     int

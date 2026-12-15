@@ -831,7 +831,7 @@ Options:
           They replace the workspace and its `package_paths`, and nothing else: the nano-ros packages and `NROS_PACKAGE_PATH` stay on the search path. As in colcon, the roots are peers searched recursively, their order does not matter, a path repeated or inside another counts once, and a package name found in two of them is an error. A path that does not exist is an error; one that holds no package is a warning.
 
       --elf <FILE>
-          The ELF a fault line's addresses are looked up in (else the image's own, when the verb selected one)
+          The ELF a fault line's addresses are looked up in, and compact log lines are decoded with (else the image's own, when the verb selected one)
 
   -h, --help
           Print help (see a summary with '-h')
@@ -989,9 +989,6 @@ Options:
       --send <LINE>
           Send LINE to the board once the console is open (repeatable)
 
-      --elf <PATH>
-          The image's ELF, to decode compact log lines with (else the plan's; a bare `--port` session has none)
-
       --dry-run
           Print the resolved plan and open nothing
 
@@ -1007,7 +1004,7 @@ Options:
           They replace the workspace and its `package_paths`, and nothing else: the nano-ros packages and `NROS_PACKAGE_PATH` stay on the search path. As in colcon, the roots are peers searched recursively, their order does not matter, a path repeated or inside another counts once, and a package name found in two of them is an error. A path that does not exist is an error; one that holds no package is a warning.
 
       --elf <FILE>
-          The ELF a fault line's addresses are looked up in: needed with `--port` alone, or for an image this workspace did not build (else the selected image's own)
+          The ELF a fault line's addresses are looked up in, and compact log lines are decoded with: needed with `--port` alone, or for an image this workspace did not build (else the selected image's own)
 
   -h, --help
           Print help (see a summary with '-h')
