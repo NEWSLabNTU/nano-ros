@@ -177,6 +177,37 @@ pub const LAYOUT_HEADER: &str = "nros_freertos_layout.h";
 /// The kernel-side TU of the layout check, beside [`LAYOUT_HEADER`].
 pub const LAYOUT_KERNEL_TU: &str = "nros_freertos_layout_kernel.c";
 
+/// The ONE name every cargo-built FreeRTOS kernel archive has
+/// (`lib<KERNEL_ARCHIVE>.a`), whichever board crate compiles it: the family
+/// crate for the MCU boards, `nros-board-freertos-posix` for the POSIX port.
+///
+/// It is one name so that a C library linked with the kernel but built by
+/// ANOTHER crate can state its link edge to it ([`link_kernel_after_users`])
+/// without knowing which board the image is for.
+// GitHub #6795.
+pub const KERNEL_ARCHIVE: &str = "nros_freertos_kernel";
+
+/// Declare that this crate's C code calls into the FreeRTOS kernel, so the
+/// kernel archive is linked AFTER this crate.
+///
+/// The board crate bundles the kernel into its rlib, and rustc lists a board
+/// rlib BEFORE the rlib of a crate it does not depend on (zpico-sys). A single-pass linker (GNU ld: the default for every Linux host but
+/// x86_64, where rustc uses rust-lld, which resolves archives in any order)
+/// then never pulls a kernel member that only this crate's objects need —
+/// `event_groups.o` for zenoh-pico's `xEventGroupSetBits` calls. This emits the
+/// kernel as a NON-bundled static lib of this crate, which rustc places after
+/// this crate's rlib on the final link; the search path is the board's own
+/// `rustc-link-search`, which cargo forwards to that link. A member already
+/// pulled from the board's copy defines its symbols, so the second copy
+/// supplies only what is still undefined, and nothing is defined twice.
+///
+/// An image that links this crate with no board kernel fails the link naming
+/// [`KERNEL_ARCHIVE`] — the kernel is a requirement, not an option (GL-0109).
+// GitHub #6795.
+pub fn link_kernel_after_users() {
+    println!("cargo:rustc-link-lib=static:-bundle={KERNEL_ARCHIVE}");
+}
+
 /// Compile the kernel's statement of its static object sizes INTO this build,
 /// which must be the one compiling the kernel.
 ///

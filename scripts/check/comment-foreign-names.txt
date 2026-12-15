@@ -106,6 +106,7 @@ vPortDisableInterrupts
 vPortStartFirstTask
 vTaskGetInfo
 xBlockSize
+xEventGroupSetBits
 xHeapStructSize
 xMinimumEverFreeBytesRemaining
 xPortSetInterruptMask
