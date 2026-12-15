@@ -162,6 +162,10 @@ pub struct TimingProfile {
 /// One interrupt source of the board: the work its handler does and how
 /// often it can fire. Charged above every level, as sporadic work released
 /// at most once per `min_interarrival_us`.
+///
+/// A row carries the profile's evidence: in a measured profile its numbers
+/// read as measured by the profile's run, so a row nobody measured belongs in
+/// a stated profile.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InterruptSource {

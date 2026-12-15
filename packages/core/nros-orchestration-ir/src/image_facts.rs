@@ -328,7 +328,9 @@ fn render_table<T: serde::Serialize>(out: &mut String, path: &str, value: &T) {
     out.push_str(&format!("\n[{path}]\n"));
     for line in body.lines() {
         // An array of tables (a profile's interrupt sources) before a plain
-        // sub-table, whose header it would otherwise match.
+        // sub-table, whose header it would otherwise match. This rewrites
+        // headers one level deep, the shapes a profile has today; a table or
+        // an array of tables nested inside a row would need its own rule.
         if let Some(sub) = line.strip_prefix("[[").and_then(|l| l.strip_suffix("]]")) {
             out.push_str(&format!("[[{path}.{sub}]]\n"));
             continue;
