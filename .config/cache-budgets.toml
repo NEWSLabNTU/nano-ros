@@ -26,3 +26,34 @@ prune_dead_roots = true
 [area.metadata-probe]
 budget_gib = 40
 prune_dead_roots = true
+
+# GitHub #6735: every root that grows over gates gets a budget. On 243's gate
+# host (m596, 2026-12-16) these were fixture-classes 84 G, the Zephyr builds
+# 77 G and the CLI target 45 G, with one `just ci gate` writing about 50 G.
+# The budgets are provisional until `--measure-run` puts a measured per-area
+# write beside them (then about 1.5x what one gate writes, as above).
+[area.fixture-classes]
+budget_gib = 60
+
+# One dir per Zephyr line holding its `build-*` dirs; the root is
+# `zephyr-workspace.sh build-root`'s parent (NROS_ZEPHYR_BUILD_ROOT or the
+# build root's `zephyr-workspace-builds`).
+[area.zephyr-workspace-builds]
+budget_gib = 60
+base = "zephyr"
+unit = "depth"
+depth = 2
+
+# The CLI's own target dir. Never the `nros` binary a gate runs.
+[area.cli-target]
+budget_gib = 25
+base = "repo"
+path = "packages/cli/target"
+unit = "cli-target"
+
+# The pre-gate free-space floor: one gate's measured peak write plus 25 %.
+# Unmeasured until a gate host runs
+#   just trim-caches --measure-run 'just ci gate'
+# and records it here as `free_gib` with `source = "<host>, <date>, <head>"`.
+# `trim-caches.py --floor` prints it, or exits 1 while it is unmeasured.
+[floor]

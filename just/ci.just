@@ -148,9 +148,10 @@ _gate-housekeeping:
     hk_rc=0
     # phase-543 W4: keep this worktree's multi-target build caches to their
     # budgets (`.config/cache-budgets.toml`), least recently used first, after
-    # every run: five runs in one worktree once grew them by 160 G. A run's own
-    # cache is never evicted (used in the last 12 h). `NROS_KEEP_CACHES=1`
-    # reports instead.
+    # every run: five runs in one worktree once grew them by 160 G. The budget
+    # wins over recency; only a cache a running build uses is spared, and a
+    # cache still over budget makes this report fail (GitHub #6735). Every
+    # eviction is logged. `NROS_KEEP_CACHES=1` reports instead.
     python3 scripts/build/trim-caches.py --apply || {
         echo "ci gate: cache trim FAILED (see above)" >&2
         hk_rc=1
