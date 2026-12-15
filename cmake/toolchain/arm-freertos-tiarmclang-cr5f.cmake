@@ -16,6 +16,17 @@
 # The image's linker command file is the board's (a `.cmd`, not a GNU script);
 # the board package passes it as `-Wl,<file>`.
 
+# CMake knows TI Arm Clang as `TIClang` (its `.out` images, its linker's
+# options) from 3.29. An older CMake takes it for upstream Clang, and the image
+# then links with GNU ld options tiarmlnk refuses (`--gc-sections`), or links
+# under a name nothing looks for. Refuse here, naming the cause.
+# GitHub #6748.
+if(CMAKE_VERSION VERSION_LESS 3.29)
+    message(FATAL_ERROR
+        "arm-freertos-tiarmclang-cr5f: CMake ${CMAKE_VERSION} does not know TI Arm "
+        "Clang (CMake names it TIClang from 3.29) and would build it as upstream "
+        "Clang. Use CMake 3.29 or newer for this board.")
+endif()
 set(CMAKE_SYSTEM_NAME       Generic)
 set(CMAKE_SYSTEM_PROCESSOR  cortex-r5f)
 
