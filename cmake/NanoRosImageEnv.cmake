@@ -127,14 +127,17 @@ endfunction()
 # bytes of its GNU build-id, so a compact image links with `--build-id`; a text
 # image does not, and its loadable bytes stay what they were before the compact
 # format existed. The cargo road's twin is `builder::cargo_config::render`.
-# INTERFACE, so it reaches the executable that links the Rust archive.
+# INTERFACE, so it reaches the executable that links the Rust archive. It goes
+# on the `-static` archive target as passed, NOT on Corrosion's wrapper
+# (`nros_corrosion_env_target`, which is for cargo's environment): an image may
+# link the archive directly, and the wrapper links the archive, so the archive
+# is the one target both kinds of consumer reach.
 function(nros_image_compact_log_link _target)
     nros_image_env_value(_fmt NROS_LOG_FORMAT)
     string(STRIP "${_fmt}" _fmt)
     if(NOT _fmt STREQUAL "compact")
         return()
     endif()
-    nros_corrosion_env_target("${_target}" _target)
     get_target_property(_done ${_target} NROS_COMPACT_LOG_LINKED)
     if(_done)
         return()
