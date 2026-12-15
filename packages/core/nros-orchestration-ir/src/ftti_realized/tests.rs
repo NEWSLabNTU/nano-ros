@@ -507,6 +507,7 @@ fn a_lowered_hop_is_l_and_a_gap_stays_a_gap() {
                 n_cores: 1,
                 clock_offsets: &[],
                 rmw: Default::default(),
+                executors: None,
                 hops,
             },
         )
