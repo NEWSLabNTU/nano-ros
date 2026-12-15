@@ -217,7 +217,7 @@ pub struct BackendTask {
 /// An interrupt source on the core (Ethernet or CAN receive, DMA
 /// completion, the timer tick): top-priority sporadic work, above every
 /// level.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct IrqSource {
     pub name: String,
     /// Its handler's worst-case execution time.
@@ -272,6 +272,10 @@ pub struct Overheads {
     /// the realized FTTI check only: it is not one of the charged terms, so no
     /// task's response pays it.
     pub monitor_check: Option<Term>,
+    /// The board's interrupt sources, from the same profile; `None` when it
+    /// states none (a gap). An empty list states that the board has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interrupts: Option<Vec<IrqSource>>,
 }
 
 impl Overheads {
@@ -307,6 +311,7 @@ impl Overheads {
             ipi: z(),
             crpd: z(),
             monitor_check: z(),
+            interrupts: None,
         }
     }
 
@@ -964,6 +969,7 @@ pub(crate) fn core_from_levels(
             }
         }
     }
+    let overheads_interrupts = overheads.interrupts.clone();
     Core {
         tasks,
         level_order: Vec::new(),
@@ -974,7 +980,10 @@ pub(crate) fn core_from_levels(
         pass_facts_unstated: true,
         slot_rmw_unstated: slot_rmw.is_none(),
         rmw_locks: None,
-        interrupts: None,
+        // Every source the board states, on every core: nothing yet says
+        // which core a handler runs on, and charging it everywhere is the
+        // safe direction.
+        interrupts: overheads_interrupts,
     }
 }
 
@@ -1479,8 +1488,8 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         None => {
             gaps.push(gap(
                 "interrupts",
-                "the board states no interrupt sources, so their interference is not in \
-                 the bound",
+                "the board's timing profile states no interrupt sources (`interrupts`), so \
+                 their interference is not in the bound",
             ));
             &[]
         }
@@ -3732,6 +3741,31 @@ mod tests {
             for t in &c.tasks {
                 assert_eq!(t.tick_released, t.name.ends_with("/tick"), "{}", t.name);
             }
+        }
+
+        #[test]
+        fn the_profiles_interrupt_sources_reach_every_core() {
+            let stated = |interrupts| Overheads {
+                interrupts,
+                ..Overheads::default()
+            };
+            let none = core_from_levels(&plan(), &m1(), &|_| false, None, stated(Some(vec![])));
+            assert!(
+                analyse(&none)
+                    .iter()
+                    .all(|v| v.gaps.iter().all(|g| g.dim != "interrupts")),
+                "a board stating none leaves no gap"
+            );
+            let eth = stated(Some(vec![super::irq("eth-rx", 1, Some(4))]));
+            let c = core_from_levels(&plan(), &m1(), &|_| false, None, eth);
+            assert_eq!(c.interrupts, Some(vec![super::irq("eth-rx", 1, Some(4))]));
+            let unstated = core_from_levels(&plan(), &m1(), &|_| false, None, stated(None));
+            assert!(
+                analyse(&unstated)[0]
+                    .gaps
+                    .iter()
+                    .any(|g| g.dim == "interrupts")
+            );
         }
 
         #[test]

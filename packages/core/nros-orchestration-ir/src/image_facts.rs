@@ -327,6 +327,12 @@ fn render_table<T: serde::Serialize>(out: &mut String, path: &str, value: &T) {
     let body = toml::to_string(value).unwrap_or_default();
     out.push_str(&format!("\n[{path}]\n"));
     for line in body.lines() {
+        // An array of tables (a profile's interrupt sources) before a plain
+        // sub-table, whose header it would otherwise match.
+        if let Some(sub) = line.strip_prefix("[[").and_then(|l| l.strip_suffix("]]")) {
+            out.push_str(&format!("[[{path}.{sub}]]\n"));
+            continue;
+        }
         match line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             Some(sub) => out.push_str(&format!("[{path}.{sub}]\n")),
             None => out.push_str(&format!("{line}\n")),
@@ -390,7 +396,11 @@ mod tests {
                         "board = \"b\"\nsource = \"measured\"\nrun = \"r1\"\n\
                          tick_us = 1000\ncontext_switch_us = 3\ncrpd_us = 0\n\
                          [conditions]\nrunner = \"hardware\"\ncommit = \"c0ffee\"\n\
-                         build = \"release\"\nload = \"the suite alone\"\nclock_hz = 25000000\n",
+                         build = \"release\"\nload = \"the suite alone\"\nclock_hz = 25000000\n\
+                         [[interrupts]]\nname = \"eth-rx\"\nhandler_us = 6\n\
+                         min_interarrival_us = 100\n\
+                         [[interrupts]]\nname = \"can rx\"\nhandler_us = 2\n\
+                         min_interarrival_us = 250\n",
                     )
                     .unwrap(),
                 ),
@@ -483,7 +493,11 @@ mod tests {
             None,
             ImageFacts {
                 arrival_waits_a_pass: Some(true),
-                timing: Some(toml::from_str("board = \"b\"\nsource = \"stated\"\n").unwrap()),
+                // A board that states it has no interrupt sources.
+                timing: Some(
+                    toml::from_str("board = \"b\"\nsource = \"stated\"\ninterrupts = []\n")
+                        .unwrap(),
+                ),
                 // On no network and alone: stated, and not the same as
                 // unknown.
                 clocks: crate::clock_offset::ClockFacts {

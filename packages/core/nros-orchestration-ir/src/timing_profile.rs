@@ -40,6 +40,20 @@
 //!
 //! A core without caches states `crpd_us = 0`.
 //!
+//! The board's interrupt sources are rows of the same profile. Each handler
+//! is charged above every level, once per `min_interarrival_us`, at
+//! `handler_us` plus `interrupt_us`; it is charged on every core of the image,
+//! because nothing yet says which core a handler runs on. A board with none
+//! states `interrupts = []`, and a profile without the key leaves interrupt
+//! interference out of the bound, reported as a gap:
+//!
+//! ```toml
+//! [[timing.profiles.an385-freertos-1khz.interrupts]]
+//! name = "eth-rx"
+//! handler_us = 6
+//! min_interarrival_us = 100
+//! ```
+//!
 //! A measured profile names its run and the conditions it was measured
 //! under, because a measured overhead holds only under them:
 //!
@@ -136,6 +150,28 @@ pub struct TimingProfile {
     /// task's response.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub monitor_check_us: Option<u64>,
+    /// The board's interrupt sources, one `[[timing.profiles.<name>.interrupts]]`
+    /// row each. `interrupts = []` states that the board has none; a profile
+    /// without the key leaves interrupt interference out of the bound (a gap).
+    /// Each source is charged on every core of the image, because nothing
+    /// yet says which core its handler runs on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupts: Option<Vec<InterruptSource>>,
+}
+
+/// One interrupt source of the board: the work its handler does and how
+/// often it can fire. Charged above every level, as sporadic work released
+/// at most once per `min_interarrival_us`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InterruptSource {
+    /// The source, as a verdict names it (`eth-rx`).
+    pub name: String,
+    /// The handler's worst-case execution time, in microseconds; its entry
+    /// and exit are the profile's `interrupt_us`.
+    pub handler_us: u64,
+    /// The least time between two of its interrupts, in microseconds.
+    pub min_interarrival_us: u64,
 }
 
 /// What ran the measurement.
@@ -190,6 +226,10 @@ pub enum TimingError {
     MeasuredOnEmulator,
     /// `tick_us = 0`: a tickless kernel states its timer's resolution.
     ZeroTick,
+    /// An interrupt source with `min_interarrival_us = 0`: no bound.
+    ZeroInterarrival(String),
+    /// Two interrupt sources of one name.
+    DuplicateInterrupt(String),
 }
 
 impl std::fmt::Display for TimingError {
@@ -217,6 +257,15 @@ impl std::fmt::Display for TimingError {
                 "`tick_us = 0` is not a tick period; a tickless kernel states its timer's \
                  resolution"
             ),
+            Self::ZeroInterarrival(name) => write!(
+                f,
+                "interrupt `{name}` states `min_interarrival_us = 0`, which bounds nothing; \
+                 state the least time between two of its interrupts"
+            ),
+            Self::DuplicateInterrupt(name) => write!(
+                f,
+                "interrupt `{name}` is stated twice; give each source one row"
+            ),
         }
     }
 }
@@ -241,6 +290,15 @@ impl TimingProfile {
         if self.tick_us == Some(0) {
             errors.push(TimingError::ZeroTick);
         }
+        let mut seen = std::collections::BTreeSet::new();
+        for i in self.interrupts.iter().flatten() {
+            if i.min_interarrival_us == 0 {
+                errors.push(TimingError::ZeroInterarrival(i.name.clone()));
+            }
+            if !seen.insert(i.name.as_str()) {
+                errors.push(TimingError::DuplicateInterrupt(i.name.clone()));
+            }
+        }
         errors
     }
 
@@ -258,6 +316,10 @@ impl TimingProfile {
             // run does not validate; nothing measured is claimed for it.
             _ => TermEvidence::Stated,
         };
+        let irq_evidence = match evidence {
+            TermEvidence::Measured { .. } => crate::evidence::Evidence::Measured,
+            TermEvidence::Stated => crate::evidence::Evidence::Declared,
+        };
         let term = |v: Option<u64>| {
             v.map(|us| Term {
                 us,
@@ -274,6 +336,20 @@ impl TimingProfile {
             ipi: term(self.ipi_us),
             crpd: term(self.crpd_us),
             monitor_check: term(self.monitor_check_us),
+            interrupts: self.interrupts.as_ref().map(|sources| {
+                sources
+                    .iter()
+                    .map(|i| crate::rta::IrqSource {
+                        name: i.name.clone(),
+                        c_us: i.handler_us,
+                        evidence: irq_evidence,
+                        arrival: Some(crate::rta::Arrival {
+                            period_us: i.min_interarrival_us,
+                            jitter_us: 0,
+                        }),
+                    })
+                    .collect()
+            }),
         }
     }
 }
@@ -428,5 +504,64 @@ mod tests {
     #[test]
     fn an_unknown_key_is_refused() {
         assert!(profile("board = \"b\"\nsource = \"stated\"\ntick_hz = 1000\n").is_err());
+    }
+
+    const BOARD: &str = "board = \"mps2-an385\"\nsource = \"stated\"\n";
+
+    #[test]
+    fn interrupt_sources_become_sporadic_work_and_none_is_a_fact() {
+        let p = profile(&format!(
+            "{BOARD}[[interrupts]]\nname = \"eth-rx\"\nhandler_us = 6\n\
+             min_interarrival_us = 100\n"
+        ))
+        .unwrap();
+        assert_eq!(p.validate(), []);
+        let irqs = p.overheads().interrupts.unwrap();
+        assert_eq!(
+            irqs,
+            [crate::rta::IrqSource {
+                name: "eth-rx".into(),
+                c_us: 6,
+                evidence: crate::evidence::Evidence::Declared,
+                arrival: Some(crate::rta::Arrival {
+                    period_us: 100,
+                    jitter_us: 0,
+                }),
+            }]
+        );
+        let none = profile(&format!("{BOARD}interrupts = []\n")).unwrap();
+        assert_eq!(none.overheads().interrupts, Some(vec![]));
+        assert_eq!(profile(BOARD).unwrap().overheads().interrupts, None);
+    }
+
+    #[test]
+    fn an_interrupt_row_refuses_what_it_does_not_read_and_what_bounds_nothing() {
+        // Room for a burst count later: today it is refused, not ignored.
+        let burst = profile(&format!(
+            "{BOARD}[[interrupts]]\nname = \"can\"\nhandler_us = 2\n\
+             min_interarrival_us = 50\nburst = 4\n"
+        ))
+        .unwrap_err();
+        assert!(burst.to_string().contains("burst"), "{burst}");
+        let no_rate = profile(&format!(
+            "{BOARD}[[interrupts]]\nname = \"can\"\nhandler_us = 2\n"
+        ))
+        .unwrap_err();
+        assert!(
+            no_rate.to_string().contains("min_interarrival_us"),
+            "{no_rate}"
+        );
+        let p = profile(&format!(
+            "{BOARD}[[interrupts]]\nname = \"can\"\nhandler_us = 2\nmin_interarrival_us = 0\n\
+             [[interrupts]]\nname = \"can\"\nhandler_us = 2\nmin_interarrival_us = 9\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            p.validate(),
+            [
+                TimingError::ZeroInterarrival("can".into()),
+                TimingError::DuplicateInterrupt("can".into())
+            ]
+        );
     }
 }
