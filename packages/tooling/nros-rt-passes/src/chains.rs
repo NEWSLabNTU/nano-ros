@@ -147,9 +147,13 @@ impl<'a> Facts<'a> {
     /// The response time of `path`: the longest of the callbacks that run
     /// it, or why it has none. A verdict with no bound because a fact is not
     /// stated names that fact: the runner's execution time or deadline from
-    /// its record, and each premise its analysis lists as unstated.
-    fn response(&self, path: &CallbackRef) -> Result<Premised, Vec<Gap>> {
+    /// its record, and each premise its analysis lists as unstated. A
+    /// verdict that meets its deadline on an unstated premise (a tick, the
+    /// backend's own work) is no bound either: its premises are the gaps,
+    /// and its number is held back (RFC-0154 D1, ruled on #6710).
+    fn response(&self, path: &CallbackRef) -> Result<Premised, Held> {
         let mut worst: Option<Premised> = None;
+        let mut premises: Vec<Gap> = Vec::new();
         let mut seen = false;
         for c in self.runners(path) {
             let Some(v) = self.verdicts.get(c.as_str()) else {
@@ -160,7 +164,7 @@ impl<'a> Facts<'a> {
                 Outcome::Meets { r_us } | Outcome::MeetsWeaklyHard { r_us, .. } => *r_us,
                 Outcome::Unanalysable { reason } => {
                     let facts = self.unstated(path, &c, v);
-                    return Err(if facts.is_empty() {
+                    return Err(Held::none(if facts.is_empty() {
                         // A refusal, or a missing fact rta names only in
                         // prose: #6711 splits the two.
                         vec![Gap::Step {
@@ -169,34 +173,46 @@ impl<'a> Facts<'a> {
                         }]
                     } else {
                         facts
-                    });
+                    }));
                 }
                 Outcome::Misses { why, .. } => {
-                    return Err(vec![Gap::Step {
+                    return Err(Held::none(vec![Gap::Step {
                         step: path.clone(),
                         why: why.clone(),
-                    }]);
+                    }]));
                 }
             };
+            // Every gap of a met verdict rests on an assumed value; until
+            // rta says which rest on a stated source (#6711), each is
+            // absent.
+            for g in gap_facts(path, &c, v) {
+                if !premises.contains(&g) {
+                    premises.push(g);
+                }
+            }
             let evidence = worst.map_or(v.evidence, |w| {
                 Evidence::weakest([w.evidence, v.evidence]).unwrap_or(Evidence::Declared)
             });
             worst = Some(Premised::new(worst.map_or(r, |w| w.us.max(r)), evidence));
         }
         match worst {
-            Some(p) => Ok(p),
+            Some(p) if premises.is_empty() => Ok(p),
+            Some(p) => Err(Held {
+                gaps: premises,
+                held: Some(p),
+            }),
             None if seen => unreachable!("a seen verdict gives a bound or a gap"),
-            None if self.runners(path).is_empty() => Err(vec![Gap::NotAnalysed {
+            None if self.runners(path).is_empty() => Err(Held::none(vec![Gap::NotAnalysed {
                 step: path.clone(),
                 what: "the transport hop into it: it runs outside this image".to_string(),
-            }]),
+            }])),
             // In the image, and on no level the analysis ran: the schedule
             // binds no callback group of its node.
-            None => Err(vec![Gap::Step {
+            None => Err(Held::none(vec![Gap::Step {
                 step: path.clone(),
                 why: "no level of this image's schedule places it, so it has no response time"
                     .to_string(),
-            }]),
+            }])),
         }
     }
 
@@ -219,17 +235,54 @@ impl<'a> Facts<'a> {
                 out.push(Gap::Fact(Absent::on(callback, "a deadline (D)", &bounds)));
             }
         }
-        for g in &v.gaps {
-            let fact = Gap::Fact(Absent::on(
-                callback,
-                &format!("the `{}` premise: {}", g.dim, g.reason),
-                &bounds,
-            ));
-            if !out.contains(&fact) {
-                out.push(fact);
+        for g in gap_facts(path, callback, v) {
+            if !out.contains(&g) {
+                out.push(g);
             }
         }
         out
+    }
+}
+
+/// Each premise `callback`'s verdict lists as unstated, as a missing fact on
+/// that callback: the fact by its kind, and the reason in what it bounds.
+fn gap_facts(path: &CallbackRef, callback: &str, v: &RtaVerdict) -> Vec<Gap> {
+    v.gaps
+        .iter()
+        .map(|g| {
+            Gap::Fact(Absent::on(
+                callback,
+                &format!("the `{}` fact", g.dim),
+                &format!("the response time of `{}` ({})", key(path), g.reason),
+            ))
+        })
+        .collect()
+}
+
+/// Why a response time is no bound, and the number its analysis gave when
+/// it gave one on unstated premises.
+struct Held {
+    gaps: Vec<Gap>,
+    held: Option<Premised>,
+}
+
+impl Held {
+    fn none(gaps: Vec<Gap>) -> Self {
+        Self { gaps, held: None }
+    }
+
+    /// One term per gap, named `name`: the first holds the number back, the
+    /// rest hold 0, so the would-be bound counts it once.
+    fn terms(self, name: &'static str) -> impl Iterator<Item = Term> {
+        let held = self.held;
+        self.gaps
+            .into_iter()
+            .enumerate()
+            .map(move |(i, g)| match held {
+                Some(p) if i == 0 => Term::held(name, g, p),
+                Some(p) => Term::held(name, g, Premised::new(0, p.evidence)),
+                None => Term::gap(name, g),
+            })
     }
 }
 
@@ -362,9 +415,7 @@ fn wait_terms(f: &Facts<'_>, step: &CallbackRef, kind: InputKind) -> Result<Vec<
                     match f.response(p) {
                         Ok(r) if spread.is_none_or(|s| r.us > s.us) => spread = Some(r),
                         Ok(_) => {}
-                        Err(gs) => {
-                            terms.extend(gs.into_iter().map(|g| Term::gap("sync-spread", g)))
-                        }
+                        Err(h) => terms.extend(h.terms("sync-spread")),
                     }
                 }
             }
@@ -552,7 +603,7 @@ fn compose_route(f: &Facts<'_>, route: &Route) -> RouteVerdict {
         }
         match f.response(step) {
             Ok(r) => terms.push(Term::known("response", r)),
-            Err(gs) => terms.extend(gs.into_iter().map(|g| Term::gap("response", g))),
+            Err(h) => terms.extend(h.terms("response")),
         }
         segments.push(Segment {
             step: step.clone(),
@@ -628,8 +679,17 @@ fn terms_spelled(r: &RouteVerdict) -> String {
 pub fn report(routes: &[RouteVerdict], findings: &mut Vec<nros_rt_ir::Finding>) {
     use nros_rt_ir::{Diag, Finding};
     let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    // Each missing fact and the chains it blocks, so a fact on a callback
+    // several chains share is named with all of them.
+    let mut blocks: BTreeMap<&Absent, Vec<&str>> = BTreeMap::new();
     for r in routes {
         *count.entry(r.chain.as_str()).or_default() += 1;
+        for a in r.missing() {
+            let chains = blocks.entry(a).or_default();
+            if !chains.contains(&r.chain.as_str()) {
+                chains.push(r.chain.as_str());
+            }
+        }
     }
     for r in routes {
         let of = format!(
@@ -639,10 +699,29 @@ pub fn report(routes: &[RouteVerdict], findings: &mut Vec<nros_rt_ir::Finding>) 
             spelled(r)
         );
         match &r.verdict {
-            Verdict::Unbounded { gaps } => {
+            Verdict::Unbounded { gaps, would_be } => {
                 let mut parts = vec![of];
+                if let Some(b) = would_be {
+                    parts.push(format!(
+                        "it would be bounded at {} µs once the missing facts are stated",
+                        b.us
+                    ));
+                }
                 for a in r.missing() {
-                    parts.push(format!("missing: {}", crate::fixed_point::describe(a)));
+                    let others: Vec<String> = blocks[a]
+                        .iter()
+                        .filter(|c| **c != r.chain)
+                        .map(|c| format!("`{c}`"))
+                        .collect();
+                    let also = if others.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" (it also blocks {})", others.join(", "))
+                    };
+                    parts.push(format!(
+                        "missing: {}{also}",
+                        crate::fixed_point::describe(a)
+                    ));
                 }
                 let mut seen = Vec::new();
                 for (_, g) in gaps {
