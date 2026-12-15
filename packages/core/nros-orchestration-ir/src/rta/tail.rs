@@ -1,7 +1,7 @@
 // GitHub #6820 -- the work a pass runs after its callbacks, under the
 // executor's lock: its blocking on more urgent levels (R1, with the handoff
-// addendum), each piece's cost under its own-name boundary (R2), and which
-// pieces exist (R4).
+// addendum), each piece's cost from the WCET profile's pieces table, kept out
+// of the path key space (R2, ruling option d), and which pieces exist (R4).
 //! The pass tail: the work a level's pass runs after its callbacks while it
 //! holds the executor's lock.
 //!
@@ -91,8 +91,8 @@ impl PassTail {
     }
 }
 
-/// The kind of a tail piece, which names its cost boundary
-/// (`<node_fqn>/<kind>`) and the levels it runs on.
+/// The kind of a tail piece, which names its entry in the WCET profile's
+/// pieces table (`[pieces."<node_fqn>".<kind>]`) and the levels it runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PieceKind {
@@ -109,20 +109,14 @@ pub enum PieceKind {
 impl PieceKind {
     pub const ALL: [PieceKind; 3] = [PieceKind::Tick, PieceKind::Parameters, PieceKind::Lifecycle];
 
-    /// The last segment of its cost boundary.
+    /// Its key under a node in the WCET profile's pieces table.
     #[must_use]
-    pub fn segment(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             PieceKind::Tick => "tick",
             PieceKind::Parameters => "parameters",
             PieceKind::Lifecycle => "lifecycle",
         }
-    }
-
-    /// Its cost boundary on `node`.
-    #[must_use]
-    pub fn boundary(self, node: &str) -> String {
-        format!("{node}/{}", self.segment())
     }
 
     /// The service servers the executor polls for it at the end of each
@@ -161,12 +155,9 @@ pub struct TailPiece {
     pub c_us: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub evidence: Option<Evidence>,
-    /// Its wait mid-run as its boundary states it; `None` when unstated.
+    /// Its wait mid-run as its entry states it; `None` when unstated.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suspension: Option<super::Suspension>,
-    /// Why its boundary cannot be read as its cost, when it cannot.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub unreadable: Option<String>,
 }
 
 impl TailPiece {
@@ -179,38 +170,27 @@ impl TailPiece {
             c_us: None,
             evidence: None,
             suspension: None,
-            unreadable: None,
         }
     }
 }
 
-/// Every node's tail pieces with the cost `wcet` states for each under its
-/// own-name boundary. No source yet observes a piece absent (a component
-/// without a `tick`, a node without parameter or lifecycle services), so
-/// every node has all three.
-///
-/// A boundary that is also a path of its node names two things, so it is
-/// not read as the piece's cost: the piece stays unstated and says why.
+/// Every node's tail pieces with the cost `wcet` states for each in its
+/// pieces table. No source yet observes a piece absent (a component without
+/// a `tick`, a node without parameter or lifecycle services), so every node
+/// has all three.
 #[must_use]
 pub fn tail_pieces(
     model: &ros_launch_manifest_model::SystemModel,
     wcet: Option<&crate::wcet::WcetProfile>,
 ) -> Vec<TailPiece> {
-    let paths = &model.contracts.node_paths;
     let mut out = Vec::new();
     for node in model.structure.nodes.keys() {
         for kind in PieceKind::ALL {
-            let key = kind.boundary(node);
             let mut p = TailPiece::unstated(node, kind);
-            if paths.contains_key(&key) {
-                p.unreadable = Some(format!(
-                    "the boundary `{key}` is also a path of `{node}`, so it does not state {}",
-                    kind.shown(node)
-                ));
-            } else if let Some(w) = wcet {
-                p.c_us = w.exec_ms(&key).map(crate::callback_record::us_up);
-                p.evidence = w.exec_evidence(&key);
-                p.suspension = w.suspension(&key);
+            if let Some(cost) = wcet.and_then(|w| w.piece(node, kind)) {
+                p.c_us = cost.exec_ms.map(crate::callback_record::us_up);
+                p.evidence = cost.evidence;
+                p.suspension = cost.suspension;
             }
             out.push(p);
         }
@@ -351,13 +331,6 @@ pub(super) fn pass_tail_blocking(core: &Core, me: &Task) -> Result<Option<TailCh
         let mut max = 0u64;
         for p in pieces {
             let shown = p.kind.shown(&p.node);
-            if let Some(why) = &p.unreadable {
-                missing.push(gap(
-                    "execution-time",
-                    &format!("no execution time (C) is stated for {shown}: {why}"),
-                ));
-                continue;
-            }
             let c = match (p.c_us, p.suspension) {
                 (_, Some(super::Suspension::Unbounded)) => {
                     return Err(TailStop::Refused(Refusal {
@@ -369,8 +342,10 @@ pub(super) fn pass_tail_blocking(core: &Core, me: &Task) -> Result<Option<TailCh
                     missing.push(gap(
                         "execution-time",
                         &format!(
-                            "no execution time (C) is stated for {shown}: no WCET boundary `{}`",
-                            p.kind.boundary(&p.node)
+                            "no execution time (C) is stated for {shown}: the WCET profile \
+                             states no bound under `[pieces.\"{}\".{}]`",
+                            p.node,
+                            p.kind.key()
                         ),
                     ));
                     continue;
@@ -393,7 +368,6 @@ pub(super) fn pass_tail_blocking(core: &Core, me: &Task) -> Result<Option<TailCh
             sum += c;
             max = max.max(c);
         }
-        // The servers this level polls when idle, each once per hold.
         // The servers this level polls when idle, each once per hold: the
         // parameter and lifecycle services of each node it serves them for,
         // counted as the executor's pools are sized.

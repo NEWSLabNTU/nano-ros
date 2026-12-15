@@ -172,6 +172,53 @@ pub struct WcetProfile {
     /// difference rather than by judgement.
     #[serde(default)]
     pub boundaries: BTreeMap<String, BoundaryWcet>,
+    /// The cost of each node's pass-tail pieces, keyed by the node's FQN:
+    /// `[pieces."/n".tick]`, `[pieces."/n".parameters]`,
+    /// `[pieces."/n".lifecycle]`, each entry shaped as a boundary's. A
+    /// separate table, because a boundary key is `<node_fqn>/<path_name>` and
+    /// a path may be named anything, `tick` included: a piece keyed into that
+    /// space could not be told from a path.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pieces: BTreeMap<String, NodePieces>,
+}
+
+/// One node's pass-tail pieces in a [`WcetProfile`], each stated as a
+/// boundary is. An entry left out is unstated, never zero.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodePieces {
+    /// The component's `tick`, once per pass of the level that runs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tick: Option<BoundaryWcet>,
+    /// One set-parameter request: the sum of its on-set callbacks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<BoundaryWcet>,
+    /// One lifecycle request with its transition callback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle: Option<BoundaryWcet>,
+}
+
+impl NodePieces {
+    /// The entry for `kind`, if stated.
+    #[must_use]
+    pub fn get(&self, kind: crate::rta::PieceKind) -> Option<&BoundaryWcet> {
+        use crate::rta::PieceKind;
+        match kind {
+            PieceKind::Tick => self.tick.as_ref(),
+            PieceKind::Parameters => self.parameters.as_ref(),
+            PieceKind::Lifecycle => self.lifecycle.as_ref(),
+        }
+    }
+}
+
+/// What a [`WcetProfile`] states for one entry: its bound in milliseconds,
+/// the evidence of that bound, and its wait mid-run. Each is `None` when the
+/// entry does not state it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StatedCost {
+    pub exec_ms: Option<f64>,
+    pub evidence: Option<Evidence>,
+    pub suspension: Option<crate::rta::Suspension>,
 }
 
 // RFC-0078 amendment 2026-10-07; populated by the phase-463 W7 profiler.
@@ -203,6 +250,8 @@ pub enum WcetError {
     /// Not `node/path`, so it can never join rlm's boundary list — a
     /// declaration that silently applies to nothing.
     MalformedBoundaryKey { boundary: String },
+    /// A `[pieces]` key that is not a node FQN, so it names no node.
+    MalformedPieceNode { node: String },
     /// A bound below what was already OBSERVED. The observation is a witness:
     /// the code demonstrably took that long at least once.
     BoundBelowObserved {
@@ -244,6 +293,11 @@ impl std::fmt::Display for WcetError {
                 f,
                 "{boundary}: not `node/path`, so it can never match a boundary rlm reports \
                  and would apply to nothing"
+            ),
+            Self::MalformedPieceNode { node } => write!(
+                f,
+                "pieces.\"{node}\": not a node name (`/` then the node's path), so it \
+                 states the cost of no node's pieces"
             ),
             Self::BoundBelowObserved {
                 boundary,
@@ -312,39 +366,19 @@ impl WcetProfile {
                     boundary: boundary.clone(),
                 });
             }
-            if b.max_observed_cycles < b.min_observed_cycles {
-                out.push(WcetError::MaxBelowMin {
-                    boundary: boundary.clone(),
-                    min: b.min_observed_cycles,
-                    max: b.max_observed_cycles,
-                });
+            validate_entry(boundary, b, &mut out);
+        }
+        for (node, pieces) in &self.pieces {
+            // GitHub #6820 -- a node FQN: `/` and at least one more
+            // character, never ending in `/`.
+            if !(node.starts_with('/') && node.len() > 1 && !node.ends_with('/')) {
+                out.push(WcetError::MalformedPieceNode { node: node.clone() });
             }
-            if b.iterations == 0 {
-                out.push(WcetError::NoIterations {
-                    boundary: boundary.clone(),
-                });
-            }
-            if b.bound_method.is_some() && b.bound_cycles.is_none() {
-                out.push(WcetError::MethodWithoutBound {
-                    boundary: boundary.clone(),
-                });
-            }
-            if let Some(BoundMethod::Probabilistic { exceedance, .. }) = &b.bound_method
-                && !(*exceedance > 0.0 && *exceedance < 1.0)
-            {
-                out.push(WcetError::ExceedanceOutOfRange {
-                    boundary: boundary.clone(),
-                    exceedance: *exceedance,
-                });
-            }
-            if let Some(bound) = b.bound_cycles
-                && bound < b.max_observed_cycles
-            {
-                out.push(WcetError::BoundBelowObserved {
-                    boundary: boundary.clone(),
-                    observed: b.max_observed_cycles,
-                    bound,
-                });
+            for kind in crate::rta::PieceKind::ALL {
+                if let Some(b) = pieces.get(kind) {
+                    let label = format!("pieces.\"{node}\".{}", kind.key());
+                    validate_entry(&label, b, &mut out);
+                }
             }
         }
         out
@@ -368,7 +402,11 @@ impl WcetProfile {
     /// and should not be silently overridden by a margin.
     #[must_use]
     pub fn bound_cycles(&self, boundary: &str) -> Option<u64> {
-        let b = self.boundaries.get(boundary)?;
+        self.entry_bound_cycles(self.boundaries.get(boundary)?)
+    }
+
+    /// [`Self::bound_cycles`] of one entry, a boundary or a piece.
+    fn entry_bound_cycles(&self, b: &BoundaryWcet) -> Option<u64> {
         if let Some(explicit) = b.bound_cycles {
             return Some(explicit);
         }
@@ -387,8 +425,13 @@ impl WcetProfile {
     /// says so.
     #[must_use]
     pub fn exec_ms(&self, boundary: &str) -> Option<f64> {
+        self.entry_exec_ms(self.boundaries.get(boundary)?)
+    }
+
+    /// [`Self::exec_ms`] of one entry, a boundary or a piece.
+    fn entry_exec_ms(&self, b: &BoundaryWcet) -> Option<f64> {
         let hz = self.clock_hz.filter(|hz| *hz > 0)?;
-        let cycles = self.bound_cycles(boundary)?;
+        let cycles = self.entry_bound_cycles(b)?;
         Some((cycles as f64) / (hz as f64) * 1000.0)
     }
 
@@ -408,13 +451,70 @@ impl WcetProfile {
     /// bound, so it has no level here.
     #[must_use]
     pub fn exec_evidence(&self, boundary: &str) -> Option<Evidence> {
-        self.exec_ms(boundary)?;
-        let b = self.boundaries.get(boundary)?;
+        self.entry_evidence(self.boundaries.get(boundary)?)
+    }
+
+    /// [`Self::exec_evidence`] of one entry, a boundary or a piece.
+    fn entry_evidence(&self, b: &BoundaryWcet) -> Option<Evidence> {
+        self.entry_exec_ms(b)?;
         Some(match (&b.bound_cycles, &b.bound_method) {
             (Some(_), Some(m)) => m.evidence(),
             (Some(_), None) => Evidence::Declared,
             (None, _) => Evidence::Measured,
         })
+    }
+
+    /// What the profile states for `node`'s pass-tail piece of `kind`, from
+    /// its `[pieces]` table; `None` when it has no entry. Read as a boundary
+    /// is: no bound without a stated bound or margin, and no time without a
+    /// clock rate.
+    #[must_use]
+    pub fn piece(&self, node: &str, kind: crate::rta::PieceKind) -> Option<StatedCost> {
+        let b = self.pieces.get(node)?.get(kind)?;
+        Some(StatedCost {
+            exec_ms: self.entry_exec_ms(b),
+            evidence: self.entry_evidence(b),
+            suspension: b.suspension,
+        })
+    }
+}
+
+/// The checks every entry of a profile gets, a boundary or a piece, under the
+/// name a reader finds it by.
+fn validate_entry(boundary: &str, b: &BoundaryWcet, out: &mut Vec<WcetError>) {
+    if b.max_observed_cycles < b.min_observed_cycles {
+        out.push(WcetError::MaxBelowMin {
+            boundary: boundary.to_string(),
+            min: b.min_observed_cycles,
+            max: b.max_observed_cycles,
+        });
+    }
+    if b.iterations == 0 {
+        out.push(WcetError::NoIterations {
+            boundary: boundary.to_string(),
+        });
+    }
+    if b.bound_method.is_some() && b.bound_cycles.is_none() {
+        out.push(WcetError::MethodWithoutBound {
+            boundary: boundary.to_string(),
+        });
+    }
+    if let Some(BoundMethod::Probabilistic { exceedance, .. }) = &b.bound_method
+        && !(*exceedance > 0.0 && *exceedance < 1.0)
+    {
+        out.push(WcetError::ExceedanceOutOfRange {
+            boundary: boundary.to_string(),
+            exceedance: *exceedance,
+        });
+    }
+    if let Some(bound) = b.bound_cycles
+        && bound < b.max_observed_cycles
+    {
+        out.push(WcetError::BoundBelowObserved {
+            boundary: boundary.to_string(),
+            observed: b.max_observed_cycles,
+            bound,
+        });
     }
 }
 
@@ -443,6 +543,7 @@ mod tests {
             source: "nros.wcet.measurements/1".into(),
             margin_percent: None,
             coverage: None,
+            pieces: Default::default(),
             boundaries: BTreeMap::from([(
                 "/perception_node/on_scan".to_string(),
                 observed(41_120, 68_940, 1000),
@@ -706,6 +807,100 @@ mod tests {
         let m: BoundMethod =
             serde_json::from_str(r#"{"kind":"static","tool":"ait"}"#).expect("parse");
         assert_eq!(m.evidence(), Evidence::Static);
+    }
+
+    // GitHub #6820 -- the pieces table, outside the path key space.
+    const WITH_PIECES: &str = r#"
+cpu = "cortex-m7"
+clock_hz = 1000000
+profile = "release"
+measured_at_commit = "c0ffee"
+counter_valid = true
+source = "nros.wcet.measurements/1"
+
+[boundaries."/n/tick"]
+min_observed_cycles = 1
+max_observed_cycles = 2
+iterations = 3
+bound_cycles = 900
+
+[pieces."/n".tick]
+min_observed_cycles = 10
+max_observed_cycles = 20
+iterations = 30
+bound_cycles = 40
+suspension = "none"
+
+[pieces."/n".lifecycle]
+min_observed_cycles = 10
+max_observed_cycles = 20
+iterations = 30
+"#;
+
+    #[test]
+    fn a_piece_is_read_from_its_own_table_not_from_a_boundary() {
+        use crate::rta::{PieceKind, Suspension};
+        let p: WcetProfile = toml::from_str(WITH_PIECES).expect("parse");
+        assert!(p.validate().is_empty(), "{:?}", p.validate());
+        let tick = p.piece("/n", PieceKind::Tick).expect("stated");
+        assert_eq!(tick.exec_ms, Some(0.04));
+        assert_eq!(tick.evidence, Some(Evidence::Declared));
+        assert_eq!(tick.suspension, Some(Suspension::None));
+        // An entry with only an observation is stated, and bounds nothing.
+        let lc = p.piece("/n", PieceKind::Lifecycle).expect("stated");
+        assert_eq!((lc.exec_ms, lc.evidence, lc.suspension), (None, None, None));
+        assert_eq!(p.piece("/n", PieceKind::Parameters), None);
+        assert_eq!(p.piece("/other", PieceKind::Tick), None);
+        // The boundary of a path named `tick` stays that path's.
+        assert_eq!(p.exec_ms("/n/tick"), Some(0.9));
+    }
+
+    #[test]
+    fn a_profile_with_pieces_round_trips() {
+        let p: WcetProfile = toml::from_str(WITH_PIECES).expect("parse");
+        let back: WcetProfile = toml::from_str(&toml::to_string(&p).unwrap()).unwrap();
+        assert_eq!(p, back);
+        let json: WcetProfile = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(p, json);
+    }
+
+    /// The table is an addition a reader without it skips: a profile that
+    /// states no pieces writes no `pieces` key, so it reads as it did, and the
+    /// profile itself takes unknown keys (an older reader ignores the table,
+    /// which leaves every piece unstated). A piece kind it does not know is
+    /// refused, never read as no piece.
+    #[test]
+    fn the_pieces_table_is_optional_and_its_kinds_are_closed() {
+        let p = profile(Some(1_000_000));
+        let text = toml::to_string(&p).unwrap();
+        assert!(!text.contains("pieces"), "{text}");
+        let back: WcetProfile = toml::from_str(&text).unwrap();
+        assert!(back.pieces.is_empty());
+        let typo = WITH_PIECES.replace("[pieces.\"/n\".tick]", "[pieces.\"/n\".tik]");
+        let err = toml::from_str::<WcetProfile>(&typo).unwrap_err();
+        assert!(err.to_string().contains("tik"), "{err}");
+    }
+
+    #[test]
+    fn a_piece_entry_is_validated_as_a_boundary_is() {
+        let mut p: WcetProfile = toml::from_str(WITH_PIECES).expect("parse");
+        let n = p.pieces.remove("/n").unwrap();
+        let mut bad = n.clone();
+        bad.tick.as_mut().unwrap().iterations = 0;
+        p.pieces.insert("/n".into(), bad);
+        p.pieces.insert("n".into(), n.clone());
+        p.pieces.insert("/".into(), n);
+        let errs = p.validate();
+        assert!(errs.iter().any(|e| matches!(
+            e,
+            WcetError::NoIterations { boundary } if boundary == "pieces.\"/n\".tick"
+        )));
+        for node in ["n", "/"] {
+            assert!(
+                errs.contains(&WcetError::MalformedPieceNode { node: node.into() }),
+                "{node}: {errs:?}"
+            );
+        }
     }
 
     #[test]

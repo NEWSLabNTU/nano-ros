@@ -385,6 +385,44 @@ What transfers from a host run to the RTOS image is STRUCTURE, not time:
 `scripts/check-profile-against-census.py` holds both, and its self-test
 plants each disagreement on every run.
 
+## Amendment 2026-12-16 — a `pieces` table for the pass tail (#6820)
+
+RFC-0150's S7.R1-tail charges the work a level's pass runs after its
+callbacks: each component's `tick`, one set-parameter request, one lifecycle
+request. Their execution times are user code and are declared here, but not
+under `[boundaries]`. A boundary key is `<node_fqn>/<path_name>`, and rlm
+accepts any path name, `tick` included, so `"/n/tick"` could be a path of
+`/n` or its tick and nothing in the key says which. A piece is therefore
+keyed structurally, by node and kind, in a table of its own:
+
+```toml
+[wcet.profiles.stm32f4-168mhz-release.pieces."/perception".tick]
+min_observed_cycles = 2_100
+max_observed_cycles = 3_400
+iterations          = 1000
+bound_cycles        = 4_000
+suspension          = "none"
+```
+
+* The kinds are `tick`, `parameters` (one request, the sum of its on-set
+  callbacks) and `lifecycle` (one request with its transition callback);
+  any other key under a node is refused at parse.
+* Each entry is shaped and validated as a boundary entry is: D1b and D2
+  hold unchanged, so an observation with no bound or margin converts to
+  nothing, and `bound_method` and `suspension` mean what they mean there.
+  The node key must be a node FQN.
+* An entry left out is unstated: the analysis names the missing
+  `execution-time` fact for that node and kind, never zero.
+
+The declaration carries no version of its own, and the table is optional:
+a profile with no pieces writes no `pieces` key, and `WcetProfile` does not
+refuse unknown keys, so a reader that predates the table ignores it, which
+leaves every piece unstated, the absent default. `source` still names the
+bench artifact (`nros.wcet.measurements/1`), which is unchanged: no
+measurement tool emits a piece yet (the host profiler times executor
+slots, and a tick or a service request is not one), so a `pieces` entry is
+written by hand from a measurement taken another way.
+
 ## Review (2026-11-13, phase-555 W2)
 
 **Verdict: keep.** Fixed: the rlm pin in the first paragraph now says it

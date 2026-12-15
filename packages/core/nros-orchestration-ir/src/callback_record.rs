@@ -1436,6 +1436,7 @@ mod tests {
             source: s("nros.wcet.measurements/1"),
             margin_percent: Some(0.0),
             coverage: None,
+            pieces: Default::default(),
             boundaries: [(
                 s("/n/react"),
                 BoundaryWcet {
