@@ -8,7 +8,7 @@
 //!
 //! - **Spec functions**: Model the per-kind steps of the executor these
 //!   proofs were written against (~~`process_subscriptions`~~,
-//!   `process_services`, ~~`process_timers`~~) and its full `spin_once`
+//!   ~~`process_services`~~, ~~`process_timers`~~) and its full `spin_once`
 //!   control flow. Today's `Executor::spin_once` dispatches the whole ready
 //!   set in one pass; the models were not re-derived from it.
 //!
@@ -76,7 +76,7 @@ pub open spec fn process_subscriptions_spec(has_data: Seq<bool>) -> (nat, Seq<bo
     )
 }
 
-/// Model of `process_services` — processes all services, one request each.
+/// Model of ~~`process_services`~~ — processes all services, one request each.
 ///
 /// For each service: if `has_request[i]` is true, the handler runs.
 /// Unlike subscriptions, services get one attempt per spin_once (not a while loop).
@@ -217,7 +217,7 @@ proof fn subscription_delivery_guarantee(
 /// **Proof 2: `service_delivery_guarantee`**
 ///
 /// If `has_request[k] == true` and the trigger fires, then
-/// `process_services` handles at least one service request
+/// ~~`process_services`~~ handles at least one service request
 /// (services_handled >= 1), and `has_request[k]` is cleared.
 ///
 /// Real-time relevance: Ready service requests are never silently ignored

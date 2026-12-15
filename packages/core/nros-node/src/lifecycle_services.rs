@@ -846,50 +846,39 @@ impl LifecycleServiceServers {
     /// `change_state` forwards to `stream_change_state`, which calls user
     /// callbacks through raw function pointers. See that function's safety
     /// note.
-    pub(crate) unsafe fn process(
+    pub(crate) unsafe fn process_one(
         &mut self,
+        which: LifecycleService,
         sm: &mut LifecyclePollingNodeCtx,
-    ) -> Result<usize, NodeError> {
-        let mut count = 0;
-
-        if self.change_state.handle_request_raw(|reader, writer| {
-            // SAFETY: forwarded via this function's unsafe contract.
-            unsafe { stream_change_state(sm, reader, writer) }
-        })? {
-            count += 1;
+    ) -> Result<bool, NodeError> {
+        match which {
+            LifecycleService::ChangeState => {
+                self.change_state.handle_request_raw(|reader, writer| {
+                    // SAFETY: forwarded via this function's unsafe contract.
+                    unsafe { stream_change_state(sm, reader, writer) }
+                })
+            }
+            LifecycleService::GetState => self
+                .get_state
+                .handle_request_raw(|reader, writer| stream_get_state(sm, reader, writer)),
+            LifecycleService::GetAvailableStates => {
+                self.get_available_states
+                    .handle_request_raw(|reader, writer| {
+                        stream_get_available_states(sm, reader, writer)
+                    })
+            }
+            LifecycleService::GetAvailableTransitions => self
+                .get_available_transitions
+                .handle_request_raw(|reader, writer| {
+                    stream_get_available_transitions(sm, reader, writer)
+                }),
+            LifecycleService::TransitionGraph => {
+                self.get_transition_graph
+                    .handle_request_raw(|reader, writer| {
+                        stream_get_transition_graph(sm, reader, writer)
+                    })
+            }
         }
-
-        if self
-            .get_state
-            .handle_request_raw(|reader, writer| stream_get_state(sm, reader, writer))?
-        {
-            count += 1;
-        }
-
-        if self
-            .get_available_states
-            .handle_request_raw(|reader, writer| stream_get_available_states(sm, reader, writer))?
-        {
-            count += 1;
-        }
-
-        if self
-            .get_available_transitions
-            .handle_request_raw(|reader, writer| {
-                stream_get_available_transitions(sm, reader, writer)
-            })?
-        {
-            count += 1;
-        }
-
-        if self
-            .get_transition_graph
-            .handle_request_raw(|reader, writer| stream_get_transition_graph(sm, reader, writer))?
-        {
-            count += 1;
-        }
-
-        Ok(count)
     }
 }
 
@@ -903,6 +892,17 @@ pub(crate) enum LifecycleService {
     GetAvailableTransitions,
     /// `~/get_transition_graph`.
     TransitionGraph,
+}
+
+impl LifecycleService {
+    /// Every service, in polling order.
+    pub(crate) const ALL: [Self; 5] = [
+        Self::ChangeState,
+        Self::GetState,
+        Self::GetAvailableStates,
+        Self::GetAvailableTransitions,
+        Self::TransitionGraph,
+    ];
 }
 
 /// [`LifecycleServiceServers`] under construction, in its own allocation.
@@ -1054,17 +1054,18 @@ fn try_alloc_uninit<T>(site: LifecycleAlloc) -> Option<Box<core::mem::MaybeUnini
 // TYPE-ERASED PROCESSING (for Executor integration)
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// Type-erased trait so the executor can call `process` without knowing the
-/// concrete server set.
+/// Type-erased trait so the executor can call `process_one` without knowing
+/// the concrete server set.
 ///
 /// # Safety
-/// `process_services` has the same contract as
-/// [`LifecycleServiceServers::process`].
+/// `process_service` has the same contract as
+/// [`LifecycleServiceServers::process_one`].
 pub(crate) trait LifecycleServiceProcessor {
-    unsafe fn process_services(
+    unsafe fn process_service(
         &mut self,
+        which: LifecycleService,
         sm: &mut LifecyclePollingNodeCtx,
-    ) -> Result<usize, NodeError>;
+    ) -> Result<bool, NodeError>;
 
     /// The five service names, in REP-2002 order, for the tests that assert
     /// what `ros2 lifecycle` will look up.
@@ -1084,12 +1085,13 @@ impl LifecycleServiceProcessor for LifecycleServiceServers {
         ]
     }
 
-    unsafe fn process_services(
+    unsafe fn process_service(
         &mut self,
+        which: LifecycleService,
         sm: &mut LifecyclePollingNodeCtx,
-    ) -> Result<usize, NodeError> {
+    ) -> Result<bool, NodeError> {
         // SAFETY: forwarded via this trait method's contract.
-        unsafe { self.process(sm) }
+        unsafe { self.process_one(which, sm) }
     }
 }
 
@@ -1162,19 +1164,23 @@ impl LifecycleRuntimeState {
     /// two sites were already a duplication that a third would have widened.
     ///
     /// # Safety
-    /// Same contract as [`LifecycleServiceServers::process`] — `change_state`
+    /// Same contract as [`LifecycleServiceServers::process_one`] — `change_state`
     /// dispatches a user-supplied C callback through a raw function pointer.
     ///
     /// `session` and `domain_id` are what `~/transition_event` was created on
     /// (the executor's primary session, `register_lifecycle_services`); the
     /// announcement is published on demand through them (issue 2956).
-    pub(crate) unsafe fn process(
+    pub(crate) unsafe fn process_one(
         &mut self,
+        which: LifecycleService,
         session: &crate::session::ConcreteSession,
         domain_id: u32,
-    ) -> Result<usize, NodeError> {
+    ) -> Result<bool, NodeError> {
         // SAFETY: forwarded via this function's own unsafe contract.
-        let handled = unsafe { self.services.process_services(&mut self.state_machine) };
+        let handled = unsafe {
+            self.services
+                .process_service(which, &mut self.state_machine)
+        };
         self.announce_transitions(session, domain_id);
         handled
     }
