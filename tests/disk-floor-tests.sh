@@ -62,4 +62,11 @@ out="$(cd "$scratch" && env NROS_DISK_RECLAIM=0 NROS_DISK_INCIDENTS_FILE="$(dirn
     "$here" "$scratch" 2>&1)"
 case "$out" in *"reclaiming"*) echo "  FAIL NROS_DISK_RECLAIM=0 still reclaimed"; fail=1;;
     *) echo "  ok   NROS_DISK_RECLAIM=0 skips the reclaim";; esac
+# GitHub #6736 -- unset, the floor reclaims nothing: the owner marker it would
+# trust can name a session that never made the tree.
+out="$(cd "$scratch" && env -u NROS_DISK_RECLAIM NROS_DISK_INCIDENTS_FILE="$(dirname "$ev")/scratch.jsonl" \
+    bash -c 'source "$0/scripts/build/disk-floor.sh"; nros_disk_floor t "$1" 999999 NROS_T_FLOOR' \
+    "$here" "$scratch" 2>&1)"
+case "$out" in *"reclaiming"*) echo "  FAIL an unset NROS_DISK_RECLAIM reclaimed"; fail=1;;
+    *) echo "  ok   unset, the floor reclaims nothing";; esac
 [ "$fail" -eq 0 ] && echo "disk-floor tests: OK" || { echo "disk-floor tests: FAILED" >&2; exit 1; }
