@@ -196,25 +196,48 @@ pub fn explain_workspace(args: &ExplainArgs) -> Result<Option<PathBuf>> {
 }
 
 /// Resolve every ladder knob for `args.platform` (phase-569 W2: shared by
-/// `config explain` and `nros knob list --platform`).
+/// `config explain` and `nros knob list --platform`), with this process's
+/// environment as the env rung.
 pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
+    let ws = explain_workspace(args)?;
+    let env_get = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    ladder_for(
+        &args.platform,
+        args.board_toml.as_deref(),
+        args.platforms_dir.as_deref(),
+        ws.as_deref(),
+        &env_get,
+    )
+}
+
+/// The platform/board ladder of `platform`, optionally over one board's
+/// `[knobs]` (`board_toml`), with `env_get` as the env rung: the
+/// per-platform half of [`crate::cmd::image_knobs::resolve_image_knobs`],
+/// which adds the image's own rungs on top; [`resolve_ladder`] is this with
+/// the process environment.
+pub fn ladder_for(
+    platform: &str,
+    board_toml: Option<&Path>,
+    platforms_dir: Option<&Path>,
+    ws: Option<&Path>,
+    env_get: &dyn Fn(&str) -> Option<String>,
+) -> Result<Ladder> {
     use nros_board_common::platform_config::{
         BoardKnobsFile, KnobSource, PlatformsTree, registry_env,
     };
 
-    let ws = explain_workspace(args)?;
     // phase-400 W1 — a search path. An explicit --platforms-dir still pins one
     // root, because that is what it is for; otherwise the path is
     // $NROS_PLATFORMS_DIR (if set), then the workspace's platform packages,
     // then packages/platform, then config/. Issue 2293: the workspace rung is
     // the one board facts hands a build, from the same function.
-    let search: Vec<PathBuf> = match &args.platforms_dir {
-        Some(d) => vec![d.clone()],
+    let search: Vec<PathBuf> = match platforms_dir {
+        Some(d) => vec![d.to_path_buf()],
         None => {
             let repo = find_repo_root()?;
             let env = std::env::var("NROS_PLATFORMS_DIR").ok();
             // Issue 3002: the workspace rung only when there is a workspace.
-            let entries = match &ws {
+            let entries = match ws {
                 Some(ws) => crate::cmd::board_facts::platforms_dir_entries(env.as_deref(), ws),
                 None => env
                     .iter()
@@ -241,16 +264,12 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
         )
     })?;
 
-    let board = match &args.board_toml {
+    let board = match board_toml {
         Some(p) => Some(BoardKnobsFile::load(p).map_err(|e| eyre!("{}: {e}", p.display()))?),
         None => None,
     };
 
-    let env_get = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
-
-    let caps = tree
-        .capabilities(&args.platform)
-        .map_err(|e| eyre!("{e}"))?;
+    let caps = tree.capabilities(platform).map_err(|e| eyre!("{e}"))?;
     let capabilities: Vec<String> = caps.iter().map(|(k, v)| format!("{k}={v}")).collect();
     let mut values: Vec<LadderValue> = Vec::new();
 
@@ -261,7 +280,7 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
     let mut warnings = Vec::new();
     // RFC-0071 D14 — the backends the workspace's provider scan announces;
     // outside a workspace, nano-ros's own.
-    let rmws = match &ws {
+    let rmws = match ws {
         Some(ws) => crate::orchestration::rmw_index::for_dir(ws)?,
         None => crate::orchestration::rmw_index::for_sdk_root_path(&find_repo_root()?)?,
     };
@@ -278,13 +297,13 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
         let mut tx = tree
             .resolve_tx(
                 rmw,
-                &args.platform,
+                platform,
                 board.as_ref().map(|b| b.knobs.tx_for(rmw)),
-                &env_get,
+                env_get,
             )
             .map_err(|e| eyre!("{e}"))?;
         warnings.extend(
-            tree.capability_check(&args.platform, &mut tx)
+            tree.capability_check(platform, &mut tx)
                 .map_err(|e| eyre!("{e}"))?,
         );
         let zenoh_keys = registry_env(rmw, "tx_batch").is_some();
@@ -328,9 +347,9 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
     ];
     let resolved = tree
         .resolve_executor(
-            &args.platform,
+            platform,
             board.as_ref().map(|b| &b.knobs.executor),
-            &env_get,
+            env_get,
             exec_defaults,
         )
         .map_err(|e| eyre!("{e}"))?;
@@ -363,9 +382,9 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
     ];
     let derived = tree
         .resolve_executor(
-            &args.platform,
+            platform,
             board.as_ref().map(|b| &b.knobs.executor),
-            &env_get,
+            env_get,
             derived_defaults,
         )
         .map_err(|e| eyre!("{e}"))?;
@@ -395,9 +414,9 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
     ];
     for (name, r) in tree
         .resolve_runtime(
-            &args.platform,
+            platform,
             board.as_ref().map(|b| &b.knobs.runtime),
-            &env_get,
+            env_get,
             runtime_defaults,
         )
         .map_err(|e| eyre!("{e}"))?
@@ -415,9 +434,9 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
     // authority on them. `max_level` is carried as an index and shown by name.
     for (name, r) in tree
         .resolve_log(
-            &args.platform,
+            platform,
             board.as_ref().map(|b| &b.knobs.log),
-            &env_get,
+            env_get,
             &[
                 ("dynamic_loggers", 16),
                 ("max_level", 0),
@@ -456,9 +475,9 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
     ];
     for (name, r) in tree
         .resolve_net(
-            &args.platform,
+            platform,
             board.as_ref().map(|b| &b.knobs.net),
-            &env_get,
+            env_get,
             net_defaults,
         )
         .map_err(|e| eyre!("{e}"))?
@@ -484,9 +503,9 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
     ];
     for (name, r) in tree
         .resolve_rmw(
-            &args.platform,
+            platform,
             board.as_ref().map(|b| &b.knobs.rmw),
-            &env_get,
+            env_get,
             rmw_defaults,
         )
         .map_err(|e| eyre!("{e}"))?
@@ -520,9 +539,9 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
     ];
     for (name, r) in tree
         .resolve_params(
-            &args.platform,
+            platform,
             board.as_ref().map(|b| &b.knobs.params),
-            &env_get,
+            env_get,
             param_defaults,
         )
         .map_err(|e| eyre!("{e}"))?
@@ -543,7 +562,7 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
     // lowers the unicast batch to 1500, and that is a link-set fact this
     // command cannot see. `rx_task_budget_frames` shows 0 when nothing states
     // it, which means "no budget", not "a budget of zero".
-    let hosted_wire = matches!(args.platform.as_str(), "posix" | "nuttx" | "threadx");
+    let hosted_wire = matches!(platform, "posix" | "nuttx" | "threadx");
     let (frag, batch_uni, batch_multi) = if hosted_wire {
         (65535, 65535, 8192)
     } else {
@@ -560,9 +579,9 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
     ];
     for (name, r) in tree
         .resolve_wire(
-            &args.platform,
+            platform,
             board.as_ref().map(|b| &b.knobs.zenoh),
-            &env_get,
+            env_get,
             wire_defaults,
         )
         .map_err(|e| eyre!("{e}"))?
@@ -592,9 +611,9 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
     ];
     for (name, r) in tree
         .resolve_zenoh_limits(
-            &args.platform,
+            platform,
             board.as_ref().map(|b| &b.knobs.zenoh),
-            &env_get,
+            env_get,
             limit_defaults,
         )
         .map_err(|e| eyre!("{e}"))?
@@ -611,9 +630,9 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
     // knob left the zenoh limits tenant: `nros-c` reads it too.
     for (name, r) in tree
         .resolve_service(
-            &args.platform,
+            platform,
             board.as_ref().map(|b| &b.knobs.service),
-            &env_get,
+            env_get,
             &[(
                 "timeout_ms",
                 nros_board_common::platform_config::BUILTIN_SERVICE_TIMEOUT_MS,
@@ -634,9 +653,9 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
     let xrce_defaults: &[(&str, usize)] = &[("custom_transport_mtu", 4096), ("stream_history", 16)];
     for (name, r) in tree
         .resolve_xrce(
-            &args.platform,
+            platform,
             board.as_ref().map(|b| &b.knobs.xrce),
-            &env_get,
+            env_get,
             xrce_defaults,
         )
         .map_err(|e| eyre!("{e}"))?
@@ -657,9 +676,9 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
         &[("heap_bytes", 2048 * 1024), ("app_stack_bytes", 128 * 1024)];
     for (name, r) in tree
         .resolve_memory(
-            &args.platform,
+            platform,
             board.as_ref().map(|b| &b.knobs.memory),
-            &env_get,
+            env_get,
             mem_defaults,
         )
         .map_err(|e| eyre!("{e}"))?
@@ -683,6 +702,12 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
 /// phase-400 W1 — the repo root itself, for building a platform SEARCH PATH.
 /// Returns the ROOT, not a platforms directory: the platform path now has more
 /// than one entry and the caller assembles it via `default_search_path`.
+/// The SDK root [`ladder_for`] and the image resolver read platforms and
+/// boards from.
+pub(crate) fn sdk_root() -> Result<PathBuf> {
+    find_repo_root()
+}
+
 fn find_repo_root() -> Result<PathBuf> {
     // The one SDK-root ladder (RFC-0103 D6): a checkout enclosing cwd, then
     // this binary's own SDK root — phase-517 W2, so the installed track reads

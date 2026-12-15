@@ -50,6 +50,7 @@ pub mod generate;
 pub mod graph;
 pub mod image_entity_facts;
 pub mod image_facts;
+pub mod image_knobs;
 pub mod image_verb;
 pub mod init;
 pub mod interface;
