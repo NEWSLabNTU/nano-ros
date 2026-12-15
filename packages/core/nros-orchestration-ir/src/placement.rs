@@ -311,24 +311,27 @@ pub(crate) fn place_by_analysis(
             .filter(|v| judged(&v.callback))
             .filter_map(|v| match &v.outcome {
                 crate::rta::Outcome::Misses { why, .. } => Some(format!("`{}`: {why}", v.callback)),
-                crate::rta::Outcome::Unanalysable { .. }
+                crate::rta::Outcome::Unbounded { .. }
                     if served_unstated.contains(v.callback.as_str()) =>
                 {
                     None
                 }
                 // GitHub #6456: a callback that holds, or is blocked by, an RMW
-                // lock across a socket write is unanalysable on every core
-                // alike, so it says nothing about this one. Refusing would
+                // lock across a socket write is refused on every core alike,
+                // so it says nothing about this one. Refusing the core would
                 // leave every image on such an RMW with no placement; its
-                // verdict stays unanalysable and its gap is carried below.
-                crate::rta::Outcome::Unanalysable { .. }
+                // verdict stays refused and its gap is carried below.
+                crate::rta::Outcome::Refused { .. }
                     if v.gaps.iter().any(|g| g.dim == "rmw-lock-io") =>
                 {
                     None
                 }
-                crate::rta::Outcome::Unanalysable { reason } => {
-                    Some(format!("`{}`: not bounded: {reason}", v.callback))
-                }
+                o @ (crate::rta::Outcome::Unbounded { .. }
+                | crate::rta::Outcome::Refused { .. }) => Some(format!(
+                    "`{}`: not bounded: {}",
+                    v.callback,
+                    o.no_bound().unwrap_or_default()
+                )),
                 // A tolerated miss pattern is a met requirement (S7.R8-wh).
                 crate::rta::Outcome::Meets { .. } | crate::rta::Outcome::MeetsWeaklyHard { .. } => {
                     None
@@ -343,7 +346,7 @@ pub(crate) fn place_by_analysis(
         for v in verdicts.iter().filter(|v| {
             judged(&v.callback)
                 && served_unstated.contains(v.callback.as_str())
-                && matches!(v.outcome, crate::rta::Outcome::Unanalysable { .. })
+                && matches!(v.outcome, crate::rta::Outcome::Unbounded { .. })
         }) {
             gaps.push(crate::rta::Gap {
                 dim: "served-release",
@@ -376,7 +379,7 @@ pub(crate) fn place_by_analysis(
         tried_gaps.extend(gaps.iter().cloned());
         if refusals.is_empty() {
             // GitHub #6456: a core whose judged callbacks were all skipped as
-            // unanalysable was accepted without the analysis choosing it.
+            // giving no bound was accepted without the analysis choosing it.
             let bounded = verdicts.iter().any(|v| {
                 judged(&v.callback)
                     && matches!(
@@ -450,7 +453,7 @@ pub(crate) fn place_by_analysis(
     {
         out.degradations.push(report(format!(
             "core {core} accepted without a bounded verdict: every judged callback on it is \
-             unanalysable for a reason placement does not refuse (an RMW lock held across a \
+             without a bound for a reason placement does not refuse (an RMW lock held across a \
              socket write, or a served release with no rate of its own), so the response-time \
              analysis did not choose this placement"
         )));

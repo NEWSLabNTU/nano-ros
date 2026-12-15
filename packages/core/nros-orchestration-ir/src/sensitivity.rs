@@ -85,7 +85,7 @@ fn holds(o: &Outcome) -> Option<Holds> {
     match o {
         Outcome::Meets { .. } => Some(Holds::Hard),
         Outcome::MeetsWeaklyHard { .. } => Some(Holds::WeaklyHard),
-        Outcome::Misses { .. } | Outcome::Unanalysable { .. } => None,
+        Outcome::Misses { .. } | Outcome::Unbounded { .. } | Outcome::Refused { .. } => None,
     }
 }
 
@@ -172,7 +172,7 @@ mod tests {
             }),
             d_us: Some(d),
             service: Service::Direct,
-            unanalysable: None,
+            unbounded: None,
             np_with: vec![],
             extra_pass: false,
             tick_released: false,

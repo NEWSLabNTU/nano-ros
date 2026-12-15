@@ -648,9 +648,10 @@ fn a_step_with_no_stated_execution_time_names_it_as_a_missing_fact() {
     let (_, routes) = composed(&ir);
     let r = &routes[0];
     assert!(
-        r.missing().iter().any(
-            |a| a.field == "an execution time (C)" && a.endpoint.as_deref() == Some("/c/sub_y")
-        ),
+        r.missing()
+            .iter()
+            .any(|a| a.field == "the `execution-time` fact"
+                && a.endpoint.as_deref() == Some("/c/sub_y")),
         "{r:?}"
     );
     // Named as a fact, not as an opaque step gap.
@@ -786,4 +787,34 @@ fn a_missing_fact_two_chains_share_names_both_once() {
         "{}",
         findings[1].message
     );
+}
+
+// RFC-0154 D1, GitHub #6711: a step whose response the analysis refuses
+// makes the route unanalysable with that construct and rule, never unbounded
+// on a fact that cannot help.
+#[test]
+fn a_refused_step_refuses_the_route_with_its_construct() {
+    let ir = chain(None);
+    let mut fp = stated(iterate(&ir).expect("both levels built"));
+    for v in fp
+        .verdicts
+        .iter_mut()
+        .flat_map(|c| &mut c.verdicts)
+        .filter(|v| v.callback == "/c/sub_y")
+    {
+        v.outcome = Outcome::Refused {
+            construct: "a level ordered by earliest deadline".into(),
+            rule: "the level analysis covers fixed-priority levels only",
+        };
+    }
+    let routes = compose(&ir, &fp);
+    routes[0]
+        .check()
+        .expect("a verdict that follows from its segments");
+    let Verdict::Unanalysable(Refusal { construct, rule }) = &routes[0].verdict else {
+        panic!("{:?}", routes[0].verdict)
+    };
+    assert_eq!(construct, "a level ordered by earliest deadline");
+    assert_eq!(rule, "the level analysis covers fixed-priority levels only");
+    assert!(routes[0].missing().is_empty(), "{:?}", routes[0]);
 }
