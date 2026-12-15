@@ -72,6 +72,20 @@ pub enum Sub {
         verbose: bool,
     },
 
+    /// Write every interface package the search list resolves, with its
+    /// directory, as a CMake script.
+    ///
+    /// The list is the one this process runs with:
+    /// `NROS_INTERFACE_SEARCH_PATH`, `AMENT_PREFIX_PATH`, then the bundled
+    /// packages. The CMake and Zephyr generators read packages from it and
+    /// look for none themselves.
+    // RFC-0152 D2.
+    InterfacePackages {
+        /// Path to the output .cmake file, rewritten only when it changes.
+        #[arg(long)]
+        output_cmake: PathBuf,
+    },
+
     /// Emit per-example Cyclone-DDS topic descriptors.
     ///
     /// Synthesises Cyclone-shaped IDL from one or more `.msg` sources,
@@ -381,6 +395,9 @@ pub fn run(args: Args) -> Result<()> {
                 verbose,
             })
             .map_err(|e| eyre!("{e:#}"))
+        }
+        Some(Sub::InterfacePackages { output_cmake }) => {
+            cargo_nano_ros::write_interface_packages(&output_cmake)
         }
         Some(Sub::CycloneddsDescriptors(sub_args)) => {
             super::codegen_cyclonedds_descriptors::run(sub_args)

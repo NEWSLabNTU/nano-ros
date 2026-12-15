@@ -337,6 +337,12 @@ pub enum Sub {
     #[command(name = "providers", hide = true)]
     Providers(ProvidersArgs),
 
+    /// Print where interface packages are looked for, in order, and why each
+    /// place is on the list. The first place that has a package decides.
+    // RFC-0152 D2.
+    #[command(name = "interface-paths")]
+    InterfacePaths(InterfacePathsArgs),
+
     /// Print the workspace's packages in dependency order, one per line.
     ///
     /// A build configures each after everything it depends on. Derived from
@@ -517,6 +523,81 @@ pub enum Shell {
     Posix,
     /// Fish-shell `set -gx VAR …`.
     Fish,
+}
+
+#[derive(Debug, ClapArgs)]
+pub struct InterfacePathsArgs {
+    /// The workspace, or a package configured on its own. Defaults to the
+    /// current directory.
+    pub workspace: Option<PathBuf>,
+
+    /// Also print every package the list resolves, with its directory.
+    #[arg(long)]
+    pub packages: bool,
+
+    /// Emit JSON rather than text.
+    #[arg(long)]
+    pub json: bool,
+
+    /// `--base-paths`, as `nros build` takes it.
+    #[command(flatten)]
+    pub sources: crate::cmd::build::BasePathsArgs,
+}
+
+/// The whole list for `workspace`: its own roots, what the user exported, the
+/// ament prefixes and the bundled packages.
+pub(crate) fn interface_paths_for(
+    workspace: &Path,
+    base_paths: &[PathBuf],
+) -> Vec<cargo_nano_ros::interface_paths::InterfacePath> {
+    let roots = workspace_interface_paths(workspace, base_paths).unwrap_or_default();
+    let exported = crate::cmd::configure::user_interface_search_path()
+        .map(|v| v.to_string_lossy().into_owned());
+    // search-path-edge: the ament half of the list, read where it is composed.
+    let ament = std::env::var("AMENT_PREFIX_PATH").ok();
+    cargo_nano_ros::interface_paths::interface_paths(roots, exported.as_deref(), ament.as_deref())
+}
+
+fn run_interface_paths(args: InterfacePathsArgs) -> Result<()> {
+    let ws = match args.workspace {
+        Some(w) => w,
+        None => std::env::current_dir().wrap_err("resolving the current directory")?,
+    };
+    let paths = interface_paths_for(&ws, &args.sources.base_paths);
+    let packages = args
+        .packages
+        .then(|| cargo_nano_ros::interface_paths::packages(&paths));
+    if args.json {
+        let mut doc = serde_json::json!({ "paths": paths });
+        if let Some(found) = &packages {
+            let rows: Vec<_> = found
+                .iter()
+                .map(|(name, at)| {
+                    serde_json::json!({ "name": name, "dir": at.dir, "origin": at.origin })
+                })
+                .collect();
+            doc["packages"] = rows.into();
+        }
+        println!("{}", serde_json::to_string_pretty(&doc)?);
+        return Ok(());
+    }
+    for (i, p) in paths.iter().enumerate() {
+        let missing = if p.dir.is_dir() {
+            ""
+        } else {
+            "; not a directory"
+        };
+        println!(
+            "{}. {}  ({}{missing})",
+            i + 1,
+            p.dir.display(),
+            p.origin.reason()
+        );
+    }
+    for (name, at) in packages.iter().flatten() {
+        println!("{name}  {}", at.dir.display());
+    }
+    Ok(())
 }
 
 #[derive(Debug, ClapArgs)]
@@ -975,6 +1056,7 @@ pub fn run(args: Args) -> Result<()> {
         Sub::WestLeafSizing(a) => crate::cmd::west_leaf_sizing::run(a),
         Sub::MessageBoundKnobs(a) => crate::cmd::message_bound_knobs::run(a),
         Sub::Providers(a) => run_providers(a),
+        Sub::InterfacePaths(a) => run_interface_paths(a),
         Sub::Order(a) => run_order(a),
         Sub::RmwDispatch(a) => run_rmw_dispatch(a),
     }
@@ -2357,49 +2439,59 @@ pub(crate) fn interface_search_root(cwd: &Path) -> Result<PathBuf> {
 /// When there is no interface root at all: [`interface_search_root`]'s
 /// error, as before.
 pub(crate) fn interface_search_roots(ws: &Path, base_paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
-    let first = interface_search_root(ws);
-    let out = interface_search_roots_after(ws, base_paths, first.as_ref().ok().cloned())?;
-    match first {
-        Err(e) if out.is_empty() => Err(e),
-        _ => Ok(out),
-    }
+    Ok(workspace_interface_paths(ws, base_paths)?
+        .into_iter()
+        .map(|p| p.dir)
+        .collect())
 }
 
-/// [`interface_search_roots`] after entry 1, which is `first` when there is
-/// one.
-fn interface_search_roots_after(
+/// [`interface_search_roots`], each entry with the reason it is listed.
+///
+/// # Errors
+///
+/// As [`interface_search_roots`].
+fn workspace_interface_paths(
     ws: &Path,
     base_paths: &[PathBuf],
-    first: Option<PathBuf>,
-) -> Result<Vec<PathBuf>> {
-    let mut out: Vec<PathBuf> = first.into_iter().collect();
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+) -> Result<Vec<cargo_nano_ros::interface_paths::InterfacePath>> {
+    use cargo_nano_ros::interface_paths::{InterfacePath, Origin};
+    let first = interface_search_root(ws);
+    let mut out: Vec<InterfacePath> = Vec::new();
+    let mut add = |dir: &Path, origin: Origin| {
+        let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        if !out.iter().any(|p| p.dir == dir) {
+            out.push(InterfacePath { dir, origin });
+        }
+    };
+    if let Ok(first) = &first {
+        add(first, Origin::Workspace);
+    }
     // `package_roots` reads the workspace root as `home`; its `src` is
     // entry 1's own directory in a colcon layout.
     // source-root: interface-search-path
     let home = ws.join("src");
-    let Ok(sources) = package_roots(ws, base_paths, &home) else {
-        return Ok(out);
-    };
-    for r in sources
-        .roots
-        .iter()
-        .filter(|r| r.exists && r.origin.is_source())
-    {
-        let c = canon(&r.path);
-        if !out.contains(&c) {
-            out.push(c);
+    if let Ok(sources) = package_roots(ws, base_paths, &home) {
+        for r in &sources.roots {
+            let origin = match r.origin {
+                _ if !r.exists => continue,
+                provider_scan::RootOrigin::Workspace => Origin::Workspace,
+                provider_scan::RootOrigin::PackagePaths => Origin::PackagePaths,
+                provider_scan::RootOrigin::BasePaths => Origin::BasePaths,
+                // The nano-ros tree and NROS_PACKAGE_PATH hold providers.
+                _ => continue,
+            };
+            add(&r.path, origin);
         }
-    }
-    if ws.join("package.xml").is_file() && !has_pkg_subdir(&home) {
-        for sibling in sibling_interface_packages(ws) {
-            let c = canon(&sibling);
-            if !out.contains(&c) {
-                out.push(c);
+        if ws.join("package.xml").is_file() && !has_pkg_subdir(&home) {
+            for sibling in sibling_interface_packages(ws) {
+                add(&sibling, Origin::Beside);
             }
         }
     }
-    Ok(out)
+    match first {
+        Err(e) if out.is_empty() => Err(e),
+        _ => Ok(out),
+    }
 }
 
 /// The interface packages in the same directory as the standalone package at
