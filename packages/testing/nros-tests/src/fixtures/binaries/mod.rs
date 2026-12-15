@@ -7096,6 +7096,25 @@ pub fn build_logging_smoke_freertos_mps2_compact() -> TestResult<&'static Path> 
         .map(|p| p.as_path())
 }
 
+/// The C logging image in the compact format
+/// (`logging-smoke-freertos-c-mps2`, row `freertos-c-logging-smoke-mps2-compact`):
+/// a C component's records, linked through CMake.
+pub fn build_logging_smoke_freertos_c_mps2() -> TestResult<&'static Path> {
+    static BINARY: OnceCell<PathBuf> = OnceCell::new();
+    BINARY
+        .get_or_try_init(|| {
+            const DIR: &str = "packages/testing/nros-tests/bins/logging-smoke-freertos-c-mps2";
+            migrated_leaf_binary_named(
+                DIR,
+                Rmw::Zenoh,
+                crate::fixtures::migrated_leaf::LeafVariant::Plain,
+                "logging_smoke",
+            )
+            .unwrap_or_else(|| Err(not_migrated(DIR)))
+        })
+        .map(|p| p.as_path())
+}
+
 /// Issue 1906 — the condvar contract image for FreeRTOS + MPS2-AN385.
 static CONDVAR_CONTRACT_FREERTOS_MPS2_BINARY: OnceCell<PathBuf> = OnceCell::new();
 

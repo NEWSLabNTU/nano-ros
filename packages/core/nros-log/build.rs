@@ -51,8 +51,10 @@
 //! `NROS_LOG_FORMAT=compact` sends each record as an index into the ELF's
 //! `.nros_log` section plus its raw arguments, and the host formats it. Two
 //! things cannot work then, and each stops the build naming the way back
-//! (`format = "text"`): the `rosout` feature, which publishes finished text,
-//! and a platform or board that does not declare
+//! (`format = "text"`): the `rosout` feature, which publishes finished text
+//! (an image that states the format in its own knob table is built without the
+//! stock one, so this is an image that names `rosout` or takes the format from
+//! the environment or its board), and a platform or board that does not declare
 //! `[capabilities] compact_log_section = true`, the promise that its linker
 //! script keeps the section out of flash and places the GNU build-id note the
 //! records name their ELF by. A compact build sets `cfg(nros_log_compact)`,
@@ -232,7 +234,10 @@ fn compact_refusal(rosout: bool, platform: Option<&str>, placed: Option<bool>) -
              in its own `[image.<id>.knobs.log]` already builds without the stock /rosout, \
              so this one either names `rosout` (in its `features` or its \
              `node_interfaces` list) or takes the format from elsewhere (the \
-             environment or its board). Stop naming `rosout`, set `node_interfaces = \"none\"`, or log in the text format."
+             environment or its board). If it names `rosout`, stop naming it. If the \
+             format comes from elsewhere, set `format = \"compact\"` in the image's own \
+             `[image.<id>.knobs.log]`, which drops the stock /rosout for you. Or log in \
+             the text format (`format = \"text\"`)."
                 .to_string(),
         );
     }
