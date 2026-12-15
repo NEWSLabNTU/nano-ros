@@ -356,6 +356,35 @@ fn the_check_waits_for_a_running_level_mate() {
     assert!(r >= 1_000 + 50, "R_mon = {r}");
 }
 
+/// The check itself never waits mid-run (nano-ros's own code, kept so by a
+/// source test in nros-node), so a level whose callbacks state their waits
+/// leaves the check's verdict no self-suspension gap.
+#[test]
+fn the_check_states_that_it_never_waits() {
+    let mut recs = records();
+    for r in &mut recs {
+        r.suspension = Some(crate::rta::Suspension::None);
+    }
+    let v = crate::rta::check_response(
+        &[plan()],
+        &recs,
+        false,
+        Some(false),
+        &overheads(),
+        1,
+        Default::default(),
+        "/mon",
+        "/mon/g",
+        50_000,
+    )
+    .expect("the level is placed");
+    assert!(
+        v.gaps.iter().all(|g| g.dim != "self-suspension"),
+        "{:?}",
+        v.gaps
+    );
+}
+
 /// A lateness detector judges a stamp, so its detection carries the offset
 /// between the clock that wrote it and the monitor's: a bound from the
 /// image's networks, zero when the stamp is the image's own, and a premise
