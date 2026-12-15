@@ -14,7 +14,10 @@
 //! runner-agnostic crate whole.
 
 // RFC-0154 D1, D4 and D5 (#6650). Incubated here and moved to rlm once
-// settled (D11; the move is #6655).
+// settled (D11; the move is #6655). Under D1's strict reading (ruled on
+// #6710) a response time met on an unstated premise is no bound, so no real
+// image reaches `Bounded` until the level road states its pass facts,
+// interrupts and self-suspension (#6713) and zenoh its backend costs (#6456).
 
 pub mod facts;
 pub mod verdict;
