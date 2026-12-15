@@ -5658,6 +5658,11 @@ pub(crate) fn build_host_image(p: &ResolvedBuild, env: &[(&str, &str)]) -> Resul
 /// starting once every plan it follows ([`plan_edges`]) is done. Plans are
 /// still STARTED in the order given whenever more than one is ready, so a
 /// run with one worker is exactly the sequential loop it always was.
+/// GitHub #6770 -- `--dry-run`'s prefix for the configure a rebuild stands in
+/// for ([`Handoff::configured_by`]). `zephyr-fixture-run-one.sh` strips it to
+/// read the image's west plan.
+pub const CONFIGURED_BY_PREFIX: &str = "# configured by: ";
+
 fn drive(
     plans: &[ResolvedBuild],
     dry_run: bool,
@@ -5693,13 +5698,22 @@ fn drive(
             if let Some(k) = &p.kernel {
                 println!("{}", k.display());
             }
+            // GitHub #6770 -- a command, and the configure it stands in for
+            // when the planner found that configure already done: the image's
+            // plan does not depend on a build dir's state.
+            let print = |h: &Handoff| {
+                println!("{}", h.display());
+                if let Some(by) = &h.configured_by {
+                    println!("{CONFIGURED_BY_PREFIX}{}", by.display());
+                }
+            };
             if let Some(cfg) = &p.configure {
-                println!("{}", cfg.display());
+                print(cfg);
             }
             if let Some(er) = p.entry_root.as_ref().filter(|er| er.changed()) {
                 println!("{}", er.clean.display());
             }
-            println!("{}", hand.display());
+            print(hand);
         }
         return Ok(());
     }

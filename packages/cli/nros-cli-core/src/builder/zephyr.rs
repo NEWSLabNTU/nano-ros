@@ -562,6 +562,7 @@ pub fn configure_once(
         Some(dir) if configured_with(dir, &digest) => super::handoff::Handoff {
             program: "cmake".into(),
             args: vec!["--build".into(), dir.into()],
+            configured_by: Some(Box::new(h.clone())),
             ..h
         },
         _ => h,
@@ -1556,6 +1557,15 @@ mod configure_once_tests {
             west("nucleo_f767zi").env,
             "the environment stays"
         );
+        // GitHub #6770 -- the rebuild carries the west command it stands in
+        // for, identical to the first plan, so `--dry-run` states the image's
+        // plan whatever the build dir's state.
+        assert_eq!(
+            again.configured_by.as_deref(),
+            Some(&first),
+            "the replaced configure is the first plan, byte for byte"
+        );
+        assert!(first.configured_by.is_none());
 
         // A different board, environment, or a dir the caller owns: west.
         assert_eq!(
