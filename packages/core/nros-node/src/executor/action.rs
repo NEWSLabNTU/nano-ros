@@ -109,6 +109,9 @@ pub struct RawActionServerSpec<'a> {
     pub goal_callback: RawGoalCallback,
     pub cancel_callback: RawCancelCallback,
     pub accepted_callback: Option<RawAcceptedCallback>,
+    /// The reply to a `get_result` for a goal this server does not know.
+    /// Required: an empty reply is a status no ROS client can decode.
+    pub default_response: super::types::RawDefaultResponse,
     pub context: *mut core::ffi::c_void,
 }
 
@@ -765,6 +768,7 @@ impl<'s> Executor<'s> {
             goal_callback,
             cancel_callback,
             accepted_callback,
+            default_response,
             context,
         } = spec;
 
@@ -825,6 +829,7 @@ impl<'s> Executor<'s> {
             core::ptr::addr_of_mut!((*entry_ptr).goal_callback).write(goal_callback);
             core::ptr::addr_of_mut!((*entry_ptr).cancel_callback).write(cancel_callback);
             core::ptr::addr_of_mut!((*entry_ptr).accepted_callback).write(accepted_callback);
+            core::ptr::addr_of_mut!((*entry_ptr).default_response).write(default_response);
             core::ptr::addr_of_mut!((*entry_ptr).context).write(context);
             // The entry's own fields, named with no `..`: a field added to it
             // fails here until it is written above.
@@ -833,6 +838,7 @@ impl<'s> Executor<'s> {
                 goal_callback: _,
                 cancel_callback: _,
                 accepted_callback: _,
+                default_response: _,
                 context: _,
             } = &*entry_ptr;
         }

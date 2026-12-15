@@ -108,7 +108,8 @@ pub mod types;
 // `nros_node`'s, which is what `nros` re-exports.
 pub use action::{
     CancelResponse, CancelResponseCode, GoalInfo, GoalResponse, GoalStatusCode, GoalStatusStamped,
-    GoalUuid, RosAction,
+    GoalUuid, RosAction, decode_get_result_response, encode_get_result_response, get_result_status,
+    set_get_result_status,
 };
 #[allow(deprecated)]
 pub use action::{CancelReturnCode, GoalId, GoalStatus};

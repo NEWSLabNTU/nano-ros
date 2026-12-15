@@ -199,6 +199,46 @@ pub(crate) fn tx_writer(buf: &mut [u8]) -> Result<nros_core::CdrWriter<'_>, nros
     nros_core::CdrWriter::new_with_header(buf)
 }
 
+// GitHub #6840 -- tests that treat a result as opaque bytes hand the core a
+// valid `GetResult_Response` for a result whose first member is 4-aligned:
+// `[header][status][pad to 4][bytes]`, so the result starts at reply byte 8.
+#[cfg(test)]
+pub(crate) fn test_response(result: &[u8]) -> heapless::Vec<u8, 512> {
+    let mut v = heapless::Vec::new();
+    v.extend_from_slice(&[0x00, 0x01, 0x00, 0x00, 0, 0, 0, 0])
+        .unwrap();
+    v.extend_from_slice(result).unwrap();
+    v
+}
+
+// GitHub #6839 -- the unknown-goal reply of a raw server in a test: an empty
+// result, in the same opaque shape as `test_response`.
+#[cfg(test)]
+pub(crate) fn test_default_response(
+    _context: *mut core::ffi::c_void,
+    buf: &mut [u8],
+) -> Result<usize, executor::NodeError> {
+    let r = test_response(&[]);
+    let out = buf
+        .get_mut(..r.len())
+        .ok_or(executor::NodeError::BufferTooSmall)?;
+    out.copy_from_slice(&r);
+    Ok(r.len())
+}
+
+// GitHub #6840.
+/// Serialize a `GetResult_Response` holding `result` into `buf`, with this
+/// image's encapsulation header ([`tx_writer`]), the status a placeholder the
+/// action server sets on each reply. Returns its length.
+pub fn encode_get_result_response<R: nros_core::Serialize>(
+    buf: &mut [u8],
+    result: &R,
+) -> Result<usize, nros_core::SerError> {
+    let mut writer = tx_writer(buf)?;
+    nros_core::encode_get_result_response(&mut writer, 0, result)?;
+    Ok(writer.position())
+}
+
 // Re-export parameter types when param-services is enabled.
 //
 // phase-417 W4.a — `ParameterRange` and the on-set-hook vocabulary join the
@@ -304,11 +344,12 @@ pub use executor::{
     BakedBootConfig, BindError, BootConfig, BootConfigError, CallbackGroupRef,
     DOMAIN_ID_EXPLICIT_ZERO_C_ABI, DOMAIN_ID_MAX, DeferNotify, EnvRung, ExecutorConfig,
     ExecutorSemantics, GuardCondition, HandleId, HandleSet, InvocationMode, NROS_BOOT_CONFIG_MAGIC,
-    NROS_BOOT_CONFIG_VERSION, NodeError, RawAcceptedCallback, RawCancelCallback, RawGoalCallback,
-    RawRequestId, RawResponseCallback, RawResponseRequestIdCallback, RawServiceCallback,
-    RawServiceRequestIdCallback, RawSubscriptionCallback, ReadinessSnapshot, ShutdownCallbackFn,
-    ShutdownCallbackHandle, ShutdownPhase, SpinOnceResult, SpinOptions, SpinPeriodPollingResult,
-    Trigger, baked_domain_from_c_abi,
+    NROS_BOOT_CONFIG_VERSION, NodeError, RawAcceptedCallback, RawCancelCallback,
+    RawDefaultResponse, RawGoalCallback, RawRequestId, RawResponseCallback,
+    RawResponseRequestIdCallback, RawServiceCallback, RawServiceRequestIdCallback,
+    RawSubscriptionCallback, ReadinessSnapshot, ShutdownCallbackFn, ShutdownCallbackHandle,
+    ShutdownPhase, SpinOnceResult, SpinOptions, SpinPeriodPollingResult, Trigger,
+    baked_domain_from_c_abi, default_response_of,
 };
 // phase-521 W6 — the two entry spin budgets.
 pub use executor::{ENTRY_IDLE_BUDGET, ENTRY_POLL_BUDGET};

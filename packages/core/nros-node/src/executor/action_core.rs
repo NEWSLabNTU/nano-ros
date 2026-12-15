@@ -775,8 +775,17 @@ impl<
             .any(|e| e.goal_id.uuid == goal_id.uuid)
     }
 
-    /// Complete a goal: remove from active, store raw result CDR in slab,
+    // GitHub #6840.
+    /// Complete a goal: remove from active, store its response in the slab,
     /// publish status.
+    ///
+    /// `response_cdr` is a serialized `GetResult_Response` (header included,
+    /// the status a placeholder this sets on each reply), not the result
+    /// alone: ROS encodes the reply as one stream, so a result serialized on
+    /// its own and appended after the status is misaligned for any result
+    /// whose first member is narrower than 4 bytes or, under XCDR1, holds an
+    /// 8-byte member. Produce it with
+    /// `nros_core::encode_get_result_response`.
     ///
     /// The goal moves from `active_goals` to `completed_results`, and the
     /// status array published at the end of this function carries BOTH lists
@@ -785,7 +794,7 @@ impl<
     /// stays there.
     ///
     /// One case still publishes no terminal entry, and it is the `Err` arm
-    /// below: when `result_cdr` exceeds `RESULT_BUF` the goal enters NEITHER
+    /// below: when `response_cdr` exceeds `RESULT_BUF` the goal enters NEITHER
     /// list, so the array omits it exactly as it omitted every terminated goal
     /// before 1361. That is not a regression — it was already the behaviour —
     /// and the fix for it is the one this function's `Err` already names: raise
@@ -793,10 +802,10 @@ impl<
     ///
     /// # Errors
     ///
-    /// `NodeError::BufferTooSmall` when `result_cdr` is larger than
+    /// `NodeError::BufferTooSmall` when `response_cdr` is larger than
     /// `RESULT_BUF` and therefore cannot be retained for a later `get_result`.
     /// Any client already waiting on `~/_action/get_result` is still answered
-    /// (straight from `result_cdr`), and a status array is still published —
+    /// (straight from `response_cdr`), and a status array is still published —
     /// but it carries no entry for this goal (see above), and a *later*
     /// `get_result` for it gets `GoalStatusCode::Unknown`. Raise the server's
     /// `RESULT_BUF`.
@@ -810,8 +819,9 @@ impl<
         &mut self,
         goal_id: &GoalUuid,
         status: GoalStatusCode,
-        result_cdr: &[u8],
+        response_cdr: &[u8],
     ) -> Result<(), NodeError> {
+        let result_cdr = response_cdr;
         // Remove from active goals
         if let Some(pos) = self
             .active_goals
@@ -1272,16 +1282,35 @@ impl<
         (selected, None)
     }
 
-    /// Try to handle a get_result request using raw bytes.
+    /// Try to handle a get_result request.
     ///
-    /// For completed goals, sends the stored raw result CDR from the slab.
-    /// For active/unknown goals, sends the provided `default_result_cdr` bytes.
-    ///
-    /// `default_result_cdr` should contain serialized result data (without CDR
-    /// header or status byte) — typically `A::Result::default()` serialized.
+    /// A completed goal is answered with its stored response; an active one is
+    /// deferred until it completes; an unknown one is answered with
+    /// `default_response`, a serialized `GetResult_Response` holding the
+    /// action type's DEFAULT result (`encode_get_result_response`), as rclcpp
+    /// answers. Each response is sent with its status set.
     pub(crate) fn try_handle_get_result_raw(
         &mut self,
-        default_result_cdr: &[u8],
+        default_response: &[u8],
+    ) -> Result<Option<GoalUuid>, NodeError> {
+        self.try_handle_get_result_with(|buf| {
+            let out = buf
+                .get_mut(..default_response.len())
+                .ok_or(NodeError::BufferTooSmall)?;
+            out.copy_from_slice(default_response);
+            Ok(default_response.len())
+        })
+    }
+
+    // GitHub #6839.
+    /// [`Self::try_handle_get_result_raw`] with the default response written
+    /// on demand: `default_response` serializes it into the reply buffer it is
+    /// handed and returns its length. It runs only for a goal the server does
+    /// not know, so a registration that cannot hold a default result as bytes
+    /// pays nothing on every other poll.
+    pub(crate) fn try_handle_get_result_with(
+        &mut self,
+        default_response: impl FnOnce(&mut [u8]) -> Result<usize, NodeError>,
     ) -> Result<Option<GoalUuid>, NodeError> {
         let buf_start = self.goal_buffer.as_ptr() as usize;
         // Phase 120: NoData == steady-state idle; map to Ok(None).
@@ -1348,36 +1377,36 @@ impl<
             // Issue 0796: a goal whose result was reclaimed (evicted by a newer
             // completion) lands here too. That is deliberate — an honest
             // `Unknown` beats an unanswered query.
-            self.reply_get_result_bytes(
-                sequence_number,
-                GoalStatusCode::Unknown,
-                default_result_cdr,
-            )?;
+            let len = default_response(&mut self.goal_buffer[..])?;
+            self.send_get_result_reply(sequence_number, GoalStatusCode::Unknown, len)?;
         }
 
         Ok(Some(goal_id))
     }
 
-    /// Write the `get_result` reply prologue — `[CDR header][status i8][pad to
-    /// 4]` — into `goal_buffer` and return the offset the result bytes go at.
-    ///
-    /// The align-to-4 matters: the result CDR starts with a `u32` sequence
-    /// length the reader will `align(4)` to.
-    fn write_get_result_header(&mut self, status: GoalStatusCode) -> Result<usize, NodeError> {
-        let mut writer =
-            crate::tx_writer(&mut self.goal_buffer).map_err(|_| NodeError::BufferTooSmall)?;
-        writer
-            .write_i8(status as i8)
-            .map_err(|_| NodeError::Serialization)?;
-        writer.align(4).map_err(|_| NodeError::Serialization)?;
-        Ok(writer.position())
+    // GitHub #6840.
+    /// Send a `get_result` reply: `response` is a serialized
+    /// `GetResult_Response` (encapsulation header included, the status a
+    /// placeholder), copied into `goal_buffer` with its status set to
+    /// `status`. ROS encodes the reply as ONE stream `{int8 status; Result
+    /// result}`, so the producer serialized the whole response; only the
+    /// status byte is written here, at the offset the representation puts it.
+    fn reply_get_result_bytes(
+        &mut self,
+        sequence_number: i64,
+        status: GoalStatusCode,
+        response: &[u8],
+    ) -> Result<(), NodeError> {
+        if response.len() > GOAL_BUF {
+            return Err(NodeError::BufferTooSmall);
+        }
+        self.goal_buffer[..response.len()].copy_from_slice(response);
+        self.send_get_result_reply(sequence_number, status, response.len())
     }
 
-    /// Build + send a `get_result` reply — `[status i8][align(4)][result CDR]`
-    /// — copying the result bytes from the slab. Shared by the immediate
-    /// completed-goal path and the deferred flush in `complete_goal_raw`
-    /// (Phase 237). `goal_buffer` and `result_slab` are disjoint fields, so the
-    /// header build (into `goal_buffer`) and the slab copy don't alias.
+    /// [`Self::reply_get_result_bytes`] from the completed-results slab.
+    /// `goal_buffer` and `result_slab` are disjoint fields, so the copy does
+    /// not alias.
     fn reply_get_result_from_slab(
         &mut self,
         sequence_number: i64,
@@ -1385,38 +1414,25 @@ impl<
         slab_offset: usize,
         slab_len: usize,
     ) -> Result<(), NodeError> {
-        let pos = self.write_get_result_header(status)?;
-        if pos + slab_len > GOAL_BUF {
+        if slab_len > GOAL_BUF {
             return Err(NodeError::BufferTooSmall);
         }
-        self.goal_buffer[pos..pos + slab_len]
+        self.goal_buffer[..slab_len]
             .copy_from_slice(&self.result_slab[slab_offset..slab_offset + slab_len]);
-        let reply_len = pos + slab_len;
-        self.get_result_server
-            .send_response(sequence_number, &self.goal_buffer[..reply_len])
-            .map_err(|_| NodeError::ServiceReplyFailed)
+        self.send_get_result_reply(sequence_number, status, slab_len)
     }
 
-    /// Same reply, from a caller-owned slice instead of the slab.
-    ///
-    /// Used for the `Unknown` reply and — issue 0796 — for a waiter whose
-    /// result was too large to retain: the bytes exist in the caller's buffer
-    /// even when the slab could not take a copy. `bytes` must NOT alias
-    /// `self` (the slab path is [`reply_get_result_from_slab`]).
-    fn reply_get_result_bytes(
+    /// Set the status of the response in `goal_buffer[..len]` and send it.
+    fn send_get_result_reply(
         &mut self,
         sequence_number: i64,
         status: GoalStatusCode,
-        bytes: &[u8],
+        len: usize,
     ) -> Result<(), NodeError> {
-        let pos = self.write_get_result_header(status)?;
-        if pos + bytes.len() > GOAL_BUF {
-            return Err(NodeError::BufferTooSmall);
-        }
-        self.goal_buffer[pos..pos + bytes.len()].copy_from_slice(bytes);
-        let reply_len = pos + bytes.len();
+        nros_core::set_get_result_status(&mut self.goal_buffer[..len], status as i8)
+            .map_err(|_| NodeError::Serialization)?;
         self.get_result_server
-            .send_response(sequence_number, &self.goal_buffer[..reply_len])
+            .send_response(sequence_number, &self.goal_buffer[..len])
             .map_err(|_| NodeError::ServiceReplyFailed)
     }
 

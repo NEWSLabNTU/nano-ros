@@ -9940,10 +9940,12 @@ fn test_get_result_deferred_per_goal_concurrent() {
     // g1's get_result arrives first (mock seq 0), then g2's (mock seq 1).
     let (r1, l1) = mk_req(&g1);
     core.get_result_server.load(r1, l1);
-    core.try_handle_get_result_raw(&default_result).unwrap();
+    core.try_handle_get_result_raw(&crate::test_response(&default_result))
+        .unwrap();
     let (r2, l2) = mk_req(&g2);
     core.get_result_server.load(r2, l2);
-    core.try_handle_get_result_raw(&default_result).unwrap();
+    core.try_handle_get_result_raw(&crate::test_response(&default_result))
+        .unwrap();
 
     // Both deferred; nothing replied while the goals are active.
     assert_eq!(core.pending_get_results.len(), 2);
@@ -9956,7 +9958,7 @@ fn test_get_result_deferred_per_goal_concurrent() {
     // Complete g2 FIRST (out of arrival order) → flush only g2's held request,
     // with g2's token (seq 1) — not g1's.
     let res2 = [0xBBu8; 8];
-    core.complete_goal_raw(&g2, GoalStatusCode::Succeeded, &res2)
+    core.complete_goal_raw(&g2, GoalStatusCode::Succeeded, &crate::test_response(&res2))
         .unwrap();
     {
         let sent = core.get_result_server.sent.borrow();
@@ -9969,7 +9971,7 @@ fn test_get_result_deferred_per_goal_concurrent() {
 
     // Complete g1 → flush g1's held request with g1's token (seq 0).
     let res1 = [0xAAu8; 8];
-    core.complete_goal_raw(&g1, GoalStatusCode::Succeeded, &res1)
+    core.complete_goal_raw(&g1, GoalStatusCode::Succeeded, &crate::test_response(&res1))
         .unwrap();
     {
         let sent = core.get_result_server.sent.borrow();
@@ -9978,6 +9980,177 @@ fn test_get_result_deferred_per_goal_concurrent() {
         assert_eq!(&sent[1].1[RESULT_OFF..RESULT_OFF + res1.len()], &res1);
     }
     assert_eq!(core.pending_get_results.len(), 0);
+}
+
+/// The get_result reply is ONE CDR stream, `{int8 status; Result result}`, so
+/// the result's fields align relative to the stream's origin, as rclcpp's
+/// typesupport encodes it. A result serialized on its own and appended after
+/// the status lands where the standalone stream put it; under XCDR1 an 8-byte
+/// field there is 4 bytes short of where a ROS client reads it.
+#[test]
+fn a_completed_result_with_an_8_byte_field_is_encoded_as_one_stream() {
+    use super::action_core::{ActionServerCore, RawActiveGoal};
+    use crate::mock::MockPublisher;
+    use nros_core::{CdrWriter, GoalStatusCode, GoalUuid};
+
+    let mut core: ActionServerCore = ActionServerCore::from_channels(
+        MockServiceServer::new(),
+        MockServiceServer::new(),
+        MockServiceServer::new(),
+        MockPublisher::new(),
+        MockPublisher::new(),
+    );
+    let g = GoalUuid { uuid: [7u8; 16] };
+    let _ = core.active_goals.push(RawActiveGoal {
+        goal_id: g,
+        status: GoalStatusCode::Executing,
+        stamp: nros_core::Time::default(),
+    });
+
+    // The result `{int32 a; float64 b}`, handed to the core as producers do:
+    // the whole `GetResult_Response`, from the shared helper.
+    struct R(i32, f64);
+    impl nros_core::Serialize for R {
+        fn serialize(&self, w: &mut CdrWriter) -> Result<(), nros_core::SerError> {
+            w.write_i32(self.0)?;
+            w.write_f64(self.1)
+        }
+    }
+    let (a, b) = (0x0102_0304_i32, 1.5_f64);
+    let mut response = [0u8; 64];
+    let n = crate::encode_get_result_response(&mut response, &R(a, b)).unwrap();
+    core.complete_goal_raw(&g, GoalStatusCode::Succeeded, &response[..n])
+        .unwrap();
+
+    let mut req = [0u8; 256];
+    req[..4].copy_from_slice(&[0x00, 0x01, 0x00, 0x00]);
+    req[4..20].copy_from_slice(&g.uuid);
+    core.get_result_server.load(req, 20);
+    core.try_handle_get_result_raw(&crate::test_response(&[]))
+        .unwrap();
+
+    // What a ROS client decodes: one stream, `status` then the result.
+    let mut want = [0u8; 64];
+    let mut w = crate::tx_writer(&mut want).unwrap();
+    w.write_i8(GoalStatusCode::Succeeded as i8).unwrap();
+    w.write_i32(a).unwrap();
+    w.write_f64(b).unwrap();
+    let want_len = w.position();
+
+    let sent = core.get_result_server.sent.borrow();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        &sent[0].1[..want_len],
+        &want[..want_len],
+        "the reply must be the one-stream encoding of {{status, result}}"
+    );
+}
+
+/// An unknown goal is answered with the action type's DEFAULT result, status
+/// UNKNOWN, as rclcpp answers -- never with the status alone, which no ROS
+/// client can decode. The default is serialized only when such a query comes.
+#[test]
+fn an_unknown_goal_is_answered_with_the_default_result() {
+    use super::action_core::ActionServerCore;
+    use crate::mock::MockPublisher;
+    use nros_core::{CdrWriter, GoalStatusCode};
+
+    let mut core: ActionServerCore = ActionServerCore::from_channels(
+        MockServiceServer::new(),
+        MockServiceServer::new(),
+        MockServiceServer::new(),
+        MockPublisher::new(),
+        MockPublisher::new(),
+    );
+    struct R(bool, i32);
+    impl nros_core::Serialize for R {
+        fn serialize(&self, w: &mut CdrWriter) -> Result<(), nros_core::SerError> {
+            w.write_bool(self.0)?;
+            w.write_i32(self.1)
+        }
+    }
+
+    // No query: the default is never built.
+    let mut asked = 0;
+    let none = core
+        .try_handle_get_result_with(|_| {
+            asked += 1;
+            Ok(0)
+        })
+        .unwrap();
+    assert!(none.is_none());
+    assert_eq!(asked, 0, "no query, no default");
+
+    let mut req = [0u8; 256];
+    req[..4].copy_from_slice(&[0x00, 0x01, 0x00, 0x00]);
+    req[4..20].copy_from_slice(&[3u8; 16]);
+    core.get_result_server.load(req, 20);
+    core.try_handle_get_result_with(|buf| {
+        crate::encode_get_result_response(buf, &R(false, 0))
+            .map_err(|_| crate::executor::NodeError::Serialization)
+    })
+    .unwrap();
+
+    let mut want = [0u8; 64];
+    let mut w = crate::tx_writer(&mut want).unwrap();
+    w.write_i8(GoalStatusCode::Unknown as i8).unwrap();
+    w.write_bool(false).unwrap();
+    w.write_i32(0).unwrap();
+    let want_len = w.position();
+    let sent = core.get_result_server.sent.borrow();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(&sent[0].1[..want_len], &want[..want_len]);
+}
+
+/// The same rule for a result whose first field is narrower than 4 bytes
+/// (`bool success`, common in action results): one stream puts it right after
+/// the status, at offset 1, whatever the encoding version.
+#[test]
+fn a_completed_result_starting_with_a_bool_is_encoded_as_one_stream() {
+    use super::action_core::{ActionServerCore, RawActiveGoal};
+    use crate::mock::MockPublisher;
+    use nros_core::{CdrWriter, GoalStatusCode, GoalUuid};
+
+    let mut core: ActionServerCore = ActionServerCore::from_channels(
+        MockServiceServer::new(),
+        MockServiceServer::new(),
+        MockServiceServer::new(),
+        MockPublisher::new(),
+        MockPublisher::new(),
+    );
+    let g = GoalUuid { uuid: [9u8; 16] };
+    let _ = core.active_goals.push(RawActiveGoal {
+        goal_id: g,
+        status: GoalStatusCode::Executing,
+        stamp: nros_core::Time::default(),
+    });
+    struct R(bool, i32);
+    impl nros_core::Serialize for R {
+        fn serialize(&self, w: &mut CdrWriter) -> Result<(), nros_core::SerError> {
+            w.write_bool(self.0)?;
+            w.write_i32(self.1)
+        }
+    }
+    let (ok, x) = (true, 0x0a0b_0c0d_i32);
+    let mut response = [0u8; 64];
+    let n = crate::encode_get_result_response(&mut response, &R(ok, x)).unwrap();
+    core.complete_goal_raw(&g, GoalStatusCode::Succeeded, &response[..n])
+        .unwrap();
+    let mut req = [0u8; 256];
+    req[..4].copy_from_slice(&[0x00, 0x01, 0x00, 0x00]);
+    req[4..20].copy_from_slice(&g.uuid);
+    core.get_result_server.load(req, 20);
+    core.try_handle_get_result_raw(&crate::test_response(&[]))
+        .unwrap();
+
+    let mut want = [0u8; 64];
+    let mut w = crate::tx_writer(&mut want).unwrap();
+    w.write_i8(GoalStatusCode::Succeeded as i8).unwrap();
+    w.write_bool(ok).unwrap();
+    w.write_i32(x).unwrap();
+    let want_len = w.position();
+    let sent = core.get_result_server.sent.borrow();
+    assert_eq!(&sent[0].1[..want_len], &want[..want_len]);
 }
 
 /// A `get_result` that arrives AFTER the goal already terminated is answered
@@ -10000,7 +10173,7 @@ fn test_get_result_after_completion_replies_immediately() {
     let g = GoalUuid { uuid: [7u8; 16] };
     // Goal completes before any get_result arrives.
     let res = [0xCCu8; 8];
-    core.complete_goal_raw(&g, GoalStatusCode::Succeeded, &res)
+    core.complete_goal_raw(&g, GoalStatusCode::Succeeded, &crate::test_response(&res))
         .unwrap();
     assert_eq!(core.pending_get_results.len(), 0);
     assert_eq!(core.get_result_server.sent.borrow().len(), 0);
@@ -10009,7 +10182,8 @@ fn test_get_result_after_completion_replies_immediately() {
     b[..4].copy_from_slice(&[0x00, 0x01, 0x00, 0x00]);
     b[4..20].copy_from_slice(&g.uuid);
     core.get_result_server.load(b, 20);
-    core.try_handle_get_result_raw(&[0u8; 4]).unwrap();
+    core.try_handle_get_result_raw(&crate::test_response(&[0u8; 4]))
+        .unwrap();
 
     // Replied immediately, not deferred.
     assert_eq!(core.pending_get_results.len(), 0);
@@ -10051,7 +10225,8 @@ fn fetch_result<const G: usize, const R: usize, const F: usize, const M: usize>(
 ) -> (u8, heapless::Vec<u8, 256>) {
     let (req, len) = mk_get_result_req(goal_id);
     core.get_result_server.load(req, len);
-    core.try_handle_get_result_raw(default_result).unwrap();
+    core.try_handle_get_result_raw(&crate::test_response(default_result))
+        .unwrap();
     let (status, bytes) = {
         let sent = core.get_result_server.sent.borrow();
         assert_eq!(sent.len(), 1, "expected exactly one reply for this fetch");
@@ -10098,7 +10273,7 @@ fn action_results_keep_being_delivered_past_the_slab_capacity() {
         let g = GoalUuid { uuid: [i; 16] };
         let res = [0xA0u8.wrapping_add(i); RESULT_LEN];
 
-        core.complete_goal_raw(&g, GoalStatusCode::Succeeded, &res)
+        core.complete_goal_raw(&g, GoalStatusCode::Succeeded, &crate::test_response(&res))
             .unwrap_or_else(|e| panic!("goal {i} could not be stored: {e:?}"));
 
         let (status, bytes) = fetch_result(&mut core, &g, &default_result, RESULT_LEN);
@@ -10160,11 +10335,12 @@ fn deferred_get_result_is_answered_past_the_slab_capacity() {
         // Client asks while the goal is still running -> deferred.
         let (req, len) = mk_get_result_req(&g);
         core.get_result_server.load(req, len);
-        core.try_handle_get_result_raw(&default_result).unwrap();
+        core.try_handle_get_result_raw(&crate::test_response(&default_result))
+            .unwrap();
         assert_eq!(core.pending_get_results.len(), 1, "goal {i} not deferred");
         assert_eq!(core.get_result_server.sent.borrow().len(), 0);
 
-        core.complete_goal_raw(&g, GoalStatusCode::Succeeded, &res)
+        core.complete_goal_raw(&g, GoalStatusCode::Succeeded, &crate::test_response(&res))
             .unwrap_or_else(|e| panic!("goal {i} could not be stored: {e:?}"));
 
         assert_eq!(
@@ -10205,14 +10381,20 @@ fn completed_result_survives_until_pressure_then_evicts_the_fetched_one_first() 
         MockPublisher::new(),
     );
 
-    const RESULT_LEN: usize = 40;
+    // Each stored entry is the response: 8 bytes of header, status and pad
+    // before the payload, so 32 + 8 = 40 bytes, three to the slab.
+    const RESULT_LEN: usize = 32;
     let default_result = [0u8; 4];
     let g = |i: u8| GoalUuid { uuid: [i; 16] };
     let payload = |i: u8| [i; RESULT_LEN];
 
     for i in 1..=3u8 {
-        core.complete_goal_raw(&g(i), GoalStatusCode::Succeeded, &payload(i))
-            .unwrap();
+        core.complete_goal_raw(
+            &g(i),
+            GoalStatusCode::Succeeded,
+            &crate::test_response(&payload(i)),
+        )
+        .unwrap();
     }
     assert_eq!(core.completed_result_count(), 3);
     assert_eq!(core.result_slab_used(), 120);
@@ -10225,8 +10407,12 @@ fn completed_result_survives_until_pressure_then_evicts_the_fetched_one_first() 
 
     // A fourth completion needs 40 bytes and only 8 are free -> reclaim. g2 was
     // fetched, so g2 is what goes, NOT the older-but-unfetched g1.
-    core.complete_goal_raw(&g(4), GoalStatusCode::Succeeded, &payload(4))
-        .unwrap();
+    core.complete_goal_raw(
+        &g(4),
+        GoalStatusCode::Succeeded,
+        &crate::test_response(&payload(4)),
+    )
+    .unwrap();
 
     assert!(core.has_completed_result(&g(1)), "unfetched g1 was evicted");
     assert!(core.has_completed_result(&g(3)), "unfetched g3 was evicted");
@@ -10284,11 +10470,12 @@ fn an_unretainable_result_is_reported_and_the_waiter_is_still_answered() {
 
     let (req, len) = mk_get_result_req(&g);
     core.get_result_server.load(req, len);
-    core.try_handle_get_result_raw(&[0u8; 4]).unwrap();
+    core.try_handle_get_result_raw(&crate::test_response(&[0u8; 4]))
+        .unwrap();
     assert_eq!(core.pending_get_results.len(), 1);
 
     let err = core
-        .complete_goal_raw(&g, GoalStatusCode::Succeeded, &res)
+        .complete_goal_raw(&g, GoalStatusCode::Succeeded, &crate::test_response(&res))
         .expect_err("a result larger than RESULT_BUF must not report success");
     assert!(matches!(err, NodeError::BufferTooSmall));
 
@@ -10319,12 +10506,18 @@ fn expire_completed_results_reclaims_only_delivered_results() {
         MockPublisher::new(),
     );
 
-    const RESULT_LEN: usize = 40;
+    // Each stored entry is the response: 8 bytes of header, status and pad
+    // before the payload, so 32 + 8 = 40 bytes, three to the slab.
+    const RESULT_LEN: usize = 32;
     let g = |i: u8| GoalUuid { uuid: [i; 16] };
     let payload = |i: u8| [i; RESULT_LEN];
     for i in 1..=3u8 {
-        core.complete_goal_raw(&g(i), GoalStatusCode::Succeeded, &payload(i))
-            .unwrap();
+        core.complete_goal_raw(
+            &g(i),
+            GoalStatusCode::Succeeded,
+            &crate::test_response(&payload(i)),
+        )
+        .unwrap();
     }
 
     // Nothing fetched yet -> nothing to expire.
@@ -10336,7 +10529,7 @@ fn expire_completed_results_reclaims_only_delivered_results() {
 
     assert_eq!(core.expire_completed_results(), 2);
     assert_eq!(core.completed_result_count(), 1);
-    assert_eq!(core.result_slab_used(), RESULT_LEN);
+    assert_eq!(core.result_slab_used(), RESULT_LEN + 8);
     assert!(core.has_completed_result(&g(2)));
 
     // The survivor was compacted down to offset 0 and still reads back intact.
@@ -10392,8 +10585,12 @@ fn goal_exists_covers_active_and_retained_results_not_just_active() {
     // the goal from the active set, so an active-set lookup reports NOT FOUND
     // while the result is still sitting there to be fetched.
     core.accept_goal(done, 2).unwrap();
-    core.complete_goal_raw(&done, GoalStatusCode::Succeeded, &[7u8; RESULT_LEN])
-        .unwrap();
+    core.complete_goal_raw(
+        &done,
+        GoalStatusCode::Succeeded,
+        &crate::test_response(&[7u8; RESULT_LEN]),
+    )
+    .unwrap();
     assert!(
         !core
             .active_goals
@@ -10489,8 +10686,12 @@ fn completed_goal_appears_in_the_published_status_array() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0], (g, GoalStatusCode::Executing));
 
-    core.complete_goal_raw(&g, GoalStatusCode::Succeeded, &[0xAAu8; 8])
-        .unwrap();
+    core.complete_goal_raw(
+        &g,
+        GoalStatusCode::Succeeded,
+        &crate::test_response(&[0xAAu8; 8]),
+    )
+    .unwrap();
 
     // The goal has left `active_goals` — that part never was the bug.
     assert_eq!(core.active_goal_count(), 0);
@@ -10532,8 +10733,12 @@ fn status_array_mixes_active_and_terminated_goals() {
             stamp: nros_core::Time::default(),
         });
     }
-    core.complete_goal_raw(&aborted, GoalStatusCode::Aborted, &[0u8; 4])
-        .unwrap();
+    core.complete_goal_raw(
+        &aborted,
+        GoalStatusCode::Aborted,
+        &crate::test_response(&[0u8; 4]),
+    )
+    .unwrap();
 
     let (bytes, len) = core.status_publisher.last_published().unwrap();
     let entries = parse_status_array(&bytes[..len]);
@@ -10566,8 +10771,12 @@ fn terminal_status_is_visible_until_its_result_is_reclaimed() {
 
     const RESULT_LEN: usize = 8;
     let g = GoalUuid { uuid: [5u8; 16] };
-    core.complete_goal_raw(&g, GoalStatusCode::Succeeded, &[0u8; RESULT_LEN])
-        .unwrap();
+    core.complete_goal_raw(
+        &g,
+        GoalStatusCode::Succeeded,
+        &crate::test_response(&[0u8; RESULT_LEN]),
+    )
+    .unwrap();
 
     let (bytes, len) = core.status_publisher.last_published().unwrap();
     assert_eq!(parse_status_array(&bytes[..len]).len(), 1);
@@ -10654,7 +10863,7 @@ fn status_array_entry_layout_is_measured() {
                 uuid: [100 + i; 16],
             },
             GoalStatusCode::Succeeded,
-            &[0u8; 4],
+            &crate::test_response(&[0u8; 4]),
         )
         .unwrap();
     }
@@ -10703,7 +10912,7 @@ fn status_array_fits_at_the_largest_admitted_max_goals() {
                 uuid: [100 + i; 16],
             },
             GoalStatusCode::Succeeded,
-            &[0u8; 4],
+            &crate::test_response(&[0u8; 4]),
         )
         .unwrap();
     }
@@ -12693,6 +12902,7 @@ fn a_deferred_goal_reaches_the_accepted_callback_exactly_once() {
         goal_callback: defer_every_goal,
         cancel_callback: refuse_every_cancel,
         accepted_callback: Some(count_accepted),
+        default_response: crate::test_default_response,
         context: core::ptr::null_mut(),
     };
     let ptr = (&mut entry) as *mut _ as *mut u8;
@@ -12824,6 +13034,7 @@ fn detaching_a_raw_action_server_rejects_a_late_goal_and_never_reads_its_context
             goal_callback: accept_and_record_context,
             cancel_callback: refuse_every_cancel,
             accepted_callback: None,
+            default_response: crate::test_default_response,
             context: owner_ptr,
         })
         .expect("the mock session registers a raw action server");
@@ -12960,10 +13171,11 @@ fn detaching_a_raw_action_client_clears_the_callbacks_that_read_its_context() {
 }
 
 /// Issue 2982 (GitHub #5777) — the raw client's dispatch splices the feedback
-/// and the result IN PLACE, in the frames the receive just filled, rather than
-/// into two stack arrays (16 KiB of one frame on the S32Z image). What the C
-/// callbacks are handed must not change: the enclosing message's CDR header,
-/// then the fields, with the goal id and the status read before the splice.
+/// IN PLACE, in the frame the receive just filled, rather than into a stack
+/// array (16 KiB of one frame on the S32Z image): the enclosing message's CDR
+/// header, then the fields, with the goal id read before the splice. The result
+/// callback is handed the whole reply, a serialized `GetResult_Response`
+/// (GitHub #6840), with its status read from it.
 #[test]
 fn a_raw_action_client_hands_its_callbacks_header_framed_fields() {
     use super::{action::RawActionClientSpec, arena::ActionClientRawArenaEntry};
@@ -13028,7 +13240,7 @@ fn a_raw_action_client_hands_its_callbacks_header_framed_fields() {
         "the feedback callback gets the goal id and [encap][fields]"
     );
 
-    // Result: [encap][status][pad 3][fields], for a goal whose result was asked.
+    // Result: a `GetResult_Response`, for a goal whose result was asked.
     let mut goal = nros_core::GoalUuid::default();
     goal.uuid[0] = 0x2B;
     core().send_get_result_request(&goal).unwrap();
@@ -13044,10 +13256,9 @@ fn a_raw_action_client_hands_its_callbacks_header_framed_fields() {
         Some((
             0x2B,
             nros_core::GoalStatusCode::Succeeded,
-            alloc::vec![0, 1, 0, 0, 0x11, 0x22]
+            alloc::vec![0, 1, 0, 0, 4, 0xEE, 0xEE, 0xEE, 0x11, 0x22]
         )),
-        "the result callback gets the goal, the status read before the splice, and \
-         [encap][fields]"
+        "the result callback gets the goal, the status, and the whole reply"
     );
 }
 
@@ -14696,6 +14907,7 @@ fn register_raw_server(
         goal_callback: accept_and_record_context,
         cancel_callback: refuse_every_cancel,
         accepted_callback: None,
+        default_response: crate::test_default_response,
         context: core::ptr::null_mut(),
     })
 }
@@ -18465,6 +18677,7 @@ fn raw_action_endpoints_are_keyed_on_their_own_hashes() {
             goal_callback: accept_and_record_context,
             cancel_callback: refuse_every_cancel,
             accepted_callback: None,
+            default_response: crate::test_default_response,
             context: core::ptr::null_mut(),
         })
         .expect("the mock session registers a raw action server");
@@ -20616,7 +20829,12 @@ mod p9b_windows {
             server.for_each_active_goal(exec, |g| goals.push(g.goal_id));
             for g in goals {
                 server
-                    .complete_goal_raw(exec, &g, nros_core::GoalStatusCode::Succeeded, &[0u8; 4])
+                    .complete_goal_raw(
+                        exec,
+                        &g,
+                        nros_core::GoalStatusCode::Succeeded,
+                        &crate::test_response(&[0u8; 4]),
+                    )
                     .unwrap();
                 t.log.lock().unwrap().push(("completed", me));
             }
@@ -20988,6 +21206,7 @@ mod p9b_windows {
                 goal_callback: defer_every_goal,
                 cancel_callback: refuse_every_cancel,
                 accepted_callback: None,
+                default_response: crate::test_default_response,
                 context: core::ptr::null_mut(),
             })
             .unwrap();
@@ -21748,7 +21967,7 @@ fn an_unknown_or_finished_goal_is_answered_without_asking_the_callback() {
     core.complete_goal_raw(
         &GoalUuid { uuid: [1; 16] },
         GoalStatusCode::Succeeded,
-        &[0u8; 4],
+        &crate::test_response(&[0u8; 4]),
     )
     .unwrap();
     load_cancel(&core, 1, 0, 0);
@@ -22363,6 +22582,7 @@ fn an_executor_level_entity_belongs_to_the_primary_node() {
         goal_callback: accept_and_record_context,
         cancel_callback: refuse_every_cancel,
         accepted_callback: None,
+        default_response: crate::test_default_response,
         context: core::ptr::null_mut(),
     };
 
@@ -24160,6 +24380,7 @@ mod reentry_action_server {
             goal_callback: goal,
             cancel_callback: cancel,
             accepted_callback: accepted,
+            default_response: crate::test_default_response,
             context: core::ptr::null_mut(),
         }));
         // SAFETY: `p` is fresh from `Box::into_raw`.
@@ -24926,6 +25147,7 @@ fn raw_action_server_spec() -> super::action::RawActionServerSpec<'static> {
         goal_callback: reject_every_goal,
         cancel_callback: refuse_every_cancel,
         accepted_callback: None,
+        default_response: crate::test_default_response,
         context: core::ptr::null_mut(),
     }
 }
@@ -25243,6 +25465,7 @@ mod runtime_created_endpoints {
                 goal_callback: accept_and_record_context,
                 cancel_callback: refuse_every_cancel,
                 accepted_callback: None,
+                default_response: crate::test_default_response,
                 context: core::ptr::null_mut(),
             })
             .expect("register");

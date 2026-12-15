@@ -442,6 +442,7 @@ pub(crate) struct ActionServerRawArenaEntry<
     /// C API so user-supplied long-running `accepted_callback`s run *after*
     /// the client has observed the accept instead of blocking the reply.
     pub(crate) accepted_callback: Option<RawAcceptedCallback>,
+    pub(crate) default_response: super::types::RawDefaultResponse,
     pub(crate) context: *mut core::ffi::c_void,
 }
 
@@ -3464,12 +3465,13 @@ pub(crate) unsafe fn action_server_raw_try_process<
     // and the reference ends before any user callback runs.
     let entry =
         || unsafe { &mut *(ptr as *mut Entry<GOAL_BUF, RESULT_BUF, FEEDBACK_BUF, MAX_GOALS>) };
-    let (goal_callback, cancel_callback, accepted_callback, context) = {
+    let (goal_callback, cancel_callback, accepted_callback, default_response, context) = {
         let e = entry();
         (
             e.goal_callback,
             e.cancel_callback,
             e.accepted_callback,
+            e.default_response,
             e.context,
         )
     };
@@ -3535,8 +3537,14 @@ pub(crate) unsafe fn action_server_raw_try_process<
         did_work = true;
     }
 
-    // Handle result requests (empty default result for raw API)
-    if let Ok(Some(_)) = entry().core.try_handle_get_result_raw(&[]) {
+    // Handle result requests. GitHub #6839 -- an unknown goal is answered
+    // with the registration's default result, not an empty reply.
+    // SAFETY: `default_response` is the registration's own producer, called
+    // with the context it registered.
+    if let Ok(Some(_)) = entry()
+        .core
+        .try_handle_get_result_with(|buf| unsafe { default_response(context, buf) })
+    {
         did_work = true;
     }
 
@@ -3701,14 +3709,18 @@ pub(crate) unsafe fn action_client_raw_try_process<
             //
             // Issue 2982 (GitHub #5777) — spliced in place, like the feedback
             // above; the status is read before the splice overwrites it.
-            let reply = &mut core.result_buffer[..total_len];
-            if let Some(status) = crate::action_frame::result_status(reply)
-                && let Some(spliced) = crate::action_frame::splice_result_in_place(reply)
-            {
+            //
+            // GitHub #6840 -- the callback gets the WHOLE reply, a serialized
+            // `GetResult_Response`, and decodes it with the response type. A
+            // result cut out of it at a fixed offset is misaligned for any
+            // result whose first member is narrower than 4 bytes, and cannot
+            // be re-aligned without the type.
+            let reply = &core.result_buffer[..total_len];
+            if let Some(status) = crate::action_frame::result_status(reply) {
                 // Phase 8 — the third distinct callback on this entry, its
                 // own pair. Inside the guard, which can skip the call entirely.
                 trace_cb_start(desc_idx);
-                unsafe { cb(&goal_id, status, spliced.as_ptr(), spliced.len(), *context) };
+                unsafe { cb(&goal_id, status, reply.as_ptr(), reply.len(), *context) };
                 trace_cb_end(desc_idx);
             }
         }
@@ -4139,27 +4151,27 @@ where
         }
     }
 
-    // 3. Result reply — status at byte 4, payload at [8 ..] (header + status +
-    //    align pad); see the raw dispatcher (Phase 96.1).
+    // 3. Result reply. GitHub #6840 -- the reply is ONE stream,
+    //    `{int8 status; Result result}`, so it is decoded as one: the result's
+    //    first member is aligned by its own type right after the status, which
+    //    no fixed payload offset can say.
     if let Ok(Some((total_len, goal_id))) = entry().core.try_recv_get_result_reply_for() {
         let e = entry();
         let reply = &e.core.result_buffer[..total_len];
-        // Issue 2014 — status and payload offset from `action_frame`.
-        if let (Some(status), Some(fields)) = (
-            crate::action_frame::result_status(reply),
-            crate::action_frame::result_fields(reply),
-        ) {
-            // #175 — restore the result's per-message encap if a typed transport
-            // framing (Cyclone) stripped it; the reply's top-level encap is
-            // `reply[0..4]`.
-            if let Some(res) = read_action_field::<A::Result, RESULT_BUF>(reply, fields) {
-                // Phase 8 — inside the `Some(res)` arm: a failed
-                // deserialize leaves `on_result` un-run and must emit
-                // nothing. Distinct callback, its own pair.
-                trace_cb_start(desc_idx);
-                (e.on_result)(&goal_id, status, &res);
-                trace_cb_end(desc_idx);
-            }
+        let decoded = CdrReader::new_with_header(reply)
+            .ok()
+            .and_then(|mut r| nros_core::decode_get_result_response::<A::Result>(&mut r).ok());
+        if let Some((status, res)) = decoded {
+            // Phase 8 — inside the `Some` arm: a failed deserialize leaves
+            // `on_result` un-run and must emit nothing. Distinct callback, its
+            // own pair.
+            trace_cb_start(desc_idx);
+            (e.on_result)(
+                &goal_id,
+                crate::action_frame::status_code(status),
+                &res,
+            );
+            trace_cb_end(desc_idx);
         }
         did_work = true;
     }

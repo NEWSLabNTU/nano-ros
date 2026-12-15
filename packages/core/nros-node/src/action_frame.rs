@@ -78,19 +78,23 @@ pub fn feedback_goal_id(msg: &[u8]) -> Option<GoalUuid> {
     Some(GoalUuid { uuid })
 }
 
-/// The terminal status of a `GetResult` reply, or `None` when the frame is
-/// too short to hold a result (shorter than [`RESULT_PAYLOAD_OFFSET`]).
+// GitHub #6840.
+/// The terminal status of a `GetResult` reply, a serialized
+/// `GetResult_Response`: its first member, wherever the reply's
+/// representation puts it. `None` for a reply with no readable status.
 /// Anything but Succeeded / Canceled / Aborted reads as `Unknown`.
 pub fn result_status(reply: &[u8]) -> Option<GoalStatusCode> {
-    if reply.len() < RESULT_PAYLOAD_OFFSET {
-        return None;
-    }
-    Some(match reply[REPLY_STATUS_OFFSET] {
+    Some(status_code(nros_core::get_result_status(reply).ok()?))
+}
+
+/// A `GetResult` status byte as a terminal [`GoalStatusCode`].
+pub fn status_code(status: i8) -> GoalStatusCode {
+    match status {
         4 => GoalStatusCode::Succeeded,
         5 => GoalStatusCode::Canceled,
         6 => GoalStatusCode::Aborted,
         _ => GoalStatusCode::Unknown,
-    })
+    }
 }
 
 /// The result fields of a `GetResult` reply, without any header (`None` when
@@ -270,7 +274,11 @@ mod tests {
 
     #[test]
     fn short_frames_carry_nothing() {
-        assert_eq!(result_status(&[0, 1, 0, 0, 4]), None);
+        // GitHub #6840 -- a reply that ends at its header carries no status;
+        // one byte after it IS the status (a result may be empty).
+        assert_eq!(result_status(&[0, 1, 0, 0]), None);
+        assert_eq!(result_status(&[0, 1, 0, 0, 4]), Some(GoalStatusCode::Succeeded));
+        assert_eq!(result_status(&[0, 9, 0, 0, 1, 0, 0, 0]), None);
         assert_eq!(feedback_fields(&[0u8; FEEDBACK_PAYLOAD_OFFSET]), None);
         assert!(!goal_accepted(&[0, 1, 0, 0]));
     }

@@ -1748,6 +1748,26 @@ impl RawRequestId {
 /// - `goal_data` is valid for `goal_len` bytes
 ///
 /// Returns a `GoalResponse` value (0=Reject, 1=AcceptAndExecute, 2=AcceptAndDefer).
+// GitHub #6839.
+/// Writes the `GetResult_Response` a raw action server answers a `get_result`
+/// for an UNKNOWN goal with: the action type's default result, as rclcpp
+/// answers. It serializes into `buf` (the reply buffer) and returns the length;
+/// the server sets the status. `context` is the registration's own context.
+///
+/// Called only when such a query arrives. [`default_response_of`] is the
+/// producer for a Rust result type.
+pub type RawDefaultResponse =
+    unsafe fn(context: *mut core::ffi::c_void, buf: &mut [u8]) -> Result<usize, NodeError>;
+
+/// The [`RawDefaultResponse`] for result type `R`: `R::default()` in a
+/// `GetResult_Response`.
+pub fn default_response_of<R: nros_core::Serialize + Default>(
+    _context: *mut core::ffi::c_void,
+    buf: &mut [u8],
+) -> Result<usize, NodeError> {
+    crate::encode_get_result_response(buf, &R::default()).map_err(|_| NodeError::Serialization)
+}
+
 pub type RawGoalCallback = unsafe extern "C" fn(
     goal_id: *const nros_core::GoalUuid,
     goal_data: *const u8,
@@ -1805,10 +1825,10 @@ pub type RawGoalResponseCallback = unsafe extern "C" fn(
 ///
 /// # Safety
 /// - `goal_id` is valid for the duration of the call
-/// - `result_data` points to `result_len` valid bytes: the result as a whole
-///   CDR message, behind the reply's own encapsulation header. The executor
-///   splices that header in on every backend, so a callback never
-///   has to guess whether one is there.
+/// - `result_data` points to `result_len` valid bytes: the whole reply, a
+///   serialized `GetResult_Response` (`{int8 status; Result result}`, one CDR
+///   stream behind its encapsulation header). Decode it with the response
+///   type; `status` is its status, already read.
 pub type RawResultCallback = unsafe extern "C" fn(
     goal_id: *const nros_core::GoalUuid,
     status: nros_core::GoalStatusCode,

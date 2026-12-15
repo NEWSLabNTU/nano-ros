@@ -870,6 +870,41 @@ impl<'a, T: LeDecode> LeSliceView<'a, T> {
     }
 }
 
+// GitHub #6840.
+/// Where the first member of the top-level struct starts in `bytes`, a
+/// serialized message beginning with its 4-byte encapsulation header, read
+/// from the representation identifier the header carries.
+///
+/// * `CDR` and `PLAIN_CDR2` (a final type: no DHEADER) start at byte 4.
+/// * `DELIMIT_CDR2` (an appendable type, the form nano-ros writes under XCDR2)
+///   puts a 4-byte DHEADER first, so the first member starts at byte 8.
+/// * The parameterized kinds (`PL_CDR`, `PL_CDR2`) give each member its own
+///   header, so no member sits at a fixed offset: refused. So is every other
+///   identifier, and a buffer too short to hold the header and one byte after
+///   that start.
+///
+/// The identifiers are the encapsulation (representation) identifiers of
+/// DDSI-RTPS 2.5 section 10 and XTypes 1.3 section 7.6.3.1.2, as
+/// big-endian/little-endian pairs: `CDR` 0x0000/0x0001, `PL_CDR`
+/// 0x0002/0x0003, `PLAIN_CDR2` 0x0006/0x0007, `DELIMIT_CDR2` 0x0008/0x0009,
+/// `PL_CDR2` 0x000a/0x000b. These are the values Cyclone DDS defines and
+/// accepts (`q_protocol.h`, `CDR_ENC_IS_VALID`), which is what a peer sends.
+pub fn first_member_offset(bytes: &[u8]) -> Result<usize, DeserError> {
+    if bytes.len() < 4 || bytes[0] != 0x00 {
+        return Err(DeserError::InvalidHeader);
+    }
+    let at = match bytes[1] {
+        0x00 | 0x01 | 0x06 | 0x07 => 4,
+        0x08 | 0x09 => 8,
+        // 0x02/0x03 (PL_CDR), 0x0a/0x0b (PL_CDR2), and anything else.
+        _ => return Err(DeserError::InvalidHeader),
+    };
+    if bytes.len() <= at {
+        return Err(DeserError::UnexpectedEof);
+    }
+    Ok(at)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1556,5 +1591,65 @@ mod verification {
         let val: u32 = kani::any();
         let _ = writer.write_u32(val);
         assert_eq!(writer.position() + writer.remaining(), BUF_LEN);
+    }
+}
+
+#[cfg(test)]
+mod first_member_offset_tests {
+    extern crate std;
+    use super::{DeserError, first_member_offset};
+    use std::vec;
+
+    // GitHub #6840 -- each representation kind, with a body that starts with
+    // a bool, so an offset off by the DHEADER would land on a real byte.
+    #[test]
+    fn the_first_member_offset_follows_the_representation_kind() {
+        let body = [0x01, 0xAA, 0xBB, 0xCC, 0xDD];
+        let with = |id: [u8; 2], dheader: bool| {
+            let mut v = vec![id[0], id[1], 0x00, 0x00];
+            if dheader {
+                v.extend_from_slice(&[0x05, 0x00, 0x00, 0x00]);
+            }
+            v.extend_from_slice(&body);
+            v
+        };
+        let cases: &[([u8; 2], bool, Result<usize, DeserError>)] = &[
+            ([0x00, 0x00], false, Ok(4)),                          // CDR_BE
+            ([0x00, 0x01], false, Ok(4)),                          // CDR_LE
+            ([0x00, 0x06], false, Ok(4)),                          // PLAIN_CDR2 BE: no DHEADER
+            ([0x00, 0x07], false, Ok(4)),                          // PLAIN_CDR2 LE: no DHEADER
+            ([0x00, 0x08], true, Ok(8)),                           // DELIMIT_CDR2 BE
+            ([0x00, 0x09], true, Ok(8)),                           // DELIMIT_CDR2 LE
+            ([0x00, 0x02], false, Err(DeserError::InvalidHeader)), // PL_CDR
+            ([0x00, 0x03], false, Err(DeserError::InvalidHeader)),
+            ([0x00, 0x0a], false, Err(DeserError::InvalidHeader)), // PL_CDR2
+            ([0x00, 0x0b], false, Err(DeserError::InvalidHeader)),
+            ([0x00, 0x04], false, Err(DeserError::InvalidHeader)), // XML
+            ([0x01, 0x01], false, Err(DeserError::InvalidHeader)),
+        ];
+        for (id, dheader, want) in cases {
+            let bytes = with(*id, *dheader);
+            let got = first_member_offset(&bytes);
+            assert_eq!(&got, want, "id {id:02x?}");
+            if let Ok(at) = got {
+                assert_eq!(bytes[at], 0x01, "id {id:02x?}: the bool, not a header byte");
+            }
+        }
+    }
+
+    #[test]
+    fn a_buffer_with_nothing_after_the_header_is_refused() {
+        assert_eq!(
+            first_member_offset(&[0x00, 0x01]),
+            Err(DeserError::InvalidHeader)
+        );
+        assert_eq!(
+            first_member_offset(&[0x00, 0x01, 0, 0]),
+            Err(DeserError::UnexpectedEof)
+        );
+        assert_eq!(
+            first_member_offset(&[0x00, 0x09, 0, 0, 5, 0, 0, 0]),
+            Err(DeserError::UnexpectedEof)
+        );
     }
 }
