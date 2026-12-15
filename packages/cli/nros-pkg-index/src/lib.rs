@@ -328,24 +328,33 @@ pub fn is_workspace_src(src: &Path, is_member: &dyn Fn(&Path) -> bool) -> bool {
     const LEVELS: usize = 3;
     let mut level = vec![src.to_path_buf()];
     for _ in 0..LEVELS {
-        let mut next = Vec::new();
+        let mut groups = Vec::new();
         for dir in level {
             for child in fs::read_dir(&dir).into_iter().flatten().flatten() {
                 let path = child.path();
-                if !path.is_dir() || walk_prunes(&path) {
+                let Ok(kind) = child.file_type() else {
+                    continue;
+                };
+                let name = child.file_name();
+                let name = name.to_string_lossy();
+                let is_dir = kind.is_dir() || (kind.is_symlink() && path.is_dir());
+                if !is_dir || name.starts_with('.') || is_pruned_dir(&name) {
                     continue;
                 }
+                // The member first: it is one lookup, and `walk_prunes` is
+                // one for each marker. A command asks this thousands of times.
                 if is_member(&path) {
-                    return true;
-                }
-                let linked = child.file_type().is_ok_and(|t| t.is_symlink());
-                // source-root: workspace-recognition
-                if !linked && !path.join("src").is_dir() {
-                    next.push(path);
+                    if !walk_prunes(&path) {
+                        return true;
+                    }
+                } else if !kind.is_symlink() {
+                    groups.push(path);
                 }
             }
         }
-        level = next;
+        // source-root: workspace-recognition
+        groups.retain(|p| !walk_prunes(p) && !p.join("src").is_dir());
+        level = groups;
     }
     false
 }
@@ -846,6 +855,16 @@ mod walk_race_tests {
         put("home/src/my_ws/src/talker");
         assert!(!src_holds_package(&t.join("home/src")));
         assert!(!src_holds_package(&t.join("absent")));
+        // A marker on the package, or on the group above it, hides it.
+        put("marked/src/pkg");
+        std::fs::write(t.join("marked/src/pkg/COLCON_IGNORE"), "").unwrap();
+        assert!(!src_holds_package(&t.join("marked/src")));
+        put("parked/src/group/pkg");
+        std::fs::write(t.join("parked/src/group/AMENT_IGNORE"), "").unwrap();
+        assert!(!src_holds_package(&t.join("parked/src")));
+        // And a hidden package does not hide the one beside it.
+        put("parked/src/other");
+        assert!(src_holds_package(&t.join("parked/src")));
         let _ = std::fs::remove_dir_all(&t);
     }
 
