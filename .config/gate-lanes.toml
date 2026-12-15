@@ -182,7 +182,7 @@ rsync = { remedy = "install rsync (apt install rsync; the CI images get it from 
 [[provision.submodule]]
 path = "packages/rmw/zenoh/zpico-sys/zenoh-pico"
 tiers = ["fast"]
-reads = "capability-conditionals, zpico-config-keys, support-status"
+reads = "capability-conditionals, zpico-config-keys, support-status, zpico-tx-split-lock"
 
 [[provision.submodule]]
 path = "packages/rmw/xrce/xrce-sys/micro-cdr"

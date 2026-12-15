@@ -517,6 +517,63 @@ zpico-connect-eintr:
     printf '%s\n' "$out"
     exit "$rc"
 
+# GitHub #6679 -- the zenoh-pico fork's split-lock ordering test
+# (`tests/z_tx_split_lock_order_test.c`: issue 2575's cases and #6679's
+# keep-alive case) was run only by hand. Built here with
+# `Z_FEATURE_TX_SPLIT_LOCK` on, the way every nano-ros image builds the fork.
+# The define goes in CMAKE_C_FLAGS: the fork's CMake has no cache variable for
+# it, so a `-D` of the bare name reaches no compile. Without it the test
+# compiles to a stub printing `SKIP:` and exiting 0, so this gate refuses that
+# output (and anything short of `all checks passed`) as a failure: a green
+# here means every case ran. Recorded skip only where the source, cmake or a
+# C compiler is missing. Host build of the library plus one test, ~5 s cold.
+# guideline: none -- the fork's tx lock ordering (#6679, issue 2575); no guideline states it
+[private]
+[group('needs:submodules')]
+[group('needs:cmake')]
+[group('needs:cc')]
+zpico-tx-split-lock:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source scripts/build/build-root.sh
+    # RFC-0103 D5 — located (store copy, local edit or checkout).
+    _missing=""
+    zp="$(python3 scripts/lib/source_locate.py zenoh-pico tests/z_tx_split_lock_order_test.c)" \
+        || _missing="$_missing zenoh-pico-source"
+    for _t in cmake "${CC:-cc}"; do
+        command -v "$_t" >/dev/null 2>&1 || _missing="$_missing $_t"
+    done
+    if [ -n "$_missing" ]; then
+        # shellcheck source=scripts/build/check-skip.sh
+        source scripts/build/check-skip.sh
+        nros_check_skip zpico-tx-split-lock \
+            "missing:$_missing (\`nros locate zenoh-pico --why\`; git submodule update --init packages/rmw/zenoh/zpico-sys/zenoh-pico)"
+        exit 0
+    fi
+    BD="$(nros_build_dir "$NROS_KIND_ZPICO_SPLIT_LOCK_CHECK")"
+    cmake -S "$zp" -B "$BD" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+        -DBUILD_EXAMPLES=OFF -DCMAKE_C_FLAGS="-DZ_FEATURE_TX_SPLIT_LOCK=1" >/dev/null
+    cmake --build "$BD" --parallel --target z_tx_split_lock_order_test >/dev/null
+    rc=0
+    out="$("$BD/tests/z_tx_split_lock_order_test" 2>&1)" || rc=$?
+    printf '%s\n' "$out"
+    if [ "$rc" -ne 0 ]; then
+        echo "FAIL: z_tx_split_lock_order_test exited $rc" >&2
+        exit 1
+    fi
+    # Matched in the shell, no pipeline: a match cannot be lost to SIGPIPE,
+    # nor a tool error read as a miss.
+    _nl=$'\n'
+    case "$_nl$out$_nl" in
+        *"${_nl}SKIP:"*) _ran=no ;;
+        *"${_nl}all checks passed${_nl}"*) _ran=yes ;;
+        *) _ran=no ;;
+    esac
+    if [ "$_ran" != yes ]; then
+        echo "FAIL: the test did not run its cases (Z_FEATURE_TX_SPLIT_LOCK did not reach the compile?); NOT VERIFIED" >&2
+        exit 1
+    fi
+
 # guideline: GL-0065
 zenohd-flag-invocations:
     @python3 scripts/check-zenohd-flag-invocations.py
