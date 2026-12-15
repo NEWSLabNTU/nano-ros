@@ -75,9 +75,22 @@ default: tier1
 # verdict goes in `_gate-housekeeping`, never at the tail of `_gate-inner`.
 # Compile + lint + unit, no fixtures; one per host (issue 2602).
 [group("main")]
-gate:
+gate: _gate-start-floor
     @bash scripts/ci/gate-host-lock.sh --housekeeping 'just ci::_gate-housekeeping' \
         python3 scripts/build/disk-guard.py --who "ci gate" -- just ci::_gate-inner
+
+# GitHub #6735: a gate starts only with its measured write plus this host's
+# run guard free (`trim-caches.py --start-free gate`), so no host sums them by
+# hand. NROS_GATE_START_FREE_GIB overrides it; 0 turns it off.
+[private]
+_gate-start-floor:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source scripts/build/disk-floor.sh
+    if ! min="$(python3 scripts/build/trim-caches.py --start-free gate)"; then
+        exit 0
+    fi
+    nros_disk_floor "ci gate" "$PWD" "$min" NROS_GATE_START_FREE_GIB
 
 # The gate's body, run only under the host lock above (issue 2602).
 [private]

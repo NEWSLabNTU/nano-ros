@@ -45,7 +45,8 @@ Every eviction is logged (path, size, last use, reason) to
 and the summary names the log.
 
 `--measure-run <cmd>` runs a command and prints how much each area grew, so the
-pre-gate free-space floor (`[floor]` in the budgets file, read with `--floor`)
+free-space floor of a kind of run (`[floor.<run>]` in the budgets file, read
+with `--floor <run>`; `--start-free <run>` adds the host's during-run guard)
 is measured rather than guessed.
 
 Not reachability (`gc-shared-cargo.py`): `template-copy-out` deletes its copies
@@ -77,6 +78,7 @@ holds while a build runs: a workspace in use still has its sources.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -621,16 +623,44 @@ def measure_run(cmd: str, budgets_file: Path = BUDGETS, interval: float = 5.0) -
     return rc
 
 
-def floor(budgets_file: Path = BUDGETS) -> int:
-    """Print the pre-gate free-space floor and its source, or say it is
+def floor_of(run: str, budgets_file: Path = BUDGETS) -> dict | None:
+    """`[floor.<run>]` when it is measured (has `free_gib`), else None."""
+    f = tomllib.loads(budgets_file.read_text()).get("floor", {}).get(run, {})
+    return f if "free_gib" in f else None
+
+
+def guard_gib() -> int:
+    """The host's during-run guard, read the way `disk-guard.py` reads it:
+    one source for the number the guard stops a run at."""
+    spec = importlib.util.spec_from_file_location(
+        "disk_guard", ROOT / "scripts" / "build" / "disk-guard.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.guard_min_free_gib()
+
+
+def floor(run: str, budgets_file: Path = BUDGETS) -> int:
+    """Print a run's free-space floor and its source, or say it is
     unmeasured (exit 1): never a default."""
-    f = tomllib.loads(budgets_file.read_text()).get("floor", {})
-    if "free_gib" not in f:
-        print("trim-caches: the pre-gate floor is not measured yet: run "
-              "`just trim-caches --measure-run 'just ci gate'` on a warm gate host",
+    f = floor_of(run, budgets_file)
+    if f is None:
+        print(f"trim-caches: the `{run}` floor is not measured yet: run "
+              f"`just trim-caches --measure-run '<the {run} run>'` on a warm gate host "
+              f"and record it as [floor.{run}] in .config/cache-budgets.toml",
               file=sys.stderr)
         return 1
     print(f"{f['free_gib']}\t{f.get('source', '')}")
+    return 0
+
+
+def start_free(run: str, budgets_file: Path = BUDGETS) -> int:
+    """Print what a host needs free to START `run`: its measured floor plus
+    the host's during-run guard, in whole GiB. Exit 1 when unmeasured."""
+    f = floor_of(run, budgets_file)
+    if f is None:
+        print(f"trim-caches: the `{run}` floor is not measured yet", file=sys.stderr)
+        return 1
+    print(int(f["free_gib"]) + guard_gib())
     return 0
 
 
@@ -772,12 +802,17 @@ def main() -> int:
     ap.add_argument("--apply", action="store_true", help="delete (default: report)")
     ap.add_argument("--measure-run", metavar="CMD",
                     help="run CMD and print how much each area grew")
-    ap.add_argument("--floor", action="store_true",
-                    help="print the measured pre-gate free-space floor")
+    ap.add_argument("--floor", metavar="RUN", nargs="?", const="gate",
+                    help="print a run's measured free-space floor (default: gate)")
+    ap.add_argument("--start-free", metavar="RUN",
+                    help="print the free GiB a host needs to start RUN: its floor plus "
+                         "the host's during-run guard")
     args = ap.parse_args()
+    if args.start_free:
+        return start_free(args.start_free)
     self_test()
     if args.floor:
-        return floor()
+        return floor(args.floor)
     if args.measure_run:
         return measure_run(args.measure_run)
     apply = args.apply and os.environ.get("NROS_KEEP_CACHES") != "1"

@@ -395,7 +395,8 @@ else bad "housekeeping holds the lock; the next gate waits for it"; fi
 #     and the verdict recipe runs none of it. Read from just/ci.just itself.
 ci_just="$here/just/ci.just"
 body() { # <recipe>: its body lines
-    awk -v r="$1:" '$0 == r { on = 1; next } on && /^[^ \t]/ { exit } on' "$ci_just"
+    # The header may name dependencies (`gate: _gate-start-floor`).
+    awk -v r="$1:" '$0 == r || index($0, r " ") == 1 { on = 1; next } on && /^[^ \t]/ { exit } on' "$ci_just"
 }
 body gate >"$tmp/gate.body"
 body _gate-inner >"$tmp/inner.body"
