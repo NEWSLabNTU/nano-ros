@@ -57,10 +57,6 @@ pub const COLCON_WORKSPACE_MARKER: &str = ".colcon_workspace";
 /// launch trees, boards or crates asks [`is_ignored_dir`]; a walk that spells
 /// its own list drifts from this one, which is how `nros configure` came to
 /// honour no marker at all while the provider scan honoured four.
-///
-/// CMake cannot read a Rust constant, so `cmake/NanoRosInterfaceFiles.cmake`
-/// mirrors it as `_NROS_IGNORE_MARKERS`; a unit test here fails when the two
-/// differ.
 // issue 0809 — `.nros-ignore` is the spelling that EXISTS. `NROS_IGNORE` was
 // the provider walk's guess at nano-ros's marker; issue 0621 then established
 // `.nros-ignore` here and did not sweep the other walks. Both spellings are
@@ -243,6 +239,10 @@ pub fn walk_prunes(dir: &Path) -> bool {
 pub struct PackageDirs {
     /// Every directory holding a `package.xml`, sorted.
     pub dirs: Vec<PathBuf>,
+    /// Every directory the walk looked in that is not a package, sorted. A
+    /// package added under one changes its mtime, so a build that depends on
+    /// this answer watches these.
+    pub walked: Vec<PathBuf>,
     /// Each directory that could not be read, with the reason. One unreadable
     /// subtree does not hide the packages beside it.
     pub unreadable: Vec<(PathBuf, std::io::Error)>,
@@ -252,8 +252,11 @@ pub struct PackageDirs {
 /// them. It recurses until it meets a `package.xml` and never below one (what
 /// is package-shaped inside a package is a fixture or a copy), and it prunes by
 /// [`walk_prunes`]. The root is exempt from pruning: a caller that names a
-/// directory has decided to read it. Symlinks are not followed, so a link to
-/// an ancestor cannot loop.
+/// directory has decided to read it.
+///
+/// A link to a package is that package, unless the walk reached the package
+/// itself. A link to any other directory is not entered, so one to an ancestor
+/// cannot loop.
 ///
 /// Every lookup for a package goes through here: the provider scan, the
 /// interface index, the workspace index, the bringup lookup. A second walk
@@ -268,6 +271,7 @@ pub fn package_dirs(root: &Path) -> PackageDirs {
 /// tests use it to change the tree mid-walk.
 fn package_dirs_with(root: &Path, on_dir: &mut dyn FnMut(&Path)) -> PackageDirs {
     let mut out = PackageDirs::default();
+    let mut links: Vec<PathBuf> = Vec::new();
     let mut stack = vec![(root.to_path_buf(), true)];
     while let Some((dir, is_root)) = stack.pop() {
         if !is_root && walk_prunes(&dir) {
@@ -289,11 +293,23 @@ fn package_dirs_with(root: &Path, on_dir: &mut dyn FnMut(&Path)) -> PackageDirs 
             }
         };
         for entry in entries.flatten() {
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                stack.push((entry.path(), false));
+            match entry.file_type() {
+                Ok(t) if t.is_dir() => stack.push((entry.path(), false)),
+                Ok(t) if t.is_symlink() => links.push(entry.path()),
+                _ => {}
             }
         }
+        out.walked.push(dir);
     }
+    links.retain(|l| l.join("package.xml").is_file() && !walk_prunes(l));
+    if !links.is_empty() {
+        let canon = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let mut seen: BTreeSet<PathBuf> = out.dirs.iter().map(|d| canon(d)).collect();
+        links.sort();
+        out.dirs
+            .extend(links.into_iter().filter(|l| seen.insert(canon(l))));
+    }
+    out.walked.sort();
     // The walk order follows `read_dir`, which differs between filesystems.
     out.dirs.sort();
     out.unreadable.sort_by(|a, b| a.0.cmp(&b.0));
@@ -638,31 +654,6 @@ mod worktree_tests {
         assert_eq!(idx.resolve_pkg("native_talker").unwrap(), real);
     }
 
-    /// The CMake mirror of [`IGNORE_MARKERS`] (`_NROS_IGNORE_MARKERS`, the
-    /// list every CMake search-path scan reads) names exactly this list, in
-    /// order. A marker added here and not there would let a configure
-    /// generate a package `nros sync` and `nros interface list` skip.
-    #[test]
-    fn cmake_ignore_marker_mirror_matches() {
-        // packages/cli/nros-pkg-index -> repo root is three levels up.
-        let cmake = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../cmake/NanoRosInterfaceFiles.cmake");
-        let src = std::fs::read_to_string(&cmake)
-            .unwrap_or_else(|e| panic!("read {}: {e}", cmake.display()));
-        let body = src
-            .split("set(_NROS_IGNORE_MARKERS")
-            .nth(1)
-            .and_then(|rest| rest.split(')').next())
-            .unwrap_or_else(|| panic!("{} has no `set(_NROS_IGNORE_MARKERS`", cmake.display()));
-        let mirrored: Vec<&str> = body.split_whitespace().collect();
-        assert_eq!(
-            mirrored,
-            IGNORE_MARKERS,
-            "{}'s `_NROS_IGNORE_MARKERS` differs from IGNORE_MARKERS: edit both",
-            cmake.display()
-        );
-    }
-
     /// Every marker in [`IGNORE_MARKERS`] hides a package from the index. This
     /// walk honoured two of the four until the list got one home, so a
     /// package under `AMENT_IGNORE` was indexed here and skipped by colcon.
@@ -785,6 +776,25 @@ mod walk_race_tests {
             [root.join("flat"), root.join("group/sub/nested")]
         );
         let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_package_is_found_once_and_a_link_never_loops() {
+        use std::os::unix::fs::symlink;
+        let t = scratch("links");
+        let (root, outside) = (t.join("src"), t.join("outside"));
+        for d in [&root.join("grp/real"), &outside.join("linked")] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("package.xml"), pkg_xml("p")).unwrap();
+        }
+        symlink(outside.join("linked"), root.join("grp/linked")).unwrap();
+        symlink(root.join("grp/real"), root.join("again")).unwrap();
+        symlink(&root, root.join("grp/up")).unwrap();
+        let found = package_dirs(&root);
+        assert_eq!(found.dirs, [root.join("grp/linked"), root.join("grp/real")]);
+        assert_eq!(found.walked, [root.clone(), root.join("grp")]);
+        let _ = std::fs::remove_dir_all(&t);
     }
 
     /// The walk still fails when the root itself does not exist.

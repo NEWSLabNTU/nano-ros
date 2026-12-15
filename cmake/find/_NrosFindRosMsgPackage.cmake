@@ -6,18 +6,12 @@
 # on its IDL files, and emits the canonical `${pkg}::${pkg}` IMPORTED INTERFACE
 # alias on top of `${pkg}__nano_ros_cpp`.
 #
-# Search path (highest → lowest priority):
-#   1. NROS_INTERFACE_SEARCH_PATH  (env or cmake var; colon/semicolon separated)
-#       Each entry is a colcon-`src/`-style root; immediate subdirs that hold a
-#       `package.xml` are candidates.
-#   2. AMENT_PREFIX_PATH           (env; ROS 2 install-prefix layout —
-#       `<prefix>/share/<pkg>/{msg,srv,action}/`).
-#   3. Bundled                     (`<nano-ros>/packages/cli/interfaces/<pkg>/`
-#       and `<nano-ros>/share/nano-ros/interfaces/<pkg>/`), ONLY when
-#       NROS_INTERFACE_SEARCH_PATH names that root (issue 2278). Named or not,
-#       the root is read here, after AMENT, never as a layer-1 entry. A
-#       package only the bundled copy holds, with no opt-in, is refused with
-#       `nros configure`'s remedy (`_nros_refuse_bundled_interfaces`).
+# Where a package is, is the CLI's answer (`../NanoRosInterfacePackages.cmake`,
+# RFC-0152 D2): NROS_INTERFACE_SEARCH_PATH (cmake var, then env), each entry
+# searched at any depth, then AMENT_PREFIX_PATH, then the bundled packages,
+# those ONLY when NROS_INTERFACE_SEARCH_PATH names their root (issue 2278). A
+# package only the bundled copy holds, with no opt-in, is refused with
+# `nros configure`'s remedy (`_nros_refuse_bundled_interfaces`).
 #
 # Shadowing: a workspace shadowing an AMENT pkg takes the higher layer; we
 # log a `message(STATUS ...)` line so the user knows which copy won.
@@ -41,6 +35,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/../NanoRosPackageXml.cmake")
 # of the stub emission below, because the generators are loaded later.
 include("${CMAKE_CURRENT_LIST_DIR}/../NanoRosBundledInterfaces.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../NanoRosInterfaceFiles.cmake")  # #6218
+include("${CMAKE_CURRENT_LIST_DIR}/../NanoRosInterfacePackages.cmake")  # #6333
 
 # --- workspace-pkg Find-stub emission ----------------------------------------
 #
@@ -129,18 +124,8 @@ macro(_nros_find_workspace_package _nfwp_pkg _nfwp_dir)
 endmacro()
 
 function(_nros_emit_workspace_find_stubs)
-    set(_search_roots "")
-    if(DEFINED NROS_INTERFACE_SEARCH_PATH AND NOT NROS_INTERFACE_SEARCH_PATH STREQUAL "")
-        string(REPLACE ":" ";" _entries "${NROS_INTERFACE_SEARCH_PATH}")
-        list(APPEND _search_roots ${_entries})
-    endif()
-    nros_configure_env_watch(NROS_INTERFACE_SEARCH_PATH)  # issue 2869
-    if(DEFINED ENV{NROS_INTERFACE_SEARCH_PATH} AND NOT "$ENV{NROS_INTERFACE_SEARCH_PATH}" STREQUAL "")
-        string(REPLACE ":" ";" _env_entries "$ENV{NROS_INTERFACE_SEARCH_PATH}")
-        list(APPEND _search_roots ${_env_entries})
-    endif()
-
-    if(NOT _search_roots)
+    nros_interface_packages(_names workspace)
+    if(NOT _names)
         return()
     endif()
 
@@ -151,49 +136,27 @@ function(_nros_emit_workspace_find_stubs)
         set(CMAKE_MODULE_PATH "${CMAKE_MODULE_PATH}" PARENT_SCOPE)
     endif()
 
-    foreach(_root ${_search_roots})
-        if(NOT IS_DIRECTORY "${_root}")
+    foreach(_pname IN LISTS _names)
+        nros_interface_package(${_pname} _pxdir)
+        nros_read_package_xml_body("${_pxdir}/package.xml" _pxbody)
+        # Heuristic: emit a stub iff the pkg looks like a msg pkg —
+        # member_of_group=rosidl_interface_packages OR holds a definition in
+        # any msg/srv/action folder, grouped or not (#6218). Non-msg pkgs
+        # (consumer apps) DON'T get a stub; find_package for them goes through
+        # cmake's normal resolution.
+        set(_is_msg_pkg FALSE)
+        if(_pxbody MATCHES "<member_of_group>[ \t\r\n]*rosidl_interface_packages[ \t\r\n]*</member_of_group>")
+            set(_is_msg_pkg TRUE)
+        else()
+            _nros_dir_has_interfaces("${_pxdir}" _is_msg_pkg)
+        endif()
+        if(NOT _is_msg_pkg)
+            if(_pxbody MATCHES "<buildtool_depend>[ \t\r\n]*ament_cmake")
+                _nros_write_workspace_package_stub("${_emit_dir}" "${_pname}" "${_pxdir}")
+            endif()
             continue()
         endif()
-        # Issue 2278 — the bundled root is an opt-in, not a workspace: its
-        # packages resolve through the shipped modules, after AMENT.
-        if(DEFINED _NANO_ROS_PREFIX)
-            _nros_is_bundled_interface_root("${_root}" "${_NANO_ROS_PREFIX}" _ews_bundled)
-            if(_ews_bundled)
-                continue()
-            endif()
-        endif()
-        # phase-363 W2 — CONFIGURE_DEPENDS: these roots are the USER's
-        # (`NROS_INTERFACE_SEARCH_PATH`), so a newly added msg PACKAGE is
-        # invisible until something unrelated forces a reconfigure.
-        # A package under an ignore marker gets no stub.
-        _nros_search_root_package_xmls("${_root}" _pxs)
-        foreach(_pxrel ${_pxs})
-            get_filename_component(_pxdir "${_root}/${_pxrel}" DIRECTORY)
-            nros_read_package_xml_body("${_root}/${_pxrel}" _pxbody)
-            # Extract the pkg's own <name>.
-            if(NOT _pxbody MATCHES "<name>[ \t\r\n]*([A-Za-z0-9_-]+)[ \t\r\n]*</name>")
-                continue()
-            endif()
-            string(REGEX REPLACE ".*<name>[ \t\r\n]*([A-Za-z0-9_-]+)[ \t\r\n]*</name>.*" "\\1" _pname "${_pxbody}")
-            # Heuristic: emit a stub iff the pkg looks like a msg pkg —
-            # member_of_group=rosidl_interface_packages OR holds a definition in
-            # any msg/srv/action folder, grouped or not (#6218). Non-msg pkgs (consumer apps) DON'T get a stub; find_package
-            # for them goes through cmake's normal resolution.
-            set(_is_msg_pkg FALSE)
-            if(_pxbody MATCHES "<member_of_group>[ \t\r\n]*rosidl_interface_packages[ \t\r\n]*</member_of_group>")
-                set(_is_msg_pkg TRUE)
-            else()
-                _nros_dir_has_interfaces("${_pxdir}" _is_msg_pkg)
-            endif()
-            if(NOT _is_msg_pkg)
-                if(_pxbody MATCHES "<buildtool_depend>[ \t\r\n]*ament_cmake")
-                    _nros_write_workspace_package_stub("${_emit_dir}" "${_pname}" "${_pxdir}")
-                endif()
-                continue()
-            endif()
-            _nros_write_find_stub("${_emit_dir}" "${_pname}")
-        endforeach()
+        _nros_write_find_stub("${_emit_dir}" "${_pname}")
     endforeach()
 endfunction()
 
@@ -209,7 +172,8 @@ endfunction()
 # decided by `_nros_find_ros_msg_package`'s layer order. A package nano-ros
 # ships a module for is skipped: that module wins.
 function(_nros_emit_ament_find_stubs)
-    if(NOT DEFINED ENV{AMENT_PREFIX_PATH} OR "$ENV{AMENT_PREFIX_PATH}" STREQUAL "")
+    nros_interface_packages(_names ament)
+    if(NOT _names)
         return()
     endif()
     set(_emit_dir "${CMAKE_BINARY_DIR}/nros-find-stubs")
@@ -218,24 +182,20 @@ function(_nros_emit_ament_find_stubs)
         list(PREPEND CMAKE_MODULE_PATH "${_emit_dir}")
         set(CMAKE_MODULE_PATH "${CMAKE_MODULE_PATH}" PARENT_SCOPE)
     endif()
-    string(REPLACE ":" ";" _ament_paths "$ENV{AMENT_PREFIX_PATH}")
-    foreach(_prefix IN LISTS _ament_paths)
-        file(GLOB _shares LIST_DIRECTORIES true "${_prefix}/share/*")
-        foreach(_share IN LISTS _shares)
-            # An INSTALLED share dir is flat (`share/<pkg>/msg/`) whatever group
-            # folders its source used, so the three-folder probe is the whole
-            # rule here; the recursive helper (#6218) would re-glob every
-            # share dir of the install on every build.
-            if(NOT IS_DIRECTORY "${_share}/msg" AND NOT IS_DIRECTORY "${_share}/srv"
-               AND NOT IS_DIRECTORY "${_share}/action")
-                continue()
-            endif()
-            get_filename_component(_pname "${_share}" NAME)
-            if(EXISTS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Find${_pname}.cmake")
-                continue()
-            endif()
-            _nros_write_find_stub("${_emit_dir}" "${_pname}")
-        endforeach()
+    foreach(_pname IN LISTS _names)
+        nros_interface_package(${_pname} _share)
+        # An INSTALLED share dir is flat (`share/<pkg>/msg/`) whatever group
+        # folders its source used, so the three-folder probe is the whole
+        # rule here; the recursive helper (#6218) would re-glob every
+        # share dir of the install on every build.
+        if(NOT IS_DIRECTORY "${_share}/msg" AND NOT IS_DIRECTORY "${_share}/srv"
+           AND NOT IS_DIRECTORY "${_share}/action")
+            continue()
+        endif()
+        if(EXISTS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Find${_pname}.cmake")
+            continue()
+        endif()
+        _nros_write_find_stub("${_emit_dir}" "${_pname}")
     endforeach()
 endfunction()
 _nros_emit_ament_find_stubs()
@@ -254,110 +214,20 @@ if(NOT COMMAND nros_generate_interfaces AND EXISTS "${_nrm_cmake_dir}/NanoRosGen
     include("${_nrm_cmake_dir}/NanoRosGenerateInterfaces.cmake")
 endif()
 
-# --- search-path resolution ---------------------------------------------------
-
-# Walks the layered search path; sets <out_var> to the absolute pkg root dir
-# (i.e. the dir containing `package.xml`), or NOTFOUND.
+# Sets <out_var> to the absolute package root of <pkg> (the directory holding
+# its `package.xml`, or its installed share directory), or NOTFOUND. Refuses a
+# bundled copy the build has not opted in to (issue 2278).
 function(_nros_find_msg_package_root pkg out_var)
-    set(${out_var} "NOTFOUND" PARENT_SCOPE)
-
-    # Layer 1 — NROS_INTERFACE_SEARCH_PATH (env then cmake var; cmake wins).
-    set(_search_roots "")
-    if(DEFINED NROS_INTERFACE_SEARCH_PATH AND NOT NROS_INTERFACE_SEARCH_PATH STREQUAL "")
-        string(REPLACE ":" ";" _entries "${NROS_INTERFACE_SEARCH_PATH}")
-        list(APPEND _search_roots ${_entries})
-    endif()
-    nros_configure_env_watch(NROS_INTERFACE_SEARCH_PATH)  # issue 2869
-    if(DEFINED ENV{NROS_INTERFACE_SEARCH_PATH} AND NOT "$ENV{NROS_INTERFACE_SEARCH_PATH}" STREQUAL "")
-        string(REPLACE ":" ";" _env_entries "$ENV{NROS_INTERFACE_SEARCH_PATH}")
-        list(APPEND _search_roots ${_env_entries})
-    endif()
-
-    foreach(_root ${_search_roots})
-        # Issue 2278 — a bundled root on the search path is the OPT-IN to
-        # layer 3, not a layer-1 root: read there, it would shadow AMENT.
-        if(DEFINED _NANO_ROS_PREFIX)
-            _nros_is_bundled_interface_root("${_root}" "${_NANO_ROS_PREFIX}" _nfrm_bundled)
-            if(_nfrm_bundled)
-                continue()
-            endif()
-        endif()
-        # Subdir-level match: <root>/<pkg>/package.xml. An ignored package is
-        # not here: the lookup goes on to the next root, then AMENT.
-        _nros_is_ignored_dir("${_root}/${pkg}" _nfrm_ignored)
-        if(EXISTS "${_root}/${pkg}/package.xml" AND NOT _nfrm_ignored)
-            set(${out_var} "${_root}/${pkg}" PARENT_SCOPE)
-            return()
-        endif()
-        # File-glob fallback: any immediate subdir whose package.xml names <pkg>.
-        # Useful when the dir name differs from the pkg name (rare; supported
-        # for parity with colcon).
-        _nros_search_root_package_xmls("${_root}" _candidates)
-        foreach(_pxrel ${_candidates})
-            get_filename_component(_pxdir "${_root}/${_pxrel}" DIRECTORY)
-            nros_read_package_xml_body("${_root}/${_pxrel}" _pxbody)
-            if(_pxbody MATCHES "<name>[ \t\r\n]*${pkg}[ \t\r\n]*</name>")
-                set(${out_var} "${_pxdir}" PARENT_SCOPE)
-                return()
-            endif()
-        endforeach()
-    endforeach()
-
-    # Layer 2 — AMENT_PREFIX_PATH.
-    if(DEFINED ENV{AMENT_PREFIX_PATH})
-        string(REPLACE ":" ";" _ament_paths "$ENV{AMENT_PREFIX_PATH}")
-        foreach(_prefix ${_ament_paths})
-            set(_share_root "${_prefix}/share/${pkg}")
-            if(EXISTS "${_share_root}/package.xml")
-                set(${out_var} "${_share_root}" PARENT_SCOPE)
-                return()
-            endif()
-            # AMENT install layout may also drop the IDLs directly in
-            # `<prefix>/share/<pkg>/{msg,srv,action}/` without a package.xml
-            # (some installers strip it). Synthesize the candidate dir so
-            # the caller can still glob IDLs out of it. Installed, so flat
-            # (#6218 concerns source packages only).
-            if(EXISTS "${_share_root}/msg" OR EXISTS "${_share_root}/srv" OR EXISTS "${_share_root}/action")
-                set(${out_var} "${_share_root}" PARENT_SCOPE)
-                return()
-            endif()
-        endforeach()
-    endif()
-
-    # Layer 3 — bundled (the codegen bundle + share/nano-ros/).
-    # _NANO_ROS_PREFIX is populated by NanoRosGenerateInterfaces.cmake on
-    # first include.
-    #
-    # phase-465 W5 — a `${_NANO_ROS_PREFIX}/packages/interfaces/${pkg}` rung
-    # used to sit first here and it could never match. `${pkg}` is an AMENT
-    # name (`rcl_interfaces`), while that directory held four hyphenated DRIVER
-    # packages (`rcl-interfaces`, …), none of which carried `msg/` either — so
-    # even a name that matched would have found no IDL. The collapse removed
-    # those directories outright, which leaves a rung whose only remaining
-    # effect is on a reader's belief about where a message package can come
-    # from. Interface DEFINITIONS are bundled at `packages/cli/interfaces/`,
-    # below; `packages/interfaces/` holds pre-generated RUST crates, which are
-    # not something this stub can consume.
-    if(DEFINED _NANO_ROS_PREFIX AND NOT _NANO_ROS_PREFIX STREQUAL "")
-        # phase-327 / issue 0368 — the CODEGEN bundle (`packages/cli/
-        # interfaces/`, the same share trees `nros configure` falls back to), so
-        # a ROS-less host resolves std_msgs & co. here too. Without this
-        # rung the stub silently generated NOTHING for a dep package and
-        # the cpp-ffi closure compiled a consumer whose embedded
-        # `std_msgs_msg_header_t` did not exist (local_msg_pkg fixture).
-        set(_nfrm_bundled_root "")
-        if(EXISTS "${_NANO_ROS_PREFIX}/packages/cli/interfaces/${pkg}/package.xml")
-            set(_nfrm_bundled_root "${_NANO_ROS_PREFIX}/packages/cli/interfaces/${pkg}")
-        elseif(EXISTS "${_NANO_ROS_PREFIX}/share/nano-ros/interfaces/${pkg}")
-            set(_nfrm_bundled_root "${_NANO_ROS_PREFIX}/share/nano-ros/interfaces/${pkg}")
-        endif()
-        if(_nfrm_bundled_root)
-            # Issue 2278 — only behind the opt-in; otherwise configure's refusal.
-            _nros_refuse_bundled_interfaces(${pkg} "${_NANO_ROS_PREFIX}" "${_nfrm_bundled_root}/package.xml")
-            set(${out_var} "${_nfrm_bundled_root}" PARENT_SCOPE)
-            return()
+    nros_interface_package(${pkg} _dir _origin)
+    if(_origin STREQUAL "bundled")
+        if(NOT DEFINED _NANO_ROS_PREFIX OR _NANO_ROS_PREFIX STREQUAL "")
+            set(_dir "NOTFOUND")
+        else()
+            file(GLOB_RECURSE _files "${_dir}/package.xml" "${_dir}/*.msg" "${_dir}/*.srv" "${_dir}/*.action")
+            _nros_refuse_bundled_interfaces(${pkg} "${_NANO_ROS_PREFIX}" ${_files})
         endif()
     endif()
+    set(${out_var} "${_dir}" PARENT_SCOPE)
 endfunction()
 
 # --- dependency scrape ------------------------------------------------------

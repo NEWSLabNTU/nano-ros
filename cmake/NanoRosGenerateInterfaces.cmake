@@ -101,10 +101,9 @@ set(_NROS_CODEGEN_TARGET_PROFILE_DIR "${NROS_CARGO_PROFILE_DIR}")
 _nros_resolve_codegen_tool(_NANO_ROS_CODEGEN_TOOL)
 
 # _nros_resolve_interface(<target> <relpath> <out_var>) — thin wrapper over the
-# shared core resolver (Phase 246.2b), supplying the bundled-interface prefix.
+# shared core resolver (Phase 246.2b).
 function(_nros_resolve_interface target relpath out_var)
-  _nros_resolve_interface_file("${target}" "${relpath}" _r
-    BUNDLED_PREFIX "${_NANO_ROS_PREFIX}")
+  _nros_resolve_interface_file("${target}" "${relpath}" _r)
   set(${out_var} "${_r}" PARENT_SCOPE)
 endfunction()
 
@@ -224,34 +223,14 @@ function(nros_generate_interfaces target)
     _nros_package_interface_files("${CMAKE_CURRENT_SOURCE_DIR}" _local_files)
     list(APPEND _interface_files ${_local_files})
 
-    # 2. Ament index — the FIRST prefix that has the package, as in ament
-    #    (issue 1781). Appending every prefix's files gave a package present
-    #    in an overlay AND its underlay both copies of each interface.
-    if(NOT _interface_files AND DEFINED ENV{AMENT_PREFIX_PATH})
-      string(REPLACE ":" ";" _ament_paths "$ENV{AMENT_PREFIX_PATH}")
-      foreach(_prefix ${_ament_paths})
-        _nros_package_interface_files("${_prefix}/share/${target}" _ament_files)
-        list(APPEND _interface_files ${_ament_files})
-        if(_interface_files)
-          break()
-        endif()
-      endforeach()
-    endif()
-
-    # 3. Bundled interfaces
+    # 2. Where the search list finds the package (#6333): one directory, so
+    #    an overlay's copy is never mixed with its underlay's (issue 1781).
     if(NOT _interface_files)
-      _nros_package_interface_files("${_NANO_ROS_PREFIX}/share/nano-ros/interfaces/${target}" _bundled_files)
-      list(APPEND _interface_files ${_bundled_files})
-    endif()
-
-    # 4. Source tree — issue 0663. Same fact as tier 3, different layout: the
-    # bundled path is where an INSTALL puts these files, `packages/cli/interfaces`
-    # is where the checkout ships them. Without this a ROS-less source tree
-    # found no `std_msgs` at all, and the error listed three paths none of which
-    # was the one holding the file.
-    if(NOT _interface_files)
-      _nros_package_interface_files("${_NANO_ROS_PREFIX}/packages/cli/interfaces/${target}" _src_files)
-      list(APPEND _interface_files ${_src_files})
+      nros_interface_package(${target} _found_dir)
+      if(_found_dir)
+        _nros_package_interface_files("${_found_dir}" _found_files)
+        list(APPEND _interface_files ${_found_files})
+      endif()
     endif()
 
     if(NOT _interface_files)
@@ -1175,73 +1154,44 @@ function(nros_workspace_interfaces)
   # sibling's `find_package(<library package>)` failed for want of a
   # `<pkg>Config.cmake` (or, with ROS sourced, loaded the installed upstream
   # copy). The Zephyr arm's `nros_workspace_interfaces` makes the same call.
+  set(NROS_INTERFACE_SEARCH_PATH "${_roots}")
   if(COMMAND _nros_emit_workspace_find_stubs)
-    set(NROS_INTERFACE_SEARCH_PATH "${_roots}")
     _nros_emit_workspace_find_stubs()
     # The stub directory joined this function's CMAKE_MODULE_PATH; the
     # caller's directory, whose subdirectories do the finding, needs it.
     set(CMAKE_MODULE_PATH "${CMAKE_MODULE_PATH}" PARENT_SCOPE)
   endif()
 
-  # 1) Scan: collect (pkg_name, pkg_dir, deps).
+  # 1) The workspace's packages, as the search list resolves them (#6333):
+  #    any depth, ignore markers honoured, the first root with a name wins,
+  #    and a package added under a root re-runs the configure. Of these, the
+  #    interface packages, and their deps that are in this workspace too;
+  #    others (e.g. std_msgs from AMENT) go through find_package's smart stub
+  #    when the per-pkg add_subdirectory runs, not here.
   set(_pkg_names "")
-  set(_seen "")
-  foreach(_root ${_roots})
-    if(NOT IS_DIRECTORY "${_root}")
-      continue()
-    endif()
-    # Issue 2278 — the bundled root on the search path is the opt-in to the
-    # bundled copies as a fallback, not a workspace whose every package is
-    # built here.
-    _nros_is_bundled_interface_root("${_root}" "${_NANO_ROS_PREFIX}" _ws_bundled)
-    if(_ws_bundled)
-      continue()
-    endif()
-    # phase-360 W2 — a NEW msg package appearing under a scanned root is an
-    # input to this discovery, same as a new `.msg` above.
-    # A package under an ignore marker is not one of the workspace's.
-    _nros_search_root_package_xmls("${_root}" _pxs)
-    foreach(_pxrel ${_pxs})
-      get_filename_component(_pxdir "${_root}/${_pxrel}" DIRECTORY)
-      nros_read_package_xml_body("${_root}/${_pxrel}" _pxbody)
-      if(NOT _pxbody MATCHES "<name>[ \t\r\n]*([A-Za-z0-9_-]+)[ \t\r\n]*</name>")
-        continue()
-      endif()
-      string(REGEX REPLACE ".*<name>[ \t\r\n]*([A-Za-z0-9_-]+)[ \t\r\n]*</name>.*" "\\1" _pname "${_pxbody}")
-      # Skip non-msg pkgs.
-      set(_is_msg FALSE)
-      if(_pxbody MATCHES "<member_of_group>[ \t\r\n]*rosidl_interface_packages[ \t\r\n]*</member_of_group>")
-        set(_is_msg TRUE)
-      else()
-        # #6218 — definitions in any `msg`/`srv`/`action` folder, grouped or not.
-        _nros_dir_has_interfaces("${_pxdir}" _is_msg)
-      endif()
+  nros_interface_packages(_ws_names workspace)
+  foreach(_pname IN LISTS _ws_names)
+    nros_interface_package(${_pname} _pxdir)
+    nros_read_package_xml_body("${_pxdir}/package.xml" _pxbody)
+    if(NOT _pxbody MATCHES "<member_of_group>[ \t\r\n]*rosidl_interface_packages[ \t\r\n]*</member_of_group>")
+      # #6218 — definitions in any `msg`/`srv`/`action` folder, grouped or not.
+      _nros_dir_has_interfaces("${_pxdir}" _is_msg)
       if(NOT _is_msg)
         continue()
       endif()
-      # Shadowing — first root with this pkg name wins.
-      if("${_pname}" IN_LIST _seen)
-        message(STATUS
-          "nros_workspace_interfaces: ${_pname} found in multiple roots — keeping earlier; shadowed copy at ${_pxdir}")
-        continue()
+    endif()
+    list(APPEND _pkg_names "${_pname}")
+    set(_pkg_${_pname}_dir "${_pxdir}")
+    _nros_parse_pkg_deps_inline("${_pxdir}/package.xml" _pkg_${_pname}_deps)
+  endforeach()
+  foreach(_pname IN LISTS _pkg_names)
+    set(_wd "")
+    foreach(_dep IN LISTS _pkg_${_pname}_deps)
+      if("${_dep}" IN_LIST _pkg_names)
+        list(APPEND _wd "${_dep}")
       endif()
-      list(APPEND _seen "${_pname}")
-      list(APPEND _pkg_names "${_pname}")
-      set(_pkg_${_pname}_dir "${_pxdir}")
-      # Parse deps so we can topo-sort.
-      _nros_parse_pkg_deps_inline("${_root}/${_pxrel}" _d)
-      # Filter to deps that are ALSO in this workspace — cross-workspace
-      # deps (e.g. std_msgs from AMENT) go through find_package's smart
-      # stub when the per-pkg add_subdirectory runs, not here.
-      set(_wd "")
-      foreach(_dep ${_d})
-        if("${_dep}" IN_LIST _seen
-            OR EXISTS "${_root}/${_dep}/package.xml")
-          list(APPEND _wd "${_dep}")
-        endif()
-      endforeach()
-      set(_pkg_${_pname}_deps "${_wd}")
     endforeach()
+    set(_pkg_${_pname}_deps "${_wd}")
   endforeach()
 
   if(NOT _pkg_names)

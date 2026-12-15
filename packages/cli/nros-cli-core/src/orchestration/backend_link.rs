@@ -642,59 +642,27 @@ mod tests {
     use super::*;
     use cargo_nano_ros::rmw_resolver::test_support;
 
-    /// A user who opts in to the bundled interfaces (the search path names
-    /// `packages/cli/interfaces/`, ROS absent) must find every package the
-    /// runtime makes a node interface from, or a backend that needs a
-    /// generated descriptor for every type (Cyclone) refuses the image: the
-    /// CLI here, and the cmake road at configure. Both read the bundled root
-    /// as a directory of `<pkg>/package.xml`, so the table's packages must
-    /// each be one. Env-free: the bundled index alone, no ament.
-    /// The same opt-in, through the resolver the cmake road configures with
-    /// (`_nros_find_msg_package_root`): with no ROS (no AMENT_PREFIX_PATH)
-    /// and the bundled root on the search path, every table package resolves
-    /// to its bundled copy. Negative control: without the opt-in the bundled
-    /// copies are refused, so the script is answering the opt-in question
-    /// and not passing whatever it is asked.
+    /// With no ROS, every package the runtime's own types come from resolves
+    /// to its bundled copy, whether or not the build opted in; the opt-in is
+    /// each road's refusal (`tests/cmake-bundled-interfaces-tests.sh`).
     #[test]
-    fn runtime_interface_packages_resolve_from_the_opted_in_bundle() {
-        let root = test_support::checkout();
-        let bundled = root.join("packages/cli/interfaces");
-        let script = root.join("scripts/check/runtime-interface-bundle-resolution.cmake");
-        let run = |opt_in: bool| {
-            let mut c = crate::builder::handoff::build_tool_command("cmake");
-            c.arg("-P").arg(&script).env_remove("AMENT_PREFIX_PATH");
-            if opt_in {
-                c.env("NROS_INTERFACE_SEARCH_PATH", &bundled);
-            } else {
-                c.env_remove("NROS_INTERFACE_SEARCH_PATH");
-            }
-            let out = c
-                .output()
-                .expect("running cmake -P (cmake is a build requirement of this repo)");
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
-            (out.status.success(), text)
-        };
-        let (ok, text) = run(true);
-        assert!(ok, "opted in, ROS absent:\n{text}");
+    fn runtime_interface_packages_resolve_from_the_bundle() {
+        use cargo_nano_ros::interface_paths::{Origin, interface_paths, packages};
+        let bundled = test_support::checkout().join("packages/cli/interfaces");
+        let found = packages(&interface_paths(vec![], bundled.to_str(), None));
         for p in &nros_orchestration_ir::runtime_interface_types::table().packages {
-            let want = format!("{}={}", p.name, bundled.join(&p.name).display());
-            assert!(text.contains(&want), "{want} missing:\n{text}");
+            let at = found
+                .get(&p.name)
+                .unwrap_or_else(|| panic!("`{}` resolves nowhere", p.name));
+            assert_eq!(at.origin, Origin::Bundled, "{}", p.name);
+            assert!(at.dir.ends_with(&p.name), "{}", at.dir.display());
         }
-        let (ok, text) = run(false);
-        assert!(
-            !ok && text
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .contains("does not generate it from its bundled copy"),
-            "not opted in, ROS absent, the bundle must be refused:\n{text}"
-        );
     }
 
+    /// A user who opts in to the bundled interfaces must find every package
+    /// the runtime makes a node interface from, or a backend that needs a
+    /// generated descriptor for every type (Cyclone) refuses the image. The
+    /// table's packages must each be a bundled directory. Env-free.
     #[test]
     fn every_runtime_interface_package_is_bundled() {
         let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../interfaces");

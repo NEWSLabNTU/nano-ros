@@ -16,13 +16,17 @@
 #      hidden folder and a COLCON_IGNOREd folder are not entered;
 #   5. one name defined twice stops the configure, naming both files;
 #   7. a search-path entry's package under any ignore marker is not one of its
-#      packages (`_nros_search_root_package_xmls`), while an entry that itself
-#      carries a marker is still read;
+#      packages (`nros_interface_packages`), while an entry that itself
+#      carries a marker is still read; a package below a group folder is one,
+#      by the name it declares and not its directory's;
 #   8. the find-stub layer skips it too: no `Find<pkg>.cmake` is written for
 #      it, and the package-root lookup does not resolve it;
 #   9. `nros_workspace_interfaces(PACKAGES ...)` builds the named packages
 #      only, in dependency order; without PACKAGES it builds every one found,
-#      and PACKAGES with no names builds none.
+#      and PACKAGES with no names builds none;
+#  10. one name in the workspace, in an underlay on the search path and in an
+#      ament prefix resolves to the workspace's copy, and to the next one as
+#      each is taken away; a package added under a group re-runs the configure.
 # A throwaway `project(NONE)` configure per case (CONFIGURE_DEPENDS is refused
 # in script mode); no compiler, seconds.
 set -euo pipefail
@@ -34,6 +38,16 @@ trap 'rm -rf "$tmp"' EXIT
 fail=0
 
 put() { mkdir -p "$(dirname "$1")"; printf '%s\n' "${2:-}" >"$1"; }
+
+# issue 1850 -- this checkout's CLI, or the explicit $NROS_CLI the gate passes:
+# it answers where a package is (#6333).
+# shellcheck source=scripts/build/cargo.sh
+source "$root/scripts/build/cargo.sh"
+NROS_BIN="${NROS_CLI:-$(nros_cli_bin --checkout-only 2>/dev/null || true)}"
+if [ -z "$NROS_BIN" ]; then
+    echo "  FAIL  in-tree CLI not built -- run \`just setup-cli\`"
+    exit 1
+fi
 
 # run <pkg dir> -> rc, out (FILES=<rel paths, ;-separated> HAS=<bool>)
 run() {
@@ -131,10 +145,10 @@ run_root() {
         'project(search_root_probe NONE)' \
         "include(\"$root/cmake/NanoRosInterfaceFiles.cmake\")" \
         "set(_root \"$1\")" \
-        '_nros_search_root_package_xmls("${_root}" _pxs)' \
-        'message(STATUS "PXS=${_pxs}")' \
         'set(NROS_INTERFACE_SEARCH_PATH "${_root}")' \
         "include(\"$root/cmake/find/_NrosFindRosMsgPackage.cmake\")" \
+        'nros_interface_packages(_pxs workspace)' \
+        'message(STATUS "PXS=${_pxs}")' \
         'file(GLOB _stubs RELATIVE "${CMAKE_BINARY_DIR}/nros-find-stubs" "${CMAKE_BINARY_DIR}/nros-find-stubs/Find*.cmake")' \
         'list(SORT _stubs)' \
         'message(STATUS "STUBS=${_stubs}")' \
@@ -144,14 +158,12 @@ run_root() {
         'message(STATUS "IGN=${_i}")' \
         >"$d/CMakeLists.txt"
     rc=0
-    # The Find module resolves the codegen tool on include. These cases run no
-    # codegen, so a stub stands in: a fresh checkout has no `nros` built yet.
     out="$(env -u AMENT_PREFIX_PATH -u NROS_INTERFACE_SEARCH_PATH cmake -S "$d" -B "$d/b" \
-        -D_NANO_ROS_CODEGEN_TOOL="$codegen_stub" 2>&1)" || rc=$?
+        -D_NANO_ROS_CODEGEN_TOOL="$NROS_BIN" 2>&1)" || rc=$?
 }
-codegen_stub="$tmp/nros-codegen-stub"
-printf '#!/bin/sh\nexit 0\n' >"$codegen_stub"
-chmod +x "$codegen_stub"
+put "$tmp/external/tier4_autoware_msgs/group/other_dir/package.xml" \
+    '<package format="3"><name>grouped_below_msgs</name></package>'
+put "$tmp/external/tier4_autoware_msgs/group/other_dir/msg/Ping.msg" 'int32 seq'
 
 r="$tmp/external/tier4_autoware_msgs"
 mkdir -p "$r/.git"
@@ -169,15 +181,15 @@ put "$r/kept_msgs/package.xml" '<package format="3"><name>kept_msgs</name></pack
 put "$r/kept_msgs/msg/Ping.msg" 'int32 seq'
 run_root "$r"
 check "7. a package under any ignore marker is not one of an entry's packages" \
-    "$([ "$rc" -eq 0 ] && grep -q -- '-- PXS=kept_msgs/package.xml$' <<<"$out"; echo $?)"
+    "$([ "$rc" -eq 0 ] && grep -q -- '-- PXS=grouped_below_msgs;kept_msgs$' <<<"$out"; echo $?)"
 check "8. no Find stub is written for an ignored package, and the lookup misses it" \
-    "$([ "$rc" -eq 0 ] && grep -q -- '-- STUBS=Findkept_msgs.cmake$' <<<"$out" \
+    "$([ "$rc" -eq 0 ] && grep -q -- '-- STUBS=Findgrouped_below_msgs.cmake;Findkept_msgs.cmake$' <<<"$out" \
         && grep -q -- "-- KEPT=$r/kept_msgs\$" <<<"$out" \
         && grep -q -- '-- IGN=NOTFOUND$' <<<"$out"; echo $?)"
 put "$r/COLCON_IGNORE" ''
 run_root "$r"
 check "7. an entry that itself carries a marker is still read" \
-    "$([ "$rc" -eq 0 ] && grep -q -- '-- PXS=kept_msgs/package.xml$' <<<"$out"; echo $?)"
+    "$([ "$rc" -eq 0 ] && grep -q -- '-- PXS=grouped_below_msgs;kept_msgs$' <<<"$out"; echo $?)"
 
 # run_ws <root> <args> -> rc, out: `nros_workspace_interfaces(PATHS <root>
 # <args>)`. Each package's CMakeLists prints `BUILT=<name>` when it is added.
@@ -193,7 +205,7 @@ run_ws() {
         >"$d/CMakeLists.txt"
     rc=0
     out="$(env -u AMENT_PREFIX_PATH -u NROS_INTERFACE_SEARCH_PATH cmake -S "$d" -B "$d/b" \
-        -D_NANO_ROS_CODEGEN_TOOL="$codegen_stub" 2>&1)" || rc=$?
+        -D_NANO_ROS_CODEGEN_TOOL="$NROS_BIN" 2>&1)" || rc=$?
 }
 built() { grep -o -- '-- BUILT=[a-z_]*' <<<"$out" | sed 's/-- BUILT=//' | tr '\n' ' '; }
 w="$tmp/ws_select"
@@ -213,6 +225,44 @@ check "9. without PACKAGES every package found is built" \
 run_ws "$w" "PACKAGES"
 check "9. PACKAGES with no names builds none" \
     "$([ "$rc" -eq 0 ] && [ "$(built)" = "" ]; echo $?)"
+
+o="$tmp/order"
+for at in ws/src/grp under/deep ament/share; do
+    put "$o/$at/my_msgs/package.xml" '<package format="3"><name>my_msgs</name></package>'
+    put "$o/$at/my_msgs/msg/Ping.msg" 'int32 seq'
+done
+mkdir -p "$o/proj"
+printf '%s\n' \
+    'cmake_minimum_required(VERSION 3.22)' \
+    'project(search_order_probe NONE)' \
+    "set(NROS_INTERFACE_SEARCH_PATH \"$o/ws/src\")" \
+    "include(\"$root/cmake/NanoRosInterfacePackages.cmake\")" \
+    'nros_interface_package(my_msgs _d _o)' \
+    'message(STATUS "AT=${_o}:${_d}")' \
+    'nros_interface_package(late_msgs _l)' \
+    'message(STATUS "LATE=${_l}")' \
+    >"$o/proj/CMakeLists.txt"
+run_order() {
+    rc=0
+    out="$(AMENT_PREFIX_PATH="$o/ament" NROS_INTERFACE_SEARCH_PATH="$o/under" \
+        cmake -S "$o/proj" -B "$o/b" -D_NANO_ROS_CODEGEN_TOOL="$NROS_BIN" 2>&1)" || rc=$?
+}
+at_is() { [ "$rc" -eq 0 ] && grep -qF -- "-- AT=$1" <<<"$out"; echo $?; }
+run_order
+check "10. the workspace's copy wins over an underlay's and ament's" \
+    "$(at_is "workspace:$o/ws/src/grp/my_msgs")"
+touch "$o/ws/src/grp/my_msgs/COLCON_IGNORE"
+run_order
+check "10. ...then the underlay's" "$(at_is "workspace:$o/under/deep/my_msgs")"
+touch "$o/under/deep/my_msgs/AMENT_IGNORE"
+run_order
+check "10. ...then ament's" "$(at_is "ament:$o/ament/share/my_msgs")"
+sleep 1
+put "$o/ws/src/grp/late_dir/package.xml" '<package format="3"><name>late_msgs</name></package>'
+rc=0
+out="$(AMENT_PREFIX_PATH="$o/ament" NROS_INTERFACE_SEARCH_PATH="$o/under" cmake --build "$o/b" 2>&1)" || rc=$?
+check "10. a package added under a group re-runs the configure" \
+    "$([ "$rc" -eq 0 ] && grep -qF -- "-- LATE=$o/ws/src/grp/late_dir" <<<"$out"; echo $?)"
 
 [ "$fail" -eq 0 ] || exit 1
 echo "cmake-interface-files: OK"

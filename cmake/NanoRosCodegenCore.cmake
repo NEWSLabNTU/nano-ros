@@ -44,6 +44,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosResolved.cmake")
 # `module_ext_root` hook can reach the CLI before `project()` without loading
 # the whole codegen core.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCli.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosInterfacePackages.cmake")  # #6333
 
 # Issue 0991, phase-530 W4 -- both fragments above are written LATER in a
 # configure than they are read. Their readers read `nros configure`'s seed and
@@ -616,46 +617,6 @@ endfunction()
 function(nros_message_bounds_files _output_dir _json_var _cmake_var)
     set(${_json_var} "${_output_dir}/nros_message_bounds.json" PARENT_SCOPE)
     set(${_cmake_var} "${_output_dir}/nros_message_bounds.cmake" PARENT_SCOPE)
-endfunction()
-
-# nros_codegen_search_path(<out_var>)
-#
-# Issue 3146 -- THE interface search path a codegen call runs with, `:`-joined
-# for the CLI's environment: the cmake variable's entries, then each entry of
-# the exported value it does not already hold. The variable already carries the
-# workspace's roots ahead of `$ENV{NROS_INTERFACE_SEARCH_PATH}` when a
-# generated root or a `-D` set it (`cmake_root::interface_search_path_cmake`),
-# so the exported value is appended at most once. The same answer, in the same
-# order, as the CLI's `configure::interface_search_path_for`.
-#
-# With only one of the two set, the value is that one, spelled as before:
-# the variable with `;` turned into `:`, or the exported value verbatim. Both
-# set used to resolve to the exported value ALONE, so a workspace's own
-# message packages were missing from codegen whenever a user exported the
-# variable for something else.
-function(nros_codegen_search_path _out)
-    nros_configure_env_watch(NROS_INTERFACE_SEARCH_PATH)  # issue 2869
-    set(_var "")
-    if(DEFINED NROS_INTERFACE_SEARCH_PATH)
-        set(_var "${NROS_INTERFACE_SEARCH_PATH}")
-    endif()
-    set(_env "")
-    if(DEFINED ENV{NROS_INTERFACE_SEARCH_PATH})
-        set(_env "$ENV{NROS_INTERFACE_SEARCH_PATH}")
-    endif()
-    if(_var STREQUAL "")
-        set(${_out} "${_env}" PARENT_SCOPE)
-        return()
-    endif()
-    string(REPLACE ":" ";" _entries "${_var}")
-    if(NOT _env STREQUAL "")
-        string(REPLACE ":" ";" _env_entries "${_env}")
-        list(APPEND _entries ${_env_entries})
-        list(REMOVE_ITEM _entries "")
-        list(REMOVE_DUPLICATES _entries)
-    endif()
-    string(REPLACE ";" ":" _search "${_entries}")
-    set(${_out} "${_search}" PARENT_SCOPE)
 endfunction()
 
 # nros_codegen_env_prefix(<out_var>)
@@ -1334,20 +1295,13 @@ function(_nros_resolve_codegen_tool _cv)
     set(${_cv} "${${_cv}}" CACHE INTERNAL "Path to nros CLI" FORCE)
 endfunction()
 
-# _nros_resolve_interface_file(<target> <relpath> <out_var> [BUNDLED_PREFIX <p>])
+# _nros_resolve_interface_file(<target> <relpath> <out_var>)
 #
-# Resolve a ROS interface file in tiers, setting <out_var> (caller scope) to the
-# path or NOTFOUND:
-#   0. absolute <relpath> (pass through if it EXISTS)
-#   1. local      ${CMAKE_CURRENT_SOURCE_DIR}/<relpath>
-#   2. ament      <p>/share/<target>/<relpath> for each AMENT_PREFIX_PATH entry
-#   3. bundled    <BUNDLED_PREFIX>/share/nano-ros/interfaces/<target>/<relpath>
-#                 (only when BUNDLED_PREFIX is given)
-# `CMAKE_CURRENT_SOURCE_DIR` is the consumer's directory scope (a function does
-# not change it), matching the per-generator resolvers this replaces. The
-# bundled tier is opt-in via the prefix so a tree without one simply skips it.
+# Resolve a ROS interface file, setting <out_var> (caller scope) to the path or
+# NOTFOUND: an absolute <relpath> that exists, then
+# ${CMAKE_CURRENT_SOURCE_DIR}/<relpath> (the calling package's own), then
+# <relpath> in the directory `nros_interface_package` gives for <target>.
 function(_nros_resolve_interface_file target relpath out_var)
-    cmake_parse_arguments(_R "" "BUNDLED_PREFIX" "" ${ARGN})
     set(${out_var} "NOTFOUND" PARENT_SCOPE)
     if(IS_ABSOLUTE "${relpath}")
         if(EXISTS "${relpath}")
@@ -1360,35 +1314,9 @@ function(_nros_resolve_interface_file target relpath out_var)
         set(${out_var} "${_local}" PARENT_SCOPE)
         return()
     endif()
-    if(DEFINED ENV{AMENT_PREFIX_PATH})
-        string(REPLACE ":" ";" _ament_paths "$ENV{AMENT_PREFIX_PATH}")
-        foreach(_prefix ${_ament_paths})
-            set(_cand "${_prefix}/share/${target}/${relpath}")
-            if(EXISTS "${_cand}")
-                set(${out_var} "${_cand}" PARENT_SCOPE)
-                return()
-            endif()
-        endforeach()
-    endif()
-    if(_R_BUNDLED_PREFIX)
-        set(_cand "${_R_BUNDLED_PREFIX}/share/nano-ros/interfaces/${target}/${relpath}")
-        if(EXISTS "${_cand}")
-            set(${out_var} "${_cand}" PARENT_SCOPE)
-            return()
-        endif()
-        # issue 0663 — tier 4, the SOURCE tree. The bundled tier above names an
-        # INSTALLED layout (`share/nano-ros/interfaces/`), which a checkout does
-        # not have: in-tree the same files ship at `packages/cli/interfaces/`.
-        # So on a host with no ROS, `std_msgs/msg/String.msg` resolved nowhere
-        # and every CycloneDDS fixture that generates interfaces through cmake
-        # failed — while the files sat in the repo being searched. The compat
-        # stub `_NrosFindRosMsgPackage.cmake` already knew this location; the
-        # tier list did not.
-        set(_cand "${_R_BUNDLED_PREFIX}/packages/cli/interfaces/${target}/${relpath}")
-        if(EXISTS "${_cand}")
-            set(${out_var} "${_cand}" PARENT_SCOPE)
-            return()
-        endif()
+    nros_interface_package(${target} _dir)
+    if(_dir AND EXISTS "${_dir}/${relpath}")
+        set(${out_var} "${_dir}/${relpath}" PARENT_SCOPE)
     endif()
 endfunction()
 

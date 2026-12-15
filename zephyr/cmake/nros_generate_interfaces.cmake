@@ -103,14 +103,9 @@ endif()
 _nros_resolve_codegen_tool(_NROS_ZEPHYR_CODEGEN_TOOL)
 
 # _nros_zephyr_resolve_interface(<target> <relpath> <out_var>) — thin wrapper
-# over the shared core resolver (Phase 246.2b). Supplies the bundled-interface
-# prefix (the nano-ros repo root, = this file's dir up two), which gives the
-# Zephyr tree the bundled fallback tier it previously lacked — a no-op in-tree
-# (no `share/nano-ros/interfaces/`) but functional for an installed layout.
+# over the shared core resolver (Phase 246.2b).
 function(_nros_zephyr_resolve_interface target relpath out_var)
-  get_filename_component(_nros_repo "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
-  _nros_resolve_interface_file("${target}" "${relpath}" _r
-    BUNDLED_PREFIX "${_nros_repo}")
+  _nros_resolve_interface_file("${target}" "${relpath}" _r)
   set(${out_var} "${_r}" PARENT_SCOPE)
 endfunction()
 
@@ -213,13 +208,14 @@ function(nros_generate_interfaces target)
     _nros_package_interface_files("${CMAKE_CURRENT_SOURCE_DIR}" _local_files)
     list(APPEND _interface_files ${_local_files})
 
-    # Fall back to ament index
-    if(NOT _interface_files AND DEFINED ENV{AMENT_PREFIX_PATH})
-      string(REPLACE ":" ";" _ament_paths "$ENV{AMENT_PREFIX_PATH}")
-      foreach(_prefix ${_ament_paths})
-        _nros_package_interface_files("${_prefix}/share/${target}" _ament_files)
-        list(APPEND _interface_files ${_ament_files})
-      endforeach()
+    # Where the search list finds the package (#6333): one directory, so an
+    # overlay's copy is never mixed with its underlay's.
+    if(NOT _interface_files)
+      nros_interface_package(${target} _found_dir)
+      if(_found_dir)
+        _nros_package_interface_files("${_found_dir}" _found_files)
+        list(APPEND _interface_files ${_found_files})
+      endif()
     endif()
 
     if(NOT _interface_files)
