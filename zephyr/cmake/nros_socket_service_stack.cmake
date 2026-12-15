@@ -57,6 +57,22 @@ function(nros_zsock_poll_array_bytes out)
     set(${out} "${_bytes}" PARENT_SCOPE)
 endfunction()
 
+# GitHub #6737 -- the poll array as the C definition NROS_ZSOCK_POLL_ARRAY_BYTES,
+# which <rclc/detail/sched_task_memory_zephyr.h> adds to every level stack it
+# derives, because a level that parks on its sessions' handles runs
+# `zsock_poll` on that stack. Unlike nros_zsock_poll_array_bytes, native_sim is
+# a number here, 0 (a host pthread's stack, nothing to add), so "" keeps one
+# meaning: the poll maximum is unknown. The caller then defines nothing, and
+# the header refuses an image that compiles the handle park in.
+function(nros_zsock_poll_array_definition out)
+    if(CONFIG_ARCH_POSIX)
+        set(${out} 0 PARENT_SCOPE)
+        return()
+    endif()
+    nros_zsock_poll_array_bytes(_bytes)
+    set(${out} "${_bytes}" PARENT_SCOPE)
+endfunction()
+
 # The poll knob as the image spells it, for a refusal to name.
 function(_nros_zsock_poll_knob out)
     if(DEFINED CONFIG_ZVFS_POLL_MAX)

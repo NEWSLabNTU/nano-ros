@@ -43,8 +43,9 @@
  * members state nothing gets exactly CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_BYTES, the
  * stack every sched task got before. A generated entry passes a spawned level that
  * declares no `stack_bytes` as `NROS_LEVEL_STACK_BYTES(member)`, and the cost
- * report (`scripts/nros-mem-report.py --levels`) checks the static against the
- * same arithmetic.
+ * report (`scripts/nros-mem-report.py --levels`) checks the static holds at
+ * least the members' need and the worker frame (the poll array below comes on
+ * top).
  *
  * The frame covers the level's own setup (open_level, the
  * members' registration), which runs on the level's stack before its first
@@ -59,8 +60,28 @@
 #endif
 #define NROS_LEVEL_CALLBACK_STACK_DEFAULT_                                                         \
     (NROS_SCHED_TASK_STACK_DEFAULT_ - NROS_LEVEL_WORKER_FRAME_)
+/* A level that parks on its sessions' handles (the handle
+ * park, compiled in under the condition platform.c's NROS_ZEPHYR_HANDLE_PARK
+ * uses) runs `zsock_poll` on its own stack, and Zephyr puts the whole poll
+ * array there: one k_poll_event per poll-maximum entry, whatever is polled
+ * (10,240 B at a poll maximum of 256 on a 64-bit target). So every derived
+ * level stack holds it on top of the members' need and the worker frame. The
+ * module defines NROS_ZSOCK_POLL_ARRAY_BYTES from the image's Kconfig
+ * (`nros_zsock_poll_array_definition`, zephyr/cmake/nros_socket_service_stack.cmake;
+ * 0 on native_sim). A level that declares its own `stack_bytes` is used as
+ * stated. */
+#if defined(CONFIG_NET_SOCKETS) && defined(CONFIG_ZVFS_EVENTFD)
+#ifndef NROS_ZSOCK_POLL_ARRAY_BYTES
+#error                                                                                             \
+    "nano-ros: this image parks levels on socket handles, but the build gives no NROS_ZSOCK_POLL_ARRAY_BYTES (the poll maximum is unknown), so no level stack can be sized to hold zsock_poll's array"
+#endif
+#define NROS_LEVEL_POLL_ARRAY_ NROS_ZSOCK_POLL_ARRAY_BYTES
+#else
+#define NROS_LEVEL_POLL_ARRAY_ 0
+#endif
 #define NROS_LEVEL_STACK_BYTES(member)                                                             \
-    (((member) > 0u ? (member) : NROS_LEVEL_CALLBACK_STACK_DEFAULT_) + NROS_LEVEL_WORKER_FRAME_)
+    (((member) > 0u ? (member) : NROS_LEVEL_CALLBACK_STACK_DEFAULT_) + NROS_LEVEL_WORKER_FRAME_ +  \
+     NROS_LEVEL_POLL_ARRAY_)
 BUILD_ASSERT(
     NROS_LEVEL_WORKER_FRAME_ < NROS_SCHED_TASK_STACK_DEFAULT_,
     "CONFIG_NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES must stay below "
