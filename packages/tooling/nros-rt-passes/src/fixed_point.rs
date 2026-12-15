@@ -38,7 +38,7 @@ use nros_orchestration_ir::{
     callback_record::{CallbackRecord, ReleaseKind},
     evidence::Evidence,
     guard_hops::SettledRelease,
-    rta::{self, CoreVerdicts, Outcome, Verdict},
+    rta::{self, CoreVerdicts, Outcome, Overheads, Verdict},
 };
 use nros_rt_ir::{
     Ir,
@@ -99,6 +99,8 @@ struct Facts<'a> {
     carriers: BTreeMap<String, Vec<String>>,
     /// Callback id to its record.
     records: BTreeMap<&'a str, &'a CallbackRecord>,
+    /// The kernel facts a timer's release is rounded by.
+    overheads: Overheads,
 }
 
 impl<'a> Facts<'a> {
@@ -120,6 +122,7 @@ impl<'a> Facts<'a> {
             ir,
             carriers,
             records,
+            overheads: overheads_of(ir),
         }
     }
 
@@ -149,19 +152,52 @@ impl<'a> Facts<'a> {
             .find_map(|c| self.records.get(c.as_str()).copied())?;
         let t = r.period_us?;
         let ev = Evidence::Declared;
-        Some(match r.release {
-            ReleaseKind::Periodic => EventModel::periodic(
-                k,
-                Premised::new(t, ev),
-                Premised::new(r.jitter_us.unwrap_or(0), ev),
-            ),
-            _ => EventModel::sporadic(
-                k.as_str(),
-                Fact::Known(Premised::new(t, ev)),
-                Fact::Absent(Absent::on(k.as_str(), "min_rate", "its longest gap")),
-            ),
-        })
+        if let Some(timer) = timer_model(k.as_str(), r, &self.overheads) {
+            return Some(timer);
+        }
+        Some(EventModel::sporadic(
+            k.as_str(),
+            Fact::Known(Premised::new(t, ev)),
+            Fact::Absent(Absent::on(k.as_str(), "min_rate", "its longest gap")),
+        ))
     }
+}
+
+/// The kernel facts of `ir`'s realized level; none stated when it has none.
+pub(crate) fn overheads_of(ir: &Ir) -> Overheads {
+    ir.rir
+        .as_ref()
+        .map(|r| r.overheads.clone())
+        .unwrap_or_default()
+}
+
+/// The release model of a tick-released record `r`, named `source`: its
+/// period, and its jitter with the kernel tick in it, as the response-time
+/// analysis charges it ([`rta::timer_release`]). A record that states no
+/// jitter has no bound: its model names the jitter as missing, never 0.
+/// `None` for any other record, or one that states no period.
+// GitHub #6786: every chain-path model of a timer's release is built here.
+pub(crate) fn timer_model(
+    source: &str,
+    r: &CallbackRecord,
+    overheads: &Overheads,
+) -> Option<EventModel> {
+    let ev = Evidence::Declared;
+    Some(match rta::timer_release(r, overheads)? {
+        Ok(a) => EventModel::periodic(
+            source,
+            Premised::new(a.period_us, ev),
+            Premised::new(a.jitter_us, ev),
+        ),
+        Err(rta::JitterUnstated) => {
+            let a = Absent::on(
+                r.callback.as_str(),
+                "timer_jitter_ms",
+                "the release of a timer: its least distance and longest gap",
+            );
+            EventModel::sporadic(source, Fact::Absent(a.clone()), Fact::Absent(a))
+        }
+    })
 }
 
 /// A bounded response time, with the evidence of the execution times it rests
@@ -949,6 +985,41 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
     };
     sampled_backlog(&f, &arrivals, &mut fp);
     Some(fp)
+}
+
+/// A kernel whose timing profile states a `us` tick and nothing else.
+#[cfg(test)]
+pub(crate) fn stated_tick(us: u64) -> Overheads {
+    Overheads {
+        tick: Some(rta::Term {
+            us,
+            evidence: rta::TermEvidence::Stated,
+        }),
+        ..Overheads::default()
+    }
+}
+
+/// `Ok` when `model` is the release rta analyses the record `r` with on a
+/// kernel with `overheads`: the same period and jitter, the tick included.
+/// Every chain-path model of a timer's release is held to it.
+// GitHub #6786: a model built from the record's bare jitter fails it.
+#[cfg(test)]
+pub(crate) fn agrees_with_rta(
+    r: &CallbackRecord,
+    overheads: &Overheads,
+    model: &EventModel,
+) -> Result<(), String> {
+    let a = rta::analysed_release(r, overheads)
+        .ok_or_else(|| format!("rta gives `{}` no release", r.callback))?;
+    let got = (model.period_us.map(|p| p.us), model.jitter_us.map(|j| j.us));
+    if got == (Some(a.period_us), Some(a.jitter_us)) {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{}`: the model states (T, J) = {got:?}, rta analyses ({}, {})",
+            r.callback, a.period_us, a.jitter_us
+        ))
+    }
 }
 
 #[cfg(test)]

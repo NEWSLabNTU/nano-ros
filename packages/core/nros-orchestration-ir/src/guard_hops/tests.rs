@@ -39,7 +39,7 @@ fn message() -> HopMessage {
     HopMessage {
         size: MessageSize::Known { bytes: 100 },
         period_us: Some(10_000),
-        jitter_us: 0,
+        jitter_us: Some(0),
         callback: Some("/pub/tick".into()),
         reliable: false,
     }
@@ -403,6 +403,7 @@ fn a_local_publisher_gets_its_callbacks_rate_and_the_rmws_local_path() {
         &recs,
         &Default::default(),
         Some(&t),
+        &Default::default(),
         false,
     );
     assert_eq!(hops.len(), 1, "{hops:?}");
@@ -428,6 +429,7 @@ fn a_local_path_the_rmw_does_not_state_is_a_gap() {
         &records(&m),
         &Default::default(),
         Some(&TransportFacts::default()),
+        &Default::default(),
         false,
     );
     assert!(matches!(
@@ -446,6 +448,7 @@ fn a_sibling_image_adds_a_hop_from_outside_and_a_rate_row_adds_none() {
         &recs,
         &Default::default(),
         None,
+        &Default::default(),
         true,
     );
     assert_eq!(
@@ -461,6 +464,7 @@ fn a_sibling_image_adds_a_hop_from_outside_and_a_rate_row_adds_none() {
             &recs,
             &Default::default(),
             None,
+            &Default::default(),
             true
         )
         .is_empty()
@@ -511,6 +515,7 @@ fn the_detector_finds_its_lowered_hop_by_its_own_endpoint() {
         &recs,
         &Default::default(),
         Some(&t),
+        &Default::default(),
         false,
     );
     let resolved = resolve_hops(&hops, &core(vec![meets("/ctl/loop", 100)]));
@@ -576,4 +581,59 @@ fn a_local_hop_whose_publisher_has_no_bound_or_no_callback_has_none() {
         "{:?}",
         r[0].delay
     );
+}
+
+/// `model`'s hop from the timer `/ctl/loop` (stated jitter `jitter_us`) on
+/// a kernel with `overheads`.
+fn timer_hop(jitter_us: Option<u64>, overheads: &crate::rta::Overheads) -> GuardHop {
+    let m = model();
+    let mut recs = records(&m);
+    for r in recs.iter_mut().filter(|r| r.callback == "/ctl/loop") {
+        r.jitter_us = jitter_us;
+    }
+    let hops = lower(
+        &m,
+        &[hazard("silence-runtime")],
+        &recs,
+        &Default::default(),
+        None,
+        overheads,
+        false,
+    );
+    hops.into_iter()
+        .find(|h| h.publisher == "/ctl/loop")
+        .expect("the timer's hop")
+}
+
+#[test]
+fn a_timer_publishers_hop_jitter_carries_the_kernel_tick() {
+    let tick = crate::rta::Overheads {
+        tick: Some(crate::rta::Term {
+            us: 1_000,
+            evidence: crate::rta::TermEvidence::Stated,
+        }),
+        ..Default::default()
+    };
+    assert_eq!(timer_hop(Some(50), &tick).message.jitter_us, Some(1_050));
+    assert_eq!(
+        timer_hop(Some(50), &Default::default()).message.jitter_us,
+        Some(50),
+        "no tick stated, no charge"
+    );
+}
+
+#[test]
+fn a_timer_publisher_that_states_no_jitter_is_a_gap_never_zero() {
+    let mut h = timer_hop(None, &Default::default());
+    assert_eq!(h.message.jitter_us, None);
+    // A hop that is otherwise stated, so the jitter is the one gap.
+    h.stages = vec![HopStage::BlackBox {
+        min_us: 0,
+        max_us: Some(40),
+    }];
+    let r = resolve_hops(&[h], &core(vec![meets("/ctl/loop", 100)]));
+    let HopDelay::Unstated { reason } = &r[0].delay else {
+        panic!("{:?}", r[0].delay)
+    };
+    assert!(reason.contains("timer_jitter_ms"), "{reason}");
 }

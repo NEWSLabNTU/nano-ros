@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use nros_orchestration_ir::{
     callback_record::{CallbackRecord, ReleaseKind},
     evidence::Evidence,
-    rta::{CoreVerdicts, Gap as RtaGap, Outcome, Verdict as RtaVerdict},
+    rta::{CoreVerdicts, Gap as RtaGap, Outcome, Overheads, Verdict as RtaVerdict},
 };
 use nros_rt_ir::{
     Ir,
@@ -40,7 +40,7 @@ use nros_rt_ir::{
     },
 };
 
-use crate::fixed_point::{FixedPoint, MAX_ROUNDS, key};
+use crate::fixed_point::{FixedPoint, MAX_ROUNDS, key, overheads_of, timer_model};
 
 /// The image's facts the composition reads, indexed once.
 struct Facts<'a> {
@@ -50,6 +50,8 @@ struct Facts<'a> {
     records: BTreeMap<&'a str, &'a CallbackRecord>,
     merges: BTreeMap<String, &'a CallbackMerge>,
     verdicts: BTreeMap<&'a str, &'a RtaVerdict>,
+    /// The kernel facts a timer's release is rounded by.
+    overheads: Overheads,
 }
 
 impl<'a> Facts<'a> {
@@ -63,6 +65,7 @@ impl<'a> Facts<'a> {
         }
         Self {
             fp,
+            overheads: overheads_of(ir),
             carriers,
             records: ir
                 .tir
@@ -125,19 +128,13 @@ impl<'a> Facts<'a> {
                 rule: row.why.to_string(),
             });
         }
-        let d = Evidence::Declared;
-        let model = match (r.release, r.period_us) {
-            (ReleaseKind::Periodic, Some(t)) => EventModel::periodic(
-                k.as_str(),
-                Premised::new(t, d),
-                Premised::new(r.jitter_us.unwrap_or(0), d),
-            ),
-            _ => EventModel::sporadic(
+        let model = timer_model(k.as_str(), r, &self.overheads).unwrap_or_else(|| {
+            EventModel::sporadic(
                 k.as_str(),
                 Fact::Absent(Absent::on(k.as_str(), "max_rate", "its load on others")),
                 Fact::Absent(absent()),
-            ),
-        };
+            )
+        });
         Ok(Released::Model {
             release: model.clone(),
             load: vec![model],

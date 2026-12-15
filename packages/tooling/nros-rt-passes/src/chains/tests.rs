@@ -9,7 +9,7 @@ use nros_rt_ir::{
     merge::{Buffer, Clock, Hop, MergeInput},
 };
 
-use crate::fixed_point::iterate;
+use crate::fixed_point::{agrees_with_rta, iterate, stated_tick};
 
 const D: Evidence = Evidence::Measured;
 
@@ -817,4 +817,156 @@ fn a_refused_step_refuses_the_route_with_its_construct() {
     assert_eq!(construct, "a level ordered by earliest deadline");
     assert_eq!(rule, "the level analysis covers fixed-priority levels only");
     assert!(routes[0].missing().is_empty(), "{:?}", routes[0]);
+}
+
+/// `ir` on a kernel whose timing profile states a `tick_us` tick.
+fn on_a_tick(mut ir: Ir, tick_us: u64) -> Ir {
+    let rir = ir
+        .rir
+        .take()
+        .expect("realized")
+        .with_kernel(false, None, stated_tick(tick_us), None);
+    ir.rir = Some(rir);
+    ir
+}
+
+/// The minimal case of a timer released on a tick: `/a/tick` (T = 1500 µs,
+/// J = 0) → `/x` → `/b/sub_x` runs `/b/p`. On a 1000 µs tick its nominal
+/// releases 0, 1500, 3000, 4500 are made ready at the ticks 0, 2000, 3000,
+/// 5000, so two of them lie 2000 µs apart.
+fn minimal_timer_chain() -> Ir {
+    ir(
+        vec![
+            timer_rec("/a", 1_500, 0, 100, 1_500),
+            sub_rec("/b", "sub_x", 1_500, 100, 3_000),
+        ],
+        &[("/a/tick", "/a/tick"), ("/b/sub_x", "/b/p")],
+        vec![merge(
+            path("/b", "p"),
+            MergeRule::Sum,
+            vec![trig(
+                "/b/sub_x",
+                "/x",
+                &[path("/a", "tick")],
+                periodic("/x", 1_500, 0),
+            )],
+        )],
+        vec![route(
+            &[path("/b", "p")],
+            vec![hop("/x", InputKind::Triggering)],
+            None,
+        )],
+    )
+}
+
+fn term_us(r: &RouteVerdict, name: &str) -> u64 {
+    let t = r
+        .segments
+        .iter()
+        .flat_map(|s| &s.terms)
+        .find(|t| t.name == name)
+        .unwrap_or_else(|| panic!("no `{name}` term: {r:?}"));
+    t.value.as_ref().expect("a known term").us
+}
+
+#[test]
+fn a_timers_source_gap_carries_the_kernel_tick() {
+    // Fire: a 1000 µs tick makes a 2000 µs gap of a 1500 µs timer, so the
+    // source gap is T + J + tick, never T + J.
+    let (_, routes) = composed(&on_a_tick(minimal_timer_chain(), 1_000));
+    assert_eq!(term_us(&routes[0], "source-gap"), 1_500 + 1_000);
+}
+
+#[test]
+fn a_timers_source_gap_without_a_stated_tick_is_its_period_and_jitter() {
+    // No fire: no tick stated, so nothing widens; rta reports the tick gap.
+    let (_, routes) = composed(&minimal_timer_chain());
+    assert_eq!(term_us(&routes[0], "source-gap"), 1_500);
+}
+
+#[test]
+fn a_sampling_readers_timer_wait_carries_the_kernel_tick() {
+    // `/a/tick` publishes `/s`; `/b/tick` (T = 1500 µs, J = 0) samples it.
+    // Both are timers on a 1000 µs tick: each wait is T + J + tick.
+    let ov = stated_tick(1_000);
+    let reader = timer_rec("/b", 1_500, 0, 100, 1_500);
+    let mut m = merge(
+        path("/b", "tick"),
+        MergeRule::Sum,
+        vec![MergeInput {
+            kind: InputKind::Sampled {
+                buffer: Buffer::Latest,
+            },
+            ..trig(
+                "/b/sub_s",
+                "/s",
+                &[path("/a", "tick")],
+                periodic("/s", 1_500, 0),
+            )
+        }],
+    );
+    // As `merges::lower` builds a timer path's release.
+    m.timer = timer_model("/b/tick", &reader, &ov);
+    let ir = on_a_tick(
+        ir(
+            vec![
+                timer_rec("/a", 1_500, 0, 100, 1_500),
+                reader,
+                sub_rec("/b", "sub_s", 1_500, 100, 1_500),
+            ],
+            &[("/a/tick", "/a/tick"), ("/b/tick", "/b/tick")],
+            vec![m],
+            vec![route(
+                &[path("/b", "tick")],
+                vec![hop(
+                    "/s",
+                    InputKind::Sampled {
+                        buffer: Buffer::Latest,
+                    },
+                )],
+                None,
+            )],
+        ),
+        1_000,
+    );
+    let (_, routes) = composed(&ir);
+    assert_eq!(term_us(&routes[0], "source-gap"), 2_500);
+    assert_eq!(term_us(&routes[0], "sampling"), 2_500);
+}
+
+#[test]
+fn a_timer_sources_release_agrees_with_rtas_and_a_bare_jitter_model_does_not() {
+    let ir = on_a_tick(minimal_timer_chain(), 1_000);
+    let fp = stated(iterate(&ir).expect("built"));
+    let f = Facts::new(&ir, &fp);
+    let Ok(Released::Model { release, .. }) = f.release(&path("/a", "tick")) else {
+        panic!("a timer has a release");
+    };
+    let r = &ir.tir.callback_records[0];
+    let ov = stated_tick(1_000);
+    agrees_with_rta(r, &ov, &release).unwrap();
+    // The mutant: the record's bare jitter, as the chain path built it
+    // before it read the tick.
+    let bare = periodic("/a/tick", 1_500, r.jitter_us.unwrap());
+    assert!(agrees_with_rta(r, &ov, &bare).is_err());
+}
+
+#[test]
+fn a_timer_source_that_states_no_jitter_is_a_gap_naming_it_never_zero() {
+    let mut ir = on_a_tick(minimal_timer_chain(), 1_000);
+    ir.tir.callback_records[0].jitter_us = None;
+    ir.tir.m1.callbacks[0].jitter_us = None;
+    let fp = stated(iterate(&ir).expect("built"));
+    let routes = compose(&ir, &fp);
+    let gap = routes[0]
+        .segments
+        .iter()
+        .flat_map(|s| &s.terms)
+        .find(|t| t.name == "source-gap")
+        .expect("a source-gap term");
+    assert!(
+        matches!(&gap.value, Err(Gap::Fact(a)) if a.field == "timer_jitter_ms"
+            && a.endpoint.as_deref() == Some("/a/tick")),
+        "{gap:?}"
+    );
 }

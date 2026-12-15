@@ -735,3 +735,47 @@ fn a_refusal_reaches_the_last_hop_of_a_deep_chain() {
         assert_eq!(outcome(&format!("{n}/sub")), refused, "{n}");
     }
 }
+
+/// `ir` on a kernel whose timing profile states a `tick_us` tick.
+fn on_a_tick(mut ir: Ir, tick_us: u64) -> Ir {
+    let rir = ir
+        .rir
+        .take()
+        .expect("realized")
+        .with_kernel(false, None, stated_tick(tick_us), None);
+    ir.rir = Some(rir);
+    ir
+}
+
+#[test]
+fn an_arrival_derived_from_a_timer_publisher_carries_the_kernel_tick() {
+    // Fire: `/a/tick` (J = 500 µs) on a 1000 µs tick hands `/b/sub_x` a
+    // jitter of J + tick + R_a.
+    let fp = iterate(&on_a_tick(chain(), 1_000)).expect("built");
+    let r_a = r_of(&fp, "/a/tick").unwrap();
+    let Some(Released::Model { release: b, .. }) = fp.release_of(&path("/b", "p")) else {
+        panic!("bounded: {fp:?}");
+    };
+    assert_eq!(b.jitter_us.unwrap().us, 500 + 1_000 + r_a);
+}
+
+#[test]
+fn a_timers_base_release_agrees_with_rtas_tick_charge_stated_or_not() {
+    for tick in [Some(1_000), None] {
+        let ir = match tick {
+            Some(us) => on_a_tick(chain(), us),
+            None => chain(),
+        };
+        let f = Facts::new(&ir);
+        let model = f.base_release(&path("/a", "tick")).expect("a timer");
+        let ov = ir.rir.as_ref().unwrap().overheads.clone();
+        let r = &ir.tir.callback_records[0];
+        agrees_with_rta(r, &ov, &model).unwrap();
+        // Unstated: the record's own jitter, unchanged.
+        let want = 500 + tick.unwrap_or(0);
+        assert_eq!(model.jitter_us.unwrap().us, want, "tick {tick:?}");
+        // The mutant fails exactly when a tick is stated.
+        let bare = periodic("/a/tick", 10_000, 500);
+        assert_eq!(agrees_with_rta(r, &ov, &bare).is_err(), tick.is_some());
+    }
+}
