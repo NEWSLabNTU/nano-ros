@@ -176,7 +176,8 @@ Each step is written in seven parts: input, output, rules, totality, properties,
   k a service client of n,  I = { κ' : carries(κ', p), k ∈ out(p) }
  ───────────────────────────────────────────────────────  [S1.R7]
   build κ = (n, k, client-response),  ρ(κ) = Inherited(I)
-  (its period is the least among I; Unanalysable if any member of I is, or I is empty)
+  (Unanalysable if any member of I is, or I is empty; otherwise its arrivals are
+   not derived yet, see the note below)
 
   a an action server or client endpoint of n
  ───────────────────────────────────────────────────────  [S1.R8]
@@ -208,6 +209,17 @@ empty sum would claim it costs nothing.
 **Rounding (#6559).** M1 holds whole microseconds, and each quantity is rounded in the direction that can only make the analysis more pessimistic: C and J round up, because each is an upper bound; T (or Tmin) and D round down, because each is a lower bound on the time available. A value within float noise of a whole microsecond is that microsecond. A budget Q and its period P are rounded to the nearest microsecond: no direction is safe for both the callback a reservation serves and the callbacks it interferes with, so that rounding is a known approximation, not a bound. The realization (S6) takes a node's period and deadline by the same rule, rounded down, so the kernel is never handed a longer period or a later deadline than the contract states.
 
 **The refusal.** On a safety image (one whose contract supervises a deadline: a path carrying `supervise:`), a callback with ρ = Unanalysable refuses the build, naming the callback and the keys that would bound it. On any other image it is reported as a degradation.
+
+**A client response is not given the least period among I (#6813).** The earlier reading of S1.R7, "its
+period is the least among I", is low. The responses are the union of every issuer's stream: two issuers can
+release two responses 0 apart. Each response also comes after its issuer's own response, the request hop,
+the server's response and the reply hop, so its release jitter is at least J + R of the issuer. S1 knows no
+R. An inherited release is therefore a fixed-point fact, never an S1 one. Until the fixed point derives a
+client's response arrivals per issuer (#6814), S1.R7 with every member of I bounded keeps I and the request
+source, states no release, and the analysis **refuses** the client's own verdict: no fact the user can state
+bounds it. Its load on the callbacks it can delay is left without a release, as for any unanalysable
+callback. On an image that supervises a deadline it stops the build, as every unanalysable callback does
+(RFC-0108 D1).
 
 **Totality and determinism.** Every endpoint and every path matches exactly one of S1.R1, S1.R2, S1.R7, S1.R8, S1.R9 or S1.R10. Every callback from S1.R2 gets exactly one release, because S1.R3 to S1.R6 are tried in order and S1.R6 has no premise beyond the failure of the others. D and C are functions of carried(κ). So M1 is a function of M0 and W.
 
@@ -442,7 +454,7 @@ task (S2.R9).
 | callback | rule | ρ | D | C |
 | --- | --- | --- | ---: | ---: |
 | `/mission/tick` | S1.R1 | Periodic(200, J 0) | 200 (implicit) | 0.15 |
-| `/mission/ask` | S1.R7 | Inherited({`/mission/tick`}), period 200 | 200 (implicit) | undefined |
+| `/mission/ask` | S1.R7 | Inherited({`/mission/tick`}), not derived (#6813) | undefined | undefined |
 | `/router/route` | S1.R2, S1.R4 | Sporadic(200) | 25, its `max_response` under the path's 80 | 6 |
 
 The response callback carries no path, so carried(κ) is empty and C is undefined (see C(κ) above). The tick

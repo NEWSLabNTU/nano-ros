@@ -159,8 +159,11 @@ fn s1_r6_no_bound_gives_unanalysable() {
     assert_eq!(t.reason.as_deref(), Some("no release bound on /n/a"));
 }
 
+// GitHub #6813 -- the least spacing among the issuers, with no jitter,
+// under-bounds the responses, so a client with bounded issuers keeps them in
+// `inherited_from` and states no release until its arrivals are derived.
 #[test]
-fn s1_r7_client_inherits_the_least_period_of_its_issuers() {
+fn s1_r7_client_with_bounded_issuers_names_them_and_states_no_release() {
     let spec = ModelSpec::new().node(
         NodeSpec::new("/n")
             .input(InputSpec::sub("a", "/a").min_interarrival(30.0))
@@ -174,9 +177,9 @@ fn s1_r7_client_inherits_the_least_period_of_its_issuers() {
         (ask.rule, ask.release, ask.source, ask.period_us),
         (
             Rule::S1R7,
-            ReleaseKind::Sporadic,
+            ReleaseKind::Unanalysable,
             ReleaseSource::Request,
-            Some(30_000)
+            None
         )
     );
     assert_eq!(ask.inherited_from, ["/n/a", "/n/slow"]);

@@ -527,3 +527,45 @@ fn a_horizon_names_a_callback_without_a_bound() {
     );
     assert!(run(false).is_empty());
 }
+
+/// A refused verdict reaches a denied code on an image with a requirement,
+/// as an unbounded one does: the start-up horizon names it under
+/// `RtPremiseUnstated`, which a safety image denies. A service client whose
+/// response arrivals are not derived is refused (GitHub #6813), so this is
+/// what keeps it from passing silently.
+#[test]
+fn a_refused_verdict_is_named_by_the_horizon_under_a_denied_code() {
+    use nros_orchestration_ir::horizons::StartupFacts;
+    let stated = StartupFacts {
+        session_us: Some(1),
+        discovery_us: Some(2),
+        lifecycle_activation_us: None,
+    };
+    let tir = Tir::new(Default::default(), vec![record("/a/cb", true)]);
+    let rir = Rir::new(vec![], Default::default(), Default::default()).with_startup(stated);
+    let ir = Ir::new(true, tir, Some(Dir::new(vec![], vec![], vec![])), Some(rir));
+    let mut refused = verdict("/a/cb", &[]);
+    refused.outcome = Outcome::Refused {
+        construct: "the response arrivals of the service client `/a/cb`".into(),
+        rule: nros_orchestration_ir::rta::CLIENT_RESPONSE_RULE,
+    };
+    let mut results = Results::default();
+    results.by_name.insert(
+        "rta",
+        Box::new(vec![CoreVerdicts {
+            core: Some(0),
+            verdicts: vec![refused],
+            backend: Vec::new(),
+        }]),
+    );
+    let mut findings = Vec::new();
+    let _ = (HORIZONS.run)(&ir, &results, &mut findings);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].subject, "/a/cb");
+    assert_eq!(findings[0].diag, Diag::RtPremiseUnstated);
+    assert!(
+        findings[0].message.contains("refused"),
+        "{}",
+        findings[0].message
+    );
+}

@@ -238,6 +238,8 @@ pub enum ReleaseSource {
     /// The input's `budget` + `budget_period`.
     Budget,
     /// A client response: the release of the paths that issue the request.
+    /// With an unanalysable release, the issuers are bounded but the
+    /// response's arrivals are not derived, which the analysis refuses.
     Request,
     /// A `once` trigger.
     Once,
@@ -684,8 +686,22 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
                     .collect::<Option<Vec<f64>>>()
                     .and_then(|ts| ts.into_iter().reduce(f64::min))
             };
+            // GitHub #6813 -- the least spacing among I, with no jitter, is
+            // low: the responses are the union of every issuer's stream, each
+            // late by the issuer's response, both transport hops and the
+            // server's response. Only the fixed point could derive them, and
+            // it does not yet (#6814), so a client whose issuers are bounded
+            // is refused, never bounded from that record.
             let release = match spacing {
-                Some(t) => Release::sporadic(None, ReleaseSource::Request, t),
+                Some(_) => Release {
+                    source: ReleaseSource::Request,
+                    ..Release::unanalysable(
+                        None,
+                        "its response arrivals are not derived yet: they are its issuers' \
+                         releases after the request, the server's response and the reply"
+                            .to_string(),
+                    )
+                },
                 None if issuers.is_empty() => {
                     Release::unanalysable(None, "no path issues its requests".to_string())
                 }
@@ -919,6 +935,14 @@ fn fix_for(t: &CallbackRecord) -> String {
             "declare `arrival_curve: {{ min_interarrival: <duration> }}` on \
              `nodes.{node}.srv.{ep}`"
         ),
+        // GitHub #6813 -- its issuers are bounded; no key bounds the
+        // response until its arrivals are derived, so say so.
+        CallbackKind::ServiceClient if t.source == ReleaseSource::Request => {
+            "no contract key bounds it yet: the analysis does not derive a service client's \
+             response arrivals from the paths that issue its requests. Until it does, an image that \
+             supervises a deadline cannot carry it"
+                .to_string()
+        }
         CallbackKind::ServiceClient => format!(
             "its responses follow its requests: bound the paths that issue them \
              (`output: [{ep}]`), each released by a timer or by inputs that declare \
@@ -1257,15 +1281,17 @@ mod tests {
             (Some(5_000), true)
         );
 
-        // The client's responses follow the 10 Hz timer's requests.
+        // The client's responses follow the 10 Hz timer's requests, but
+        // their arrivals are not derived (GitHub #6813): no release, and the
+        // source says the issuers are bounded.
         let ask = get(&r, "/n/ask");
         assert_eq!(
             (ask.kind, ask.release, ask.source, ask.period_us),
             (
                 CallbackKind::ServiceClient,
-                ReleaseKind::Sporadic,
+                ReleaseKind::Unanalysable,
                 ReleaseSource::Request,
-                Some(100_000)
+                None
             )
         );
     }
@@ -1367,9 +1393,15 @@ mod tests {
     fn an_unbounded_input_is_reported_by_name_without_supervise() {
         let model = fixture();
         let records = check_model(&model).expect("no supervise: reported, not refused");
-        let d = unanalysable_degradations(&records);
-        assert_eq!(d.len(), 1, "{d:#?}");
-        assert_eq!(d[0].node, "/n/unbounded");
+        let mut d = unanalysable_degradations(&records);
+        // The fixture's client is reported too: its response arrivals are not
+        // derived (GitHub #6813).
+        assert_eq!(
+            d.iter().map(|d| d.node.as_str()).collect::<Vec<_>>(),
+            ["/n/ask", "/n/unbounded"],
+            "{d:#?}"
+        );
+        d.remove(0);
         assert_eq!(d[0].dim, "unanalysable");
         assert!(
             d[0].reason.contains("arrival_curve: { min_interarrival"),
@@ -1399,7 +1431,9 @@ mod tests {
                 .iter()
                 .map(|t| t.callback.as_str())
                 .collect::<Vec<_>>(),
-            ["/n/unbounded"]
+            // GitHub #6813 -- the fixture's client, whose response arrivals
+            // are not derived, is refused on a safety image as well.
+            ["/n/ask", "/n/unbounded"]
         );
         let msg = err.to_string();
         for needle in [
@@ -1418,7 +1452,20 @@ mod tests {
             .get_mut("/n/unbounded")
             .unwrap()
             .min_interarrival_ms = Some(100.0);
-        check_model(&model).expect("bounded now");
+        // The input is bounded now; what still stops the safety image is the
+        // client, and the refusal says no key bounds it (GitHub #6813).
+        let err = check_model(&model).expect_err("the client still stops it");
+        assert_eq!(
+            err.unanalysable
+                .iter()
+                .map(|t| t.callback.as_str())
+                .collect::<Vec<_>>(),
+            ["/n/ask"]
+        );
+        assert!(
+            err.to_string().contains("no contract key bounds it yet"),
+            "{err}"
+        );
     }
 
     /// A client whose issuing path reads an unbounded input inherits the
@@ -1438,7 +1485,8 @@ mod tests {
             "{}",
             ask.reason
         );
-        // Bound the input, and the client is sporadic at its T_min.
+        // Bound the input: the issuers are bounded, and the client is still
+        // not given the least spacing among them (GitHub #6813).
         model
             .contracts
             .sub_endpoints
@@ -1454,8 +1502,16 @@ mod tests {
         let r = callback_records(&model, None);
         let ask = get(&r, "/n/ask");
         assert_eq!(
-            (ask.release, ask.period_us),
-            (ReleaseKind::Sporadic, Some(40_000))
+            (ask.release, ask.source, ask.period_us),
+            (ReleaseKind::Unanalysable, ReleaseSource::Request, None)
+        );
+        assert_eq!(ask.inherited_from, [s("/n/unbounded")]);
+        let d = unanalysable_degradations(&r);
+        let ask = d.iter().find(|d| d.node == "/n/ask").expect("reported");
+        assert!(
+            ask.reason.contains("no contract key bounds it yet"),
+            "{}",
+            ask.reason
         );
     }
 }
