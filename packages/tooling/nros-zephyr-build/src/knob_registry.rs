@@ -6246,9 +6246,10 @@ pub const KNOBS: &[KnobRow] = &[
         class: crate::KnobClass::Public,
         carries: None,
         prompt: Some("zenoh-pico tx batching (one send per executor spin)"),
-        help: Some("Tx batching (ZPICO_TX_BATCH). Publishes queue in the transport write\nbuffer and ship as ONE socket send per executor spin (zpico_spin_once\nflush), so total tx throughput scales with messages-per-flush instead of\nbeing capped at ~1 send per socket recv window (the zsock per-fd-mutex\nceiling above). Adds up to FLUSH_MS of publish latency; service/query\nrequests and replies bypass the batch (express), as do publishers\ndeclared express (tx_express QoS). DEFAULT ON for Zephyr, the only\nplatform with the per-fd tx ceiling, where it measured 15-20x streaming.\nRequires the zenoh-pico fork's fix that makes declarations bypass the\nbatch (otherwise a server's readiness banner outruns its still-batched\nqueryable declares and immediately-fired queries miss). This default\nMUST mirror config/zephyr/nros-platform.toml [knobs.zenoh] tx_* — the\nkconfig_platform_default_drift test asserts the mirror."),
+        help: Some("Tx batching (ZPICO_TX_BATCH). Publishes queue in the transport write\nbuffer and ship as one socket send per flush (ZENOH_TX_BATCH_FLUSH_MS).\nTurn it on when an image publishes many small messages and its CPU or link\ncannot afford one packet each.\nA batch reaches a subscriber all at once, so each subscription needs a\nreceive ring of at least rate x flush period, rounded up, plus one:\n100 Hz x 50 ms = 5, so 6. The default ring of 4 loses samples there. Raise\nNROS_ZENOH_SUBSCRIBER_RING_DEPTH in the SUBSCRIBING image, or shorten the\nflush.\nIt also adds up to one flush period of latency. Service requests and\nreplies bypass the batch, as do publishers declared express (tx_express).\nOff by default, except under native_sim's host sockets (NSOS), where an\nunbatched send waits out the socket's receive window."),
         default: crate::KnobDefault::Kconfig(&[
-            crate::KconfigDefault { value: "y", when: None },
+            crate::KconfigDefault { value: "y", when: Some("NET_NATIVE_OFFLOADED_SOCKETS") },
+            crate::KconfigDefault { value: "n", when: None },
         ]),
         values: crate::KnobValues::Bool,
         surface: Some("[image.<id>.knobs.zenoh] tx_batch"),
@@ -6326,7 +6327,7 @@ pub const KNOBS: &[KnobRow] = &[
         class: crate::KnobClass::Public,
         carries: None,
         prompt: Some("zenoh-pico split tx locking (append while sending)"),
-        help: Some("The batch flush steals the pending write buffer under the tx mutex and\nperforms the socket write under a separate link-write mutex, so\npublishers keep appending to the fresh batch while the (up to one\nrecv-window) send is in flight. Wire order still equals SN order.\nRequires TX_BATCH. Costs a second wbuf (Z_BATCH_UNICAST_SIZE) of RAM per\nsession. DEFAULT ON for Zephyr; mirrors config/zephyr/nros-platform.toml\n(drift-tested)."),
+        help: Some("The batch flush steals the pending write buffer under the tx mutex and\nperforms the socket write under a separate link-write mutex, so\npublishers keep appending to the fresh batch while the (up to one\nrecv-window) send is in flight. Wire order still equals SN order.\nRequires TX_BATCH. Costs a second wbuf (Z_BATCH_UNICAST_SIZE) of RAM per\nsession. On by default on Zephyr whenever TX_BATCH is on."),
         default: crate::KnobDefault::Kconfig(&[
             crate::KconfigDefault { value: "y", when: None },
         ]),

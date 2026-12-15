@@ -78,6 +78,12 @@ rust_components = ["clippy"]
 # per-leaf conf file. A native board of your own names the same snippet.
 snippets = ["nros-nsos"]
 
+# NSOS holds the socket's mutex while a read waits, so an unbatched publisher
+# gets about one send per 100 ms receive window (9 messages/s). Batching is off
+# on every other Zephyr board (GitHub #6760).
+[knobs.zenoh]
+tx_batch = true
+
 # Issue 2185 -- what `nros setup board zephyr --zephyr-workspace <ws>` does to a
 # reader's own west workspace: apply the 3.7 patch set, whose
 # `cargo-features-patch.sh` is the only carrier of nano-ros's settings to

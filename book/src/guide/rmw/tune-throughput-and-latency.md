@@ -20,8 +20,8 @@ embedded image has no run-time configuration.
 
 - A zenoh image that builds, and a measure of its publish rate and the
   latency each topic can take.
-- The platform's defaults. Zephyr builds with batching and split locking on;
-  every other platform builds with both off.
+- The platform's defaults. Batching and split locking are off, except on the
+  `native_sim` board, whose host sockets need them.
 
 ## Steps
 
@@ -58,6 +58,12 @@ embedded image has no run-time configuration.
    that publishes less than once per flush period: there is nothing to
    combine, and the flushes make it slower.
 
+   A batch reaches a subscriber all at once. Give every subscription a receive
+   ring of at least the topic's rate times the flush period, rounded up, plus
+   one. At 100 Hz and 50 ms that is 6, and the default of 4 loses about one
+   sample in five. The setting belongs to the image that subscribes:
+   `NROS_ZENOH_SUBSCRIBER_RING_DEPTH`.
+
 3. Add split locking if a tight-loop or bursty publisher is still limited by
    the transport. The flush then sends one batch while publishers fill the
    next, and a full batch no longer blocks the publishing thread. It needs
@@ -72,7 +78,8 @@ embedded image has no run-time configuration.
    On Zephyr `native_sim`, 64-byte messages from a tight loop went from about
    9 a second untuned to about 136 with batching and about 181 with both.
    Those are single runs on one development host; the ratios hold, the
-   absolute numbers move with the host.
+   absolute numbers move with the host. They come from that board's host
+   sockets; on Zephyr's own network stack an unbatched flood was no slower.
 
 4. Bound the latency batching adds. A non-express sample waits up to
    `tx_batch_flush_ms`; lower it toward 10 to 20 ms when your budget needs fresher
@@ -182,6 +189,7 @@ with `nros build posix`.
 | Service calls with large replies time out | raise `get_reply_buffer_bytes` |
 | Several concurrent service calls fail | raise `NROS_ZENOH_MAX_PENDING_GETS` |
 | An entity create fails at run time | a pool is full; the [Static pool inventory](../../reference/static-pool-inventory.md) names the knob that sizes it |
+| A subscription logs that it lost a sample | it takes too slowly, or its publisher batches: raise `NROS_ZENOH_SUBSCRIBER_RING_DEPTH` above rate × flush period, or turn the publisher's `tx_batch` off |
 | A benchmark listener counts far fewer messages than were sent | its receive ring is too shallow for a batch arriving at once; build the listener with `NROS_ZENOH_SUBSCRIBER_RING_DEPTH=1024` |
 | Batching made a timer-paced image slower | turn `tx_batch` off: at one message per flush there is nothing to combine |
 

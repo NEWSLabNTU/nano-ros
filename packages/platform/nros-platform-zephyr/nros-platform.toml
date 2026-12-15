@@ -17,27 +17,24 @@ ip_stack = true    # Zephyr NET_SOCKETS; demonstrated by the CANHUBK344 TCP imag
 serial   = true    # LPUART; demonstrated by the CANHUBK344 serial image
 clock = true       # issue 1037 — exports nros_platform_clock_ns (src/platform.c)
 task_identity = true  # issue 2762 — exports nros_platform_current_task_id (src/platform.c)
-# Zephyr's zsock serializes send/recv on a per-fd mutex, so total tx
-# throughput without batching is capped at ~one send per recv window —
-# the fact that justifies the batch/split defaults below (phase-279/282).
+# Zephyr's zsock takes a per-fd mutex around every socket call. Its own IP
+# stack releases it while a read waits; an OFFLOADED socket (native_sim's NSOS)
+# holds it, so there a send can wait out the whole receive window.
 threads = true
 per_fd_tx_ceiling = true
 
-# phase-290 W5 — the phase-282 promotion (option C, scoped to zephyr):
-# batching + split locking DEFAULT ON — measured 15-20x streaming
-# (~8.9 -> ~181 msg/s) on the only platform with the per-fd ceiling.
-# Cost: up to flush_ms publish latency on non-express topics (declare
-# publishers tx_express for low-rate latency-critical topics) + one
-# extra wbuf (Z_BATCH_UNICAST_SIZE) of RAM per session. Requires the
-# issue-0213 fork fix (declarations bypass the batch) — without it, a
-# server's readiness banner outruns its still-batched queryable declares
-# and immediately-fired queries miss.
+# Batching is OFF (GitHub #6760). With it on, a 100 Hz topic reached its
+# subscriber as 5 samples per 50 ms flush and overran the default receive ring
+# of 4: 21 % lost, on Zephyr's own TCP stack. Unbatched lost none, and a flood
+# was no slower. The 15-20x that once made it the default was the offloaded
+# socket's held mutex, so native_sim's board file turns it on, and so does the
+# Kconfig default under NSOS. tx_split_lock only applies while batching is on.
 #
 # THIS BLOCK IS THE AUTHORITY for the zenoh tx knobs on Zephyr. zephyr/Kconfig's
 # NROS_ZENOH_TX_* `default` lines are DERIVED from it — render them with
 # `scripts/check-zephyr-knob-agreement.py --write`, which is also the gate
 # (phase-405 W6). Edit here, never there.
 [knobs.zenoh]
-tx_batch = true
+tx_batch = false
 tx_split_lock = true
 tx_batch_flush_ms = 50
