@@ -58,9 +58,12 @@ budget_gib = 80
 base = "repo"
 path = "target"
 
-# The pre-gate free-space floor: one gate's measured peak write plus 25 %.
-# Unmeasured until a gate host runs
-#   just trim-caches --measure-run 'just ci gate'
-# and records it here as `free_gib` with `source = "<host>, <date>, <head>"`.
-# `trim-caches.py --floor` prints it, or exits 1 while it is unmeasured.
+# The pre-gate free-space floor: one gate's measured peak write plus 25 %,
+# measured with `just trim-caches --measure-run 'just ci gate'`. It covers the
+# gate alone, nothing running beside it. `trim-caches.py --floor` prints it.
+# Measured cold: target 49.9 G, sizes-probe 6.8 G, metadata-probe 1.7 G,
+# corrosion-cargo 0.4 G, and nothing in fixture-classes, the Zephyr builds or
+# the CLI target.
 [floor]
+free_gib = 75
+source = "243 (m596), 2026-12-16, cold `just ci gate` at #6816 head 966816be5f: peak write 59.7 G + 25 %"
