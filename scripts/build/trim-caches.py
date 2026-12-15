@@ -96,7 +96,11 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import build_root  # noqa: E402
 
-BUDGETS = ROOT / ".config" / "cache-budgets.toml"
+# NROS_CACHE_BUDGETS_FILE: another budgets file (the start-floor tests).
+BUDGETS = Path(os.environ.get("NROS_CACHE_BUDGETS_FILE") or ROOT / ".config" / "cache-budgets.toml")
+# `--start-free` of a run with no measured floor: not an error, the caller's
+# own fallback applies. Every other non-zero exit is a failure to answer.
+UNMEASURED_RC = 4
 GIB = 1 << 30
 
 
@@ -655,11 +659,12 @@ def floor(run: str, budgets_file: Path = BUDGETS) -> int:
 
 def start_free(run: str, budgets_file: Path = BUDGETS) -> int:
     """Print what a host needs free to START `run`: its measured floor plus
-    the host's during-run guard, in whole GiB. Exit 1 when unmeasured."""
+    the host's during-run guard, in whole GiB. Exit `UNMEASURED_RC` when
+    unmeasured; any other failure (an unreadable budgets file) raises."""
     f = floor_of(run, budgets_file)
     if f is None:
         print(f"trim-caches: the `{run}` floor is not measured yet", file=sys.stderr)
-        return 1
+        return UNMEASURED_RC
     print(int(f["free_gib"]) + guard_gib())
     return 0
 
@@ -804,10 +809,15 @@ def main() -> int:
                     help="run CMD and print how much each area grew")
     ap.add_argument("--floor", metavar="RUN", nargs="?", const="gate",
                     help="print a run's measured free-space floor (default: gate)")
+    ap.add_argument("--guard", action="store_true",
+                    help="print this host's during-run guard (GiB)")
     ap.add_argument("--start-free", metavar="RUN",
                     help="print the free GiB a host needs to start RUN: its floor plus "
                          "the host's during-run guard")
     args = ap.parse_args()
+    if args.guard:
+        print(guard_gib())
+        return 0
     if args.start_free:
         return start_free(args.start_free)
     self_test()

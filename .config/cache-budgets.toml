@@ -80,3 +80,8 @@ source = "243 (m596), 2026-12-16, cold `just ci gate` at #6816 head 966816be5f: 
 #   just trim-caches --measure-run 'just build-test-fixtures lane=tier1'
 # on a gate host and record `free_gib` and `source` here.
 [floor.fixtures-tier1]
+
+# `just ci quick` (the smaller tier). Unmeasured: until it is, a quick run
+# checks this host's run guard alone. Measure with
+#   just trim-caches --measure-run 'just ci quick'
+[floor.quick]

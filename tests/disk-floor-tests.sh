@@ -31,7 +31,7 @@ export NROS_DISK_RECLAIM=0
 # Every refusal below records an incident: none may land in the caller's real file.
 export NROS_DISK_INCIDENTS_FILE="$(dirname "$ev")/others.jsonl"
 run 1 "an impossible floor refuses" NROS_DISK_INCIDENTS_FILE="$ev" -- t "$here" 999999 NROS_T_FLOOR
-case "$LAST" in *"REFUSED"*"999999 GiB floor"*"worktree-prune"*"trim-caches"*"disk-sweep"*) echo "  ok   the refusal names the floor and the remedies";;
+case "$LAST" in *"REFUSED"*"999999 GiB floor"*"trim-caches --apply"*"worktree-prune"*"disk-sweep"*"Only if that is not enough: NROS_T_FLOOR="*) echo "  ok   the refusal names the floor and the remedies, cleanup first and the override last";;
     *) echo "  FAIL the refusal text"; fail=1;; esac
 if [ "$(grep -c '"kind": "refused"' "$ev" 2>/dev/null)" = 1 ] && nros_grep_q '"floor_gib": 999999' "$ev"; then
     echo "  ok   the refusal is recorded once as a 'refused' disk incident"
@@ -69,4 +69,50 @@ out="$(cd "$scratch" && env -u NROS_DISK_RECLAIM NROS_DISK_INCIDENTS_FILE="$(dir
     "$here" "$scratch" 2>&1)"
 case "$out" in *"reclaiming"*) echo "  FAIL an unset NROS_DISK_RECLAIM reclaimed"; fail=1;;
     *) echo "  ok   unset, the floor reclaims nothing";; esac
+# GitHub #6735 -- the start floor (`scripts/build/start-floor.sh`): a run's
+# measured write plus this host's run guard, its fallbacks, and that a budgets
+# file it cannot read REFUSES instead of letting the run start unchecked.
+bud="$(dirname "$ev")/budgets"
+mkdir -p "$bud"
+printf '[floor.big]\nfree_gib = 999999\nsource = "test"\n[floor.none]\n' >"$bud/ok.toml"
+printf '[floor.big\nfree_gib = \n' >"$bud/broken.toml"
+start() {  # <expect-rc> <name> <env...> -- <run> <knob> [<fallback>]
+    local want="$1" name="$2"; shift 2
+    local envs=()
+    while [ "$1" != "--" ]; do envs+=("$1"); shift; done
+    shift
+    local out rc=0
+    out="$(cd "$here" && env NROS_DISK_INCIDENTS_FILE="$(dirname "$ev")/start.jsonl" "${envs[@]}" \
+        bash -c 'source scripts/build/start-floor.sh; nros_start_floor t "$@"; echo PASSED' _ "$@" 2>&1)" || rc=$?
+    if [ "$rc" -eq "$want" ]; then echo "  ok   $name"
+    else echo "  FAIL $name (rc $rc, wanted $want)"; echo "$out" | sed 's/^/       /'; fail=1; fi
+    LAST="$out"
+}
+start 1 "a measured floor too big for the disk refuses" NROS_CACHE_BUDGETS_FILE="$bud/ok.toml" -- big NROS_T_START
+case "$LAST" in *"needs "*" GiB free to start"*"REFUSED"*) echo "  ok   it says what the run needs before refusing";;
+    *) echo "  FAIL the start floor's refusal text"; echo "$LAST" | sed 's/^/       /'; fail=1;; esac
+start 1 "unmeasured with a fixed fallback uses the fallback" NROS_CACHE_BUDGETS_FILE="$bud/ok.toml" -- none NROS_T_START 999999
+start 0 "unmeasured with no fallback checks the run guard alone" NROS_CACHE_BUDGETS_FILE="$bud/ok.toml" NROS_DISK_GUARD_MIN_FREE_GIB=1 -- none NROS_T_START
+case "$LAST" in *"run guard (1 GiB) alone"*) echo "  ok   and says so";;
+    *) echo "  FAIL the guard-alone note"; echo "$LAST" | sed 's/^/       /'; fail=1;; esac
+start 1 "a budgets file it cannot read refuses (never fail-open)" NROS_CACHE_BUDGETS_FILE="$bud/broken.toml" -- big NROS_T_START
+case "$LAST" in *"cannot read the \`big\` start floor"*) echo "  ok   naming the failure";;
+    *) echo "  FAIL the unreadable-budgets refusal text"; echo "$LAST" | sed 's/^/       /'; fail=1;; esac
+start 0 "an explicit override still decides when the file cannot be read" NROS_CACHE_BUDGETS_FILE="$bud/broken.toml" NROS_T_START=1 -- big NROS_T_START
+# Where it is called, read from the recipes themselves: the gate checks before
+# waiting for the lock AND again once it holds it; `ci quick` checks under its
+# lock; the fixture build checks its lane.
+ci_just="$here/just/ci.just"
+body() { awk -v r="$1" '$0 ~ "^" r "( |:)" { on = 1; next } on && /^[^ \t#]/ { exit } on' "$2"; }
+if nros_grep_q -E '^gate: .*_gate-start-floor' "$ci_just" \
+    && nros_grep_q -F 'just ci::_gate-start-floor' <<<"$(body _gate-inner "$ci_just")" \
+    && nros_grep_q -F 'nros_start_floor "ci gate" gate' <<<"$(body _gate-start-floor "$ci_just")"; then
+    echo "  ok   \`ci gate\` checks its start floor before the lock and again under it"
+else echo "  FAIL \`ci gate\` checks its start floor before the lock and again under it"; fail=1; fi
+if nros_grep_q -F 'nros_start_floor "ci quick" quick' <<<"$(body _quick-inner "$ci_just")"; then
+    echo "  ok   \`ci quick\` checks its start floor under its lock"
+else echo "  FAIL \`ci quick\` checks its start floor under its lock"; fail=1; fi
+if nros_grep_q -F 'nros_start_floor build-test-fixtures "fixtures-{{lane}}"' <<<"$(body _require-fixture-disk-floor "$here/justfile")"; then
+    echo "  ok   the fixture build checks its lane's start floor"
+else echo "  FAIL the fixture build checks its lane's start floor"; fail=1; fi
 [ "$fail" -eq 0 ] && echo "disk-floor tests: OK" || { echo "disk-floor tests: FAILED" >&2; exit 1; }
