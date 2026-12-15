@@ -1124,6 +1124,35 @@ pub(crate) struct ViolationChannel<'s> {
     pub(crate) ring: super::storage::CarvedVec<'s, Violation>,
     /// phase-474 I1/I2 -- the counters and the arming state.
     pub(crate) counts: ViolationCounts,
+    /// GitHub #6731 -- how many verdicts of each rule ([`rule_code`]) reached
+    /// the log floor, for [`log_due`].
+    pub(crate) logged: [u32; RULE_IDS.len() + 1],
+}
+
+// GitHub #6731.
+/// Whether the `n`th verdict of a rule (counting from 1) is logged at
+/// detection: the 1st, 2nd, 4th, 8th, ... A rule that fires several times a
+/// second (a timer dropping activations on a loaded target: ASI's AN536 log
+/// showed 5 to 6 a second) would otherwise flood the console of a safety
+/// image with one line each. The ring, the sink, the trace marker and the SWD
+/// record still get every verdict; only the log floor thins, and each line
+/// after the first says which occurrence it is. A counter, no clock and no
+/// lock: the check path stays non-waiting (`check_never_waits`).
+pub(crate) fn log_due(logged: &mut [u32], rule: &str) -> Option<u32> {
+    let slot = logged.get_mut(rule_code(rule) as usize)?;
+    *slot = slot.saturating_add(1);
+    slot.is_power_of_two().then_some(*slot)
+}
+
+/// The names a rule's two numbers go by in a log line. `measured` and
+/// `declared` fit a rule that compares an observation with a declared bound;
+/// `timer-overrun-runtime` counts dropped activations against how many are
+/// tolerated, and `declared=0` there read as "a budget of 0" (GitHub #6731).
+pub(crate) fn quantity_names(rule: &str) -> (&'static str, &'static str) {
+    match rule {
+        "timer-overrun-runtime" => ("dropped", "tolerated"),
+        _ => ("measured", "declared"),
+    }
 }
 
 /// phase-474 I1/I2 -- the scalars of a [`ViolationChannel`]: its counters and
@@ -1176,6 +1205,7 @@ impl<'s> ViolationChannel<'s> {
                 first_spin_ms: 0,
                 arm_requests_seen: arm_requests(),
             },
+            logged: [0; RULE_IDS.len() + 1],
         }
     }
 
@@ -1197,8 +1227,11 @@ impl<'s> ViolationChannel<'s> {
                 .fetch_add(1, Ordering::Relaxed);
             return;
         }
-        if self.report && !self.drain_report {
-            log_violation(&v);
+        if self.report
+            && !self.drain_report
+            && let Some(n) = log_due(&mut self.logged, v.rule)
+        {
+            log_violation(&v, n);
         }
         if self.sink.is_some() {
             // phase-474 I7 -- queued, not sent: the report leaves at the end of
@@ -3741,28 +3774,58 @@ mod tests {
 /// Free function rather than an `Executor` method because every call
 /// site sits inside a loop that already borrows the executor's spec
 /// tables.
-pub(crate) fn log_violation(v: &Violation) {
+///
+/// `nth` is which verdict of its rule this is ([`log_due`]): the first line
+/// is as it always was, and a later one ends `(#<nth> of this rule)`.
+pub(crate) fn log_violation(v: &Violation, nth: u32) {
+    let (m, d) = quantity_names(v.rule);
     // phase-560 W8 -- a level report names its level; every other line is
     // unchanged (log readers match the prefix).
-    if v.level.is_empty() {
-        nros_log::log_warn!(
+    match (v.level.is_empty(), nth > 1) {
+        (true, false) => nros_log::log_warn!(
             nros_log::get_logger("nros"),
-            "contract violation: {} {} measured={} declared={}",
+            "contract violation: {} {} {}={} {}={}",
             v.rule,
             v.fqn,
+            m,
             v.measured,
+            d,
             v.declared
-        );
-    } else {
-        nros_log::log_warn!(
+        ),
+        (true, true) => nros_log::log_warn!(
             nros_log::get_logger("nros"),
-            "contract violation: {} {} measured={} declared={} level={}",
+            "contract violation: {} {} {}={} {}={} (#{} of this rule)",
             v.rule,
             v.fqn,
+            m,
             v.measured,
+            d,
+            v.declared,
+            nth
+        ),
+        (false, false) => nros_log::log_warn!(
+            nros_log::get_logger("nros"),
+            "contract violation: {} {} {}={} {}={} level={}",
+            v.rule,
+            v.fqn,
+            m,
+            v.measured,
+            d,
             v.declared,
             v.level
-        );
+        ),
+        (false, true) => nros_log::log_warn!(
+            nros_log::get_logger("nros"),
+            "contract violation: {} {} {}={} {}={} level={} (#{} of this rule)",
+            v.rule,
+            v.fqn,
+            m,
+            v.measured,
+            d,
+            v.declared,
+            v.level,
+            nth
+        ),
     }
 }
 
@@ -3771,14 +3834,17 @@ pub(crate) fn log_violation(v: &Violation) {
 /// `#12` after `#9` knows two were missed, and `dropped` says whether the ring
 /// lost any before this drain.
 fn log_drained_violation(seq: u32, total: u32, dropped: u32, v: &Violation) {
+    let (m, d) = quantity_names(v.rule);
     if v.level.is_empty() {
         nros_log::log_warn!(
             nros_log::get_logger("nros"),
-            "contract violation #{}: {} {} measured={} declared={} (total={} dropped={})",
+            "contract violation #{}: {} {} {}={} {}={} (total={} dropped={})",
             seq,
             v.rule,
             v.fqn,
+            m,
             v.measured,
+            d,
             v.declared,
             total,
             dropped
@@ -3786,11 +3852,13 @@ fn log_drained_violation(seq: u32, total: u32, dropped: u32, v: &Violation) {
     } else {
         nros_log::log_warn!(
             nros_log::get_logger("nros"),
-            "contract violation #{}: {} {} measured={} declared={} level={} (total={} dropped={})",
+            "contract violation #{}: {} {} {}={} {}={} level={} (total={} dropped={})",
             seq,
             v.rule,
             v.fqn,
+            m,
             v.measured,
+            d,
             v.declared,
             v.level,
             total,
@@ -4866,5 +4934,41 @@ mod unserved_deadline_tests {
         assert!(check_age(&spec, &mut st, Some(2_020_000)).is_none(), "fed");
         let v = check_age(&spec, &mut st, Some(2_040_000)).expect("silent past 10 ms");
         assert_eq!((v.rule, v.declared), ("silence-runtime", 10));
+    }
+}
+
+// GitHub #6731.
+#[cfg(test)]
+mod log_floor {
+    use super::{RULE_IDS, log_due, quantity_names};
+
+    #[test]
+    fn a_rule_is_logged_at_its_1st_2nd_4th_8th_verdict_and_each_rule_counts_alone() {
+        let mut logged = [0u32; RULE_IDS.len() + 1];
+        let mut lines = [0u32; 8];
+        let mut k = 0;
+        for _ in 0..20 {
+            if let Some(n) = log_due(&mut logged, "timer-overrun-runtime") {
+                lines[k] = n;
+                k += 1;
+            }
+        }
+        assert_eq!(&lines[..k], &[1, 2, 4, 8, 16]);
+        // Another rule is not thinned by the first one's count.
+        assert_eq!(log_due(&mut logged, "max-latency-runtime"), Some(1));
+        // An unknown rule has slot 0 of its own, and is logged the first time.
+        assert_eq!(log_due(&mut logged, "not-a-rule"), Some(1));
+    }
+
+    #[test]
+    fn a_timer_overrun_says_dropped_and_tolerated_not_measured_and_declared() {
+        assert_eq!(
+            quantity_names("timer-overrun-runtime"),
+            ("dropped", "tolerated")
+        );
+        assert_eq!(
+            quantity_names("max-latency-runtime"),
+            ("measured", "declared")
+        );
     }
 }
