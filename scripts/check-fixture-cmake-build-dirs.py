@@ -17,7 +17,12 @@ This gate checks:
         builds it), and it is still listed by `coords`, so the run never skips
         it either;
       - a planted hand-written `build_subdir` is refused;
-      - a CLI answer that is not a cmake build dir is refused.
+      - a CLI answer that is not a cmake build dir is refused;
+      - concurrent callers on a cold cache make ONE set of queries, not one
+        per caller (a test run starts many at once);
+      - the persistent cache answers again only while its key holds: an
+        edited tracked input, a different CLI source stamp or a different
+        workspace set each re-query.
 
 No in-tree CLI, or a stale one, makes the second check NOT VERIFIED; the
 self-test needs no CLI.
@@ -137,7 +142,112 @@ def self_test() -> list[str]:
 
     if not refused(text, wrong):
         errors.append("self-test: a CLI answer naming no cmake build dir was accepted")
+    errors += shared_miss_self_test()
+    errors += cache_key_self_test()
     return errors
+
+
+def cache_key_self_test() -> list[str]:
+    """`build/fixture-cmake-build-dirs.json` outlives a run, so it must stop
+    answering the moment anything it was computed from moves. Built in a
+    throwaway git repo standing in for the checkout, with a fake CLI whose
+    stamp and query log the test controls."""
+    import importlib
+    import os
+    import subprocess
+
+    import git_hook_env
+
+    errors = []
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        repo = d / "repo"
+        for rel in ("ws/a/system.toml", "ws/b/system.toml", "packages/boards/x.toml", "nros-sdk-index.toml"):
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (repo / rel).write_text("x = 1\n")
+        env = git_hook_env.nros_clear_inherited_git_env(dict(os.environ))
+        for args in (["init", "-q"], ["add", "-A"]):
+            subprocess.run(["git", *args], cwd=repo, env=env, check=True)
+        log, stamp = d / "queries", d / "stamp"
+        stamp.write_text("s1")
+        cli = d / "fake-nros"
+        cli.write_text(
+            "#!/bin/sh\n"
+            f'if [ "$1" = source-stamp ]; then cat "{stamp}"; exit 0; fi\n'
+            f'echo "$7" >> "{log}"\n'
+            "echo '[]'\n"
+        )
+        cli.chmod(0o755)
+        m = importlib.util.module_from_spec(importlib.util.find_spec("cmake_build_dirs"))
+        m.__spec__.loader.exec_module(m)
+        m.ROOT = repo
+        cache = repo / "build" / "dirs.json"
+
+        def asked(workspaces) -> int:
+            before = len(log.read_text().splitlines()) if log.exists() else 0
+            _, why = m.dirs(workspaces, cli=str(cli), cache=cache)
+            if why:
+                errors.append(f"self-test: cache-key case refused: {why}")
+            after = len(log.read_text().splitlines()) if log.exists() else 0
+            return after - before
+
+        cases = [
+            ("a cold cache", lambda: None, ["ws/a"], 1),
+            ("an unchanged repeat", lambda: None, ["ws/a"], 0),
+            ("an edited tracked input", lambda: (repo / "ws/a/system.toml").write_text("x = 22\n"), ["ws/a"], 1),
+            ("an edited board descriptor", lambda: (repo / "packages/boards/x.toml").write_text("y = 2\n"), ["ws/a"], 1),
+            ("a new CLI source stamp", lambda: stamp.write_text("s2"), ["ws/a"], 1),
+            ("a different workspace set", lambda: None, ["ws/a", "ws/b"], 2),
+        ]
+        for what, change, workspaces, want in cases:
+            change()
+            got = asked(workspaces)
+            if got != want:
+                errors.append(
+                    f"self-test: after {what} the cache made {got} queries, want {want}"
+                    + (" (a stale answer)" if want and not got else "")
+                )
+    return errors
+
+
+def shared_miss_self_test() -> list[str]:
+    """Four concurrent `dirs()` calls on a cold cache query each workspace
+    once between them: the first fills the cache under the lock, the rest read
+    it. Without the lock each would query every workspace itself."""
+    import cmake_build_dirs
+    import multiprocessing
+
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        log = d / "queries"
+        cli = d / "fake-nros"
+        cli.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = source-stamp ]; then echo stamp; exit 0; fi\n'
+            f'echo "$7" >> "{log}"\n'
+            "sleep 0.3\n"
+            "echo '[]'\n"
+        )
+        cli.chmod(0o755)
+        cache = d / "build" / "dirs.json"
+        workspaces = ["examples/workspaces/c", "examples/workspaces/cpp"]
+        ctx = multiprocessing.get_context("fork")
+        procs = [
+            ctx.Process(target=cmake_build_dirs.dirs, args=(workspaces, str(cli), cache))
+            for _ in range(4)
+        ]
+        for p in procs:
+            p.start()
+        for p in procs:
+            p.join()
+        asked = log.read_text().splitlines() if log.exists() else []
+        if sorted(asked) != sorted(str(ROOT / w) for w in workspaces):
+            return [
+                f"self-test: 4 concurrent callers on a cold cache made {len(asked)} "
+                f"queries for {len(workspaces)} workspaces; each workspace must be "
+                f"queried once between them: {asked}"
+            ]
+    return []
 
 
 def main() -> int:

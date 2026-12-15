@@ -11,7 +11,14 @@ one's `cmake_build_dir`, before any configure.
 The answer is cached under the checkout's ignored `build/`, keyed on the CLI's
 source stamp and on the size and mtime of every tracked file the answer can
 depend on (the workspaces asked about, the board packages and the SDK index).
-A miss costs one query per workspace (~1.7 s for all of them).
+A miss costs one query per workspace (~1.7 s for all of them, warm).
+
+Concurrent callers share ONE miss. A test run starts many processes that ask
+this at once (every `nros-tests` fixture-table test reads the manifest), and on
+a fresh checkout each found no cache and made every query itself -- 70 CLI
+calls per process. So the check, the queries and the write happen under an
+exclusive `flock` on `<cache>.lock`: the first caller fills the cache, and the
+rest wait for it and read it.
 
 When the question cannot be asked -- no in-tree CLI, or one stale against its
 sources -- the answer is UNKNOWN, never a guess and never a smaller table:
@@ -21,6 +28,7 @@ unattributable, so it is always built and always run (fail closed).
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -101,20 +109,45 @@ def dirs(workspaces: list[str], cli: str | None = None, cache: Path | None = CAC
         return None, stamp
     workspaces = sorted(set(workspaces))
     key = f"{stamp}:{_inputs_key(workspaces)}"
-    if cache is not None:
-        try:
-            doc = json.loads(cache.read_text())
-            if doc.get("key") == key and sorted(doc.get("dirs", {})) == workspaces:
-                return doc["dirs"], None
-        except (OSError, ValueError):
-            pass
+    if cache is None:
+        return {w: query(cli, w) for w in workspaces}, None
+    lock = _lock(cache)
+    try:
+        return _dirs_locked(cli, workspaces, key, cache), None
+    finally:
+        if lock is not None:
+            lock.close()
+
+
+def _lock(cache: Path):
+    """An exclusive `flock` on `<cache>.lock`, held until the file is closed,
+    or None when it cannot be taken (no writable `build/`): then the caller
+    computes alone, as it did before the lock existed."""
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        f = open(cache.with_suffix(".lock"), "a")
+    except OSError:
+        return None
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX)
+    except OSError:
+        f.close()
+        return None
+    return f
+
+
+def _dirs_locked(cli: str, workspaces: list[str], key: str, cache: Path):
+    try:
+        doc = json.loads(cache.read_text())
+        if doc.get("key") == key and sorted(doc.get("dirs", {})) == workspaces:
+            return doc["dirs"]
+    except (OSError, ValueError):
+        pass
     out = {w: query(cli, w) for w in workspaces}
-    if cache is not None:
-        try:
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            tmp = cache.with_suffix(f".{os.getpid()}.tmp")
-            tmp.write_text(json.dumps({"key": key, "dirs": out}, indent=1, sort_keys=True))
-            tmp.replace(cache)
-        except OSError:
-            pass
-    return out, None
+    try:
+        tmp = cache.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps({"key": key, "dirs": out}, indent=1, sort_keys=True))
+        tmp.replace(cache)
+    except OSError:
+        pass
+    return out
