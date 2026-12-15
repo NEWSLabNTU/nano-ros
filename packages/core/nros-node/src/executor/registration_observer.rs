@@ -492,7 +492,9 @@ pub fn clear_executor_setting_observer() {
     EXECUTOR_SETTING_OBSERVER.with(|slot| *slot = None);
 }
 
-/// Report one executor setting. A no-op when nothing is listening.
+/// Report one executor setting. A no-op when nothing is listening. Its only
+/// callers are the executor's setters, compiled with an RMW.
+#[cfg(any(has_rmw, test))]
 pub(crate) fn observe_executor_setting(setting: ObservedExecutorSetting) {
     // Released before the sink runs, as in `observe`.
     let sink = EXECUTOR_SETTING_OBSERVER.with(|slot| *slot);
