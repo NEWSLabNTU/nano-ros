@@ -1165,39 +1165,61 @@ mod tests {
         assert_eq!(load.len(), 1, "the sampled arrival runs its own callback");
     }
 
+    /// The record of the path `/src/<name>`, released `release` with
+    /// period `period_us` and jitter `jitter_us`.
+    fn source_record(
+        name: &str,
+        release: nros_orchestration_ir::callback_record::ReleaseKind,
+        period_us: u64,
+        jitter_us: Option<u64>,
+    ) -> nros_orchestration_ir::callback_record::CallbackRecord {
+        use nros_orchestration_ir::callback_record::{
+            CallbackKind, CallbackRecord, ReleaseKind, ReleaseSource, Rule,
+        };
+        let timer = release == ReleaseKind::Periodic;
+        CallbackRecord {
+            suspension: None,
+            callback: format!("/src/{name}"),
+            node: "/src".into(),
+            kind: if timer {
+                CallbackKind::Timer
+            } else {
+                CallbackKind::Subscription
+            },
+            rule: Rule::S1R1,
+            release_rule: None,
+            release,
+            source: ReleaseSource::TimerRate,
+            reason: None,
+            period_us: Some(period_us),
+            jitter_us,
+            deadline_us: Some(period_us),
+            deadline_stated: false,
+            miss: None,
+            exec_us: Some(100),
+            exec_evidence: None,
+            budget_us: None,
+            budget_period_us: None,
+            inherited_from: vec![],
+        }
+    }
+
     /// The timer `/src/on_a` (T = 1500 µs, jitter `jitter_us`) publishes
     /// `/a`, which `/sink/on_a` reads, lowered from its record on a kernel
     /// with `overheads`: the input's model of `/sink/on_a`.
     fn timer_input(jitter_us: Option<u64>, overheads: &Overheads) -> EventModel {
-        use nros_orchestration_ir::callback_record::{
-            CallbackKind, CallbackRecord, ReleaseKind, ReleaseSource, Rule,
-        };
+        use nros_orchestration_ir::callback_record::ReleaseKind;
         let b = B::default()
             .timer("/src/on_a", 1_500, "/src/a")
             .wire("/a", &["/src/a"], &["/sink/a"])
             .input("/sink/on_a", &["/sink/a"], "/sink/out", None);
         let m1 = M1 {
-            callbacks: vec![CallbackRecord {
-                suspension: None,
-                callback: "/src/on_a".into(),
-                node: "/src".into(),
-                kind: CallbackKind::Timer,
-                rule: Rule::S1R1,
-                release_rule: None,
-                release: ReleaseKind::Periodic,
-                source: ReleaseSource::TimerRate,
-                reason: None,
-                period_us: Some(1_500),
+            callbacks: vec![source_record(
+                "on_a",
+                ReleaseKind::Periodic,
+                1_500,
                 jitter_us,
-                deadline_us: Some(1_500),
-                deadline_stated: false,
-                miss: None,
-                exec_us: Some(100),
-                exec_evidence: None,
-                budget_us: None,
-                budget_period_us: None,
-                inherited_from: vec![],
-            }],
+            )],
             carries: Default::default(),
         };
         let (merges, _) = lower(&b.m, &m1, overheads, ROUTES);
@@ -1225,5 +1247,51 @@ mod tests {
         };
         assert_eq!(a.field, "timer_jitter_ms");
         assert_eq!(a.endpoint.as_deref(), Some("/src/on_a"));
+    }
+
+    // GitHub #6786 (d): the records' `Timers` map feeds each timer path's
+    // output model, which is every downstream input's `source`, and so M4's
+    // `window_bound` through `release_model`.
+    #[test]
+    fn a_sporadic_input_never_reaches_m4_as_a_periodic_input() {
+        use nros_orchestration_ir::callback_record::ReleaseKind;
+        let b = pair(approximate(60.0));
+        let lowered = |b_release: ReleaseKind| {
+            let m1 = M1 {
+                callbacks: vec![
+                    source_record("on_a", ReleaseKind::Periodic, 100_000, Some(0)),
+                    // A sporadic record's period is its T_min, with a jitter.
+                    source_record("on_b", b_release, 100_000, Some(0)),
+                ],
+                carries: Default::default(),
+            };
+            lower(&b.m, &m1, &Overheads::default(), ROUTES).0
+        };
+
+        let periodic = lowered(ReleaseKind::Periodic);
+        assert!(
+            matches!(
+                release_model(&periodic[0].rule, &periodic[0].triggering()),
+                Released::Model { .. }
+            ),
+            "the control: two periodic 10 Hz inputs match within 60 ms"
+        );
+
+        let sporadic = lowered(ReleaseKind::Sporadic);
+        let on_b = &sporadic[0].inputs[1];
+        assert_eq!(on_b.callback, "/pair/b");
+        assert_eq!(on_b.source.period_us, None, "{:?}", on_b.source);
+        assert_eq!(on_b.source.jitter_us, None, "{:?}", on_b.source);
+        let Released::Missing { facts } =
+            release_model(&sporadic[0].rule, &sporadic[0].triggering())
+        else {
+            panic!("M4 guarantees a set only over periodic inputs");
+        };
+        assert!(
+            facts
+                .iter()
+                .any(|a| a.field == "rate" && a.endpoint.as_deref() == Some("/b")),
+            "{facts:?}"
+        );
     }
 }

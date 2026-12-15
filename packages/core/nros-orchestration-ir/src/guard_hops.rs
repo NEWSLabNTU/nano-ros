@@ -359,6 +359,9 @@ fn resolve(
         (_, None) => None,
         (None, Some(j)) => Some(j),
         (Some(cb), Some(j)) => match response_us(verdicts, cb) {
+            // GitHub #6786: counts a timer's tick twice (in `j` and in `r`,
+            // measured from the nominal release); sound, and removed with
+            // `fixed_point::behind`'s once R- exists (RFC-0154 D5).
             Ok(r) => Some(j + r),
             Err(NoBound::Gap(why)) => {
                 missing.push(format!("the publisher's output jitter: {why}"));

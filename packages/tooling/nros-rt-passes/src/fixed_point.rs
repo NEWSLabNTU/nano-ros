@@ -288,6 +288,10 @@ fn path_response(f: &Facts<'_>, cores: &[CoreVerdicts], path: &CallbackRef) -> O
 /// stage; if hop delays ever join the arrivals here, skip it, or `r` counts
 /// twice.
 // GitHub #6688.
+// GitHub #6786: `r` is measured from the nominal release, so a timer's tick
+// is counted here and in the release jitter: a sound over-approximation,
+// removed together with the guard hop's `j + r` once R- exists (RFC-0154
+// D5), never by dropping the tick from the release.
 fn behind(model: &EventModel, source: &str, r: Premised) -> EventModel {
     let weak = |e: Evidence| Evidence::weakest([e, r.evidence]).unwrap_or(Evidence::Declared);
     let add = |p: Premised| Premised::new(p.us.saturating_add(r.us), weak(p.evidence));

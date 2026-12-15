@@ -970,3 +970,68 @@ fn a_timer_source_that_states_no_jitter_is_a_gap_naming_it_never_zero() {
         "{gap:?}"
     );
 }
+
+// GitHub #6786 (g): one timer term, so the bound moves by exactly one tick
+// beyond what rta's own response times move by.
+#[test]
+fn a_one_timer_chains_bound_moves_by_one_tick_per_timer_term() {
+    let at = |tick_us: u64| {
+        let ir = on_a_tick(minimal_timer_chain(), tick_us);
+        let (fp, routes) = composed(&ir);
+        let Verdict::Bounded { bound } = routes[0].verdict else {
+            panic!("{:?}", routes[0].verdict)
+        };
+        let response = term_us(&routes[0], "response");
+        assert_eq!(
+            response,
+            r_of(&fp, "/b/sub_x"),
+            "the response term is rta's"
+        );
+        (bound.us, response)
+    };
+    let (b0, r0) = at(0);
+    for t in [1, 250, 1_000] {
+        let (b, r) = at(t);
+        assert_eq!(b - b0, t + (r - r0), "tick {t}: one timer term, one tick");
+    }
+}
+
+/// `fp` with every premise stated but the kernel tick: rta's own `tick`
+/// gaps are kept.
+fn stated_but_the_tick(mut fp: FixedPoint) -> FixedPoint {
+    for v in fp.verdicts.iter_mut().flat_map(|c| &mut c.verdicts) {
+        v.gaps.retain(|g| g.dim == "tick");
+    }
+    fp
+}
+
+// GitHub #6786 (b): an unstated tick is a missing fact, never 0, end to end:
+// rta's gap, not one planted on the fixed point.
+#[test]
+fn an_unstated_tick_refuses_a_timer_chain_bounded_and_names_the_tick() {
+    let ir = minimal_timer_chain();
+    let routes = compose(&ir, &stated_but_the_tick(iterate(&ir).expect("built")));
+    routes[0].check().unwrap();
+    assert!(
+        matches!(routes[0].verdict, Verdict::Unbounded { .. }),
+        "{:?}",
+        routes[0].verdict
+    );
+    assert!(
+        routes[0]
+            .missing()
+            .iter()
+            .any(|a| a.field == "the `tick` fact"),
+        "{:?}",
+        routes[0].missing()
+    );
+
+    // The control: the same chain with a stated tick is bounded.
+    let ir = on_a_tick(minimal_timer_chain(), 1_000);
+    let routes = compose(&ir, &stated_but_the_tick(iterate(&ir).expect("built")));
+    assert!(
+        matches!(routes[0].verdict, Verdict::Bounded { .. }),
+        "{:?}",
+        routes[0].verdict
+    );
+}

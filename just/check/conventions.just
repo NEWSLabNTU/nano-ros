@@ -52,6 +52,17 @@ export-f-closure:
 eyre-context-alias:
     @bash scripts/check-eyre-context-alias.sh
 
+# GitHub #6786 -- a callback record's release jitter is read only through the
+# one helper (`rta::stated_jitter_us`; rt-passes' `fixed_point::timer_model`).
+# Refuses `jitter_us.unwrap_or(0)` and `Premised::new(<x>.jitter_us` in the
+# non-test sources of nros-orchestration-ir and nros-rt-*, allowlisted by
+# function; an unknown jitter read as 0, and a timer release without the
+# kernel tick rta charges, were the class. Buildless.
+# guideline: GL-0055
+[private]
+record-jitter-through-helper:
+    @python3 scripts/check/check-record-jitter-through-helper.py
+
 # guideline: GL-0031
 # Issue 0481 — a readiness grep naming an AMBIGUOUS literal waits out its whole
 # timeout in silence and still passes. Buildless: reads sources only.

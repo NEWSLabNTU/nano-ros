@@ -515,6 +515,14 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
                     rule: None,
                     reason: None,
                     period_ms: Some(1000.0 / rate_hz),
+                    // GitHub #6786: a timer's release is exact up to the
+                    // kernel's release quantisation, which is charged apart,
+                    // as the tick, on every tick-released record
+                    // (`rta::release_jitter_us`), and an unstated tick is
+                    // Absent, never 0. So this 0 default and the tick term
+                    // stand or fall together: neither is dropped alone.
+                    // RFC-0154 D5: "A timer's release term includes the kernel
+                    // tick, a stated overhead."
                     jitter_ms: Some(p.timer_jitter_ms.unwrap_or(0.0)),
                     budget_ms: None,
                     budget_period_ms: None,
