@@ -484,8 +484,9 @@ pub const PREMISES: Pass = Pass {
 /// which `ftti-realized` reads as each detection's `L`. It reports nothing
 /// itself: a gap is reported where a requirement rests on it.
 ///
-/// TODO(#6674): need `fixed-point` and read the settled output arrivals once
-/// it lands; the jitter is the record's plus the publisher's `R` until then.
+/// A publisher released by its inputs is taken at its settled release from
+/// the fixed point ([`fixed_point::settled_release`]), so its output jitter
+/// carries every upstream response time; a timer keeps its record's.
 pub const HOP_BOUNDS: Pass = Pass {
     name: "hop-bounds",
     level: Level::Realized,
