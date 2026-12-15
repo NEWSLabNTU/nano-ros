@@ -10406,7 +10406,7 @@ mod tests {
     ///
     /// Since the phase-340 shared cargo group dir, a cross-compiled leaf's
     /// `build-<rmw>/cargo` is a symlink into `build/corrosion-cargo/<platform>/
-    /// <hash>/`. `DirEntry::file_type()` LSTATs, so it answers "not a
+    /// <hash>/`. A directory entry's `file_type()` LSTATs, so it answers "not a
     /// directory" for that symlink and the walk stopped dead: measured
     /// 2026-09-04, `zpico_recorded_inputs` returned 0 entries for every
     /// FreeRTOS / NuttX / ThreadX fixture, and the probe silently ran the

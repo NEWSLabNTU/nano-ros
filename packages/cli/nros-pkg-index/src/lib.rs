@@ -339,6 +339,7 @@ pub fn is_workspace_src(src: &Path, is_member: &dyn Fn(&Path) -> bool) -> bool {
                     return true;
                 }
                 let linked = child.file_type().is_ok_and(|t| t.is_symlink());
+                // source-root: workspace-recognition
                 if !linked && !path.join("src").is_dir() {
                     next.push(path);
                 }
