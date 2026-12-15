@@ -14,11 +14,23 @@ fn every_dimension_has_a_code() {
         "/../../core/nros-orchestration-ir/src"
     );
     let mut unmapped = Vec::new();
-    for entry in std::fs::read_dir(src).expect("the derivation's sources") {
-        let path = entry.expect("a directory entry").path();
-        if path.extension().is_none_or(|e| e != "rs") {
-            continue;
+    // Every source file, a module's own directory included (`rta/`); a
+    // module's `tests.rs` builds gaps of its own to test with.
+    let mut files = Vec::new();
+    let mut dirs = vec![std::path::PathBuf::from(src)];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).expect("the derivation's sources") {
+            let path = entry.expect("a directory entry").path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs")
+                && path.file_name().is_some_and(|n| n != "tests.rs")
+            {
+                files.push(path);
+            }
         }
+    }
+    for path in files {
         let text = std::fs::read_to_string(&path).expect("a source file");
         for (at, _) in text.match_indices("dim: \"") {
             let rest = &text[at + "dim: \"".len()..];
