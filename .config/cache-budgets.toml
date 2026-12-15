@@ -9,6 +9,20 @@
 
 [area.corrosion-cargo]
 budget_gib = 60
+# A unit whose sources are gone can never be fresh again (GitHub #6728).
+prune_dead_roots = true
 
 [area.sizes-probe]
 budget_gib = 40
+# A unit whose sources are gone can never be fresh again (GitHub #6728).
+prune_dead_roots = true
+
+# GitHub #6728: one cargo target dir that every metadata probe in the checkout
+# shares, so least recently used can only evict all of it (and never while a
+# run in the keep window uses it). The growth that matters is units of scratch
+# workspaces a test copies to a fresh path each run and then deletes: those are
+# pruned by `prune_dead_roots` before the budget is read. The budget is the
+# backstop above a stable checkout's 8.5 G measured there.
+[area.metadata-probe]
+budget_gib = 40
+prune_dead_roots = true
