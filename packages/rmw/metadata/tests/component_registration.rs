@@ -243,6 +243,41 @@ impl Component for LetComponent {
     }
 }
 
+// A registration that opens an executor of its own: the sidecar says so, and
+// the build attributes none of its settings.
+struct SecondExecutorComponent;
+impl Component for SecondExecutorComponent {
+    const NAME: &'static str = "second_executor_component";
+    fn register(context: &mut NodeContext<'_>) -> NodeResult<()> {
+        let _node = context.create_node_with_id(NodeId::new("node"), NodeOptions::new("two"))?;
+        let config = nros::ExecutorConfig::new("").rmw("metadata");
+        let mut other = nros::Executor::open(&config).expect("a second executor");
+        other.set_semantics(nros::ExecutorSemantics::LogicalExecutionTime);
+        Ok(())
+    }
+}
+
+#[test]
+fn a_registration_that_opens_an_executor_says_so() {
+    let census = census();
+    nros::metadata_mode::reset();
+    let mut executor = metadata_executor(&census);
+    let mut recorder: MetadataRecorder = MetadataRecorder::default();
+    nros::__macro::record_node_metadata_seeded_watching_prose::<SecondExecutorComponent>(
+        &mut recorder,
+        &mut executor,
+        &[],
+    )
+    .unwrap();
+    let json = recorder
+        .to_source_metadata_json(&nros::SourceMetadataExport::new("p", "c"))
+        .unwrap();
+    assert!(
+        json.contains("\"executor\":{\"whole_program\":false,\"opened\":true,"),
+        "{json}"
+    );
+}
+
 fn executor_key<C: Component>() -> String {
     let census = census();
     nros::metadata_mode::reset();

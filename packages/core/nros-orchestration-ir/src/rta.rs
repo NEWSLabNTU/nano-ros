@@ -3906,10 +3906,12 @@ mod tests {
             let let_ = ExecutorPass {
                 logical_execution_time: true,
                 narrow_trigger: false,
+                opens_own_executor: false,
             };
             let narrow = ExecutorPass {
                 logical_execution_time: true,
                 narrow_trigger: true,
+                opens_own_executor: false,
             };
             // Every node states the defaults: no gap, and no extra pass.
             let all: ExecutorFacts = BTreeMap::from([
@@ -3938,6 +3940,18 @@ mod tests {
             let why = gap_of(&c, "/b/srv").expect("level 1 keeps its gap");
             assert!(why.contains("`/b`") && why.contains("trigger"), "{why}");
             assert_eq!(gap_of(&c, "/a/tick"), None);
+            // A component that opened an executor of its own: its settings are
+            // not attributed, and its level says why.
+            let mut own = all.clone();
+            own.insert(
+                "/a".into(),
+                ExecutorPass {
+                    opens_own_executor: true,
+                    ..ExecutorPass::default()
+                },
+            );
+            let why = gap_of(&core(&own), "/a/tick").expect("level 0 keeps its gap");
+            assert!(why.contains("opens an executor of its own"), "{why}");
             // A node nobody observed leaves its level unstated, by name.
             let mut missing = all;
             missing.remove("/a");
