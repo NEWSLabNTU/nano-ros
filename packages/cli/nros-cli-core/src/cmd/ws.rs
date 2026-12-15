@@ -573,7 +573,7 @@ fn run_interface_paths(args: InterfacePathsArgs) -> Result<()> {
             let rows: Vec<_> = found
                 .iter()
                 .map(|(name, at)| {
-                    serde_json::json!({ "name": name, "dir": at.dir, "origin": at.origin })
+                    serde_json::json!({ "name": name, "dir": at.dir, "origin": at.origin, "copies": at.copies })
                 })
                 .collect();
             doc["packages"] = rows.into();
@@ -596,6 +596,12 @@ fn run_interface_paths(args: InterfacePathsArgs) -> Result<()> {
     }
     for (name, at) in packages.iter().flatten() {
         println!("{name}  {}", at.dir.display());
+        for other in at.copies.iter().skip(1) {
+            println!(
+                "{name}  {}  (a second copy: refused when used)",
+                other.display()
+            );
+        }
     }
     Ok(())
 }

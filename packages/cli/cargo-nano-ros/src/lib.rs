@@ -1225,6 +1225,7 @@ fn filter_interface_packages(
     let mut interface_packages = Vec::new();
 
     for pkg_name in packages {
+        index.refuse_ambiguous(pkg_name)?;
         if let Some(package) = index.find_package(pkg_name) {
             // #6218 — counted from the files the package really holds, at
             // whatever depth it groups them, not from three fixed folders.
@@ -1309,6 +1310,7 @@ pub fn generate_bindings(config: BindgenConfig) -> Result<()> {
         Package::from_share_dir(share_path)?
     } else {
         let index = load_index_with_fallback(config.verbose)?;
+        index.refuse_ambiguous(&config.package_name)?;
         index
             .find_package(&config.package_name)
             .ok_or_else(|| {
@@ -2241,7 +2243,8 @@ pub fn resolve_interface_package_names_in(
 
 /// Write every package the search list resolves as a CMake script: the names,
 /// and for each `_NROS_INTERFACE_PACKAGE_DIR_<name>` and
-/// `_NROS_INTERFACE_PACKAGE_ORIGIN_<name>`. `_NROS_INTERFACE_WATCH` is what a
+/// `_NROS_INTERFACE_PACKAGE_ORIGIN_<name>`, and for a name in two places
+/// `_NROS_INTERFACE_PACKAGE_REFUSED_<name>`, why. `_NROS_INTERFACE_WATCH` is what a
 /// configure must re-run for: each directory searched in the workspace and its
 /// underlays, and the `package.xml` of each package found there.
 pub fn write_interface_packages(output: &Path) -> Result<()> {
@@ -2278,6 +2281,12 @@ pub fn write_interface_packages(output: &Path) -> Result<()> {
              set(_NROS_INTERFACE_PACKAGE_ORIGIN_{name} \"{kind}\")\n",
             at.dir.display()
         ));
+        if !at.copies.is_empty() {
+            let why = nros_pkg_index::in_two_places(name, &at.copies);
+            body.push_str(&format!(
+                "set(_NROS_INTERFACE_PACKAGE_REFUSED_{name} [==[{why}]==])\n"
+            ));
+        }
     }
     let watch: Vec<String> = watch.iter().map(|p| p.display().to_string()).collect();
     body.push_str(&format!(

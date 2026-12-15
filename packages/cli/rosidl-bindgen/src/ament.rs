@@ -7,7 +7,7 @@
 
 use eyre::{Result, WrapErr, eyre};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, hash_map::Entry},
     path::{Path, PathBuf},
 };
 
@@ -245,6 +245,10 @@ fn parse_package_version(share_dir: &Path) -> String {
 pub struct AmentIndex {
     /// Map of package name to Package
     packages: HashMap<String, Package>,
+    /// Each name that one search-path entry holds more than once, with every
+    /// directory holding it. `packages` keeps the first; a reader that needs
+    /// the package refuses ([`AmentIndex::refuse_ambiguous`]).
+    ambiguous: HashMap<String, Vec<PathBuf>>,
 }
 
 impl AmentIndex {
@@ -306,7 +310,10 @@ impl AmentIndex {
             }
         }
 
-        Ok(AmentIndex { packages })
+        Ok(AmentIndex {
+            packages,
+            ambiguous: HashMap::new(),
+        })
     }
 
     /// Create an AmentIndex from one interface search-path entry: every
@@ -317,15 +324,20 @@ impl AmentIndex {
     /// so a grouped workspace (`src/<group>/<pkg>`) and an ignore marker mean
     /// here what they mean to every other lookup. A package is indexed by its
     /// `package.xml`'s `<name>`, which its directory need not repeat; the
-    /// first in path order keeps a name that occurs twice.
+    /// first in path order keeps a name that occurs twice, and
+    /// [`AmentIndex::refuse_ambiguous`] refuses it to a reader that needs it.
     ///
     /// A child of `dir` with interface files and no `package.xml` (an install
     /// that strips it) is read by its directory's name.
     pub fn from_directory(dir: &Path) -> Result<Self> {
-        let mut packages = HashMap::new();
+        let mut packages: HashMap<String, Package> = HashMap::new();
+        let mut ambiguous: HashMap<String, Vec<PathBuf>> = HashMap::new();
 
         if !dir.exists() {
-            return Ok(AmentIndex { packages });
+            return Ok(AmentIndex {
+                packages,
+                ambiguous,
+            });
         }
 
         for pkg_dir in nros_pkg_index::package_dirs(dir).dirs {
@@ -337,11 +349,22 @@ impl AmentIndex {
                 {
                     package.name = name;
                 }
-                packages.entry(package.name.clone()).or_insert(package);
+                match packages.entry(package.name.clone()) {
+                    Entry::Vacant(v) => {
+                        v.insert(package);
+                    }
+                    Entry::Occupied(first) => ambiguous
+                        .entry(package.name)
+                        .or_insert_with(|| vec![first.get().share_dir.clone()])
+                        .push(pkg_dir),
+                }
             }
         }
         if dir.join("package.xml").is_file() {
-            return Ok(AmentIndex { packages });
+            return Ok(AmentIndex {
+                packages,
+                ambiguous,
+            });
         }
         for entry in std::fs::read_dir(dir)
             .wrap_err_with(|| format!("Failed to read directory: {}", dir.display()))?
@@ -357,7 +380,10 @@ impl AmentIndex {
             }
         }
 
-        Ok(AmentIndex { packages })
+        Ok(AmentIndex {
+            packages,
+            ambiguous,
+        })
     }
 
     /// Merge another AmentIndex into this one.
@@ -366,8 +392,27 @@ impl AmentIndex {
     /// This allows the ament index (from ROS 2 environment) to take precedence
     /// over bundled interfaces.
     pub fn merge(&mut self, other: AmentIndex) {
+        for (name, copies) in other.ambiguous {
+            if !self.packages.contains_key(&name) {
+                self.ambiguous.insert(name, copies);
+            }
+        }
         for (name, package) in other.packages {
             self.packages.entry(name).or_insert(package);
+        }
+    }
+
+    /// Refuse when the place that decides `name` holds it more than once,
+    /// naming each copy. Asked for a package that is needed: an unrelated
+    /// duplicate deep in an underlay stops nobody.
+    ///
+    /// # Errors
+    ///
+    /// `name` is in two places.
+    pub fn refuse_ambiguous(&self, name: &str) -> Result<()> {
+        match self.ambiguous.get(name) {
+            Some(copies) => Err(eyre::eyre!(nros_pkg_index::in_two_places(name, copies))),
+            None => Ok(()),
         }
     }
 

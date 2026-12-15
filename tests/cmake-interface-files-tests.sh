@@ -26,7 +26,9 @@
 #      and PACKAGES with no names builds none;
 #  10. one name in the workspace, in an underlay on the search path and in an
 #      ament prefix resolves to the workspace's copy, and to the next one as
-#      each is taken away, on the CMake, west and cargo roads alike; a package added under a group re-runs the configure.
+#      each is taken away, on the CMake, west and cargo roads alike; a package added under a group re-runs the configure;
+#  11. one name twice under the workspace is refused where it is used, naming
+#      both, on the three roads; an unused one stops nothing.
 # A throwaway `project(NONE)` configure per case (CONFIGURE_DEPENDS is refused
 # in script mode); no compiler, seconds.
 set -euo pipefail
@@ -278,6 +280,47 @@ rc=0
 out="$(AMENT_PREFIX_PATH="$o/ament" NROS_INTERFACE_SEARCH_PATH="$o/under" cmake --build "$o/b" 2>&1)" || rc=$?
 check "10. a package added under a group re-runs the configure" \
     "$([ "$rc" -eq 0 ] && grep -qF -- "-- LATE=$o/ws/src/grp/late_dir" <<<"$out"; echo $?)"
+
+d="$tmp/dup_ws"
+for at in a b; do
+    put "$d/src/$at/my_msgs/package.xml" '<package format="3"><name>my_msgs</name><version>0.1.0</version><member_of_group>rosidl_interface_packages</member_of_group></package>'
+    put "$d/src/$at/my_msgs/msg/Ping.msg" "int32 from_$at"
+done
+put "$d/src/ok_msgs/package.xml" '<package format="3"><name>ok_msgs</name><version>0.1.0</version><member_of_group>rosidl_interface_packages</member_of_group></package>'
+put "$d/src/ok_msgs/msg/Ping.msg" 'int32 ok'
+# run_dup <package> <call> -> rc, out
+run_dup() {
+    rm -rf "$d/proj"
+    mkdir -p "$d/proj"
+    printf '%s\n' \
+        'cmake_minimum_required(VERSION 3.22)' \
+        'project(dup_probe NONE)' \
+        "set(NROS_INTERFACE_SEARCH_PATH \"$d/src\")" \
+        "include(\"$root/cmake/find/_NrosFindRosMsgPackage.cmake\")" \
+        "set(_NROS_ZEPHYR_CODEGEN_TOOL \"$NROS_BIN\")" \
+        "include(\"$root/zephyr/cmake/nros_generate_interfaces.cmake\")" \
+        "$1" \
+        'message(STATUS "GOT=${_r}")' \
+        >"$d/proj/CMakeLists.txt"
+    rc=0
+    out="$(env -u AMENT_PREFIX_PATH -u NROS_INTERFACE_SEARCH_PATH cmake -S "$d/proj" -B "$d/proj/b" \
+        -D_NANO_ROS_CODEGEN_TOOL="$NROS_BIN" 2>&1)" || rc=$?
+}
+names_both() {
+    [ "$rc" -ne 0 ] && nros_cmake_says "$out" 'is in two places' \
+        && nros_cmake_says "$out" "$d/src/a/my_msgs" && nros_cmake_says "$out" "$d/src/b/my_msgs"
+    echo $?
+}
+run_dup '_nros_find_msg_package_root(my_msgs _r)'
+check "11. a name in two places is refused where it is used (CMake)" "$(names_both)"
+run_dup '_nros_zephyr_resolve_interface(my_msgs msg/Ping.msg _r)'
+check "11. ...on the west road" "$(names_both)"
+rc=0
+out="$(cd "$d" && env -u AMENT_PREFIX_PATH "$NROS_BIN" interface show my_msgs/msg/Ping 2>&1)" || rc=$?
+check "11. ...and by the index the cargo road reads" "$(names_both)"
+run_dup '_nros_find_msg_package_root(ok_msgs _r)'
+check "11. a duplicate nobody uses stops nothing" \
+    "$([ "$rc" -eq 0 ] && grep -qF -- "-- GOT=$d/src/ok_msgs" <<<"$out"; echo $?)"
 
 [ "$fail" -eq 0 ] || exit 1
 echo "cmake-interface-files: OK"
