@@ -1,0 +1,5 @@
+{
+  "key": "rust:ExecutorWatch",
+  "verdict": "extension",
+  "why": "what the metadata probe saw the component's code set on its executor while it registered (whether it opened one, logical execution time, a narrow trigger), recorded so the response-time analysis can read each executor's pass facts off the host without running the image. Part of the SOURCE-METADATA surface, with `rust:MetadataRecorder` and `rust:CallbackEffectMetadata`; rclrs has no counterpart because rclrs has no codegen step and no executor-level semantics or trigger."
+}
