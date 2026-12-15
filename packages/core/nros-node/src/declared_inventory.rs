@@ -101,8 +101,12 @@ pub struct InventoryEntry {
     pub topic: &'static str,
     pub created: Created,
     /// The most instances the node creates; exactly this many for
-    /// [`Created::Init`].
+    /// [`Created::Init`], or none when [`waived`](Self::waived).
     pub count: u32,
+    /// The bringup waives this `init` row: a boot may create none of it, and
+    /// the first spin then accepts zero registrations. A partial count still
+    /// fails, and so does creating it after the first spin.
+    pub waived: bool,
     pub source: EntrySource,
     pub one_of: Option<OneOf>,
     pub history: Option<QoSHistoryPolicy>,
@@ -499,7 +503,7 @@ fn group_members_created(
 /// An executor's first spin: seal every row whose node `owns` says is one of
 /// that executor's, so their `init` rows take no more registrations, and
 /// return the first `init` publisher or subscription row with fewer
-/// registrations than its `count`.
+/// registrations than its `count`. A waived row with none is not missing.
 ///
 /// Services and actions are not counted yet, so their rows are sealed but
 /// never reported missing. An `init` member of a choice group is not missing
@@ -518,6 +522,9 @@ pub(crate) fn seal(owns: impl Fn(&str) -> bool) -> Option<InventoryEntryRef> {
             InventoryKind::Publisher | InventoryKind::Subscription
         );
         if !counted || row.created != Created::Init || n >= row.count || missing.is_some() {
+            continue;
+        }
+        if row.waived && n == 0 {
             continue;
         }
         if let Some(g) = row.one_of
@@ -587,6 +594,7 @@ mod tests {
             topic,
             created: Created::Deferred,
             count: 4,
+            waived: false,
             source: EntrySource::Contract,
             one_of: None,
             history: None,
@@ -707,6 +715,7 @@ mod tests {
             topic: "/out",
             created: Created::Deferred,
             count: 1,
+            waived: false,
             source: EntrySource::Contract,
             one_of: None,
             history: None,
@@ -824,6 +833,17 @@ mod tests {
                 std::format!("{e}").contains("/right/chatter"),
                 "the refusal names the row: {e}"
             );
+        }
+
+        /// `waived = true` reaches the table on its own row, with the full
+        /// count, and no other row reads as waived.
+        #[test]
+        fn a_waived_row_keeps_its_count() {
+            let optional = row("/left/listener", "/left/optional");
+            assert_eq!(optional.created, Created::Init);
+            assert_eq!((optional.waived, optional.count), (true, 2));
+            assert!(!row("/left/listener", "/left/chatter").waived);
+            assert!(!row("/left/listener", "/left/reset").waived);
         }
 
         #[test]

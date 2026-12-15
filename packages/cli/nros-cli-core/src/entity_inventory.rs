@@ -4040,6 +4040,16 @@ impl EntityInventory {
         self.declared_inventory = model.declared_inventory.clone();
     }
 
+    // #6797
+    /// Mark each declared `init` row the bringup's `[census.waive]` accepts:
+    /// the executor's first spin then takes none of it, as the contract join
+    /// does ([`crate::contract_join::join_waived`]).
+    pub fn waive_declared_inventory(&mut self, waivers: &crate::contract_join::CensusWaivers) {
+        for row in self.declared_inventory.iter_mut().flatten() {
+            row.waived = crate::contract_join::row_is_waived(row, waivers);
+        }
+    }
+
     /// Issue 2871 -- mark this inventory empty BY STATEMENT: its image's
     /// program creates no entity, so it derives zero demand for every count
     /// rather than refusing for want of a component.

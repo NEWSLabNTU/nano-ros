@@ -322,6 +322,24 @@ fn waiver_key(node: &str, kind: EntityKind, name: &str) -> Option<String> {
     Some(format!("{node}:{}:{name}", kind.tag()))
 }
 
+/// Does a census waiver name this `[[inventory]]` row? Only an `init` row has
+/// anything to waive. The key is the one [`join_waived`] looks up, so the
+/// build and the executor's first spin accept the same rows.
+pub(crate) fn row_is_waived(row: &InventoryEntry, waivers: &CensusWaivers) -> bool {
+    use nros_sizing_descriptor::EndpointKind;
+    let kind = match row.kind {
+        EndpointKind::Publisher => EntityKind::Publisher,
+        EndpointKind::Subscription => EntityKind::Subscription,
+        EndpointKind::ServiceServer => EntityKind::ServiceServer,
+        EndpointKind::ServiceClient => EntityKind::ServiceClient,
+        EndpointKind::ActionServer => EntityKind::ActionServer,
+        EndpointKind::ActionClient => EntityKind::ActionClient,
+    };
+    row.created == Created::Init
+        && waiver_key(&component_of(&row.node), kind, &row.topic)
+            .is_some_and(|k| waivers.contains_key(&k))
+}
+
 /// [`join`], with the bringup's census waivers.
 ///
 /// A waiver excuses one thing only: an `init` entry the code creates ZERO
@@ -444,6 +462,7 @@ pub fn join_waived(
     // The declaration the executor is held to travels with the joined rows,
     // whatever the probe saw: it is the contract's, not the code's.
     inventory.adopt_declared_inventory(&contract);
+    inventory.waive_declared_inventory(waivers);
     let (gap_notes, gap_refusals) = inventory_gaps(&contract, model);
     notes.extend(gap_notes);
     refusals.extend(gap_refusals);
@@ -1276,8 +1295,10 @@ pub fn observe_registrations_waived(
         });
     }
 
+    let mut inventory = target.with_components(rows_out);
+    inventory.waive_declared_inventory(waivers);
     Observed {
-        inventory: target.with_components(rows_out),
+        inventory,
         observed,
         unobserved,
         refusals: joined.refusals,
@@ -2544,6 +2565,35 @@ mod tests {
             .unwrap_or_else(|| panic!("the waiver is reported: {:?}", j.notes));
         for needle in ["`/listener`", "/chatter", "created only when mode = vp"] {
             assert!(note.contains(needle), "{needle} in {note}");
+        }
+    }
+
+    // #6797
+    /// The descriptor's `[[inventory]]` row carries the waiver, on the leaf
+    /// road and the model road alike, and keeps its full count. Another
+    /// topic's waiver marks nothing.
+    #[test]
+    fn a_census_waiver_reaches_the_inventory_row() {
+        let m = model_yaml("listener", "/chatter", "std_msgs/msg/String", "");
+        let m = loaded(&m);
+        let p = probe("listener", vec![]);
+        let target = EntityInventory::from_model("listener", &m).expect("a contract");
+        for (key, want) in [
+            ("listener:sub:/chatter", true),
+            ("listener:sub:/other", false),
+        ] {
+            let waivers: CensusWaivers = [(key.to_string(), "r".to_string())].into();
+            for inv in [
+                join_waived(&p, &m, &waivers).inventory,
+                observe_registrations_waived(&target, &p, &m, &waivers).inventory,
+            ] {
+                let rows = inv.declared_inventory().expect("the contract's rows");
+                let row = rows
+                    .iter()
+                    .find(|r| r.topic == "/chatter")
+                    .expect("the row");
+                assert_eq!((row.waived, row.count), (want, 1), "{key}");
+            }
         }
     }
 

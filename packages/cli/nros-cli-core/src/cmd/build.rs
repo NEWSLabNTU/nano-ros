@@ -9358,7 +9358,9 @@ fn compose_image_descriptor(
                     "nros build: warning: no registration observation joined ({e}); every \
                      subscription keeps its receive region"
                 );
-                inv.clone()
+                let mut inv = inv.clone();
+                inv.waive_declared_inventory(&waivers);
+                inv
             }
         };
         // phase-457-payload W2 — the workspace's own `generated/` tables, found

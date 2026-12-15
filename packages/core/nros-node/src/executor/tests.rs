@@ -25887,6 +25887,7 @@ mod declared_inventory_enforcement {
             topic,
             created,
             count,
+            waived: false,
             source: EntrySource::Contract,
             one_of,
             history: None,
@@ -26026,8 +26027,75 @@ mod declared_inventory_enforcement {
         let text = alloc::format!("{e}");
         assert!(text.contains("first spin failed"), "{text}");
         assert!(text.contains("/scan"), "{text}");
-        // The verdict is kept: the endpoint can no longer be created.
-        assert_eq!(executor.spin_some(core::time::Duration::ZERO), Err(e));
+        // The verdict is kept, on every verb that returns one.
+        for _ in 0..2 {
+            let missing = Err(refused(Some(1), InventoryRefusal::InitMissing));
+            assert_eq!(executor.spin(SpinOptions::spin_once()), missing);
+            assert_eq!(executor.spin_some(core::time::Duration::ZERO), missing);
+        }
+    }
+
+    const fn waived(r: InventoryEntry) -> InventoryEntry {
+        InventoryEntry { waived: true, ..r }
+    }
+
+    // #6797
+    /// A waived `init` row the boot never creates: every spin verb runs.
+    #[test]
+    fn a_waived_init_entry_may_be_absent_at_the_first_spin() {
+        static T: [InventoryEntry; 1] = [waived(row(
+            "/app",
+            Subscription,
+            "/scan",
+            Created::Init,
+            2,
+            None,
+        ))];
+        let _inv = inject_for_test(&T);
+        let mut executor = executor_with_clock(MockSession::new());
+        let nid = executor.node_builder("app").build().expect("node");
+        let r = executor.spin_once(core::time::Duration::ZERO);
+        assert_eq!(r.setup_errors, 0, "{r:?}");
+        assert_eq!(executor.spin(SpinOptions::spin_once()), Ok(()));
+        assert_eq!(executor.spin_some(core::time::Duration::ZERO), Ok(()));
+        // The waiver accepts absence, not a late creation.
+        let e = refusal(
+            executor
+                .node_mut(nid)
+                .create_subscription::<TestMsg, _>("/scan", |_m: &TestMsg| {}),
+        );
+        assert_eq!(e, refused(Some(0), InventoryRefusal::InitAfterFirstSpin));
+    }
+
+    /// The other side of it: the mode that does create the endpoint creates
+    /// all of it. A partial count is still missing.
+    #[test]
+    fn a_waived_init_entry_has_none_or_exactly_its_count() {
+        static T: [InventoryEntry; 1] = [waived(row(
+            "/app",
+            Subscription,
+            "/scan",
+            Created::Init,
+            2,
+            None,
+        ))];
+        for created in [1, 2] {
+            let _inv = inject_for_test(&T);
+            let mut executor = executor_with_clock(MockSession::new());
+            let nid = executor.node_builder("app").build().expect("node");
+            for _ in 0..created {
+                executor
+                    .node_mut(nid)
+                    .create_subscription::<TestMsg, _>("/scan", |_m: &TestMsg| {})
+                    .expect("within its count");
+            }
+            let want = if created == 2 {
+                Ok(())
+            } else {
+                Err(refused(Some(0), InventoryRefusal::InitMissing))
+            };
+            assert_eq!(executor.spin_some(core::time::Duration::ZERO), want);
+        }
     }
 
     #[test]

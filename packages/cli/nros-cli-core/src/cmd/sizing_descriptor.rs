@@ -428,6 +428,17 @@ fn write_from_model(args: &SizingDescriptorArgs, model_path: &std::path::Path) -
         return Ok(());
     };
 
+    let mut inventory = inventory;
+    // #6615 -- the bringup's `[census.waive]` rows, which the join honours for
+    // an endpoint this boot never creates. The inventory carries them whether
+    // or not a probe is joined below (#6797).
+    let waivers = crate::cmd::entity_census::census_waivers(
+        crate::model_gate::infer_bringup_dir(model_path)
+            .map(|b| b.join("system.toml"))
+            .as_deref(),
+    )?;
+    inventory.waive_declared_inventory(&waivers);
+
     // issue 1594 — the probe's per-subscription registration observation. AFTER
     // the composition, so it lands on the rows the descriptor actually writes.
     let (inventory, observation_inputs) = match &args.workspace {
@@ -436,13 +447,6 @@ fn write_from_model(args: &SizingDescriptorArgs, model_path: &std::path::Path) -
         // descriptor over an observation would be the regression RFC-0100 D6
         // forbids. Every row then stays unobserved, which refuses.
         Some(ws) => {
-            // #6615 -- the bringup's `[census.waive]` rows, which the join
-            // honours for an endpoint this boot never creates.
-            let waivers = crate::cmd::entity_census::census_waivers(
-                crate::model_gate::infer_bringup_dir(model_path)
-                    .map(|b| b.join("system.toml"))
-                    .as_deref(),
-            )?;
             match crate::contract_join::observe_workspace_registrations(
                 &inventory, &model, ws, None, &waivers,
             ) {

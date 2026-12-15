@@ -82,14 +82,15 @@ durability = "volatile"
 
 # The endpoint INVENTORY: what each node instance's contract declares, which
 # `nros_node::declared_inventory` renders into its static table. Stating it is
-# what makes the table COMPLETE; the lane expects the four
+# what makes the table COMPLETE; the lane expects the five
 # `declared_inventory::tests::declared_image` tests on this carrier's step and
 # none on the env step, whose depth-only variable must never make a table
 # complete.
 #
 # Two instances of one remapped component (each with its own resolved topic),
 # every QoS policy on one row and a refused deadline on the other, a deferred
-# service client of count 2, and a deferred choice group of two members.
+# service client of count 2, a deferred choice group of two members, and an
+# init row the bringup waives (`waived = true`, #6797).
 [[inventory]]
 node = "/left/listener"
 kind = "subscription"
@@ -136,6 +137,16 @@ type = "std_srvs/srv/Trigger"
 topic = "/left/reset"
 created = "deferred"
 count = 2
+source = "contract"
+
+[[inventory]]
+node = "/left/listener"
+kind = "subscription"
+type = "std_msgs/msg/Int32"
+topic = "/left/optional"
+created = "init"
+count = 2
+waived = true
 source = "contract"
 
 [[inventory]]
