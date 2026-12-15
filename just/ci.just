@@ -81,19 +81,16 @@ gate: _gate-start-floor
 
 # GitHub #6735: a gate starts only with its measured write plus this host's
 # run guard free (`trim-caches.py --start-free gate`), so no host sums them by
-# hand. NROS_GATE_START_FREE_GIB overrides it; 0 turns it off.
+# hand. NROS_GATE_START_FREE_GIB overrides it; 0 turns it off. Checked twice:
+# here, before waiting for the host lock, and again at the head of
+# `_gate-inner`, once the lock is held, because a gate that queued behind
+# another may find much less free than when it arrived.
 [private]
 _gate-start-floor:
     #!/usr/bin/env bash
     set -euo pipefail
-    source scripts/build/disk-floor.sh
-    if ! min="$(python3 scripts/build/trim-caches.py --start-free gate)"; then
-        exit 0
-    fi
-    # Says where the number comes from before the check (one line), so a
-    # refusal reads as "this run needs X plus this host's guard Y".
-    echo "ci gate: needs ${min} GiB free to start: the gate's measured peak write ([floor.gate], .config/cache-budgets.toml) plus this host's run guard (NROS_DISK_GUARD_MIN_FREE_GIB)"
-    nros_disk_floor "ci gate" "$PWD" "$min" NROS_GATE_START_FREE_GIB
+    source scripts/build/start-floor.sh
+    nros_start_floor "ci gate" gate NROS_GATE_START_FREE_GIB
 
 # The gate's body, run only under the host lock above (issue 2602).
 [private]
@@ -110,6 +107,12 @@ _gate-inner:
     # one this lane needs.
     if ! just _require-worktree-provisioning; then
         echo "ci gate: NOT RUN — provisioning first (issue 1513)." >&2
+        exit 1
+    fi
+    # GitHub #6735 — the start floor again, now that the lock is held: the
+    # free space measured before a wait says nothing about after it.
+    if ! just ci::_gate-start-floor; then
+        echo "ci gate: NOT RUN — not enough free disk once the lock was held." >&2
         exit 1
     fi
     # Issue 3031 — the commits of every submodule whose pin this change moves,
@@ -248,6 +251,13 @@ _quick-inner tier scope="":
     set -uo pipefail
     if ! just _require-worktree-provisioning; then
         echo "ci quick: NOT RUN — provisioning first (issue 1513)." >&2
+        exit 1
+    fi
+    # GitHub #6735 — `ci quick` writes less than a gate, so it has its own
+    # floor (`[floor.quick]`); while that is unmeasured, this host's run guard
+    # alone. Under the host lock, so it is the free space the run starts with.
+    if ! (source scripts/build/start-floor.sh && nros_start_floor "ci quick" quick NROS_QUICK_START_FREE_GIB); then
+        echo "ci quick: NOT RUN — not enough free disk." >&2
         exit 1
     fi
     # Issue 3031 — the commits of every submodule whose pin this change moves,

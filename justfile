@@ -2160,14 +2160,11 @@ _require-fixture-disk-floor lane="all":
     #!/usr/bin/env bash
     set -euo pipefail
     source scripts/build/disk-floor.sh
+    source scripts/build/start-floor.sh
     # GitHub #6735: the lane's measured floor plus this host's run guard
-    # (`trim-caches.py --start-free`, `[floor.fixtures-<lane>]`), or the old
-    # fixed 60 G while the lane is unmeasured.
-    min=60
-    if start="$(python3 scripts/build/trim-caches.py --start-free "fixtures-{{lane}}" 2>/dev/null)"; then
-        min="$start"
-    fi
-    nros_disk_floor build-test-fixtures "$PWD" "$min" NROS_FIXTURE_MIN_FREE_GIB
+    # (`[floor.fixtures-<lane>]`), or the old fixed 60 G while the lane is
+    # unmeasured; a budgets file it cannot read refuses.
+    nros_start_floor build-test-fixtures "fixtures-{{lane}}" NROS_FIXTURE_MIN_FREE_GIB 60
     nros_disk_floor build-test-fixtures "${TMPDIR:-/tmp}" 4 NROS_FIXTURE_MIN_FREE_TMP_GIB
 
 # Pre-build every example binary the test suite reaches.
