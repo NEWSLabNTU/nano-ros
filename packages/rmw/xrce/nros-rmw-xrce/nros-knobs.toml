@@ -48,6 +48,7 @@ xrce.agent_addr; a test harness that runs several agents passes
 
 [[knob]]
 key = "xrce.buffer_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -79,6 +80,7 @@ when only one of them needs the room.
 # `[image.<id>.knobs.xrce]` rung states one where a person must.
 [[knob]]
 key = "xrce.builtin_service_request_buffer_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -88,11 +90,13 @@ retired = [
 
 [[knob]]
 key = "xrce.builtin_service_servers"
+unit = "count"
 scope = "image"
 class = "public"
 
 [[knob]]
 key = "xrce.custom_transport_mtu"
+unit = "bytes"
 scope = "board"
 class = "public"
 ladder = true
@@ -121,6 +125,7 @@ different frame budgets.
 # while the Agent is alive.
 [[knob]]
 key = "xrce.entity_confirm_timeout_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 type = "int"
@@ -150,6 +155,7 @@ The wait used to be a fixed 1 s, which read a slow Agent's answer as
 
 [[knob]]
 key = "xrce.graph_resync_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 type = "int"
@@ -184,6 +190,7 @@ image that never reads the graph pays nothing.
 # xrce-config.txt, which a profile could only restate.
 [[knob]]
 key = "xrce.heartbeat_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 type = "int"
@@ -208,6 +215,7 @@ can reference it rather than restate it.
 
 [[knob]]
 key = "xrce.max_service_clients"
+unit = "count"
 scope = "image"
 class = "public"
 type = "int"
@@ -229,6 +237,7 @@ both counts, the crate default of 4 stands. Stating a number wins.
 
 [[knob]]
 key = "xrce.max_service_servers"
+unit = "count"
 scope = "image"
 class = "public"
 type = "int"
@@ -252,6 +261,7 @@ here. Stating a number wins.
 
 [[knob]]
 key = "xrce.max_subscribers"
+unit = "count"
 scope = "image"
 class = "public"
 type = "int"
@@ -281,6 +291,7 @@ image, allocated from the Zephyr heap in a single request.
 
 [[knob]]
 key = "xrce.service_reply_buffer_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -309,6 +320,7 @@ says which. Stating a number wins.
 
 [[knob]]
 key = "xrce.service_request_buffer_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -346,6 +358,7 @@ fragments of the transport MTU) fails the build.
 
 [[knob]]
 key = "xrce.stream_history"
+unit = "count"
 scope = "image"
 class = "public"
 ladder = true
@@ -370,6 +383,7 @@ started working. Raise or lower deliberately, not as a side effect.
 
 [[knob]]
 key = "xrce.subscriber_buffer_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 retired = [
@@ -406,6 +420,7 @@ one of the two alone can make the pool LARGER.
 
 [[knob]]
 key = "xrce.subscriber_ring_depth"
+unit = "count"
 scope = "image"
 class = "public"
 type = "int"
@@ -444,6 +459,7 @@ can drop it to 1 and save 31/32 of every subscriber slot.
 
 [[knob]]
 key = "xrce.transport_mtu"
+unit = "bytes"
 scope = "board"
 class = "public"
 type = "int"

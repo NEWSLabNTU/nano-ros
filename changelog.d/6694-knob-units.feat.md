@@ -1,0 +1,1 @@
+Every knob that holds a quantity now states its unit: `ms`, `us`, `s`, `bytes` or `count`. `nros knob list --json` and the SDK's `data/knobs.json` carry it as `unit`, so a tool reads the unit instead of guessing it from the name. A knob whose name ends in `_ms`, `_us`, `_s` or `_bytes` must state the matching unit.

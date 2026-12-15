@@ -240,6 +240,8 @@ pub struct Meta {
     pub default: Option<String>,
     /// A knob's `range <lo> <hi>`, inclusive.
     pub range: Option<(i64, i64)>,
+    /// A knob's `unit` (`ms`, `us`, `s`, `bytes`, `count`).
+    pub unit: Option<String>,
     pub prompt: Option<String>,
     pub help: Option<String>,
     /// The Kconfig `if` a knob's definition sits under.
@@ -414,6 +416,7 @@ impl Row {
                 ty: k.ty.map(str::to_string),
                 default,
                 range: k.range,
+                unit: k.unit.map(|u| u.as_str().to_string()),
                 prompt: k.prompt.map(str::to_string),
                 help: k.help.map(str::to_string),
                 kconfig_if: nros_zephyr_build::kconfig_knob(symbol)
@@ -834,6 +837,8 @@ impl Catalog {
             #[serde(skip_serializing_if = "Option::is_none")]
             range: Option<[i64; 2]>,
             #[serde(skip_serializing_if = "Option::is_none")]
+            unit: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
             disposition: Option<&'a str>,
             #[serde(skip_serializing_if = "Option::is_none")]
             prompt: Option<&'a str>,
@@ -902,6 +907,7 @@ impl Catalog {
                     ty: r.meta.ty.as_deref(),
                     default: r.meta.default.as_deref(),
                     range: r.meta.range.map(|(lo, hi)| [lo, hi]),
+                    unit: r.meta.unit.as_deref(),
                     disposition: r.meta.disposition.as_deref(),
                     prompt: r.meta.prompt.as_deref(),
                     kconfig_if: r.meta.kconfig_if.as_deref(),
@@ -1028,6 +1034,7 @@ impl Catalog {
                 meta: Meta {
                     ty: s("type"),
                     default: s("default"),
+                    unit: s("unit"),
                     range: t
                         .get("range")
                         .and_then(toml::Value::as_array)
@@ -1352,6 +1359,7 @@ fn parse_rows(doc: &toml::Table, owner: &str, origin: &Origin, file: &Path) -> R
                         ty: s("type"),
                         default,
                         range,
+                        unit: s("unit"),
                         prompt: s("prompt"),
                         help: s("help").map(|h| h.trim_end().to_string()),
                         kconfig_if: s("kconfig_if"),

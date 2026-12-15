@@ -132,6 +132,9 @@ pub struct KnobItem {
     /// `enum_list`); `None` for a knob with no Kconfig definition.
     #[serde(rename = "type")]
     pub ty: Option<String>,
+    /// The unit an integer value is in (`ms`, `us`, `s`, `bytes`, `count`);
+    /// `None` for a value that is not a quantity.
+    pub unit: Option<String>,
     /// `image`, `board` or `platform`: what the value describes.
     pub scope: &'static str,
     /// `public`, `carrier`, `internal` or `retired`.
@@ -293,6 +296,7 @@ pub fn package_item(r: &Row) -> KnobItem {
     };
     let ty = r.meta.ty.clone();
     KnobItem {
+        unit: r.meta.unit.clone(),
         name: r.name.clone(),
         table: group.to_string(),
         field: name.to_string(),
@@ -527,6 +531,7 @@ pub fn item(r: &KnobRow, ladder: Option<&Ladder>) -> KnobItem {
     });
     let (table, field) = r.image_group_name();
     KnobItem {
+        unit: r.unit.map(|u| u.as_str().to_string()),
         name: r.image_key.to_string(),
         table: table.to_string(),
         field: field.to_string(),
@@ -944,7 +949,9 @@ mod tests {
                 .iter()
                 .find(|k| k["id"] == r.id)
                 .unwrap_or_else(|| panic!("{} is not in data/knobs.json", r.id));
-            for k in ["id", "name", "table", "field", "env", "kconfig", "type"] {
+            for k in [
+                "id", "name", "table", "field", "env", "kconfig", "type", "unit",
+            ] {
                 assert_eq!(i[k], row[k], "{}: `{k}`", r.id);
             }
         }
