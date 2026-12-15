@@ -185,6 +185,7 @@ packages/cli/rosidl-parser/Cargo.toml
 packages/cli/rosidl-resolve/Cargo.toml
 packages/core/nros-core/Cargo.toml
 packages/core/nros-core/src/codegen_version.range
+packages/core/nros-log-wire/Cargo.toml
 packages/core/nros-orchestration-ir/Cargo.toml
 packages/core/nros-orchestration-ir/data/runtime-interface-types.json
 packages/core/nros-params/Cargo.toml
