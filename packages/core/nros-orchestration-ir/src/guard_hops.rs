@@ -251,27 +251,57 @@ fn task_response_us(verdicts: &[CoreVerdicts], task: &str) -> Result<u64, NoBoun
     }
 }
 
+/// The release of a hop's publishing callback, as the analysis settled it.
+// GitHub #6718.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettledRelease {
+    /// Nothing settled it (a timer, whose record's release is its timer):
+    /// the hop's own [`HopMessage`] period and jitter stand.
+    Stated,
+    /// The settled release: its period (`None` keeps the message's stated
+    /// one) and its release jitter, which already carries every upstream
+    /// publisher's response time.
+    Release {
+        period_us: Option<u64>,
+        jitter_us: u64,
+    },
+    /// The release has no bound, and why.
+    Unbounded(String),
+}
+
 /// Every guard hop's delay bound, from the realized level's hops and the
-/// response-time verdicts.
-///
-/// The publisher's output jitter is its release jitter plus its response
-/// time (S3.R1).
-// TODO: read the settled output arrival from the fixed point (#6674) once
-// it gives one per path; today it gives merges' releases, so this stays the
-// record's jitter plus `R`.
+/// response-time verdicts, each publisher at its record's release.
 #[must_use]
 pub fn resolve_hops(hops: &[GuardHop], verdicts: &[CoreVerdicts]) -> Vec<ResolvedHop> {
+    resolve_hops_settled(hops, verdicts, &|_| SettledRelease::Stated)
+}
+
+/// [`resolve_hops`], with each publishing callback's release as `settled`
+/// says. The publisher's output jitter is its release jitter plus its
+/// response time (S3.R1); for a callback released by its inputs, that
+/// release jitter is the settled one, `J + R⁺` of every hop upstream, never
+/// the record's round-0 value, which under-states it.
+#[must_use]
+pub fn resolve_hops_settled(
+    hops: &[GuardHop],
+    verdicts: &[CoreVerdicts],
+    settled: &dyn Fn(&str) -> SettledRelease,
+) -> Vec<ResolvedHop> {
     hops.iter()
         .map(|h| ResolvedHop {
             topic: h.topic.clone(),
             publisher: h.publisher.clone(),
             subscriber: h.subscriber.clone(),
-            delay: resolve(h, verdicts),
+            delay: resolve(h, verdicts, settled),
         })
         .collect()
 }
 
-fn resolve(h: &GuardHop, verdicts: &[CoreVerdicts]) -> HopDelay {
+fn resolve(
+    h: &GuardHop,
+    verdicts: &[CoreVerdicts],
+    settled: &dyn Fn(&str) -> SettledRelease,
+) -> HopDelay {
     let mut missing = Vec::new();
     let mut unbounded = Vec::new();
     if h.stages.is_empty() {
@@ -284,17 +314,29 @@ fn resolve(h: &GuardHop, verdicts: &[CoreVerdicts]) -> HopDelay {
             None
         }
     };
-    let period = h.message.period_us.or_else(|| {
+    let (stated_period, release_jitter) = match h.message.callback.as_deref().map(settled) {
+        None | Some(SettledRelease::Stated) => (h.message.period_us, Some(h.message.jitter_us)),
+        Some(SettledRelease::Release {
+            period_us,
+            jitter_us,
+        }) => (period_us.or(h.message.period_us), Some(jitter_us)),
+        Some(SettledRelease::Unbounded(why)) => {
+            unbounded.push(format!("the publisher's release: {why}"));
+            (h.message.period_us, None)
+        }
+    };
+    let period = stated_period.or_else(|| {
         missing.push(format!(
             "the rate of `{}`'s publications on `{}` is not stated",
             h.publisher, h.topic
         ));
         None
     });
-    let jitter = match &h.message.callback {
-        None => Some(h.message.jitter_us),
-        Some(cb) => match response_us(verdicts, cb) {
-            Ok(r) => Some(h.message.jitter_us + r),
+    let jitter = match (&h.message.callback, release_jitter) {
+        (_, None) => None,
+        (None, Some(j)) => Some(j),
+        (Some(cb), Some(j)) => match response_us(verdicts, cb) {
+            Ok(r) => Some(j + r),
             Err(NoBound::Gap(why)) => {
                 missing.push(format!("the publisher's output jitter: {why}"));
                 None

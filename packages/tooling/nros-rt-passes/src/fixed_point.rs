@@ -37,6 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use nros_orchestration_ir::{
     callback_record::{CallbackRecord, ReleaseKind},
     evidence::Evidence,
+    guard_hops::SettledRelease,
     rta::{self, CoreVerdicts, Outcome, Verdict},
 };
 use nros_rt_ir::{
@@ -733,6 +734,57 @@ fn sampled_backlog(f: &Facts<'_>, arrivals: &Arrivals, fp: &mut FixedPoint) {
                 }
             }
         }
+    }
+}
+
+// GitHub #6718.
+/// The settled release of `callback`, for a guard hop it publishes on: the
+/// worst over the merging paths it carries (the largest jitter, the shortest
+/// period), since the hop does not say which of them publishes. A callback
+/// that carries no merging path (a timer) keeps its record's release
+/// ([`SettledRelease::Stated`]); one with a path whose release is missing has
+/// none ([`SettledRelease::Unbounded`], naming the facts). A sporadic release
+/// is taken at its least distance with no jitter, which is never sparser.
+#[must_use]
+pub fn settled_release(ir: &Ir, fp: Option<&FixedPoint>, callback: &str) -> SettledRelease {
+    let Some(fp) = fp else {
+        return SettledRelease::Stated;
+    };
+    let mut period: Option<u64> = None;
+    let mut jitter: Option<u64> = None;
+    for (_, path) in ir.tir.m1.carries.iter().filter(|(c, _)| c == callback) {
+        let Some(m) = ir.tir.merges.iter().find(|m| &key(&m.callback) == path) else {
+            continue;
+        };
+        let (t, j) = match fp.release_of(&m.callback) {
+            None => continue,
+            Some(Released::Missing { facts }) => {
+                return SettledRelease::Unbounded(
+                    facts.iter().map(describe).collect::<Vec<_>>().join("; "),
+                );
+            }
+            Some(Released::Model { release, .. }) => {
+                match (release.period_us, release.jitter_us, &release.d_min_us) {
+                    (Some(t), Some(j), _) => (t.us, j.us),
+                    (_, _, Fact::Known(d)) => (d.us, 0),
+                    _ => {
+                        return SettledRelease::Unbounded(format!(
+                            "the release of `{path}` states no least distance between two of \
+                         its jobs"
+                        ));
+                    }
+                }
+            }
+        };
+        period = Some(period.map_or(t, |p| p.min(t)));
+        jitter = Some(jitter.map_or(j, |x| x.max(j)));
+    }
+    match jitter {
+        None => SettledRelease::Stated,
+        Some(jitter_us) => SettledRelease::Release {
+            period_us: period,
+            jitter_us,
+        },
     }
 }
 
