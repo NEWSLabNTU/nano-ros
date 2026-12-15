@@ -20,10 +20,13 @@ each one has a negative control in --self-test:
               the id commit `Claude-Session:` trailers carry. No marker, a
               marker from before markers were written at creation (GitHub
               #6736: `just setup-worktree` used to write one for whichever
-              session first set a tree up), a marker whose session none of
-              the `Claude-Session:` trailers on HEAD's own commits names
-              (when any do), or
-              another owner's: LISTED AND SKIPPED, never removed. An
+              session first set a tree up), a CLAIMED marker (an explicit
+              `--mark`) whose session none of the `Claude-Session:` trailers
+              on HEAD's own commits names (when any do), or
+              another owner's: LISTED AND SKIPPED, never removed. A CREATED
+              marker with that mismatch is only reported: one local process
+              takes a new claude.ai id at each re-login, so its own older
+              commits name an id its marker never recorded. An
               ownership that cannot be proven is not assumed.
   MERGED      every commit on the worktree's HEAD is already in `origin/main`
               by patch-id (`git cherry`, so a queue rebase-merge counts), or
@@ -164,7 +167,8 @@ def trailer_sessions(path, base="origin/main"):
 
 
 def ownership(path, base="origin/main"):
-    """(owner, problem): the owner a tool may act for, or "" and why not."""
+    """(owner, problem): the owner a tool may act for, or "" and why not. With
+    an owner, a non-empty problem is a mismatch reported, not refused."""
     return judge(read_marker(path), path, base)
 
 
@@ -182,8 +186,17 @@ def judge(m, path, base="origin/main"):
     # the marker is contradicted only when HEAD's commits name sessions and
     # none of them is the marker's own.
     if mine and named and mine not in named:
-        return "", (f"marker names {owner} ({mine}) but HEAD's commits name only "
-                    f"{', '.join(sorted(named))}")
+        why = (f"marker names {owner} ({mine}) but HEAD's commits name only "
+               f"{', '.join(sorted(named))}")
+        # One local process takes a new claude.ai id at each re-login, so its
+        # own older commits name an id its marker never recorded. A marker
+        # the creation hook wrote names the process that made the tree (its
+        # local id is the identity), so the mismatch is only reported; a
+        # CLAIM must be backed by the commits, because a claim is how a tree
+        # someone else made could be taken.
+        if m.get("origin") == "created":
+            return owner, why
+        return "", why
     return owner, ""
 
 
@@ -441,7 +454,7 @@ def assess(repo, base, me, prs, here):
         if problems:
             rows.append((path, "skip", f"{ok}, but " + "; ".join(problems[:3]), []))
             continue
-        rows.append((path, "remove", ok, nested))
+        rows.append((path, "remove", f"{ok} (note: {problem})" if problem else ok, nested))
     return rows
 
 
@@ -762,7 +775,17 @@ def self_test():
               cwd=p)
             G("push", "-q", "origin", "HEAD:adopted", cwd=p)
             merge_to_main("adopted"); write_marker(p, "me", "created")
-            cases["adopted"] = "skip:(session_me) but HEAD's commits name only session_other"
+            # the process re-logged in since it made the tree: its marker's
+            # local id is the identity, and the mismatch is reported
+            cases["adopted"] = "remove:note: marker names me (session_me) but HEAD's commits name only session_other"
+            # 25b the same commits under a CLAIMED marker -> skip, naming both
+            p = wt("claimedother")
+            (p / "co").write_text("x"); G("add", "co", cwd=p)
+            G("commit", "-q", "-m", "co\n\nClaude-Session: https://claude.ai/code/session_other",
+              cwd=p)
+            G("push", "-q", "origin", "HEAD:claimedother", cwd=p)
+            merge_to_main("claimedother"); write_marker(p, "me", "claimed")
+            cases["claimedother"] = "skip:(session_me) but HEAD's commits name only session_other"
             # 26 merged and clean, stacked on a peer's commit: HEAD names the
             #    peer AND this session -> remove
             p = wt("stacked")
@@ -912,6 +935,7 @@ def self_test():
             # apply removes exactly the remove rows, and every skip survives
             quiet(run, ["--apply"], cwd=str(m))
             for name, want in cases.items():
+                want = want.partition(":")[0]
                 exists = (t / name).exists()
                 if want == "remove" and exists:
                     fails.append(f"{name}: --apply left it")
@@ -931,7 +955,7 @@ def self_test():
         print(f"worktree-prune self-test FAIL: {f}", file=sys.stderr)
     if fails:
         return 1
-    print("worktree-prune self-test: OK (26 worktree cases, the no-remote negative control, a hanging remote, dry run, identity, --mark, --mark-new, the creation hook, --mark-if-absent, current worktree, --apply)")
+    print("worktree-prune self-test: OK (27 worktree cases, the no-remote negative control, a hanging remote, dry run, identity, --mark, --mark-new, the creation hook, --mark-if-absent, current worktree, --apply)")
     return 0
 
 
