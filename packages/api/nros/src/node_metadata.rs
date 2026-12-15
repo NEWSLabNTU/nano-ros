@@ -523,6 +523,30 @@ pub struct NodeMetadata {
     pub code_managed: bool,
 }
 
+// GitHub #6839.
+/// An action server's unknown-goal reply producer, as recorded metadata.
+///
+/// It is a function of the action's result type, which the entity's
+/// `type_name` and `type_hash` already identify, so two records are equal
+/// whatever producer each holds: comparing function addresses means nothing
+/// (one function can have several).
+#[derive(Clone, Copy)]
+pub struct ActionDefaultResponse(pub nros_node::RawDefaultResponse);
+
+impl PartialEq for ActionDefaultResponse {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for ActionDefaultResponse {}
+
+impl core::fmt::Debug for ActionDefaultResponse {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("ActionDefaultResponse")
+    }
+}
+
 /// Recorded entity declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntityMetadata {
@@ -540,6 +564,11 @@ pub struct EntityMetadata {
     /// `node.rs`, which know `A`; the runtime replays it into the raw spec.
     /// Not emitted in the metadata JSON.
     pub action_hashes: Option<nros_node::ActionEndpointHashes<'static>>,
+    /// An action SERVER's reply to a `get_result` for a goal it does not know
+    /// (`None` for every other kind). Set by the typed declaration, which knows
+    /// the result type; the runtime replays it into the raw spec. Not emitted
+    /// in the metadata JSON.
+    pub action_default_response: Option<ActionDefaultResponse>,
     pub qos: QoSProfile,
     pub callback_slot: Option<CallbackSlot>,
     pub callback_id: Option<MetadataString>,
@@ -1742,6 +1771,7 @@ pub fn entity_metadata(spec: EntityMetadataSpec<'_>) -> Result<EntityMetadata, N
         type_name,
         type_hash,
         action_hashes: None,
+        action_default_response: None,
         qos,
         callback_slot: None,
         callback_id: None,

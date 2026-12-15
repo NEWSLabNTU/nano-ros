@@ -1845,6 +1845,11 @@ pub trait DeclarativeNode {
             },
             |metadata, source| {
                 metadata.action_hashes = Some(nros_node::ActionEndpointHashes::of::<A>());
+                // GitHub #6839 -- what the server answers a goal it does not know.
+                metadata.action_default_response =
+                    Some(crate::node_metadata::ActionDefaultResponse(
+                        nros_node::default_response_of::<A::Result>,
+                    ));
                 metadata.callback_id = Some(copy_str(goal_callback_id.as_str())?);
                 metadata.callback_source = source.clone();
                 metadata.action_cancel_callback_id = Some(copy_str(cancel_callback_id.as_str())?);
@@ -2395,6 +2400,9 @@ pub struct CallbackCtx<'a> {
     /// runtime dispatched (`None` for every other callback). Read with
     /// [`timer_info`](Self::timer_info).
     timer_info: Option<crate::TimerCallInfo>,
+    // GitHub #6840 -- the payload is an action GetResult reply, a whole
+    // `GetResult_Response`, so `message::<M>()` decodes the result from it.
+    action_result: bool,
     /// The metadata of the message being dispatched, for a subscription
     /// declared with
     /// [`create_subscription_for_callback_name_with_message_info`](DeclarativeNode::create_subscription_for_callback_name_with_message_info)
@@ -2424,8 +2432,16 @@ impl<'a> CallbackCtx<'a> {
             #[cfg(feature = "param-store")]
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
+            action_result: false,
             message_info: None,
         }
+    }
+
+    // GitHub #6840.
+    /// Mark this context's payload as an action result reply: a serialized
+    /// `GetResult_Response`, decoded by [`message`](Self::message) as one stream.
+    pub(crate) fn mark_action_result(&mut self) {
+        self.action_result = true;
     }
 
     /// Build a subscription context carrying E2E
@@ -2454,6 +2470,7 @@ impl<'a> CallbackCtx<'a> {
             #[cfg(feature = "param-store")]
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
+            action_result: false,
             message_info: None,
         }
     }
@@ -2487,6 +2504,7 @@ impl<'a> CallbackCtx<'a> {
             #[cfg(feature = "param-store")]
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
+            action_result: false,
             message_info: None,
         }
     }
@@ -2515,6 +2533,7 @@ impl<'a> CallbackCtx<'a> {
             #[cfg(feature = "param-store")]
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
+            action_result: false,
             message_info: None,
         }
     }
@@ -2542,6 +2561,7 @@ impl<'a> CallbackCtx<'a> {
             #[cfg(feature = "param-store")]
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
+            action_result: false,
             message_info: None,
         }
     }
@@ -2734,6 +2754,15 @@ impl<'a> CallbackCtx<'a> {
             for _ in 0..GOAL_UUID_LEN {
                 let _ = reader.read_u8();
             }
+        }
+        // GitHub #6840 -- an action result callback's payload is the whole
+        // GetResult reply, ONE stream `{int8 status; Result result}`: the
+        // result's first member is aligned by its own type right after the
+        // status, so it is decoded in that stream, never cut out of it.
+        if self.action_result {
+            return nros_core::decode_get_result_response::<M>(&mut reader)
+                .map(|(_status, result)| result)
+                .map_err(|_| NodeDeclError::Runtime);
         }
         M::deserialize(&mut reader).map_err(|_| NodeDeclError::Runtime)
     }
@@ -3240,12 +3269,14 @@ impl<'a> TickCtx<'a> {
         // the body before the callback sees it, so `CallbackCtx::message` still
         // receives a well-formed CDR message. Producer and consumer changed
         // together — either alone reproduces #35.
+        //
+        // GitHub #6840 -- and the result is serialized INSIDE that one message,
+        // after the status, never on its own: a result whose first member is
+        // narrower than 4 bytes, or that holds an 8-byte member under XCDR1,
+        // is aligned differently there. `N` holds the whole response.
         let mut buf = [0u8; N];
-        let mut writer = crate::CdrWriter::new(&mut buf);
-        result
-            .serialize(&mut writer)
+        let len = nros_node::encode_get_result_response(&mut buf, result)
             .map_err(|_| NodeDeclError::Runtime)?;
-        let len = writer.position();
         self.actions
             .complete_goal_raw(action.as_str(), goal_id, status, &buf[..len])
     }

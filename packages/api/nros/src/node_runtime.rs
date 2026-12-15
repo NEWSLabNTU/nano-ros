@@ -2256,6 +2256,10 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                             goal_callback: action_goal_trampoline,
                             cancel_callback: action_cancel_trampoline,
                             accepted_callback: Some(action_accepted_trampoline),
+                            default_response: metadata
+                                .action_default_response
+                                .ok_or(NodeDeclError::Runtime)?
+                                .0,
                             context: ctx,
                         },
                     )
@@ -2672,7 +2676,16 @@ unsafe extern "C" fn action_result_trampoline(
 ) {
     let actx = unsafe { &*(ctx as *const ActionClientCtx) };
     let result_slice = unsafe { core::slice::from_raw_parts(result_data, result_len) };
-    dispatch_into_cell(actx.cell.view(), &actx.result_callback_id, result_slice);
+    // GitHub #6840 -- the reply is a whole `GetResult_Response`.
+    let cell = actx.cell.view();
+    cell.note_dispatch(!result_slice.is_empty());
+    let resolver = CellResolver { cell };
+    let mut cctx = CallbackCtx::new(result_slice, &resolver);
+    cctx.mark_action_result();
+    #[cfg(feature = "param-store")]
+    cctx.set_param_server(cell.view_param_server(), cell.view_param_node());
+    let cb_id: &str = &actx.result_callback_id;
+    cell.try_with_slot_mut(&mut |slot| slot.dispatch(cb_id, &mut cctx));
 }
 
 /// Action-client feedback callback: route each feedback CDR into the
