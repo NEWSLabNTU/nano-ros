@@ -51,6 +51,13 @@ base = "repo"
 path = "packages/cli/target"
 unit = "cli-target"
 
+# The checkout's own cargo target dir, the biggest single writer (about 50 G
+# cold). One unit: over budget and not in use, the whole dir goes.
+[area.target]
+budget_gib = 80
+base = "repo"
+path = "target"
+
 # The pre-gate free-space floor: one gate's measured peak write plus 25 %.
 # Unmeasured until a gate host runs
 #   just trim-caches --measure-run 'just ci gate'
