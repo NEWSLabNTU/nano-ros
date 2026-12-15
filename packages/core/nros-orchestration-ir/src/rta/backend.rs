@@ -479,6 +479,7 @@ pub fn backend_verdicts(
                     np_with: Vec::new(),
                     extra_pass: false,
                     tick_released: matches!(s.work.release, WorkRelease::Periodic { .. }),
+                    c_unstated: None,
                 });
             }
             // The other tasks' streams interfere; its own are members.
@@ -700,6 +701,7 @@ mod tests {
             np_with: Vec::new(),
             extra_pass: false,
             tick_released: false,
+            c_unstated: None,
         }
     }
 
@@ -720,6 +722,7 @@ mod tests {
             boot_level: None,
             drain_link: None,
             pass_wake: None,
+            reaction_hook: Default::default(),
         }
     }
 

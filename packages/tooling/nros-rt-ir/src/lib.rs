@@ -120,6 +120,10 @@ pub struct Tir {
     /// each, in node and kind order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tail: Vec<nros_orchestration_ir::rta::TailPiece>,
+    /// The contract monitors' reaction hook: its cost from the WCET profile,
+    /// and how many times each place the executor calls it can call it.
+    #[serde(skip_serializing_if = "nros_orchestration_ir::rta::ReactionHook::is_quiet")]
+    pub reaction_hook: nros_orchestration_ir::rta::ReactionHook,
 }
 
 impl Tir {
@@ -134,6 +138,7 @@ impl Tir {
             merges: Vec::new(),
             routes: Vec::new(),
             tail: Vec::new(),
+            reaction_hook: Default::default(),
         }
     }
 
@@ -141,6 +146,13 @@ impl Tir {
     #[must_use]
     pub fn with_tail(mut self, tail: Vec<nros_orchestration_ir::rta::TailPiece>) -> Self {
         self.tail = tail;
+        self
+    }
+
+    /// This level with the contract monitors' reaction hook.
+    #[must_use]
+    pub fn with_reaction_hook(mut self, hook: nros_orchestration_ir::rta::ReactionHook) -> Self {
+        self.reaction_hook = hook;
         self
     }
 

@@ -1634,6 +1634,7 @@ mod tests {
             margin_percent: Some(0.0),
             coverage: None,
             pieces: Default::default(),
+            hooks: Default::default(),
             boundaries: [(
                 s("/n/react"),
                 BoundaryWcet {
@@ -1713,6 +1714,7 @@ mod tests {
             margin_percent: None,
             coverage: None,
             pieces: Default::default(),
+            hooks: Default::default(),
             boundaries: [(
                 s("/n/by_topic_rate"),
                 bound(Some(crate::rta::Suspension::None)),

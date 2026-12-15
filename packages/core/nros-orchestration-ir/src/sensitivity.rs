@@ -178,6 +178,7 @@ mod tests {
             extra_pass: false,
             tick_released: false,
             miss: None,
+            c_unstated: None,
         }
     }
 
@@ -198,6 +199,7 @@ mod tests {
             boot_level: None,
             drain_link: None,
             pass_wake: None,
+            reaction_hook: Default::default(),
         }
     }
 

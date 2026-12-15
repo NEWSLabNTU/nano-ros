@@ -481,6 +481,7 @@ impl ModelSpec {
             margin_percent: None,
             coverage: None,
             pieces: Default::default(),
+            hooks: Default::default(),
             boundaries: self
                 .wcet_us
                 .iter()

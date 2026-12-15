@@ -154,6 +154,7 @@ mod tests {
             margin_percent: Some(0.0),
             coverage: None,
             pieces: Default::default(),
+            hooks: Default::default(),
             boundaries: [
                 ("/n/tight".to_string(), bound.clone()),
                 ("/n/loose".to_string(), bound),

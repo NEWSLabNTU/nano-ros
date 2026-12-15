@@ -87,6 +87,10 @@ pub struct DerivedSchedule {
     /// Each node's pass-tail pieces with the cost the same WCET profile
     /// states for each ([`crate::rta::tail_pieces`]).
     pub tail: Vec<crate::rta::TailPiece>,
+    /// The contract monitors' reaction hook, its cost from the same WCET
+    /// profile and its calls from the model's monitor rows
+    /// ([`crate::rta::reaction_hook`]).
+    pub reaction_hook: crate::rta::ReactionHook,
     /// u(κ) of every callback of S1's M1, in callback id order
     /// (S4): `callback_records` and the `once` / `aperiodic` callbacks it
     /// leaves out, which are background unless a ranked path runs on them.
@@ -617,6 +621,7 @@ fn derive_sched_tasks_with_caps(
     let callback_records = crate::callback_record::callback_records(model, wcet);
     let m1 = crate::callback_record::s1(model, wcet);
     let tail = crate::rta::tail_pieces(model, wcet);
+    let reaction_hook = crate::rta::reaction_hook(model, wcet, &m1);
     // On a safety image an unanalysable callback refuses the build (S1/S2);
     // elsewhere it is reported.
     let mut refusals: Vec<BuildRefusal> = Vec::new();
@@ -648,6 +653,7 @@ fn derive_sched_tasks_with_caps(
             callback_records,
             m1,
             tail,
+            reaction_hook,
             callback_ranks,
             budget_requests,
             ..Default::default()
@@ -740,6 +746,7 @@ fn derive_sched_tasks_with_caps(
         callback_records,
         m1: m1.clone(),
         tail: tail.clone(),
+        reaction_hook: reaction_hook.clone(),
         callback_ranks,
         budget_requests,
         ..Default::default()
@@ -974,6 +981,8 @@ fn derive_sched_tasks_with_caps(
                 executors: executors.as_ref(),
                 // GitHub #6820 -- the pass-tail pieces' costs.
                 tail: &tail,
+                // GitHub #6820 R6 -- the reaction hook's cost and calls.
+                reaction_hook: &reaction_hook,
             },
         );
         out.degradations.extend(p.degradations);
@@ -1813,6 +1822,7 @@ mod tests {
             margin_percent: Some(0.0),
             coverage: None,
             pieces: Default::default(),
+            hooks: Default::default(),
             boundaries: bounds
                 .iter()
                 .map(|(b, us)| {
@@ -2150,6 +2160,7 @@ mod tests {
         }
         let profile = crate::wcet::WcetProfile {
             pieces: Default::default(),
+            hooks: Default::default(),
             boundaries: bounds
                 .into_iter()
                 .map(|(b, us)| {

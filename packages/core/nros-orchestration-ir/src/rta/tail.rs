@@ -266,7 +266,8 @@ pub(super) enum TailStop {
 /// lock. A level whose tail has no piece blocks nothing here.
 ///
 /// One hold is its chores, its idle polls of its served servers, on the boot
-/// level the contract-monitor check, and either one piece (released per piece
+/// level the contract-monitor check and every call to the reaction hook that
+/// check can make, and either one piece (released per piece
 /// with priority handoff) or every piece plus the callback in progress (held
 /// whole, or released with no handoff). Every unstated fact it needs is named
 /// at once.
@@ -408,6 +409,15 @@ pub(super) fn pass_tail_blocking(core: &Core, me: &Task) -> Result<Option<TailCh
         } else {
             0
         };
+        // GitHub #6820 R6 -- the reaction hook the same check can call, once
+        // per supervised route and hazard that can fire in it, in the same
+        // hold.
+        let reactions = if is_boot(l) {
+            super::reaction::at_check(core, &mut missing, &mut gaps, &mut evidence)
+                .map_err(TailStop::Refused)?
+        } else {
+            0
+        };
         let pieces_us = match whole {
             Some(true) => {
                 // The callback of this level in progress when the tail began.
@@ -423,7 +433,7 @@ pub(super) fn pass_tail_blocking(core: &Core, me: &Task) -> Result<Option<TailCh
             }
             _ => max,
         };
-        worst = worst.max(pieces_us + us(&ov.pass_chores) + polls + check);
+        worst = worst.max(pieces_us + us(&ov.pass_chores) + polls + check + reactions);
     }
     if !missing.is_empty() {
         return Err(TailStop::Missing(missing));

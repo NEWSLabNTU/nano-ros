@@ -2556,7 +2556,8 @@ fn check_rung(
 // that claim true. Two things are outside it: the board's clock hook
 // (`clock_us_fn`), whose never waiting is the board's premise, not our code's;
 // and the application's reaction hook (`call_route_reaction`,
-// `call_hazard_reaction`), whose run is GitHub #6714.
+// `call_hazard_reaction`), whose run the analysis charges from its own WCET
+// entry, with its stated wait (GitHub #6714, #6820 R6).
 #[cfg(test)]
 mod check_never_waits {
     extern crate std;

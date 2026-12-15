@@ -134,6 +134,8 @@ pub(crate) struct Analysis<'a> {
     /// The cost of each node's pass-tail pieces
     /// ([`crate::rta::tail_pieces`]); a piece it does not list is unstated.
     pub tail: &'a [crate::rta::TailPiece],
+    /// The contract monitors' reaction hook ([`crate::rta::reaction_hook`]).
+    pub reaction_hook: &'a crate::rta::ReactionHook,
 }
 
 /// What [`place_by_analysis`] decided: each placed node's core, and the
@@ -308,6 +310,7 @@ pub(crate) fn place_by_analysis(
         // `Analysis` does not carry. So a trial may accept a core that the
         // fixed point then finds missing; the fixed point's verdicts, not the
         // trial's, are the image's.
+        crate::rta::apply_reaction_hook(&mut input, a.reaction_hook);
         let verdicts = crate::rta::analyse(&input);
         // Judged: the trial's free nodes and the work pinned to THIS core.
         // Floating work only interferes here: a task that migrates is not
@@ -640,6 +643,7 @@ mod tests {
         let a = Analysis {
             executors: None,
             tail: &[],
+            reaction_hook: &Default::default(),
             m1: std::slice::from_ref(&served),
             max_levels: 8,
             cap_source: "test",
@@ -727,9 +731,11 @@ mod tests {
                 cs_us: 0,
             }],
         }];
+        let quiet = crate::rta::ReactionHook::default();
         let analysis = |locks| Analysis {
             executors: None,
             tail: &[],
+            reaction_hook: &quiet,
             m1: std::slice::from_ref(&tick),
             max_levels: 8,
             cap_source: "test",
@@ -864,6 +870,7 @@ mod tests {
                 })
             })
             .collect();
+        let quiet = crate::rta::ReactionHook::default();
         let analysis = |m1| Analysis {
             executors: Some(&executors),
             m1,
@@ -877,6 +884,7 @@ mod tests {
             overheads: overheads.clone(),
             rmw: Default::default(),
             tail: &tail,
+            reaction_hook: &quiet,
         };
         let internal = |p: &Placed| {
             p.degradations
