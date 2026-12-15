@@ -111,20 +111,22 @@ fn workspace_package_roots(package_dir: &Path) -> Result<Vec<PathBuf>, String> {
 /// This was the package's parent directory, which is `<ws>/src` only for a
 /// package directly under it: a nested entry scanned `src/asi_tests`, found
 /// none of its dependencies, and its census configured without them. A
-/// package in no workspace keeps its parent, the answer it always had.
+/// package in no workspace names itself: an entry is searched at any depth,
+/// so its parent would be read to the bottom.
 pub fn workspace_src(package_dir: &Path) -> Option<PathBuf> {
     match nros_orchestration_ir::model_location::workspace_root(package_dir) {
         Ok(ws) => Some(ws.join("src")), // source-root: interface-search-path
-        Err(_) => package_dir.parent().map(Path::to_path_buf),
+        Err(_) => Some(package_dir.to_path_buf()),
     }
 }
 
 /// Issue 3141 -- every interface root the probe of a component at
 /// `package_dir` searches: [`workspace_src`] first, spelled as it always was,
 /// then the workspace's other roots from
-/// [`crate::cmd::ws::interface_search_roots`] (`package_paths`, and the
-/// parents of nested interface packages), in its order. No `--base-paths`:
-/// the probe's workspace is discovered flagless.
+/// [`crate::cmd::ws::interface_search_roots`] (`package_paths`), in its
+/// order. A package in no workspace names itself and the interface packages
+/// beside it. No `--base-paths`: the probe's workspace is discovered
+/// flagless.
 pub fn workspace_interface_roots(package_dir: &Path) -> Vec<PathBuf> {
     let Some(first) = workspace_src(package_dir) else {
         return Vec::new();
@@ -138,6 +140,8 @@ pub fn workspace_interface_roots(package_dir: &Path) -> Vec<PathBuf> {
                 out.push(root);
             }
         }
+    } else {
+        out.extend(crate::cmd::ws::sibling_interface_packages(package_dir));
     }
     out
 }
@@ -498,11 +502,7 @@ mod tests {
         let c = |p: &Path| std::fs::canonicalize(p).unwrap();
         assert_eq!(
             workspace_interface_roots(&ws.join("src/node_pkg")),
-            [
-                ws.join("src"),
-                c(&ws.join("vendor")),
-                c(&ws.join("src/grp"))
-            ]
+            [ws.join("src"), c(&ws.join("vendor"))]
         );
     }
 }

@@ -240,16 +240,12 @@ impl Workspace {
                 packages.push(pkg);
             }
         }
-        // The packages one level below each package root: `src/` and
+        // The packages under each package root, at any depth: `src/` and
         // `package_paths` (issue 3121's one root set, never `src/` by hand).
         // source-root: resolver-home
         for src in crate::cmd::ws::package_root_dirs(&root, &[], &root.join("src"))? {
-            for entry in fs::read_dir(&src)? {
-                let entry = entry?;
-                let path = entry.path();
-                if path.join("package.xml").is_file()
-                    && !packages.iter().any(|p: &Package| p.root == path)
-                {
+            for path in nros_pkg_index::package_dirs(&src).dirs {
+                if !packages.iter().any(|p: &Package| p.root == path) {
                     packages.push(discover_package(&path)?);
                 }
             }

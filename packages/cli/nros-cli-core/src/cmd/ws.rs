@@ -1524,10 +1524,11 @@ pub fn package_root_dirs(
     Ok(dirs)
 }
 
-/// The workspace's bringups: every directory one level below a
-/// [`package_root_dirs`] root (`<ws>/src` and `package_paths`, or exactly the
-/// `--base-paths` roots) that carries a `system.toml`, sorted. Build output
-/// ([`nros_pkg_index::is_build_output_dir`]) is skipped.
+/// The workspace's bringups: every package under a [`package_root_dirs`] root
+/// (`<ws>/src` and `package_paths`, or exactly the `--base-paths` roots), at
+/// any depth, that carries a `system.toml`, sorted. A root's direct child with
+/// a `system.toml` and no `package.xml` counts too. Found by the one walk
+/// ([`nros_pkg_index::package_dirs`]).
 ///
 /// The one spelling of "the bringups under `src/`" for every reader that is
 /// not the planner (issue 3121), so `--base-paths` means the same thing to
@@ -1538,27 +1539,26 @@ pub fn package_root_dirs(
 ///
 /// As [`source_roots`].
 pub fn bringup_dirs(workspace: &Path, base_paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
-    let mut found: Vec<PathBuf> = Vec::new();
+    let mut found: BTreeSet<PathBuf> = BTreeSet::new();
     // source-root: resolver-home
     for root in package_root_dirs(workspace, base_paths, &workspace.join("src"))? {
-        let Ok(entries) = std::fs::read_dir(&root) else {
-            continue;
-        };
-        for e in entries.flatten() {
-            let d = e.path();
-            if e.file_name()
-                .to_str()
-                .is_some_and(nros_pkg_index::is_build_output_dir)
-            {
-                continue;
-            }
-            if d.join("system.toml").is_file() && !found.contains(&d) {
-                found.push(d);
-            }
-        }
+        found.extend(
+            nros_pkg_index::package_dirs(&root)
+                .dirs
+                .into_iter()
+                .filter(|d| *d != root),
+        );
+        let children = std::fs::read_dir(&root).into_iter().flatten().flatten();
+        found.extend(
+            children
+                .map(|e| e.path())
+                .filter(|d| !nros_pkg_index::walk_prunes(d)),
+        );
     }
-    found.sort();
-    Ok(found)
+    Ok(found
+        .into_iter()
+        .filter(|d| d.join("system.toml").is_file())
+        .collect())
 }
 
 /// How sync and the `ws` queries read a workspace's layout.
@@ -2295,8 +2295,9 @@ fn resolve_env_roots(arg: Option<&Path>) -> Result<Vec<PathBuf>> {
 /// Resolution order:
 ///   1. Explicit path arg → use it.
 ///   2. `<cwd>/src/<sub>/package.xml` exists → use `<cwd>/src`.
-///   3. `<cwd>/package.xml` exists → use `<cwd>/..` (so smart Find-stub
-///      finds `<parent>/<my_pkg>/package.xml` from there).
+///   3. `<cwd>/package.xml` exists → use `<cwd>`: the package is the entry.
+///      Never its parent: an entry is searched at any depth, and a
+///      package's parent may be a home directory.
 ///   4. Fallback → `<cwd>/src` (legacy default; may not exist).
 fn resolve_env_root(arg: Option<&Path>) -> Result<PathBuf> {
     if let Some(p) = arg {
@@ -2315,14 +2316,7 @@ pub(crate) fn interface_search_root(cwd: &Path) -> Result<PathBuf> {
         return std::fs::canonicalize(&src).map_err(|e| eyre!("ws env: {}: {e}", src.display()));
     }
     if cwd.join("package.xml").is_file() {
-        let parent = cwd.parent().ok_or_else(|| {
-            eyre!(
-                "ws env: cwd {} is a standalone pkg but has no parent",
-                cwd.display()
-            )
-        })?;
-        return std::fs::canonicalize(parent)
-            .map_err(|e| eyre!("ws env: {}: {e}", parent.display()));
+        return std::fs::canonicalize(cwd).map_err(|e| eyre!("ws env: {}: {e}", cwd.display()));
     }
     // Fallback — caller might not be in a pkg/workspace dir. Use ./src
     // and surface the error from canonicalize if it doesn't exist.
@@ -2344,16 +2338,15 @@ pub(crate) fn interface_search_root(cwd: &Path) -> Result<PathBuf> {
 ///    package's parent), exactly as before;
 /// 2. the other [`package_root_dirs`] (`nros.toml` `package_paths`, or exactly
 ///    the `--base-paths` roots), canonical, in resolver order;
-/// 3. the parent directory of every interface package that sits more than one
-///    level below a root, because every reader looks one level down
-///    (`<entry>/*/package.xml`). Derived from the resolver's own walk
-///    ([`scan_workspace`]), never a second one.
+/// 3. for a standalone package, the interface packages beside it
+///    ([`sibling_interface_packages`]).
+///
+/// Every reader searches an entry at any depth, as colcon does, so a grouped
+/// workspace (`src/<group>/<pkg>`) needs no entry of its own.
 ///
 /// The user's exported value is not in it: each writer appends that itself.
 /// Each directory appears once. Same-name packages in two roots are refused
-/// by [`scan_workspace`], as by every lookup; when that walk cannot run (a
-/// refusal, an unreadable root) the list is entries 1 and 2, and the lookup
-/// that matters refuses with the reason.
+/// by [`scan_workspace`], as by every lookup.
 ///
 /// Entry 1 is absent when the workspace has no `src/` and is not itself a
 /// package: a workspace configured only through `package_paths` still gets
@@ -2388,40 +2381,49 @@ fn interface_search_roots_after(
     let Ok(sources) = package_roots(ws, base_paths, &home) else {
         return Ok(out);
     };
-    let mut roots: Vec<PathBuf> = Vec::new();
     for r in sources
         .roots
         .iter()
         .filter(|r| r.exists && r.origin.is_source())
     {
         let c = canon(&r.path);
-        if !roots.contains(&c) {
-            roots.push(c.clone());
-        }
         if !out.contains(&c) {
             out.push(c);
         }
     }
-    let walked = provider_scan::SearchPath {
-        roots: sources
-            .roots
-            .into_iter()
-            .filter(|r| r.exists && r.origin.is_source())
-            .collect(),
-    };
-    let mut pkgs = Vec::new();
-    if scan_workspace(ws, &walked, &mut pkgs).is_err() {
-        return Ok(out);
-    }
-    for p in pkgs.iter().filter(|p| p.is_msg_pkg) {
-        let Some(parent) = p.dir.parent().map(canon) else {
-            continue;
-        };
-        if !roots.contains(&parent) && !out.contains(&parent) {
-            out.push(parent);
+    if ws.join("package.xml").is_file() && !has_pkg_subdir(&home) {
+        for sibling in sibling_interface_packages(ws) {
+            let c = canon(&sibling);
+            if !out.contains(&c) {
+                out.push(c);
+            }
         }
     }
     Ok(out)
+}
+
+/// The interface packages in the same directory as the standalone package at
+/// `pkg_dir`, sorted: a package configured on its own finds the message
+/// package checked out beside it. Only the directory's own children are
+/// looked at, never below them.
+pub(crate) fn sibling_interface_packages(pkg_dir: &Path) -> Vec<PathBuf> {
+    let Ok(own) = std::fs::canonicalize(pkg_dir) else {
+        return Vec::new();
+    };
+    let Some(entries) = own.parent().and_then(|p| std::fs::read_dir(p).ok()) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|d| *d != own && !nros_pkg_index::walk_prunes(d))
+        .filter(|d| {
+            std::fs::read_to_string(d.join("package.xml"))
+                .is_ok_and(|body| crate::interface_package::is_interface_package(d, &body))
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 /// Issue 3141 -- `NROS_INTERFACE_SEARCH_PATH` entries joined for CMake and a
@@ -5885,6 +5887,11 @@ fn bringup_edition(ws_root: &Path, base_paths: &[PathBuf]) -> Result<Option<RosE
         for b in crate::cmd::bringup::discover_bringups(&dir)
             .wrap_err_with(|| format!("sync: find the bringups under {}", dir.display()))?
         {
+            // The workspace root is not a source root: only a bringup that is
+            // its direct child counts, not a tree it happens to hold.
+            if dir == ws_root && b.dir.parent() != Some(ws_root) {
+                continue;
+            }
             let path = b.dir.join("system.toml");
             let raw = nros_system_include::read_to_string(&path)
                 .wrap_err_with(|| format!("sync: read {}", path.display()))?;
@@ -13186,12 +13193,11 @@ mod interface_search_roots_tests {
     }
 
     #[test]
-    fn package_paths_roots_and_nested_parents_follow_in_resolver_order() {
+    fn package_paths_roots_follow_and_a_nested_package_adds_no_entry() {
         let td = tempfile::tempdir().unwrap();
         let ws = td.path();
         pkg(&ws.join("src/top_msgs"), "top_msgs", true);
         pkg(&ws.join("src/grp/nested_msgs"), "nested_msgs", true);
-        // A nested package that is no interface package adds nothing.
         pkg(&ws.join("src/apps/talker"), "talker", false);
         pkg(&ws.join("extra/x_msgs"), "x_msgs", true);
         std::fs::write(
@@ -13201,11 +13207,24 @@ mod interface_search_roots_tests {
         .unwrap();
         assert_eq!(
             interface_search_roots(ws, &[]).unwrap(),
-            [
-                canon(&ws.join("src")),
-                canon(&ws.join("extra")),
-                canon(&ws.join("src/grp")),
-            ]
+            [canon(&ws.join("src")), canon(&ws.join("extra"))]
+        );
+    }
+
+    /// A package configured on its own names itself and the interface
+    /// packages beside it, never its parent: an entry is searched at any
+    /// depth, and the parent may hold anything.
+    #[test]
+    fn a_standalone_package_names_itself_and_its_sibling_interfaces() {
+        let td = tempfile::tempdir().unwrap();
+        let d = td.path();
+        pkg(&d.join("node"), "node", false);
+        pkg(&d.join("my_msgs"), "my_msgs", true);
+        pkg(&d.join("other_node"), "other_node", false);
+        pkg(&d.join("unrelated/deep_msgs"), "deep_msgs", true);
+        assert_eq!(
+            interface_search_roots(&d.join("node"), &[]).unwrap(),
+            [canon(&d.join("node")), canon(&d.join("my_msgs"))]
         );
     }
 

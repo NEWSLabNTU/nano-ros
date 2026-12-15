@@ -309,17 +309,18 @@ impl AmentIndex {
         Ok(AmentIndex { packages })
     }
 
-    /// Create an AmentIndex from a directory containing package subdirectories.
+    /// Create an AmentIndex from one interface search-path entry: every
+    /// interface package under `dir`, at any depth, or `dir` itself when it is
+    /// a package. Also used for the interfaces bundled with nros.
     ///
-    /// Each subdirectory should be a package share directory (containing msg/, srv/,
-    /// action/ subdirectories with .msg/.srv/.action files).
+    /// Packages are found by the one walk ([`nros_pkg_index::package_dirs`]),
+    /// so a grouped workspace (`src/<group>/<pkg>`) and an ignore marker mean
+    /// here what they mean to every other lookup. A package is indexed by its
+    /// `package.xml`'s `<name>`, which its directory need not repeat; the
+    /// first in path order keeps a name that occurs twice.
     ///
-    /// This is used for bundled interfaces that ship with nros, allowing codegen
-    /// to work without a ROS 2 environment, and for every interface search-path
-    /// entry. A subdirectory carrying an ignore marker
-    /// ([`nros_pkg_index::is_ignored_dir`]) is not a package here, as it is not
-    /// one to `nros configure`'s workspace scan. `dir` itself is never asked: a root
-    /// on the search path is one somebody named.
+    /// A child of `dir` with interface files and no `package.xml` (an install
+    /// that strips it) is read by its directory's name.
     pub fn from_directory(dir: &Path) -> Result<Self> {
         let mut packages = HashMap::new();
 
@@ -327,17 +328,36 @@ impl AmentIndex {
             return Ok(AmentIndex { packages });
         }
 
+        for pkg_dir in nros_pkg_index::package_dirs(dir).dirs {
+            if let Ok(mut package) = Package::from_share_dir(pkg_dir.clone())
+                && package.has_interfaces()
+            {
+                if let Ok(name) =
+                    nros_pkg_index::read_package_xml_name(&pkg_dir.join("package.xml"))
+                {
+                    package.name = name;
+                }
+                packages.entry(package.name.clone()).or_insert(package);
+            }
+        }
+        if dir.join("package.xml").is_file() {
+            return Ok(AmentIndex { packages });
+        }
         for entry in std::fs::read_dir(dir)
             .wrap_err_with(|| format!("Failed to read directory: {}", dir.display()))?
         {
             let entry = entry?;
             let path = entry.path();
+            // The walk follows no link, so a package linked into the entry
+            // directly is read here.
+            let linked = entry.file_type().is_ok_and(|t| t.is_symlink());
             if path.is_dir()
-                && !nros_pkg_index::is_ignored_dir(&path)
+                && (linked || !path.join("package.xml").is_file())
+                && !nros_pkg_index::walk_prunes(&path)
                 && let Ok(package) = Package::from_share_dir(path)
                 && package.has_interfaces()
             {
-                packages.insert(package.name.clone(), package);
+                packages.entry(package.name.clone()).or_insert(package);
             }
         }
 
