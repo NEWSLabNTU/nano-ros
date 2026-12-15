@@ -302,8 +302,11 @@ fn a_silenced_gap_is_still_in_the_result() {
                 verdicts: vec![Verdict {
                     callback: "/n/in".into(),
                     rule: "S7.R4",
-                    outcome: Outcome::Unanalysable {
-                        reason: "the tick is not stated".into(),
+                    outcome: Outcome::Unbounded {
+                        missing: vec![Gap {
+                            dim: "tick",
+                            reason: "the tick is not stated".into(),
+                        }],
                     },
                     evidence: Evidence::Measured,
                     gaps: vec![Gap {
@@ -618,8 +621,8 @@ fn every_enum_in_a_level_has_a_stable_wire_name() {
         ftti_budget::RouteSource,
         ftti_realized::Fact,
         rta::{
-            CallbackClass, Holder, LevelOrder, LockProtocol, Outcome, Queue, Service, Suspension,
-            TermEvidence, WorkRelease,
+            CallbackClass, Gap, Holder, LevelOrder, LockProtocol, Outcome, Queue, Service,
+            Suspension, TermEvidence, WorkRelease,
         },
         rtos_realizer::DimRealization,
     };
@@ -717,8 +720,20 @@ fn every_enum_in_a_level_has_a_stable_wire_name() {
                    "consecutive": null}),
         ),
         (
-            wire(Outcome::Unanalysable { reason: "r".into() }),
-            json!({"kind": "unanalysable", "reason": "r"}),
+            wire(Outcome::Unbounded {
+                missing: vec![Gap {
+                    dim: "d",
+                    reason: "r".into(),
+                }],
+            }),
+            json!({"kind": "unbounded", "missing": [{"dim": "d", "reason": "r"}]}),
+        ),
+        (
+            wire(Outcome::Refused {
+                construct: "c".into(),
+                rule: "r",
+            }),
+            json!({"kind": "refused", "construct": "c", "rule": "r"}),
         ),
         (wire(DimRealization::Native), json!({"kind": "native"})),
         (wire(DimRealization::Backfill), json!({"kind": "backfill"})),

@@ -194,8 +194,9 @@ fn a_server_task_takes_its_worst_verdict_across_cores() {
 
     // One unanalysable core's verdict makes the stage unbounded.
     let mut unanalysable = meets("zpico_exec", 0);
-    unanalysable.outcome = Outcome::Unanalysable {
-        reason: "rmw-lock-io".into(),
+    unanalysable.outcome = Outcome::Refused {
+        construct: "rmw-lock-io".into(),
+        rule: "an RMW lock held across a socket write has no bound",
     };
     let r = resolve_hops(
         &[h()],

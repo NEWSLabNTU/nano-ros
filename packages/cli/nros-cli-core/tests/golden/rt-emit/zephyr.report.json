@@ -55,8 +55,17 @@
               }
             ],
             "outcome": {
-              "kind": "unanalysable",
-              "reason": "C is not stated"
+              "kind": "unbounded",
+              "missing": [
+                {
+                  "dim": "execution-time",
+                  "reason": "`/mrm_emergency_stop_operator/on_timer` states no execution time (C)"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "`/stop_mode_operator/on_timer` states no execution time (C)"
+                }
+              ]
             },
             "rule": "S7.R5"
           },
@@ -99,8 +108,17 @@
               }
             ],
             "outcome": {
-              "kind": "unanalysable",
-              "reason": "C is not stated"
+              "kind": "unbounded",
+              "missing": [
+                {
+                  "dim": "execution-time",
+                  "reason": "`/mrm_emergency_stop_operator/on_timer` states no execution time (C)"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "`/stop_mode_operator/on_timer` states no execution time (C)"
+                }
+              ]
             },
             "rule": "S7.R5"
           },
@@ -143,8 +161,25 @@
               }
             ],
             "outcome": {
-              "kind": "unanalysable",
-              "reason": "C is not stated"
+              "kind": "unbounded",
+              "missing": [
+                {
+                  "dim": "execution-time",
+                  "reason": "`/mrm_comfortable_stop_operator/on_timer` states no execution time (C)"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "`/mrm_emergency_stop_operator/on_timer` states no execution time (C)"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "`/mrm_handler/on_timer` states no execution time (C)"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "`/stop_mode_operator/on_timer` states no execution time (C)"
+                }
+              ]
             },
             "rule": "S7.R5"
           },
@@ -187,8 +222,25 @@
               }
             ],
             "outcome": {
-              "kind": "unanalysable",
-              "reason": "C is not stated"
+              "kind": "unbounded",
+              "missing": [
+                {
+                  "dim": "execution-time",
+                  "reason": "`/mrm_comfortable_stop_operator/on_timer` states no execution time (C)"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "`/mrm_emergency_stop_operator/on_timer` states no execution time (C)"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "`/mrm_handler/on_timer` states no execution time (C)"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "`/stop_mode_operator/on_timer` states no execution time (C)"
+                }
+              ]
             },
             "rule": "S7.R5"
           }
@@ -198,5 +250,5 @@
   },
   "safety": false,
   "schema": "nros-rt-report",
-  "version": 2
+  "version": 3
 }

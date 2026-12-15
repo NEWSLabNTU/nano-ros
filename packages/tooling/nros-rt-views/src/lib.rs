@@ -48,10 +48,12 @@ pub use html::report_html;
 
 /// The version of every view's JSON. Raised when a field is renamed, removed
 /// or changes meaning; adding a field keeps it.
-pub const VIEWS_VERSION: u32 = 1;
+// 2: a verdict with no bound is `unbounded` or `refused`, never
+// `unanalysable` (#6711).
+pub const VIEWS_VERSION: u32 = 2;
 
 /// The level-file format these views read.
-pub const LEVELS_VERSION: u64 = 2;
+pub const LEVELS_VERSION: u64 = 3;
 
 /// Why the blocking column has no value yet. The analysis charges blocking
 /// from levels and the RMW's locks inside R, but does not record the term on
@@ -325,7 +327,7 @@ pub struct Row {
     pub slack: Cell,
     /// The rule that gave R.
     pub rule: Option<String>,
-    /// `meets`, `meets-weakly-hard`, `misses`, `unanalysable`, or
+    /// `meets`, `meets-weakly-hard`, `misses`, `unbounded`, `refused`, or
     /// `not-analysed` when no analysis ran.
     pub verdict: String,
     /// The facts the bound left out, by kind.
@@ -488,9 +490,27 @@ fn outcome(o: &Value) -> (Cell, &'static str) {
                 "misses",
             ),
         },
-        Some("unanalysable") => (
-            Cell::Refused(o["reason"].as_str().unwrap_or("unanalysable").to_string()),
-            "unanalysable",
+        Some("unbounded") => (
+            Cell::Refused(format!(
+                "no bound until stated: {}",
+                o["missing"]
+                    .as_array()
+                    .map(|m| m
+                        .iter()
+                        .filter_map(|g| g["reason"].as_str())
+                        .collect::<Vec<_>>()
+                        .join("; "))
+                    .unwrap_or_default()
+            )),
+            "unbounded",
+        ),
+        Some("refused") => (
+            Cell::Refused(format!(
+                "no rule for {}: {}",
+                o["construct"].as_str().unwrap_or("a construct"),
+                o["rule"].as_str().unwrap_or("")
+            )),
+            "refused",
         ),
         _ => (
             Cell::Refused("an outcome these views do not know".into()),

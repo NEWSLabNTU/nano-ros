@@ -408,7 +408,7 @@ pub const PREMISES: Pass = Pass {
             for g in &v.gaps {
                 add(&mut gaps, g.dim, g.reason.clone());
             }
-            if served_unstated(&v.callback) && matches!(v.outcome, Outcome::Unanalysable { .. }) {
+            if served_unstated(&v.callback) && matches!(v.outcome, Outcome::Unbounded { .. }) {
                 add(
                     &mut gaps,
                     "served-release",
@@ -605,7 +605,7 @@ pub const FTTI_REALIZED: Pass = Pass {
 /// image with a requirement (a stated deadline or a miss tolerance): the
 /// horizon is the onset of a guarantee, and an image that asks for none has
 /// nothing to begin. The horizon itself is in the result either way. A
-/// callback without a bounded verdict (it misses, is unanalysable, or has no
+/// callback without a bounded verdict (it misses, is unbounded or refused, or has no
 /// verdict at all) leaves a horizon unbounded, and is named under the same
 /// dimension, so a horizon is never silently missing. A callback that runs
 /// once is out of the analysis by design, and neither horizon counts it.

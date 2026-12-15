@@ -171,7 +171,48 @@ fn bounded_response(v: &Verdict) -> Option<Premised> {
         Outcome::Meets { r_us } | Outcome::MeetsWeaklyHard { r_us, .. } => {
             Some(Premised::new(r_us, v.evidence))
         }
-        Outcome::Misses { .. } | Outcome::Unanalysable { .. } => None,
+        Outcome::Misses { .. } | Outcome::Unbounded { .. } | Outcome::Refused { .. } => None,
+    }
+}
+
+// RFC-0154 D1, GitHub #6711.
+/// A verdict whose arrivals have no bound because a path upstream was
+/// refused is refused too, with the same construct and rule: telling its
+/// reader to state the missing response would ask for a fact that cannot
+/// help. `prev` is the round whose responses built `arrivals`.
+fn inherit_refusals(
+    f: &Facts<'_>,
+    arrivals: &Arrivals,
+    prev: &[CoreVerdicts],
+    cores: &mut [CoreVerdicts],
+) {
+    let refusal_of = |path: &CallbackRef| {
+        f.runners(path).into_iter().find_map(|c| {
+            prev.iter()
+                .flat_map(|core| &core.verdicts)
+                .find(|v| v.callback == c)
+                .filter(|v| matches!(v.outcome, Outcome::Refused { .. }))
+                .map(|v| (v.rule, v.outcome.clone()))
+        })
+    };
+    for m in &f.ir.tir.merges {
+        for i in &m.inputs {
+            if !matches!(arrivals.get(&i.callback), Some(Err(_))) {
+                continue;
+            }
+            let Some((rule, refused)) = i.publishers.iter().find_map(&refusal_of) else {
+                continue;
+            };
+            for v in cores
+                .iter_mut()
+                .flat_map(|c| &mut c.verdicts)
+                .filter(|v| v.callback == i.callback)
+                .filter(|v| matches!(v.outcome, Outcome::Unbounded { .. }))
+            {
+                v.rule = rule;
+                v.outcome = refused.clone();
+            }
+        }
     }
 }
 
@@ -241,19 +282,32 @@ pub(crate) fn describe(a: &Absent) -> String {
 /// Why `v` gives no bound, as a root cause: the dimensions of the gaps that
 /// refused it, and its reason. `None` when it is bounded.
 fn cause_of_verdict(v: &Verdict) -> Option<Cause> {
-    let reason = match &v.outcome {
-        Outcome::Meets { .. } | Outcome::MeetsWeaklyHard { .. } => return None,
-        Outcome::Misses { why, .. } => format!("it misses its deadline: {why}"),
-        Outcome::Unanalysable { reason } => reason.clone(),
+    // The gaps that stopped it: an unbounded verdict's missing facts, or the
+    // gaps that carry a refusal's construct (or a miss's reason) as theirs;
+    // the others are every verdict's (an unstated kernel term, say) and
+    // explain nothing.
+    let carrying = |text: &str| -> Vec<String> {
+        v.gaps
+            .iter()
+            .filter(|g| g.reason == text)
+            .map(|g| g.dim.to_string())
+            .collect()
     };
-    // The gaps that refused it carry its reason as theirs; the others are
-    // every verdict's (an unstated kernel term, say) and explain nothing.
-    let mut gaps: Vec<String> = v
-        .gaps
-        .iter()
-        .filter(|g| g.reason == reason)
-        .map(|g| g.dim.to_string())
-        .collect();
+    let (reason, mut gaps) = match &v.outcome {
+        Outcome::Meets { .. } | Outcome::MeetsWeaklyHard { .. } => return None,
+        Outcome::Misses { why, .. } => {
+            let reason = format!("it misses its deadline: {why}");
+            let gaps = carrying(&reason);
+            (reason, gaps)
+        }
+        o @ Outcome::Unbounded { missing } => (
+            o.no_bound().unwrap_or_default(),
+            missing.iter().map(|g| g.dim.to_string()).collect(),
+        ),
+        o @ Outcome::Refused { construct, .. } => {
+            (o.no_bound().unwrap_or_default(), carrying(construct))
+        }
+    };
     gaps.sort();
     gaps.dedup();
     Some(Cause {
@@ -602,7 +656,8 @@ fn severity(o: &Outcome) -> (u8, u64) {
         Outcome::Meets { r_us } => (0, *r_us),
         Outcome::MeetsWeaklyHard { r_us, .. } => (1, *r_us),
         Outcome::Misses { r_us, .. } => (2, r_us.unwrap_or(u64::MAX)),
-        Outcome::Unanalysable { .. } => (3, 0),
+        Outcome::Unbounded { .. } => (3, 0),
+        Outcome::Refused { .. } => (4, 0),
     }
 }
 
@@ -742,9 +797,9 @@ fn sampled_backlog(f: &Facts<'_>, arrivals: &Arrivals, fp: &mut FixedPoint) {
 pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
     let (dir, rir) = (ir.dir.as_ref()?, ir.rir.as_ref()?);
     let f = Facts::new(ir);
-    let analyse = |arrivals: &Arrivals| {
+    let analyse = |arrivals: &Arrivals, prev: Option<&[CoreVerdicts]>| {
         let records = records_for(&ir.tir.callback_records, arrivals);
-        one_per_callback(rta::analyse_levels(
+        let mut cores = one_per_callback(rta::analyse_levels(
             &dir.levels,
             &records,
             rir.kernel_budget,
@@ -753,14 +808,18 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             rir.cores.n_cores.unwrap_or(1),
             rir.rmw(),
             rir.executors.as_ref(),
-        ))
+        ));
+        if let Some(prev) = prev {
+            inherit_refusals(&f, arrivals, prev, &mut cores);
+        }
+        cores
     };
     let as_map = |r: &[(CallbackRef, Released)]| -> BTreeMap<String, Released> {
         r.iter().map(|(c, rel)| (key(c), rel.clone())).collect()
     };
     // Round 0: every input as the timing level states it.
     let (first, mut arrivals) = round(&f, &BTreeMap::new(), None, &Arrivals::new());
-    let mut verdicts = analyse(&arrivals);
+    let mut verdicts = analyse(&arrivals, None);
     let mut rounds = vec![Round { releases: first }];
     let mut settled = ir.tir.merges.is_empty();
     while !settled && rounds.len() < MAX_ROUNDS {
@@ -768,7 +827,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
         let (next, next_arrivals) = round(&f, &as_map(prev), Some(&verdicts), &arrivals);
         settled = &next == prev && next_arrivals == arrivals;
         if !settled {
-            verdicts = analyse(&next_arrivals);
+            verdicts = analyse(&next_arrivals, Some(&verdicts));
         }
         arrivals = next_arrivals;
         rounds.push(Round { releases: next });
@@ -809,7 +868,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
                 (cb, if moved { Err(cap()) } else { a })
             })
             .collect();
-        verdicts = analyse(&arrivals);
+        verdicts = analyse(&arrivals, Some(&verdicts));
         rounds.push(Round { releases: capped });
     }
     let mut fp = FixedPoint {
