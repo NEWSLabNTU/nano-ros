@@ -476,7 +476,7 @@ pub fn backend_verdicts(
                 .cloned()
                 .collect();
             apply_backend(&mut c, Some(&others), records);
-            c.pass_facts_unstated = false;
+            c.pass_facts = Some(std::collections::BTreeMap::new());
             c.slot_rmw_unstated = false;
             c.rmw_locks = locks.map(|l| own_locks(&c, l, &task.name));
             let judged: Vec<&Stream> = if mine.iter().any(|s| s.of.is_some()) {
@@ -687,7 +687,7 @@ mod tests {
             backend_unstated: None,
             overheads: Overheads::zero(),
             spans_cores: false,
-            pass_facts_unstated: false,
+            pass_facts: Some(std::collections::BTreeMap::new()),
             slot_rmw_unstated: false,
             rmw_locks: Some(vec![]),
             interrupts: Some(vec![]),

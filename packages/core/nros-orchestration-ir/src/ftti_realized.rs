@@ -252,6 +252,9 @@ pub struct Inputs<'a> {
     /// The locks and tasks the image's RMW states; each unstated part is a
     /// gap.
     pub rmw: crate::rta::RmwFacts<'a>,
+    /// What each node's code set on its executor; a level nobody states is a
+    /// gap ([`crate::rta::apply_executor_facts`]).
+    pub executors: Option<&'a crate::rta::ExecutorFacts>,
     /// The offset each stamped topic the image judges carries
     /// ([`crate::clock_offset::stamp_crossings`]). A topic with no row is
     /// unstated, never one clock.
@@ -408,6 +411,7 @@ fn detection(d: &Detector, inp: &Inputs<'_>) -> Detection {
             inp.overheads,
             inp.n_cores,
             inp.rmw,
+            inp.executors,
             node,
             &d.endpoint,
             window_us,

@@ -482,6 +482,12 @@ pub struct Rir {
     /// The RMW backend's own tasks and their work, as it states them; `None`
     /// when nobody states them (a gap).
     pub rmw_tasks: Option<Vec<nros_orchestration_ir::rta::BackendTaskFact>>,
+    // GitHub #6713.
+    /// What each node's code set on the executor that runs it, by node FQN;
+    /// `None` when nobody states it (a gap on every level).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executors:
+        Option<std::collections::BTreeMap<String, nros_orchestration_ir::rta::ExecutorPass>>,
     // RFC-0150 S8.R5r's clock-offset term and S7.R6's per-crossing fact.
     /// For each stamped topic the image judges (an age monitor's, or a
     /// lateness detector's guard), the offset between the clock that wrote
@@ -516,6 +522,7 @@ impl Rir {
             arrival_waits_a_pass: None,
             rmw_locks: None,
             rmw_tasks: None,
+            executors: None,
             overheads: Overheads::default(),
             clock_offsets: Vec::new(),
             startup: Default::default(),
@@ -553,6 +560,16 @@ impl Rir {
         rmw_tasks: Option<Vec<nros_orchestration_ir::rta::BackendTaskFact>>,
     ) -> Self {
         self.rmw_tasks = rmw_tasks;
+        self
+    }
+
+    /// The same level, with what each node's code set on its executor.
+    #[must_use]
+    pub fn with_executors(
+        mut self,
+        executors: Option<nros_orchestration_ir::rta::ExecutorFacts>,
+    ) -> Self {
+        self.executors = executors;
         self
     }
 
