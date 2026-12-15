@@ -15106,9 +15106,12 @@ impl<'s> Executor<'s> {
 
     // GitHub #6820 -- RFC-0150's P-lock: another level waits for one callback.
     /// Give up the lock for an instant, between two pieces of user code a pass
-    /// runs holding it. The port's mutex passes to a more urgent level that
-    /// waits. The caller derives every reference to the executor again after
-    /// this. With no `window_lock` the pass is alone and this does nothing.
+    /// runs holding it. Whether a level that waits gets it is the port's
+    /// mutex's: a priority-inheriting one hands it over, a plain pthread mutex
+    /// lets this thread take it straight back while the waiter wakes on
+    /// another core. The caller derives every reference to the executor again
+    /// after this. With no `window_lock` the pass is alone and this does
+    /// nothing.
     fn between_pieces(window_lock: Option<super::exec_lock::ExecLock>) {
         drop(window_lock.map(super::exec_lock::Window::open));
     }
