@@ -189,6 +189,8 @@ EXEMPT_NO_PLACEMENT: "dict[str, tuple]" = {
                   "run: python3 scripts/sdk/verify-index.py nros-sdk-index.toml"),
     "island-shaped-workspace": ("caller", "phase-567 W4: the tail of `workspace-all`'s body",
                                 "just/check/lanes.just", "just check island-shaped-workspace"),
+    "census-launch-change": ("caller", "#6805: the tail of `workspace-all`'s body, after the island workspace",
+                             "just/check/lanes.just", "just check census-launch-change"),
     "island-shaped-zephyr-regen": ("by-hand", "phase-567 W4: rewrites a tracked fixture when "
                                    "`island-shaped-zephyr` reports it stale"),
 }

@@ -3542,11 +3542,119 @@ fn model_sched_targets(
     }
 }
 
+// GitHub #6808.
+/// Refuse two models that would be one file, naming the images of each: the
+/// second resolved would replace the first, and its census with it. Either two
+/// `[[model]]` rows name one `out`, or a row names the file a per-target split
+/// is written to. `splits` gives a model's images by target when it is split.
+fn refuse_shared_model_files(
+    bringup_dir: &Path,
+    cfg: &nros_orchestration_ir::system_launch::SystemLaunch,
+    splits: impl Fn(&str) -> std::collections::BTreeMap<String, Vec<String>>,
+) -> Result<()> {
+    use nros_orchestration_ir::model_location as ml;
+    let file = |out: &str| {
+        Path::new(out)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(out)
+            .to_string()
+    };
+    let what = |d: &nros_orchestration_ir::system_launch::ModelDecl| {
+        let args: Vec<String> = d.args.iter().map(|(k, v)| format!("{k}:={v}")).collect();
+        let ids = images_resolved_for(bringup_dir, &d.launch, &args);
+        format!(
+            "the `[[model]]` of `{}`{} ({})",
+            d.launch,
+            if args.is_empty() {
+                String::new()
+            } else {
+                format!(" with {}", args.join(" "))
+            },
+            images_phrase(&ids)
+        )
+    };
+    let refuse = |name: &str, a: String, b: String| {
+        bail!(
+            "sync: {}: two models would be one file, `{name}`:\n  {a}\n  {b}\nThe one resolved \
+             last would replace the other, and its census with it. Give the `[[model]]` another \
+             `out` in system.toml.",
+            bringup_dir.display()
+        )
+    };
+    let mut bases: Vec<String> = vec!["system_model.yaml".to_string()];
+    for (i, d) in cfg.models.iter().enumerate() {
+        let name = file(&d.out);
+        if let Some(first) = cfg.models[..i]
+            .iter()
+            .find(|o| file(&o.out) == name && (&o.launch, &o.args) != (&d.launch, &d.args))
+        {
+            return refuse(&name, what(first), what(d));
+        }
+        bases.push(name);
+    }
+    for base in &bases {
+        for (target, ids) in splits(base) {
+            if target == ml::HOST_SCHED_TARGET {
+                continue;
+            }
+            let split = ml::target_model_rel(base, &target);
+            if let Some(d) = cfg.models.iter().find(|d| file(&d.out) == split) {
+                let a = format!("`{base}` for target `{target}` ({})", images_phrase(&ids));
+                return refuse(&split, a, what(d));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn images_phrase(ids: &[String]) -> String {
+    match ids {
+        [] => "no image uses it".to_string(),
+        [one] => format!("image `{one}`"),
+        _ => format!("images `{}`", ids.join("`, `")),
+    }
+}
+
+/// The images of `bringup_dir` that launch `launch` with exactly `args`
+/// (`k:=v`).
+fn images_resolved_for(bringup_dir: &Path, launch: &str, args: &[String]) -> Vec<String> {
+    let Some(sys) = nros_system_include::read_to_string(bringup_dir.join("system.toml"))
+        .ok()
+        .and_then(|t| {
+            toml::from_str::<crate::orchestration::cargo_metadata_schema::SystemToml>(&t).ok()
+        })
+    else {
+        return Vec::new();
+    };
+    let default =
+        nros_orchestration_ir::system_launch::SystemLaunch::read(&bringup_dir.join("system.toml"))
+            .unwrap_or_default();
+    crate::cmd::build::effective_images(&sys)
+        .into_iter()
+        .filter(|(_, img)| {
+            let img = match &sys.image_defaults {
+                Some(base) => img.with_base(base),
+                None => img.clone(),
+            };
+            let theirs: Vec<String> = img.args.iter().map(|(k, v)| format!("{k}:={v}")).collect();
+            img.launch.as_deref().unwrap_or(default.default_launch()) == launch && theirs == args
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
 /// Delete the per-target splits of `model` (`<stem>.<target>.yaml` beside it)
 /// that are not in `wanted`. A split the bringup no longer needs would
 /// otherwise keep answering the model locators, which read the split off the
 /// tree (`model_location::launch_to_model_rel_for_target`).
-fn retire_target_splits(model: &Path, wanted: &[String]) -> Result<()> {
+// GitHub #6808.
+/// A model `cfg` declares is never one, whatever its name looks like.
+fn retire_target_splits(
+    cfg: &nros_orchestration_ir::system_launch::SystemLaunch,
+    model: &Path,
+    wanted: &[String],
+) -> Result<()> {
     let (Some(dir), Some(name)) = (model.parent(), model.file_name().and_then(|n| n.to_str()))
     else {
         return Ok(());
@@ -3574,6 +3682,7 @@ fn retire_target_splits(model: &Path, wanted: &[String]) -> Result<()> {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_')
             || wanted.iter().any(|w| w == target)
+            || nros_orchestration_ir::model_location::declares_model(cfg, n)
         {
             continue;
         }
@@ -3933,6 +4042,12 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
         // (`census_borrow_target`).
         let mut host_beside_cross: std::collections::BTreeMap<std::path::PathBuf, String> =
             std::collections::BTreeMap::new();
+        refuse_shared_model_files(&pkg.dir, &launch_cfg, |name| {
+            match model_sched_targets(&pkg.dir, name, catalog.as_ref()) {
+                Targets::Several(by_target) => by_target,
+                Targets::None | Targets::One(_) => Default::default(),
+            }
+        })?;
         for (launch, model) in targets {
             let model_name = model.file_name().and_then(|s| s.to_str()).unwrap_or("");
             let wanted: Vec<String> =
@@ -3970,7 +4085,7 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
                         split
                     }
                 };
-            retire_target_splits(&model, &wanted)?;
+            retire_target_splits(&launch_cfg, &model, &wanted)?;
         }
         for (launch, model, sched_target) in resolved {
             // Issue 0320 — staleness is BOTH mtime AND content-addressed. The
@@ -4032,9 +4147,9 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
             let shared_name = model.file_name().and_then(|s| s.to_str()).map(|n| {
                 match (
                     &sched_target,
-                    nros_orchestration_ir::model_location::split_target_model_rel(n),
+                    nros_orchestration_ir::model_location::target_split_of(&launch_cfg, n),
                 ) {
-                    (Some(t), (base, Some(split))) if *t == split => base,
+                    (Some(t), Some((base, split))) if *t == split => base,
                     _ => n.to_string(),
                 }
             });
@@ -12953,6 +13068,50 @@ mod list_json_tests {
 
 #[cfg(test)]
 mod target_split_tests {
+    /// GitHub #6808 -- two images whose models would be one file are refused,
+    /// naming both; the layout of that issue is two files and is not.
+    #[test]
+    fn two_models_in_one_file_are_refused_naming_both_images() {
+        let check = |outs: &[(&str, &str)], split: bool| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut toml = String::from(
+                "[system]\nname = \"t\"\nrmw = \"zenoh\"\ndomain_id = 0\n\
+                 [image.linux]\nboard = \"linux\"\n[image.rtos]\nboard = \"zephyr\"\n",
+            );
+            for (mode, out) in outs {
+                toml.push_str(&format!(
+                    "[[model]]\nlaunch = \"system.launch.xml\"\nout = \"{out}\"\n\
+                     args = {{ mode = \"{mode}\" }}\n\
+                     [image.{mode}]\nboard = \"linux\"\nargs = {{ mode = \"{mode}\" }}\n"
+                ));
+            }
+            std::fs::write(dir.path().join("system.toml"), &toml).unwrap();
+            let cfg =
+                nros_orchestration_ir::system_launch::SystemLaunch::from_toml_str(&toml).unwrap();
+            super::refuse_shared_model_files(dir.path(), &cfg, |name| {
+                if split && name == "system_model.yaml" {
+                    [("posix", "linux"), ("zephyr", "rtos")]
+                        .map(|(t, i)| (t.to_string(), vec![i.to_string()]))
+                        .into()
+                } else {
+                    Default::default()
+                }
+            })
+            .map_err(|e| e.to_string())
+        };
+        check(&[("vp", "system_model.vp.yaml")], true).unwrap();
+        // Declared with the split's name, and no split: nothing shares it.
+        check(&[("vp", "system_model.zephyr.yaml")], false).unwrap();
+
+        let e = check(&[("vp", "system_model.zephyr.yaml")], true).unwrap_err();
+        assert!(
+            e.contains("image `rtos`") && e.contains("image `vp`"),
+            "{e}"
+        );
+        let e = check(&[("vp", "x.yaml"), ("hw", "x.yaml")], false).unwrap_err();
+        assert!(e.contains("image `vp`") && e.contains("image `hw`"), "{e}");
+    }
+
     /// Issue 3084 -- sync deletes the per-target models it did not write this
     /// run and leaves everything else beside the model alone: the model, its
     /// census, a quarantined copy, and the splits it still wants.
@@ -12970,7 +13129,13 @@ mod target_split_tests {
         ] {
             std::fs::write(dir.path().join(name), "").unwrap();
         }
-        super::retire_target_splits(&model, &["zephyr".to_string()]).unwrap();
+        // GitHub #6808 -- declared, so not a split, for all its name.
+        std::fs::write(dir.path().join("system_model.vp.yaml"), "").unwrap();
+        let cfg = nros_orchestration_ir::system_launch::SystemLaunch::from_toml_str(
+            "[[model]]\nlaunch = \"system.launch.xml\"\nout = \"system_model.vp.yaml\"\n",
+        )
+        .unwrap();
+        super::retire_target_splits(&cfg, &model, &["zephyr".to_string()]).unwrap();
         let left = |n: &str| dir.path().join(n).is_file();
         assert!(left("system_model.yaml"));
         assert!(left("system_model.zephyr.yaml"));
@@ -12978,6 +13143,7 @@ mod target_split_tests {
         assert!(left("system_model.census.json"));
         assert!(left("system_model.refused-20261202T000000Z.yaml"));
         assert!(left("other_model.zephyr.yaml"));
+        assert!(left("system_model.vp.yaml"));
     }
 }
 

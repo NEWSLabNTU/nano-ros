@@ -2738,6 +2738,9 @@ pub fn recompute_digest(path: &Path, recorded: &str) -> Result<String, String> {
     if recorded.starts_with(CAPABILITIES_DIGEST_PREFIX) {
         return capabilities_digest(path);
     }
+    if recorded.starts_with(LAUNCH_NODES_DIGEST_PREFIX) {
+        return launch_nodes_digest(path);
+    }
     Err(format!(
         "unknown digest algorithm in `{recorded}` -- the census was written by a producer this          tree cannot verify"
     ))
@@ -2776,6 +2779,42 @@ pub fn capabilities_digest(system_toml: &Path) -> Result<String, String> {
         .map(|c| c.declared)
         .collect();
     Ok(format!("{CAPABILITIES_DIGEST_PREFIX}{}", axes.join(",")))
+}
+
+// GitHub #6805.
+/// The digest algorithm of a census's `launch_nodes` input.
+pub const LAUNCH_NODES_DIGEST_PREFIX: &str = "launch-nodes:";
+
+/// The nodes a resolved model launches, as a census freshness digest:
+/// `launch-nodes:<node>,<node>#<hash>`. The names make a stale verdict say
+/// which node came or went; the hash covers what the launch gives each one
+/// (its program, parameters, remaps and lifecycle), which can change what it
+/// creates.
+///
+/// Left out: what the contract contributes (`criticality`), because a contract
+/// edit must not stale the census it is compared with, and the include tree a
+/// node sits in, which changes nothing the node does.
+pub fn launch_nodes_digest(model: &Path) -> Result<String, String> {
+    let raw = std::fs::read_to_string(model)
+        .map_err(|e| format!("cannot read `{}`: {e}", model.display()))?;
+    let system = ros_launch_manifest_model::SystemModel::from_yaml_str(&raw)
+        .map_err(|e| format!("cannot parse `{}`: {e}", model.display()))?;
+    let mut hash = sha2::Sha256::new();
+    let mut names = Vec::new();
+    for (name, node) in &system.structure.nodes {
+        let mut node = node.clone();
+        node.criticality = None;
+        node.scope = String::new();
+        let body = serde_json::to_string(&node).map_err(|e| format!("node `{name}`: {e}"))?;
+        hash.update(format!("{name}={body}\n"));
+        names.push(name.as_str());
+    }
+    let hash = format!("{:x}", hash.finalize());
+    Ok(format!(
+        "{LAUNCH_NODES_DIGEST_PREFIX}{}#{}",
+        names.join(","),
+        &hash[..16]
+    ))
 }
 
 /// Every recorded input that is no longer current, in the order recorded.
@@ -2967,6 +3006,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("src")).unwrap();
         dir
+    }
+
+    /// GitHub #6805 -- the launch's nodes and what it gives them move the
+    /// digest; the contract's half of a model does not.
+    #[test]
+    fn launch_nodes_digest_moves_with_the_launch_and_not_the_contract() {
+        let dir = tmp("launch-nodes-digest");
+        let model = dir.join("m.yaml");
+        let of = |nodes: &str, rest: &str| {
+            let text = format!("meta: {{ version: 6 }}\nstructure:\n  nodes:\n{nodes}{rest}");
+            std::fs::write(&model, text).unwrap();
+            launch_nodes_digest(&model).unwrap()
+        };
+        let a = "    /a: { scope: s.launch.xml, pkg: p, exec: a }\n";
+        let b = "    /b: { scope: s.launch.xml, pkg: p, exec: b }\n";
+        let one = of(a, "");
+        assert!(one.starts_with("launch-nodes:/a#"), "{one}");
+        let two = of(&format!("{a}{b}"), "");
+        assert!(two.starts_with("launch-nodes:/a,/b#"), "{two}");
+        // What the launch gives a node.
+        let params = a.replace("exec: a", "exec: a, params: { rate: !int 5 }");
+        let params = params.replace("!int ", "");
+        assert_ne!(of(&params, ""), one);
+        // The contract's label, and an include the node moved to.
+        let labelled = a.replace("exec: a", "exec: a, criticality: high");
+        assert_eq!(of(&labelled, ""), one);
+        assert_eq!(of(&a.replace("s.launch.xml", "t.launch.xml"), ""), one);
+
+        // Through the freshness path, an added node is stale and is named.
+        of(&format!("{a}{b}"), "");
+        let stale = stale_recorded_inputs(
+            &dir,
+            &[RecordedInput {
+                role: "launch_nodes".into(),
+                path: "m.yaml".into(),
+                digest: one,
+            }],
+        );
+        assert_eq!(stale.len(), 1);
+        assert!(stale[0].line().contains("/b"), "{}", stale[0].line());
     }
 
     /// Issue 1680 -- the census's `capabilities` digest moves with the axes

@@ -320,6 +320,13 @@ impl Report {
             .count()
     }
 
+    /// The nodes the contract declares something for and the census never ran.
+    pub fn unobserved_nodes(&self) -> BTreeSet<&str> {
+        self.of(Verdict::Unobserved)
+            .map(|r| r.node.as_str())
+            .collect()
+    }
+
     pub fn warnings(&self) -> usize {
         self.rows
             .iter()

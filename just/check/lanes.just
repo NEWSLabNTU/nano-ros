@@ -5875,6 +5875,8 @@ workspace-all:
     # it does not split their job budget a third way. It builds images (a
     # census and a board build), so this is the merge-queue job it belongs to.
     just check island-shaped-workspace || rc=1
+    # GitHub #6805 -- a host census build, so it sits with the other one.
+    just check census-launch-change || rc=1
     exit "$rc"
 
 # phase-567 W4 -- one in-tree workspace shaped like the safety island: param
@@ -5889,6 +5891,15 @@ workspace-all:
 [metadata("tier", "exempt", "builds a census image and a FreeRTOS board image; minutes")]
 island-shaped-workspace:
     ./tests/island-shaped-workspace-tests.sh
+
+# GitHub #6805 -- a launch that gains a node makes the census stale, and
+# `nros configure --census` takes it again; nothing changed, or a contract edit
+# alone, keeps it. Builds one host census image, twice; no board toolchain.
+# guideline: none -- one command's behaviour, not a rule a contributor follows
+[private]
+[metadata("tier", "exempt", "builds a host census image twice; minutes")]
+census-launch-change:
+    ./tests/census-launch-change-tests.sh
 
 # phase-567 W4 -- the island-shaped workspace's Zephyr image, live: build it
 # (native_sim, Zephyr 3.7), run check-knob-delivery over the real build dir,
