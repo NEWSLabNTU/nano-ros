@@ -39,6 +39,12 @@
 //!
 //! # What this module does NOT do, and who does
 //!
+//! It times executor slots only. The work a pass runs after its callbacks (a
+//! component's `tick`, a set-parameter or lifecycle request) is no slot, so
+//! no row here measures it, and a WCET declaration's `pieces` table, which
+//! states those costs, is written by hand from a measurement taken another
+//! way.
+//!
 //! It names no thread and touches no file: the core is `core + alloc`
 //! (`check-std-census` holds `nros-node` at zero `std::` paths).
 //! The hosted EDGE that reads `$NROS_PROFILE_OUT` (`nros-cpp`'s init, the Linux

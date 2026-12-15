@@ -1774,6 +1774,7 @@ mod tests {
             source: "nros.wcet.measurements/1".into(),
             margin_percent: Some(0.0),
             coverage: None,
+            pieces: Default::default(),
             boundaries: bounds
                 .iter()
                 .map(|(b, us)| {
@@ -2110,6 +2111,7 @@ mod tests {
             bounds.push((format!("{node}/loop"), (u * 1_000_000.0 / rate_hz) as u64));
         }
         let profile = crate::wcet::WcetProfile {
+            pieces: Default::default(),
             boundaries: bounds
                 .into_iter()
                 .map(|(b, us)| {

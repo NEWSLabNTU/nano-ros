@@ -140,6 +140,7 @@ mod tests {
             // nothing` below pins.
             margin_percent: Some(0.0),
             coverage: Some("fixture: fixed inputs".into()),
+            pieces: Default::default(),
             boundaries: BTreeMap::from([(
                 "/sensor/acquire".to_string(),
                 BoundaryWcet {
@@ -198,6 +199,7 @@ mod tests {
             source: "nros.wcet.measurements/1".into(),
             margin_percent: None, // no bound derived from the observation
             coverage: None,
+            pieces: Default::default(),
             boundaries: BTreeMap::from([(
                 "/sensor/acquire".to_string(),
                 BoundaryWcet {

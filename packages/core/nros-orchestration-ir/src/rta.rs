@@ -5131,27 +5131,11 @@ mod tests {
         }
 
         // GitHub #6820.
-        #[test]
-        fn a_pieces_cost_is_read_under_its_own_name() {
-            use crate::wcet::{BoundaryWcet, WcetProfile};
-            let mut model = ros_launch_manifest_model::SystemModel::default();
-            for n in ["/a", "/b"] {
-                model.structure.nodes.insert(n.into(), Default::default());
-            }
-            // A path named like a piece makes its boundary name two things.
-            model
-                .contracts
-                .node_paths
-                .insert("/b/tick".into(), Default::default());
-            let bound = BoundaryWcet {
-                suspension: Some(Suspension::None),
-                min_observed_cycles: 1,
-                max_observed_cycles: 2,
-                iterations: 1,
-                bound_cycles: Some(700),
-                bound_method: None,
-            };
-            let wcet = WcetProfile {
+        fn piece_profile(
+            boundaries: &[&str],
+            pieces: &[(&str, crate::wcet::NodePieces)],
+        ) -> crate::wcet::WcetProfile {
+            crate::wcet::WcetProfile {
                 cpu: "cortex-m7".into(),
                 clock_hz: Some(1_000_000),
                 profile: "release".into(),
@@ -5160,29 +5144,98 @@ mod tests {
                 source: "nros.wcet.measurements/1".into(),
                 margin_percent: None,
                 coverage: None,
-                boundaries: ["/a/tick", "/a/parameters", "/b/tick"]
-                    .into_iter()
-                    .map(|k| (k.to_string(), bound.clone()))
+                boundaries: boundaries
+                    .iter()
+                    .map(|k| (k.to_string(), bound_of(900)))
                     .collect(),
-            };
+                pieces: pieces
+                    .iter()
+                    .map(|(n, p)| (n.to_string(), p.clone()))
+                    .collect(),
+            }
+        }
+
+        fn bound_of(cycles: u64) -> crate::wcet::BoundaryWcet {
+            crate::wcet::BoundaryWcet {
+                suspension: Some(Suspension::None),
+                min_observed_cycles: 1,
+                max_observed_cycles: 2,
+                iterations: 1,
+                bound_cycles: Some(cycles),
+                bound_method: None,
+            }
+        }
+
+        fn model_of(nodes: &[&str], paths: &[&str]) -> ros_launch_manifest_model::SystemModel {
+            let mut model = ros_launch_manifest_model::SystemModel::default();
+            for n in nodes {
+                model
+                    .structure
+                    .nodes
+                    .insert((*n).into(), Default::default());
+            }
+            for p in paths {
+                model
+                    .contracts
+                    .node_paths
+                    .insert((*p).into(), Default::default());
+            }
+            model
+        }
+
+        #[test]
+        fn a_pieces_cost_is_read_from_the_pieces_table() {
+            use crate::wcet::NodePieces;
+            let model = model_of(&["/a"], &[]);
+            let wcet = piece_profile(
+                &[],
+                &[(
+                    "/a",
+                    NodePieces {
+                        tick: Some(bound_of(700)),
+                        parameters: Some(bound_of(300)),
+                        lifecycle: None,
+                    },
+                )],
+            );
             let pieces = tail_pieces(&model, Some(&wcet));
-            let of = |node: &str, kind| {
+            let of = |kind| {
                 pieces
                     .iter()
-                    .find(|p| p.node == node && p.kind == kind)
+                    .find(|p| p.node == "/a" && p.kind == kind)
                     .unwrap()
             };
-            assert_eq!(of("/a", PieceKind::Tick).c_us, Some(700));
-            assert_eq!(of("/a", PieceKind::Parameters).c_us, Some(700));
-            assert_eq!(of("/a", PieceKind::Lifecycle).c_us, None);
-            let b = of("/b", PieceKind::Tick);
-            assert_eq!(b.c_us, None);
+            assert_eq!(of(PieceKind::Tick).c_us, Some(700));
+            assert_eq!(of(PieceKind::Tick).suspension, Some(Suspension::None));
+            assert_eq!(of(PieceKind::Tick).evidence, Some(Evidence::Declared));
+            assert_eq!(of(PieceKind::Parameters).c_us, Some(300));
+            assert_eq!(of(PieceKind::Lifecycle).c_us, None);
+        }
+
+        #[test]
+        fn a_path_named_like_a_piece_neither_states_nor_hides_its_cost() {
+            use crate::wcet::NodePieces;
+            // Paths named `tick` and `x/tick`, each with a boundary bound.
+            let paths = ["/b/tick", "/b/x/tick", "/b/parameters"];
+            let model = model_of(&["/b"], &paths);
+            let bare = tail_pieces(&model, Some(&piece_profile(&paths, &[])));
             assert!(
-                b.unreadable
-                    .as_deref()
-                    .is_some_and(|w| w.contains("also a path of `/b`")),
-                "{b:?}"
+                bare.iter().all(|p| p.c_us.is_none()),
+                "a boundary is a path's cost, never a piece's: {bare:?}"
             );
+            let stated = piece_profile(
+                &paths,
+                &[(
+                    "/b",
+                    NodePieces {
+                        tick: Some(bound_of(40)),
+                        ..NodePieces::default()
+                    },
+                )],
+            );
+            let pieces = tail_pieces(&model, Some(&stated));
+            let tick = pieces.iter().find(|p| p.kind == PieceKind::Tick).unwrap();
+            assert_eq!(tick.c_us, Some(40), "the path named `tick` changes nothing");
         }
 
         #[test]
@@ -5788,14 +5841,14 @@ mod tests {
         }
 
         #[test]
-        fn an_unstated_tick_cost_is_the_execution_time_gap() {
+        fn an_unstated_tick_cost_is_the_execution_time_gap_naming_its_node_and_kind() {
             let mut c = measured_case(Some(PER_PIECE_HANDOFF), 10_000_000);
             c.tail_pieces[0].piece.c_us = None;
             let m = missing(&c, "urgent");
             assert!(
                 m.iter().any(|g| g.dim == "execution-time"
                     && g.reason.contains("the component tick on `/tick1`")
-                    && g.reason.contains("`/tick1/tick`")),
+                    && g.reason.contains("`[pieces.\"/tick1\".tick]`")),
                 "{m:?}"
             );
         }

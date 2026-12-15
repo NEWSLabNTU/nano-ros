@@ -480,6 +480,7 @@ impl ModelSpec {
             source: "rtf".to_string(),
             margin_percent: None,
             coverage: None,
+            pieces: Default::default(),
             boundaries: self
                 .wcet_us
                 .iter()

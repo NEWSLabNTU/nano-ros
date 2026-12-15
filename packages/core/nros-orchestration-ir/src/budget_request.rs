@@ -153,6 +153,7 @@ mod tests {
             source: "nros.wcet.measurements/1".into(),
             margin_percent: Some(0.0),
             coverage: None,
+            pieces: Default::default(),
             boundaries: [
                 ("/n/tight".to_string(), bound.clone()),
                 ("/n/loose".to_string(), bound),
