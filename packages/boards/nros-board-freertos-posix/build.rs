@@ -200,9 +200,11 @@ fn main() {
         println!("cargo:rustc-link-lib=static={lib}");
     }
     println!("cargo:rustc-link-lib=pthread");
-    // The entry is `#![no_std]`, so nothing else names libc: the C code above
-    // (stdio, malloc via heap_3, the POSIX port's pthreads/signals) needs it,
-    // and glibc's crt0 is what calls the entry's C-ABI `main` (threadx-linux
-    // links it for the same reason).
-    println!("cargo:rustc-link-lib=c");
+    // The entry is `#![no_std]`, so nothing else names libc or the unwinder:
+    // the C code above (stdio, malloc via heap_3, the POSIX port's
+    // pthreads/signals) needs libc, glibc's crt0 is what calls the entry's
+    // C-ABI `main`, and the sysroot `liballoc`'s landing pads need `gcc_s`.
+    // GitHub #6830 -- without the unwinder, GNU ld refused a Cyclone image
+    // (whose `libstdc++.so` needs `libgcc_s.so`) as "DSO missing".
+    nros_board_common::hosted_runtime::link_no_std_host_runtime();
 }

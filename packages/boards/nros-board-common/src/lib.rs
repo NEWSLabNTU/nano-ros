@@ -85,6 +85,9 @@ pub use nros_sizing_descriptor::service_heap;
 /// Shared `build.rs` helpers for the FreeRTOS + lwIP family.
 #[cfg(feature = "build-helpers")]
 pub mod freertos_build;
+/// The libc and unwinder a `no_std` image on a Linux host links.
+#[cfg(feature = "build-helpers")]
+pub mod hosted_runtime;
 /// The manifest parser, re-exported from `nros-platform-config`.
 ///
 /// It MOVED to a leaf crate so a driver build script can read
