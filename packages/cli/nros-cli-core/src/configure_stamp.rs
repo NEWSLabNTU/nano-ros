@@ -1150,6 +1150,17 @@ fn census_in_scope(project: &Path, image: &str, census: &Path) -> bool {
     }
 }
 
+/// The tail of the stale reason for a census whose entities differ from the
+/// ones the recorded configure read.
+const CENSUS_MOVED: &str = "counts other entities than this configure read";
+
+/// Is `why` the stale reason [`is_current`] gives for a census that moved?
+/// A configure that took that census itself (`--census`) re-reads it without
+/// calling it stale.
+pub(crate) fn is_census_moved(why: &str) -> bool {
+    why.starts_with("entity census `") && why.ends_with(CENSUS_MOVED)
+}
+
 /// phase-530 W6 — every recorded census's entities digest, keyed by its
 /// path under the project. A census that cannot be read digests as
 /// `unreadable`, which no real digest equals.
@@ -1655,7 +1666,7 @@ pub(crate) fn currency(
             .or_else(|| recorded.keys().find(|k| !now.contains_key(*k)).cloned())
             .unwrap_or_default();
         return Ok(Currency::Stale(format!(
-            "entity census `{moved}` counts other entities than this configure read"
+            "entity census `{moved}` {CENSUS_MOVED}"
         )));
     }
     // Ruling R19 — LAST, as the only check that consults the toolchain: a
@@ -3201,7 +3212,12 @@ mod tests {
         );
         std::fs::write(p.join("src/comp/node.cpp"), "// SUB: /a\n// SUB: /b\n").unwrap();
         match is_current_with(&p, "img", &real_env(), None).unwrap() {
-            Currency::Stale(why) => assert!(why.contains("entity census"), "{why}"),
+            // A census whose own inputs moved is stale, which a configure
+            // reports even when it took a census of its own.
+            Currency::Stale(why) => {
+                assert!(why.contains("entity census"), "{why}");
+                assert!(!is_census_moved(&why), "{why}");
+            }
             Currency::Current => panic!("a moved census input must stale the stamp"),
         }
     }
@@ -3230,7 +3246,7 @@ mod tests {
         doc["census"]["nodes"] = serde_json::json!([{ "id": "n", "publishers": [{ "id": "/a" }] }]);
         std::fs::write(&path, doc.to_string()).unwrap();
         match is_current_with(&p, "img", &real_env(), None).unwrap() {
-            Currency::Stale(why) => assert!(why.contains("entity census"), "{why}"),
+            Currency::Stale(why) => assert!(is_census_moved(&why), "{why}"),
             Currency::Current => panic!("a census counting a new publisher left the stamp current"),
         }
     }

@@ -131,6 +131,14 @@ pub fn configure(args: Args) -> Result<Outcome> {
         crate::fix::preflight(&project)?;
     }
     if args.migrate {
+        // A configure that will refuse for a missing ROS environment says so
+        // before migrating, so no "nothing to migrate" line reads as success
+        // ahead of the refusal.
+        refuse_missing_ament(
+            &project,
+            &args.sync.sources.base_paths,
+            std::env::var_os(configure_stamp::AMENT_VAR).is_some(),
+        )?;
         migrate(&project)?;
     }
     if let Some(want) = &args.census {
@@ -151,7 +159,14 @@ pub fn configure(args: Args) -> Result<Outcome> {
         return Ok(Outcome::default());
     }
     let named: Vec<String> = args.sync.image.iter().cloned().collect();
-    configure_project(&project, args.sync, &named, args.force, "configure")
+    configure_project(
+        &project,
+        args.sync,
+        &named,
+        args.force,
+        args.census.is_some(),
+        "configure",
+    )
 }
 
 /// `nros dev bindings` (issue 2318): C1 alone — message bindings, the cargo
@@ -242,7 +257,7 @@ pub fn ensure_current(
         }
         return Ok(!pending.is_empty());
     }
-    configure_project(&project, sync, images, false, verb).map(|_| false)
+    configure_project(&project, sync, images, false, false, verb).map(|_| false)
 }
 
 /// Ruling R43 — the `(stamp key, reason)` of every image a configure of
@@ -280,6 +295,27 @@ pub(crate) fn default_sync_args() -> ws::SyncArgs {
 struct SyncOnly {
     #[command(flatten)]
     sync: ws::SyncArgs,
+}
+
+/// The missing-ROS refusal the configure would reach after `--migrate`,
+/// asked first. It writes nothing and sets no environment: the configure
+/// itself restores a recorded prefix later, by the same rule.
+fn refuse_missing_ament(project: &Path, base_paths: &[PathBuf], ament_set: bool) -> Result<()> {
+    let keys: Vec<String> = match targets(project, &[]) {
+        Ok(t) if !t.is_empty() => t.into_iter().map(|t| t.key).collect(),
+        _ => vec![configure_stamp::PROJECT_KEY.to_string()],
+    };
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    recorded_env_to_restore_with(
+        project,
+        base_paths,
+        interface_search_path_for(project, base_paths).as_deref(),
+        &keys,
+        ament_set,
+        true,
+        "configure --migrate",
+    )
+    .map(drop)
 }
 
 /// Issue 2394 -- `--migrate`: move every `system.toml` that sits beside a
@@ -434,11 +470,20 @@ fn write_knob_catalog(
     Ok(())
 }
 
+/// The note a configure prints for an image it re-runs because the stamp is
+/// stale, if any. A census this configure just took (`--census`) differs from
+/// the one the recorded stamp read by construction: it is re-read, and not
+/// reported as stale.
+fn stale_note(took_census: bool, why: &str) -> Option<&str> {
+    (!(took_census && configure_stamp::is_census_moved(why))).then_some(why)
+}
+
 fn configure_project(
     project: &Path,
     mut sync: ws::SyncArgs,
     named: &[String],
     force: bool,
+    took_census: bool,
     verb: &str,
 ) -> Result<Outcome> {
     // Ruling R45: the interface search path is an ARGUMENT, derived once
@@ -478,7 +523,9 @@ fn configure_project(
         for (key, named) in &keys {
             if let Currency::Stale(why) = configure_stamp::is_current(project, key, *named, &flags)?
             {
-                eprintln!("configure: {key}: {why}");
+                if let Some(note) = stale_note(took_census, &why) {
+                    eprintln!("configure: {key}: {note}");
+                }
                 all_current = false;
                 break;
             }
@@ -1345,6 +1392,43 @@ mod tests {
                 .unwrap(),
             Currency::Current
         );
+    }
+
+    /// A configure that took its own census says nothing about that census
+    /// differing from the recorded one; every other stale reason, and the
+    /// same reason without `--census`, is still printed.
+    #[test]
+    fn a_census_this_configure_took_is_not_reported_stale() {
+        let moved = "entity census `build/nros/models/b/m.census.json` counts other \
+                     entities than this configure read";
+        assert!(configure_stamp::is_census_moved(moved));
+        assert_eq!(stale_note(true, moved), None);
+        assert_eq!(stale_note(false, moved), Some(moved));
+        let inputs = "inputs changed: system.toml";
+        assert_eq!(stale_note(true, inputs), Some(inputs));
+    }
+
+    /// `--migrate` with no ROS sourced, on a project with messages to
+    /// generate, refuses before it migrates anything: the refusal names the
+    /// setup step and the command to rerun, and no "nothing to migrate" line
+    /// can come first. A sourced shell passes the check.
+    #[test]
+    fn migrate_refuses_missing_ros_before_migrating() {
+        let p = crate::test_support::scratch_dir("configure-migrate-no-ament");
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(p.join("msg")).unwrap();
+        std::fs::write(p.join("msg/Foo.msg"), "int32 a\n").unwrap();
+        std::fs::write(
+            p.join("package.xml"),
+            "<package format=\"3\"><name>my_msgs</name><version>0.1.0</version></package>",
+        )
+        .unwrap();
+
+        let err = format!("{:?}", refuse_missing_ament(&p, &[], false).unwrap_err());
+        assert!(err.contains(configure_stamp::AMENT_VAR), "{err}");
+        assert!(err.contains("nros configure --migrate"), "{err}");
+        assert!(!err.contains("nothing to migrate"), "{err}");
+        refuse_missing_ament(&p, &[], true).unwrap();
     }
 
     /// RFC-0120 D2 (Ruling R32): a stale stamp, run with no sourced ROS
