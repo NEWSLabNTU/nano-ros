@@ -174,6 +174,15 @@ pub struct WcetProfile {
     pub boundaries: BTreeMap<String, BoundaryWcet>,
 }
 
+// RFC-0078 amendment 2026-10-07; populated by the phase-463 W7 profiler.
+/// The host profile convention: `host-<arch>-<profile>`
+/// (`host-x86_64-release`), `clock_hz = 0` (a host clock is not a fact of any
+/// image, so nothing converts), populated by the host profiler and selectable
+/// by the native image alone.
+pub fn is_host_wcet_profile(name: &str) -> bool {
+    name.starts_with("host-")
+}
+
 /// Why a declaration was rejected. Each variant is a claim that cannot be true
 /// of a measured number, so accepting it would launder a guess into evidence.
 #[derive(Clone, Debug, PartialEq)]

@@ -47,6 +47,11 @@ pub struct ImageFacts {
     /// waits mid-run ([`crate::wcet::WcetProfile::boundaries`]). `None` leaves
     /// every callback's cost unstated, which the analysis reports as a gap.
     pub wcet: Option<crate::wcet::WcetProfile>,
+    // GitHub #6763.
+    /// The name the image selects its WCET profile by (`[wcet.select]`); a
+    /// host profile (`host-*`) states its clock rate as unknown. Stated with
+    /// [`Self::wcet`] and only with it.
+    pub wcet_profile: Option<String>,
     // RFC-0150 S8.R5r's clock-offset term; #6308.
     /// The image's networks with what each states about its clock
     /// (`[network.<n>.clock]` in the board network file), and the images
@@ -138,6 +143,9 @@ impl ImageFactsFile {
                     "rmw_tasks = {}\n",
                     crate::rta::BackendTaskFact::render_rows(tasks)
                 ));
+            }
+            if let Some(name) = &f.wcet_profile {
+                out.push_str(&format!("wcet_profile = {name:?}\n"));
             }
             if let Some(p) = &f.timing {
                 let table = match image {
@@ -237,9 +245,28 @@ impl ImageFactsFile {
                     )
                 })?),
             };
-            let wcet = match t.get("wcet") {
+            let wcet_profile = match t.get("wcet_profile") {
                 None => None,
-                Some(v) => {
+                Some(v) => Some(v.as_str().map(str::to_string).ok_or_else(|| {
+                    format!("{}: `{at}.wcet_profile` is not a string", origin.display())
+                })?),
+            };
+            let wcet = match (t.get("wcet"), &wcet_profile) {
+                (None, None) => None,
+                (None, Some(_)) => {
+                    return Err(format!(
+                        "{}: `{at}.wcet_profile` names a WCET profile, but `{at}.wcet` states none",
+                        origin.display()
+                    ));
+                }
+                (Some(_), None) => {
+                    return Err(format!(
+                        "{}: `{at}.wcet` states a WCET profile, but `{at}.wcet_profile` does not \
+                         name what selected it",
+                        origin.display()
+                    ));
+                }
+                (Some(v), Some(name)) => {
                     let p: crate::wcet::WcetProfile = v.clone().try_into().map_err(|e| {
                         format!(
                             "{}: `{at}.wcet` is not a WCET profile: {e}",
@@ -258,13 +285,14 @@ impl ImageFactsFile {
                         ));
                     }
                     // Re-validated as `system.toml`'s selection is: a file is
-                    // no less able to state a bad margin. A zero clock rate
-                    // only withholds `exec_ms`, and a host profile states one
-                    // by convention.
+                    // no less able to state a bad margin. A host profile
+                    // states a zero clock rate by convention, which only
+                    // withholds `exec_ms`; any other profile may not.
+                    let host = crate::wcet::is_host_wcet_profile(name);
                     let errors: Vec<_> = p
                         .validate()
                         .into_iter()
-                        .filter(|e| *e != crate::wcet::WcetError::ClockRateZero)
+                        .filter(|e| !(host && *e == crate::wcet::WcetError::ClockRateZero))
                         .collect();
                     if let Some(e) = errors.first() {
                         return Err(format!("{}: `{at}.wcet`: {e}", origin.display()));
@@ -353,6 +381,7 @@ impl ImageFactsFile {
                 arrival_waits_a_pass,
                 timing,
                 wcet,
+                wcet_profile,
                 clocks,
                 startup,
                 rmw_locks,
@@ -484,6 +513,7 @@ mod tests {
             arrival_waits_a_pass: v,
             timing: None,
             wcet: None,
+            wcet_profile: None,
             clocks: crate::clock_offset::ClockFacts::default(),
             startup: Default::default(),
             rmw_locks: None,
@@ -579,6 +609,7 @@ mod tests {
                     )
                     .unwrap(),
                 ),
+                wcet_profile: Some("stm32 \"f4\"".into()),
                 // A network with a bound, one whose clock nobody states, and
                 // an odd name; an image alongside.
                 clocks: crate::clock_offset::ClockFacts {
@@ -676,14 +707,16 @@ mod tests {
                     toml::from_str("board = \"b\"\nsource = \"stated\"\ninterrupts = []\n")
                         .unwrap(),
                 ),
-                // A profile that measured no boundary.
+                // A host profile that measured no boundary, its clock rate
+                // unknown by convention.
                 wcet: Some(
                     toml::from_str(
-                        "cpu = \"host\"\nprofile = \"host-x86_64-dev\"\n\
+                        "cpu = \"host\"\nprofile = \"dev\"\nclock_hz = 0\n\
                          measured_at_commit = \"c\"\ncounter_valid = true\nsource = \"s\"\n",
                     )
                     .unwrap(),
                 ),
+                wcet_profile: Some("host-x86_64-dev".into()),
                 // On no network and alone: stated, and not the same as
                 // unknown.
                 clocks: crate::clock_offset::ClockFacts {
@@ -735,7 +768,8 @@ mod tests {
         );
         std::fs::write(
             dir.join(IMAGE_FACTS_FILE),
-            "[system.wcet]\ncpu = \"c\"\nprofile = \"p\"\nmeasured_at_commit = \"c\"\n\
+            "[system]\nwcet_profile = \"t\"\n\
+             [system.wcet]\ncpu = \"c\"\nprofile = \"p\"\nmeasured_at_commit = \"c\"\n\
              counter_valid = true\nsource = \"s\"\n\
              [system.wcet.boundaries.\"/n/p\"]\nmin_observed_cycles = 1\n\
              max_observed_cycles = 2\niterations = 3\nblocking_us = 4\n",
@@ -752,7 +786,8 @@ mod tests {
             std::fs::write(
                 dir.join(IMAGE_FACTS_FILE),
                 format!(
-                    "[system.wcet]\ncpu = \"c\"\nprofile = \"p\"\nmeasured_at_commit = \"c\"\n\
+                    "[system]\nwcet_profile = \"t\"\n\
+                     [system.wcet]\ncpu = \"c\"\nprofile = \"p\"\nmeasured_at_commit = \"c\"\n\
                      counter_valid = true\nsource = \"s\"\nmargin_percent = {m}\n"
                 ),
             )
@@ -760,6 +795,40 @@ mod tests {
             let err = read_in(&dir, None).unwrap_err();
             assert!(err.contains("margin_percent"), "{m}: {err}");
         }
+        // A zero clock rate is the host convention, and only a host
+        // profile's: the name it was selected by decides.
+        let zero_clock = |name: Option<&str>, wcet: bool| {
+            let mut text = String::from("[system]\n");
+            if let Some(n) = name {
+                text.push_str(&format!("wcet_profile = {n:?}\n"));
+            }
+            if wcet {
+                text.push_str(
+                    "[system.wcet]\ncpu = \"c\"\nprofile = \"release\"\nclock_hz = 0\n\
+                     measured_at_commit = \"c\"\ncounter_valid = true\nsource = \"s\"\n",
+                );
+            }
+            std::fs::write(dir.join(IMAGE_FACTS_FILE), text).unwrap();
+            read_in(&dir, None)
+        };
+        let (read, _) = zero_clock(Some("host-x"), true).unwrap();
+        assert_eq!(read.wcet_profile.as_deref(), Some("host-x"));
+        assert_eq!(read.wcet.and_then(|p| p.clock_hz), Some(0));
+        let err = zero_clock(Some("stm32"), true).unwrap_err();
+        assert!(
+            err.contains("`system.wcet`") && err.contains("clock_hz"),
+            "a target profile's zero clock rate is refused: {err}"
+        );
+        let err = zero_clock(None, true).unwrap_err();
+        assert!(
+            err.contains("`system.wcet_profile`"),
+            "a profile without the name it was selected by is refused: {err}"
+        );
+        let err = zero_clock(Some("host-x"), false).unwrap_err();
+        assert!(
+            err.contains("`system.wcet_profile`") && err.contains("`system.wcet`"),
+            "a name without a profile is refused: {err}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

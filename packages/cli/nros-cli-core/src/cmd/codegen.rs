@@ -1150,13 +1150,13 @@ fn write_link_libs_sidecar(
 }
 
 /// The WCET profile the entry's image selects in its `system.toml`, held to
-/// its board's platform (the host family runs on `posix`); `None` with no
-/// `system.toml` or no image.
+/// its board's platform (the host family runs on `posix`), with the name it
+/// selects it by; `None` with no `system.toml` or no image.
 fn entry_wcet_profile<'a>(
     system: Option<&'a crate::orchestration::cargo_metadata_schema::SystemToml>,
     image: Option<&str>,
     family: nros_entry_lower::BoardFamily,
-) -> Result<Option<&'a crate::orchestration::cargo_metadata_schema::WcetProfile>> {
+) -> Result<Option<crate::orchestration::image_facts::SelectedWcet<'a>>> {
     match system {
         Some(sys) => crate::orchestration::image_facts::wcet_profile(
             sys,
@@ -1185,9 +1185,10 @@ mod tests {
              [wcet.select]\napp = \"host-x86_64-release\"\n",
         )
         .unwrap();
-        let got = entry_wcet_profile(Some(&sys), Some("app"), BoardFamily::Linux)
+        let (name, got) = entry_wcet_profile(Some(&sys), Some("app"), BoardFamily::Linux)
             .expect("the host image may select a host profile")
             .expect("selected");
+        assert_eq!(name, "host-x86_64-release");
         assert_eq!(got.cpu, "x86_64");
         let err = entry_wcet_profile(Some(&sys), Some("app"), BoardFamily::Zephyr)
             .expect_err("a host profile on a Zephyr entry is refused")

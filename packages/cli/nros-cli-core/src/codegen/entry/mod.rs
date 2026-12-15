@@ -756,7 +756,7 @@ fn derive_entry_sched_tasks(
     priority_plan: Option<&nros_orchestration_ir::priority_plan::PriorityPlan>,
     rt: &RtRequest,
     timing: Option<&crate::orchestration::cargo_metadata_schema::TimingProfile>,
-    wcet: Option<&crate::orchestration::cargo_metadata_schema::WcetProfile>,
+    wcet: Option<crate::orchestration::image_facts::SelectedWcet<'_>>,
     clocks: &nros_orchestration_ir::clock_offset::ClockFacts,
     lifecycle_activation_us: Option<u64>,
 ) -> Result<Option<EntryDerivation>> {
@@ -1125,7 +1125,7 @@ pub fn resolve_plan_sched_recorded(
     priority_plan: Option<&nros_orchestration_ir::priority_plan::PriorityPlan>,
     rt: &RtRequest,
     timing: Option<&crate::orchestration::cargo_metadata_schema::TimingProfile>,
-    wcet: Option<&crate::orchestration::cargo_metadata_schema::WcetProfile>,
+    wcet: Option<crate::orchestration::image_facts::SelectedWcet<'_>>,
     clocks: &nros_orchestration_ir::clock_offset::ClockFacts,
     lifecycle_activation_us: Option<u64>,
 ) -> Result<Option<EntryDerivation>> {

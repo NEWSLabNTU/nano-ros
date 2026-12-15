@@ -2998,7 +2998,7 @@ suspension = "none"
             None,
             &rt,
             None,
-            Some(&profile),
+            Some(("x86_64-m", &profile)),
             &Default::default(),
             None,
         )
