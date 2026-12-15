@@ -26,13 +26,15 @@
 # rounded up) and 1,024 on a 32-bit one. Not on native_sim
 # (CONFIG_ARCH_POSIX): a Zephyr thread there runs on a host pthread's stack.
 
-# The least CONFIG_NET_SOCKETS_SERVICE_STACK_SIZE the image's Kconfig values
-# need, in bytes, or "" when the image has no socket service thread (or runs
-# on native_sim). Reads the CONFIG_* variables Zephyr set from .config.
-function(nros_socket_service_stack_floor out)
+# The bytes Zephyr's `zsock_poll` puts on its CALLER's stack, the poll array
+# alone, or "" when the image has no poll maximum (or runs on native_sim, where
+# a Zephyr thread runs on a host pthread's stack). Every thread that polls a
+# socket pays it, whatever it polls: the socket service thread, and the SNTP
+# re-sync thread, whose `sntp_simple` polls its one socket through the same
+# array (issue 6729). Reads the CONFIG_* variables Zephyr set from .config.
+function(nros_zsock_poll_array_bytes out)
     set(${out} "" PARENT_SCOPE)
-    if(NOT CONFIG_NET_SOCKETS_SERVICE OR CONFIG_ARCH_POSIX
-       OR NOT DEFINED CONFIG_NET_SOCKETS_SERVICE_STACK_SIZE)
+    if(CONFIG_ARCH_POSIX)
         return()
     endif()
     # The array is sized by ZVFS_POLL_MAX on 4.x (`zvfs_poll.c`) and by
@@ -48,12 +50,40 @@ function(nros_socket_service_stack_floor out)
     endif()
     if(CONFIG_64BIT)
         set(_entry 40)
-        set(_margin 3072)
     else()
         set(_entry 20)
+    endif()
+    math(EXPR _bytes "${_max} * ${_entry}")
+    set(${out} "${_bytes}" PARENT_SCOPE)
+endfunction()
+
+# The poll knob as the image spells it, for a refusal to name.
+function(_nros_zsock_poll_knob out)
+    if(DEFINED CONFIG_ZVFS_POLL_MAX)
+        set(${out} "CONFIG_ZVFS_POLL_MAX=${CONFIG_ZVFS_POLL_MAX}" PARENT_SCOPE)
+    else()
+        set(${out} "CONFIG_NET_SOCKETS_POLL_MAX=${CONFIG_NET_SOCKETS_POLL_MAX}" PARENT_SCOPE)
+    endif()
+endfunction()
+
+# The least CONFIG_NET_SOCKETS_SERVICE_STACK_SIZE the image's Kconfig values
+# need, in bytes, or "" when the image has no socket service thread (or runs
+# on native_sim).
+function(nros_socket_service_stack_floor out)
+    set(${out} "" PARENT_SCOPE)
+    if(NOT CONFIG_NET_SOCKETS_SERVICE OR NOT DEFINED CONFIG_NET_SOCKETS_SERVICE_STACK_SIZE)
+        return()
+    endif()
+    nros_zsock_poll_array_bytes(_array)
+    if(_array STREQUAL "")
+        return()
+    endif()
+    if(CONFIG_64BIT)
+        set(_margin 3072)
+    else()
         set(_margin 1024)
     endif()
-    math(EXPR _floor "${_max} * ${_entry} + ${_margin}")
+    math(EXPR _floor "${_array} + ${_margin}")
     set(${out} "${_floor}" PARENT_SCOPE)
 endfunction()
 
@@ -64,11 +94,7 @@ function(nros_check_socket_service_stack)
         return()
     endif()
     if(CONFIG_NET_SOCKETS_SERVICE_STACK_SIZE LESS _floor)
-        if(DEFINED CONFIG_ZVFS_POLL_MAX)
-            set(_knob "CONFIG_ZVFS_POLL_MAX=${CONFIG_ZVFS_POLL_MAX}")
-        else()
-            set(_knob "CONFIG_NET_SOCKETS_POLL_MAX=${CONFIG_NET_SOCKETS_POLL_MAX}")
-        endif()
+        _nros_zsock_poll_knob(_knob)
         # Issue 2785.
         message(FATAL_ERROR
             "nros: CONFIG_NET_SOCKETS_SERVICE_STACK_SIZE="
@@ -79,5 +105,64 @@ function(nros_check_socket_service_stack)
             "stack, so the overflow writes over .bss with no message. Set "
             "CONFIG_NET_SOCKETS_SERVICE_STACK_SIZE=${_floor} or more in the image's "
             "conf, or lower the poll maximum.")
+    endif()
+endfunction()
+
+# Issue 6729 -- the SNTP re-sync thread (zephyr/nros_platform_zephyr_shims.c,
+# sized by `clock.sntp_resync_stack_bytes`) runs `sntp_simple`, which polls
+# its socket through `zsock_poll`: the same poll array, on THIS thread's stack.
+# The knob's default was a measured peak at the poll maximum that image had
+# then, so an image that raised the poll maximum outgrew it with no message:
+# the safety island's FVP image raised NET_SOCKETS_POLL_MAX to 256 for
+# Cyclone, its re-sync thread then needed 13,776 B (thread analyzer at a
+# 16 KiB stack, steady over 37 answers), and at the 8 KiB default Zephyr
+# killed the thread on its second answer, so re-sync stopped.
+#
+# So the stack must hold the array plus the rest of the thread's path:
+#   64-bit: 13,776 - 256 x 40 = 3,536 B measured on that image (immediate
+#           logging and floating-point cbprintf on; qemu_cortex_a53 with
+#           neither: 2,196 - 3 x 40 = 2,076 B), plus 10 %, rounded up: 4,096;
+#   32-bit: 1,160 - 3 x 20 = 1,100 B on mps2-an385 (DNS lookup included),
+#           plus 10 %, rounded up: 1,280.
+# The default, 8,192 B, holds a poll maximum up to 102 on a 64-bit target
+# and 345 on a 32-bit one; past that the build names the size it needs.
+function(nros_sntp_resync_stack_floor out)
+    set(${out} "" PARENT_SCOPE)
+    if(NOT CONFIG_SNTP OR NOT DEFINED CONFIG_NROS_CLOCK_SNTP_RESYNC_STACK_BYTES
+       OR NOT DEFINED CONFIG_NROS_CLOCK_SNTP_RESYNC_INTERVAL_MS
+       OR NOT CONFIG_NROS_CLOCK_SNTP_RESYNC_INTERVAL_MS GREATER 0)
+        return()
+    endif()
+    nros_zsock_poll_array_bytes(_array)
+    if(_array STREQUAL "")
+        return()
+    endif()
+    if(CONFIG_64BIT)
+        set(_margin 4096)
+    else()
+        set(_margin 1280)
+    endif()
+    math(EXPR _floor "${_array} + ${_margin}")
+    set(${out} "${_floor}" PARENT_SCOPE)
+endfunction()
+
+# Refuse the configure when the SNTP re-sync stack is below its floor.
+function(nros_check_sntp_resync_stack)
+    nros_sntp_resync_stack_floor(_floor)
+    if(_floor STREQUAL "")
+        return()
+    endif()
+    if(CONFIG_NROS_CLOCK_SNTP_RESYNC_STACK_BYTES LESS _floor)
+        _nros_zsock_poll_knob(_knob)
+        # Issue 6729.
+        message(FATAL_ERROR
+            "nros: clock.sntp_resync_stack_bytes="
+            "${CONFIG_NROS_CLOCK_SNTP_RESYNC_STACK_BYTES} cannot hold the SNTP re-sync "
+            "thread's poll: Zephyr's SNTP query polls its socket with one k_poll_event "
+            "per poll entry on that thread's stack (${_knob}). It needs at least "
+            "${_floor} bytes. An overflow kills the thread, and the wall clock then "
+            "stops following the server with no further message. Set "
+            "[image.<id>.knobs.clock] sntp_resync_stack_bytes = ${_floor} or more, or "
+            "lower the poll maximum.")
     endif()
 endfunction()
