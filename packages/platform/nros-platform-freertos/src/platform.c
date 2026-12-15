@@ -333,8 +333,38 @@ void __malloc_unlock(struct _reent *reent) {
     (void) xTaskResumeAll();
 }
 #elif defined(__ti__)
-/* KNOWN GAP: TI Arm Clang's C library is not newlib and takes its lock
- * another way. Nothing here installs one. GitHub #6748. */
+/* GitHub #6748 -- TI Arm Clang's C library (`__ti__`, predefined by
+ * tiarmclang). Its prebuilt RTS is built without
+ * `__TI_RECURSIVE_RESOURCE_MUTEXES`, so `malloc`, `free` and their friends
+ * (lib/src/memory.c, measured with `tiarmnm` on the armv7r libc.a: `U _lock`,
+ * `U _unlock`), and stdio too, take ONE system-wide lock through the function
+ * pointers `_lock` / `_unlock` (<_lock.h>), which start as `_nop`. An
+ * application registers its own with `_register_lock` / `_register_unlock`.
+ *
+ * The same pair as newlib's: suspend the scheduler. It nests (stdio holds
+ * the lock and may allocate), allocates nothing and is safe before the
+ * scheduler starts. Registered from a constructor, which TI's boot
+ * (`_c_int00` -> `__TI_auto_init`) runs before `main`, so before any task;
+ * priority 101 puts it ahead of every default-priority C++ static constructor
+ * that might allocate. A lock someone registered first (a vendor DPL) is
+ * left in place: replacing it would undo theirs in silence. */
+#include <_lock.h>
+
+static void nros_freertos_ti_heap_lock(void) {
+    vTaskSuspendAll();
+}
+
+static void nros_freertos_ti_heap_unlock(void) {
+    (void) xTaskResumeAll();
+}
+
+__attribute__((constructor(101))) static void nros_freertos_ti_register_heap_lock(void) {
+    if (SYSTEM_WIDE_LOCK_REGISTERED || SYSTEM_WIDE_UNLOCK_REGISTERED) {
+        return;
+    }
+    _register_lock(nros_freertos_ti_heap_lock);
+    _register_unlock(nros_freertos_ti_heap_unlock);
+}
 #else
 #error "nros-platform-freertos: this C library's malloc has no known lock. Two tasks inside malloc/free corrupt its heap. Lock it and define NROS_FREERTOS_LIBC_HEAP_LOCKED=1, or add its arm here."
 #endif

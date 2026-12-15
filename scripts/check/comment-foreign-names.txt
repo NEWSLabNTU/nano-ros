@@ -582,3 +582,7 @@ sun_path
 # TI Processor SDK RTOS (J784S4 board bring-up)
 Board_init
 OS_init
+
+# TI Arm Clang runtime (its C library's lock and boot)
+_c_int00
+_nop

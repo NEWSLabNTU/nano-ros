@@ -130,6 +130,18 @@ pub fn arch_cflags_env(
     target: Option<&str>,
     who: &str,
 ) -> Result<BTreeMap<String, String>, String> {
+    arch_cflags_env_with(nano_ros_root, platform, target, who, &BTreeMap::new())
+}
+
+/// [`arch_cflags_env`], with the board's own `[env]` rows (`board`) for the
+/// arch keys merged between the profile and the caller's value.
+fn arch_cflags_env_with(
+    nano_ros_root: &Path,
+    platform: &str,
+    target: Option<&str>,
+    who: &str,
+    board: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, String> {
     let Some(target) = target else {
         return Ok(BTreeMap::new());
     };
@@ -141,7 +153,8 @@ pub fn arch_cflags_env(
     if roots.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let env = |k: &str| std::env::var(k).ok();
+    let shell = |k: &str| std::env::var(k).ok();
+    let env = |k: &str| board_then_caller(k, target, board, &shell);
     let rows = nros_board_common::arch_flags::arch_cflags_rows(&roots, platform, target, &env)?;
     let mut out = BTreeMap::new();
     for r in rows {
@@ -158,12 +171,22 @@ pub fn arch_cflags_env(
 }
 
 /// [`arch_cflags_env`] for a board descriptor: its platform and triple.
+///
+/// The descriptor's own `cargo_config` `[env]` row for an arch C-flag key
+/// (`CFLAGS_<triple>`) is merged too, after the profile and before the
+/// caller's value. The arch rows are written `force`d, so a descriptor row
+/// left out of the merge was REPLACED, not added to: the TI Arm Clang board's
+/// `--target=arm-ti-none-eabihf` (tiarmclang refuses cc-rs's own
+/// `--target=armv7r-none-eabihf` for vendor `ti`) never reached cc-rs, and no
+/// TI image built.
+// GitHub #6748.
 pub fn arch_cflags_env_for(
     nano_ros_root: &Path,
     descriptor: &crate::orchestration::board_descriptor::BoardDescriptor,
     who: &str,
 ) -> Result<BTreeMap<String, String>, String> {
-    arch_cflags_env(
+    let board_rows = descriptor_env_rows(descriptor.cargo_config.as_deref());
+    arch_cflags_env_with(
         nano_ros_root,
         descriptor
             .platform
@@ -171,7 +194,61 @@ pub fn arch_cflags_env_for(
             .trim_start_matches("platform-"),
         descriptor.target.as_deref(),
         who,
+        &board_rows,
     )
+}
+
+/// The value the arch merge appends after the profile for variable `k`: for
+/// an arch key the board states (`CFLAGS_<triple>`), the board's row and then
+/// the caller's (the first of cc-rs's own lookup chain the caller sets), so a
+/// caller's flag still comes last and wins; for any other variable, the
+/// caller's alone.
+fn board_then_caller(
+    k: &str,
+    target: &str,
+    board: &BTreeMap<String, String>,
+    shell: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let nonempty = |v: Option<String>| v.filter(|x| !x.trim().is_empty());
+    let Some(b) = nonempty(board.get(k).cloned()) else {
+        return shell(k);
+    };
+    let kind = k.split('_').next().unwrap_or(k);
+    let caller = [
+        k.to_string(),
+        format!("{kind}_{target}"),
+        format!("TARGET_{kind}"),
+        kind.to_string(),
+    ]
+    .iter()
+    .find_map(|v| nonempty(shell(v)));
+    Some(match caller {
+        Some(c) => format!("{} {}", b.trim(), c.trim()),
+        None => b.trim().to_string(),
+    })
+}
+
+/// A descriptor `cargo_config`'s `[env]` rows, as plain values: a string
+/// row, or a table row's `value`.
+fn descriptor_env_rows(cargo_config: Option<&str>) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Some(doc) = cargo_config.and_then(|c| c.parse::<toml::Table>().ok()) else {
+        return out;
+    };
+    let Some(env) = doc.get("env").and_then(toml::Value::as_table) else {
+        return out;
+    };
+    for (k, v) in env {
+        let value = match v {
+            toml::Value::String(s) => Some(s.clone()),
+            toml::Value::Table(t) => t.get("value").and_then(|x| x.as_str()).map(str::to_string),
+            _ => None,
+        };
+        if let Some(value) = value {
+            out.insert(k.clone(), value);
+        }
+    }
+    out
 }
 
 /// The directory cargo resolves this file's relative paths against.
@@ -774,6 +851,42 @@ fn resolve_value(
 
 #[cfg(test)]
 mod tests {
+    // GitHub #6748: a board's own arch C-flag row joins the forced row.
+    #[test]
+    fn a_boards_own_cflags_row_is_merged_between_profile_and_caller() {
+        let board = descriptor_env_rows(Some(
+            "[env]\nCFLAGS_armv7r_none_eabihf = \"--target=arm-ti-none-eabihf\"\n\
+             CXXFLAGS_armv7r_none_eabihf = { value = \"-fx\", force = true }\nOTHER = 1\n",
+        ));
+        assert_eq!(
+            board.get("CXXFLAGS_armv7r_none_eabihf").map(String::as_str),
+            Some("-fx")
+        );
+        assert!(
+            !board.contains_key("OTHER"),
+            "a non-string row is not a flag row"
+        );
+        let none = |_: &str| None;
+        let k = "CFLAGS_armv7r_none_eabihf";
+        assert_eq!(
+            board_then_caller(k, "armv7r-none-eabihf", &board, &none).as_deref(),
+            Some("--target=arm-ti-none-eabihf")
+        );
+        // The caller's value, found through cc-rs's chain, comes after.
+        let caller = |v: &str| (v == "TARGET_CFLAGS").then(|| "-O1".to_string());
+        assert_eq!(
+            board_then_caller(k, "armv7r-none-eabihf", &board, &caller).as_deref(),
+            Some("--target=arm-ti-none-eabihf -O1")
+        );
+        // A key the board does not state is the caller's alone.
+        let shell = |v: &str| (v == "CFLAGS_x").then(|| "-y".to_string());
+        assert_eq!(
+            board_then_caller("CFLAGS_x", "x", &board, &shell).as_deref(),
+            Some("-y")
+        );
+        assert_eq!(board_then_caller("CFLAGS_z", "z", &board, &none), None);
+    }
+
     use super::*;
 
     const ESP32: &str = r#"
