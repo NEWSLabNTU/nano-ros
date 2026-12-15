@@ -48,6 +48,7 @@ mod compat_tests;
 
 pub use cdr::{
     CdrReader, CdrWriter, DHeaderMark, DHeaderScope, EncodingVersion, LeDecode, LeSliceView,
+    first_member_offset,
 };
 pub use error::{DeserError, SerError};
 pub use schema::{Field, FieldType, Message, NestedType};

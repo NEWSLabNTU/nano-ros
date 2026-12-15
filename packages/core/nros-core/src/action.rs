@@ -591,6 +591,56 @@ pub type GoalStatus = GoalStatusCode;
 )]
 pub type CancelReturnCode = CancelResponseCode;
 
+// GitHub #6840.
+/// A `GetResult_Response` written as ROS encodes it: ONE stream,
+/// `{int8 status; Result result}`, the result's first member aligned only by
+/// its own type right after the status. The generated `<A>_GetResult_Response`
+/// serializes exactly this; this needs only the result type, so a caller that
+/// knows `R` and not the action (the component runtime) writes the same bytes.
+///
+/// `writer` is a writer the caller opened with its encapsulation header (its
+/// version decides XCDR1 or XCDR2). The DHEADER is written under XCDR2, as
+/// the generated type does.
+pub fn encode_get_result_response<R: Serialize>(
+    writer: &mut CdrWriter,
+    status: i8,
+    result: &R,
+) -> Result<(), SerError> {
+    let mark = writer.begin_dheader()?;
+    writer.write_i8(status)?;
+    result.serialize(writer)?;
+    writer.end_dheader(mark)
+}
+
+/// Decode a `GetResult_Response` written by [`encode_get_result_response`] or
+/// by any ROS 2 typesupport: `reader` opened over the whole reply, header
+/// included.
+pub fn decode_get_result_response<R: Deserialize>(
+    reader: &mut CdrReader,
+) -> Result<(i8, R), DeserError> {
+    let scope = reader.begin_dheader()?;
+    let status = reader.read_i8()?;
+    let result = R::deserialize(reader)?;
+    reader.end_dheader(scope)?;
+    Ok((status, result))
+}
+
+/// Set the status of a serialized `GetResult_Response` in place: the status
+/// is the response's first member, at
+/// [`first_member_offset`](nros_serdes::first_member_offset). Refuses a
+/// representation with no fixed member offset rather than guess.
+pub fn set_get_result_status(response: &mut [u8], status: i8) -> Result<(), DeserError> {
+    let at = nros_serdes::first_member_offset(response)?;
+    response[at] = status as u8;
+    Ok(())
+}
+
+/// The status of a serialized `GetResult_Response`.
+pub fn get_result_status(response: &[u8]) -> Result<i8, DeserError> {
+    let at = nros_serdes::first_member_offset(response)?;
+    Ok(response[at] as i8)
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;

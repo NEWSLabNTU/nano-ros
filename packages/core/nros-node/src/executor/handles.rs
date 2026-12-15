@@ -3050,10 +3050,11 @@ impl<
         // Serialize result for the core slab. Issue 0796: a serialization
         // failure used to degrade to a zero-length result stored as if it were
         // the real one; it is now reported.
+        // GitHub #6840 -- the whole `GetResult_Response`, one stream, as ROS
+        // encodes it; the core sets its status on each reply.
         let mut tmp = [0u8; RESULT_BUF];
-        let mut writer = CdrWriter::new(&mut tmp);
-        let serialized = result.serialize(&mut writer);
-        let result_len = writer.position();
+        let serialized = crate::encode_get_result_response(&mut tmp, &result);
+        let result_len = *serialized.as_ref().unwrap_or(&0);
 
         // Remove typed goal parallel to core's active_goals removal
         if let Some(pos) = self
@@ -3066,7 +3067,7 @@ impl<
         }
 
         let stored = match serialized {
-            Ok(()) => self
+            Ok(_) => self
                 .core
                 .complete_goal_raw(goal_id, status, &tmp[..result_len]),
             Err(_) => {
@@ -3113,16 +3114,12 @@ impl<
     where
         A::Result: Clone + Default,
     {
-        // Serialize default result for non-completed goals
-        let mut default_buf = [0u8; RESULT_BUF];
-        let mut writer = CdrWriter::new(&mut default_buf);
-        let default_len = match A::Result::default().serialize(&mut writer) {
-            Ok(()) => writer.position(),
-            Err(_) => 0,
-        };
-
-        self.core
-            .try_handle_get_result_raw(&default_buf[..default_len])
+        // GitHub #6839 -- an unknown goal is answered with the type's DEFAULT
+        // result, as rclcpp answers, serialized only when one is asked about.
+        self.core.try_handle_get_result_with(|buf| {
+            crate::encode_get_result_response(buf, &A::Result::default())
+                .map_err(|_| NodeError::Serialization)
+        })
     }
 
     /// Drain all pending server-side work in one call.
