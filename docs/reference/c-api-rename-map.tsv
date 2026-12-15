@@ -200,6 +200,7 @@ NROS_HAS_PARAM_SERVICES	NROS_HAS_PARAM_SERVICES	build	build or configuration fac
 NROS_HOST_POSIX	NROS_HOST_POSIX	hook	defined by the application or entry, called by startup code
 NROS_INIT_H	NROS_INIT_H	build	build or configuration fact
 NROS_LEVEL_CALLBACK_STACK_DEFAULT_	NROS_LEVEL_CALLBACK_STACK_DEFAULT_	hook	defined by the application or entry, called by startup code
+NROS_LEVEL_POLL_ARRAY_	NROS_LEVEL_POLL_ARRAY_	hook	defined by the application or entry, called by startup code
 NROS_LEVEL_STACK_BYTES	NROS_LEVEL_STACK_BYTES	hook	defined by the application or entry, called by startup code
 NROS_LEVEL_WORKER_FRAME_	NROS_LEVEL_WORKER_FRAME_	hook	defined by the application or entry, called by startup code
 NROS_LIFECYCLE_CTX_OPAQUE_U64S	NROS_LIFECYCLE_CTX_OPAQUE_U64S	build	build or configuration fact
@@ -450,6 +451,7 @@ NROS_WALL_CLOCK_SOURCE_SNTP	NROS_WALL_CLOCK_SOURCE_SNTP	seam	declared by a port 
 NROS_WALL_CLOCK_SOURCE_ZENOH_HLC	NROS_WALL_CLOCK_SOURCE_ZENOH_HLC	seam	declared by a port seam or the C++ FFI
 NROS_WALL_CLOCK_STATE_T_DEFINED	NROS_WALL_CLOCK_STATE_T_DEFINED	seam	declared by a port seam or the C++ FFI
 NROS_WARN_UNUSED	NROS_WARN_UNUSED	build	build or configuration fact
+NROS_ZSOCK_POLL_ARRAY_BYTES	NROS_ZSOCK_POLL_ARRAY_BYTES	build	build or configuration fact
 NROS__BUILDLESS_ASSERT	NROS__BUILDLESS_ASSERT	build	build or configuration fact
 NROS__LE_VIEW_COMMON	NROS__LE_VIEW_COMMON	build	build or configuration fact
 NROS__LE_VIEW_FLT	NROS__LE_VIEW_FLT	build	build or configuration fact

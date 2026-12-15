@@ -370,6 +370,12 @@ if(CONFIG_NET_SOCKETS)
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/nros_socket_service_stack.cmake)
     nros_check_socket_service_stack()
     nros_check_sntp_resync_stack()
+    # GitHub #6737 -- and a level's derived stack, which parks on its
+    # sessions' handles with the same poll (sched_task_memory_zephyr.h).
+    nros_zsock_poll_array_definition(_nros_poll_array)
+    if(NOT _nros_poll_array STREQUAL "")
+        zephyr_compile_definitions(NROS_ZSOCK_POLL_ARRAY_BYTES=${_nros_poll_array})
+    endif()
     zephyr_library_sources(
         ${NROS_REPO_DIR}/packages/platform/nros-platform-zephyr/src/net.c
         # Phase 200.1 — RMW-independent network-wait (compiled for every RMW; was
