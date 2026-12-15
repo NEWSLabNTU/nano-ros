@@ -1624,6 +1624,8 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
              SCHED_FIFO/SCHED_DEADLINE, on an rt-sched lane only (phase-162)",
         ),
     ),
+    // GitHub #6662 -- the levels every built image wrote, through `nros rt`.
+    ("rt_views_every_image", NonCell::CompileCheck),
     (
         "sched_dims_applied_e2e",
         NonCell::Secondary(
