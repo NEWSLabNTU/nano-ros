@@ -315,7 +315,12 @@ if [ -n "$nros_image" ]; then
         die "nros build --dry-run failed for $nros_image ($id)"
     fi
     # The plan is the dry run's STDOUT (its progress goes to stderr).
-    west_plan="$(printf '%s\n' "$plan_out" | grep -m1 'west build ' || true)"
+    # GitHub #6770 -- when `nros build`'s own build dir is already configured,
+    # the dry run plans `cmake --build` and prints the west command it stands
+    # in for as `# configured by: <command>`. Strip that prefix, so the plan
+    # (and the signature it joins) does not depend on the state of a dir this
+    # lane does not build into.
+    west_plan="$(printf '%s\n' "$plan_out" | grep -m1 'west build ' | sed 's/^# configured by: //' || true)"
     if [ -z "$west_plan" ]; then
         printf '%s\n' "$plan_out" | tail -20 >&2
         tail -20 "$plan_err" >&2

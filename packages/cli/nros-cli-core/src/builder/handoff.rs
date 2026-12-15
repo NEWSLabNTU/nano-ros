@@ -86,6 +86,14 @@ pub struct Handoff {
     /// stage 5 from the plan (`cmd::build::with_log`), never by a planner, and
     /// kept out of [`Self::display`]: it is not part of the command.
     pub log: Option<PathBuf>,
+    // GitHub #6770.
+    /// The command this one stands in for, when the planner swapped a
+    /// configure it found already done for a plain rebuild
+    /// ([`super::zephyr::configure_once`]). `--dry-run` prints it as
+    /// `# configured by: <command>`, so a caller that needs the image's PLAN
+    /// (the fixture lane's signature) reads the same command whatever state
+    /// a build directory is in. Never executed.
+    pub configured_by: Option<Box<Handoff>>,
 }
 
 impl Handoff {
@@ -103,6 +111,7 @@ impl Handoff {
             env: Vec::new(),
             jobserver: Vec::new(),
             log: None,
+            configured_by: None,
         }
     }
 
