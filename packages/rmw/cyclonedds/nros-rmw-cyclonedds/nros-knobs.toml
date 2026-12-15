@@ -58,32 +58,38 @@ when the DDS domain must intentionally differ from the ROS one.
 
 [[knob]]
 key = "cyclonedds.heap_budget_bytes"
+unit = "bytes"
 scope = "image"
 class = "carrier"
 carries = "the sizing descriptor's [target] heap_budget_bytes"
 
 [[knob]]
 key = "cyclonedds.max_descriptor_types"
+unit = "count"
 scope = "image"
 class = "public"
 
 [[knob]]
 key = "cyclonedds.max_fields"
+unit = "count"
 scope = "image"
 class = "public"
 
 [[knob]]
 key = "cyclonedds.max_kinds"
+unit = "count"
 scope = "image"
 class = "public"
 
 [[knob]]
 key = "cyclonedds.max_nested_depth"
+unit = "count"
 scope = "image"
 class = "public"
 
 [[knob]]
 key = "cyclonedds.max_types"
+unit = "count"
 scope = "image"
 class = "public"
 

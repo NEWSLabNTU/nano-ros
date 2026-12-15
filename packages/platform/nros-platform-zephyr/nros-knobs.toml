@@ -43,6 +43,7 @@ interrupt is unlocked. No channel is in use that early.
 
 [[knob]]
 key = "zephyr.level_worker_frame_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -85,6 +86,7 @@ with it is the per-callback default.
 
 [[knob]]
 key = "zephyr.log_sink_buffers"
+unit = "count"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -122,6 +124,7 @@ its own work (1-2 KiB) then overflows the first time it logs.
 
 [[knob]]
 key = "zephyr.max_sched_tasks"
+unit = "count"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -227,6 +230,7 @@ region (checked at compile time) and no CONFIG_USERSPACE.
 
 [[knob]]
 key = "zephyr.sched_task_stack_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -294,6 +298,7 @@ Cortex-M7 the TCMs hang off the CPU's private bus and typically are not.
 
 [[knob]]
 key = "zephyr.task_slots"
+unit = "count"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -331,6 +336,7 @@ spawn through this pool.
 
 [[knob]]
 key = "zephyr.task_stack_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -383,6 +389,7 @@ region (CONFIG_HW_STACK_PROTECTION) names the thread that overflows.
 
 [[knob]]
 key = "zephyr.thread_stats_max_reports"
+unit = "count"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -402,6 +409,7 @@ run, measured.
 
 [[knob]]
 key = "zephyr.thread_stats_period_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -430,6 +438,7 @@ CONFIG_THREAD_RUNTIME_STATS.
 
 [[knob]]
 key = "zephyr.thread_stats_stack_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -451,6 +460,7 @@ it; its own report shows the reporter's high-water as `nros_thread_stats`.
 
 [[knob]]
 key = "zephyr.thread_stats_start_delay_ms"
+unit = "ms"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -469,6 +479,7 @@ AEMv8-R FVP needed (its network settles by about 12 s).
 
 [[knob]]
 key = "zephyr.trace_ring_autodump_s"
+unit = "s"
 scope = "image"
 class = "public"
 only_on = "zephyr"
@@ -487,6 +498,7 @@ lowest-priority thread. It exists so the ring can be exercised end to end
 
 [[knob]]
 key = "zephyr.trace_ring_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 only_on = "zephyr"

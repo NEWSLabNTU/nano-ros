@@ -107,7 +107,10 @@ KNOB_FIELDS = {"key", "ladder", "retired", "instead", "only_on", "only_on_why",
                # phase-581 W9: the Rust type of a ladder row with no Kconfig
                # `type` (`bool` or `string`; otherwise a size), for its
                # generated field.
-               "ladder_type"}
+               "ladder_type",
+               # The unit an integer value is in, so a reader
+               # checks it rather than assumes it (`unit_problems`).
+               "unit"}
 STATEMENT_FIELDS = {"key", "carrier", "zephyr", "retired", "help",
                     # phase-581 W9: the statement's Kconfig definition (D1),
                     # rendered WITH its prompt -- the fragment writes it as a
@@ -272,6 +275,38 @@ def choice_want(row) -> str:
             f"{members}")
 
 
+# The units a knob's integer value may be stated in, and the
+# name suffix that spells each. A name ending in one of these suffixes is in
+# that unit, so the row must say so; a time unit is never left to a reader's
+# guess, so it must be spelled in the name too (ms and s are both "time").
+UNITS = ("ms", "us", "s", "bytes", "count")
+UNIT_SUFFIXES = {"_ms": "ms", "_us": "us", "_s": "s", "_bytes": "bytes"}
+NON_NUMERIC_TYPES = ("bool", "string", "enum", "enum_list")
+
+
+def unit_problems(r, where):
+    """The `unit` column's rules for one knob row."""
+    out = []
+    unit = r.get("unit")
+    name = r.get("key", "").split(".", 1)[-1]
+    suffix = next((u for s, u in UNIT_SUFFIXES.items() if name.endswith(s)), None)
+    if r.get("class") == "retired":
+        if unit is not None:
+            out.append(f"{where}: a retired knob has no value, so no `unit`")
+        return out
+    if unit is not None and unit not in UNITS:
+        return [f"{where}: `unit` is one of {list(UNITS)}"]
+    numeric = (r.get("type") not in NON_NUMERIC_TYPES
+               and r.get("ladder_type") not in ("bool", "string"))
+    if unit is not None and not numeric:
+        out.append(f"{where}: `unit` belongs to a numeric knob")
+    if suffix is not None and numeric and unit != suffix:
+        out.append(f"{where}: the name ends in `_{suffix}`, so it states `unit = \"{suffix}\"`")
+    if unit in ("ms", "us", "s") and suffix != unit:
+        out.append(f"{where}: a `{unit}` value spells its unit in the name (`..._{unit}`)")
+    return out
+
+
 def _owner_problem(key, owners, where, file_owner=None):
     """RFC-0140 D2 C2: a core row's first key segment is a core owner word; a
     package row's is the package's own word."""
@@ -391,6 +426,7 @@ def _parse_file(doc, where_file, owners, file_owner, errors):
             errors.append(f"{where}: `ladder_type` (`bool` or `string`) is for a "
                           "`ladder = true` row with no Kconfig `type`")
         _no_transitional(r, where, errors)
+        errors.extend(unit_problems(r, where))
         ident = derive_id(key)
         is_retired = r.get("class") == "retired"
         entries = _retired_entries(r.get("retired"), where, is_retired, errors)

@@ -142,6 +142,10 @@ pub struct KnobRow {
     /// Zephyr's zsock serialises send/recv per fd. Stated for another
     /// platform's image it is refused, naming the reason, never ignored.
     pub only_on: Option<(&'static str, &'static str)>,
+    /// The unit an integer value is in, authored in the row and
+    /// checked against the name's suffix by the generator. `None` for a value
+    /// that is not a quantity: a bool, a string, a port, a priority.
+    pub unit: Option<KnobUnit>,
     /// What the value describes (phase-569 W2): authored in the row.
     pub scope: KnobScope,
     /// Whether a user states it (phase-569 W2): authored in the row.
@@ -166,6 +170,35 @@ pub struct KnobRow {
     /// `knobs.toml`, and the input of `nros fix`. [`Self::legacy`] is its
     /// `env:` road, which the ladder refuses.
     pub retired_spellings: &'static [RetiredSpelling],
+}
+
+/// The unit of a knob's integer value: `knobs.toml`'s `unit`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum KnobUnit {
+    /// Milliseconds.
+    Ms,
+    /// Microseconds.
+    Us,
+    /// Seconds.
+    S,
+    /// Bytes.
+    Bytes,
+    /// A number of things: slots, entries, callbacks.
+    Count,
+}
+
+impl KnobUnit {
+    /// The word `knobs.toml` spells it with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            KnobUnit::Ms => "ms",
+            KnobUnit::Us => "us",
+            KnobUnit::S => "s",
+            KnobUnit::Bytes => "bytes",
+            KnobUnit::Count => "count",
+        }
+    }
 }
 
 /// What a knob's value describes (phase-569 W2, RFC-0133).
