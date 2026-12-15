@@ -26,8 +26,10 @@ What it may delete, and nothing else. Each rule has a negative control in
            get `cargo sweep --time <days>` instead (default 7, `--days N`),
            which removes only what no build used in that time, by cargo's own
            fingerprints: on 241, g-warm's build/metadata-probe reached 117G
-           (no trim-caches budget covers it) and `cargo sweep -t 7` freed it
-           with the tree still warm.
+           and `cargo sweep -t 7` freed it with the tree still warm. Since
+           #6728, trim-caches also prunes that dir's units of deleted
+           workspaces and budgets it; the sweep stays as the age-based
+           second line for a tree that runs no gate.
   MERGED   judged at the worktree's CURRENT HEAD: every commit on it is in
            origin/main by patch-id (`git cherry`), or its branch's PR is
            merged. A worktree that switched to an unmerged branch is
@@ -199,9 +201,10 @@ def assess(repo: str, me: str, prs: dict, procs=None):
         if kept_warm(path):
             # A warm tree loses only what no build has used in `days` days,
             # judged by cargo's own fingerprints (`cargo sweep --time`): on
-            # 241, g-warm's build/metadata-probe had reached 117G, which no
-            # trim-caches budget covers, and `cargo sweep -t 7` freed it with
-            # the tree still warm.
+            # 241, g-warm's build/metadata-probe had reached 117G and
+            # `cargo sweep -t 7` freed it with the tree still warm. trim-caches
+            # (#6728) now prunes and budgets that dir during a gate; this is
+            # the age-based second line.
             rows.append((path, "kept warm: cargo sweep of what is unused for the sweep age",
                          [d for d in candidates(path) if is_cargo_target(d)], "sweep"))
             continue
@@ -485,8 +488,8 @@ def _self_test(quiet: bool) -> int:
             (w / "target" / "debug" / "big").write_text("x" * 1000)
             (w / "build" / "leaf" / "img").mkdir(parents=True)
             (w / "build" / "leaf" / "img" / "CMakeCache.txt").write_text("x")
-            # The metadata probe's shared cargo dir, which no trim-caches
-            # budget covers (117G on 241's g-warm), marked by cargo's
+            # The metadata probe's shared cargo dir (117G on 241's g-warm
+            # before trim-caches pruned it, #6728), marked by cargo's
             # .rustc_info.json at its root.
             (w / "build" / "metadata-probe" / ".shared-target" / "debug").mkdir(parents=True)
             (w / "build" / "metadata-probe" / ".shared-target" / ".rustc_info.json").write_text("{}")
