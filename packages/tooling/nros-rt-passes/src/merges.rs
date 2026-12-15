@@ -1234,8 +1234,18 @@ mod tests {
             tick.max_gap_us,
             Fact::Known(Premised::new(2_500, Evidence::Declared))
         );
-        let none = timer_input(Some(0), &Overheads::default());
-        assert_eq!(none.jitter_us.map(|j| j.us), Some(0), "no tick, no charge");
+    }
+
+    // 241's review of #6793: an unstated tick is a missing fact, never 0.
+    #[test]
+    fn a_timer_source_on_an_unstated_tick_names_the_tick_and_is_never_zero() {
+        let m = timer_input(Some(0), &Overheads::default());
+        assert_eq!(m.jitter_us, None);
+        let Fact::Absent(a) = &m.max_gap_us else {
+            panic!("an unknown tick has no longest gap: {m:?}");
+        };
+        assert_eq!(a.field, "tick_us");
+        assert_eq!(a.endpoint.as_deref(), Some("/src/on_a"));
     }
 
     #[test]
@@ -1265,7 +1275,7 @@ mod tests {
                 ],
                 carries: Default::default(),
             };
-            lower(&b.m, &m1, &Overheads::default(), ROUTES).0
+            lower(&b.m, &m1, &crate::fixed_point::stated_tick(1_000), ROUTES).0
         };
 
         let periodic = lowered(ReleaseKind::Periodic);
@@ -1292,6 +1302,47 @@ mod tests {
                 .iter()
                 .any(|a| a.field == "rate" && a.endpoint.as_deref() == Some("/b")),
             "{facts:?}"
+        );
+    }
+
+    // 241's review of #6793: M4 refuses ON ITS OWN on an unstated tick. No
+    // rta verdict is consulted here (`lower` reads the records and the
+    // kernel facts only), so the refusal comes from the timer sources'
+    // `Absent` tick, never from rta's `tick` gap.
+    #[test]
+    fn m4_refuses_two_timer_inputs_on_an_unstated_tick_naming_it() {
+        use nros_orchestration_ir::callback_record::ReleaseKind;
+        let b = pair(approximate(60.0));
+        let lowered = |overheads: &Overheads| {
+            let m1 = M1 {
+                callbacks: vec![
+                    source_record("on_a", ReleaseKind::Periodic, 100_000, Some(0)),
+                    source_record("on_b", ReleaseKind::Periodic, 100_000, Some(0)),
+                ],
+                carries: Default::default(),
+            };
+            lower(&b.m, &m1, overheads, ROUTES).0
+        };
+
+        // The control: the same pair on a stated tick has a window.
+        let stated = lowered(&crate::fixed_point::stated_tick(1_000));
+        assert!(
+            matches!(
+                release_model(&stated[0].rule, &stated[0].triggering()),
+                Released::Model { .. }
+            ),
+            "two periodic 10 Hz inputs on a 1 ms tick match within 60 ms"
+        );
+
+        let unstated = lowered(&Overheads::default());
+        let Released::Missing { facts } =
+            release_model(&unstated[0].rule, &unstated[0].triggering())
+        else {
+            panic!("an unstated tick bounds no window");
+        };
+        assert!(
+            facts.iter().any(|a| a.field == "tick_us"),
+            "the missing fact is the tick: {facts:?}"
         );
     }
 }

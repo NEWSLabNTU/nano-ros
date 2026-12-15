@@ -1435,8 +1435,9 @@ fn with_tick_jitter(core: &Core) -> Core {
 
 /// `jitter_us` of a tick-released release with the kernel tick in it: the
 /// release falls due between ticks and is made ready at the next one.
-/// Unchanged when `overheads` states no tick.
-// GitHub #6786: the one charge rta and the chain path both make.
+/// Unchanged when `overheads` states no tick: rta reports that gap itself,
+/// while [`release_jitter_us`] makes it a missing fact.
+// GitHub #6786: the charge rta and the chain path both make.
 fn tick_charged(jitter_us: u64, overheads: &Overheads) -> u64 {
     overheads
         .tick
@@ -1460,51 +1461,69 @@ pub(crate) fn stated_jitter_us(r: &crate::callback_record::CallbackRecord) -> Op
 
 /// The release jitter, µs, that `r` is released with on a kernel with
 /// `overheads`: its stated jitter, plus one tick when the kernel's timer
-/// releases it ([`CallbackRecord::tick_released`]) and the tick is stated.
-/// It is the jitter [`analyse`] charges the record's task, so every model of
-/// a record's release built from it agrees with the response-time analysis.
-/// An unstated tick adds nothing; the analysis reports that gap. `None` when
-/// a tick-released record states no jitter: unknown, never 0. Any other
+/// releases it ([`CallbackRecord::tick_released`]). It is the jitter
+/// [`analyse`] charges the record's task, so every model of a record's
+/// release built from it agrees with the response-time analysis. Any other
 /// record's unstated jitter is 0, as it has none.
 ///
+/// A tick-released record whose jitter, or whose kernel's tick, is not
+/// stated has no bound: [`ReleaseUnstated`] names which, never 0. (rta itself
+/// analyses such a task without the tick and reports the tick as its own
+/// gap; outside rta a missing tick is a missing fact.)
+///
 /// [`CallbackRecord::tick_released`]: crate::callback_record::CallbackRecord::tick_released
+// GitHub #6786, 241's review of #6793: an unstated tick is never charged as 0.
 pub fn release_jitter_us(
     r: &crate::callback_record::CallbackRecord,
     overheads: &Overheads,
-) -> Option<u64> {
-    let j = stated_jitter_us(r)?;
-    Some(if r.tick_released() {
-        tick_charged(j, overheads)
-    } else {
-        j
-    })
+) -> Result<u64, ReleaseUnstated> {
+    let j = stated_jitter_us(r).ok_or(ReleaseUnstated::Jitter)?;
+    if !r.tick_released() {
+        return Ok(j);
+    }
+    let tick = overheads.tick.as_ref().ok_or(ReleaseUnstated::Tick)?;
+    Ok(j.saturating_add(tick.us))
 }
 
-/// A tick-released record whose release jitter is not stated: its release
-/// has no bound, and a model of it names the missing jitter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct JitterUnstated;
+/// The fact a tick-released record's release is missing: its release has no
+/// bound, and a model of it names the fact ([`ReleaseUnstated::field`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseUnstated {
+    /// The record states no release jitter.
+    Jitter,
+    /// The kernel's timing profile states no tick.
+    Tick,
+}
+
+impl ReleaseUnstated {
+    /// The name of the missing fact where it is stated: the record's
+    /// `timer_jitter_ms`, or the timing profile's `tick_us`.
+    #[must_use]
+    pub fn field(self) -> &'static str {
+        match self {
+            Self::Jitter => "timer_jitter_ms",
+            Self::Tick => "tick_us",
+        }
+    }
+}
 
 /// The release of a tick-released record (a timer) on a kernel with
-/// `overheads`: its period, with [`release_jitter_us`], or
-/// [`JitterUnstated`] when it states no jitter. `None` when the kernel's
-/// timer does not release it, or it states no period.
+/// `overheads`: its period, with [`release_jitter_us`], or the
+/// [`ReleaseUnstated`] fact it is missing. `None` when the kernel's timer
+/// does not release it, or it states no period.
 pub fn timer_release(
     r: &crate::callback_record::CallbackRecord,
     overheads: &Overheads,
-) -> Option<Result<Arrival, JitterUnstated>> {
+) -> Option<Result<Arrival, ReleaseUnstated>> {
     if !r.tick_released() {
         return None;
     }
     let period_us = r.period_us?;
-    Some(
-        release_jitter_us(r, overheads)
-            .map(|jitter_us| Arrival {
-                period_us,
-                jitter_us,
-            })
-            .ok_or(JitterUnstated),
-    )
+    Some(release_jitter_us(r, overheads).map(|jitter_us| Arrival {
+        period_us,
+        jitter_us,
+    }))
 }
 
 /// The release [`analyse`] analyses `r` with on a kernel with `overheads`,
@@ -4261,6 +4280,12 @@ mod tests {
             ov: &Overheads,
             model: Option<Arrival>,
         ) -> Result<(), String> {
+            // #6793 review: rta analyses a timer on an unstated tick without
+            // it, a model outside rta has none; they agree only on a stated
+            // tick.
+            if r.tick_released() && ov.tick.is_none() {
+                return Err("no tick stated: nothing to agree on".into());
+            }
             let rta = analysed_release(r, ov);
             if model == rta {
                 Ok(())
@@ -4302,12 +4327,21 @@ mod tests {
         }
 
         #[test]
-        fn an_unstated_tick_leaves_a_timers_release_its_own_jitter() {
+        fn an_unstated_tick_is_a_missing_fact_never_zero() {
             let r = record("/a/tick", "/a", ReleaseKind::Periodic);
             let ov = Overheads::default();
-            let model = timer_release(&r, &ov).expect("a timer").unwrap();
-            assert_eq!(model.jitter_us, 50);
-            agrees_with_rta(&r, &ov, Some(model)).unwrap();
+            assert_eq!(timer_release(&r, &ov), Some(Err(ReleaseUnstated::Tick)));
+            assert_eq!(release_jitter_us(&r, &ov), Err(ReleaseUnstated::Tick));
+            assert_eq!(ReleaseUnstated::Tick.field(), "tick_us");
+            // rta keeps its own: the task analysed on its own jitter, the
+            // tick its own gap.
+            assert_eq!(analysed_release(&r, &ov).map(|a| a.jitter_us), Some(50));
+            // So the agreement check holds only on a stated tick.
+            assert!(agrees_with_rta(&r, &ov, analysed_release(&r, &ov)).is_err());
+            // An unstated tick does not hide an unstated jitter.
+            let mut r = r;
+            r.jitter_us = None;
+            assert_eq!(release_jitter_us(&r, &ov), Err(ReleaseUnstated::Jitter));
         }
 
         #[test]
@@ -4315,7 +4349,8 @@ mod tests {
             let mut sub = record("/a/sub", "/a", ReleaseKind::Sporadic);
             sub.kind = CallbackKind::Subscription;
             assert!(!sub.tick_released());
-            assert_eq!(release_jitter_us(&sub, &tick_1ms()), Some(50));
+            assert_eq!(release_jitter_us(&sub, &tick_1ms()), Ok(50));
+            assert_eq!(release_jitter_us(&sub, &Overheads::default()), Ok(50));
             assert_eq!(timer_release(&sub, &tick_1ms()), None);
             agrees_with_rta(
                 &sub,
@@ -4332,8 +4367,14 @@ mod tests {
         fn a_timer_that_states_no_jitter_has_no_release_model() {
             let mut r = minimal_timer();
             r.jitter_us = None;
-            assert_eq!(timer_release(&r, &tick_1ms()), Some(Err(JitterUnstated)));
-            assert_eq!(release_jitter_us(&r, &tick_1ms()), None);
+            assert_eq!(
+                timer_release(&r, &tick_1ms()),
+                Some(Err(ReleaseUnstated::Jitter))
+            );
+            assert_eq!(
+                release_jitter_us(&r, &tick_1ms()),
+                Err(ReleaseUnstated::Jitter)
+            );
             // Nor does rta analyse it with a jitter of 0.
             agrees_with_rta(&r, &tick_1ms(), None).unwrap();
             // A missing fact, stating it gives a bound (#6711): unbounded,

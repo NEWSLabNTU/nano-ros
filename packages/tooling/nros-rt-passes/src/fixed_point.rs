@@ -174,8 +174,9 @@ pub(crate) fn overheads_of(ir: &Ir) -> Overheads {
 /// The release model of a tick-released record `r`, named `source`: its
 /// period, and its jitter with the kernel tick in it, as the response-time
 /// analysis charges it ([`rta::timer_release`]). A record that states no
-/// jitter has no bound: its model names the jitter as missing, never 0.
-/// `None` for any other record, or one that states no period.
+/// jitter, or whose kernel states no tick, has no bound: its model names the
+/// missing fact (`timer_jitter_ms` or `tick_us`), never 0. `None` for any
+/// other record, or one that states no period.
 // GitHub #6786: every chain-path model of a timer's release is built here.
 pub(crate) fn timer_model(
     source: &str,
@@ -189,10 +190,12 @@ pub(crate) fn timer_model(
             Premised::new(a.period_us, ev),
             Premised::new(a.jitter_us, ev),
         ),
-        Err(rta::JitterUnstated) => {
+        // 241's review of #6793: an unstated tick is missing, as an unstated
+        // jitter is, never charged as 0.
+        Err(missing) => {
             let a = Absent::on(
                 r.callback.as_str(),
-                "timer_jitter_ms",
+                missing.field(),
                 "the release of a timer: its least distance and longest gap",
             );
             EventModel::sporadic(source, Fact::Absent(a.clone()), Fact::Absent(a))
@@ -992,6 +995,23 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
 }
 
 /// A kernel whose timing profile states a `us` tick and nothing else.
+/// The kernel tick the test fixtures' images state, µs: STATED, because a
+/// timer's release outside rta has no bound on an unstated one (241's review
+/// of #6793), and 0, a timer released exactly, so a test of other arithmetic
+/// is not moved by it. A test of the tick states its own (`on_a_tick`), and a
+/// test of an unstated one removes it (`without_a_tick`).
+#[cfg(test)]
+pub(crate) const FIXTURE_TICK_US: u64 = 0;
+
+/// `ir` on a kernel whose timing profile states no tick.
+#[cfg(test)]
+pub(crate) fn without_a_tick(mut ir: Ir) -> Ir {
+    if let Some(rir) = ir.rir.as_mut() {
+        rir.overheads.tick = None;
+    }
+    ir
+}
+
 #[cfg(test)]
 pub(crate) fn stated_tick(us: u64) -> Overheads {
     Overheads {
@@ -1005,7 +1025,9 @@ pub(crate) fn stated_tick(us: u64) -> Overheads {
 
 /// `Ok` when `model` is the release rta analyses the record `r` with on a
 /// kernel with `overheads`: the same period and jitter, the tick included.
-/// Every chain-path model of a timer's release is held to it.
+/// Every chain-path model of a timer's release is held to it. Defined only
+/// on a stated tick: rta analyses a timer on an unstated one without it (and
+/// reports the tick as its own gap), while the chain path has no model.
 // GitHub #6786: a model built from the record's bare jitter fails it.
 #[cfg(test)]
 pub(crate) fn agrees_with_rta(
@@ -1013,6 +1035,12 @@ pub(crate) fn agrees_with_rta(
     overheads: &Overheads,
     model: &EventModel,
 ) -> Result<(), String> {
+    if r.tick_released() && overheads.tick.is_none() {
+        return Err(format!(
+            "`{}`: no tick stated, nothing to agree on",
+            r.callback
+        ));
+    }
     let a = rta::analysed_release(r, overheads)
         .ok_or_else(|| format!("rta gives `{}` no release", r.callback))?;
     let got = (model.period_us.map(|p| p.us), model.jitter_us.map(|j| j.us));

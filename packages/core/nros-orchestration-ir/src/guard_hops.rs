@@ -149,8 +149,14 @@ pub struct HopMessage {
     /// The publishing callback's period and release jitter; `None` when it
     /// has no period (an event-driven publisher whose rate nobody states).
     pub period_us: Option<u64>,
-    /// `None` when a timer publisher states no jitter: unknown, never 0.
+    /// `None` when a timer publisher states no jitter, or its kernel no
+    /// tick: unknown, never 0.
     pub jitter_us: Option<u64>,
+    /// Which fact `jitter_us` is missing when it is `None`
+    /// ([`crate::rta::release_jitter_us`]); a `None` jitter that names none
+    /// is missing the jitter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jitter_unstated: Option<crate::rta::ReleaseUnstated>,
     /// The publishing callback, whose response time widens the jitter of
     /// what it sends; `None` for a publisher outside this image.
     pub callback: Option<String>,
@@ -332,9 +338,18 @@ fn resolve(
     let (stated_period, release_jitter) = match h.message.callback.as_deref().map(settled) {
         None | Some(SettledRelease::Stated) => {
             if h.message.jitter_us.is_none() {
+                let fact = h
+                    .message
+                    .jitter_unstated
+                    .unwrap_or(crate::rta::ReleaseUnstated::Jitter);
+                let what = match fact {
+                    crate::rta::ReleaseUnstated::Jitter => "the release jitter of",
+                    crate::rta::ReleaseUnstated::Tick => "the kernel tick that releases",
+                };
                 missing.push(format!(
-                    "the release jitter of `{}` (`timer_jitter_ms`) is not stated",
-                    h.publisher
+                    "{what} `{}` (`{}`) is not stated",
+                    h.publisher,
+                    fact.field()
                 ));
             }
             (h.message.period_us, h.message.jitter_us)
@@ -681,12 +696,15 @@ pub fn lower(
             let callbacks = publishing_callbacks(model, carries, records, ep);
             let message = |callback: Option<&str>| {
                 let rec = callback.and_then(|c| records.iter().find(|r| r.callback == c));
+                // GitHub #6786: a timer's release jitter with the kernel
+                // tick in it, as rta charges it; an unstated jitter or tick
+                // is missing, never 0 (241's review of #6793).
+                let jitter = rec.map_or(Ok(0), |r| crate::rta::release_jitter_us(r, overheads));
                 HopMessage {
                     size: msg_size.clone(),
                     period_us: rec.and_then(|r| r.period_us),
-                    // GitHub #6786: a timer's release jitter with the
-                    // kernel tick in it, as rta charges it.
-                    jitter_us: rec.map_or(Some(0), |r| crate::rta::release_jitter_us(r, overheads)),
+                    jitter_us: jitter.ok(),
+                    jitter_unstated: jitter.err(),
                     callback: callback.map(str::to_string),
                     reliable,
                 }
@@ -720,6 +738,7 @@ pub fn lower(
                     size: msg_size,
                     period_us: None,
                     jitter_us: Some(0),
+                    jitter_unstated: None,
                     callback: None,
                     reliable,
                 },
