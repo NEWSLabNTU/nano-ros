@@ -592,3 +592,7 @@ DELIMIT_CDR2
 PL_CDR
 PL_CDR2
 CDR_ENC_IS_VALID
+
+# TI Arm Clang runtime (its C library's lock and boot)
+_c_int00
+_nop

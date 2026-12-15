@@ -48,6 +48,13 @@ if [ -z "$ti" ] || [ ! -x "$ti/bin/tiarmclang" ]; then
     say "  it is licence-gated: install it from TI and set TI_ARM_CLANG_ROOT"
     exit 1
 fi
+# CMake names TI Arm Clang `TIClang` from 3.29; the board's toolchain file
+# refuses an older one, and so does this, before building anything.
+cmake_ver="$(cmake --version 2>/dev/null | sed -n '1s/^cmake version //p')"
+if [ -z "$cmake_ver" ] || [ "$(printf '%s\n' 3.29 "$cmake_ver" | sort -V | head -1)" != 3.29 ]; then
+    say "needs CMake 3.29 or newer on PATH (found: ${cmake_ver:-none}); older CMake builds TI Arm Clang as upstream Clang"
+    exit 1
+fi
 gcc="$(command -v arm-none-eabi-gcc || true)"
 [ -n "$gcc" ] || { say "no arm-none-eabi-gcc on PATH"; exit 1; }
 readelf="$(dirname "$gcc")/arm-none-eabi-readelf"
@@ -167,7 +174,18 @@ for lang in c cpp rust; do
     if [ ! -f "$map" ] || ! nros_grep_q 'libc\.a' "$map"; then
         say "$lang: no tiarmlnk map naming TI's libc.a beside the image ($map)"; fail=1
     fi
+    # GitHub #6748: TI's malloc takes its lock through `_lock`/`_unlock`, which
+    # stay `_nop` unless someone registers a pair. The platform registers one
+    # from a constructor; both must be in the image, the constructor in
+    # `.init_array`, or two tasks inside malloc corrupt its heap.
+    syms="$("$ti/bin/tiarmnm" "$elf" 2>/dev/null || true)"
+    if ! nros_grep_q -E ' nros_freertos_ti_register_heap_lock$' <<<"$syms" \
+        || ! nros_grep_q -E ' _register_lock$' <<<"$syms"; then
+        say "$lang: the image does not register a heap lock with TI's C library ($elf)"; fail=1
+    elif ! nros_grep_q -E 'platform\.c\.obj \(\.init_array' "$map"; then
+        say "$lang: the heap-lock constructor is not in .init_array ($map)"; fail=1
+    fi
 done
 
 [ "$fail" -eq 0 ] || exit 1
-say "OK — C, C++ and pure-Rust images for fixture-r5f-tiarmclang (the Rust one on the CMake road, link_kind = \"cmake\"): C by tiarmclang, Rust by rustc, linked by tiarmlnk against TI's libc, cortex-r5 / VFPv3-D16 / VFP registers; weak board hooks resolve as on GNU ld (A default, B pulled, C error, D strong); selftest: a softfp object is refused"
+say "OK — C, C++ and pure-Rust images for fixture-r5f-tiarmclang (the Rust one on the CMake road, link_kind = \"cmake\"): C by tiarmclang, Rust by rustc, linked by tiarmlnk against TI's libc with its heap lock registered, cortex-r5 / VFPv3-D16 / VFP registers; weak board hooks resolve as on GNU ld (A default, B pulled, C error, D strong); selftest: a softfp object is refused"
