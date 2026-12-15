@@ -131,6 +131,9 @@ pub fn interface_paths_of(search_path: Option<&str>) -> Vec<InterfacePath> {
 pub struct Located {
     pub dir: PathBuf,
     pub origin: Origin,
+    /// Every directory of the deciding entry that holds this name, when there
+    /// is more than one; a reader that needs the package refuses.
+    pub copies: Vec<PathBuf>,
 }
 
 /// Every package the list reaches, by name, the first entry that has it
@@ -140,10 +143,15 @@ pub struct Located {
 pub fn packages(paths: &[InterfacePath]) -> BTreeMap<String, Located> {
     let mut out: BTreeMap<String, Located> = BTreeMap::new();
     for entry in paths {
+        let mut here: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
         for (name, dir) in packages_in(entry) {
-            out.entry(name).or_insert(Located {
-                dir,
+            here.entry(name).or_default().push(dir);
+        }
+        for (name, dirs) in here {
+            out.entry(name).or_insert_with(|| Located {
+                dir: dirs[0].clone(),
                 origin: entry.origin,
+                copies: if dirs.len() > 1 { dirs } else { Vec::new() },
             });
         }
     }
@@ -225,6 +233,29 @@ mod tests {
         assert_eq!(found["my_msgs"].dir, ws.join("group/my_dir"));
         assert_eq!(found["under_msgs"].origin, Origin::SearchPath);
         assert_eq!(found["ros_msgs"].origin, Origin::Ament);
+    }
+
+    /// One name twice in the entry that decides it is marked; the same two
+    /// copies in a later entry, which decides nothing, are not.
+    #[test]
+    fn a_name_twice_in_the_deciding_entry_keeps_every_copy() {
+        let t = tempfile::tempdir().unwrap();
+        let (ws, under) = (t.path().join("src"), t.path().join("under"));
+        pkg(&ws.join("a/x_bringup"), "x_bringup");
+        pkg(&ws.join("b/x_bringup"), "x_bringup");
+        pkg(&ws.join("my_msgs"), "my_msgs");
+        pkg(&under.join("a/my_msgs"), "my_msgs");
+        pkg(&under.join("b/my_msgs"), "my_msgs");
+        let found = packages(&interface_paths(
+            vec![root(ws.clone(), Origin::Workspace)],
+            under.to_str(),
+            None,
+        ));
+        assert_eq!(
+            found["x_bringup"].copies,
+            [ws.join("a/x_bringup"), ws.join("b/x_bringup")]
+        );
+        assert!(found["my_msgs"].copies.is_empty());
     }
 
     /// Ruling Q3: an ignore marker means the same in an underlay.

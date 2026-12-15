@@ -729,10 +729,13 @@ fn resolve_bringup<'a>(
     workspace: &Path,
 ) -> Result<&'a crate::orchestration::nros_config::BringupPackageEntry> {
     if !system.is_empty() {
-        return cfg
-            .bringup_packages
-            .get(system)
-            .ok_or_else(|| eyre!("no bringup pkg named '{system}' in {}", workspace.display()));
+        return cfg.bringup_packages.get(system).ok_or_else(|| {
+            match crate::pkg_index::build_pkg_index(workspace) {
+                // The packages could not be listed, so "not there" is not known.
+                Err(e) => e,
+                Ok(_) => eyre!("no bringup pkg named '{system}' in {}", workspace.display()),
+            }
+        });
     }
     if let Some(default) = cfg.workspace_metadata.default_system.as_deref() {
         return cfg

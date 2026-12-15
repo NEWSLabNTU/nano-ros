@@ -102,6 +102,10 @@ function(_nros_interface_packages_load _key_out)
             "${_NROS_INTERFACE_PACKAGE_DIR_${_p}}")
         set_property(GLOBAL PROPERTY _NROS_IFACE_ORIGIN_${_key}_${_p}
             "${_NROS_INTERFACE_PACKAGE_ORIGIN_${_p}}")
+        if(DEFINED _NROS_INTERFACE_PACKAGE_REFUSED_${_p})
+            set_property(GLOBAL PROPERTY _NROS_IFACE_REFUSED_${_key}_${_p}
+                "${_NROS_INTERFACE_PACKAGE_REFUSED_${_p}}")
+        endif()
     endforeach()
 
     # A package added, removed or renamed under a searched root is an input to
@@ -112,7 +116,11 @@ function(_nros_interface_packages_load _key_out)
     endif()
 endfunction()
 
-# nros_interface_package(<pkg> <dir_out> [<origin_out>])
+# nros_interface_package(<pkg> <dir_out> [<origin_out>] [LISTING])
+#
+# A name the deciding place holds twice stops the configure, naming both
+# copies: the order of a walk must not pick one. LISTING is for a reader that
+# goes over every package and uses none of them yet.
 #
 # The directory <pkg> resolves to, or NOTFOUND, and which layer it came from:
 # `workspace`, `ament` or `bundled`. A bundled answer is for the caller to
@@ -121,11 +129,15 @@ function(nros_interface_package pkg dir_out)
     _nros_interface_packages_load(_key)
     get_property(_dir GLOBAL PROPERTY _NROS_IFACE_DIR_${_key}_${pkg})
     get_property(_origin GLOBAL PROPERTY _NROS_IFACE_ORIGIN_${_key}_${pkg})
+    get_property(_refused GLOBAL PROPERTY _NROS_IFACE_REFUSED_${_key}_${pkg})
+    if(_refused AND NOT "LISTING" IN_LIST ARGN)
+        message(FATAL_ERROR "nano-ros: ${_refused}")
+    endif()
     if(NOT _dir)
         set(_dir "NOTFOUND")
     endif()
     set(${dir_out} "${_dir}" PARENT_SCOPE)
-    if(ARGC GREATER 2)
+    if(ARGC GREATER 2 AND NOT "${ARGV2}" STREQUAL "LISTING")
         set(${ARGV2} "${_origin}" PARENT_SCOPE)
     endif()
 endfunction()

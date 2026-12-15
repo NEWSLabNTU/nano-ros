@@ -321,7 +321,8 @@ the first that has it is used:
 
 The first two are searched as colcon searches: at any depth, not below a
 package, and not into a directory that holds `COLCON_IGNORE` or
-`AMENT_IGNORE`. `nros ws interface-paths` prints the list for your workspace
+`AMENT_IGNORE`. One name in two directories of the same entry is an error that
+names both. `nros ws interface-paths` prints the list for your workspace
 and why each entry is on it; add `--packages` to see which directory each
 package comes from.
 

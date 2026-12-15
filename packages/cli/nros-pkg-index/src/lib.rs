@@ -356,6 +356,21 @@ pub fn src_holds_package(src: &Path) -> bool {
     is_workspace_src(src, &|d| d.join("package.xml").is_file())
 }
 
+/// The refusal for one package name in several directories, `copies`, of one
+/// place that is searched: taking the first walked would let the order of a
+/// walk pick which one is built.
+#[must_use]
+pub fn in_two_places(name: &str, copies: &[PathBuf]) -> String {
+    let at: String = copies
+        .iter()
+        .map(|d| format!("\n  {}", d.display()))
+        .collect();
+    format!(
+        "package `{name}` is in two places:{at}\nRename one, or put an empty `COLCON_IGNORE` \
+         in the directory of the copy that is not meant to build."
+    )
+}
+
 /// Build the workspace pkg-index by recursive `package.xml` walk.
 ///
 /// Writes the result to `$OUT_DIR/.nros-pkg-index.json` when `$OUT_DIR`

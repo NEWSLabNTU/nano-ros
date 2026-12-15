@@ -27,6 +27,8 @@
 #      states per-image knob rows and the root names no image: refused as the
 #      flat one is. A reader that looked only at `src/demo_bringup` skipped it
 #      and built with the defaults.
+#   O. SYSTEM TWICE: the same bringup name in two group folders is refused,
+#      naming both, so the order of a walk never picks the system.toml.
 #   N. SYSTEM NOT THERE, or with no system.toml: refused, naming where it
 #      looked, never configured without the settings.
 #
@@ -164,6 +166,23 @@ for at in src/demo_bringup src/grp/demo_bringup; do
         tail -15 "$MG.log" >&2
     fi
 done
+
+# ---- O: one bringup name in two group folders is refused ----------------------
+O="$TEST_TMPDIR/o"
+write_ws "$O" 1
+mkdir -p "$O/src/a" "$O/src/b"
+cp -r "$O/src/demo_bringup" "$O/src/a/"
+mv "$O/src/demo_bringup" "$O/src/b/"
+write_root "$O" "    SYSTEM demo_bringup
+    NO_PLAN"
+configure "$O" "$TEST_TMPDIR/o.log"
+tr -d '[:space:]' <"$TEST_TMPDIR/o.log" >"$TEST_TMPDIR/o.flat"
+if [ "$RC" -eq 0 ] || ! nros_grep_q 'isintwoplaces' "$TEST_TMPDIR/o.flat" \
+    || ! nros_grep_q '/o/src/a/demo_bringup' "$TEST_TMPDIR/o.flat" \
+    || ! nros_grep_q '/o/src/b/demo_bringup' "$TEST_TMPDIR/o.flat"; then
+    fail "O: a SYSTEM in two group folders was not refused naming both (rc=$RC)"
+    tail -15 "$TEST_TMPDIR/o.log" >&2
+fi
 
 # ---- N: a missing bringup or system.toml is refused, naming the path ----------
 N="$TEST_TMPDIR/n"

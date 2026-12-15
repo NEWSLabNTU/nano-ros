@@ -137,7 +137,7 @@ function(_nros_emit_workspace_find_stubs)
     endif()
 
     foreach(_pname IN LISTS _names)
-        nros_interface_package(${_pname} _pxdir)
+        nros_interface_package(${_pname} _pxdir LISTING)
         nros_read_package_xml_body("${_pxdir}/package.xml" _pxbody)
         # Heuristic: emit a stub iff the pkg looks like a msg pkg —
         # member_of_group=rosidl_interface_packages OR holds a definition in
@@ -183,7 +183,7 @@ function(_nros_emit_ament_find_stubs)
         set(CMAKE_MODULE_PATH "${CMAKE_MODULE_PATH}" PARENT_SCOPE)
     endif()
     foreach(_pname IN LISTS _names)
-        nros_interface_package(${_pname} _share)
+        nros_interface_package(${_pname} _share LISTING)
         # An INSTALLED share dir is flat (`share/<pkg>/msg/`) whatever group
         # folders its source used, so the three-folder probe is the whole
         # rule here; the recursive helper (#6218) would re-glob every

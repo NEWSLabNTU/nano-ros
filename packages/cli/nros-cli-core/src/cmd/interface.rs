@@ -120,6 +120,9 @@ pub fn run(args: Args) -> Result<()> {
                     &[],
                 );
             }
+            if let Some((package, _)) = a.type_name.split_once('/') {
+                index.refuse_ambiguous(package)?;
+            }
             print!("{}", render_show(&index, &a.type_name)?);
             Ok(())
         }
