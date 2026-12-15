@@ -315,7 +315,18 @@ pub fn declaration_disagreements(
             continue;
         }
         let want = counts(decls);
-        let got = counts(row.declaration.entities());
+        // GitHub #6745 -- a declaration states what the CODE creates, so the
+        // rows the runtime created for its own use (each node's `/rosout`
+        // writer, a parameter service, `/clock`) are not compared with it.
+        // They stay in the inventory, which sizes the pools that hold them.
+        let code: Vec<EntityDecl> = row
+            .declaration
+            .entities()
+            .iter()
+            .filter(|e| !e.probe.is_some_and(|p| p.runtime_created))
+            .cloned()
+            .collect();
+        let got = counts(&code);
         if want != got {
             out.push(format!(
                 "`{name}` declares {}, and the probe recorded {}",
@@ -15156,6 +15167,41 @@ mod declaration_disagreement_tests {
         assert!(
             got[0].contains("declares timer x1")
                 && got[0].contains("recorded publisher x1, timer x1"),
+            "{got:?}"
+        );
+    }
+
+    /// GitHub #6745 -- the census records each node's `/rosout` writer, which
+    /// the runtime creates. A declaration of the code's own entities agrees
+    /// without it, and a disagreement names the code's counts alone.
+    #[test]
+    fn a_runtime_created_row_is_not_compared_with_the_declaration() {
+        let mut d = decls(&["publisher:std_msgs/msg/String:/chatter", "timer"]);
+        let mut rosout = EntityDecl::parse("publisher:rcl_interfaces/msg/Log:/rosout")
+            .unwrap()
+            .remove(0);
+        rosout.probe = Some(ProbeFacts {
+            language: None,
+            qos: None,
+            runtime_created: true,
+        });
+        d.push(rosout);
+        let mut inv = EntityInventory::new("probe");
+        inv.insert(ComponentEntities {
+            pkg: "demo".into(),
+            component: "talker".into(),
+            class: "demo::talker".into(),
+            declaration: Declaration::Stated(d),
+        });
+        let agree = vec![(
+            "talker".to_string(),
+            decls(&["publisher:std_msgs/msg/String:/chatter", "timer"]),
+        )];
+        assert!(declaration_disagreements(&agree, &inv).is_empty());
+        let disagree = vec![("talker".to_string(), decls(&["timer"]))];
+        let got = declaration_disagreements(&disagree, &inv);
+        assert!(
+            got.len() == 1 && got[0].contains("recorded publisher x1, timer x1"),
             "{got:?}"
         );
     }
