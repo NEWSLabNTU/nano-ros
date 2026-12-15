@@ -56,9 +56,14 @@ nros_disk_floor() {
     # TMPDIR floor never reclaims anything; and only down to floor + margin,
     # so a warm merged tree stays warm while there is room.
     # NROS_DISK_RECLAIM=0 turns it off; NROS_DISK_RECLAIM_MARGIN_GIB sets the margin.
-    local margin="${NROS_DISK_RECLAIM_MARGIN_GIB:-20}" here
+    # Both the reclaim and the refusal's disk report are about a developer's
+    # own worktrees, so a caller with its own remedy (the runner's lane check,
+    # whose disk is the runner's store) gets neither.
+    local margin="${NROS_DISK_RECLAIM_MARGIN_GIB:-20}" here developer=0
     here="$(dirname "${BASH_SOURCE[0]}")"
-    if [ "${NROS_DISK_RECLAIM:-1}" != 0 ] && [ "$free_gib" -lt $((min + margin)) ] \
+    [ "$remedy" = nros_disk_floor_remedy ] && developer=1
+    if [ "$developer" = 1 ] && [ "${NROS_DISK_RECLAIM:-1}" != 0 ] \
+        && [ "$free_gib" -lt $((min + margin)) ] \
         && git -C "$dir" rev-parse --show-toplevel >/dev/null 2>&1; then
         echo "$who: $free_gib GiB free under $dir, within ${margin} GiB of the $min GiB floor;" \
             "reclaiming your merged worktrees' build output (NROS_DISK_RECLAIM=0 skips)" >&2
@@ -70,10 +75,14 @@ nros_disk_floor() {
     [ "$free_gib" -lt "$min" ] || return 0
     {
         echo "$who: REFUSED — $free_gib GiB free under $dir, below the $min GiB floor (#5201)."
-        echo "  Nothing was built. What is using the disk:"
-        (cd "$dir" 2>/dev/null && timeout 120 python3 "$here/../maint/disk-reclaim.py" --report) \
-            || echo "    (the disk report did not finish)"
-        echo "  Free space first; the biggest wins, roughly in order:"
+        if [ "$developer" = 1 ]; then
+            echo "  Nothing was built. What is using the disk:"
+            (cd "$dir" 2>/dev/null && timeout 120 python3 "$here/../maint/disk-reclaim.py" --report) \
+                || echo "    (the disk report did not finish)"
+            echo "  Free space first; the biggest wins, roughly in order:"
+        else
+            echo "  Nothing was built. Free space first; the biggest wins, roughly in order:"
+        fi
         "$remedy" "$dir" "$knob"
     } >&2
     # Counted (phase-596 W4): one line in this host's disk-incident file. Best
