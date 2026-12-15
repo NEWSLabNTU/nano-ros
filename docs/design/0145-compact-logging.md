@@ -168,11 +168,12 @@ from `run_plan::elf(plan)` once at start. Then, for each console line:
 - **Index not in the table:** the same, per line.
 - **A text-only sink in a compact image:** `rosout` (it publishes a finished
   string) and a user sink added at run time both need text. A compact image
-  that NAMES `rosout` in its `features` is a build refusal (ruled 2026-11-29;
-  the stock `/rosout` is dropped instead, D8). It names the way back, e.g.:
-  "`/rosout` needs finished log text, and this image logs in the compact
-  format. Remove `rosout` from `features`, set `node_interfaces = "none"`, or
-  log in the text format." `add_sink` / `rclc_log_add_sink` returns an error
+  that NAMES `rosout`, in its `features` or in a `node_interfaces` list, is a
+  build refusal (ruled 2026-11-29; the stock `/rosout` is dropped instead,
+  D8). The refusal names the ways back: stop naming `rosout`; when the format
+  came from the environment or the board, state it in the image's own
+  `[image.<id>.knobs.log]`, which drops the stock `/rosout` (D8); or log in
+  the text format. `add_sink` / `rclc_log_add_sink` returns an error
   with the same remedy, rather than handing the sink an empty message.
 - **A road without the `(INFO)` placement:** build refusal (D3).
 
@@ -250,5 +251,6 @@ Two cases still meet D7's refusal, by design:
 - 2026-11-29 — Stable: the user ruled (1) base64 lines, (2) `rosout` refused with the way back named, (3) C/C++ in v1. Open questions resolved into Rulings and Not in scope.
 - 2026-11-29 — D5 amended: the GNU build-id prefix in every frame replaces the boot table hash; the frame carries no logger name or severity.
 - 2026-12-01 — Implementation notes: a C/C++ call site keeps its format string in flash too, because the board walks it to read its va_list (D4); C++'s `RCLCPP_*` and `NROS_*` macros share the C call site. Measured in phase-578 W10.
-- 2026-12-02 — D5: `--build-id` is linked for a compact image only (release-owner ruling: a default text image stays byte-identical in its loadable bytes).
 - 2026-12-01 — D8 added (user ruling 4): a compact image drops the STOCK `/rosout` with a build note and keeps the other stock node interfaces; a `rosout` named in `features` is still refused (D7 amended).
+- 2026-12-02 — D5: `--build-id` is linked for a compact image only (release-owner ruling: a default text image stays byte-identical in its loadable bytes).
+- 2026-12-15 — D7 and D8 agree that a `rosout` named in a `node_interfaces` list is refused too; D8's drop resolves to the ordinary `node_interfaces` list, with no spelling of its own.

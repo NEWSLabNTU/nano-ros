@@ -24,12 +24,12 @@ use std::{
 use nros_tests::{
     assert_output_contains,
     fixtures::{
-        ManagedProcess, QemuProcess, build_logging_smoke_freertos_mps2,
-        build_logging_smoke_freertos_mps2_compact, build_logging_smoke_mps2_baremetal,
-        build_logging_smoke_nuttx_qemu_arm, build_logging_smoke_threadx_linux,
-        build_logging_smoke_threadx_riscv64, build_logging_smoke_zephyr_native_sim,
-        build_native_logging, is_arm_toolchain_available, is_qemu_available,
-        is_qemu_riscv64_available, nuttx, threadx_linux,
+        ManagedProcess, QemuProcess, ZenohRouter, build_logging_smoke_freertos_c_mps2,
+        build_logging_smoke_freertos_mps2, build_logging_smoke_freertos_mps2_compact,
+        build_logging_smoke_mps2_baremetal, build_logging_smoke_nuttx_qemu_arm,
+        build_logging_smoke_threadx_linux, build_logging_smoke_threadx_riscv64,
+        build_logging_smoke_zephyr_native_sim, build_native_logging, is_arm_toolchain_available,
+        is_qemu_available, is_qemu_riscv64_available, nuttx, threadx_linux,
     },
     output::LOGGING_SMOKE_CHILD_RECORD,
 };
@@ -206,6 +206,57 @@ fn logging_smoke_freertos_mps2_compact_decodes_to_every_severity() {
     );
     assert_output_contains(&strip_clock(&decoded), EXPECTED_LINES);
     assert_output_contains(&strip_clock(&decoded), &[LOGGING_SMOKE_CHILD_RECORD]);
+}
+
+/// The finished text of the C image's records, arguments included.
+const C_EXPECTED_LINES: &[&str] = &[
+    "[TRACE] smoke_c: trace payload",
+    "[DEBUG] smoke_c: debug payload -7",
+    "[INFO] smoke_c: info payload text argument",
+    "[WARN] smoke_c: warn payload 3 of 40000",
+    "[ERROR] smoke_c: error payload 0x0000beef",
+    "[FATAL] smoke_c: fatal payload z%",
+];
+
+/// A compact image built by CMake from a C component: its `RCLC_LOG_*` calls
+/// send raw arguments, and the host formats them with the strings in the ELF.
+/// It also holds the CMake road's link: without a build-id no record could
+/// name this ELF, and the linker script refuses the image.
+#[test]
+fn logging_smoke_freertos_c_mps2_compact_decodes_its_arguments() {
+    nros_tests::fixtures::lane::require_platform_in_lane(
+        &[nros_tests::matrix::PlatformId::FreertosMps2],
+        "the FreeRTOS MPS2 compact C logging image",
+    );
+    let binary = build_logging_smoke_freertos_c_mps2()
+        .require("freertos-c-logging-smoke-mps2-compact — run `just freertos build-fixtures`");
+    let table = nros_tests::compact_log::table(binary).expect("read the image's log table");
+    assert!(
+        table.build_id.is_some(),
+        "the image has no build-id, so no record can name its ELF"
+    );
+    assert!(
+        contains(&table.section, b"error payload 0x%08lx"),
+        "the C call sites are not in the image's .nros_log section"
+    );
+
+    let port = nros_tests::alloc::FREERTOS_C_LOGGING_PORT;
+    let _router = nros_tests::fixtures::or_unmet(ZenohRouter::start_slirp(port));
+    assert!(
+        nros_tests::wait_for_port(port, Duration::from_secs(5)),
+        "the router is not reachable on the C logging port"
+    );
+    let mut qemu = QemuProcess::start_mps2_an385_networked(binary)
+        .expect("failed to start QEMU (networked slirp)");
+    let output = qemu.collect_until("[FATAL] smoke_c: ", Duration::from_secs(60));
+    qemu.kill();
+
+    let (decoded, _) = nros_tests::compact_log::decode(&output, &table);
+    assert!(
+        !decoded.contains("[compact log") && !decoded.contains(nros_log_wire::LINE_MARKER),
+        "a record did not decode:\n{decoded}"
+    );
+    assert_output_contains(&strip_clock(&decoded), C_EXPECTED_LINES);
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {

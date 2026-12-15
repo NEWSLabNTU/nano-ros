@@ -986,10 +986,12 @@ config NROS_LOG_FORMAT
       formats it on the host from the same ELF. Compact saves the flash the
       strings take and the formatting work on the board.
 
-      A compact image has no finished text on the board, so a sink that needs
-      it is refused: enabling /rosout stops the build, and a sink added at run
-      time is not installed. Set this back to `text` to get either. A board
-      whose linker script does not keep the string section out of flash
+      A compact image does not publish /rosout, which needs finished text. If
+      the image states the format itself, the stock /rosout is dropped, with a
+      note at build time. The build stops for an image that names `rosout`, in
+      `features` or in a `node_interfaces` list. A sink added at run time is
+      not installed. Set this back to `text` to get either. A board whose
+      linker script does not keep the string section out of flash
       refuses `compact` at build time.
 
 

@@ -1,0 +1,26 @@
+# The C logging image in the compact format: one C component that logs a
+# record at every severity, booted by the generated entry. It is the only
+# image that links the compact format through CMake, so a link option that
+# stops reaching a C image (its build-id) fails this build.
+
+[system]
+name = "logging_smoke_c"
+rmw = "zenoh"
+domain_id = 0
+
+[[component]]
+pkg = "logging_smoke_c"
+class = "logging_smoke_c::LoggingSmoke"
+name = "logging_smoke"
+
+[image.mps2-an385-freertos]
+board = "mps2-an385-freertos"
+# `nros_tests::alloc::FREERTOS_C_LOGGING_PORT`.
+locator = "tcp/10.0.2.2:8140"
+os_config = ["board-net.toml"]
+
+[image.mps2-an385-freertos.knobs.log]
+format = "compact"
+
+[board_config."mps2-an385-freertos"]
+netstack = "lwip"

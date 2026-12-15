@@ -282,6 +282,12 @@ pub const FREERTOS_C_ISR_WAKE_PORT: u16 = aux_port(PlatformId::FreertosMps2, 1);
 /// their locator.
 pub const FREERTOS_AN536_PUBSUB_PORT: u16 = aux_port(PlatformId::FreertosMps2, 2);
 
+/// The compact-format C logging image
+/// (`packages/testing/nros-tests/bins/logging-smoke-freertos-c-mps2`). Its
+/// entry opens a session before the component logs, so it needs a router; its
+/// `system.toml` states this port as its locator.
+pub const FREERTOS_C_LOGGING_PORT: u16 = aux_port(PlatformId::FreertosMps2, 4);
+
 /// Does this cell's image BAKE its isolation values at build time?
 ///
 /// Native cells are ephemeral (runtime ports, `unique_ros_domain_id`); every
@@ -450,6 +456,7 @@ mod tests {
             BAREMETAL_RTIC_LEVELS_PORT,
             FREERTOS_ISR_WAKE_PORT,
             FREERTOS_C_ISR_WAKE_PORT,
+            FREERTOS_C_LOGGING_PORT,
             THREADX_ISR_WAKE_PORT,
             NUTTX_ISR_WAKE_PORT,
             BAREMETAL_ISR_WAKE_PORT,
