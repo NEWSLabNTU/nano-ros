@@ -657,6 +657,11 @@ impl Endpoint {
 /// created, `select` is stated on every member and agrees across them, and
 /// `1 <= select <= members`.
 ///
+/// `waived = true` marks an `init` row the bringup's `[census.waive]` accepts
+/// as one this boot may not create: at the first spin it has none, or exactly
+/// `count`. `count` stays the maximum the image is sized for. Written only
+/// when true, and refused on a row that is not `init`.
+///
 /// Every QoS policy is a [`Fact`]: stated, refused with a reason, or absent.
 /// The three durations are microseconds, so a contract's fractional
 /// milliseconds survive.
@@ -677,8 +682,12 @@ pub struct InventoryEntry {
     /// The RESOLVED topic, service or action name.
     pub topic: String,
     pub created: Created,
-    /// The most instances the node creates; exactly this many for `init`.
+    /// The most instances the node creates; exactly this many for `init`,
+    /// or none when [`Self::waived`].
     pub count: u32,
+    /// The bringup waives this `init` row: a boot may create none of it.
+    #[serde(default)]
+    pub waived: bool,
     /// Who declared the row.
     #[serde(default)]
     pub source: EntrySource,
@@ -728,6 +737,7 @@ impl InventoryEntry {
             topic: topic.into(),
             created,
             count,
+            waived: false,
             source: EntrySource::Contract,
             one_of: None,
             select: None,
@@ -877,6 +887,13 @@ impl InventoryEntry {
             return Err(format!(
                 "[{section}] declares count = 0: an entry stands for at least one endpoint. \
                  Remove the entry instead"
+            ));
+        }
+        if self.waived && self.created != Created::Init {
+            return Err(format!(
+                "[{section}] states waived = true and created = \"{}\": a waiver accepts an \
+                 `init` endpoint that the boot does not create, and no other row requires one",
+                self.created.tag()
             ));
         }
         match (&self.one_of, self.select) {
@@ -2612,6 +2629,30 @@ mod inventory_tests {
         let text = crate::render(&inventory()).replacen("created = \"init\"\n", "", 1);
         let msg = parse_err(&text);
         assert!(msg.contains("created"), "{msg}");
+    }
+
+    /// A waived `init` row round-trips, an unwaived one does not mention it,
+    /// and no other row may state it.
+    #[test]
+    fn waived_is_stated_only_on_an_init_row() {
+        let plain = crate::render(&inventory());
+        assert!(!plain.contains("waived"), "{plain}");
+        let text = plain.replacen(
+            "created = \"init\"\n",
+            "created = \"init\"\nwaived = true\n",
+            1,
+        );
+        let back = crate::parse(&text, Path::new("inv.toml")).unwrap();
+        assert_eq!(back.inventory.iter().filter(|r| r.waived).count(), 1);
+        let again = crate::parse(&crate::render(&back), Path::new("inv.toml")).unwrap();
+        assert_eq!(again, back);
+        let msg = parse_err(&plain.replacen(
+            "created = \"deferred\"\n",
+            "created = \"deferred\"\nwaived = true\n",
+            1,
+        ));
+        assert!(msg.contains("waived = true"), "{msg}");
+        assert!(msg.contains("deferred"), "{msg}");
     }
 
     #[test]

@@ -290,14 +290,15 @@ A deferred endpoint is analysed as if it existed from the first release. That is
  ───────────────────────────────────────────────────────  [S1.R16]
   the registration fails with an error naming the entry and the reason; nothing is created
 
-  the first spin of n's executor,  an init entry of I(n) with fewer registrations than its count
+  the first spin of n's executor,  an init entry of I(n) with fewer registrations than its count,
+  unless the census waives the entry and it has none
  ───────────────────────────────────────────────────────  [S1.R17]
   the spin fails with an error naming the entry
 ```
 
-**Lemma L1.5 (inventory).** On a running image whose build passed S1.R11 to S1.R14, every endpoint that exists is an instance of an entry of I(n), within its count and its OneOf's select; and after the first spin every init entry has exactly its count. So the callbacks S1 built are the callbacks that can run: none is missing (S1.R12, S1.R17) and none is extra (S1.R11, S1.R16).
+**Lemma L1.5 (inventory).** On a running image whose build passed S1.R11 to S1.R14, every endpoint that exists is an instance of an entry of I(n), within its count and its OneOf's select; and after the first spin every init entry has exactly its count, or, when the census waives it (`[census.waive]`), none or exactly its count: a waived endpoint is one the code may not create, and the build's join already accepts that (S1.R12). So the callbacks S1 built are the callbacks that can run: none is missing (S1.R12, S1.R17) and none is extra (S1.R11, S1.R16).
 
-**Evidence.** S1.R11 to S1.R14: tests over probe rows and contracts, including a remapped multi-instance component, a deferred publisher, and a OneOf pair. S1.R16 and S1.R17: executor tests that register an undeclared endpoint, a late init endpoint, one instance too many and two OneOf members, and see each fail. L1.5 then follows from the rules.
+**Evidence.** S1.R11 to S1.R14: tests over probe rows and contracts, including a remapped multi-instance component, a deferred publisher, and a OneOf pair. S1.R16 and S1.R17: executor tests that register an undeclared endpoint, a late init endpoint, one instance too many and two OneOf members, and see each fail; and a waived init entry with none, all and part of its count. L1.5 then follows from the rules.
 
 **Code today.** The join is `nros-cli-core::contract_join`. It matches on (kind, type, resolved topic) but refuses rows behind a remap or a relative name on a multi-instance component, and an unmatched row only raises `undeclared_endpoints`, which turns sizing to its worst case and never fails the build. Nothing detects a declared endpoint that is never created. The run-time half is `nros-node::declared_qos`: every registration already looks up its declared row, but checks only depth, reliability and durability, and lets a registration with no row through.
 

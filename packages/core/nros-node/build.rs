@@ -1664,7 +1664,7 @@ fn emit_declared_inventory(out_dir: &str, desc: Option<&nros_sizing_descriptor::
             "crate::declared_inventory::InventoryEntry {{ node: {:?}, \
              kind: crate::declared_inventory::InventoryKind::{kind}, type_name: {:?}, \
              type_name_dds: {:?}, topic: {:?}, \
-             created: crate::declared_inventory::Created::{created}, count: {}, \
+             created: crate::declared_inventory::Created::{created}, count: {}, waived: {}, \
              source: crate::declared_inventory::EntrySource::{source}, one_of: {one_of}, \
              history: {}, depth: {}, reliability: {}, durability: {}, deadline_us: {}, \
              liveliness: {}, liveliness_lease_us: {}, lifespan_us: {} }}",
@@ -1673,6 +1673,7 @@ fn emit_declared_inventory(out_dir: &str, desc: Option<&nros_sizing_descriptor::
             dds_type_name(&r.type_name),
             r.topic,
             r.count,
+            r.waived,
             opt(history),
             opt(r.depth().get().map(|v| v.to_string())),
             opt(reliability),

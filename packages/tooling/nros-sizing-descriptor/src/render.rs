@@ -110,6 +110,9 @@ pub fn render(desc: &SizingDescriptor) -> String {
         out.push_str(&format!("topic = \"{}\"\n", escape(&row.topic)));
         out.push_str(&format!("created = \"{}\"\n", row.created.tag()));
         out.push_str(&format!("count = {}\n", row.count));
+        if row.waived {
+            out.push_str("waived = true\n");
+        }
         out.push_str(&format!("source = \"{}\"\n", row.source.tag()));
         if let (Some(group), Some(select)) = (&row.one_of, row.select) {
             out.push_str(&format!("one_of = \"{}\"\n", escape(group)));
