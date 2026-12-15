@@ -262,11 +262,13 @@ fn behind(model: &EventModel, source: &str, r: Premised) -> EventModel {
                 Fact::Known(p) => {
                     Fact::Known(Premised::new(p.us.saturating_sub(r.us), weak(p.evidence)))
                 }
-                absent @ Fact::Absent(_) => absent.clone(),
+                // No minimum distance stays none, absent or refused.
+                other @ (Fact::Absent(_) | Fact::Refused { .. }) => other.clone(),
             };
             let max_gap = match &model.max_gap_us {
                 Fact::Known(p) => Fact::Known(add(*p)),
-                absent @ Fact::Absent(_) => absent.clone(),
+                // No longest gap stays none: a response time cannot give one.
+                other @ (Fact::Absent(_) | Fact::Refused { .. }) => other.clone(),
             };
             EventModel::sporadic(source, d_min, max_gap)
         }
@@ -608,6 +610,16 @@ fn periods(streams: &[EventModel]) -> Result<Vec<(u64, u64)>, String> {
             (Some(t), Some(j), _) if t.us > 0 => Ok((t.us, j.us)),
             (None, _, Fact::Known(d)) if d.us > 0 => Ok((d.us, 0)),
             (_, _, Fact::Absent(a)) => Err(describe(a)),
+            // A load needs the minimum distance, a LOWER bound. Only a
+            // longest gap is ever refused today (a request with no
+            // longest-gap key): its minimum distance is the stated
+            // `min_interarrival`, or absent, so the load stays analysable.
+            // A refused minimum distance is no load bound either.
+            (_, _, Fact::Refused { refusals }) => Err(refusals
+                .iter()
+                .map(|r| format!("{} on `{}`: {}", r.construct, r.origin, r.rule))
+                .collect::<Vec<_>>()
+                .join("; ")),
             _ => Err(format!(
                 "`{}` may arrive twice at once: state its minimum inter-arrival time",
                 m.source
@@ -751,6 +763,28 @@ fn sampled_backlog(f: &Facts<'_>, arrivals: &Arrivals, fp: &mut FixedPoint) {
                 let r = bounded_response(v).map_or(0, |p| p.us);
                 let window = match &release.max_gap_us {
                     Fact::Known(g) => g.us.saturating_add(r),
+                    // A refused gap has no window either. The verdict
+                    // records it as this queue's gap until the analysis
+                    // can carry a refusal (#6711).
+                    Fact::Refused { refusals } => {
+                        v.gaps.push(rta::Gap {
+                            dim: "queue-depth",
+                            reason: format!(
+                                "`{id}` samples `{}` from a queue of depth {depth}, and the \
+                                 longest gap between its reads is refused: {}",
+                                input.topic,
+                                refusals
+                                    .iter()
+                                    .map(|r| format!(
+                                        "{} on `{}`: {}",
+                                        r.construct, r.origin, r.rule
+                                    ))
+                                    .collect::<Vec<_>>()
+                                    .join("; ")
+                            ),
+                        });
+                        continue;
+                    }
                     Fact::Absent(a) => {
                         v.gaps.push(rta::Gap {
                             dim: "queue-depth",

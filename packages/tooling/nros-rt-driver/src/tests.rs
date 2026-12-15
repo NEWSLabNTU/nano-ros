@@ -770,6 +770,16 @@ fn every_enum_in_a_level_has_a_stable_wire_name() {
             }),
             json!({"kind": "unbounded", "subject": "s", "why": "w"}),
         ),
+        // #6712: a timing-level time no stated fact can give, with every
+        // refusal that reaches it.
+        (
+            wire(nros_rt_passes::merge::Fact::refused([
+                nros_rt_passes::merge::Refused::new("/s/srv", "c", "r"),
+            ])),
+            json!({"kind": "refused", "refusals": [
+                {"origin": "/s/srv", "construct": "c", "rule": "r"}
+            ]}),
+        ),
         (wire(OffsetFact::OneClock), json!({"kind": "one_clock"})),
         (
             wire(OffsetFact::Bounded {

@@ -818,3 +818,119 @@ fn a_refused_step_refuses_the_route_with_its_construct() {
     assert_eq!(rule, "the level analysis covers fixed-priority levels only");
     assert!(routes[0].missing().is_empty(), "{:?}", routes[0]);
 }
+
+/// A longest gap or a minimum distance no stated fact can give.
+fn refused_fact(origin: &str) -> Fact {
+    Fact::refused([Refused::new(
+        origin,
+        "a request from outside the image has no longest-gap key",
+        "no key states the longest gap of such a request",
+    )])
+}
+
+/// `external`, with the source's facts given outright.
+fn external_with(d_min: Fact, max_gap: Fact) -> Ir {
+    let source = EventModel::sporadic("/e", d_min, max_gap);
+    ir(
+        vec![sub_rec("/b", "sub_e", 20_000, 1_000, 10_000)],
+        &[("/b/sub_e", "/b/p")],
+        vec![merge(
+            path("/b", "p"),
+            MergeRule::Sum,
+            vec![trig("/b/sub_e", "/e", &[], source)],
+        )],
+        vec![route(
+            &[path("/b", "p")],
+            vec![hop("/e", InputKind::Triggering)],
+            Some(1_000_000),
+        )],
+    )
+}
+
+#[test]
+fn a_refused_source_gap_refuses_the_route_naming_where_it_started() {
+    let known = Fact::Known(Premised::new(20_000, Evidence::Declared));
+    let (_, routes) = composed(&external_with(known, refused_fact("/b/sub_e")));
+    let Verdict::Unanalysable(r) = &routes[0].verdict else {
+        panic!("a refused source is a refusal, never a missing fact: {routes:?}");
+    };
+    assert!(r.construct.contains("on `/b/sub_e`"), "{r:?}");
+    assert!(r.rule.contains("no key states the longest gap"), "{r:?}");
+    assert!(routes[0].missing().is_empty(), "{routes:?}");
+}
+
+#[test]
+fn a_refused_minimum_distance_refuses_the_arrival_count() {
+    // The queue's arrival count needs the LOWER bound; with none that any
+    // fact could give, the count is refused, not reported missing. (A step
+    // whose own arrivals are refused gets no verdict to reach the queue term
+    // through until the response-time analysis carries a refusal: #6711.)
+    let gap = Fact::Known(Premised::new(500_000, Evidence::Declared));
+    let stream = EventModel::sporadic("/e", refused_fact("/b/sub_e"), gap);
+    match eta(&stream, 10_000) {
+        Err(Err(r)) => assert!(r.construct.contains("on `/b/sub_e`"), "{r:?}"),
+        other => panic!("a refused minimum distance is a refusal: {other:?}"),
+    }
+    let absent = EventModel::sporadic(
+        "/e",
+        Fact::Absent(Absent::on("/b/sub_e", "max_rate", "a bound")),
+        Fact::Known(Premised::new(500_000, Evidence::Declared)),
+    );
+    assert!(matches!(eta(&absent, 10_000), Err(Ok(Gap::Fact(_)))));
+}
+
+/// `/a/p` takes two inputs from outside the image whose longest gaps are
+/// both refused, and publishes `/x` into `/b/q`; the route starts at `/x`.
+fn refused_upstream() -> Ir {
+    let known = || Fact::Known(Premised::new(20_000, Evidence::Declared));
+    let src = |t: &str, origin: &str| EventModel::sporadic(t, known(), refused_fact(origin));
+    ir(
+        vec![
+            sub_rec("/a", "sub_z", 20_000, 1_000, 10_000),
+            sub_rec("/a", "sub_m", 20_000, 1_000, 10_000),
+            sub_rec("/b", "sub_x", 20_000, 1_000, 10_000),
+        ],
+        &[
+            ("/a/sub_z", "/a/p"),
+            ("/a/sub_m", "/a/p"),
+            ("/b/sub_x", "/b/q"),
+        ],
+        vec![
+            merge(
+                path("/a", "p"),
+                MergeRule::Sum,
+                vec![
+                    trig("/a/sub_z", "/z", &[], src("/z", "/a/sub_z")),
+                    trig("/a/sub_m", "/m", &[], src("/m", "/a/sub_m")),
+                ],
+            ),
+            merge(
+                path("/b", "q"),
+                MergeRule::Sum,
+                vec![trig(
+                    "/b/sub_x",
+                    "/x",
+                    &[path("/a", "p")],
+                    periodic("/x", 20_000, 0),
+                )],
+            ),
+        ],
+        vec![route(
+            &[path("/b", "q")],
+            vec![hop("/x", InputKind::Triggering)],
+            Some(1_000_000),
+        )],
+    )
+}
+
+#[test]
+fn a_refusal_upstream_reaches_a_route_downstream_with_every_origin() {
+    let (_, routes) = composed(&refused_upstream());
+    let Verdict::Unanalysable(r) = &routes[0].verdict else {
+        panic!("an inherited refusal stays a refusal downstream: {routes:?}");
+    };
+    // Both origins, sorted, so the output is deterministic.
+    let m = r.construct.find("`/a/sub_m`").expect("names /a/sub_m");
+    let z = r.construct.find("`/a/sub_z`").expect("names /a/sub_z");
+    assert!(m < z, "{r:?}");
+}
