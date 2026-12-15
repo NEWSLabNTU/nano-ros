@@ -20,8 +20,9 @@ each one has a negative control in --self-test:
               the id commit `Claude-Session:` trailers carry. No marker, a
               marker from before markers were written at creation (GitHub
               #6736: `just setup-worktree` used to write one for whichever
-              session first set a tree up), a marker whose session disagrees
-              with a `Claude-Session:` trailer on HEAD's own commits, or
+              session first set a tree up), a marker whose session none of
+              the `Claude-Session:` trailers on HEAD's own commits names
+              (when any do), or
               another owner's: LISTED AND SKIPPED, never removed. An
               ownership that cannot be proven is not assumed.
   MERGED      every commit on the worktree's HEAD is already in `origin/main`
@@ -122,10 +123,17 @@ ORIGINS = ("created", "claimed")
 SESSION_RE = re.compile(r"session_[A-Za-z0-9]+")
 
 
-def write_marker(path, me, origin):
-    lines = [me, f"origin={origin}"]
+def new_marker(me, origin):
+    """The fields a marker written now by `me` would have."""
+    fields = {"owner": me, "origin": origin}
     if caller_session():
-        lines.append(f"claude-session={caller_session()}")
+        fields["claude-session"] = caller_session()
+    return fields
+
+
+def write_marker(path, me, origin):
+    fields = new_marker(me, origin)
+    lines = [fields.pop("owner")] + [f"{k}={v}" for k, v in fields.items()]
     (private_git_dir(path) / MARKER).write_text("\n".join(lines) + "\n")
 
 
@@ -157,7 +165,11 @@ def trailer_sessions(path, base="origin/main"):
 
 def ownership(path, base="origin/main"):
     """(owner, problem): the owner a tool may act for, or "" and why not."""
-    m = read_marker(path)
+    return judge(read_marker(path), path, base)
+
+
+def judge(m, path, base="origin/main"):
+    """`ownership` for the marker fields `m` (None: no marker)."""
     if m is None:
         return "", "no nros-owner marker"
     owner = m["owner"]
@@ -165,11 +177,13 @@ def ownership(path, base="origin/main"):
         return "", (f"marker names {owner} but was not written when the tree was created "
                     "(re-mark with `just worktree-prune --mark <path>` if you made it)")
     mine = m.get("claude-session", "")
-    if mine:
-        others = sorted(trailer_sessions(path, base) - {mine})
-        if others:
-            return "", (f"marker names {owner} ({mine}) but HEAD's commits name "
-                        f"{', '.join(others)}")
+    named = trailer_sessions(path, base)
+    # A tree stacked on a peer's branch carries the peer's trailers too, so
+    # the marker is contradicted only when HEAD's commits name sessions and
+    # none of them is the marker's own.
+    if mine and named and mine not in named:
+        return "", (f"marker names {owner} ({mine}) but HEAD's commits name only "
+                    f"{', '.join(sorted(named))}")
     return owner, ""
 
 
@@ -490,19 +504,21 @@ def run(argv, cwd=None):
             return 2
         m = read_marker(target)
         have = m["owner"] if m else ""
-        if have and have != me and m.get("origin") in ORIGINS:
+        # Any marker naming someone else, a setup-written one included: what
+        # it proves is not ours to overrule (GitHub #6736).
+        if have and have != me:
             print(f"worktree-prune: {target} is already owned by {have}; not re-marked", file=sys.stderr)
             return 1
         if os.path.realpath(git(["rev-parse", "--show-toplevel"], target).stdout.strip()) \
                 == os.path.realpath(common_root(target)):
             print("worktree-prune: that is the main checkout, which is nobody's to prune", file=sys.stderr)
             return 1
-        write_marker(target, me, "claimed")
-        owner, problem = ownership(target, base)
+        # Judged before it is written: a refused claim leaves no marker.
+        owner, problem = judge(new_marker(me, "claimed"), target, base)
         if not owner:
-            print(f"worktree-prune: {target} marked, but still not yours to remove: {problem}",
-                  file=sys.stderr)
+            print(f"worktree-prune: {target} not marked: {problem}", file=sys.stderr)
             return 1
+        write_marker(target, me, "claimed")
         print(f"worktree-prune: {target} is owned by {me}")
         return 0
     repo = common_root(cwd)
@@ -746,7 +762,17 @@ def self_test():
               cwd=p)
             G("push", "-q", "origin", "HEAD:adopted", cwd=p)
             merge_to_main("adopted"); write_marker(p, "me", "created")
-            cases["adopted"] = "skip:(session_me) but HEAD's commits name session_other"
+            cases["adopted"] = "skip:(session_me) but HEAD's commits name only session_other"
+            # 26 merged and clean, stacked on a peer's commit: HEAD names the
+            #    peer AND this session -> remove
+            p = wt("stacked")
+            for name, sess in (("st1", "session_other"), ("st2", "session_me")):
+                (p / name).write_text("x"); G("add", name, cwd=p)
+                G("commit", "-q", "-m", f"{name}\n\nClaude-Session: https://claude.ai/code/{sess}",
+                  cwd=p)
+            G("push", "-q", "origin", "HEAD:stacked", cwd=p)
+            merge_to_main("stacked"); write_marker(p, "me", "created")
+            cases["stacked"] = "remove"
 
             def verdicts(me_override=None):
                 if me_override is not None:
@@ -835,9 +861,20 @@ def self_test():
             os.environ["NROS_WORKTREE_OWNER"] = "me"
             if sid:
                 os.environ["CLAUDE_CODE_SESSION_ID"] = sid
-            # an explicit --mark of an adopted tree is still refused by its commits
-            if quiet(run, ["--mark", str(t / "adopted")], cwd=str(m)) == 0:
+            # an explicit --mark of an unmarked tree whose commits are another
+            # session's is refused, and leaves no marker
+            p = wt("theirsonly")
+            (p / "to").write_text("x"); G("add", "to", cwd=p)
+            G("commit", "-q", "-m", "t\n\nClaude-Session: https://claude.ai/code/session_other", cwd=p)
+            if quiet(run, ["--mark", str(p)], cwd=str(m)) == 0:
                 fails.append("--mark claimed a tree whose commits are another session's")
+            if read_marker(p) is not None:
+                fails.append("a refused --mark left its marker written")
+            # --mark never overrules a setup-written marker naming someone else,
+            # even on a tree whose commits name nobody
+            p = wt("legacyother"); (private_git_dir(p) / MARKER).write_text("someone\n")
+            if quiet(run, ["--mark", str(p)], cwd=str(m)) == 0 or owner_of(p):
+                fails.append("--mark took over another owner's setup-written marker")
             # GitHub #6736 -- the real hook: a repository that carries it, its
             # lib and this script, run by git itself on `git worktree add`.
             # A new tree is marked as created by the caller; a checkout of an
@@ -894,7 +931,7 @@ def self_test():
         print(f"worktree-prune self-test FAIL: {f}", file=sys.stderr)
     if fails:
         return 1
-    print("worktree-prune self-test: OK (25 worktree cases, the no-remote negative control, a hanging remote, dry run, identity, --mark, --mark-new, the creation hook, --mark-if-absent, current worktree, --apply)")
+    print("worktree-prune self-test: OK (26 worktree cases, the no-remote negative control, a hanging remote, dry run, identity, --mark, --mark-new, the creation hook, --mark-if-absent, current worktree, --apply)")
     return 0
 
 
