@@ -428,6 +428,7 @@ dependencies = [
  "nros-build-paths",
  "serde",
  "toml",
+ "toml_edit",
 ]
 
 [[package]]

@@ -447,13 +447,69 @@ pub fn set(dir: &Path, version: &str) -> Result<PathBuf> {
     set_spec(dir, &PinSpec::Release(version.to_string()))
 }
 
-/// [`set`] for any form. The file is rewritten whole, so it names exactly the
-/// one form given.
+/// [`set`] for any form. A new pin gets [`render_spec`]'s file. An existing
+/// one is edited in place: the `[toolchain]` table loses every form's keys and
+/// gains the given form's, so it names exactly that one form, and the rest of
+/// the file (the project's own comments included) is kept as it was.
 pub fn set_spec(dir: &Path, spec: &PinSpec) -> Result<PathBuf> {
     let path = dir.join(FILE_NAME);
-    std::fs::write(&path, render_spec(spec))
+    let text = match std::fs::read_to_string(&path) {
+        Ok(old) => edit_spec(&old, spec)
+            .wrap_err_with(|| format!("edit the toolchain pin {}", path.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => render_spec(spec),
+        Err(e) => {
+            return Err(e).wrap_err_with(|| format!("read the toolchain pin {}", path.display()));
+        }
+    };
+    std::fs::write(&path, text)
         .wrap_err_with(|| format!("write the toolchain pin {}", path.display()))?;
     Ok(path)
+}
+
+/// `old`, a pin file, with its `[toolchain]` table naming `spec` and nothing
+/// else of it changed.
+fn edit_spec(old: &str, spec: &PinSpec) -> Result<String> {
+    let mut doc: toml_edit::DocumentMut = old.parse()?;
+    let table = doc
+        .entry("toolchain")
+        .or_insert_with(toml_edit::table)
+        .as_table_mut()
+        .ok_or_else(|| eyre::eyre!("`toolchain` is not a table"))?;
+    let wanted: Vec<(&str, &str)> = match spec {
+        PinSpec::Release(v) => vec![("version", v.as_str())],
+        PinSpec::Git { url, rev } => vec![("git", url.as_str()), ("rev", rev.as_str())],
+        PinSpec::Path(p) => vec![("path", p.as_str())],
+    };
+    // A comment above the pin lives in its KEY's decor, so removing the key
+    // drops it. Keep the decor of the first pin key the file has, and give it
+    // to the first key this form writes.
+    let carried = ["version", "git", "rev", "path"]
+        .into_iter()
+        .find_map(|k| table.key(k).map(|key| key.leaf_decor().clone()));
+    for key in ["version", "git", "rev", "path"] {
+        if !wanted.iter().any(|(k, _)| *k == key) {
+            table.remove(key);
+        }
+    }
+    for (key, val) in &wanted {
+        match table.get_mut(key).and_then(toml_edit::Item::as_value_mut) {
+            // Same key: replace the value in place, keeping its own decor.
+            Some(existing) => {
+                let decor = existing.decor().clone();
+                *existing = toml_edit::Value::from(*val);
+                *existing.decor_mut() = decor;
+            }
+            None => {
+                table.insert(key, toml_edit::value(*val));
+            }
+        }
+    }
+    if let (Some(decor), Some((first, _))) = (carried, wanted.first()) {
+        if let Some(mut key) = table.key_mut(first) {
+            *key.leaf_decor_mut() = decor;
+        }
+    }
+    Ok(doc.to_string())
 }
 
 /// How [`running_version`] learned the version — printed beside it, because a
@@ -728,6 +784,57 @@ mod tests {
         let path = write(dir.path(), "0.5.0-nros1").unwrap();
         let pin = load(&path).unwrap();
         assert_eq!(pin.version, "0.5.0-nros1");
+    }
+
+    /// `nros pin` moves the pin and keeps the project's own comments: a team's
+    /// notes at the top of the file, and beside the table, survive every form.
+    #[test]
+    fn set_keeps_the_project_s_own_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        std::fs::write(
+            &path,
+            "# Team note: bump with the firmware release, see RELEASING.md.\n\
+             [toolchain]\n\
+             # pinned for the field trial\n\
+             version = \"0.5.0-nros11\"\n",
+        )
+        .unwrap();
+        set(dir.path(), "0.6.0-nros12").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.starts_with("# Team note: bump with the firmware release"),
+            "{text}"
+        );
+        assert!(text.contains("# pinned for the field trial"), "{text}");
+        assert!(!text.contains("written by `nros build`"), "{text}");
+        assert_eq!(load(&path).unwrap().version, "0.6.0-nros12");
+
+        let rev = "0123456789abcdef0123456789abcdef01234567";
+        set_spec(
+            dir.path(),
+            &PinSpec::Git {
+                url: "https://example.com/nano-ros.git".into(),
+                rev: rev.into(),
+            },
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# Team note"), "{text}");
+        assert!(!text.contains("version ="), "{text}");
+        assert!(text.contains(rev), "{text}");
+        assert!(text.contains("# pinned for the field trial"), "{text}");
+    }
+
+    /// A project with no pin yet gets the documented header.
+    #[test]
+    fn set_writes_the_header_into_a_new_pin() {
+        let dir = tempfile::tempdir().unwrap();
+        set(dir.path(), "0.6.0-nros12").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(FILE_NAME)).unwrap(),
+            render("0.6.0-nros12")
+        );
     }
 
     #[test]
