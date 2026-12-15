@@ -281,8 +281,15 @@ pub fn concatenate(curves: &[ServiceCurve]) -> ServiceCurve {
 pub fn delay_bound(arrival: TokenBucket, curve: ServiceCurve) -> Option<u64> {
     match curve.rate {
         None => Some(curve.latency_us),
-        Some(r) if arrival.rho > r || r <= 0.0 => None,
-        Some(r) => Some(curve.latency_us + (arrival.sigma as f64 * 1_000_000.0 / r).ceil() as u64),
+        // A NaN rate is no rate: `r > 0.0` is false for it.
+        Some(r) if r.is_nan() || r <= 0.0 || arrival.rho > r => None,
+        Some(r) => Some(
+            curve
+                .latency_us
+                .saturating_add(crate::callback_record::ceil_up(
+                    arrival.sigma as f64 * 1_000_000.0 / r,
+                )),
+        ),
     }
 }
 

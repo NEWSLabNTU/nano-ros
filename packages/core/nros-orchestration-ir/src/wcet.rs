@@ -202,7 +202,8 @@ pub enum WcetError {
         bound: u64,
     },
     /// A margin that shrinks the high-water mark rather than inflating it.
-    NegativeMargin { margin_percent: f64 },
+    /// A margin that is negative, NaN or infinite.
+    MarginOutOfRange { margin_percent: f64 },
     /// A method named for a bound that is not there.
     MethodWithoutBound { boundary: String },
     /// An exceedance probability outside (0, 1).
@@ -244,10 +245,10 @@ impl std::fmt::Display for WcetError {
                 "{boundary}: bound_cycles {bound} is below max_observed_cycles {observed} \
                  — the code was already seen taking longer than the bound claims it can"
             ),
-            Self::NegativeMargin { margin_percent } => write!(
+            Self::MarginOutOfRange { margin_percent } => write!(
                 f,
-                "margin_percent {margin_percent} is negative — a margin inflates the \
-                 high-water mark, it does not shrink it"
+                "margin_percent {margin_percent} is not a finite, non-negative percentage — a \
+                 margin inflates the high-water mark, it does not shrink it"
             ),
             Self::MethodWithoutBound { boundary } => write!(
                 f,
@@ -279,10 +280,12 @@ impl WcetProfile {
         if !self.counter_valid {
             out.push(WcetError::CounterNotValid);
         }
+        // GitHub #6763 -- NaN compares false both ways, so the range is
+        // checked as what a margin must be, not what it must not be.
         if let Some(m) = self.margin_percent
-            && m < 0.0
+            && !(m.is_finite() && m >= 0.0)
         {
-            out.push(WcetError::NegativeMargin { margin_percent: m });
+            out.push(WcetError::MarginOutOfRange { margin_percent: m });
         }
         for (boundary, b) in &self.boundaries {
             // The key is `<node_fqn>/<path_name>`, and a node FQN is a ROS
@@ -362,7 +365,7 @@ impl WcetProfile {
         }
         let margin = self.margin_percent?;
         let inflated = (b.max_observed_cycles as f64) * (1.0 + margin / 100.0);
-        Some(inflated.ceil() as u64)
+        Some(crate::callback_record::ceil_up(inflated))
     }
 
     /// This boundary's `exec_ms`, or `None`.
@@ -494,14 +497,24 @@ mod tests {
     }
 
     #[test]
-    fn a_negative_margin_is_rejected() {
+    fn a_negative_or_non_finite_margin_is_rejected() {
+        for m in [-10.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut p = profile(Some(168_000_000));
+            p.margin_percent = Some(m);
+            assert!(
+                p.validate()
+                    .iter()
+                    .any(|e| matches!(e, WcetError::MarginOutOfRange { .. })),
+                "{m}"
+            );
+        }
+        // A bound computed from one anyway never shrinks to zero.
         let mut p = profile(Some(168_000_000));
-        p.margin_percent = Some(-10.0);
-        assert!(
-            p.validate()
-                .iter()
-                .any(|e| matches!(e, WcetError::NegativeMargin { .. }))
-        );
+        p.margin_percent = Some(f64::NAN);
+        let any = p.boundaries.keys().next().cloned().unwrap();
+        if p.boundaries[&any].bound_cycles.is_none() {
+            assert_eq!(p.bound_cycles(&any), Some(u64::MAX));
+        }
     }
 
     #[test]
