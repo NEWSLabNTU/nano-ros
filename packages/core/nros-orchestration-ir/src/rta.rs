@@ -2757,6 +2757,36 @@ mod tests {
         }
     }
 
+    // GitHub #6765: a backend stating no tasks and no locks (`tasks = []`,
+    // `locks = []`) leaves neither gap; leaving them unstated keeps both.
+    #[test]
+    fn a_backend_stating_no_tasks_and_no_locks_leaves_neither_gap() {
+        let backend_gaps = |facts: RmwFacts<'_>| {
+            let mut c = core(vec![
+                task("hi", 0, 0, 1, 10, 10),
+                task("lo", 1, 0, 5, 50, 50),
+            ]);
+            facts.apply(&mut c, &[]);
+            analyse(&c)
+                .into_iter()
+                .flat_map(|v| v.gaps)
+                .map(|g| g.dim)
+                .filter(|d| *d == "rmw-backend" || *d == "rmw-locks")
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let stated = RmwFacts {
+            locks: Some(&[]),
+            tasks: Some(&[]),
+        };
+        assert!(backend_gaps(stated).is_empty());
+        assert_eq!(
+            backend_gaps(RmwFacts::default())
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["rmw-backend", "rmw-locks"]
+        );
+    }
+
     // #6303: unstated RMW locks are a gap typed `rmw-locks`; the bound is
     // the one without them, and the verdict says so.
     #[test]
