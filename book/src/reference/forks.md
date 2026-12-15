@@ -34,11 +34,11 @@ nano-ros builds `packages/rmw/zenoh/zpico-sys/zenoh-pico` from the fork [jerry73
 | | |
 | --- | --- |
 | Upstream base | `1.10.1` (merge base [e1ab223a28aa](https://github.com/eclipse-zenoh/zenoh-pico/commit/e1ab223a28aaebb5dec1e70d98eab152332f777a)) |
-| Commits on top | 106 |
+| Commits on top | 108 |
 | Upstream commits the pin lacks | 0 |
-| Files changed | 133, +12151/−324 |
+| Files changed | 133, +12227/−324 |
 
-**Pinned commit:** `4a3c415bca242e5b74ba8952c5ea7df85355978f`
+**Pinned commit:** `de18f06f14cb1011f6ee2d1c4c5332fbe487ac56`
 
 ### Commits on top of upstream
 
@@ -150,12 +150,14 @@ nano-ros builds `packages/rmw/zenoh/zpico-sys/zenoh-pico` from the fork [jerry73
 | [45aae9b1ba](https://github.com/jerry73204/zenoh-pico/commit/45aae9b1ba1b48234550336b32acde2f9dc9722c) | feat(api): zp_wake_link_read moves sleeping link reads to ready |
 | [901cc6c829](https://github.com/jerry73204/zenoh-pico/commit/901cc6c829cca56c1ca9914e18b78352cef94364) | fix(runtime): the background executor never spins out a timed wait |
 | [4a3c415bca](https://github.com/jerry73204/zenoh-pico/commit/4a3c415bca242e5b74ba8952c5ea7df85355978f) | fix(net): local subscribers get a put whatever its remote send does |
+| [693576d2cf](https://github.com/jerry73204/zenoh-pico/commit/693576d2cfb1a1c7261af834a6e88004213a6eff) | fix(transport): under the split tx lock, neither a keep-alive nor a flush writes under _mutex_tx |
+| [de18f06f14](https://github.com/jerry73204/zenoh-pico/commit/de18f06f14cb1011f6ee2d1c4c5332fbe487ac56) | test(runtime): next_wake_ms may read one millisecond over |
 
 Reproduce:
 
 ```bash
 base=1.10.1
-head=jerry73204:zenoh-pico:4a3c415bca242e5b74ba8952c5ea7df85355978f
+head=jerry73204:zenoh-pico:de18f06f14cb1011f6ee2d1c4c5332fbe487ac56
 gh api "repos/eclipse-zenoh/zenoh-pico/compare/$base...$head" --jq '.ahead_by'
 ```
 
