@@ -5232,6 +5232,19 @@ dir = "packages/testing/nros-tests/fixtures/freertos_libc_clock"
 bringup = "src/libc_clock_bringup"
 image = "mps2-an385-freertos"
 
+# GitHub #6730 -- the malloc lock probe: no task runs inside another task's
+# `malloc` on FreeRTOS mps2-an385, with the lock-skipping control in the same
+# image. An owned entry that opens no session. Consumed by
+# tests/freertos_malloc_lock.rs.
+[[workspace_fixture]]
+id = "freertos-cpp-zenoh-malloc-lock"
+platform = "freertos"
+lang = "cpp"
+rmw = "zenoh"
+dir = "packages/testing/nros-tests/fixtures/freertos_malloc_lock"
+bringup = "src/malloc_lock_bringup"
+image = "mps2-an385-freertos"
+
 [[workspace_fixture]]
 id = "threadx-linux-cpp-zenoh-talker"
 platform = "threadx-linux"
