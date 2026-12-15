@@ -344,10 +344,9 @@ fn unbounded_reason(fp: &FixedPoint, callback: &str) -> String {
         .flat_map(|c| &c.verdicts)
         .find(|v| v.callback == callback)
         .unwrap();
-    match &v.outcome {
-        Outcome::Unanalysable { reason } => reason.clone(),
-        o => panic!("`{callback}` is bounded: {o:?}"),
-    }
+    v.outcome
+        .no_bound()
+        .unwrap_or_else(|| panic!("`{callback}` is bounded: {:?}", v.outcome))
 }
 
 // GitHub #6705: a derived unbounded release names the callback it comes
@@ -403,9 +402,11 @@ fn a_root_cause_names_the_gap_that_refused_it() {
     let cause = facts[0].cause.as_ref().expect("a root cause");
     assert_eq!(cause.callback, "/a/tick");
     assert_eq!(cause.gaps, vec!["rmw-lock-io".to_string()]);
+    // `/c/sub_y` holds the lock too, so it is refused on its own: a
+    // refusal wins over the arrivals it is missing (#6711).
     let reason = unbounded_reason(&fp, "/c/sub_y");
     assert!(
-        reason.contains("`/a/tick` has no bound (rmw-lock-io)"),
+        reason.contains("`/c/sub_y` holding RMW lock `tx` across a socket write"),
         "{reason}"
     );
 }
@@ -604,4 +605,40 @@ fn the_rta_pass_hands_on_the_last_rounds_verdicts() {
         .and_then(Option::as_ref)
         .expect("ran");
     assert_eq!(results.get::<Vec<CoreVerdicts>>("rta"), Some(&fp.verdicts));
+}
+
+// RFC-0154 D1, GitHub #6711: a path whose arrivals have no bound because its
+// publisher was refused is refused too, with the publisher's construct and
+// rule, transitively; it never asks for the publisher's response as a fact to
+// state.
+#[test]
+fn a_path_behind_a_refused_publisher_is_refused_too() {
+    let base = chain();
+    // The timer is the least urgent level, so it interferes with nobody, and
+    // its period is invalid, so its own verdict is refused.
+    let mut records = base.tir.callback_records.clone();
+    records.rotate_left(1);
+    records[2].period_us = Some(0);
+    let carries: Vec<(String, String)> = base.tir.m1.carries.clone().into_iter().collect();
+    let carries: Vec<(&str, &str)> = carries
+        .iter()
+        .map(|(c, p)| (c.as_str(), p.as_str()))
+        .collect();
+    let fp = iterate(&ir(records, &carries, base.tir.merges.clone())).expect("built");
+    let outcome = |callback: &str| {
+        fp.verdicts
+            .iter()
+            .flat_map(|c| &c.verdicts)
+            .find(|v| v.callback == callback)
+            .map(|v| v.outcome.clone())
+            .unwrap_or_else(|| panic!("{callback}: no verdict"))
+    };
+    let refused = outcome("/a/tick");
+    assert!(
+        matches!(&refused, Outcome::Refused { construct, .. } if construct.contains("period")),
+        "{refused:?}"
+    );
+    for downstream in ["/b/sub_x", "/c/sub_y"] {
+        assert_eq!(outcome(downstream), refused, "{downstream}");
+    }
 }

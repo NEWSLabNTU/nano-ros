@@ -110,8 +110,11 @@ fn an_unstated_startup_fact_is_a_gap() {
 #[test]
 fn an_unbounded_callback_leaves_the_horizon_unbounded() {
     let (recs, mut cores) = image();
-    cores[0].verdicts[1].outcome = Outcome::Unanalysable {
-        reason: "no rate".into(),
+    cores[0].verdicts[1].outcome = Outcome::Unbounded {
+        missing: vec![crate::rta::Gap {
+            dim: "release",
+            reason: "no rate".into(),
+        }],
     };
     let h = startup(&facts(), &[], &recs, &cores);
     assert_eq!(h.us(), None);

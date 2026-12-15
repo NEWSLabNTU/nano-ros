@@ -31,7 +31,9 @@ use serde_json::{Map, Value, json};
 /// The version of the JSON every emitted file carries. Raised when a field
 /// is renamed, removed or changes meaning; adding a field keeps it.
 // 2: enum values took stable snake_case wire names (#6669).
-pub const SCHEMA_VERSION: u32 = 2;
+// 3: an rta outcome with no bound is `unbounded` (its missing facts) or
+// `refused` (a construct and a rule), never `unanalysable` (#6711).
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// Something a compilation can write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -47,7 +47,9 @@ fn levels() -> Levels {
             {"callback": "/b/tick", "rule": "S7.R1",
              "outcome": {"kind": "misses", "r_us": 11_000, "why": "late"}, "gaps": []},
             {"callback": "/c/sub", "rule": "S7.R5",
-             "outcome": {"kind": "unanalysable", "reason": "C is not stated"}, "gaps": []},
+             "outcome": {"kind": "unbounded",
+                         "missing": [{"dim": "execution-time", "reason": "C is not stated"}]},
+             "gaps": []},
         ]}]}),
     );
     Levels::from_files("img", &tir, &dir, &rir, &report).expect("the levels read")
@@ -80,8 +82,11 @@ fn the_table_takes_every_number_from_the_levels() {
     );
     let c = &t.rows[2];
     assert_eq!(c.c, Cell::Unstated);
-    assert_eq!(c.r, Cell::Refused("C is not stated".into()));
-    assert_eq!(c.verdict, "unanalysable");
+    assert_eq!(
+        c.r,
+        Cell::Refused("no bound until stated: C is not stated".into())
+    );
+    assert_eq!(c.verdict, "unbounded");
 }
 
 /// B is not recorded on its own yet, so it reads as refused on every row,
@@ -248,8 +253,8 @@ fn every_view_renders_the_levels_of_a_real_bake() {
             .iter()
             .all(|r| matches!(r.placement, Placement::Placed { .. }))
     );
-    // The fixture states no C, so every R is refused with the analysis' reason.
-    assert!(t.rows.iter().all(|r| r.verdict == "unanalysable"));
+    // The fixture states no C, so every R is unbounded on its missing facts.
+    assert!(t.rows.iter().all(|r| r.verdict == "unbounded"));
     assert_eq!(LevelMap::of(&l).cores[0].levels.len(), 2);
     assert!(Utilisation::of(&l).cores[0].u.text() == "refused");
     assert!(report_html(&l).contains("/mrm_handler"));
@@ -353,6 +358,7 @@ fn a_level_of_an_older_format_is_refused_saying_to_rebuild() {
         &current("report"),
     )
     .unwrap_err();
-    assert!(e.contains("the rir file is format 1"), "{e}");
+    let older = format!("the rir file is format {}", LEVELS_VERSION - 1);
+    assert!(e.contains(&older), "{e}");
     assert!(e.contains("rebuild the image with this nros"), "{e}");
 }

@@ -145,8 +145,11 @@ fn verdict(callback: &str, gaps: &[(&'static str, &str)]) -> Verdict {
     Verdict {
         callback: callback.into(),
         rule: "S7.R4",
-        outcome: Outcome::Unanalysable {
-            reason: "a fact is missing".into(),
+        outcome: Outcome::Unbounded {
+            missing: vec![Gap {
+                dim: "execution-time",
+                reason: "a fact is missing".into(),
+            }],
         },
         evidence: Evidence::Measured,
         gaps: gaps
@@ -500,7 +503,7 @@ fn a_horizon_names_a_callback_without_a_bound() {
             Rir::new(vec![], Default::default(), Default::default()).with_startup(stated.clone());
         let ir = Ir::new(true, tir, Some(Dir::new(vec![], vec![], vec![])), Some(rir));
         let mut results = Results::default();
-        // `verdict` is Unanalysable.
+        // `verdict` is Unbounded.
         results.by_name.insert(
             "rta",
             Box::new(vec![CoreVerdicts {

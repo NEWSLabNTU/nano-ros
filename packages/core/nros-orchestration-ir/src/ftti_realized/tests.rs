@@ -274,8 +274,11 @@ fn an_unstated_fact_is_a_premise_with_its_dimension() {
 fn an_unbounded_level_mate_leaves_the_take_unbounded() {
     let v = verdicts(
         Outcome::Meets { r_us: 3_000 },
-        Outcome::Unanalysable {
-            reason: "no rate".into(),
+        Outcome::Unbounded {
+            missing: vec![crate::rta::Gap {
+                dim: "release",
+                reason: "no rate".into(),
+            }],
         },
     );
     let r = realized(&budget("silence-runtime", 50.0, 200.0), &v, &overheads());

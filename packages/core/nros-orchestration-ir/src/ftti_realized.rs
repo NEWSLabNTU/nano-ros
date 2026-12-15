@@ -282,9 +282,12 @@ impl Inputs<'_> {
                 subject: callback.to_string(),
                 why: "its verdict tolerates misses, which bounds no hazard".to_string(),
             },
-            Some(Outcome::Unanalysable { reason }) => Fact::Unbounded {
+            Some(o @ (Outcome::Unbounded { .. } | Outcome::Refused { .. })) => Fact::Unbounded {
                 subject: callback.to_string(),
-                why: format!("its verdict is unanalysable: {reason}"),
+                why: format!(
+                    "its verdict gives no bound: {}",
+                    o.no_bound().unwrap_or_default()
+                ),
             },
             None => Fact::Unbounded {
                 subject: callback.to_string(),
@@ -412,12 +415,14 @@ fn detection(d: &Detector, inp: &Inputs<'_>) -> Detection {
                     r_us,
                     format!("S7's response time of the check at `{node}`'s level"),
                 ),
-                Outcome::Misses { r_us: None, why } | Outcome::Unanalysable { reason: why } => {
-                    Fact::Unbounded {
-                        subject: v.callback,
-                        why,
-                    }
-                }
+                Outcome::Misses { r_us: None, why } => Fact::Unbounded {
+                    subject: v.callback,
+                    why,
+                },
+                ref o @ (Outcome::Unbounded { .. } | Outcome::Refused { .. }) => Fact::Unbounded {
+                    why: o.no_bound().unwrap_or_default(),
+                    subject: v.callback,
+                },
             },
         }
     };
