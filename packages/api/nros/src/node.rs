@@ -3670,7 +3670,17 @@ pub fn record_node_metadata_seeded_watching_prose<C: Component>(
         obs::set_undeclared_parameters_observer(|_| UNSTATED.store(true, Ordering::Relaxed));
         obs::set_parameter_declare_observer(|_| UNSTATED.store(true, Ordering::Relaxed));
     }
+    // GitHub #6713 -- what the component's registration sets on the
+    // executor. The harness opened that executor itself, so the watch starts
+    // after it and states nothing about an open; the image's own entry is
+    // never run here.
+    #[cfg(feature = "metadata-mode")]
+    crate::metadata_mode::restart_executor_watch();
     let result = register_node_seeded::<C>(recorder, executor, seeds);
+    #[cfg(feature = "metadata-mode")]
+    if let Some(seen) = crate::metadata_mode::executor_settings_seen() {
+        recorder.absorb_executor_watch(seen);
+    }
     #[cfg(feature = "probe-param-watch")]
     {
         recorder.arm_parameter_declarations();

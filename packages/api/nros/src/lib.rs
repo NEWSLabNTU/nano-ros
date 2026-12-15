@@ -391,9 +391,9 @@ pub use node_metadata::SourceMetadataExport;
 /// stay behind `node_metadata` — they are the entity-name seam, not this.
 pub use node_metadata::fully_qualified_name;
 pub use node_metadata::{
-    CallbackEffectKind, CallbackEffectMetadata, EntityKind, EntityMetadata, MetadataRecorder,
-    MetadataString, NodeMetadata, NodeMetadataError, ParameterDefault, SourceLocationMetadata,
-    SourceNameKind,
+    CallbackEffectKind, CallbackEffectMetadata, EntityKind, EntityMetadata, ExecutorWatch,
+    MetadataRecorder, MetadataString, NodeMetadata, NodeMetadataError, ParameterDefault,
+    SourceLocationMetadata, SourceNameKind,
 };
 #[doc(hidden)]
 pub use node_metadata::{CallbackId, EntityId, NodeId};

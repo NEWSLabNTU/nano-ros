@@ -219,6 +219,64 @@ fn a_declaration_records_the_components_own_line() {
     assert!(entities[0].callback_id.is_none());
 }
 
+// GitHub #6713 -- the harness states what a component's own code set on the
+// executor, and nothing about the executor the harness opened itself.
+struct PlainExecutorComponent;
+impl Component for PlainExecutorComponent {
+    const NAME: &'static str = "plain_executor_component";
+    fn register(context: &mut NodeContext<'_>) -> NodeResult<()> {
+        let _node = context.create_node_with_id(NodeId::new("node"), NodeOptions::new("plain"))?;
+        Ok(())
+    }
+}
+
+struct LetComponent;
+impl Component for LetComponent {
+    const NAME: &'static str = "let_component";
+    fn register(context: &mut NodeContext<'_>) -> NodeResult<()> {
+        let mut node =
+            context.create_node_with_id(NodeId::new("node"), NodeOptions::new("snapshot"))?;
+        node.__executor_mut()
+            .set_semantics(nros::ExecutorSemantics::LogicalExecutionTime);
+        node.__executor_mut().set_trigger(nros::Trigger::All);
+        Ok(())
+    }
+}
+
+fn executor_key<C: Component>() -> String {
+    let census = census();
+    nros::metadata_mode::reset();
+    let mut executor = metadata_executor(&census);
+    let mut recorder: MetadataRecorder = MetadataRecorder::default();
+    nros::__macro::record_node_metadata_seeded_watching_prose::<C>(
+        &mut recorder,
+        &mut executor,
+        &[],
+    )
+    .unwrap();
+    let json = recorder
+        .to_source_metadata_json(&nros::SourceMetadataExport::new("p", "c"))
+        .unwrap();
+    let at = json
+        .find("\"executor\":")
+        .expect("the harness watched the executor");
+    json[at..at + json[at..].find('}').unwrap() + 1].to_string()
+}
+
+#[test]
+fn the_harness_states_what_the_components_code_set_on_the_executor() {
+    assert_eq!(
+        executor_key::<PlainExecutorComponent>(),
+        "\"executor\":{\"whole_program\":false,\"opened\":false,\"semantics\":\"standard\",\
+         \"trigger\":\"any\"}"
+    );
+    assert_eq!(
+        executor_key::<LetComponent>(),
+        "\"executor\":{\"whole_program\":false,\"opened\":false,\
+         \"semantics\":\"logical_execution_time\",\"trigger\":\"narrow\"}"
+    );
+}
+
 // Issue 2650 -- the Rust harness's recording entry hears the parameter prose
 // the component's code sets, into the harness's OWN recorder.
 struct ProseComponent;

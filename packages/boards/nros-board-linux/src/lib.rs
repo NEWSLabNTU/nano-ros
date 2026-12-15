@@ -282,6 +282,9 @@ fn census_arm() -> Option<::nros::ExecutorSizing> {
     // an image whose nodes and parameters all go through `nros-node`'s own
     // routes (`node_builder`, `node_mut(..).declare_parameter`) never calls it.
     ::nros::metadata_mode::listen_for_registrations();
+    // GitHub #6713 -- the census runs the image's own program, so the
+    // executors it reports are the image's.
+    ::nros::metadata_mode::watch_whole_program();
     Some(::nros::census_hooks::CENSUS_SIZING)
 }
 

@@ -103,13 +103,42 @@ use alloc::{format, string::String as StdString, vec::Vec as StdVec};
 /// that would remap a name a second time. An older census is stale, and is
 /// taken again once.
 ///
+/// Version 10 is additive again:
+///
+/// * top-level `"executor": {"whole_program": B, "opened": B, "semantics":
+///   "standard" | "logical_execution_time", "trigger": "any" | "narrow"}` --
+///   what the code set on its executors while the probe watched
+///   ([`ExecutorWatch`]): the facts that decide whether an arrival can wait one
+///   more pass of its level. `whole_program` is `true` when the probe ran the
+///   image's own program (a census), `false` when it ran only the components'
+///   registration (whose executor is the probe's own, so `opened` says nothing
+///   about the image there). `semantics` names logical execution time when any
+///   executor was set to it; `trigger` is `narrow` when any was given a trigger
+///   other than the any-trigger. **An absent key means nobody watched**, and a
+///   consumer must not read it as the defaults.
+///
 /// Serialised in exactly one place (this module), as the census layer rule
 /// requires: the adapters that feed the recorder contain no JSON.
 ///
 /// A key or version change re-blesses the golden sidecar the CLI parses
 /// strictly: see `the_golden_probe_sidecar_is_what_the_recorder_writes`.
 // Issue 2689. Version 9: GitHub #6246 (written names), #6507 (the remap check).
-pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 9;
+// Version 10: GitHub #6713 (the executor's pass settings).
+pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 10;
+
+/// What a probe saw the code set on its executors (schema v10's `executor`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExecutorWatch {
+    /// The probe ran the image's own program, not only its components'
+    /// registration.
+    pub whole_program: bool,
+    /// An executor was opened while the probe watched.
+    pub opened: bool,
+    /// Some executor was set to logical execution time.
+    pub logical_execution_time: bool,
+    /// Some executor was given a trigger other than the any-trigger.
+    pub narrow_trigger: bool,
+}
 
 /// The BUFFERED registration row a subscription claimed, as the
 /// registration funnel observed it.
@@ -859,6 +888,10 @@ pub struct MetadataRecorder<
     /// node that opted into undeclared parameters). Serialised only when
     /// `Some` (schema v7).
     parameter_declarations_watched: Option<bool>,
+    // GitHub #6713.
+    /// What the code set on its executors. `None` when nothing watched.
+    /// Serialised only when `Some` (schema v10).
+    executor_watch: Option<ExecutorWatch>,
 }
 
 impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usize> Default
@@ -881,6 +914,7 @@ impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usi
             description_max_len: None,
             constraints_max_len: None,
             parameter_declarations_watched: None,
+            executor_watch: None,
         }
     }
 
@@ -913,6 +947,61 @@ impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usi
             .iter()
             .filter(|entity| entity.kind == EntityKind::Parameter)
             .count()
+    }
+
+    /// Start watching what the code sets on its executors. `whole_program`
+    /// says whether the probe runs the image's own program or only its
+    /// components' registration. Idempotent; keeps what was seen, and a watch
+    /// over the whole program stays one.
+    pub fn arm_executor_watch(&mut self, whole_program: bool) {
+        let w = self
+            .executor_watch
+            .get_or_insert_with(ExecutorWatch::default);
+        w.whole_program |= whole_program;
+    }
+
+    /// Forget what the executor watch saw and stop watching: for a probe
+    /// whose own setup opened an executor before the code under it ran.
+    pub fn clear_executor_watch(&mut self) {
+        self.executor_watch = None;
+    }
+
+    /// Fold in what another recorder's watch saw. Arms this one first, so a
+    /// watch handed over is never lost; `opened` is taken only from a watch
+    /// over the whole program.
+    pub fn absorb_executor_watch(&mut self, seen: ExecutorWatch) {
+        self.arm_executor_watch(seen.whole_program);
+        if seen.whole_program && seen.opened {
+            self.observe_executor_opened();
+        }
+        self.observe_executor_semantics(seen.logical_execution_time);
+        self.observe_executor_trigger(!seen.narrow_trigger);
+    }
+
+    /// The code opened an executor. Ignored unless the watch is armed.
+    pub fn observe_executor_opened(&mut self) {
+        if let Some(w) = self.executor_watch.as_mut() {
+            w.opened = true;
+        }
+    }
+
+    /// The code set an executor's semantics. Ignored unless armed.
+    pub fn observe_executor_semantics(&mut self, logical_execution_time: bool) {
+        if let Some(w) = self.executor_watch.as_mut() {
+            w.logical_execution_time |= logical_execution_time;
+        }
+    }
+
+    /// The code set an executor's trigger. Ignored unless armed.
+    pub fn observe_executor_trigger(&mut self, any: bool) {
+        if let Some(w) = self.executor_watch.as_mut() {
+            w.narrow_trigger |= !any;
+        }
+    }
+
+    /// What the code set on its executors, or `None` when nothing watched.
+    pub fn executor_watch(&self) -> Option<ExecutorWatch> {
+        self.executor_watch
     }
 
     /// Start watching descriptor prose: from now on the sidecar states the
@@ -1087,6 +1176,21 @@ impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usi
         }
         if let Some(watched) = self.parameter_declarations_watched {
             write!(out, "\"parameter_declarations_watched\":{watched},")?;
+        }
+        if let Some(w) = self.executor_watch {
+            write!(
+                out,
+                "\"executor\":{{\"whole_program\":{},\"opened\":{},\"semantics\":\"{}\",\
+                 \"trigger\":\"{}\"}},",
+                w.whole_program,
+                w.opened,
+                if w.logical_execution_time {
+                    "logical_execution_time"
+                } else {
+                    "standard"
+                },
+                if w.narrow_trigger { "narrow" } else { "any" },
+            )?;
         }
         self.write_trace_json(export, out)?;
         write!(out, "}}")
@@ -2964,6 +3068,12 @@ mod tests {
         recorder.observe_descriptor_text(true, 7);
         // v7 (issue 2964): the probe watched every declaration route.
         recorder.arm_parameter_declarations();
+        // v10: a census of the whole program saw its executor opened and
+        // given a narrow trigger.
+        recorder.arm_executor_watch(true);
+        recorder.observe_executor_opened();
+        recorder.observe_executor_semantics(false);
+        recorder.observe_executor_trigger(false);
 
         // v8: endpoints the runtime created for its own use carry
         // `"creator": "runtime"`; the application's above carry nothing.

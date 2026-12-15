@@ -2610,6 +2610,9 @@ fn census_select_backend() {
     // before any sched task is spawned, so the process is single-threaded at
     // this point -- the condition `set_var` asks for.
     unsafe { nros::env::set_var("NROS_RMW", nros::census_hooks::RECORDER_RMW) };
+    // GitHub #6713 -- the census runs the image's own program, so the
+    // executors it reports are the image's.
+    nros::metadata_mode::watch_whole_program();
     // Issue 1556 (c) -- whoever selected it owns this census; the application
     // arm in `nros_cpp_init_rmw` stands down.
     CENSUS_SELECTED.store(true, core::sync::atomic::Ordering::Release);

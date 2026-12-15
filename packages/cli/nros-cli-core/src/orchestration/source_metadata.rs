@@ -36,6 +36,12 @@ pub struct SourceMetadata {
     /// then no evidence of zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parameter_declarations_watched: Option<bool>,
+    // GitHub #6713 (schema v10).
+    /// What the code set on its executors while the probe watched: the facts
+    /// that decide whether an arrival waits one more pass. Absent means nobody
+    /// watched, never the defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor: Option<ExecutorSettings>,
     pub trace: SourceMetadataTrace,
     /// phase-307 W2 — how this sidecar was produced and from what.
     ///
@@ -51,6 +57,40 @@ pub struct SourceMetadata {
     /// component. The Rust harness writes it too (phase-566 W4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probe: Option<super::probe_seeds::ProbeSeedRecord>,
+}
+
+/// A sidecar's `executor` (schema v10): what the code set on its executors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutorSettings {
+    /// The probe ran the image's own program (a census), so the executors it
+    /// saw are the image's; `false` when it ran only the components'
+    /// registration, on an executor of its own.
+    pub whole_program: bool,
+    /// An executor was opened while the probe watched.
+    pub opened: bool,
+    pub semantics: ExecutorSemanticsSeen,
+    pub trigger: ExecutorTriggerSeen,
+}
+
+/// The semantics the code set, the worst over its executors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutorSemanticsSeen {
+    /// Every callback sees the latest data when it runs (the default).
+    Standard,
+    /// Inputs are sampled at the start of a pass.
+    LogicalExecutionTime,
+}
+
+/// The trigger the code set, the worst over its executors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutorTriggerSeen {
+    /// A pass runs when any handle is ready (the default).
+    Any,
+    /// A trigger that can hold a ready callback back.
+    Narrow,
 }
 
 /// phase-307 W2 — sidecar provenance stamp.
