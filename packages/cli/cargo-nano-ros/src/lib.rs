@@ -38,6 +38,7 @@ pub mod atomic_file;
 pub mod cache;
 pub mod capability_resolver;
 pub mod config_patcher;
+pub mod interface_paths;
 // Phase 212.K.7.1 — ~~`cyclonedds_emit`~~ (msg-crate-side cyclonedds
 // feature + descriptor build.rs) is retired. Generated msg crates are
 // RMW-agnostic; cyclonedds type registration happens at runtime
@@ -938,101 +939,38 @@ pub fn load_index_with_fallback(verbose: bool) -> Result<AmentIndex> {
 /// hands it here, so a process configuring two projects never reads the
 /// other's path from the environment. `None` is no workspace layer.
 pub fn load_index_with_search_path(search_path: Option<&str>, verbose: bool) -> Result<AmentIndex> {
-    // Phase 293 / issue 0212 — workspace-local interface packages. Mirror the
-    // cmake smart-stub layering (`_NrosFindRosMsgPackage.cmake`): entries of
-    // `NROS_INTERFACE_SEARCH_PATH` (colon/semicolon-separated colcon-`src/`
-    // roots) take precedence over the ament env index, which takes precedence
-    // over the bundled interfaces. Without this layer, `resolve-deps` on a
-    // node whose package.xml depends on a sibling workspace msg pkg resolved
-    // nothing, so the C/C++ verbs never generated typed bindings for it.
+    use interface_paths::{Origin, interface_paths_of};
+    // The one list, in its order; the first entry that has a package decides
+    // (`AmentIndex::merge` keeps what is already there).
     let mut index = AmentIndex::from_path_string("")?;
-    let bundled = bundled_interfaces_dir();
-    if let Some(search_path) = search_path {
-        for root in search_roots_without_bundled(search_path, bundled.as_deref()) {
-            match AmentIndex::from_directory(root) {
-                Ok(ws_index) => {
-                    if verbose && ws_index.package_count() > 0 {
-                        println!(
-                            "Loaded {} workspace interface package(s) from {}",
-                            ws_index.package_count(),
-                            root.display()
-                        );
-                    }
-                    index.merge(ws_index);
-                }
-                Err(e) => {
-                    if verbose {
-                        eprintln!(
-                            "Warning: failed to scan NROS_INTERFACE_SEARCH_PATH entry {}: {}",
-                            root.display(),
-                            e
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    // Ament env index next (workspace packages shadow it).
-    match AmentIndex::from_env() {
-        Ok(idx) => {
-            if verbose {
-                println!("Loaded ament index ({} packages)", idx.package_count());
-            }
-            index.merge(idx);
-        }
-        Err(_) => {
-            if verbose {
-                println!("No ROS 2 environment detected, using bundled interfaces only");
-            }
-        }
-    }
-
-    // Merge bundled interfaces (ament packages take precedence)
-    if let Some(bundled_dir) = bundled {
-        match AmentIndex::from_directory(&bundled_dir) {
-            Ok(bundled_index) => {
-                if verbose {
+    for entry in interface_paths_of(search_path) {
+        let one = match entry.origin {
+            Origin::Ament => match entry.dir.parent().and_then(Path::to_str) {
+                Some(prefix) => AmentIndex::from_path_string(prefix),
+                None => continue,
+            },
+            _ => AmentIndex::from_directory(&entry.dir),
+        };
+        match one {
+            Ok(one) => {
+                if verbose && one.package_count() > 0 {
                     println!(
-                        "Loaded {} bundled interface packages from {}",
-                        bundled_index.package_count(),
-                        bundled_dir.display()
+                        "Loaded {} interface package(s) from {} ({})",
+                        one.package_count(),
+                        entry.dir.display(),
+                        entry.origin.reason()
                     );
                 }
-                index.merge(bundled_index);
+                index.merge(one);
             }
             Err(e) => {
                 if verbose {
-                    eprintln!("Warning: failed to load bundled interfaces: {}", e);
+                    eprintln!("Warning: failed to scan {}: {e}", entry.dir.display());
                 }
             }
         }
-    } else if verbose {
-        eprintln!("Warning: bundled interfaces directory not found");
     }
-
     Ok(index)
-}
-
-/// The `NROS_INTERFACE_SEARCH_PATH` roots to read as the first layer: every
-/// entry but the bundled interfaces directory.
-///
-/// Issue 2278 — naming the bundled root on the search path is how a CMake
-/// build opts in to the bundled copies (`_nros_refuse_bundled_interfaces`).
-/// Read as a first-layer root it would shadow the ament index, so the CMake
-/// resolver and this one keep it where it always was: merged last, after
-/// ament.
-fn search_roots_without_bundled<'a>(
-    search_path: &'a str,
-    bundled: Option<&std::path::Path>,
-) -> Vec<&'a std::path::Path> {
-    let bundled = bundled.and_then(|b| std::fs::canonicalize(b).ok());
-    search_path
-        .split([':', ';'])
-        .filter(|s| !s.is_empty())
-        .map(std::path::Path::new)
-        .filter(|root| bundled.is_none() || std::fs::canonicalize(root).ok() != bundled)
-        .collect()
 }
 
 /// A ROS build-tool or client-library package: `ament_*`, `rcl*` (`rclcpp`,
@@ -2301,6 +2239,58 @@ pub fn resolve_interface_package_names_in(
     Ok(names)
 }
 
+/// Write every package the search list resolves as a CMake script: the names,
+/// and for each `_NROS_INTERFACE_PACKAGE_DIR_<name>` and
+/// `_NROS_INTERFACE_PACKAGE_ORIGIN_<name>`. `_NROS_INTERFACE_WATCH` is what a
+/// configure must re-run for: each workspace or underlay root, and the
+/// `package.xml` of each package under one.
+pub fn write_interface_packages(output: &Path) -> Result<()> {
+    use interface_paths::{Origin, interface_paths_of, packages};
+    // search-path-edge: the codegen subprocess's form, as `resolve-deps`.
+    let search_path = std::env::var("NROS_INTERFACE_SEARCH_PATH").ok();
+    let paths = interface_paths_of(search_path.as_deref());
+    let found = packages(&paths);
+    let origin = |o: Origin| match o {
+        Origin::Ament => "ament",
+        Origin::Bundled => "bundled",
+        _ => "workspace",
+    };
+    let mut watch: std::collections::BTreeSet<PathBuf> = paths
+        .iter()
+        .filter(|p| origin(p.origin) == "workspace" && p.dir.is_dir())
+        .map(|p| p.dir.clone())
+        .collect();
+    let mut body = String::from("# Written by nros; do not edit.\n");
+    let names: Vec<&str> = found.keys().map(String::as_str).collect();
+    body.push_str(&format!(
+        "set(_NROS_INTERFACE_PACKAGES \"{}\")\n",
+        names.join(";")
+    ));
+    for (name, at) in &found {
+        let kind = origin(at.origin);
+        if kind == "workspace" {
+            // The directory too: a package added beside this one changes it.
+            watch.extend(at.dir.parent().map(Path::to_path_buf));
+            watch.insert(at.dir.join("package.xml"));
+        }
+        body.push_str(&format!(
+            "set(_NROS_INTERFACE_PACKAGE_DIR_{name} \"{}\")\n\
+             set(_NROS_INTERFACE_PACKAGE_ORIGIN_{name} \"{kind}\")\n",
+            at.dir.display()
+        ));
+    }
+    let watch: Vec<String> = watch.iter().map(|p| p.display().to_string()).collect();
+    body.push_str(&format!(
+        "set(_NROS_INTERFACE_WATCH \"{}\")\n",
+        watch.join(";")
+    ));
+    if let Some(parent) = output.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    write_if_changed(output, body)?;
+    Ok(())
+}
+
 /// Resolve interface dependencies from package.xml and output a CMake script.
 ///
 /// Parses `package.xml`, resolves transitive deps via ament index (with bundled
@@ -3509,39 +3499,6 @@ mod ament_witness_tests {
             .expect("output from another emitter must regenerate");
         assert!(line.contains("different emitter"), "{line}");
         assert_ne!(fs::read(&witness).unwrap(), fs::read(&record).unwrap());
-    }
-}
-
-#[cfg(test)]
-mod bundled_opt_in_tests {
-    use super::*;
-
-    /// Issue 2278 — the bundled root on the search path is dropped from the
-    /// first layer (it is merged last, after ament, as before), however it
-    /// is spelled; every other root keeps its place and order.
-    #[test]
-    fn the_bundled_root_is_not_a_first_layer_root() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (a, bundled, b) = (
-            tmp.path().join("a"),
-            tmp.path().join("bundled"),
-            tmp.path().join("b"),
-        );
-        for d in [&a, &bundled, &b] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        let spelled_twice = format!("{}/./", bundled.display());
-        let search = format!(
-            "{}:{}:{};{}",
-            a.display(),
-            bundled.display(),
-            b.display(),
-            spelled_twice
-        );
-        let got = search_roots_without_bundled(&search, Some(&bundled));
-        assert_eq!(got, [a.as_path(), b.as_path()]);
-        // With no bundled directory, nothing is dropped.
-        assert_eq!(search_roots_without_bundled(&search, None).len(), 4);
     }
 }
 
