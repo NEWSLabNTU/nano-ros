@@ -6,6 +6,14 @@ const LO: &str = "bandwidth_bps = 1000\nmtu = 1500\nl2_overhead = 38\n";
 fn a_bare_table_parses_with_everything_else_unstated() {
     let t = parse_net_table(LO).unwrap();
     assert_eq!(t.wire_bytes(1500), 1538);
+    assert_eq!(t.byte_rate(), 125, "1000 bit/s is 125 byte/s");
+    assert_eq!(
+        parse_net_table("bandwidth_bps = 1007\nmtu = 1\nl2_overhead = 0\n")
+            .unwrap()
+            .byte_rate(),
+        125,
+        "rounded down"
+    );
     assert!(t.latency.is_none());
     assert!(
         t.background.is_none(),
@@ -52,7 +60,10 @@ fn the_linux_host_states_its_loopback() {
     let all = parse_net_tables(&text).unwrap();
     let lo = &all["lo"];
     assert_eq!(lo.l2_overhead, 0);
-    assert_eq!(lo.background.as_deref(), Some(&[][..]));
+    assert!(
+        lo.background.is_none(),
+        "the board cannot know what else uses lo: a deployment states it"
+    );
     assert_eq!(lo.evidence_of("bandwidth_bps"), Evidence::Measured);
     assert!(
         lo.basis

@@ -46,7 +46,8 @@ pub struct NetFlow {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NetTable {
-    /// The rate the interface carries, bits a second.
+    /// The rate the interface carries, bits a second. The analysis reads it
+    /// as bytes a second through [`NetTable::byte_rate`].
     pub bandwidth_bps: u64,
     /// The largest IP packet, bytes (the interface MTU: IP header included,
     /// layer-2 framing not).
@@ -87,6 +88,14 @@ impl NetTable {
             .get(claim)
             .copied()
             .unwrap_or(Evidence::Declared)
+    }
+
+    /// The interface's rate in bytes a second: `bandwidth_bps / 8`, rounded
+    /// DOWN, so a transmission time computed from it is never shorter than
+    /// the stated rate allows.
+    #[must_use]
+    pub fn byte_rate(&self) -> u64 {
+        self.bandwidth_bps / 8
     }
 
     /// The bytes a packet carrying `ip_bytes` (IP header included) takes on

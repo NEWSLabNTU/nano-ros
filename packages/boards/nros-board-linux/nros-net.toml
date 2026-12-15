@@ -13,13 +13,15 @@
 # The loopback carries a packet through memory: no wire, no layer-2 framing,
 # no propagation. The stack's own processing at each end is the link profile's
 # stack task, not this table's latency.
+# ONE host's figure (the basis below), not every Linux host's: a deployment
+# that needs a bound states its own measured rate in its own `[net.lo]`.
 bandwidth_bps = 10_000_000_000
 mtu = 65536
 l2_overhead = 0
 latency = { min_us = 0, max_us = 0 }
-# Only the host's own processes use it; a deployment that shares the host with
-# other traffic on `lo` states that traffic here.
-background = []
+# `background` is not stated: this board stands for every Linux host, and
+# what else uses `lo` (other users, a router, other nodes) is the
+# deployment's to state. Unstated, a hop over `lo` is unbounded.
 evidence = { bandwidth_bps = "measured" }
 basis = """
 Measured 2026-12-15T04:39Z on a 20-CPU x86_64 host, Linux 6.5.0-41-generic,
@@ -32,7 +34,9 @@ Measured 2026-12-15T04:39Z on a 20-CPU x86_64 host, Linux 6.5.0-41-generic,
   1 us, mean 3 us, max 41 us. That is two passes through the stack, which
   is the stack task's, not this table's latency.
 `bandwidth_bps` takes the lower rate (UDP, one sender core-bound), rounded
-down. `mtu` is `ip link show lo`. A loopback's rate is CPU and memory
+down to 10.0 Gbit/s: a margin of 1.1% below the lowest observation (10.11)
+and 88% below the TCP one. The margin is over one 10-second run on one host;
+it is no bound on what the host does under heavier load. `mtu` is `ip link show lo`. A loopback's rate is CPU and memory
 bandwidth, so it falls with host load; the UDP loss shows that even `lo`
 drops datagrams under overload, which is why the datagram profile states no
 loss bound.
