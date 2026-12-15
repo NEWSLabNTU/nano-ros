@@ -18,9 +18,9 @@
 # runner job, whose disk is the host's and not a developer's, passes its own
 # (scripts/ci/lane-disk-need.sh).
 #
-# Near the floor (within NROS_DISK_RECLAIM_MARGIN_GIB, default 20) it first
-# runs `disk-reclaim.py --apply` on the caller's own merged worktrees (phase-596
-# W4). Below the floor it refuses, and the refusal prints `disk-reclaim.py
+# Near the floor (within NROS_DISK_RECLAIM_MARGIN_GIB, default 20) and only
+# when NROS_DISK_RECLAIM=1, it first runs `disk-reclaim.py --apply` on the
+# caller's own merged worktrees (phase-596 W4). Below the floor it refuses, and the refusal prints `disk-reclaim.py
 # --report`: every worktree's build output, owner and merged state, and the
 # mount's top-level dirs by owner.
 #
@@ -55,18 +55,22 @@ nros_disk_floor() {
     # with a tracked-file proof). Only when <dir> is in a checkout, so a
     # TMPDIR floor never reclaims anything; and only down to floor + margin,
     # so a warm merged tree stays warm while there is room.
-    # NROS_DISK_RECLAIM=0 turns it off; NROS_DISK_RECLAIM_MARGIN_GIB sets the margin.
+    # OFF unless NROS_DISK_RECLAIM=1 (GitHub #6736): "own" is the worktree's
+    # `nros-owner` marker, which `just setup-worktree` writes for whichever
+    # session first sets up an unmarked tree, so an unattended reclaim could
+    # empty another session's tree. NROS_DISK_RECLAIM_MARGIN_GIB sets the
+    # margin.
     # Both the reclaim and the refusal's disk report are about a developer's
     # own worktrees, so a caller with its own remedy (the runner's lane check,
     # whose disk is the runner's store) gets neither.
     local margin="${NROS_DISK_RECLAIM_MARGIN_GIB:-20}" here developer=0
     here="$(dirname "${BASH_SOURCE[0]}")"
     [ "$remedy" = nros_disk_floor_remedy ] && developer=1
-    if [ "$developer" = 1 ] && [ "${NROS_DISK_RECLAIM:-1}" != 0 ] \
+    if [ "$developer" = 1 ] && [ "${NROS_DISK_RECLAIM:-0}" = 1 ] \
         && [ "$free_gib" -lt $((min + margin)) ] \
         && git -C "$dir" rev-parse --show-toplevel >/dev/null 2>&1; then
         echo "$who: $free_gib GiB free under $dir, within ${margin} GiB of the $min GiB floor;" \
-            "reclaiming your merged worktrees' build output (NROS_DISK_RECLAIM=0 skips)" >&2
+            "reclaiming your merged worktrees' build output (NROS_DISK_RECLAIM=1 asked for it)" >&2
         (cd "$dir" && timeout 900 python3 "$here/../maint/disk-reclaim.py" --apply \
             --to-gib $((min + margin))) >&2 || true
         free_kb="$(df -Pk "$dir" 2>/dev/null | awk 'NR==2 {print $4}')"
