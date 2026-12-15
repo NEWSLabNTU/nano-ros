@@ -90,6 +90,9 @@ _gate-start-floor:
     if ! min="$(python3 scripts/build/trim-caches.py --start-free gate)"; then
         exit 0
     fi
+    # Says where the number comes from before the check (one line), so a
+    # refusal reads as "this run needs X plus this host's guard Y".
+    echo "ci gate: needs ${min} GiB free to start: the gate's measured peak write ([floor.gate], .config/cache-budgets.toml) plus this host's run guard (NROS_DISK_GUARD_MIN_FREE_GIB)"
     nros_disk_floor "ci gate" "$PWD" "$min" NROS_GATE_START_FREE_GIB
 
 # The gate's body, run only under the host lock above (issue 2602).
