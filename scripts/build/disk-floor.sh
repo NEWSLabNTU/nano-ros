@@ -29,7 +29,8 @@
 #   * `just disk-reclaim --apply`, YOUR merged worktrees' build output;
 #   * `just worktree-prune`, a dry run listing YOUR worktrees whose work is on
 #     main, which `--apply` removes;
-#   * `python3 scripts/build/trim-caches.py --apply`, for the multi-target caches;
+#   * `just trim-caches --apply`, this checkout's caches down to their budgets
+#     (listed first among the commands: it frees the most without a decision);
 #   * `just disk-sweep`, cargo-sweep over your worktrees' target dirs.
 # Apart from that reclaim, which deletes only regenerable build output of the
 # caller's own merged worktrees, it deletes nothing.
@@ -112,10 +113,10 @@ nros_disk_floor_remedy() {
                 echo "    ${sz:-?}	$d   (gitignored build output of this checkout)"
             done
         fi
+        echo "    just trim-caches --apply       # this checkout's build caches, down to their budgets"
         echo "    just disk-reclaim --apply      # YOUR merged worktrees' build output; the worktrees stay"
         echo "    just worktree-prune            # lists YOUR worktrees whose work is on main; --apply removes them"
-        echo "    python3 scripts/build/trim-caches.py --apply   # multi-target caches over their budget"
         echo "    just disk-sweep                # cargo-sweep: artifacts unused for 14 days, in your worktrees"
-        echo "  $knob=<n> sets this floor."
+        echo "  Only if that is not enough: $knob=<n> sets this floor ($knob=0 turns it off)."
     }
 }
