@@ -66,6 +66,10 @@ bash ./scripts/zephyr/zephyr-lang-rust-bindgen-include-patch.sh "$WORKSPACE"
 # rerun directive was spelled with a hyphen, so cargo ignored it).
 echo "[zephyr setup] applying zephyr-lang-rust .config rerun patch (idempotent)..."
 bash ./scripts/zephyr/zephyr-lang-rust-rerun-dotconfig-patch.sh "$WORKSPACE"
+# GitHub #6829 -- a stack-sentinel overflow under deferred logging reaches the
+# console instead of deadlocking on the scheduler lock.
+echo "[zephyr setup] applying stack-sentinel log-panic patch (idempotent)..."
+bash ./scripts/zephyr/sentinel-log-panic-patch.sh "$WORKSPACE"
 echo "[zephyr setup] applying Phase 168.1 cargo-features patch (idempotent)..."
 bash ./scripts/zephyr/cargo-features-patch.sh "$WORKSPACE"
 echo "[zephyr setup] applying Phase 97.4 native_sim IPPROTO_IP patch (idempotent)..."

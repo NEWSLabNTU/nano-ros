@@ -79,6 +79,10 @@ bash ./scripts/zephyr/zephyr-lang-rust-bindgen-include-patch.sh "$WORKSPACE"
 # rerun directive was spelled with a hyphen, so cargo ignored it).
 echo "[zephyr setup] applying zephyr-lang-rust .config rerun patch (idempotent)..."
 bash ./scripts/zephyr/zephyr-lang-rust-rerun-dotconfig-patch.sh "$WORKSPACE"
+# GitHub #6829 -- a stack-sentinel overflow under deferred logging reaches the
+# console instead of deadlocking on the scheduler lock.
+echo "[zephyr setup] applying stack-sentinel log-panic patch (idempotent)..."
+bash ./scripts/zephyr/sentinel-log-panic-patch.sh "$WORKSPACE"
 # Issue 2185 -- the one carrier of nano-ros's settings to a Rust image's cargo
 # (`${NROS_BOARD_FACTS_ENV}`). `scripts/zephyr/setup.sh` applies it on both
 # lines, and the module refuses a Rust image without it, so a workspace that

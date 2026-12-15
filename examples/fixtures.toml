@@ -7478,6 +7478,21 @@ west_build_name = "build-stack-overflow-sentinel-smp"
 west_id = "zephyr/qemu_cortex_a53/smp/stack-overflow-sentinel"
 conf_files = ["prj.conf", "a53.conf"]
 
+# GitHub #6829 -- the sentinel row's overflow under DEFERRED logging, which
+# hung the image in silence: the fault is raised under the scheduler lock and
+# waking the log thread took it again. Consumed by tests/stack_overflow_guard.rs.
+[[fixture]]
+platform = "zephyr"
+lang = "c"
+rmw = "zenoh"
+builder = "west"
+dir = "packages/testing/nros-tests/bins/stack-overflow-zephyr"
+board = "qemu_cortex_a53/qemu_cortex_a53/smp"
+west_role = "stack-overflow-sentinel-deferred"
+west_build_name = "build-stack-overflow-sentinel-deferred-smp"
+west_id = "zephyr/qemu_cortex_a53/smp/stack-overflow-sentinel-deferred"
+conf_files = ["prj.conf", "a53.conf", "deferred.conf"]
+
 [[fixture]]
 platform = "zephyr-cortex-m"
 lang = "c"

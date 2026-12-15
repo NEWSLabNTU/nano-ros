@@ -57,7 +57,8 @@ done
 # 2. No `zephyr/` at all: still a hard failure, for every one of them.
 bare="$tmp/not-a-workspace"
 mkdir -p "$bare/modules/lang/rust"
-for s in aarch64-rust-patch cortex-r-rust-patch cargo-features-patch cortex-a9-rust-patch; do
+for s in aarch64-rust-patch cortex-r-rust-patch cargo-features-patch cortex-a9-rust-patch \
+    sentinel-log-panic-patch; do
     run bash "$z/$s.sh" "$bare"
     [ "$rc" -ne 0 ] || fail "$s accepted a directory with no zephyr/:
 $out"

@@ -80,6 +80,16 @@
         "build-fvp-ws-entry"
       ],
       "symbol": "CONFIG_RUST"
+    },
+    {
+      "beaten_by": "packages/testing/nros-tests/bins/stack-overflow-zephyr/deferred.conf",
+      "dead_in": "packages/testing/nros-tests/bins/stack-overflow-zephyr/prj.conf",
+      "dead_value": "y",
+      "live_value": "n",
+      "rows": [
+        "build-stack-overflow-sentinel-deferred-smp"
+      ],
+      "symbol": "CONFIG_LOG_MODE_IMMEDIATE"
     }
   ]
 }
