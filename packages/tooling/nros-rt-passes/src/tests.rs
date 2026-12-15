@@ -120,6 +120,7 @@ use nros_orchestration_ir::{
 
 fn record(callback: &str, deadline_stated: bool) -> CallbackRecord {
     CallbackRecord {
+        suspension: None,
         callback: callback.into(),
         node: "/n".into(),
         kind: CallbackKind::Subscription,

@@ -137,6 +137,7 @@ mod tests {
             },
         );
         let bound = BoundaryWcet {
+            suspension: None,
             min_observed_cycles: 100,
             max_observed_cycles: 1_500,
             iterations: 10,

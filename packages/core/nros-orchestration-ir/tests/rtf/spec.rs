@@ -487,6 +487,7 @@ impl ModelSpec {
                     (
                         k.clone(),
                         BoundaryWcet {
+                            suspension: None,
                             min_observed_cycles: *us,
                             max_observed_cycles: *us,
                             iterations: 1,

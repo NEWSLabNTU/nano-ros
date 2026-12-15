@@ -285,6 +285,10 @@ pub struct CallbackRecord {
     /// How C was obtained: the weakest evidence among the paths' bounds.
     /// `None` exactly when C is.
     pub exec_evidence: Option<Evidence>,
+    /// Whether it waits mid-run, from the paths it runs
+    /// ([`crate::rta::Suspension::sum`]); `None` when any path does not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suspension: Option<crate::rta::Suspension>,
     /// Q (served only).
     pub budget_us: Option<u64>,
     /// P (served only).
@@ -466,6 +470,7 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
     let c = &model.contracts;
     let exec_ms = |boundary: &str| wcet.and_then(|w| w.exec_ms(boundary));
     let exec_evidence = |boundary: &str| wcet.and_then(|w| w.exec_evidence(boundary));
+    let suspension = |boundary: &str| wcet.and_then(|w| w.suspension(boundary));
 
     let mut built: BTreeMap<String, Built> = BTreeMap::new();
     let mut carries: BTreeSet<(String, String)> = BTreeSet::new();
@@ -780,6 +785,7 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
             miss,
             exec_us: exec.map(us_up),
             exec_evidence: exec_level,
+            suspension: crate::rta::Suspension::sum(carried.iter().map(|k| suspension(k))),
             budget_us: r.budget_ms.map(us_nearest),
             budget_period_us: r.budget_period_ms.map(us_nearest),
             inherited_from: b.inherited_from,
@@ -1280,6 +1286,7 @@ mod tests {
             boundaries: [(
                 s("/n/react"),
                 BoundaryWcet {
+                    suspension: None,
                     min_observed_cycles: 100,
                     max_observed_cycles: 1_500,
                     iterations: 10,
@@ -1312,6 +1319,18 @@ mod tests {
             .max_observed_cycles = 300;
         let r = callback_records(&fixture(), Some(&fast));
         assert_eq!(get(&r, "/n/by_gap").exec_us, Some(1));
+        // A path's wait comes from the same declaration; a callback whose
+        // path does not say has none stated.
+        assert_eq!(get(&r, "/n/by_gap").suspension, None);
+        let mut waits = profile.clone();
+        waits.boundaries.get_mut("/n/react").unwrap().suspension =
+            Some(crate::rta::Suspension::Bounded { s_us: 40 });
+        let r = callback_records(&fixture(), Some(&waits));
+        assert_eq!(
+            get(&r, "/n/by_gap").suspension,
+            Some(crate::rta::Suspension::Bounded { s_us: 40 })
+        );
+        assert_eq!(get(&r, "/n/tick").suspension, None);
         assert!(
             callback_records(&fixture(), None)
                 .iter()

@@ -8,6 +8,7 @@ use crate::{
 
 fn record(callback: &str, node: &str, kind: CallbackKind, release: ReleaseKind) -> CallbackRecord {
     CallbackRecord {
+        suspension: None,
         callback: callback.into(),
         node: node.into(),
         kind,

@@ -732,6 +732,7 @@ mod tests {
 
     fn record(callback: &str, exec_us: Option<u64>) -> CallbackRecord {
         CallbackRecord {
+            suspension: None,
             callback: callback.to_string(),
             node: "/n".to_string(),
             kind: CallbackKind::Timer,

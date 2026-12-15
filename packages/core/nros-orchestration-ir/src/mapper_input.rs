@@ -143,6 +143,7 @@ mod tests {
             boundaries: BTreeMap::from([(
                 "/sensor/acquire".to_string(),
                 BoundaryWcet {
+                    suspension: None,
                     min_observed_cycles: 1_000,
                     max_observed_cycles: 2_500,
                     iterations: 100,
@@ -200,6 +201,7 @@ mod tests {
             boundaries: BTreeMap::from([(
                 "/sensor/acquire".to_string(),
                 BoundaryWcet {
+                    suspension: None,
                     min_observed_cycles: 1_000,
                     max_observed_cycles: 2_500,
                     iterations: 100,

@@ -156,16 +156,7 @@ impl BackendTaskFact {
                         wt.insert("c_us".into(), int(c));
                     }
                     if let Some(s) = w.suspension {
-                        let s = match s {
-                            Suspension::None => toml::Value::from("none"),
-                            Suspension::Unbounded => "unbounded".into(),
-                            Suspension::Bounded { s_us } => {
-                                let mut b = toml::Table::new();
-                                b.insert("s_us".into(), int(s_us));
-                                b.into()
-                            }
-                        };
-                        wt.insert("suspension".into(), s);
+                        wt.insert("suspension".into(), s.to_toml());
                     }
                     toml::Value::Table(wt)
                 })
@@ -223,27 +214,10 @@ fn parse_work(v: &toml::Value, at: &str) -> Result<BackendWork, String> {
             ));
         }
     };
-    let suspension = match t.get("suspension") {
-        None => None,
-        Some(v) => Some(match (v.as_str(), v.as_table()) {
-            (Some("none"), _) => Suspension::None,
-            (Some("unbounded"), _) => Suspension::Unbounded,
-            (None, Some(b)) if b.len() == 1 => Suspension::Bounded {
-                s_us: b
-                    .get("s_us")
-                    .and_then(toml::Value::as_integer)
-                    .and_then(|n| u64::try_from(n).ok())
-                    .ok_or_else(|| {
-                        format!("`{at}.suspension.s_us` is not a non-negative integer")
-                    })?,
-            },
-            _ => {
-                return Err(format!(
-                    "`{at}.suspension` is not `none`, `unbounded` or {{ s_us = N }}"
-                ));
-            }
-        }),
-    };
+    let suspension = t
+        .get("suspension")
+        .map(|v| Suspension::from_toml(v, &format!("{at}.suspension")))
+        .transpose()?;
     Ok(BackendWork {
         name,
         release,
@@ -656,6 +630,7 @@ mod tests {
 
     fn rec(callback: &str, kind: CallbackKind, period_us: Option<u64>) -> CallbackRecord {
         CallbackRecord {
+            suspension: None,
             callback: callback.into(),
             node: "/n".into(),
             kind,
