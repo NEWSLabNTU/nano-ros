@@ -20,6 +20,18 @@
 #   E  Zephyr 4.x's spelling (CONFIG_ZVFS_POLL_MAX) is read too
 #   F  REACH: zephyr/CMakeLists.txt calls the check on every IP image
 #
+# Issue 6729 -- the SNTP re-sync thread polls through the same array
+# (`nros_check_sntp_resync_stack`). The island's FVP image (64-bit,
+# POLL_MAX=256) needed 13,776 B there and died at the 8,192-byte default.
+#
+#   G  that image on the 8192-byte default is refused, naming the knob a user
+#      sets, the poll knob and the 14336-byte floor
+#   H  the same image at 16384 (the island's measured-good size) configures
+#   I  the default 8192 holds every poll maximum this module ships: 64-bit
+#      POLL_MAX=8 (Cyclone) and 3 (Zephyr's own), and 32-bit at 8
+#   J  no re-sync thread (no SNTP, or interval 0) is not judged
+#   K  REACH: zephyr/CMakeLists.txt calls this check too
+#
 # A probe project that includes the module file, so seconds; no Zephyr
 # workspace. PRECONDITIONS ARE HARD FAILURES (issue 1758): no cmake, red.
 #
@@ -50,6 +62,7 @@ printf '%s\n' \
     'project(probe NONE)' \
     'include("${MODULE}")' \
     'nros_check_socket_service_stack()' \
+    'nros_check_sntp_resync_stack()' \
     'message(STATUS "PROBE_CONFIGURED")' \
     > "$WORK/src/CMakeLists.txt"
 
@@ -93,8 +106,45 @@ fi
 nros_grep_q 'nros_check_socket_service_stack()' "$PROJECT_ROOT/zephyr/CMakeLists.txt" ||
     fail "F: zephyr/CMakeLists.txt does not call nros_check_socket_service_stack"
 
+# Issue 6729: the re-sync thread. The ASI flags carry no socket service
+# stack here, so only the re-sync check can refuse.
+SNTP=(-DCONFIG_SNTP=y -DCONFIG_NROS_CLOCK_SNTP_RESYNC_INTERVAL_MS=2000)
+ISLAND=(-DCONFIG_64BIT=y -DCONFIG_NET_SOCKETS_POLL_MAX=256 "${SNTP[@]}")
+
+if out="$(configure "${ISLAND[@]}" -DCONFIG_NROS_CLOCK_SNTP_RESYNC_STACK_BYTES=8192)"; then
+    fail "G: an 8192-byte re-sync stack with POLL_MAX=256 configured"
+else
+    flat="$(printf '%s' "$out" | tr -s ' \n' ' ')"
+    for want in 'clock.sntp_resync_stack_bytes=8192' 'CONFIG_NET_SOCKETS_POLL_MAX=256' \
+                'at least 14336 bytes' 'sntp_resync_stack_bytes = 14336'; do
+        [[ "$flat" == *"$want"* ]] || fail "G: the refusal does not say '$want': $flat"
+    done
+fi
+
+out="$(configure "${ISLAND[@]}" -DCONFIG_NROS_CLOCK_SNTP_RESYNC_STACK_BYTES=16384)" ||
+    fail "H: a 16384-byte re-sync stack with POLL_MAX=256 was refused: $out"
+
+for case in "-DCONFIG_64BIT=y -DCONFIG_NET_SOCKETS_POLL_MAX=8" \
+            "-DCONFIG_64BIT=y -DCONFIG_NET_SOCKETS_POLL_MAX=3" \
+            "-DCONFIG_NET_SOCKETS_POLL_MAX=8"; do
+    # shellcheck disable=SC2086 # one flag set per case, split on purpose
+    out="$(configure $case "${SNTP[@]}" -DCONFIG_NROS_CLOCK_SNTP_RESYNC_STACK_BYTES=8192)" ||
+        fail "I: the 8192-byte default was refused for '$case': $out"
+done
+
+out="$(configure -DCONFIG_64BIT=y -DCONFIG_NET_SOCKETS_POLL_MAX=256 \
+    -DCONFIG_NROS_CLOCK_SNTP_RESYNC_INTERVAL_MS=2000 \
+    -DCONFIG_NROS_CLOCK_SNTP_RESYNC_STACK_BYTES=1024)" ||
+    fail "J: an image with no SNTP was judged: $out"
+out="$(configure "${ISLAND[@]}" -DCONFIG_NROS_CLOCK_SNTP_RESYNC_INTERVAL_MS=0 \
+    -DCONFIG_NROS_CLOCK_SNTP_RESYNC_STACK_BYTES=1024)" ||
+    fail "J: an image with re-sync off (interval 0) was judged: $out"
+
+nros_grep_q 'nros_check_sntp_resync_stack()' "$PROJECT_ROOT/zephyr/CMakeLists.txt" ||
+    fail "K: zephyr/CMakeLists.txt does not call nros_check_sntp_resync_stack"
+
 if [ "$FAILURES" -ne 0 ]; then
     echo "zephyr-socket-service-stack: $FAILURES failure(s)" >&2
     exit 1
 fi
-echo "zephyr-socket-service-stack: OK (a socket service stack too small for its poll array is refused)"
+echo "zephyr-socket-service-stack: OK (a socket service or SNTP re-sync stack too small for its poll array is refused)"

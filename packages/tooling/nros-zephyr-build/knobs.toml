@@ -447,12 +447,19 @@ thread analyzer:
   hostname.
 - 64-bit Arm, a consumer image: 7,024 B in its own re-sync thread around
   the same SNTP query, where 4,096 B overflowed.
-The default, 8,192 B, is the largest of these plus the stack-floor margin
-(10 %, 7,727 B) rounded up to a power of two, so it holds for all of them.
-An image may set it lower, down to its own measured peak plus 10 %. The build's
-stack-floor walk checks this stack, and refuses one below a measured floor.
-The thread exists only when the interval is above 0, so this costs nothing
-otherwise.
+Most of that depth can be the poll maximum, not the query. Zephyr's SNTP
+query polls its socket, and the poll puts one k_poll_event per
+NET_SOCKETS_POLL_MAX (ZVFS_POLL_MAX on 4.x) entry on this thread's stack:
+40 B each on a 64-bit target, 20 B on a 32-bit one. The same consumer image
+with the poll maximum raised to 256 needed 13,776 B. So the configure refuses
+a stack below the poll array plus the rest of the path: 4,096 B on a 64-bit
+target, 1,280 B on a 32-bit one. Each figure is a measured peak plus 10 %,
+and the refusal names the size the image needs.
+The default, 8,192 B, holds a poll maximum up to 102 on a 64-bit target and
+up to 345 on a 32-bit one. An image may set it lower, down to its own
+measured peak plus 10 %. The build's stack-floor walk also checks this stack,
+and refuses one below a measured floor. The thread exists only when the
+interval is above 0, so this costs nothing otherwise.
 '''
 
 [[knob]]
