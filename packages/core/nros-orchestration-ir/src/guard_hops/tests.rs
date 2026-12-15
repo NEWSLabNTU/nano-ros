@@ -40,6 +40,7 @@ fn message() -> HopMessage {
         size: MessageSize::Known { bytes: 100 },
         period_us: Some(10_000),
         jitter_us: Some(0),
+        jitter_unstated: None,
         callback: Some("/pub/tick".into()),
         reliable: false,
     }
@@ -515,7 +516,13 @@ fn the_detector_finds_its_lowered_hop_by_its_own_endpoint() {
         &recs,
         &Default::default(),
         Some(&t),
-        &Default::default(),
+        &crate::rta::Overheads {
+            tick: Some(crate::rta::Term {
+                us: 1_000,
+                evidence: crate::rta::TermEvidence::Stated,
+            }),
+            ..Default::default()
+        },
         false,
     );
     let resolved = resolve_hops(&hops, &core(vec![meets("/ctl/loop", 100)]));
@@ -615,10 +622,33 @@ fn a_timer_publishers_hop_jitter_carries_the_kernel_tick() {
         ..Default::default()
     };
     assert_eq!(timer_hop(Some(50), &tick).message.jitter_us, Some(1_050));
+}
+
+// 241's review of #6793: an unstated tick is a missing fact, never 0.
+#[test]
+fn a_timer_publisher_on_an_unstated_tick_is_a_gap_naming_the_tick() {
+    let mut h = timer_hop(Some(50), &Default::default());
+    assert_eq!(h.message.jitter_us, None);
     assert_eq!(
-        timer_hop(Some(50), &Default::default()).message.jitter_us,
-        Some(50),
-        "no tick stated, no charge"
+        h.message.jitter_unstated,
+        Some(crate::rta::ReleaseUnstated::Tick)
+    );
+    // On the wire: no number, and the fact it is missing.
+    let wire = serde_json::to_value(&h.message).unwrap();
+    assert_eq!(wire["jitter_us"], serde_json::Value::Null);
+    assert_eq!(wire["jitter_unstated"], "tick");
+    // A hop that is otherwise stated, so the tick is the one gap.
+    h.stages = vec![HopStage::BlackBox {
+        min_us: 0,
+        max_us: Some(40),
+    }];
+    let r = resolve_hops(&[h], &core(vec![meets("/ctl/loop", 100)]));
+    let HopDelay::Unstated { reason } = &r[0].delay else {
+        panic!("{:?}", r[0].delay)
+    };
+    assert!(
+        reason.contains("the kernel tick that releases `/ctl/loop` (`tick_us`)"),
+        "{reason}"
     );
 }
 
@@ -626,6 +656,10 @@ fn a_timer_publishers_hop_jitter_carries_the_kernel_tick() {
 fn a_timer_publisher_that_states_no_jitter_is_a_gap_never_zero() {
     let mut h = timer_hop(None, &Default::default());
     assert_eq!(h.message.jitter_us, None);
+    assert_eq!(
+        h.message.jitter_unstated,
+        Some(crate::rta::ReleaseUnstated::Jitter)
+    );
     // A hop that is otherwise stated, so the jitter is the one gap.
     h.stages = vec![HopStage::BlackBox {
         min_us: 0,

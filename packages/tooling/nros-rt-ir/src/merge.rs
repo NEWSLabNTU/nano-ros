@@ -483,11 +483,23 @@ fn approximate(
     for i in inputs {
         match (i.period_us, i.jitter_us) {
             (Some(t), Some(j)) => periodic.push((t, j)),
-            _ => missing.push(Absent::on(
-                &i.source,
-                "rate",
-                "the synchroniser's matched rate: a set is guaranteed only over periodic inputs",
-            )),
+            _ => {
+                // What the input's own model is missing, first: a timer on
+                // an unstated tick or jitter is a periodic input once that
+                // fact is stated (241's review of #6793).
+                for f in [&i.d_min_us, &i.max_gap_us] {
+                    if let Fact::Absent(a) = f
+                        && !missing.contains(a)
+                    {
+                        missing.push(a.clone());
+                    }
+                }
+                missing.push(Absent::on(
+                    &i.source,
+                    "rate",
+                    "the synchroniser's matched rate: a set is guaranteed only over periodic inputs",
+                ));
+            }
         }
     }
     if !missing.is_empty() {

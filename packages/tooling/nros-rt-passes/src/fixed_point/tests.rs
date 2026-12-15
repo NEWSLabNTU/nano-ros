@@ -131,7 +131,7 @@ fn ir(records: Vec<CallbackRecord>, carries: &[(&str, &str)], merges: Vec<Callba
         false,
         tir,
         Some(Dir::new(vec![plan], vec![], vec![])),
-        Some(Rir::default()),
+        Some(Rir::default().with_kernel(false, None, stated_tick(FIXTURE_TICK_US), None)),
     )
 }
 
@@ -760,22 +760,45 @@ fn an_arrival_derived_from_a_timer_publisher_carries_the_kernel_tick() {
 }
 
 #[test]
-fn a_timers_base_release_agrees_with_rtas_tick_charge_stated_or_not() {
-    for tick in [Some(1_000), None] {
-        let ir = match tick {
-            Some(us) => on_a_tick(chain(), us),
-            None => chain(),
-        };
+fn a_timers_base_release_agrees_with_rtas_tick_charge() {
+    for tick in [FIXTURE_TICK_US, 1_000] {
+        let ir = on_a_tick(chain(), tick);
         let f = Facts::new(&ir);
         let model = f.base_release(&path("/a", "tick")).expect("a timer");
         let ov = ir.rir.as_ref().unwrap().overheads.clone();
         let r = &ir.tir.callback_records[0];
         agrees_with_rta(r, &ov, &model).unwrap();
-        // Unstated: the record's own jitter, unchanged.
-        let want = 500 + tick.unwrap_or(0);
-        assert_eq!(model.jitter_us.unwrap().us, want, "tick {tick:?}");
-        // The mutant fails exactly when a tick is stated.
+        assert_eq!(model.jitter_us.unwrap().us, 500 + tick, "tick {tick}");
+        // The mutant fails exactly when the tick charges something.
         let bare = periodic("/a/tick", 10_000, 500);
-        assert_eq!(agrees_with_rta(r, &ov, &bare).is_err(), tick.is_some());
+        assert_eq!(agrees_with_rta(r, &ov, &bare).is_err(), tick > 0);
     }
+}
+
+// 241's review of #6793: an unstated tick is a missing fact, never 0.
+#[test]
+fn a_timers_base_release_on_an_unstated_tick_is_absent_naming_the_tick() {
+    let ir = without_a_tick(chain());
+    let f = Facts::new(&ir);
+    let model = f.base_release(&path("/a", "tick")).expect("a timer");
+    assert_eq!(model.jitter_us, None, "{model:?}");
+    let Fact::Absent(a) = &model.max_gap_us else {
+        panic!("an unstated tick has no longest gap: {model:?}");
+    };
+    assert_eq!(a.field, "tick_us");
+    assert_eq!(a.endpoint.as_deref(), Some("/a/tick"));
+    // rta analyses the timer without the tick, so there is nothing to agree
+    // on: the check holds only on a stated tick.
+    let ov = ir.rir.as_ref().unwrap().overheads.clone();
+    assert!(agrees_with_rta(&ir.tir.callback_records[0], &ov, &model).is_err());
+    // Nor are the arrivals it hands on bounded: they name the tick too.
+    let fp = iterate(&ir).expect("built");
+    let Some(Released::Model { release: b, .. }) = fp.release_of(&path("/b", "p")) else {
+        panic!("{:?}", fp.release_of(&path("/b", "p")))
+    };
+    assert_eq!(b.jitter_us, None, "{b:?}");
+    assert!(
+        matches!(&b.max_gap_us, Fact::Absent(a) if a.field == "tick_us"),
+        "{b:?}"
+    );
 }

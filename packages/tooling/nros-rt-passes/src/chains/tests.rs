@@ -9,7 +9,7 @@ use nros_rt_ir::{
     merge::{Buffer, Clock, Hop, MergeInput},
 };
 
-use crate::fixed_point::{agrees_with_rta, iterate, stated_tick};
+use crate::fixed_point::{FIXTURE_TICK_US, agrees_with_rta, iterate, stated_tick, without_a_tick};
 
 const D: Evidence = Evidence::Measured;
 
@@ -151,7 +151,7 @@ fn ir(
         false,
         tir,
         Some(Dir::new(vec![plan], vec![], vec![])),
-        Some(Rir::default()),
+        Some(Rir::default().with_kernel(false, None, stated_tick(FIXTURE_TICK_US), None)),
     )
 }
 
@@ -878,10 +878,35 @@ fn a_timers_source_gap_carries_the_kernel_tick() {
 }
 
 #[test]
-fn a_timers_source_gap_without_a_stated_tick_is_its_period_and_jitter() {
-    // No fire: no tick stated, so nothing widens; rta reports the tick gap.
-    let (_, routes) = composed(&minimal_timer_chain());
+fn a_timers_source_gap_on_a_tick_of_zero_is_its_period_and_jitter() {
+    // No fire: a stated tick of 0 widens nothing.
+    let (_, routes) = composed(&on_a_tick(minimal_timer_chain(), 0));
     assert_eq!(term_us(&routes[0], "source-gap"), 1_500);
+}
+
+// 241's review of #6793: an unstated tick is a missing fact outside rta
+// too, never charged as 0.
+#[test]
+fn a_timers_source_gap_on_an_unstated_tick_is_a_gap_naming_the_tick() {
+    let ir = without_a_tick(minimal_timer_chain());
+    let routes = compose(&ir, &stated(iterate(&ir).expect("built")));
+    routes[0].check().unwrap();
+    let gap = routes[0]
+        .segments
+        .iter()
+        .flat_map(|s| &s.terms)
+        .find(|t| t.name == "source-gap")
+        .expect("a source-gap term");
+    assert!(
+        matches!(&gap.value, Err(Gap::Fact(a)) if a.field == "tick_us"
+            && a.endpoint.as_deref() == Some("/a/tick")),
+        "{gap:?}"
+    );
+    assert!(
+        matches!(routes[0].verdict, Verdict::Unbounded { .. }),
+        "{:?}",
+        routes[0].verdict
+    );
 }
 
 #[test]
@@ -1009,7 +1034,7 @@ fn stated_but_the_tick(mut fp: FixedPoint) -> FixedPoint {
 // rta's gap, not one planted on the fixed point.
 #[test]
 fn an_unstated_tick_refuses_a_timer_chain_bounded_and_names_the_tick() {
-    let ir = minimal_timer_chain();
+    let ir = without_a_tick(minimal_timer_chain());
     let routes = compose(&ir, &stated_but_the_tick(iterate(&ir).expect("built")));
     routes[0].check().unwrap();
     assert!(
@@ -1022,6 +1047,12 @@ fn an_unstated_tick_refuses_a_timer_chain_bounded_and_names_the_tick() {
             .missing()
             .iter()
             .any(|a| a.field == "the `tick` fact"),
+        "{:?}",
+        routes[0].missing()
+    );
+    // And the chain path's own model of the timer names it too (#6793).
+    assert!(
+        routes[0].missing().iter().any(|a| a.field == "tick_us"),
         "{:?}",
         routes[0].missing()
     );
