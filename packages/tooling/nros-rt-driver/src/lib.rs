@@ -21,12 +21,14 @@ pub use emit::{Emit, Emitted, LevelsTo, SCHEMA_VERSION, render_text};
 use std::collections::BTreeMap;
 
 pub use nros_diagnostic_codes::{Diag, Level};
+// RFC-0154 D1 (#6650): the chain verdicts `chain-compose` returns.
 use nros_orchestration_ir::{
     CallbackGroupDecl,
     derive::{DerivedSchedule, ImageFacts},
     priority_plan::PriorityPlan,
     ros_launch_manifest_model::SystemModel,
 };
+pub use nros_rt_passes::chain;
 
 /// What the image is built from.
 #[derive(Clone, Copy, Debug)]

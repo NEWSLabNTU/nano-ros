@@ -49,6 +49,9 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0034](#NROS-0034) | a path is released at the sum of its inputs' rates, above what its readers state |
 | [NROS-0035](#NROS-0035) | a synchronised path's matched rate has no lower bound |
 | [NROS-0036](#NROS-0036) | a `timeout_any` path's output may lack an input |
+| [NROS-0037](#NROS-0037) | an event chain's route has no end-to-end bound |
+| [NROS-0038](#NROS-0038) | an event chain's route holds a construct the analysis cannot bound |
+| [NROS-0039](#NROS-0039) | an event chain's end-to-end bound exceeds its `max_latency` |
 
 <a id="NROS-0001"></a>
 
@@ -1113,5 +1116,97 @@ rt-merge-may-be-absent = "warn"
 The refusal's `help` line, unless the site gives a more specific one:
 
 > nothing, if a partial set is acceptable; use `approximate` if every output needs every input
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0037"></a>
+
+## NROS-0037: an event chain's route has no end-to-end bound
+
+An event chain is analysed once per input route: each path from one of its
+`trigger` inputs to its `output`. A route's bound is the sum of one term per
+segment: the source's longest gap, then for each step the wait before it is
+released (a sampled reader's period and jitter, a synchroniser's wait for its
+set, a `timeout_any` timeout) and its response time. When any term has no
+bound, the route has none, and the build lists every such term at once.
+
+Two kinds of term are listed:
+
+- **missing**: a fact nobody states. Stating it closes the term. For example,
+  a source from outside the image needs `min_rate` on the subscription that
+  receives it: a reader of a source that may fall silent has no age bound.
+- **not bounded**: a term with no bound for another reason. A step whose
+  response-time analysis gives no bound, a queue that can overwrite an unread
+  message, arrivals that did not settle, or a hop that leaves the image (not
+  analysed yet, so no key closes it).
+
+### How to fix it
+
+State each missing fact on the endpoint the reason names:
+
+```yaml
+subscriptions:
+  events:
+    min_rate: 2Hz
+```
+
+and address each term that is not bounded through the diagnostic the step's
+own analysis reports.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> state each fact the reason lists as missing, on the endpoint it names; a term named as not analysed has no key to state
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0038"></a>
+
+## NROS-0038: an event chain's route holds a construct the analysis cannot bound
+
+An event chain's route starts from, or passes, a construct the end-to-end
+composition has no sound rule for. Today that is a source that runs once
+(`trigger: once`): it is outside the steady-state analysis, and its start-up
+is covered by the start-up horizon instead.
+
+### How to fix it
+
+Start the chain from a source the steady-state analysis covers (a timer, or an
+input with `min_rate`), or drop the chain if it only describes start-up.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> the reason names the construct and the rule that refuses it; start the chain from a source the steady-state analysis covers
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0039"></a>
+
+## NROS-0039: an event chain's end-to-end bound exceeds its `max_latency`
+
+An event chain's route has an end-to-end bound, and the bound exceeds the
+chain's `max_latency`. The bound answers both reaction time and data age, so
+it is judged against the one requirement the chain states.
+
+The reason lists each segment's terms: the source's longest gap, a sampled
+reader's period and jitter, a synchroniser's wait, and each step's response
+time.
+
+### How to fix it
+
+Shorten the largest term (a faster source or reader, a narrower
+`sync.max_interval`, a higher priority for the step whose response time
+dominates), or relax the chain's requirement:
+
+```yaml
+event_chains:
+  sensing.actuation:
+    trigger: { input: [/sensor] }
+    output: [/actuator]
+    max_latency: 120ms
+```
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> the reason gives each segment's terms; shorten the largest (a reader's period, a synchroniser's window, a response time), or relax `max_latency`
 
 [Back to the list of codes](#diagnostic-codes)

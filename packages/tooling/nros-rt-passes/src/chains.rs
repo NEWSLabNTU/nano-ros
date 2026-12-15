@@ -1,0 +1,645 @@
+//! Each event chain's input routes, bounded segment by segment.
+//!
+//! A route's steps are bounded on the arrivals and response times the fixed
+//! point settled on, never on the timing level's first guess:
+//!
+//! - the source's longest gap starts the route: a source outside the image
+//!   gives it by `min_rate` on its receiving subscription, a timer by its
+//!   period plus jitter, any other path by its own release;
+//! - a sampled hop waits at most one of its reader's release gaps (M2);
+//! - a synchroniser waits for its set: the window, the inputs' largest
+//!   latency from stamp to arrival, and the emission delay (M4); a
+//!   `timeout_any` synchroniser waits at most its timeout (M5);
+//! - each step adds its response time. A triggering hop is bounded by it only
+//!   when the step's queue never overwrites an unread message (S3.R7).
+//!
+//! Hops inside one image add no transport term: the realized level charges
+//! the RMW's delivery inside each response time, as the fixed point does. A
+//! step with no verdict in this image is across a transport hop, which this
+//! build does not analyse yet.
+
+// RFC-0154 D4 and D5 (#6650); the seam with C2 is #6674, read through
+// `FixedPoint::release_of` and its verdicts as 241 set out.
+
+use std::collections::BTreeMap;
+
+use nros_orchestration_ir::{
+    callback_record::{CallbackRecord, ReleaseKind},
+    evidence::Evidence,
+    rta::{CoreVerdicts, Outcome, Verdict as RtaVerdict},
+};
+use nros_rt_ir::{
+    Ir,
+    chain::{
+        facts::SourceKind,
+        verdict::{Gap, Judged, Refusal, RouteVerdict, Segment, Term, Verdict},
+    },
+    merge::{
+        Absent, CallbackMerge, CallbackRef, EventModel, Fact, InputKind, MergeRule, Premised,
+        Released, Route, SyncPolicy,
+    },
+};
+
+use crate::fixed_point::{FixedPoint, MAX_ROUNDS, key};
+
+/// The image's facts the composition reads, indexed once.
+struct Facts<'a> {
+    fp: &'a FixedPoint,
+    /// Path key to the callbacks that carry it.
+    carriers: BTreeMap<String, Vec<String>>,
+    records: BTreeMap<&'a str, &'a CallbackRecord>,
+    merges: BTreeMap<String, &'a CallbackMerge>,
+    verdicts: BTreeMap<&'a str, &'a RtaVerdict>,
+}
+
+impl<'a> Facts<'a> {
+    fn new(ir: &'a Ir, fp: &'a FixedPoint) -> Self {
+        let mut carriers: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (callback, path) in &ir.tir.m1.carries {
+            carriers
+                .entry(path.clone())
+                .or_default()
+                .push(callback.clone());
+        }
+        Self {
+            fp,
+            carriers,
+            records: ir
+                .tir
+                .callback_records
+                .iter()
+                .map(|r| (r.callback.as_str(), r))
+                .collect(),
+            merges: ir
+                .tir
+                .merges
+                .iter()
+                .map(|m| (key(&m.callback), m))
+                .collect(),
+            verdicts: fp
+                .verdicts
+                .iter()
+                .flat_map(|c: &CoreVerdicts| &c.verdicts)
+                .map(|v| (v.callback.as_str(), v))
+                .collect(),
+        }
+    }
+
+    /// The callbacks that run `path`: those that carry it, else the record
+    /// of that id (a timer path is its own callback).
+    fn runners(&self, path: &CallbackRef) -> Vec<String> {
+        let k = key(path);
+        match self.carriers.get(&k) {
+            Some(c) if !c.is_empty() => c.clone(),
+            _ => self
+                .records
+                .contains_key(k.as_str())
+                .then_some(k)
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    /// The path's release as the fixed point settled it: its merge's, else
+    /// its record's (a timer, or a sporadic release with no longest gap).
+    /// `Err` holds the refusal of a source that runs once.
+    fn release(&self, path: &CallbackRef) -> Result<Released, Refusal> {
+        if let Some(r) = self.fp.release_of(path) {
+            return Ok(r.clone());
+        }
+        let k = key(path);
+        let record = self
+            .runners(path)
+            .iter()
+            .find_map(|c| self.records.get(c.as_str()).copied());
+        let absent = || Absent::on(k.as_str(), "min_rate", "its longest gap");
+        let Some(r) = record else {
+            return Ok(Released::Missing {
+                facts: vec![absent()],
+            });
+        };
+        if r.release == ReleaseKind::OneShot {
+            let row = SourceKind::Once.facts();
+            return Err(Refusal {
+                construct: format!("`{k}` runs once"),
+                rule: row.why.to_string(),
+            });
+        }
+        let d = Evidence::Declared;
+        let model = match (r.release, r.period_us) {
+            (ReleaseKind::Periodic, Some(t)) => EventModel::periodic(
+                k.as_str(),
+                Premised::new(t, d),
+                Premised::new(r.jitter_us.unwrap_or(0), d),
+            ),
+            _ => EventModel::sporadic(
+                k.as_str(),
+                Fact::Absent(Absent::on(k.as_str(), "max_rate", "its load on others")),
+                Fact::Absent(absent()),
+            ),
+        };
+        Ok(Released::Model {
+            release: model.clone(),
+            load: vec![model],
+        })
+    }
+
+    /// The response time of `path`: the longest of the callbacks that run
+    /// it, or why it has none.
+    fn response(&self, path: &CallbackRef) -> Result<Premised, Gap> {
+        let mut worst: Option<Premised> = None;
+        let mut seen = false;
+        for c in self.runners(path) {
+            let Some(v) = self.verdicts.get(c.as_str()) else {
+                continue;
+            };
+            seen = true;
+            let r = match &v.outcome {
+                Outcome::Meets { r_us } | Outcome::MeetsWeaklyHard { r_us, .. } => *r_us,
+                Outcome::Misses { why, .. } | Outcome::Unanalysable { reason: why } => {
+                    return Err(Gap::Step {
+                        step: path.clone(),
+                        why: why.clone(),
+                    });
+                }
+            };
+            let evidence = worst.map_or(v.evidence, |w| {
+                Evidence::weakest([w.evidence, v.evidence]).unwrap_or(Evidence::Declared)
+            });
+            worst = Some(Premised::new(worst.map_or(r, |w| w.us.max(r)), evidence));
+        }
+        match worst {
+            Some(p) => Ok(p),
+            None if seen => unreachable!("a seen verdict gives a bound or a gap"),
+            None if self.runners(path).is_empty() => Err(Gap::NotAnalysed {
+                step: path.clone(),
+                what: "the transport hop into it: it runs outside this image".to_string(),
+            }),
+            // In the image, and on no level the analysis ran: the schedule
+            // binds no callback group of its node.
+            None => Err(Gap::Step {
+                step: path.clone(),
+                why: "no level of this image's schedule places it, so it has no response time"
+                    .to_string(),
+            }),
+        }
+    }
+}
+
+/// A fixed point's absent fact as a gap: the round cap's own fact is
+/// [`Gap::Unsettled`], never a contract key to state.
+fn gap_of(a: &Absent) -> Gap {
+    if a.endpoint.is_none() && a.field == format!("arrivals that settle within {MAX_ROUNDS} rounds")
+    {
+        Gap::Unsettled
+    } else {
+        Gap::Fact(a.clone())
+    }
+}
+
+/// `release`'s facts as gap terms named `name`, deduplicated.
+fn missing_terms(name: &'static str, facts: &[Absent]) -> Vec<Term> {
+    let mut out: Vec<Term> = Vec::new();
+    for a in facts {
+        let t = Term::gap(name, gap_of(a));
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// A longest gap as a term.
+fn gap_term(name: &'static str, f: &Fact) -> Term {
+    match f {
+        Fact::Known(p) => Term::known(name, *p),
+        Fact::Absent(a) => Term::gap(name, gap_of(a)),
+    }
+}
+
+/// The source's longest gap: the route's first term. A source outside the
+/// image states it by `min_rate` on the subscription that receives it; an
+/// in-image source by its own release, the longest of its publishers'.
+fn source_terms(f: &Facts<'_>, route: &Route) -> Result<Vec<Term>, Refusal> {
+    let (Some(first), Some(hop)) = (route.steps.first(), route.hops.first()) else {
+        return Ok(Vec::new());
+    };
+    let input = f
+        .merges
+        .get(&key(first))
+        .and_then(|m| m.inputs.iter().find(|i| i.topic == hop.topic));
+    let Some(input) = input else {
+        return Ok(vec![Term::gap(
+            "source-gap",
+            Gap::NotAnalysed {
+                step: first.clone(),
+                what: format!("the source of `{}`", hop.topic),
+            },
+        )]);
+    };
+    if input.publishers.is_empty() {
+        return Ok(vec![gap_term("source-gap", &input.source.max_gap_us)]);
+    }
+    let mut worst: Option<Premised> = None;
+    let mut gaps = Vec::new();
+    for p in &input.publishers {
+        match f.release(p)? {
+            Released::Model { release, .. } => match release.max_gap_us {
+                Fact::Known(g) if worst.is_none_or(|w| g.us > w.us) => {
+                    let e = worst.map_or(g.evidence, |w| {
+                        Evidence::weakest([w.evidence, g.evidence]).unwrap_or(Evidence::Declared)
+                    });
+                    worst = Some(Premised::new(g.us, e));
+                }
+                Fact::Known(_) => {}
+                Fact::Absent(a) => gaps.extend(missing_terms("source-gap", &[a])),
+            },
+            Released::Missing { facts } => gaps.extend(missing_terms("source-gap", &facts)),
+        }
+    }
+    if !gaps.is_empty() {
+        return Ok(gaps);
+    }
+    Ok(worst
+        .map(|w| Term::known("source-gap", w))
+        .into_iter()
+        .collect())
+}
+
+/// The wait before `step` is released once the hop has delivered: one
+/// release gap of a sampling reader, a synchroniser's wait for its set, a
+/// `timeout_any` timeout, or nothing for a plain triggering hop. A release
+/// the fixed point could not bound gives its facts instead.
+fn wait_terms(f: &Facts<'_>, step: &CallbackRef, kind: InputKind) -> Result<Vec<Term>, Refusal> {
+    let release = f.release(step)?;
+    let release = match release {
+        Released::Model { release, .. } => release,
+        Released::Missing { facts } => return Ok(missing_terms("release", &facts)),
+    };
+    if let InputKind::Sampled { .. } = kind {
+        return Ok(vec![gap_term("sampling", &release.max_gap_us)]);
+    }
+    let Some(m) = f.merges.get(&key(step)) else {
+        return Ok(Vec::new());
+    };
+    let triggering = m.inputs.iter().filter(|i| i.kind == InputKind::Triggering);
+    match m.rule {
+        MergeRule::SyncMin {
+            policy: SyncPolicy::Approximate { window_us, emit_us },
+            ..
+        } if triggering.clone().count() > 1 => {
+            // M4: W past the route's own message, then the other members'
+            // arrival spread (L⁻ is 0, which only widens it), then D_emit.
+            // The fixed point's release already refused an absent D_emit or
+            // latency; these arms keep that refusal if it ever did not.
+            let mut terms = vec![Term::known(
+                "sync-window",
+                Premised::new(window_us, Evidence::Declared),
+            )];
+            let mut spread: Option<Premised> = None;
+            for i in triggering {
+                if i.publishers.is_empty() {
+                    terms.push(Term::gap(
+                        "sync-spread",
+                        Gap::Fact(Absent::on(
+                            i.topic.clone(),
+                            "its latency from stamp to arrival",
+                            &format!("the wait for `{}`'s set", key(step)),
+                        )),
+                    ));
+                }
+                for p in &i.publishers {
+                    match f.response(p) {
+                        Ok(r) if spread.is_none_or(|s| r.us > s.us) => spread = Some(r),
+                        Ok(_) => {}
+                        Err(g) => terms.push(Term::gap("sync-spread", g)),
+                    }
+                }
+            }
+            if let Some(s) = spread {
+                terms.push(Term::known("sync-spread", s));
+            }
+            terms.push(match emit_us {
+                Some(e) => Term::known("sync-emit", e),
+                None => Term::gap(
+                    "sync-emit",
+                    Gap::Fact(Absent::of_merge(
+                        "the synchroniser's emission delay",
+                        format!("the wait for `{}`'s set", key(step)),
+                    )),
+                ),
+            });
+            Ok(terms)
+        }
+        MergeRule::TimeoutAny { timeout_us } if triggering.count() > 1 => Ok(vec![Term::known(
+            "timeout",
+            Premised::new(timeout_us, Evidence::Declared),
+        )]),
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// Messages of one stream that can arrive within a window of `window_us`:
+/// `⌈(Δ + J) / T⌉` for a periodic stream, and `⌈Δ / d_min⌉` for one with a
+/// minimum distance, as the response-time analysis counts them. `Err` names the fact
+/// that would bound it.
+fn eta(stream: &EventModel, window_us: u64) -> Result<u64, Gap> {
+    match (stream.period_us, stream.jitter_us) {
+        (Some(t), Some(j)) => Ok(window_us.saturating_add(j.us).div_ceil(t.us.max(1)).max(1)),
+        _ => match &stream.d_min_us {
+            Fact::Known(d) if d.us > 0 => Ok(window_us.div_ceil(d.us).max(1)),
+            Fact::Known(_) => Err(Gap::Fact(Absent::on(
+                stream.source.clone(),
+                "max_rate",
+                "the burst a queue must hold: its messages may coincide",
+            ))),
+            Fact::Absent(a) => Err(gap_of(a)),
+        },
+    }
+}
+
+/// S3.R7 on a triggering hop: the subscription that takes `topic` into
+/// `step` never overwrites a message it has not taken iff the messages that
+/// can arrive within its response time fit its KEEP_LAST depth. Only then is
+/// the hop bounded by the step's response time. `None` when it holds; else
+/// the term that says why the hop is not bounded. The arrivals are its
+/// publishers' settled releases moved by their response times, or the
+/// subscription's own facts for a source outside the image.
+fn queue_term(f: &Facts<'_>, step: &CallbackRef, topic: &str) -> Option<Term> {
+    let m = f.merges.get(&key(step))?;
+    let input = m
+        .inputs
+        .iter()
+        .find(|i| i.topic == topic && i.kind == InputKind::Triggering)?;
+    let endpoint = input.callback.clone();
+    let gap = |g: Gap| Some(Term::gap("queue", g));
+    // The queue analysis's own verdict, when it judged this queue.
+    if let Some(v) = f.verdicts.get(endpoint.as_str())
+        && let Some(over) = v.findings.iter().find(|x| x.dim == "queue-depth")
+    {
+        return gap(Gap::Overwrite {
+            step: step.clone(),
+            endpoint,
+            why: over.reason.clone(),
+        });
+    }
+    let Some(depth) = input.queue_depth else {
+        return gap(Gap::Fact(Absent::on(
+            endpoint,
+            "qos.depth",
+            "whether a burst overwrites a message on the hop before it is taken",
+        )));
+    };
+    let r = match f.verdicts.get(endpoint.as_str())?.outcome {
+        Outcome::Meets { r_us } | Outcome::MeetsWeaklyHard { r_us, .. } => r_us,
+        // Its own response gap is reported as the step's.
+        _ => return None,
+    };
+    let mut backlog: u64 = 0;
+    if input.publishers.is_empty() {
+        match eta(&input.source, r) {
+            Ok(n) => backlog = n,
+            Err(g) => return gap(g),
+        }
+    }
+    for p in &input.publishers {
+        let release = match f.release(p) {
+            Ok(Released::Model { release, .. }) => release,
+            // A publisher with no bounded release is reported on its own
+            // segment, or as the source.
+            _ => return None,
+        };
+        let Ok(rp) = f.response(p) else {
+            return None;
+        };
+        let arrivals = match (release.period_us, release.jitter_us) {
+            (Some(t), Some(j)) => EventModel::periodic(
+                topic,
+                t,
+                Premised::new(j.us.saturating_add(rp.us), j.evidence),
+            ),
+            _ => EventModel {
+                d_min_us: match &release.d_min_us {
+                    Fact::Known(d) => {
+                        Fact::Known(Premised::new(d.us.saturating_sub(rp.us), d.evidence))
+                    }
+                    a @ Fact::Absent(_) => a.clone(),
+                },
+                ..release.clone()
+            },
+        };
+        match eta(&arrivals, r) {
+            Ok(n) => backlog = backlog.saturating_add(n),
+            Err(g) => return gap(g),
+        }
+    }
+    (backlog > u64::from(depth)).then(|| {
+        Term::gap(
+            "queue",
+            Gap::Overwrite {
+                step: step.clone(),
+                endpoint,
+                why: format!(
+                    "up to {backlog} message(s) arrive within its response time of {r} µs \
+                     against a KEEP_LAST depth of {depth}"
+                ),
+            },
+        )
+    })
+}
+
+/// Every route of `ir`'s timing level, bounded on `fp`, in route order.
+#[must_use]
+pub fn compose(ir: &Ir, fp: &FixedPoint) -> Vec<RouteVerdict> {
+    let f = Facts::new(ir, fp);
+    ir.tir
+        .routes
+        .iter()
+        .map(|route| compose_route(&f, route))
+        .collect()
+}
+
+fn compose_route(f: &Facts<'_>, route: &Route) -> RouteVerdict {
+    let mut segments = Vec::with_capacity(route.steps.len());
+    let mut refusal = None;
+    let mut refuse = |r: Refusal| {
+        refusal.get_or_insert(r);
+    };
+    for (i, (step, hop)) in route.steps.iter().zip(&route.hops).enumerate() {
+        let mut terms = Vec::new();
+        if f.runners(step).is_empty() && !f.merges.contains_key(&key(step)) {
+            // Nothing in this image runs it: the hop into it leaves the image.
+            terms.push(Term::gap(
+                "response",
+                Gap::NotAnalysed {
+                    step: step.clone(),
+                    what: "the transport hop into it: it runs outside this image".to_string(),
+                },
+            ));
+            segments.push(Segment {
+                step: step.clone(),
+                hop: hop.clone(),
+                terms,
+            });
+            continue;
+        }
+        if i == 0 {
+            match source_terms(f, route) {
+                Ok(t) => terms.extend(t),
+                Err(r) => refuse(r),
+            }
+        }
+        if hop.kind == InputKind::Triggering
+            && let Some(q) = queue_term(f, step, &hop.topic)
+        {
+            terms.push(q);
+        }
+        match wait_terms(f, step, hop.kind) {
+            Ok(t) => terms.extend(t),
+            Err(r) => refuse(r),
+        }
+        terms.push(match f.response(step) {
+            Ok(r) => Term::known("response", r),
+            Err(g) => Term::gap("response", g),
+        });
+        segments.push(Segment {
+            step: step.clone(),
+            hop: hop.clone(),
+            terms,
+        });
+    }
+    RouteVerdict::new(
+        route.chain.clone(),
+        route.input_route_index,
+        segments,
+        refusal,
+        route.max_latency_us,
+    )
+}
+
+/// The route as the report prints it: its input topic, then each step.
+fn spelled(r: &RouteVerdict) -> String {
+    let mut out = String::new();
+    for (i, s) in r.segments.iter().enumerate() {
+        if i == 0 {
+            out.push_str(&s.hop.topic);
+        } else {
+            out.push_str(&format!(" -> {}", s.hop.topic));
+        }
+        out.push_str(&format!(" -> {}", key(&s.step)));
+    }
+    out
+}
+
+/// A gap that is not a missing fact, in the words of the report.
+fn not_bounded(g: &Gap) -> Option<String> {
+    Some(match g {
+        Gap::Fact(_) => return None,
+        Gap::Unsettled => {
+            format!("the arrivals and response times did not settle within {MAX_ROUNDS} rounds")
+        }
+        Gap::Step { step, why } => format!("`{}` has no response bound: {why}", key(step)),
+        Gap::Overwrite { endpoint, why, .. } => {
+            format!("the queue of `{endpoint}` can overwrite an unread message: {why}")
+        }
+        Gap::NotAnalysed { step, what } => {
+            format!("not analysed yet at `{}`: {what}", key(step))
+        }
+    })
+}
+
+/// Each term of a bounded route, for the report.
+fn terms_spelled(r: &RouteVerdict) -> String {
+    r.segments
+        .iter()
+        .map(|s| {
+            let terms = s
+                .terms
+                .iter()
+                .filter_map(|t| {
+                    t.value
+                        .as_ref()
+                        .ok()
+                        .map(|p| format!("{} {} µs", t.name, p.us))
+                })
+                .collect::<Vec<_>>()
+                .join(" + ");
+            format!("`{}`: {terms}", key(&s.step))
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The findings for `routes`: an unbounded route names every missing fact
+/// and every term not bounded for another reason; an unanalysable one its
+/// construct; a bounded one above its chain's `max_latency` its terms.
+pub fn report(routes: &[RouteVerdict], findings: &mut Vec<nros_rt_ir::Finding>) {
+    use nros_rt_ir::{Diag, Finding};
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for r in routes {
+        *count.entry(r.chain.as_str()).or_default() += 1;
+    }
+    for r in routes {
+        let of = format!(
+            "route {} of {}: {}",
+            r.input_route_index + 1,
+            count[r.chain.as_str()],
+            spelled(r)
+        );
+        match &r.verdict {
+            Verdict::Unbounded { gaps } => {
+                let mut parts = vec![of];
+                for a in r.missing() {
+                    parts.push(format!("missing: {}", crate::fixed_point::describe(a)));
+                }
+                let mut seen = Vec::new();
+                for (_, g) in gaps {
+                    if let Some(s) = not_bounded(g)
+                        && !seen.contains(&s)
+                    {
+                        parts.push(format!("not bounded: {s}"));
+                        seen.push(s);
+                    }
+                }
+                findings.push(Finding {
+                    diag: Diag::RtChainUnbounded,
+                    subject: r.chain.clone(),
+                    message: format!(
+                        "event chain `{}` has no bound: {}",
+                        r.chain,
+                        parts.join("; ")
+                    ),
+                    help: None,
+                });
+            }
+            Verdict::Unanalysable(Refusal { construct, rule }) => findings.push(Finding {
+                diag: Diag::RtChainUnanalysable,
+                subject: r.chain.clone(),
+                message: format!(
+                    "event chain `{}` cannot be bounded: {of}; {construct}: {rule}",
+                    r.chain
+                ),
+                help: None,
+            }),
+            Verdict::Bounded { bound } => {
+                if let Judged::Misses { max_latency_us } = r.judged() {
+                    findings.push(Finding {
+                        diag: Diag::RtChainMisses,
+                        subject: r.chain.clone(),
+                        message: format!(
+                            "event chain `{}` is bounded at {} µs, above its max_latency of \
+                             {max_latency_us} µs: {of}; {}",
+                            r.chain,
+                            bound.us,
+                            terms_spelled(r)
+                        ),
+                        help: None,
+                    });
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

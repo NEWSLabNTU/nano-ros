@@ -2,6 +2,7 @@
   "report": {
     "findings": [],
     "passes": [
+      "chain-compose",
       "fixed-point",
       "ftti-realized",
       "horizons",

@@ -10,15 +10,18 @@
 //! - `examples/workspaces/island-shaped`: the `alive -> diag` route, which
 //!   enters the controller through a sampled subscription, is a chain of its
 //!   own.
+//! - RFC-0154 C3 (#6650): `chain-compose` refuses the external event chain
+//!   with no `min_rate` naming it, and judges the in-tree chain that states a
+//!   requirement with its terms.
 //!
 //! Each model is resolved with the pinned in-tree `nros-launch-resolve` into
 //! this process's scratch directory, so the tracked bringups are only read.
 
 mod common;
 
-use std::{fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path};
 
-use nros_orchestration_ir::image_facts::ImageFacts;
+use nros_orchestration_ir::{CallbackGroupDecl, image_facts::ImageFacts};
 use nros_rt_driver::{Compilation, Diag, Inputs, Options, Target};
 use ros_launch_manifest_model::SystemModel;
 
@@ -228,4 +231,112 @@ fn the_island_alive_to_diag_route_is_a_chain_of_its_own() {
     assert_eq!(r["steps"][0]["callback"], "on_control", "{r:#}");
     assert_eq!(r["hops"][0]["topic"], "/monitor/alive", "{r:#}");
     assert_eq!(r["hops"][0]["kind"]["kind"], "sampled", "{r:#}");
+}
+
+/// `model` compiled with one callback group per node, so every node is
+/// placed on a level and each callback gets a response-time verdict.
+fn compile_placed(model: &SystemModel) -> Compilation {
+    let groups: BTreeMap<String, Vec<CallbackGroupDecl>> = model
+        .structure
+        .nodes
+        .keys()
+        .map(|fqn| {
+            let bare = fqn.rsplit('/').next().unwrap_or(fqn).to_string();
+            let group: CallbackGroupDecl =
+                serde_json::from_value(serde_json::json!({ "id": "main" })).expect("a group");
+            (bare, vec![group])
+        })
+        .collect();
+    nros_rt_driver::compile(
+        &Inputs {
+            model,
+            callback_groups: &groups,
+            facts: &ImageFacts::default(),
+        },
+        &Target {
+            rtos: "posix",
+            priority_plan: None,
+        },
+        &Options::default(),
+    )
+}
+
+/// The `chain-compose` verdict of `chain`'s first input route, as its JSON.
+fn route_verdict(c: &Compilation, chain: &str) -> serde_json::Value {
+    let routes = c
+        .results
+        .get::<Vec<nros_rt_driver::chain::verdict::RouteVerdict>>("chain-compose")
+        .expect("chain-compose ran");
+    let v = serde_json::to_value(routes).expect("the verdicts serialise");
+    v.as_array()
+        .expect("a list")
+        .iter()
+        .find(|r| r["chain"].as_str().is_some_and(|n| n.ends_with(chain)))
+        .unwrap_or_else(|| panic!("no route of {chain}: {v:#}"))
+        .clone()
+}
+
+/// The chain findings on `chain`.
+fn chain_findings<'a>(c: &'a Compilation, chain: &str) -> Vec<&'a nros_rt_driver::Diagnostic> {
+    c.diagnostics
+        .iter()
+        .filter(|d| d.subject.ends_with(chain))
+        .filter(|d| {
+            matches!(
+                d.diag,
+                Diag::RtChainUnbounded | Diag::RtChainUnanalysable | Diag::RtChainMisses
+            )
+        })
+        .collect()
+}
+
+/// RFC-0154 C3 acceptance: the event source with no `min_rate` is
+/// `Unbounded`, and the report names `min_rate` on the subscription that
+/// receives it.
+#[test]
+fn the_unbounded_external_event_chain_is_refused_naming_min_rate() {
+    let c = compile_placed(&resolve(CHAIN_MERGES, "chain-unbounded"));
+    let r = route_verdict(&c, "event.unbounded");
+    assert_eq!(r["verdict"]["kind"], "unbounded", "{r:#}");
+    let gaps = r["verdict"]["gaps"].as_array().expect("gaps");
+    assert!(
+        gaps.iter().any(|g| g[1]["kind"] == "fact"
+            && g[1]["field"] == "min_rate"
+            && g[1]["endpoint"] == "/event/in_unbounded"),
+        "{r:#}"
+    );
+    let found = chain_findings(&c, "event.unbounded");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0]
+            .message
+            .contains("missing: `min_rate` on `/event/in_unbounded`"),
+        "{}",
+        found[0].message
+    );
+}
+
+/// RFC-0154 C3 acceptance: the in-tree chain with a requirement is refused
+/// with its terms: its bounded twin states `min_rate`, so its source gap is
+/// known (500 ms), and the report names what still stands between it and a
+/// bound, never a guess.
+#[test]
+fn the_in_tree_chain_requirement_is_refused_with_its_terms() {
+    let c = compile_placed(&resolve(CHAIN_MERGES, "chain-requirement"));
+    let r = route_verdict(&c, "event.bounded");
+    assert_eq!(r["max_latency_us"], 600_000, "{r:#}");
+    let terms = r["segments"][0]["terms"].as_array().expect("terms");
+    assert_eq!(terms[0]["name"], "source-gap", "{r:#}");
+    assert_eq!(terms[0]["value"]["known"]["us"], 500_000, "{r:#}");
+    assert_eq!(r["verdict"]["kind"], "unbounded", "{r:#}");
+    let found = chain_findings(&c, "event.bounded");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].diag, Diag::RtChainUnbounded);
+    assert!(
+        found[0]
+            .message
+            .contains("route 1 of 1: /event/in -> /event/on_event"),
+        "{}",
+        found[0].message
+    );
 }

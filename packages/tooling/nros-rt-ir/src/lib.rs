@@ -34,6 +34,7 @@ use nros_orchestration_ir::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod chain;
 pub mod merge;
 
 use nros_orchestration_ir::budget_request::BudgetRequest;
@@ -1106,6 +1107,7 @@ mod tests {
             kind: InputKind::Triggering,
             publishers: Vec::new(),
             source: model.clone(),
+            queue_depth: None,
         };
         let mut m1 = M1 {
             callbacks: vec![record("/f/a", None), record("/f/b", None)],
@@ -1139,6 +1141,7 @@ mod tests {
                     topic: "/a".to_string(),
                     kind: InputKind::Triggering,
                 }],
+                max_latency_us: None,
             }],
         )
     }

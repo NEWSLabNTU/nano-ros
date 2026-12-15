@@ -70,5 +70,11 @@
 #define NROS_DIAG_RT_MERGE_UNMATCHED "NROS-0035"
 /** a `timeout_any` path's output may lack an input */
 #define NROS_DIAG_RT_MERGE_MAY_BE_ABSENT "NROS-0036"
+/** an event chain's route has no end-to-end bound */
+#define NROS_DIAG_RT_CHAIN_UNBOUNDED "NROS-0037"
+/** an event chain's route holds a construct the analysis cannot bound */
+#define NROS_DIAG_RT_CHAIN_UNANALYSABLE "NROS-0038"
+/** an event chain's end-to-end bound exceeds its `max_latency` */
+#define NROS_DIAG_RT_CHAIN_MISSES "NROS-0039"
 
 #endif /* NROS_DIAGNOSTICS_H */

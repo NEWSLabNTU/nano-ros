@@ -1,0 +1,628 @@
+use super::*;
+use nros_orchestration_ir::{
+    callback_record::{CallbackKind, ReleaseSource, Rule},
+    levels::{Level as Band, LevelMember, LevelMethod, LevelPlan},
+    rta::Finding as RtaFinding,
+};
+use nros_rt_ir::{
+    Diag, Dir, Rir, Tir,
+    merge::{Buffer, Clock, Hop, MergeInput},
+};
+
+use crate::fixed_point::iterate;
+
+const D: Evidence = Evidence::Measured;
+
+fn timer_rec(node: &str, t: u64, j: u64, c: u64, d: u64) -> CallbackRecord {
+    CallbackRecord {
+        callback: format!("{node}/tick"),
+        node: node.into(),
+        kind: CallbackKind::Timer,
+        rule: Rule::S1R1,
+        release_rule: None,
+        release: ReleaseKind::Periodic,
+        source: ReleaseSource::TimerRate,
+        reason: None,
+        period_us: Some(t),
+        jitter_us: Some(j),
+        deadline_us: Some(d),
+        deadline_stated: true,
+        miss: None,
+        exec_us: Some(c),
+        exec_evidence: Some(D),
+        budget_us: None,
+        budget_period_us: None,
+        inherited_from: vec![],
+    }
+}
+
+fn sub_rec(node: &str, endpoint: &str, t: u64, c: u64, d: u64) -> CallbackRecord {
+    CallbackRecord {
+        callback: format!("{node}/{endpoint}"),
+        kind: CallbackKind::Subscription,
+        rule: Rule::S1R2,
+        release_rule: Some(Rule::S1R3),
+        release: ReleaseKind::Sporadic,
+        source: ReleaseSource::TopicRate,
+        jitter_us: None,
+        ..timer_rec(node, t, 0, c, d)
+    }
+}
+
+fn path(node: &str, p: &str) -> CallbackRef {
+    CallbackRef {
+        node: node.into(),
+        callback: p.into(),
+    }
+}
+
+fn periodic(src: &str, t: u64, j: u64) -> EventModel {
+    EventModel::periodic(src, Premised::new(t, D), Premised::new(j, D))
+}
+
+fn trig(callback: &str, topic: &str, publishers: &[CallbackRef], source: EventModel) -> MergeInput {
+    MergeInput {
+        callback: callback.into(),
+        topic: topic.into(),
+        kind: InputKind::Triggering,
+        source,
+        publishers: publishers.to_vec(),
+        queue_depth: Some(4),
+    }
+}
+
+fn merge(at: CallbackRef, rule: MergeRule, inputs: Vec<MergeInput>) -> CallbackMerge {
+    CallbackMerge {
+        callback: at,
+        rule,
+        inputs,
+        timer: None,
+        downstream_min_period_us: None,
+    }
+}
+
+fn hop(topic: &str, kind: InputKind) -> Hop {
+    Hop {
+        topic: topic.into(),
+        kind,
+    }
+}
+
+fn route(steps: &[CallbackRef], hops: Vec<Hop>, max_latency_us: Option<u64>) -> Route {
+    Route {
+        chain: "c".into(),
+        input_route_index: 0,
+        steps: steps.to_vec(),
+        hops,
+        max_latency_us,
+    }
+}
+
+/// One core, one level per record's node in record order, most urgent first.
+fn ir(
+    records: Vec<CallbackRecord>,
+    carries: &[(&str, &str)],
+    merges: Vec<CallbackMerge>,
+    routes: Vec<Route>,
+) -> Ir {
+    let mut nodes: Vec<String> = Vec::new();
+    for r in &records {
+        if !nodes.contains(&r.node) {
+            nodes.push(r.node.clone());
+        }
+    }
+    let levels = nodes
+        .iter()
+        .enumerate()
+        .map(|(k, n)| Band {
+            index: k,
+            priority: 100 - k as i64,
+            threshold: k as u8,
+            members: vec![LevelMember {
+                node: n.clone(),
+                groups: Vec::new(),
+                rank: k as u8,
+                priority: 100 - k as i64,
+                sched_task: None,
+            }],
+            sched_tasks: vec![],
+            best_effort: vec![],
+        })
+        .collect();
+    let plan = LevelPlan {
+        core: None,
+        max_levels: 32,
+        cap_source: "platform",
+        method: LevelMethod::PerRank,
+        levels,
+        degradations: vec![],
+    };
+    let mut tir = Tir::default();
+    tir.m1.carries = carries
+        .iter()
+        .map(|(c, p)| ((*c).to_string(), (*p).to_string()))
+        .collect();
+    tir.m1.callbacks = records.clone();
+    tir.callback_records = records;
+    tir.merges = merges;
+    tir.routes = routes;
+    Ir::new(
+        false,
+        tir,
+        Some(Dir::new(vec![plan], vec![], vec![])),
+        Some(Rir::default()),
+    )
+}
+
+fn r_of(fp: &FixedPoint, callback: &str) -> u64 {
+    match fp
+        .verdicts
+        .iter()
+        .flat_map(|c| &c.verdicts)
+        .find(|v| v.callback == callback)
+        .map(|v| &v.outcome)
+    {
+        Some(Outcome::Meets { r_us }) => *r_us,
+        o => panic!("{callback}: {o:?}"),
+    }
+}
+
+fn composed(ir: &Ir) -> (FixedPoint, Vec<RouteVerdict>) {
+    let fp = iterate(ir).expect("both levels built");
+    let routes = compose(ir, &fp);
+    for r in &routes {
+        r.check().expect("a verdict that follows from its segments");
+    }
+    (fp, routes)
+}
+
+/// timer `/a/tick` (10 ms, 500 µs jitter) → `/x` → `/b/sub_x` runs `/b/p`
+/// → `/y` → `/c/sub_y` runs `/c/q`.
+fn chain(max_latency_us: Option<u64>) -> Ir {
+    ir(
+        vec![
+            timer_rec("/a", 10_000, 500, 1_000, 10_000),
+            sub_rec("/b", "sub_x", 10_000, 2_000, 20_000),
+            sub_rec("/c", "sub_y", 10_000, 2_000, 20_000),
+        ],
+        &[
+            ("/a/tick", "/a/tick"),
+            ("/b/sub_x", "/b/p"),
+            ("/c/sub_y", "/c/q"),
+        ],
+        vec![
+            merge(
+                path("/b", "p"),
+                MergeRule::Sum,
+                vec![trig(
+                    "/b/sub_x",
+                    "/x",
+                    &[path("/a", "tick")],
+                    periodic("/x", 10_000, 500),
+                )],
+            ),
+            merge(
+                path("/c", "q"),
+                MergeRule::Sum,
+                vec![trig(
+                    "/c/sub_y",
+                    "/y",
+                    &[path("/b", "p")],
+                    periodic("/y", 10_000, 500),
+                )],
+            ),
+        ],
+        vec![route(
+            &[path("/b", "p"), path("/c", "q")],
+            vec![
+                hop("/x", InputKind::Triggering),
+                hop("/y", InputKind::Triggering),
+            ],
+            max_latency_us,
+        )],
+    )
+}
+
+fn names(r: &RouteVerdict) -> Vec<Vec<&'static str>> {
+    r.segments
+        .iter()
+        .map(|s| s.terms.iter().map(|t| t.name).collect())
+        .collect()
+}
+
+#[test]
+fn a_timer_sourced_chain_is_bounded_by_the_timers_gap_and_each_response() {
+    let (fp, routes) = composed(&chain(None));
+    let r = &routes[0];
+    assert_eq!(names(r), [vec!["source-gap", "response"], vec!["response"]]);
+    let want = 10_500 + r_of(&fp, "/b/sub_x") + r_of(&fp, "/c/sub_y");
+    assert_eq!(r.bound().map(|b| b.us), Some(want), "{r:?}");
+    assert_eq!(r.judged(), Judged::NoRequirement);
+}
+
+#[test]
+fn the_source_gap_is_a_term_of_the_bound_not_only_a_premise() {
+    // Fire: the bound counts the timer's T + J (10.5 ms) on top of the
+    // responses, so a requirement at the responses alone is missed.
+    let (fp, routes) = composed(&chain(None));
+    let responses = r_of(&fp, "/b/sub_x") + r_of(&fp, "/c/sub_y");
+    let (_, routes_req) = composed(&chain(Some(responses)));
+    assert!(routes[0].bound().unwrap().us > responses);
+    assert_eq!(
+        routes_req[0].judged(),
+        Judged::Misses {
+            max_latency_us: responses
+        }
+    );
+    let mut findings = Vec::new();
+    report(&routes_req, &mut findings);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].diag, Diag::RtChainMisses);
+    assert!(
+        findings[0].message.contains("source-gap 10500 µs"),
+        "{}",
+        findings[0].message
+    );
+    // No fire: with the gap counted, the requirement is met and nothing is
+    // reported.
+    let (_, met) = composed(&chain(Some(responses + 10_500)));
+    assert_eq!(
+        met[0].judged(),
+        Judged::Meets {
+            max_latency_us: responses + 10_500
+        }
+    );
+    let mut none = Vec::new();
+    report(&met, &mut none);
+    assert!(none.is_empty(), "{none:?}");
+}
+
+/// An input from outside the image into `/b/sub_e`, which runs `/b/p`; its
+/// longest gap stated or not.
+fn external(max_gap: Option<u64>) -> Ir {
+    let gap = match max_gap {
+        Some(us) => Fact::Known(Premised::new(us, Evidence::Declared)),
+        None => Fact::Absent(Absent::on("/b/sub_e", "min_rate", "its longest gap")),
+    };
+    let source = EventModel::sporadic(
+        "/e",
+        Fact::Known(Premised::new(20_000, Evidence::Declared)),
+        gap,
+    );
+    ir(
+        vec![sub_rec("/b", "sub_e", 20_000, 1_000, 10_000)],
+        &[("/b/sub_e", "/b/p")],
+        vec![merge(
+            path("/b", "p"),
+            MergeRule::Sum,
+            vec![trig("/b/sub_e", "/e", &[], source)],
+        )],
+        vec![route(
+            &[path("/b", "p")],
+            vec![hop("/e", InputKind::Triggering)],
+            Some(1_000_000),
+        )],
+    )
+}
+
+#[test]
+fn an_external_source_without_min_rate_is_unbounded_naming_min_rate() {
+    let (_, routes) = composed(&external(None));
+    let r = &routes[0];
+    assert!(matches!(r.verdict, Verdict::Unbounded { .. }), "{r:?}");
+    let missing = r.missing();
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert_eq!(missing[0].field, "min_rate");
+    assert_eq!(missing[0].endpoint.as_deref(), Some("/b/sub_e"));
+    let mut findings = Vec::new();
+    report(&routes, &mut findings);
+    assert_eq!(findings[0].diag, Diag::RtChainUnbounded);
+    assert!(
+        findings[0]
+            .message
+            .contains("missing: `min_rate` on `/b/sub_e`"),
+        "{}",
+        findings[0].message
+    );
+}
+
+#[test]
+fn an_external_sources_stated_min_rate_is_its_first_term() {
+    let (fp, routes) = composed(&external(Some(500_000)));
+    let r = &routes[0];
+    assert_eq!(
+        r.bound().map(|b| b.us),
+        Some(500_000 + r_of(&fp, "/b/sub_e")),
+        "{r:?}"
+    );
+    assert_eq!(r.segments[0].terms[0].name, "source-gap");
+}
+
+/// Two timers into an approximate sync at `/c/p`, the route entering by
+/// `/x`.
+fn synced(emit_us: Option<Premised>) -> Ir {
+    ir(
+        vec![
+            timer_rec("/a", 10_000, 0, 1_000, 10_000),
+            timer_rec("/z", 10_000, 0, 1_000, 10_000),
+            sub_rec("/c", "sub_x", 10_000, 1_000, 10_000),
+            sub_rec("/c", "sub_y", 10_000, 1_000, 10_000),
+        ],
+        &[
+            ("/a/tick", "/a/tick"),
+            ("/z/tick", "/z/tick"),
+            ("/c/sub_x", "/c/p"),
+            ("/c/sub_y", "/c/p"),
+        ],
+        vec![merge(
+            path("/c", "p"),
+            MergeRule::SyncMin {
+                policy: SyncPolicy::Approximate {
+                    window_us: 8_000,
+                    emit_us,
+                },
+                clock: Clock::Same,
+            },
+            vec![
+                trig(
+                    "/c/sub_x",
+                    "/x",
+                    &[path("/a", "tick")],
+                    periodic("/x", 10_000, 0),
+                ),
+                trig(
+                    "/c/sub_y",
+                    "/y",
+                    &[path("/z", "tick")],
+                    periodic("/y", 10_000, 0),
+                ),
+            ],
+        )],
+        vec![route(
+            &[path("/c", "p")],
+            vec![hop("/x", InputKind::Triggering)],
+            None,
+        )],
+    )
+}
+
+#[test]
+fn an_approximate_sync_with_no_emission_delay_names_it_and_never_counts_it_as_zero() {
+    let (_, routes) = composed(&synced(None));
+    let r = &routes[0];
+    assert!(matches!(r.verdict, Verdict::Unbounded { .. }), "{r:?}");
+    assert!(
+        r.missing()
+            .iter()
+            .any(|a| a.endpoint.is_none() && a.field.contains("emission delay")),
+        "{:?}",
+        r.missing()
+    );
+}
+
+#[test]
+fn a_stated_emission_delay_bounds_the_wait_for_the_set() {
+    let (fp, routes) = composed(&synced(Some(Premised::new(300, D))));
+    let r = &routes[0];
+    assert_eq!(
+        names(r),
+        [vec![
+            "source-gap",
+            "sync-window",
+            "sync-spread",
+            "sync-emit",
+            "response"
+        ]]
+    );
+    let spread = r_of(&fp, "/a/tick").max(r_of(&fp, "/z/tick"));
+    let response = r_of(&fp, "/c/sub_x").max(r_of(&fp, "/c/sub_y"));
+    assert_eq!(
+        r.bound().map(|b| b.us),
+        Some(10_000 + 8_000 + spread + 300 + response),
+        "{r:?}"
+    );
+}
+
+#[test]
+fn a_sampled_hop_waits_one_reader_period_and_its_jitter() {
+    // `/a/tick` publishes `/s`; `/b/tick` (20 ms, 1 ms jitter) reads it.
+    let mut m = merge(
+        path("/b", "tick"),
+        MergeRule::Sum,
+        vec![MergeInput {
+            kind: InputKind::Sampled {
+                buffer: Buffer::Latest,
+            },
+            ..trig(
+                "/b/sub_s",
+                "/s",
+                &[path("/a", "tick")],
+                periodic("/s", 10_000, 0),
+            )
+        }],
+    );
+    m.timer = Some(periodic("/b/tick", 20_000, 1_000));
+    let ir = ir(
+        vec![
+            timer_rec("/a", 10_000, 0, 1_000, 10_000),
+            timer_rec("/b", 20_000, 1_000, 2_000, 20_000),
+            sub_rec("/b", "sub_s", 10_000, 100, 10_000),
+        ],
+        &[("/a/tick", "/a/tick"), ("/b/tick", "/b/tick")],
+        vec![m],
+        vec![route(
+            &[path("/b", "tick")],
+            vec![hop(
+                "/s",
+                InputKind::Sampled {
+                    buffer: Buffer::Latest,
+                },
+            )],
+            None,
+        )],
+    );
+    let (fp, routes) = composed(&ir);
+    let r = &routes[0];
+    assert_eq!(names(r), [vec!["source-gap", "sampling", "response"]]);
+    assert_eq!(
+        r.bound().map(|b| b.us),
+        Some(10_000 + 21_000 + r_of(&fp, "/b/tick")),
+        "{r:?}"
+    );
+}
+
+#[test]
+fn a_step_outside_the_image_is_not_analysed_and_is_no_missing_fact() {
+    let mut ir = chain(None);
+    ir.tir.routes[0].steps.push(path("/far", "q"));
+    ir.tir.routes[0].hops.push(hop("/z", InputKind::Triggering));
+    let (_, routes) = composed(&ir);
+    let r = &routes[0];
+    let Verdict::Unbounded { gaps } = &r.verdict else {
+        panic!("{r:?}")
+    };
+    assert!(
+        gaps.iter()
+            .any(|(i, g)| *i == 2 && matches!(g, Gap::NotAnalysed { .. })),
+        "{gaps:?}"
+    );
+    assert!(r.missing().is_empty(), "{:?}", r.missing());
+    let mut findings = Vec::new();
+    report(&routes, &mut findings);
+    assert!(
+        findings[0].message.contains("not analysed yet at `/far/q`"),
+        "{}",
+        findings[0].message
+    );
+    assert!(!findings[0].message.contains("missing:"));
+}
+
+#[test]
+fn a_one_shot_source_is_unanalysable() {
+    let mut ir = chain(None);
+    ir.tir.callback_records[0].release = ReleaseKind::OneShot;
+    let fp = iterate(&ir).expect("built");
+    let routes = compose(&ir, &fp);
+    let Verdict::Unanalysable(r) = &routes[0].verdict else {
+        panic!("{:?}", routes[0].verdict)
+    };
+    assert!(r.construct.contains("/a/tick"), "{r:?}");
+}
+
+#[test]
+fn a_queue_with_no_stated_depth_leaves_the_triggering_hop_unbounded() {
+    let mut ir = chain(None);
+    ir.tir.merges[0].inputs[0].queue_depth = None;
+    let (_, routes) = composed(&ir);
+    let r = &routes[0];
+    assert!(
+        r.missing()
+            .iter()
+            .any(|a| a.field == "qos.depth" && a.endpoint.as_deref() == Some("/b/sub_x")),
+        "{r:?}"
+    );
+}
+
+#[test]
+fn a_queue_too_shallow_for_its_burst_overwrites_and_a_deep_one_does_not() {
+    // Fire: `/x` arrives every 1 ms with 950 µs of jitter into a queue of 1
+    // whose reader takes 300 µs: two messages can be waiting.
+    let fast = |depth: u32| {
+        let mut ir = chain(None);
+        let a = &mut ir.tir.callback_records[0];
+        (a.period_us, a.jitter_us, a.exec_us, a.deadline_us) =
+            (Some(1_000), Some(850), Some(100), Some(1_000));
+        let b = &mut ir.tir.callback_records[1];
+        (b.period_us, b.exec_us, b.deadline_us) = (Some(1_000), Some(200), Some(100_000));
+        let c = &mut ir.tir.callback_records[2];
+        (c.period_us, c.exec_us, c.deadline_us) = (Some(1_000), Some(100), Some(100_000));
+        ir.tir.merges[0].inputs[0].source = periodic("/x", 1_000, 850);
+        ir.tir.merges[1].inputs[0].source = periodic("/y", 1_000, 850);
+        ir.tir.merges[0].inputs[0].queue_depth = Some(depth);
+        ir.tir.merges[1].inputs[0].queue_depth = Some(64);
+        ir
+    };
+    let (_, shallow) = composed(&fast(1));
+    let Verdict::Unbounded { gaps } = &shallow[0].verdict else {
+        panic!("{:?}", shallow[0].verdict)
+    };
+    assert!(
+        gaps.iter()
+            .any(|(_, g)| matches!(g, Gap::Overwrite { endpoint, .. } if endpoint == "/b/sub_x")),
+        "{gaps:?}"
+    );
+    // No fire: a queue deep enough for every message within the response.
+    let (_, deep) = composed(&fast(64));
+    assert!(
+        !matches!(&deep[0].verdict, Verdict::Unbounded { gaps }
+            if gaps.iter().any(|(_, g)| matches!(g, Gap::Overwrite { .. }))),
+        "{:?}",
+        deep[0].verdict
+    );
+}
+
+#[test]
+fn the_queue_analysis_verdict_wins_when_it_judged_the_queue() {
+    let ir = chain(None);
+    let mut fp = iterate(&ir).expect("built");
+    for v in fp.verdicts.iter_mut().flat_map(|c| &mut c.verdicts) {
+        if v.callback == "/b/sub_x" {
+            v.findings.push(RtaFinding {
+                dim: "queue-depth",
+                reason: "up to 3 sample(s) against a depth of 1".into(),
+            });
+        }
+    }
+    let routes = compose(&ir, &fp);
+    let Verdict::Unbounded { gaps } = &routes[0].verdict else {
+        panic!("{:?}", routes[0].verdict)
+    };
+    assert!(
+        gaps.iter()
+            .any(|(_, g)| matches!(g, Gap::Overwrite { why, .. } if why.contains("depth of 1"))),
+        "{gaps:?}"
+    );
+}
+
+#[test]
+fn an_unsettled_fixed_point_is_its_own_gap_not_a_missing_fact() {
+    let ir = chain(None);
+    let mut fp = iterate(&ir).expect("built");
+    let cap = Absent::of_merge(
+        format!("arrivals that settle within {MAX_ROUNDS} rounds"),
+        "the release jitter, which kept growing",
+    );
+    fp.settled = false;
+    for (c, r) in &mut fp.rounds.last_mut().unwrap().releases {
+        if c == &path("/c", "q") {
+            *r = Released::Missing {
+                facts: vec![cap.clone()],
+            };
+        }
+    }
+    let routes = compose(&ir, &fp);
+    let Verdict::Unbounded { gaps } = &routes[0].verdict else {
+        panic!("{:?}", routes[0].verdict)
+    };
+    assert!(
+        gaps.iter().any(|(i, g)| *i == 1 && *g == Gap::Unsettled),
+        "{gaps:?}"
+    );
+    assert!(routes[0].missing().is_empty());
+}
+
+#[test]
+fn the_pass_runs_after_the_fixed_point_and_reports_each_route() {
+    let ir = external(None);
+    let (results, findings) = crate::run(crate::registry(), &ir).expect("an order");
+    let routes = results
+        .get::<Vec<RouteVerdict>>("chain-compose")
+        .expect("ran");
+    assert_eq!(routes.len(), 1);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.diag == Diag::RtChainUnbounded && f.subject == "c"),
+        "{findings:?}"
+    );
+}

@@ -515,6 +515,11 @@ pub struct MergeInput {
     pub publishers: Vec<CallbackRef>,
     /// What arrives.
     pub source: EventModel,
+    /// The subscription's stated KEEP_LAST depth (`qos.depth`); `None` when
+    /// it states none. What decides whether a burst overwrites a message the
+    /// callback has not taken yet (S3.R7).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue_depth: Option<u32>,
 }
 
 /// A callback with its inputs and the rule that combines them.
@@ -586,6 +591,12 @@ pub struct Route {
     /// topic into the first step, so a route that enters by a sampled read
     /// keeps that read.
     pub hops: Vec<Hop>,
+    /// The chain's `max_latency`, µs, when it states one: what the route's
+    /// bound is judged against. One bound answers both reaction time and
+    /// data age (RFC-0154 D5 step 4), so this is the chain's one
+    /// requirement on the route.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_latency_us: Option<u64>,
 }
 
 #[cfg(kani)]
