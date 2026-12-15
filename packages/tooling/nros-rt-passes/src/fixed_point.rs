@@ -179,39 +179,46 @@ fn bounded_response(v: &Verdict) -> Option<Premised> {
 /// A verdict whose arrivals have no bound because a path upstream was
 /// refused is refused too, with the same construct and rule: telling its
 /// reader to state the missing response would ask for a fact that cannot
-/// help. `prev` is the round whose responses built `arrivals`.
-fn inherit_refusals(
-    f: &Facts<'_>,
-    arrivals: &Arrivals,
-    prev: &[CoreVerdicts],
-    cores: &mut [CoreVerdicts],
-) {
-    let refusal_of = |path: &CallbackRef| {
-        f.runners(path).into_iter().find_map(|c| {
-            prev.iter()
-                .flat_map(|core| &core.verdicts)
-                .find(|v| v.callback == c)
-                .filter(|v| matches!(v.outcome, Outcome::Refused { .. }))
-                .map(|v| (v.rule, v.outcome.clone()))
-        })
-    };
-    for m in &f.ir.tir.merges {
-        for i in &m.inputs {
-            if !matches!(arrivals.get(&i.callback), Some(Err(_))) {
-                continue;
+/// help. A refusal does not depend on the round, so it is read off `cores`
+/// itself and carried to a fixed point here, however many hops deep, rather
+/// than one hop per round of the outer iteration (241's review of #6723).
+fn inherit_refusals(f: &Facts<'_>, arrivals: &Arrivals, cores: &mut [CoreVerdicts]) {
+    loop {
+        let mut moved = false;
+        for m in &f.ir.tir.merges {
+            for i in &m.inputs {
+                if !matches!(arrivals.get(&i.callback), Some(Err(_))) {
+                    continue;
+                }
+                let refusal = i.publishers.iter().find_map(|p| {
+                    f.runners(p).into_iter().find_map(|c| {
+                        cores
+                            .iter()
+                            .flat_map(|core| &core.verdicts)
+                            .find(|v| v.callback == c)
+                            .filter(|v| matches!(v.outcome, Outcome::Refused { .. }))
+                            .map(|v| (v.rule, v.outcome.clone()))
+                    })
+                });
+                let Some((rule, refused)) = refusal else {
+                    continue;
+                };
+                for v in cores
+                    .iter_mut()
+                    .flat_map(|c| &mut c.verdicts)
+                    .filter(|v| v.callback == i.callback)
+                    .filter(|v| matches!(v.outcome, Outcome::Unbounded { .. }))
+                {
+                    v.rule = rule;
+                    v.outcome = refused.clone();
+                    moved = true;
+                }
             }
-            let Some((rule, refused)) = i.publishers.iter().find_map(&refusal_of) else {
-                continue;
-            };
-            for v in cores
-                .iter_mut()
-                .flat_map(|c| &mut c.verdicts)
-                .filter(|v| v.callback == i.callback)
-                .filter(|v| matches!(v.outcome, Outcome::Unbounded { .. }))
-            {
-                v.rule = rule;
-                v.outcome = refused.clone();
-            }
+        }
+        // Each pass turns at least one Unbounded verdict into a refusal, so
+        // it ends within the number of verdicts.
+        if !moved {
+            break;
         }
     }
 }
@@ -797,7 +804,7 @@ fn sampled_backlog(f: &Facts<'_>, arrivals: &Arrivals, fp: &mut FixedPoint) {
 pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
     let (dir, rir) = (ir.dir.as_ref()?, ir.rir.as_ref()?);
     let f = Facts::new(ir);
-    let analyse = |arrivals: &Arrivals, prev: Option<&[CoreVerdicts]>| {
+    let analyse = |arrivals: &Arrivals| {
         let records = records_for(&ir.tir.callback_records, arrivals);
         let mut cores = one_per_callback(rta::analyse_levels(
             &dir.levels,
@@ -808,9 +815,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             rir.cores.n_cores.unwrap_or(1),
             rir.rmw(),
         ));
-        if let Some(prev) = prev {
-            inherit_refusals(&f, arrivals, prev, &mut cores);
-        }
+        inherit_refusals(&f, arrivals, &mut cores);
         cores
     };
     let as_map = |r: &[(CallbackRef, Released)]| -> BTreeMap<String, Released> {
@@ -818,7 +823,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
     };
     // Round 0: every input as the timing level states it.
     let (first, mut arrivals) = round(&f, &BTreeMap::new(), None, &Arrivals::new());
-    let mut verdicts = analyse(&arrivals, None);
+    let mut verdicts = analyse(&arrivals);
     let mut rounds = vec![Round { releases: first }];
     let mut settled = ir.tir.merges.is_empty();
     while !settled && rounds.len() < MAX_ROUNDS {
@@ -826,7 +831,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
         let (next, next_arrivals) = round(&f, &as_map(prev), Some(&verdicts), &arrivals);
         settled = &next == prev && next_arrivals == arrivals;
         if !settled {
-            verdicts = analyse(&next_arrivals, Some(&verdicts));
+            verdicts = analyse(&next_arrivals);
         }
         arrivals = next_arrivals;
         rounds.push(Round { releases: next });
@@ -867,7 +872,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
                 (cb, if moved { Err(cap()) } else { a })
             })
             .collect();
-        verdicts = analyse(&arrivals, Some(&verdicts));
+        verdicts = analyse(&arrivals);
         rounds.push(Round { releases: capped });
     }
     let mut fp = FixedPoint {

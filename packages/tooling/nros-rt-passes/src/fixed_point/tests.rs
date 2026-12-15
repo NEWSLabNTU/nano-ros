@@ -643,3 +643,61 @@ fn a_path_behind_a_refused_publisher_is_refused_too() {
         assert_eq!(outcome(downstream), refused, "{downstream}");
     }
 }
+
+// 241's review of #6723: a refusal reaches the tail of a deep chain, not one
+// hop per round, so the outer iteration settling first cannot leave the tail
+// unbounded. Four hops behind a refused timer.
+#[test]
+fn a_refusal_reaches_the_last_hop_of_a_deep_chain() {
+    let hops = ["/b", "/c", "/d", "/e"];
+    // The timer is the least urgent level, so it interferes with nobody, and
+    // its period is invalid, so its own verdict is refused.
+    let mut records: Vec<CallbackRecord> = hops
+        .iter()
+        .map(|n| sub_rec(n, "sub", 10_000, 1_000, 10_000))
+        .collect();
+    let mut timer = timer_rec("/a", 10_000, 500, 1_000, 10_000);
+    timer.period_us = Some(0);
+    records.push(timer);
+    let carries: Vec<(String, String)> = hops
+        .iter()
+        .map(|n| (format!("{n}/sub"), format!("{n}/p")))
+        .chain([("/a/tick".to_string(), "/a/tick".to_string())])
+        .collect();
+    let carries: Vec<(&str, &str)> = carries
+        .iter()
+        .map(|(c, p)| (c.as_str(), p.as_str()))
+        .collect();
+    let mut upstream = path("/a", "tick");
+    let mut merges = Vec::new();
+    for n in hops {
+        let topic = format!("{n}/in");
+        merges.push(merge(
+            path(n, "p"),
+            MergeRule::Sum,
+            vec![trig(
+                &format!("{n}/sub"),
+                &topic,
+                &[upstream],
+                periodic(&topic, 10_000, 500),
+            )],
+        ));
+        upstream = path(n, "p");
+    }
+    // Tail first, so no single pass in merge order carries it all the way.
+    merges.reverse();
+    let fp = iterate(&ir(records, &carries, merges)).expect("built");
+    let outcome = |callback: &str| {
+        fp.verdicts
+            .iter()
+            .flat_map(|c| &c.verdicts)
+            .find(|v| v.callback == callback)
+            .map(|v| v.outcome.clone())
+            .unwrap_or_else(|| panic!("{callback}: no verdict"))
+    };
+    let refused = outcome("/a/tick");
+    assert!(matches!(refused, Outcome::Refused { .. }), "{refused:?}");
+    for n in hops {
+        assert_eq!(outcome(&format!("{n}/sub")), refused, "{n}");
+    }
+}
