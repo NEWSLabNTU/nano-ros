@@ -710,6 +710,10 @@ const CONDITIONS: &[(&str, &str)] = &[
         "ARCH_POSIX",
         "the image is a host-simulated Zephyr board (native_sim)",
     ),
+    (
+        "NET_NATIVE_OFFLOADED_SOCKETS",
+        "the image uses its host's sockets (native_sim)",
+    ),
     ("NROS_BOOT_REPORT", "the image writes a boot report"),
     ("NROS_RMW_ZENOH", "the image uses zenoh"),
     (

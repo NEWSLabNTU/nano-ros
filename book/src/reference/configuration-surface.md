@@ -4006,7 +4006,7 @@ zenoh-pico tx batching (one send per executor spin)
 - **Package:** `nros_rmw_zenoh`
 - **Values:** true or false
 - **Default:** the first that applies:
-  - `true` if NET_NATIVE_OFFLOADED_SOCKETS
+  - `true` if the image uses its host's sockets (native_sim)
   - `false` otherwise
 
 Tx batching (`zenoh.tx_batch`). Publishes queue in the transport write
