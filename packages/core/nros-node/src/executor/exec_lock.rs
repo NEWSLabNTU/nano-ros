@@ -169,7 +169,8 @@ impl ExecGuard {
     // GitHub #6820.
     /// Give up the lock for an instant and take it back, between two pieces
     /// of user code run under this guard: another thread that waits for the
-    /// executor gets it there. The caller derives every reference to the
+    /// executor gets it there, if the installed lock hands over on release (a
+    /// priority-inheriting mutex does). The caller derives every reference to the
     /// executor again after this. Does nothing with no lock, or with one that
     /// has no thread identity ([`ExecLock::with_thread_id`]): nothing else
     /// may reach that executor.
