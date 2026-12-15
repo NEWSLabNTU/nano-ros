@@ -411,6 +411,13 @@ struct Input {
     latency: Option<Premised>,
 }
 
+/// A model of `source` whose minimum distance and longest gap are both
+/// `refusals`: what a refused release arrives as.
+pub(crate) fn refused_model(source: &str, refusals: &[nros_rt_ir::merge::Refused]) -> EventModel {
+    let refused = || Fact::refused(refusals.iter().cloned());
+    EventModel::sporadic(source, refused(), refused())
+}
+
 /// The sum of `models` as one model named `source`; the model itself when
 /// there is one. A sum of several publishers' streams is not periodic, so a
 /// synchronised merge over such a topic finds no rate to match on and names
@@ -421,7 +428,9 @@ fn summed(models: &[EventModel], source: &str) -> Option<EventModel> {
         [one] => one.clone(),
         many => match release_model(&MergeRule::Sum, many) {
             Released::Model { release, .. } => release,
-            Released::Missing { .. } => return None,
+            // A sum of streams always has a model (a refused time stays in
+            // it); these arms only keep the match total.
+            Released::Missing { .. } | Released::Refused { .. } => return None,
         },
     };
     Some(EventModel {
@@ -481,6 +490,15 @@ fn inputs_of(
                 // other as its record states.
                 let (release, cause) = match prev.get(&key(p)) {
                     Some(Released::Model { release, .. }) => (Some(release.clone()), None),
+                    // A refused release is an arrival model whose times are
+                    // refused: the refusal flows on through the merges, and
+                    // no response time could bound it, so none is asked for.
+                    Some(Released::Refused { refusals }) => {
+                        let refused = refused_model(&key(p), refusals);
+                        arrivals.push(refused.clone());
+                        stamps.push(refused);
+                        continue;
+                    }
                     Some(Released::Missing { facts }) => {
                         (None, facts.iter().find_map(|a| a.cause.as_deref().cloned()))
                     }
@@ -580,7 +598,7 @@ fn release_of(m: &CallbackMerge, all: &[Input]) -> Released {
     }
     let release = match release_model(&m.rule, &stamps) {
         Released::Model { release, .. } => release,
-        missing @ Released::Missing { .. } => return missing,
+        stop @ (Released::Missing { .. } | Released::Refused { .. }) => return stop,
     };
     let mut spread: Option<Premised> = None;
     for (i, topic) in inputs.iter().zip(topics) {
@@ -807,8 +825,9 @@ fn sampled_backlog(f: &Facts<'_>, arrivals: &Arrivals, fp: &mut FixedPoint) {
                 let window = match &release.max_gap_us {
                     Fact::Known(g) => g.us.saturating_add(r),
                     // A refused gap has no window either. The verdict
-                    // records it as this queue's gap until the analysis
-                    // can carry a refusal (#6711).
+                    // records it as this queue's gap; turning a refused
+                    // time into a refused verdict comes with the first
+                    // producer of one (#6712's request row).
                     Fact::Refused { refusals } => {
                         v.gaps.push(rta::Gap {
                             dim: "queue-depth",
@@ -914,6 +933,18 @@ pub fn settled_release(ir: &Ir, fp: Option<&FixedPoint>, callback: &str) -> Sett
             Some(Released::Missing { facts }) => {
                 return SettledRelease::Unbounded(
                     facts.iter().map(describe).collect::<Vec<_>>().join("; "),
+                );
+            }
+            // A guard hop reads any release with no bound as unbounded (as
+            // `guard_hops` does a refused verdict); the reason keeps each
+            // refusal and where it started.
+            Some(Released::Refused { refusals }) => {
+                return SettledRelease::Unbounded(
+                    refusals
+                        .iter()
+                        .map(|r| format!("{} on `{}`: {}", r.construct, r.origin, r.rule))
+                        .collect::<Vec<_>>()
+                        .join("; "),
                 );
             }
             Some(Released::Model { release, .. }) => {
