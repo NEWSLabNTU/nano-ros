@@ -243,8 +243,8 @@ ament_xml='<package><buildtool_depend>ament_cmake_auto</buildtool_depend></packa
 expect "7. an ament package on posix gets the stock node interfaces" "default=[param_services;rosout]" \
     "$(mk_caps ament "$ament_xml" 'set(NROS_PLATFORM posix)')"
 mk_caps umbrella '<workspace/>' 'set(NROS_PLATFORM posix)' >/dev/null
-mkdir -p "$WORK/caps-umbrella/src/pkg"
-printf '%s\n' "$ament_xml" > "$WORK/caps-umbrella/src/pkg/package.xml"
+mkdir -p "$WORK/caps-umbrella/src/grp/pkg"
+printf '%s\n' "${ament_xml/<package>/<package><name>pkg</name>}" > "$WORK/caps-umbrella/src/grp/pkg/package.xml"
 rm -rf "$WORK/caps-umbrella/b"
 expect "7. so does an umbrella over a colcon-layout src/" "default=[param_services;rosout]" \
     "$(cmake -S "$WORK/caps-umbrella" -B "$WORK/caps-umbrella/b" 2>&1)"

@@ -316,6 +316,45 @@ fn package_dirs_with(root: &Path, on_dir: &mut dyn FnMut(&Path)) -> PackageDirs 
     out
 }
 
+/// Whether the `src/` directory `src` is a workspace's: a directory below it,
+/// at most three levels down, satisfies `is_member`.
+///
+/// This RECOGNISES a workspace; [`package_dirs`] lists its packages. It is
+/// asked of directories nobody named (each ancestor of the current one), so it
+/// is bounded, stops at the first hit, and does not enter a directory with a
+/// `src/` of its own: that is another project checked out under, say, `~/src`.
+#[must_use]
+pub fn is_workspace_src(src: &Path, is_member: &dyn Fn(&Path) -> bool) -> bool {
+    const LEVELS: usize = 3;
+    let mut level = vec![src.to_path_buf()];
+    for _ in 0..LEVELS {
+        let mut next = Vec::new();
+        for dir in level {
+            for child in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let path = child.path();
+                if !path.is_dir() || walk_prunes(&path) {
+                    continue;
+                }
+                if is_member(&path) {
+                    return true;
+                }
+                let linked = child.file_type().is_ok_and(|t| t.is_symlink());
+                if !linked && !path.join("src").is_dir() {
+                    next.push(path);
+                }
+            }
+        }
+        level = next;
+    }
+    false
+}
+
+/// [`is_workspace_src`] for a directory holding a `package.xml`.
+#[must_use]
+pub fn src_holds_package(src: &Path) -> bool {
+    is_workspace_src(src, &|d| d.join("package.xml").is_file())
+}
+
 /// Build the workspace pkg-index by recursive `package.xml` walk.
 ///
 /// Writes the result to `$OUT_DIR/.nros-pkg-index.json` when `$OUT_DIR`
@@ -776,6 +815,22 @@ mod walk_race_tests {
             [root.join("flat"), root.join("group/sub/nested")]
         );
         let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn a_workspace_src_is_recognised_by_a_grouped_package_not_by_a_clone() {
+        let t = scratch("recognise");
+        let put = |rel: &str| {
+            std::fs::create_dir_all(t.join(rel)).unwrap();
+            std::fs::write(t.join(rel).join("package.xml"), pkg_xml("p")).unwrap();
+        };
+        put("ws/src/sys/group/bringup");
+        assert!(src_holds_package(&t.join("ws/src")));
+        // `~/src` with another workspace cloned into it.
+        put("home/src/my_ws/src/talker");
+        assert!(!src_holds_package(&t.join("home/src")));
+        assert!(!src_holds_package(&t.join("absent")));
+        let _ = std::fs::remove_dir_all(&t);
     }
 
     #[cfg(unix)]

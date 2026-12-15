@@ -36,14 +36,9 @@ pub fn enclosing_workspace(cwd: &Path) -> Option<PathBuf> {
         .find(|d| {
             d.join("nros.toml").is_file()
                 || d.join(WORKSPACE_MARKER).is_file()
-                || holds_packages(&d.join("src")) // source-root: workspace-recognition
+                || nros_pkg_index::src_holds_package(&d.join("src")) // source-root: workspace-recognition
         })
         .map(Path::to_path_buf)
-}
-
-fn holds_packages(src: &Path) -> bool {
-    std::fs::read_dir(src)
-        .is_ok_and(|rd| rd.flatten().any(|e| e.path().join("package.xml").is_file()))
 }
 
 /// The node package a new workspace holds: the workspace's name less a `_ws`

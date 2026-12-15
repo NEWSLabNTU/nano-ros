@@ -336,14 +336,12 @@ fn bare_in_workspace(args: &Args) -> bool {
             .unwrap_or(false)
 }
 
-/// A colcon-shaped root: a `package.xml` here, or one in a direct child of
-/// `src/`. Shallow on purpose — a deep walk from any directory above a
-/// workspace (a crate directory with test fixtures under it, say) would turn
-/// a bare `nros setup` into a workspace install nobody asked for.
+/// A colcon-shaped root: a `package.xml` here, or a package under `src/`
+/// ([`nros_pkg_index::src_holds_package`], bounded on purpose — a deep walk
+/// from any directory above a workspace would turn a bare `nros setup` into a
+/// workspace install nobody asked for).
 fn is_workspace_root(dir: &std::path::Path) -> bool {
-    dir.join("package.xml").is_file()
-        || std::fs::read_dir(dir.join("src")) // source-root: workspace-recognition
-            .is_ok_and(|rd| rd.flatten().any(|e| e.path().join("package.xml").is_file()))
+    dir.join("package.xml").is_file() || nros_pkg_index::src_holds_package(&dir.join("src")) // source-root: workspace-recognition
 }
 
 /// Issue 2197 — the directories an air-gapped copy of this host's setup needs,
@@ -7746,33 +7744,14 @@ fn deploy_targets(
 /// to already know the answer (a board, a `--tool`, a scope). Nothing read
 /// their tree. Yet the tree states it in three places, and 90+ package.xml
 /// files in this repo already carry the deploy export.
-/// Every `package.xml` under `ws`, skipping build output, VCS and vendored
-/// trees — the set `nros setup --workspace` plans from.
+/// Every `package.xml` of the workspace `ws` ([`nros_pkg_index::package_dirs`])
+/// — the set `nros setup --workspace` plans from.
 fn workspace_package_xmls(ws: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let mut out: Vec<std::path::PathBuf> = Vec::new();
-    let mut stack = vec![ws.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            let p = e.path();
-            let name = e.file_name().to_string_lossy().into_owned();
-            if p.is_dir() {
-                if !matches!(
-                    name.as_str(),
-                    "build" | "target" | ".git" | "external" | "third-party" | "node_modules"
-                ) && !name.starts_with("target-")
-                {
-                    stack.push(p);
-                }
-            } else if name == "package.xml" {
-                out.push(p);
-            }
-        }
-    }
-    out.sort();
-    out
+    nros_pkg_index::package_dirs(ws)
+        .dirs
+        .into_iter()
+        .map(|d| d.join("package.xml"))
+        .collect()
 }
 
 /// Print what a workspace declares, and return the `[prereq.*]` keys it names:

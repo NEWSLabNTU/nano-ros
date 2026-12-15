@@ -26,7 +26,7 @@
 #      and PACKAGES with no names builds none;
 #  10. one name in the workspace, in an underlay on the search path and in an
 #      ament prefix resolves to the workspace's copy, and to the next one as
-#      each is taken away; a package added under a group re-runs the configure.
+#      each is taken away, on the CMake, west and cargo roads alike; a package added under a group re-runs the configure.
 # A throwaway `project(NONE)` configure per case (CONFIGURE_DEPENDS is refused
 # in script mode); no compiler, seconds.
 set -euo pipefail
@@ -228,8 +228,8 @@ check "9. PACKAGES with no names builds none" \
 
 o="$tmp/order"
 for at in ws/src/grp under/deep ament/share; do
-    put "$o/$at/my_msgs/package.xml" '<package format="3"><name>my_msgs</name></package>'
-    put "$o/$at/my_msgs/msg/Ping.msg" 'int32 seq'
+    put "$o/$at/my_msgs/package.xml" '<package format="3"><name>my_msgs</name><version>0.1.0</version><member_of_group>rosidl_interface_packages</member_of_group></package>'
+    put "$o/$at/my_msgs/msg/Ping.msg" "int32 from_${at%%/*}"
 done
 mkdir -p "$o/proj"
 printf '%s\n' \
@@ -241,22 +241,37 @@ printf '%s\n' \
     'message(STATUS "AT=${_o}:${_d}")' \
     'nros_interface_package(late_msgs _l)' \
     'message(STATUS "LATE=${_l}")' \
+    "set(_NROS_ZEPHYR_CODEGEN_TOOL \"$NROS_BIN\")" \
+    "include(\"$root/zephyr/cmake/nros_generate_interfaces.cmake\")" \
+    '_nros_zephyr_resolve_interface(my_msgs msg/Ping.msg _w)' \
+    'message(STATUS "WEST=${_w}")' \
     >"$o/proj/CMakeLists.txt"
 run_order() {
     rc=0
     out="$(AMENT_PREFIX_PATH="$o/ament" NROS_INTERFACE_SEARCH_PATH="$o/under" \
         cmake -S "$o/proj" -B "$o/b" -D_NANO_ROS_CODEGEN_TOOL="$NROS_BIN" 2>&1)" || rc=$?
 }
-at_is() { [ "$rc" -eq 0 ] && grep -qF -- "-- AT=$1" <<<"$out"; echo $?; }
+# The three roads' answers: CMake's, the west generator's, and the index
+# `nros sync` generates a cargo image's messages from.
+at_is() { # <origin> <dir> <field>
+    local shown
+    shown="$(cd "$o/ws" && AMENT_PREFIX_PATH="$o/ament" NROS_INTERFACE_SEARCH_PATH="$o/under" \
+        "$NROS_BIN" interface show my_msgs/msg/Ping 2>&1)" || true
+    out="$out"$'\n'"$shown"
+    [ "$rc" -eq 0 ] && grep -qF -- "-- AT=$1:$2" <<<"$out" \
+        && grep -qF -- "-- WEST=$2/msg/Ping.msg" <<<"$out" \
+        && grep -qF -- "from_$3" <<<"$shown"
+    echo $?
+}
 run_order
 check "10. the workspace's copy wins over an underlay's and ament's" \
-    "$(at_is "workspace:$o/ws/src/grp/my_msgs")"
+    "$(at_is workspace "$o/ws/src/grp/my_msgs" ws)"
 touch "$o/ws/src/grp/my_msgs/COLCON_IGNORE"
 run_order
-check "10. ...then the underlay's" "$(at_is "workspace:$o/under/deep/my_msgs")"
+check "10. ...then the underlay's" "$(at_is workspace "$o/under/deep/my_msgs" under)"
 touch "$o/under/deep/my_msgs/AMENT_IGNORE"
 run_order
-check "10. ...then ament's" "$(at_is "ament:$o/ament/share/my_msgs")"
+check "10. ...then ament's" "$(at_is ament "$o/ament/share/my_msgs" ament)"
 sleep 1
 put "$o/ws/src/grp/late_dir/package.xml" '<package format="3"><name>late_msgs</name></package>'
 rc=0

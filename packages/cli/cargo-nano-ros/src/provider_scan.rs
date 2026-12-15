@@ -770,7 +770,8 @@ fn record_provider(dir: &Path, pkg: &PackageXml, root_index: usize, out: &mut Sc
 /// Factored out because phase-348 has two consumers with different questions —
 /// W1/W3 want "who provides what", W4 wants "every package and its depends" —
 /// and walking twice would double the I/O while letting the two disagree about
-/// which directories are pruned. The walk itself is [`nros_pkg_index::package_dirs`]. Parse failures and unreadable directories
+/// which directories are pruned. The walk itself is
+/// [`nros_pkg_index::package_dirs`]. Parse failures and unreadable directories
 /// accumulate in `out.errors` either way.
 fn walk_packages(
     root: &Path,

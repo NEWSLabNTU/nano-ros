@@ -768,8 +768,9 @@ two nodes share it through `package.xml`, never through each other.
 ## If it doesn't work
 
 - **`nros interface show` says the type is not found:** the package is not
-  where the search starts. It must sit directly under `src/`, with its
-  `package.xml` and a `msg/` directory beside it.
+  where the search looks. It must sit under `src/`, with a `msg/` directory
+  beside its `package.xml`. `nros ws interface-paths --packages` prints where
+  the search looks and every package it finds.
 - **Rust: `unresolved import tutorial_msgs`:** the node's `package.xml` still
   depends on `std_msgs` only. Check the `<depend>` line, then run again; the
   build writes the `Cargo.toml` row.

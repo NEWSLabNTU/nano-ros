@@ -59,14 +59,8 @@ pub struct Sidecars {
 /// pre-307 behaviour.
 pub fn collect(entry_manifest_dir: &Path) -> Sidecars {
     let mut out = Sidecars::default();
-    let Some(src_root) = workspace_src_root(entry_manifest_dir) else {
-        return out;
-    };
-    let Ok(entries) = std::fs::read_dir(&src_root) else {
-        return out;
-    };
-    for entry in entries.flatten() {
-        let dir = entry.path().join("metadata");
+    for pkg_dir in sibling_package_dirs(entry_manifest_dir) {
+        let dir = pkg_dir.join("metadata");
         let Ok(files) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -101,23 +95,24 @@ pub fn collect(entry_manifest_dir: &Path) -> Sidecars {
     out
 }
 
-/// The directory holding sibling packages. For the canonical colcon layout
-/// that is `<ws>/src`; for a standalone entry it is the entry's own parent.
-fn workspace_src_root(entry_manifest_dir: &Path) -> Option<PathBuf> {
-    for ancestor in entry_manifest_dir.ancestors() {
-        let src = ancestor.join("src");
-        // `<ws>/src/<pkg>/package.xml` — the colcon shape. Guard on a package
-        // actually being there so an entry's own `src/` (its Rust sources) is
-        // not mistaken for the workspace's.
-        if src.is_dir()
-            && std::fs::read_dir(&src).ok().is_some_and(|mut d| {
-                d.any(|e| e.is_ok_and(|e| e.path().join("package.xml").is_file()))
-            })
-        {
-            return Some(src);
-        }
+/// The packages whose sidecars an entry reads: every package of its
+/// workspace, at any depth, or for a standalone entry the directories beside
+/// it. Only the workspace is walked deep; a standalone entry's parent may hold
+/// anything.
+fn sibling_package_dirs(entry_manifest_dir: &Path) -> Vec<PathBuf> {
+    if let Ok(ws) = nros_orchestration_ir::model_location::workspace_root(entry_manifest_dir) {
+        return nros_pkg_index::package_dirs(&ws.join("src")).dirs;
     }
-    entry_manifest_dir.parent().map(Path::to_path_buf)
+    let mut dirs: Vec<PathBuf> = entry_manifest_dir
+        .parent()
+        .and_then(|p| std::fs::read_dir(p).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    dirs
 }
 
 /// Read one sidecar as JSON; the shared rules do the rest.
@@ -169,6 +164,32 @@ mod tests {
             Some(6),
             "1 sub + 5 timers = 6 slots; the 2 publishers take none"
         );
+    }
+
+    /// #6333 -- a package in a group folder is a package of the workspace, so
+    /// its slots size the entry too, and a grouped entry finds its siblings.
+    #[test]
+    fn a_grouped_package_and_a_grouped_entry_find_each_other() {
+        let dir = ws("grouped");
+        let grouped = dir.join("src/grp/sub/radar_pkg");
+        std::fs::create_dir_all(grouped.join("metadata")).unwrap();
+        std::fs::write(grouped.join("package.xml"), "<package/>").unwrap();
+        std::fs::write(
+            grouped.join("metadata/radar.json"),
+            sidecar("radar_pkg", "radar", 2, 1),
+        )
+        .unwrap();
+        let entry = dir.join("src/apps/board_entry");
+        std::fs::create_dir_all(&entry).unwrap();
+        for from in [dir.join("src/linux_entry"), entry] {
+            let found = collect(&from);
+            assert_eq!(
+                found.slots.get(&("radar_pkg".into(), "radar".into())),
+                Some(&3),
+                "from {}",
+                from.display()
+            );
+        }
     }
 
     /// issue 2432 — the groups the node's code states reach the macro.

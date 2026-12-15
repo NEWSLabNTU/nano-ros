@@ -17,6 +17,7 @@
 # fragment. A board with no `[board.capabilities]` block yields no defines (the
 # conservative bare-metal default: no heap).
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosInterfacePackages.cmake")  # #6333
 
 # nros_board_capability_defines(<board_dir> <out_var>)
 #   <board_dir> : dir holding the board's `nros-board.toml`
@@ -66,8 +67,26 @@ function(nros_ament_port_default_features out_var)
     if(DEFINED NROS_FEATURES OR CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         return()
     endif()
-    # The package itself, or a colcon-layout umbrella over `src/<pkg>/`.
-    file(GLOB _pxs "${CMAKE_SOURCE_DIR}/package.xml" "${CMAKE_SOURCE_DIR}/src/*/package.xml")
+    # The package itself, or a colcon-layout umbrella over the packages under
+    # `src/`, which the CLI finds at any depth (#6333).
+    set(_pxs "")
+    set(_root_body "")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/package.xml")
+        file(READ "${CMAKE_SOURCE_DIR}/package.xml" _root_body)
+    endif()
+    if(_root_body MATCHES "<buildtool_depend>[ \t\r\n]*ament_cmake")
+        set(_pxs "${CMAKE_SOURCE_DIR}/package.xml")
+    elseif(IS_DIRECTORY "${CMAKE_SOURCE_DIR}/src")
+        set(NROS_INTERFACE_SEARCH_PATH "${CMAKE_SOURCE_DIR}/src")
+        nros_interface_packages(_names workspace)
+        foreach(_name IN LISTS _names)
+            nros_interface_package(${_name} _dir)
+            string(FIND "${_dir}" "${CMAKE_SOURCE_DIR}/src/" _at)
+            if(_at EQUAL 0)
+                list(APPEND _pxs "${_dir}/package.xml")
+            endif()
+        endforeach()
+    endif()
     set(_px "")
     set(_lifecycle "")
     foreach(_candidate IN LISTS _pxs)
