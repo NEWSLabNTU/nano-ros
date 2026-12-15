@@ -7,7 +7,7 @@
 //! | release kind | parameters | contract source |
 //! | --- | --- | --- |
 //! | periodic | T; D = T unless stated | a timer path's `rate`; its `max_latency` |
-//! | sporadic | T_min; D | `arrival_curve.min_interarrival` on the input, or a rate (`max_rate`, the topic's `rate`) |
+//! | sporadic | T_min; D | `arrival_curve.min_interarrival` on the input, a rate (`max_rate`, the topic's `rate`), or a sampled subscription's in-image publishers |
 //! | served | Q per P; D | `budget` + `budget_period` on the input (deprecated in rlm v0.3.31: a reservation is the platform file's) |
 //! | one-shot | none | a `once` path: out of the steady-state analysis |
 //! | unanalysable | none | an event input with none of these |
@@ -31,6 +31,11 @@
 //!   entity; the path IS the timer);
 //! - a subscription and a service server: an INPUT, the place the new keys
 //!   go (rlm v0.1.68);
+//! - a sampled subscription (`sampled: true`) with no release key of its
+//!   own, on a topic the image itself publishes: it inherits the release of
+//!   those publishing paths, as a client response does below. The topic's
+//!   `rate` does not release it; the realized-level fixed point checks it
+//!   against them;
 //! - a service client: its response callback. A response follows the node's
 //!   own request, so it inherits the release of the paths that issue the
 //!   request (`output: [<client>]`): the least T among them, each issuing path
@@ -239,6 +244,9 @@ pub enum ReleaseSource {
     Budget,
     /// A client response: the release of the paths that issue the request.
     Request,
+    /// A sampled subscription: the release of the image's own paths that
+    /// publish its topic.
+    Publishers,
     /// A `once` trigger.
     Once,
     /// Nothing: the callback is unanalysable.
@@ -258,7 +266,8 @@ pub struct CallbackRecord {
     /// The derivation rule that built this callback: S1.R1, R2, R7, R8, R9 or
     /// R10.
     pub rule: Rule,
-    /// For an input (S1.R2), the rule that gave it its release: S1.R3 to R6.
+    /// For an input (S1.R2), the rule that gave it its release: S1.R3 to R6,
+    /// or S1.R7 for a sampled subscription that inherits its publishers'.
     pub release_rule: Option<Rule>,
     pub release: ReleaseKind,
     pub source: ReleaseSource,
@@ -294,7 +303,9 @@ pub struct CallbackRecord {
     /// P (served only).
     pub budget_period_us: Option<u64>,
     /// A client response's I (S1.R7): the callbacks that carry the paths
-    /// issuing its requests. Empty for every other callback.
+    /// issuing its requests. For a sampled subscription that inherits its
+    /// release the same way, the callbacks that carry the image's own paths
+    /// publishing its topic. Empty for every other callback.
     pub inherited_from: Vec<String>,
 }
 
@@ -452,6 +463,53 @@ fn input_release(
     Release::unanalysable(Some(Rule::S1R6), format!("no release bound on {ep}"))
 }
 
+/// The image's own paths that publish `topic`: each path whose `output`
+/// names a publisher endpoint of it, in path key order. Empty when the topic
+/// is published only from outside the image.
+pub fn producing_paths<'m>(model: &'m SystemModel, topic: &str) -> Vec<&'m str> {
+    let Some(w) = model.structure.topics.get(topic) else {
+        return Vec::new();
+    };
+    model
+        .contracts
+        .node_paths
+        .iter()
+        .filter(|(_, p)| p.output.iter().any(|o| w.publishers.contains(o)))
+        .map(|(k, _)| k.as_str())
+        .collect()
+}
+
+/// RFC-0150 S1.R7's inheritance: I, the callbacks built so far that carry
+/// `paths`, and the least spacing among their releases. The spacing is `None`
+/// when I is empty, when a path in `paths` is carried by no callback built so
+/// far (its trigger names a client response, or an endpoint the model does
+/// not wire, so it has no bounded release), or when a member of I has none.
+fn inherit<P: AsRef<str>>(
+    paths: &[P],
+    carries: &BTreeSet<(String, String)>,
+    built: &BTreeMap<String, Built>,
+) -> (BTreeSet<String>, Option<f64>) {
+    let wanted = |p: &str| paths.iter().any(|q| q.as_ref() == p);
+    let members: BTreeSet<String> = carries
+        .iter()
+        .filter(|(_, p)| wanted(p))
+        .map(|(k, _)| k.clone())
+        .collect();
+    let all_carried = paths
+        .iter()
+        .all(|p| carries.iter().any(|(_, q)| q == p.as_ref()));
+    let spacing = if members.is_empty() || !all_carried {
+        None
+    } else {
+        members
+            .iter()
+            .map(|k| built.get(k).and_then(|b| b.release.spacing_ms()))
+            .collect::<Option<Vec<f64>>>()
+            .and_then(|ts| ts.into_iter().reduce(f64::min))
+    };
+    (members, spacing)
+}
+
 /// One callback before D and C are attached.
 struct Built {
     kind: CallbackKind,
@@ -576,20 +634,31 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
 
     // RFC-0150 S1.R2 - one callback per subscription and service server,
     // its release by S1.R3 to R6.
+    // GitHub #6789: a sampled subscription whose topic the image itself
+    // publishes takes no release from the topic's `rate`; with no key of its
+    // own it inherits its publishers' release, below.
+    let mut sampled: Vec<(String, &str)> = Vec::new();
     for (topic, w) in &model.structure.topics {
         let topic_rate = c.topics.get(topic).and_then(|t| t.rate_hz);
+        let published_here = !producing_paths(model, topic).is_empty();
         for ep in &w.subscribers {
             let sc = c.sub_endpoints.get(ep);
+            let inherits = published_here && sc.is_some_and(|s| s.state);
             let rate = sc
                 .and_then(|s| s.max_rate_hz)
                 .map(|hz| (ReleaseSource::MaxRate, hz))
-                .or(topic_rate.map(|hz| (ReleaseSource::TopicRate, hz)));
+                .or(topic_rate
+                    .filter(|_| !inherits)
+                    .map(|hz| (ReleaseSource::TopicRate, hz)));
             let release = input_release(
                 ep,
                 sc.and_then(|s| s.min_interarrival_ms),
                 sc.and_then(|s| s.budget_ms.zip(s.budget_period_ms)),
                 rate,
             );
+            if inherits && release.rule == Some(Rule::S1R6) {
+                sampled.push((ep.clone(), topic.as_str()));
+            }
             built.insert(
                 ep.clone(),
                 Built {
@@ -666,24 +735,7 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
     for w in model.structure.services.values() {
         for ep in &w.client {
             let issuers = issued_by.get(ep.as_str()).map(Vec::as_slice).unwrap_or(&[]);
-            let members: BTreeSet<String> = carries
-                .iter()
-                .filter(|(_, p)| issuers.contains(&p.as_str()))
-                .map(|(k, _)| k.clone())
-                .collect();
-            // An issuing path no built callback carries (its trigger names a
-            // client response, or an endpoint the model does not wire) has
-            // no bounded release, so the client inherits nothing bounded.
-            let all_carried = issuers.iter().all(|p| carries.iter().any(|(_, q)| q == p));
-            let spacing = if members.is_empty() || !all_carried {
-                None
-            } else {
-                members
-                    .iter()
-                    .map(|k| built.get(k).and_then(|b| b.release.spacing_ms()))
-                    .collect::<Option<Vec<f64>>>()
-                    .and_then(|ts| ts.into_iter().reduce(f64::min))
-            };
+            let (members, spacing) = inherit(issuers, &carries, &built);
             let release = match spacing {
                 Some(t) => Release::sporadic(None, ReleaseSource::Request, t),
                 None if issuers.is_empty() => {
@@ -714,6 +766,30 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
             carries.insert((ep.clone(), (*p).to_string()));
         }
         built.insert(ep, b);
+    }
+
+    // GitHub #6789: a sampled subscription with no release key of its own
+    // inherits, by S1.R7's rule, the release of the callbacks that carry the
+    // image's own paths publishing its topic. A sampled subscription carries
+    // no path unless a path names it as an input; a member of I that is one
+    // still unresolved here counts as unbounded, never as bounded. The
+    // realized-level fixed
+    // point then gives it one stream per publisher, each moved by that
+    // publisher's J + R, and refuses a topic `rate` stated below them.
+    for (ep, topic) in sampled {
+        let paths = producing_paths(model, topic);
+        let (members, spacing) = inherit(&paths, &carries, &built);
+        let release = match spacing {
+            Some(t) => Release::sporadic(Some(Rule::S1R7), ReleaseSource::Publishers, t),
+            None => Release::unanalysable(
+                Some(Rule::S1R7),
+                format!("a path publishing {topic} has no bounded release"),
+            ),
+        };
+        if let Some(b) = built.get_mut(&ep) {
+            b.release = release;
+            b.inherited_from = members.into_iter().collect();
+        }
     }
 
     // D and C are functions of carried(κ) (RFC-0150 S1, "the deadline and
@@ -840,10 +916,24 @@ pub fn missing_keys(m1: &M1, t: &CallbackRecord) -> Vec<String> {
         .unwrap_or(&t.callback);
     let node = t.node.rsplit('/').next().unwrap_or(&t.node);
     match t.kind {
-        CallbackKind::Subscription => vec![
-            format!("nodes.{node}.sub.{local}.arrival_curve.min_interarrival"),
-            format!("nodes.{node}.sub.{local}.max_rate"),
-        ],
+        CallbackKind::Subscription => {
+            // A sampled subscription that inherits its publishers' release is
+            // bounded by their keys too.
+            let mut keys: Vec<String> = t
+                .inherited_from
+                .iter()
+                .filter_map(|k| m1.get(k))
+                .filter(|r| r.release == ReleaseKind::Unanalysable)
+                .flat_map(|r| missing_keys(m1, r))
+                .collect();
+            keys.push(format!(
+                "nodes.{node}.sub.{local}.arrival_curve.min_interarrival"
+            ));
+            keys.push(format!("nodes.{node}.sub.{local}.max_rate"));
+            keys.sort();
+            keys.dedup();
+            keys
+        }
         CallbackKind::ServiceServer => {
             vec![format!(
                 "nodes.{node}.srv.{local}.arrival_curve.min_interarrival"
@@ -1456,6 +1546,134 @@ mod tests {
         assert_eq!(
             (ask.release, ask.period_us),
             (ReleaseKind::Sporadic, Some(40_000))
+        );
+    }
+
+    /// `/r` samples `/x` (`sampled: true`) and reads it from a 10 Hz timer
+    /// path; each `(path, hz)` of `publishers` is a timer path of `/src`
+    /// publishing `/x`, and `rate` is the topic's stated rate.
+    fn sampled_fixture(publishers: &[(&str, f64)], rate: Option<f64>) -> SystemModel {
+        let mut m = SystemModel::default();
+        m.structure.topics.insert(
+            s("/x"),
+            TopicWiring {
+                msg_type: s("std_msgs/msg/Empty"),
+                publishers: publishers
+                    .iter()
+                    .map(|(p, _)| format!("/src/{p}_out"))
+                    .collect(),
+                subscribers: vec![s("/r/x")],
+            },
+        );
+        let c = &mut m.contracts;
+        for (p, hz) in publishers {
+            c.node_paths.insert(
+                format!("/src/{p}"),
+                PathContract {
+                    trigger: Some(EffectiveTrigger::Timer { rate_hz: *hz }),
+                    output: vec![format!("/src/{p}_out")],
+                    ..Default::default()
+                },
+            );
+        }
+        c.node_paths.insert(
+            s("/r/read"),
+            PathContract {
+                trigger: Some(EffectiveTrigger::Timer { rate_hz: 10.0 }),
+                ..Default::default()
+            },
+        );
+        c.sub_endpoints.insert(
+            s("/r/x"),
+            SubContract {
+                state: true,
+                ..Default::default()
+            },
+        );
+        if let Some(hz) = rate {
+            c.topics.insert(
+                s("/x"),
+                TopicContract {
+                    rate_hz: Some(hz),
+                    ..Default::default()
+                },
+            );
+        }
+        m
+    }
+
+    /// A sampled subscription with no key of its own inherits the release of
+    /// the image's paths that publish its topic, by S1.R7's rule: the least
+    /// spacing among them, with D implicit in it. A stated topic rate does not
+    /// replace them; the fixed point checks it against them.
+    #[test]
+    fn a_sampled_subscription_inherits_the_release_of_its_in_image_publishers() {
+        for rate in [None, Some(50.0)] {
+            let r = callback_records(&sampled_fixture(&[("fast", 100.0)], rate), None);
+            let x = get(&r, "/r/x");
+            assert_eq!(
+                (x.release, x.source, x.release_rule, x.period_us),
+                (
+                    ReleaseKind::Sporadic,
+                    ReleaseSource::Publishers,
+                    Some(Rule::S1R7),
+                    Some(10_000)
+                ),
+                "rate {rate:?}"
+            );
+            assert_eq!(x.inherited_from, vec![s("/src/fast")]);
+            assert_eq!((x.deadline_us, x.deadline_stated), (Some(10_000), false));
+        }
+        let r = callback_records(
+            &sampled_fixture(&[("fast", 100.0), ("slow", 40.0)], None),
+            None,
+        );
+        let x = get(&r, "/r/x");
+        assert_eq!(x.period_us, Some(10_000), "the least spacing");
+        assert_eq!(x.inherited_from, vec![s("/src/fast"), s("/src/slow")]);
+    }
+
+    /// Published only from outside the image, a sampled subscription takes
+    /// the topic's rate (S1.R5), and with none it stays a gap (S1.R6). An
+    /// in-image publisher with no bounded release leaves it unanalysable,
+    /// naming the topic; the topic's rate does not stand in for it.
+    #[test]
+    fn a_sampled_subscription_published_from_outside_keeps_the_topic_rate_or_the_gap() {
+        let r = callback_records(&sampled_fixture(&[], Some(50.0)), None);
+        let x = get(&r, "/r/x");
+        assert_eq!(
+            (x.release, x.source, x.release_rule, x.period_us),
+            (
+                ReleaseKind::Sporadic,
+                ReleaseSource::TopicRate,
+                Some(Rule::S1R5),
+                Some(20_000)
+            )
+        );
+        assert!(x.inherited_from.is_empty());
+
+        let r = callback_records(&sampled_fixture(&[], None), None);
+        let x = get(&r, "/r/x");
+        assert_eq!(
+            (x.release, x.release_rule),
+            (ReleaseKind::Unanalysable, Some(Rule::S1R6))
+        );
+
+        let r = callback_records(&sampled_fixture(&[("dead", 0.0)], Some(50.0)), None);
+        let x = get(&r, "/r/x");
+        assert_eq!(
+            (x.release, x.release_rule, x.reason.as_deref()),
+            (
+                ReleaseKind::Unanalysable,
+                Some(Rule::S1R7),
+                Some("a path publishing /x has no bounded release")
+            )
+        );
+        let m1 = s1(&sampled_fixture(&[("dead", 0.0)], None), None);
+        let keys = missing_keys(&m1, m1.get("/r/x").unwrap());
+        assert!(
+            keys.contains(&s("nodes.src.paths.dead.trigger.timer.rate")),
+            "{keys:?}"
         );
     }
 }

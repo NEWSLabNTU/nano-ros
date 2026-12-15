@@ -35,7 +35,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nros_orchestration_ir::{
-    callback_record::{CallbackRecord, ReleaseKind},
+    callback_record::{CallbackRecord, ReleaseKind, ReleaseSource},
     evidence::Evidence,
     guard_hops::SettledRelease,
     rta::{self, CoreVerdicts, Outcome, Verdict},
@@ -138,6 +138,25 @@ impl<'a> Facts<'a> {
         }
     }
 
+    /// The least spacing of `path`'s releases before any response time moves
+    /// them: a merging path's release on the timing level, any other path's
+    /// from its record. Its period when periodic, else its least distance;
+    /// `None` when neither is known and positive.
+    fn publisher_period(&self, path: &CallbackRef) -> Option<u64> {
+        let release = match self.ir.tir.merges.iter().find(|m| &m.callback == path) {
+            Some(m) => match m.release() {
+                Released::Model { release, .. } => release,
+                Released::Missing { .. } => return None,
+            },
+            None => self.base_release(path)?,
+        };
+        release
+            .period_us
+            .or_else(|| release.d_min_us.known())
+            .map(|p| p.us)
+            .filter(|t| *t > 0)
+    }
+
     /// The release of a path that is not a merge, from its runner's record:
     /// a timer's period and jitter, or a sporadic release at its stated
     /// minimum distance. `None` when no record states one.
@@ -161,6 +180,65 @@ impl<'a> Facts<'a> {
                 Fact::Absent(Absent::on(k.as_str(), "min_rate", "its longest gap")),
             ),
         })
+    }
+}
+
+// GitHub #6789, as ruled by the rta owner.
+/// Why a topic's stated `rate` below its in-image publishers' releases is
+/// refused rather than taken: their messages arrive whatever it says.
+const STATED_RATE_RULE: &str = "a topic's stated rate holds only when it is at least as \
+                                frequent as the releases of its in-image publishers, whose \
+                                messages arrive whatever it states";
+
+/// An input whose topic states a `rate` LESS frequent than its in-image
+/// publishers release (the sum of their rates) states a wrong fact: its
+/// subscription callback's verdict is refused, naming the stated rate and
+/// each publisher with its period. A stated rate at least as frequent
+/// stands, and the arrivals stay the publishers', the tighter true model.
+/// The rates are read before any response time moves them (a response time
+/// widens a stream's jitter, never its rate), so the check is the same in
+/// every round. A publisher whose period cannot be read (no bounded
+/// release, or one whose events may coincide) leaves the claim unchecked;
+/// the arrivals are the publishers' either way.
+fn refuse_understated_rates(f: &Facts<'_>, cores: &mut [CoreVerdicts]) {
+    for i in f.ir.tir.merges.iter().flat_map(|m| &m.inputs) {
+        let Some(stated) = i.topic_period_us.filter(|_| !i.publishers.is_empty()) else {
+            continue;
+        };
+        let Some(periods) = i
+            .publishers
+            .iter()
+            .map(|p| f.publisher_period(p).map(|t| (key(p), t)))
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        // Messages per stated period, summed over the publishers.
+        let per_stated: f64 = periods.iter().map(|(_, t)| stated as f64 / *t as f64).sum();
+        if per_stated <= 1.0 + 1e-9 {
+            continue;
+        }
+        let publishers = periods
+            .iter()
+            .map(|(p, t)| format!("`{p}` every {t} µs"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let refused = Outcome::Refused {
+            construct: format!(
+                "`topics.{topic}.rate`, one message every {stated} µs, less frequent than the \
+                 in-image publishers of `{topic}` release it: {publishers}",
+                topic = i.topic
+            ),
+            rule: STATED_RATE_RULE,
+        };
+        for v in cores
+            .iter_mut()
+            .flat_map(|c| &mut c.verdicts)
+            .filter(|v| v.callback == i.callback)
+        {
+            v.rule = "S3.R2";
+            v.outcome = refused.clone();
+        }
     }
 }
 
@@ -627,16 +705,27 @@ const STREAM: &str = rta::STREAM;
 fn records_for(base: &[CallbackRecord], arrivals: &Arrivals) -> Vec<CallbackRecord> {
     let mut out = Vec::with_capacity(base.len());
     for r in base {
-        let Some(a) = arrivals.get(&r.callback) else {
-            out.push(r.clone());
-            continue;
-        };
         let unanalysable = |why: String| CallbackRecord {
             release: ReleaseKind::Unanalysable,
             reason: Some(format!("its arrivals have no bound: {why}")),
             period_us: None,
             jitter_us: None,
             ..r.clone()
+        };
+        let Some(a) = arrivals.get(&r.callback) else {
+            // GitHub #6789: an inherited release states its publishers'
+            // spacing only; their J + R reach it as arrivals, through a merge
+            // of its node's paths. With none, its jitter is not known.
+            out.push(if r.source == ReleaseSource::Publishers {
+                unanalysable(
+                    "no path of its node reads it, so its publishers' jitter and response \
+                     times are not carried to it"
+                        .to_string(),
+                )
+            } else {
+                r.clone()
+            });
+            continue;
         };
         let streams = a
             .as_ref()
@@ -882,6 +971,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             rir.rmw(),
             rir.executors.as_ref(),
         ));
+        refuse_understated_rates(&f, &mut cores);
         inherit_refusals(&f, arrivals, &mut cores);
         cores
     };

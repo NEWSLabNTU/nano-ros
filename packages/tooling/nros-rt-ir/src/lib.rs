@@ -1143,6 +1143,7 @@ mod tests {
             publishers: Vec::new(),
             source: model.clone(),
             queue_depth: None,
+            topic_period_us: None,
         };
         let mut m1 = M1 {
             callbacks: vec![record("/f/a", None), record("/f/b", None)],

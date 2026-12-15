@@ -2,6 +2,7 @@ use super::*;
 use nros_orchestration_ir::{
     callback_record::{CallbackKind, ReleaseSource, Rule},
     levels::{Level as Band, LevelMember, LevelMethod, LevelPlan},
+    ros_launch_manifest_model::SystemModel,
 };
 use nros_rt_ir::{
     Dir, Rir, Tir,
@@ -71,6 +72,7 @@ fn trig(callback: &str, topic: &str, publishers: &[CallbackRef], source: EventMo
         source,
         publishers: publishers.to_vec(),
         queue_depth: None,
+        topic_period_us: None,
     }
 }
 
@@ -734,4 +736,245 @@ fn a_refusal_reaches_the_last_hop_of_a_deep_chain() {
     for n in hops {
         assert_eq!(outcome(&format!("{n}/sub")), refused, "{n}");
     }
+}
+
+// ---- a sampled subscription's arrivals from its in-image publishers ----
+
+/// The model of an image where node `/a` publishes `/x` from each timer path
+/// `(name, hz, jitter_ms)` of `publishers`, and `/r` samples `/x`
+/// (`sampled: true`) and reads it from a 10 Hz timer path `/r/read`. `rate` is
+/// the topic's stated rate.
+fn sampled_model(publishers: &[(&str, f64, f64)], rate: Option<f64>) -> SystemModel {
+    let mut yaml = String::from(
+        "meta:\n  version: 1\nstructure:\n  topics:\n    /x:\n      type: std_msgs/msg/Empty\n",
+    );
+    if !publishers.is_empty() {
+        let pubs: Vec<String> = publishers
+            .iter()
+            .map(|(p, ..)| format!("/a/{p}_out"))
+            .collect();
+        yaml.push_str(&format!("      pub: [{}]\n", pubs.join(", ")));
+    }
+    yaml.push_str("      sub: [/r/x]\ncontracts:\n  node_paths:\n");
+    let timer = |hz: f64| {
+        format!("      trigger:\n        kind: timer\n        value:\n          rate_hz: {hz}\n")
+    };
+    for (p, hz, j) in publishers {
+        yaml.push_str(&format!(
+            "    /a/{p}:\n      output: [/a/{p}_out]\n      timer_jitter_ms: {j}\n{}",
+            timer(*hz)
+        ));
+    }
+    yaml.push_str(&format!("    /r/read:\n      output: []\n{}", timer(10.0)));
+    yaml.push_str("  sub_endpoints:\n    /r/x:\n      state: true\n");
+    if let Some(hz) = rate {
+        yaml.push_str(&format!("  topics:\n    /x:\n      rate_hz: {hz}\n"));
+    }
+    SystemModel::from_yaml_str(&yaml).expect("fixture parses")
+}
+
+/// [`sampled_model`] through S1 and the merge lowering, each publisher path
+/// costing 1 ms, `/r/read` 2 ms and `/r/x` 0.5 ms: `/a` most urgent, then `/r`.
+fn sampled_image(publishers: &[(&str, f64, f64)], rate: Option<f64>) -> Ir {
+    use nros_orchestration_ir::{
+        callback_record::s1,
+        wcet::{BoundaryWcet, WcetProfile},
+    };
+    let model = sampled_model(publishers, rate);
+    let bound = |us: u64| BoundaryWcet {
+        suspension: None,
+        min_observed_cycles: us,
+        max_observed_cycles: us,
+        iterations: 1,
+        bound_cycles: Some(us),
+        bound_method: None,
+    };
+    let mut boundaries: BTreeMap<String, BoundaryWcet> = publishers
+        .iter()
+        .map(|(p, ..)| (format!("/a/{p}"), bound(1_000)))
+        .collect();
+    boundaries.insert("/r/read".into(), bound(2_000));
+    let wcet = WcetProfile {
+        cpu: "cortex-m7".into(),
+        clock_hz: Some(1_000_000),
+        profile: "release".into(),
+        measured_at_commit: "a1b2c3d4e5f6".into(),
+        counter_valid: true,
+        source: "nros.wcet.measurements/1".into(),
+        margin_percent: Some(0.0),
+        coverage: None,
+        boundaries,
+    };
+    let m1 = s1(&model, Some(&wcet));
+    let (merges, _) = crate::merges::lower(&model, &m1, crate::merges::ROUTES);
+    // A sampled subscription carries no path, so S1 states no C for it.
+    let records: Vec<CallbackRecord> = m1
+        .callbacks
+        .iter()
+        .cloned()
+        .map(|mut r| {
+            if r.callback == "/r/x" {
+                r.exec_us = Some(500);
+                r.exec_evidence = Some(Evidence::Declared);
+            }
+            r
+        })
+        .collect();
+    let carries: Vec<(&str, &str)> = m1
+        .carries
+        .iter()
+        .map(|(c, p)| (c.as_str(), p.as_str()))
+        .collect();
+    ir(records, &carries, merges)
+}
+
+/// The arrivals the last round settled on, as the next round computes them.
+fn settled_arrivals(ir: &Ir, fp: &FixedPoint) -> Arrivals {
+    let f = Facts::new(ir);
+    let prev = fp
+        .rounds
+        .last()
+        .expect("round 0")
+        .releases
+        .iter()
+        .map(|(c, r)| (key(c), r.clone()))
+        .collect();
+    round(&f, &prev, Some(&fp.verdicts), &Arrivals::new()).1
+}
+
+/// `/r/x`'s arrival streams, each as (period, jitter).
+fn sampled_streams(ir: &Ir, fp: &FixedPoint) -> Vec<(u64, u64)> {
+    match settled_arrivals(ir, fp).get("/r/x") {
+        Some(Ok(s)) => periods(s).expect("every stream is bounded"),
+        other => panic!("`/r/x` has no bounded arrivals: {other:?}"),
+    }
+}
+
+fn outcome_of(fp: &FixedPoint, callback: &str) -> Outcome {
+    fp.verdicts
+        .iter()
+        .flat_map(|c| &c.verdicts)
+        .find(|v| v.callback == callback)
+        .map(|v| v.outcome.clone())
+        .unwrap_or_else(|| panic!("{callback}: no verdict"))
+}
+
+#[test]
+fn a_sampled_subscription_arrives_at_its_publishers_period_with_its_jitter_and_response() {
+    let ir = sampled_image(&[("fast", 100.0, 0.5)], None);
+    let fp = iterate(&ir).expect("built");
+    assert!(fp.settled, "{fp:?}");
+    let r_fast = r_of(&fp, "/a/fast").expect("the publisher is bounded");
+    assert!(r_fast >= 1_000);
+    assert_eq!(sampled_streams(&ir, &fp), vec![(10_000, 500 + r_fast)]);
+    // It is analysed on them: bounded, and so is what it interferes with.
+    assert!(r_of(&fp, "/r/x").is_some(), "{:?}", outcome_of(&fp, "/r/x"));
+    assert!(
+        r_of(&fp, "/r/read").is_some(),
+        "{:?}",
+        outcome_of(&fp, "/r/read")
+    );
+}
+
+#[test]
+fn two_in_image_publishers_are_two_summed_streams() {
+    let ir = sampled_image(&[("fast", 100.0, 0.5), ("slow", 40.0, 0.0)], None);
+    let fp = iterate(&ir).expect("built");
+    let (r_fast, r_slow) = (
+        r_of(&fp, "/a/fast").expect("bounded"),
+        r_of(&fp, "/a/slow").expect("bounded"),
+    );
+    assert_eq!(
+        sampled_streams(&ir, &fp),
+        vec![(10_000, 500 + r_fast), (25_000, r_slow)]
+    );
+    assert!(r_of(&fp, "/r/x").is_some(), "{:?}", outcome_of(&fp, "/r/x"));
+}
+
+#[test]
+fn a_stated_rate_at_least_as_frequent_as_the_publishers_leaves_their_arrivals() {
+    for rate in [100.0, 200.0] {
+        let ir = sampled_image(&[("fast", 100.0, 0.5)], Some(rate));
+        let fp = iterate(&ir).expect("built");
+        let r_fast = r_of(&fp, "/a/fast").expect("bounded");
+        assert_eq!(
+            sampled_streams(&ir, &fp),
+            vec![(10_000, 500 + r_fast)],
+            "{rate} Hz"
+        );
+        assert!(
+            r_of(&fp, "/r/x").is_some(),
+            "{rate} Hz: {:?}",
+            outcome_of(&fp, "/r/x")
+        );
+    }
+}
+
+#[test]
+fn a_stated_rate_slower_than_the_in_image_publishers_is_refused_naming_both() {
+    let ir = sampled_image(&[("fast", 100.0, 0.5)], Some(50.0));
+    let fp = iterate(&ir).expect("built");
+    let Outcome::Refused { construct, .. } = outcome_of(&fp, "/r/x") else {
+        panic!("refused: {:?}", outcome_of(&fp, "/r/x"));
+    };
+    assert!(
+        construct.contains("`topics./x.rate`, one message every 20000 µs"),
+        "{construct}"
+    );
+    assert!(
+        construct.contains("`/a/fast` every 10000 µs"),
+        "{construct}"
+    );
+    // The publishers it leaves out are summed: two at 30 Hz are 60 a second,
+    // so a stated 50 Hz is below them though each alone is not.
+    let ir = sampled_image(&[("one", 30.0, 0.0), ("two", 30.0, 0.0)], Some(50.0));
+    let fp = iterate(&ir).expect("built");
+    let Outcome::Refused { construct, .. } = outcome_of(&fp, "/r/x") else {
+        panic!("refused: {:?}", outcome_of(&fp, "/r/x"));
+    };
+    assert!(
+        construct.contains("`/a/one` every 33333 µs, `/a/two` every 33333 µs"),
+        "{construct}"
+    );
+}
+
+#[test]
+fn a_sampled_subscription_published_from_outside_with_no_rate_is_a_gap() {
+    let ir = sampled_image(&[], None);
+    let fp = iterate(&ir).expect("built");
+    let Outcome::Unbounded { missing } = outcome_of(&fp, "/r/x") else {
+        panic!("unbounded: {:?}", outcome_of(&fp, "/r/x"));
+    };
+    assert!(
+        missing
+            .iter()
+            .any(|g| g.dim == "release" && g.reason.contains("`max_rate` on `/r/x`")),
+        "{missing:?}"
+    );
+}
+
+#[test]
+fn a_sampled_subscription_published_from_outside_arrives_at_the_stated_rate() {
+    let ir = sampled_image(&[], Some(50.0));
+    let fp = iterate(&ir).expect("built");
+    assert_eq!(sampled_streams(&ir, &fp), vec![(20_000, 0)]);
+    assert!(r_of(&fp, "/r/x").is_some(), "{:?}", outcome_of(&fp, "/r/x"));
+}
+
+#[test]
+fn an_inherited_release_no_path_carries_arrivals_to_is_not_bounded() {
+    // As if no path of `/r` read `/x`: no merge carries the publisher's
+    // J + R to `/r/x`, so its inherited spacing alone bounds nothing.
+    let mut ir = sampled_image(&[("fast", 100.0, 0.5)], None);
+    ir.tir.merges.clear();
+    let fp = iterate(&ir).expect("built");
+    let Outcome::Unbounded { missing } = outcome_of(&fp, "/r/x") else {
+        panic!("unbounded: {:?}", outcome_of(&fp, "/r/x"));
+    };
+    assert!(
+        missing
+            .iter()
+            .any(|g| g.dim == "release" && g.reason.contains("no path of its node reads it")),
+        "{missing:?}"
+    );
 }

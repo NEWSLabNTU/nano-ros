@@ -69,6 +69,7 @@ fn trig(callback: &str, topic: &str, publishers: &[CallbackRef], source: EventMo
         source,
         publishers: publishers.to_vec(),
         queue_depth: Some(4),
+        topic_period_us: None,
     }
 }
 
