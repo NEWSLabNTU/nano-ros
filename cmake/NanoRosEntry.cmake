@@ -58,6 +58,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosEntryAgreement.cmake")  # issue 1894
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosDiagnostics.cmake")  # issue 2332
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCensusStep.cmake")  # phase-530 W6, Ruling R42
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue #6364
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosRtRecord.cmake")  # GitHub #6662
 # Shared helpers (nros_resolve_cli — issue 0219). include_guard'd.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCodegenCore.cmake")
 # `nros_panic_policy_feature` — the ONE policy->feature mapping, shared with the
@@ -1645,6 +1646,15 @@ function(_nros_entry_invoke_codegen)
             "  stdout: ${_stdout}\n"
             "  stderr: ${_stderr}")
     endif()
+    # GitHub #6662 -- record where that run put its real-time levels, named as
+    # the CLI names them: `nros/rt/` beside the TU, under `--image` when this
+    # configure passed one, else the TU's file stem.
+    if(_nrx_image_arg)
+        list(GET _nrx_image_arg 1 _nrx_rt_image)
+    else()
+        get_filename_component(_nrx_rt_image "${_gen_path}" NAME_WLE)
+    endif()
+    nros_rt_record_entry("${CMAKE_CURRENT_BINARY_DIR}/nros/rt" "${_nrx_rt_image}")
     # Issue 1508 - on SUCCESS the CLI's stderr is what this build's operator is
     # meant to read: the derived-schedule degradations and refusals (issue
     # 1427's "fail-loud" record), and which priority plan the derived table was

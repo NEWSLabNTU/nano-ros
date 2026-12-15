@@ -28,6 +28,7 @@ nros_board_conf_first_check()
 # phase-484 W8 — refuse a retired `NANO_ROS_*` name the application set.
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/NanoRosRetiredNames.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/NanoRosArtifactLayout.cmake)  # issue 1852
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/NanoRosRtRecord.cmake)  # GitHub #6662
 nros_refuse_retired_names()
 
 if(CONFIG_NROS)

@@ -6,18 +6,23 @@
 //! builds, which is where a level shape nobody wrote a synthetic case for
 //! turns up.
 //!
-//! Which images: the level files (`nros/rt/<image>.<level>.json`) under the
-//! build of every `examples/fixtures.toml` row in the run's lane, found by
-//! walking the build, never from a list in this file. A built row whose build
-//! holds no levels is printed by name with the reason when it is known, so an
-//! image that ought to write levels and does not is visible rather than
-//! silently absent.
+//! Which images: the entries the build stage RECORDED. Every configure that
+//! includes nano_ros writes `<build>/nros/rt-record.txt`, one line per entry
+//! naming the directory its levels go to and the image they are written
+//! under; this test reads that record for every `examples/fixtures.toml` row in
+//! the run's lane and looks only where it points. It never walks a build for
+//! level files and never takes a list from this file. A recorded entry with no
+//! levels is printed by name with the reason, so an image that ought to write
+//! levels and does not is visible rather than silently absent.
 //!
 //! What passes, per image: each view exits 0 and prints something; the JSON
 //! form of `table`, `levels` and `util` parses with the views' format
 //! version; `report` writes a non-empty page. A cell reading `unstated` or
 //! `refused` is fine. A level marked pending (the last build stopped before the
-//! compiler ran) fails, because it does not describe the image as built.
+//! compiler ran) fails, because it does not describe the image as built. A
+//! built CMake or Zephyr row with NO record fails too: it was built by a
+//! nano-ros that did not record its levels, so nothing here can say whether it
+//! wrote any.
 //!
 //! This test builds nothing (AGENTS.md "No compilation inside tests") and
 //! writes nothing into a build: the report goes to a temporary directory. A row
@@ -26,8 +31,9 @@
 //!
 //! Run with: `cargo nextest run -p nros-tests --test rt_views_every_image`
 
-// RFC-0151 D10; the acceptance of #6327, tracked as #6662. The macro road
-// writes no levels yet (#6645), so its rows land in the "no levels" list.
+// RFC-0151 D10; the acceptance of #6327, tracked as #6662. The record is
+// written by cmake/NanoRosRtRecord.cmake. The macro road writes no levels
+// yet (#6645), so its rows land in the "no levels" list without a record.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -38,47 +44,43 @@ use std::{
 use nros_rt_driver::{Emit, LevelsTo};
 use nros_tests::{fixtures, project_root};
 
-/// Directories a build writes in bulk and never puts levels in: the same rule
-/// `nros rt` walks a build directory by, so this finds what the views find.
-fn skipped(name: &str) -> bool {
-    name.starts_with('.')
-        || name.starts_with("target")
-        || matches!(name, "CMakeFiles" | "_deps" | "node_modules")
+/// Where a CMake or Zephyr build records its entries' levels.
+const RECORD: &str = "nros/rt-record.txt";
+
+/// One recorded entry: the directory its levels go to, and its image name.
+type Entry = (PathBuf, String);
+
+/// The entries `<build>/nros/rt-record.txt` lists, or why there are none to
+/// read. An absent record is an error, never an empty list.
+fn read_record(build: &Path) -> Result<Vec<Entry>, String> {
+    let path = build.join(RECORD);
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        format!(
+            "{} is unreadable ({e}): this build predates the levels record, or its \
+             configure did not include nano_ros; rebuild it",
+            path.display()
+        )
+    })?;
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((dir, image)) = line.split_once('\t') else {
+            return Err(format!("{}: malformed line {line:?}", path.display()));
+        };
+        entries.push((PathBuf::from(dir), image.to_string()));
+    }
+    Ok(entries)
 }
 
-/// One image's levels: the `nros/rt` directory they sit in, keyed by image.
-type Found = BTreeMap<(PathBuf, String), BTreeSet<&'static str>>;
-
-/// Every level file in an `nros/rt` directory under `dir`, by (rt dir, image).
-fn walk(dir: &Path, out: &mut Found) {
-    // treewalk-exempt: build output is the subject — level files are written
-    // into a build dir's `nros/rt`, so the walk must descend `build*/`; it
-    // still skips `target*/` and the cmake/vendor dirs (`skipped`).
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let in_rt = dir.file_name().is_some_and(|n| n == "rt")
-        && dir
-            .parent()
-            .and_then(Path::file_name)
-            .is_some_and(|n| n == "nros");
-    for entry in entries.filter_map(Result::ok) {
-        let Ok(ft) = entry.file_type() else { continue };
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
-        if ft.is_dir() {
-            if !skipped(name) {
-                walk(&entry.path(), out);
-            }
-        } else if in_rt
-            && ft.is_file()
-            && let Some((image, level)) = Emit::parse_file_name(name)
-        {
-            out.entry((dir.to_path_buf(), image.to_string()))
-                .or_default()
-                .insert(level.name());
-        }
-    }
+/// The levels an entry's directory holds for its image.
+fn levels_of((dir, image): &Entry) -> BTreeSet<&'static str> {
+    Emit::ALL
+        .iter()
+        .filter(|e| dir.join(e.file_name(image)).is_file())
+        .map(|e| e.name())
+        .collect()
 }
 
 /// `nros <args>`: stdout and stderr, or the failure text.
@@ -183,20 +185,19 @@ fn render_all(cli: &Path, rt_dir: &Path, image: &str, levels: &BTreeSet<&str>) -
 /// every entry that derives a schedule, so its image states no contracts.
 const NO_CONTRACTS: &str = "its entry derives no schedule (no contracts)";
 
-/// Why a cargo build holds no levels when nothing else explains it: an image
-/// `nros::main!` builds has none, because a proc macro has no build directory.
-const CARGO_ROAD: &str = "built by cargo, whose `nros::main!` road writes no levels yet, \
-                          or its entry derives no schedule (no contracts)";
+/// Why a cargo build holds no levels: an image `nros::main!` builds has none,
+/// because a proc macro has no build directory to write them to.
+const CARGO_ROAD: &str = "built by cargo, whose `nros::main!` road writes no levels yet";
 
-/// Where one in-lane row's build is, and the directory its levels are found
-/// under.
+/// Where one in-lane row's build is.
 enum Located {
-    Built {
+    /// A CMake or Zephyr build, whose configure recorded its entries.
+    Recorded {
         label: String,
-        walk_root: PathBuf,
-        /// Why a build of this road may hold no levels.
-        none_because: &'static str,
+        build: PathBuf,
     },
+    /// A cargo build: no record, and no levels to find.
+    Cargo(String),
     OutOfLane(String),
     Unmet(String),
 }
@@ -233,11 +234,7 @@ fn locate(fixture: &toml::Value) -> Located {
                 zephyr.display()
             ));
         }
-        return Located::Built {
-            label,
-            walk_root: build,
-            none_because: NO_CONTRACTS,
-        };
+        return Located::Recorded { label, build };
     }
     let row = fixtures::lane::manifest_rows().iter().find(|r| {
         if id.is_empty() {
@@ -257,13 +254,11 @@ fn locate(fixture: &toml::Value) -> Located {
         return Located::OutOfLane(format!("{label} ({})", row.coord_str()));
     }
     let root = project_root();
-    // A cmake build dir is the row's own; a cargo `target*` dir holds no levels
-    // (the walk skips it), so a cargo row's levels are looked for in its
-    // directory, where `nros build` and the system bake write theirs.
+    // A cmake row's artifact root is its configure's binary dir, where the
+    // record is. A cargo row states a `target_dir`, which may nest
+    // (`target-fixtures/<variant>`), or defaults to `<dir>/target`.
     let artifact = Path::new(&row.artifact_root);
-    let cargo = artifact
-        .file_name()
-        .is_some_and(|n| n.to_string_lossy().starts_with("target"));
+    let cargo = !s("target_dir").is_empty() || artifact.file_name().is_some_and(|n| n == "target");
     if row.artifact_root.is_empty() {
         return Located::Unmet(format!(
             "{label}: the manifest could not name its build dir (`just setup-cli`)"
@@ -286,15 +281,13 @@ fn locate(fixture: &toml::Value) -> Located {
             built_at.display()
         ));
     }
-    let (walk_root, none_because) = if cargo {
-        (root.join(&row.dir), CARGO_ROAD)
+    if cargo {
+        Located::Cargo(format!("{label}: {CARGO_ROAD}"))
     } else {
-        (root.join(artifact), NO_CONTRACTS)
-    };
-    Located::Built {
-        label,
-        walk_root,
-        none_because,
+        Located::Recorded {
+            label,
+            build: built_at,
+        }
     }
 }
 
@@ -324,55 +317,64 @@ fn fixture_rows() -> Vec<toml::Value> {
 fn every_built_image_renders_the_four_rt_views() {
     let mut skipped = Vec::new();
     let mut unmet = Vec::new();
-    // Rows that share a build are walked once; an image found from two rows
-    // is one image.
-    let mut walked: BTreeMap<PathBuf, (Vec<String>, &'static str)> = BTreeMap::new();
+    let mut without_levels = Vec::new();
+    // Rows that share a build read its record once.
+    let mut builds: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
     for fixture in fixture_rows() {
         match locate(&fixture) {
-            Located::Built {
-                label,
-                walk_root,
-                none_because,
-            } => {
-                let e = walked
-                    .entry(walk_root)
-                    .or_insert((Vec::new(), none_because));
-                e.0.push(label);
-            }
+            Located::Recorded { label, build } => builds.entry(build).or_default().push(label),
+            Located::Cargo(why) => without_levels.push(why),
             Located::OutOfLane(why) => skipped.push(why),
             Located::Unmet(why) => unmet.push(why),
         }
     }
-    let mut found = Found::new();
-    let mut without_levels = Vec::new();
-    for (walk_root, (labels, none_because)) in &walked {
-        // Judged by this root's own walk: a root whose images another row
-        // already found still has levels.
-        let mut here = Found::new();
-        walk(walk_root, &mut here);
-        if here.is_empty() {
+    let mut fail = Vec::new();
+    // An image recorded by two rows' builds is one image.
+    let mut found: BTreeMap<Entry, BTreeSet<&'static str>> = BTreeMap::new();
+    for (build, labels) in &builds {
+        let entries = match read_record(build) {
+            Ok(entries) => entries,
+            Err(e) => {
+                fail.push(format!("{}: {e}", labels.join(", ")));
+                continue;
+            }
+        };
+        if entries.is_empty() {
             without_levels.push(format!(
-                "{}: {none_because} ({})",
+                "{}: its configure declared no entry ({})",
                 labels.join(", "),
-                walk_root.display()
+                build.display()
             ));
         }
-        found.extend(here);
+        for entry in entries {
+            let levels = levels_of(&entry);
+            if levels.is_empty() {
+                without_levels.push(format!(
+                    "{} [{}]: {NO_CONTRACTS} ({})",
+                    labels.join(", "),
+                    entry.1,
+                    entry.0.display()
+                ));
+            } else {
+                found.insert(entry, levels);
+            }
+        }
     }
     let Some(cli) = nros_tests::nros_cli_bin_path() else {
         nros_tests::unmet!("the nros CLI is not built (`just setup-cli`, `source ./activate.sh`)");
     };
     if !without_levels.is_empty() {
         eprintln!(
-            "rt-views: {} built row(s) wrote no real-time levels:\n  {}",
+            "rt-views: {} built entry/row(s) wrote no real-time levels:\n  {}",
             without_levels.len(),
             without_levels.join("\n  ")
         );
     }
-    let mut fail = Vec::new();
+    let mut rendered = 0;
     for ((rt_dir, image), levels) in &found {
         let problems = render_all(&cli, rt_dir, image, levels);
         if problems.is_empty() {
+            rendered += 1;
             eprintln!("  ok  {image} ({})", rt_dir.display());
         } else {
             fail.push(format!(
@@ -383,8 +385,7 @@ fn every_built_image_renders_the_four_rt_views() {
         }
     }
     eprintln!(
-        "rt-views: {} image(s) rendered, {} failed, {} row(s) without levels, {} out of lane",
-        found.len() - fail.len(),
+        "rt-views: {rendered} image(s) rendered, {} failed, {} without levels, {} out of lane",
         fail.len(),
         without_levels.len(),
         skipped.len()
@@ -399,37 +400,47 @@ fn every_built_image_renders_the_four_rt_views() {
     if !unmet.is_empty() {
         nros_tests::unmet!("{}", unmet.join("\n  "));
     }
-    if walked.is_empty() {
+    if builds.is_empty() && without_levels.is_empty() {
         nros_tests::lane_skip!("every fixture row is outside this run's lane");
     }
     assert!(
         !found.is_empty(),
         "no built image in this lane wrote real-time levels, so no view was checked; \
-         {} built row(s) were walked",
-        walked.len()
+         {} recorded build(s) were read",
+        builds.len()
     );
 }
 
 #[test]
-fn the_walk_finds_level_files_where_the_views_look_and_nowhere_else() {
+fn the_record_names_where_levels_are_and_its_absence_is_an_error() {
     let tmp = tempfile::tempdir().expect("a temporary directory");
-    let put = |rel: &str| {
-        let p = tmp.path().join(rel);
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(&p, "{}").unwrap();
-    };
-    put("build/a/nros/rt/img.tir.json");
-    put("build/a/nros/rt/img.dir.json");
-    put("build/a/nros/rt/img.report.html");
-    put("build/a/nros/rt/img.pending");
-    // Not an `nros/rt` directory, or one the views never walk into.
-    put("build/b/rt/other.tir.json");
-    put("target/x/nros/rt/cargo.tir.json");
-    put("build/CMakeFiles/nros/rt/cm.tir.json");
-    let mut found = Found::new();
-    walk(tmp.path(), &mut found);
-    let keys: Vec<_> = found.keys().map(|(_, image)| image.as_str()).collect();
-    assert_eq!(keys, ["img"], "{found:?}");
-    let levels: Vec<_> = found.values().next().unwrap().iter().copied().collect();
-    assert_eq!(levels, ["dir", "tir"]);
+    let build = tmp.path().join("build");
+    let err = read_record(&build).expect_err("no record is an error, never an empty list");
+    assert!(err.contains("rt-record.txt"), "{err}");
+
+    let rt = build.join("sub/nros/rt");
+    std::fs::create_dir_all(&rt).unwrap();
+    std::fs::write(rt.join(Emit::Tir.file_name("img")), "{}").unwrap();
+    std::fs::write(rt.join(Emit::Dir.file_name("img")), "{}").unwrap();
+    // Not this entry's: another image, and a non-level file.
+    std::fs::write(rt.join(Emit::Rir.file_name("other")), "{}").unwrap();
+    std::fs::write(rt.join("nros_priority_plan.json"), "{}").unwrap();
+    std::fs::create_dir_all(build.join("nros")).unwrap();
+    std::fs::write(
+        build.join(RECORD),
+        format!("# header\n{}\timg\n{}\tquiet\n", rt.display(), rt.display()),
+    )
+    .unwrap();
+    let entries = read_record(&build).unwrap();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(
+        levels_of(&entries[0]).into_iter().collect::<Vec<_>>(),
+        ["dir", "tir"]
+    );
+    assert!(levels_of(&entries[1]).is_empty());
+
+    std::fs::write(build.join(RECORD), "# header\n").unwrap();
+    assert!(read_record(&build).unwrap().is_empty());
+    std::fs::write(build.join(RECORD), "no tab here\n").unwrap();
+    assert!(read_record(&build).is_err());
 }

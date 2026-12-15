@@ -62,6 +62,7 @@ cmake/NanoRosRmwDispatch.cmake
 cmake/NanoRosRmwUserConfig.cmake
 cmake/NanoRosRootProfiles.cmake
 cmake/NanoRosRosEdition.cmake
+cmake/NanoRosRtRecord.cmake
 cmake/NanoRosRtosServiceHeap.cmake
 cmake/NanoRosRuntimeCrate.cmake
 cmake/NanoRosRuntimeInterfaceTypes.cmake
