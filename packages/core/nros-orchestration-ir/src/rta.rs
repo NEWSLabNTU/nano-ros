@@ -491,7 +491,9 @@ pub struct Core {
     /// Whether an arrival can wait one more pass of its level, per level:
     /// the levels whose executor's settings (logical execution time, a
     /// narrow trigger) are not stated, each with why, and stated for every
-    /// other level. `None` when nobody states them for any level. An
+    /// other level. The levels of a core share its one executor, so
+    /// `apply_executor_facts` gives them all one answer; the map stays per
+    /// level for a gap's text. `None` when nobody states them. An
     /// unstated level is a gap, because a `false` `extra_pass` that should be
     /// `true` turns a miss into a meet.
     pub pass_facts: Option<std::collections::BTreeMap<usize, String>>,
@@ -3882,7 +3884,7 @@ mod tests {
         }
 
         #[test]
-        fn each_level_takes_its_executors_pass_facts() {
+        fn every_level_on_a_core_takes_its_one_executors_pass_facts() {
             use std::collections::BTreeMap;
             let core = |facts: &ExecutorFacts| {
                 let mut c = core_from_levels(
@@ -3922,24 +3924,25 @@ mod tests {
             let c = core(&all);
             assert!(c.tasks.iter().all(|t| !t.extra_pass));
             assert_eq!(gap_of(&c, "/a/tick"), None);
-            // Logical execution time on level 1's executor: its arrivals wait a
-            // pass, level 0's do not, and neither is a gap.
+            // The levels share the core's one executor, so logical execution
+            // time set by level 1's node delays level 0 too: every arrival on
+            // the core waits a pass, and none is a gap.
+            assert!(c.tasks.iter().any(|t| t.level != c.tasks[0].level));
             let mut lets = all.clone();
             lets.insert("/b".into(), let_);
             let c = core(&lets);
-            for t in &c.tasks {
-                assert_eq!(t.extra_pass, t.level == 1, "{}", t.name);
-            }
+            assert!(c.tasks.iter().all(|t| t.extra_pass));
             assert_eq!(gap_of(&c, "/a/tick"), None);
-            // A narrow trigger keeps its level's gap and names it, logical
-            // execution time on the same executor or not; level 0 is stated.
+            // A narrow trigger set by level 1's node holds level 0's ready
+            // callbacks back as well: every level keeps the gap and names it.
             let mut narrowed = all.clone();
             narrowed.insert("/b".into(), narrow);
             let c = core(&narrowed);
             assert!(c.tasks.iter().all(|t| !t.extra_pass));
-            let why = gap_of(&c, "/b/srv").expect("level 1 keeps its gap");
-            assert!(why.contains("`/b`") && why.contains("trigger"), "{why}");
-            assert_eq!(gap_of(&c, "/a/tick"), None);
+            for task in ["/b/srv", "/a/tick"] {
+                let why = gap_of(&c, task).expect("every level keeps its gap");
+                assert!(why.contains("`/b`") && why.contains("trigger"), "{why}");
+            }
             // A component that opened an executor of its own: its settings are
             // not attributed, and its level says why.
             let mut own = all.clone();

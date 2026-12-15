@@ -3,11 +3,16 @@
 //! more pass of its level: logical execution time, which samples every input
 //! at the start of a pass, and a trigger that can hold a ready callback back.
 //!
-//! The facts are per executor, so per level: a level's executor is set by the
-//! code of the nodes it runs. A level is stated only when every node on it
-//! states its executor's settings; a level whose executor takes logical
-//! execution time makes each of its arrivals wait one more pass; a narrow
-//! trigger is not analysed, so its level keeps the gap and names it.
+//! The facts are per executor, and an executor is per CORE, not per level: a
+//! level runner opens one executor per core and every level on that core
+//! dispatches over it, and an image with no sched tasks is one executor on
+//! one thread (the entry codegen's lowering and the boards' `run_levels`). Logical execution time and the trigger are executor-wide,
+//! so whatever any node's code set reaches every level on the core.
+//!
+//! So a core is stated only when every node on it states its executor's
+//! settings; logical execution time set by any of them makes every arrival on
+//! the core wait one more pass; a narrow trigger is not analysed, so every
+//! level on the core keeps the gap and names it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -65,7 +70,8 @@ pub fn executors_by_node(
         .collect()
 }
 
-/// Fill `core`'s pass facts from `facts`, per level. `None` leaves every
+/// Fill `core`'s pass facts from `facts`, over the core's one executor (see
+/// the module docs): every level takes the same answer. `None` leaves every
 /// level unstated, as nobody states them.
 pub fn apply_executor_facts(
     core: &mut Core,
@@ -82,42 +88,43 @@ pub fn apply_executor_facts(
             .find(|r| r.callback == task)
             .map(|r| r.node.as_str())
     };
-    let mut nodes: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
+    // Every node on the core, and every level; a task no record carries (the
+    // monitor check) is the executor's own.
+    let mut nodes: BTreeSet<&str> = BTreeSet::new();
+    let mut levels: BTreeSet<usize> = BTreeSet::new();
     for t in &core.tasks {
-        // A task no record carries (the monitor check) is the executor's own.
+        levels.insert(t.level);
         if let Some(n) = node_of(&t.name) {
-            nodes.entry(t.level).or_default().insert(n);
+            nodes.insert(n);
         }
     }
-    let mut gaps = BTreeMap::new();
-    let mut lets = BTreeSet::new();
-    for (level, members) in nodes {
-        let mut why = Vec::new();
-        for node in members {
-            match facts.get(node) {
-                None => why.push(format!(
-                    "the settings of the executor that runs `{node}` were not observed"
-                )),
-                Some(p) if p.opens_own_executor => why.push(format!(
-                    "the component that launches `{node}` opens an executor of its own, so the \
-                     settings its code set cannot be attributed to the executor that runs `{node}`"
-                )),
-                Some(p) if p.narrow_trigger => why.push(format!(
-                    "the executor that runs `{node}` has a trigger that can hold a ready \
-                     callback back, which the analysis does not bound"
-                )),
-                Some(p) if p.logical_execution_time => {
-                    lets.insert(level);
-                }
-                Some(_) => {}
-            }
-        }
-        if !why.is_empty() {
-            gaps.insert(level, why.join("; "));
+    let mut why = Vec::new();
+    let mut lets = false;
+    for node in nodes {
+        match facts.get(node) {
+            None => why.push(format!(
+                "the settings of the executor that runs `{node}` were not observed"
+            )),
+            Some(p) if p.opens_own_executor => why.push(format!(
+                "the component that launches `{node}` opens an executor of its own, so the \
+                 settings its code set cannot be attributed to the executor that runs `{node}`"
+            )),
+            Some(p) if p.narrow_trigger => why.push(format!(
+                "the executor that runs `{node}` has a trigger that can hold a ready \
+                 callback back, which the analysis does not bound"
+            )),
+            Some(p) if p.logical_execution_time => lets = true,
+            Some(_) => {}
         }
     }
-    for t in &mut core.tasks {
-        if lets.contains(&t.level) && !gaps.contains_key(&t.level) {
+    let gaps: BTreeMap<usize, String> = if why.is_empty() {
+        BTreeMap::new()
+    } else {
+        let why = why.join("; ");
+        levels.into_iter().map(|l| (l, why.clone())).collect()
+    };
+    if lets && gaps.is_empty() {
+        for t in &mut core.tasks {
             t.extra_pass = true;
         }
     }
