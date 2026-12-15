@@ -36,7 +36,7 @@ use nros_rt_ir::{
     },
     merge::{
         Absent, CallbackMerge, CallbackRef, EventModel, Fact, InputKind, MergeRule, Premised,
-        Released, Route, SyncPolicy,
+        Refused, Released, Route, SyncPolicy,
     },
 };
 
@@ -309,11 +309,32 @@ fn missing_terms(name: &'static str, facts: &[Absent]) -> Vec<Term> {
     out
 }
 
-/// A longest gap as a term.
-fn gap_term(name: &'static str, f: &Fact) -> Term {
+/// A longest gap as a term, or the refusal that keeps it from having one.
+fn gap_term(name: &'static str, f: &Fact) -> Result<Term, Refusal> {
     match f {
-        Fact::Known(p) => Term::known(name, *p),
-        Fact::Absent(a) => Term::gap(name, gap_of(a)),
+        Fact::Known(p) => Ok(Term::known(name, *p)),
+        Fact::Absent(a) => Ok(Term::gap(name, gap_of(a))),
+        Fact::Refused { refusals } => Err(refusal_of(refusals)),
+    }
+}
+
+/// Refused times as the route's refusal: each one's origin and construct,
+/// and the rules that refuse them, in the order the fact keeps them
+/// (sorted), so the output is deterministic.
+fn refusal_of(refusals: &[Refused]) -> Refusal {
+    let mut rules: Vec<&str> = Vec::new();
+    for r in refusals {
+        if !rules.contains(&r.rule.as_str()) {
+            rules.push(&r.rule);
+        }
+    }
+    Refusal {
+        construct: refusals
+            .iter()
+            .map(|r| format!("{} on `{}`", r.construct, r.origin))
+            .collect::<Vec<_>>()
+            .join("; "),
+        rule: rules.join("; "),
     }
 }
 
@@ -341,10 +362,13 @@ fn source_terms(f: &Facts<'_>, route: &Route) -> Result<Vec<Term>, Refusal> {
         )]);
     };
     if input.publishers.is_empty() {
-        return Ok(vec![gap_term("source-gap", &input.source.max_gap_us)]);
+        return Ok(vec![gap_term("source-gap", &input.source.max_gap_us)?]);
     }
     let mut worst: Option<Premised> = None;
     let mut gaps = Vec::new();
+    // The worst gap is a maximum of upper bounds, so one refused publisher
+    // refuses the source; every refusal is kept.
+    let mut refused: Vec<Refused> = Vec::new();
     for p in &input.publishers {
         match f.release(p)? {
             Released::Model { release, .. } => match release.max_gap_us {
@@ -356,9 +380,16 @@ fn source_terms(f: &Facts<'_>, route: &Route) -> Result<Vec<Term>, Refusal> {
                 }
                 Fact::Known(_) => {}
                 Fact::Absent(a) => gaps.extend(missing_terms("source-gap", &[a])),
+                Fact::Refused { refusals } => refused.extend(refusals),
             },
             Released::Missing { facts } => gaps.extend(missing_terms("source-gap", &facts)),
         }
+    }
+    if !refused.is_empty() {
+        let Fact::Refused { refusals } = Fact::refused(refused) else {
+            unreachable!("Fact::refused builds a refusal");
+        };
+        return Err(refusal_of(&refusals));
     }
     if !gaps.is_empty() {
         return Ok(gaps);
@@ -380,7 +411,7 @@ fn wait_terms(f: &Facts<'_>, step: &CallbackRef, kind: InputKind) -> Result<Vec<
         Released::Missing { facts } => return Ok(missing_terms("release", &facts)),
     };
     if let InputKind::Sampled { .. } = kind {
-        return Ok(vec![gap_term("sampling", &release.max_gap_us)]);
+        return Ok(vec![gap_term("sampling", &release.max_gap_us)?]);
     }
     let Some(m) = f.merges.get(&key(step)) else {
         return Ok(Vec::new());
@@ -445,18 +476,21 @@ fn wait_terms(f: &Facts<'_>, step: &CallbackRef, kind: InputKind) -> Result<Vec<
 /// Messages of one stream that can arrive within a window of `window_us`:
 /// `⌈(Δ + J) / T⌉` for a periodic stream, and `⌈Δ / d_min⌉` for one with a
 /// minimum distance, as the response-time analysis counts them. `Err` names the fact
-/// that would bound it.
-fn eta(stream: &EventModel, window_us: u64) -> Result<u64, Gap> {
+/// that would bound it, or the refusal of a minimum distance no fact can
+/// give: the count needs the LOWER bound, and without one no window has a
+/// bounded count.
+fn eta(stream: &EventModel, window_us: u64) -> Result<u64, Result<Gap, Refusal>> {
     match (stream.period_us, stream.jitter_us) {
         (Some(t), Some(j)) => Ok(window_us.saturating_add(j.us).div_ceil(t.us.max(1)).max(1)),
         _ => match &stream.d_min_us {
             Fact::Known(d) if d.us > 0 => Ok(window_us.div_ceil(d.us).max(1)),
-            Fact::Known(_) => Err(Gap::Fact(Absent::on(
+            Fact::Known(_) => Err(Ok(Gap::Fact(Absent::on(
                 stream.source.clone(),
                 "max_rate",
                 "the burst a queue must hold: its messages may coincide",
-            ))),
-            Fact::Absent(a) => Err(gap_of(a)),
+            )))),
+            Fact::Absent(a) => Err(Ok(gap_of(a))),
+            Fact::Refused { refusals } => Err(Err(refusal_of(refusals))),
         },
     }
 }
@@ -465,17 +499,22 @@ fn eta(stream: &EventModel, window_us: u64) -> Result<u64, Gap> {
 /// `step` never overwrites a message it has not taken iff the messages that
 /// can arrive within its response time fit its KEEP_LAST depth. Only then is
 /// the hop bounded by the step's response time. `None` when it holds; else
-/// the term that says why the hop is not bounded. The arrivals are its
+/// the term that says why the hop is not bounded, or the refusal of an
+/// arrival count no fact can give. The arrivals are its
 /// publishers' settled releases moved by their response times, or the
 /// subscription's own facts for a source outside the image.
-fn queue_term(f: &Facts<'_>, step: &CallbackRef, topic: &str) -> Option<Term> {
+fn queue_term(f: &Facts<'_>, step: &CallbackRef, topic: &str) -> Option<Result<Term, Refusal>> {
     let m = f.merges.get(&key(step))?;
     let input = m
         .inputs
         .iter()
         .find(|i| i.topic == topic && i.kind == InputKind::Triggering)?;
     let endpoint = input.callback.clone();
-    let gap = |g: Gap| Some(Term::gap("queue", g));
+    let gap = |g: Gap| Some(Ok(Term::gap("queue", g)));
+    let stop = |e: Result<Gap, Refusal>| match e {
+        Ok(g) => Some(Ok(Term::gap("queue", g))),
+        Err(r) => Some(Err(r)),
+    };
     // The queue analysis's own verdict, when it judged this queue.
     if let Some(v) = f.verdicts.get(endpoint.as_str())
         && let Some(over) = v.findings.iter().find(|x| x.dim == "queue-depth")
@@ -502,7 +541,7 @@ fn queue_term(f: &Facts<'_>, step: &CallbackRef, topic: &str) -> Option<Term> {
     if input.publishers.is_empty() {
         match eta(&input.source, r) {
             Ok(n) => backlog = n,
-            Err(g) => return gap(g),
+            Err(e) => return stop(e),
         }
     }
     for p in &input.publishers {
@@ -526,18 +565,19 @@ fn queue_term(f: &Facts<'_>, step: &CallbackRef, topic: &str) -> Option<Term> {
                     Fact::Known(d) => {
                         Fact::Known(Premised::new(d.us.saturating_sub(rp.us), d.evidence))
                     }
-                    a @ Fact::Absent(_) => a.clone(),
+                    // No minimum distance stays none: absent or refused.
+                    other @ (Fact::Absent(_) | Fact::Refused { .. }) => other.clone(),
                 },
                 ..release.clone()
             },
         };
         match eta(&arrivals, r) {
             Ok(n) => backlog = backlog.saturating_add(n),
-            Err(g) => return gap(g),
+            Err(e) => return stop(e),
         }
     }
     (backlog > u64::from(depth)).then(|| {
-        Term::gap(
+        Ok(Term::gap(
             "queue",
             Gap::Overwrite {
                 step: step.clone(),
@@ -547,7 +587,7 @@ fn queue_term(f: &Facts<'_>, step: &CallbackRef, topic: &str) -> Option<Term> {
                      against a KEEP_LAST depth of {depth}"
                 ),
             },
-        )
+        ))
     })
 }
 
@@ -592,10 +632,12 @@ fn compose_route(f: &Facts<'_>, route: &Route) -> RouteVerdict {
                 Err(r) => refuse(r),
             }
         }
-        if hop.kind == InputKind::Triggering
-            && let Some(q) = queue_term(f, step, &hop.topic)
-        {
-            terms.push(q);
+        if hop.kind == InputKind::Triggering {
+            match queue_term(f, step, &hop.topic) {
+                Some(Ok(q)) => terms.push(q),
+                Some(Err(r)) => refuse(r),
+                None => {}
+            }
         }
         match wait_terms(f, step, hop.kind) {
             Ok(t) => terms.extend(t),

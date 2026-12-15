@@ -27,7 +27,7 @@ use nros_orchestration_ir::{
     priority_plan::PriorityPlan,
     ros_launch_manifest_model::SystemModel,
 };
-pub use nros_rt_ir::{Diag, Dir, Finding, Ir, Level, Rir, Tir, chain};
+pub use nros_rt_ir::{Diag, Dir, Finding, Ir, Level, Rir, Tir, chain, merge};
 
 pub mod chains;
 pub mod fixed_point;

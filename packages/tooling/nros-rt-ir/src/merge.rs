@@ -106,8 +106,39 @@ impl Absent {
     }
 }
 
-/// One time of an event model: known with its evidence, or absent with the
-/// fact that would state it.
+/// Why a time has no bound that any stated fact could give: the analysis
+/// has no rule for what is stated, or no key exists to state what it
+/// needs. It stays a refusal downstream: a merge never turns it into a
+/// missing fact.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub struct Refused {
+    /// The entity it comes from (an input's endpoint ref), so a route
+    /// downstream names where the refusal started.
+    pub origin: String,
+    /// What is refused, in the user's words.
+    pub construct: String,
+    /// The rule that refuses it.
+    pub rule: String,
+}
+
+impl Refused {
+    /// `construct` at `origin`, refused by `rule`.
+    #[must_use]
+    pub fn new(
+        origin: impl Into<String>,
+        construct: impl Into<String>,
+        rule: impl Into<String>,
+    ) -> Self {
+        Self {
+            origin: origin.into(),
+            construct: construct.into(),
+            rule: rule.into(),
+        }
+    }
+}
+
+/// One time of an event model: known with its evidence, absent with the
+/// fact that would state it, or refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Fact {
@@ -115,6 +146,12 @@ pub enum Fact {
     Known(Premised),
     /// Nobody states it.
     Absent(Absent),
+    /// No statement could give it: every refusal that reaches it, sorted
+    /// and without repeats.
+    Refused {
+        /// The refusals.
+        refusals: Vec<Refused>,
+    },
 }
 
 impl Fact {
@@ -123,7 +160,49 @@ impl Fact {
     pub fn known(&self) -> Option<Premised> {
         match self {
             Fact::Known(p) => Some(*p),
-            Fact::Absent(_) => None,
+            Fact::Absent(_) | Fact::Refused { .. } => None,
+        }
+    }
+
+    /// A time refused by `refusals`, sorted and without repeats.
+    #[must_use]
+    pub fn refused(refusals: impl IntoIterator<Item = Refused>) -> Self {
+        let mut refusals: Vec<Refused> = refusals.into_iter().collect();
+        refusals.sort();
+        refusals.dedup();
+        Fact::Refused { refusals }
+    }
+
+    /// The looseness order of an UPPER bound (a longest gap, a jitter): a
+    /// known time, then an absent one, then a refused one. Two known
+    /// times compare by value.
+    fn rank(&self) -> u8 {
+        match self {
+            Fact::Known(_) => 0,
+            Fact::Absent(_) => 1,
+            Fact::Refused { .. } => 2,
+        }
+    }
+
+    /// The looser of two UPPER bounds, as a merge that takes their maximum
+    /// combines them: a refusal dominates an absence, which dominates a
+    /// known time, and two refusals keep every refusal of both. A
+    /// combinator over LOWER bounds must not use this; it states its own
+    /// rule (see [`shortest_gap`]).
+    #[must_use]
+    pub fn max_upper(self, other: Self) -> Self {
+        match (self, other) {
+            (Fact::Refused { refusals: a }, Fact::Refused { refusals: b }) => {
+                Fact::refused(a.into_iter().chain(b))
+            }
+            (Fact::Known(a), Fact::Known(b)) => Fact::Known(if b.us > a.us { b } else { a }),
+            (a, b) => {
+                if b.rank() > a.rank() {
+                    b
+                } else {
+                    a
+                }
+            }
         }
     }
 }
@@ -179,23 +258,24 @@ impl EventModel {
 
     /// Whether `other` is at least as loose as `self`: the same period, no
     /// less jitter, no greater minimum distance and no smaller longest gap.
-    /// An absent time is looser than any known one. Evidence is not
-    /// compared.
+    /// An absent time is looser than any known one, and a refused time
+    /// looser than an absent one. Evidence is not compared.
     #[must_use]
     pub fn leq(&self, other: &Self) -> bool {
         let us = |p: &Option<Premised>| p.map(|p| p.us);
         us(&self.period_us) == us(&other.period_us)
             && us(&self.jitter_us) <= us(&other.jitter_us)
-            && match (&self.d_min_us, &other.d_min_us) {
-                (_, Fact::Absent(_)) => true,
-                (Fact::Absent(_), Fact::Known(_)) => false,
-                (Fact::Known(a), Fact::Known(b)) => a.us >= b.us,
-            }
-            && match (&self.max_gap_us, &other.max_gap_us) {
-                (_, Fact::Absent(_)) => true,
-                (Fact::Absent(_), Fact::Known(_)) => false,
-                (Fact::Known(a), Fact::Known(b)) => a.us <= b.us,
-            }
+            && looser_or_equal(&self.d_min_us, &other.d_min_us, |a, b| a.us >= b.us)
+            && looser_or_equal(&self.max_gap_us, &other.max_gap_us, |a, b| a.us <= b.us)
+    }
+}
+
+/// Whether `b` is at least as loose as `a`: a known time, then an absent
+/// one, then a refused one; two known times by `known_leq`.
+fn looser_or_equal(a: &Fact, b: &Fact, known_leq: impl Fn(&Premised, &Premised) -> bool) -> bool {
+    match (a, b) {
+        (Fact::Known(x), Fact::Known(y)) => known_leq(x, y),
+        _ => a.rank() <= b.rank(),
     }
 }
 
@@ -340,27 +420,36 @@ fn merged_source(inputs: &[EventModel]) -> String {
 }
 
 /// The shortest known longest gap among `inputs`, plus `extra`: a merge
-/// releases at least as often as its most frequent input. Absent when no
-/// input states one; the first input's absence is reported, since any one
-/// input's `min_rate` would bound it.
+/// releases at least as often as its most frequent input, so ONE input's
+/// gap bounds it. That makes this a minimum, where refusal does not
+/// dominate:
+/// - any known gap gives the bound, whatever the other inputs are;
+/// - else, an absent gap is reported (the first input's), since stating
+///   that input's `min_rate` would bound the merge: a missing fact;
+/// - else every input is refused, and the merge is refused with all of
+///   their refusals.
 fn shortest_gap(inputs: &[EventModel], extra: Option<Premised>) -> Fact {
     let best = inputs
         .iter()
         .filter_map(|i| i.max_gap_us.known())
         .min_by_key(|p| p.us);
-    match best {
-        Some(p) => {
-            let (us, evidence) = match extra {
-                Some(e) => (p.us.saturating_add(e.us), weakest(&[p, e])),
-                None => (p.us, p.evidence),
-            };
-            Fact::Known(Premised::new(us, evidence))
-        }
-        None => match &inputs[0].max_gap_us {
-            Fact::Absent(a) => Fact::Absent(a.clone()),
-            Fact::Known(_) => unreachable!("no input has a known gap"),
-        },
+    if let Some(p) = best {
+        let (us, evidence) = match extra {
+            Some(e) => (p.us.saturating_add(e.us), weakest(&[p, e])),
+            None => (p.us, p.evidence),
+        };
+        return Fact::Known(Premised::new(us, evidence));
     }
+    if let Some(a) = inputs.iter().find_map(|i| match &i.max_gap_us {
+        Fact::Absent(a) => Some(a.clone()),
+        _ => None,
+    }) {
+        return Fact::Absent(a);
+    }
+    Fact::refused(inputs.iter().flat_map(|i| match &i.max_gap_us {
+        Fact::Refused { refusals } => refusals.clone(),
+        _ => Vec::new(),
+    }))
 }
 
 /// A non-periodic release whose events may coincide (distance 0): the load
@@ -643,6 +732,101 @@ mod tests {
 
     fn timer(name: &str, t: u64, j: u64) -> EventModel {
         EventModel::periodic(name, Premised::new(t, D), Premised::new(j, D))
+    }
+
+    fn refused(origin: &str) -> Fact {
+        Fact::refused([Refused::new(
+            origin,
+            "a request with no longest-gap key",
+            "rule",
+        )])
+    }
+
+    fn known(us: u64) -> Fact {
+        Fact::Known(Premised::new(us, D))
+    }
+
+    fn absent(name: &str) -> Fact {
+        Fact::Absent(Absent::on(name, "min_rate", "a bound"))
+    }
+
+    fn gapped(name: &str, max_gap: Fact) -> EventModel {
+        EventModel::sporadic(name, known(1_000), max_gap)
+    }
+
+    #[test]
+    fn a_refusal_dominates_where_upper_bounds_combine_and_keeps_every_origin() {
+        // Refused > Absent > Known, either order.
+        for (a, b) in [(refused("/s"), absent("/t")), (absent("/t"), refused("/s"))] {
+            assert_eq!(a.max_upper(b), refused("/s"));
+        }
+        for (a, b) in [(absent("/t"), known(5)), (known(5), absent("/t"))] {
+            assert_eq!(a.max_upper(b), absent("/t"));
+        }
+        assert_eq!(known(5).max_upper(known(9)), known(9));
+        // Two refusals keep both, sorted and without repeats, whatever order
+        // they meet in.
+        let both = refused("/z")
+            .max_upper(refused("/a"))
+            .max_upper(refused("/z"));
+        let Fact::Refused { refusals } = both else {
+            panic!("two refusals stay a refusal");
+        };
+        let origins: Vec<&str> = refusals.iter().map(|r| r.origin.as_str()).collect();
+        assert_eq!(origins, ["/a", "/z"]);
+    }
+
+    #[test]
+    fn a_merges_shortest_gap_takes_any_known_gap_over_a_refusal() {
+        // One input's gap bounds a merge's, so a refused input does not
+        // refuse the merge while another states a gap.
+        let gap = shortest_gap(
+            &[gapped("/s", refused("/s")), gapped("/t", known(7_000))],
+            None,
+        );
+        assert_eq!(gap, known(7_000));
+    }
+
+    #[test]
+    fn a_merges_shortest_gap_names_a_missing_fact_before_a_refusal() {
+        // Stating the absent input's `min_rate` would bound the merge, so it
+        // is a missing fact, not a refusal.
+        let gap = shortest_gap(
+            &[gapped("/s", refused("/s")), gapped("/t", absent("/t"))],
+            None,
+        );
+        assert_eq!(gap, absent("/t"));
+    }
+
+    #[test]
+    fn a_merge_of_refused_gaps_is_refused_with_every_refusal() {
+        let gap = shortest_gap(
+            &[gapped("/z", refused("/z")), gapped("/a", refused("/a"))],
+            None,
+        );
+        let Fact::Refused { refusals } = gap else {
+            panic!("every input refused refuses the merge: {gap:?}");
+        };
+        let origins: Vec<&str> = refusals.iter().map(|r| r.origin.as_str()).collect();
+        assert_eq!(origins, ["/a", "/z"]);
+        // Through the release model too.
+        let Released::Model { release, .. } = release_model(
+            &MergeRule::Sum,
+            &[gapped("/z", refused("/z")), gapped("/a", refused("/a"))],
+        ) else {
+            panic!("a sum of two inputs has a model");
+        };
+        assert!(matches!(release.max_gap_us, Fact::Refused { .. }));
+    }
+
+    #[test]
+    fn a_refused_time_is_looser_than_an_absent_one() {
+        let k = gapped("/s", known(5));
+        let a = gapped("/s", absent("/s"));
+        let r = gapped("/s", refused("/s"));
+        assert!(k.leq(&a) && a.leq(&r) && k.leq(&r));
+        assert!(!r.leq(&a) && !a.leq(&k) && !r.leq(&k));
+        assert!(r.leq(&r));
     }
 
     fn external(name: &str, d_min: Option<u64>, max_gap: Option<u64>) -> EventModel {

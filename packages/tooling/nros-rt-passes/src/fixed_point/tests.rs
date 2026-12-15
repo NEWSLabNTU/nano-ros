@@ -5,7 +5,7 @@ use nros_orchestration_ir::{
 };
 use nros_rt_ir::{
     Dir, Rir, Tir,
-    merge::{Clock, MergeInput, SyncPolicy},
+    merge::{Clock, MergeInput, Refused, SyncPolicy},
 };
 
 const D: Evidence = Evidence::Measured;
@@ -605,4 +605,51 @@ fn the_rta_pass_hands_on_the_last_rounds_verdicts() {
         .and_then(Option::as_ref)
         .expect("ran");
     assert_eq!(results.get::<Vec<CoreVerdicts>>("rta"), Some(&fp.verdicts));
+}
+
+fn refused_gap(origin: &str) -> Fact {
+    Fact::refused([Refused::new(
+        origin,
+        "a request from outside the image has no longest-gap key",
+        "no key states the longest gap of such a request",
+    )])
+}
+
+#[test]
+fn a_refused_longest_gap_leaves_the_load_analysable_on_a_stated_minimum_distance() {
+    // A load reads the minimum distance only: a request's stated
+    // `min_interarrival` bounds it whatever its longest gap.
+    let stated = EventModel::sporadic(
+        "/s/srv",
+        Fact::Known(Premised::new(10_000, Evidence::Declared)),
+        refused_gap("/s/srv"),
+    );
+    assert_eq!(periods(&[stated]), Ok(vec![(10_000, 0)]));
+}
+
+#[test]
+fn a_request_with_no_minimum_interarrival_is_still_a_missing_fact_for_load() {
+    // The refusal of the longest gap does not hide the absent minimum
+    // distance: stating `min_interarrival` would bound the load.
+    let unstated = EventModel::sporadic(
+        "/s/srv",
+        Fact::Absent(Absent::on(
+            "/s/srv",
+            "min_interarrival",
+            "its load on others",
+        )),
+        refused_gap("/s/srv"),
+    );
+    let why = periods(&[unstated]).expect_err("no load bound");
+    assert!(why.contains("min_interarrival"), "{why}");
+    assert!(!why.contains("longest-gap"), "{why}");
+}
+
+#[test]
+fn a_response_time_never_turns_a_refused_time_into_a_bound() {
+    let r = Premised::new(500, Evidence::Declared);
+    let m = EventModel::sporadic("/s/srv", refused_gap("/s/srv"), refused_gap("/s/srv"));
+    let moved = behind(&m, "/x", r);
+    assert_eq!(moved.d_min_us, refused_gap("/s/srv"));
+    assert_eq!(moved.max_gap_us, refused_gap("/s/srv"));
 }
