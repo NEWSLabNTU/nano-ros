@@ -17,6 +17,11 @@ use crate::orchestration::cargo_metadata_schema::{
     SystemToml, TimingProfile, TimingSelectionError, WcetProfile, WcetSelectionError,
 };
 
+// GitHub #6763.
+/// A WCET profile with the name the image selects it by (`[wcet.select]`):
+/// the name says whether a zero clock rate is the host convention.
+pub type SelectedWcet<'a> = (&'a str, &'a WcetProfile);
+
 /// The `[rmw.facts]` key for whether an arrival waits one more pass.
 pub const ARRIVAL_WAITS_A_PASS: &str = "arrival_waits_a_pass";
 
@@ -28,7 +33,7 @@ pub fn image_facts(
     rmws: &crate::orchestration::rmw_index::RmwIndex,
     rmw: Option<&str>,
     timing: Option<&TimingProfile>,
-    wcet: Option<&WcetProfile>,
+    wcet: Option<SelectedWcet<'_>>,
     clocks: nros_orchestration_ir::clock_offset::ClockFacts,
     lifecycle_activation_us: Option<u64>,
 ) -> ImageFacts {
@@ -50,7 +55,8 @@ pub fn image_facts(
         .and_then(|r| r.task_facts().map(<[_]>::to_vec));
     ImageFacts {
         timing: timing.cloned(),
-        wcet: wcet.cloned(),
+        wcet: wcet.map(|(_, p)| p.clone()),
+        wcet_profile: wcet.map(|(name, _)| name.to_string()),
         clocks,
         rmw_locks,
         rmw_tasks,
@@ -82,7 +88,7 @@ pub fn timing_profile<'a>(
 
 // GitHub #6763 -- the selection `nros build` validates, now carried.
 /// The WCET measurement profile `image` selects in `sys`
-/// (`[wcet.select]`), validated, or `None` when the road does not know the
+/// (`[wcet.select]`), validated, with the name it selects it by, or `None` when the road does not know the
 /// image or the image selects none. `platform` is the image board's
 /// platform (`posix` for the host board), which refuses a host profile on
 /// any other; a road that cannot name it passes `None`, and the selection
@@ -92,12 +98,17 @@ pub fn wcet_profile<'a>(
     sys: &'a SystemToml,
     image: Option<&str>,
     platform: Option<&str>,
-) -> Result<Option<&'a WcetProfile>, WcetSelectionError> {
-    match (image, platform) {
-        (Some(image), Some(platform)) => sys.wcet_profile_for_image(image, platform),
-        (Some(image), None) => sys.wcet_profile_for(image),
-        (None, _) => Ok(None),
-    }
+) -> Result<Option<SelectedWcet<'a>>, WcetSelectionError> {
+    let Some(image) = image else {
+        return Ok(None);
+    };
+    let profile = match platform {
+        Some(platform) => sys.wcet_profile_for_image(image, platform)?,
+        None => sys.wcet_profile_for(image)?,
+    };
+    // A selected profile was found by this name, so it is there.
+    let name = sys.wcet.as_ref().and_then(|w| w.select.get(image));
+    Ok(profile.zip(name).map(|(p, n)| (n.as_str(), p)))
 }
 
 /// The platform a board family's images run on, as [`wcet_profile`] reads
@@ -224,6 +235,7 @@ pub fn image_facts_with(
         arrival_waits_a_pass: rmw.filter(|r| !r.is_empty()).and_then(arrival_waits_a_pass),
         timing: None,
         wcet: None,
+        wcet_profile: None,
         clocks: Default::default(),
         startup: Default::default(),
         rmw_locks: None,
@@ -390,18 +402,21 @@ mod tests {
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
         let wcet = |image, platform| {
             wcet_profile(&sys, image, platform).map(|p| {
-                image_facts(&idx, Some("zenoh"), None, p, Default::default(), None)
-                    .wcet
-                    .map(|w| w.cpu)
+                let f = image_facts(&idx, Some("zenoh"), None, p, Default::default(), None);
+                f.wcet.map(|w| w.cpu).zip(f.wcet_profile)
             })
         };
+        // The name it is selected by rides with the profile.
         assert_eq!(
             wcet(Some("talker"), Some("zephyr")),
-            Ok(Some("cortex-m4".to_string()))
+            Ok(Some(("cortex-m4".to_string(), "m4".to_string())))
         );
         assert_eq!(
             wcet(Some("native"), Some("posix")),
-            Ok(Some("x86_64".to_string()))
+            Ok(Some((
+                "x86_64".to_string(),
+                "host-x86_64-release".to_string()
+            )))
         );
         assert_eq!(wcet(Some("listener"), Some("zephyr")), Ok(None));
         assert_eq!(wcet(None, Some("zephyr")), Ok(None));

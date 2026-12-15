@@ -2257,6 +2257,7 @@ mod tests {
                     arrival_waits_a_pass: waits,
                     timing: None,
                     wcet: None,
+                    wcet_profile: None,
                     clocks: Default::default(),
                     startup: Default::default(),
                     rmw_locks: None,

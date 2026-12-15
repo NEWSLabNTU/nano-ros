@@ -29,7 +29,7 @@ pub use nros_orchestration_ir::{
 
 /// RFC-0078 — re-exported so a `system.toml` reader sees one vocabulary.
 pub use nros_orchestration_ir::timing_profile::{TimingError, TimingProfile, TimingSource};
-pub use nros_orchestration_ir::wcet::{BoundaryWcet, WcetError, WcetProfile};
+pub use nros_orchestration_ir::wcet::{BoundaryWcet, WcetError, WcetProfile, is_host_wcet_profile};
 
 use super::schema::RemapRule;
 
@@ -1004,14 +1004,6 @@ impl std::fmt::Display for WcetSelectionError {
             ),
         }
     }
-}
-
-/// RFC-0078 amendment 2026-10-07 — the HOST profile convention:
-/// `host-<arch>-<profile>` (`host-x86_64-release`), `clock_hz = 0` (a host
-/// clock is not a fact of any image, so nothing converts), populated by the
-/// phase-463 W7 profiler and selectable by the native image alone.
-pub fn is_host_wcet_profile(name: &str) -> bool {
-    name.starts_with("host-")
 }
 
 impl SystemToml {
