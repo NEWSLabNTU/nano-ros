@@ -123,7 +123,8 @@ fn outcome_word(o: &Outcome) -> &'static str {
         Outcome::Meets { .. } => "meets",
         Outcome::Misses { .. } => "misses",
         Outcome::MeetsWeaklyHard { .. } => "meets only weakly-hard",
-        Outcome::Unanalysable { .. } => "unanalysable",
+        Outcome::Unbounded { .. } => "unbounded",
+        Outcome::Refused { .. } => "refused",
     }
 }
 

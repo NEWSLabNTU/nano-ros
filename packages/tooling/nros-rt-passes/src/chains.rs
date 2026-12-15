@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use nros_orchestration_ir::{
     callback_record::{CallbackRecord, ReleaseKind},
     evidence::Evidence,
-    rta::{CoreVerdicts, Outcome, Verdict as RtaVerdict},
+    rta::{CoreVerdicts, Gap as RtaGap, Outcome, Verdict as RtaVerdict},
 };
 use nros_rt_ir::{
     Ir,
@@ -145,12 +145,12 @@ impl<'a> Facts<'a> {
     }
 
     /// The response time of `path`: the longest of the callbacks that run
-    /// it, or why it has none. A verdict with no bound because a fact is not
-    /// stated names that fact: the runner's execution time or deadline from
-    /// its record, and each premise its analysis lists as unstated. A
+    /// it, or why it has none. An unbounded verdict names each fact it is
+    /// missing, and each premise its analysis lists as unstated; a refused
+    /// one carries its refusal, so the chain is refused too (GitHub #6711). A
     /// verdict that meets its deadline on an unstated premise (a tick, the
-    /// backend's own work) is no bound either: its premises are the gaps,
-    /// and its number is held back (RFC-0154 D1, ruled on #6710).
+    /// backend's own work) is no bound either: its premises are the gaps, and
+    /// its number is held back (RFC-0154 D1, ruled on #6710).
     fn response(&self, path: &CallbackRef) -> Result<Premised, Held> {
         let mut worst: Option<Premised> = None;
         let mut premises: Vec<Gap> = Vec::new();
@@ -162,18 +162,27 @@ impl<'a> Facts<'a> {
             seen = true;
             let r = match &v.outcome {
                 Outcome::Meets { r_us } | Outcome::MeetsWeaklyHard { r_us, .. } => *r_us,
-                Outcome::Unanalysable { reason } => {
-                    let facts = self.unstated(path, &c, v);
-                    return Err(Held::none(if facts.is_empty() {
-                        // A refusal, or a missing fact rta names only in
-                        // prose: #6711 splits the two.
-                        vec![Gap::Step {
+                Outcome::Unbounded { missing } => {
+                    let mut facts = Vec::new();
+                    for g in missing.iter().chain(&v.gaps) {
+                        let g = gap_fact(path, &c, g);
+                        if !facts.contains(&g) {
+                            facts.push(g);
+                        }
+                    }
+                    return Err(Held::none(facts));
+                }
+                Outcome::Refused { construct, rule } => {
+                    return Err(Held::refused(
+                        Refusal {
+                            construct: construct.clone(),
+                            rule: (*rule).to_string(),
+                        },
+                        Gap::Step {
                             step: path.clone(),
-                            why: reason.clone(),
-                        }]
-                    } else {
-                        facts
-                    }));
+                            why: format!("its response time is refused: {construct}"),
+                        },
+                    ));
                 }
                 Outcome::Misses { why, .. } => {
                     return Err(Held::none(vec![Gap::Step {
@@ -182,10 +191,10 @@ impl<'a> Facts<'a> {
                     }]));
                 }
             };
-            // Every gap of a met verdict rests on an assumed value; until
-            // rta says which rest on a stated source (#6711), each is
+            // Every gap of a met verdict rests on an assumed value: each is
             // absent.
-            for g in gap_facts(path, &c, v) {
+            for g in &v.gaps {
+                let g = gap_fact(path, &c, g);
                 if !premises.contains(&g) {
                     premises.push(g);
                 }
@@ -200,6 +209,7 @@ impl<'a> Facts<'a> {
             Some(p) => Err(Held {
                 gaps: premises,
                 held: Some(p),
+                refused: None,
             }),
             None if seen => unreachable!("a seen verdict gives a bound or a gap"),
             None if self.runners(path).is_empty() => Err(Held::none(vec![Gap::NotAnalysed {
@@ -215,48 +225,17 @@ impl<'a> Facts<'a> {
             }])),
         }
     }
-
-    /// The facts an unanalysable verdict of `callback` (which runs `path`)
-    /// rests on that nobody states: its execution time and deadline, read
-    /// off its record, and each premise its analysis lists as a gap. Empty
-    /// when it names none.
-    fn unstated(&self, path: &CallbackRef, callback: &str, v: &RtaVerdict) -> Vec<Gap> {
-        let bounds = format!("the response time of `{}`", key(path));
-        let mut out = Vec::new();
-        if let Some(r) = self.records.get(callback) {
-            if r.exec_us.is_none() {
-                out.push(Gap::Fact(Absent::on(
-                    callback,
-                    "an execution time (C)",
-                    &bounds,
-                )));
-            }
-            if r.deadline_us.is_none() {
-                out.push(Gap::Fact(Absent::on(callback, "a deadline (D)", &bounds)));
-            }
-        }
-        for g in gap_facts(path, callback, v) {
-            if !out.contains(&g) {
-                out.push(g);
-            }
-        }
-        out
-    }
 }
 
-/// Each premise `callback`'s verdict lists as unstated, as a missing fact on
-/// that callback: the fact by its kind, and the reason in what it bounds.
-fn gap_facts(path: &CallbackRef, callback: &str, v: &RtaVerdict) -> Vec<Gap> {
-    v.gaps
-        .iter()
-        .map(|g| {
-            Gap::Fact(Absent::on(
-                callback,
-                &format!("the `{}` fact", g.dim),
-                &format!("the response time of `{}` ({})", key(path), g.reason),
-            ))
-        })
-        .collect()
+/// A fact `callback`'s verdict names as missing or unstated, as a missing
+/// fact on that callback: the fact by its kind, and the reason in what it
+/// bounds.
+fn gap_fact(path: &CallbackRef, callback: &str, g: &RtaGap) -> Gap {
+    Gap::Fact(Absent::on(
+        callback,
+        &format!("the `{}` fact", g.dim),
+        &format!("the response time of `{}` ({})", key(path), g.reason),
+    ))
 }
 
 /// Why a response time is no bound, and the number its analysis gave when
@@ -264,11 +243,26 @@ fn gap_facts(path: &CallbackRef, callback: &str, v: &RtaVerdict) -> Vec<Gap> {
 struct Held {
     gaps: Vec<Gap>,
     held: Option<Premised>,
+    /// The refusal of a response the analysis has no rule for: the route is
+    /// refused, not unbounded.
+    refused: Option<Refusal>,
 }
 
 impl Held {
     fn none(gaps: Vec<Gap>) -> Self {
-        Self { gaps, held: None }
+        Self {
+            gaps,
+            held: None,
+            refused: None,
+        }
+    }
+
+    fn refused(r: Refusal, gap: Gap) -> Self {
+        Self {
+            gaps: vec![gap],
+            held: None,
+            refused: Some(r),
+        }
     }
 
     /// One term per gap, named `name`: the first holds the number back, the
@@ -415,6 +409,9 @@ fn wait_terms(f: &Facts<'_>, step: &CallbackRef, kind: InputKind) -> Result<Vec<
                     match f.response(p) {
                         Ok(r) if spread.is_none_or(|s| r.us > s.us) => spread = Some(r),
                         Ok(_) => {}
+                        Err(Held {
+                            refused: Some(r), ..
+                        }) => return Err(r),
                         Err(h) => terms.extend(h.terms("sync-spread")),
                     }
                 }
@@ -603,7 +600,12 @@ fn compose_route(f: &Facts<'_>, route: &Route) -> RouteVerdict {
         }
         match f.response(step) {
             Ok(r) => terms.push(Term::known("response", r)),
-            Err(h) => terms.extend(h.terms("response")),
+            Err(mut h) => {
+                if let Some(r) = h.refused.take() {
+                    refuse(r);
+                }
+                terms.extend(h.terms("response"));
+            }
         }
         segments.push(Segment {
             step: step.clone(),

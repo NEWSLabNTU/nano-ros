@@ -447,7 +447,7 @@ pub fn backend_verdicts(
                 t.level += 1;
                 t.suspension = Some(Suspension::None);
                 t.tick_released = false;
-                t.unanalysable = None;
+                t.unbounded = None;
             }
             c.level_order.insert(0, super::LevelOrder::FixedPriority);
             for s in &mine {
@@ -463,7 +463,7 @@ pub fn backend_verdicts(
                     d_us: Some(HORIZON_US),
                     miss: None,
                     service: Service::Direct,
-                    unanalysable: None,
+                    unbounded: None,
                     np_with: Vec::new(),
                     extra_pass: false,
                     tick_released: matches!(s.work.release, WorkRelease::Periodic { .. }),
@@ -553,15 +553,18 @@ fn own_locks(core: &Core, facts: &[super::RmwLockFact], task: &str) -> Vec<RmwLo
         .collect()
 }
 
+/// A stream's release is a missing fact: an unstated release, or arrivals
+/// with no bound upstream.
 fn unbounded(task: &BackendTaskFact, why: String, dim: &'static str) -> Verdict {
+    let g = gap(dim, &format!("backend task `{}`: {why}", task.name));
     Verdict {
         callback: task.name.clone(),
         rule: "S7.R5",
-        outcome: Outcome::Unanalysable {
-            reason: why.clone(),
+        outcome: Outcome::Unbounded {
+            missing: vec![g.clone()],
         },
         evidence: task.evidence,
-        gaps: vec![gap(dim, &format!("backend task `{}`: {why}", task.name))],
+        gaps: vec![g],
         findings: Vec::new(),
         runs: Vec::new(),
     }
@@ -592,18 +595,24 @@ fn worst(task: &BackendTaskFact, verdicts: Vec<Verdict>) -> Verdict {
     let (rule, outcome) = match pick {
         None => (
             "S7.R5",
-            Outcome::Unanalysable {
-                reason: "it states no work this core analyses".into(),
+            Outcome::Unbounded {
+                missing: vec![gap(
+                    "rmw-backend",
+                    &format!(
+                        "backend task `{}` states no work this core analyses",
+                        task.name
+                    ),
+                )],
             },
         ),
         Some(v) => (
             v.rule,
             match &v.outcome {
-                Outcome::Misses { why, .. } => Outcome::Unanalysable {
-                    reason: format!("`{}`: no bound within the horizon: {why}", v.callback),
-                },
-                Outcome::Unanalysable { reason } => Outcome::Unanalysable {
-                    reason: format!("`{}`: {reason}", v.callback),
+                // Judged against the horizon, so a miss is a response that
+                // never settles: no bound, as `never_lets_up` reports one.
+                Outcome::Misses { why, .. } => Outcome::Misses {
+                    r_us: None,
+                    why: format!("`{}`: no bound within the horizon: {why}", v.callback),
                 },
                 o => o.clone(),
             },
@@ -672,7 +681,7 @@ mod tests {
             d_us: Some(period_us),
             miss: None,
             service: Service::Direct,
-            unanalysable: None,
+            unbounded: None,
             np_with: Vec::new(),
             extra_pass: false,
             tick_released: false,
@@ -944,7 +953,7 @@ mod tests {
         let tx = [lock("tx", true, &[(callbacks(), 0), (exec_holder(), 0)])];
         let v = backend_verdicts(&c, &[exec()], &recs, Some(&tx));
         assert!(
-            matches!(v[0].outcome, Outcome::Unanalysable { .. }),
+            matches!(v[0].outcome, Outcome::Refused { .. }),
             "{:#?}",
             v[0]
         );
@@ -968,12 +977,14 @@ mod tests {
             Some(4),
         ));
         let v = backend_verdicts(&c, &[t], &recs, Some(&[]));
-        let Outcome::Unanalysable { reason } = &v[0].outcome else {
+        let Outcome::Unbounded { missing } = &v[0].outcome else {
             panic!("{:#?}", v[0]);
         };
         assert!(
-            reason.contains("`discovery` work states no release"),
-            "{reason}"
+            missing
+                .iter()
+                .any(|g| g.reason.contains("`discovery` work states no release")),
+            "{missing:?}"
         );
         assert!(v[0].gaps.iter().any(|g| g.dim == "rmw-backend"));
 
@@ -981,10 +992,13 @@ mod tests {
         let mut t = exec();
         t.work[0].c_us = None;
         let v = backend_verdicts(&c, &[t], &recs, Some(&[]));
-        let Outcome::Unanalysable { reason } = &v[0].outcome else {
+        let Outcome::Unbounded { missing } = &v[0].outcome else {
             panic!("{:#?}", v[0]);
         };
-        assert!(reason.contains("C is not stated"), "{reason}");
+        assert!(
+            missing.iter().any(|g| g.dim == "execution-time"),
+            "{missing:?}"
+        );
     }
 
     #[test]

@@ -62,7 +62,10 @@
 //! and repays it as debt.
 //!
 //! No bound is computed from an absent number: a missing C, release or
-//! deadline makes the verdict unanalysable. An unstated backend or kernel
+//! deadline makes the verdict [`Outcome::Unbounded`], naming every fact that
+//! would give one. A construct the analysis has no rule for (an EDF level, a
+//! wait with no bound, a stated value that is not valid) makes it
+//! [`Outcome::Refused`]: stating more does not help. An unstated backend or kernel
 //! overhead term is left out of the bound and reported on the verdict as a gap,
 //! so a `Meets` with gaps is not shown: whoever reads the verdict for a
 //! safety image treats it as unanalysed.
@@ -270,7 +273,7 @@ pub struct Task {
     /// The queue it reads from, held to S3.R7.
     pub queue: Queue,
     pub evidence: Evidence,
-    /// Its release; `None` when unanalysable (the reason is `unanalysable`).
+    /// Its release; `None` when no release is stated (the gap is `unbounded`).
     pub arrival: Option<Arrival>,
     /// D, relative to the release.
     pub d_us: Option<u64>,
@@ -278,8 +281,9 @@ pub struct Task {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub miss: Option<MissTolerance>,
     pub service: Service,
-    /// Why its release is unanalysable, when it is.
-    pub unanalysable: Option<String>,
+    /// The missing fact that leaves its release, and so its own response,
+    /// unbounded, when one does. Its load on the others is still charged.
+    pub unbounded: Option<Gap>,
     /// Less urgent callbacks of OTHER levels it cannot preempt (S2's NP
     /// relation, from exclusive groups). Members of its own level are always
     /// non-preemptive with it.
@@ -846,8 +850,38 @@ pub enum Outcome {
         misses_in_k: Option<(u32, u32)>,
         consecutive: Option<u32>,
     },
-    /// No bound from an absent number (S7.R5).
-    Unanalysable { reason: String },
+    /// No bound until the facts in `missing` are stated (S7.R5): stating
+    /// them, and changing nothing already stated, lets the analysis give one.
+    Unbounded { missing: Vec<Gap> },
+    /// No bound, because the analysis has no rule for what is stated: stating
+    /// more does not give one. `construct` is what it refuses, `rule` the rule
+    /// or assumption that does not cover it.
+    Refused {
+        construct: String,
+        rule: &'static str,
+    },
+}
+
+impl Outcome {
+    /// Why it gives no bound, rendered from its fields, for a reader that
+    /// shows a sentence; `None` when it gives one.
+    #[must_use]
+    pub fn no_bound(&self) -> Option<String> {
+        match self {
+            Outcome::Unbounded { missing } => Some(format!(
+                "it has no bound until these are stated: {}",
+                missing
+                    .iter()
+                    .map(|g| g.reason.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )),
+            Outcome::Refused { construct, rule } => {
+                Some(format!("the analysis has no rule for {construct}: {rule}"))
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -919,10 +953,50 @@ impl Load {
     }
 }
 
+/// What the analysis has no rule for, and the rule that does not cover it.
+#[derive(Clone, Debug)]
+struct Refusal {
+    construct: String,
+    rule: &'static str,
+}
+
+/// Why a term has no bound: a fact to state, or a construct refused.
+#[derive(Clone, Debug)]
+enum Stop {
+    Missing(Gap),
+    Refused(Refusal),
+}
+
+/// The validity rule a period or a minimum inter-arrival time breaks.
+const PERIOD_RULE: &str = "a period or a minimum inter-arrival time is greater than 0";
+/// The same rule, where an earlier stage refuses the value first: the timing
+/// level derives no zero period for a callback, and a backend task's row is
+/// refused when it states one. Reaching it here is a backstop.
+const PERIOD_BACKSTOP_RULE: &str = "a period is greater than 0, which the stage that read it \
+                                    should have refused before the analysis";
+/// The validity rule a server budget breaks.
+const BUDGET_RULE: &str = "a server's budget Q per period P has 0 < Q <= P";
+
+/// A stated value that breaks its validity rule: no further statement fixes
+/// it, so it is refused, never a missing fact (GitHub #6711).
+fn invalid(field: String, rule: &'static str) -> Refusal {
+    Refusal {
+        construct: format!("an invalid fact: {field}"),
+        rule,
+    }
+}
+
 /// A server budget `q` per `p` that is one: `0 < q <= p`.
 fn bad_budget(q: u64, p: u64) -> Option<String> {
-    (q == 0 || p == 0 || q > p)
-        .then(|| format!("the server's budget {q} µs per {p} µs is not a budget"))
+    (q == 0 || p == 0 || q > p).then(|| format!("the server's budget {q} µs per {p} µs"))
+}
+
+/// The missing C of `t`.
+fn unstated_c(t: &Task) -> Gap {
+    gap(
+        "execution-time",
+        &format!("`{}` states no execution time (C)", t.name),
+    )
 }
 
 /// What a task costs the others, with the kernel's overheads each of its
@@ -933,26 +1007,38 @@ fn bad_budget(q: u64, p: u64) -> Option<String> {
 /// confirms as safe: Chen, Nelissen et al., Real-Time Systems 55(1), 2019,
 /// doi:10.1007/s11241-018-9316-9). A tighter analysis is adopted only where
 /// that review confirms it.
-/// `Ok(None)` when no C is stated; `Err` when it can wait without a bound.
-fn effective_c(t: &Task) -> Result<Option<u64>, String> {
+/// `Ok(None)` when no C is stated; `Err` when it is stated to wait without a
+/// bound.
+fn effective_c(t: &Task) -> Result<Option<u64>, Refusal> {
     match t.suspension {
-        Some(Suspension::Unbounded) => Err(format!(
-            "`{}` waits mid-run with no bound on the wait",
-            t.name
-        )),
+        Some(Suspension::Unbounded) => Err(Refusal {
+            construct: format!("`{}` waits mid-run with no bound on the wait", t.name),
+            rule: "a wait mid-run is charged as execution time, so it needs a bound",
+        }),
         Some(Suspension::Bounded { s_us }) => Ok(t.c_us.map(|c| c + s_us)),
         Some(Suspension::None) | None => Ok(t.c_us),
     }
 }
 
-fn load_of(t: &Task, os: u64) -> Result<Load, String> {
-    let no = |what: &str| format!("`{}` interferes and {what}", t.name);
-    let c = effective_c(t)?.ok_or_else(|| no("states no C"))?;
+fn load_of(t: &Task, os: u64) -> Result<Load, Stop> {
+    let c = effective_c(t)
+        .map_err(Stop::Refused)?
+        .ok_or_else(|| Stop::Missing(unstated_c(t)))?;
     match t.service {
         Service::Direct => {
-            let arrival = t.arrival.ok_or_else(|| no("states no release"))?;
+            let arrival = t.arrival.ok_or_else(|| {
+                Stop::Missing(t.unbounded.clone().unwrap_or_else(|| {
+                    gap(
+                        "release",
+                        &format!("`{}` interferes and states no release", t.name),
+                    )
+                }))
+            })?;
             if arrival.period_us == 0 {
-                return Err(no("states a zero period"));
+                return Err(Stop::Refused(invalid(
+                    format!("the period of `{}`", t.name),
+                    PERIOD_BACKSTOP_RULE,
+                )));
             }
             Ok(Load {
                 c: c + os,
@@ -961,8 +1047,11 @@ fn load_of(t: &Task, os: u64) -> Result<Load, String> {
             })
         }
         Service::KernelServer { q, p } | Service::ExecutorServer { q, p } => {
-            if let Some(why) = bad_budget(q, p) {
-                return Err(no(&format!("has a bad server: {why}")));
+            if let Some(what) = bad_budget(q, p) {
+                return Err(Stop::Refused(invalid(
+                    format!("{what} of `{}`", t.name),
+                    BUDGET_RULE,
+                )));
             }
             Ok(Load {
                 c: q + os,
@@ -987,7 +1076,7 @@ fn load_of(t: &Task, os: u64) -> Result<Load, String> {
 ///
 /// - One `Task` per callback of every member of every level; a one-shot
 ///   callback is out of the steady-state analysis (S1.R9), and an
-///   unanalysable one is kept with its reason, so the analysis reports it.
+///   unanalysable one is kept with its gap, so the analysis reports it.
 /// - Every callback of a node shares the node's rank (first in, first out).
 /// - A served callback is `KernelServer` where S6 realized its level's budget
 ///   natively (`budget_native(level index)`), `ExecutorServer` otherwise.
@@ -1011,15 +1100,18 @@ pub(crate) fn core_from_levels(
     for level in &plan.levels {
         for m in &level.members {
             for r in m1.iter().filter(|r| r.node == m.node) {
-                let mut unanalysable = None;
+                let mut unbounded = None;
                 let (arrival, service) = match r.release {
                     ReleaseKind::OneShot => continue,
                     ReleaseKind::Unanalysable => {
-                        unanalysable = Some(
-                            r.reason
-                                .clone()
-                                .unwrap_or_else(|| "its release is unanalysable".into()),
-                        );
+                        unbounded = Some(gap(
+                            "release",
+                            &format!(
+                                "`{}` has no bounded release: {}",
+                                r.callback,
+                                r.reason.as_deref().unwrap_or("nothing states one")
+                            ),
+                        ));
                         (None, Service::Direct)
                     }
                     ReleaseKind::Periodic | ReleaseKind::Sporadic => (
@@ -1036,7 +1128,10 @@ pub(crate) fn core_from_levels(
                         (Some(q), Some(p)) => (None, Service::ExecutorServer { q, p }),
                         (q, _) => {
                             let key = if q.is_none() { "Q" } else { "P" };
-                            unanalysable = Some(format!("a served callback states no {key}"));
+                            unbounded = Some(gap(
+                                "server-budget",
+                                &format!("`{}` is served and states no {key}", r.callback),
+                            ));
                             (None, Service::Direct)
                         }
                     },
@@ -1061,7 +1156,7 @@ pub(crate) fn core_from_levels(
                     d_us: r.deadline_us,
                     miss: r.miss,
                     service,
-                    unanalysable,
+                    unbounded,
                     np_with: Vec::new(),
                     extra_pass: slot_rmw == Some(true),
                     // A timer path is released by the kernel's timer.
@@ -1225,7 +1320,7 @@ pub fn level_callbacks(
 /// first in its pass, so it takes the level's most urgent rank, and it waits
 /// for a callback of its level already running, which the level's own
 /// blocking charges. Its cost is the profile's `monitor_check`; unstated, the
-/// verdict is unanalysable. `None` when no level plan places `node`.
+/// verdict is unbounded. `None` when no level plan places `node`.
 #[allow(clippy::too_many_arguments)]
 pub fn check_response(
     plans: &[crate::levels::LevelPlan],
@@ -1280,9 +1375,12 @@ pub fn check_response(
         d_us: Some(window_us.max(1)),
         miss: None,
         service: Service::Direct,
-        unanalysable: check
-            .is_none()
-            .then(|| "the timing profile states no `monitor_check_us`".to_string()),
+        unbounded: check.is_none().then(|| {
+            gap(
+                "monitor-check-cost",
+                "the timing profile states no `monitor_check_us`",
+            )
+        }),
         np_with: Vec::new(),
         extra_pass: false,
         tick_released: true,
@@ -1627,62 +1725,71 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         .get(me.level)
         .copied()
         .unwrap_or(LevelOrder::FixedPriority);
-    // A callback already unanalysable (its release has no bound, say) has
-    // no R, but every gap the rest of the analysis can state about it is
-    // still its own: its locks, its suspension, its interferers. So the
-    // checks below still run and add their gaps, and the verdict keeps the
-    // reason it came with (GitHub #6705).
-    let derived = me.unanalysable.clone();
-    let unanalysable = |reason: String, rule: &'static str, gaps: Vec<Gap>| {
-        let (reason, rule) = match &derived {
-            Some(r) => (r.clone(), "S7.R5"),
-            None => (reason, rule),
-        };
-        Verdict {
-            callback: me.name.clone(),
+    // A callback whose release is already unbounded has no R, but every fact
+    // the rest of the analysis can name about it is still its own: its locks,
+    // its suspension, its interferers. So the checks below still run: every
+    // missing fact is collected, so the verdict names all of them, and a
+    // refusal wins over them, because stating them would not give a bound
+    // (GitHub #6705, #6711).
+    let mut missing: Vec<Gap> = me.unbounded.iter().cloned().collect();
+    let verdict = |outcome: Outcome, rule: &'static str, gaps: Vec<Gap>| Verdict {
+        callback: me.name.clone(),
+        rule,
+        outcome,
+        evidence: me.evidence,
+        gaps,
+        findings: Vec::new(),
+        runs: Vec::new(),
+    };
+    let refused = |r: Refusal, rule: &'static str, gaps: Vec<Gap>| {
+        verdict(
+            Outcome::Refused {
+                construct: r.construct,
+                rule: r.rule,
+            },
             rule,
-            outcome: Outcome::Unanalysable { reason },
-            evidence: me.evidence,
             gaps,
-            findings: Vec::new(),
-            runs: Vec::new(),
-        }
+        )
     };
     if order == LevelOrder::Edf {
-        return Verdict {
-            callback: me.name.clone(),
-            rule: "S7.R3",
-            outcome: Outcome::Unanalysable {
-                reason: "EDF level analysis not implemented".into(),
-            },
-            evidence: me.evidence,
-            gaps,
-            findings: Vec::new(),
-            runs: Vec::new(),
+        let r = Refusal {
+            construct: "a level ordered by earliest deadline".into(),
+            rule: "the level analysis covers fixed-priority levels only",
         };
+        return refused(r, "S7.R3", gaps);
     }
     let own_c = match effective_c(me) {
         Ok(c) => c,
-        Err(reason) => {
-            gaps.push(Gap {
-                dim: "self-suspension",
-                reason: reason.clone(),
-            });
-            return unanalysable(reason, "S7.R5", gaps);
+        Err(r) => {
+            gaps.push(gap("self-suspension", &r.construct));
+            return refused(r, "S7.R5", gaps);
         }
     };
-    // With no R to compute, C and D are not needed: the gaps are.
-    let (c, d) = match (own_c, me.d_us) {
-        (Some(c), Some(d)) => (c, d),
-        _ if derived.is_some() => (0, 0),
-        _ => {
-            let missing = if me.c_us.is_none() { "C" } else { "D" };
-            return unanalysable(format!("{missing} is not stated"), "S7.R5", gaps);
-        }
-    };
-    if me.arrival.is_none() && me.service == Service::Direct && derived.is_none() {
-        return unanalysable("its release is not stated".into(), "S7.R5", gaps);
+    // Its own stated values first: an invalid one is refused whatever else
+    // is missing, since stating the rest would not give a bound.
+    if me.arrival.is_some_and(|a| a.period_us == 0) {
+        let r = invalid(format!("the period of `{}`", me.name), PERIOD_BACKSTOP_RULE);
+        return refused(r, "S7.R5", gaps);
     }
+    if let Service::KernelServer { q, p } | Service::ExecutorServer { q, p } = me.service
+        && let Some(what) = bad_budget(q, p)
+    {
+        let r = invalid(format!("{what} of `{}`", me.name), BUDGET_RULE);
+        return refused(r, "S7.R5", gaps);
+    }
+    if own_c.is_none() {
+        missing.push(unstated_c(me));
+    }
+    if me.d_us.is_none() {
+        missing.push(gap(
+            "relative-deadline",
+            &format!("`{}` states no deadline (D)", me.name),
+        ));
+    }
+    if me.arrival.is_none() && me.service == Service::Direct && me.unbounded.is_none() {
+        missing.push(gap("release", &format!("`{}` states no release", me.name)));
+    }
+    let (c, d) = (own_c.unwrap_or(0), me.d_us.unwrap_or(0));
 
     // Every other callback's load, by its relation to `me`.
     let mut evidence = me.evidence;
@@ -1702,12 +1809,9 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         // no bound leaves no bound here either.
         let oc = match effective_c(o) {
             Ok(c) => c.unwrap_or(0),
-            Err(reason) => {
-                gaps.push(Gap {
-                    dim: "self-suspension",
-                    reason: reason.clone(),
-                });
-                return unanalysable(reason, "S7.R5", gaps);
+            Err(r) => {
+                gaps.push(gap("self-suspension", &r.construct));
+                return refused(r, "S7.R5", gaps);
             }
         };
         let charge = if more_urgent_level {
@@ -1717,7 +1821,11 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         };
         let load = match load_of(o, charge) {
             Ok(l) => l,
-            Err(reason) => return unanalysable(reason, "S7.R5", gaps),
+            Err(Stop::Missing(g)) => {
+                missing.push(g);
+                continue;
+            }
+            Err(Stop::Refused(r)) => return refused(r, "S7.R5", gaps),
         };
         evidence = evidence.min(o.evidence);
         if blocks {
@@ -1732,8 +1840,14 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
     }
     for b in backend.iter().filter(|b| b.level <= me.level) {
         if b.arrival.period_us == 0 {
-            let reason = format!("backend task `{}` states a zero period", b.name);
-            return unanalysable(reason, "S7.R5", gaps);
+            return refused(
+                invalid(
+                    format!("the period of backend task `{}`", b.name),
+                    PERIOD_BACKSTOP_RULE,
+                ),
+                "S7.R5",
+                gaps,
+            );
         }
         evidence = evidence.min(b.evidence);
         let load = Load {
@@ -1752,17 +1866,24 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         let arrival = match i.arrival {
             Some(a) if a.period_us > 0 => a,
             Some(_) => {
-                let reason = format!("interrupt `{}` states a zero inter-arrival", i.name);
-                gaps.push(gap("interrupts", &reason));
-                return unanalysable(reason, "S7.R5", gaps);
+                let r = invalid(
+                    format!("the minimum inter-arrival time of interrupt `{}`", i.name),
+                    PERIOD_RULE,
+                );
+                gaps.push(gap("interrupts", &r.construct));
+                return refused(r, "S7.R5", gaps);
             }
             None => {
-                let reason = format!(
-                    "interrupt `{}` states no rate, so its interference has no bound",
-                    i.name
+                let g = gap(
+                    "interrupts",
+                    &format!(
+                        "interrupt `{}` states no rate, so its interference has no bound",
+                        i.name
+                    ),
                 );
-                gaps.push(gap("interrupts", &reason));
-                return unanalysable(reason, "S7.R5", gaps);
+                gaps.push(g.clone());
+                missing.push(g);
+                continue;
             }
         };
         evidence = evidence.min(i.evidence);
@@ -1786,26 +1907,23 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
     }
 
     // Blocking through the RMW library's locks.
-    let lock_blocking = match rmw_lock_blocking(core, me) {
+    match rmw_lock_blocking(core, me) {
         Ok((b, lock_evidence)) => {
             if let Some(e) = lock_evidence {
                 evidence = evidence.min(e);
             }
-            b
+            blocking += b;
         }
-        Err((dim, reason)) => {
-            // The dim travels with the refusal, so a reader keys on it and
-            // never on the reason's text.
-            gaps.push(Gap {
-                dim,
-                reason: reason.clone(),
-            });
-            return unanalysable(reason, "S7.R1", gaps);
+        // The dim travels with the gap, so a reader keys on it and never on
+        // the reason's text.
+        Err((dim, Stop::Missing(g))) => {
+            gaps.push(Gap { dim, ..g.clone() });
+            missing.push(g);
         }
-    };
-    blocking += lock_blocking;
-    if derived.is_some() {
-        return unanalysable(String::new(), "S7.R5", gaps);
+        Err((dim, Stop::Refused(r))) => {
+            gaps.push(gap(dim, &r.construct));
+            return refused(r, "S7.R1", gaps);
+        }
     }
 
     // One more pass of its level: every other member once, as work that
@@ -1815,10 +1933,11 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
     let mut pass = 0u64;
     if me.extra_pass {
         if matches!(me.service, Service::KernelServer { .. }) {
-            let reason = "a callback behind the kernel's server that waits one more pass \
-                          has no rule yet"
-                .to_string();
-            return unanalysable(reason, "S7.R5", gaps);
+            let r = Refusal {
+                construct: "a callback behind the kernel's server that waits one more pass".into(),
+                rule: "the kernel server's bound assumes a job starts within its supply",
+            };
+            return refused(r, "S7.R5", gaps);
         }
         for o in core
             .tasks
@@ -1828,12 +1947,16 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             // Every member of the level was checked in the loop above
             // (each is ahead of or blocks `me`), so a suspension without a
             // bound has already refused.
-            let Ok(Some(oc)) = effective_c(o) else {
-                let reason = format!("`{}` is in its pass and states no C", o.name);
-                return unanalysable(reason, "S7.R5", gaps);
-            };
-            pass += oc + os;
+            match effective_c(o) {
+                Ok(Some(oc)) => pass += oc + os,
+                _ => missing.push(unstated_c(o)),
+            }
         }
+    }
+    if !missing.is_empty() {
+        missing.sort();
+        missing.dedup();
+        return verdict(Outcome::Unbounded { missing }, "S7.R5", gaps);
     }
     // Its own release jitter, on every path: R is measured from the nominal
     // release, as S7.R1 measures it.
@@ -1907,6 +2030,10 @@ fn holder_level(core: &Core, holder: &str) -> Option<usize> {
         })
 }
 
+/// Why a lock held across a socket write is refused.
+const IO_LOCK_RULE: &str = "a critical section's length is bounded only when it does not rest on \
+                            the network";
+
 /// S7.R1's blocking through the RMW library's locks, for `me`.
 ///
 /// A lock can block `me` only when a holder at `me`'s level or more urgent
@@ -1928,7 +2055,7 @@ fn holder_level(core: &Core, holder: &str) -> Option<usize> {
 fn rmw_lock_blocking(
     core: &Core,
     me: &Task,
-) -> Result<(u64, Option<Evidence>), (&'static str, String)> {
+) -> Result<(u64, Option<Evidence>), (&'static str, Stop)> {
     let Some(locks) = &core.rmw_locks else {
         return Ok((0, None));
     };
@@ -1938,11 +2065,14 @@ fn rmw_lock_blocking(
     {
         return Err((
             "rmw-lock-io",
-            format!(
-                "`{}` holds RMW lock `{}` across a socket write, so its own execution time \
-                 rests on the network",
-                me.name, lock.name
-            ),
+            Stop::Refused(Refusal {
+                construct: format!(
+                    "`{}` holding RMW lock `{}` across a socket write, so its own execution \
+                     time rests on the network",
+                    me.name, lock.name
+                ),
+                rule: IO_LOCK_RULE,
+            }),
         ));
     }
     let mut ceiling_max = 0u64;
@@ -1958,10 +2088,10 @@ fn rmw_lock_blocking(
             let Some(level) = holder_level(core, &u.holder) else {
                 return Err((
                     "rmw-locks",
-                    format!(
-                        "RMW lock `{}` names a holder `{}` that is not on this core",
-                        lock.name, u.holder
-                    ),
+                    Stop::Refused(invalid(
+                        format!("RMW lock `{}`'s holder `{}`", lock.name, u.holder),
+                        "a lock's holder is a callback or backend task on its core",
+                    )),
                 ));
             };
             if level <= me.level {
@@ -1977,11 +2107,14 @@ fn rmw_lock_blocking(
         if lock.io {
             return Err((
                 "rmw-lock-io",
-                format!(
-                    "RMW lock `{}` is held across a socket write at a less urgent level, so \
-                     the blocking it causes rests on the network",
-                    lock.name
-                ),
+                Stop::Refused(Refusal {
+                    construct: format!(
+                        "RMW lock `{}` held across a socket write at a less urgent level, so \
+                         the blocking it causes rests on the network",
+                        lock.name
+                    ),
+                    rule: IO_LOCK_RULE,
+                }),
             ));
         }
         if lower_cs == 0 {
@@ -1989,13 +2122,19 @@ fn rmw_lock_blocking(
         }
         match lock.protocol {
             None => {
+                // Merely unstated: `protocol` has no "none" value, so stating
+                // it gives a bound (GitHub #6711).
                 return Err((
                     "rmw-locks",
-                    format!(
-                        "RMW lock `{}` is taken at its level and at a less urgent one, and \
-                         states no protocol, so the priority inversion it allows has no bound",
-                        lock.name
-                    ),
+                    Stop::Missing(gap(
+                        "rmw-locks",
+                        &format!(
+                            "RMW lock `{}` is taken at its level and at a less urgent one, and \
+                             states no protocol, so the priority inversion it allows has no \
+                             bound",
+                            lock.name
+                        ),
+                    )),
                 ));
             }
             Some(LockProtocol::Ceiling) => ceiling_max = ceiling_max.max(lower_cs),
@@ -2055,8 +2194,9 @@ fn busy_period_jobs(
     preempt: &[Load],
 ) -> Result<Vec<u64>, Outcome> {
     if me.period_us == 0 {
-        return Err(Outcome::Unanalysable {
-            reason: "its period is zero".into(),
+        return Err(Outcome::Refused {
+            construct: "an invalid fact: its period".into(),
+            rule: PERIOD_BACKSTOP_RULE,
         });
     }
     let util = c as f64 / me.period_us as f64
@@ -2153,8 +2293,11 @@ fn server_schedulable(
     before: &[Load],
     preempt: &[Load],
 ) -> Result<(), Outcome> {
-    if let Some(reason) = bad_budget(q, p) {
-        return Err(Outcome::Unanalysable { reason });
+    if let Some(what) = bad_budget(q, p) {
+        return Err(Outcome::Refused {
+            construct: format!("an invalid fact: {what}"),
+            rule: BUDGET_RULE,
+        });
     }
     let server = Arrival {
         period_us: p,
@@ -2215,19 +2358,22 @@ fn executor_server(
     // unstated release can queue jobs behind each other, so its own bound is
     // refused; its load on others is still charged by the callers.
     let Some(t) = period else {
-        return Outcome::Unanalysable {
-            reason: format!(
-                "its release is not stated, so its jobs can queue behind each other; the \
-                 bound R = {r} µs assumes one previous job and does not apply"
-            ),
+        return Outcome::Unbounded {
+            missing: vec![gap(
+                "served-release",
+                &format!(
+                    "its release period is not stated, so its jobs can queue behind each \
+                     other; the bound R = {r} µs assumes one previous job"
+                ),
+            )],
         };
     };
     if r > t {
-        return Outcome::Unanalysable {
-            reason: format!(
-                "its bound R = {r} µs exceeds its period T = {t} µs, so a job can arrive \
-                 before the previous one's debt is repaid; the one-job bound does not apply"
+        return Outcome::Refused {
+            construct: format!(
+                "a server whose response exceeds its period (R = {r} µs, T = {t} µs)"
             ),
+            rule: "the debt term covers one previous job, so it needs R <= T",
         };
     }
     settle(r, d)
@@ -2298,7 +2444,7 @@ mod tests {
             d_us: Some(d),
             miss: None,
             service: Service::Direct,
-            unanalysable: None,
+            unbounded: None,
             np_with: vec![],
             extra_pass: false,
             tick_released: false,
@@ -2422,9 +2568,18 @@ mod tests {
         k.c_us = None;
         k.queue = Queue::KeepLast { depth: 4 };
         let v = analyse(&core(vec![k]));
-        assert!(matches!(v[0].outcome, Outcome::Unanalysable { .. }));
+        assert!(
+            names_missing(&v[0].outcome, "execution-time"),
+            "{:?}",
+            v[0].outcome
+        );
         assert!(v[0].gaps.iter().any(|g| g.dim == "queue-depth"));
         assert!(v[0].findings.is_empty());
+    }
+
+    /// Whether `o` is unbounded and names a missing fact of `dim`.
+    fn names_missing(o: &Outcome, dim: &str) -> bool {
+        matches!(o, Outcome::Unbounded { missing } if missing.iter().any(|g| g.dim == dim))
     }
 
     fn irq(name: &str, c: u64, period: Option<u64>) -> IrqSource {
@@ -2501,7 +2656,8 @@ mod tests {
         c.interrupts = Some(vec![irq("eth-rx", 1, None)]);
         for x in analyse(&c) {
             assert!(
-                matches!(&x.outcome, Outcome::Unanalysable { reason } if reason.contains("states no rate")),
+                matches!(&x.outcome, Outcome::Unbounded { missing }
+                    if missing.iter().any(|g| g.dim == "interrupts" && g.reason.contains("states no rate"))),
                 "{}: {:?}",
                 x.callback,
                 x.outcome
@@ -2576,7 +2732,7 @@ mod tests {
         for name in ["mid", "lo"] {
             let x = v.iter().find(|x| x.callback == name).unwrap();
             assert!(
-                matches!(&x.outcome, Outcome::Unanalysable { reason } if reason.contains("no bound on the wait")),
+                matches!(&x.outcome, Outcome::Refused { construct, .. } if construct.contains("no bound on the wait")),
                 "{name}: {:?}",
                 x.outcome
             );
@@ -2709,7 +2865,8 @@ mod tests {
         let v = analyse(&c);
         let hi = v.iter().find(|x| x.callback == "hi").unwrap();
         assert!(
-            matches!(&hi.outcome, Outcome::Unanalysable { reason } if reason.contains("no protocol")),
+            matches!(&hi.outcome, Outcome::Unbounded { missing }
+                if missing.iter().any(|g| g.dim == "rmw-locks" && g.reason.contains("no protocol"))),
             "{:?}",
             hi.outcome
         );
@@ -2724,17 +2881,19 @@ mod tests {
         )]);
         assert!(matches!(
             r_of(&analyse(&c), "hi"),
-            Outcome::Unanalysable { .. }
+            Outcome::Refused { construct, .. } if construct.contains("an invalid fact")
         ));
     }
 
-    // GitHub #6705: a callback already unanalysable (its arrivals have no
-    // bound) keeps the reason it came with, and still gets every gap of its
-    // own: here, the io lock it holds.
+    // GitHub #6705: a callback whose release is already unbounded (its
+    // arrivals have no bound) still gets every gap of its own: here, the io
+    // lock it holds. #6711: that lock is a refusal, and a refusal wins over the
+    // missing release, because stating the release would not give a bound.
     #[test]
-    fn an_unanalysable_callback_keeps_its_reason_and_its_own_gaps() {
+    fn an_unbounded_release_keeps_its_gaps_and_a_refusal_wins_over_it() {
         let mut sub = task("sub", 0, 0, 1, 10, 10);
-        sub.unanalysable = Some("its arrivals have no bound: upstream".into());
+        let upstream = gap("release", "its arrivals have no bound: upstream");
+        sub.unbounded = Some(upstream.clone());
         sub.arrival = None;
         let mut c = core(vec![sub, task("lo", 1, 0, 1, 40, 40)]);
         let mut l = lock("tx", Some(LockProtocol::Inheritance), &[("sub", 1)]);
@@ -2743,12 +2902,12 @@ mod tests {
         let v = analyse(&c);
         let sub = v.iter().find(|x| x.callback == "sub").unwrap();
         assert!(
-            matches!(&sub.outcome, Outcome::Unanalysable { reason }
-                if reason == "its arrivals have no bound: upstream"),
+            matches!(&sub.outcome, Outcome::Refused { construct, .. }
+                if construct.contains("across a socket write")),
             "{:?}",
             sub.outcome
         );
-        assert_eq!(sub.rule, "S7.R5");
+        assert_eq!(sub.rule, "S7.R1");
         assert!(
             sub.gaps.iter().any(|g| g.dim == "rmw-lock-io"),
             "{:?}",
@@ -2759,7 +2918,13 @@ mod tests {
         let v = analyse(&c);
         let sub = v.iter().find(|x| x.callback == "sub").unwrap();
         assert!(sub.gaps.iter().all(|g| g.dim != "rmw-lock-io"));
-        assert!(matches!(sub.outcome, Outcome::Unanalysable { .. }));
+        assert_eq!(
+            sub.outcome,
+            Outcome::Unbounded {
+                missing: vec![upstream]
+            }
+        );
+        assert_eq!(sub.rule, "S7.R5");
     }
 
     // GitHub #6456: a lock held across a socket write bounds nothing. It
@@ -2775,7 +2940,7 @@ mod tests {
         };
         let io_refused = |v: &[Verdict], name: &str| {
             let x = v.iter().find(|x| x.callback == name).unwrap();
-            matches!(x.outcome, Outcome::Unanalysable { .. })
+            matches!(x.outcome, Outcome::Refused { .. })
                 && x.gaps.iter().any(|g| g.dim == "rmw-lock-io")
         };
         // One level: nothing is blocked across levels, and the holder is
@@ -2906,7 +3071,7 @@ mod tests {
         let v = analyse(&c);
         let a = v.iter().find(|x| x.callback == "a").unwrap();
         assert!(
-            matches!(&a.outcome, Outcome::Unanalysable { reason } if reason.contains("`rx`")),
+            matches!(&a.outcome, Outcome::Refused { construct, .. } if construct.contains("`rx`")),
             "{:?}",
             a.outcome
         );
@@ -3278,9 +3443,10 @@ mod tests {
         let v = analyse(&core(vec![s, task("low", 1, 0, 1_000, 100_000, 200_000)]));
         assert_eq!(r_of(&v, "low"), Outcome::Meets { r_us: 103_000 });
         // Its own bound needs a stated release (#6421 review): with none, its
-        // jobs can queue, so it is refused while its load above still counts.
+        // jobs can queue, so its release period is a missing fact, while its
+        // load above still counts.
         assert!(
-            matches!(r_of(&v, "served"), Outcome::Unanalysable { .. }),
+            names_missing(&r_of(&v, "served"), "served-release"),
             "{:?}",
             r_of(&v, "served")
         );
@@ -3309,13 +3475,46 @@ mod tests {
     }
 
     #[test]
-    fn an_absent_number_is_unanalysable_never_zero() {
+    fn an_absent_number_is_a_missing_fact_never_zero() {
         let mut a = task("A", 0, 0, 1, 4, 4);
         a.c_us = None;
         let v = analyse(&core(vec![a, task("B", 1, 0, 2, 6, 6)]));
-        assert!(matches!(r_of(&v, "A"), Outcome::Unanalysable { .. }));
-        assert!(
-            matches!(r_of(&v, "B"), Outcome::Unanalysable { reason } if reason.contains("`A`"))
+        let c_of_a = gap("execution-time", "`A` states no execution time (C)");
+        assert_eq!(
+            r_of(&v, "A"),
+            Outcome::Unbounded {
+                missing: vec![c_of_a.clone()]
+            }
+        );
+        // B names the interferer's C, the fact that would bound it.
+        assert_eq!(
+            r_of(&v, "B"),
+            Outcome::Unbounded {
+                missing: vec![c_of_a]
+            }
+        );
+    }
+
+    // GitHub #6711: every missing fact is named at once, so stating them all
+    // gives a bound, rather than revealing the next one.
+    #[test]
+    fn every_missing_fact_is_named_at_once() {
+        let mut a = task("A", 0, 0, 1, 4, 4);
+        a.c_us = None;
+        a.d_us = None;
+        let mut c = core(vec![a, task("B", 1, 0, 2, 6, 6)]);
+        c.interrupts = Some(vec![irq("eth-rx", 1, None)]);
+        let dims = |o: Outcome| match o {
+            Outcome::Unbounded { missing } => missing.iter().map(|g| g.dim).collect::<Vec<_>>(),
+            o => panic!("{o:?}"),
+        };
+        assert_eq!(
+            dims(r_of(&analyse(&c), "A")),
+            ["execution-time", "interrupts", "relative-deadline"]
+        );
+        assert_eq!(
+            dims(r_of(&analyse(&c), "B")),
+            ["execution-time", "interrupts"]
         );
     }
 
@@ -3453,12 +3652,12 @@ mod tests {
     }
 
     #[test]
-    fn an_edf_level_is_unanalysable_until_its_test_exists() {
+    fn an_edf_level_is_refused_until_its_test_exists() {
         let mut c = core(vec![task("A", 0, 0, 1, 4, 4)]);
         c.level_order = vec![LevelOrder::Edf];
         assert!(matches!(
             analyse(&c)[0].outcome,
-            Outcome::Unanalysable { ref reason } if reason.contains("EDF")
+            Outcome::Refused { ref construct, .. } if construct.contains("earliest deadline")
         ));
     }
 
@@ -3573,8 +3772,8 @@ mod tests {
         k.service = Service::ExecutorServer { q: 2, p: 10 };
         let v = analyse(&core(vec![k]));
         match r_of(&v, "k") {
-            Outcome::Unanalysable { reason } => {
-                assert!(reason.contains("exceeds its period"), "{reason}")
+            Outcome::Refused { construct, .. } => {
+                assert!(construct.contains("exceeds its period"), "{construct}")
             }
             o => panic!("a κ with R > T was admitted: {o:?}"),
         }
@@ -3620,22 +3819,20 @@ mod tests {
     // INTERFERING callback is refused, naming it, rather than dividing by
     // zero.
     #[test]
-    fn a_zero_period_on_an_interferer_is_unanalysable() {
+    fn a_zero_period_on_an_interferer_is_refused_as_an_invalid_fact() {
         let mut z = task("zero", 0, 0, 1, 4, 4);
         z.arrival = Some(Arrival {
             period_us: 0,
             jitter_us: 0,
         });
         let v = analyse(&core(vec![z, task("B", 1, 0, 2, 6, 6)]));
-        assert!(
-            matches!(r_of(&v, "B"), Outcome::Unanalysable { reason } if reason.contains("`zero`"))
-        );
+        assert!(matches!(r_of(&v, "B"), Outcome::Refused { construct, rule }
+                if construct.contains("`zero`") && rule == PERIOD_BACKSTOP_RULE));
         let mut s = task("srv", 0, 0, 1, 4, 4);
         s.service = Service::ExecutorServer { q: 1, p: 0 };
         let v = analyse(&core(vec![s, task("B", 1, 0, 2, 6, 6)]));
-        assert!(
-            matches!(r_of(&v, "B"), Outcome::Unanalysable { reason } if reason.contains("`srv`"))
-        );
+        assert!(matches!(r_of(&v, "B"), Outcome::Refused { construct, rule }
+                if construct.contains("`srv`") && rule == BUDGET_RULE));
     }
 
     #[test]
@@ -3847,7 +4044,10 @@ mod tests {
                     jitter_us: 50
                 })
             );
-            assert_eq!(task(&c, "/c/in").unanalysable.as_deref(), Some("no rate"));
+            assert_eq!(
+                task(&c, "/c/in").unbounded,
+                Some(gap("release", "`/c/in` has no bounded release: no rate"))
+            );
             assert_eq!((task(&c, "/b/srv").level, task(&c, "/c/in").rank), (1, 2));
         }
 
