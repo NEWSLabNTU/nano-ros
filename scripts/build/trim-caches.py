@@ -21,9 +21,32 @@ cannot trust its own fingerprints.
 
 "Recently used" is the newest access or modification time among the unit's
 `.fingerprint` entries. On a `relatime` mount access times move at most once a
-day, so this orders units by day, and a unit used in the last `--keep-hours`
-(default 12) is never evicted. A gate run in progress keeps its cache whatever
-the budget says.
+day, so this orders units by day.
+
+## The budget wins (GitHub #6735)
+
+An area over its budget is evicted, least recently used first, until it fits.
+Age never exempts a unit: a 12-hour keep window used to protect everything
+back-to-back gates touched, so on a busy gate host `sizes-probe` stayed at 50 G
+(and then 74 G) against a 40 G budget while `--apply` freed 0.7 G. The only
+exemption is a unit the CURRENT run is using (`in_use`): a cargo lock held on
+one of its profile dirs, or a live process with a file open or its cwd inside
+it. An area still over budget once everything else is gone exits non-zero,
+naming it, so a budget is never reported as met when it is not.
+
+Units are not all cargo target dirs (`unit` in the budgets file):
+`cargo` finds them by `CACHEDIR.TAG` as above, `depth` takes the directories
+`depth` levels below the area (a Zephyr line's `build-*` dirs), and `cli-target`
+is the CLI's own target dir: every profile dir, `release/`'s caches last, never
+the `nros` binary the gate runs.
+
+Every eviction is logged (path, size, last use, reason) to
+`<build root>/trim-caches/<timestamp>.tsv`; the last `LOG_KEEP` logs are kept,
+and the summary names the log.
+
+`--measure-run <cmd>` runs a command and prints how much each area grew, so the
+pre-gate free-space floor (`[floor]` in the budgets file, read with `--floor`)
+is measured rather than guessed.
 
 Not reachability (`gc-shared-cargo.py`): `template-copy-out` deletes its copies
 after each run, so the stores those copies reuse read as unreachable between
@@ -98,6 +121,119 @@ def units_in(area: Path, triples: set[str]) -> list[Path]:
             dirnames[:] = []
     # Outermost: drop a unit nested inside another.
     return sorted(u for u in found if not any(o != u and o in u.parents for o in found))
+
+
+def units_at_depth(area: Path, depth: int) -> list[Path]:
+    """The directories exactly `depth` levels below `area` (a Zephyr line's
+    `<line>/build-*`)."""
+    level = [area]
+    for _ in range(depth):
+        nxt = []
+        for d in level:
+            try:
+                nxt.extend(Path(e.path) for e in os.scandir(d)
+                           if e.is_dir(follow_symlinks=False))
+            except OSError:
+                pass
+        level = nxt
+    return sorted(level)
+
+
+# The CLI's release binary and its stamps: what the gate runs.
+CLI_KEEP = {"nros", "nros.d"}
+
+
+def cli_target_units(area: Path) -> list[Path]:
+    """`packages/cli/target`: every profile dir but `release/` as a unit, then
+    `release/`'s caches (`deps`, `build`, `.fingerprint`, `incremental`) each as
+    one, so least recently used reaches them last. Never `release/nros`: a
+    hardlinked binary survives its `deps/` twin."""
+    out = []
+    try:
+        for e in os.scandir(area):
+            if e.is_dir(follow_symlinks=False) and e.name != "release":
+                out.append(Path(e.path))
+    except OSError:
+        return []
+    rel = area / "release"
+    for sub in ("deps", "build", ".fingerprint", "incremental"):
+        if (rel / sub).is_dir():
+            out.append(rel / sub)
+    return sorted(out)
+
+
+def shallow_last_used(unit: Path) -> float:
+    """Newest atime/mtime of a unit's own files and of one level below: a
+    build dir's `.ninja_log`, `CMakeCache.txt` and `zephyr/` outputs move on
+    every build. Directories are not read for times (a scan refreshes them)."""
+    best = 0.0
+    for d in (unit, *[Path(e.path) for e in _scandir(unit) if e.is_dir(follow_symlinks=False)]):
+        for e in _scandir(d):
+            if e.is_file(follow_symlinks=False):
+                st = e.stat(follow_symlinks=False)
+                best = max(best, st.st_atime, st.st_mtime)
+    if best == 0.0:
+        st = unit.stat()
+        best = max(st.st_atime, st.st_mtime)
+    return best
+
+
+def _scandir(d: Path) -> list:
+    try:
+        return list(os.scandir(d))
+    except OSError:
+        return []
+
+
+def open_paths() -> list[str]:
+    """Every path a visible live process has open or as its cwd: what a run in
+    progress holds. Processes of other users are not visible, which is why a
+    cargo lock is asked too."""
+    out = []
+    for pid in _scandir(Path("/proc")):
+        if not pid.name.isdigit():
+            continue
+        base = Path(pid.path)
+        try:
+            out.append(os.readlink(base / "cwd"))
+        except OSError:
+            pass
+        for fd in _scandir(base / "fd"):
+            try:
+                t = os.readlink(fd.path)
+            except OSError:
+                continue
+            if t.startswith("/"):
+                out.append(t)
+    return out
+
+
+def cargo_locked(unit: Path) -> bool:
+    """A cargo build holds an exclusive lock on its profile dir's
+    `.cargo-lock` while it runs, whoever runs it."""
+    import fcntl
+
+    for lock in list(unit.glob(".cargo-lock")) + list(unit.glob("*/.cargo-lock")) + \
+            list(unit.glob("*/*/.cargo-lock")):
+        try:
+            with open(lock, "rb") as fh:
+                try:
+                    fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return True
+                fcntl.flock(fh, fcntl.LOCK_UN)
+        except OSError:
+            continue
+    return False
+
+
+def in_use(unit: Path, held: list[str]) -> bool:
+    """Whether the current run is using `unit`: the one exemption from the
+    budget."""
+    prefix = str(unit).rstrip("/") + "/"
+    if any(p == str(unit) or p.startswith(prefix) for p in held):
+        return True
+    return cargo_locked(unit)
 
 
 def last_used(unit: Path) -> float:
@@ -257,34 +393,97 @@ def freed_by(paths: list[Path]) -> int:
     return sum(size for nlink, seen, size in links.values() if seen >= nlink)
 
 
-def plan(units: list[tuple[Path, int, float]], budget: int, keep_after: float) -> list[Path]:
-    """Oldest first, until the area fits; never a unit used after `keep_after`."""
+def plan(units: list[tuple[Path, int, float]], budget: int,
+         busy: set[Path] | frozenset = frozenset()) -> list[Path]:
+    """Least recently used first, until the area fits. Only a unit in `busy`
+    (used by the current run) is skipped: age never exempts one."""
     total = sum(s for _, s, _ in units)
     out = []
-    for path, size, used in sorted(units, key=lambda u: u[2]):
+    for path, size, _used in sorted(units, key=lambda u: u[2]):
         if total <= budget:
             break
-        if used >= keep_after:
+        if path in busy:
             continue
         out.append(path)
         total -= size
     return out
 
 
-def trim(apply: bool, keep_hours: float, budgets_file: Path = BUDGETS) -> int:
+LOG_KEEP = 20
+
+
+def write_log(rows: list[tuple[Path, int, float, str]]) -> Path | None:
+    """The deletion log: one TSV per applying run, the last `LOG_KEEP` kept."""
+    if not rows:
+        return None
+    d = build_root.build_dir(ROOT, "trim-caches")
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / (time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + f"-{os.getpid()}.tsv")
+    with open(path, "w") as fh:
+        fh.write("path\tbytes\tlast_used\treason\n")
+        for p, size, used, why in rows:
+            when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(used)) if used else "-"
+            fh.write(f"{p}\t{size}\t{when}\t{why}\n")
+    for old in sorted(d.glob("*.tsv"))[:-LOG_KEEP]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    return path
+
+
+def area_path(kind: str, spec: dict) -> Path | None:
+    """Where an area lives: under the build root (default), at a repo path
+    (`base = "repo"`, `path`), or the Zephyr build root's parent, which holds
+    one dir per Zephyr line (`base = "zephyr"`)."""
+    base = spec.get("base", "build")
+    if base == "repo":
+        return ROOT / spec["path"]
+    if base == "zephyr":
+        try:
+            out = subprocess.run(
+                ["bash", str(ROOT / "scripts" / "lib" / "zephyr-workspace.sh"), "build-root"],
+                capture_output=True, text=True, check=True, cwd=ROOT).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            return None
+        return Path(out).parent if out else None
+    return build_root.build_dir(ROOT, kind)
+
+
+def area_units(area: Path, spec: dict, triples: set[str]) -> list[tuple[Path, float]]:
+    unit = spec.get("unit", "cargo")
+    if unit == "cargo":
+        return [(u, last_used(u)) for u in units_in(area, triples)]
+    if unit == "depth":
+        return [(u, shallow_last_used(u)) for u in units_at_depth(area, int(spec["depth"]))]
+    if unit == "cli-target":
+        return [(u, last_used(u) if (u / ".fingerprint").is_dir() or any(u.glob("*/.fingerprint"))
+                 else shallow_last_used(u)) for u in cli_target_units(area)]
+    raise ValueError(f"unknown unit kind {unit!r}")
+
+
+def budget_of(kind: str, spec: dict) -> int:
+    """`budget_gib`, or `NROS_CACHE_BUDGET_<AREA>_GIB` for this host."""
+    env = "NROS_CACHE_BUDGET_" + kind.upper().replace("-", "_") + "_GIB"
+    return int(float(os.environ.get(env) or spec["budget_gib"]) * GIB)
+
+
+def trim(apply: bool, budgets_file: Path = BUDGETS) -> int:
     cfg = tomllib.loads(budgets_file.read_text())
     triples = target_triples()
     if not triples:
         print("trim-caches: `rustc --print target-list` failed; refusing to guess unit boundaries",
               file=sys.stderr)
         return 1
-    keep_after = time.time() - keep_hours * 3600
+    held = open_paths()
     freed = 0
+    log: list[tuple[Path, int, float, str]] = []
+    over: list[str] = []
     for kind, spec in cfg.get("area", {}).items():
-        area = build_root.build_dir(ROOT, kind)
-        if not area.is_dir():
+        area = area_path(kind, spec)
+        if area is None or not area.is_dir():
             continue
-        budget = int(float(spec["budget_gib"]) * GIB)
+        budget = budget_of(kind, spec)
         if spec.get("prune_dead_roots"):
             dead = [e for prof in profiles_in(area) for e in dead_entries(prof)]
             dead_size = freed_by(dead)
@@ -294,10 +493,13 @@ def trim(apply: bool, keep_hours: float, budgets_file: Path = BUDGETS) -> int:
             if apply:
                 remove(dead)
                 freed += dead_size
+                log.extend((e, 0, 0.0, "sources deleted") for e in dead)
         seen: set[tuple[int, int]] = set()
-        units = [(u, size_of(u, seen), last_used(u)) for u in units_in(area, triples)]
+        listed = area_units(area, spec, triples)
+        units = [(u, size_of(u, seen), used) for u, used in listed]
         total = sum(s for _, s, _ in units)
-        drop = plan(units, budget, keep_after)
+        busy = {u for u, _, _ in units if total > budget and in_use(u, held)}
+        drop = plan(units, budget, busy)
         gone = sum(s for p, s, _ in units if p in drop)
         after = total - gone
         if drop:
@@ -308,18 +510,61 @@ def trim(apply: bool, keep_hours: float, budgets_file: Path = BUDGETS) -> int:
         else:
             verdict = "nothing evictable"
         if after > budget:
-            # Everything left was used inside the keep window: a run in
-            # progress keeps its cache. Say so rather than call it in budget.
-            verdict += (f"; still {after / GIB:.1f} G, over budget by what was used in "
-                        f"the last {keep_hours:g} h (kept)")
-        print(f"trim-caches: {kind}: {len(units)} target dir(s), {total / GIB:.1f} G "
+            verdict += (f"; still {after / GIB:.1f} G, OVER budget: the rest is in use by a "
+                        f"running build ({len(busy)} unit(s))")
+            over.append(kind)
+        print(f"trim-caches: {kind}: {len(units)} unit(s), {total / GIB:.1f} G "
               f"/ {budget / GIB:.0f} G budget -> {verdict}")
         if apply:
-            for p in drop:
-                shutil.rmtree(p, ignore_errors=True)
+            for p, size, used in units:
+                if p in drop:
+                    shutil.rmtree(p, ignore_errors=True)
+                    log.append((p, size, used,
+                                f"over budget: {kind} {total / GIB:.1f}/{budget / GIB:.0f} G"))
             freed += gone
+    path = write_log(log) if apply else None
     if apply and freed:
-        print(f"trim-caches: freed {freed / GIB:.1f} G")
+        print(f"trim-caches: freed {freed / GIB:.1f} G"
+              + (f"; deletion log {path}" if path else ""))
+    if over:
+        print(f"trim-caches: over budget after eviction: {', '.join(over)}", file=sys.stderr)
+        return 3
+    return 0
+
+
+def area_sizes(cfg: dict) -> dict[str, int]:
+    out = {}
+    for kind, spec in cfg.get("area", {}).items():
+        area = area_path(kind, spec)
+        out[kind] = size_of(area) if area is not None and area.is_dir() else 0
+    return out
+
+
+def measure_run(cmd: str, budgets_file: Path = BUDGETS) -> int:
+    """Run `cmd` (a shell command) and print how much each area, and the
+    filesystem, changed: what one run writes, for the pre-gate floor."""
+    cfg = tomllib.loads(budgets_file.read_text())
+    before, free0 = area_sizes(cfg), shutil.disk_usage(ROOT).free
+    rc = subprocess.run(cmd, shell=True, cwd=ROOT).returncode
+    after, free1 = area_sizes(cfg), shutil.disk_usage(ROOT).free
+    for kind in before:
+        print(f"trim-caches: measure: {kind}: {before[kind] / GIB:.1f} -> "
+              f"{after[kind] / GIB:.1f} G ({(after[kind] - before[kind]) / GIB:+.1f} G)")
+    print(f"trim-caches: measure: filesystem free {free0 / GIB:.1f} -> {free1 / GIB:.1f} G "
+          f"({(free1 - free0) / GIB:+.1f} G); command exit {rc}")
+    return rc
+
+
+def floor(budgets_file: Path = BUDGETS) -> int:
+    """Print the pre-gate free-space floor and its source, or say it is
+    unmeasured (exit 1): never a default."""
+    f = tomllib.loads(budgets_file.read_text()).get("floor", {})
+    if "free_gib" not in f:
+        print("trim-caches: the pre-gate floor is not measured yet: run "
+              "`just trim-caches --measure-run 'just ci gate'` on a warm gate host",
+              file=sys.stderr)
+        return 1
+    print(f"{f['free_gib']}\t{f.get('source', '')}")
     return 0
 
 
@@ -349,13 +594,45 @@ def self_test() -> None:
         units_in(t / "area", triples)
         assert now - last_used(t / "area" / "old") > 47 * 3600, "the scan refreshed atimes"
         rows = [(u, 10, last_used(u)) for u in units]
-        # Budget 15 of 30: oldest goes first, then the next; `new` is protected.
-        drop = plan(rows, 15, now - 12 * 3600)
+        # Budget 15 of 30: oldest goes first, then the next.
+        drop = plan(rows, 15)
         assert [p.name for p in drop] == ["old", "mid"], drop
         # Within budget: nothing goes.
-        assert plan(rows, 30, now - 12 * 3600) == []
-        # Everything recent: nothing goes, whatever the budget.
-        assert plan(rows, 0, now - 72 * 3600) == []
+        assert plan(rows, 30) == []
+        # GitHub #6735: the budget wins over recency. A unit used an hour ago
+        # goes when the area is still over; only one in use is kept.
+        assert [p.name for p in plan(rows, 0)] == ["old", "mid", "new"]
+        busy = {t / "area" / "new"}
+        assert [p.name for p in plan(rows, 0, busy)] == ["old", "mid"]
+        # In use: a live process's open file or cwd inside the unit.
+        assert in_use(t / "area" / "new", [str(t / "area" / "new" / "debug" / "x")])
+        assert not in_use(t / "area" / "new", [str(t / "area" / "newer")])
+        # In use: a cargo lock someone holds.
+        import fcntl
+        lock = t / "area" / "mid" / "debug" / ".cargo-lock"
+        lock.write_text("")
+        with open(lock, "rb") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            import multiprocessing
+            q = multiprocessing.get_context("fork").Queue()
+            pr = multiprocessing.get_context("fork").Process(
+                target=lambda: q.put(cargo_locked(t / "area" / "mid")))
+            pr.start()
+            pr.join()
+            assert q.get() is True, "a held cargo lock is in use"
+        assert not cargo_locked(t / "area" / "mid"), "a released lock is not"
+        # Depth units (a Zephyr line's build dirs) and the CLI target's units.
+        for d in ("3.7/build-a", "3.7/build-b", "4.4/build-c"):
+            (t / "zw" / d).mkdir(parents=True)
+        assert [u.relative_to(t / "zw").as_posix() for u in units_at_depth(t / "zw", 2)] == [
+            "3.7/build-a", "3.7/build-b", "4.4/build-c"]
+        ct = t / "cli-target"
+        for d in ("debug/deps", "nextest", "release/deps", "release/build"):
+            (ct / d).mkdir(parents=True)
+        (ct / "release" / "nros").write_text("bin")
+        got = [u.relative_to(ct).as_posix() for u in cli_target_units(ct)]
+        assert got == ["debug", "nextest", "release/build", "release/deps"], got
+        assert all("nros" != u.name for u in cli_target_units(ct)), "the gate's CLI is never a unit"
         # A hardlinked file is counted once, not once per link.
         blob = t / "area" / "old" / "debug" / "blob"
         os.link(blob, t / "area" / "old" / "debug" / "blob-link")
@@ -407,13 +684,20 @@ def self_test() -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--apply", action="store_true", help="delete (default: report)")
-    ap.add_argument("--keep-hours", type=float, default=12.0)
+    ap.add_argument("--measure-run", metavar="CMD",
+                    help="run CMD and print how much each area grew")
+    ap.add_argument("--floor", action="store_true",
+                    help="print the measured pre-gate free-space floor")
     args = ap.parse_args()
     self_test()
+    if args.floor:
+        return floor()
+    if args.measure_run:
+        return measure_run(args.measure_run)
     apply = args.apply and os.environ.get("NROS_KEEP_CACHES") != "1"
     if args.apply and not apply:
         print("trim-caches: NROS_KEEP_CACHES=1 — reporting only")
-    return trim(apply, args.keep_hours)
+    return trim(apply)
 
 
 if __name__ == "__main__":

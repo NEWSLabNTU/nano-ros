@@ -513,8 +513,9 @@ gate-needs:
 
 # phase-543 W4 — the worktree cache trim (`scripts/build/trim-caches.py`,
 # run at the end of `just ci gate`). Report only; the script runs its own
-# negative controls first (unit boundaries, least-recently-used order, the keep
-# window, and that its own scan does not refresh the access times it reads).
+# negative controls first (unit boundaries, least-recently-used order, the
+# budget winning over recency with only an in-use unit spared, and that its own
+# scan does not refresh the access times it reads).
 [private]
 cache-trim:
     @python3 scripts/build/trim-caches.py

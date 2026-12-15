@@ -1050,6 +1050,16 @@ reconfigure-stale mode="":
     fi
     exec ./scripts/nros-reconfigure-stale.sh
 
+# GitHub #6735 — keep this checkout's build caches to their budgets
+# (`.config/cache-budgets.toml`): least recently used first, the budget winning
+# over recency, sparing only what a running build uses, every eviction logged.
+# Reports by default; `just trim-caches --apply` deletes. `--measure-run CMD`
+# prints how much each cache grew over CMD (the pre-gate floor's measurement),
+# and `--floor` prints the measured floor.
+[group("dev")]
+trim-caches *args:
+    @python3 scripts/build/trim-caches.py {{args}}
+
 # issue 0445 — which coordinates have produced no runtime result, and for how
 # long. The probes write one line per non-running fixture under
 # `target/nros-fixture-staleness/`; a fresh resolution deletes it. A cell stale
