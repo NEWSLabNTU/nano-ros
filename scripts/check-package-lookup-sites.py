@@ -10,8 +10,10 @@ west generator took an underlay's copy of a package beside the overlay's.
 Two rules, over tracked sources:
 
   1. CMake (`cmake/`, `zephyr/`, `integrations/`, the root CMakeLists.txt)
-     neither reads `$ENV{AMENT_PREFIX_PATH}` nor globs for `package.xml`.
-     `nros_interface_package()` (cmake/NanoRosInterfacePackages.cmake) answers.
+     neither reads `$ENV{AMENT_PREFIX_PATH}`, nor globs for `package.xml`, nor
+     spells a package `src/${pkg}` or a workspace as the parent of `src`.
+     cmake/NanoRosInterfacePackages.cmake answers: `nros_interface_package()`,
+     `nros_workspace_package_dir()`, `nros_workspace_of()`.
   2. No Rust function outside tests both lists a directory and names
      `package.xml`, the shape of a second walk, unless ALLOWED says why it is
      not one. An entry that no longer matches fails too.
@@ -62,6 +64,8 @@ FN = re.compile(
 TESTS = re.compile(r"^#\[cfg\(test\)\]\s*\n(?:pub(?:\(crate\))? )?mod \w+ \{", re.M)
 CMAKE_BAD = [
     (re.compile(r"ENV\{AMENT_PREFIX_PATH\}"), "reads AMENT_PREFIX_PATH"),
+    (re.compile(r"/src/\$\{"), "joins a package onto `src/`, which misses one in a group folder"),
+    (re.compile(r'STREQUAL\s+"src"'), "takes a package's parent for the workspace's `src/`"),
     (re.compile(r"file\s*\(\s*GLOB(?:_RECURSE)?\b[^)]*\*[^)]*package\.xml"), "globs for package.xml"),
 ]
 
@@ -104,7 +108,8 @@ def scan() -> list[str]:
         if f == CMAKE_PRODUCER:
             continue
         for line, why in cmake_sites((ROOT / f).read_text()):
-            bad.append(f"{f}:{line}: {why}; ask nros_interface_package() ({CMAKE_PRODUCER})")
+            bad.append(f"{f}:{line}: {why}; ask {CMAKE_PRODUCER} (nros_interface_package, "
+                       "nros_workspace_package_dir, nros_workspace_of)")
     seen = set()
     for f in tracked("packages/cli/*.rs", "packages/core/*.rs", "packages/tooling/*.rs"):
         if "/tests/" in f or f.endswith("/build.rs"):
@@ -129,6 +134,9 @@ def self_test() -> None:
     assert not rust_sites(walk.replace('e.join("package.xml");', "// package.xml"))
     assert cmake_sites('set(x)\nforeach(p $ENV{AMENT_PREFIX_PATH})\n') == [(2, "reads AMENT_PREFIX_PATH")]
     assert cmake_sites('file(GLOB _p CONFIGURE_DEPENDS\n  "${r}/*/package.xml")') == [(1, "globs for package.xml")]
+    assert cmake_sites('set(d "${ws}/src/${pkg}")')[0][0] == 1
+    assert cmake_sites('if(_n STREQUAL "src")')[0][0] == 1
+    assert not cmake_sites('set(d "${ws}/src/main.c")')
     assert not cmake_sites('# $ENV{AMENT_PREFIX_PATH}\nfile(GLOB _p "${r}/*.msg")\n')
 
 

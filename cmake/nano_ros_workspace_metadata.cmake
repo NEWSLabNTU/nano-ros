@@ -28,16 +28,9 @@ function(nano_ros_workspace_metadata)
         nros_resolve_cli(NROS_BIN CONTEXT "nano_ros_workspace_metadata")
     endif()
 
-    # Locate the bringup pkg dir: prefer colcon-style `src/<system>/`
-    # (today's `nros plan` walks `src/<pkg>/` for component_nros.toml),
-    # fall back to `<workspace>/<system>/` (212.D-canonical flat layout
-    # once the planner picks up the new shape).
-    if(EXISTS "${_NRW_WORKSPACE_ROOT}/src/${_NRW_SYSTEM}/system.toml" OR
-       EXISTS "${_NRW_WORKSPACE_ROOT}/src/${_NRW_SYSTEM}/package.xml")
-        set(_bringup_dir "${_NRW_WORKSPACE_ROOT}/src/${_NRW_SYSTEM}")
-    else()
-        set(_bringup_dir "${_NRW_WORKSPACE_ROOT}/${_NRW_SYSTEM}")
-    endif()
+    # The bringup, at any depth under `src/` or at the workspace root (#6333).
+    nros_workspace_bringup_dir(nano_ros_workspace_metadata "${_NRW_WORKSPACE_ROOT}"
+        "${_NRW_SYSTEM}" _bringup_dir)
     set(_system_toml "${_bringup_dir}/system.toml")
     set(_launch_xml  "${_bringup_dir}/launch/system.launch.xml")
     file(RELATIVE_PATH _launch_rel "${_NRW_WORKSPACE_ROOT}" "${_launch_xml}")

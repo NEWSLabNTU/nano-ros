@@ -110,12 +110,13 @@ function(nros_entry_axes_agree who)
         return()
     endif()
     # The SAME bringup by PATH, not by name: the configure's is
-    # `<root>/src/<SYSTEM>` (where `nano_ros_workspace` reads it), and a
+    # the directory `nano_ros_workspace` resolved and reads, and a
     # directory named differently from its package must not read as another
     # bringup.
     get_filename_component(_bringup "${_NEX_BRINGUP}" NAME)
     get_filename_component(_entry_dir "${_NEX_BRINGUP}" REALPATH)
-    get_filename_component(_ws_dir "${_ws_root}/src/${_ws_system}" REALPATH)
+    get_property(_ws_dir GLOBAL PROPERTY NROS_WORKSPACE_SYSTEM_DIR)
+    get_filename_component(_ws_dir "${_ws_dir}" REALPATH)
     if("${_entry_dir}" STREQUAL "${_ws_dir}")
         return()
     endif()
