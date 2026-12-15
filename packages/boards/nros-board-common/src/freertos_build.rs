@@ -182,30 +182,49 @@ pub const LAYOUT_KERNEL_TU: &str = "nros_freertos_layout_kernel.c";
 /// crate for the MCU boards, `nros-board-freertos-posix` for the POSIX port.
 ///
 /// It is one name so that a C library linked with the kernel but built by
-/// ANOTHER crate can state its link edge to it ([`link_kernel_after_users`])
+/// ANOTHER crate can state its link edge to it ([`link_board_archives_after_users`])
 /// without knowing which board the image is for.
 // GitHub #6795.
 pub const KERNEL_ARCHIVE: &str = "nros_freertos_kernel";
 
-/// Declare that this crate's C code calls into the FreeRTOS kernel, so the
-/// kernel archive is linked AFTER this crate.
-///
-/// The board crate bundles the kernel into its rlib, and rustc lists a board
-/// rlib BEFORE the rlib of a crate it does not depend on (zpico-sys). A single-pass linker (GNU ld: the default for every Linux host but
-/// x86_64, where rustc uses rust-lld, which resolves archives in any order)
-/// then never pulls a kernel member that only this crate's objects need —
-/// `event_groups.o` for zenoh-pico's `xEventGroupSetBits` calls. This emits the
-/// kernel as a NON-bundled static lib of this crate, which rustc places after
-/// this crate's rlib on the final link; the search path is the board's own
-/// `rustc-link-search`, which cargo forwards to that link. A member already
-/// pulled from the board's copy defines its symbols, so the second copy
-/// supplies only what is still undefined, and nothing is defined twice.
-///
-/// An image that links this crate with no board kernel fails the link naming
-/// [`KERNEL_ARCHIVE`] — the kernel is a requirement, not an option (GL-0109).
+/// The ONE name every cargo-built FreeRTOS platform port archive has
+/// (`lib<PLATFORM_ARCHIVE>.a`, the `nros_platform_*` ABI), whichever board
+/// crate compiles it. One name for the same reason as [`KERNEL_ARCHIVE`].
 // GitHub #6795.
-pub fn link_kernel_after_users() {
-    println!("cargo:rustc-link-lib=static:-bundle={KERNEL_ARCHIVE}");
+pub const PLATFORM_ARCHIVE: &str = "nros_platform_freertos";
+
+/// The board archives a C library built by ANOTHER crate may call into, in
+/// the order a single-pass linker needs them: the platform port first, since
+/// it calls the kernel, then the kernel. The board's glue is not listed: it
+/// is what calls the RMW, never what the RMW calls.
+pub const ARCHIVES_AFTER_USERS: [&str; 2] = [PLATFORM_ARCHIVE, KERNEL_ARCHIVE];
+
+/// Declare that this crate's C code calls into the FreeRTOS platform port and
+/// kernel, so both archives ([`ARCHIVES_AFTER_USERS`]) are linked AFTER this
+/// crate.
+///
+/// The board crate bundles both into its rlib, and rustc lists a board rlib
+/// BEFORE the rlib of a crate it does not depend on (zpico-sys). A
+/// single-pass linker (GNU ld: the default for every Linux host but x86_64,
+/// where rustc uses rust-lld, which resolves archives in any order) then
+/// never pulls a member that only this crate's objects need:
+/// `event_groups.o` for zenoh-pico's `xEventGroupSetBits` calls, or the
+/// platform member for its `nros_platform_random_*` calls. This emits each
+/// archive as a NON-bundled static lib of this crate, which rustc places
+/// after this crate's rlib on the final link, in the order given; the search
+/// path is the board's own `rustc-link-search`, which cargo forwards to that
+/// link. A member already pulled from the board's copy defines its symbols,
+/// so the second copy supplies only what is still undefined, and nothing is
+/// defined twice.
+///
+/// An image that links this crate with no FreeRTOS board fails the link
+/// naming the missing archive: the board is a requirement, not an option
+/// (GL-0109).
+// GitHub #6795.
+pub fn link_board_archives_after_users() {
+    for lib in ARCHIVES_AFTER_USERS {
+        println!("cargo:rustc-link-lib=static:-bundle={lib}");
+    }
 }
 
 /// Compile the kernel's statement of its static object sizes INTO this build,

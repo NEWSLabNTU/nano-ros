@@ -16,7 +16,7 @@
 //! - `FREERTOS_CFLAGS` env-var arch parameterisation.
 //! - The FreeRTOS kernel + lwIP + nros-platform-freertos compile, in
 //!   this crate's `build.rs`. Emits
-//!   `lib{freertos, lwip, nros_platform_freertos, freertos_glue}.a`.
+//!   `lib{nros_freertos_kernel, lwip, nros_platform_freertos, freertos_glue}.a`.
 //! - The `Config` struct + `Error` enum.
 //! - [`run_entry`] over the [`nros_platform::Board`] trait set: the
 //!   only entry point, and every per-board `impl BoardEntry` delegates

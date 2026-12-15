@@ -159,7 +159,10 @@ fn main() {
     }
     nros_cc_flags::header_deps::track_header_deps(&mut platform);
     nros_board_common::freertos_build::require_kernel_layout(&mut platform);
-    nros_cc_flags::compile_commands::compile(&mut platform, "nros_platform_freertos");
+    nros_cc_flags::compile_commands::compile(
+        &mut platform,
+        nros_board_common::freertos_build::PLATFORM_ARCHIVE,
+    );
 
     // ---- glue: family task glue, board hooks, Rust-only glue --------------
     let mut glue = cc::Build::new();
@@ -191,7 +194,7 @@ fn main() {
     // `compile_commands::compile` emitted each archive's search dir.
     for lib in [
         "freertos_posix_glue",
-        "nros_platform_freertos",
+        nros_board_common::freertos_build::PLATFORM_ARCHIVE,
         nros_board_common::freertos_build::KERNEL_ARCHIVE,
     ] {
         println!("cargo:rustc-link-lib=static={lib}");

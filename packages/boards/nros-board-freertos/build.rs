@@ -441,7 +441,10 @@ fn main() {
     nros_cc_flags::gcc_safe_frame_pointer(&mut platform);
     nros_cc_flags::header_deps::track_header_deps(&mut platform);
     nros_board_common::freertos_build::require_kernel_layout(&mut platform);
-    nros_cc_flags::compile_commands::compile(&mut platform, "nros_platform_freertos");
+    nros_cc_flags::compile_commands::compile(
+        &mut platform,
+        nros_board_common::freertos_build::PLATFORM_ARCHIVE,
+    );
 
     // --- Generic glue (freertos_hooks + network_glue + freertos_run_sched_tasks) ---
     // `c/freertos_hooks.c` provides the FreeRTOS task hooks +
@@ -492,7 +495,10 @@ fn main() {
     ));
 
     // --- Link order (link-lib propagates transitively to overlays + final binary) ---
-    println!("cargo:rustc-link-lib=static=nros_platform_freertos");
+    println!(
+        "cargo:rustc-link-lib=static={}",
+        nros_board_common::freertos_build::PLATFORM_ARCHIVE
+    );
     println!("cargo:rustc-link-lib=static=freertos_glue");
     println!("cargo:rustc-link-lib=static=lwip");
     println!(
