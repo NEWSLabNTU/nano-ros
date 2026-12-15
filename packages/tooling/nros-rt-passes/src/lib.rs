@@ -281,7 +281,8 @@ pub const FIXED_POINT: Pass = Pass {
         // S1: a sampled subscription whose arrivals the iteration could not
         // bound has no bounded release, as an unanalysable input at S1 has,
         // under the same code, on every image whether or not anything it
-        // delays states a requirement (denied on a safety image).
+        // delays states a requirement. On a safety image the driver also
+        // re-makes S1's refusal of it, which no `[lints]` table lowers.
         for r in fp.records.iter().filter(|r| {
             r.release == ReleaseKind::Unanalysable
                 && ir

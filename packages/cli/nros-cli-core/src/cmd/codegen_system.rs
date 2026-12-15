@@ -595,8 +595,8 @@ pub fn run(args: Args) -> Result<()> {
             nros_orchestration_ir::entry_groups::declined(&model, &target_rtos, &callback_groups);
         // phase-509 P4 (RFC-0108 D1) -- an unanalysable callback on a safety
         // image, the same refusal the entry road makes. GitHub #6812 -- a
-        // release derived later is left to the driver's fixed point and
-        // safety lints when this bake runs them.
+        // release derived later is left to the driver when this bake runs
+        // it: its fixed point bounds it, or the driver re-makes this refusal.
         nros_orchestration_ir::callback_record::check_model(
             &model,
             nros_orchestration_ir::callback_record::FixedPointFollows::when(declined.is_none()),

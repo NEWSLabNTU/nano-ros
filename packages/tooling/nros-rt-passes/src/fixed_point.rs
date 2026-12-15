@@ -84,6 +84,18 @@ impl FixedPoint {
             .find(|(c, _)| c == path)
             .map(|(_, r)| r)
     }
+
+    /// Whether the last round bounds `callback`'s release: it has a record
+    /// there, and every arrival stream's record is bounded.
+    #[must_use]
+    pub fn bounds(&self, callback: &str) -> bool {
+        let mut streams = self
+            .records
+            .iter()
+            .filter(|r| r.callback == callback)
+            .peekable();
+        streams.peek().is_some() && streams.all(|r| r.release != ReleaseKind::Unanalysable)
+    }
 }
 
 /// A path's key, `"<node FQN>/<path>"`, as M1's carries relation spells it.

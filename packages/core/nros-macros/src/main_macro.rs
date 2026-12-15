@@ -1352,8 +1352,8 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         // phase-509 P4 (RFC-0108 D1) -- an unanalysable callback on a safety
         // image, the same refusal the CLI's entry emitter makes. GitHub #6812
         // -- made once this expansion knows whether it derives the schedule:
-        // a release derived later is left to the driver's fixed point and
-        // safety lints when it runs them below.
+        // a release derived later is left to the driver when it runs below:
+        // its fixed point bounds it, or the driver re-makes this refusal.
         s1_safety_stop(&model, declined.is_none()).map_err(|e| {
             syn::Error::new(
                 model_lit.span(),
@@ -4853,15 +4853,21 @@ mod s1_safety_stop_tests {
     use super::*;
     use nros_orchestration_ir::callback_record::DERIVED_LATER;
 
-    /// A safety image (`/r/read` supervises a deadline) where `/r` samples
-    /// `/x` (`sampled: true`, no key of its own), which `/a/fast`, a 100 Hz
-    /// timer, publishes: its release is derived later. No execution time is
-    /// stated, so the fixed point cannot bound it.
-    fn model() -> ros_launch_manifest_model::SystemModel {
+    /// An image where `/r` samples `/x` (`sampled: true`, no key of its own),
+    /// which `/a/fast`, a 100 Hz timer, publishes: its release is derived
+    /// later. No execution time is stated, so the fixed point cannot bound
+    /// it. With `safety`, `/r/read` supervises a deadline.
+    fn model(safety: bool) -> ros_launch_manifest_model::SystemModel {
         let timer = |hz: u32| {
             format!(
                 "      trigger:\n        kind: timer\n        value:\n          rate_hz: {hz}\n"
             )
+        };
+        let supervise = if safety {
+            "      supervise:\n        route_deadline_ms: 30.0\n        reaction: /r/read\n\
+             \x20       mechanism: timer\n"
+        } else {
+            ""
         };
         let yaml = format!(
             "meta:\n  version: 1\nstructure:\n  scopes:\n    /: {{}}\n  nodes:\n\
@@ -4871,9 +4877,7 @@ mod s1_safety_stop_tests {
              \x20     sub: [/r/x]\n\
              execution: {{}}\ncontracts:\n  node_paths:\n\
              \x20   /a/fast:\n      output: [/a/out]\n{}\
-             \x20   /r/read:\n      output: []\n{}\
-             \x20     supervise:\n        route_deadline_ms: 30.0\n        reaction: /r/read\n\
-             \x20       mechanism: timer\n\
+             \x20   /r/read:\n      output: []\n{}{supervise}\
              \x20 sub_endpoints:\n    /r/x:\n      state: true\n",
             timer(100),
             timer(10)
@@ -4881,52 +4885,101 @@ mod s1_safety_stop_tests {
         ros_launch_manifest_model::SystemModel::from_yaml_str(&yaml).expect("the model parses")
     }
 
+    /// The driver run as this expansion runs it, each node in group `main`,
+    /// under the `[lints]` table `lints`.
+    fn compiled(
+        model: &ros_launch_manifest_model::SystemModel,
+        lints: &[(&str, &str)],
+    ) -> nros_rt_driver::Compilation {
+        let groups = nros_orchestration_ir::entry_groups::model_node_groups(
+            model,
+            |_| true,
+            |_, _| vec!["main".to_string()],
+        );
+        assert!(nros_orchestration_ir::entry_groups::declined(model, "zephyr", &groups).is_none());
+        let raw: BTreeMap<String, String> = lints
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        nros_rt_driver::compile(
+            &nros_rt_driver::Inputs {
+                model,
+                callback_groups: &groups,
+                facts: &Default::default(),
+            },
+            &nros_rt_driver::Target {
+                rtos: "zephyr",
+                priority_plan: None,
+            },
+            &nros_rt_driver::Options {
+                lints: nros_rt_driver::lint_table(&raw, "system.toml").expect("a valid table"),
+                ..Default::default()
+            },
+        )
+    }
+
     // GitHub #6812.
     /// The macro's S1 stop for a release derived later. When the expansion
     /// declines to derive (no callback group), nothing derives it, so the
-    /// stop is made. When it derives, the stop leaves it to the driver, whose
-    /// fixed point cannot bound it here and whose safety lints deny it: the
-    /// build stops either way.
+    /// stop is made. When it derives, the stop leaves it to the driver,
+    /// whose fixed point cannot bound it here and which re-makes the S1
+    /// refusal, the one the expansion stops on before any lint: lowering
+    /// `rt-unbounded-release` in `[lints]` does not expand the image.
     #[test]
     fn a_safety_image_whose_derived_release_is_unbounded_stops_the_macro() {
-        let model = model();
-        let rtos = "zephyr";
+        let model = model(true);
         let groupless = BTreeMap::new();
-        assert!(nros_orchestration_ir::entry_groups::declined(&model, rtos, &groupless).is_some());
+        assert!(
+            nros_orchestration_ir::entry_groups::declined(&model, "zephyr", &groupless).is_some()
+        );
         let err = s1_safety_stop(&model, false).expect_err("nothing derives it");
         let msg = err.to_string();
         assert!(msg.contains("`/r/x`"), "{msg}");
         assert!(!msg.contains(DERIVED_LATER), "{msg}");
 
-        // The macro's own row builder, each node stating group `main`.
-        let groups = nros_orchestration_ir::entry_groups::model_node_groups(
-            &model,
-            |_| true,
-            |_, _| vec!["main".to_string()],
-        );
-        assert!(nros_orchestration_ir::entry_groups::declined(&model, rtos, &groups).is_none());
         s1_safety_stop(&model, true).expect("left to the driver");
-        let compiled = nros_rt_driver::compile(
-            &nros_rt_driver::Inputs {
-                model: &model,
-                callback_groups: &groups,
-                facts: &Default::default(),
-            },
-            &nros_rt_driver::Target {
-                rtos,
-                priority_plan: None,
-            },
-            &nros_rt_driver::Options::default(),
-        );
-        let error = compiled
-            .report("nros::main!")
-            .error
-            .expect("the safety image stops");
+        for lints in [
+            &[][..],
+            &[("rt-unbounded-release", "warn")][..],
+            &[("rt-unbounded-release", "allow")][..],
+        ] {
+            let derived = compiled(&model, lints).schedule;
+            assert!(
+                !derived.refusals.is_empty(),
+                "{lints:?}: the safety image stops"
+            );
+            let error =
+                nros_orchestration_ir::derive::refusal_message("nros::main!", &derived.refusals);
+            assert!(
+                error.contains("[unbounded arrivals]")
+                    && error.contains("no release bound on /r/x")
+                    && error.contains("nodes.r.sub.x.arrival_curve.min_interarrival"),
+                "{lints:?}: {error}"
+            );
+            assert!(!error.contains(DERIVED_LATER), "{lints:?}: {error}");
+        }
+    }
+
+    // GitHub #6812.
+    /// On an image that supervises nothing, the same release is the
+    /// `rt-unbounded-release` lint alone: at `warn` the macro expands and
+    /// prints the warning.
+    #[test]
+    fn a_plain_image_whose_derived_release_is_unbounded_expands_the_macro_with_a_warning() {
+        let model = model(false);
+        s1_safety_stop(&model, true).expect("nothing supervised");
+        let c = compiled(&model, &[("rt-unbounded-release", "warn")]);
+        assert!(c.schedule.refusals.is_empty(), "{:?}", c.schedule.refusals);
+        let report = c.report("nros::main!");
+        assert_eq!(report.error, None);
         assert!(
-            error.contains("rt-unbounded-release") && error.contains("/r/x"),
-            "{error}"
+            report
+                .lines
+                .iter()
+                .any(|l| l.contains("warning") && l.contains("rt-unbounded-release")),
+            "{:?}",
+            report.lines
         );
-        assert!(!error.contains(DERIVED_LATER), "{error}");
     }
 }
 

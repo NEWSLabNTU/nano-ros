@@ -61,10 +61,10 @@
 //! REPORTED: [`unanalysable_degradations`](crate::callback_record::unanalysable_degradations), which the derived schedule
 //! carries in its degradation record.
 //!
-//! A release derived later is neither: where the realized-level fixed point
-//! and the safety lints run on the image after this step
-//! ([`FixedPointFollows::Yes`]), they bound it or report it; elsewhere it is
-//! refused like any other.
+//! A release derived later is neither: where the real-time driver runs on the
+//! image after this step ([`FixedPointFollows::Yes`]), its fixed point bounds
+//! it or reports it, and on a safety image the driver makes this refusal of
+//! one it leaves unbounded; elsewhere it is refused here like any other.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -332,14 +332,14 @@ impl CallbackRecord {
     }
 }
 
-/// Whether the realized-level fixed point and the safety lints of the real-time
-/// driver run on the image after a check, so a release derived later is left
-/// to them.
+/// Whether the real-time driver runs on the image after a check, so a release
+/// derived later is left to its realized-level fixed point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FixedPointFollows {
-    /// They run on this image after the check: they bound a release derived
-    /// later, or report it, denied on a safety image. A caller that bakes no
-    /// image says the same, leaving the stop to the road that bakes it.
+    /// It runs on this image after the check: its fixed point bounds a
+    /// release derived later, or reports it, and on a safety image the driver
+    /// makes the refusal this check skipped. A caller that bakes no image
+    /// says the same, leaving the stop to the road that bakes it.
     Yes,
     /// Nothing after the check derives it: it is refused like any other
     /// unanalysable release.

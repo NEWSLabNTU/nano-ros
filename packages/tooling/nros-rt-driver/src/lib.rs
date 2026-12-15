@@ -276,6 +276,25 @@ fn diagnostics_of(
     out
 }
 
+/// On a safety image, the S1 refusal of every release derived later that the
+/// fixed point left with no bound (none ran: none bound), added to the
+/// schedule's refusals. The S1 stop skipped it because this driver follows;
+/// a refusal is no lint, so an image's `[lints]` table cannot lower it, and
+/// every road stops on it as on any other refusal of the derivation.
+// GitHub #6812 -- 142's ruling (option b).
+fn refuse_unbounded_derived_releases(
+    schedule: &mut DerivedSchedule,
+    results: &nros_rt_passes::Results,
+) {
+    let fp = results
+        .get::<Option<nros_rt_passes::fixed_point::FixedPoint>>("fixed-point")
+        .and_then(Option::as_ref);
+    let refused = nros_orchestration_ir::derive::derived_release_refusals(&schedule.m1, |cb| {
+        fp.is_none_or(|fp| !fp.bounds(cb))
+    });
+    schedule.refusals.extend(refused);
+}
+
 /// Compile one image's schedule.
 pub fn compile(inputs: &Inputs<'_>, target: &Target<'_>, opts: &Options) -> Compilation {
     let projected;
@@ -286,7 +305,7 @@ pub fn compile(inputs: &Inputs<'_>, target: &Target<'_>, opts: &Options) -> Comp
             &projected
         }
     };
-    let (schedule, ir) = nros_rt_passes::lower(
+    let (mut schedule, ir) = nros_rt_passes::lower(
         inputs.model,
         target.rtos,
         inputs.callback_groups,
@@ -306,6 +325,9 @@ pub fn compile(inputs: &Inputs<'_>, target: &Target<'_>, opts: &Options) -> Comp
         .unwrap_or_else(|e| panic!("the real-time passes cannot be ordered: {e}"));
     findings.extend(pass_findings);
     let safety = ir.safety;
+    if safety {
+        refuse_unbounded_derived_releases(&mut schedule, &results);
+    }
     let diagnostics = diagnostics_of(&schedule, &findings, safety, opts);
     Compilation {
         schedule,
