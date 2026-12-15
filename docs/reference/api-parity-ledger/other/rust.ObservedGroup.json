@@ -1,0 +1,5 @@
+{
+  "key": "rust:ObservedGroup",
+  "verdict": "extension",
+  "why": "where the executor placed one recorded subscription or timer: the node whose group table holds it and the group, or the node's default group, reported by the registration itself at the group funnel (GitHub #6693, sidecar schema v11). rclrs has no recorder; here the build places each callback in its scheduling level by group, which the code states and no launch file or contract can. See `rust:BufferedRow`."
+}

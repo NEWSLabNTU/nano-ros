@@ -119,6 +119,17 @@ use alloc::{format, string::String as StdString, vec::Vec as StdVec};
 ///   other than the any-trigger. **An absent key means nobody watched**, and a
 ///   consumer must not read it as the defaults.
 ///
+/// Version 11 is additive again:
+///
+/// * a `subscribers[]` or `timers[]` row may carry
+///   `"registered_group": {"node": "/ns/name", "group": "g" | null}` -- the
+///   callback group the executor placed that callback in, reported by the
+///   registration itself ([`EntityMetadata::registered_group`]). `node` is the
+///   node whose group table holds it; `null` is that node's default group.
+///   **An absent key means nobody observed the registration**, and a consumer
+///   that places callbacks by group must refuse the row rather than read it
+///   as the default group.
+///
 /// Serialised in exactly one place (this module), as the census layer rule
 /// requires: the adapters that feed the recorder contain no JSON.
 ///
@@ -126,7 +137,8 @@ use alloc::{format, string::String as StdString, vec::Vec as StdVec};
 /// strictly: see `the_golden_probe_sidecar_is_what_the_recorder_writes`.
 // Issue 2689. Version 9: GitHub #6246 (written names), #6507 (the remap check).
 // Version 10: GitHub #6713 (the executor's pass settings).
-pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 10;
+// Version 11: GitHub #6693 (the group each callback was placed in).
+pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 11;
 
 /// What a probe saw the code set on its executors (schema v10's `executor`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -168,6 +180,18 @@ impl BufferedRow {
             Self::Unbounded => "unbounded",
         }
     }
+}
+
+// GitHub #6693.
+/// Where the executor placed one callback, as its registration reported it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedGroup {
+    /// The node whose group table holds the group, as a fully-qualified
+    /// name. A C timer carries no node, so the executor files it under its
+    /// primary node, and this says so.
+    pub node: MetadataString,
+    /// The group, or `None` for that node's default group.
+    pub group: Option<MetadataString>,
 }
 
 /// Maximum nodes recorded by the built-in metadata recorder WITHOUT `alloc`.
@@ -624,6 +648,12 @@ pub struct EntityMetadata {
     /// same observation as [`Self::in_place_capable`], so the two are present
     /// together or not at all; `None` is "nobody observed this".
     pub buffered_row: Option<BufferedRow>,
+    // GitHub #6693.
+    /// The callback group the executor placed this
+    /// subscription's or timer's callback in, observed at the registration
+    /// itself ([`ObservedGroup`]). `None` is **"nobody observed this"**, which
+    /// every consumer refuses, never the default group.
+    pub registered_group: Option<ObservedGroup>,
     /// The subscription's message-type bound
     /// (`RosMessage::MAX_SERIALIZED_BOUND`), recorded where the type is
     /// known so the type-erased registration can still hand the backend its
@@ -1111,6 +1141,47 @@ impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usi
             {
                 entity.in_place_capable = Some(in_place_capable);
                 entity.buffered_row = Some(buffered_row);
+                return true;
+            }
+        }
+        false
+    }
+
+    // GitHub #6693.
+    /// Record which group the executor placed the
+    /// subscription on `source_name` of `type_name` in: the first such row
+    /// with no group observed yet, the join `in_place` uses. `false` when no
+    /// row matches.
+    pub fn observe_subscription_group(
+        &mut self,
+        source_name: &str,
+        type_name: &str,
+        group: ObservedGroup,
+    ) -> bool {
+        for entity in self.entities.iter_mut() {
+            if entity.kind == EntityKind::Subscription
+                && entity.registered_group.is_none()
+                && entity.source_name.as_str() == source_name
+                && entity.type_name == type_name
+            {
+                entity.registered_group = Some(group);
+                return true;
+            }
+        }
+        false
+    }
+
+    // GitHub #6693.
+    /// Record which group the executor placed the timer whose
+    /// callback is `callback` (`timer<seq>`, the census's slot name) in.
+    /// Matched on the CALLBACK id: the row id carries the recorder's own
+    /// suffix (`timer0#1`). `false` when no such row exists.
+    pub fn observe_timer_group(&mut self, callback: &str, group: ObservedGroup) -> bool {
+        for entity in self.entities.iter_mut() {
+            if entity.kind == EntityKind::Timer
+                && entity.callback_id.as_ref().map(|c| c.as_str()) == Some(callback)
+            {
+                entity.registered_group = Some(group);
                 return true;
             }
         }
@@ -1768,6 +1839,8 @@ pub fn entity_metadata(spec: EntityMetadataSpec<'_>) -> Result<EntityMetadata, N
         // subscription, by `metadata_mode::record_subscription_registration`.
         in_place_capable: None,
         buffered_row: None,
+        // GitHub #6693 -- "nobody observed this", like `in_place_capable`.
+        registered_group: None,
         rx_bound: None,
         runtime_created: false,
         source: SourceLocationMetadata::empty(),
@@ -1837,6 +1910,7 @@ fn write_subscriber_json(
     if let Some(row) = entity.buffered_row {
         write!(out, ",\"buffered\":\"{}\"", row.as_str())?;
     }
+    write_registered_group(out, entity)?;
     write_creator(out, entity)?;
     write!(out, "}}")
 }
@@ -1868,6 +1942,7 @@ fn write_timer_json(out: &mut impl core::fmt::Write, entity: &EntityMetadata) ->
     if let Some(callback_slot) = entity.callback_slot {
         write!(out, ",\"callback_slot\":{}", callback_slot.index())?;
     }
+    write_registered_group(out, entity)?;
     write!(out, "}}")
 }
 
@@ -2088,6 +2163,30 @@ fn write_parameter_default(
 /// ([`EntityMetadata::runtime_created`]); nothing on the application's, so a
 /// sidecar with no runtime endpoint is byte-identical to one written before
 /// the key existed.
+// GitHub #6693 (schema v11).
+/// `,"registered_group":{"node":N,"group":G|null}` when the registration was
+/// observed. An absent key is "nobody observed this", which every consumer
+/// refuses; `"group": null` is the node's default group.
+#[cfg(feature = "alloc")]
+fn write_registered_group(
+    out: &mut impl core::fmt::Write,
+    entity: &EntityMetadata,
+) -> core::fmt::Result {
+    let Some(g) = &entity.registered_group else {
+        return Ok(());
+    };
+    write!(out, ",\"registered_group\":{{")?;
+    write_json_field(out, "node", g.node.as_str())?;
+    match &g.group {
+        Some(group) => {
+            out.write_char(',')?;
+            write_json_field(out, "group", group.as_str())?;
+        }
+        None => write!(out, ",\"group\":null")?,
+    }
+    out.write_char('}')
+}
+
 #[cfg(feature = "alloc")]
 fn write_creator(out: &mut impl core::fmt::Write, entity: &EntityMetadata) -> core::fmt::Result {
     if entity.runtime_created {
@@ -2978,6 +3077,15 @@ mod tests {
             true,
             BufferedRow::TypedBound,
         ));
+        // v11: the group the executor placed it in, named.
+        assert!(recorder.observe_subscription_group(
+            "/odom",
+            "nav_msgs::msg::dds_::Odometry_",
+            ObservedGroup {
+                node: copy_str("/demo/planner").unwrap(),
+                group: Some(copy_str("sensors").unwrap()),
+            },
+        ));
 
         let mut timer = entity_metadata(spec("timer_plan", EntityKind::Timer, "", "")).unwrap();
         timer.callback_id = Some(copy_str("cb_plan").unwrap());
@@ -2985,6 +3093,14 @@ mod tests {
         timer.period_ms = Some(33);
         timer.period_us = Some(33_333);
         recorder.push_entity(timer).unwrap();
+        // v11: a timer the executor placed in its node's default group.
+        assert!(recorder.observe_timer_group(
+            "cb_plan",
+            ObservedGroup {
+                node: copy_str("/demo/planner").unwrap(),
+                group: None,
+            },
+        ));
 
         // v2: a guard condition is a `timers[]` row of its own kind.
         let mut guard = entity_metadata(spec("guard_wake", EntityKind::Timer, "", "")).unwrap();

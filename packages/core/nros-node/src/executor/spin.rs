@@ -7704,9 +7704,13 @@ impl<'s> Executor<'s> {
         if slot >= self.entries.len() {
             return;
         }
-        // The slot's group. A named group is interned in the group table; if
-        // the table cannot take it (full, or a name past its 32 bytes) the
-        // entity is counted in its node's DEFAULT group instead. That can
+        // The slot's group. A named group is interned in the group table. Every
+        // registration that can name a group reserves it first
+        // (`reserve_group`, GitHub #6693) and returns the error when the
+        // table cannot take it, so the fallback below is reached only by a
+        // direct caller that did not: if the table cannot take it (full, or a
+        // name past its 32 bytes) the entity is counted in its node's DEFAULT
+        // group instead. That can
         // only over-constrain (two groups treated as one), never let a group
         // split, and such a group is unseeded by construction (a seeded one is
         // already in the table), so its seed is the node's, as the default
@@ -7745,6 +7749,56 @@ impl<'s> Executor<'s> {
             self.sched_context_bindings[slot] = sc;
         }
         self.join_group_level(slot);
+        // GitHub #6693 -- report where the slot's callback was placed, as the
+        // tag now records it: the default group, or a named group of this
+        // node.
+        #[cfg(feature = "registration-observer")]
+        if let Some(pending) = super::registration_observer::take_pending(slot) {
+            let placed = if gid == super::types::SlotTag::DEFAULT_GROUP {
+                None
+            } else {
+                self.group_sched_table
+                    .get(gid as usize - 1)
+                    .map(|e| e.2.as_str())
+            };
+            super::registration_observer::observe_group(
+                super::registration_observer::ObservedGroupMembership {
+                    name: name.as_str(),
+                    namespace: namespace.as_str(),
+                    callback: pending.as_grouped(),
+                    group: placed,
+                },
+            );
+        }
+    }
+
+    // GitHub #6693.
+    /// Intern `group` in `node_id`'s group table before a
+    /// registration takes a slot, so a group the table cannot hold is an error
+    /// the registration returns, on every image, rather than a callback the
+    /// group funnel quietly files under its node's default group.
+    ///
+    /// A group name longer than the table's 32 bytes is `NameTooLong`; a full
+    /// table is `ExecutorFull`, since the table is sized by the same knob as
+    /// the callback table. No node or no group reserves nothing.
+    pub(crate) fn reserve_group(
+        &mut self,
+        node_id: Option<super::node_record::NodeId>,
+        group: Option<&str>,
+    ) -> Result<(), NodeError> {
+        let (Some(id), Some(group)) = (node_id, group) else {
+            return Ok(());
+        };
+        let Some(rec) = self.nodes.get(id.index()) else {
+            return Ok(());
+        };
+        let (name, namespace) = (rec.name.clone(), rec.namespace.clone());
+        self.group_entry(name.as_str(), namespace.as_str(), group)
+            .map(|_| ())
+            .map_err(|e| match e {
+                super::types::BindError::NameTooLong => NodeError::NameTooLong,
+                super::types::BindError::TableFull => NodeError::ExecutorFull,
+            })
     }
 
     // RFC-0150 S2.R12 -- how a group's level is decided when its members
@@ -10233,6 +10287,17 @@ impl<'s> Executor<'s> {
             // stated bound.
             claims_closure_buffer: req.slot_bytes == crate::config::DEFAULT_RX_BUF_SIZE,
         });
+        // GitHub #6693 -- the group funnel this registration calls next places
+        // the slot in a group knowing only the slot; this is where the
+        // subscription's name is, so it is noted here for the funnel to report.
+        #[cfg(feature = "registration-observer")]
+        super::registration_observer::note_pending(
+            slot,
+            super::registration_observer::GroupedCallback::Subscription {
+                topic: topic.name,
+                type_name: topic.type_name,
+            },
+        );
         Ok(SubscriptionOpen {
             slot,
             handle,
@@ -10329,6 +10394,9 @@ impl<'s> Executor<'s> {
         // verbatim, so the opt-out and the opt-in both bypass this line.
         let slot_bytes = crate::rmw_type_registry::subscription_slot_bytes::<M>(rx_bytes, RX_BUF);
 
+        // GitHub #6693 -- a group the table cannot hold is refused before the
+        // backend opens anything.
+        self.reserve_group(Some(node_id), group)?;
         let open = self.open_subscription(&SubscriptionRequest {
             runtime_created,
             node_id: Some(node_id),
@@ -11488,7 +11556,15 @@ impl<'s> Executor<'s> {
                 seq: slot_seq,
             },
         );
+        self.reserve_group(node_id, group)?;
         let slot = self.next_entry_slot()?;
+        // GitHub #6693 -- noted for the group funnel, as a subscription is in
+        // `open_subscription`.
+        #[cfg(feature = "registration-observer")]
+        super::registration_observer::note_pending(
+            slot,
+            super::registration_observer::GroupedCallback::Timer { seq: slot_seq },
+        );
         let capture_len = Self::capture_trailing_len(capture);
         // No capture keeps the exact pre-W2 allocation, so a timer that captures
         // nothing costs what it always did.
@@ -11909,6 +11985,9 @@ impl<'s> Executor<'s> {
             RX_BUF
         };
 
+        // GitHub #6693 -- a group the table cannot hold is refused before the
+        // backend opens anything.
+        self.reserve_group(node_id, group)?;
         let SubscriptionOpen {
             slot,
             handle,
@@ -12088,6 +12167,9 @@ impl<'s> Executor<'s> {
         // it rather than defaulting.
         rx_buffer_hint: usize,
     ) -> Result<HandleId, NodeError> {
+        // GitHub #6693 -- a group the table cannot hold is refused before the
+        // backend opens anything.
+        self.reserve_group(node_id, group)?;
         let SubscriptionOpen {
             slot,
             handle,

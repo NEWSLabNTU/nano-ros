@@ -482,6 +482,19 @@ pub fn listen_for_registrations() {
         };
         crate::census_hooks::on_callback_slot(kind, reg.seq, reg.period_ms);
     });
+    // GitHub #6693 -- the group the executor placed each subscription and
+    // timer in, reported by the registration once the group is recorded.
+    nros_node::executor::registration_observer::set_group_observer(|reg| {
+        if !record_group(reg) && crate::census_hooks::recording_run() {
+            nros_log::log_warn!(
+                nros_log::get_logger("nros::metadata_mode"),
+                "a callback group placement on node `{}` (namespace `{}`) matched no recorded \
+                 row, so the build cannot attribute it and will refuse it",
+                reg.name,
+                reg.namespace
+            );
+        }
+    });
     nros_node::executor::registration_observer::set_observer(|reg| {
         // A dropped `false` here is a fact silently lost, which is the shape
         // every other recorder entry point is `#[must_use]` against. It is NOT
@@ -670,6 +683,43 @@ pub fn record_subscription_registration(
             in_place_capable,
             buffered_row,
         )
+    })
+}
+
+// GitHub #6693.
+/// Record one group placement onto its subscription or timer
+/// row. `false` when no row matches, or a name does not fit the recorder.
+fn record_group(
+    reg: nros_node::executor::registration_observer::ObservedGroupMembership<'_>,
+) -> bool {
+    use crate::node_metadata::{MetadataString, ObservedGroup};
+    use nros_node::executor::registration_observer::GroupedCallback;
+    let ns = reg.namespace.trim_end_matches('/');
+    let fqn = if ns.is_empty() {
+        alloc::format!("/{}", reg.name)
+    } else if ns.starts_with('/') {
+        alloc::format!("{ns}/{}", reg.name)
+    } else {
+        alloc::format!("/{ns}/{}", reg.name)
+    };
+    let Ok(node) = MetadataString::try_from(fqn.as_str()) else {
+        return false;
+    };
+    let group = match reg.group {
+        Some(g) => match MetadataString::try_from(g) {
+            Ok(g) => Some(g),
+            Err(_) => return false,
+        },
+        None => None,
+    };
+    let observed = ObservedGroup { node, group };
+    state().with(|st| match reg.callback {
+        GroupedCallback::Subscription { topic, type_name } => st
+            .recorder
+            .observe_subscription_group(topic, type_name, observed),
+        GroupedCallback::Timer { seq } => st
+            .recorder
+            .observe_timer_group(&alloc::format!("timer{seq}"), observed),
     })
 }
 
