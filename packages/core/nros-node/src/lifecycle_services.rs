@@ -1067,6 +1067,9 @@ pub(crate) trait LifecycleServiceProcessor {
         sm: &mut LifecyclePollingNodeCtx,
     ) -> Result<bool, NodeError>;
 
+    /// Whether one of the five is `service`, a resolved name.
+    fn serves(&self, service: &str) -> bool;
+
     /// The five service names, in REP-2002 order, for the tests that assert
     /// what `ros2 lifecycle` will look up.
     #[cfg(all(test, not(feature = "rmw-cffi")))]
@@ -1074,6 +1077,17 @@ pub(crate) trait LifecycleServiceProcessor {
 }
 
 impl LifecycleServiceProcessor for LifecycleServiceServers {
+    fn serves(&self, service: &str) -> bool {
+        [
+            self.change_state.handle.service_name(),
+            self.get_state.handle.service_name(),
+            self.get_available_states.handle.service_name(),
+            self.get_available_transitions.handle.service_name(),
+            self.get_transition_graph.handle.service_name(),
+        ]
+        .contains(&service)
+    }
+
     #[cfg(all(test, not(feature = "rmw-cffi")))]
     fn service_names(&self) -> [alloc::string::String; 5] {
         [

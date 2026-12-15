@@ -622,6 +622,193 @@ fn a_level_gets_the_executor_between_two_component_ticks(zenohd_unique: ZenohRou
 }
 
 // =============================================================================
+// GitHub #6833 -- a service call in a tick, on a level runner.
+// =============================================================================
+
+struct TestSrv;
+impl nros::RosService for TestSrv {
+    type Request = TestMsg;
+    type Reply = TestMsg;
+    const SERVICE_NAME: &'static str = "test_msgs::srv::dds_::TestSrv_";
+    const SERVICE_HASH: &'static str = "RIHS01_0000";
+}
+
+static CALL_SERVED: AtomicU32 = AtomicU32::new(0);
+/// 0 until the call returns, then 1 with the right reply or 2 without.
+static CALL_ANSWER: AtomicU32 = AtomicU32::new(0);
+
+/// Answers a request with its value plus one.
+struct Increment;
+impl Component for Increment {
+    const NAME: &'static str = "increment";
+    fn register(ctx: &mut NodeContext<'_>) -> NodeResult<()> {
+        let mut node = ctx.create_node(NodeOptions::new("increment"))?;
+        node.create_service_server_for_name::<TestSrv>("/tick_call")
+            .map(|_| ())
+    }
+}
+impl ExecutableNode for Increment {
+    type State = ();
+    const HAS_TICK: bool = false;
+    fn init() -> Self::State {}
+    fn on_callback(_s: &mut (), _cb: Callback<'_>, ctx: &mut CallbackCtx<'_>) {
+        let Ok(req) = ctx.message::<TestMsg>() else {
+            return;
+        };
+        CALL_SERVED.fetch_add(1, Ordering::SeqCst);
+        let _ = ctx.reply::<TestMsg, 64>(&TestMsg { data: req.data + 1 });
+    }
+}
+
+/// Calls the service once, from its tick, when its server is there.
+struct Caller;
+impl Component for Caller {
+    const NAME: &'static str = "caller";
+    fn register(ctx: &mut NodeContext<'_>) -> NodeResult<()> {
+        let mut node = ctx.create_node(NodeOptions::new("caller"))?;
+        node.create_service_client_for_name::<TestSrv>("/tick_call")
+            .map(|_| ())
+    }
+}
+impl ExecutableNode for Caller {
+    type State = ();
+    fn init() -> Self::State {}
+    fn on_callback(_s: &mut (), _cb: Callback<'_>, _ctx: &mut CallbackCtx<'_>) {}
+    fn tick(_s: &mut (), ctx: &mut nros::TickCtx<'_>) {
+        if CALL_ANSWER.load(Ordering::SeqCst) != 0
+            || !matches!(ctx.service_is_ready_for_name("/tick_call"), Ok(true))
+        {
+            return;
+        }
+        let r = ctx.call_for_name::<TestMsg, TestMsg, 64, 64>("/tick_call", &TestMsg { data: 41 });
+        let right = matches!(r, Ok(TestMsg { data: 42 }));
+        CALL_ANSWER.store(if right { 1 } else { 2 }, Ordering::SeqCst);
+    }
+}
+
+/// The client is on the boot level and its server on the more urgent one, in
+/// one image. The server's level runs while the call waits, so it answers.
+#[rstest]
+fn a_call_in_a_tick_is_answered_by_another_level_of_the_image(zenohd_unique: ZenohRouter) {
+    require_zenohd();
+    let locator = zenohd_unique.locator();
+    let config = ExecutorConfig::new(&locator)
+        .node_name("tick_call")
+        .domain_id(179);
+    let executor = Executor::open(&config).expect("Executor::open failed");
+    let runtime = ExecutorNodeRuntime::from_executor(executor);
+    // SAFETY: as the test above.
+    let core = unsafe {
+        nros::levels::LevelCore::new(
+            runtime,
+            2,
+            1,
+            core::ptr::NonNull::<u8>::dangling().as_ptr().cast(),
+            tick_lock,
+            tick_unlock,
+            tick_thread_id,
+        )
+    }
+    .expect("a two-level core");
+    // SAFETY: nothing borrowed leaves the closure.
+    unsafe { core.with_runtime(|rt| rt.register_node::<Caller>().map(|_| ())) }
+        .expect("register the caller");
+    let done = || CALL_ANSWER.load(Ordering::SeqCst) != 0;
+    std::thread::scope(|sc| {
+        sc.spawn(|| {
+            // SAFETY: this is level 0's thread.
+            let worker = unsafe { core.open_level(0) }.expect("level 0");
+            // SAFETY: as above.
+            unsafe { core.with_runtime(|rt| rt.register_node::<Increment>().map(|_| ())) }
+                .expect("register the server");
+            while !done() {
+                // SAFETY: `worker` is this thread's.
+                let _ = unsafe { core.spin_level_once(worker, Duration::from_millis(1)) };
+            }
+        });
+        tick_wait("the call never returned", || {
+            // SAFETY: this is the boot level's thread.
+            let _ = unsafe { core.spin_boot_once(Duration::from_millis(10)) };
+            done()
+        });
+    });
+    assert_eq!(CALL_SERVED.load(Ordering::SeqCst), 1, "requests served");
+    assert_eq!(CALL_ANSWER.load(Ordering::SeqCst), 1, "the call's reply");
+}
+
+static OWN_LEVEL_ANSWER: std::sync::Mutex<Option<(NodeResult<TestMsg>, Duration)>> =
+    std::sync::Mutex::new(None);
+
+/// As [`Caller`], without waiting for the server to be discovered.
+struct EagerCaller;
+impl Component for EagerCaller {
+    const NAME: &'static str = "eager_caller";
+    fn register(ctx: &mut NodeContext<'_>) -> NodeResult<()> {
+        Caller::register(ctx)
+    }
+}
+impl ExecutableNode for EagerCaller {
+    type State = ();
+    fn init() -> Self::State {}
+    fn on_callback(_s: &mut (), _cb: Callback<'_>, _ctx: &mut CallbackCtx<'_>) {}
+    fn tick(_s: &mut (), ctx: &mut nros::TickCtx<'_>) {
+        let mut answer = OWN_LEVEL_ANSWER.lock().unwrap();
+        if answer.is_none() {
+            let t = std::time::Instant::now();
+            let r =
+                ctx.call_for_name::<TestMsg, TestMsg, 64, 64>("/tick_call", &TestMsg { data: 41 });
+            *answer = Some((r, t.elapsed()));
+        }
+    }
+}
+
+/// On the server's own level the call could only time out, so it is refused
+/// at once, by name, and no request is sent.
+#[rstest]
+fn a_call_in_a_tick_to_a_server_on_its_own_level_is_refused_at_once(zenohd_unique: ZenohRouter) {
+    require_zenohd();
+    let locator = zenohd_unique.locator();
+    let config = ExecutorConfig::new(&locator)
+        .node_name("tick_own_level")
+        .domain_id(180);
+    let executor = Executor::open(&config).expect("Executor::open failed");
+    let runtime = ExecutorNodeRuntime::from_executor(executor);
+    // SAFETY: as the test above.
+    let core = unsafe {
+        nros::levels::LevelCore::new(
+            runtime,
+            2,
+            1,
+            core::ptr::NonNull::<u8>::dangling().as_ptr().cast(),
+            tick_lock,
+            tick_unlock,
+            tick_thread_id,
+        )
+    }
+    .expect("a two-level core");
+    // SAFETY: nothing borrowed leaves the closure.
+    unsafe {
+        core.with_runtime(|rt| {
+            rt.register_node::<Increment>().expect("the server");
+            rt.register_node::<EagerCaller>().expect("the caller");
+        })
+    };
+    let served = CALL_SERVED.load(Ordering::SeqCst);
+    for _ in 0..20 {
+        // SAFETY: this is the boot level's thread.
+        let _ = unsafe { core.spin_boot_once(Duration::from_millis(5)) };
+    }
+    let (answer, took) = OWN_LEVEL_ANSWER.lock().unwrap().expect("the tick ran");
+    assert_eq!(answer, Err(NodeDeclError::ServerOnOwnLevel));
+    assert!(took < Duration::from_millis(500), "refused after {took:?}");
+    assert_eq!(
+        CALL_SERVED.load(Ordering::SeqCst),
+        served,
+        "no request was sent"
+    );
+}
+
+// =============================================================================
 // Note on absent e2e pub→sub test
 // =============================================================================
 //
