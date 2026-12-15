@@ -1115,25 +1115,27 @@ pub(crate) fn core_from_levels(
                         (None, Service::Direct)
                     }
                     // GitHub #6786: a timer's unstated jitter is unknown,
-                    // never 0, as on the chain path.
-                    ReleaseKind::Periodic if r.jitter_us.is_none() => {
-                        unbounded = Some(gap(
-                            "release",
-                            &format!(
-                                "`{}` states no release jitter (`timer_jitter_ms`)",
-                                r.callback
-                            ),
-                        ));
-                        (None, Service::Direct)
-                    }
-                    ReleaseKind::Periodic | ReleaseKind::Sporadic => (
-                        r.period_us.map(|t| Arrival {
-                            period_us: t,
-                            // A sporadic release has no jitter of its own.
-                            jitter_us: r.jitter_us.unwrap_or(0),
-                        }),
-                        Service::Direct,
-                    ),
+                    // never 0, as on the chain path. The tick is charged
+                    // later, by `with_tick_jitter`.
+                    ReleaseKind::Periodic | ReleaseKind::Sporadic => match stated_jitter_us(r) {
+                        None => {
+                            unbounded = Some(gap(
+                                "release",
+                                &format!(
+                                    "`{}` states no release jitter (`timer_jitter_ms`)",
+                                    r.callback
+                                ),
+                            ));
+                            (None, Service::Direct)
+                        }
+                        Some(jitter_us) => (
+                            r.period_us.map(|t| Arrival {
+                                period_us: t,
+                                jitter_us,
+                            }),
+                            Service::Direct,
+                        ),
+                    },
                     ReleaseKind::Served => match (r.budget_us, r.budget_period_us) {
                         (Some(q), Some(p)) if budget_native(level.index) => {
                             (None, Service::KernelServer { q, p })
@@ -1442,6 +1444,20 @@ fn tick_charged(jitter_us: u64, overheads: &Overheads) -> u64 {
         .map_or(jitter_us, |t| jitter_us.saturating_add(t.us))
 }
 
+/// The release jitter, µs, that `r` states, before the kernel tick is
+/// charged ([`release_jitter_us`] charges it). `None` when a tick-released
+/// record states no jitter: unknown, never 0. Any other record's unstated
+/// jitter is 0, as it has none.
+// GitHub #6786: the one reader of a record's jitter; every other site goes
+// through it (gate `record-jitter-through-helper`).
+pub(crate) fn stated_jitter_us(r: &crate::callback_record::CallbackRecord) -> Option<u64> {
+    if r.tick_released() {
+        r.jitter_us
+    } else {
+        Some(r.jitter_us.unwrap_or(0))
+    }
+}
+
 /// The release jitter, µs, that `r` is released with on a kernel with
 /// `overheads`: its stated jitter, plus one tick when the kernel's timer
 /// releases it ([`CallbackRecord::tick_released`]) and the tick is stated.
@@ -1456,11 +1472,12 @@ pub fn release_jitter_us(
     r: &crate::callback_record::CallbackRecord,
     overheads: &Overheads,
 ) -> Option<u64> {
-    if r.tick_released() {
-        r.jitter_us.map(|j| tick_charged(j, overheads))
+    let j = stated_jitter_us(r)?;
+    Some(if r.tick_released() {
+        tick_charged(j, overheads)
     } else {
-        Some(r.jitter_us.unwrap_or(0))
-    }
+        j
+    })
 }
 
 /// A tick-released record whose release jitter is not stated: its release

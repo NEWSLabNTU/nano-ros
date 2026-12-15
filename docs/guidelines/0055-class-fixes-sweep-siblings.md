@@ -6,7 +6,8 @@ legacy:
 - I6
 status: active
 source: []
-gate: convention
+gate:
+- record-jitter-through-helper
 nets: []
 incidents:
 - 88
@@ -39,3 +40,7 @@ For each issue resolved since the last audit, re-run its characteristic
 grep and compare the hit count at the fix commit against HEAD. The gate half
 of this is category K. The fix itself goes through one shared helper
 (GL-0050).
+
+When the class has a grep-able shape, a gate refuses it outside that helper,
+allowlisted by function: `record-jitter-through-helper` holds every read of a
+callback record's release jitter to the one helper (#6786).

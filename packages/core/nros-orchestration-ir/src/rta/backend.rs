@@ -245,26 +245,37 @@ fn message_streams(records: &[CallbackRecord]) -> Result<Vec<(String, Arrival)>,
     records
         .iter()
         .filter(|r| message_driven(r))
-        .map(|r| match (r.release, r.period_us) {
-            (ReleaseKind::Periodic | ReleaseKind::Sporadic, Some(t)) if t > 0 => Ok((
-                r.callback.clone(),
-                Arrival {
-                    period_us: t,
-                    jitter_us: r.jitter_us.unwrap_or(0),
-                },
-            )),
-            // A record already marked unanalysable says why itself (its
-            // arrivals have no bound upstream, say).
-            _ => Err(match (&r.release, &r.reason) {
-                (ReleaseKind::Unanalysable, Some(why)) => {
-                    format!("{}: {why}", super::shown_callback(&r.callback))
+        .map(
+            |r| match (r.release, r.period_us, super::stated_jitter_us(r)) {
+                // GitHub #6786: the jitter is read through the one helper.
+                (ReleaseKind::Periodic | ReleaseKind::Sporadic, Some(t), Some(jitter_us))
+                    if t > 0 =>
+                {
+                    Ok((
+                        r.callback.clone(),
+                        Arrival {
+                            period_us: t,
+                            jitter_us,
+                        },
+                    ))
                 }
-                _ => format!(
-                    "{} states no least spacing of its messages",
+                (_, Some(_), None) => Err(format!(
+                    "{} states no release jitter (`timer_jitter_ms`)",
                     super::shown_callback(&r.callback)
-                ),
-            }),
-        })
+                )),
+                // A record already marked unanalysable says why itself (its
+                // arrivals have no bound upstream, say).
+                _ => Err(match (&r.release, &r.reason) {
+                    (ReleaseKind::Unanalysable, Some(why)) => {
+                        format!("{}: {why}", super::shown_callback(&r.callback))
+                    }
+                    _ => format!(
+                        "{} states no least spacing of its messages",
+                        super::shown_callback(&r.callback)
+                    ),
+                }),
+            },
+        )
         .collect()
 }
 

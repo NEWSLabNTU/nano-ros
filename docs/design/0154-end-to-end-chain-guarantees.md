@@ -299,6 +299,19 @@ For each chain route:
 Every step that lacks a fact contributes its `Absent` premise to the verdict instead of a number, so one run
 reports every missing fact of every route at once.
 
+**A timer's release term includes the kernel tick, a stated overhead.** A timer falls due between ticks and
+is made ready at the next one, so every release term built from a timer (a source's longest gap, M2's `J_r`,
+an arrival derived from a timer's publisher) is `(T, J + tick)`, the jitter S7 charges the same timer
+(#6786). An unstated tick is a missing fact, never 0. A timer's `jitter` is 0 when unstated (D4) only because
+its lateness is that tick: the default and the tick term stand or fall together. A sporadic record's period
+is `T_min` and gives no `(T, J)`.
+
+**Known over-approximation: the tick counted twice downstream.** `R⁺` is measured from the nominal release,
+so it already holds the tick lateness, and an output's jitter `J_release + (R⁺ − R⁻)` counts the tick twice.
+That is sound, and it stays until `R⁻` exists; then it is removed at both sites together, `nros-rt-passes`'
+`fixed_point::behind` and the guard hop's `j + r` in `guard_hops`. It is never removed by dropping the tick
+from the release.
+
 ### D6 — Coupling between chains, and when settings can be chosen per chain
 
 **Coupling is a relation the build computes.** Chains `A` and `B` in one image are coupled through:
