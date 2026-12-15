@@ -1133,7 +1133,6 @@ dependencies = [
  "quick-xml",
  "serde",
  "serde_json",
- "walkdir",
 ]
 
 [[package]]

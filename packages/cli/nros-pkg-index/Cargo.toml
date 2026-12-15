@@ -15,4 +15,3 @@ eyre = "0.6"
 quick-xml = "0.41"
 serde = { workspace = true }
 serde_json = { workspace = true }
-walkdir = "2.0"

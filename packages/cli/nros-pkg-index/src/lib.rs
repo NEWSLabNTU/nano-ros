@@ -40,7 +40,6 @@ use quick_xml::{events::Event, reader::Reader};
 use serde::{Deserialize, Serialize};
 
 pub mod xml;
-use walkdir::WalkDir;
 
 /// Workspace-root markers consulted by [`detect_workspace_root`]. The
 /// `NROS_WORKSPACE_ROOT` env var short-circuits the walk entirely.
@@ -83,30 +82,6 @@ pub const IGNORE_MARKERS: &[&str] = &[
 pub fn is_ignored_dir(dir: &Path) -> bool {
     IGNORE_MARKERS.iter().any(|m| dir.join(m).exists())
 }
-
-/// Directory names skipped during the recursive `package.xml` walk besides
-/// build output ([`is_build_output_dir`]): caches and source-control internals.
-const SKIP_DIRS: &[&str] = &[
-    ".git",
-    ".cargo",
-    "__pycache__",
-    // Agent worktrees. `.claude/worktrees/<name>/` holds a FULL checkout of
-    // this repository, so walking into one finds every package a second time
-    // and the index refuses the duplicate:
-    //
-    //   nros::main!: build_pkg_index: duplicate pkg name `native_talker` in
-    //   workspace `/…/nano-ros`: `/…/.claude/worktrees/agent-…/examples/linux/
-    //   rust/custom-transport-listener` and `…/custom-transport-talker`
-    //
-    // That broke a zephyr fixture build in the MAIN checkout because a
-    // DIFFERENT session happened to have a worktree open. Parallel agent
-    // sessions are normal here — CLAUDE.md's multi-session practices exist for
-    // them, and `.claude/worktrees/` is where the tooling puts them — so one
-    // session must not break another's build by merely existing. Skipping
-    // `.claude` rather than `worktrees`: the whole directory is tooling state,
-    // never source.
-    ".claude",
-];
 
 /// Is a directory of this name build output, which a walk looking for packages
 /// must not descend into?
@@ -231,80 +206,98 @@ struct CachedEntry {
     mtime: (u64, u32),
 }
 
-/// Every `package.xml` under `workspace_root`, sorted, skipping build output.
-///
-/// `on_entry` sees each entry the walk yields, in walk order; tests use it to
-/// change the tree mid-walk.
-fn find_package_xmls(
-    workspace_root: &Path,
-    on_entry: &mut dyn FnMut(&Path),
-) -> Result<Vec<PathBuf>> {
-    let mut package_xml_paths: Vec<PathBuf> = Vec::new();
-    let walker = WalkDir::new(workspace_root)
-        .follow_links(false)
-        .sort_by_file_name()
-        .into_iter();
-    let filter = |entry: &walkdir::DirEntry| -> bool {
-        if entry.depth() == 0 {
-            return true;
-        }
-        let file_name = entry.file_name().to_string_lossy();
-        if entry.file_type().is_dir() {
-            // Build output: a fixture build writes `target-fixtures*` beside
-            // the sources while other rows walk the same workspace.
-            if is_build_output_dir(&file_name) {
-                return false;
-            }
-            // Caches and source-control internals.
-            if SKIP_DIRS.iter().any(|name| file_name == *name) {
-                return false;
-            }
-            // A dir carrying any ignore marker is opaque to discovery.
-            if is_ignored_dir(entry.path()) {
-                return false;
-            }
-        }
-        true
-    };
+/// Directory names no package walk enters, besides build output
+/// ([`is_build_output_dir`]) and hidden directories: colcon's install and log
+/// trees, and vendored trees. Both hold `package.xml` files that are copies or
+/// third-party.
+const PRUNED_DIRS: &[&str] = &["install", "log", "third-party", "__pycache__"];
 
-    for entry in walker.filter_entry(filter) {
-        let entry = match entry {
-            Ok(entry) => entry,
-            // An entry listed by its parent and gone before the walk reached
-            // it: another build removed it. What is not there holds no
-            // package, so it is skipped rather than failing the whole index.
-            // The root itself is never skipped: a missing root is an error.
-            Err(e) if e.depth() > 0 && vanished(&e) => continue,
-            // The io cause goes in the message itself: a caller that prints
-            // only the top line (`nros::main!`) must still say what failed.
-            Err(e) => {
-                let at = e
-                    .path()
-                    .map(|p| format!(" at `{}`", p.display()))
-                    .unwrap_or_default();
-                bail!(
-                    "walk workspace root `{}`{at}: {e}",
-                    workspace_root.display()
-                );
-            }
-        };
-        on_entry(entry.path());
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        if entry.file_name() == "package.xml" {
-            package_xml_paths.push(entry.into_path());
-        }
-    }
-    // Deterministic iteration order so the cache is stable.
-    package_xml_paths.sort();
-    Ok(package_xml_paths)
+/// Is this directory name build output or a vendored tree?
+#[must_use]
+pub fn is_pruned_dir(name: &str) -> bool {
+    PRUNED_DIRS.contains(&name) || is_build_output_dir(name)
 }
 
-/// Did the walk fail only because the entry no longer exists?
-fn vanished(e: &walkdir::Error) -> bool {
-    e.io_error()
-        .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+/// Whether a walk that starts above `dir` prunes it: the ONE rule for which
+/// directories package discovery enters. A hidden directory (`.git`,
+/// `.cargo`, an agent's `.claude`), build output or a vendored tree
+/// ([`is_pruned_dir`]), a directory under an ignore marker, or another
+/// workspace ([`COLCON_WORKSPACE_MARKER`]). Asked of a directory BELOW the
+/// root the caller named, never of the root itself: a marker prunes
+/// descendants. A nested repository is NOT pruned: `vcs import` clones each
+/// package, so a package directory holds its own `.git`.
+#[must_use]
+pub fn walk_prunes(dir: &Path) -> bool {
+    let name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    name.starts_with('.')
+        || is_pruned_dir(name.as_ref())
+        || is_ignored_dir(dir)
+        || dir.join(COLCON_WORKSPACE_MARKER).exists()
+}
+
+/// What [`package_dirs`] found.
+#[derive(Debug, Default)]
+pub struct PackageDirs {
+    /// Every directory holding a `package.xml`, sorted.
+    pub dirs: Vec<PathBuf>,
+    /// Each directory that could not be read, with the reason. One unreadable
+    /// subtree does not hide the packages beside it.
+    pub unreadable: Vec<(PathBuf, std::io::Error)>,
+}
+
+/// THE package walk: every package under `root`, at any depth, as colcon finds
+/// them. It recurses until it meets a `package.xml` and never below one (what
+/// is package-shaped inside a package is a fixture or a copy), and it prunes by
+/// [`walk_prunes`]. The root is exempt from pruning: a caller that names a
+/// directory has decided to read it. Symlinks are not followed, so a link to
+/// an ancestor cannot loop.
+///
+/// Every lookup for a package goes through here: the provider scan, the
+/// interface index, the workspace index, the bringup lookup. A second walk
+/// with its own depth or skip list finds a different set of packages.
+// RFC-0152 D2 (#6333). Issue 1054: a marker prunes descendants, never the root.
+#[must_use]
+pub fn package_dirs(root: &Path) -> PackageDirs {
+    package_dirs_with(root, &mut |_| {})
+}
+
+/// [`package_dirs`], showing `on_dir` each directory as the walk enters it;
+/// tests use it to change the tree mid-walk.
+fn package_dirs_with(root: &Path, on_dir: &mut dyn FnMut(&Path)) -> PackageDirs {
+    let mut out = PackageDirs::default();
+    let mut stack = vec![(root.to_path_buf(), true)];
+    while let Some((dir, is_root)) = stack.pop() {
+        if !is_root && walk_prunes(&dir) {
+            continue;
+        }
+        on_dir(&dir);
+        if dir.join("package.xml").is_file() {
+            out.dirs.push(dir);
+            continue;
+        }
+        let entries = match fs::read_dir(&dir) {
+            Ok(e) => e,
+            // Listed by its parent and gone before the walk reached it:
+            // another build removed it, and what is not there holds no package.
+            Err(e) if !is_root && e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                out.unreadable.push((dir, e));
+                continue;
+            }
+        };
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                stack.push((entry.path(), false));
+            }
+        }
+    }
+    // The walk order follows `read_dir`, which differs between filesystems.
+    out.dirs.sort();
+    out.unreadable.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 /// Build the workspace pkg-index by recursive `package.xml` walk.
@@ -317,7 +310,16 @@ pub fn build_pkg_index(workspace_root: &Path) -> Result<PkgIndex> {
         .canonicalize()
         .wrap_err_with(|| format!("canonicalize workspace root `{}`", workspace_root.display()))?;
 
-    let package_xml_paths = find_package_xmls(&workspace_root, &mut |_| {})?;
+    let walked = package_dirs(&workspace_root);
+    if let Some((at, e)) = walked.unreadable.first() {
+        bail!(
+            "walk workspace root `{}` at `{}`: {e}",
+            workspace_root.display(),
+            at.display()
+        );
+    }
+    let package_xml_paths: Vec<PathBuf> =
+        walked.dirs.iter().map(|d| d.join("package.xml")).collect();
 
     // Try the OUT_DIR cache first.
     let cache_path = std::env::var_os("OUT_DIR")
@@ -723,31 +725,66 @@ mod walk_race_tests {
 
         let gone = root.join("m_out");
         let mut fired = false;
-        let found = find_package_xmls(&root, &mut |p: &Path| {
-            // The walk is sorted, so `a_pkg` comes before `m_out`, which the
-            // parent has already listed by then.
-            if !fired && p.ends_with("a_pkg") {
+        let found = package_dirs_with(&root, &mut |p: &Path| {
+            // `m_out` is entered before its `deep`, which its parent listed;
+            // whichever directory comes first, `m_out` goes while it or its
+            // children are still on the walk's stack.
+            if !fired && p != root {
                 fired = true;
                 std::fs::create_dir_all(root.join("b_new/inner")).unwrap();
                 std::fs::remove_dir_all(&gone).unwrap();
             }
-        })
-        .expect("a vanished directory must not fail the walk");
+        });
+        assert!(
+            found.unreadable.is_empty(),
+            "a vanished directory must not be reported: {:?}",
+            found.unreadable
+        );
         assert!(fired, "the hook never ran, so nothing was removed mid-walk");
 
         let names: Vec<String> = found
+            .dirs
             .iter()
-            .map(|p| {
-                p.parent()
-                    .unwrap()
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned()
-            })
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, ["a_pkg", "z_pkg"]);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// colcon's rule: any depth, nothing below a package, no pruned directory,
+    /// and the root named is never pruned itself.
+    #[test]
+    fn the_walk_finds_packages_as_colcon_does() {
+        let root = scratch("colcon").join("build");
+        let put = |rel: &str| {
+            std::fs::create_dir_all(root.join(rel)).unwrap();
+            std::fs::write(root.join(rel).join("package.xml"), pkg_xml("p")).unwrap();
+        };
+        put("flat");
+        put("group/sub/nested");
+        put("flat/test/copy");
+        for pruned in [
+            "install/a",
+            "log/a",
+            "third-party/a",
+            ".hidden/a",
+            "build/a",
+        ] {
+            put(pruned);
+        }
+        for (dir, marker) in [
+            ("colcon", "COLCON_IGNORE"),
+            ("ament", "AMENT_IGNORE"),
+            ("other_ws", COLCON_WORKSPACE_MARKER),
+        ] {
+            put(&format!("{dir}/a"));
+            std::fs::write(root.join(dir).join(marker), "").unwrap();
+        }
+        assert_eq!(
+            package_dirs(&root).dirs,
+            [root.join("flat"), root.join("group/sub/nested")]
+        );
+        let _ = std::fs::remove_dir_all(root.parent().unwrap());
     }
 
     /// The walk still fails when the root itself does not exist.
@@ -755,7 +792,8 @@ mod walk_race_tests {
     fn a_missing_root_is_still_an_error() {
         let root = scratch("noroot");
         let missing = root.join("not-there");
-        assert!(find_package_xmls(&missing, &mut |_| {}).is_err());
+        assert!(build_pkg_index(&missing).is_err());
+        assert_eq!(package_dirs(&missing).unreadable.len(), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 

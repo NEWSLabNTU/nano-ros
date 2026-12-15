@@ -40,18 +40,6 @@ use std::{
 
 use crate::package_xml::{PackageXml, Provision};
 
-/// Directory names never descended into besides build output
-/// ([`nros_pkg_index::is_build_output_dir`]): colcon's install and log trees,
-/// and vendored trees, both of which contain `package.xml` files that are
-/// copies or third-party. `third-party/` alone is large enough to dominate the
-/// walk.
-///
-/// Build output is the shared predicate's, not a list here (issue 0645 was an
-/// exact-name list that missed `build-workspace-fixtures/` and `target-<coord>/`:
-/// measured on `examples/workspaces/mixed`, 3923 of 7113 directories walked
-/// were build output, at four `stat`s each).
-const PRUNED_DIRS: &[&str] = &[".git", "install", "log", "third-party"];
-
 /// phase-581 W16 -- whether a walk of `outer` prunes `inner`: some directory
 /// from `inner` up to, but not including, `outer` holds `.colcon_workspace`,
 /// so [`walk_packages`] treats it as another workspace and does not descend.
@@ -64,39 +52,9 @@ pub fn behind_workspace_marker(inner: &Path, outer: &Path) -> bool {
         .any(|d| d.join(nros_pkg_index::COLCON_WORKSPACE_MARKER).exists())
 }
 
-/// Is this directory name build output or a vendored tree?
-///
-/// `pub` so the BOARD walk shares it rather than growing a second prune list.
-/// RFC-0064 R5 D2: boards were found by their own walk with its own rules,
-/// which is how a board came to have a descriptor and no announcement.
-pub fn is_pruned_dir(name: &str) -> bool {
-    PRUNED_DIRS.contains(&name) || nros_pkg_index::is_build_output_dir(name)
-}
-
-/// Whether a walk that starts above `dir` prunes it: the ONE rule for which
-/// directories package discovery enters, shared by every walk that must see
-/// what discovery sees (the configure stamp's input walk, #6399). A hidden
-/// directory (`.git`, `.cargo`, ...), build output or a vendored tree
-/// ([`is_pruned_dir`]), a directory under an ignore marker, or another
-/// workspace (`.colcon_workspace`). Asked of a directory BELOW the root the
-/// caller named, never of the root itself: a marker prunes descendants (see
-/// [`walk_packages`]). A nested repository is NOT pruned: `vcs import`
-/// clones each package, so a package directory holds its own `.git`.
-#[must_use]
-pub fn walk_prunes(dir: &Path) -> bool {
-    let name = dir
-        .file_name()
-        .map(|n| n.to_string_lossy())
-        .unwrap_or_default();
-    name.starts_with('.')
-        || is_pruned_dir(name.as_ref())
-        || is_ignored_dir(dir)
-        || dir.join(nros_pkg_index::COLCON_WORKSPACE_MARKER).exists()
-}
-
-// The marker list has one home, `nros-pkg-index` (the leaf crate every walk can
-// reach). Re-exported so the board walk and the tests keep their paths.
-pub use nros_pkg_index::{IGNORE_MARKERS, is_ignored_dir};
+// The walk's rules have one home, `nros-pkg-index` (the leaf crate every walk
+// can reach). Re-exported so the board walk and the tests keep their paths.
+pub use nros_pkg_index::{IGNORE_MARKERS, is_ignored_dir, is_pruned_dir, walk_prunes};
 
 /// A package that announces at least one provision.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -812,7 +770,7 @@ fn record_provider(dir: &Path, pkg: &PackageXml, root_index: usize, out: &mut Sc
 /// Factored out because phase-348 has two consumers with different questions —
 /// W1/W3 want "who provides what", W4 wants "every package and its depends" —
 /// and walking twice would double the I/O while letting the two disagree about
-/// which directories are pruned. Parse failures and unreadable directories
+/// which directories are pruned. The walk itself is [`nros_pkg_index::package_dirs`]. Parse failures and unreadable directories
 /// accumulate in `out.errors` either way.
 fn walk_packages(
     root: &Path,
@@ -822,75 +780,22 @@ fn walk_packages(
     if !root.is_dir() {
         return Ok(());
     }
-
-    // `(dir, depth)` — depth exists ONLY to exempt the root from the ignore
-    // markers, matching `nros_pkg_index::build_pkg_index`, whose walkdir filter
-    // returns `true` for `entry.depth() == 0` before any marker is read.
-    //
-    // issue 1054 — this walk checked the markers on every directory it popped,
-    // the root included, so `scan_roots(&[<nano-ros root>])` returned ZERO
-    // packages: the repository root carries its own `.nros-ignore` (issue
-    // 0621), whose header states the opposite contract in as many words — it
-    // "prunes the whole tree from any walk that starts ABOVE it" and "does NOT
-    // affect nano-ros's own discovery". `nros-pkg-index` honoured that; issue
-    // 0809 taught this walk the `.nros-ignore` SPELLING and did not carry the
-    // depth-0 exemption that makes the spelling safe. Two walks over one marker
-    // vocabulary must not mean two different things.
-    //
-    // The rule, stated positively: a marker prunes DESCENDANTS, never the root
-    // the caller named. A caller that hands us a directory has already decided
-    // to scan it, and a marker inside it cannot overrule that decision — it is
-    // addressed to walks from above.
-    //
-    // phase-581 W16 -- a directory below the root holding `.colcon_workspace`
-    // is ANOTHER workspace (a test fixture under nano-ros's own tree, an
-    // example workspace under a user's), with its own scan when it is built.
-    // Its packages are not this root's providers: `nros knob list` at the
-    // repository root listed the out-of-tree RMW fixture's `acme.pool_slots`
-    // as one of nano-ros's knobs. The root itself is exempt, as above.
-    let mut stack = vec![(root.to_path_buf(), 0usize)];
-    while let Some((dir, depth)) = stack.pop() {
-        if depth > 0 && walk_prunes(&dir) {
-            continue;
-        }
-
+    let walked = nros_pkg_index::package_dirs(root);
+    for (path, e) in walked.unreadable {
+        out.errors.push(ScanError {
+            path,
+            message: format!("read_dir: {e}"),
+        });
+    }
+    for dir in walked.dirs {
         let manifest = dir.join("package.xml");
-        if manifest.is_file() {
-            out.inputs.push(manifest.clone());
-            match PackageXml::parse(&manifest) {
-                Ok(pkg) => visit(&dir, &pkg, out),
-                Err(e) => out.errors.push(ScanError {
-                    path: manifest,
-                    message: format!("{e:#}"),
-                }),
-            }
-            // Do not descend into a package, as colcon does not. A package's
-            // own subdirectories are its sources, and anything package-shaped
-            // inside one is a fixture or a copy rather than a sibling provider.
-            continue;
-        }
-
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e,
-            // An unreadable directory is worth reporting but not fatal — a
-            // permission-denied subtree must not hide every provider above it.
-            Err(e) => {
-                out.errors.push(ScanError {
-                    path: dir.clone(),
-                    message: format!("read_dir: {e}"),
-                });
-                continue;
-            }
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            // `file_type()` rather than `is_dir()`: symlinks are not followed,
-            // so a link pointing at an ancestor cannot make the walk loop.
-            let Ok(ft) = entry.file_type() else { continue };
-            if !ft.is_dir() {
-                continue;
-            }
-            stack.push((path, depth + 1));
+        out.inputs.push(manifest.clone());
+        match PackageXml::parse(&manifest) {
+            Ok(pkg) => visit(&dir, &pkg, out),
+            Err(e) => out.errors.push(ScanError {
+                path: manifest,
+                message: format!("{e:#}"),
+            }),
         }
     }
     Ok(())
