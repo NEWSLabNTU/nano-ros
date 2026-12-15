@@ -2047,6 +2047,13 @@ unsafe extern "C" fn trigger_bridge(
     trigger(handles.as_ptr(), n, executor.trigger_context)
 }
 
+/// Whether an rclc trigger is `rclc_executor_trigger_any`, which fires
+/// whenever any handle is ready and so holds no ready callback back.
+fn holds_nothing_back(trigger: rclc_executor_trigger_t) -> bool {
+    let any: rclc_executor_trigger_t = Some(rclc_executor_trigger_any);
+    matches!((trigger, any), (Some(f), Some(g)) if core::ptr::fn_addr_eq(f, g))
+}
+
 /// Set the trigger condition for the executor.
 ///
 /// `context` is rclc's `trigger_object`: it is handed to `trigger` unchanged on
@@ -2084,10 +2091,18 @@ pub unsafe extern "C" fn rclc_executor_set_trigger(
     let mut rust_exec = get_executor(executor);
     match trigger {
         Some(_) => {
-            rust_exec.set_trigger(nros_node::Trigger::RawPredicate {
-                callback: trigger_bridge,
-                context: executor_ptr as *mut core::ffi::c_void,
-            });
+            // GitHub #6713 -- `rclc_executor_trigger_any` behind the bridge
+            // fires whenever any handle is ready, so it holds no ready
+            // callback back: the metadata probe is told it is the
+            // any-trigger, not a narrow one.
+            let any = holds_nothing_back(trigger);
+            rust_exec.set_trigger_reporting(
+                nros_node::Trigger::RawPredicate {
+                    callback: trigger_bridge,
+                    context: executor_ptr as *mut core::ffi::c_void,
+                },
+                any,
+            );
         }
         None => {
             rust_exec.set_trigger(nros_node::Trigger::Any);
@@ -6441,6 +6456,16 @@ mod tests {
 
     /// An empty handle array, spelled once so the `[]` has a type.
     const NO_HANDLES: [rclc_executor_trigger_handle_t; 0] = [];
+
+    #[test]
+    fn only_the_any_trigger_is_reported_as_holding_nothing_back() {
+        // GitHub #6713 -- the probe hears the any-trigger behind the bridge
+        // as the any-trigger, and every other rclc trigger as narrow.
+        assert!(super::holds_nothing_back(Some(rclc_executor_trigger_any)));
+        assert!(!super::holds_nothing_back(Some(rclc_executor_trigger_all)));
+        assert!(!super::holds_nothing_back(Some(rclc_executor_trigger_one)));
+        assert!(!super::holds_nothing_back(None));
+    }
 
     #[test]
     fn trigger_any_fires_when_one_handle_has_data() {

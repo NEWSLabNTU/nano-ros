@@ -8884,12 +8884,23 @@ impl<'s> Executor<'s> {
     /// Controls which handles must be ready before `spin_once` dispatches
     /// callbacks. Defaults to [`Trigger::Any`](crate::Trigger).
     pub fn set_trigger(&mut self, trigger: Trigger) {
+        let any = matches!(trigger, Trigger::Any);
+        self.set_trigger_reporting(trigger, any);
+    }
+
+    /// [`set_trigger`](Self::set_trigger) for a caller that knows better than
+    /// the variant whether its trigger holds a ready callback back: the C
+    /// API installs every rclc trigger as a [`Trigger::RawPredicate`], and
+    /// `rclc_executor_trigger_any` behind one holds nothing back. `any` is
+    /// only what the metadata probe is told; the trigger runs as given.
+    #[doc(hidden)]
+    pub fn set_trigger_reporting(&mut self, trigger: Trigger, any: bool) {
         #[cfg(feature = "registration-observer")]
         super::registration_observer::observe_executor_setting(
-            super::registration_observer::ObservedExecutorSetting::Trigger {
-                any: matches!(trigger, Trigger::Any),
-            },
+            super::registration_observer::ObservedExecutorSetting::Trigger { any },
         );
+        #[cfg(not(feature = "registration-observer"))]
+        let _ = any;
         self.trigger = trigger;
     }
 
