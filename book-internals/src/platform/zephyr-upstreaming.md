@@ -29,6 +29,7 @@ repro, and the post-merge cleanup so the PR is a copy-paste-and-rebase.
 | `pthread-mutex-unlock` | POSIX `k_mutex` | **no** (downstream-only) | n/a |
 | `cargo-features` / `rust-cargo-extra-args` / per-arch rust target | `modules/lang/rust/**` | **yes** (zephyr-lang-rust) | _not opened_ |
 | cyclonedds-on-Zephyr (threads, log-flush, sockwaitset, udp-rcvbuf, mcjoin) | cyclonedds fork | **yes** (eclipse-cyclonedds) | baked in fork pin |
+| `sentinel-log-panic` (3.7 + 4.4) | `subsys/logging/log_core.c`, `lib/os/mpsc_pbuf.c`, `include/zephyr/sys/mpsc_pbuf.h`, `kernel/thread.c` | **yes** | _held: needs the user's OK_ |
 
 Each in-tree patch exists in two forms that must stay in sync: a `.patch`
 (`zephyr/patches/<name>-4.4.patch`, `west patch`, Zephyr 4.x) and an
@@ -125,6 +126,44 @@ patch `modules/lang/rust`. Pursue upstream in
 `zephyrproject-rtos/zephyr-lang-rust` so the rust examples need no in-tree patch
 — this also removes the lang-rust-shape-drift the Phase 202.5 version-tolerant
 patch papers over. Upstream-paced; track here as PRs open.
+
+## Logging: a stack-sentinel fault under deferred logging (GitHub #6829)
+
+`scripts/zephyr/sentinel-log-panic-patch.sh` (both lines) and
+`zephyr/patches/sentinel-log-panic-4.4.patch` (`patches.yml` entry 8).
+
+**The bug.** On an SMP image with deferred logging, a stack overflow caught
+by `CONFIG_STACK_SENTINEL` hangs with nothing on the console. The sentinel is
+checked in `do_swap` with `_sched_spinlock` held, and the fatal report logs;
+any log call that wakes the log thread (`k_sem_give`) takes that lock again on
+the same CPU. On Cortex-A the sentinel is the only overflow detector
+(`ARM64_STACK_PROTECTION` depends on `ARM_MPU`, 3.7 and 4.4). Reproduced on
+`qemu_cortex_a53/smp`, Zephyr 3.7.2; each change below came from gdb on a hung
+boot, and the earlier changes alone left the report cut short or empty in
+some runs.
+
+The patch is several independent changes. On a Zephyr bump, check each one
+against the new tree: drop a row only when upstream has fixed what its reason
+names, and re-run the deferred sentinel cell
+(`tests/stack_overflow_guard.rs`) before dropping any.
+
+| # | File | Change | Why it is needed |
+|---|---|---|---|
+| 1 | `log_core.c` | Every `k_sem_give(&log_process_thread_sem)` becomes `z_log_wake_thread()`, which gives nothing in panic mode. | In panic mode each message is processed where it is logged; a wake takes the scheduler lock the panicking CPU may hold. |
+| 2 | `log_core.c` | `z_impl_log_panic` sets `panic_mode` before its early `z_log_init`. | That init enables the backend, and `z_log_notify_backend_enabled` wakes the log thread. |
+| 3 | `log_core.c` | In panic mode, `z_log_msg_post_finalize` drains the queue (`while (log_process())`) instead of processing one message. | On SMP the flush can stop at a message another CPU's log thread holds; one-per-message never clears that backlog, and the report's last lines were lost. |
+| 4 | `log_core.c` | The log thread consumes through `z_log_thread_process()`, which stops once `panic_mode` is set and marks itself busy; `log_panic` waits (at most 100 ms) for a busy thread to finish its message. | Both CPUs formatted into the backend's one output buffer at once, and the report came out garbled or cut short. |
+| 5 | `log_core.c` | `z_log_notify_backend_enabled` sets `backend_attached` before the first wake, not after. | A panic during the log thread's own start-up (its wake waiting on the lock) read `backend_attached` false, and `log_process` printed nothing at all. |
+| 6 | `mpsc_pbuf.h`, `mpsc_pbuf.c` | New flag `MPSC_PBUF_NO_WAKE` (`BIT(4)`): a buffer with it gives no semaphore on free or claim. `log_panic` sets it on the log buffer. | The flush frees each printed message, and that free woke writers blocked on a full buffer, under the same lock. |
+| 7 | `thread.c` | `z_check_stack_sentinel` calls `log_panic()` before `z_except_reason(K_ERR_STACK_CHK_FAIL)`. | The queue is flushed by polling, and the fatal report prints as it is logged. |
+
+After a sentinel trip logging stays in panic mode, as after any `LOG_PANIC`.
+Measured: unpatched, the deferred cell times out with an empty console;
+patched, 60 of 60 boots print the full report. 4.4 is compile-checked
+(`qemu_x86_64` SMP), not booted.
+
+Upstream: generic, and a candidate for one PR (rows 1 to 6 in logging, 7 in
+the kernel). Held until the user agrees to the report.
 
 ## cyclonedds-on-Zephyr
 
