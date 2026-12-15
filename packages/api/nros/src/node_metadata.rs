@@ -111,8 +111,10 @@ use alloc::{format, string::String as StdString, vec::Vec as StdVec};
 ///   ([`ExecutorWatch`]): the facts that decide whether an arrival can wait one
 ///   more pass of its level. `whole_program` is `true` when the probe ran the
 ///   image's own program (a census), `false` when it ran only the components'
-///   registration (whose executor is the probe's own, so `opened` says nothing
-///   about the image there). `semantics` names logical execution time when any
+///   registration (whose executor is the probe's own: `opened` there means the
+///   component's code opened an executor of its own, so the watch, the worst
+///   over every executor it saw, cannot be attributed to the one its nodes
+///   run on). `semantics` names logical execution time when any
 ///   executor was set to it; `trigger` is `narrow` when any was given a trigger
 ///   other than the any-trigger. **An absent key means nobody watched**, and a
 ///   consumer must not read it as the defaults.
@@ -132,7 +134,9 @@ pub struct ExecutorWatch {
     /// The probe ran the image's own program, not only its components'
     /// registration.
     pub whole_program: bool,
-    /// An executor was opened while the probe watched.
+    /// An executor was opened while the probe watched: over the whole program,
+    /// the image's; over a registration, one the component's code opened
+    /// itself, apart from the one its nodes run on.
     pub opened: bool,
     /// Some executor was set to logical execution time.
     pub logical_execution_time: bool,
@@ -967,11 +971,10 @@ impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usi
     }
 
     /// Fold in what another recorder's watch saw. Arms this one first, so a
-    /// watch handed over is never lost; `opened` is taken only from a watch
-    /// over the whole program.
+    /// watch handed over is never lost.
     pub fn absorb_executor_watch(&mut self, seen: ExecutorWatch) {
         self.arm_executor_watch(seen.whole_program);
-        if seen.whole_program && seen.opened {
+        if seen.opened {
             self.observe_executor_opened();
         }
         self.observe_executor_semantics(seen.logical_execution_time);

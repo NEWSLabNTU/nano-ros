@@ -439,6 +439,7 @@ mod tests {
                         crate::rta::ExecutorPass {
                             logical_execution_time: true,
                             narrow_trigger: true,
+                            opens_own_executor: false,
                         },
                     ),
                 ])),

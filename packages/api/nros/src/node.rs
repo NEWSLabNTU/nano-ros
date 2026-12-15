@@ -3677,6 +3677,10 @@ pub fn record_node_metadata_seeded_watching_prose<C: Component>(
     #[cfg(feature = "metadata-mode")]
     crate::metadata_mode::restart_executor_watch();
     let result = register_node_seeded::<C>(recorder, executor, seeds);
+    // An open seen here is the component's own (the watch started after the
+    // harness's): the sidecar says so, and the build then attributes none of
+    // the component's executor settings, since the watch is the worst over
+    // every executor it saw.
     #[cfg(feature = "metadata-mode")]
     if let Some(seen) = crate::metadata_mode::executor_settings_seen() {
         recorder.absorb_executor_watch(seen);

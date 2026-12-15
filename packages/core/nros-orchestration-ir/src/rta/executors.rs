@@ -24,6 +24,11 @@ pub struct ExecutorPass {
     pub logical_execution_time: bool,
     /// Its executor runs a trigger other than the any-trigger.
     pub narrow_trigger: bool,
+    /// Its component's code opened an executor of its own while it
+    /// registered, so the settings seen cannot be attributed to the executor
+    /// that runs this node.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opens_own_executor: bool,
 }
 
 /// Each node's [`ExecutorPass`], by node FQN; a node absent states nothing.
@@ -39,6 +44,11 @@ pub fn component_key(package: &str, executable: &str) -> String {
 /// Each of `model`'s launched nodes with the [`ExecutorPass`] its component
 /// states in `by_component` ([`component_key`]); a node whose component
 /// states nothing is left out.
+///
+/// A component's settings are those of the executor its nodes run on: its
+/// code reaches only the executor its nodes are handed, and a component that
+/// opens one of its own is observed doing so by the probe and carries
+/// [`ExecutorPass::opens_own_executor`], which keeps its levels a gap.
 #[must_use]
 pub fn executors_by_node(
     model: &ros_launch_manifest_model::SystemModel,
@@ -87,6 +97,10 @@ pub fn apply_executor_facts(
             match facts.get(node) {
                 None => why.push(format!(
                     "the settings of the executor that runs `{node}` were not observed"
+                )),
+                Some(p) if p.opens_own_executor => why.push(format!(
+                    "the component that launches `{node}` opens an executor of its own, so the \
+                     settings its code set cannot be attributed to the executor that runs `{node}`"
                 )),
                 Some(p) if p.narrow_trigger => why.push(format!(
                     "the executor that runs `{node}` has a trigger that can hold a ready \

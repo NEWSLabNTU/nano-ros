@@ -162,6 +162,10 @@ pub fn executor_facts(
                     logical_execution_time: seen.semantics
                         == ExecutorSemanticsSeen::LogicalExecutionTime,
                     narrow_trigger: seen.trigger == ExecutorTriggerSeen::Narrow,
+                    // A component reaches only the executor its nodes are
+                    // handed, unless its code opens one of its own; the probe
+                    // counts that open rather than trust the API to forbid it.
+                    opens_own_executor: !seen.whole_program && seen.opened,
                 },
             ))
         })
@@ -241,6 +245,17 @@ mod tests {
             ),
             // A sidecar from before the probe watched: no executor key.
             row("demo", "old", None),
+            // A registration that opened an executor of its own.
+            row(
+                "demo",
+                "own",
+                Some(ExecutorSettings {
+                    whole_program: false,
+                    opened: true,
+                    semantics: Sem::Standard,
+                    trigger: Trig::Any,
+                }),
+            ),
             // Two sidecars for one executable: neither is attributed.
             row("demo", "twice", seen(Sem::Standard, Trig::Any)),
             row("demo", "twice", seen(Sem::Standard, Trig::Any)),
@@ -254,7 +269,15 @@ mod tests {
                     ExecutorPass {
                         logical_execution_time: true,
                         narrow_trigger: true,
+                        opens_own_executor: false,
                     }
+                ),
+                (
+                    "demo/own".to_string(),
+                    ExecutorPass {
+                        opens_own_executor: true,
+                        ..ExecutorPass::default()
+                    },
                 ),
                 ("demo/talker".to_string(), ExecutorPass::default()),
             ]

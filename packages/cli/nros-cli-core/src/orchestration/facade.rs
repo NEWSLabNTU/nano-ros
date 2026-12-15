@@ -1925,6 +1925,7 @@ mod tests {
             ExecutorPass {
                 logical_execution_time: true,
                 narrow_trigger: false,
+                opens_own_executor: false,
             },
         )]
         .into();
