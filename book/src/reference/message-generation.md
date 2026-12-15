@@ -311,6 +311,20 @@ them, because they would silently fix a ROS 2 distro and the types would
 stop matching a peer on another one. A message package in your own
 workspace shadows the installed one of the same name.
 
+Every build looks for a message package in the same places, in this order, and
+the first that has it is used:
+
+1. your workspace's `src/`, then the `package_paths` in its `nros.toml`;
+2. the directories in `NROS_INTERFACE_SEARCH_PATH`;
+3. `AMENT_PREFIX_PATH`, in order;
+4. nano-ros's bundled copies.
+
+The first two are searched as colcon searches: at any depth, not below a
+package, and not into a directory that holds `COLCON_IGNORE` or
+`AMENT_IGNORE`. `nros ws interface-paths` prints the list for your workspace
+and why each entry is on it; add `--packages` to see which directory each
+package comes from.
+
 A CMake or plain `west` application never runs `nros configure`, and it
 follows the same rule. `find_package(<pkg>)` and `nros_generate_interfaces`
 stop when neither `NROS_INTERFACE_SEARCH_PATH` nor `AMENT_PREFIX_PATH` names

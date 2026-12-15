@@ -129,12 +129,7 @@ pub fn workspace_root_from(start: &std::path::Path) -> Option<PathBuf> {
     let mut cur = Some(abs.as_path());
     while let Some(dir) = cur {
         let src = dir.join("src"); // source-root: workspace-recognition
-        if src.is_dir()
-            && let Ok(entries) = std::fs::read_dir(&src)
-            && entries
-                .flatten()
-                .any(|e| e.path().join("system.toml").is_file())
-        {
+        if nros_pkg_index::is_workspace_src(&src, &|d| d.join("system.toml").is_file()) {
             return Some(dir.to_path_buf());
         }
         cur = dir.parent();
@@ -157,17 +152,15 @@ pub fn enclosing_workspace(dir: &std::path::Path) -> Option<PathBuf> {
         return Some(ws);
     }
     let leaf = dir.join("system.toml").is_file();
-    let colcon = std::fs::read_dir(dir.join("src")) // source-root: workspace-recognition
-        .map(|es| {
-            es.flatten().any(|e| {
-                // A package by any of the manifests a workspace package has:
-                // `nros new platform` scaffolds no `package.xml`.
-                ["package.xml", "Cargo.toml", "nros-platform.toml"]
-                    .iter()
-                    .any(|m| e.path().join(m).is_file())
-            })
-        })
-        .unwrap_or(false);
+    // A package by any of the manifests a workspace package has: `nros new
+    // platform` scaffolds no `package.xml`.
+    let is_package = |d: &std::path::Path| {
+        ["package.xml", "Cargo.toml", "nros-platform.toml"]
+            .iter()
+            .any(|m| d.join(m).is_file())
+    };
+    let src = dir.join("src"); // source-root: workspace-recognition
+    let colcon = nros_pkg_index::is_workspace_src(&src, &is_package);
     (leaf || colcon).then(|| dir.to_path_buf())
 }
 
@@ -651,8 +644,8 @@ mod tests {
         .unwrap();
         let ws = ws.canonicalize().unwrap();
         assert_eq!(facts_root(&nested), Ok(ws.clone()));
-        // The walk alone finds no root: the bringup is not a child of src/.
-        assert_eq!(workspace_root_from(&nested), None);
+        // The walk agrees: a grouped bringup makes `src/` a workspace's (#6333).
+        assert_eq!(workspace_root_from(&nested), Some(ws.clone()));
         assert_eq!(
             qualified_image(Some("fvp"), &nested).as_deref(),
             Some("unit_test_bringup:fvp")

@@ -281,3 +281,4 @@ ruled the three open questions:
 
 - 2026-12: drafted for the user's ruling.
 - 2026-12-12: Accepted. Q1 (run CMake; the stand-ins take option (c)), Q2 (Jazzy or later only) and Q3 (markers honoured in underlays) are recorded under "Rulings", and D1, D5 and the alternatives follow them.
+- 2026-12-15: W2 (#6333). D2 as built: an underlay is an entry of `NROS_INTERFACE_SEARCH_PATH`; a package configured on its own names itself and the interface packages beside it, never its parent, which a search at any depth would read to the bottom; and a link to a package is followed, a link to any other directory is not.

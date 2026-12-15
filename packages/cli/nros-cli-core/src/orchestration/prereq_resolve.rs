@@ -237,45 +237,6 @@ pub fn declared_depends(roots: &[PathBuf]) -> BTreeMap<String, Vec<String>> {
     out
 }
 
-/// Directories a `package.xml` scan must not descend into.
-///
-/// Issue 1337 — this predicate used to be written out twice, once in each
-/// walk below, and both copies pruned `build` and `target-*` but not
-/// `build-*`. The two OTHER `package.xml` walkers in this CLI
-/// ([`crate::pkg_index::build_pkg_index`] and
-/// [`crate::builder::discover::cargo_packages_by_walk`]) both prune the
-/// `build-` prefix, so a workspace that keeps its out-of-source build trees
-/// beside `src/` was walked in full by this scan and by no other.
-///
-/// Measured on Autoware Safety Island, whose tree had accumulated 85
-/// `build-*` directories: one `nros image-facts` opened 362,782 directories,
-/// 98.7% of every open it made, to read a single file. On btrfs over a
-/// 7200 RPM disk that was 242 MB of physical reads for 27 KB of answers and
-/// minutes in uninterruptible sleep.
-///
-/// The ignore markers are the ament convention the sibling walkers already
-/// honour; a scan that skipped them here would disagree with the index about
-/// what is in the workspace.
-fn is_pruned_dir(name: &str, path: &Path) -> bool {
-    if matches!(
-        name,
-        "build"
-            | "target"
-            | ".git"
-            | ".cargo"
-            | "external"
-            | "third-party"
-            | "node_modules"
-            | "__pycache__"
-    ) {
-        return true;
-    }
-    if name.starts_with("build-") || name.starts_with("target-") {
-        return true;
-    }
-    nros_pkg_index::is_ignored_dir(path)
-}
-
 /// `<depend>`, `<build_depend>`, `<exec_depend>`, `<test_depend>` … all of them.
 ///
 /// A tiny scanner rather than an XML parser: the tree has no namespaces or
@@ -462,29 +423,17 @@ pub fn nano_ros_provided_packages(nano_ros_root: Option<&Path>) -> BTreeSet<Stri
 
 /// Every `package.xml` under `roots`, as (path, text), each file once.
 fn package_xml_files(roots: &[PathBuf]) -> Vec<(std::path::PathBuf, String)> {
-    let mut out = Vec::new();
     let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
-    let mut stack: Vec<PathBuf> = roots.iter().rev().cloned().collect();
-    while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            let p = e.path();
-            let name = e.file_name().to_string_lossy().into_owned();
-            if p.is_dir() {
-                if !is_pruned_dir(&name, &p) {
-                    stack.push(p);
-                }
-            } else if name == "package.xml"
-                && seen.insert(p.canonicalize().unwrap_or_else(|_| p.clone()))
-                && let Ok(text) = std::fs::read_to_string(&p)
-            {
-                out.push((p, text));
-            }
-        }
-    }
-    out
+    roots
+        .iter()
+        .flat_map(|r| nros_pkg_index::package_dirs(r).dirs)
+        .map(|d| d.join("package.xml"))
+        .filter(|p| seen.insert(p.canonicalize().unwrap_or_else(|_| p.clone())))
+        .filter_map(|p| {
+            let text = std::fs::read_to_string(&p).ok()?;
+            Some((p, text))
+        })
+        .collect()
 }
 
 /// The name of a `package.xml`'s own package.

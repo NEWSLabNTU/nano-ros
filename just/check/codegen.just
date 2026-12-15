@@ -111,6 +111,17 @@ codegen-stamp-inputs:
 codegen-tool-reconfigure:
     @python3 scripts/check-codegen-tool-reconfigure.py
 
+# #6333 (RFC-0152 D2) -- every road asks one producer where an interface
+# package is (`cargo_nano_ros::interface_paths`; CMake through
+# `nros_interface_package()`), and every package lookup uses one walk
+# (`nros_pkg_index::package_dirs`). Fails on a CMake file that reads
+# AMENT_PREFIX_PATH or globs for package.xml itself, and on a Rust function
+# that lists a directory looking for package.xml with no stated reason.
+# guideline: none -- RFC-0152's one-search-list rule (#6333); no guideline states it yet
+[group("checks")]
+package-lookup-sites:
+    @python3 scripts/check-package-lookup-sites.py
+
 # guideline: GL-0050
 # issue 2530 -- the PlatformIO hook gets the codegen version anchor, with the
 # cmake bootstrap's contract (`_nros_bootstrap_codegen_assert_accepted`): ask

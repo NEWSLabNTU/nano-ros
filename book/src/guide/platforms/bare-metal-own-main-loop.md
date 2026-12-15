@@ -119,8 +119,8 @@ What each step does:
 Code generation finds message packages in this order: the directories in
 `NROS_INTERFACE_SEARCH_PATH`, then `AMENT_PREFIX_PATH`, then the copies
 nano-ros bundles. Point the variable at your own packages, as a list separated
-by `:` or `;`. Each entry is a colcon-style `src/` directory, whose
-subdirectories each hold one package with its `package.xml`:
+by `:` or `;`. Each entry is a colcon-style `src/` directory: every package
+below it, at any depth, is found by its `package.xml`:
 
 ```console
 export NROS_INTERFACE_SEARCH_PATH="$HOME/fw/msgs/src"
