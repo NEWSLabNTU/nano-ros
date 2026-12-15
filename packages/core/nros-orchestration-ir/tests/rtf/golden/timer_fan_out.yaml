@@ -57,12 +57,12 @@ m1:
     kind: service_client
     rule: S1.R7
     release_rule: null
-    release: sporadic
+    release: unanalysable
     source: request
-    reason: null
-    period_us: 100000
+    reason: 'its response arrivals are not derived yet: they are its issuers'' releases after the request, the server''s response and the reply'
+    period_us: null
     jitter_us: null
-    deadline_us: 100000
+    deadline_us: null
     deadline_stated: false
     exec_us: null
     exec_evidence: null
@@ -172,4 +172,8 @@ m2:
     rule: S2.R5
     dim: no_task_binding
     reason: 'no task binding: group `/sensor/default` names no sched task and the image derives none for it, so it runs on the default sched task'
-s1_degradations: []
+s1_degradations:
+- subject: /sensor/ask
+  rule: S1.R7
+  dim: unanalysable
+  reason: 'its response arrivals are not derived yet: they are its issuers'' releases after the request, the server''s response and the reply: this service client has nothing that bounds its arrivals, so it is placed best-effort. To make it analysable, no contract key bounds it yet: the analysis does not derive a service client''s response arrivals from the paths that issue its requests. Until it does, an image that supervises a deadline cannot carry it'

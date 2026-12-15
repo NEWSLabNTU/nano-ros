@@ -159,6 +159,7 @@ mod tests {
 
     fn task(name: &str, level: usize, c: u64, t: u64, d: u64) -> Task {
         Task {
+            refused: None,
             name: name.into(),
             level,
             rank: 0,

@@ -463,6 +463,7 @@ pub fn backend_verdicts(
             c.level_order.insert(0, super::LevelOrder::FixedPriority);
             for s in &mine {
                 c.tasks.push(Task {
+                    refused: None,
                     name: stream_name(&task.name, &s.work.name, s.of.as_deref()),
                     level: 0,
                     rank: 0,
@@ -678,6 +679,7 @@ mod tests {
 
     fn cb_task(name: &str, period_us: u64, c_us: u64) -> Task {
         Task {
+            refused: None,
             name: name.into(),
             level: 0,
             rank: 0,

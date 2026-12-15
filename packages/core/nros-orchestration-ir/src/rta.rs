@@ -284,6 +284,11 @@ pub struct Task {
     /// The missing fact that leaves its release, and so its own response,
     /// unbounded, when one does. Its load on the others is still charged.
     pub unbounded: Option<Gap>,
+    /// A construct the analysis has no rule for in this callback's own
+    /// terms, so its verdict is refused whatever else is stated. Its load on
+    /// the others is still charged as [`Task::unbounded`] says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refused: Option<TaskRefusal>,
     /// Less urgent callbacks of OTHER levels it cannot preempt (S2's NP
     /// relation, from exclusive groups). Members of its own level are always
     /// non-preemptive with it.
@@ -953,6 +958,33 @@ impl Load {
     }
 }
 
+/// Why one callback's own verdict is refused before its response is
+/// analysed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskRefusal {
+    /// A service client's response whose issuers are bounded: its arrivals
+    /// are their releases after the request, the server's response and the
+    /// reply, which nothing derives yet.
+    ClientResponseNotDerived,
+}
+
+impl TaskRefusal {
+    fn refusal(self, name: &str) -> Refusal {
+        match self {
+            // GitHub #6813, #6814.
+            TaskRefusal::ClientResponseNotDerived => Refusal {
+                construct: format!("the response arrivals of the service client `{name}`"),
+                rule: CLIENT_RESPONSE_RULE,
+            },
+        }
+    }
+}
+
+/// The rule a service client's response is refused under.
+pub const CLIENT_RESPONSE_RULE: &str = "a service client's response arrivals are not derived yet: they follow its issuers' \
+     releases after the request, the server's response and the reply";
+
 /// What the analysis has no rule for, and the rule that does not cover it.
 #[derive(Clone, Debug)]
 struct Refusal {
@@ -1172,6 +1204,12 @@ pub(crate) fn core_from_levels(
                     miss: r.miss,
                     service,
                     unbounded,
+                    // GitHub #6813 -- an unanalysable client response whose
+                    // issuers are bounded (S1.R7) is refused: no fact the
+                    // user states bounds it until its arrivals are derived.
+                    refused: (r.release == ReleaseKind::Unanalysable
+                        && r.source == crate::callback_record::ReleaseSource::Request)
+                        .then_some(TaskRefusal::ClientResponseNotDerived),
                     np_with: Vec::new(),
                     extra_pass: slot_rmw == Some(true),
                     // A timer path is released by the kernel's timer.
@@ -1366,6 +1404,7 @@ pub fn check_response(
     let name = format!("monitor check of `{row}`");
     let check = overheads.monitor_check.as_ref();
     core.tasks.push(Task {
+        refused: None,
         name: name.clone(),
         level: level.index,
         rank: 0,
@@ -1901,6 +1940,9 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             gaps,
         )
     };
+    if let Some(why) = me.refused {
+        return refused(why.refusal(&me.name), "S1.R7", gaps);
+    }
     if order == LevelOrder::Edf {
         let r = Refusal {
             construct: "a level ordered by earliest deadline".into(),
@@ -2580,6 +2622,7 @@ mod tests {
 
     fn task(name: &str, level: usize, rank: usize, c: u64, t: u64, d: u64) -> Task {
         Task {
+            refused: None,
             name: name.into(),
             level,
             rank,
@@ -4143,6 +4186,53 @@ mod tests {
 
         fn task<'a>(c: &'a Core, name: &str) -> &'a Task {
             c.tasks.iter().find(|t| t.name == name).unwrap()
+        }
+
+        /// A service client whose issuers are bounded has no derived
+        /// response arrivals: its own verdict is refused, naming it, and the
+        /// callbacks it can delay are not bounded by a least-spacing record
+        /// (GitHub #6813).
+        #[test]
+        fn a_service_client_response_is_refused_and_its_load_is_not_bounded() {
+            use crate::callback_record::{CallbackKind, ReleaseSource};
+            let mut m = m1();
+            m[0].kind = CallbackKind::ServiceClient;
+            m[0].release = ReleaseKind::Unanalysable;
+            m[0].source = ReleaseSource::Request;
+            m[0].period_us = None;
+            m[0].jitter_us = None;
+            m[0].reason = Some("its response arrivals are not derived yet".into());
+            let c = core_from_levels(&plan(), &m, &|_| false, None, Overheads::default());
+            let me = m[0].callback.clone();
+            assert_eq!(
+                task(&c, &me).refused,
+                Some(TaskRefusal::ClientResponseNotDerived)
+            );
+            let v = analyse(&c);
+            let mine = v.iter().find(|v| v.callback == me).unwrap();
+            assert!(
+                matches!(&mine.outcome, Outcome::Refused { construct, rule }
+                    if construct.contains(&me) && *rule == CLIENT_RESPONSE_RULE),
+                "{:?}",
+                mine.outcome
+            );
+            // Every other callback of the core it can delay has no bound.
+            for o in v.iter().filter(|v| v.callback != me) {
+                assert!(
+                    !matches!(
+                        o.outcome,
+                        Outcome::Meets { .. } | Outcome::MeetsWeaklyHard { .. }
+                    ),
+                    "{}: {:?}",
+                    o.callback,
+                    o.outcome
+                );
+            }
+            // An unanalysable client whose issuers are NOT bounded keeps the
+            // missing fact: source None, Unbounded, not refused.
+            m[0].source = ReleaseSource::None;
+            let c = core_from_levels(&plan(), &m, &|_| false, None, Overheads::default());
+            assert_eq!(task(&c, &me).refused, None);
         }
 
         #[test]
