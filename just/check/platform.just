@@ -969,6 +969,15 @@ baremetal-platform-arms:
 platform-port-arms:
     @python3 scripts/check/check-platform-port-arms.py
 
+# guideline: none -- one defect class (#6730), stated per port in the script
+# Every platform port says how the C library's `malloc` is locked. newlib's
+# default lock does nothing, so a port that forgets it links, runs, and corrupts
+# the heap later in some other task: ThreadX was fixed for it (issue 0680),
+# FreeRTOS was not. Buildless; self-tests on every run.
+[private]
+libc-heap-lock:
+    @python3 scripts/check/check-libc-heap-lock.py
+
 # Issue 2032's second route — a `nros_posix_*` name (the POSIX port's own, not
 # `<nros/platform.h>`) reached from code gated only on `cfg(unix)`. Zephyr
 # native_sim and the RTOS host sched tasks are `unix` without that port, so the

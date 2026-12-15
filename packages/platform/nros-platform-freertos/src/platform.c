@@ -292,6 +292,53 @@ void nros_platform_dealloc(void *ptr) {
     }
 }
 
+/* ---- The C library's own heap ----
+ *
+ * `malloc`, and C++ `new` through it, is a SECOND heap on a bare-metal image,
+ * beside `pvPortMalloc`, and the C library asks the platform to lock it.
+ * newlib's default `__malloc_lock` / `__malloc_unlock` do nothing, so two
+ * tasks that preempt one another inside `malloc` / `free` corrupt its free
+ * lists. On the AN536 an application task allocating over Cyclone's `gc` task
+ * freeing made 8 of 21 90 s runs jump through a freed sample's
+ * function table and stop without a word (GitHub #6730).
+ *
+ * Suspending the scheduler is what heap_4 and heap_3 do for the same job: it
+ * nests (newlib re-enters the lock from `realloc`), it allocates nothing, and
+ * it is safe before the scheduler starts. As with `pvPortMalloc`, an ISR must
+ * not allocate.
+ *
+ * STRONG on purpose. This object is in every image, so libc's do-nothing
+ * member is normally never extracted; if a link order ever extracted it first,
+ * a weak definition would lose to it in silence, and a strong one fails the
+ * link. An integrator whose project already locks newlib's heap gets that
+ * duplicate too, and says so with NROS_FREERTOS_LIBC_HEAP_LOCKED=1. */
+#if defined(NROS_FREERTOS_LIBC_HEAP_LOCKED) && (NROS_FREERTOS_LIBC_HEAP_LOCKED == 1)
+/* The integrator's own lock. */
+#elif NROS_FREERTOS_POSIX_PORT || defined(NROS_FREERTOS_HEAP_3) || defined(__GLIBC__)
+/* A host C library, whose allocator is thread-safe. */
+#elif defined(ESP_PLATFORM)
+/* ESP-IDF's `malloc` is `heap_caps_malloc`, which takes its own lock. */
+#elif defined(__NEWLIB__)
+struct _reent;
+void __malloc_lock(struct _reent *reent);
+void __malloc_unlock(struct _reent *reent);
+
+void __malloc_lock(struct _reent *reent) {
+    (void) reent;
+    vTaskSuspendAll();
+}
+
+void __malloc_unlock(struct _reent *reent) {
+    (void) reent;
+    (void) xTaskResumeAll();
+}
+#elif defined(__ti__)
+/* KNOWN GAP: TI Arm Clang's C library is not newlib and takes its lock
+ * another way. Nothing here installs one. GitHub #6748. */
+#else
+#error "nros-platform-freertos: this C library's malloc has no known lock. Two tasks inside malloc/free corrupt its heap. Lock it and define NROS_FREERTOS_LIBC_HEAP_LOCKED=1, or add its arm here."
+#endif
+
 /* ---- Heap stats (phase-230 1b / RFC-0034 D7) ----
  * FreeRTOS heap_4/5: used = configTOTAL_HEAP_SIZE − current free. FreeRTOS
  * is a Mode-A platform (nano-ros owns the allocator; zenoh-pico's z_malloc
