@@ -145,8 +145,10 @@ impl<'a> Facts<'a> {
     }
 
     /// The response time of `path`: the longest of the callbacks that run
-    /// it, or why it has none.
-    fn response(&self, path: &CallbackRef) -> Result<Premised, Gap> {
+    /// it, or why it has none. A verdict with no bound because a fact is not
+    /// stated names that fact: the runner's execution time or deadline from
+    /// its record, and each premise its analysis lists as unstated.
+    fn response(&self, path: &CallbackRef) -> Result<Premised, Vec<Gap>> {
         let mut worst: Option<Premised> = None;
         let mut seen = false;
         for c in self.runners(path) {
@@ -156,11 +158,24 @@ impl<'a> Facts<'a> {
             seen = true;
             let r = match &v.outcome {
                 Outcome::Meets { r_us } | Outcome::MeetsWeaklyHard { r_us, .. } => *r_us,
-                Outcome::Misses { why, .. } | Outcome::Unanalysable { reason: why } => {
-                    return Err(Gap::Step {
+                Outcome::Unanalysable { reason } => {
+                    let facts = self.unstated(path, &c, v);
+                    return Err(if facts.is_empty() {
+                        // A refusal, or a missing fact rta names only in
+                        // prose: #6711 splits the two.
+                        vec![Gap::Step {
+                            step: path.clone(),
+                            why: reason.clone(),
+                        }]
+                    } else {
+                        facts
+                    });
+                }
+                Outcome::Misses { why, .. } => {
+                    return Err(vec![Gap::Step {
                         step: path.clone(),
                         why: why.clone(),
-                    });
+                    }]);
                 }
             };
             let evidence = worst.map_or(v.evidence, |w| {
@@ -171,18 +186,50 @@ impl<'a> Facts<'a> {
         match worst {
             Some(p) => Ok(p),
             None if seen => unreachable!("a seen verdict gives a bound or a gap"),
-            None if self.runners(path).is_empty() => Err(Gap::NotAnalysed {
+            None if self.runners(path).is_empty() => Err(vec![Gap::NotAnalysed {
                 step: path.clone(),
                 what: "the transport hop into it: it runs outside this image".to_string(),
-            }),
+            }]),
             // In the image, and on no level the analysis ran: the schedule
             // binds no callback group of its node.
-            None => Err(Gap::Step {
+            None => Err(vec![Gap::Step {
                 step: path.clone(),
                 why: "no level of this image's schedule places it, so it has no response time"
                     .to_string(),
-            }),
+            }]),
         }
+    }
+
+    /// The facts an unanalysable verdict of `callback` (which runs `path`)
+    /// rests on that nobody states: its execution time and deadline, read
+    /// off its record, and each premise its analysis lists as a gap. Empty
+    /// when it names none.
+    fn unstated(&self, path: &CallbackRef, callback: &str, v: &RtaVerdict) -> Vec<Gap> {
+        let bounds = format!("the response time of `{}`", key(path));
+        let mut out = Vec::new();
+        if let Some(r) = self.records.get(callback) {
+            if r.exec_us.is_none() {
+                out.push(Gap::Fact(Absent::on(
+                    callback,
+                    "an execution time (C)",
+                    &bounds,
+                )));
+            }
+            if r.deadline_us.is_none() {
+                out.push(Gap::Fact(Absent::on(callback, "a deadline (D)", &bounds)));
+            }
+        }
+        for g in &v.gaps {
+            let fact = Gap::Fact(Absent::on(
+                callback,
+                &format!("the `{}` premise: {}", g.dim, g.reason),
+                &bounds,
+            ));
+            if !out.contains(&fact) {
+                out.push(fact);
+            }
+        }
+        out
     }
 }
 
@@ -220,6 +267,9 @@ fn gap_term(name: &'static str, f: &Fact) -> Term {
 /// The source's longest gap: the route's first term. A source outside the
 /// image states it by `min_rate` on the subscription that receives it; an
 /// in-image source by its own release, the longest of its publishers'.
+// A fault-triggered or request source falls back to the path's own release,
+// a term only when that release states a longest gap (ruling on #6710);
+// classifying them by their D4 rows is #6712.
 fn source_terms(f: &Facts<'_>, route: &Route) -> Result<Vec<Term>, Refusal> {
     let (Some(first), Some(hop)) = (route.steps.first(), route.hops.first()) else {
         return Ok(Vec::new());
@@ -312,7 +362,9 @@ fn wait_terms(f: &Facts<'_>, step: &CallbackRef, kind: InputKind) -> Result<Vec<
                     match f.response(p) {
                         Ok(r) if spread.is_none_or(|s| r.us > s.us) => spread = Some(r),
                         Ok(_) => {}
-                        Err(g) => terms.push(Term::gap("sync-spread", g)),
+                        Err(gs) => {
+                            terms.extend(gs.into_iter().map(|g| Term::gap("sync-spread", g)))
+                        }
                     }
                 }
             }
@@ -498,10 +550,10 @@ fn compose_route(f: &Facts<'_>, route: &Route) -> RouteVerdict {
             Ok(t) => terms.extend(t),
             Err(r) => refuse(r),
         }
-        terms.push(match f.response(step) {
-            Ok(r) => Term::known("response", r),
-            Err(g) => Term::gap("response", g),
-        });
+        match f.response(step) {
+            Ok(r) => terms.push(Term::known("response", r)),
+            Err(gs) => terms.extend(gs.into_iter().map(|g| Term::gap("response", g))),
+        }
         segments.push(Segment {
             step: step.clone(),
             hop: hop.clone(),
@@ -627,8 +679,8 @@ pub fn report(routes: &[RouteVerdict], findings: &mut Vec<nros_rt_ir::Finding>) 
                         diag: Diag::RtChainMisses,
                         subject: r.chain.clone(),
                         message: format!(
-                            "event chain `{}` is bounded at {} µs, above its max_latency of \
-                             {max_latency_us} µs: {of}; {}",
+                            "event chain `{}` is bounded at {} µs, its reaction time and data \
+                             age alike, above its max_latency of {max_latency_us} µs: {of}; {}",
                             r.chain,
                             bound.us,
                             terms_spelled(r)

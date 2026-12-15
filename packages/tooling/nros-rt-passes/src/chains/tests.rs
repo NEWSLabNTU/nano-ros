@@ -626,3 +626,67 @@ fn the_pass_runs_after_the_fixed_point_and_reports_each_route() {
         "{findings:?}"
     );
 }
+
+#[test]
+fn a_step_with_no_stated_execution_time_names_it_as_a_missing_fact() {
+    let mut ir = chain(None);
+    ir.tir.callback_records[2].exec_us = None;
+    ir.tir.m1.callbacks[2].exec_us = None;
+    let (_, routes) = composed(&ir);
+    let r = &routes[0];
+    assert!(
+        r.missing().iter().any(
+            |a| a.field == "an execution time (C)" && a.endpoint.as_deref() == Some("/c/sub_y")
+        ),
+        "{r:?}"
+    );
+    // Named as a fact, not as an opaque step gap.
+    let Verdict::Unbounded { gaps } = &r.verdict else {
+        panic!("{:?}", r.verdict)
+    };
+    assert!(
+        !gaps.iter().any(|(_, g)| matches!(g, Gap::Step { .. })),
+        "{gaps:?}"
+    );
+}
+
+#[test]
+fn a_service_source_with_no_stated_gap_is_a_missing_fact_never_zero() {
+    // `/s/srv` is a service server publishing `/x` with no stated rate;
+    // `/b/sub_x` runs `/b/p`.
+    let mut srv = sub_rec("/s", "srv", 10_000, 500, 10_000);
+    srv.kind = CallbackKind::ServiceServer;
+    srv.period_us = None;
+    let ir = ir(
+        vec![srv, sub_rec("/b", "sub_x", 10_000, 1_000, 20_000)],
+        &[("/s/srv", "/s/srv"), ("/b/sub_x", "/b/p")],
+        vec![merge(
+            path("/b", "p"),
+            MergeRule::Sum,
+            vec![trig(
+                "/b/sub_x",
+                "/x",
+                &[path("/s", "srv")],
+                periodic("/x", 10_000, 0),
+            )],
+        )],
+        vec![route(
+            &[path("/b", "p")],
+            vec![hop("/x", InputKind::Triggering)],
+            Some(1_000_000),
+        )],
+    );
+    let fp = iterate(&ir).expect("built");
+    let routes = compose(&ir, &fp);
+    let r = &routes[0];
+    r.check().unwrap();
+    // No fire: never bounded without the source's longest gap.
+    assert_eq!(r.bound(), None, "{r:?}");
+    let first = &r.segments[0].terms[0];
+    assert_eq!(first.name, "source-gap");
+    assert!(
+        matches!(&first.value, Err(Gap::Fact(a)) if a.field == "min_rate"
+            && a.endpoint.as_deref() == Some("/s/srv")),
+        "{first:?}"
+    );
+}

@@ -157,6 +157,11 @@ pub const SAFETY_DENY: &[&str] = &[
     // #6311: a hazard's FTTI provably missed, or not shown, on the realized
     // latencies (RFC-0150 S8.R5r).
     "rt-ftti",
+    // #6650: an end-to-end chain with no bound, with a construct the
+    // composition refuses, or bounded above its requirement (RFC-0154 D1).
+    "rt-chain-unbounded",
+    "rt-chain-unanalysable",
+    "rt-chain-misses",
 ];
 
 pub use nros_rt_passes::{diag_for, help_for};
