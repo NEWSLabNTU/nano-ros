@@ -540,18 +540,42 @@ def area_sizes(cfg: dict) -> dict[str, int]:
     return out
 
 
-def measure_run(cmd: str, budgets_file: Path = BUDGETS) -> int:
-    """Run `cmd` (a shell command) and print how much each area, and the
-    filesystem, changed: what one run writes, for the pre-gate floor."""
+def measure_run(cmd: str, budgets_file: Path = BUDGETS, interval: float = 5.0) -> int:
+    """Run `cmd` (a shell command) and print what it wrote: each area's growth,
+    and the filesystem's LOW POINT of free space while it ran, sampled every
+    `interval` seconds (a run that writes 50 G and deletes 20 G before it ends
+    needed the 50 G). The command runs with `NROS_KEEP_CACHES=1`, so a trim
+    inside it (`just ci gate` ends with one) reports instead of deleting, and
+    the deltas are growth, not growth minus evictions. Says whether the run
+    started warm (every area already populated) or cold."""
+    import threading
+
     cfg = tomllib.loads(budgets_file.read_text())
     before, free0 = area_sizes(cfg), shutil.disk_usage(ROOT).free
-    rc = subprocess.run(cmd, shell=True, cwd=ROOT).returncode
+    low = [free0]
+    done = threading.Event()
+
+    def sample() -> None:
+        while not done.wait(interval):
+            low[0] = min(low[0], shutil.disk_usage(ROOT).free)
+
+    t = threading.Thread(target=sample, daemon=True)
+    t.start()
+    env = dict(os.environ, NROS_KEEP_CACHES="1")
+    rc = subprocess.run(cmd, shell=True, cwd=ROOT, env=env).returncode
+    done.set()
+    t.join()
     after, free1 = area_sizes(cfg), shutil.disk_usage(ROOT).free
+    low[0] = min(low[0], free1)
+    cold = [k for k, v in before.items() if v == 0]
+    start = "cold (empty before the run: " + ", ".join(cold) + ")" if cold else "warm"
+    print(f"trim-caches: measure: `{cmd}`, started {start}, exit {rc}")
     for kind in before:
         print(f"trim-caches: measure: {kind}: {before[kind] / GIB:.1f} -> "
               f"{after[kind] / GIB:.1f} G ({(after[kind] - before[kind]) / GIB:+.1f} G)")
-    print(f"trim-caches: measure: filesystem free {free0 / GIB:.1f} -> {free1 / GIB:.1f} G "
-          f"({(free1 - free0) / GIB:+.1f} G); command exit {rc}")
+    print(f"trim-caches: measure: filesystem free {free0 / GIB:.1f} G before, "
+          f"{low[0] / GIB:.1f} G at its lowest, {free1 / GIB:.1f} G after: "
+          f"peak write {(free0 - low[0]) / GIB:.1f} G")
     return rc
 
 

@@ -1057,8 +1057,9 @@ reconfigure-stale mode="":
 # prints how much each cache grew over CMD (the pre-gate floor's measurement),
 # and `--floor` prints the measured floor.
 [group("dev")]
+[positional-arguments]
 trim-caches *args:
-    @python3 scripts/build/trim-caches.py {{args}}
+    @python3 scripts/build/trim-caches.py "$@"
 
 # issue 0445 — which coordinates have produced no runtime result, and for how
 # long. The probes write one line per non-running fixture under
