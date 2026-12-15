@@ -329,11 +329,12 @@ emit_record() {
 #   log-sink-small-stack(-legacy) a small-stack thread logs (issue 2738)
 #   log-dead-holder               a thread dies holding the log dispatcher (2738)
 #   log-stress                    many threads and an interrupt log at once (2762)
-#   stack-overflow-sentinel/-mpu  a thread overflows its stack on purpose (#6484)
+#   stack-overflow-sentinel/-mpu  a thread overflows its stack on purpose (#6484;
+#                                 -sentinel-deferred under deferred logging, GitHub #6829)
 #   board-import                  the FVP board-import smoke prints and exits (#6499)
 nros_leaf_opens_no_session() {
     case "$1" in
-        logging-smoke | log-sink-small-stack | log-sink-small-stack-legacy | log-dead-holder | log-stress | stack-overflow-sentinel | stack-overflow-mpu | board-import) return 0 ;;
+        logging-smoke | log-sink-small-stack | log-sink-small-stack-legacy | log-dead-holder | log-stress | stack-overflow-sentinel | stack-overflow-sentinel-deferred | stack-overflow-mpu | board-import) return 0 ;;
         *) return 1 ;;
     esac
 }

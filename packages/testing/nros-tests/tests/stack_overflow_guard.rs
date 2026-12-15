@@ -17,6 +17,13 @@
 //! - `qemu_cortex_a53/smp` (Cortex-A, which has no hardware guard here): the
 //!   sentinel.
 //!
+//! - `qemu_cortex_a53/smp` again, under DEFERRED logging, the default for
+//!   every image (GitHub #6829): the sentinel's fault is raised under the
+//!   scheduler lock, and the fatal report woke the log thread there, which
+//!   took that lock again. The image hung with nothing on the console. A
+//!   carried Zephyr patch (`scripts/zephyr/sentinel-log-panic-patch.sh`)
+//!   enters log panic mode first.
+//!
 //! Each cell asserts the guard the image says it built with, a fatal error
 //! whose reason is a stack overflow, a `Current thread` line naming
 //! `overflower`, and that the image never printed `survived`.
@@ -27,7 +34,10 @@
 //! Run with: `cargo nextest run -p nros-tests --test stack_overflow_guard`
 
 use nros_tests::{
-    fixtures::{RequireFixture, build_stack_overflow_mpu, build_stack_overflow_sentinel_smp},
+    fixtures::{
+        RequireFixture, build_stack_overflow_mpu, build_stack_overflow_sentinel_deferred_smp,
+        build_stack_overflow_sentinel_smp,
+    },
     qemu::{MPS2_AN385_ZEPHYR, QemuProcess},
     zephyr::{ZephyrPlatform, ZephyrProcess},
 };
@@ -100,4 +110,44 @@ fn a_stack_overflow_on_the_sentinel_names_the_thread() {
         "the system never halted: the overflow was not reported:\n{out}"
     );
     assert_reported(&out, "sentinel");
+}
+
+#[test]
+fn a_stack_overflow_on_the_sentinel_is_reported_under_deferred_logging() {
+    let binary = build_stack_overflow_sentinel_deferred_smp()
+        .require("the qemu_cortex_a53 overflow image, deferred logging");
+    let proc = ZephyrProcess::start(binary, ZephyrPlatform::QemuCortexA53Smp)
+        .expect("qemu_cortex_a53/smp boots");
+    // Shorter than nextest's 60 s limit, so a hang fails here with the
+    // console in the message rather than as a bare timeout.
+    let out = proc.wait_for_pattern(HALTED, Duration::from_secs(40));
+    assert!(
+        out.contains(HALTED),
+        "the system never halted: under deferred logging the overflow was not \
+         reported (the sentinel's fault deadlocked on the scheduler lock):\n{out}"
+    );
+    // Not `assert_reported`: the panic flush prints the queued boot lines on
+    // one CPU while the other prints its own, so the early lines (the guard
+    // banner among them) can interleave character by character. The fatal
+    // report is logged after the flush, one line at a time, and is whole.
+    let fatal = out
+        .lines()
+        .find(|l| l.contains("ZEPHYR FATAL ERROR"))
+        .unwrap_or_else(|| panic!("no fatal error: the overflow was silent:\n{out}"));
+    assert!(
+        fatal.contains(OVERFLOW),
+        "the fatal error is not a stack overflow: `{fatal}`\n{out}"
+    );
+    let current = out
+        .lines()
+        .find(|l| l.contains("Current thread"))
+        .unwrap_or_else(|| panic!("the fatal report names no thread:\n{out}"));
+    assert!(
+        current.contains(THREAD),
+        "the fatal report does not name the overflowing thread: `{current}`\n{out}"
+    );
+    assert!(
+        !out.contains(SURVIVED),
+        "the image ran on past its own overflow:\n{out}"
+    );
 }

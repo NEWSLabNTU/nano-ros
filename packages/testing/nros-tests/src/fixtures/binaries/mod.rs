@@ -7608,6 +7608,28 @@ pub fn build_stack_overflow_sentinel_smp() -> TestResult<&'static Path> {
         .map(|p| p.as_path())
 }
 
+/// GitHub #6829 -- the sentinel image under DEFERRED logging. Built into
+/// `<build-root>/build-stack-overflow-sentinel-deferred-smp/`.
+static STACK_OVERFLOW_SENTINEL_DEFERRED_SMP: OnceCell<PathBuf> = OnceCell::new();
+
+pub fn build_stack_overflow_sentinel_deferred_smp() -> TestResult<&'static Path> {
+    STACK_OVERFLOW_SENTINEL_DEFERRED_SMP
+        .get_or_try_init(|| {
+            let binary = zephyr_build_root()
+                .join("build-stack-overflow-sentinel-deferred-smp/zephyr/zephyr.elf");
+            require_prebuilt_binary_fresh_zephyr(
+                &binary,
+                ZephyrLeafSource {
+                    dir: "packages/testing/nros-tests/bins/stack-overflow-zephyr",
+                    lang: Some("c"),
+                    rmw: Some("zenoh"),
+                    conf_files: Some("prj.conf;a53.conf;deferred.conf"),
+                },
+            )
+        })
+        .map(|p| p.as_path())
+}
+
 /// #6484 -- the same image on `mps2/an385`, whose Cortex-M3 MPU gives the
 /// hardware guard the nros module turns on. Built into
 /// `<build-root>/build-stack-overflow-mpu/`.

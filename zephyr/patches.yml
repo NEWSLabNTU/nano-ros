@@ -239,3 +239,27 @@ patches:
       after CONFIG_RUST went from unset to y, the crate kept failing
       "CONFIG_RUST must be set" until its build-script output was deleted.
       UPSTREAMABLE: yes — human follow-up per book-internals/src/platform/zephyr-upstreaming.md.
+
+  # 8. A stack overflow the sentinel catches reaches the console under
+  #    deferred logging (GitHub #6829). The sentinel is checked in do_swap
+  #    with the scheduler lock held; the fatal report woke the log thread
+  #    there (k_sem_give), which took that lock again, and an SMP image hung
+  #    with nothing printed. Panic mode is entered first and wakes no thread.
+  #
+  #    In-tree builds (3.7 and 4.4) get the same change from
+  #    `scripts/zephyr/sentinel-log-panic-patch.sh`.
+  - path: sentinel-log-panic-4.4.patch
+    sha256sum: 5d51a6577ff9ee7642195eefa125e0bd69c307315d8d18084c3611ce0b2d9088
+    module: zephyr
+    author: nano-ros contributors
+    email: nano-ros@newslab.csie.ntu.edu.tw
+    date: 2026-12-16
+    upstreamable: true
+    comments: |
+      GitHub #6829. Generic Zephyr bug: on Cortex-A the sentinel is the only
+      overflow detector (ARM64_STACK_PROTECTION needs ARM_MPU), and its fault
+      is raised under _sched_spinlock. Measured on qemu_cortex_a53/smp,
+      Zephyr 3.7.2: gdb shows the fatal path spinning in k_sem_give on
+      log_process_thread_sem; with the patch the report prints.
+      UPSTREAMABLE: yes, with the user's OK — human follow-up per
+      book-internals/src/platform/zephyr-upstreaming.md.
