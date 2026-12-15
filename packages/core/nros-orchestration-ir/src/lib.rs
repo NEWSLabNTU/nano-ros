@@ -114,6 +114,8 @@ pub mod target_exec;
 /// Target facts in a model: which target its `measured:` facts hold for
 /// (rlm register K20), and the one reader of a timer path's jitter.
 pub mod target_facts;
+// RFC-0150 §6.3, §6.5: an IP interface's facts, `[net.<name>]`.
+pub mod net_link;
 // phase-601 W13 (RFC-0150 §6.3, §6.5): one delay and loss rule per transport
 // component kind, and a hop's bound as the sum of its stages (S3).
 pub mod transport_delay;

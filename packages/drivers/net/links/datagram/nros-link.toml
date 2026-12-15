@@ -1,0 +1,31 @@
+# RFC-0150 §6.3, §6.5: a UDP unicast flow over IP, as every IP stack nano-ros
+# runs on presents it (POSIX sockets, Zephyr's stack, lwIP). Written once for
+# the medium, so it serves zenoh-pico over UDP and any custom RMW over UDP
+# alike; what a protocol puts inside a datagram is that protocol's profile.
+#
+# Like the stream profile, the hop's delay is the analysis's, from the
+# deployment's `[net.<name>]` table (`nros_orchestration_ir::net_link`); the
+# hop's locator (`udp/<addr>:<port>`) or the board's interface picks it.
+#
+# A datagram is lost, not retransmitted, and a receiver's socket buffer drops
+# datagrams under overload even on a loopback (5.5% of an unthrottled UDP
+# stream on a Linux host's `lo`: packages/boards/nros-board-linux/nros-net.toml).
+# So `max_consecutive_loss` is not stated: a hop over this link is lossy
+# with the loss unstated until the deployment states it.
+[link]
+class = "datagram"
+medium = "shared"
+bus = "net"
+# The bytes the IP stack puts around one datagram's payload, layer 2 not
+# included:
+#   worst = IPv6 40 + UDP 8 = payload + 48
+#   min   = IPv4 20 + UDP 8 = payload + 28
+# None of our stacks sends IPv4 options or IPv6 extension headers. A datagram
+# larger than the interface MTU less its header is fragmented by IP; a
+# protocol keeps its datagrams under that (zenoh-pico: its batch size).
+overhead = { worst = { expr = "frame.payload + 48" }, min = { expr = "frame.payload + 28" } }
+
+# The IP stack's processing at each end; see the stream profile.
+# Its per-packet cost is not stated yet (#6722).
+[[link.tasks]]
+name = "ip_stack"

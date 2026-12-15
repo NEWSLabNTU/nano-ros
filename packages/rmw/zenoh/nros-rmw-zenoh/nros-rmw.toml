@@ -647,9 +647,12 @@ heap = true
 # on its way through zenoh-pico, and how each QoS policy lowers onto a link
 # class. Read against zenoh-pico at the pin this tree records
 # (packages/rmw/zenoh/zpico-sys/zenoh-pico, f307c74c) and the shim in
-# zpico-sys/c/zpico/zpico.c. Only the `frame` class (CAN FD, the multicast
-# transport) has lowering rows so far: an endpoint over any other class is
-# still a finding.
+# zpico-sys/c/zpico/zpico.c. The `frame` (CAN FD, the multicast transport),
+# `stream` (TCP) and `datagram` (UDP unicast) classes have lowering rows; an
+# endpoint over any other class is still a finding. The tx stages below are
+# still the `frame` link's (its 57-byte fragment, its 1-byte prefix); the
+# stream and datagram links' fragment size and TCP's 2-byte length prefix are
+# not stated yet (#6721), so a hop over them stays a gap at those stages.
 [rmw.realtime]
 status = "profiled"
 
@@ -786,15 +789,25 @@ bytes = { expr = "1" }
 # drops on a gap, and a frame link is lossy (RFC-0150 §6.4's own example).
 [rmw.realtime.lowering."reliability.reliable"]
 frame = { status = "unsupported" }
+stream = { status = "native" }
+datagram = { status = "unsupported" }
 
 [rmw.realtime.lowering."reliability.best_effort"]
 frame = { status = "native" }
+stream = { status = "approximated", semantics = "delivered reliably and in order: TCP never drops a sample on the link, it delays it and every later one behind its retransmission" }
+datagram = { status = "native" }
 
 [rmw.realtime.lowering."durability.volatile"]
 frame = { status = "native" }
+stream = { status = "native" }
+datagram = { status = "native" }
 
 [rmw.realtime.lowering."history.keep_last"]
 frame = { status = "approximated", semantics = "the receive ring holds zenoh.subscriber_ring_depth samples whatever depth the endpoint asks for, and keeps the newest when full" }
+stream = { status = "approximated", semantics = "the receive ring holds zenoh.subscriber_ring_depth samples whatever depth the endpoint asks for, and keeps the newest when full" }
+datagram = { status = "approximated", semantics = "the receive ring holds zenoh.subscriber_ring_depth samples whatever depth the endpoint asks for, and keeps the newest when full" }
 
 [rmw.realtime.lowering."history.keep_all"]
 frame = { status = "approximated", semantics = "KEEP_LAST(zenoh.subscriber_ring_depth): the static receive ring evicts its oldest sample when full" }
+stream = { status = "approximated", semantics = "KEEP_LAST(zenoh.subscriber_ring_depth): the static receive ring evicts its oldest sample when full" }
+datagram = { status = "approximated", semantics = "KEEP_LAST(zenoh.subscriber_ring_depth): the static receive ring evicts its oldest sample when full" }

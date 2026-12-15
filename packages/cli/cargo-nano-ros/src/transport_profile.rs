@@ -1906,6 +1906,42 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
         assert!(l.overhead.as_ref().is_some_and(|o| o.min.is_some()));
     }
 
+    /// The IP media: a stream (TCP) and a datagram (UDP) profile, each a
+    /// shared medium read with a `[net.<name>]` table, stating the IP stack's
+    /// bytes only (no protocol framing) and no loss bound.
+    #[test]
+    fn the_ip_link_profiles_are_shared_media_with_no_loss_bound() {
+        for (file, class, worst_hdr, min_hdr) in [
+            ("drivers/net/links/stream/nros-link.toml", "stream", 100, 40),
+            (
+                "drivers/net/links/datagram/nros-link.toml",
+                "datagram",
+                48,
+                28,
+            ),
+        ] {
+            let (path, text) = in_tree(file);
+            let l = parse_link_profile(&text, &path.display().to_string()).unwrap();
+            assert_eq!(l.class, class);
+            assert_eq!(l.medium, Medium::Shared);
+            assert_eq!(l.bus.as_deref(), Some("net"));
+            assert!(l.max_consecutive_loss.is_none(), "{file}");
+            assert!(l.describes.is_none(), "{file}: the medium is no protocol's");
+            assert_eq!(l.tasks.len(), 1);
+            let o = l.overhead.as_ref().unwrap();
+            let at = |p: &Param| match p {
+                Param::Expr(e) => e.value(&|f| (f == "frame.payload").then_some(1000.0)).ok(),
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(at(&o.worst), Some(1000.0 + f64::from(worst_hdr)), "{file}");
+            assert_eq!(
+                at(o.min.as_ref().unwrap()),
+                Some(1000.0 + f64::from(min_hdr)),
+                "{file}"
+            );
+        }
+    }
+
     /// #6309 -- `[rmw.realtime.startup]` states the session set-up and
     /// discovery bounds; each absent one stays unknown, and a key the table
     /// does not know is refused rather than read as unstated.
