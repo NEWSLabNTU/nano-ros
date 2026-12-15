@@ -350,4 +350,40 @@ diagnostics! {
                  needs every input",
         lint: ("rt-merge-may-be-absent", Allow),
     }
+
+    // #6650, RFC-0154 D1 and D5: the chain-compose pass.
+    /// An event chain's input route has no bound: a term of one of its
+    /// segments is missing. The reason lists every missing fact, with the
+    /// endpoint and the key to state, and every term not bounded for another
+    /// reason.
+    0037 RtChainUnbounded {
+        title: "an event chain's route has no end-to-end bound",
+        surfaces: [Cli, BuildScript],
+        remedy: "state each fact the reason lists as missing, on the endpoint it names; a term \
+                 named as not analysed has no key to state",
+        lint: ("rt-chain-unbounded", Warn),
+    }
+
+    // #6650, RFC-0154 D1.
+    /// An event chain's input route holds a construct the composition has no
+    /// sound rule for, such as a source that runs once.
+    0038 RtChainUnanalysable {
+        title: "an event chain's route holds a construct the analysis cannot bound",
+        surfaces: [Cli, BuildScript],
+        remedy: "the reason names the construct and the rule that refuses it; start the chain \
+                 from a source the steady-state analysis covers",
+        lint: ("rt-chain-unanalysable", Warn),
+    }
+
+    // #6650, RFC-0154 D1 and D5 step 4.
+    /// An event chain's input route is bounded, and its bound exceeds the
+    /// chain's `max_latency`. One bound answers both reaction time and data
+    /// age.
+    0039 RtChainMisses {
+        title: "an event chain's end-to-end bound exceeds its `max_latency`",
+        surfaces: [Cli, BuildScript],
+        remedy: "the reason gives each segment's terms; shorten the largest (a reader's period, \
+                 a synchroniser's window, a response time), or relax `max_latency`",
+        lint: ("rt-chain-misses", Warn),
+    }
 }

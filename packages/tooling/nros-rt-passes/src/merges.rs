@@ -102,6 +102,7 @@ fn lower_timed(
                 kind: InputKind::Triggering,
                 publishers: g.publishers_of(s),
                 source,
+                queue_depth: g.queue_depth(s),
             })
             .collect();
         for (s, buffer) in sampled {
@@ -111,6 +112,7 @@ fn lower_timed(
                 kind: InputKind::Sampled { buffer },
                 publishers: g.publishers_of(s),
                 source: g.source_model(s, &mut models),
+                queue_depth: g.queue_depth(s),
             });
         }
         merges.push(CallbackMerge {
@@ -138,6 +140,9 @@ fn lower_timed(
                         input_route_index: index,
                         steps: steps.iter().map(|k| path_ref(k)).collect(),
                         hops,
+                        // A requirement rounded down: never looser than
+                        // stated.
+                        max_latency_us: c.max_latency_ms.map(floor_us),
                     });
                     index += 1;
                 }
@@ -541,6 +546,11 @@ impl<'a> Graph<'a> {
         models.visiting.remove(key);
         models.outputs.insert(key.to_string(), m.clone());
         m
+    }
+
+    /// The KEEP_LAST depth the subscription `sub` states, if any.
+    fn queue_depth(&self, sub: &str) -> Option<u32> {
+        self.sub(sub)?.qos.as_ref()?.depth
     }
 
     /// The paths that read `topic`, and how, in endpoint then path key

@@ -27,8 +27,9 @@ use nros_orchestration_ir::{
     priority_plan::PriorityPlan,
     ros_launch_manifest_model::SystemModel,
 };
-pub use nros_rt_ir::{Diag, Dir, Finding, Ir, Level, Rir, Tir};
+pub use nros_rt_ir::{Diag, Dir, Finding, Ir, Level, Rir, Tir, chain};
 
+pub mod chains;
 pub mod fixed_point;
 pub mod merges;
 
@@ -178,6 +179,7 @@ pub fn registry() -> &'static [Pass] {
         MERGE_SEMANTICS,
         FIXED_POINT,
         RTA,
+        CHAIN_COMPOSE,
         PREMISES,
         FTTI_REALIZED,
         HORIZONS,
@@ -296,6 +298,45 @@ pub const RTA: Pass = Pass {
                 .map(|fp| fp.verdicts.clone())
                 .unwrap_or_default(),
         )
+    },
+};
+
+// RFC-0154 D1, D4 and D5 (#6650).
+/// Every event chain's input routes, bounded on the arrivals and response
+/// times `fixed-point` settled on ([`chains::compose`]). Its result is a
+/// `Vec<`[`nros_rt_ir::chain::verdict::RouteVerdict`]`>` in route order. An
+/// unbounded route is `RtChainUnbounded`, naming every missing fact; a route
+/// with a construct the composition cannot bound is `RtChainUnanalysable`;
+/// a bounded route above its chain's `max_latency` is `RtChainMisses`.
+pub const CHAIN_COMPOSE: Pass = Pass {
+    name: "chain-compose",
+    level: Level::Realized,
+    needs: &["fixed-point"],
+    run: |ir, results, findings| {
+        let routes = results
+            .get::<Option<fixed_point::FixedPoint>>("fixed-point")
+            .and_then(Option::as_ref)
+            .map(|fp| chains::compose(ir, fp))
+            .unwrap_or_default();
+        // A verdict that does not follow from its segments (a bound resting
+        // on a missing term) is the compiler's bug, reported as a level
+        // validator reports one.
+        for r in &routes {
+            if let Err(what) = r.check() {
+                findings.push(Finding {
+                    diag: Diag::RtLevelInvalid,
+                    subject: r.chain.clone(),
+                    message: format!(
+                        "route {} of event chain `{}`: {what}",
+                        r.input_route_index + 1,
+                        r.chain
+                    ),
+                    help: None,
+                });
+            }
+        }
+        chains::report(&routes, findings);
+        Box::new(routes)
     },
 };
 

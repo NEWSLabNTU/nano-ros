@@ -213,6 +213,9 @@ event_chains:
   event.bounded:
     trigger: { input: [/event/in] }
     output: [/event/out]
+    # A requirement for the chain-compose pass to judge: the source's longest
+    # gap (500 ms, from `min_rate`) plus the handler's response time.
+    max_latency: 600ms
   event.unbounded:
     trigger: { input: [/event/in_unbounded] }
     output: [/event/out_unbounded]

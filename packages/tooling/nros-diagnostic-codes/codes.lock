@@ -42,3 +42,6 @@ NROS-0033 RtMergeRateSum live
 NROS-0034 RtMergeRateMismatch live
 NROS-0035 RtMergeUnmatched live
 NROS-0036 RtMergeMayBeAbsent live
+NROS-0037 RtChainUnbounded live
+NROS-0038 RtChainUnanalysable live
+NROS-0039 RtChainMisses live
