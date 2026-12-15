@@ -1,8 +1,9 @@
 //! Two 10 Hz sources on one clock: `/pair/a` and `/pair/b` (RFC-0154 D9).
 //!
 //! The same-rate pair the two fusion nodes match. Both timers run at the same
-//! period T = 100 ms with no stated jitter, so M4's bound on the match window is
-//! T/2 = 50 ms: `pair` matches at the bound, `pair_tight` below it. Each sample
+//! period T = 100 ms with no stated jitter, released on the image's 1 ms tick,
+//! so M4's bound on the match window is T/2 + 2 ticks = 52 ms: `pair` matches
+//! at the bound, `pair_tight` below it. Each sample
 //! carries its publication stamp in milliseconds.
 
 #![no_std]

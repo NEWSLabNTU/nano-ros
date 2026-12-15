@@ -1,6 +1,6 @@
 //! The same-rate approximate pair BELOW M4's bound (RFC-0154 D9, rules M3 and M4).
 //!
-//! The same two inputs as `pair` with a 20 ms window, below T/2 = 50 ms: two
+//! The same two inputs as `pair` with a 20 ms window, below T/2 + 2 ticks = 52 ms: two
 //! sources with no stated phase may never come within it, so the analysis
 //! reports the matched rate as unguaranteed. On one host they usually do.
 //!

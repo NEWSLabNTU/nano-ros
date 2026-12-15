@@ -95,3 +95,15 @@ rmw = "zenoh"
 
 [image.linux]
 board = "linux"
+
+# RFC-0154 D5: the host kernel's tick, a stated overhead. Every timer's
+# release and M4's match window carry it, so the 10 Hz pair's bound is
+# T/2 + J_a + J_b = 50 + 1 + 1 = 52 ms. Unstated, the analysis names the
+# missing `tick_us` rather than treating the tick as 0.
+[timing.profiles.linux-host]
+board = "linux"
+source = "stated"
+tick_us = 1000
+
+[timing.select]
+linux = "linux-host"

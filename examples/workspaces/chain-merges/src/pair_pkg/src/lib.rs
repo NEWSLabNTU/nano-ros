@@ -1,14 +1,15 @@
 //! The same-rate approximate pair AT M4's bound (RFC-0154 D9, rules M3 and M4).
 //!
-//! Two 10 Hz inputs with no stated jitter: T/2 = 50 ms, so a 50 ms window finds
-//! a matched set for every message, and the matched rate is guaranteed.
+//! Two 10 Hz inputs with no stated jitter, released on the image's 1 ms tick:
+//! T/2 + 2 ticks = 52 ms, so a 52 ms window finds a matched set for every
+//! message, and the matched rate is guaranteed.
 //!
 //! An approximate-time fan-in: each arrival on `/pair/a` or `/pair/b` is
 //! matched against the latest unmatched sample of the other input, and a pair
-//! whose stamps differ by at most 50 ms is published on `/pair/fused` with the
+//! whose stamps differ by at most 52 ms is published on `/pair/fused` with the
 //! older stamp (the pair's data age). nano-ros has no synchroniser, so the
 //! node matches in its own state; the contract states the policy
-//! (`sync: { policy: approximate, max_interval: 50ms }`).
+//! (`sync: { policy: approximate, max_interval: 52ms }`).
 
 #![no_std]
 
@@ -19,7 +20,7 @@ use nros::{
 use std_msgs::msg::Int32;
 
 /// The match window, as the contract's `sync.max_interval` states it.
-const WINDOW_MS: i32 = 50;
+const WINDOW_MS: i32 = 52;
 
 pub struct Pair;
 
