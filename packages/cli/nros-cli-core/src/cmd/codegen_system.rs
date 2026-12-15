@@ -769,7 +769,7 @@ pub fn run(args: Args) -> Result<()> {
                 board.as_deref(),
             )
             .map_err(|e| eyre::eyre!("codegen-system: {e}"))?;
-            let facts = crate::orchestration::image_facts::image_facts(
+            let mut facts = crate::orchestration::image_facts::image_facts(
                 &rmws,
                 Some(
                     &bringup
@@ -794,6 +794,17 @@ pub fn run(args: Args) -> Result<()> {
                     &bringup.system,
                     target.as_deref(),
                 ),
+            );
+            // GitHub #6713 -- this bake generates the entry, so what each
+            // node's executor runs is what its component's code set, which
+            // the workspace's fresh probe sidecars state.
+            facts.executors = crate::orchestration::image_facts::executor_facts_in(
+                &workspace,
+                crate::orchestration::metadata_refresh::probe_nano_ros_root(
+                    &workspace,
+                    args.nano_ros_path.clone(),
+                )
+                .as_deref(),
             );
             let (derived, warnings) = crate::orchestration::model_ingest::derive_execution_in_plan(
                 &mut owned.system,

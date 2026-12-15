@@ -808,13 +808,26 @@ fn derive_entry_sched_tasks(
             .unwrap_or_else(|| std::path::Path::new(".")),
     )?;
     // #6305 -- the tick, from the timing profile the caller resolved.
-    let facts = crate::orchestration::image_facts::image_facts(
+    let mut facts = crate::orchestration::image_facts::image_facts(
         &rmws,
         plan.session.rmw.as_deref(),
         timing,
         clocks.clone(),
         lifecycle_activation_us,
     );
+    // GitHub #6713 -- this road generates the entry, so what each node's
+    // executor runs is what its component's code set, which the fresh probe
+    // sidecars of the workspace the model was synced in state.
+    facts.executors = plan
+        .launch_file
+        .parent()
+        .and_then(crate::cmd::image_facts::enclosing_workspace)
+        .and_then(|ws| {
+            crate::orchestration::image_facts::executor_facts_in(
+                &ws,
+                crate::orchestration::metadata_refresh::probe_nano_ros_root(&ws, None).as_deref(),
+            )
+        });
     // RFC-0151 D6 -- the one driver; this road only renders its result.
     let compiled = nros_rt_driver::compile(
         &nros_rt_driver::Inputs {

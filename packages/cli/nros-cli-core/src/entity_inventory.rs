@@ -14441,6 +14441,7 @@ contracts:
 
     fn probe(pkg: &str, exec: &str, rows: Vec<EntityDecl>) -> ProbeRow {
         ProbeRow {
+            executor: None,
             executable: Some(exec.into()),
             description_max_len: None,
             parameters: Vec::new(),

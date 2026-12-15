@@ -1689,13 +1689,47 @@ fn write_image_facts(
         ),
     >,
 ) -> Result<bool> {
-    let file = nros_orchestration_ir::image_facts::ImageFactsFile {
+    let path = dir.join(nros_orchestration_ir::image_facts::IMAGE_FACTS_FILE);
+    let mut file = nros_orchestration_ir::image_facts::ImageFactsFile {
         images: images.into_iter().collect(),
     };
-    write_if_changed(
-        &dir.join(nros_orchestration_ir::image_facts::IMAGE_FACTS_FILE),
-        &file.render(),
-    )
+    // GitHub #6713 -- the executors' facts are stated after the probe refresh
+    // ([`restate_executor_facts`]), which runs after this write. Carry what
+    // that step last stated, so a sync whose sidecars did not move writes the
+    // same bytes twice and moves no mtime.
+    if let Some(old) = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| nros_orchestration_ir::image_facts::ImageFactsFile::parse(&t, &path).ok())
+    {
+        for (image, f) in &mut file.images {
+            if f.executors.is_none() {
+                f.executors = old.images.get(image).and_then(|o| o.executors.clone());
+            }
+        }
+    }
+    write_if_changed(&path, &file.render())
+}
+
+// GitHub #6713.
+/// State, in the adapter's image-facts file under `dir`, what each probed
+/// component's code set on its executor: `by_component`, from the probe
+/// sidecars the refresh just made current. Every image the adapter serves
+/// generates its entry, so each takes the same facts. Writes only on change;
+/// `false` when there is no image-facts file there or nothing moved.
+pub fn restate_executor_facts(
+    dir: &Path,
+    by_component: &std::collections::BTreeMap<String, nros_orchestration_ir::rta::ExecutorPass>,
+) -> Result<bool> {
+    let path = dir.join(nros_orchestration_ir::image_facts::IMAGE_FACTS_FILE);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Ok(false);
+    };
+    let mut file = nros_orchestration_ir::image_facts::ImageFactsFile::parse(&text, &path)
+        .map_err(|e| eyre::eyre!("{e}"))?;
+    for f in file.images.values_mut() {
+        f.executors = Some(by_component.clone());
+    }
+    write_if_changed(&path, &file.render())
 }
 
 fn write_if_changed(dst: &Path, body: &str) -> Result<bool> {
@@ -1860,6 +1894,50 @@ pub(crate) mod image_features_fixture {
 
 #[cfg(test)]
 mod tests {
+    // GitHub #6713 -- the facade's executor facts are the probe refresh's,
+    // stated after it; the facade's own write, which runs before it, keeps
+    // what that step last stated, so a sync that moved nothing writes nothing.
+    #[test]
+    fn the_executor_facts_are_restated_after_the_refresh_and_kept_by_the_facade_write() {
+        use nros_orchestration_ir::{
+            image_facts::{IMAGE_FACTS_FILE, ImageFactsFile},
+            rta::ExecutorPass,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let read = || {
+            let path = dir.path().join(IMAGE_FACTS_FILE);
+            ImageFactsFile::parse(&std::fs::read_to_string(&path).unwrap(), &path).unwrap()
+        };
+        let image = || {
+            [(
+                Some("board".to_string()),
+                nros_orchestration_ir::image_facts::ImageFacts::default(),
+            )]
+        };
+        // No facts file yet: nothing to restate.
+        assert!(!super::restate_executor_facts(dir.path(), &Default::default()).unwrap());
+        // The facade writes before the refresh: no executor facts yet.
+        super::write_image_facts(dir.path(), image()).unwrap();
+        assert_eq!(read().images[&Some("board".into())].executors, None);
+        // The refresh found a component that now sets logical execution time.
+        let snapshot: std::collections::BTreeMap<_, _> = [(
+            "demo/snapshot".to_string(),
+            ExecutorPass {
+                logical_execution_time: true,
+                narrow_trigger: false,
+            },
+        )]
+        .into();
+        assert!(super::restate_executor_facts(dir.path(), &snapshot).unwrap());
+        assert_eq!(
+            read().images[&Some("board".into())].executors.as_ref(),
+            Some(&snapshot)
+        );
+        // The next sync: the facade write keeps them, and the restate of the
+        // same sidecars changes nothing.
+        assert!(!super::write_image_facts(dir.path(), image()).unwrap());
+        assert!(!super::restate_executor_facts(dir.path(), &snapshot).unwrap());
+    }
     use super::*;
 
     fn in_tree() -> RmwIndex {

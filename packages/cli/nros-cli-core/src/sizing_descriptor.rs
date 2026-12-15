@@ -5461,6 +5461,7 @@ mod tests {
             image: None,
         };
         let row = crate::orchestration::metadata_refresh::ProbeRow {
+            executor: None,
             executable: Some("talker".into()),
             description_max_len: None,
             parameters: Vec::new(),
@@ -5501,6 +5502,7 @@ mod tests {
             "probe",
             &plain,
             &[crate::orchestration::metadata_refresh::ProbeRow {
+                executor: None,
                 executable: Some("talker".into()),
                 description_max_len: None,
                 parameters: Vec::new(),

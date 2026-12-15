@@ -1327,6 +1327,10 @@ pub struct ProbeRow {
     /// set. `None` (a sidecar from before schema v7, or a producer that did
     /// not watch) is no evidence that an empty list means zero.
     pub parameters_watched: Option<bool>,
+    /// GitHub #6713 -- the sidecar's `executor`: what the component's code
+    /// set on its executor while the probe watched. `None` when nobody
+    /// watched (a sidecar from before schema v10).
+    pub executor: Option<super::source_metadata::ExecutorSettings>,
 }
 
 /// The workspace's FRESH probe sidecars, one row each, under the freshness rule
@@ -1453,6 +1457,7 @@ pub fn probe_rows_and_stale(ws_root: &Path, nano_ros: Option<&Path>) -> Result<P
                     description_max_len,
                     parameters,
                     parameters_watched: doc.parameter_declarations_watched,
+                    executor: doc.executor,
                     entities: ComponentEntities {
                         pkg,
                         class: component.clone(),
