@@ -448,8 +448,7 @@ pub fn model_rel_to_inputs(
     }
     // A per-target model (`config/<stem>.<target>.yaml`) has the inputs of
     // the model it splits.
-    let (base, target) = split_target_model_rel(model_rel);
-    Ok(target.and_then(|_| model_name_to_inputs(&cfg, &base)))
+    Ok(target_split_of(&cfg, model_rel).and_then(|(base, _)| model_name_to_inputs(&cfg, &base)))
 }
 
 fn model_name_to_inputs(
@@ -501,10 +500,35 @@ pub fn target_model_rel(base_rel: &str, target: &str) -> String {
     }
 }
 
-/// The inverse of [`target_model_rel`], read syntactically: `(base, Some(t))`
-/// for `config/<stem>.<t>.yaml`, `(rel, None)` otherwise. A file stem with no
-/// dot is never a target split, so a declared `out` keeps its name.
-pub fn split_target_model_rel(rel: &str) -> (String, Option<String>) {
+/// The model `rel` splits and the target it is split for, or `None` when `rel`
+/// is a model of its own.
+// GitHub #6808.
+/// A `[[model]]` declaration decides, not the file name: a declared
+/// `out = "system_model.vp.yaml"` is its own model even beside
+/// `system_model.yaml`, and `system_model.vp.zephyr.yaml` splits it.
+pub fn target_split_of(
+    cfg: &crate::system_launch::SystemLaunch,
+    rel: &str,
+) -> Option<(String, String)> {
+    if declares_model(cfg, rel) {
+        return None;
+    }
+    match split_target_model_rel(rel) {
+        (base, Some(target)) => Some((base, target)),
+        _ => None,
+    }
+}
+
+/// Whether a `[[model]]` row's `out` names the file `rel` names.
+pub fn declares_model(cfg: &crate::system_launch::SystemLaunch, rel: &str) -> bool {
+    let file = |p: &str| Path::new(p).file_name().map(std::ffi::OsStr::to_os_string);
+    cfg.models.iter().any(|d| file(&d.out) == file(rel))
+}
+
+/// The inverse of [`target_model_rel`], read off the name alone: `(base,
+/// Some(t))` for `config/<stem>.<t>.yaml`, `(rel, None)` otherwise. A name
+/// does not say whether a declared model has it; ask [`target_split_of`].
+fn split_target_model_rel(rel: &str) -> (String, Option<String>) {
     let Some(stem) = rel.strip_suffix(".yaml") else {
         return (rel.to_string(), None);
     };
@@ -1062,7 +1086,8 @@ pub fn ensure_model(
     }
     // A per-target model resolves for its target, so the resolver folds in
     // that target's platform file (issue 2601).
-    if let (_, Some(target)) = split_target_model_rel(model_rel) {
+    let cfg = crate::system_launch::SystemLaunch::read(&bringup_dir.join("system.toml"))?;
+    if let Some((_, target)) = target_split_of(&cfg, model_rel) {
         cmd.arg("--target").arg(target);
     }
     // phase-531 W3 — a generated launch tree resolves from its mirror root.
@@ -1708,6 +1733,28 @@ mod tests {
         assert_eq!(
             split_target_model_rel("config/x_model.refused-20261202T000000Z.yaml").1,
             None
+        );
+    }
+
+    /// GitHub #6808 -- a declared model is never a split, whatever its name
+    /// looks like and whatever file sits beside it; a split of it is one.
+    #[test]
+    fn a_declared_model_is_never_a_target_split() {
+        let cfg = crate::system_launch::SystemLaunch::from_toml_str(
+            "[[model]]\nlaunch = \"system.launch.xml\"\nout = \"system_model.vp.yaml\"\n",
+        )
+        .unwrap();
+        let split = |rel: &str| target_split_of(&cfg, rel);
+        assert_eq!(split("config/system_model.vp.yaml"), None);
+        assert_eq!(split("config/system_model.yaml"), None);
+        let of = |base: &str, t: &str| Some((base.to_string(), t.to_string()));
+        assert_eq!(
+            split("config/system_model.vp.freertos.yaml"),
+            of("config/system_model.vp.yaml", "freertos")
+        );
+        assert_eq!(
+            split("system_model.freertos.yaml"),
+            of("system_model.yaml", "freertos")
         );
     }
 

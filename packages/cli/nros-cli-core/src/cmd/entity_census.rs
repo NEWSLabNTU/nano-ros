@@ -79,9 +79,9 @@ pub(crate) const CENSUS_DIR: &str = "nros/census";
 /// args serve images on several targets) shares the census of the model it
 /// splits: a census records what the launch creates, which the target does
 /// not change, and it is taken by the HOST image, whose model is the unsplit
-/// one (RFC-0063 amendment 2026-12-02). The split is recognised only when that
-/// unsplit model sits beside it, so a declared `out` with a dot in its name
-/// keeps its own census.
+/// one (RFC-0063 amendment 2026-12-02). A model the bringup declares
+/// (`[[model]] out`) is never a split, so it keeps its own census whatever its
+/// name looks like and whatever file sits beside it.
 pub(crate) fn census_path_for_model(model: &Path) -> PathBuf {
     let model = shared_model_of(model);
     let stem = model
@@ -93,12 +93,21 @@ pub(crate) fn census_path_for_model(model: &Path) -> PathBuf {
 
 /// The unsplit model a per-target model splits, when it sits beside it;
 /// `model` itself otherwise.
+// GitHub #6808 -- the bringup's declarations decide. A model whose path does
+// not lead back to its bringup has none to read, and is judged by name: there
+// is no second model's census beside it to overwrite.
 fn shared_model_of(model: &Path) -> PathBuf {
     let Some(name) = model.file_name().and_then(|n| n.to_str()) else {
         return model.to_path_buf();
     };
-    match nros_orchestration_ir::model_location::split_target_model_rel(name) {
-        (base, Some(_)) if model.with_file_name(&base).is_file() => model.with_file_name(base),
+    let cfg = crate::model_gate::infer_bringup_dir(model)
+        .and_then(|b| {
+            let toml = b.join(nros_orchestration_ir::leaf_system::SYSTEM_TOML);
+            nros_orchestration_ir::system_launch::SystemLaunch::read(&toml).ok()
+        })
+        .unwrap_or_default();
+    match nros_orchestration_ir::model_location::target_split_of(&cfg, name) {
+        Some((base, _)) if model.with_file_name(&base).is_file() => model.with_file_name(base),
         _ => model.to_path_buf(),
     }
 }
@@ -3104,6 +3113,7 @@ fn check_census(args: CheckArgs) -> Result<()> {
     // GitHub #6507 -- the census holds written names; the launch remaps turn
     // them into the names the contract states.
     let mut remaps = crate::entity_census::NodeRemaps::default();
+    let mut launched = std::collections::BTreeSet::new();
     for path in &contract_paths {
         let text = std::fs::read_to_string(path)
             .wrap_err_with(|| format!("cannot read contract `{}`", path.display()))?;
@@ -3118,6 +3128,13 @@ fn check_census(args: CheckArgs) -> Result<()> {
             .map_err(|e| eyre::eyre!("model `{}` does not parse: {e}", model.display()))?;
         timers.add_model(&model);
         remaps.add_model(&model);
+        launched.extend(
+            model
+                .structure
+                .nodes
+                .keys()
+                .map(|fqn| fqn.trim_start_matches('/').to_string()),
+        );
     }
 
     let report = crate::entity_census::check(crate::entity_census::Inputs {
@@ -3157,6 +3174,31 @@ fn check_census(args: CheckArgs) -> Result<()> {
              the entity, the file that should change and the line to add or remove; the \
              contract is a statement about the code, so one of the two is wrong.",
             report.errors()
+        );
+    }
+
+    // GitHub #6805 -- a contract may cover nodes this image does not launch,
+    // and those stay a warning. One it does launch is in the image with
+    // nothing known about what it creates, so there is no census of it: the
+    // `on_missing` policy answers, and refuses unless the system says `warn`.
+    let never_ran: Vec<String> = report
+        .unobserved_nodes()
+        .into_iter()
+        .filter(|n| launched.contains(n.trim_start_matches('/')))
+        .map(|n| format!("`{n}`"))
+        .collect();
+    if !never_ran.is_empty() {
+        return freshness_verdict(
+            policy.on_missing,
+            "missing",
+            &format!(
+                "this image launches {}, and the census at `{}` never ran {}",
+                never_ran.join(", "),
+                census_path.display(),
+                if never_ran.len() == 1 { "it" } else { "them" }
+            ),
+            args.entry.as_deref(),
+            args.model.as_deref(),
         );
     }
     Ok(())
@@ -3350,6 +3392,28 @@ pub(crate) fn census_freshness(path: &Path, ws: &Path) -> Freshness {
         ));
     }
 
+    // GitHub #6805 -- a census of a model that records no launch nodes is from
+    // a CLI that did not ask, so whether the launch has changed since cannot be
+    // known. Without this, the trees that hit that issue keep the old census:
+    // the check refuses it and the take it names answers "fresh".
+    let records = |role: &str| {
+        census
+            .get("provenance")
+            .and_then(|p| p.get("inputs"))
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|rows| {
+                rows.iter()
+                    .any(|r| r.get("role").and_then(serde_json::Value::as_str) == Some(role))
+            })
+    };
+    if records("model") && !records("launch_nodes") {
+        return Freshness::Stale(
+            "it does not record which nodes its launch starts, so a change to the launch cannot \
+             be seen"
+                .to_string(),
+        );
+    }
+
     // Issue 2960 (release blocker B35) -- a census taken before the census
     // host build had its own tree recorded the image's SHARED binary,
     // `build/<coord>/cmake/...`. While nothing rebuilt that tree it hashed
@@ -3426,10 +3490,17 @@ pub(crate) fn census_freshness(path: &Path, ws: &Path) -> Freshness {
 /// because nothing had rebuilt the binary its `binary` digest names. The
 /// digest is the axis list alone, so the waivers and `[census]` policy that
 /// live in the same file stay outside it.
+// GitHub #6805.
+/// `launch_nodes` is one for the same reason: the nodes the launch starts, and
+/// the parameters and remaps it gives them, are what the census binary was
+/// generated from. Nothing rebuilds that binary while its census reads fresh,
+/// so without this an added node was never run, and asking for a new census
+/// answered "fresh". It digests the model's nodes alone, so a contract edit
+/// still leaves the census standing.
 fn is_freshness_input(role: &str) -> bool {
     matches!(
         role,
-        "binary" | "source_tree" | "entry_tu" | "build_file" | "capabilities"
+        "binary" | "source_tree" | "entry_tu" | "build_file" | "capabilities" | "launch_nodes"
     )
 }
 
@@ -4111,6 +4182,12 @@ fn collect_inputs(
         // cannot parse costs provenance, not correctness.
         return Ok(inputs);
     };
+    inputs.push(Input {
+        role: "launch_nodes",
+        path: rel(model_path),
+        digest: crate::orchestration::metadata_refresh::launch_nodes_digest(model_path)
+            .map_err(|e| eyre::eyre!("{e}"))?,
+    });
 
     // The model's own recorded inputs, carried through rather than re-derived
     // (RFC-0063: a derived artifact carries its inputs' digests, and the model
@@ -5812,6 +5889,43 @@ executable=prog_b=/b/b
         assert_eq!(read(leaf).unwrap().unwrap().len(), 1);
     }
 
+    /// GitHub #6805 -- a model's census from a CLI that recorded no launch
+    /// nodes is stale, so the tree that hit the issue is cured by one take.
+    #[test]
+    fn a_model_census_that_records_no_launch_nodes_is_stale() {
+        let ws = tempfile::tempdir().unwrap();
+        let model = model_census_fixture(ws.path());
+        let path = census_path_for_model(&model);
+        assert!(matches!(
+            census_freshness(&path, ws.path()),
+            Freshness::Fresh
+        ));
+        std::fs::write(&model, "meta: { version: 6 }\nstructure: {}\n").unwrap();
+        let rel = "build/nros/models/bringup/m.yaml";
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut add = |row: serde_json::Value| {
+            doc["provenance"]["inputs"]
+                .as_array_mut()
+                .unwrap()
+                .push(row);
+            std::fs::write(&path, doc.to_string()).unwrap();
+            census_freshness(&path, ws.path())
+        };
+        let old = add(serde_json::json!({
+            "role": "model", "path": rel, "digest": file_digest(&model).unwrap()
+        }));
+        let Freshness::Stale(why) = old else {
+            panic!("a census with no launch nodes must be stale");
+        };
+        assert!(why.contains("which nodes its launch starts"), "{why}");
+        let digest = crate::orchestration::metadata_refresh::launch_nodes_digest(&model).unwrap();
+        let new = add(serde_json::json!({
+            "role": "launch_nodes", "path": rel, "digest": digest
+        }));
+        assert!(matches!(new, Freshness::Fresh));
+    }
+
     #[test]
     fn a_missing_binary_names_every_path_it_tried() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -6160,6 +6274,32 @@ executable=prog_b=/b/b
             "island_bringup",
             &is_host
         ));
+
+        // GitHub #6808 -- and a DECLARED dotted model keeps its own beside
+        // the default model too, with its target splits sharing that one.
+        std::fs::write(
+            bringup.join("system.toml"),
+            "[[model]]\nlaunch = \"system.launch.xml\"\nout = \"system_model.vp.yaml\"\nargs = { mode = \"vp\" }\n",
+        )
+        .unwrap();
+        for m in ["system_model.yaml", "system_model.vp.yaml"] {
+            std::fs::write(bringup.join("config").join(m), "").unwrap();
+        }
+        for (model, census) in [
+            ("system_model.yaml", "system_model.census.json"),
+            ("system_model.freertos.yaml", "system_model.census.json"),
+            ("system_model.vp.yaml", "system_model.vp.census.json"),
+            (
+                "system_model.vp.freertos.yaml",
+                "system_model.vp.census.json",
+            ),
+        ] {
+            assert_eq!(
+                census_path_for_model(&bringup.join("config").join(model)),
+                bringup.join("config").join(census),
+                "{model}"
+            );
+        }
 
         let dotted = bringup.join("config/a.b.yaml");
         assert_eq!(
