@@ -539,6 +539,7 @@ pub const FTTI_REALIZED: Pass = Pass {
             overheads: &rir.overheads,
             n_cores: rir.cores.n_cores.unwrap_or(1),
             rmw: rir.rmw(),
+            executors: rir.executors.as_ref(),
             clock_offsets: &rir.clock_offsets,
             hops,
         };
@@ -762,6 +763,12 @@ pub fn lower(
         facts.rmw_locks.clone(),
     )
     .with_rmw_tasks(facts.rmw_tasks.clone())
+    .with_executors(
+        facts
+            .executors
+            .as_ref()
+            .map(|c| nros_orchestration_ir::rta::executors_by_node(model, c)),
+    )
     .with_clock_offsets(stamped_topics_offsets(model, &ir_hazards, facts))
     // #6597: a sibling image, or one the road cannot rule out, may publish
     // any guard topic, as the clock offset reads it.

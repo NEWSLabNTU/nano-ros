@@ -752,6 +752,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             &rir.overheads,
             rir.cores.n_cores.unwrap_or(1),
             rir.rmw(),
+            rir.executors.as_ref(),
         ))
     };
     let as_map = |r: &[(CallbackRef, Released)]| -> BTreeMap<String, Released> {

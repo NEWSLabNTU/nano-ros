@@ -890,6 +890,12 @@ fn derive_sched_tasks_with_caps(
                 Some((*core, pin_band(t, authored, members)?))
             })
             .collect();
+        // GitHub #6713 -- the components' executor settings, on the nodes
+        // that launch them.
+        let executors = facts
+            .executors
+            .as_ref()
+            .map(|c| crate::rta::executors_by_node(model, c));
         let p = crate::placement::place_by_analysis(
             &free_nodes,
             &pinned,
@@ -917,6 +923,8 @@ fn derive_sched_tasks_with_caps(
                     locks: facts.rmw_locks.as_deref(),
                     tasks: facts.rmw_tasks.as_deref(),
                 },
+                // GitHub #6713 -- what each node's code set on its executor.
+                executors: executors.as_ref(),
             },
         );
         out.degradations.extend(p.degradations);
@@ -2203,6 +2211,7 @@ mod tests {
                 &caps,
                 &ImageFacts {
                     transport: None,
+                    executors: None,
                     arrival_waits_a_pass: waits,
                     timing: None,
                     clocks: Default::default(),

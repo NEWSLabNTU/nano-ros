@@ -207,6 +207,7 @@ fn with_no_merge_it_is_one_round_of_the_plain_analysis() {
             &rir.overheads,
             1,
             rir.rmw(),
+            None,
         )
     );
 }

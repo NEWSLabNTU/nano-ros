@@ -70,6 +70,14 @@ pub struct ImageFacts {
     /// it.
     // #6597's second part resolves it.
     pub transport: Option<crate::guard_hops::TransportFacts>,
+    // GitHub #6713.
+    /// What each component's code set on the executor that runs it, keyed
+    /// by its package and executable ([`crate::rta::component_key`]), as the
+    /// metadata probe observed it; `None` when the road cannot state it (an
+    /// entry it did not generate). A component absent from the map states
+    /// nothing. The analysis joins it to the model's nodes
+    /// ([`crate::rta::executors_by_node`]).
+    pub executors: Option<std::collections::BTreeMap<String, crate::rta::ExecutorPass>>,
 }
 
 /// The table key for facts that answer when no image claims the adapter.
@@ -165,6 +173,13 @@ impl ImageFactsFile {
                         );
                     }
                 }
+            }
+            if let Some(e) = &f.executors {
+                let table = match image {
+                    Some(id) => format!("image.{}.executors", toml_key(id)),
+                    None => format!("{SYSTEM}.executors"),
+                };
+                render_table(&mut out, &table, e);
             }
             if f.startup != crate::horizons::StartupFacts::default() {
                 let table = match image {
@@ -273,6 +288,15 @@ impl ImageFactsFile {
                         .map_err(|e| format!("{}: {e}", origin.display()))?,
                 ),
             };
+            let executors = match t.get("executors") {
+                None => None,
+                Some(v) => Some(v.clone().try_into().map_err(|e| {
+                    format!(
+                        "{}: `{at}.executors` is not a table of executor settings by component: {e}",
+                        origin.display()
+                    )
+                })?),
+            };
             Ok(ImageFacts {
                 transport: None,
                 arrival_waits_a_pass,
@@ -281,6 +305,7 @@ impl ImageFactsFile {
                 startup,
                 rmw_locks,
                 rmw_tasks,
+                executors,
             })
         };
         let mut images = BTreeMap::new();
@@ -358,6 +383,7 @@ mod tests {
     fn facts(v: Option<bool>) -> ImageFacts {
         ImageFacts {
             transport: None,
+            executors: None,
             arrival_waits_a_pass: v,
             timing: None,
             clocks: crate::clock_offset::ClockFacts::default(),
@@ -403,6 +429,19 @@ mod tests {
             Some("ticked".into()),
             ImageFacts {
                 transport: None,
+                executors: Some(BTreeMap::from([
+                    (
+                        "demo/talker".to_string(),
+                        crate::rta::ExecutorPass::default(),
+                    ),
+                    (
+                        "demo/odd exe".to_string(),
+                        crate::rta::ExecutorPass {
+                            logical_execution_time: true,
+                            narrow_trigger: true,
+                        },
+                    ),
+                ])),
                 arrival_waits_a_pass: None,
                 timing: Some(
                     toml::from_str(
@@ -506,6 +545,8 @@ mod tests {
             None,
             ImageFacts {
                 transport: None,
+                // Stated for no node, which is not unstated.
+                executors: Some(BTreeMap::new()),
                 arrival_waits_a_pass: Some(true),
                 // A board that states it has no interrupt sources.
                 timing: Some(

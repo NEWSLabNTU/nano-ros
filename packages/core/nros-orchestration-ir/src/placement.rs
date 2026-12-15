@@ -127,6 +127,10 @@ pub(crate) struct Analysis<'a> {
     /// [`crate::derive::ImageFacts::rmw_tasks`]); each unstated part is a
     /// gap on every verdict.
     pub rmw: crate::rta::RmwFacts<'a>,
+    /// What each node's code set on its executor
+    /// ([`crate::derive::ImageFacts::executors`]); a level nobody states is a
+    /// gap on its verdicts.
+    pub executors: Option<&'a crate::rta::ExecutorFacts>,
 }
 
 /// What [`place_by_analysis`] decided: each placed node's core, and the
@@ -291,6 +295,7 @@ pub(crate) fn place_by_analysis(
         // A release can come from another core: its IPI is a gap.
         input.spans_cores = n_cores > 1;
         a.rmw.apply(&mut input, a.m1);
+        crate::rta::apply_executor_facts(&mut input, a.m1, a.executors);
         let verdicts = crate::rta::analyse(&input);
         // Judged: the trial's free nodes and the work pinned to THIS core.
         // Floating work only interferes here: a task that migrates is not
@@ -615,6 +620,7 @@ mod tests {
             protected: None,
         }];
         let a = Analysis {
+            executors: None,
             m1: std::slice::from_ref(&served),
             max_levels: 8,
             cap_source: "test",
@@ -699,6 +705,7 @@ mod tests {
             }],
         }];
         let analysis = |locks| Analysis {
+            executors: None,
             m1: std::slice::from_ref(&tick),
             max_levels: 8,
             cap_source: "test",

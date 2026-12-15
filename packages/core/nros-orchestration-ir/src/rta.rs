@@ -488,11 +488,13 @@ pub struct Core {
     /// another core through an inter-processor interrupt, which is not
     /// charged: a gap.
     pub spans_cores: bool,
-    /// Whether an arrival can wait one more pass of its level is not stated
-    /// for every task: `extra_pass` is set only where it is known, and the
-    /// rest (logical execution time, a narrow or gated trigger) is a gap,
-    /// because a `false` that should be `true` turns a miss into a meet.
-    pub pass_facts_unstated: bool,
+    /// Whether an arrival can wait one more pass of its level, per level:
+    /// the levels whose executor's settings (logical execution time, a
+    /// narrow trigger) are not stated, each with why, and stated for every
+    /// other level. `None` when nobody states them for any level. An
+    /// unstated level is a gap, because a `false` `extra_pass` that should be
+    /// `true` turns a miss into a meet.
+    pub pass_facts: Option<std::collections::BTreeMap<usize, String>>,
     /// Whether the RMW's slots make an arrival wait a pass is not stated
     /// (the caller does not know the image's RMW): a gap.
     pub slot_rmw_unstated: bool,
@@ -867,8 +869,12 @@ pub struct Verdict {
 // GitHub #6689 -- the backend's own tasks: their facts, the interference
 // they cause, and their verdicts.
 mod backend;
+mod executors;
 pub use backend::{
     BackendTaskFact, BackendWork, WorkRelease, apply_backend, backend_rows, backend_verdicts,
+};
+pub use executors::{
+    ExecutorFacts, ExecutorPass, apply_executor_facts, component_key, executors_by_node,
 };
 
 /// What separates a callback's id from the index of one of its extra arrival
@@ -1070,7 +1076,7 @@ pub(crate) fn core_from_levels(
         backend_unstated: None,
         overheads,
         spans_cores: false,
-        pass_facts_unstated: true,
+        pass_facts: None,
         slot_rmw_unstated: slot_rmw.is_none(),
         rmw_locks: None,
         // Every source the board states, on every core: nothing yet says
@@ -1137,6 +1143,9 @@ impl RmwFacts<'_> {
 ///   so its inter-processor interrupt is a gap on every verdict.
 /// - `rmw`: what the image's RMW states about its locks and tasks; each
 ///   unstated part is a gap. Each stated task gets a verdict of its own.
+/// - `executors`: what each node's code set on its executor
+///   ([`apply_executor_facts`]); a level nobody states is a gap.
+#[allow(clippy::too_many_arguments)]
 pub fn analyse_levels(
     plans: &[crate::levels::LevelPlan],
     records: &[crate::callback_record::CallbackRecord],
@@ -1145,6 +1154,7 @@ pub fn analyse_levels(
     overheads: &Overheads,
     n_cores: u16,
     rmw: RmwFacts<'_>,
+    executors: Option<&ExecutorFacts>,
 ) -> Vec<CoreVerdicts> {
     plans
         .iter()
@@ -1158,6 +1168,7 @@ pub fn analyse_levels(
             );
             core.spans_cores = n_cores > 1;
             rmw.apply(&mut core, records);
+            apply_executor_facts(&mut core, records, executors);
             CoreVerdicts {
                 core: plan.core,
                 verdicts: analyse(&core),
@@ -1222,6 +1233,7 @@ pub fn check_response(
     overheads: &Overheads,
     n_cores: u16,
     rmw: RmwFacts<'_>,
+    executors: Option<&ExecutorFacts>,
     node: &str,
     row: &str,
     window_us: u64,
@@ -1238,6 +1250,7 @@ pub fn check_response(
     // The check takes no RMW lock, so the stated holders are the level's
     // callbacks alone.
     rmw.apply(&mut core, records);
+    apply_executor_facts(&mut core, records, executors);
     let name = format!("monitor check of `{row}`");
     let check = overheads.monitor_check.as_ref();
     core.tasks.push(Task {
@@ -1555,12 +1568,17 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             &[]
         }
     };
-    if core.pass_facts_unstated {
-        gaps.push(gap(
+    match &core.pass_facts {
+        None => gaps.push(gap(
             "pass-facts",
             "whether an arrival waits one more pass of its level is not stated for every \
              callback (logical execution time, a narrow or gated trigger)",
-        ));
+        )),
+        Some(levels) => {
+            if let Some(why) = levels.get(&me.level) {
+                gaps.push(gap("pass-facts", why));
+            }
+        }
     }
     if core.slot_rmw_unstated {
         gaps.push(gap(
@@ -2293,7 +2311,7 @@ mod tests {
             backend_unstated: None,
             overheads: Overheads::zero(),
             spans_cores: false,
-            pass_facts_unstated: false,
+            pass_facts: Some(std::collections::BTreeMap::new()),
             slot_rmw_unstated: false,
             rmw_locks: Some(vec![]),
             interrupts: Some(vec![]),
@@ -3762,6 +3780,7 @@ mod tests {
                 &Overheads::default(),
                 2,
                 Default::default(),
+                None,
             );
             let names = |cv: &CoreVerdicts| {
                 cv.verdicts
@@ -3793,6 +3812,7 @@ mod tests {
                 &Overheads::default(),
                 1,
                 Default::default(),
+                None,
             );
             alone.spans_cores = false;
             assert_eq!(single[0].verdicts, analyse(&alone));
@@ -3859,6 +3879,73 @@ mod tests {
             for t in &c.tasks {
                 assert_eq!(t.tick_released, t.name.ends_with("/tick"), "{}", t.name);
             }
+        }
+
+        #[test]
+        fn each_level_takes_its_executors_pass_facts() {
+            use std::collections::BTreeMap;
+            let core = |facts: &ExecutorFacts| {
+                let mut c = core_from_levels(
+                    &plan(),
+                    &m1(),
+                    &|_| false,
+                    Some(false),
+                    Overheads::default(),
+                );
+                apply_executor_facts(&mut c, &m1(), Some(facts));
+                c
+            };
+            let gap_of = |c: &Core, task: &str| {
+                let v = analyse(c);
+                v.iter()
+                    .find(|v| v.callback == task)
+                    .and_then(|v| v.gaps.iter().find(|g| g.dim == "pass-facts"))
+                    .map(|g| g.reason.clone())
+            };
+            let plain = ExecutorPass::default();
+            let let_ = ExecutorPass {
+                logical_execution_time: true,
+                narrow_trigger: false,
+            };
+            let narrow = ExecutorPass {
+                logical_execution_time: true,
+                narrow_trigger: true,
+            };
+            // Every node states the defaults: no gap, and no extra pass.
+            let all: ExecutorFacts = BTreeMap::from([
+                ("/a".into(), plain),
+                ("/b".into(), plain),
+                ("/c".into(), plain),
+            ]);
+            let c = core(&all);
+            assert!(c.tasks.iter().all(|t| !t.extra_pass));
+            assert_eq!(gap_of(&c, "/a/tick"), None);
+            // Logical execution time on level 1's executor: its arrivals wait a
+            // pass, level 0's do not, and neither is a gap.
+            let mut lets = all.clone();
+            lets.insert("/b".into(), let_);
+            let c = core(&lets);
+            for t in &c.tasks {
+                assert_eq!(t.extra_pass, t.level == 1, "{}", t.name);
+            }
+            assert_eq!(gap_of(&c, "/a/tick"), None);
+            // A narrow trigger keeps its level's gap and names it, logical
+            // execution time on the same executor or not; level 0 is stated.
+            let mut narrowed = all.clone();
+            narrowed.insert("/b".into(), narrow);
+            let c = core(&narrowed);
+            assert!(c.tasks.iter().all(|t| !t.extra_pass));
+            let why = gap_of(&c, "/b/srv").expect("level 1 keeps its gap");
+            assert!(why.contains("`/b`") && why.contains("trigger"), "{why}");
+            assert_eq!(gap_of(&c, "/a/tick"), None);
+            // A node nobody observed leaves its level unstated, by name.
+            let mut missing = all;
+            missing.remove("/a");
+            let why = gap_of(&core(&missing), "/a/tick").expect("level 0 keeps its gap");
+            assert!(
+                why.contains("`/a`") && why.contains("not observed"),
+                "{why}"
+            );
         }
 
         #[test]
