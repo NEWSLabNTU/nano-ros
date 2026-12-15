@@ -24,23 +24,10 @@ pub fn load(workspace: Option<&Path>) -> Result<AmentIndex> {
         None => std::env::current_dir().wrap_err("resolving cwd")?,
     };
     let mut index = AmentIndex::from_path_string("")?;
-    // `src/` and the workspace itself as before, then the rest of the
-    // workspace's interface roots (`package_paths`, and the parents of nested
-    // interface packages -- issue 3141), so `nros interface` sees what a
-    // build's search path names.
-    let mut dirs = vec![ws.join("src"), ws.clone()]; // source-root: interface-search-path
-    // The list's first entry is `src/` when there is one, canonical; compare
-    // canonically so it is not read twice, and never skip it blind: with no
-    // `src/` the first entry is a `package_paths` root (#6219).
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let mut seen: Vec<std::path::PathBuf> = dirs.iter().map(|d| canon(d)).collect();
-    for extra in crate::cmd::ws::interface_search_roots(&ws, &[]).unwrap_or_default() {
-        let c = canon(&extra);
-        if !seen.contains(&c) {
-            seen.push(c);
-            dirs.push(extra);
-        }
-    }
+    // The entries a build's search path names, so `nros interface` sees what
+    // a build sees. A directory that is neither a workspace nor a package has
+    // none, and lists what the environment reaches.
+    let dirs = crate::cmd::ws::interface_search_roots(&ws, &[]).unwrap_or_default();
     for dir in &dirs {
         if dir.is_dir()
             && let Ok(local) = AmentIndex::from_directory(dir)

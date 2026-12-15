@@ -246,9 +246,8 @@ pub struct DiscoveredBringup {
 ///    * Members are skipped — they are component crates, never bringup.
 ///    * Excluded entries are explicitly considered (Path A puts the bringup
 ///      pkg in `exclude`).
-/// 2. **Enumerate immediate children of `workspace_root`** (single level —
-///    bringup pkgs are siblings of component pkgs, never nested arbitrarily
-///    deep). For each child directory:
+/// 2. **Walk every package under `workspace_root`**, at any depth
+///    ([`nros_pkg_index::package_dirs`]). For each:
 ///    * Skip if name is in the members set.
 ///    * Treat as a candidate bringup if it contains BOTH `package.xml` and
 ///      `system.toml`.
@@ -262,18 +261,20 @@ pub fn discover_bringups(workspace_root: &Path) -> Result<Vec<DiscoveredBringup>
         .unwrap_or_default();
 
     let mut found: Vec<DiscoveredBringup> = Vec::new();
-    let entries =
-        fs::read_dir(workspace_root).wrap_err_with(|| format!("read {:?}", workspace_root))?;
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if !p.is_dir() {
-            continue;
-        }
+    let walked = nros_pkg_index::package_dirs(workspace_root);
+    if let Some((_, e)) = walked
+        .unreadable
+        .into_iter()
+        .find(|(d, _)| d == workspace_root)
+    {
+        return Err(e).wrap_err_with(|| format!("read {workspace_root:?}"));
+    }
+    for p in walked.dirs {
         let name = match p.file_name().and_then(|n| n.to_str()) {
             Some(n) => n.to_string(),
             None => continue,
         };
-        if members.iter().any(|m| m == &name) || nros_pkg_index::is_ignored_dir(&p) {
+        if members.iter().any(|m| m == &name) {
             continue;
         }
         if p.join("package.xml").is_file() && p.join("system.toml").is_file() {
