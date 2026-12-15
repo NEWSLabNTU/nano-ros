@@ -874,6 +874,12 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
              or the path's `sync:` settings; a publisher that misses its deadline releases \
              nothing bounded downstream, so bound it first"
         }
+        "topic-rate" => {
+            "bound each publisher the reason names, so its release has a least spacing: a \
+             timer's `rate`, or its inputs' `arrival_curve: { min_interarrival }` or \
+             `max_rate`; or drop the topic's stated `rate`, which the image's own publishers \
+             decide"
+        }
         "served-release" => {
             "state the served callback's own release on its input in the contract: \
              `arrival_curve: { min_interarrival }` or `max_rate`"
@@ -964,10 +970,10 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         "priority" | "deadline" | "budget" | "placement" | "cores" | "sched_task"
         | "no_task_binding" => Diag::RtNotRealized,
         "kernel-overhead" | "rmw-backend" | "pass-facts" | "slot-rmw" | "floating-work"
-        | "served-release" | "merge-release" | "rmw-locks" | "rmw-lock-io" | "self-suspension"
-        | "interrupts" | "queue-depth" | "level-order" | "tick" | "transport-delay"
-        | "wake-granularity" | "monitor-check-cost" | "clock-offset" | "startup"
-        | "mode-change" => Diag::RtPremiseUnstated,
+        | "served-release" | "merge-release" | "topic-rate" | "rmw-locks" | "rmw-lock-io"
+        | "self-suspension" | "interrupts" | "queue-depth" | "level-order" | "tick"
+        | "transport-delay" | "wake-granularity" | "monitor-check-cost" | "clock-offset"
+        | "startup" | "mode-change" => Diag::RtPremiseUnstated,
         "execution-time-evidence" => Diag::RtEvidenceWeak,
         "execution-time-headroom" => Diag::RtHeadroomTight,
         _ => return None,

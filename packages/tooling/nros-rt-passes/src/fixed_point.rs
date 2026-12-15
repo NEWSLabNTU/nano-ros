@@ -197,22 +197,59 @@ const STATED_RATE_RULE: &str = "a topic's stated rate holds only when it is at l
 /// stands, and the arrivals stay the publishers', the tighter true model.
 /// The rates are read before any response time moves them (a response time
 /// widens a stream's jitter, never its rate), so the check is the same in
-/// every round. A publisher whose period cannot be read (no bounded
-/// release, or one whose events may coincide) leaves the claim unchecked;
-/// the arrivals are the publishers' either way.
-fn refuse_understated_rates(f: &Facts<'_>, cores: &mut [CoreVerdicts]) {
+/// every round. A publisher whose rate cannot be decided (no bounded
+/// release, or one whose events may coincide) leaves the comparison unable
+/// to run: the callback gets a `topic-rate` gap naming it, a missing fact,
+/// never a refusal and never a silent pass. Its arrivals stay the
+/// publishers' either way, so a stated rate never replaces a derived model,
+/// an unbounded one included.
+fn check_stated_rates(f: &Facts<'_>, cores: &mut [CoreVerdicts]) {
     for i in f.ir.tir.merges.iter().flat_map(|m| &m.inputs) {
         let Some(stated) = i.topic_period_us.filter(|_| !i.publishers.is_empty()) else {
             continue;
         };
-        let Some(periods) = i
+        let periods: Vec<(String, Option<u64>)> = i
             .publishers
             .iter()
-            .map(|p| f.publisher_period(p).map(|t| (key(p), t)))
-            .collect::<Option<Vec<_>>>()
-        else {
+            .map(|p| (key(p), f.publisher_period(p)))
+            .collect();
+        let undecided: Vec<&str> = periods
+            .iter()
+            .filter(|(_, t)| t.is_none())
+            .map(|(p, _)| p.as_str())
+            .collect();
+        if !undecided.is_empty() {
+            let gap = rta::Gap {
+                dim: "topic-rate",
+                reason: format!(
+                    "the stated rate of `{}` is unchecked: {} no decidable rate",
+                    i.topic,
+                    match undecided.as_slice() {
+                        [one] => format!("`{one}` has"),
+                        many => format!(
+                            "{} have",
+                            many.iter()
+                                .map(|p| format!("`{p}`"))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    }
+                ),
+            };
+            for v in cores
+                .iter_mut()
+                .flat_map(|c| &mut c.verdicts)
+                .filter(|v| v.callback == i.callback)
+                .filter(|v| !v.gaps.contains(&gap))
+            {
+                v.gaps.push(gap.clone());
+            }
             continue;
-        };
+        }
+        let periods: Vec<(String, u64)> = periods
+            .into_iter()
+            .filter_map(|(p, t)| t.map(|t| (p, t)))
+            .collect();
         // Messages per stated period, summed over the publishers.
         let per_stated: f64 = periods.iter().map(|(_, t)| stated as f64 / *t as f64).sum();
         if per_stated <= 1.0 + 1e-9 {
@@ -971,7 +1008,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             rir.rmw(),
             rir.executors.as_ref(),
         ));
-        refuse_understated_rates(&f, &mut cores);
+        check_stated_rates(&f, &mut cores);
         inherit_refusals(&f, arrivals, &mut cores);
         cores
     };

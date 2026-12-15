@@ -191,6 +191,8 @@ Each step is written in seven parts: input, output, rules, totality, properties,
   degrade: build κ = (n, p, external),  ρ(κ) = Unanalysable(τ(p)),  carries(κ, p)
 ```
 
+**A sampled subscription on an in-image topic (#6789).** Under S1.R2, a sampled subscription (`sampled: true`) with no release key of its own, on a topic the image itself publishes, inherits its publishers' release by S1.R7's rule, with I the callbacks that carry the publishing paths: Sporadic at the least spacing among them, an implicit D, and I recorded as `inherited_from`; Unanalysable if any member of I is, or if a publishing path is carried by no callback. The topic's `rate` does not release it; S3.R2 checks the rate against the publishers. A topic published only from outside the image takes the input's own keys and then the topic's `rate`, in S1.R5's order, and is otherwise S1.R6's gap. A triggering subscription's inheritance is S3.R1's refinement, tracked in #6066.
+
 **The deadline and the cost.** For every callback κ, with carried(κ) = { p : carries(κ, p) }:
 
 ```
@@ -514,6 +516,8 @@ kind; S2.R7 and S2.R9 on a target without affinity) complete the set.
 ```
 
 S3.R1 refines S1's release of a subscription callback when the contract states no key on it (#6066): the subscriber of a 10 Hz timer path is sporadic with T = 100 ms and the publisher's response-time jitter, not unanalysable.
+
+**A stated topic rate against the image's publishers (#6789).** When a topic states a `rate` and the image publishes it, S3.R2 checks the rate against the summed rate of the in-image publishers, read before any response time moves them. Greater than the stated rate: the reader's verdict is Refused, naming the stated rate and each publisher with its period, since the stated rate claims fewer arrivals than the image produces. At most the stated rate: η_t is S3.R2's derived model, which is tighter and true. A publisher whose rate cannot be decided (no bounded release, or a merge at distance 0 whose events may coincide) leaves the check unable to run: the reader gets the gap `topic-rate`, "the stated rate of `t` is unchecked: `p` has no decidable rate", a missing fact rather than a refusal, and its η stays the derived model, unbounded included. A stated rate never replaces a derived model. It decides alone only for publishers outside the image (S3.R4).
 
 **S3 and S7 form one fixed point.** S3.R1 needs R from S7, and S7 needs η from S3: the jitter of an output depends on the response time of the callback that produces it. This is holistic analysis (Tindell and Clark 1994). Iterate: start with every output jitter at the publisher's own release jitter, compute S7, recompute S3, repeat. Every term is monotone non-decreasing in the jitters, so the iteration converges to the least fixed point or passes a bound. The bound is a callback whose R exceeds its D, or whose jitter exceeds a stated horizon; then the iteration stops, the affected callbacks get the verdict "misses" (S7.R2), and nothing downstream of them is reported as meeting.
 

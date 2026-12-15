@@ -978,3 +978,133 @@ fn an_inherited_release_no_path_carries_arrivals_to_is_not_bounded() {
         "{missing:?}"
     );
 }
+
+#[test]
+fn a_triggering_reader_of_a_topic_stated_slower_than_its_publisher_is_refused() {
+    // `/c/sub_y` triggers `/c/q`; `/y` is stated at 50 Hz, and `/b/p`
+    // publishes it every 10 ms.
+    let mut ir = chain();
+    ir.tir.merges[1].inputs[0].topic_period_us = Some(20_000);
+    let fp = iterate(&ir).expect("built");
+    let Outcome::Refused { construct, .. } = outcome_of(&fp, "/c/sub_y") else {
+        panic!("refused: {:?}", outcome_of(&fp, "/c/sub_y"));
+    };
+    assert!(
+        construct.contains("`topics./y.rate`, one message every 20000 µs")
+            && construct.contains("`/b/p` every 10000 µs"),
+        "{construct}"
+    );
+}
+
+/// timers `/a/tick` and `/d/tick` publish `/x` and `/w`, which `/b/sub_x`
+/// and `/b/sub_w` read to trigger `/b/p` under `rule`; `/b/p` publishes
+/// `/y`, stated at 50 Hz, which `/c/sub_y` reads to trigger `/c/q`.
+fn stated_behind_a_merge(rule: MergeRule) -> Ir {
+    ir(
+        vec![
+            timer_rec("/a", 10_000, 0, 500, 10_000),
+            timer_rec("/d", 10_000, 0, 500, 10_000),
+            sub_rec("/b", "sub_x", 10_000, 500, 10_000),
+            sub_rec("/b", "sub_w", 10_000, 500, 10_000),
+            sub_rec("/c", "sub_y", 20_000, 500, 20_000),
+        ],
+        &[
+            ("/a/tick", "/a/tick"),
+            ("/d/tick", "/d/tick"),
+            ("/b/sub_x", "/b/p"),
+            ("/b/sub_w", "/b/p"),
+            ("/c/sub_y", "/c/q"),
+        ],
+        vec![
+            merge(
+                path("/b", "p"),
+                rule,
+                vec![
+                    trig(
+                        "/b/sub_x",
+                        "/x",
+                        &[path("/a", "tick")],
+                        periodic("/x", 10_000, 0),
+                    ),
+                    trig(
+                        "/b/sub_w",
+                        "/w",
+                        &[path("/d", "tick")],
+                        periodic("/w", 10_000, 0),
+                    ),
+                ],
+            ),
+            merge(
+                path("/c", "q"),
+                MergeRule::Sum,
+                vec![MergeInput {
+                    topic_period_us: Some(20_000),
+                    ..trig(
+                        "/c/sub_y",
+                        "/y",
+                        &[path("/b", "p")],
+                        periodic("/y", 20_000, 0),
+                    )
+                }],
+            ),
+        ],
+    )
+}
+
+fn topic_rate_gaps(fp: &FixedPoint, callback: &str) -> Vec<String> {
+    fp.verdicts
+        .iter()
+        .flat_map(|c| &c.verdicts)
+        .filter(|v| v.callback == callback)
+        .flat_map(|v| &v.gaps)
+        .filter(|g| g.dim == "topic-rate")
+        .map(|g| g.reason.clone())
+        .collect()
+}
+
+#[test]
+fn a_publisher_whose_events_may_coincide_stays_unbounded_under_a_stated_rate() {
+    // Two inputs summed release `/b/p` at distance 0, so its messages may
+    // coincide: the stated 50 Hz does not stand in for that model, and the
+    // comparison with it cannot run.
+    let ir = stated_behind_a_merge(MergeRule::Sum);
+    let fp = iterate(&ir).expect("built");
+    // The publisher is bounded: what leaves the reader unbounded is the
+    // distance 0, not a response time.
+    for c in ["/b/sub_x", "/b/sub_w"] {
+        assert!(r_of(&fp, c).is_some(), "{c}: {:?}", outcome_of(&fp, c));
+    }
+    let Outcome::Unbounded { missing } = outcome_of(&fp, "/c/sub_y") else {
+        panic!("unbounded: {:?}", outcome_of(&fp, "/c/sub_y"));
+    };
+    assert!(
+        missing
+            .iter()
+            .any(|g| g.reason.contains("may arrive twice at once")),
+        "{missing:?}"
+    );
+    assert_eq!(
+        topic_rate_gaps(&fp, "/c/sub_y"),
+        vec!["the stated rate of `/y` is unchecked: `/b/p` has no decidable rate".to_string()]
+    );
+}
+
+#[test]
+fn a_publisher_with_no_bounded_release_leaves_the_stated_rate_a_named_gap() {
+    // `exact` gives `/b/p` no release: the stated rate is neither refused
+    // nor taken as checked.
+    let ir = stated_behind_a_merge(MergeRule::SyncMin {
+        policy: SyncPolicy::Exact,
+        clock: Clock::Same,
+    });
+    let fp = iterate(&ir).expect("built");
+    assert!(
+        !matches!(outcome_of(&fp, "/c/sub_y"), Outcome::Refused { .. }),
+        "{:?}",
+        outcome_of(&fp, "/c/sub_y")
+    );
+    assert_eq!(
+        topic_rate_gaps(&fp, "/c/sub_y"),
+        vec!["the stated rate of `/y` is unchecked: `/b/p` has no decidable rate".to_string()]
+    );
+}

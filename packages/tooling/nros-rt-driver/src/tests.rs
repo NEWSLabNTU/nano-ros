@@ -148,6 +148,7 @@ fn every_denied_dimension_has_help() {
         "interrupts",
         "tick",
         "queue-depth",
+        "topic-rate",
         "priority",
         "deadline",
         "budget",
