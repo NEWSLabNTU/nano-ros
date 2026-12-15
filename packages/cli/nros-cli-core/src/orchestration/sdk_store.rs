@@ -740,6 +740,31 @@ impl SdkLock {
         }
     }
 
+    /// The version this lock pins `tool` at, when that is not `version`.
+    ///
+    /// `nros setup` installs a pin and never moves one: moving it is
+    /// `nros update --tool`'s job, so a lock that pins a version other than the
+    /// one about to be installed is a refusal, not a record.
+    #[must_use]
+    pub fn pins_other(&self, tool: &str, version: &str) -> Option<&str> {
+        self.tool
+            .get(tool)
+            .map(|e| e.version.as_str())
+            .filter(|v| *v != version)
+    }
+
+    /// [`record`](Self::record), unless the lock already pins `tool` at another
+    /// version, which is kept as it is. Returns that pinned version when it was
+    /// kept. A tool the lock does not mention yet is recorded: that is how a
+    /// project's first pin is written.
+    pub fn record_unless_pinned(&mut self, tool: &str, p: &Provenance) -> Option<String> {
+        if let Some(pinned) = self.pins_other(tool, &p.version) {
+            return Some(pinned.to_string());
+        }
+        self.record(tool, p);
+        None
+    }
+
     pub fn record(&mut self, tool: &str, p: &Provenance) {
         self.tool.insert(
             tool.to_string(),

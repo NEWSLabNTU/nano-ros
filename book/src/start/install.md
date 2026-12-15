@@ -219,7 +219,10 @@ as here, `nros setup` writes the store's own lock, `~/.nros/nros-sdk.lock`.
 Run inside a project (a directory with a `system.toml`, a workspace, or a
 pinned `nros-toolchain.toml`), it writes the project's lock beside them
 instead, and that is the one to commit. The nearest project up the path wins.
-To move a version a project's lock records, run `nros update`.
+Setup adds a tool the project's lock does not mention yet, and never moves
+one it does: when the lock pins a version this SDK does not carry, setup
+refuses before downloading anything. To move a version a project's lock
+records, run `nros update --tool <tool>`.
 
 ### 5. Turn on completion
 

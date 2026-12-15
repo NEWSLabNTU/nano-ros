@@ -1050,6 +1050,8 @@ fn provision_boards(
         .map_err(|e| eyre::eyre!("nros setup: {e}"))?;
     eprintln!("  {:<22} {line}", "rust target");
 
+    // A dry run is refused too: it says what the real run would do.
+    plan.refuse_moved_pins(Some(&lock_path))?;
     let lock = (!args.dry_run).then_some(lock_path.as_path());
     let jobs = Jobs::from_env(args.jobs)?;
     let mut report = run_pipelined(
@@ -2037,6 +2039,7 @@ fn install_tools(
     );
 
     let lock_path = project_lock_path();
+    plan.refuse_moved_pins(Some(&lock_path))?;
     let report =
         run_pipelined(&plan, Path::new("."), None, dry_run, jobs).finish(Some(&lock_path))?;
     if dry_run {
@@ -2322,8 +2325,10 @@ fn ensure_tools_from(board: &str, index_path: Option<PathBuf>) -> Result<Vec<Pat
         &mut |_| PrereqState::Present,
         &Default::default(),
     )?;
-    let mut report = run_pipelined(&plan, &ws, None, false, Jobs::from_env(None)?)
-        .finish(Some(&project_lock_path()))?;
+    let lock_path = project_lock_path();
+    plan.refuse_moved_pins(Some(&lock_path))?;
+    let mut report =
+        run_pipelined(&plan, &ws, None, false, Jobs::from_env(None)?).finish(Some(&lock_path))?;
     let bin_dirs = std::mem::take(&mut report.bin_dirs);
     report.conclude(&index)?;
     Ok(bin_dirs.into_iter().filter(|b| b.is_dir()).collect())

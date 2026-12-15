@@ -643,6 +643,66 @@ impl<'i> SessionPlan<'i> {
     }
 }
 
+impl SessionPlan<'_> {
+    /// Refuse, before anything is fetched, a plan that would install a tool at
+    /// a version other than the one the project's lock pins. Setup installs a
+    /// pin and never moves one, and this SDK can install only the version its
+    /// index carries; moving the pin is `nros update --tool`'s job. A tool the
+    /// lock does not mention is not refused: it is recorded as the first pin.
+    pub(super) fn refuse_moved_pins(&self, lock_path: Option<&Path>) -> Result<()> {
+        let Some(path) = lock_path.filter(|p| is_project_pin_record(p)) else {
+            return Ok(());
+        };
+        let lock = SdkLock::load(path)?;
+        let moved: Vec<String> = self
+            .steps
+            .iter()
+            .filter_map(|s| match &s.kind {
+                StepKind::Tool {
+                    tool, locked: true, ..
+                } => lock
+                    .pins_other(s.name, &tool.version)
+                    .map(|pinned| moved_pin_text(s.name, pinned, &tool.version)),
+                _ => None,
+            })
+            .collect();
+        if moved.is_empty() {
+            return Ok(());
+        }
+        bail!(
+            "nros setup: refused before anything was fetched; {} is left as it is:\n  {}",
+            path.display(),
+            moved.join("\n  ")
+        )
+    }
+}
+
+/// Is the lock at `path` a project's own record of its pins, which only
+/// `nros update` moves? Not the store's lock (written by a setup outside any
+/// project), and not a nano-ros checkout's: there every tool path is built
+/// from the index's pin, so the lock's tool rows are a history of past setups
+/// and the index is the pin, the rule `nros build`'s drift check follows.
+pub(super) fn is_project_pin_record(path: &Path) -> bool {
+    if path == crate::orchestration::store::store_lock(&crate::orchestration::store::root()) {
+        return false;
+    }
+    let Some(dir) = path.parent() else {
+        return true;
+    };
+    !(dir.join(nros_build_paths::CHECKOUT_MARKER).exists()
+        && crate::orchestration::nano_ros_root::is_checkout(dir))
+}
+
+/// What setup says about a tool whose pin it will not move.
+fn moved_pin_text(tool: &str, pinned: &str, carried: &str) -> String {
+    format!(
+        "this project's nros-sdk.lock pins {tool} {pinned}; this SDK carries {carried}. \
+         Setup installs what the lock pins and never moves a pin, and this SDK cannot \
+         install {pinned}. To move the pin: `nros update --tool {tool}` (or \
+         `nros configure --migrate` for every tool)."
+    )
+}
+
 fn will_install(action: &InstallAction) -> bool {
     matches!(
         action,
@@ -830,6 +890,7 @@ impl<'p, 'i> SessionRun<'p, 'i> {
             ..SessionReport::default()
         };
         let mut lock: Option<SdkLock> = None;
+        let keeps_pins = lock_path.is_some_and(is_project_pin_record);
         for (step, outcome) in self.plan.steps.iter().zip(self.outcomes) {
             let Some(outcome) = outcome else {
                 bail!(
@@ -844,8 +905,19 @@ impl<'p, 'i> SessionRun<'p, 'i> {
                 if lock.is_none() {
                     lock = Some(SdkLock::load(path)?);
                 }
-                if let Some(l) = lock.as_mut() {
+                if let Some(l) = lock.as_mut()
+                    && !keeps_pins
+                {
                     l.record(step.name, prov);
+                } else if let Some(l) = lock.as_mut()
+                    && let Some(pinned) = l.record_unless_pinned(step.name, prov)
+                {
+                    // A backstop: `refuse_moved_pins` stops this before any
+                    // fetch, so reaching it means a caller skipped that check.
+                    report.errors.push((
+                        step.name.to_string(),
+                        moved_pin_text(step.name, &pinned, &prov.version),
+                    ));
                 }
             }
             report.installed |= outcome.installed;
@@ -1957,6 +2029,112 @@ mod tests {
     // that the order really was out of plan order, so "the result is in plan
     // order" is a claim and not a tautology of a run that happened to be
     // sequential.
+
+    /// A lock pinning `tool` at 0.9, written by the lock's own
+    /// writer, and its bytes.
+    fn lock_pinning(path: &Path, tool: &str) -> String {
+        let mut l = SdkLock::default();
+        l.tool.insert(
+            tool.to_string(),
+            crate::orchestration::sdk_store::LockEntry {
+                version: "0.9".into(),
+                provenance: crate::orchestration::sdk_store::ProvenanceKind::Prebuilt,
+                sha256: Some("00".repeat(32)),
+                source: None,
+                git_ref: None,
+            },
+        );
+        l.save(path).unwrap();
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    /// A project's lock pins `widget` at 0.9 and the index carries 1.0: setup
+    /// refuses before fetching anything, names both versions and the verb that
+    /// moves a pin, and the lock's bytes are unchanged. A tool the lock does
+    /// not mention is still recorded, as the first pin.
+    #[cfg(unix)]
+    #[test]
+    fn setup_never_moves_a_project_s_pin() {
+        let dir = crate::test_support::scratch_dir("setup_keeps_pin");
+        let (url, sha) = pack(&dir, "w", "widget 1.0");
+        let idx = index(&format!(
+            "{}{}",
+            widget_entry("widget", &url, &sha),
+            widget_entry("fresh", &url, &sha),
+        ));
+        let root = dir.join("store");
+        let lock = dir.join("nros-sdk.lock");
+        let before = lock_pinning(&lock, "widget");
+        let host = host_key();
+        let plan = SessionPlan::resolve(
+            &idx,
+            &["widget", "fresh"],
+            &inputs(&root, &host, Mode::Board),
+            &mut |_| PrereqState::Present,
+            &no_asks(),
+        )
+        .unwrap();
+
+        let err = format!("{:#}", plan.refuse_moved_pins(Some(&lock)).unwrap_err());
+        assert!(
+            err.contains("pins widget 0.9; this SDK carries 1.0"),
+            "{err}"
+        );
+        assert!(err.contains("`nros update --tool widget`"), "{err}");
+        assert!(err.contains("refused before anything was fetched"), "{err}");
+        assert!(
+            !err.contains("fresh"),
+            "a tool with no pin is not refused: {err}"
+        );
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), before);
+
+        // The backstop: a run that skipped the check still keeps the pin, says
+        // why, and records the tool the lock did not mention.
+        let report = run_pipelined(&plan, &dir, None, false, three_at_once())
+            .finish(Some(&lock))
+            .unwrap();
+        let locked = SdkLock::load(&lock).unwrap();
+        assert_eq!(locked.tool["widget"].version, "0.9");
+        assert_eq!(locked.tool["fresh"].version, "1.0");
+        assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+        assert_eq!(report.errors[0].0, "widget");
+        assert!(report.errors[0].1.contains("`nros update --tool widget`"));
+    }
+
+    /// A nano-ros checkout's lock is a history of past setups, not a pin (the
+    /// index is): there setup records what it installed, as before, and
+    /// refuses nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_s_lock_follows_the_index() {
+        let dir = crate::test_support::scratch_dir("setup_checkout_lock");
+        let checkout = dir.join("checkout");
+        std::fs::create_dir_all(checkout.join(".git")).unwrap();
+        let marker = checkout.join(nros_build_paths::CHECKOUT_MARKER);
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(&marker, "").unwrap();
+        let (url, sha) = pack(&dir, "w", "widget 1.0");
+        let idx = index(&widget_entry("widget", &url, &sha));
+        let root = dir.join("store");
+        let lock = checkout.join("nros-sdk.lock");
+        lock_pinning(&lock, "widget");
+        let host = host_key();
+        let plan = SessionPlan::resolve(
+            &idx,
+            &["widget"],
+            &inputs(&root, &host, Mode::Board),
+            &mut |_| PrereqState::Present,
+            &no_asks(),
+        )
+        .unwrap();
+
+        plan.refuse_moved_pins(Some(&lock)).unwrap();
+        let report = run_pipelined(&plan, &dir, None, false, three_at_once())
+            .finish(Some(&lock))
+            .unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(SdkLock::load(&lock).unwrap().tool["widget"].version, "1.0");
+    }
 
     fn three_at_once() -> Jobs {
         Jobs::resolve(Some(3), None, None).unwrap()
