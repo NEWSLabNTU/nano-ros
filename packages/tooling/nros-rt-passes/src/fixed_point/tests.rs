@@ -974,6 +974,8 @@ fn caller_on(c_us: Option<u64>, gaps: &[Option<u64>]) -> Option<SessionDrive> {
             })
             .collect(),
         link_callback: None,
+        session_deadline_us: None,
+        session_deadline_unrated: None,
     })
 }
 

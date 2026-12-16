@@ -598,6 +598,18 @@ impl ResolvedRmwIn {
                 evidence: TermEvidence::Stated,
             })
         };
+        // GitHub #6832 -- read before `fact` names the cost fact below.
+        let session_deadline_us = p.session_deadline.as_ref().and_then(|d| {
+            let ms = match d {
+                Param::Knob(key) => fact(&format!("knob.{key}")),
+                // The board closure states costs, not periods: a
+                // deadline named by a board fact stays unstated.
+                Param::Board(_) => None,
+                Param::Expr(e) => e.value(fact).ok(),
+            }?;
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            (ms.is_finite() && ms > 0.0).then(|| (ms * 1000.0).floor() as u64)
+        });
         let (c, fact) = match p.rx_poll_cost(fact) {
             Some(Param::Board(key)) => (board(key), key.clone()),
             Some(Param::Knob(key)) => (stated(fact(&format!("knob.{key}"))), format!("knob.{key}")),
@@ -618,6 +630,8 @@ impl ResolvedRmwIn {
             sessions: Vec::new(),
             // GitHub #6832.
             link_callback: p.link_callback,
+            session_deadline_us,
+            session_deadline_unrated: p.session_deadline_unrated.clone(),
         })
     }
 

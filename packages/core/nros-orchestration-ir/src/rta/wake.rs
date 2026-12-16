@@ -51,6 +51,20 @@ pub enum WakeEffect {
     /// Traffic on a session's link: a drain when the backend accepts the
     /// executor's link callback, a turn when it does not.
     Link,
+    /// A session's own deadline (a keep-alive, a heartbeat): a drain, at the
+    /// rate its backend's descriptor states, on top of the drains its link's
+    /// frames cause.
+    SessionDeadline,
+}
+
+/// The contract rows a source fires for, one wake per row's window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PerRow {
+    /// A rate row's monitor window closing (executor mechanism).
+    MonitorWindow,
+    /// A supervised route's deadline (executor mechanism).
+    RouteDeadline,
 }
 
 /// One source of wakes that release no member.
@@ -68,6 +82,15 @@ pub struct WakeSource {
     /// Where the executor raises it, for a reader who would state its rate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call_site: Option<String>,
+    /// It fires once per window of each of its node's contract rows of this
+    /// kind: one source per row once [`resolve_rows`] has read the model,
+    /// none when the node has no such row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub per_row: Option<PerRow>,
+    /// The callback whose release a supervised route's deadline follows (its
+    /// first input's): the source fires at most as often as it is released.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<String>,
 }
 
 /// Every source of wakes that release no member, as the executor states it.
@@ -113,6 +136,83 @@ pub struct DrainLink {
     pub link_callback: Option<bool>,
     /// One release per frame of any session ([`super::drain_period_us`]).
     pub period_us: Option<u64>,
+    /// The least time between two of a session's own deadlines.
+    pub session_deadline_us: Option<u64>,
+    /// A part of those deadlines the descriptor cannot rate, named.
+    pub session_deadline_unrated: Option<String>,
+    /// One drain's cost; `None` when the board does not state it (the drain
+    /// itself is then unbounded, naming it).
+    pub c_us: Option<u64>,
+    /// The level the drain runs on.
+    pub level: usize,
+}
+
+/// `pass_wake` with each per-row source replaced by one source per contract
+/// row it fires for (`rows` and `ages`: the publisher and subscriber rows of
+/// the node the executor runs), rated by that row's window.
+///
+/// - A monitor window closes at most once per its length: a rate row's
+///   `1 / min_rate`, an age row's `deadline_ms` and, when it is a detector,
+///   its `max_age_ms`, the shorter of the two.
+/// - A supervised route's deadline fires once per take of its trigger: the
+///   source names the trigger's callback (`trigger_of` the row's trigger
+///   topic, among this node's subscribers), and the analysis rates it by that
+///   callback's release.
+/// - A row run by a timer of its own wakes no executor.
+///
+/// A source with no row is dropped.
+#[must_use]
+pub fn resolve_rows(
+    mut pass_wake: PassWake,
+    rows: &[&crate::contract_monitors::MonitorRow],
+    ages: &[&crate::contract_monitors::AgeRow],
+    trigger_of: &dyn Fn(&str) -> Option<String>,
+) -> PassWake {
+    use crate::contract_monitors::MECHANISM_EXECUTOR;
+    let mut out = Vec::new();
+    for s in pass_wake.sources {
+        let Some(kind) = s.per_row else {
+            out.push(s);
+            continue;
+        };
+        for r in rows.iter().filter(|r| r.mechanism == MECHANISM_EXECUTOR) {
+            let (period_us, trigger) = match kind {
+                PerRow::MonitorWindow if r.min_rate_hz_milli > 0 => {
+                    (Some(1_000_000_000 / u64::from(r.min_rate_hz_milli)), None)
+                }
+                PerRow::RouteDeadline if r.route_deadline_ms > 0 => {
+                    (None, trigger_of(&r.route_trigger))
+                }
+                _ => continue,
+            };
+            out.push(WakeSource {
+                name: format!("{} of `{}`", s.name, r.fqn),
+                period_us: period_us.map(|p| p.max(1)),
+                per_row: None,
+                trigger,
+                ..s.clone()
+            });
+        }
+        if kind == PerRow::MonitorWindow {
+            for a in ages {
+                let windows = [
+                    (a.detector && a.max_age_ms > 0).then_some(a.max_age_ms),
+                    (a.deadline_ms > 0).then_some(a.deadline_ms),
+                ];
+                let Some(ms) = windows.into_iter().flatten().min() else {
+                    continue;
+                };
+                out.push(WakeSource {
+                    name: format!("{} of `{}`", s.name, a.fqn),
+                    period_us: Some(u64::from(ms) * 1_000),
+                    per_row: None,
+                    ..s.clone()
+                });
+            }
+        }
+    }
+    pass_wake.sources = out;
+    pass_wake
 }
 
 /// One turn source's pass on one level, as a load on `me`.
@@ -235,7 +335,61 @@ pub(super) fn pass_wake_loads(
         c
     };
     for s in &pw.sources {
+        if s.per_row.is_some() {
+            out.missing.push(gap(
+                "wake-rate",
+                &format!(
+                    "wake source `{}` fires once per contract row, and the rows of the node \
+                     its executor runs were not read, so its rate is not known",
+                    s.name
+                ),
+            ));
+            continue;
+        }
+        if s.effect == WakeEffect::SessionDeadline {
+            // A drain at the session's own rate, as one more drain job of
+            // the drain's level ([`super::charge_drain`]).
+            let Some(link) = core.drain_link.as_ref() else {
+                continue;
+            };
+            if let Some(why) = &link.session_deadline_unrated {
+                out.missing.push(gap(
+                    "wake-rate",
+                    &format!(
+                        "wake source `{}` drives the sessions at a deadline the backend's \
+                         descriptor cannot rate: {why}",
+                        s.name
+                    ),
+                ));
+            }
+            match (link.session_deadline_us, link.c_us) {
+                (_, None) => {}
+                (None, Some(_)) => out.missing.push(gap(
+                    "wake-rate",
+                    &format!(
+                        "the backend's descriptor does not state `[rmw.realtime] \
+                         session_deadline`, so how often wake source `{}` drives the sessions \
+                         is not known",
+                        s.name
+                    ),
+                )),
+                (Some(p), Some(c)) if link.level <= me.level => {
+                    let preempts = link.level < me.level;
+                    out.loads.push(TurnLoad {
+                        c: c + os + if preempts { preemption } else { 0 },
+                        arrival: Arrival {
+                            period_us: p.max(1),
+                            jitter_us: 0,
+                        },
+                        preempts,
+                    });
+                }
+                (Some(_), Some(_)) => {}
+            }
+            continue;
+        }
         let period = match s.effect {
+            WakeEffect::SessionDeadline => continue,
             // Charged by the session drain at its links' frame rate.
             WakeEffect::Drain => continue,
             WakeEffect::Turn => s.period_us,
@@ -262,6 +416,17 @@ pub(super) fn pass_wake_loads(
                 },
             },
         };
+        // A supervised route's deadline: at most once per release of the
+        // callback it follows.
+        let period = period.or_else(|| {
+            let t = s.trigger.as_deref()?;
+            let stream = format!("{t}{}", super::STREAM);
+            core.tasks
+                .iter()
+                .filter(|k| k.name == t || k.name.starts_with(&stream))
+                .filter_map(|k| k.arrival.map(|a| a.period_us))
+                .min()
+        });
         let Some(period) = period else {
             let at = s
                 .call_site

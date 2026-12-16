@@ -72,13 +72,42 @@ pub fn executors_by_node(
     model: &ros_launch_manifest_model::SystemModel,
     by_component: &BTreeMap<String, ExecutorPass>,
 ) -> ExecutorFacts {
+    // GitHub #6832 -- a wake source that fires per contract row is resolved
+    // against the rows of the node it runs. Rows the model cannot give leave
+    // it unresolved, which the analysis names as a gap.
+    let rows = crate::contract_monitors::monitor_rows(model)
+        .ok()
+        .zip(crate::contract_monitors::age_rows(model).ok());
     model
         .structure
         .nodes
         .iter()
         .filter_map(|(fqn, n)| {
             let key = component_key(n.pkg.as_deref()?, n.exec.as_deref()?);
-            by_component.get(&key).map(|p| (fqn.clone(), p.clone()))
+            by_component.get(&key).map(|p| {
+                let mut p = p.clone();
+                if let Some((rows, ages)) = &rows {
+                    let mine = |row: &str| crate::contract_monitors::row_node_fqn(row) == fqn;
+                    let own: Vec<_> = rows.iter().filter(|r| mine(&r.fqn)).collect();
+                    let own_ages: Vec<_> = ages.iter().filter(|a| mine(&a.fqn)).collect();
+                    // A route's trigger is this node's subscriber on its
+                    // trigger topic, whose endpoint ref is the callback's id.
+                    let trigger_of = |topic: &str| {
+                        model
+                            .structure
+                            .topics
+                            .get(topic)?
+                            .subscribers
+                            .iter()
+                            .find(|s| mine(s))
+                            .cloned()
+                    };
+                    p.pass_wake = p
+                        .pass_wake
+                        .map(|w| super::resolve_rows(w, &own, &own_ages, &trigger_of));
+                }
+                (fqn.clone(), p)
+            })
         })
         .collect()
 }
@@ -158,4 +187,56 @@ pub fn apply_executor_facts(
         }
     }
     core.pass_facts = Some(gaps);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ftti_budget::tests::{AGE_100, HAZARD, model_yaml, parse},
+        rta::{PassWake, PerRow, WakeEffect, WakeLevel, WakeSource},
+    };
+
+    // GitHub #6832.
+    /// A per-row wake source becomes one source per contract row of the node
+    /// the executor runs: `/sensor` publishes a 10 Hz rate row, `/handler`
+    /// subscribes with an age bound.
+    #[test]
+    fn a_per_row_wake_source_is_read_against_each_nodes_rows() {
+        let m = parse(&model_yaml(AGE_100, "", HAZARD, ""));
+        let window = PassWake {
+            complete: true,
+            unattributed: Vec::new(),
+            sources: vec![WakeSource {
+                name: "monitor window".into(),
+                on: WakeLevel::Boot,
+                effect: WakeEffect::Turn,
+                period_us: None,
+                call_site: None,
+                per_row: Some(PerRow::MonitorWindow),
+                trigger: None,
+            }],
+        };
+        let stated = ExecutorPass {
+            pass_wake: Some(window),
+            ..ExecutorPass::default()
+        };
+        let by_component = BTreeMap::from([
+            (component_key("demo", "sensor"), stated.clone()),
+            (component_key("demo", "handler"), stated),
+        ]);
+        let facts = executors_by_node(&m, &by_component);
+        let sources = |n: &str| facts[n].pass_wake.as_ref().unwrap().sources.clone();
+        let sensor = sources("/sensor");
+        assert_eq!(sensor.len(), 1, "{sensor:?}");
+        assert_eq!(sensor[0].name, "monitor window of `/sensor/scan`");
+        assert_eq!(sensor[0].period_us, Some(100_000));
+        assert_eq!(sensor[0].per_row, None);
+        // `/handler` subscribes with a 100 ms age bound and a reaction: its
+        // silence window.
+        let handler = sources("/handler");
+        assert_eq!(handler.len(), 1, "{handler:?}");
+        assert_eq!(handler[0].name, "monitor window of `/handler/scan`");
+        assert_eq!(handler[0].period_us, Some(100_000));
+    }
 }

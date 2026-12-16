@@ -1236,12 +1236,24 @@ mod tests {
             "NROS_ZENOH_MULTI_THREAD".to_string(),
             "0".to_string(),
         )]);
+        // GitHub #6832 -- each descriptor's session deadline: zenoh's
+        // keep-alive (10000 / 3 ms), XRCE's heartbeat knob at its default.
         let caller = |fact: &str| {
             Some(SessionDrive::Caller {
                 c: None,
                 fact: fact.into(),
                 sessions: Vec::new(),
                 link_callback: Some(true),
+                session_deadline_us: Some(if fact.starts_with("zenoh") {
+                    3_333_000
+                } else {
+                    100_000
+                }),
+                session_deadline_unrated: fact.starts_with("zenoh").then(|| {
+                    "the lease check, paced on the peer's announced lease, which no fact \
+                     states"
+                        .to_string()
+                }),
             })
         };
         let drive = |rmw: &str, platform: Option<&str>, rows| {
