@@ -42,6 +42,21 @@ user application needs.
 > [Two ways to receive](../background/execution-model.md#two-ways-to-receive) for the
 > verb discipline and per-layer trade-offs.
 
+> **Raw action results are the whole reply.** Every call that takes or
+> hands over an action result as bytes uses the action's serialized
+> `<Action>_GetResult_Response`, not the result alone:
+> `rclc_action_succeed` / `_abort` / `_canceled`,
+> `rclc_polling_action_server_complete_goal_raw` and
+> `_try_handle_get_result_raw` take one, and a result callback,
+> `rclc_action_get_result` and the polling client's `try_recv_result_raw`
+> deliver one. ROS 2 encodes that reply as one CDR stream, the status and
+> then the result where its own first field's alignment puts it, so there is
+> no fixed offset to cut a result out at. Serialize and decode it with the
+> generated `<Action>_GetResult_Response__serialize` / `__deserialize`; a
+> server's reply to a goal it does not know comes from
+> `__serialize_default`. `rclc_action_send_result` takes the struct and does
+> this for you.
+
 > **Event-driven wake callbacks.** Each L1 polling entity supports
 > `nros_*_set_wake_callback(entity, &state, cb, ctx)` for event-
 > driven RTOS / embassy callers. State is a

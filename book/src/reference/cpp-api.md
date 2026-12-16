@@ -69,6 +69,19 @@ public surface a user application needs.
 > (`Subscription` / `PollSubscription`, and so on). See
 > [Two ways to receive](../background/execution-model.md#two-ways-to-receive) for the per-layer rationale.
 
+> **Raw action results are the whole reply.** The typed calls
+> (`complete_goal(id, status, const Result&)`, `succeed`, a result future,
+> `try_recv_result`) need nothing from you. Where bytes cross the API
+> instead (`nros_cpp_action_server_complete_goal`, the polling
+> `complete_goal_raw` / `try_handle_get_result_raw`, a raw result callback),
+> they are the action's serialized `GetResult_Response`: one CDR stream, the
+> status and then the result where its own alignment puts it. Write it with
+> `Action::Result::ffi_serialize_response`, read it with
+> `ffi_deserialize_response`, and size the buffer as the result's bound plus
+> `rclcpp::detail::kGetResultResponseOverhead`. A raw server names its
+> unknown-goal reply with
+> `rclcpp_action::detail::default_get_result_response<Action>`.
+
 > **Event-driven wake callbacks.** `PollingActionServer<A>` and
 > `PollingActionClient<A>` expose a nested `WakeState` POD and
 > typed `set_{goal,cancel,get_result,goal_response,

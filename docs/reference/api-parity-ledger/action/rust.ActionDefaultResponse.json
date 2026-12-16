@@ -1,0 +1,5 @@
+{
+  "key": "rust:ActionDefaultResponse",
+  "verdict": "extension",
+  "why": "the entity-metadata record of an action server's unknown-goal reply producer (`nros_node::RawDefaultResponse`), set by the typed declaration that knows the result type and replayed by the component runtime into the raw registration. rclrs has no counterpart: its action server answers from the typed result inside the library. Equality defers to the entity's type name and hash, because comparing function addresses means nothing (GitHub #6839)."
+}
