@@ -63,6 +63,7 @@ use nros_tests::{
         build_zephyr_workspace_cpp_derived_sched_tasks_entry,
         build_zephyr_workspace_cpp_levels_entry, build_zephyr_workspace_cpp_realtime_entry,
         build_zephyr_workspace_rust_realtime_entry, build_zephyr_workspace_rust_realtime_entry_a53,
+        build_zephyr_workspace_rust_realtime_entry_a53_debug,
         build_zephyr_workspace_rust_realtime_entry_mps2, freertos, is_qemu_available,
         require_zenohd,
     },
@@ -305,6 +306,18 @@ fn exec_for(platform: MP, lang: ML) -> Vec<Exec> {
                 boot: Boot::ZephyrQemu(ZephyrQemuTarget::A53Smp),
                 proof: Proof::SerialDispatch(&["high", "low"]),
                 note: "#6753: a 64-bit Rust level on the pool slot (frame 78,840 B)",
+            },
+            // GitHub #6785 -- the same board built from the native_sim
+            // image's configuration (connection manager, net shell,
+            // CONFIG_DEBUG): Zephyr stacks sized for 32-bit overflowed, and
+            // the shell owning the UART hid the fault.
+            Exec {
+                label: "rust-a53-debug",
+                resolver: build_zephyr_workspace_rust_realtime_entry_a53_debug,
+                port,
+                boot: Boot::ZephyrQemu(ZephyrQemuTarget::A53Smp),
+                proof: Proof::SerialDispatch(&["high", "low"]),
+                note: "#6785: 64-bit Zephyr stacks at -Og behind a shell (main 43,536 B)",
             },
             Exec {
                 label: "rust-mps2",

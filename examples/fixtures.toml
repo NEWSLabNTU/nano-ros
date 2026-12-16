@@ -8225,6 +8225,23 @@ west_id = "zephyr/qemu_cortex_a53/smp/workspace-realtime-entry-rs"
 west_zenoh_locator = "tcp/10.0.2.2:7491"
 skip_probe = true
 
+# GitHub #6785 -- the a53 image built from the native_sim image's own
+# configuration (connection manager, net shell, CONFIG_DEBUG): the Zephyr
+# stacks that overflowed there, and the shell that hid it.
+[[workspace_fixture]]
+id = "workspace-zephyr-rs-realtime-a53-debug"
+platform = "zephyr"
+lang = "rust"
+rmw = "zenoh"
+dir = "examples/workspaces/realtime-rust"
+bringup = "src/demo_bringup"
+image = "zephyr_a53_debug"
+board = "qemu_cortex_a53/qemu_cortex_a53/smp"
+west_build_name = "build-ws-rs-realtime-entry-a53-debug"
+west_id = "zephyr/qemu_cortex_a53/smp/workspace-realtime-entry-rs-debug"
+west_zenoh_locator = "tcp/10.0.2.2:7491"
+skip_probe = true
+
 [[workspace_fixture]]
 id = "workspace-zephyr-rs-realtime-mps2"
 platform = "zephyr"

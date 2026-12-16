@@ -52,6 +52,16 @@
       "symbol": "CONFIG_NETWORKING"
     },
     {
+      "beaten_by": "examples/workspaces/realtime-rust/src/demo_bringup/boards/qemu_cortex_a53_qemu_cortex_a53_smp/prj-zenoh-native-sim.conf",
+      "dead_in": "packages/boards/nros-board-qemu-cortex-a53/prj.conf",
+      "dead_value": "8192",
+      "live_value": "4096",
+      "rows": [
+        "build-ws-rs-realtime-entry-a53-debug"
+      ],
+      "symbol": "CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE"
+    },
+    {
       "beaten_by": "examples/workspaces/realtime-cpp/src/demo_bringup/boards/fvp_baser_aemv8r_fvp_aemv8r_aarch64_smp/prj-cyclonedds.conf",
       "dead_in": "packages/boards/nros-board-zephyr/boards/fvp-aemv8r-smp/boards/fvp_baser_aemv8r_fvp_aemv8r_aarch64_smp.conf",
       "dead_value": "196608",
