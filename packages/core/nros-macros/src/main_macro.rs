@@ -3276,6 +3276,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                 // signal, or a numeric `NROS_ENTRY_SPIN_MS` deadline. The bridge
                 // crate has no platform layer to ask about the signal, so the
                 // entry asks; the deadline it reads itself (no `std` here, 1381).
+                ::nros::set_spin_stop_query(::nros_platform::termination::requested);
                 ::nros_platform::termination::install_guard();
                 ::nros_bridge::run_from_config_str_until(
                     ::core::include_str!(#cfg_lit),

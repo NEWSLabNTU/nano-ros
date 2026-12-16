@@ -2843,6 +2843,14 @@ pub unsafe extern "C" fn nros_cpp_census_finish(session_name: *const c_char) -> 
     census_write(name, path)
 }
 
+/// Install the hosted termination guard, and have a parked spin return on it.
+fn install_termination_guard() -> usize {
+    // GitHub #6832 -- the signal posts the wake object; only this tells the
+    // executor that the wake was for the loop around the spin.
+    nros_node::executor::set_spin_stop_query(nros_platform::termination::requested);
+    nros_platform::termination::install_guard()
+}
+
 /// Install the hosted termination guard for a C++ runner whose
 /// loop lives in a header (`rclcpp::board::LinuxBoard::run_components` in
 /// `<rclcpp/detail/main.hpp>`). The Rust runners in this file call
@@ -2854,7 +2862,7 @@ pub unsafe extern "C" fn nros_cpp_census_finish(session_name: *const c_char) -> 
 /// application already handles both, or off POSIX). Idempotent.
 #[unsafe(no_mangle)]
 pub extern "C" fn nros_cpp_termination_guard_install() -> i32 {
-    nros_platform::termination::install_guard() as i32
+    install_termination_guard() as i32
 }
 
 /// `true` once a guarded SIGTERM / SIGINT has arrived. `nros::ok()`
@@ -3207,7 +3215,7 @@ pub unsafe extern "C" fn nros_board_native_run_components_stated_in(
     // process, so `nros_cpp_fini` closes the session on the way out. Before
     // the session opens, so a signal during `setup` is not lost. The shared
     // spelling (`nros_platform::termination`) the Rust board uses too.
-    nros_platform::termination::install_guard();
+    install_termination_guard();
 
     let sptr = executor_storage;
     // Issue 2714 -- the environment wins over the stated values, and says so;
@@ -9630,7 +9638,7 @@ pub unsafe extern "C" fn nros_board_native_run_sched_tasks_in(
     }
 
     // Issue 1732 — see `nros_board_native_run_components_named_in`.
-    nros_platform::termination::install_guard();
+    install_termination_guard();
 
     // Block 0 of the caller's storage is the boot sched task's executor.
     let sptr = storage as *mut c_void;
@@ -10283,7 +10291,7 @@ pub unsafe extern "C" fn nros_board_native_run_levels_in(
         if s.is_empty() { c"node" } else { s }
     };
     let ns_resolved: *const c_char = unsafe { optional_cstr_arg(node_namespace) };
-    nros_platform::termination::install_guard();
+    install_termination_guard();
 
     // Each row's level: its urgency among the rows, POSIX bigger-is-urgent.
     let stride = core::mem::size_of::<NativeSchedTaskSpecC>();

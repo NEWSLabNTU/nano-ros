@@ -846,6 +846,11 @@ struct xrce_session_state {
     /* phase-521 W5 — `rx_notify_capable` comes from the custom transport's
      * hook, not the UDP stack's. */
     bool rx_notify_custom;
+    /* GitHub #6832 — the executor's wake callback, fired by a drive that
+     * delivers to an entity nothing registered for (`xrce_fire_on_new`).
+     * Installed and read under the session lock. */
+    void (*wake_cb)(void* ctx);
+    void* wake_ctx;
     unsigned lock_depth;
     bool free_pending;
 
@@ -1167,10 +1172,17 @@ bool xrce_stage_inbound(uint8_t* dst, size_t dst_cap, struct ucdrBuffer* ub, siz
                         size_t* out_len);
 
 /* Issue 2109 — fire a per-entity new-data registration: once per arrival,
- * with 1 (the slot contract's lower bound; this backend does not count). */
-static inline void xrce_fire_on_new(rmw_event_callback_t cb, const void* user) {
+ * with 1 (the slot contract's lower bound; this backend does not count).
+ *
+ * GitHub #6832 — an entity with no registration is one its program polls for
+ * itself (a reply it waits for between spins). Only the session's wake can tell
+ * the executor then: bytes on the link alone do not end its wait. */
+static inline void xrce_fire_on_new(const xrce_session_state_t* st, rmw_event_callback_t cb,
+                                    const void* user) {
     if (cb != NULL) {
         cb(user, 1);
+    } else if (st->wake_cb != NULL) {
+        st->wake_cb(st->wake_ctx);
     }
 }
 
@@ -1256,6 +1268,7 @@ rmw_ret_t xrce_publisher_event_init(const rmw_publisher_t* publisher, rmw_event_
                                     uint32_t deadline_ms, rmw_status_event_callback_t cb,
                                     void* user_context);
 rmw_ret_t xrce_set_wake_callback(rmw_session_t* session, void (*cb)(void* ctx), void* ctx);
+rmw_ret_t xrce_set_link_callback(rmw_session_t* session, void (*cb)(void* ctx), void* ctx);
 rmw_ret_t xrce_readiness_source(const rmw_session_t* session, uint8_t* out_kind,
                                 int32_t* out_handle);
 rmw_ret_t xrce_next_deadline_ms(const rmw_session_t* session, uint32_t* out_ms,

@@ -65,10 +65,22 @@ static READ_FD: AtomicI32 = AtomicI32::new(-1);
 static KIND: AtomicU8 = AtomicU8::new(NROS_RMW_READINESS_WAITABLE as u8);
 /// The largest timeout `drive_io` was asked to block for.
 static MAX_DRIVE_MS: AtomicI32 = AtomicI32::new(-1);
+/// Bytes the drives have read off the socket.
+static DRAINED: AtomicUsize = AtomicUsize::new(0);
+/// A byte that carries a message for an entity nothing registered a waker for
+/// (one its program polls); every other byte is link traffic.
+const MESSAGE: u8 = b'm';
+/// A byte of link traffic with nothing in it for anybody.
+const LINK_TRAFFIC: u8 = b'k';
+/// What the process's stop query answers.
+static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The wake callback the runtime installed on the notify stub (0 = none), and
 /// its context, as a backend stores them.
 static WAKE_CB: AtomicUsize = AtomicUsize::new(0);
 static WAKE_CTX: AtomicUsize = AtomicUsize::new(0);
+/// The link callback the runtime installed (0 = none); its context is the
+/// wake callback's.
+static LINK_CB: AtomicUsize = AtomicUsize::new(0);
 /// The tests share the statics above; run them one at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -200,8 +212,19 @@ unsafe extern "C" fn stub_drive_io(_: *mut NrosRmwSession, timeout_ms: i32) -> N
     }
     let fd = READ_FD.load(Ordering::SeqCst);
     let mut buf = [0u8; 64];
-    // SAFETY: `fd` is the non-blocking read end the test owns for its run.
-    while unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
+    let mut delivered = false;
+    loop {
+        // SAFETY: `fd` is the non-blocking read end the test owns for its run.
+        let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+        if n <= 0 {
+            break;
+        }
+        DRAINED.fetch_add(n as usize, Ordering::SeqCst);
+        delivered |= buf[..n as usize].contains(&MESSAGE);
+    }
+    if delivered {
+        fire_installed_wake_callback();
+    }
     NROS_RMW_RET_OK
 }
 
@@ -227,10 +250,24 @@ unsafe extern "C" fn stub_set_wake_callback(
     NROS_RMW_RET_OK
 }
 
+unsafe extern "C" fn stub_set_link_callback(
+    _: *mut NrosRmwSession,
+    cb: Option<unsafe extern "C" fn(*mut core::ffi::c_void)>,
+    _: *mut core::ffi::c_void,
+) -> NrosRmwRet {
+    LINK_CB.store(cb.map_or(0, |f| f as usize), Ordering::SeqCst);
+    NROS_RMW_RET_OK
+}
+
 /// What a network stack's receive notification does: call the installed
 /// callback with its context, from the stack's own thread.
 fn fire_installed_wake_callback() {
-    let cb = WAKE_CB.load(Ordering::SeqCst);
+    fire(&WAKE_CB);
+}
+
+/// Call the installed callback `slot` holds with the runtime's context.
+fn fire(slot: &AtomicUsize) {
+    let cb = slot.load(Ordering::SeqCst);
     assert_ne!(
         cb, 0,
         "the runtime installed no wake callback on the notify stub"
@@ -272,8 +309,15 @@ static VTABLE_WITH_WAKE_SLOT: NrosRmwVtable = NrosRmwVtable {
     ..VTABLE
 };
 
+/// And a backend that tells link traffic from a message.
+static VTABLE_WITH_LINK_SLOT: NrosRmwVtable = NrosRmwVtable {
+    set_link_callback: Some(stub_set_link_callback),
+    ..VTABLE_WITH_WAKE_SLOT
+};
+
 const STUB: &str = "readiness_park_stub";
 const STUB_WITH_WAKE_SLOT: &str = "readiness_park_stub_wake_slot";
+const STUB_WITH_LINK_SLOT: &str = "readiness_park_stub_link_slot";
 
 fn try_open(name: &str, vtable: &'static NrosRmwVtable) -> Result<Executor<'static>, NodeError> {
     let c_name = format!("{name}\0");
@@ -943,4 +987,121 @@ fn a_parked_level_ignores_link_traffic_and_leaves_for_a_stop() {
         start.elapsed() < Duration::from_secs(1),
         "the earlier stop was missed"
     );
+}
+
+/// `byte` arrives on the link: the socket turns readable and, on a session
+/// that is notified, its stack's receive notification fires.
+fn arrive(kind: i32, tx: &mut UnixStream, byte: u8) {
+    tx.write_all(&[byte]).expect("write");
+    if kind == NROS_RMW_READINESS_NOTIFY {
+        fire(&LINK_CB);
+    }
+}
+
+/// The two ways a session learns of link traffic.
+const KINDS: [i32; 2] = [NROS_RMW_READINESS_WAITABLE, NROS_RMW_READINESS_NOTIFY];
+
+/// One spin of `budget` over a session of readiness `kind` that tells link
+/// traffic from a message, with `during` running beside it on the socket's other end. The
+/// spin's length.
+fn spin_beside(
+    kind: i32,
+    budget: Duration,
+    during: impl FnOnce(&mut UnixStream) + Send + 'static,
+) -> Duration {
+    let (rx, mut tx) = UnixStream::pair().expect("socketpair");
+    rx.set_nonblocking(true).expect("non-blocking read end");
+    READ_FD.store(rx.as_raw_fd(), Ordering::SeqCst);
+    KIND.store(kind as u8, Ordering::SeqCst);
+    let mut executor = open(STUB_WITH_LINK_SLOT, &VTABLE_WITH_LINK_SLOT);
+    executor.spin_once(Duration::ZERO);
+    DRAINED.store(0, Ordering::SeqCst);
+    MAX_DRIVE_MS.store(-1, Ordering::SeqCst);
+    let start = Instant::now();
+    let writer = std::thread::spawn(move || {
+        during(&mut tx);
+        tx
+    });
+    executor.spin_once(budget);
+    let elapsed = start.elapsed();
+    let _tx = writer.join().expect("writer");
+    drop(executor);
+    READ_FD.store(-1, Ordering::SeqCst);
+    elapsed
+}
+
+// GitHub #6832.
+/// Link traffic with nothing in it for a callback is drained off the link, and
+/// is no turn: the spin goes on waiting. The peer decides how often it comes.
+#[test]
+fn link_traffic_is_drained_and_does_not_end_the_spin() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    for kind in KINDS {
+        let budget = Duration::from_millis(400);
+        let elapsed = spin_beside(kind, budget, move |tx| {
+            for _ in 0..20 {
+                std::thread::sleep(Duration::from_millis(10));
+                arrive(kind, tx, LINK_TRAFFIC);
+            }
+        });
+        assert_eq!(
+            DRAINED.load(Ordering::SeqCst),
+            20,
+            "the traffic stayed on the link while the spin waited"
+        );
+        assert!(
+            elapsed >= budget,
+            "link traffic ended the spin after {elapsed:?}"
+        );
+        assert_eq!(
+            MAX_DRIVE_MS.load(Ordering::SeqCst),
+            0,
+            "a drain blocked inside the transport"
+        );
+    }
+}
+
+/// A message does end it, also one for an entity the executor does not know:
+/// a program that waits for a reply between spins must not wait out the
+/// budget.
+#[test]
+fn a_delivered_message_ends_the_spin() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    for kind in KINDS {
+        let elapsed = spin_beside(kind, BUDGET, move |tx| {
+            std::thread::sleep(Duration::from_millis(50));
+            arrive(kind, tx, LINK_TRAFFIC);
+            std::thread::sleep(Duration::from_millis(50));
+            arrive(kind, tx, MESSAGE);
+        });
+        assert!(
+            elapsed >= Duration::from_millis(100),
+            "the link traffic at 50 ms ended the spin: {elapsed:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "the message at 100 ms did not end the spin: {elapsed:?}"
+        );
+    }
+}
+
+/// A port that turns a termination signal into a flag can only wake the
+/// executor. The wake carries no work, and the spin must still return, or the
+/// loop around it sees the flag a whole budget late.
+#[test]
+fn a_requested_stop_ends_the_spin() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    for kind in KINDS {
+        set_spin_stop_query(|| STOP.load(Ordering::SeqCst));
+        let elapsed = spin_beside(kind, BUDGET, move |tx| {
+            std::thread::sleep(Duration::from_millis(100));
+            STOP.store(true, Ordering::SeqCst);
+            arrive(kind, tx, LINK_TRAFFIC);
+        });
+        STOP.store(false, Ordering::SeqCst);
+        assert!(
+            elapsed >= Duration::from_millis(100) && elapsed < Duration::from_secs(1),
+            "a stop asked at 100 ms ended the spin after {elapsed:?}"
+        );
+    }
 }

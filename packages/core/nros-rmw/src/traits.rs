@@ -2324,6 +2324,31 @@ pub trait Session {
         let _ = (cb, ctx);
     }
 
+    // GitHub #6832.
+    /// Install (or with `None` clear) the callback for link traffic, and say
+    /// whether this backend tells it from a message.
+    ///
+    /// `true` is a statement about both callbacks: the one given to
+    /// [`set_wake_callback`](Self::set_wake_callback) then fires once a message
+    /// was delivered to an entity nothing registered for, also from inside
+    /// [`drive_io`](Self::drive_io), and for nothing else. This one fires where
+    /// the backend only knows that bytes arrived. The executor drives the
+    /// session for such a wake and runs no pass over its callbacks.
+    ///
+    /// The default is `false`: every wake may stand for a message.
+    ///
+    /// # Safety
+    ///
+    /// As [`set_wake_callback`](Self::set_wake_callback).
+    unsafe fn set_link_callback(
+        &mut self,
+        cb: Option<unsafe extern "C" fn(ctx: *mut core::ffi::c_void)>,
+        ctx: *mut core::ffi::c_void,
+    ) -> bool {
+        let _ = (cb, ctx);
+        false
+    }
+
     /// Phase 130.4 — does this backend actually honour
     /// [`set_wake_callback`]?
     ///

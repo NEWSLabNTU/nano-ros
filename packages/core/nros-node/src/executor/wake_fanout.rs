@@ -61,6 +61,9 @@ pub(crate) struct WakeFanout {
     /// The backend honours the callback the entry is installed as
     /// (`Session::supports_wake_callback` at install time).
     live: AtomicBool,
+    /// The backend tells link traffic from a message
+    /// (`Session::set_link_callback` at install time).
+    split: AtomicBool,
     inflight: AtomicU32,
     members: [AtomicPtr<c_void>; MAX_FANOUT_MEMBERS],
 }
@@ -71,6 +74,7 @@ impl WakeFanout {
             key: AtomicPtr::new(core::ptr::null_mut()),
             generation: AtomicU32::new(0),
             live: AtomicBool::new(false),
+            split: AtomicBool::new(false),
             inflight: AtomicU32::new(0),
             members: [const { AtomicPtr::new(core::ptr::null_mut()) }; MAX_FANOUT_MEMBERS],
         }
@@ -125,6 +129,16 @@ impl WakeFanout {
     /// Record whether the backend honours the installed callback.
     pub(crate) fn set_live(&self, live: bool) {
         self.live.store(live, SeqCst);
+    }
+
+    /// Record whether the backend tells link traffic from a message.
+    pub(crate) fn set_split(&self, split: bool) {
+        self.split.store(split, SeqCst);
+    }
+
+    /// Whether it does.
+    pub(crate) fn split(&self) -> bool {
+        self.split.load(SeqCst)
     }
 
     /// Serve `key` from now on: the owner's session reached its final
@@ -212,6 +226,7 @@ pub(crate) fn claim(key: *mut c_void) -> Option<&'static WakeFanout> {
         {
             f.generation.fetch_add(1, SeqCst);
             f.live.store(false, SeqCst);
+            f.split.store(false, SeqCst);
             return Some(f);
         }
     }

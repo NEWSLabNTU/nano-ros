@@ -1667,6 +1667,37 @@ typedef struct nros_rmw_vtable_t {
     rmw_ret_t (*client_mark_runtime_created)(const rmw_session_t *session,
         const rmw_client_t *client);
 
+    /** Link-traffic callback: tell bytes on the link from a message.
+     *
+     *  Optional, appended. No upstream counterpart: upstream's executor waits
+     *  on entities, never on a transport.
+     *
+     *  The runtime calls it right after `set_wake_callback`, with the same
+     *  @p ctx. A backend that answers `NROS_RMW_RET_OK` to a non-NULL @p cb
+     *  states two things until it is cleared:
+     *
+     *  - it calls the WAKE callback once it has delivered a message, a request
+     *    or a reply to an entity with no `*_set_on_new_*_callback` registered,
+     *    also from inside `drive_io`, and for nothing else;
+     *  - it calls @p cb where it only knows that bytes arrived (a network
+     *    stack's receive notification). The runtime then drives the session
+     *    to learn whether they held a message. A backend with no such
+     *    notification stores nothing and still answers OK.
+     *
+     *  The runtime needs the difference because a peer decides how often link
+     *  traffic comes: a keep-alive or a discovery message costs the image one
+     *  `drive_io`, and no pass over its callbacks.
+     *
+     *  `cb == NULL` clears it, with the guarantee `set_wake_callback` gives.
+     *  The runtime clears this one first.
+     *
+     *  NULL slot, or any answer but OK: every wake, and every ready
+     *  `readiness_source` handle, may stand for a message, and the runtime
+     *  runs a pass for each. */
+    rmw_ret_t (*set_link_callback)(rmw_session_t *session,
+                                         void (*cb)(void *ctx),
+                                         void *ctx);
+
 } nros_rmw_vtable_t;
 
 /** Values of `readiness_source`'s `*out_kind`. */
