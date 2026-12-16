@@ -1515,6 +1515,7 @@ mod tests {
             source: s("nros.wcet.measurements/1"),
             margin_percent: None,
             coverage: None,
+            pieces: Default::default(),
             boundaries: [(
                 s("/n/by_topic_rate"),
                 bound(Some(crate::rta::Suspension::None)),
