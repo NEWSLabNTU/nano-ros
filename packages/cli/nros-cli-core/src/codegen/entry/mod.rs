@@ -593,6 +593,18 @@ pub fn plan_from_model(
             stack_bytes,
         });
     }
+    // GitHub #6976 -- the groups each Rust node's code states, from the same
+    // sidecars and through the same reader as `codegen-system` and the entry
+    // macro. A C/C++ node's come later, from the cmake metadata (`enrich_plan`).
+    if let Some(ws) = crate::cmd::image_facts::workspace_root_from(model_path) {
+        let stated = crate::orchestration::sched_task_resolver::sidecar_callback_groups(&ws);
+        for n in &mut nodes {
+            crate::orchestration::sched_task_resolver::union_groups(
+                &mut n.callback_groups,
+                stated.get(&(n.pkg.clone(), n.exec.clone())),
+            );
+        }
+    }
     if nodes.is_empty() {
         bail!(
             "SystemModel `{}` declares no nodes for board `{board}` — check the \
