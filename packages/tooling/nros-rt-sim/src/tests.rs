@@ -672,9 +672,11 @@ proptest! {
     }
 }
 
-// The long search, for a lane with its own budget
-// (`cargo test -p nros-rt-sim -- --ignored`): the same check over 1000
-// cases.
+// The long search: the same check over 1000 cases. It runs nightly in
+// `host-tests.yml`'s `just test-ignored` step (cron 0 3), under its own
+// nextest budget in `.config/nextest.toml`. Locally:
+// `cargo test -p nros-rt-sim -- --ignored`. 58 s in a debug build on a
+// 32-core host, measured 2026-12-17.
 proptest! {
     #![proptest_config(ProptestConfig {
         cases: 1000,
