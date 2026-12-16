@@ -70,6 +70,7 @@ else
     nros_patch_would_apply native-sim-ipproto-ip-patch-4.4 "$NSOS_HEADER: IPv4 mcast options + nsos_mid_ip_mreq"
     echo "[native-sim-ipproto-ip-patch-4.4] nsos_socket.h += IPv4 mcast options + nsos_mid_ip_mreq"
     python3 - "$NSOS_HEADER" <<'PY'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys
 path = sys.argv[1]
 with open(path) as f:
@@ -125,6 +126,7 @@ else
     nros_patch_would_apply native-sim-ipproto-ip-patch-4.4 "$NSOS_SOCKETS: NET_IPPROTO_IP setsockopt + getsockopt"
     echo "[native-sim-ipproto-ip-patch-4.4] nsos_sockets.c += NET_IPPROTO_IP setsockopt + getsockopt"
     python3 - "$NSOS_SOCKETS" <<'PY'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys
 path = sys.argv[1]
 with open(path) as f:

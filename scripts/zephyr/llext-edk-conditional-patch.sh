@@ -68,6 +68,7 @@ fi
 
 nros_patch_would_apply llext-edk-conditional-patch "$CMAKE_FILE: llext-edk block under if(CONFIG_LLEXT)"
 python3 - "$CMAKE_FILE" <<'PYEOF'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys
 from pathlib import Path
 

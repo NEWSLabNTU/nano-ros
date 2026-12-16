@@ -58,6 +58,7 @@ fi
 
 nros_patch_would_apply zephyr-lang-rust-rerun-dotconfig-patch "$LIB_RS: rerun the build script when .config changes"
 python3 - "$LIB_RS" <<'PY'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys, pathlib
 p = pathlib.Path(sys.argv[1])
 t = p.read_text()

@@ -76,6 +76,7 @@ changed=0
 if ! grep -q "nano-ros: pad gpios to the constructor arity" "$AUGMENT"; then
     nros_patch_would_apply zephyr-lang-rust-gpio-patch "$AUGMENT: gpios cell padding"
     python3 - "$AUGMENT" <<'PY'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys, pathlib
 p = pathlib.Path(sys.argv[1])
 t = p.read_text()
@@ -106,6 +107,7 @@ fi
 if ! grep -q "nano-ros: gpio-keys needs the same cfg" "$DT_YAML"; then
     nros_patch_would_apply zephyr-lang-rust-gpio-patch "$DT_YAML: gpio-keys cfg: CONFIG_GPIO"
     python3 - "$DT_YAML" <<'PY'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys, pathlib
 p = pathlib.Path(sys.argv[1])
 t = p.read_text()

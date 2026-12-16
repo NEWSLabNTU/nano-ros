@@ -48,6 +48,7 @@ fi
 # 1. nsos.h — struct + decl, after the getsockname decl (or recvfrom).
 nros_patch_would_apply nsos-getifaddrs-patch "$NSOS_H: nsos_mid_ifaddr + nsos_adapt_getifaddrs decl"
 python3 - "$NSOS_H" <<'PYEOF'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys
 from pathlib import Path
 path = Path(sys.argv[1])
@@ -76,6 +77,7 @@ PYEOF
 # 2. nsos_adapt.c — host impl, appended near getsockname / EOF.
 nros_patch_would_apply nsos-getifaddrs-patch "$NSOS_ADAPT: nsos_adapt_getifaddrs host impl"
 python3 - "$NSOS_ADAPT" <<'PYEOF'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys
 from pathlib import Path
 path = Path(sys.argv[1])

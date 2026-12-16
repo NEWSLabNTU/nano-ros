@@ -22,6 +22,10 @@
 
 # shellcheck source=scripts/lib/grep-q.sh
 source "$(dirname "${BASH_SOURCE[0]}")/grep-q.sh"
+# GitHub #6881 -- every patch script's Python body writes atomically
+# (scripts/lib/zephyr_patch_atomic.py, which each body runs first).
+NROS_PATCH_ATOMIC_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/zephyr_patch_atomic.py"
+export NROS_PATCH_ATOMIC_PY
 
 # The Zephyr line a workspace checks out, read from `<ws>/zephyr/VERSION`
 # (`VERSION_MAJOR = 3`, `VERSION_MINOR = 7` -> `3.7`). This is the tree the
@@ -216,4 +220,55 @@ nros_zephyr_patch_target_ok() {
         echo "applied=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     } >"$ws/.nros-patch-set" 2>/dev/null || true
     return 0
+}
+
+# GitHub #6881 -- one writer at a time per workspace.
+#
+# Configures run in parallel, and when a NEW patch set reaches a workspace each
+# of them applies it: one script read `kernel/thread.c` while another was
+# rewriting it, found its anchor missing, and failed ("z_check_stack_sentinel's
+# fault is not where expected") on a gate of main. So every apply holds an
+# EXCLUSIVE flock on `<ws>/.nros-patch.lock` for as long as it edits, and a
+# check-mode run (which only reads) holds a SHARED one, so it never reads a file
+# halfway through a rewrite either. The second writer then finds every edit
+# already present and writes nothing.
+#
+# The lock is held by the calling SHELL (an fd it keeps open), so a caller that
+# goes on to build releases it with nros_zephyr_ws_unlock. A child that would
+# take it again (the per-line set run from a recipe that holds it) sees
+# NROS_ZEPHYR_WS_LOCKED and does not wait on its own parent.
+NROS_ZEPHYR_WS_LOCK_WAIT_S="${NROS_ZEPHYR_WS_LOCK_WAIT_S:-1800}"
+
+# nros_zephyr_ws_lock <ws> [shared]
+nros_zephyr_ws_lock() {
+    local ws mode="-x" what="apply the patch set to"
+    ws="$(realpath -m "$1")"
+    if [ "${2:-}" = shared ] || [ "${NROS_PATCH_CHECK:-0}" = 1 ]; then
+        mode="-s"
+        what="check the patch set in"
+    fi
+    [ "${NROS_ZEPHYR_WS_LOCKED:-}" = "$ws" ] && return 0
+    [ -d "$ws" ] || return 0 # nothing to lock; the scripts refuse a missing tree
+    if ! command -v flock >/dev/null 2>&1; then
+        echo "zephyr-patchset: NOTE: no flock(1) here, so $ws is patched unlocked" >&2
+        return 0
+    fi
+    exec {NROS_ZEPHYR_WS_LOCK_FD}>>"$ws/.nros-patch.lock"
+    if ! flock -n "$mode" "$NROS_ZEPHYR_WS_LOCK_FD"; then
+        echo "zephyr-patchset: waiting for another run to finish patching $ws ..." >&2
+        if ! flock -w "$NROS_ZEPHYR_WS_LOCK_WAIT_S" "$mode" "$NROS_ZEPHYR_WS_LOCK_FD"; then
+            echo "zephyr-patchset: gave up after ${NROS_ZEPHYR_WS_LOCK_WAIT_S} s waiting to $what $ws" >&2
+            return 1
+        fi
+    fi
+    export NROS_ZEPHYR_WS_LOCKED="$ws"
+}
+
+# nros_zephyr_ws_unlock: release what nros_zephyr_ws_lock took in this shell.
+nros_zephyr_ws_unlock() {
+    if [ -n "${NROS_ZEPHYR_WS_LOCK_FD:-}" ]; then
+        exec {NROS_ZEPHYR_WS_LOCK_FD}>&-
+        unset NROS_ZEPHYR_WS_LOCK_FD
+    fi
+    unset NROS_ZEPHYR_WS_LOCKED
 }

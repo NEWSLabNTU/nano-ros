@@ -82,6 +82,7 @@ else
     # branch. The anchor `elseif(CONFIG_RISCV)` is stable across the
     # zephyr-lang-rust v0.1.0 / main lineage we target.
     python3 - "$CMAKE_FILE" <<'PY'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys, re
 path = sys.argv[1]
 with open(path) as f:
@@ -111,6 +112,7 @@ else
     nros_patch_would_apply cortex-a9-rust-patch "$KCONFIG_FILE: Cortex-A9/A7 in RUST_SUPPORTED"
     echo "[apply] Kconfig += Cortex-A9/A7 to RUST_SUPPORTED"
     python3 - "$KCONFIG_FILE" <<'PY'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys
 path = sys.argv[1]
 with open(path) as f:
@@ -142,6 +144,7 @@ else
     nros_patch_would_apply cortex-a9-rust-patch "$SOC_FILE: SLCR MMU entry"
     echo "[apply] soc.c += SLCR MMU entry (0xF8000000, 0x1000)"
     python3 - "$SOC_FILE" <<'PY'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys
 path = sys.argv[1]
 with open(path) as f:

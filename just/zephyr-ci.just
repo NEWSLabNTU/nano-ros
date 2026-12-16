@@ -114,8 +114,11 @@ build-fixtures:
     if [ "{{NROS_ZEPHYR_VERSION}}" != "4.4" ]; then
     # Apply Cortex-A9 patches (idempotent; required for the
     # build-dds-a9-{talker,listener} entries below).
-    # GitHub #6837 -- never this branch's patches on the shared workspace.
+    # GitHub #6881 -- one writer at a time on the workspace, released before
+    # the build below so a long build does not hold other configures back.
     source scripts/lib/zephyr-patchset.sh
+    nros_zephyr_ws_lock "$workspace" || exit 1
+    # GitHub #6837 -- never this branch's patches on the shared workspace.
     nros_zephyr_patch_target_ok "$(pwd)" "$workspace" "just/zephyr-ci.just" || exit 1
     bash ./scripts/zephyr/cortex-a9-rust-patch.sh "$workspace"
     # Phase 117.10/13 — add AArch64 Cortex-A/R support to
@@ -150,6 +153,7 @@ build-fixtures:
     # minimal toolchain `compiler` property set without tripping the
     # llext-edk gen-expr evaluator.
     bash ./scripts/zephyr/llext-edk-conditional-patch.sh "$workspace"
+    nros_zephyr_ws_unlock
     fi
     echo "Building Zephyr test fixtures..."
     # Phase 140 — Zephyr examples consume nano-ros via the Phase 139

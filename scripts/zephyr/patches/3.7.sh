@@ -26,6 +26,9 @@ esac
 REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$REPO_ROOT"
 source "$REPO_ROOT/scripts/lib/zephyr-patchset.sh"
+# GitHub #6881 -- one writer at a time: parallel configures each apply a new
+# set, and one read a file another was rewriting. Held until this script exits.
+nros_zephyr_ws_lock "$WORKSPACE" || exit 1
 # GitHub #6837 -- never this branch's set on the host's shared workspace.
 nros_zephyr_patch_target_ok "$REPO_ROOT" "$WORKSPACE" "patches/$(basename "$0" .sh)" || exit 1
 

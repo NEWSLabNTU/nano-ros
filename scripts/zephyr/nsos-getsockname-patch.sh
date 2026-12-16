@@ -56,6 +56,7 @@ fi
 # 1. nsos.h — declare the bottom-half entry after nsos_adapt_recvfrom.
 nros_patch_would_apply nsos-getsockname-patch "$NSOS_H: nsos_adapt_getsockname decl"
 python3 - "$NSOS_H" <<'PYEOF'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys
 from pathlib import Path
 path = Path(sys.argv[1])
@@ -74,6 +75,7 @@ PYEOF
 # 2. nsos_adapt.c — host-side impl, placed after nsos_adapt_recvfrom.
 nros_patch_would_apply nsos-getsockname-patch "$NSOS_ADAPT: nsos_adapt_getsockname host impl"
 python3 - "$NSOS_ADAPT" <<'PYEOF'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys
 from pathlib import Path
 path = Path(sys.argv[1])
@@ -124,6 +126,7 @@ PYEOF
 # 3. nsos_sockets.c — top-half static fn + vtable wiring.
 nros_patch_would_apply nsos-getsockname-patch "$NSOS_SOCK: nsos_getsockname + vtable slot"
 python3 - "$NSOS_SOCK" <<'PYEOF'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys
 from pathlib import Path
 path = Path(sys.argv[1])

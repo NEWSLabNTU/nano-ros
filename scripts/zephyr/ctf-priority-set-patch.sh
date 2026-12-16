@@ -34,6 +34,7 @@ fi
 # where it would write, and the shared helper reports the missing edit.
 _py_rc=0
 python3 - "$TARGET" <<'PYEOF' || _py_rc=$?
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import os
 import sys
 

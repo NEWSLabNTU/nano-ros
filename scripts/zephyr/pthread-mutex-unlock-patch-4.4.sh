@@ -32,6 +32,7 @@ fi
 
 nros_patch_would_apply pthread-mutex-unlock-patch-4.4 "$TARGET: NORMAL-mutex unlock relaxation"
 python3 - "$TARGET" <<'PYEOF'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys
 path = sys.argv[1]
 src = open(path).read()

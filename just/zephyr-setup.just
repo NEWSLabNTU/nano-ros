@@ -617,8 +617,11 @@ build-fvp-board-import:
     if ! nros_host_idlc "$(pwd)" >/dev/null; then
         nros_lane_skip "$(nros_host_idlc_missing_reason native "FVP Cyclone images")"
     fi
-    # GitHub #6837 -- never this branch's patches on the shared workspace.
+    # GitHub #6881 -- one writer at a time on the workspace, released before
+    # the build below so a long build does not hold other configures back.
     source scripts/lib/zephyr-patchset.sh
+    nros_zephyr_ws_lock "$workspace" || exit 1
+    # GitHub #6837 -- never this branch's patches on the shared workspace.
     nros_zephyr_patch_target_ok "$(pwd)" "$workspace" "just/zephyr-setup.just" || exit 1
     bash ./scripts/zephyr/cortex-a9-rust-patch.sh "$workspace"
     bash ./scripts/zephyr/aarch64-rust-patch.sh "$workspace"
@@ -631,6 +634,7 @@ build-fvp-board-import:
     bash ./scripts/zephyr/zephyr-lang-rust-rerun-dotconfig-patch.sh "$workspace"
     # GitHub #6829 -- a stack-sentinel overflow under deferred logging prints.
     bash ./scripts/zephyr/sentinel-log-panic-patch.sh "$workspace"
+    nros_zephyr_ws_unlock
     nros_root="$(pwd)"
     # issue 1379 — resolved BEFORE the `cd "$workspace"` below, like the SDK
     # prefixes: the root handed to the helper is this checkout.
