@@ -530,33 +530,28 @@ fn own_locks(core: &Core, facts: &[super::RmwLockFact], task: &str) -> Vec<RmwLo
                 .users
                 .iter()
                 .flat_map(|u| -> Vec<super::LockUse> {
-                    let uses = |names: Vec<String>| {
-                        names
-                            .into_iter()
-                            .map(|holder| super::LockUse {
-                                holder,
-                                cs_us: u.cs_us,
+                    // A class (every callback, or each of this task's own
+                    // streams) states one section for every member, so each
+                    // member's is no longer than its own C.
+                    let members = |keep: &dyn Fn(&&Task) -> bool| {
+                        core.tasks
+                            .iter()
+                            .filter(keep)
+                            .map(|t| super::LockUse {
+                                holder: t.name.clone(),
+                                cs_us: super::section_within_c(u.cs_us, t),
                             })
                             .collect()
                     };
                     match &u.holder {
-                        super::Holder::Callbacks { .. } => uses(
-                            core.tasks
-                                .iter()
-                                .filter(|t| !is_stream(t))
-                                .map(|t| t.name.clone())
-                                .collect(),
-                        ),
-                        super::Holder::Task { name } if name == task => uses(
-                            core.tasks
-                                .iter()
-                                .filter(is_stream)
-                                .map(|t| t.name.clone())
-                                .collect(),
-                        ),
+                        super::Holder::Callbacks { .. } => members(&|t| !is_stream(t)),
+                        super::Holder::Task { name } if name == task => members(&is_stream),
                         super::Holder::Task { name } => match &core.backend {
                             None => Vec::new(),
-                            Some(_) => uses(vec![name.clone()]),
+                            Some(_) => vec![super::LockUse {
+                                holder: name.clone(),
+                                cs_us: u.cs_us,
+                            }],
                         },
                     }
                 })
