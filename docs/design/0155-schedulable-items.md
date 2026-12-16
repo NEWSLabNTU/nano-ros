@@ -25,8 +25,9 @@ Everything an image runs becomes a **primitive schedulable item**. Each item has
 - a **release model**: periodic, sporadic, or triggered by another item.
 
 Items are linked by the **events** they produce and consume, so the image is one causal graph. Items are
-placed onto levels and threads **from those properties and from the chains through them**, not from where the
-code happens to run today. The analysis counts every item the same way. One generated item table feeds both the
+mapped onto **workers** (RTOS threads, each with fixed scheduling properties) **from those properties, the
+chains through them and the system's resources**, not from where the code happens to run today. A tool derives
+the mapping and the user can pin any part of it (D8). The analysis counts every item the same way. One generated item table feeds both the
 runtime and the analysis IR, so the two cannot disagree. An item with no stated release model is a gap, never a
 default.
 
@@ -126,7 +127,8 @@ sporadic, event, aperiodic, fault-triggered, request) map onto D2 one to one. Th
 
 ### D4 — Placement
 
-Items are placed onto levels and threads by rules over their properties.
+Items are placed onto workers (D8) by rules over their properties. "Level" below means a worker: today each
+level is exactly one worker, and D8 replaces that fixed mapping.
 
 1. **The boot level is not a catch-all.** It holds only the items placed there, like any other level. Today's
    owned pass, which runs everything in one hold, goes (Q1).
@@ -203,6 +205,76 @@ Two consequences:
 
 Items keep the timing counters: an item's cost is measured, which is the point of D5.
 
+### D8 — The item → worker mapping
+
+The user's second direction on #6848: a **worker** is an RTOS thread with scheduling properties fixed at its
+creation:
+- a priority;
+- a core affinity;
+- a stack size;
+- whatever else the RTOS fixes then, such as a preemption threshold or a time slice.
+
+Today's "one level = one worker" is one possible mapping, not the model. The mapping from items to workers is
+derived.
+
+**Review of today's mapping** (#6820's map):
+- One worker per level. The boot level's worker carries every system item, so the load is uneven by
+  construction.
+- Items of one chain are often on different workers: a transport read on the boot level, the subscription on
+  another, a reaction hook back on the boot level. So every hop pays a hand-off: a wake, a context switch, and a
+  preemption where the next worker is more urgent. Each hop also adds the producer's response time to the
+  consumer's jitter.
+
+**What the mapping weighs:**
+
+1. **Causal chains.**
+   - *Co-locating* a chain's items on one worker, in causal order, lets them run back to back. There is no
+     hand-off and no preemption between them, and an inherited release has no extra jitter.
+   - The price is that a worker runs its items to completion: every item on it can be blocked by the longest
+     other item on it (RFC-0150 L2.3), and they all share one priority.
+   - *Splitting* a chain costs, per cross-worker edge, one job's overhead (o_rel + o_sched + o_cs, RFC-0150
+     S7) and a preemption where the consumer is more urgent. In return, an urgent item is not stuck behind a
+     long one.
+   - The mapping co-locates where the blocking that adds still meets every deadline, and splits where it does
+     not.
+2. **Load balance.**
+   - Per core: the utilization of the workers placed there stays within what the analysis can bound.
+   - Per worker: no worker becomes a catch-all. A worker whose blocking term dominates its own items'
+     response is split.
+3. **System resources.**
+   - Cores.
+   - Stack per worker: measured peaks, as each image prints at boot today (issue 1146).
+   - The RTOS's thread and priority limits, e.g. `configMAX_PRIORITIES` and Zephyr's tier pool.
+   - The cost of each extra worker: its stack, a scheduling context of 112 bytes (D7), and more context
+     switches.
+
+   A mapping that needs more than the board states is refused, naming the resource.
+
+**Who chooses: both.**
+- A tool derives the mapping from item properties, chains and the board's resources, as RFC-0079 already
+  allocates priorities. The derivation is a heuristic, and its results are never trusted on their own:
+  1. it starts from the chains with deadlines;
+  2. it merges each chain's items onto one worker while the blocking fits;
+  3. it splits where it does not;
+  4. it balances cores, largest utilization first;
+  5. it allocates priorities per RFC-0079;
+  6. it then merges workers until the resource limits hold.
+- The user may pin any item to a named worker, and any worker's properties. As RFC-0079 and
+  `placement_is_unauthored` already rule, an authored fact wins for that fact only, and the report names
+  every derived choice it displaced.
+- The build prints the mapping it used: each worker with its properties and items, and why (co-located for
+  chain X, split for deadline Y, merged for resource Z).
+
+**How the analysis checks a mapping**, derived or authored alike:
+- Each worker is a fixed-priority, run-to-completion server of its items on its core.
+- An item's bound is its own cost, plus blocking by the longest other item on its worker (and by lock holders,
+  S7.R1-lock), plus interference from more urgent workers on its core.
+- A chain's bound charges the hand-off overhead and jitter on each cross-worker edge, and nothing on a
+  co-located edge.
+- The resource checks (stack sum, thread count, priority range) run on the same table.
+- A mapping that misses a deadline or exceeds a resource is reported with the item, the chain and the term
+  that broke it. On a safety image it is denied.
+
 ## Migration order
 
 1. Land the in-flight steps: #6820 (the end-of-pass lock, event-driven ticks, named wake sources), #6832, #6714,
@@ -221,7 +293,9 @@ Items keep the timing counters: an item's cost is measured, which is the point o
 
    Each step moves work out of the owned pass and is gated by a test that the item's hold is its own.
 6. **Placement by rule** (D4), with overrides.
-7. Remove the owned pass's catch-all, per Q1.
+7. **The derived item → worker mapping** (D8), checked by the analysis; one worker per level stays the
+   starting point until the derivation is trusted.
+8. Remove the owned pass's catch-all, per Q1.
 
 ## Questions for the user
 
@@ -232,9 +306,15 @@ Items keep the timing counters: an item's cost is measured, which is the point o
   rule 3? Recommendation: by rule 3. An own task stays an explicit choice.
 - **Q3. Chores.** One item per chore, or one per level? Recommendation: **one per chore**, because without a
   group entry a slot costs about 100 bytes (D7, measured). Each chore is then measured and placed on its own.
+- **Q5. Who chooses the item → worker mapping?** (a) The user only. (b) A tool only. (c) The tool derives it
+  and the user may pin any part. Recommendation: (c), with the derived mapping printed and every displaced
+  choice reported.
+- **Q6. May one worker carry items of different criticality** (a safety monitor beside a logging chore)?
+  Recommendation: not on a safety image, where safety items get workers of their own. Elsewhere yes.
 - **Q4. Missing release models on a safety image.** Recommendation: denied, as RFC-0151 Q8 rules for every
   unstated fact.
 
 ## Changelog
 
+- 2026-12-16: D8, the item → worker mapping, added from the user's second direction on #6848. Q5 and Q6 added.
 - 2026-12-16: drafted from the user's direction on #6848 and the verified map on #6820.
