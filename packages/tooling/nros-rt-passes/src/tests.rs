@@ -572,3 +572,49 @@ fn a_refused_verdict_is_named_by_the_horizon_under_a_denied_code() {
         findings[0].message
     );
 }
+
+/// `ir` with every node of its levels' executors stating a pass tail that
+/// costs nothing: released per piece with priority handoff, each piece, the
+/// chores, the idle polls and the monitor check stated at 0 µs. A fixture
+/// about something other than the tail states it so, and keeps its bounds.
+pub(crate) fn with_a_free_pass_tail(mut ir: Ir) -> Ir {
+    use nros_orchestration_ir::rta::{
+        Handoff, PassTail, PieceKind, Suspension, TailLock, TailPiece, Term, TermEvidence,
+    };
+    let nodes: Vec<String> = ir
+        .dir
+        .iter()
+        .flat_map(|d| &d.levels)
+        .flat_map(|p| &p.levels)
+        .flat_map(|l| &l.members)
+        .map(|m| m.node.clone())
+        .collect();
+    let free = || {
+        Some(Term {
+            us: 0,
+            evidence: TermEvidence::Stated,
+        })
+    };
+    let rir = ir.rir.as_mut().expect("a realized level");
+    rir.overheads.pass_chores = free();
+    rir.overheads.idle_poll = free();
+    rir.overheads.monitor_check = free();
+    let executors = rir.executors.get_or_insert_with(Default::default);
+    for n in &nodes {
+        executors.entry(n.clone()).or_default().pass_tail = Some(PassTail {
+            tail: TailLock::PerPiece,
+            handoff: Handoff::PriorityHandoff,
+        });
+    }
+    ir.tir.tail = nodes
+        .iter()
+        .flat_map(|n| {
+            PieceKind::ALL.map(|kind| TailPiece {
+                c_us: Some(0),
+                suspension: Some(Suspension::None),
+                ..TailPiece::unstated(n, kind)
+            })
+        })
+        .collect();
+    ir
+}

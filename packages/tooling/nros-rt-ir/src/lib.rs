@@ -115,6 +115,11 @@ pub struct Tir {
     /// Every event chain's input routes, in chain and route order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub routes: Vec<merge::Route>,
+    // GitHub #6820.
+    /// Each node's pass-tail pieces with the cost the WCET profile states for
+    /// each, in node and kind order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tail: Vec<nros_orchestration_ir::rta::TailPiece>,
 }
 
 impl Tir {
@@ -128,7 +133,15 @@ impl Tir {
             managed: Vec::new(),
             merges: Vec::new(),
             routes: Vec::new(),
+            tail: Vec::new(),
         }
+    }
+
+    /// This level with its nodes' pass-tail pieces.
+    #[must_use]
+    pub fn with_tail(mut self, tail: Vec<nros_orchestration_ir::rta::TailPiece>) -> Self {
+        self.tail = tail;
+        self
     }
 
     /// This level with the image's contract modes and managed nodes.

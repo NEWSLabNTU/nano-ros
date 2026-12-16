@@ -1948,6 +1948,7 @@ mod tests {
                 logical_execution_time: true,
                 narrow_trigger: false,
                 opens_own_executor: false,
+                pass_tail: None,
             },
         )]
         .into();

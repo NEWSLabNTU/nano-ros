@@ -84,6 +84,9 @@ pub struct DerivedSchedule {
     // #6328: one source for TIR's M1; a second `s1` call could read another
     // WCET profile than the derivation did.
     pub m1: crate::callback_record::M1,
+    /// Each node's pass-tail pieces with the cost the same WCET profile
+    /// states for each ([`crate::rta::tail_pieces`]).
+    pub tail: Vec<crate::rta::TailPiece>,
     /// u(κ) of every callback of S1's M1, in callback id order
     /// (S4): `callback_records` and the `once` / `aperiodic` callbacks it
     /// leaves out, which are background unless a ranked path runs on them.
@@ -569,6 +572,7 @@ fn derive_sched_tasks_with_caps(
     // nothing to rank still reports an unbounded input.
     let callback_records = crate::callback_record::callback_records(model, wcet);
     let m1 = crate::callback_record::s1(model, wcet);
+    let tail = crate::rta::tail_pieces(model, wcet);
     // On a safety image an unanalysable callback refuses the build (S1/S2);
     // elsewhere it is reported.
     let mut refusals: Vec<BuildRefusal> = Vec::new();
@@ -605,6 +609,7 @@ fn derive_sched_tasks_with_caps(
             refusals,
             callback_records,
             m1,
+            tail,
             callback_ranks,
             budget_requests,
             ..Default::default()
@@ -696,6 +701,7 @@ fn derive_sched_tasks_with_caps(
         supervisor_priority,
         callback_records,
         m1: m1.clone(),
+        tail: tail.clone(),
         callback_ranks,
         budget_requests,
         ..Default::default()
@@ -928,6 +934,8 @@ fn derive_sched_tasks_with_caps(
                 },
                 // GitHub #6713 -- what each node's code set on its executor.
                 executors: executors.as_ref(),
+                // GitHub #6820 -- the pass-tail pieces' costs.
+                tail: &tail,
             },
         );
         out.degradations.extend(p.degradations);

@@ -75,10 +75,13 @@
 //! `Meets` with a gap is not a guarantee.
 //!
 //! Locks: the executor's own lock is held for one callback at a time
-//! (P-lock). Locks inside the RMW library are stated on the [`Core`] with the
-//! protocol that realizes each ([`RmwLock`]). Unstated, they are a gap; a
-//! stated lock with no protocol has no bound on the inversion it allows.
-//! P-group is still the caller's precondition.
+//! (P-lock), except across the work a pass runs after its callbacks (its
+//! tail: component ticks, parameter and lifecycle requests), whose hold
+//! blocks every more urgent level as the executor states it holds the lock
+//! there ([`PassTail`]). Locks inside the RMW library are stated on the
+//! [`Core`] with the protocol that realizes each ([`RmwLock`]). Unstated,
+//! they are a gap; a stated lock with no protocol has no bound on the
+//! inversion it allows. P-group is still the caller's precondition.
 
 use serde::Serialize;
 
@@ -374,9 +377,22 @@ pub struct Overheads {
     pub crpd: Option<Term>,
     // RFC-0150 S8.R5r's C_check.
     /// The executor's contract-monitor check at the start of a pass. Read by
-    /// the realized FTTI check only: it is not one of the charged terms, so no
-    /// task's response pays it.
+    /// the realized FTTI check, and charged in the boot level's pass-tail hold
+    /// beside [`Self::pass_chores`], which does not include it; no task's own
+    /// response pays it.
     pub monitor_check: Option<Term>,
+    /// The executor's chores under its lock at the end of a pass (timer
+    /// overrun, jitter, stack and liveness checks, queued reports), once per
+    /// hold. It excludes the contract-monitor check ([`Self::monitor_check`]),
+    /// which the hold charges on its own. Charged only in the pass-tail
+    /// blocking; unstated there, a missing fact.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pass_chores: Option<Term>,
+    /// One idle poll of a service server under the executor's lock at the end
+    /// of a pass, charged once per server the level polls in each hold.
+    /// Unstated where the hold is charged, a missing fact.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_poll: Option<Term>,
     /// The board's interrupt sources, from the same profile; `None` when it
     /// states none (a gap). An empty list states that the board has none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -417,6 +433,8 @@ impl Overheads {
             ipi: z(),
             crpd: z(),
             monitor_check: z(),
+            pass_chores: z(),
+            idle_poll: z(),
             interrupts: None,
         }
     }
@@ -547,6 +565,19 @@ pub struct Core {
     /// The interrupt sources on this core; `None` when the board states none
     /// (a gap: interrupt interference is not in the bound).
     pub interrupts: Option<Vec<IrqSource>>,
+    /// How the core's executor holds its lock across a pass's tail; `None`
+    /// when it states nothing (a missing fact wherever a tail can block).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pass_tail: Option<PassTail>,
+    /// The pieces each level's pass runs after its callbacks under the
+    /// executor's lock ([`tail_pieces`]); a piece nobody observed absent is
+    /// listed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tail_pieces: Vec<LevelPiece>,
+    /// The level whose pass serves the parameter and lifecycle requests;
+    /// `None` when not known, which counts those pieces on every level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boot_level: Option<usize>,
 }
 
 /// The protocol that realizes a lock, which decides its blocking term.
@@ -1016,17 +1047,24 @@ pub mod test_support {
             slot_rmw_unstated: false,
             rmw_locks: Some(vec![]),
             interrupts: Some(vec![]),
+            pass_tail: None,
+            tail_pieces: Vec::new(),
+            boot_level: None,
         }
     }
 }
 
 mod backend;
 mod executors;
+mod tail;
 pub use backend::{
     BackendTaskFact, BackendWork, WorkRelease, apply_backend, backend_rows, backend_verdicts,
 };
 pub use executors::{
     ExecutorFacts, ExecutorPass, apply_executor_facts, component_key, executors_by_node,
+};
+pub use tail::{
+    Handoff, LevelPiece, PassTail, PieceKind, TailLock, TailPiece, apply_tail_costs, tail_pieces,
 };
 
 /// What separates a callback's id from the index of one of its extra arrival
@@ -1386,6 +1424,11 @@ pub(crate) fn core_from_levels(
         // which core a handler runs on, and charging it everywhere is the
         // safe direction.
         interrupts: overheads_interrupts,
+        pass_tail: None,
+        // GitHub #6820 -- every member's pieces, present until observed
+        // absent (R4), their costs from `apply_tail_costs`.
+        tail_pieces: tail::plan_pieces(plan),
+        boot_level: None,
     }
 }
 
@@ -1448,6 +1491,8 @@ impl RmwFacts<'_> {
 ///   unstated part is a gap. Each stated task gets a verdict of its own.
 /// - `executors`: what each node's code set on its executor
 ///   ([`apply_executor_facts`]); a level nobody states is a gap.
+/// - `tail`: the cost of each node's pass-tail pieces ([`tail_pieces`]); a
+///   piece it does not list keeps its cost unstated.
 #[allow(clippy::too_many_arguments)]
 pub fn analyse_levels(
     plans: &[crate::levels::LevelPlan],
@@ -1458,6 +1503,7 @@ pub fn analyse_levels(
     n_cores: u16,
     rmw: RmwFacts<'_>,
     executors: Option<&ExecutorFacts>,
+    tail: &[TailPiece],
 ) -> Vec<CoreVerdicts> {
     analyse_levels_charged(
         plans,
@@ -1468,6 +1514,7 @@ pub fn analyse_levels(
         n_cores,
         rmw,
         executors,
+        tail,
         &std::collections::BTreeMap::new(),
     )
 }
@@ -1486,6 +1533,7 @@ pub fn analyse_levels_charged(
     n_cores: u16,
     rmw: RmwFacts<'_>,
     executors: Option<&ExecutorFacts>,
+    tail: &[TailPiece],
     drains: &std::collections::BTreeMap<usize, Drain>,
 ) -> Vec<CoreVerdicts> {
     plans
@@ -1502,6 +1550,7 @@ pub fn analyse_levels_charged(
             core.spans_cores = n_cores > 1;
             rmw.apply(&mut core, records);
             apply_executor_facts(&mut core, records, executors);
+            apply_tail_costs(&mut core, tail);
             if let (Some(d), Some(boot)) =
                 (drains.get(&pi), plan.levels.iter().map(|l| l.index).max())
             {
@@ -1575,6 +1624,7 @@ pub fn check_response(
     n_cores: u16,
     rmw: RmwFacts<'_>,
     executors: Option<&ExecutorFacts>,
+    tail: &[TailPiece],
     node: &str,
     row: &str,
     window_us: u64,
@@ -1592,6 +1642,7 @@ pub fn check_response(
     // callbacks alone.
     rmw.apply(&mut core, records);
     apply_executor_facts(&mut core, records, executors);
+    apply_tail_costs(&mut core, tail);
     let name = format!("monitor check of `{row}`");
     let check = overheads.monitor_check.as_ref();
     core.tasks.push(Task {
@@ -2518,6 +2569,41 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         preempt.push(load);
     }
 
+    // GitHub #6820 -- the pass tail of a less urgent level holds the
+    // executor's lock: one piece joins the run-to-completion term, a hold that
+    // can last the whole tail is added to it, as an RMW lock's is (a plain
+    // mutex: the waiter can lose the lock at a release).
+    let mut tail_runs = Vec::new();
+    match tail::pass_tail_blocking(core, me) {
+        Ok(None) => {}
+        Ok(Some(charge)) => {
+            if let Some(e) = charge.evidence {
+                evidence = evidence.min(e);
+            }
+            if charge.added {
+                blocking += charge.us;
+            } else {
+                blocking = blocking.max(charge.us);
+            }
+            gaps.extend(charge.gaps);
+            tail_runs = charge.runs;
+        }
+        Err(tail::TailStop::Missing(gs)) => {
+            for g in gs {
+                // The lock behaviour and the overheads are premises a reader
+                // keys on by dim; an execution time is the verdict's own.
+                if g.dim != "execution-time" {
+                    gaps.push(g.clone());
+                }
+                missing.push(g);
+            }
+        }
+        Err(tail::TailStop::Refused(r)) => {
+            gaps.push(gap("self-suspension", &r.construct));
+            return refused(r, "S7.R1", gaps);
+        }
+    }
+
     // Blocking through the RMW library's locks.
     match rmw_lock_blocking(core, me) {
         Ok((b, lock_evidence)) => {
@@ -2608,6 +2694,10 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             ),
         ),
     };
+    let mut runs = ov.runs();
+    runs.extend(tail_runs);
+    runs.sort();
+    runs.dedup();
     Verdict {
         callback: me.name.clone(),
         rule,
@@ -2615,7 +2705,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         evidence,
         gaps,
         findings: Vec::new(),
-        runs: ov.runs(),
+        runs,
     }
 }
 
@@ -5041,6 +5131,123 @@ mod tests {
             );
         }
 
+        // GitHub #6820.
+        #[test]
+        fn a_level_image_with_no_stated_pass_tail_gets_no_bound() {
+            let c = core_from_levels(&plan(), &m1(), &|_| false, None, Overheads::default());
+            // Every member's pieces, present until observed absent.
+            assert_eq!(c.tail_pieces.len(), 3 * 3);
+            let v = analyse(&c);
+            let urgent = v.iter().find(|v| v.callback == "/a/tick").unwrap();
+            match &urgent.outcome {
+                Outcome::Unbounded { missing } => {
+                    assert!(
+                        missing.iter().any(|g| g.dim == "pass-tail-lock"),
+                        "{missing:?}"
+                    )
+                }
+                o => panic!("a level image gets no bound it did not have: {o:?}"),
+            }
+            // The least urgent level has nothing below it to wait for.
+            for v in v.iter().filter(|v| v.callback != "/a/tick") {
+                assert!(
+                    v.gaps.iter().all(|g| g.dim != "pass-tail-lock"),
+                    "{}: {:?}",
+                    v.callback,
+                    v.gaps
+                );
+            }
+        }
+
+        // GitHub #6820.
+        #[test]
+        fn the_executor_states_the_pass_tail_for_its_whole_core() {
+            let per_piece = PassTail {
+                tail: TailLock::PerPiece,
+                handoff: Handoff::PriorityHandoff,
+            };
+            let stating = |p: Option<PassTail>| ExecutorPass {
+                pass_tail: p,
+                ..ExecutorPass::default()
+            };
+            let mut c = core_from_levels(&plan(), &m1(), &|_| false, None, Overheads::default());
+            let facts: ExecutorFacts = ["/a", "/b", "/c"]
+                .into_iter()
+                .map(|n| (n.to_string(), stating(Some(per_piece))))
+                .collect();
+            apply_executor_facts(&mut c, &m1(), Some(&facts));
+            assert_eq!(c.pass_tail, Some(per_piece));
+            // One node whose executor states nothing leaves the core unstated.
+            let mut partial = facts.clone();
+            partial.insert("/c".into(), stating(None));
+            apply_executor_facts(&mut c, &m1(), Some(&partial));
+            assert_eq!(c.pass_tail, None);
+            // Two statements for one executor: the worse one.
+            let mut whole = facts;
+            let held = PassTail {
+                tail: TailLock::WholeTail,
+                handoff: Handoff::PriorityHandoff,
+            };
+            whole.insert("/b".into(), stating(Some(held)));
+            apply_executor_facts(&mut c, &m1(), Some(&whole));
+            assert_eq!(c.pass_tail, Some(held));
+        }
+
+        // GitHub #6820.
+        #[test]
+        fn a_pieces_cost_is_read_under_its_own_name() {
+            use crate::wcet::{BoundaryWcet, WcetProfile};
+            let mut model = ros_launch_manifest_model::SystemModel::default();
+            for n in ["/a", "/b"] {
+                model.structure.nodes.insert(n.into(), Default::default());
+            }
+            // A path named like a piece makes its boundary name two things.
+            model
+                .contracts
+                .node_paths
+                .insert("/b/tick".into(), Default::default());
+            let bound = BoundaryWcet {
+                suspension: Some(Suspension::None),
+                min_observed_cycles: 1,
+                max_observed_cycles: 2,
+                iterations: 1,
+                bound_cycles: Some(700),
+                bound_method: None,
+            };
+            let wcet = WcetProfile {
+                cpu: "cortex-m7".into(),
+                clock_hz: Some(1_000_000),
+                profile: "release".into(),
+                measured_at_commit: "a1b2c3d4e5f6".into(),
+                counter_valid: true,
+                source: "nros.wcet.measurements/1".into(),
+                margin_percent: None,
+                coverage: None,
+                boundaries: ["/a/tick", "/a/parameters", "/b/tick"]
+                    .into_iter()
+                    .map(|k| (k.to_string(), bound.clone()))
+                    .collect(),
+            };
+            let pieces = tail_pieces(&model, Some(&wcet));
+            let of = |node: &str, kind| {
+                pieces
+                    .iter()
+                    .find(|p| p.node == node && p.kind == kind)
+                    .unwrap()
+            };
+            assert_eq!(of("/a", PieceKind::Tick).c_us, Some(700));
+            assert_eq!(of("/a", PieceKind::Parameters).c_us, Some(700));
+            assert_eq!(of("/a", PieceKind::Lifecycle).c_us, None);
+            let b = of("/b", PieceKind::Tick);
+            assert_eq!(b.c_us, None);
+            assert!(
+                b.unreadable
+                    .as_deref()
+                    .is_some_and(|w| w.contains("also a path of `/b`")),
+                "{b:?}"
+            );
+        }
+
         #[test]
         fn every_core_of_a_schedule_gets_its_verdicts() {
             let mut other = plan();
@@ -5056,6 +5263,7 @@ mod tests {
                 2,
                 Default::default(),
                 None,
+                &[],
             );
             let names = |cv: &CoreVerdicts| {
                 cv.verdicts
@@ -5088,6 +5296,7 @@ mod tests {
                 1,
                 Default::default(),
                 None,
+                &[],
             );
             alone.spans_cores = false;
             assert_eq!(single[0].verdicts, analyse(&alone));
@@ -5410,11 +5619,13 @@ mod tests {
                 logical_execution_time: true,
                 narrow_trigger: false,
                 opens_own_executor: false,
+                pass_tail: None,
             };
             let narrow = ExecutorPass {
                 logical_execution_time: true,
                 narrow_trigger: true,
                 opens_own_executor: false,
+                pass_tail: None,
             };
             // Every node states the defaults: no gap, and no extra pass.
             let all: ExecutorFacts = BTreeMap::from([
@@ -5545,6 +5756,163 @@ mod tests {
                     .iter()
                     .any(|g| g.reason.contains("RMW is not known"))
             );
+        }
+    }
+
+    // GitHub #6820 -- the pass tail's blocking, per the joint ruling's tests.
+    mod pass_tail {
+        use super::*;
+
+        const WHOLE: PassTail = PassTail {
+            tail: TailLock::WholeTail,
+            handoff: Handoff::None,
+        };
+        const PER_PIECE_HANDOFF: PassTail = PassTail {
+            tail: TailLock::PerPiece,
+            handoff: Handoff::PriorityHandoff,
+        };
+        const PER_PIECE_NO_HANDOFF: PassTail = PassTail {
+            tail: TailLock::PerPiece,
+            handoff: Handoff::None,
+        };
+
+        fn piece(node: &str, kind: PieceKind, c: Option<u64>, level: Option<usize>) -> LevelPiece {
+            LevelPiece {
+                level,
+                piece: TailPiece {
+                    c_us: c,
+                    suspension: Some(Suspension::None),
+                    evidence: Some(Evidence::Measured),
+                    ..TailPiece::unstated(node, kind)
+                },
+            }
+        }
+
+        /// The measured case: a 1 ms timer on the urgent level, and a less
+        /// urgent level whose pass ends with two 200 ms component ticks.
+        fn measured_case(lock: Option<PassTail>, d_us: u64) -> Core {
+            let mut c = core(vec![task("urgent", 0, 0, 10, 1_000, d_us)]);
+            c.tail_pieces = vec![
+                piece("/tick1", PieceKind::Tick, Some(200_000), Some(1)),
+                piece("/tick2", PieceKind::Tick, Some(200_000), Some(1)),
+            ];
+            c.pass_tail = lock;
+            c
+        }
+
+        fn r_us(c: &Core) -> u64 {
+            match r_of(&analyse(c), "urgent") {
+                Outcome::Meets { r_us } => r_us,
+                o => panic!("{o:?}"),
+            }
+        }
+
+        fn missing(c: &Core, name: &str) -> Vec<Gap> {
+            match r_of(&analyse(c), name) {
+                Outcome::Unbounded { missing } => missing,
+                o => panic!("{o:?}"),
+            }
+        }
+
+        #[test]
+        fn an_urgent_timer_never_meets_behind_two_long_ticks_held_whole() {
+            for lock in [WHOLE, PER_PIECE_HANDOFF, PER_PIECE_NO_HANDOFF] {
+                let o = r_of(&analyse(&measured_case(Some(lock), 1_000)), "urgent");
+                assert!(matches!(o, Outcome::Misses { .. }), "{lock:?}: {o:?}");
+            }
+            // Against a deadline it can meet, R shows the blocking charged.
+            let long = 10_000_000;
+            assert!(r_us(&measured_case(Some(WHOLE), long)) >= 400_000);
+            assert!(r_us(&measured_case(Some(PER_PIECE_NO_HANDOFF), long)) >= 400_000);
+            let one = r_us(&measured_case(Some(PER_PIECE_HANDOFF), long));
+            assert!((200_000..400_000).contains(&one), "R = {one}");
+        }
+
+        #[test]
+        fn a_whole_tail_also_charges_the_callback_in_progress() {
+            let mut c = measured_case(Some(WHOLE), 10_000_000);
+            let base = r_us(&c);
+            c.tasks
+                .push(task("slow", 1, 0, 30_000, 1_000_000, 1_000_000));
+            assert_eq!(r_us(&c), base + 30_000);
+        }
+
+        #[test]
+        fn an_unstated_tail_lock_is_a_gap_never_one_piece() {
+            let c = measured_case(None, 10_000_000);
+            let m = missing(&c, "urgent");
+            assert!(m.iter().any(|g| g.dim == "pass-tail-lock"), "{m:?}");
+            let v = analyse(&c);
+            assert!(
+                v[0].gaps.iter().any(|g| g.dim == "pass-tail-lock"),
+                "the premise is keyed by its dim: {:?}",
+                v[0].gaps
+            );
+        }
+
+        #[test]
+        fn an_unstated_tick_cost_is_the_execution_time_gap() {
+            let mut c = measured_case(Some(PER_PIECE_HANDOFF), 10_000_000);
+            c.tail_pieces[0].piece.c_us = None;
+            let m = missing(&c, "urgent");
+            assert!(
+                m.iter().any(|g| g.dim == "execution-time"
+                    && g.reason.contains("the component tick on `/tick1`")
+                    && g.reason.contains("`/tick1/tick`")),
+                "{m:?}"
+            );
+        }
+
+        #[test]
+        fn an_unstated_chores_or_idle_poll_is_named() {
+            let mut c = measured_case(Some(PER_PIECE_HANDOFF), 10_000_000);
+            c.tail_pieces
+                .push(piece("/tick1", PieceKind::Parameters, Some(10), None));
+            c.overheads.pass_chores = None;
+            c.overheads.idle_poll = None;
+            let m = missing(&c, "urgent");
+            for key in ["`pass_chores_us`", "`idle_poll_us`"] {
+                assert!(
+                    m.iter()
+                        .any(|g| g.dim == "kernel-overhead" && g.reason.contains(key)),
+                    "{key}: {m:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn the_hold_moves_one_for_one_with_the_monitor_check_and_the_polls() {
+            let mut c = measured_case(Some(PER_PIECE_HANDOFF), 10_000_000);
+            // The boot level serves one node's parameter services.
+            c.tail_pieces
+                .push(piece("/tick1", PieceKind::Parameters, Some(10), None));
+            c.boot_level = Some(1);
+            let base = r_us(&c);
+            c.overheads.monitor_check = stated(70);
+            assert_eq!(r_us(&c), base + 70);
+            c.overheads.idle_poll = stated(3);
+            let polled = crate::executor_sizing::PARAM_SERVICE_SLOTS as u64;
+            assert_eq!(r_us(&c), base + 70 + 3 * polled);
+            c.overheads.pass_chores = stated(5);
+            assert_eq!(r_us(&c), base + 70 + 3 * polled + 5);
+        }
+
+        #[test]
+        fn a_tail_blocks_only_more_urgent_levels() {
+            let mut c = measured_case(None, 10_000_000);
+            c.tasks.push(task("own", 1, 0, 10, 1_000_000, 1_000_000));
+            // Its own level's tail is in its pass, not its blocking; nothing
+            // below it has one.
+            assert_eq!(r_of(&analyse(&c), "own"), Outcome::Meets { r_us: 10 + 10 });
+            // A boot-only piece runs on the boot level, here the most urgent
+            // one, so it blocks nobody.
+            c.tail_pieces.clear();
+            c.tail_pieces
+                .push(piece("/x", PieceKind::Lifecycle, Some(10), None));
+            c.boot_level = Some(0);
+            c.pass_tail = Some(WHOLE);
+            let o = r_of(&analyse(&c), "urgent");
+            assert!(matches!(o, Outcome::Meets { .. }), "{o:?}");
         }
     }
 }

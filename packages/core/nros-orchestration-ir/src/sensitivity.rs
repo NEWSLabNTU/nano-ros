@@ -193,6 +193,9 @@ mod tests {
             slot_rmw_unstated: false,
             rmw_locks: Some(vec![]),
             interrupts: Some(vec![]),
+            pass_tail: None,
+            tail_pieces: Vec::new(),
+            boot_level: None,
         }
     }
 

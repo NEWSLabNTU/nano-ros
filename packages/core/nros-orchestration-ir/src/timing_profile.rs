@@ -167,6 +167,16 @@ pub struct TimingProfile {
     /// task's response.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub monitor_check_us: Option<u64>,
+    /// The executor's chores under its lock at the end of a pass (timer
+    /// overrun, jitter, stack and liveness checks, queued reports), once per
+    /// hold, without the contract-monitor check (`monitor_check_us`). A more
+    /// urgent level waiting for the lock waits for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass_chores_us: Option<u64>,
+    /// One idle poll of a service server under the executor's lock at the end
+    /// of a pass; a hold polls each server its level serves once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_poll_us: Option<u64>,
     /// The board's interrupt sources, one `[[timing.profiles.<name>.interrupts]]`
     /// row each. `interrupts = []` states that the board has none; a profile
     /// without the key leaves interrupt interference out of the bound (a gap).
@@ -440,6 +450,8 @@ impl TimingProfile {
             ipi: term(self.ipi_us),
             crpd: term(self.crpd_us),
             monitor_check: term(self.monitor_check_us),
+            pass_chores: term(self.pass_chores_us),
+            idle_poll: term(self.idle_poll_us),
             interrupts: self.interrupts.as_ref().map(|sources| {
                 sources
                     .iter()

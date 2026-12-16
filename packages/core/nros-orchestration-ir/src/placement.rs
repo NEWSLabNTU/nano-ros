@@ -131,6 +131,9 @@ pub(crate) struct Analysis<'a> {
     /// ([`crate::derive::ImageFacts::executors`]); a level nobody states is a
     /// gap on its verdicts.
     pub executors: Option<&'a crate::rta::ExecutorFacts>,
+    /// The cost of each node's pass-tail pieces
+    /// ([`crate::rta::tail_pieces`]); a piece it does not list is unstated.
+    pub tail: &'a [crate::rta::TailPiece],
 }
 
 /// What [`place_by_analysis`] decided: each placed node's core, and the
@@ -296,6 +299,7 @@ pub(crate) fn place_by_analysis(
         input.spans_cores = n_cores > 1;
         a.rmw.apply(&mut input, a.m1);
         crate::rta::apply_executor_facts(&mut input, a.m1, a.executors);
+        crate::rta::apply_tail_costs(&mut input, a.tail);
         // GitHub #6852: a known optimism. A trial charges no session drain:
         // neither the drain's load and blocking (`rta::charge_drain`) nor the
         // release jitter it adds to an input fed off the boot level. Both
@@ -635,6 +639,7 @@ mod tests {
         }];
         let a = Analysis {
             executors: None,
+            tail: &[],
             m1: std::slice::from_ref(&served),
             max_levels: 8,
             cap_source: "test",
@@ -724,6 +729,7 @@ mod tests {
         }];
         let analysis = |locks| Analysis {
             executors: None,
+            tail: &[],
             m1: std::slice::from_ref(&tick),
             max_levels: 8,
             cap_source: "test",

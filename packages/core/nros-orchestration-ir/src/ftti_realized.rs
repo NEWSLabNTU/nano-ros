@@ -255,6 +255,8 @@ pub struct Inputs<'a> {
     /// What each node's code set on its executor; a level nobody states is a
     /// gap ([`crate::rta::apply_executor_facts`]).
     pub executors: Option<&'a crate::rta::ExecutorFacts>,
+    /// The cost of each node's pass-tail pieces ([`crate::rta::tail_pieces`]).
+    pub tail: &'a [crate::rta::TailPiece],
     /// The offset each stamped topic the image judges carries
     /// ([`crate::clock_offset::stamp_crossings`]). A topic with no row is
     /// unstated, never one clock.
@@ -415,6 +417,7 @@ fn detection(d: &Detector, inp: &Inputs<'_>) -> Detection {
             inp.n_cores,
             inp.rmw,
             inp.executors,
+            inp.tail,
             node,
             &d.endpoint,
             window_us,

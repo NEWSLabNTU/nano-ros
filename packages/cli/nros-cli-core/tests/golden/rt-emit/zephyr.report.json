@@ -52,6 +52,22 @@
               {
                 "dim": "rmw-locks",
                 "reason": "the locks inside the RMW library are not stated, so blocking through them (priority inversion) is not in the bound"
+              },
+              {
+                "dim": "pass-tail-lock",
+                "reason": "the executor states no pass-tail behaviour (whether it releases its lock between the pieces at the end of a pass, and whether a release hands the lock to the most urgent waiter), so the blocking a less urgent level's pass tail causes has no bound"
+              },
+              {
+                "dim": "kernel-overhead",
+                "reason": "the board's timing profile states no `pass_chores_us`, the executor's chores under the lock at the end of a pass"
+              },
+              {
+                "dim": "kernel-overhead",
+                "reason": "the board's timing profile states no `idle_poll_us`, the cost of one idle poll of a service server under the lock at the end of a pass"
+              },
+              {
+                "dim": "monitor-check-cost",
+                "reason": "the timing profile states no `monitor_check_us`, the contract-monitor check at the head of the boot level's pass, under the same lock"
               }
             ],
             "outcome": {
@@ -64,6 +80,62 @@
                 {
                   "dim": "execution-time",
                   "reason": "`/stop_mode_operator/on_timer` states no execution time (C)"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the component tick on `/mrm_comfortable_stop_operator`: no WCET boundary `/mrm_comfortable_stop_operator/tick`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the component tick on `/mrm_handler`: no WCET boundary `/mrm_handler/tick`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the lifecycle transition callbacks of `/mrm_comfortable_stop_operator`: no WCET boundary `/mrm_comfortable_stop_operator/lifecycle`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the lifecycle transition callbacks of `/mrm_emergency_stop_operator`: no WCET boundary `/mrm_emergency_stop_operator/lifecycle`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the lifecycle transition callbacks of `/mrm_handler`: no WCET boundary `/mrm_handler/lifecycle`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the lifecycle transition callbacks of `/stop_mode_operator`: no WCET boundary `/stop_mode_operator/lifecycle`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the set-parameter callbacks of `/mrm_comfortable_stop_operator`: no WCET boundary `/mrm_comfortable_stop_operator/parameters`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the set-parameter callbacks of `/mrm_emergency_stop_operator`: no WCET boundary `/mrm_emergency_stop_operator/parameters`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the set-parameter callbacks of `/mrm_handler`: no WCET boundary `/mrm_handler/parameters`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the set-parameter callbacks of `/stop_mode_operator`: no WCET boundary `/stop_mode_operator/parameters`"
+                },
+                {
+                  "dim": "kernel-overhead",
+                  "reason": "the board's timing profile states no `idle_poll_us`, the cost of one idle poll of a service server under the lock at the end of a pass"
+                },
+                {
+                  "dim": "kernel-overhead",
+                  "reason": "the board's timing profile states no `pass_chores_us`, the executor's chores under the lock at the end of a pass"
+                },
+                {
+                  "dim": "monitor-check-cost",
+                  "reason": "the timing profile states no `monitor_check_us`, the contract-monitor check at the head of the boot level's pass, under the same lock"
+                },
+                {
+                  "dim": "pass-tail-lock",
+                  "reason": "the executor states no pass-tail behaviour (whether it releases its lock between the pieces at the end of a pass, and whether a release hands the lock to the most urgent waiter), so the blocking a less urgent level's pass tail causes has no bound"
                 }
               ]
             },
@@ -105,6 +177,22 @@
               {
                 "dim": "rmw-locks",
                 "reason": "the locks inside the RMW library are not stated, so blocking through them (priority inversion) is not in the bound"
+              },
+              {
+                "dim": "pass-tail-lock",
+                "reason": "the executor states no pass-tail behaviour (whether it releases its lock between the pieces at the end of a pass, and whether a release hands the lock to the most urgent waiter), so the blocking a less urgent level's pass tail causes has no bound"
+              },
+              {
+                "dim": "kernel-overhead",
+                "reason": "the board's timing profile states no `pass_chores_us`, the executor's chores under the lock at the end of a pass"
+              },
+              {
+                "dim": "kernel-overhead",
+                "reason": "the board's timing profile states no `idle_poll_us`, the cost of one idle poll of a service server under the lock at the end of a pass"
+              },
+              {
+                "dim": "monitor-check-cost",
+                "reason": "the timing profile states no `monitor_check_us`, the contract-monitor check at the head of the boot level's pass, under the same lock"
               }
             ],
             "outcome": {
@@ -117,6 +205,62 @@
                 {
                   "dim": "execution-time",
                   "reason": "`/stop_mode_operator/on_timer` states no execution time (C)"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the component tick on `/mrm_comfortable_stop_operator`: no WCET boundary `/mrm_comfortable_stop_operator/tick`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the component tick on `/mrm_handler`: no WCET boundary `/mrm_handler/tick`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the lifecycle transition callbacks of `/mrm_comfortable_stop_operator`: no WCET boundary `/mrm_comfortable_stop_operator/lifecycle`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the lifecycle transition callbacks of `/mrm_emergency_stop_operator`: no WCET boundary `/mrm_emergency_stop_operator/lifecycle`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the lifecycle transition callbacks of `/mrm_handler`: no WCET boundary `/mrm_handler/lifecycle`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the lifecycle transition callbacks of `/stop_mode_operator`: no WCET boundary `/stop_mode_operator/lifecycle`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the set-parameter callbacks of `/mrm_comfortable_stop_operator`: no WCET boundary `/mrm_comfortable_stop_operator/parameters`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the set-parameter callbacks of `/mrm_emergency_stop_operator`: no WCET boundary `/mrm_emergency_stop_operator/parameters`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the set-parameter callbacks of `/mrm_handler`: no WCET boundary `/mrm_handler/parameters`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the set-parameter callbacks of `/stop_mode_operator`: no WCET boundary `/stop_mode_operator/parameters`"
+                },
+                {
+                  "dim": "kernel-overhead",
+                  "reason": "the board's timing profile states no `idle_poll_us`, the cost of one idle poll of a service server under the lock at the end of a pass"
+                },
+                {
+                  "dim": "kernel-overhead",
+                  "reason": "the board's timing profile states no `pass_chores_us`, the executor's chores under the lock at the end of a pass"
+                },
+                {
+                  "dim": "monitor-check-cost",
+                  "reason": "the timing profile states no `monitor_check_us`, the contract-monitor check at the head of the boot level's pass, under the same lock"
+                },
+                {
+                  "dim": "pass-tail-lock",
+                  "reason": "the executor states no pass-tail behaviour (whether it releases its lock between the pieces at the end of a pass, and whether a release hands the lock to the most urgent waiter), so the blocking a less urgent level's pass tail causes has no bound"
                 }
               ]
             },
