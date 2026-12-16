@@ -418,7 +418,9 @@ derived.
 **How the analysis checks a mapping**, derived or authored alike:
 - Each worker thread is a fixed-priority, non-preemptive (run-to-completion) server of its items on its core,
   with a **stated dispatch order** among its ready items: by rank (RFC-0150 S2's within-level rank) or FIFO.
-  The order is a premise, stated by the runtime and pinned by a test.
+  Among items released at the same instant, **data-flow precedence comes first** (D10 case 12): a producer
+  runs before its consumer, and rank or registration only breaks ties between unrelated items. The order is a
+  premise (P-order and P-precedence), stated by the runtime and pinned by a test.
 - An item's bound is:
   - its own cost;
   - **interference within its worker thread**: under rank order, every higher-or-equal-rank item on the same
@@ -508,7 +510,7 @@ isolation does not affect bounds inside it.
 
 **Assumptions are part of the result.** Each bound lists the premises it rests on, with the evidence class of
 each cost (measured or declared), so a reader can see what a bound would lose if a premise failed:
-- P-closed, P-group, P-lock, P-wake, P-order and P-nosuspend;
+- P-closed, P-group, P-lock, P-wake, P-order, P-precedence and P-nosuspend;
 - the transport's drive mode (its own task or driven by a worker thread, #6852);
 - the **no-loss premise** behind "reaction time equals data age" (Günzel et al., ECRTS 2023; RFC-0154 D5 step
   4): through a `queue` read it is S3.R7's no-overwrite verdict, through `latest` a property of the lemma.
@@ -633,6 +635,32 @@ after it is part of the design.
       the producer's arrivals. Until a board states its IPI cost, the edge is the gap `kernel-overhead`, as
       RFC-0150 S7 rules today.
 
+12. **A producer and its sampled reader released together (L4's #6866).**
+    - *Toy:* two 10 ms timers in two nodes. Timer A publishes on `/x`. Timer B reads `/x` with `buffer:
+      latest`. They release at the same instants. Whenever B was registered first, B runs first and reads the
+      sample A wrote 10 ms earlier. Ordering by rank, then registration (139's fix), does not help, and only a
+      rank set by hand makes it right.
+    - *Flaw:* the order among items released together comes from registration, an accident of code. The
+      user's direction is to schedule from causal chains, and a hand-set rank is exactly the ad-hoc design
+      that direction removes.
+    - *Rule, precedence from data-flow edges:* when a producer and a consumer joined by a data-flow edge
+      (D3) can be released at the same instant, the producer runs first. No author sets a rank for it:
+      - **same worker thread:** the dispatch order among co-released items follows the data-flow edges'
+        topological order, and rank or registration order only breaks ties between unrelated items;
+      - **different worker threads on one core:** the derived mapping (D8) gives the producer's worker
+        thread the higher priority, or co-locates the two;
+      - **different cores**, where no ordering can be enforced: the derivation either sets the consumer's
+        release phase after the producer's bound (phase = R⁺ of the producer, a time-triggered offset), or
+        leaves the hop as M2 and the report names the extra period it costs.
+
+      A data-flow **cycle** among co-released items has no precedence order. The build reports it and asks
+      for a stated rank on the cycle. An authored rank that contradicts a precedence is honoured for that
+      fact, and reported with the age it adds (as `placement_is_unauthored` rules).
+    - *Analysis:* under the premise **P-precedence** (the runtime dispatches co-released items in the order
+      the table states, pinned by a test that releases both together with each registration order), a
+      same-period sampled hop with precedence costs the producer's response, not an extra period. Without
+      the premise, the hop stays M2.
+
 ### D11 — Hardware primitives, and the mapping onto them
 
 The user's direction of 2026-12-16 (on #6848): the software primitives of D0 map onto the hardware's own
@@ -653,9 +681,9 @@ timing profile, RFC-0151 D9 and RFC-0012). An unstated one is a gap naming the b
 | idle | **sleep states** (WFI, deeper low-power modes) | the wake-up latency of each state the image enables | see case 15 below |
 | execution cost | the **core's pipeline and FPU** | whether FPU context is saved eagerly or lazily, and its cost | added to o_cs for an item that uses the FPU |
 
-The four hardware facts that most often break a naive analysis are cases 12–15 of D10's kind:
+The four hardware facts that most often break a naive analysis are cases 13–16 of D10's kind:
 
-12. **Interrupts masked by software.**
+13. **Interrupts masked by software.**
     - *Toy:* the RTOS's critical section, or a driver's, disables interrupts for 40 µs, and an urgent CAN
       receive ISR waits for it.
     - *Rule:* the longest interrupt-masked section reachable on a core is a **blocking term for every
@@ -663,14 +691,14 @@ The four hardware facts that most often break a naive analysis are cases 12–15
       unstated means a gap. A worker-thread lock implemented by masking interrupts is charged as that blocking
       too, not as an ordinary lock.
 
-13. **A hardware buffer that overflows before the drain runs.**
+14. **A hardware buffer that overflows before the drain runs.**
     - *Toy:* a NIC receive ring of 8 descriptors, with frames arriving every 12 µs at line rate. If the drain's
       response time exceeds 96 µs, frames are dropped by the hardware, which no software counter sees.
     - *Rule:* every device buffer gives a **deadline to its drain**: depth × the minimum inter-arrival of what
       fills it. The drain item gets that implicit deadline, and a miss is reported as hardware loss on that
       stream (RFC-0150 §6, a loss budget), never as silence.
 
-14. **DMA and bus contention on multi-core.**
+15. **DMA and bus contention on multi-core.**
     - *Toy:* core 1 runs a camera DMA into shared SRAM while core 0 runs a control loop whose cost was measured
       on an idle bus.
     - *Rule:* a cost measured with no other bus master active holds only under that condition (RFC-0150 S7,
@@ -678,7 +706,7 @@ The four hardware facts that most often break a naive analysis are cases 12–15
       measured cost plus the board's stated **memory-interference bound** for the masters that can be active;
       unstated, it is the gap `memory-interference` on every item of a multi-master core.
 
-15. **Sleep and wake-up latency.**
+16. **Sleep and wake-up latency.**
     - *Toy:* an idle core enters a deep sleep state whose exit takes 200 µs, and the next release is a 1 kHz
       control timer.
     - *Rule:* each enabled sleep state adds its **exit latency to the release jitter** of every item whose
@@ -921,6 +949,9 @@ kinds count.
 
 ## Changelog
 
+- 2026-12-16: D10 case 12, precedence from data-flow edges within a common release (L4's #6866): a producer
+  runs before its co-released consumer with no hand-set rank, by dispatch order, derived priority or a
+  release phase; premise P-precedence. Hardware cases renumbered 13-16.
 - 2026-12-16: D14, timing evidence and practical guarantees, answering the user's question about WCET
   pessimism and paid tools: coverage and conditions on measured costs; two costs per item (mixed
   criticality, with shedding on overrun); detection-time guarantees; optional static analysis per board
@@ -957,7 +988,7 @@ kinds count.
 - 2026-12-16: D11, the mapping from D0's software primitives onto hardware primitives (cores, the interrupt
   controller, timers, IRQs, IPIs and mailboxes, masking, spinlocks and hardware semaphores, FIFOs and rings,
   memory regions under an MPU, DMA and the bus, sleep states, the FPU), with four hardware edge cases
-  (12-15), from the user's direction.
+  (13-16), from the user's direction.
 - 2026-12-16: D10, eleven edge cases worked as toy images, each with the rule it adds: causal cycles, fan-in,
   bursts (arrival curves), transport batching, budgets for drains placed high, P-nosuspend, pinned foreign
   contexts, unlisted locks, threads created after the seal, modes, cross-core edges. D2's `by` is a set.
