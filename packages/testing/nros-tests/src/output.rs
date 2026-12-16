@@ -1183,6 +1183,12 @@ pub const ACTION_RESULT_PREFIX: &str = "Result received:";
 /// client prints it (`"[0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55]"`).
 pub const FIBONACCI_ORDER_10_SEQUENCE: &str = "[0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55]";
 
+/// GitHub #6840 — the `bins/nested-action-client` result line's prefix,
+/// followed by `float64=<f> int64=<i> uint64=<u> bool=<b> int8=<i> float32=<f>
+/// sec=<i>` (the decoded `test_msgs/action/NestedMessage` result's members a
+/// misaligned GetResult decode would get wrong).
+pub const NESTED_RESULT_PREFIX: &str = "NESTED_RESULT";
+
 /// The exact listener log line for value `n`
 /// (`"I heard: [Hello World: N]"`).
 pub fn listener_line(n: impl std::fmt::Display) -> String {

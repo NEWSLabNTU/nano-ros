@@ -2144,6 +2144,10 @@ ros_package = [
     "rosgraph_msgs",
     "sensor_msgs",
     "std_msgs",
+    # GitHub #6840 — the stock `test_msgs/action/NestedMessage` the action
+    # result-layout interop cells (`ros2_action_layout_e2e`) are built from and
+    # run against; a host without it fails those cells by name.
+    "test_msgs",
     "unique_identifier_msgs",
 ]
 # No dnf/pacman/brew and no `check` probe, for the reason the row above gives.

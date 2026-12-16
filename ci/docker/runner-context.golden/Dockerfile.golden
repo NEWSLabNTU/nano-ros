@@ -99,6 +99,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ros-humble-rosgraph-msgs \
         ros-humble-sensor-msgs \
         ros-humble-std-msgs \
+        ros-humble-test-msgs \
         ros-humble-unique-identifier-msgs \
         ros-humble-examples-rclcpp-minimal-action-client \
         ros-humble-lifecycle \

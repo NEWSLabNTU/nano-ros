@@ -1,0 +1,25 @@
+# GitHub #6840 fixture — see `../nested_action_server/Cargo.toml` for what
+# this image is for. Consumed by tests/ros2_action_layout_e2e.rs.
+
+[system]
+name = "nested_action_server"
+rmw = "zenoh"
+domain_id = 0
+# The image a bare `nros configure` / `nros build` builds.
+default_images = ["linux"]
+
+[[component]]
+pkg = "nested_action_server"
+class = "nested_action_server::NestedServer"
+name = "nested_action_server"
+
+# Host build. The locator and domain stay runtime env on native
+# (`NROS_LOCATOR` / `ROS_DOMAIN_ID`). One image per RMW (issue 1305,
+# RFC-0031): the zenoh and Cyclone cells each build their own.
+[image_defaults]
+board = "linux"
+
+[image.linux]
+
+[image.linux_cyclonedds]
+rmw = "cyclonedds"

@@ -40,7 +40,7 @@ use std::{
 };
 
 use nros_tests::{
-    fixtures,
+    fixtures::{self, RequireFixture},
     output::{ACTION_FEEDBACK_PREFIX, ACTION_RESULT_PREFIX},
     ros_env::{HostRosEnv, Middleware, RosEnv},
     ros2::{DEFAULT_ROS_DISTRO, is_ros2_package_available, require_ros2, require_ros2_cyclonedds},
@@ -726,9 +726,7 @@ fn a_stock_client_asking_about_an_unknown_goal_gets_a_decodable_default() {
         "action-server",
         fixtures::Rmw::Cyclonedds,
     )
-    .unwrap_or_else(|e| {
-        nros_tests::unmet!("native rust cyclonedds action-server fixture: {e}");
-    });
+    .require("native rust cyclonedds action-server");
     let domain = action_domain();
     let mut server_cmd = Command::new(&server_bin);
     server_cmd
@@ -754,9 +752,7 @@ fn a_stock_client_asking_about_an_unknown_goal_gets_a_decodable_default_over_zen
         "action-server",
         fixtures::Rmw::Zenoh,
     )
-    .unwrap_or_else(|e| {
-        nros_tests::unmet!("native rust zenoh action-server fixture: {e}");
-    });
+    .require("native rust zenoh action-server");
     let router = fixtures::or_unmet(fixtures::ZenohRouter::start_unique());
     let locator = router.locator();
     let mut server = Command::new(&server_bin)

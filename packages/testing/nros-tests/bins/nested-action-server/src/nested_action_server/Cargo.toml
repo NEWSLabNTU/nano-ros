@@ -1,0 +1,32 @@
+# GitHub #6840 — the nano-ros SERVER half of the action-result layout witness.
+#
+# Serves `test_msgs/action/NestedMessage` on `/nested`, a stock Humble type
+# whose result is `{Builtins; BasicTypes; builtin_interfaces/Time}`. Under
+# XCDR1 its `float64` / `int64` / `uint64` members sit at different offsets in
+# the ONE-stream `GetResult_Response` (`{int8 status; Result result}`) than in a
+# result serialized on its own, so a stock client decodes garbage in exactly
+# those fields if the reply is laid out the old way. Every goal is completed
+# SUCCEEDED with distinct non-zero values (see `src/lib.rs`).
+#
+# Not an example: a regression probe, so it lives under `packages/testing/`
+# (examples are copy-out projects). Consumed by tests/ros2_action_layout_e2e.rs.
+[package]
+name = "nested_action_server"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "nested_action_server"
+crate-type = ["rlib"]
+path = "src/lib.rs"
+
+# The board, RMW, ROS edition, domain and node declaration live in the
+# bringup's `system.toml` (`../nested_action_server_bringup/`, RFC-0121 D1).
+
+[dependencies]
+nros = { version = "*", default-features = false, features = ["log", "alloc", "env", "rmw-cffi", "macros"] }
+test_msgs = { path = "../../generated/test_msgs", default-features = false }  # nros-managed
+log = "0.4"
+env_logger = "0.11"
