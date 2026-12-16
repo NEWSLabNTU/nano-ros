@@ -240,16 +240,40 @@ patches:
       "CONFIG_RUST must be set" until its build-script output was deleted.
       UPSTREAMABLE: yes — human follow-up per book-internals/src/platform/zephyr-upstreaming.md.
 
-  # 8. A stack overflow the sentinel catches reaches the console under
-  #    deferred logging (GitHub #6829). The sentinel is checked in do_swap
+  # GitHub #6829 -- upstream's own fix for the SMP half, backported: Zephyr
+  #    96347c5274 (zephyrproject-rtos/zephyr#123031) keeps a second consumer
+  #    from printing during the panic flush and parks the other CPUs before
+  #    the halt. Applied before the nano-ros part below, which is written
+  #    against it. Drop both lines' backport on a Zephyr that contains it.
+  #
+  #    In-tree builds (3.7 and 4.4) apply it from
+  #    `scripts/zephyr/sentinel-log-panic-patch.sh`.
+  - path: zephyr-123031-fatal-dump-alone-4.4.patch
+    sha256sum: b60e6b80c3e8a9aa8230029e0ca93139b5f387aea5283090aaa761bf2000d0f3
+    module: zephyr
+    author: Zephyr Project contributors (upstream commit 96347c5274)
+    email: nano-ros@newslab.csie.ntu.edu.tw
+    date: 2026-12-16
+    upstreamable: false
+    comments: |
+      GitHub #6829. A backport, not ours: upstream commit
+      96347c5274e9a614053872fcea85ee53f3f3de9d, merged 2026-11-18, with its
+      code unchanged and its hunks re-anchored on 4.4. The documentation and
+      test hunks are left out.
+      UPSTREAMABLE: no — it is upstream already.
+
+  # GitHub #6829 -- a stack overflow the sentinel catches reaches the
+  #    console under deferred logging. The sentinel is checked in do_swap
   #    with the scheduler lock held; the fatal report woke the log thread
   #    there (k_sem_give), which took that lock again, and an SMP image hung
   #    with nothing printed. Panic mode is entered first and wakes no thread.
+  #    Applies on top of the upstream backport above; this is only what that
+  #    backport does not reach.
   #
   #    In-tree builds (3.7 and 4.4) get the same change from
   #    `scripts/zephyr/sentinel-log-panic-patch.sh`.
   - path: sentinel-log-panic-4.4.patch
-    sha256sum: 5d51a6577ff9ee7642195eefa125e0bd69c307315d8d18084c3611ce0b2d9088
+    sha256sum: c124b36915b55f3169980f7144d54b706954c5ce905eac75df121100877e3cf7
     module: zephyr
     author: nano-ros contributors
     email: nano-ros@newslab.csie.ntu.edu.tw

@@ -1,0 +1,409 @@
+Backport of upstream Zephyr commit 96347c5274e9a614053872fcea85ee53f3f3de9d
+(zephyrproject-rtos/zephyr#123031, "logging, kernel: print the fatal error dump
+alone on SMP", merged 2026-11-18) to Zephyr 4.4, for GitHub #6829.
+
+Code unchanged from upstream. Adapted only where 4.4 differs: kernel/smp/ipi.c
+is kernel/ipi.c here, and the hunks are re-anchored on 4.4's context. The
+documentation and test hunks are left out. Drop this patch on a Zephyr
+line that contains the upstream commit.
+
+diff --git a/include/zephyr/logging/log_ctrl.h b/include/zephyr/logging/log_ctrl.h
+index ab1b792..d2bfce8 100644
+--- a/include/zephyr/logging/log_ctrl.h
++++ b/include/zephyr/logging/log_ctrl.h
+@@ -84,9 +84,31 @@ int log_set_timestamp_func(log_timestamp_get_t timestamp_getter,
+  *          Backends must switch to blocking mode or halt. All pending logs
+  *          are flushed after switching to panic mode. In panic mode, all log
+  *          messages must be processed in the context of the call.
++ *
++ *          On SMP, a message that a thread is processing on another CPU is
++ *          finished first, and no other message is processed there during the
++ *          flush. A thread that was switched out in the middle of a message
++ *          can still resume during the flush and mix its output with it,
++ *          unless the caller stops the other CPUs first: see
++ *          log_panic_prepare().
+  */
+ __syscall void log_panic(void);
+ 
++/**
++ * @brief Stop the processing of log messages ahead of log_panic().
++ *
++ * For a caller that stops the other CPUs before it calls log_panic(), such as
++ * a fatal error handler. A message that a thread is processing on another CPU
++ * is given the time to be finished, as stopping that CPU would cut the message
++ * short, and no other message is processed there from then on. The caller can
++ * then stop the other CPUs and call log_panic(), which flushes the pending
++ * messages on its own.
++ *
++ * Has no effect on a single CPU, in the immediate mode, or once the logger is
++ * in the panic mode.
++ */
++void log_panic_prepare(void);
++
+ /**
+  * @brief Process one pending log message.
+  *
+@@ -298,6 +320,7 @@ int log_mem_get_max_usage(uint32_t *max);
+ #if defined(CONFIG_LOG) && !defined(CONFIG_LOG_MODE_MINIMAL)
+ #define LOG_CORE_INIT() log_core_init()
+ #define LOG_PANIC() log_panic()
++#define LOG_PANIC_PREPARE() log_panic_prepare()
+ #if defined(CONFIG_LOG_FRONTEND_ONLY)
+ #define LOG_INIT() 0
+ #define LOG_PROCESS() false
+@@ -309,6 +332,7 @@ int log_mem_get_max_usage(uint32_t *max);
+ #define LOG_CORE_INIT() do { } while (false)
+ #define LOG_INIT() 0
+ #define LOG_PANIC() /* Empty */
++#define LOG_PANIC_PREPARE() /* Empty */
+ #define LOG_PROCESS() false
+ #endif
+ 
+diff --git a/kernel/fatal.c b/kernel/fatal.c
+index 3cf3114..425246c 100644
+--- a/kernel/fatal.c
++++ b/kernel/fatal.c
+@@ -17,6 +17,73 @@
+ 
+ LOG_MODULE_DECLARE(os, CONFIG_KERNEL_LOG_LEVEL);
+ 
++#ifdef CONFIG_SMP
++#define FATAL_NO_CPU           (-1)
++/* Time given to the other CPUs to park, in microseconds */
++#define FATAL_PAUSE_TIMEOUT_US 100000
++
++BUILD_ASSERT(CONFIG_MP_MAX_NUM_CPUS < ATOMIC_BITS);
++
++/* CPU halting the system, FATAL_NO_CPU when none */
++static atomic_t fatal_cpu = ATOMIC_INIT(FATAL_NO_CPU);
++/* CPUs parked on behalf of fatal_cpu */
++static atomic_t paused_cpus;
++
++static bool paused_by_other_cpu(int cpu)
++{
++	atomic_val_t owner = atomic_get(&fatal_cpu);
++
++	return (owner != FATAL_NO_CPU) && (owner != cpu);
++}
++
++static FUNC_NORETURN void park(int cpu)
++{
++	(void)arch_irq_lock();
++	atomic_or(&paused_cpus, BIT(cpu));
++	for (;;) {
++		arch_spin_relax();
++	}
++}
++
++void z_fatal_pause_cpus(void)
++{
++	atomic_val_t others;
++	int cpu;
++
++	/* k_fatal_halt() may be called by a thread that could still change CPU */
++	(void)arch_irq_lock();
++	cpu = arch_curr_cpu()->id;
++	others = BIT_MASK(arch_num_cpus()) & ~BIT(cpu);
++
++	if (atomic_get(&fatal_cpu) == cpu) {
++		return;
++	}
++
++	if (!atomic_cas(&fatal_cpu, FATAL_NO_CPU, cpu)) {
++		park(cpu);
++	}
++
++#ifdef CONFIG_SCHED_IPI_SUPPORTED
++	arch_sched_broadcast_ipi();
++#endif
++	for (int i = 0; i < FATAL_PAUSE_TIMEOUT_US; i += 10) {
++		if ((atomic_get(&paused_cpus) & others) == others) {
++			break;
++		}
++		k_busy_wait(10);
++	}
++}
++
++void z_fatal_ipi(void)
++{
++	int cpu = arch_curr_cpu()->id;
++
++	if (paused_by_other_cpu(cpu)) {
++		park(cpu);
++	}
++}
++#endif /* CONFIG_SMP */
++
+ /* LCOV_EXCL_START */
+ FUNC_NORETURN __weak void arch_system_halt(unsigned int reason)
+ {
+@@ -39,6 +106,14 @@ __weak void k_sys_fatal_error_handler(unsigned int reason,
+ {
+ 	ARG_UNUSED(esf);
+ 
++	/*
++	 * The logs are flushed with the other CPUs parked, so that no thread
++	 * resumes there and mixes its output with the flush. A log message
++	 * being printed on another CPU is finished first, as parking that CPU
++	 * would cut the message short.
++	 */
++	LOG_PANIC_PREPARE();
++	z_fatal_pause_cpus();
+ 	LOG_PANIC();
+ 	LOG_ERR("Halting system");
+ 	arch_system_halt(reason);
+@@ -78,6 +153,7 @@ static const char *reason_to_str(unsigned int reason)
+ /* LCOV_EXCL_START */
+ FUNC_NORETURN void k_fatal_halt(unsigned int reason)
+ {
++	z_fatal_pause_cpus();
+ 	arch_system_halt(reason);
+ }
+ /* LCOV_EXCL_STOP */
+diff --git a/kernel/include/kernel_internal.h b/kernel/include/kernel_internal.h
+index da07ce4..7824db4 100644
+--- a/kernel/include/kernel_internal.h
++++ b/kernel/include/kernel_internal.h
+@@ -103,6 +103,30 @@ extern void smp_timer_init(void);
+ #endif /* CONFIG_SYS_CLOCK_EXISTS */
+ #endif /* CONFIG_SMP */
+ 
++#ifdef CONFIG_SMP
++/**
++ * @brief Park the other CPUs before halting on a fatal error
++ *
++ * Only one CPU halts the system: a CPU that calls this while another CPU is
++ * halting parks for good. The other CPUs are parked through the scheduler IPI;
++ * a CPU that keeps interrupts locked is given up on after a timeout.
++ *
++ * Interrupts are locked on return.
++ */
++void z_fatal_pause_cpus(void);
++
++/**
++ * @brief Park this CPU while another CPU halts the system
++ *
++ * Called from the scheduler IPI handler.
++ */
++void z_fatal_ipi(void);
++#else
++static inline void z_fatal_pause_cpus(void)
++{
++}
++#endif /* CONFIG_SMP */
++
+ extern void z_early_rand_get(uint8_t *buf, size_t length);
+ 
+ #if defined(CONFIG_STACK_POINTER_RANDOM) && (CONFIG_STACK_POINTER_RANDOM != 0)
+diff --git a/kernel/ipi.c b/kernel/ipi.c
+index f723f58..94319d5 100644
+--- a/kernel/ipi.c
++++ b/kernel/ipi.c
+@@ -189,6 +189,8 @@ void z_sched_ipi(void)
+ 	/* NOTE: When adding code to this, make sure this is called
+ 	 * at appropriate location when !CONFIG_SCHED_IPI_SUPPORTED.
+ 	 */
++	z_fatal_ipi();
++
+ #ifdef CONFIG_TRACE_SCHED_IPI
+ 	z_trace_sched_ipi();
+ #endif /* CONFIG_TRACE_SCHED_IPI */
+diff --git a/subsys/logging/log_core.c b/subsys/logging/log_core.c
+index 69858e4..24e122a 100644
+--- a/subsys/logging/log_core.c
++++ b/subsys/logging/log_core.c
+@@ -122,6 +122,14 @@ static atomic_t unordered_cnt;
+ static uint64_t last_failure_report;
+ static struct k_spinlock process_lock;
+ static atomic_t process_lock_owner_cpu = ATOMIC_INIT(LOG_NO_CPU_OWNER);
++/*
++ * Thread with a message claimed in log_process(), and thread whose context
++ * flushes the queue in log_panic() while the others must not claim. Threads
++ * rather than CPUs, as a thread keeps what it claimed when it is preempted
++ * or moves to another CPU.
++ */
++static atomic_ptr_t process_owner;
++static atomic_ptr_t panic_owner;
+ 
+ static STRUCT_SECTION_ITERABLE(log_msg_ptr, log_msg_ptr);
+ static STRUCT_SECTION_ITERABLE_ALTERNATE(log_mpsc_pbuf, mpsc_pbuf_buffer, log_buffer);
+@@ -442,6 +450,114 @@ int log_set_timestamp_func(log_timestamp_get_t timestamp_getter, uint32_t freq)
+ 	return 0;
+ }
+ 
++static inline int log_curr_cpu(void)
++{
++#ifdef CONFIG_SMP
++	return arch_curr_cpu()->id;
++#else
++	return 0;
++#endif
++}
++
++/*
++ * Thread running on this CPU: in an interrupt or an exception the one that
++ * was interrupted, which runs nowhere else meanwhile. NULL on a single CPU,
++ * and before there is a thread, when no other context has to be kept apart.
++ */
++static inline struct k_thread *log_curr_thread(void)
++{
++	return IS_ENABLED(CONFIG_SMP) ? _current : NULL;
++}
++
++/* True while the thread with a message claimed runs on another CPU */
++static bool process_owner_runs_elsewhere(void)
++{
++	const struct k_thread *owner = atomic_ptr_get(&process_owner);
++	unsigned int num_cpus = arch_num_cpus();
++	unsigned int this_cpu = log_curr_cpu();
++
++	if (owner == NULL) {
++		return false;
++	}
++
++	for (unsigned int i = 0; i < num_cpus; i++) {
++		/* Polled without the scheduler lock */
++		volatile k_tid_t *running = &_kernel.cpus[i].current;
++
++		if ((i != this_cpu) && (*running == owner)) {
++			return true;
++		}
++	}
++
++	return false;
++}
++
++/*
++ * Makes the calling context the only one to claim messages, until the flush
++ * in log_panic() is done. Returns false when another context did that flush
++ * meanwhile.
++ */
++static bool panic_begin(void)
++{
++	struct k_thread *curr;
++	unsigned int key;
++	bool flush = true;
++
++	if (!IS_ENABLED(CONFIG_SMP) || IS_ENABLED(CONFIG_LOG_MODE_IMMEDIATE)) {
++		return true;
++	}
++
++	/* Stay on this CPU; arch_spin_relax() is for use with interrupts locked */
++	key = arch_irq_lock();
++	curr = log_curr_thread();
++	if (curr == NULL) {
++		arch_irq_unlock(key);
++		return true;
++	}
++
++	/* A message that the current thread has claimed stays unfinished */
++	(void)atomic_ptr_cas(&process_owner, curr, NULL);
++
++	if (atomic_ptr_cas(&panic_owner, NULL, curr)) {
++		/*
++		 * No message is claimed on the other CPUs from here on. One
++		 * that a thread is processing there is given the time to be
++		 * finished. A thread that was switched out with a message
++		 * claimed is not waited for, as nothing tells when it runs
++		 * again: the caller has to stop the other CPUs to keep it
++		 * from resuming during the flush.
++		 */
++		while (process_owner_runs_elsewhere()) {
++			arch_spin_relax();
++		}
++	} else if (atomic_ptr_get(&panic_owner) != curr) {
++		/* Another context is flushing: it prints the messages of this one too */
++		while (atomic_ptr_get(&panic_owner) != NULL) {
++			arch_spin_relax();
++		}
++		flush = false;
++	} else {
++		/*
++		 * This context has been here before. The other CPUs may have
++		 * been stopped since, one of them in the middle of a message:
++		 * the wait is not repeated.
++		 */
++	}
++
++	arch_irq_unlock(key);
++
++	return flush;
++}
++
++void log_panic_prepare(void)
++{
++	if (panic_mode) {
++		return;
++	}
++
++	(void)panic_begin();
++}
++
+ void z_impl_log_panic(void)
+ {
+ 	if (panic_mode) {
+@@ -453,6 +569,10 @@ void z_impl_log_panic(void)
+ 	 */
+ 	(void)z_log_init(true, false);
+ 
++	if (!panic_begin()) {
++		return;
++	}
++
+ 	if (IS_ENABLED(CONFIG_LOG_FRONTEND)) {
+ 		log_frontend_panic();
+ 		if (IS_ENABLED(CONFIG_LOG_FRONTEND_ONLY)) {
+@@ -474,6 +594,7 @@ void z_impl_log_panic(void)
+ 
+ out:
+ 	panic_mode = true;
++	(void)atomic_ptr_clear(&panic_owner);
+ }
+ 
+ #ifdef CONFIG_USERSPACE
+@@ -570,18 +691,44 @@ bool z_impl_log_process(void)
+ 
+ 	k_timeout_t backoff = K_NO_WAIT;
+ 	union log_msg_generic *msg;
++	struct k_thread *curr = log_curr_thread();
+ 
+ 	if (!backend_attached) {
+ 		return false;
+ 	}
+ 
++	if (curr != NULL) {
++		atomic_ptr_val_t flusher;
++
++		/*
++		 * A context flushing the queue in log_panic() prints alone.
++		 * The owner is written before the flusher is read and
++		 * log_panic() does the opposite, so one of the two sees the
++		 * other.
++		 */
++		(void)atomic_ptr_set(&process_owner, curr);
++		flusher = atomic_ptr_get(&panic_owner);
++		if ((flusher != NULL) && (flusher != curr)) {
++			(void)atomic_ptr_cas(&process_owner, curr, NULL);
++			return false;
++		}
++	}
++
+ 	msg = z_log_msg_claim(&backoff);
+ 
+ 	if (msg) {
+ 		msg_process(msg);
+ 		z_log_msg_free(msg);
+ 		atomic_dec(&buffered_cnt);
+-	} else if (CONFIG_LOG_PROCESSING_LATENCY_US > 0 && !K_TIMEOUT_EQ(backoff, K_NO_WAIT)) {
++	}
++
++	if (curr != NULL) {
++		/* Unless another thread has claimed a message since */
++		(void)atomic_ptr_cas(&process_owner, curr, NULL);
++	}
++
++	if (msg == NULL && CONFIG_LOG_PROCESSING_LATENCY_US > 0 &&
++	    !K_TIMEOUT_EQ(backoff, K_NO_WAIT)) {
+ 		/* If backoff is requested, it means that there are pending
+ 		 * messages but they are too new and processing shall back off
+ 		 * to allow arrival of newer messages from remote domains.
