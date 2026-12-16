@@ -449,11 +449,21 @@ impl Overheads {
         2 * self.per_preemption()
     }
 
+    /// One tick's cost: its handler with the interrupt's entry and exit.
+    /// Zero when the handler is stated zero: a kernel with no periodic tick
+    /// interrupt (GitHub #6894).
+    fn tick_cost(&self) -> u64 {
+        match us(&self.tick_handler) {
+            0 => 0,
+            h => h + us(&self.interrupt),
+        }
+    }
+
     /// The tick handler as an interrupt at the tick period; `None` when no
     /// tick is stated, or nothing of its cost is.
     fn tick_load(&self) -> Option<(u64, Arrival)> {
         let period = self.tick.as_ref()?.us;
-        let c = us(&self.tick_handler) + us(&self.interrupt);
+        let c = self.tick_cost();
         (period > 0 && c > 0).then_some((
             c,
             Arrival {
@@ -2288,6 +2298,17 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             "tick",
             "the board's timing profile states no kernel tick, so a timer release's rounding \
              to the tick (up to one tick of release jitter) is not in the bound",
+        ));
+    }
+    // GitHub #6894: a stated tick handler with no tick period was charged
+    // nothing and named nothing. A kernel with no periodic tick interrupt
+    // states `tick_handler_us = 0`.
+    if core.overheads.tick.is_none() && ov.tick_cost() > 0 {
+        gaps.push(gap(
+            "tick",
+            "the board's timing profile states a tick handler but no kernel tick period \
+             (`tick_us`), so the handler's interference is not in the bound; a kernel with \
+             no periodic tick interrupt states `tick_handler_us = 0`",
         ));
     }
     let irqs: &[IrqSource] = match &core.interrupts {
@@ -4537,10 +4558,52 @@ mod tests {
         c.overheads.tick_handler = stated(1);
         c.overheads.interrupt = stated(1);
         assert_eq!(r_of(&analyse(&c), "A"), Outcome::Meets { r_us: 5 });
-        // No tick stated: no tick handler to charge (the tick is its own gap
-        // where a timer runs).
+        // No tick stated: the handler is not charged, and the verdict names
+        // the missing period instead of reading it as tickless.
         c.overheads.tick = None;
-        assert_eq!(r_of(&analyse(&c), "A"), Outcome::Meets { r_us: 3 });
+        let v = analyse(&c);
+        assert_eq!(r_of(&v, "A"), Outcome::Meets { r_us: 3 });
+        assert!(
+            v[0].gaps
+                .iter()
+                .any(|g| g.dim == "tick" && g.reason.contains("`tick_us`")),
+            "{:?}",
+            v[0].gaps
+        );
+        // A kernel with no periodic tick interrupt states a zero handler:
+        // nothing charged, no gap.
+        c.overheads.tick_handler = stated(0);
+        let v = analyse(&c);
+        assert_eq!(r_of(&v, "A"), Outcome::Meets { r_us: 3 });
+        assert!(
+            !v[0].gaps.iter().any(|g| g.dim == "tick"),
+            "{:?}",
+            v[0].gaps
+        );
+    }
+
+    // GitHub #6894: a two-level core whose tick handler is stated and whose
+    // tick period is not. The urgent task's response is bounded without the
+    // handler, and the verdict says so rather than reading the core as
+    // tickless.
+    #[test]
+    fn a_stated_tick_handler_without_a_tick_period_is_a_named_gap() {
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 10, 10),
+            task("lo", 1, 0, 2, 20, 20),
+        ]);
+        c.overheads.tick_handler = stated(1);
+        c.overheads.interrupt = stated(1);
+        for v in analyse(&c) {
+            assert!(
+                v.gaps
+                    .iter()
+                    .any(|g| g.dim == "tick" && g.reason.contains("`tick_us`")),
+                "{}: {:?}",
+                v.callback,
+                v.gaps
+            );
+        }
     }
 
     // An absent term is a gap naming the key that states it; a stated zero
