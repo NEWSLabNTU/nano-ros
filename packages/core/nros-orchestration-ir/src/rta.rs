@@ -431,6 +431,23 @@ impl Overheads {
         us(&self.scheduling) + us(&self.context_switch) + us(&self.crpd)
     }
 
+    /// What one lock hand-off adds to a blocking critical section: the
+    /// holder's resume and the blocked job's resume, each a preemption's
+    /// cost ([`Self::per_preemption`]).
+    fn per_handoff(&self) -> u64 {
+        // GitHub #6883. A job blocks on a lock its less urgent holder took
+        // before being preempted by it. Inside the blocked job's response:
+        // - the holder resumes: a scheduling decision, a switch to it, and
+        //   the CRPD of the reload its preemption caused;
+        // - the holder releases the lock: a scheduling decision and a switch
+        //   back to the blocked job, which ran up to the lock and now reloads
+        //   what the holder's section evicted, so its CRPD too.
+        // Each is one preemption's charge. Nothing else charges them: the
+        // blocked job's own release, decision and switch in are `per_job`,
+        // and a preemption by a more urgent job is charged to that job.
+        2 * self.per_preemption()
+    }
+
     /// The tick handler as an interrupt at the tick period; `None` when no
     /// tick is stated, or nothing of its cost is.
     fn tick_load(&self) -> Option<(u64, Arrival)> {
@@ -526,12 +543,16 @@ pub struct Core {
 #[serde(rename_all = "snake_case")]
 pub enum LockProtocol {
     /// Priority inheritance: blocked at most once per lock, by its longest
-    /// less urgent critical section.
+    /// less urgent critical section and the hand-off's kernel cost.
     Inheritance,
     /// A ceiling protocol (immediate or original ceiling, or the stack
     /// resource policy for run-to-completion work): blocked at most once in
     /// all, by the longest less urgent critical section of a lock whose
-    /// ceiling reaches its level.
+    /// ceiling reaches its level, and one hand-off's kernel cost. Under the
+    /// original ceiling a job can preempt a holder inside its section and
+    /// then block on the lock, so the holder resumes inside its response;
+    /// under an immediate ceiling it cannot, and the same charge covers the
+    /// extra scheduling decision at the release of the lock.
     Ceiling,
 }
 
@@ -801,7 +822,7 @@ pub fn expand_rmw_locks(core: &Core, facts: &[RmwLockFact]) -> Vec<RmwLock> {
                             .iter()
                             .map(|t| LockUse {
                                 holder: t.name.clone(),
-                                cs_us: u.cs_us,
+                                cs_us: section_within_c(u.cs_us, t),
                             })
                             .collect(),
                         // Unstated backend: the holder's level is unknown,
@@ -2519,6 +2540,35 @@ fn holder_level(core: &Core, holder: &str) -> Option<usize> {
 const IO_LOCK_RULE: &str = "a critical section's length is bounded only when it does not rest on \
                             the network";
 
+/// Why a holder whose critical section is longer than its own C is refused.
+const SECTION_WITHIN_C_RULE: &str = "a critical section is part of its holder's execution, so it \
+                                     is no longer than the holder's C";
+
+/// A holder's C, its suspension counted: a callback's, or the longest of the
+/// backend task's streams of that name. `None` when nothing states one.
+fn holder_c(core: &Core, holder: &str) -> Option<u64> {
+    if let Some(t) = core.tasks.iter().find(|t| t.name == holder) {
+        return effective_c(t).ok().flatten();
+    }
+    core.backend
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter(|b| b.name == holder)
+        .map(|b| b.c_us)
+        .max()
+}
+
+/// A class holder's section, no longer than the member's own C: the class
+/// states one section for every member, and a member cannot hold a lock
+/// longer than it runs.
+fn section_within_c(cs_us: u64, t: &Task) -> u64 {
+    match effective_c(t) {
+        Ok(Some(c)) => cs_us.min(c),
+        _ => cs_us,
+    }
+}
+
 /// S7.R1's blocking through the RMW library's locks, for `me`.
 ///
 /// A lock can block `me` only when a holder at `me`'s level or more urgent
@@ -2527,7 +2577,8 @@ const IO_LOCK_RULE: &str = "a critical section's length is bounded only when it 
 /// member of `me`'s own level is already one full blocking job, so only less
 /// urgent LEVELS count here. Under a ceiling protocol `me` is blocked once in
 /// all, by the longest such critical section; under inheritance once per
-/// lock, by each lock's longest. The two are added to the run-to-completion
+/// lock, by each lock's longest. Each charged section adds one hand-off's
+/// kernel cost ([`Overheads::per_handoff`]). The two are added to the run-to-completion
 /// blocking rather than maxed with it: a plain RMW mutex is not realized by
 /// the stack resource policy, so both can be in progress when `me` arrives.
 /// A lock with no stated protocol allows unbounded inversion: no bound.
@@ -2535,8 +2586,9 @@ const IO_LOCK_RULE: &str = "a critical section's length is bounded only when it 
 /// GitHub #6456: a lock whose critical section contains a socket write
 /// (`io`) bounds nothing, so it refuses with the dim `rmw-lock-io` both a
 /// holder (its own C rests on the network) and a callback it can block.
-/// Returns the blocking and the weakest evidence of the locks it charged;
-/// a refusal carries its dim.
+/// A holder's stated section longer than its own C is a contradiction, and
+/// refuses. Returns the blocking and the weakest evidence of the locks it
+/// charged; a refusal carries its dim.
 fn rmw_lock_blocking(
     core: &Core,
     me: &Task,
@@ -2560,6 +2612,7 @@ fn rmw_lock_blocking(
             }),
         ));
     }
+    let handoff = core.overheads.per_handoff();
     let mut ceiling_max = 0u64;
     let mut inherit_sum = 0u64;
     let mut charged: Vec<Evidence> = Vec::new();
@@ -2579,6 +2632,22 @@ fn rmw_lock_blocking(
                     )),
                 ));
             };
+            // GitHub #6883: one of the two facts is wrong, and a C stated too
+            // small under-charges every verdict the holder interferes with.
+            if let Some(c) = holder_c(core, &u.holder)
+                && u.cs_us > c
+            {
+                return Err((
+                    "rmw-locks",
+                    Stop::Refused(invalid(
+                        format!(
+                            "RMW lock `{}`'s critical section of {} µs in `{}`, whose C is {c} µs",
+                            lock.name, u.cs_us, u.holder
+                        ),
+                        SECTION_WITHIN_C_RULE,
+                    )),
+                ));
+            }
             if level <= me.level {
                 reaches = true;
             } else {
@@ -2623,11 +2692,24 @@ fn rmw_lock_blocking(
                 ));
             }
             Some(LockProtocol::Ceiling) => ceiling_max = ceiling_max.max(lower_cs),
-            Some(LockProtocol::Inheritance) => inherit_sum += lower_cs,
+            // GitHub #6883: blocked once per lock, each time through a
+            // hand-off.
+            Some(LockProtocol::Inheritance) => inherit_sum += lower_cs + handoff,
         }
         charged.push(lock.evidence);
     }
-    Ok((ceiling_max + inherit_sum, Evidence::weakest(charged)))
+    // GitHub #6883: blocked once in all under a ceiling protocol, so one
+    // hand-off. The original ceiling lets a job preempt a holder inside its
+    // section and then block on the lock, as inheritance does; an immediate
+    // ceiling does not, and there the charge covers the decision the lock's
+    // release makes. A section of zero was skipped above, so a positive max
+    // is a charged one.
+    let ceiling = if ceiling_max > 0 {
+        ceiling_max + handoff
+    } else {
+        0
+    };
+    Ok((ceiling + inherit_sum, Evidence::weakest(charged)))
 }
 
 fn settle(r: u64, d: u64) -> Outcome {
@@ -3496,7 +3578,7 @@ mod tests {
         let mut c = core(vec![
             task("hi", 0, 0, 1, 10, 10),
             task("mid", 1, 0, 1, 20, 20),
-            task("lo", 2, 0, 1, 40, 40),
+            task("lo", 2, 0, 3, 40, 40),
         ]);
         c.rmw_locks = Some(vec![io(&[("mid", 1), ("lo", 3)])]);
         let v = analyse(&c);
@@ -3508,7 +3590,7 @@ mod tests {
         let mut c = core(vec![
             task("hi", 0, 0, 1, 10, 10),
             task("mid", 1, 0, 1, 20, 20),
-            task("lo", 2, 0, 1, 40, 40),
+            task("lo", 2, 0, 3, 40, 40),
         ]);
         c.rmw_locks = Some(vec![io(&[("hi", 1), ("lo", 3)])]);
         assert!(io_refused(&analyse(&c), "mid"));
@@ -3517,14 +3599,14 @@ mod tests {
         let mut c = core(vec![
             task("hi", 0, 0, 1, 10, 10),
             task("mid", 1, 0, 1, 20, 20),
-            task("lo", 2, 0, 1, 40, 40),
+            task("lo", 2, 0, 3, 40, 40),
         ]);
         c.rmw_locks = Some(vec![io(&[("hi", 0), ("lo", 0)])]);
         assert!(io_refused(&analyse(&c), "mid"));
         // The same lock without `io` blocks `mid` by `lo`'s section only.
         let mut c = core(vec![
             task("mid", 0, 0, 1, 20, 20),
-            task("lo", 1, 0, 1, 40, 40),
+            task("lo", 1, 0, 3, 40, 40),
         ]);
         c.rmw_locks = Some(vec![lock(
             "tx",
@@ -3540,7 +3622,7 @@ mod tests {
     fn a_charged_lock_caps_the_verdicts_evidence() {
         let mut c = core(vec![
             task("hi", 0, 0, 1, 10, 10),
-            task("lo", 1, 0, 1, 50, 50),
+            task("lo", 1, 0, 3, 50, 50),
         ]);
         let mut l = lock(
             "s",
@@ -3552,7 +3634,97 @@ mod tests {
         let v = analyse(&c);
         let ev = |n: &str| v.iter().find(|x| x.callback == n).unwrap().evidence;
         assert_eq!(ev("hi"), Evidence::Declared);
-        assert_eq!(ev("lo"), task("lo", 1, 0, 1, 50, 50).evidence);
+        assert_eq!(ev("lo"), task("lo", 1, 0, 3, 50, 50).evidence);
+    }
+
+    // GitHub #6883 (the simulator's minimal case): `hi` (C 1, T 30) and
+    // `lo` (C 2, T 60) share one lock, sections 1 and 2, on a kernel whose
+    // release, decision, switch and CRPD are 2 µs each. The simulator saw
+    // R(hi) = 14. The bound is `hi`'s own 1 + 6, `lo`'s section 2, and the
+    // hand-off: `lo`'s resume (2 + 2 + 2) and the switch back to `hi`
+    // (2 + 2 + 2), so 7 + 2 + 12 = 21. Under a ceiling protocol the one
+    // section it charges carries the same hand-off.
+    #[test]
+    fn a_lock_hand_off_charges_the_holders_resume_and_the_switch_back() {
+        for protocol in [LockProtocol::Inheritance, LockProtocol::Ceiling] {
+            let mut c = core(vec![
+                task("hi", 0, 0, 1, 30, 30),
+                task("lo", 1, 0, 2, 60, 60),
+            ]);
+            c.overheads.release = stated(2);
+            c.overheads.scheduling = stated(2);
+            c.overheads.context_switch = stated(2);
+            c.overheads.crpd = stated(2);
+            c.rmw_locks = Some(vec![lock("s", Some(protocol), &[("hi", 1), ("lo", 2)])]);
+            match r_of(&analyse(&c), "hi") {
+                Outcome::Meets { r_us } => {
+                    assert!(r_us >= 14, "{protocol:?}: {r_us} under the simulated 14");
+                    assert_eq!(r_us, 21, "{protocol:?}");
+                }
+                other => panic!("{protocol:?}: {other:?}"),
+            }
+        }
+    }
+
+    // GitHub #6883: on a kernel that costs nothing the hand-off is free, so
+    // the blocking is the section alone, as before.
+    #[test]
+    fn a_lock_hand_off_on_a_zero_kernel_costs_nothing() {
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 30, 30),
+            task("lo", 1, 0, 2, 60, 60),
+        ]);
+        c.rmw_locks = Some(vec![lock(
+            "s",
+            Some(LockProtocol::Inheritance),
+            &[("hi", 1), ("lo", 2)],
+        )]);
+        assert_eq!(r_of(&analyse(&c), "hi"), Outcome::Meets { r_us: 3 });
+    }
+
+    // GitHub #6883: a holder's stated section longer than its own C is a
+    // contradiction, refused under the lock's dim; a class's one section is
+    // instead cut to each member's C, since a member cannot hold the lock
+    // longer than it runs.
+    #[test]
+    fn a_critical_section_longer_than_its_holders_c_is_refused() {
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 30, 30),
+            task("lo", 1, 0, 1, 60, 60),
+        ]);
+        c.rmw_locks = Some(vec![lock(
+            "s",
+            Some(LockProtocol::Inheritance),
+            &[("hi", 1), ("lo", 2)],
+        )]);
+        let v = analyse(&c);
+        let hi = v.iter().find(|x| x.callback == "hi").unwrap();
+        assert!(
+            matches!(&hi.outcome, Outcome::Refused { construct, rule }
+                if construct.contains("`lo`") && *rule == SECTION_WITHIN_C_RULE),
+            "{:?}",
+            hi.outcome
+        );
+        assert!(hi.gaps.iter().any(|g| g.dim == "rmw-locks"));
+
+        let class = RmwLockFact {
+            name: "s".into(),
+            protocol: Some(LockProtocol::Inheritance),
+            io: false,
+            evidence: Evidence::Declared,
+            users: vec![HolderUse {
+                holder: Holder::Callbacks {
+                    class: CallbackClass::Callbacks,
+                },
+                cs_us: 5,
+            }],
+        };
+        let cut: Vec<(String, u64)> = expand_rmw_locks(&c, std::slice::from_ref(&class))[0]
+            .users
+            .iter()
+            .map(|u| (u.holder.clone(), u.cs_us))
+            .collect();
+        assert_eq!(cut, [("hi".into(), 1), ("lo".into(), 1)]);
     }
 
     // GitHub #6456: a stated class names every task on the core; a backend
@@ -3560,7 +3732,7 @@ mod tests {
     // `rmw-backend` gap), and one it carries is kept.
     #[test]
     fn a_stated_lock_expands_against_the_core() {
-        let mut c = core(vec![task("a", 0, 0, 1, 10, 10), task("b", 1, 0, 1, 10, 10)]);
+        let mut c = core(vec![task("a", 0, 0, 2, 10, 10), task("b", 1, 0, 2, 10, 10)]);
         let fact = RmwLockFact {
             name: "s".into(),
             protocol: Some(LockProtocol::Inheritance),
