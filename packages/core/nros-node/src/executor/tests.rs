@@ -21765,11 +21765,20 @@ mod p9b_windows {
         drop(executor);
     }
 
-    /// Item 3 -- a band worker with nothing due parks on its wake object, and
-    /// a signal ends the park early.
+    /// Item 3, GitHub #6832 -- a band worker with nothing due parks on its wake
+    /// object. A signal with nothing to run does not end the park, whoever
+    /// sent it; one with a callback to run does.
     #[test]
-    fn a_signal_ends_a_band_park() {
+    fn only_a_signal_with_work_ends_a_band_park() {
         let mut executor = executor_with_clock(MockSession::new());
+        executor.set_registering_level(0);
+        let ran = Arc::new(AtomicUsize::new(0));
+        let r = ran.clone();
+        let (_, guard) = executor
+            .register_guard_condition(move || {
+                r.fetch_add(1, Ordering::SeqCst);
+            })
+            .unwrap();
         install_lock(&mut executor);
         let (waiter, ctx) = leaked_waiter();
         let mut w = BandWorker::new(0, Band::new(0, 1).unwrap()).with_waiter(waiter);
@@ -21777,27 +21786,82 @@ mod p9b_windows {
         let shared = Shared(&mut executor);
         let ctx = ctx as usize;
         let t0 = std::time::Instant::now();
-        std::thread::scope(|sc| {
+        let took = std::thread::scope(|sc| {
             sc.spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(20));
                 // SAFETY: the leaked semaphore.
-                unsafe { sem_give(ctx as *mut core::ffi::c_void) };
+                let give = || unsafe { sem_give(ctx as *mut core::ffi::c_void) };
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                give();
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                guard.trigger();
+                give();
             });
             // SAFETY: the lock is taken before the pass and held once.
             let _g = unsafe { ExecGuard::acquire(shared.ptr()) };
             unsafe {
                 Executor::spin_band_once(shared.ptr(), &mut w, core::time::Duration::from_secs(5))
             };
+            // Before the scope waits for the helper.
+            t0.elapsed()
         });
-        let took = t0.elapsed();
         assert!(
-            took >= std::time::Duration::from_millis(15),
-            "it parked: {took:?}"
+            took >= std::time::Duration::from_millis(75),
+            "the empty signal at 20 ms ended the park: {took:?}"
         );
         assert!(
             took < std::time::Duration::from_secs(2),
-            "the signal ended it: {took:?}"
+            "the trigger ended it: {took:?}"
         );
+        assert_eq!(ran.load(Ordering::SeqCst), 1);
+        drop(executor);
+    }
+
+    /// GitHub #6832 -- a service client runs in every pass and always says it
+    /// is ready, and data can wait that no pass may dispatch yet. Neither is a
+    /// reason to skip the park: the level would never sleep.
+    #[test]
+    fn a_level_with_a_service_client_still_parks() {
+        let mut executor = executor_with_clock(MockSession::new());
+        executor.set_registering_level(0);
+        let node = executor.node_builder("asks").build().unwrap();
+        let qos = QoSProfile::services_default();
+        executor
+            .register_service_client_raw_sized_on::<64>(
+                node,
+                "/ask",
+                "T",
+                "H",
+                qos,
+                None,
+                core::ptr::null_mut(),
+            )
+            .unwrap();
+        // Triggered for good, and the trigger condition is never met.
+        let (_, guard) = executor.register_guard_condition(|| {}).unwrap();
+        executor.set_trigger(Trigger::Predicate(|_| false));
+        guard.trigger();
+        install_lock(&mut executor);
+        let (waiter, _) = leaked_waiter();
+        let mut w = BandWorker::new(0, Band::new(0, 1).unwrap()).with_waiter(waiter);
+        executor.attach_band_worker(&w);
+        let shared = Shared(&mut executor);
+        for pass in 0..3 {
+            let t0 = std::time::Instant::now();
+            // SAFETY: the lock is taken before the pass and held once.
+            let _g = unsafe { ExecGuard::acquire(shared.ptr()) };
+            unsafe {
+                Executor::spin_band_once(
+                    shared.ptr(),
+                    &mut w,
+                    core::time::Duration::from_millis(30),
+                )
+            };
+            assert!(
+                t0.elapsed() >= std::time::Duration::from_millis(25),
+                "pass {pass} did not park: {:?}",
+                t0.elapsed()
+            );
+        }
         drop(executor);
     }
 

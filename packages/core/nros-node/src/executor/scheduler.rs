@@ -217,7 +217,10 @@ impl Worker {
 
 /// How a band worker waits on its own wake object:
 /// at most `us` microseconds, returning early when the object is signalled
-/// (`WorkerWakeFn`). The answer is ignored: either way the worker re-scans.
+/// (`WorkerWakeFn`). [`PARK_YIELDED`](super::PARK_YIELDED) says it did not wait
+/// at all (a level whose task runs to completion), and the pass runs at once.
+/// After any other answer the worker looks for work and waits again when there
+/// is none.
 pub type BandWaitFn = unsafe extern "C" fn(ctx: *mut c_void, us: u64) -> i32;
 
 /// A band worker's
@@ -243,6 +246,11 @@ pub struct BandWaiter {
     /// Waits on it, bounded.
     pub(crate) wait: BandWaitFn,
     pub(crate) ctx: *mut c_void,
+    /// How many times its executor asked every level to leave its park
+    /// ([`Executor::wake_all_workers`](super::Executor::wake_all_workers)).
+    #[cfg_attr(not(all(feature = "alloc", feature = "rmw-cffi")), allow(dead_code))]
+    // the arrival path
+    pub(crate) stops: portable_atomic::AtomicU32,
     /// The next waiter of the same executor.
     #[cfg_attr(not(all(feature = "alloc", feature = "rmw-cffi")), allow(dead_code))]
     // the arrival path
@@ -280,6 +288,7 @@ impl BandWaiter {
             wake_from_isr,
             wait,
             ctx,
+            stops: portable_atomic::AtomicU32::new(0),
             next: portable_atomic::AtomicPtr::new(core::ptr::null_mut()),
         }
     }
@@ -300,9 +309,10 @@ impl BandWaiter {
     }
 
     /// Wait at most `us` microseconds, or until signalled.
-    pub(crate) fn wait_us(&self, us: u64) {
+    /// The port's answer ([`BandWaitFn`]).
+    pub(crate) fn wait_us(&self, us: u64) -> i32 {
         // SAFETY: `new`'s contract.
-        let _ = unsafe { (self.wait)(self.ctx, us) };
+        unsafe { (self.wait)(self.ctx, us) }
     }
 }
 
@@ -325,6 +335,8 @@ pub struct BandWorker {
     /// When this worker's previous pass read the clock; `None` before its
     /// first.
     pub(crate) last_spin_end_us: Option<u64>,
+    /// The stops of its waiter it has left a park for.
+    pub(crate) seen_stops: u32,
     /// phase-509 P9b item 3 -- its wake object, if it parks.
     pub(crate) waiter: Option<&'static BandWaiter>,
 }
@@ -344,6 +356,7 @@ impl BandWorker {
             level,
             band,
             last_spin_end_us: None,
+            seen_stops: 0,
             waiter: None,
         }
     }

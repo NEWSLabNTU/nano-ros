@@ -40,7 +40,7 @@ use nros_node::executor::{
     Band, BandWorker,
     exec_lock::{ExecGuard, ExecLock, ExecLockFn, ThreadIdFn},
 };
-pub use nros_node::executor::{BandWaitFn, BandWaiter, WorkerWakeFn};
+pub use nros_node::executor::{BandWaitFn, BandWaiter, PARK_YIELDED, WorkerWakeFn};
 
 use crate::{Executor, node_runtime::ExecutorNodeRuntime};
 
