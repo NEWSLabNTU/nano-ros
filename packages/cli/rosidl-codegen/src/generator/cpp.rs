@@ -233,6 +233,9 @@ struct FfiRenderSpec<'a> {
     /// The stack buffer the FFI publish serializes into (and the heap path's
     /// base): the same number the header states as `SERIALIZED_SIZE_MAX`.
     serialized_size_max: usize,
+    /// GitHub #6840 -- for an action's RESULT part, the exported pair that
+    /// writes and reads the whole `GetResult_Response` around it, ONE stream.
+    get_result_response_fns: Option<(&'a str, &'a str)>,
 }
 
 /// #6209 — the in-header `SERIALIZED_SIZE_MAX`, and the stack buffer the FFI
@@ -295,6 +298,14 @@ fn render_ffi_rs(spec: FfiRenderSpec<'_>) -> Result<GeneratedFfiRs, GeneratorErr
         view_repr_struct_name,
         deserialize_view_fn,
         ffi_deserialize_view_fn: format!("{}_view", spec.ffi_deserialize_fn),
+        response_serialize_fn: spec
+            .get_result_response_fns
+            .map(|f| f.0.to_string())
+            .unwrap_or_default(),
+        response_deserialize_fn: spec
+            .get_result_response_fns
+            .map(|f| f.1.to_string())
+            .unwrap_or_default(),
     };
 
     Ok(GeneratedFfiRs {
@@ -461,6 +472,7 @@ pub fn generate_cpp_message_package_with_lookup(
         ffi_fields: &ffi_fields,
         seq_structs: &seq_structs,
         serialized_size_max,
+        get_result_response_fns: None,
     })?;
 
     Ok(GeneratedCppPackage {
@@ -622,6 +634,7 @@ pub fn generate_cpp_service_package(
         ffi_fields: &req_ffi_fields,
         seq_structs: &req_seq_structs,
         serialized_size_max: req_serialized_size,
+        get_result_response_fns: None,
     })?;
 
     let response_ffi = render_ffi_rs(FfiRenderSpec {
@@ -637,6 +650,7 @@ pub fn generate_cpp_service_package(
         ffi_fields: &resp_ffi_fields,
         seq_structs: &resp_seq_structs,
         serialized_size_max: resp_serialized_size,
+        get_result_response_fns: None,
     })?;
 
     Ok(GeneratedCppServicePackage {
@@ -787,6 +801,16 @@ pub fn generate_cpp_action_package(
         incs
     };
 
+    // GitHub #6840 -- the GetResult_Response codec, exported beside the result.
+    let response_ser_fn = format!(
+        "nros_cpp_serialize_{}_action_{}_get_result_response",
+        c_pkg_name, act_snake
+    );
+    let response_deser_fn = format!(
+        "nros_cpp_deserialize_{}_action_{}_get_result_response",
+        c_pkg_name, act_snake
+    );
+
     // Render header
     let header_template = ActionCppHeaderTemplate {
         package_name,
@@ -808,6 +832,8 @@ pub fn generate_cpp_action_package(
         result_ffi_publish_fn: result.publish_fn.clone(),
         result_ffi_serialize_fn: result.serialize_fn.clone(),
         result_ffi_deserialize_fn: result.deser_fn.clone(),
+        result_ffi_serialize_response_fn: response_ser_fn.clone(),
+        result_ffi_deserialize_response_fn: response_deser_fn.clone(),
         feedback_ffi_publish_fn: feedback.publish_fn.clone(),
         feedback_ffi_serialize_fn: feedback.serialize_fn.clone(),
         feedback_ffi_deserialize_fn: feedback.deser_fn.clone(),
@@ -843,6 +869,7 @@ pub fn generate_cpp_action_package(
         ffi_fields: &goal.ffi_fields,
         seq_structs: &goal.seq_structs,
         serialized_size_max: goal.size,
+        get_result_response_fns: None,
     })?;
 
     let result_ffi = render_ffi_rs(FfiRenderSpec {
@@ -858,6 +885,7 @@ pub fn generate_cpp_action_package(
         ffi_fields: &result.ffi_fields,
         seq_structs: &result.seq_structs,
         serialized_size_max: result.size,
+        get_result_response_fns: Some((&response_ser_fn, &response_deser_fn)),
     })?;
 
     let feedback_ffi = render_ffi_rs(FfiRenderSpec {
@@ -873,6 +901,7 @@ pub fn generate_cpp_action_package(
         ffi_fields: &feedback.ffi_fields,
         seq_structs: &feedback.seq_structs,
         serialized_size_max: feedback.size,
+        get_result_response_fns: None,
     })?;
 
     Ok(GeneratedCppActionPackage {

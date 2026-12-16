@@ -36,6 +36,11 @@ struct Bounded {
         static constexpr size_t value = 137;
     };
     static int ffi_deserialize(const uint8_t*, size_t, void*) { return 0; }
+    static int ffi_serialize_response(const void*, int8_t, uint8_t*, size_t, size_t* out) {
+        *out = 0;
+        return 0;
+    }
+    static int ffi_deserialize_response(const uint8_t*, size_t, int8_t*, void*) { return 0; }
     static int ffi_serialize(const void*, uint8_t*, size_t, size_t* out) {
         if (out) *out = 0;
         return 0;
@@ -52,6 +57,11 @@ struct Legacy {
     static constexpr const char* TYPE_HASH = "RIHS01_legacy_stub";
     static const size_t SERIALIZED_SIZE_MAX = 16;
     static int ffi_deserialize(const uint8_t*, size_t, void*) { return 0; }
+    static int ffi_serialize_response(const void*, int8_t, uint8_t*, size_t, size_t* out) {
+        *out = 0;
+        return 0;
+    }
+    static int ffi_deserialize_response(const uint8_t*, size_t, int8_t*, void*) { return 0; }
     static int ffi_serialize(const void*, uint8_t*, size_t, size_t* out) {
         if (out) *out = 0;
         return 0;
@@ -85,6 +95,11 @@ struct Unbounded {
         static constexpr size_t value = 0;
     };
     static int ffi_deserialize(const uint8_t*, size_t, void*) { return 0; }
+    static int ffi_serialize_response(const void*, int8_t, uint8_t*, size_t, size_t* out) {
+        *out = 0;
+        return 0;
+    }
+    static int ffi_deserialize_response(const uint8_t*, size_t, int8_t*, void*) { return 0; }
     static int ffi_serialize(const void*, uint8_t*, size_t, size_t* out) {
         if (out) *out = 0;
         return 0;

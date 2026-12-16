@@ -54,6 +54,26 @@ struct Value {
         std::memcpy(&out->v, data + 4, sizeof(int64_t));
         return 0;
     }
+    // The whole GetResult_Response, ONE stream {int8 status; int64 v} as every
+    // ROS 2 peer encodes it: the int64 aligns to 8 from the stream origin, so
+    // under XCDR1 it is at byte 12 (#6840).
+    static int ffi_serialize_response(const Value* msg, int8_t status, uint8_t* buf, size_t cap,
+                                      size_t* out) {
+        if (cap < 20) return -1;
+        std::memset(buf, 0, 20);
+        buf[1] = 0x01;
+        buf[4] = static_cast<uint8_t>(status);
+        std::memcpy(buf + 12, &msg->v, sizeof(int64_t));
+        *out = 20;
+        return 0;
+    }
+    static int ffi_deserialize_response(const uint8_t* data, size_t len, int8_t* status,
+                                        Value* out) {
+        if (len != 20) return -1;
+        *status = static_cast<int8_t>(data[4]);
+        std::memcpy(&out->v, data + 12, sizeof(int64_t));
+        return 0;
+    }
 };
 
 struct Count {
@@ -88,10 +108,8 @@ void stage_accept(int64_t seq, bool accepted) {
 }
 
 // CancelGoal reply: [encap][code][pad][count u32][GoalInfo{uuid 16, sec, nsec} x count]
-void stage_cancel_reply(int64_t seq, int8_t code, const uint8_t* uuid, int32_t sec,
-                        uint32_t nsec) {
-    uint8_t reply[12 + 24] = {0x00, 0x01, 0x00, 0x00, static_cast<uint8_t>(code), 0xEE, 0xEE,
-                              0xEE};
+void stage_cancel_reply(int64_t seq, int8_t code, const uint8_t* uuid, int32_t sec, uint32_t nsec) {
+    uint8_t reply[12 + 24] = {0x00, 0x01, 0x00, 0x00, static_cast<uint8_t>(code), 0xEE, 0xEE, 0xEE};
     const uint32_t count = uuid != nullptr ? 1 : 0;
     std::memcpy(reply + 8, &count, 4);
     size_t len = 12;
@@ -120,7 +138,6 @@ ClientGoalHandle::SharedPtr accepted_handle(const rclcpp::Node::SharedPtr& node,
     return got;
 }
 
-
 // --- cancels taken by the spin free their slots ------------------------------
 void spin_frees_cancel_slots(const rclcpp::Node::SharedPtr& node) {
     Client client;
@@ -132,8 +149,8 @@ void spin_frees_cancel_slots(const rclcpp::Node::SharedPtr& node) {
     for (int i = 0; i < 6; ++i) {
         if (!client.cancel_goal(goal).ok()) continue;
         ++sent;
-        stage_cancel_reply(nros_stub_rmw_last_request_seq(), static_cast<int8_t>(i % 4), nullptr,
-                           0, 0);
+        stage_cancel_reply(nros_stub_rmw_last_request_seq(), static_cast<int8_t>(i % 4), nullptr, 0,
+                           0);
         pump(node);
     }
     check(sent == 6, "the spin took each cancel reply, so a fifth and sixth cancel are sent");
@@ -164,10 +181,11 @@ void spin_feeds_cancel_futures(const rclcpp::Node::SharedPtr& node) {
     // A bare std::shared_future copy: waiting on it drives nothing, so it is
     // ready only if something else fulfilled it.
     std::shared_future<Client::CancelResponse::SharedPtr> bare = fut;
-    stage_cancel_reply(nros_stub_rmw_last_request_seq(), 0, h ? h->get_goal_id().data() : kHdr,
-                       4, 5);
+    stage_cancel_reply(nros_stub_rmw_last_request_seq(), 0, h ? h->get_goal_id().data() : kHdr, 4,
+                       5);
     pump(node);
-    check(cbs == 1 && cb_code == 0, "the cancel callback ran inside the spin, once, with ERROR_NONE");
+    check(cbs == 1 && cb_code == 0,
+          "the cancel callback ran inside the spin, once, with ERROR_NONE");
     const bool fulfilled = bare.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     check(fulfilled, "the spin fulfilled the cancel future without it being polled");
     // A bare std::shared_future's get() blocks for ever on an unfulfilled

@@ -262,10 +262,16 @@ struct ActionServerStorage {
 /// `GoalResponse` / `CancelResponse` are upstream's 1-based values, so convert
 /// with `rclcpp_action::to_ffi(...)` — a `static_cast<int32_t>` of the C++ enum is wrong. `ctx` is
 /// carried through. After a goal is accepted, complete it with
-/// `nros_cpp_action_server_complete_goal( storage, node.executor_handle(), goal_id, result_cdr,
-/// len)` (and feedback via `nros_cpp_action_server_publish_feedback`).
+/// `nros_cpp_action_server_complete_goal( storage, node.executor_handle(), goal_id, response_cdr,
+/// len)`, where `response_cdr` is the action's `GetResult_Response` serialized whole
+/// (`Action::Result::ffi_serialize_response`), and feedback via
+/// `nros_cpp_action_server_publish_feedback`. `default_response` writes the reply to a goal the
+/// server does not know (`rclcpp_action::detail::default_get_result_response<Action>`); an
+/// untyped server has no type to derive it from, so the caller names it.
 inline Result create_action_server_raw(::rclcpp::Node& node, void* storage, const char* action_name,
-                                       const char* type_name, nros_cpp_goal_callback_t goal_cb,
+                                       const char* type_name,
+                                       nros_cpp_default_response_fn default_response,
+                                       nros_cpp_goal_callback_t goal_cb,
                                        nros_cpp_cancel_callback_t cancel_cb, void* ctx,
                                        const QoS& qos = QoS::services()) {
     const nros_cpp_node_t* h = node.ffi_handle();
@@ -277,8 +283,9 @@ inline Result create_action_server_raw(::rclcpp::Node& node, void* storage, cons
     if (ret != 0) return Result(ret);
     // An untyped raw server has no hashes to give: NULL keeps the
     // empty type hash on every endpoint, as before.
-    ret = nros_cpp_action_server_register(storage, exec, action_name, type_name, "",
-                                          /*hashes=*/nullptr, /*sched_context=*/0);
+    ret =
+        nros_cpp_action_server_register(storage, exec, action_name, type_name, "",
+                                        /*hashes=*/nullptr, /*sched_context=*/0, default_response);
     if (ret != 0) return Result(ret);
     return Result(nros_cpp_action_server_set_callbacks(storage, goal_cb, cancel_cb, ctx));
 }
@@ -295,10 +302,11 @@ template <class C,
                                                          const uint8_t* data, size_t len),
           ::rclcpp_action::CancelResponse (C::*CancelMethod)(const uint8_t goal_id[16])>
 inline Result bind_action_server_raw(::rclcpp::Node& node, void* storage, const char* action_name,
-                                     const char* type_name, C* self,
+                                     const char* type_name,
+                                     nros_cpp_default_response_fn default_response, C* self,
                                      const QoS& qos = QoS::services()) {
     return create_action_server_raw(
-        node, storage, action_name, type_name,
+        node, storage, action_name, type_name, default_response,
         [](const uint8_t goal_id[16], const uint8_t* data, size_t len, void* ctx) -> int32_t {
             return ::rclcpp_action::to_ffi((static_cast<C*>(ctx)->*GoalMethod)(goal_id, data, len));
         },

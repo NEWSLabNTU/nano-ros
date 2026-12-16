@@ -188,3 +188,77 @@ pub unsafe extern "C" fn {{ ffi_deserialize_fn }}(
     0
 {%- endif %}
 }
+{%- if response_serialize_fn %}
+
+// GitHub #6840 -- the action's GetResult reply is ONE CDR stream,
+// `{int8 status; Result result}`: the result's first member aligns by its own
+// type right after the status, so it is serialized inside that stream, never
+// on its own.
+
+/// Serialize a `GetResult_Response` holding a {{ message_name }}.
+///
+/// # Safety
+/// `msg_ptr` must point to a valid {{ repr_c_struct_name }}.
+/// `buf` must point to `buf_len` writable bytes. `out_len` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn {{ response_serialize_fn }}(
+    msg_ptr: *const core::ffi::c_void,
+    status: i8,
+    buf: *mut u8,
+    buf_len: usize,
+    out_len: *mut usize,
+) -> i32 {
+    let msg = unsafe { &*(msg_ptr as *const {{ repr_c_struct_name }}) };
+    let buf_slice = unsafe { core::slice::from_raw_parts_mut(buf, buf_len) };
+    let mut writer = match CdrWriter::new_with_header(buf_slice) {
+        Ok(w) => w,
+        Err(_) => return -1,
+    };
+    let r = (|| -> Result<(), SerError> {
+        let dh = writer.begin_dheader()?;
+        writer.write_i8(status)?;
+        {{ serialize_fn }}(msg, &mut writer)?;
+        writer.end_dheader(dh)
+    })();
+    if r.is_err() {
+        return -1;
+    }
+    unsafe { *out_len = writer.position(); }
+    0
+}
+
+/// Deserialize a `GetResult_Response`: its status into `status_out`, its
+/// {{ message_name }} into `out_ptr`.
+///
+/// # Safety
+/// `data` must point to valid CDR bytes of length `len`. `status_out` must be
+/// valid. `out_ptr` must point to a valid {{ repr_c_struct_name }}.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn {{ response_deserialize_fn }}(
+    data: *const u8,
+    len: usize,
+    status_out: *mut i8,
+    out_ptr: *mut core::ffi::c_void,
+) -> i32 {
+    let slice = unsafe { core::slice::from_raw_parts(data, len) };
+    let mut reader = match CdrReader::new_with_header(slice) {
+        Ok(r) => r,
+        Err(_) => return -1,
+    };
+    let out = unsafe { &mut *(out_ptr as *mut {{ repr_c_struct_name }}) };
+    let r = (|| -> Result<i8, DeserError> {
+        let dh = reader.begin_dheader()?;
+        let status = reader.read_i8()?;
+        {{ deserialize_fn }}(&mut reader, out)?;
+        reader.end_dheader(dh)?;
+        Ok(status)
+    })();
+    match r {
+        Ok(status) => {
+            unsafe { *status_out = status; }
+            0
+        }
+        Err(_) => -1,
+    }
+}
+{%- endif %}

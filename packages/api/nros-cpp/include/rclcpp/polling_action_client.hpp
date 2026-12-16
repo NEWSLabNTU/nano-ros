@@ -150,21 +150,21 @@ template <typename A> class PollingActionClient {
     }
 
     /// Try to receive the get_result reply as a typed result.
-    /// The reply has wire layout `[CDR header 4][status i8][pad → byte 8]
-    /// [result fields]` (`NROS_CPP_ACTION_RESULT_PAYLOAD_OFFSET`) —
-    /// deserializes the fields, behind the reply's own header, into `out`.
+    /// The reply is the action's `GetResult_Response`, ONE CDR stream (the
+    /// status, then the result where its own alignment puts it); this decodes
+    /// the result from it into `out`.
     Result try_recv_result(ResultType& out) {
         return try_recv_result_sized<::rclcpp::rx_buffer_capacity<ResultType>::value>(out);
     }
 
     /// @ref try_recv_result with the RESULT PAYLOAD capacity chosen by the
-    /// caller. `Cap` is the payload, not the buffer: the wire reply carries an
-    /// 8-byte prefix (CDR header + status + alignment pad,
-    /// `NROS_CPP_ACTION_RESULT_PAYLOAD_OFFSET`), which this adds.
+    /// caller. `Cap` is the payload, not the buffer: the wire reply carries the
+    /// status and its framing around it (`kGetResultResponseOverhead`), which
+    /// this adds.
     /// See @ref Subscription::try_recv_sized.
     template <size_t Cap> Result try_recv_result_sized(ResultType& out) {
         if (!initialized_) return Result(ErrorCode::NotInitialized);
-        uint8_t buf[Cap + kResultOffset];
+        uint8_t buf[Cap + ::rclcpp::detail::kGetResultResponseOverhead];
         int32_t rc = nros_cpp_action_client_try_recv_result_raw(storage_, buf, sizeof(buf));
         return decode_result(rc, buf, out);
     }
@@ -184,7 +184,7 @@ template <typename A> class PollingActionClient {
     /// @ref try_recv_result_sized with the goal written to `goal_id_out`.
     template <size_t Cap> Result try_recv_result_sized(ResultType& out, uint8_t goal_id_out[16]) {
         if (!initialized_) return Result(ErrorCode::NotInitialized);
-        uint8_t buf[Cap + kResultOffset];
+        uint8_t buf[Cap + ::rclcpp::detail::kGetResultResponseOverhead];
         int32_t rc = nros_cpp_action_client_try_recv_result_raw_for(
             storage_, buf, sizeof(buf), reinterpret_cast<uint8_t(*)[16]>(goal_id_out));
         return decode_result(rc, buf, out);
@@ -313,9 +313,8 @@ template <typename A> class PollingActionClient {
     /// there). This header used to skip 5 bytes of a get_result reply whose
     /// payload starts at 8.
     static constexpr size_t kHeaderLen = NROS_CPP_ACTION_CDR_HEADER_LEN;
-    static constexpr size_t kResultOffset = NROS_CPP_ACTION_RESULT_PAYLOAD_OFFSET;
     static constexpr size_t kFeedbackOffset = NROS_CPP_ACTION_FEEDBACK_PAYLOAD_OFFSET;
-    static_assert(kResultOffset >= kHeaderLen && kFeedbackOffset >= kHeaderLen,
+    static_assert(kFeedbackOffset >= kHeaderLen,
                   "an action payload offset lies after the CDR header");
 
     /// Decode a raw action frame of `rc` bytes in `buf` whose fields start at
@@ -336,9 +335,16 @@ template <typename A> class PollingActionClient {
         return Result::success();
     }
 
-    /// Decode a get_result reply of `rc` bytes in `buf` into `out`.
+    /// Decode a get_result reply of `rc` bytes in `buf` into `out`. GitHub
+    /// #6840 -- the reply is ONE stream; there is no fixed payload offset to
+    /// splice at, so it is decoded whole.
     static Result decode_result(int32_t rc, uint8_t* buf, ResultType& out) {
-        return decode_spliced<ResultType>(rc, buf, kResultOffset, out);
+        if (rc < 0) return Result(static_cast<nros_cpp_ret_t>(rc));
+        if (rc == 0) return Result(ErrorCode::TryAgain);
+        int8_t status = 0;
+        if (ResultType::ffi_deserialize_response(buf, static_cast<size_t>(rc), &status, &out) != 0)
+            return Result(ErrorCode::Error);
+        return Result::success();
     }
 
     static constexpr size_t kStorageU64s = NROS_CPP_RAW_ACTION_CLIENT_OPAQUE_U64S;

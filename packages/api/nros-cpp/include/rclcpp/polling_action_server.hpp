@@ -167,9 +167,11 @@ template <typename A> class PollingActionServer {
     Result complete_goal(const uint8_t goal_id[16], ::rclcpp_action::GoalStatus status,
                          const ResultType& result) {
         if (!initialized_) return Result(ErrorCode::NotInitialized);
-        uint8_t buf[::rclcpp::detail::buffer_bounds<ResultType>::tx];
+        // GitHub #6840 -- the whole `GetResult_Response`, one stream.
+        uint8_t buf[::rclcpp::detail::buffer_bounds<ResultType>::tx +
+                    ::rclcpp::detail::kGetResultResponseOverhead];
         size_t len = 0;
-        if (ResultType::ffi_serialize(&result, buf, sizeof(buf), &len) != 0)
+        if (ResultType::ffi_serialize_response(&result, 0, buf, sizeof(buf), &len) != 0)
             return Result(ErrorCode::Error);
         return Result(nros_cpp_action_server_complete_goal_raw(
             storage_, reinterpret_cast<const uint8_t(*)[16]>(goal_id), static_cast<int32_t>(status),
@@ -315,9 +317,10 @@ template <typename A> class PollingActionServer {
     /// ErrorCode::TryAgain if none pending.
     Result try_handle_get_result(const ResultType& default_result = ResultType{}) {
         if (!initialized_) return Result(ErrorCode::NotInitialized);
-        uint8_t buf[::rclcpp::detail::buffer_bounds<ResultType>::tx];
+        uint8_t buf[::rclcpp::detail::buffer_bounds<ResultType>::tx +
+                    ::rclcpp::detail::kGetResultResponseOverhead];
         size_t len = 0;
-        if (ResultType::ffi_serialize(&default_result, buf, sizeof(buf), &len) != 0)
+        if (ResultType::ffi_serialize_response(&default_result, 0, buf, sizeof(buf), &len) != 0)
             return Result(ErrorCode::Error);
         int32_t rc = nros_cpp_action_server_try_handle_get_result_raw(storage_, buf, len);
         if (rc < 0) return Result(static_cast<nros_cpp_ret_t>(rc));

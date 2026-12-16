@@ -22,12 +22,9 @@ use nros_node::{
     },
 };
 
-/// Byte of a get_result reply where the result fields start
-/// (`[encap 4][status i8][pad → 8][fields]`). The C++ `PollingActionClient`
-/// decodes the raw reply itself, so it needs the number; this is the C ABI
-/// mirror of `nros_node::action_frame::RESULT_PAYLOAD_OFFSET` (a literal,
-/// because cbindgen emits only literals — the assert below binds the two).
-pub const NROS_CPP_ACTION_RESULT_PAYLOAD_OFFSET: usize = 8;
+// GitHub #6840 -- there is no result payload offset: a get_result reply is
+// ONE CDR stream, `{int8 status; Result result}`, decoded whole with
+// `Action::Result::ffi_deserialize_response`.
 /// Byte of a feedback message where the feedback fields start
 /// (`[encap 4][GoalUuid.uuid 16][fields]`); mirror of
 /// `nros_node::action_frame::FEEDBACK_PAYLOAD_OFFSET`.
@@ -35,7 +32,6 @@ pub const NROS_CPP_ACTION_FEEDBACK_PAYLOAD_OFFSET: usize = 20;
 /// Length of the CDR encapsulation header a raw action frame
 /// starts with; mirror of `nros_node::action_frame::CDR_HEADER_LEN`.
 pub const NROS_CPP_ACTION_CDR_HEADER_LEN: usize = 4;
-const _: () = assert!(NROS_CPP_ACTION_RESULT_PAYLOAD_OFFSET == action_frame::RESULT_PAYLOAD_OFFSET);
 const _: () =
     assert!(NROS_CPP_ACTION_FEEDBACK_PAYLOAD_OFFSET == action_frame::FEEDBACK_PAYLOAD_OFFSET);
 const _: () = assert!(NROS_CPP_ACTION_CDR_HEADER_LEN == action_frame::CDR_HEADER_LEN);
@@ -97,6 +93,15 @@ pub type CppCancelCallback =
 /// `AcceptAndDefer`, so a long-running body here does not delay the accept.
 pub type CppAcceptedCallback = unsafe extern "C" fn(goal_id: *const [u8; 16], ctx: *mut c_void);
 
+// GitHub #6839.
+/// Serializes the `GetResult_Response` an action server answers a goal it does
+/// not know with: the result type's default. `buf` holds `cap` bytes; the
+/// length written goes through `out_len`. Returns 0 on success. The C++
+/// templates pass `Action::Result::ffi_serialize_response` on a
+/// value-initialized result.
+pub type nros_cpp_default_response_fn =
+    Option<unsafe extern "C" fn(buf: *mut u8, cap: usize, out_len: *mut usize) -> i32>;
+
 /// Internal state for the action server.
 ///
 /// Holds the arena handle and the user-registered callbacks. Phase 87.6
@@ -118,6 +123,8 @@ pub(crate) struct CppActionServer {
     /// issue 0796 — post-accept hook, `None` until
     /// `nros_cpp_action_server_set_accepted_callback` installs one.
     accepted_cb: Option<CppAcceptedCallback>,
+    /// GitHub #6839 -- the unknown-goal reply, set at register time.
+    default_response: nros_cpp_default_response_fn,
     cb_ctx: *mut c_void,
     /// Phase 104.C.9.b — NodeId captured at create time, consumed by
     /// `nros_cpp_action_server_register` to pick the `_on(NodeId, ...)`
@@ -217,6 +224,26 @@ unsafe extern "C" fn cancel_callback_trampoline(
 ///
 /// # Safety
 /// `context` must point to a valid `CppActionServer`.
+// GitHub #6839.
+/// The unknown-goal reply of a C++ action server: the producer
+/// `nros_cpp_action_server_register` stored. `context` is the server's storage.
+unsafe fn default_response_trampoline(
+    context: *mut c_void,
+    buf: &mut [u8],
+) -> Result<usize, nros_node::NodeError> {
+    let server = unsafe { &*(context as *const CppActionServer) };
+    let serialize = server
+        .default_response
+        .ok_or(nros_node::NodeError::Serialization)?;
+    let mut len = 0usize;
+    let rc = unsafe { serialize(buf.as_mut_ptr(), buf.len(), &mut len) };
+    if rc == 0 && len <= buf.len() {
+        Ok(len)
+    } else {
+        Err(nros_node::NodeError::Serialization)
+    }
+}
+
 unsafe extern "C" fn accepted_callback_trampoline(
     goal_id: *const nros::GoalUuid,
     context: *mut c_void,
@@ -309,6 +336,7 @@ pub unsafe extern "C" fn nros_cpp_action_server_create(
         goal_cb: None,
         cancel_cb: None,
         accepted_cb: None,
+        default_response: None,
         cb_ctx: core::ptr::null_mut(),
         // Phase 104.C.9.b — capture the Node's id so register can
         // pick the multi-Node `_on(NodeId, ...)` dispatch variant.
@@ -343,12 +371,19 @@ pub unsafe extern "C" fn nros_cpp_action_server_register(
     type_hash: *const c_char,
     hashes: *const nros_cpp_action_hashes_t,
     sched_context: u8,
+    default_response: nros_cpp_default_response_fn,
 ) -> nros_cpp_ret_t {
-    if storage.is_null() || action_name.is_null() || type_name.is_null() || type_hash.is_null() {
+    if storage.is_null()
+        || action_name.is_null()
+        || type_name.is_null()
+        || type_hash.is_null()
+        || default_response.is_none()
+    {
         return NROS_CPP_RET_INVALID_ARGUMENT;
     }
 
     let server = unsafe { &mut *(storage as *mut CppActionServer) };
+    server.default_response = default_response;
     let Some(mut ctx) = (unsafe { cpp_ctx_checked(executor_handle) }) else {
         return NROS_CPP_RET_INVALID_ARGUMENT;
     };
@@ -410,6 +445,7 @@ pub unsafe extern "C" fn nros_cpp_action_server_register(
             // the user installs a callback. The arena captures this pointer
             // when the entry is built, so it cannot be added later.
             accepted_callback: Some(accepted_callback_trampoline),
+            default_response: default_response_trampoline,
             context: storage,
         });
     match result {
@@ -585,10 +621,8 @@ pub unsafe extern "C" fn nros_cpp_action_server_complete_goal(
     let id = nros::GoalUuid {
         uuid: unsafe { *goal_id },
     };
-    let data = unsafe { core::slice::from_raw_parts(result_buf, result_len) };
-    // Core action storage keeps result fields only; C++ serializers include
-    // the CDR header for user-facing deserialize calls.
-    let result_fields = strip_cdr_header(data);
+    // GitHub #6840 -- the whole serialized `GetResult_Response`, kept as is.
+    let response = unsafe { core::slice::from_raw_parts(result_buf, result_len) };
 
     let h = match &server.handle {
         Some(h) => h,
@@ -603,7 +637,7 @@ pub unsafe extern "C" fn nros_cpp_action_server_complete_goal(
     };
     // issue 0796 — a result the server cannot retain (larger than the action
     // server's RESULT_BUF) is now reported instead of silently dropped.
-    match h.complete_goal_raw(ctx.executor, &id, status, result_fields) {
+    match h.complete_goal_raw(ctx.executor, &id, status, response) {
         Ok(()) => NROS_CPP_RET_OK,
         Err(_) => NROS_CPP_RET_ERROR,
     }
@@ -1859,7 +1893,8 @@ pub unsafe extern "C" fn nros_cpp_action_goal_accept_decode(
 /// Returns `NROS_CPP_RET_OK` with result data if ready,
 /// `NROS_CPP_RET_TRY_AGAIN` if not yet available.
 ///
-/// Output layout: CDR-serialized result fields (same as `get_result` output).
+/// Output: the whole reply, a serialized `GetResult_Response` (decode it with
+/// `Action::Result::ffi_deserialize_response`).
 ///
 /// Used by C++ `Future<ResultType>` via the `TryRecvFn` interface.
 ///
@@ -1896,15 +1931,9 @@ pub unsafe extern "C" fn nros_cpp_action_client_try_recv_result(
 
     match core.try_recv_get_result_reply() {
         Ok(Some(total_len)) => {
-            // Issue 2014 — the payload offset from `action_frame`.
+            // GitHub #6840 -- the whole reply, one stream.
             let buf = core.result_buffer_ref();
-            let fields = match action_frame::result_fields(&buf[..total_len]) {
-                Some(f) if !f.is_empty() => f,
-                _ => {
-                    unsafe { *out_len = 0 };
-                    return NROS_CPP_RET_OK;
-                }
-            };
+            let fields = &buf[..total_len];
             let data_len = fields.len();
             if data_len > out_capacity {
                 unsafe { *out_len = data_len };
@@ -2520,20 +2549,23 @@ pub unsafe extern "C" fn nros_cpp_action_client_poll(handle: *mut c_void) -> nro
         }
     }
 
-    // Poll result reply — `[encap][status i8][pad → 8][fields]`. Issue 2014:
-    // status, offset and splice from `action_frame` (the offset-5 slice of
-    // #179 handed the three pad bytes to the deserializer). Issue 2009 —
-    // attributed like the acceptance above.
+    // Poll result reply. GitHub #6840 -- the callback gets the whole reply, a
+    // serialized `GetResult_Response`, with its status read from it. Issue
+    // 2009 — attributed like the acceptance above.
     if let Ok(Some((total_len, goal_id))) = core.try_recv_get_result_reply_for()
         && let Some(cb) = result_cb
     {
         let reply = &core.result_buffer_ref()[..total_len];
-        let mut spliced = [0u8; DEFAULT_RX_BUF_SIZE];
-        if let (Some(status), Some(n)) = (
-            action_frame::result_status(reply),
-            action_frame::splice_result(reply, &mut spliced),
-        ) {
-            unsafe { cb(&goal_id.uuid, status as i32, spliced.as_ptr(), n, ctx) };
+        if let Some(status) = action_frame::result_status(reply) {
+            unsafe {
+                cb(
+                    &goal_id.uuid,
+                    status as i32,
+                    reply.as_ptr(),
+                    reply.len(),
+                    ctx,
+                )
+            };
         }
     }
 
@@ -3209,19 +3241,22 @@ pub unsafe extern "C" fn nros_cpp_action_server_send_cancel_reply_raw(
 }
 
 /// L1 polling: serve a pending get_result query.
+///
+/// `default_response_cdr` is the reply for a goal the server does not know: a
+/// serialized `GetResult_Response` holding a default result
+/// (`Action::Result::ffi_serialize_response`); its status is set to UNKNOWN.
 /// Returns `1` if served, `0` if none pending, negative on error.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nros_cpp_action_server_try_handle_get_result_raw(
     storage: *mut c_void,
-    default_result_cdr: *const u8,
-    default_result_len: usize,
+    default_response_cdr: *const u8,
+    default_response_len: usize,
 ) -> i32 {
-    if storage.is_null() || (default_result_cdr.is_null() && default_result_len != 0) {
+    if storage.is_null() || default_response_cdr.is_null() {
         return NROS_CPP_RET_INVALID_ARGUMENT;
     }
     let core = unsafe { &mut *(storage as *mut PollingActionServerCore) };
-    let data = unsafe { core::slice::from_raw_parts(default_result_cdr, default_result_len) };
-    let slice = strip_cdr_header(data);
+    let slice = unsafe { core::slice::from_raw_parts(default_response_cdr, default_response_len) };
     match core.try_handle_get_result_raw(slice) {
         Ok(Some(_)) => 1,
         Ok(None) => 0,

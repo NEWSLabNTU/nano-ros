@@ -391,6 +391,27 @@ pub(crate) unsafe extern "C" fn goal_callback_trampoline(
 /// Invoked by the arena *after* `ActionServerCore::accept_goal` has sent
 /// the accept reply to the client. Forwards to the user's
 /// `accepted_callback` with a stack-local handle.
+// GitHub #6839.
+/// The registration's unknown-goal reply: the descriptor's default
+/// `GetResult_Response`. `context` is the `rcl_action_server_t` the executor
+/// registered, whose descriptor `rclc_executor_attach_action_server` checked.
+pub(crate) unsafe fn default_response_trampoline(
+    context: *mut c_void,
+    buf: &mut [u8],
+) -> Result<usize, nros_node::NodeError> {
+    let server = context as *const rcl_action_server_t;
+    let serialize = unsafe { (*server).type_support.as_ref() }
+        .and_then(|t| t.get_result_response_serialize_default)
+        .ok_or(nros_node::NodeError::Serialization)?;
+    let mut len = 0usize;
+    let rc = unsafe { serialize(buf.as_mut_ptr(), buf.len(), &mut len) };
+    if rc == 0 && len <= buf.len() {
+        Ok(len)
+    } else {
+        Err(nros_node::NodeError::Serialization)
+    }
+}
+
 pub(crate) unsafe extern "C" fn accepted_callback_trampoline(
     goal_id: *const nros_node::GoalUuid,
     context: *mut c_void,
@@ -723,139 +744,101 @@ pub unsafe extern "C" fn rclc_action_publish_feedback_raw(
     }
 }
 
+// GitHub #6840 -- the bytes are a whole serialized `GetResult_Response`, the
+// form a ROS 2 peer decodes: ONE stream, the status then the result. A result
+// serialized on its own and appended after the status is misaligned for any
+// result whose first member is narrower than 4 bytes, and cannot be re-aligned
+// without its type, so the caller serializes the response.
+unsafe fn rclc_complete_goal_with(
+    server: *mut rcl_action_server_t,
+    goal: *const rclc_goal_handle_t,
+    response: *const u8,
+    response_len: usize,
+    status: nros_node::GoalStatusCode,
+) -> rcl_ret_t {
+    validate_not_null!(server, goal, response);
+
+    let internal = get_internal(server);
+    if !internal.is_handle_set() {
+        return RCL_RET_NOT_INIT;
+    }
+    let handle = internal.handle;
+
+    let mut executor = crate::executor::get_executor_from_ptr(internal.executor_ptr);
+    let goal_id = nros_node::GoalUuid {
+        uuid: (*goal).uuid.uuid,
+    };
+    let response = core::slice::from_raw_parts(response, response_len);
+
+    // issue 0796 — a result the server cannot retain (larger than the action
+    // server's RESULT_BUF) is now reported instead of silently dropped.
+    match handle.complete_goal_raw(&mut executor, &goal_id, status, response) {
+        Ok(()) => RCL_RET_OK,
+        Err(_) => RCL_RET_ERROR,
+    }
+}
+
 /// Mark a goal as succeeded with a result.
 ///
-/// Delegates to `ActionServerRawHandle::complete_goal_raw`; the arena
-/// owns the active-goals vector and retires the goal there.
+/// `response` is the action's `<Action>_GetResult_Response`, serialized with
+/// `<Action>_GetResult_Response__serialize`; its `status` is ignored and set
+/// by this call. The server keeps it and answers the client's result request
+/// with it.
+///
+/// # Returns
+/// * `RCL_RET_OK` on success
+/// * `RCL_RET_INVALID_ARGUMENT` — a NULL argument
+/// * `RCL_RET_NOT_INIT` — the server is not registered
+/// * `RCL_RET_ERROR` — the runtime refused the response (larger than the
+///   server's result buffer, or not a serialized response)
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rclc_action_succeed(
     server: *mut rcl_action_server_t,
     goal: *const rclc_goal_handle_t,
-    result: *const u8,
-    result_len: usize,
+    response: *const u8,
+    response_len: usize,
 ) -> rcl_ret_t {
-    validate_not_null!(server, goal);
-
-    let internal = get_internal(server);
-    if !internal.is_handle_set() {
-        return RCL_RET_NOT_INIT;
-    }
-    let handle = internal.handle;
-
-    let mut executor = crate::executor::get_executor_from_ptr(internal.executor_ptr);
-    let goal_id = nros_node::GoalUuid {
-        uuid: (*goal).uuid.uuid,
-    };
-    let result_data = if !result.is_null() {
-        core::slice::from_raw_parts(result, result_len)
-    } else {
-        &[]
-    };
-
-    // C serialize produces [CDR_HEADER][fields], but complete_goal_raw
-    // expects raw fields only (it stores them in the slab and adds its own
-    // CDR header when replying to get_result requests).
-    let result_fields = strip_cdr_header(result_data);
-
-    // issue 0796 — a result the server cannot retain (larger than the action
-    // server's RESULT_BUF) is now reported instead of silently dropped.
-    match handle.complete_goal_raw(
-        &mut executor,
-        &goal_id,
+    rclc_complete_goal_with(
+        server,
+        goal,
+        response,
+        response_len,
         nros_node::GoalStatusCode::Succeeded,
-        result_fields,
-    ) {
-        Ok(()) => RCL_RET_OK,
-        Err(_) => RCL_RET_ERROR,
-    }
+    )
 }
 
-/// Mark a goal as aborted with an optional result.
-///
-/// Delegates to `ActionServerRawHandle::complete_goal_raw`.
+/// Mark a goal as aborted with a result: as [`rclc_action_succeed`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rclc_action_abort(
     server: *mut rcl_action_server_t,
     goal: *const rclc_goal_handle_t,
-    result: *const u8,
-    result_len: usize,
+    response: *const u8,
+    response_len: usize,
 ) -> rcl_ret_t {
-    validate_not_null!(server, goal);
-
-    let internal = get_internal(server);
-    if !internal.is_handle_set() {
-        return RCL_RET_NOT_INIT;
-    }
-    let handle = internal.handle;
-
-    let mut executor = crate::executor::get_executor_from_ptr(internal.executor_ptr);
-    let goal_id = nros_node::GoalUuid {
-        uuid: (*goal).uuid.uuid,
-    };
-    let result_data = if !result.is_null() {
-        core::slice::from_raw_parts(result, result_len)
-    } else {
-        &[]
-    };
-
-    // C serialize produces [CDR_HEADER][fields] — strip the header.
-    let result_fields = strip_cdr_header(result_data);
-
-    // issue 0796 — a result the server cannot retain (larger than the action
-    // server's RESULT_BUF) is now reported instead of silently dropped.
-    match handle.complete_goal_raw(
-        &mut executor,
-        &goal_id,
+    rclc_complete_goal_with(
+        server,
+        goal,
+        response,
+        response_len,
         nros_node::GoalStatusCode::Aborted,
-        result_fields,
-    ) {
-        Ok(()) => RCL_RET_OK,
-        Err(_) => RCL_RET_ERROR,
-    }
+    )
 }
 
-/// Mark a goal as canceled with an optional result.
-///
-/// Delegates to `ActionServerRawHandle::complete_goal_raw`.
+/// Mark a goal as canceled with a result: as [`rclc_action_succeed`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rclc_action_canceled(
     server: *mut rcl_action_server_t,
     goal: *const rclc_goal_handle_t,
-    result: *const u8,
-    result_len: usize,
+    response: *const u8,
+    response_len: usize,
 ) -> rcl_ret_t {
-    validate_not_null!(server, goal);
-
-    let internal = get_internal(server);
-    if !internal.is_handle_set() {
-        return RCL_RET_NOT_INIT;
-    }
-    let handle = internal.handle;
-
-    let mut executor = crate::executor::get_executor_from_ptr(internal.executor_ptr);
-    let goal_id = nros_node::GoalUuid {
-        uuid: (*goal).uuid.uuid,
-    };
-    let result_data = if !result.is_null() {
-        core::slice::from_raw_parts(result, result_len)
-    } else {
-        &[]
-    };
-
-    // C serialize produces [CDR_HEADER][fields] — strip the header.
-    let result_fields = strip_cdr_header(result_data);
-
-    // issue 0796 — a result the server cannot retain (larger than the action
-    // server's RESULT_BUF) is now reported instead of silently dropped.
-    match handle.complete_goal_raw(
-        &mut executor,
-        &goal_id,
+    rclc_complete_goal_with(
+        server,
+        goal,
+        response,
+        response_len,
         nros_node::GoalStatusCode::Canceled,
-        result_fields,
-    ) {
-        Ok(()) => RCL_RET_OK,
-        Err(_) => RCL_RET_ERROR,
-    }
+    )
 }
 
 /// Execute a goal (transition to `Executing`).
@@ -1555,11 +1538,12 @@ pub unsafe extern "C" fn rclc_action_send_result(
     // `status` is the envelope's first member.
     unsafe { *(ros_response as *mut i8) = status };
     let mut buf = [0u8; crate::config::MESSAGE_BUFFER_SIZE];
+    // GitHub #6840 -- the whole response, one stream, as a ROS 2 peer decodes it.
     let Some(len) = (unsafe {
         rclc_serialize_part(
-            type_info.result_serialize,
+            type_info.get_result_response_serialize,
             ros_response,
-            type_info.get_result_response_result_offset,
+            0,
             &mut buf,
         )
     }) else {
@@ -2189,17 +2173,19 @@ pub unsafe extern "C" fn rclc_polling_action_server_publish_feedback_raw(
 /// L1 polling: mark a goal terminal.
 ///
 /// `status` must be one of SUCCEEDED / ABORTED / CANCELED.
-/// `result_cdr` is the CDR-encoded `<Action>_Result_` payload (the
-/// core handles the status wrapper before storing in the slab).
+/// `response_cdr` is the action's `<Action>_GetResult_Response`, serialized
+/// with `<Action>_GetResult_Response__serialize`: the status and the result in
+/// ONE CDR stream, as a ROS 2 peer decodes it. Its `status` is ignored and set
+/// to `status`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rclc_polling_action_server_complete_goal_raw(
     server: *mut rclc_polling_action_server_t,
     goal_id: *const [u8; 16],
     status: rclc_goal_status_t,
-    result_cdr: *const u8,
-    result_len: usize,
+    response_cdr: *const u8,
+    response_len: usize,
 ) -> rcl_ret_t {
-    if server.is_null() || goal_id.is_null() || (result_cdr.is_null() && result_len != 0) {
+    if server.is_null() || goal_id.is_null() || response_cdr.is_null() {
         return RCL_RET_INVALID_ARGUMENT;
     }
     #[cfg(feature = "rmw-cffi")]
@@ -2210,7 +2196,7 @@ pub unsafe extern "C" fn rclc_polling_action_server_complete_goal_raw(
         };
         let id = nros::GoalUuid { uuid: *goal_id };
         let rust_status = c_status_to_rust(status);
-        let slice = core::slice::from_raw_parts(result_cdr, result_len);
+        let slice = core::slice::from_raw_parts(response_cdr, response_len);
         // issue 0796 — see `rclc_action_succeed`.
         match core.complete_goal_raw(&id, rust_status, slice) {
             Ok(()) => RCL_RET_OK,
@@ -2219,7 +2205,7 @@ pub unsafe extern "C" fn rclc_polling_action_server_complete_goal_raw(
     }
     #[cfg(not(feature = "rmw-cffi"))]
     {
-        let _ = (goal_id, status, result_cdr, result_len);
+        let _ = (goal_id, status, response_cdr, response_len);
         RCL_RET_NOT_INIT
     }
 }
@@ -2353,19 +2339,21 @@ pub unsafe extern "C" fn rclc_polling_action_server_send_cancel_reply_raw(
 
 /// L1 polling: serve a pending get_result query.
 ///
-/// `default_result_cdr` is the default serialized result (without
-/// status byte / CDR header) returned to the client when no
-/// `complete_goal_raw` has been called for the queried goal yet.
+/// `default_response_cdr` is the reply for a goal the server does not know:
+/// the action's `<Action>_GetResult_Response` holding a default result,
+/// serialized (`<Action>_GetResult_Response__serialize_default` writes one).
+/// Its `status` is set to UNKNOWN. A goal still running is answered when it
+/// completes; a completed one with its result.
 ///
 /// Returns `0` when no query is pending; `1` when one was served;
 /// negative `rcl_ret_t` on error.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rclc_polling_action_server_try_handle_get_result_raw(
     server: *mut rclc_polling_action_server_t,
-    default_result_cdr: *const u8,
-    default_result_len: usize,
+    default_response_cdr: *const u8,
+    default_response_len: usize,
 ) -> i32 {
-    if server.is_null() || (default_result_cdr.is_null() && default_result_len != 0) {
+    if server.is_null() || default_response_cdr.is_null() {
         return RCL_RET_INVALID_ARGUMENT;
     }
     #[cfg(feature = "rmw-cffi")]
@@ -2374,7 +2362,7 @@ pub unsafe extern "C" fn rclc_polling_action_server_try_handle_get_result_raw(
             Some(c) => c,
             None => return RCL_RET_INVALID_ARGUMENT,
         };
-        let slice = core::slice::from_raw_parts(default_result_cdr, default_result_len);
+        let slice = core::slice::from_raw_parts(default_response_cdr, default_response_len);
         match core.try_handle_get_result_raw(slice) {
             Ok(Some(_)) => 1,
             Ok(None) => 0,
@@ -2383,7 +2371,7 @@ pub unsafe extern "C" fn rclc_polling_action_server_try_handle_get_result_raw(
     }
     #[cfg(not(feature = "rmw-cffi"))]
     {
-        let _ = (default_result_cdr, default_result_len);
+        let _ = (default_response_cdr, default_response_len);
         RCL_RET_NOT_INIT
     }
 }
@@ -2516,6 +2504,9 @@ mod verification {
             get_result_response_result_offset: 0,
             feedback_message_size: 0,
             feedback_message_feedback_offset: 0,
+            get_result_response_serialize: None,
+            get_result_response_deserialize: None,
+            get_result_response_serialize_default: None,
         }
     }
 

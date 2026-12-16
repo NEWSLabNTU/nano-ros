@@ -208,14 +208,17 @@ int main(void) {
         CHECK_RET(rclc_polling_action_client_send_get_result_request_raw(&act, &gb), RCL_RET_OK,
                   "result B requested");
         const int64_t seq_rb = nros_stub_rmw_last_request_seq();
+        /* Whole GetResult replies for a result whose first member is a
+         * uint32: the status at byte 4, the result at byte 8 (#6840 -- a
+         * reply is read whole; this is where THIS result type starts). */
         const uint8_t res_a[12] = {0x00, 0x01, 0x00, 0x00, 4, 0, 0, 0, 0xAA, 0, 0, 0};
         const uint8_t res_b[12] = {0x00, 0x01, 0x00, 0x00, 6, 0, 0, 0, 0xBB, 0, 0, 0};
         CHECK(nros_stub_rmw_stage_reply_for(seq_rb, res_b, sizeof(res_b)), "stage B's result");
         CHECK(nros_stub_rmw_stage_reply_for(seq_ra, res_a, sizeof(res_a)), "stage A's result");
         n = rclc_polling_action_client_try_recv_result_raw_for(&act, buf, sizeof(buf), &about);
-        CHECK(n == 12 && buf[RCLC_ACTION_RESULT_PAYLOAD_OFFSET] == 0xBB && memcmp(about, gb, 16) == 0, "first result: B's");
+        CHECK(n == 12 && buf[8] == 0xBB && memcmp(about, gb, 16) == 0, "first result: B's");
         n = rclc_polling_action_client_try_recv_result_raw_for(&act, buf, sizeof(buf), &about);
-        CHECK(n == 12 && buf[RCLC_ACTION_RESULT_PAYLOAD_OFFSET] == 0xAA && memcmp(about, ga, 16) == 0, "second result: A's");
+        CHECK(n == 12 && buf[8] == 0xAA && memcmp(about, ga, 16) == 0, "second result: A's");
         n = rclc_polling_action_client_try_recv_result_raw_for(&act, buf, sizeof(buf), &about);
         CHECK(n == 0, "nothing more");
         CHECK(rclc_polling_action_client_try_recv_result_raw_for(&act, buf, sizeof(buf), NULL) ==

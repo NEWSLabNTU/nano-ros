@@ -910,6 +910,11 @@ pub struct MessageCppExportsTemplate<'a> {
     pub deserialize_view_fn: String,
     /// Exported FFI symbol (`{Msg}_ffi_deserialize_view`).
     pub ffi_deserialize_view_fn: String,
+    /// GitHub #6840 -- an action result's `GetResult_Response` serializer
+    /// export (empty for every other payload).
+    pub response_serialize_fn: String,
+    /// Its deserializer export (empty for every other payload).
+    pub response_deserialize_fn: String,
 }
 
 #[derive(serde::Serialize)]
@@ -959,6 +964,9 @@ pub struct ActionCppHeaderTemplate<'a> {
     pub result_ffi_publish_fn: String,
     pub result_ffi_serialize_fn: String,
     pub result_ffi_deserialize_fn: String,
+    /// GitHub #6840 -- the `GetResult_Response` codec exports.
+    pub result_ffi_serialize_response_fn: String,
+    pub result_ffi_deserialize_response_fn: String,
     pub feedback_ffi_publish_fn: String,
     pub feedback_ffi_serialize_fn: String,
     pub feedback_ffi_deserialize_fn: String,

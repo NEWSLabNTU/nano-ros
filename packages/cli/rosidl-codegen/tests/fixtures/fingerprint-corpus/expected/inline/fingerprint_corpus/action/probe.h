@@ -284,6 +284,21 @@ typedef struct fingerprint_corpus__action__Probe_GetResult_Response {
 } fingerprint_corpus__action__Probe_GetResult_Response;
 #endif
 
+/// Serialize a fingerprint_corpus__action__Probe_GetResult_Response to CDR: ONE stream,
+/// the status then the result, as every ROS 2 peer encodes it. This is what
+/// the raw result calls (`rclc_action_succeed`, `complete_goal_raw`, ...) take
+/// and what a result callback receives. Returns 0 on success, -1 on error.
+int32_t fingerprint_corpus__action__Probe_GetResult_Response__serialize(const fingerprint_corpus__action__Probe_GetResult_Response* msg, uint8_t* buffer, size_t buffer_size, size_t* serialized_size);
+
+/// Deserialize a fingerprint_corpus__action__Probe_GetResult_Response, through the
+/// `data` / `capacity` the caller wired on `msg->result` (normally by
+/// fingerprint_corpus__action__Probe_Result__init_in). Returns 0 on success, -1 on error.
+int32_t fingerprint_corpus__action__Probe_GetResult_Response__deserialize(fingerprint_corpus__action__Probe_GetResult_Response* msg, const uint8_t* buffer, size_t buffer_size);
+
+/// Serialize the response a server sends for a goal it does not know: a
+/// zero-initialized result. Returns 0 on success, -1 on error.
+int32_t fingerprint_corpus__action__Probe_GetResult_Response__serialize_default(uint8_t* buffer, size_t buffer_size, size_t* serialized_size);
+
 /// rosidl's `Probe_FeedbackMessage`: one feedback sample and the
 /// goal it is for. rclc's `rclc_action_publish_feedback` takes one and writes
 /// `goal_id` itself.

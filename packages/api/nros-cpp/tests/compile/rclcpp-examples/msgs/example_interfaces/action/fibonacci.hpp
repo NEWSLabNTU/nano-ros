@@ -23,6 +23,13 @@
     }                                                                                              \
     static int ffi_deserialize(const uint8_t*, size_t, void*) {                                    \
         return 0;                                                                                  \
+    }                                                                                              \
+    static int ffi_serialize_response(const void*, int8_t, uint8_t*, size_t, size_t* out_len) {    \
+        if (out_len) *out_len = 0;                                                                 \
+        return 0;                                                                                  \
+    }                                                                                              \
+    static int ffi_deserialize_response(const uint8_t*, size_t, int8_t*, void*) {                  \
+        return 0;                                                                                  \
     }
 
 namespace example_interfaces {

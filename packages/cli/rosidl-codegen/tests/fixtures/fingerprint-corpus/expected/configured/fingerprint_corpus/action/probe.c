@@ -316,6 +316,52 @@ static int32_t fingerprint_corpus__action__Probe_Feedback__nros_deserialize_eras
     return fingerprint_corpus__action__Probe_Feedback__deserialize((fingerprint_corpus__action__Probe_Feedback*)msg, buffer, len);
 }
 
+// GitHub #6840 -- the GetResult reply is ONE CDR stream, `{int8 status;
+// Result result}`: the result's first member aligns by its own type right
+// after the status, so it is serialized inside the stream, never on its own.
+int32_t fingerprint_corpus__action__Probe_GetResult_Response__serialize(const fingerprint_corpus__action__Probe_GetResult_Response* msg, uint8_t* buffer, size_t buffer_size, size_t* serialized_size) {
+    if (msg == NULL || buffer == NULL) return -1;
+    uint8_t* ptr = buffer;
+    const uint8_t* end = buffer + buffer_size;
+    if (rclc_cdr_write_encaps_header(&ptr, end) < 0) return -1;
+    const uint8_t* origin = ptr;
+    int64_t __dh = rclc_cdr_begin_dheader(&ptr, end, origin);
+    if (__dh < -1) return -1;
+    if (rclc_cdr_write_i8(&ptr, end, origin, msg->status) < 0) return -1;
+    if (fingerprint_corpus__action__Probe_Result__serialize_inline(&msg->result, &ptr, end, origin) < 0) return -1;
+    if (rclc_cdr_end_dheader(__dh, &ptr, end, origin) < 0) return -1;
+    if (serialized_size != NULL) {
+        *serialized_size = (size_t)(ptr - buffer);
+    }
+    return 0;
+}
+
+int32_t fingerprint_corpus__action__Probe_GetResult_Response__deserialize(fingerprint_corpus__action__Probe_GetResult_Response* msg, const uint8_t* buffer, size_t buffer_size) {
+    if (msg == NULL || buffer == NULL || buffer_size < 4) return -1;
+    const uint8_t* ptr = buffer + 4;
+    const uint8_t* end = buffer + buffer_size;
+    const uint8_t* origin = ptr;
+    int64_t __dh = rclc_cdr_begin_dheader_read(&ptr, end, origin);
+    if (__dh < -1) return -1;
+    if (rclc_cdr_read_i8(&ptr, end, origin, &msg->status) < 0) return -1;
+    if (fingerprint_corpus__action__Probe_Result__deserialize_inline(&msg->result, &ptr, end, origin) < 0) return -1;
+    if (rclc_cdr_end_dheader_read(__dh, &ptr, end, origin) < 0) return -1;
+    return 0;
+}
+
+int32_t fingerprint_corpus__action__Probe_GetResult_Response__serialize_default(uint8_t* buffer, size_t buffer_size, size_t* serialized_size) {
+    fingerprint_corpus__action__Probe_GetResult_Response msg;
+    memset(&msg, 0, sizeof msg);
+    return fingerprint_corpus__action__Probe_GetResult_Response__serialize(&msg, buffer, buffer_size, serialized_size);
+}
+
+static int32_t fingerprint_corpus__action__Probe_GetResult_Response__nros_serialize_erased(const void* msg, uint8_t* buffer, size_t capacity, size_t* out_len) {
+    return fingerprint_corpus__action__Probe_GetResult_Response__serialize((const fingerprint_corpus__action__Probe_GetResult_Response*)msg, buffer, capacity, out_len);
+}
+static int32_t fingerprint_corpus__action__Probe_GetResult_Response__nros_deserialize_erased(const uint8_t* buffer, size_t len, void* msg) {
+    return fingerprint_corpus__action__Probe_GetResult_Response__deserialize((fingerprint_corpus__action__Probe_GetResult_Response*)msg, buffer, len);
+}
+
 // The descriptor ROSIDL_GET_ACTION_TYPE_SUPPORT(fingerprint_corpus, action, Probe)
 // yields (phase-492 W8).
 const struct rclc_action_type_t fingerprint_corpus__action__Probe__nros_type = {
@@ -344,4 +390,9 @@ const struct rclc_action_type_t fingerprint_corpus__action__Probe__nros_type = {
     .get_result_response_result_offset = offsetof(fingerprint_corpus__action__Probe_GetResult_Response, result),
     .feedback_message_size = sizeof(fingerprint_corpus__action__Probe_FeedbackMessage),
     .feedback_message_feedback_offset = offsetof(fingerprint_corpus__action__Probe_FeedbackMessage, feedback),
+    // GitHub #6840 -- the GetResult reply's own codec, and its unknown-goal
+    // default.
+    .get_result_response_serialize = fingerprint_corpus__action__Probe_GetResult_Response__nros_serialize_erased,
+    .get_result_response_deserialize = fingerprint_corpus__action__Probe_GetResult_Response__nros_deserialize_erased,
+    .get_result_response_serialize_default = fingerprint_corpus__action__Probe_GetResult_Response__serialize_default,
 };

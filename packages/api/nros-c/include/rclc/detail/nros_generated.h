@@ -168,15 +168,6 @@ struct rclc_goal_uuid_t;
 #define RCLC_TRACE_APP_MARKER_LAST 15
 
 /**
- * Byte of a get_result reply where the result fields start
- * (`[encap 4][status i8][pad → 8][fields]`), for a C caller decoding what
- * `rclc_polling_action_client_try_recv_result_raw` returns. C ABI mirror of
- * `nros_node::action_frame::RESULT_PAYLOAD_OFFSET` (a literal, because
- * cbindgen emits only literals — the assert below binds the two).
- */
-#define RCLC_ACTION_RESULT_PAYLOAD_OFFSET 8
-
-/**
  * Byte of a feedback message where the feedback fields start
  * (`[encap 4][GoalUuid.uuid 16][fields]`), for a caller of
  * `rclc_polling_action_client_try_recv_feedback_raw`; mirror of
@@ -1218,11 +1209,15 @@ typedef void (*rclc_feedback_callback_t)(const struct rclc_goal_uuid_t *goal_uui
 
 /**
  * Result callback type (for client).
+ *
+ * `response` is the whole reply, the action's `<Action>_GetResult_Response`
+ * serialized: decode it with `<Action>_GetResult_Response__deserialize`.
+ * `status` is its status, already read.
  */
 typedef void (*rclc_result_callback_t)(const struct rclc_goal_uuid_t *goal_uuid,
                                        enum rclc_goal_status_t status,
-                                       const uint8_t *result,
-                                       size_t result_len,
+                                       const uint8_t *response,
+                                       size_t response_len,
                                        void *context);
 
 /**
@@ -1726,6 +1721,12 @@ typedef int32_t (*rclc_message_serialize_fn_t)(const void *msg,
 typedef int32_t (*rclc_message_deserialize_fn_t)(const uint8_t *buffer, size_t len, void *msg);
 
 /**
+ * Serializes a type's default value: `buffer`, its `capacity`, and the length
+ * written through `out_len`. Returns 0 on success, -1 on error.
+ */
+typedef int32_t (*rclc_default_serialize_fn_t)(uint8_t *buffer, size_t capacity, size_t *out_len);
+
+/**
  * Action type information.
  */
 typedef struct rclc_action_type_t {
@@ -1810,6 +1811,22 @@ typedef struct rclc_action_type_t {
    * `offsetof(<Action>_FeedbackMessage, feedback)`.
    */
   size_t feedback_message_feedback_offset;
+  /**
+   * The `<Action>_GetResult_Response` serialiser: the status and the
+   * result in ONE CDR stream, as every ROS 2 peer encodes the reply. NULL
+   * from an older generator; a server or client that needs it refuses the
+   * descriptor.
+   */
+  rclc_message_serialize_fn_t get_result_response_serialize;
+  /**
+   * The `<Action>_GetResult_Response` deserialiser.
+   */
+  rclc_message_deserialize_fn_t get_result_response_deserialize;
+  /**
+   * Serializes the response for a goal the server does not know: a
+   * zero-initialized result.
+   */
+  rclc_default_serialize_fn_t get_result_response_serialize_default;
 } rclc_action_type_t;
 
 /**
@@ -4736,6 +4753,9 @@ rcl_ret_t rclc_action_cancel_goal(struct rcl_action_client_t *client,
  *
  * Calls `rclc_action_get_result_async` then spins the executor until the
  * result arrives or timeout. Never calls ~~`zpico_get`~~ directly.
+ *
+ * `result` receives the whole reply, the action's `<Action>_GetResult_Response`
+ * serialized: decode it with `<Action>_GetResult_Response__deserialize`.
  */
 NROS_PUBLIC
 rcl_ret_t rclc_action_get_result(struct rcl_action_client_t *client,
@@ -5145,36 +5165,41 @@ rcl_ret_t rclc_action_publish_feedback_raw(struct rcl_action_server_t *server,
 /**
  * Mark a goal as succeeded with a result.
  *
- * Delegates to `ActionServerRawHandle::complete_goal_raw`; the arena
- * owns the active-goals vector and retires the goal there.
+ * `response` is the action's `<Action>_GetResult_Response`, serialized with
+ * `<Action>_GetResult_Response__serialize`; its `status` is ignored and set
+ * by this call. The server keeps it and answers the client's result request
+ * with it.
+ *
+ * # Returns
+ * * `RCL_RET_OK` on success
+ * * `RCL_RET_INVALID_ARGUMENT` — a NULL argument
+ * * `RCL_RET_NOT_INIT` — the server is not registered
+ * * `RCL_RET_ERROR` — the runtime refused the response (larger than the
+ *   server's result buffer, or not a serialized response)
  */
 NROS_PUBLIC
 rcl_ret_t rclc_action_succeed(struct rcl_action_server_t *server,
                               const struct rclc_goal_handle_t *goal,
-                              const uint8_t *result,
-                              size_t result_len);
+                              const uint8_t *response,
+                              size_t response_len);
 
 /**
- * Mark a goal as aborted with an optional result.
- *
- * Delegates to `ActionServerRawHandle::complete_goal_raw`.
+ * Mark a goal as aborted with a result: as [`rclc_action_succeed`].
  */
 NROS_PUBLIC
 rcl_ret_t rclc_action_abort(struct rcl_action_server_t *server,
                             const struct rclc_goal_handle_t *goal,
-                            const uint8_t *result,
-                            size_t result_len);
+                            const uint8_t *response,
+                            size_t response_len);
 
 /**
- * Mark a goal as canceled with an optional result.
- *
- * Delegates to `ActionServerRawHandle::complete_goal_raw`.
+ * Mark a goal as canceled with a result: as [`rclc_action_succeed`].
  */
 NROS_PUBLIC
 rcl_ret_t rclc_action_canceled(struct rcl_action_server_t *server,
                                const struct rclc_goal_handle_t *goal,
-                               const uint8_t *result,
-                               size_t result_len);
+                               const uint8_t *response,
+                               size_t response_len);
 
 /**
  * Execute a goal (transition to `Executing`).
@@ -5614,15 +5639,17 @@ rcl_ret_t rclc_polling_action_server_publish_feedback_raw(struct rclc_polling_ac
  * L1 polling: mark a goal terminal.
  *
  * `status` must be one of SUCCEEDED / ABORTED / CANCELED.
- * `result_cdr` is the CDR-encoded `<Action>_Result_` payload (the
- * core handles the status wrapper before storing in the slab).
+ * `response_cdr` is the action's `<Action>_GetResult_Response`, serialized
+ * with `<Action>_GetResult_Response__serialize`: the status and the result in
+ * ONE CDR stream, as a ROS 2 peer decodes it. Its `status` is ignored and set
+ * to `status`.
  */
 NROS_PUBLIC
 rcl_ret_t rclc_polling_action_server_complete_goal_raw(struct rclc_polling_action_server_t *server,
                                                        const uint8_t (*goal_id)[16],
                                                        enum rclc_goal_status_t status,
-                                                       const uint8_t *result_cdr,
-                                                       size_t result_len);
+                                                       const uint8_t *response_cdr,
+                                                       size_t response_len);
 
 /**
  * L1 polling: peek a pending cancel-goal
@@ -5662,17 +5689,19 @@ rcl_ret_t rclc_polling_action_server_send_cancel_reply_raw(struct rclc_polling_a
 /**
  * L1 polling: serve a pending get_result query.
  *
- * `default_result_cdr` is the default serialized result (without
- * status byte / CDR header) returned to the client when no
- * `complete_goal_raw` has been called for the queried goal yet.
+ * `default_response_cdr` is the reply for a goal the server does not know:
+ * the action's `<Action>_GetResult_Response` holding a default result,
+ * serialized (`<Action>_GetResult_Response__serialize_default` writes one).
+ * Its `status` is set to UNKNOWN. A goal still running is answered when it
+ * completes; a completed one with its result.
  *
  * Returns `0` when no query is pending; `1` when one was served;
  * negative `rcl_ret_t` on error.
  */
 NROS_PUBLIC
 int32_t rclc_polling_action_server_try_handle_get_result_raw(struct rclc_polling_action_server_t *server,
-                                                             const uint8_t *default_result_cdr,
-                                                             size_t default_result_len);
+                                                             const uint8_t *default_response_cdr,
+                                                             size_t default_response_len);
 
 /**
  * Register a C wake callback on the

@@ -30,7 +30,8 @@ void FibonacciClient::on_result(const uint8_t goal_id[16], int32_t status, const
     (void)goal_id;
     (void)status;
     Action::Result result;
-    if (data && len > 0 && Action::Result::ffi_deserialize(data, len, &result) == 0 &&
+    int8_t reply_status = 0; // the reply is the whole GetResult_Response
+    if (data && len > 0 && Action::Result::ffi_deserialize_response(data, len, &reply_status, &result) == 0 &&
         result.sequence.length() > 0) {
         printf("[@NODE@] result seq=[");
         for (uint32_t i = 0; i < result.sequence.length(); i++) {

@@ -44,12 +44,23 @@ static int s_failures = 0;
         }                                                                                          \
     } while (0)
 
+/* The unknown-goal reply an action server registration requires (#6839): a
+ * GetResult_Response with an empty result -- header, status, pad. */
+static int32_t empty_default_response(uint8_t* buf, size_t cap, size_t* out_len) {
+    static const uint8_t r[8] = {0x00, 0x01, 0x00, 0x00, 0, 0, 0, 0};
+    if (cap < sizeof r) return -1;
+    memcpy(buf, r, sizeof r);
+    *out_len = sizeof r;
+    return 0;
+}
+
 static const rclc_action_type_t ACTION_TYPE = {
     .type_name = "test_msgs::action::dds_::Count_",
     .type_hash = "RIHS01_0000000000000000000000000000000000000000000000000000000000000000",
     .goal_serialized_size_max = 64,
     .result_serialized_size_max = 64,
     .feedback_serialized_size_max = 64,
+    .get_result_response_serialize_default = empty_default_response,
 };
 
 /* The goal id's first bytes are not a CDR header. */
@@ -131,7 +142,8 @@ int main(void) {
         CHECK(rclc_polling_action_client_try_recv_feedback_raw(&poll, buf, sizeof(buf), &goal) == 0,
               "nothing staged: 0 bytes");
         stage_feedback("fb_poll/_action/feedback", -42);
-        int32_t n = rclc_polling_action_client_try_recv_feedback_raw(&poll, buf, sizeof(buf), &goal);
+        int32_t n =
+            rclc_polling_action_client_try_recv_feedback_raw(&poll, buf, sizeof(buf), &goal);
         CHECK(n == 28, "the whole frame: header + goal id + fields");
         CHECK(memcmp(goal, GOAL, 16) == 0, "the goal id is the frame's");
         int64_t v = 0;
