@@ -1,0 +1,5 @@
+{
+  "key": "rust:set_spin_stop_query",
+  "verdict": "extension",
+  "why": "GitHub #6832 -- the hosted termination guard states how a parked spin learns a stop was asked (SIGTERM), so a park that only drains still returns. rclrs spins until rclcpp's context is shut down and has no such hook."
+}
