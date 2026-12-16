@@ -614,6 +614,8 @@ mod tests {
             budget_us: Some(2_000),
             budget_period_us: Some(100_000),
             inherited_from: vec![],
+            queue_depth: None,
+            queue_shared_by: None,
             miss: None,
         };
         let free = [crate::levels::LevelNode {
@@ -688,6 +690,8 @@ mod tests {
             budget_period_us: None,
             inherited_from: vec![],
             miss: None,
+            queue_depth: None,
+            queue_shared_by: None,
         };
         let free = [crate::levels::LevelNode {
             node: "/p".into(),

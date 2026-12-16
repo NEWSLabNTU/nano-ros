@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::fixed_point::timer_model;
 use nros_orchestration_ir::{
-    callback_record::M1,
+    callback_record::{M1, keep_last_depth},
     evidence::Evidence,
     ros_launch_manifest_model::{
         BufferContract, PathContract, SubContract, SyncPolicy as Policy, SystemModel,
@@ -547,9 +547,11 @@ impl<'a> Graph<'a> {
         m
     }
 
-    /// The KEEP_LAST depth the subscription `sub` states, if any.
+    /// The KEEP_LAST depth the subscription `sub` states, if any: the same
+    /// reader the response-time analysis takes its queue bound from
+    /// (GitHub #6764), so the two judge one depth.
     fn queue_depth(&self, sub: &str) -> Option<u32> {
-        self.sub(sub)?.qos.as_ref()?.depth
+        keep_last_depth(self.sub(sub)?.qos.as_ref())
     }
 
     /// The paths that read `topic`, and how, in endpoint then path key
@@ -1201,6 +1203,8 @@ mod tests {
             budget_us: None,
             budget_period_us: None,
             inherited_from: vec![],
+            queue_depth: None,
+            queue_shared_by: None,
         }
     }
 

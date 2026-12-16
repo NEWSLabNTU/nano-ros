@@ -687,8 +687,10 @@ fn records_for(base: &[CallbackRecord], arrivals: &Arrivals) -> Vec<CallbackReco
             .and_then(|s| periods(s));
         match streams {
             Err(why) => out.push(unanalysable(why)),
-            Ok(s) => out.extend(s.into_iter().enumerate().map(|(k, (t, j))| {
-                CallbackRecord {
+            Ok(s) => {
+                // GitHub #6764 -- the streams fill one queue together.
+                let shared = u32::try_from(s.len()).ok().filter(|&n| n > 1);
+                out.extend(s.into_iter().enumerate().map(|(k, (t, j))| CallbackRecord {
                     // Each stream after the first is its own task, so the
                     // analysis charges it as interference on the others; the
                     // verdicts are joined again under the callback's id.
@@ -699,9 +701,10 @@ fn records_for(base: &[CallbackRecord], arrivals: &Arrivals) -> Vec<CallbackReco
                     },
                     period_us: Some(t),
                     jitter_us: Some(j),
+                    queue_shared_by: shared,
                     ..r.clone()
-                }
-            })),
+                }))
+            }
         }
     }
     out

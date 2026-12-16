@@ -244,6 +244,10 @@ pub enum Queue {
     KeepLast { depth: u32 },
     /// A subscription whose depth nobody states (a gap).
     Unstated,
+    /// A KEEP_LAST queue of this depth that `streams` publishers' arrivals
+    /// fill together, held by one task per stream: no one stream's backlog
+    /// bounds it (a gap).
+    Shared { depth: u32, streams: u32 },
 }
 
 /// A miss pattern a contract tolerates on κ's deadline (S7.R8-wh): at most
@@ -1191,11 +1195,23 @@ pub(crate) fn core_from_levels(
                     // From the execution-time declaration of the paths it
                     // runs; unstated there is a gap here.
                     suspension: r.suspension,
-                    // Nor a subscription's depth: a gap on each subscription.
-                    queue: if r.kind == crate::callback_record::CallbackKind::Subscription {
-                        Queue::Unstated
-                    } else {
-                        Queue::NotAQueue
+                    // GitHub #6764 -- a subscription's queue is the KEEP_LAST
+                    // depth its contract states; unstated, it is a gap.
+                    // A copy split per publisher never judges the whole
+                    // queue against its own stream alone.
+                    queue: match (r.kind, r.queue_depth, r.queue_shared_by) {
+                        (
+                            crate::callback_record::CallbackKind::Subscription,
+                            Some(depth),
+                            Some(streams),
+                        ) if streams > 1 => Queue::Shared { depth, streams },
+                        (crate::callback_record::CallbackKind::Subscription, Some(depth), _) => {
+                            Queue::KeepLast { depth }
+                        }
+                        (crate::callback_record::CallbackKind::Subscription, None, _) => {
+                            Queue::Unstated
+                        }
+                        _ => Queue::NotAQueue,
                     },
                     // An unstated level is the weakest: stated by hand.
                     evidence: r.exec_evidence.unwrap_or(Evidence::Declared),
@@ -1619,8 +1635,24 @@ fn queue_holds_its_backlog(me: &Task, v: &mut Verdict) {
         Queue::Unstated => {
             v.gaps.push(gap(
                 "queue-depth",
-                "its queue's depth is not stated, so whether a burst overwrites unread \
-                 samples is not checked",
+                &format!(
+                    "the KEEP_LAST depth of `{}` is not stated (its `qos.depth`), so whether \
+                     a burst overwrites unread samples is not checked",
+                    me.name
+                ),
+            ));
+            return;
+        }
+        // GitHub #6764 -- the summed backlog of the streams is not
+        // checked, so a shared queue is a gap, never a pass.
+        Queue::Shared { depth, streams } => {
+            let endpoint = me.name.split(STREAM).next().unwrap_or(&me.name);
+            v.gaps.push(gap(
+                "queue-depth",
+                &format!(
+                    "the KEEP_LAST depth {depth} of `{endpoint}` is shared by {streams} \
+                     publishers' streams, and their summed backlog is not checked yet"
+                ),
             ));
             return;
         }
@@ -4135,6 +4167,8 @@ mod tests {
                 budget_us: None,
                 budget_period_us: None,
                 inherited_from: vec![],
+                queue_depth: None,
+                queue_shared_by: None,
             }
         }
 
@@ -4319,6 +4353,99 @@ mod tests {
                 Some(gap("release", "`/c/in` has no bounded release: no rate"))
             );
             assert_eq!((task(&c, "/b/srv").level, task(&c, "/c/in").rank), (1, 2));
+        }
+
+        /// GitHub #6764: a subscription on `/s`, below a 6 ms timer hog on
+        /// `/h`, with the KEEP_LAST depth `depth` its contract states.
+        fn subscription_verdict(depth: Option<u32>, period_us: u64) -> Verdict {
+            let member = |node: &str, rank| LevelMember {
+                node: node.into(),
+                groups: Vec::new(),
+                rank,
+                priority: 0,
+                sched_task: None,
+            };
+            let level = |index, members| Level {
+                index,
+                priority: 0,
+                threshold: 0,
+                members,
+                sched_tasks: vec![],
+                best_effort: vec![],
+            };
+            let plan = LevelPlan {
+                core: Some(0),
+                max_levels: 4,
+                cap_source: "platform",
+                method: LevelMethod::PerRank,
+                levels: vec![
+                    level(0, vec![member("/h", 0)]),
+                    level(1, vec![member("/s", 1)]),
+                ],
+                degradations: vec![],
+            };
+            let mut hog = record("/h/tick", "/h", ReleaseKind::Periodic);
+            hog.exec_us = Some(6_000);
+            let mut sub = record("/s/in", "/s", ReleaseKind::Sporadic);
+            sub.kind = CallbackKind::Subscription;
+            sub.rule = Rule::S1R2;
+            sub.source = ReleaseSource::MinInterarrival;
+            sub.period_us = Some(period_us);
+            sub.jitter_us = None;
+            sub.deadline_us = Some(100_000);
+            sub.queue_depth = depth;
+            let core = core_from_levels(
+                &plan,
+                &[hog, sub],
+                &|_| false,
+                Some(false),
+                Overheads::default(),
+            );
+            analyse(&core)
+                .into_iter()
+                .find(|v| v.callback == "/s/in")
+                .unwrap()
+        }
+
+        #[test]
+        fn a_stated_depth_that_holds_its_backlog_leaves_no_queue_depth_gap() {
+            let v = subscription_verdict(Some(1), 100_000);
+            assert!(
+                matches!(v.outcome, Outcome::Meets { .. }),
+                "{:?}",
+                v.outcome
+            );
+            assert!(
+                !v.gaps.iter().any(|g| g.dim == "queue-depth"),
+                "{:?}",
+                v.gaps
+            );
+            assert!(v.findings.is_empty(), "{:?}", v.findings);
+        }
+
+        #[test]
+        fn an_unstated_depth_keeps_the_queue_depth_gap_naming_its_endpoint() {
+            let v = subscription_verdict(None, 100_000);
+            let g = v
+                .gaps
+                .iter()
+                .find(|g| g.dim == "queue-depth")
+                .unwrap_or_else(|| panic!("{:?}", v.gaps));
+            assert!(g.reason.contains("`/s/in`"), "{}", g.reason);
+        }
+
+        #[test]
+        fn a_stated_depth_shallower_than_its_backlog_is_a_queue_depth_finding() {
+            // Every 3 ms behind a 6 ms hog: R = 7 ms spans three arrivals.
+            let v = subscription_verdict(Some(1), 3_000);
+            assert_eq!(v.callback, "/s/in", "{v:?}");
+            let f = v
+                .findings
+                .iter()
+                .find(|f| f.dim == "queue-depth")
+                .unwrap_or_else(|| panic!("{v:?}"));
+            assert!(f.reason.contains("KEEP_LAST depth of 1"), "{}", f.reason);
+            assert!(subscription_verdict(Some(3), 3_000).findings.is_empty());
         }
 
         #[test]
