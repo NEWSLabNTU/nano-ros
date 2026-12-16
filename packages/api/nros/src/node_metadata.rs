@@ -119,6 +119,16 @@ use alloc::{format, string::String as StdString, vec::Vec as StdVec};
 ///   other than the any-trigger. **An absent key means nobody watched**, and a
 ///   consumer must not read it as the defaults.
 ///
+/// Version 11 is additive again:
+///
+/// * `"executor"` gains `"wake": {"complete": B, "sources": [{"name": S,
+///   "on": "boot" | "every", "effect": "turn" | "link" | "session_deadline",
+///   "period_us": N, "per_row": "monitor_window" | "route_deadline",
+///   "call_site": S}]}`, `period_us` and `per_row` absent when none -- the executor's own statement of its sources
+///   of wakes that release no member (`nros_node::executor::wake_sources`),
+///   copied as the runtime the probe linked states it. It is the runtime's,
+///   not the code's, so it is the same for every component of one nano-ros.
+///
 /// Serialised in exactly one place (this module), as the census layer rule
 /// requires: the adapters that feed the recorder contain no JSON.
 ///
@@ -126,7 +136,8 @@ use alloc::{format, string::String as StdString, vec::Vec as StdVec};
 /// strictly: see `the_golden_probe_sidecar_is_what_the_recorder_writes`.
 // Issue 2689. Version 9: GitHub #6246 (written names), #6507 (the remap check).
 // Version 10: GitHub #6713 (the executor's pass settings).
-pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 10;
+// Version 11: GitHub #6832 (the executor's wake sources).
+pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 11;
 
 /// What a probe saw the code set on its executors (schema v10's `executor`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1213,7 +1224,7 @@ impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usi
             write!(
                 out,
                 "\"executor\":{{\"whole_program\":{},\"opened\":{},\"semantics\":\"{}\",\
-                 \"trigger\":\"{}\"}},",
+                 \"trigger\":\"{}\",",
                 w.whole_program,
                 w.opened,
                 if w.logical_execution_time {
@@ -1223,6 +1234,9 @@ impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usi
                 },
                 if w.narrow_trigger { "narrow" } else { "any" },
             )?;
+            out.write_str("\"wake\":")?;
+            write_wake_json(out)?;
+            out.write_str("},")?;
         }
         self.write_trace_json(export, out)?;
         write!(out, "}}")
@@ -2124,6 +2138,64 @@ fn write_creator(out: &mut impl core::fmt::Write, entity: &EntityMetadata) -> co
         write!(out, ",\"creator\":\"runtime\"")?;
     }
     Ok(())
+}
+
+// GitHub #6832.
+/// The executor's wake sources, schema v11's `executor.wake`:
+/// `{"complete": B, "sources": [...]}`.
+#[cfg(feature = "alloc")]
+fn write_wake_json(out: &mut impl core::fmt::Write) -> core::fmt::Result {
+    use nros_node::executor::wake_sources::{WAKE_SOURCES, WAKE_SOURCES_COMPLETE};
+    out.write_char('{')?;
+    write!(out, "\"complete\":{WAKE_SOURCES_COMPLETE},\"sources\":[")?;
+    for (i, s) in WAKE_SOURCES.iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        write_wake_source_json(out, s)?;
+    }
+    out.write_str("]}")
+}
+
+// GitHub #6832.
+/// One wake source of [`write_wake_json`]. `period_us` and `per_row` are
+/// absent when none: the reader's own spelling of "none".
+#[cfg(feature = "alloc")]
+fn write_wake_source_json(
+    out: &mut impl core::fmt::Write,
+    s: &nros_node::executor::wake_sources::WakeSource,
+) -> core::fmt::Result {
+    use nros_node::executor::wake_sources::{WakeKind, WakeOn, WakePerRow};
+    out.write_char('{')?;
+    write_json_field(out, "name", s.name)?;
+    out.write_char(',')?;
+    let on = match s.on {
+        WakeOn::Boot => "boot",
+        WakeOn::Every => "every",
+    };
+    write_json_field(out, "on", on)?;
+    out.write_char(',')?;
+    let effect = match s.kind {
+        WakeKind::Turn => "turn",
+        WakeKind::Link => "link",
+        WakeKind::SessionDeadline => "session_deadline",
+    };
+    write_json_field(out, "effect", effect)?;
+    if let Some(p) = s.period_us {
+        write!(out, ",\"period_us\":{p}")?;
+    }
+    let per_row = match s.per_row {
+        Some(WakePerRow::MonitorWindow) => Some("monitor_window"),
+        Some(WakePerRow::RouteDeadline) => Some("route_deadline"),
+        None => None,
+    };
+    if let Some(per_row) = per_row {
+        out.write_char(',')?;
+        write_json_field(out, "per_row", per_row)?;
+    }
+    out.write_char(',')?;
+    write_json_field(out, "call_site", s.call_site)?;
+    out.write_char('}')
 }
 
 #[cfg(feature = "alloc")]

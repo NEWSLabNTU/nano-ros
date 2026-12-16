@@ -198,7 +198,7 @@ pub fn executor_facts(
             if rows.iter().filter(|o| key(o).as_ref() == Some(&k)).count() > 1 {
                 return None;
             }
-            let seen = r.executor?;
+            let seen = r.executor.as_ref()?;
             Some((
                 k,
                 nros_orchestration_ir::rta::ExecutorPass {
@@ -213,7 +213,9 @@ pub fn executor_facts(
                     // statement yet: the executor's runtime change states it,
                     // and until then every tail that can block is a gap.
                     pass_tail: None,
-                    pass_wake: None,
+                    // GitHub #6832 -- the executor's wake sources, as the
+                    // runtime the probe linked states them.
+                    pass_wake: seen.wake.as_ref().map(|w| w.pass_wake()),
                 },
             ))
         })
@@ -738,8 +740,18 @@ mod tests {
                 opened: false,
                 semantics,
                 trigger,
+                wake: None,
             })
         };
+        // GitHub #6832 -- the executor's wake sources, in the recorder's
+        // shape (schema v11), are carried as they are.
+        let wake: crate::orchestration::source_metadata::SourceWake = serde_json::from_str(
+            r#"{"complete":true,"sources":[{"name":"caller budget","on":"every",
+            "effect":"turn","period_us":10000,"call_site":"spin_once"},
+            {"name":"monitor window","on":"boot","effect":"turn",
+            "per_row":"monitor_window","call_site":"spin_once"}]}"#,
+        )
+        .expect("the recorder's shape parses");
         let rows = [
             row("demo", "talker", seen(Sem::Standard, Trig::Any)),
             row(
@@ -758,6 +770,7 @@ mod tests {
                     opened: true,
                     semantics: Sem::Standard,
                     trigger: Trig::Any,
+                    wake: Some(wake.clone()),
                 }),
             ),
             // Two sidecars for one executable: neither is attributed.
@@ -782,6 +795,7 @@ mod tests {
                     "demo/own".to_string(),
                     ExecutorPass {
                         opens_own_executor: true,
+                        pass_wake: Some(wake.pass_wake()),
                         ..ExecutorPass::default()
                     },
                 ),
