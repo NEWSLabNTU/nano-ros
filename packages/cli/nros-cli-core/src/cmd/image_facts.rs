@@ -126,16 +126,59 @@ pub fn workspace_root_from(start: &std::path::Path) -> Option<PathBuf> {
     // so a relative start ends the walk after one step — and `.` is exactly
     // what a caller passes when it means "here", which cmake does.
     let abs = start.canonicalize().unwrap_or_else(|_| start.to_path_buf());
+    // GitHub #6831 -- one command asks this thousands of times (the RMW index
+    // and the knob catalog ask it per lookup), from a handful of directories.
+    // Every directory a walk passes on its way to a workspace is remembered
+    // with the answer, so a later walk stops at the first one it meets. Only
+    // a found workspace is remembered: `nros new` and `configure --migrate`
+    // make a workspace while they run, so a remembered "none" could go stale.
+    let known = known_workspaces();
+    let mut passed: Vec<&std::path::Path> = Vec::new();
     let mut cur = Some(abs.as_path());
     while let Some(dir) = cur {
+        if let Some(ws) = known.lock().ok().and_then(|m| m.get(dir).cloned()) {
+            remember(known, &passed, &ws);
+            return Some(ws);
+        }
+        WORKSPACE_WALK_STEPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let src = dir.join("src"); // source-root: workspace-recognition
         if nros_pkg_index::is_workspace_src(&src, &|d| d.join("system.toml").is_file()) {
-            return Some(dir.to_path_buf());
+            let ws = dir.to_path_buf();
+            passed.push(dir);
+            remember(known, &passed, &ws);
+            return Some(ws);
         }
+        passed.push(dir);
         cur = dir.parent();
     }
     None
 }
+
+/// Directory to the workspace it is in, for every directory a walk of
+/// [`workspace_root_from`] passed on its way to one.
+fn known_workspaces() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, PathBuf>> {
+    static KNOWN: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<PathBuf, PathBuf>>,
+    > = std::sync::OnceLock::new();
+    KNOWN.get_or_init(Default::default)
+}
+
+fn remember(
+    known: &std::sync::Mutex<std::collections::HashMap<PathBuf, PathBuf>>,
+    passed: &[&std::path::Path],
+    ws: &std::path::Path,
+) {
+    if let Ok(mut m) = known.lock() {
+        for d in passed {
+            m.insert(d.to_path_buf(), ws.to_path_buf());
+        }
+    }
+}
+
+/// How many directories [`workspace_root_from`] has examined in this process
+/// (one `src/` read each), for a test that holds the walk's cost.
+static WORKSPACE_WALK_STEPS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 /// The workspace `dir` is in: the nearest ancestor whose `src/` holds a
 /// bringup; else `dir` itself when it holds a `system.toml` (a single-package
@@ -680,6 +723,49 @@ mod tests {
         std::fs::write(pkg.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
 
         assert_eq!(workspace_root_from(&pkg), None);
+    }
+
+    // GitHub #6831.
+    /// Asked again and again from directories of one workspace, the walk reads
+    /// each directory's `src/` once: the cost does not grow with the number of
+    /// questions. And a "no" is never remembered, so a workspace made after it
+    /// is found.
+    #[test]
+    fn the_walk_to_a_workspace_is_paid_once_per_directory() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().join("ws");
+        let bringup = ws.join("src/demo_bringup");
+        let deep = ws.join("src/pkg_a/src/deep");
+        let other = ws.join("src/pkg_b/include");
+        for d in [&bringup, &deep, &other] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(bringup.join("system.toml"), "[system]\nname = \"demo\"\n").unwrap();
+        let ws = ws.canonicalize().unwrap();
+
+        assert_eq!(workspace_root_from(&deep), Some(ws.clone()));
+        let after_first = WORKSPACE_WALK_STEPS.load(Relaxed);
+        for _ in 0..100 {
+            for d in [&deep, &other, &bringup] {
+                assert_eq!(workspace_root_from(d), Some(ws.clone()));
+            }
+        }
+        // Only the three directories the first walk did not pass are read
+        // (`pkg_b/include`, `pkg_b`, `demo_bringup`); `src/` above them is
+        // remembered, and every later question is answered from memory.
+        let more = WORKSPACE_WALK_STEPS.load(Relaxed) - after_first;
+        assert_eq!(more, 3, "directories read for 300 questions");
+
+        let later = tmp.path().join("later");
+        std::fs::create_dir_all(later.join("src")).unwrap();
+        assert_eq!(workspace_root_from(&later), None);
+        std::fs::create_dir_all(later.join("src/b_bringup")).unwrap();
+        std::fs::write(later.join("src/b_bringup/system.toml"), "").unwrap();
+        assert_eq!(
+            workspace_root_from(&later),
+            Some(later.canonicalize().unwrap())
+        );
     }
 
     /// Outside any workspace the answer is None, so `--if-present` can turn it
