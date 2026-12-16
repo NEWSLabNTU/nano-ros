@@ -38,6 +38,7 @@ verification = "host"    # Kani / Verus harnesses
 "packages/tooling/nros-rt-ir" = { layer = "host", reason = "analysis tool over the orchestration IR, not a build helper" }
 "packages/tooling/nros-rt-passes" = { layer = "host", reason = "analysis tool over the orchestration IR, not a build helper" }
 "packages/tooling/nros-rt-driver" = { layer = "host", reason = "analysis tool over the orchestration IR, not a build helper" }
+"packages/tooling/nros-rt-sim" = { layer = "host", reason = "a host-side checker of the build-time real-time analysis (its manifest says host-only), not a build helper" }
 "packages/tooling/nros-cbindgen-headers" = { layer = "host", reason = "generates the C headers from the RMW build crates" }
 "packages/boards/mps2-an385-pac" = { layer = "hal", reason = "a peripheral access crate: register definitions a platform port reads" }
 "packages/rmw/cffi" = { layer = "core", reason = "the C vtable adapter is part of the core stack (RFC-0001 crate graph)" }
