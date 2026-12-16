@@ -332,6 +332,15 @@ pub const NROS_CODEGEN_VERSION: u32 = CODEGEN_RANGE.1;
 /// still compiles: it includes neither the new header nor anything that does.
 /// A version-21 tree includes a header a 20 runtime does not ship.
 ///
+/// 22, MIN 22: an action's raw result bytes are the whole serialized
+/// `GetResult_Response`, one CDR stream, as every ROS 2 peer encodes the
+/// reply. A generated C action fills three new descriptor slots
+/// (`get_result_response_serialize`, `_deserialize`, `_serialize_default`),
+/// which the runtime requires to register a server; a generated C++ result
+/// exports `ffi_serialize_response` / `ffi_deserialize_response`, which the
+/// runtime's templates call. A version-21 tree has neither, so it cannot run
+/// here, and MIN moves with the version.
+///
 /// The range `[NROS_CODEGEN_VERSION_MIN, NROS_CODEGEN_VERSION]` is expressed to
 /// C and C++ as a SET OF DEFINED SYMBOLS rather than as a comparison — see
 /// `nros-build-helpers`' codegen-version anchor — so there is no range check on

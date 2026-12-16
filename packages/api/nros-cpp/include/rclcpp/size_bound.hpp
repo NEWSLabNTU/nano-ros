@@ -137,7 +137,7 @@ template <class M, bound_shape = shape_of<M>()> struct buffer_bounds;
 /// What an action's `GetResult_Response` adds around its result: the
 /// encapsulation header (4), the status and the pad to the result's widest
 /// alignment (up to 8 under XCDR1), and an XCDR2 DHEADER (4). A buffer for the
-/// whole reply is the result's bound plus this (GitHub #6840).
+/// whole reply is the result's bound plus this.
 constexpr size_t kGetResultResponseOverhead = 16;
 
 template <class M> struct buffer_bounds<M, bound_shape::legacy> {

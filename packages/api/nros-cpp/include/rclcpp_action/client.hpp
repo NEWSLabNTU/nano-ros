@@ -445,7 +445,7 @@ template <typename A> class Client {
     ::rclcpp::Result get_result_sized(const uint8_t goal_id[16], ResultType& result) {
         if (!initialized_) return ::rclcpp::Result(::rclcpp::ErrorCode::NotInitialized);
 
-        // GitHub #6840 -- the reply is a whole `GetResult_Response`.
+        // the reply is a whole `GetResult_Response`.
         uint8_t buf[Cap + ::rclcpp::detail::kGetResultResponseOverhead];
         size_t len = 0;
         nros_cpp_ret_t ret = nros_cpp_action_client_get_result(
@@ -1134,7 +1134,7 @@ template <typename A> class Client {
         Client* self = static_cast<Client*>(ctx);
         ::rclcpp::detail::PendingLink* owner = self->results_.resolve_goal(goal_id);
         if (owner != nullptr) {
-            // GitHub #6840 -- `data` is the whole `GetResult_Response`, while a
+            // `data` is the whole `GetResult_Response`, while a
             // `Future<ResultType>` reads its buffer with
             // `ResultType::ffi_deserialize`. The result is decoded from the one
             // stream and written into the future's own buffer as that reader
@@ -1487,7 +1487,7 @@ template <typename A> class Client {
         wrapped.code = (status == 4 || status == 5 || status == 6) ? static_cast<ResultCode>(status)
                                                                    : ResultCode::UNKNOWN;
         wrapped.result = ::std::make_shared<ResultType>();
-        // GitHub #6840 -- `data` is the whole `GetResult_Response`.
+        // `data` is the whole `GetResult_Response`.
         int8_t reply_status = 0;
         if (ResultType::ffi_deserialize_response(data, len, &reply_status, wrapped.result.get()) !=
             0) {

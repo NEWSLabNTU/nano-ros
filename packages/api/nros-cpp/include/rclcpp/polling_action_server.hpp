@@ -167,7 +167,7 @@ template <typename A> class PollingActionServer {
     Result complete_goal(const uint8_t goal_id[16], ::rclcpp_action::GoalStatus status,
                          const ResultType& result) {
         if (!initialized_) return Result(ErrorCode::NotInitialized);
-        // GitHub #6840 -- the whole `GetResult_Response`, one stream.
+        // the whole `GetResult_Response`, one stream.
         uint8_t buf[::rclcpp::detail::buffer_bounds<ResultType>::tx +
                     ::rclcpp::detail::kGetResultResponseOverhead];
         size_t len = 0;

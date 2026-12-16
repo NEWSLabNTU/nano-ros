@@ -4166,11 +4166,7 @@ where
             // `on_result` un-run and must emit nothing. Distinct callback, its
             // own pair.
             trace_cb_start(desc_idx);
-            (e.on_result)(
-                &goal_id,
-                crate::action_frame::status_code(status),
-                &res,
-            );
+            (e.on_result)(&goal_id, crate::action_frame::status_code(status), &res);
             trace_cb_end(desc_idx);
         }
         did_work = true;

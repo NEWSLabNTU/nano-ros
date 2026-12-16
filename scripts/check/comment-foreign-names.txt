@@ -583,3 +583,11 @@ sun_path
 # TI Processor SDK RTOS (J784S4 board bring-up)
 Board_init
 OS_init
+
+# DDSI-RTPS / XTypes encapsulation (representation) identifiers, as Cyclone DDS
+# spells them (nros-serdes `first_member_offset`, GitHub #6840)
+PLAIN_CDR2
+DELIMIT_CDR2
+PL_CDR
+PL_CDR2
+CDR_ENC_IS_VALID
