@@ -11,7 +11,7 @@ resolved_in: "the change that filed it"
 related: [phase-478, issue-1880, issue-1360]
 ---
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md), I24.**
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md), I24.**
 GitHub [#4067](https://github.com/NEWSLabNTU/nano-ros/issues/4067).
 Reported by the Autoware Safety Island on nano-ros 09219edc75 (freertos-posix
 and s32z images).

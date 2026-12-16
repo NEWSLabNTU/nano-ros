@@ -13,7 +13,7 @@ related: [phase-478, issue-2589, issue-2590]
 
 GitHub: NEWSLabNTU/nano-ros#3860
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)**.
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)**.
 Seen on nano-ros 0.6.0-nros8.
 
 ## What happens

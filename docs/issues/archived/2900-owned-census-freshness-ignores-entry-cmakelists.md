@@ -10,7 +10,7 @@ found: 2026-11-23
 resolved: 2026-11-25
 ---
 
-**Home:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)
+**Home:** [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)
 I51. Consumer: the safety island (autoware-safety-island fork), branch
 `nano-ros-next`.
 

@@ -11,7 +11,7 @@ resolved: 2026-11-22
 resolved_in: "feat(cli, issue 2770): `nros pin --rev` / `--path` write a commit or checkout pin"
 ---
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md) I34.**
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md) I34.**
 Follow-up of issue 2645 (PR #4451), which built the commit and checkout pin
 forms but not the command that writes them.
 

@@ -11,7 +11,7 @@ resolved: 2026-11-25
 resolved_in: "feat(zephyr boards, issue 2879): s32z270-rtu0-zephyr declares its interface, and a board network file states a VLAN tag"
 ---
 
-**Home:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)
+**Home:** [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)
 I39. Consumer: the safety island (autoware-safety-island fork), branch
 `nano-ros-next`, nano-ros pin `8d4e70a382`.
 

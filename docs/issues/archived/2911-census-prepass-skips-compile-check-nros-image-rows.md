@@ -11,7 +11,7 @@ resolved_in: "fix(fixtures): the census pre-pass takes every nros-build compile-
 related: [phase-478, 2862, 1419, 2390, 2436]
 ---
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)**
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)**
 (the owned west entry fixtures of issue 2862 are island-shaped).
 
 ## What happens

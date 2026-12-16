@@ -11,7 +11,7 @@ resolved_in: \"the change that archives this issue\"
 related: [2165, 2000, phase-478]
 ---
 
-**Home:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)
+**Home:** [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)
 (an island finding: it was the first suspect for issue 2165). Owner: nros 139.
 
 ## What the code does

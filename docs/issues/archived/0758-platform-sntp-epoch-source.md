@@ -10,7 +10,7 @@ area: core, boards
 related: [rfc-0052, rfc-0141, phase-478, phase-575, phase-582]
 ---
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)** — re-homed 2026-10-12 from phase-364, which is archived.
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)** — re-homed 2026-10-12 from phase-364, which is archived.
 
 ## Problem
 

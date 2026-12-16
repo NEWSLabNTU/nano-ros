@@ -10,7 +10,7 @@ found: 2026-11-17
 related: [phase-478, issue-2307, issue-2603]
 ---
 
-**Home:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md),
+**Home:** [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md),
 next to issue 2603, the other CLI unit test that fails under load and passes
 alone. The test belongs to issue 2307's fix (phase-544, archived).
 

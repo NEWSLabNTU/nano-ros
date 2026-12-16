@@ -12,7 +12,7 @@ resolved_in: "superseded by RFC-0141 D1's amendment (issue 2839): `platform` no 
 ---
 
 **Home:** [phase-582](../../roadmap/archived/phase-582-wall-clock-source.md), rehomed
-2026-11-23 from [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)
+2026-11-23 from [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)
 I43, where the consumer found it. Consumer: the safety island (autoware-safety-island fork), branch
 `nano-ros-next`, nano-ros pin `8d4e70a382`.
 

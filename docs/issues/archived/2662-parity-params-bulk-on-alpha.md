@@ -11,7 +11,7 @@ resolved_in: "the change that filed it"
 related: [phase-478, issue-2639]
 ---
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md), I22.**
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md), I22.**
 GitHub #4091. A regression from issue 2639's change (ea94566e87), found on
 main 2026-11-17.
 

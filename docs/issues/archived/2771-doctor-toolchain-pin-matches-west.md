@@ -10,7 +10,7 @@ related: [issue-2645, issue-2770, phase-478]
 found: 2026-11-20
 ---
 
-**Home: [phase-478](../roadmap/phase-478-island-developer-experience-findings.md) I35.**
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md) I35.**
 Follow-up of issue 2645 (PR #4451): its design has `nros doctor` report a
 toolchain pin and a west revision that disagree, and that check was not built.
 

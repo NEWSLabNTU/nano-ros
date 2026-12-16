@@ -11,7 +11,7 @@ resolved: 2026-11-23
 resolved_in: "fix(cli, issue 2876): an owned west entry gets the workspace interface search path"
 ---
 
-**Home:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)
+**Home:** [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)
 I36. Consumer: the safety island (autoware-safety-island fork), branch
 `nano-ros-next`, nano-ros pin `8d4e70a382`.
 

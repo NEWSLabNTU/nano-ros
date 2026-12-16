@@ -10,7 +10,7 @@ found: 2026-11-17
 related: [1419, 2670, phase-478]
 ---
 
-**Home:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md),
+**Home:** [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md),
 "Issues homed here (2026-11-17)". Found while fixing issue 2670, which is the
 same gap for parameters.
 

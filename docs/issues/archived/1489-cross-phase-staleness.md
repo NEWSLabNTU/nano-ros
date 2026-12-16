@@ -12,7 +12,7 @@ found: 2026-09-25
 resolved_in: 2026-10-22
 ---
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)** — homed 2026-10-17; the phase doc already tracks it in its body.
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)** — homed 2026-10-17; the phase doc already tracks it in its body.
 
 ## What happens
 

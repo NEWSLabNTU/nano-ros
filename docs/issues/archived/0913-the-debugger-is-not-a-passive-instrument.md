@@ -11,7 +11,7 @@ related: [issue-0852, issue-0879, issue-0839, phase-478, phase-512]
 ---
 
 **Home: [phase-512](../../roadmap/phase-512-on-hardware-measurements.md)** (moved
-2026-11-09 from [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)).
+2026-11-09 from [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)).
 
 ## What was open
 
