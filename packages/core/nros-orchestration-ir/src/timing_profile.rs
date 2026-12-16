@@ -40,6 +40,23 @@
 //!
 //! A core without caches states `crpd_us = 0`.
 //!
+//! A board whose executor drives the RMW sessions itself (caller mode: zenoh
+//! on ThreadX and bare metal, every XRCE image) states one session drain's
+//! cost per backend: `frame_us`, the worst single `drive_io(0)` (the
+//! backend's per-call budget of full reads, the timers due with them and any
+//! output flush), and `idle_us`, one `drive_io(0)` with nothing to read. A drain polls every session the executor holds, so
+//! one release costs the waking session's frame plus every other session's
+//! idle poll; the analysis charges it per release at the link's frame rate. An image whose profile does not
+//! state its backend's cost reports the `<backend>.drive_io_cost` gap:
+//!
+//! ```toml
+//! [timing.profiles.an385-freertos-1khz.drive_io_cost_us]
+//! zenoh = { frame_us = 40, idle_us = 6 }
+//! ```
+//!
+//! A number taken on an emulator is entered in a `stated` profile, naming its
+//! run, for the reason below.
+//!
 //! The board's interrupt sources are rows of the same profile. Each handler
 //! is charged above every level, once per `min_interarrival_us`, at
 //! `handler_us` plus `interrupt_us`; it is charged on every core of the image,
@@ -157,6 +174,19 @@ pub struct TimingProfile {
     /// yet says which core its handler runs on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupts: Option<Vec<InterruptSource>>,
+    // GitHub #6861.
+    /// The cost of a session drain, per RMW backend (`zenoh`, `xrce`), on a
+    /// board whose executor drives the sessions itself (caller mode). A drain
+    /// runs `drive_io(0)` on EVERY session the executor holds: the one whose
+    /// frame woke it takes the worst single such call (`frame_us`: the
+    /// backend's per-call budget of full reads, the session timers due with
+    /// them and any output flush) and each other session is polled with
+    /// nothing to read (`idle_us`). Releases are still counted per frame. A backend's
+    /// `[[rmw.realtime.rx]]` row names it as
+    /// `{ board = "<backend>.drive_io_cost" }`; a backend the table does not
+    /// list is a gap naming that fact. See [`Self::drain_cost`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive_io_cost_us: Option<std::collections::BTreeMap<String, DriveIoCost>>,
 }
 
 /// One interrupt source of the board: the work its handler does and how
@@ -176,6 +206,20 @@ pub struct InterruptSource {
     pub handler_us: u64,
     /// The least time between two of its interrupts, in microseconds.
     pub min_interarrival_us: u64,
+}
+
+// GitHub #6861.
+/// One backend's session-drive costs, in microseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DriveIoCost {
+    /// The worst single `drive_io(0)` on the session whose frame woke the
+    /// drain: the backend's per-call budget of reads at full size (zenoh:
+    /// `ZPICO_SPIN_BUDGET` steps; XRCE: one transport message), the session
+    /// timers due with them and any output flush.
+    pub frame_us: u64,
+    /// `drive_io(0)` on a session with nothing to read.
+    pub idle_us: u64,
 }
 
 /// What ran the measurement.
@@ -234,6 +278,12 @@ pub enum TimingError {
     ZeroInterarrival(String),
     /// Two interrupt sources of one name.
     DuplicateInterrupt(String),
+    /// A `drive_io_cost_us` key that is not a backend name (empty, or
+    /// dotted as the fact it would resolve is).
+    DriveIoCostBackend(String),
+    /// A backend whose idle poll is stated above its frame drive, which
+    /// includes a poll.
+    DriveIoIdleAboveFrame(String),
 }
 
 impl std::fmt::Display for TimingError {
@@ -270,6 +320,17 @@ impl std::fmt::Display for TimingError {
                 f,
                 "interrupt `{name}` is stated twice; give each source one row"
             ),
+            Self::DriveIoCostBackend(key) => write!(
+                f,
+                "`drive_io_cost_us` key `{key}` is not an RMW backend name; key each drain \
+                 cost by its backend (`zenoh = 40`), as the `<backend>.drive_io_cost` fact \
+                 a `[[rmw.realtime.rx]]` row names"
+            ),
+            Self::DriveIoIdleAboveFrame(backend) => write!(
+                f,
+                "`drive_io_cost_us.{backend}` states `idle_us` above `frame_us`; a drive that \
+                 handles a frame includes the poll, so `frame_us` is at least `idle_us`"
+            ),
         }
     }
 }
@@ -303,7 +364,53 @@ impl TimingProfile {
                 errors.push(TimingError::DuplicateInterrupt(i.name.clone()));
             }
         }
+        for (backend, cost) in self.drive_io_cost_us.iter().flatten() {
+            if backend.is_empty() || backend.contains('.') {
+                errors.push(TimingError::DriveIoCostBackend(backend.clone()));
+            }
+            if cost.idle_us > cost.frame_us {
+                errors.push(TimingError::DriveIoIdleAboveFrame(backend.clone()));
+            }
+        }
         errors
+    }
+
+    // GitHub #6861.
+    /// The cost of one drain release over `sessions`, the board fact
+    /// (`<backend>.drive_io_cost`) of each session the executor drives, with
+    /// the profile's evidence as [`Self::overheads`] carries it. Whichever
+    /// session's frame wakes the drain, every other session is polled idle,
+    /// so the bound is the largest `frame_us + Σ idle_us of the others`
+    /// over the choice of waking session; with one session it is that
+    /// session's `frame_us`. `None` when `sessions` is empty, a fact is not
+    /// a drive cost, or the profile does not state one for its backend.
+    #[must_use]
+    pub fn drain_cost(&self, sessions: &[&str]) -> Option<crate::rta::Term> {
+        let table = self.drive_io_cost_us.as_ref()?;
+        let costs = sessions
+            .iter()
+            .map(|fact| table.get(fact.strip_suffix(".drive_io_cost")?).copied())
+            .collect::<Option<Vec<DriveIoCost>>>()?;
+        let idle: u64 = costs.iter().map(|c| c.idle_us).sum();
+        let us = costs.iter().map(|c| idle - c.idle_us + c.frame_us).max()?;
+        Some(crate::rta::Term {
+            us,
+            evidence: self.term_evidence(),
+        })
+    }
+
+    /// The evidence a term of this profile carries: measured only when a
+    /// hardware run measured it, stated otherwise.
+    fn term_evidence(&self) -> crate::rta::TermEvidence {
+        use crate::rta::TermEvidence;
+        match (&self.source, &self.run, &self.conditions) {
+            (TimingSource::Measured, Some(run), Some(c)) if c.runner == RunnerKind::Hardware => {
+                TermEvidence::Measured { run: run.clone() }
+            }
+            // A measured profile with no run, no conditions or an emulator
+            // run does not validate; nothing measured is claimed for it.
+            _ => TermEvidence::Stated,
+        }
     }
 
     /// The kernel's facts as the response-time analysis charges them, each
@@ -312,14 +419,7 @@ impl TimingProfile {
     #[must_use]
     pub fn overheads(&self) -> crate::rta::Overheads {
         use crate::rta::{Term, TermEvidence};
-        let evidence = match (&self.source, &self.run, &self.conditions) {
-            (TimingSource::Measured, Some(run), Some(c)) if c.runner == RunnerKind::Hardware => {
-                TermEvidence::Measured { run: run.clone() }
-            }
-            // A measured profile with no run, no conditions or an emulator
-            // run does not validate; nothing measured is claimed for it.
-            _ => TermEvidence::Stated,
-        };
+        let evidence = self.term_evidence();
         let irq_evidence = match evidence {
             TermEvidence::Measured { .. } => crate::evidence::Evidence::Measured,
             TermEvidence::Stated => crate::evidence::Evidence::Declared,
@@ -567,5 +667,70 @@ mod tests {
                 TimingError::DuplicateInterrupt("can".into())
             ]
         );
+    }
+
+    // GitHub #6861.
+    #[test]
+    fn a_drain_costs_the_waking_frame_plus_every_other_sessions_idle_poll() {
+        use crate::rta::TermEvidence;
+        let stated = profile(&format!(
+            "{BOARD}[drive_io_cost_us]\nzenoh = {{ frame_us = 40, idle_us = 6 }}\n\
+             xrce = {{ frame_us = 30, idle_us = 15 }}\n"
+        ))
+        .unwrap();
+        assert!(stated.validate().is_empty(), "{:?}", stated.validate());
+        let z = "zenoh.drive_io_cost";
+        let x = "xrce.drive_io_cost";
+        let cost = |s: &[&str]| stated.drain_cost(s).map(|t| t.us);
+        // One session: its frame.
+        assert_eq!(cost(&[z]), Some(40));
+        // Two zenoh sessions: one frame, one idle poll.
+        assert_eq!(cost(&[z, z]), Some(46));
+        // Mixed: whichever session wakes it, the worst is the largest
+        // frame-plus-others: zenoh waking (40 + 15) beats xrce (30 + 6).
+        assert_eq!(cost(&[z, x]), Some(55));
+        assert_eq!(
+            stated.drain_cost(&[z]).map(|t| t.evidence),
+            Some(TermEvidence::Stated)
+        );
+        // A backend the profile does not state, a fact that is not a drive
+        // cost, or no session at all: a gap, never a partial sum.
+        let other = profile(&format!(
+            "{BOARD}drive_io_cost_us = {{ zenoh = {{ frame_us = 40, idle_us = 6 }} }}\n"
+        ))
+        .unwrap();
+        assert_eq!(other.drain_cost(&[z, x]), None);
+        assert_eq!(other.drain_cost(&["zenoh.tick"]), None);
+        assert_eq!(other.drain_cost(&[]), None);
+
+        let measured = profile(&format!(
+            "board = \"mps2-an385\"\nsource = \"measured\"\nrun = \"r1\"\n\
+             {ON_HARDWARE}[drive_io_cost_us]\nxrce = {{ frame_us = 31, idle_us = 4 }}\n"
+        ))
+        .unwrap();
+        assert!(measured.validate().is_empty(), "{:?}", measured.validate());
+        assert_eq!(
+            measured.drain_cost(&[x]).map(|t| t.evidence),
+            Some(TermEvidence::Measured { run: "r1".into() })
+        );
+    }
+
+    #[test]
+    fn a_drive_cost_keyed_by_anything_but_a_backend_or_cheaper_with_a_frame_is_refused() {
+        let p = profile(&format!(
+            "{BOARD}[drive_io_cost_us]\n\"zenoh.drive_io_cost\" = {{ frame_us = 4, idle_us = 1 }}\n\
+             \"\" = {{ frame_us = 4, idle_us = 1 }}\nxrce = {{ frame_us = 2, idle_us = 3 }}\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            p.validate(),
+            [
+                TimingError::DriveIoCostBackend(String::new()),
+                TimingError::DriveIoIdleAboveFrame("xrce".into()),
+                TimingError::DriveIoCostBackend("zenoh.drive_io_cost".into()),
+            ]
+        );
+        // One number per backend is the old shape: refused, not guessed.
+        assert!(profile(&format!("{BOARD}drive_io_cost_us = {{ zenoh = 40 }}\n")).is_err());
     }
 }
