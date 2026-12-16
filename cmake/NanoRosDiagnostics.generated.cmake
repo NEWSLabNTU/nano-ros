@@ -82,6 +82,8 @@ set(_NROS_DIAG_CODE_RtChainUnanalysable "NROS-0038")
 set(_NROS_DIAG_REMEDY_RtChainUnanalysable "the reason names the construct and the rule that refuses it; start the chain from a source the steady-state analysis covers")
 set(_NROS_DIAG_CODE_RtChainMisses "NROS-0039")
 set(_NROS_DIAG_REMEDY_RtChainMisses "the reason gives each segment's terms; shorten the largest (a reader's period, a synchroniser's window, a response time), or relax `max_latency`")
+set(_NROS_DIAG_CODE_InterfacePackageUnreadable "NROS-0044")
+set(_NROS_DIAG_REMEDY_InterfacePackageUnreadable "the reason names what to change: for a package that is not found, source the underlay that provides it or add its directory to `[workspace] package_paths` in nros.toml; `nros ws interface-paths` prints the list that was searched")
 
 function(nros_refuse _name)
     if(DEFINED _NROS_DIAG_RETIRED_${_name})
