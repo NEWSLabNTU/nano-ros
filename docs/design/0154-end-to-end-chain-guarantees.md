@@ -331,6 +331,12 @@ system items too, and four rules keep the composition above sound and free of do
   `drive` item, whose interference already holds the whole link. Step 2's cut, with its one inter-arrival
   plus one response time per crossing, stays only where one side has no item: a hop that leaves the image,
   or a change of clock domain (which adds `ε`).
+- **A co-released sampled hop under precedence costs the producer's `R⁺`, not M2's extra period.** When the
+  sampling reader and the producer are released together with the same period on one executor, and the
+  runtime dispatches the producer first with its message merged before the reader runs (RFC-0155's
+  P-precedence, from L4's #6866), the reader always sees the message of its own release. The hop then adds
+  the producer's `R⁺`, not one reader period plus jitter. Without that premise stated and pinned by a test,
+  M2 stands: #6866 measured a timer-only pass reading a 10 ms-old message at 100 Hz.
 - **A polled drive makes the hop a sampled hop.** Where the drive is released by its poll timer, not by the
   frame (D2's "receiver sampling"), the receiving side is bounded by M2, not as an event-triggered hop. On a
   caller-mode board the drive's `R⁺` needs the board's stated drain cost (#6861). Until it is stated, every
@@ -629,8 +635,9 @@ names the premises it rests on, with their kind.
   boundary a versioned interface (D10).
 - **RFC-0153.** Its declared premises and their containment are the vocabulary D1's premises use.
 - **RFC-0079.** Priority allocation stays global per core; D6 adds reservations as the way to isolate.
-- **RFC-0155.** Its item graph is where these chains run. D2's two edge relations and D5's "realised on items"
-  rules come from the chain review of #6855, so the two RFCs have one edge vocabulary.
+- **RFC-0155.** Its item graph is where these chains run. The two edge relations (its D3, mirrored in this
+  RFC's D2) and this RFC's D5 "realised on items" rules come from the chain review of #6855, so the two RFCs
+  have one edge vocabulary.
 
 ## Questions for the ruling
 
