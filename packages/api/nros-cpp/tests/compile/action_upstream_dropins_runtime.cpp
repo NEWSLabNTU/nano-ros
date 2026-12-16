@@ -61,6 +61,26 @@ struct Value {
         std::memcpy(&out->v, data + 4, sizeof(int64_t));
         return 0;
     }
+    // The whole GetResult_Response, ONE stream {int8 status; int64 v} as every
+    // ROS 2 peer encodes it: the int64 aligns to 8 from the stream origin, so
+    // under XCDR1 it is at byte 12 (#6840).
+    static int ffi_serialize_response(const Value* msg, int8_t status, uint8_t* buf, size_t cap,
+                                      size_t* out) {
+        if (cap < 20) return -1;
+        std::memset(buf, 0, 20);
+        buf[1] = 0x01;
+        buf[4] = static_cast<uint8_t>(status);
+        std::memcpy(buf + 12, &msg->v, sizeof(int64_t));
+        *out = 20;
+        return 0;
+    }
+    static int ffi_deserialize_response(const uint8_t* data, size_t len, int8_t* status,
+                                        Value* out) {
+        if (len != 20) return -1;
+        *status = static_cast<int8_t>(data[4]);
+        std::memcpy(&out->v, data + 12, sizeof(int64_t));
+        return 0;
+    }
 };
 
 struct Count {
@@ -193,8 +213,9 @@ int main() {
         pump(node);
         r = nros_stub_rmw_last_response("/_action/get_result", &seq, &len);
         int64_t v = 0;
-        if (r != nullptr && len >= 16) std::memcpy(&v, r + 8, sizeof(v));
-        check(r != nullptr && seq == 101 && len >= 16 && r[4] == 4 && v == 105,
+        // The whole GetResult_Response: the int64 at byte 12 (#6840).
+        if (r != nullptr && len >= 20) std::memcpy(&v, r + 12, sizeof(v));
+        check(r != nullptr && seq == 101 && len >= 20 && r[4] == 4 && v == 105,
               "get_result answers SUCCEEDED with the handle's result");
     }
     // --- 2. a rejected goal never reaches handle_accepted --------------------
@@ -222,8 +243,7 @@ int main() {
         std::memcpy(wire, hdr, 4);
         std::memcpy(wire + 4, g3, 16);
         std::memset(wire + 20, 0, 8);
-        check(nros_stub_rmw_stage_request("/_action/cancel_goal", 104, wire, 28),
-              "stage a cancel");
+        check(nros_stub_rmw_stage_request("/_action/cancel_goal", 104, wire, 28), "stage a cancel");
         pump(node);
         check(fx.cancels == 1, "handle_cancel ran");
         check(fx.kept && fx.kept->is_canceling(), "the kept handle now says is_canceling");
@@ -276,9 +296,10 @@ int main() {
         pump(node);
         check(log.feedbacks == 1 && log.feedback == 77,
               "feedback_callback got the feedback as shared_ptr<const Feedback>");
-        uint8_t res[16] = {0x00, 0x01, 0x00, 0x00, 6};
+        // A whole GetResult_Response: the int64 at byte 12 (#6840).
+        uint8_t res[20] = {0x00, 0x01, 0x00, 0x00, 6};
         const int64_t value = 1234;
-        std::memcpy(res + 8, &value, sizeof(value));
+        std::memcpy(res + 12, &value, sizeof(value));
         check(nros_stub_rmw_stage_reply_for(seq_result, res, sizeof(res)), "stage result");
         pump(node);
         check(log.results == 1 && log.code == rclcpp_action::ResultCode::ABORTED &&

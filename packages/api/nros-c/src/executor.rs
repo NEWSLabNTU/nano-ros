@@ -4373,6 +4373,17 @@ pub unsafe extern "C" fn rclc_executor_attach_action_server(
             core::str::from_utf8_unchecked(&server_ref.type_hash[..server_ref.type_hash_len]);
 
         // The goal callback is required (validated during init too).
+        // GitHub #6839 -- the server answers a goal it does not know with the
+        // descriptor's default response; a descriptor from an older generator
+        // has none, and an empty reply is one no ROS 2 client can decode.
+        if server_ref
+            .type_support
+            .as_ref()
+            .and_then(|t| t.get_result_response_serialize_default)
+            .is_none()
+        {
+            return RCL_RET_INVALID_ARGUMENT;
+        }
         if server_ref.goal_callback.is_none() {
             return RCL_RET_INVALID_ARGUMENT;
         }
@@ -4443,6 +4454,7 @@ pub unsafe extern "C" fn rclc_executor_attach_action_server(
                     goal_callback: goal_callback_trampoline,
                     cancel_callback: cancel_callback_trampoline,
                     accepted_callback: Some(crate::action::accepted_callback_trampoline),
+                    default_response: crate::action::default_response_trampoline,
                     context,
                 },
             );

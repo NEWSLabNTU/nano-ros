@@ -58,6 +58,26 @@ struct Value {
         std::memcpy(&out->v, data + 4, sizeof(int64_t));
         return 0;
     }
+    // The whole GetResult_Response, ONE stream {int8 status; int64 v} as every
+    // ROS 2 peer encodes it: the int64 aligns to 8 from the stream origin, so
+    // under XCDR1 it is at byte 12 (#6840).
+    static int ffi_serialize_response(const Value* msg, int8_t status, uint8_t* buf, size_t cap,
+                                      size_t* out) {
+        if (cap < 20) return -1;
+        std::memset(buf, 0, 20);
+        buf[1] = 0x01;
+        buf[4] = static_cast<uint8_t>(status);
+        std::memcpy(buf + 12, &msg->v, sizeof(int64_t));
+        *out = 20;
+        return 0;
+    }
+    static int ffi_deserialize_response(const uint8_t* data, size_t len, int8_t* status,
+                                        Value* out) {
+        if (len != 20) return -1;
+        *status = static_cast<int8_t>(data[4]);
+        std::memcpy(&out->v, data + 12, sizeof(int64_t));
+        return 0;
+    }
 };
 
 struct Count {

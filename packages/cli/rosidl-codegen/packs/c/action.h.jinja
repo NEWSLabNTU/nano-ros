@@ -68,6 +68,21 @@ typedef struct {{ action_struct_name }}_GetResult_Response {
 } {{ action_struct_name }}_GetResult_Response;
 #endif
 
+/// Serialize a {{ action_struct_name }}_GetResult_Response to CDR: ONE stream,
+/// the status then the result, as every ROS 2 peer encodes it. This is what
+/// the raw result calls (`rclc_action_succeed`, `complete_goal_raw`, ...) take
+/// and what a result callback receives. Returns 0 on success, -1 on error.
+int32_t {{ action_struct_name }}_GetResult_Response__serialize(const {{ action_struct_name }}_GetResult_Response* msg, uint8_t* buffer, size_t buffer_size, size_t* serialized_size);
+
+/// Deserialize a {{ action_struct_name }}_GetResult_Response, through the
+/// `data` / `capacity` the caller wired on `msg->result` (normally by
+/// {{ result_struct_name }}__init_in). Returns 0 on success, -1 on error.
+int32_t {{ action_struct_name }}_GetResult_Response__deserialize({{ action_struct_name }}_GetResult_Response* msg, const uint8_t* buffer, size_t buffer_size);
+
+/// Serialize the response a server sends for a goal it does not know: a
+/// zero-initialized result. Returns 0 on success, -1 on error.
+int32_t {{ action_struct_name }}_GetResult_Response__serialize_default(uint8_t* buffer, size_t buffer_size, size_t* serialized_size);
+
 /// rosidl's `{{ action_name }}_FeedbackMessage`: one feedback sample and the
 /// goal it is for. rclc's `rclc_action_publish_feedback` takes one and writes
 /// `goal_id` itself.

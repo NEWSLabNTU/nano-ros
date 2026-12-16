@@ -195,15 +195,17 @@ int main(int argc, char** argv) {
                                  result_buf, sizeof(result_buf), &result_len);
 
     if (ret == RCL_RET_OK) {
-        example_interfaces__action__Fibonacci_Result result;
+        // The reply is the whole GetResult_Response (status, then the result,
+        // one CDR stream), decoded as one.
+        example_interfaces__action__Fibonacci_GetResult_Response response;
         example_interfaces__action__Fibonacci_Result__Storage result_storage;
-        example_interfaces__action__Fibonacci_Result__init_in(&result, &result_storage);
-        if (example_interfaces__action__Fibonacci_Result__deserialize(&result, result_buf,
+        example_interfaces__action__Fibonacci_Result__init_in(&response.result, &result_storage);
+        if (example_interfaces__action__Fibonacci_GetResult_Response__deserialize(&response, result_buf,
                                                                       result_len) == 0) {
             printf("Result received: [");
-            for (uint32_t i = 0; i < result.sequence.size; i++) {
+            for (uint32_t i = 0; i < response.result.sequence.size; i++) {
                 if (i > 0) printf(", ");
-                printf("%d", result.sequence.data[i]);
+                printf("%d", response.result.sequence.data[i]);
             }
             printf("]\n");
         } else {

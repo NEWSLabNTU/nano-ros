@@ -57,6 +57,26 @@ struct Value {
         std::memcpy(&out->v, data + 4, sizeof(int64_t));
         return 0;
     }
+    // The whole GetResult_Response, ONE stream {int8 status; int64 v} as every
+    // ROS 2 peer encodes it: the int64 aligns to 8 from the stream origin, so
+    // under XCDR1 it is at byte 12 (#6840).
+    static int ffi_serialize_response(const Value* msg, int8_t status, uint8_t* buf, size_t cap,
+                                      size_t* out) {
+        if (cap < 20) return -1;
+        std::memset(buf, 0, 20);
+        buf[1] = 0x01;
+        buf[4] = static_cast<uint8_t>(status);
+        std::memcpy(buf + 12, &msg->v, sizeof(int64_t));
+        *out = 20;
+        return 0;
+    }
+    static int ffi_deserialize_response(const uint8_t* data, size_t len, int8_t* status,
+                                        Value* out) {
+        if (len != 20) return -1;
+        *status = static_cast<int8_t>(data[4]);
+        std::memcpy(&out->v, data + 12, sizeof(int64_t));
+        return 0;
+    }
 };
 
 struct Count {
@@ -91,17 +111,16 @@ void stage_accept(int64_t seq, bool accepted) {
     check(nros_stub_rmw_stage_reply_for(seq, reply, sizeof(reply)), "stage an acceptance");
 }
 
+// A whole GetResult_Response: the int64 at byte 12 (#6840).
 void stage_result(int64_t seq, uint8_t status, int64_t value) {
-    uint8_t reply[16] = {0x00, 0x01, 0x00, 0x00, status, 0xEE, 0xEE, 0xEE};
-    std::memcpy(reply + 8, &value, sizeof(value));
+    uint8_t reply[20] = {0x00, 0x01, 0x00, 0x00, status, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE};
+    std::memcpy(reply + 12, &value, sizeof(value));
     check(nros_stub_rmw_stage_reply_for(seq, reply, sizeof(reply)), "stage a result");
 }
 
 // CancelGoal reply: [encap][code][pad][count u32][GoalInfo{uuid 16, sec, nsec} x count]
-void stage_cancel_reply(int64_t seq, int8_t code, const uint8_t* uuid, int32_t sec,
-                        uint32_t nsec) {
-    uint8_t reply[12 + 24] = {0x00, 0x01, 0x00, 0x00, static_cast<uint8_t>(code), 0xEE, 0xEE,
-                              0xEE};
+void stage_cancel_reply(int64_t seq, int8_t code, const uint8_t* uuid, int32_t sec, uint32_t nsec) {
+    uint8_t reply[12 + 24] = {0x00, 0x01, 0x00, 0x00, static_cast<uint8_t>(code), 0xEE, 0xEE, 0xEE};
     const uint32_t count = uuid != nullptr ? 1 : 0;
     std::memcpy(reply + 8, &count, 4);
     size_t len = 12;
@@ -260,10 +279,12 @@ void client_handle_api(const rclcpp::Node::SharedPtr& node) {
         opts.result_callback = [&result_cbs](const Client::WrappedResult&) { ++result_cbs; };
         Value goal;
         goal.v = 12;
-        (void)client->async_send_goal(goal, opts); // the future is DISCARDED, as the stock client does
+        (void)client->async_send_goal(goal,
+                                      opts); // the future is DISCARDED, as the stock client does
         stage_accept(nros_stub_rmw_last_request_seq(), true);
         pump(node);
-        check(static_cast<bool>(got), "a discarded async_send_goal future still delivers the handle");
+        check(static_cast<bool>(got),
+              "a discarded async_send_goal future still delivers the handle");
         const int64_t seq_result = nros_stub_rmw_last_request_seq();
         auto fut = client->async_get_result(got);
         check(nros_stub_rmw_last_request_seq() == seq_result,
@@ -305,7 +326,8 @@ void client_handle_api(const rclcpp::Node::SharedPtr& node) {
     {
         auto all = client->async_cancel_all_goals();
         const int64_t seq_all = nros_stub_rmw_last_request_seq();
-        auto before = client->async_cancel_goals_before(rclcpp::Time(static_cast<int32_t>(5), static_cast<uint32_t>(7)));
+        auto before = client->async_cancel_goals_before(
+            rclcpp::Time(static_cast<int32_t>(5), static_cast<uint32_t>(7)));
         const int64_t seq_before = nros_stub_rmw_last_request_seq();
         check(all.valid() && before.valid() && seq_all != seq_before,
               "cancel-all and cancel-before each sent a request");
@@ -359,7 +381,8 @@ void slot_leak(const rclcpp::Node::SharedPtr& node) {
         if (fut.valid()) ++sent;
         if (i == 0) abandoned_seq = nros_stub_rmw_last_request_seq();
     }
-    check(sent == 10, "ten abandoned goals each freed their send_goal slot (MAX_CONCURRENT_GOALS = 4)");
+    check(sent == 10,
+          "ten abandoned goals each freed their send_goal slot (MAX_CONCURRENT_GOALS = 4)");
     auto live = client.send_goal_future(goal);
     check(live.valid(), "an eleventh goal is still sent");
     const int64_t live_seq = nros_stub_rmw_last_request_seq();
@@ -382,8 +405,7 @@ void slot_leak(const rclcpp::Node::SharedPtr& node) {
     check(res.valid(), "an eleventh get_result is still sent");
     stage_result(nros_stub_rmw_last_request_seq(), 4, 99);
     Value out;
-    check(res.wait(node->executor_handle(), 1000, out).ok() && out.v == 99,
-          "...and completes");
+    check(res.wait(node->executor_handle(), 1000, out).ok() && out.v == 99, "...and completes");
 
     // An explicitly cancelled future frees its slot too.
     for (int i = 0; i < 6; ++i) {

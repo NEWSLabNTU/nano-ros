@@ -91,14 +91,17 @@ static void on_result(const rclc_goal_uuid_t* goal_id, rclc_goal_status_t status
     (void)status;
     fib_client_t* self = (fib_client_t*)ctx;
 
-    example_interfaces__action__Fibonacci_Result result;
+    // The reply is the whole GetResult_Response (status, then the result, one
+    // CDR stream), decoded as one.
+    example_interfaces__action__Fibonacci_GetResult_Response response;
     example_interfaces__action__Fibonacci_Result__Storage result_storage;
-    example_interfaces__action__Fibonacci_Result__init_in(&result, &result_storage);
+    example_interfaces__action__Fibonacci_Result__init_in(&response.result, &result_storage);
     if (data && len > 0 &&
-        example_interfaces__action__Fibonacci_Result__deserialize(&result, data, len) == 0 &&
-        result.sequence.size > 0) {
+        example_interfaces__action__Fibonacci_GetResult_Response__deserialize(&response, data,
+                                                                              len) == 0 &&
+        response.result.sequence.size > 0) {
         printf("Result received: ");
-        print_sequence(result.sequence.data, result.sequence.size);
+        print_sequence(response.result.sequence.data, response.result.sequence.size);
         printf("\n");
         self->phase = FIB_DONE;
     }

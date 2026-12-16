@@ -97,6 +97,18 @@ template <class A> inline nros_cpp_action_hashes_t action_endpoint_hashes() {
 // keeps it. It was `nros::` until then, and `rclcpp_action::` re-exported two
 // of the five names.
 namespace rclcpp_action {
+namespace detail {
+// GitHub #6839 -- what an action server answers a goal it does not know with:
+// a `GetResult_Response` holding a value-initialized result, as rclcpp answers.
+template <typename A>
+int32_t default_get_result_response(uint8_t* buf, size_t cap, size_t* out_len) {
+    typename A::Result result{};
+    return static_cast<int32_t>(A::Result::ffi_serialize_response(&result, 0, buf, cap, out_len));
+}
+} // namespace detail
+} // namespace rclcpp_action
+
+namespace rclcpp_action {
 
 /// Value type for a goal identifier — the 16 bytes ROS 2 carries as
 /// `unique_identifier_msgs/msg/UUID`.
@@ -511,9 +523,12 @@ template <typename A> class Server {
                                    const ResultType& result) {
         if (!initialized_) return ::rclcpp::Result(::rclcpp::ErrorCode::NotInitialized);
 
-        uint8_t buf[::rclcpp::detail::buffer_bounds<ResultType>::tx];
+        // GitHub #6840 -- the whole `GetResult_Response`, one stream, as every
+        // ROS 2 peer decodes it; the runtime sets its status.
+        uint8_t buf[::rclcpp::detail::buffer_bounds<ResultType>::tx +
+                    ::rclcpp::detail::kGetResultResponseOverhead];
         size_t len = 0;
-        if (ResultType::ffi_serialize(&result, buf, sizeof(buf), &len) != 0) {
+        if (ResultType::ffi_serialize_response(&result, 0, buf, sizeof(buf), &len) != 0) {
             return ::rclcpp::Result(::rclcpp::ErrorCode::Error);
         }
         return ::rclcpp::Result(nros_cpp_action_server_complete_goal(
@@ -1167,7 +1182,8 @@ Result Node::create_action_server(::rclcpp_action::Server<A>& out, const char* a
                         : static_cast<uint8_t>(options.sched_context);
     const nros_cpp_action_hashes_t hashes = ::rclcpp::detail::action_endpoint_hashes<A>();
     ret = nros_cpp_action_server_register(out.storage_, executor_handle_, action_name, A::TYPE_NAME,
-                                          A::Goal::TYPE_HASH, &hashes, sched);
+                                          A::Goal::TYPE_HASH, &hashes, sched,
+                                          &::rclcpp_action::detail::default_get_result_response<A>);
     if (ret == 0) {
         out.executor_ = executor_handle_;
         // Remember the name for `get_action_name()`. Truncating

@@ -445,14 +445,16 @@ template <typename A> class Client {
     ::rclcpp::Result get_result_sized(const uint8_t goal_id[16], ResultType& result) {
         if (!initialized_) return ::rclcpp::Result(::rclcpp::ErrorCode::NotInitialized);
 
-        uint8_t buf[Cap];
+        // GitHub #6840 -- the reply is a whole `GetResult_Response`.
+        uint8_t buf[Cap + ::rclcpp::detail::kGetResultResponseOverhead];
         size_t len = 0;
         nros_cpp_ret_t ret = nros_cpp_action_client_get_result(
             storage_, executor_, reinterpret_cast<const uint8_t(*)[16]>(goal_id), buf, sizeof(buf),
             &len);
         if (ret != 0) return ::rclcpp::Result(ret);
 
-        if (ResultType::ffi_deserialize(buf, len, &result) != 0) {
+        int8_t status = 0;
+        if (ResultType::ffi_deserialize_response(buf, len, &status, &result) != 0) {
             return ::rclcpp::Result(::rclcpp::ErrorCode::Error);
         }
         return ::rclcpp::Result::success();
@@ -1131,7 +1133,22 @@ template <typename A> class Client {
                           size_t len, void* ctx) {
         Client* self = static_cast<Client*>(ctx);
         ::rclcpp::detail::PendingLink* owner = self->results_.resolve_goal(goal_id);
-        if (owner != nullptr) self->results_.deliver(owner, data, len);
+        if (owner != nullptr) {
+            // GitHub #6840 -- `data` is the whole `GetResult_Response`, while a
+            // `Future<ResultType>` reads its buffer with
+            // `ResultType::ffi_deserialize`. The result is decoded from the one
+            // stream and written into the future's own buffer as that reader
+            // expects it; a reply that does not decode leaves it empty, which
+            // `try_take` reports as an error.
+            ResultType result{};
+            int8_t reply_status = 0;
+            size_t n = 0;
+            if (ResultType::ffi_deserialize_response(data, len, &reply_status, &result) != 0 ||
+                ResultType::ffi_serialize(&result, owner->buf, owner->cap, &n) != 0) {
+                n = 0;
+            }
+            self->results_.deliver(owner, owner->buf, n);
+        }
         self->upstream_result(goal_id, status, data, len);
         if (self->user_.result != nullptr)
             self->user_.result(goal_id, status, data, len, self->user_.context);
@@ -1470,7 +1487,10 @@ template <typename A> class Client {
         wrapped.code = (status == 4 || status == 5 || status == 6) ? static_cast<ResultCode>(status)
                                                                    : ResultCode::UNKNOWN;
         wrapped.result = ::std::make_shared<ResultType>();
-        if (ResultType::ffi_deserialize(data, len, wrapped.result.get()) != 0) {
+        // GitHub #6840 -- `data` is the whole `GetResult_Response`.
+        int8_t reply_status = 0;
+        if (ResultType::ffi_deserialize_response(data, len, &reply_status, wrapped.result.get()) !=
+            0) {
             wrapped.result.reset();
         }
 #ifdef NROS_CPP_HAS_STD_PROMISE // hosted-family: action-interop

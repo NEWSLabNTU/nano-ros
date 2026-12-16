@@ -41,7 +41,9 @@ void FibCallbackClient::s_result(const uint8_t goal_id[16], int32_t status, cons
     (void)status;
     auto* self = static_cast<FibCallbackClient*>(ctx);
     Action::Result result;
-    if (data && len > 0 && Action::Result::ffi_deserialize(data, len, &result) == 0 &&
+    int8_t reply_status = 0; // the reply is the whole GetResult_Response
+    if (data && len > 0 &&
+        Action::Result::ffi_deserialize_response(data, len, &reply_status, &result) == 0 &&
         result.sequence.length() > 0) {
         std::printf("Result received: [");
         for (uint32_t i = 0; i < result.sequence.length(); i++) {

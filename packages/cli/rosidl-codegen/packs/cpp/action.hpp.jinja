@@ -34,6 +34,8 @@ int {{ goal_ffi_deserialize_fn }}(const uint8_t* data, size_t len, void* out);
 int {{ result_ffi_publish_fn }}(void* handle, const void* msg);
 int {{ result_ffi_serialize_fn }}(const void* msg, uint8_t* buf, size_t buf_len, size_t* out_len);
 int {{ result_ffi_deserialize_fn }}(const uint8_t* data, size_t len, void* out);
+int {{ result_ffi_serialize_response_fn }}(const void* msg, int8_t status, uint8_t* buf, size_t buf_len, size_t* out_len);
+int {{ result_ffi_deserialize_response_fn }}(const uint8_t* data, size_t len, int8_t* status, void* out);
 int {{ feedback_ffi_publish_fn }}(void* handle, const void* msg);
 int {{ feedback_ffi_serialize_fn }}(const void* msg, uint8_t* buf, size_t buf_len, size_t* out_len);
 int {{ feedback_ffi_deserialize_fn }}(const uint8_t* data, size_t len, void* out);
@@ -114,6 +116,15 @@ struct {{ action_name }} {
         }
         static int ffi_deserialize(const uint8_t* data, size_t len, void* out) {
             return {{ result_ffi_deserialize_fn }}(data, len, out);
+        }
+        /// The whole `GetResult_Response` (status, then this result, ONE CDR
+        /// stream as every ROS 2 peer encodes it): what the raw result calls
+        /// take and what a raw result callback receives.
+        static int ffi_serialize_response(const void* msg, int8_t status, uint8_t* buf, size_t buf_len, size_t* out_len) {
+            return {{ result_ffi_serialize_response_fn }}(msg, status, buf, buf_len, out_len);
+        }
+        static int ffi_deserialize_response(const uint8_t* data, size_t len, int8_t* status, void* out) {
+            return {{ result_ffi_deserialize_response_fn }}(data, len, status, out);
         }
     };
 

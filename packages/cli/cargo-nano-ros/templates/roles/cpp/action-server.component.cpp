@@ -56,9 +56,11 @@ void FibonacciServer::on_tick() {
         b = next;
     }
 
-    uint8_t buf[Action::Result::SERIALIZED_SIZE_MAX];
+    // The whole GetResult_Response (status, then the result, one CDR stream),
+    // as every ROS 2 client decodes it; the runtime sets the status.
+    uint8_t buf[Action::Result::SERIALIZED_SIZE_MAX + ::rclcpp::detail::kGetResultResponseOverhead];
     size_t written = 0;
-    if (Action::Result::ffi_serialize(&result, buf, sizeof(buf), &written) != 0) {
+    if (Action::Result::ffi_serialize_response(&result, 0, buf, sizeof(buf), &written) != 0) {
         return;
     }
     if (nros_cpp_action_server_complete_goal(
@@ -79,7 +81,8 @@ void FibonacciServer::on_tick() {
 
     ::rclcpp::Result r =
         ::rclcpp::bind_action_server_raw<FibonacciServer, &FibonacciServer::on_goal, &FibonacciServer::on_cancel>(
-            node, storage_.bytes, "/fibonacci", Action::TYPE_NAME, this);
+            node, storage_.bytes, "/fibonacci", Action::TYPE_NAME,
+            &::rclcpp_action::detail::default_get_result_response<Action>, this);
     if (!r.ok()) {
         return r;
     }

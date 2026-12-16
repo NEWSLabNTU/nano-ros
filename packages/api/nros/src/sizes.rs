@@ -264,6 +264,7 @@ mod rmw_sizes {
         pub goal_cb: Option<CppGoalCallbackLayout>,
         pub cancel_cb: Option<CppCancelCallbackLayout>,
         pub accepted_cb: Option<CppAcceptedCallbackLayout>,
+        pub default_response: Option<unsafe extern "C" fn(*mut u8, usize, *mut usize) -> i32>,
         pub cb_ctx: *mut c_void,
         pub node_id: u8,
         pub _reserved: [u8; 7],

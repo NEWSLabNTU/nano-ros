@@ -61,12 +61,23 @@ static const rclc_service_type_t SRV_TYPE = {
     .type_hash = "RIHS01_0000000000000000000000000000000000000000000000000000000000000000",
 };
 
+/* The unknown-goal reply an action server registration requires (#6839): a
+ * GetResult_Response with an empty result -- header, status, pad. */
+static int32_t empty_default_response(uint8_t* buf, size_t cap, size_t* out_len) {
+    static const uint8_t r[8] = {0x00, 0x01, 0x00, 0x00, 0, 0, 0, 0};
+    if (cap < sizeof r) return -1;
+    memcpy(buf, r, sizeof r);
+    *out_len = sizeof r;
+    return 0;
+}
+
 static const rclc_action_type_t ACTION_TYPE = {
     .type_name = "example_interfaces::action::dds_::Fibonacci_",
     .type_hash = "RIHS01_0000000000000000000000000000000000000000000000000000000000000000",
     .goal_serialized_size_max = 64,
     .result_serialized_size_max = 64,
     .feedback_serialized_size_max = 64,
+    .get_result_response_serialize_default = empty_default_response,
 };
 
 static enum rclc_goal_response_t reject_goal(struct rcl_action_server_t* server,

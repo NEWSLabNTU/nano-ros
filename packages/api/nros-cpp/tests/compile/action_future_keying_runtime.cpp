@@ -56,6 +56,26 @@ struct Value {
         std::memcpy(&out->v, data + 4, sizeof(int64_t));
         return 0;
     }
+    // The whole GetResult_Response, ONE stream {int8 status; int64 v} as every
+    // ROS 2 peer encodes it: the int64 aligns to 8 from the stream origin, so
+    // under XCDR1 it is at byte 12 (#6840).
+    static int ffi_serialize_response(const Value* msg, int8_t status, uint8_t* buf, size_t cap,
+                                      size_t* out) {
+        if (cap < 20) return -1;
+        std::memset(buf, 0, 20);
+        buf[1] = 0x01;
+        buf[4] = static_cast<uint8_t>(status);
+        std::memcpy(buf + 12, &msg->v, sizeof(int64_t));
+        *out = 20;
+        return 0;
+    }
+    static int ffi_deserialize_response(const uint8_t* data, size_t len, int8_t* status,
+                                        Value* out) {
+        if (len != 20) return -1;
+        *status = static_cast<int8_t>(data[4]);
+        std::memcpy(&out->v, data + 12, sizeof(int64_t));
+        return 0;
+    }
 };
 
 struct Count {
@@ -86,11 +106,12 @@ void stage_accept_for(int64_t seq, bool accepted) {
     check(nros_stub_rmw_stage_reply_for(seq, wire, sizeof(wire)), "stage an acceptance");
 }
 
-// get_result reply: [encap][status i8][pad to 8][int64 fields].
+// get_result reply: ONE stream {int8 status; int64 v} -- the int64 aligns to 8
+// from the stream origin, so it is at byte 12 under XCDR1 (#6840).
 void stage_result_for(int64_t seq, int64_t value, uint8_t status = 4) {
-    uint8_t wire[16] = {0x00, 0x01, 0x00, 0x00};
+    uint8_t wire[20] = {0x00, 0x01, 0x00, 0x00};
     wire[4] = status;
-    std::memcpy(wire + 8, &value, sizeof(value));
+    std::memcpy(wire + 12, &value, sizeof(value));
     check(nros_stub_rmw_stage_reply_for(seq, wire, sizeof(wire)), "stage a result");
 }
 
@@ -123,7 +144,8 @@ void on_result(const uint8_t[16], int32_t, const uint8_t* data, size_t len, void
     auto* log = static_cast<CallbackLog*>(ctx);
     ++log->results;
     Value v;
-    if (Value::ffi_deserialize(data, len, &v) == 0) log->last_result = v.v;
+    int8_t status = 0;
+    if (Value::ffi_deserialize_response(data, len, &status, &v) == 0) log->last_result = v.v;
 }
 
 void on_accept(bool, const uint8_t[16], void* ctx) {

@@ -16,18 +16,15 @@ use nros_node::{
     executor::ffi::{ActionClientCoreFfi as _, ExecutorFfi as _},
 };
 
-/// Byte of a get_result reply where the result fields start
-/// (`[encap 4][status i8][pad → 8][fields]`), for a C caller decoding what
-/// `rclc_polling_action_client_try_recv_result_raw` returns. C ABI mirror of
-/// `nros_node::action_frame::RESULT_PAYLOAD_OFFSET` (a literal, because
-/// cbindgen emits only literals — the assert below binds the two).
-pub const RCLC_ACTION_RESULT_PAYLOAD_OFFSET: usize = 8;
+// GitHub #6840 -- there is no result payload offset: a get_result reply is
+// ONE CDR stream, `{int8 status; Result result}`, whose result starts where its
+// own first member's alignment puts it. A caller decodes the whole reply with
+// `<Action>_GetResult_Response__deserialize`.
 /// Byte of a feedback message where the feedback fields start
 /// (`[encap 4][GoalUuid.uuid 16][fields]`), for a caller of
 /// `rclc_polling_action_client_try_recv_feedback_raw`; mirror of
 /// `nros_node::action_frame::FEEDBACK_PAYLOAD_OFFSET`.
 pub const RCLC_ACTION_FEEDBACK_PAYLOAD_OFFSET: usize = 20;
-const _: () = assert!(RCLC_ACTION_RESULT_PAYLOAD_OFFSET == action_frame::RESULT_PAYLOAD_OFFSET);
 const _: () = assert!(RCLC_ACTION_FEEDBACK_PAYLOAD_OFFSET == action_frame::FEEDBACK_PAYLOAD_OFFSET);
 
 // ============================================================================
@@ -716,6 +713,9 @@ pub unsafe extern "C" fn rclc_action_cancel_goal(
 ///
 /// Calls `rclc_action_get_result_async` then spins the executor until the
 /// result arrives or timeout. Never calls ~~`zpico_get`~~ directly.
+///
+/// `result` receives the whole reply, the action's `<Action>_GetResult_Response`
+/// serialized: decode it with `<Action>_GetResult_Response__deserialize`.
 #[unsafe(no_mangle)]
 #[allow(static_mut_refs)]
 pub unsafe extern "C" fn rclc_action_get_result(
@@ -815,12 +815,8 @@ pub unsafe extern "C" fn rclc_action_get_result(
                 _ => rclc_goal_status_t::RCLC_GOAL_STATUS_UNKNOWN,
             };
 
-            // Issue 0179 — the dispatch paths now deliver the result WITH its
-            // CDR encapsulation header (arena + poll both splice one in when a
-            // C server's reply arrives raw), so copy verbatim. The old
-            // unconditional re-header here double-framed a typed server's
-            // reply and, combined with the poll path's off-by-alignment slice,
-            // broke every zenoh C/C++ action client.
+            // GitHub #6840 -- the dispatch delivers the whole reply, a
+            // serialized `GetResult_Response`, so copy it verbatim.
             if data_len > result_capacity {
                 return RCL_RET_ERROR;
             }
@@ -1101,20 +1097,18 @@ pub unsafe extern "C" fn rclc_action_client_poll(client: *mut rcl_action_client_
     }
 
     // Poll result reply — issue 2009, attributed like the acceptance above.
-    // Issue 2014 — status, payload offset (byte 8, after the status and its
-    // alignment pad; #179) and splice from `action_frame`. The frame's own
-    // encap is spliced in front unconditionally: the encap SNIFF this used
-    // was retired from the executor dispatch (a body starting `00 01 00 00`
-    // reads as a header).
+    // GitHub #6840 -- the callback gets the whole reply, a serialized
+    // `<Action>_GetResult_Response`, with its status read from it. A reply too
+    // large for the copy is dropped, never truncated.
     let mut spliced = [0u8; SPLICE_BUF];
     let result = with_core!(core => match core.try_recv_get_result_reply_for() {
         Ok(Some((total_len, goal_id))) => {
             let reply = &core.result_buffer_ref()[..total_len];
-            match (
-                action_frame::result_status(reply),
-                action_frame::splice_result(reply, &mut spliced),
-            ) {
-                (Some(status), Some(n)) => Some((goal_id, status, n)),
+            match (action_frame::result_status(reply), spliced.get_mut(..reply.len())) {
+                (Some(status), Some(out)) => {
+                    out.copy_from_slice(reply);
+                    Some((goal_id, status, reply.len()))
+                }
                 _ => None,
             }
         }
@@ -1931,6 +1925,9 @@ mod verification {
             get_result_response_result_offset: 0,
             feedback_message_size: 0,
             feedback_message_feedback_offset: 0,
+            get_result_response_serialize: None,
+            get_result_response_deserialize: None,
+            get_result_response_serialize_default: None,
         }
     }
 

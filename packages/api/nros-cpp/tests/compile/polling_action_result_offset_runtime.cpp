@@ -6,9 +6,13 @@
 // bytes plus the fields, with pad byte 5..8 and the first field byte read as
 // the encapsulation header: every typed result on the polling client failed
 // to decode (or, for a type that does not check its length, decoded garbage).
-// The executor dispatch and the C/C++ callback paths already used 8; the
-// offset is now spelled once (`nros_node::action_frame`), and this header
-// reads it as `NROS_CPP_ACTION_RESULT_PAYLOAD_OFFSET`.
+// The executor dispatch and the C/C++ callback paths already used 8.
+//
+// GitHub #6840 then found 8 was itself a guess: the reply is ONE CDR stream,
+// `{int8 status; Result result}`, so the result starts where its own first
+// member's alignment puts it -- for this int64 result, byte 12 under XCDR1.
+// The client now decodes the whole reply with the response type
+// (`ffi_deserialize_response`), and no fixed payload offset exists.
 //
 // RUNTIME, because the property is the bytes that come back: real
 // `libnros_cpp.a` + the stub backend, whose replies the test stages by
@@ -54,6 +58,26 @@ struct Value {
         std::memcpy(&out->v, data + 4, sizeof(int64_t));
         return 0;
     }
+    // The whole GetResult_Response, ONE stream {int8 status; int64 v} as every
+    // ROS 2 peer encodes it: the int64 aligns to 8 from the stream origin, so
+    // under XCDR1 it is at byte 12 (#6840).
+    static int ffi_serialize_response(const Value* msg, int8_t status, uint8_t* buf, size_t cap,
+                                      size_t* out) {
+        if (cap < 20) return -1;
+        std::memset(buf, 0, 20);
+        buf[1] = 0x01;
+        buf[4] = static_cast<uint8_t>(status);
+        std::memcpy(buf + 12, &msg->v, sizeof(int64_t));
+        *out = 20;
+        return 0;
+    }
+    static int ffi_deserialize_response(const uint8_t* data, size_t len, int8_t* status,
+                                        Value* out) {
+        if (len != 20) return -1;
+        *status = static_cast<int8_t>(data[4]);
+        std::memcpy(&out->v, data + 12, sizeof(int64_t));
+        return 0;
+    }
 };
 
 struct Count {
@@ -72,22 +96,20 @@ void check(bool cond, const char* what) {
     }
 }
 
-// get_result reply: [encap][status i8][pad to 8][int64 fields]. The pad bytes
-// are NOT zero, so a decode that reads them shows it.
+// get_result reply: ONE stream {int8 status; int64 v}, the int64 at byte 12.
+// The pad bytes are NOT zero, so a decode that reads them shows it.
 void stage_result_for(int64_t seq, int64_t value, uint8_t status) {
-    uint8_t wire[16] = {0x00, 0x01, 0x00, 0x00};
+    uint8_t wire[20] = {0x00, 0x01, 0x00, 0x00};
     wire[4] = status;
-    wire[5] = 0xEE;
-    wire[6] = 0xEE;
-    wire[7] = 0xEE;
-    std::memcpy(wire + 8, &value, sizeof(value));
+    for (int i = 5; i < 12; ++i)
+        wire[i] = 0xEE;
+    std::memcpy(wire + 12, &value, sizeof(value));
     check(nros_stub_rmw_stage_reply_for(seq, wire, sizeof(wire)), "stage a result");
 }
 
 } // namespace
 
 int main() {
-    check(NROS_CPP_ACTION_RESULT_PAYLOAD_OFFSET == 8, "the result payload starts at byte 8");
     if (!rclcpp::init_with_rmw(NROS_STUB_RMW_NAME, nullptr, 0, "i2014").ok()) {
         std::fprintf(stderr, "polling_action_result_offset_runtime: init failed\n");
         return 1;
@@ -109,7 +131,8 @@ int main() {
         Value out;
         rclcpp::Result r = cli.try_recv_result_sized<sizeof(int64_t)>(out);
         check(r.ok(), "try_recv_result_sized decodes the result");
-        check(out.v == 0x1122334455667788LL, "the result's bytes are the fields at byte 8");
+        check(out.v == 0x1122334455667788LL,
+              "the result decodes from where the one stream puts it");
     }
 
     // --- 2. the goal-reporting overload, and a non-success status -----------
@@ -136,9 +159,9 @@ int main() {
     {
         check(cli.send_get_result_request(goal).ok(), "a fourth get_result requested");
         const uint8_t shorty[6] = {0x00, 0x01, 0x00, 0x00, 4, 0};
-        check(nros_stub_rmw_stage_reply_for(nros_stub_rmw_last_request_seq(), shorty,
-                                            sizeof(shorty)),
-              "stage a short reply");
+        check(
+            nros_stub_rmw_stage_reply_for(nros_stub_rmw_last_request_seq(), shorty, sizeof(shorty)),
+            "stage a short reply");
         Value out;
         check(!cli.try_recv_result_sized<sizeof(int64_t)>(out).ok(), "a short reply is refused");
     }

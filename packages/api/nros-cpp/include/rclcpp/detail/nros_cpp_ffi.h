@@ -215,15 +215,6 @@
 #define NROS_CPP_SERIALIZATION_FORMAT_ID 1
 
 /**
- * Byte of a get_result reply where the result fields start
- * (`[encap 4][status i8][pad → 8][fields]`). The C++ `PollingActionClient`
- * decodes the raw reply itself, so it needs the number; this is the C ABI
- * mirror of `nros_node::action_frame::RESULT_PAYLOAD_OFFSET` (a literal,
- * because cbindgen emits only literals — the assert below binds the two).
- */
-#define NROS_CPP_ACTION_RESULT_PAYLOAD_OFFSET 8
-
-/**
  * Byte of a feedback message where the feedback fields start
  * (`[encap 4][GoalUuid.uuid 16][fields]`); mirror of
  * `nros_node::action_frame::FEEDBACK_PAYLOAD_OFFSET`.
@@ -1509,6 +1500,15 @@ typedef struct nros_cpp_action_hashes_t {
    */
   const char *status;
 } nros_cpp_action_hashes_t;
+
+/**
+ * Serializes the `GetResult_Response` an action server answers a goal it does
+ * not know with: the result type's default. `buf` holds `cap` bytes; the
+ * length written goes through `out_len`. Returns 0 on success. The C++
+ * templates pass `Action::Result::ffi_serialize_response` on a
+ * value-initialized result.
+ */
+typedef int32_t (*nros_cpp_default_response_fn)(uint8_t *buf, size_t cap, size_t *out_len);
 
 /**
  * One `action_msgs/msg/GoalInfo` of a `CancelGoal` reply.
@@ -5371,7 +5371,8 @@ nros_cpp_ret_t nros_cpp_action_server_register(void *storage,
                                                const char *type_name,
                                                const char *type_hash,
                                                const struct nros_cpp_action_hashes_t *hashes,
-                                               uint8_t sched_context);
+                                               uint8_t sched_context,
+                                               nros_cpp_default_response_fn default_response);
 
 /**
  * Publish feedback for an active goal.
@@ -5748,7 +5749,8 @@ nros_cpp_ret_t nros_cpp_action_goal_accept_decode(const uint8_t *data,
  * Returns `NROS_CPP_RET_OK` with result data if ready,
  * `NROS_CPP_RET_TRY_AGAIN` if not yet available.
  *
- * Output layout: CDR-serialized result fields (same as `get_result` output).
+ * Output: the whole reply, a serialized `GetResult_Response` (decode it with
+ * `Action::Result::ffi_deserialize_response`).
  *
  * Used by C++ `Future<ResultType>` via the `TryRecvFn` interface.
  *
@@ -6118,11 +6120,15 @@ nros_cpp_ret_t nros_cpp_action_server_send_cancel_reply_raw(void *storage,
 
 /**
  * L1 polling: serve a pending get_result query.
+ *
+ * `default_response_cdr` is the reply for a goal the server does not know: a
+ * serialized `GetResult_Response` holding a default result
+ * (`Action::Result::ffi_serialize_response`); its status is set to UNKNOWN.
  * Returns `1` if served, `0` if none pending, negative on error.
  */
 int32_t nros_cpp_action_server_try_handle_get_result_raw(void *storage,
-                                                         const uint8_t *default_result_cdr,
-                                                         size_t default_result_len);
+                                                         const uint8_t *default_response_cdr,
+                                                         size_t default_response_len);
 
 /**
  * L1 polling: drop the inline `ActionServerCore`.

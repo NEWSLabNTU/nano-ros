@@ -40,6 +40,11 @@ struct Payload {
     static constexpr const char* TYPE_NAME = "test_msgs::action::dds_::Fib_";
     static constexpr const char* TYPE_HASH = "RIHS01_fib_stub";
     static int ffi_deserialize(const uint8_t*, size_t, Payload*) { return 0; }
+    static int ffi_serialize_response(const Payload* msg, int8_t, uint8_t* buf, size_t cap,
+                                      size_t* out) {
+        return ffi_serialize(msg, buf, cap, out);
+    }
+    static int ffi_deserialize_response(const uint8_t*, size_t, int8_t*, Payload*) { return 0; }
     static int ffi_serialize(const Payload*, uint8_t*, size_t, size_t* out) {
         if (out) *out = 0;
         return 0;

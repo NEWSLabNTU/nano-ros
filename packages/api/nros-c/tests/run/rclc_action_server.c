@@ -87,6 +87,34 @@ static int32_t i64_deserialize(const uint8_t* buf, size_t len, void* msg) {
     return 0;
 }
 
+/* The GetResult reply, ONE CDR stream {int8 status; int64 value} as every
+ * ROS 2 peer encodes it (#6840): the int64 aligns to 8 from the stream origin,
+ * after the status, so under XCDR1 it is at byte 12, not 8. */
+static int32_t response_serialize(const void* msg, uint8_t* buf, size_t cap, size_t* out_len) {
+    const count_get_result_response_t* r = (const count_get_result_response_t*)msg;
+    if (cap < 20) return -1;
+    memset(buf, 0, 20);
+    buf[1] = 0x01;
+    buf[4] = (uint8_t)r->status;
+    memcpy(buf + 12, &r->result.value, 8);
+    *out_len = 20;
+    return 0;
+}
+
+static int32_t response_deserialize(const uint8_t* buf, size_t len, void* msg) {
+    count_get_result_response_t* r = (count_get_result_response_t*)msg;
+    if (len < 20) return -1;
+    r->status = (int8_t)buf[4];
+    memcpy(&r->result.value, buf + 12, 8);
+    return 0;
+}
+
+static int32_t response_serialize_default(uint8_t* buf, size_t cap, size_t* out_len) {
+    count_get_result_response_t r;
+    memset(&r, 0, sizeof r);
+    return response_serialize(&r, buf, cap, out_len);
+}
+
 static const rclc_action_type_t COUNT = {
     .type_name = "test_msgs::action::dds_::Count_",
     .type_hash = "RIHS01_0000000000000000000000000000000000000000000000000000000000000000",
@@ -105,6 +133,9 @@ static const rclc_action_type_t COUNT = {
     .get_result_response_result_offset = offsetof(count_get_result_response_t, result),
     .feedback_message_size = sizeof(count_feedback_message_t),
     .feedback_message_feedback_offset = offsetof(count_feedback_message_t, feedback),
+    .get_result_response_serialize = response_serialize,
+    .get_result_response_deserialize = response_deserialize,
+    .get_result_response_serialize_default = response_serialize_default,
 };
 
 /* A descriptor from an older generator: codecs, no envelope layout. */
@@ -289,7 +320,7 @@ int main(void) {
         int64_t seq = -1, v = 0;
         size_t len = 0;
         const uint8_t* r = nros_stub_rmw_last_response("/_action/get_result", &seq, &len);
-        if (r != NULL && len >= 16) memcpy(&v, r + 8, 8);
+        if (r != NULL && len >= 20) memcpy(&v, r + 12, 8);
         CHECK(r != NULL && seq == 101 && r[4] == GOAL_STATE_SUCCEEDED && v == 105,
               "get_result answers SUCCEEDED with the sent result");
     }

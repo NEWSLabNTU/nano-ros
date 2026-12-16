@@ -46,12 +46,23 @@ static int s_failures = 0;
         }                                                                                          \
     } while (0)
 
+/* The unknown-goal reply an action server registration requires (#6839): a
+ * GetResult_Response with an empty result -- header, status, pad. */
+static int32_t empty_default_response(uint8_t* buf, size_t cap, size_t* out_len) {
+    static const uint8_t r[8] = {0x00, 0x01, 0x00, 0x00, 0, 0, 0, 0};
+    if (cap < sizeof r) return -1;
+    memcpy(buf, r, sizeof r);
+    *out_len = sizeof r;
+    return 0;
+}
+
 static const rclc_action_type_t ACTION_TYPE = {
     .type_name = "test_msgs::action::dds_::Count_",
     .type_hash = "RIHS01_0000000000000000000000000000000000000000000000000000000000000000",
     .goal_serialized_size_max = 64,
     .result_serialized_size_max = 64,
     .feedback_serialized_size_max = 64,
+    .get_result_response_serialize_default = empty_default_response,
 };
 
 /* More than the sub-client's 4 request slots. */
@@ -82,12 +93,12 @@ static void stage_cancel_reply(int64_t seq, const uint8_t goal[16], int8_t code,
     uint32_t n = listed ? 1u : 0u;
     memcpy(r + 8, &n, sizeof(n));
     if (listed) memcpy(r + 12, goal, 16);
-    CHECK(nros_stub_rmw_stage_reply_for(seq, r, listed ? sizeof(r) : 12),
-          "stage a cancel reply");
+    CHECK(nros_stub_rmw_stage_reply_for(seq, r, listed ? sizeof(r) : 12), "stage a cancel reply");
 }
 
 static void goal_for(int i, uint8_t out[16]) {
-    for (int b = 0; b < 16; ++b) out[b] = (uint8_t)(0x40 + i * 16 + b);
+    for (int b = 0; b < 16; ++b)
+        out[b] = (uint8_t)(0x40 + i * 16 + b);
 }
 
 int main(void) {
@@ -124,7 +135,8 @@ int main(void) {
         memcpy(uuid.uuid, goal, 16);
         rcl_ret_t r = rclc_action_cancel_goal(&client, &uuid);
         if (r != RCL_RET_OK) {
-            fprintf(stderr, "FAIL: spin: cancel %d of %d refused (rc=%d)\n", i + 1, CANCELS, (int)r);
+            fprintf(stderr, "FAIL: spin: cancel %d of %d refused (rc=%d)\n", i + 1, CANCELS,
+                    (int)r);
             s_failures++;
             break;
         }
@@ -146,7 +158,8 @@ int main(void) {
         memcpy(uuid.uuid, goal, 16);
         rcl_ret_t r = rclc_action_cancel_goal(&client, &uuid);
         if (r != RCL_RET_OK) {
-            fprintf(stderr, "FAIL: poll: cancel %d of %d refused (rc=%d)\n", i + 1, CANCELS, (int)r);
+            fprintf(stderr, "FAIL: poll: cancel %d of %d refused (rc=%d)\n", i + 1, CANCELS,
+                    (int)r);
             s_failures++;
             break;
         }

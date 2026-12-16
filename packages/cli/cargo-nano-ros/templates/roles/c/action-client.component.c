@@ -48,19 +48,21 @@ static void on_result(const rclc_goal_uuid_t* goal_id, rclc_goal_status_t status
     (void)status;
     fib_client_t* self = (fib_client_t*)ctx;
 
-    example_interfaces__action__Fibonacci_Result result;
+    // The reply is the whole GetResult_Response (status, then the result, one
+    // CDR stream), decoded as one.
+    example_interfaces__action__Fibonacci_GetResult_Response response;
     example_interfaces__action__Fibonacci_Result__Storage result_storage;
-    example_interfaces__action__Fibonacci_Result__init_in(&result, &result_storage);
+    example_interfaces__action__Fibonacci_Result__init_in(&response.result, &result_storage);
     if (data && len > 0 &&
-        example_interfaces__action__Fibonacci_Result__deserialize(&result, data, len) == 0 &&
-        result.sequence.size > 0) {
+        example_interfaces__action__Fibonacci_GetResult_Response__deserialize(&response, data, len) == 0 &&
+        response.result.sequence.size > 0) {
         printf("[@NODE@] result seq=[");
-        for (uint32_t i = 0; i < result.sequence.size; i++) {
-            printf(i > 0 ? ", %d" : "%d", result.sequence.data[i]);
+        for (uint32_t i = 0; i < response.result.sequence.size; i++) {
+            printf(i > 0 ? ", %d" : "%d", response.result.sequence.data[i]);
         }
         printf("]\n");
         printf("[@NODE@] result last=%d\n",
-               result.sequence.data[result.sequence.size - 1]);
+               response.result.sequence.data[response.result.sequence.size - 1]);
         self->phase = FIB_DONE;
     }
 }

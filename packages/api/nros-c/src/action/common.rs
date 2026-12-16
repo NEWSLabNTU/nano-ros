@@ -165,7 +165,22 @@ pub struct rclc_action_type_t {
     pub feedback_message_size: usize,
     /// `offsetof(<Action>_FeedbackMessage, feedback)`.
     pub feedback_message_feedback_offset: usize,
+    /// The `<Action>_GetResult_Response` serialiser: the status and the
+    /// result in ONE CDR stream, as every ROS 2 peer encodes the reply. NULL
+    /// from an older generator; a server or client that needs it refuses the
+    /// descriptor.
+    pub get_result_response_serialize: crate::publisher::rclc_message_serialize_fn_t,
+    /// The `<Action>_GetResult_Response` deserialiser.
+    pub get_result_response_deserialize: crate::publisher::rclc_message_deserialize_fn_t,
+    /// Serializes the response for a goal the server does not know: a
+    /// zero-initialized result.
+    pub get_result_response_serialize_default: rclc_default_serialize_fn_t,
 }
+
+/// Serializes a type's default value: `buffer`, its `capacity`, and the length
+/// written through `out_len`. Returns 0 on success, -1 on error.
+pub type rclc_default_serialize_fn_t =
+    Option<unsafe extern "C" fn(buffer: *mut u8, capacity: usize, out_len: *mut usize) -> i32>;
 
 // ============================================================================
 // Goal UUID
@@ -283,12 +298,16 @@ pub type rclc_feedback_callback_t = Option<
 >;
 
 /// Result callback type (for client).
+///
+/// `response` is the whole reply, the action's `<Action>_GetResult_Response`
+/// serialized: decode it with `<Action>_GetResult_Response__deserialize`.
+/// `status` is its status, already read.
 pub type rclc_result_callback_t = Option<
     unsafe extern "C" fn(
         goal_uuid: *const rclc_goal_uuid_t,
         status: rclc_goal_status_t,
-        result: *const u8,
-        result_len: usize,
+        response: *const u8,
+        response_len: usize,
         context: *mut c_void,
     ),
 >;
