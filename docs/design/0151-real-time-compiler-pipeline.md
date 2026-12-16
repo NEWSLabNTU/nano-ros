@@ -575,6 +575,13 @@ only the first:
 | Non-preemptive region | code some work cannot preempt | blocking, at most one region | the level worker's run-to-completion (preemption thresholds; Wang and Saksena show a threshold is an SRP pseudo-resource) |
 | Interference | work that preempts | on every release in the window | transport tasks (D18), interrupts and kernel overheads (D8, D9) |
 
+**Wakes are interference with a named source** (the user's direction of 2026-12-16, RFC-0150 P-wake). A level
+wakes only for a member's release or for a named periodic source with a stated period: the transport's polling
+and keepalive, a monitor's check, a timer a component declares. Each source keeps its own period and is
+counted at that rate; none is merged into a level rate, and there is no anonymous idle cadence. A component's
+tick runs only after its own callbacks, so it is charged at their rate, as its own term. A wake whose source
+has no name and no stated rate (#6832) refuses the pass-overhead term until the runner states P-wake.
+
 A queue's depth is none of these: it bounds a backlog, and decides loss (RFC-0150 §6).
 
 ### D14 — Scheduler clusters
@@ -1188,6 +1195,8 @@ All ruled; see [Rulings](#rulings). Kept as asked, with each ruling beside it.
 
 ## Changelog
 
+- 2026-12-16: interference names its wake sources (RFC-0150 P-wake), on the user's direction relayed by the
+  manager session (#6820, #6832): no shared level rate, no idle cadence, the tick only after its own callbacks.
 - 2026-12-16: Q8 gained one exception, on the user's ruling (relayed by the manager session, #6819): until
   #6819 lands, a safety image builds with the unchecked assumption that no timer or guard condition is
   created after the first spin, named in its evidence and reported by `nros::analysable`.
