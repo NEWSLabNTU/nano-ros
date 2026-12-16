@@ -651,6 +651,7 @@ mod tests {
 
     fn rec(callback: &str, kind: CallbackKind, period_us: Option<u64>) -> CallbackRecord {
         CallbackRecord {
+            exec_refused: None,
             suspension: None,
             callback: callback.into(),
             node: "/n".into(),

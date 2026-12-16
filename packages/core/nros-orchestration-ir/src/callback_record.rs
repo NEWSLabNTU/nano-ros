@@ -291,6 +291,10 @@ pub struct CallbackRecord {
     /// ([`crate::rta::Suspension::sum`]); `None` when any path does not say.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suspension: Option<crate::rta::Suspension>,
+    /// Why its cost cannot be read, when the boundary it would be read from
+    /// is ambiguous; the analysis then refuses the callback with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exec_refused: Option<String>,
     /// Q (served only).
     pub budget_us: Option<u64>,
     /// P (served only).
@@ -814,19 +818,35 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
             ReleaseKind::Served => b.release.budget_period_ms,
             ReleaseKind::OneShot | ReleaseKind::Unanalysable => None,
         };
-        let exec = if carried.is_empty() {
-            None
-        } else {
-            carried.iter().map(|k| exec_ms(k)).sum::<Option<f64>>()
+        // GitHub #6788 -- a callback that carries no path (a sampled
+        // subscription) has no path boundary to sum, so it states its C,
+        // evidence and suspension under its own `<node_fqn>/<name>`, the key
+        // shape a path uses. A path of the same name on the node would make
+        // that boundary mean two things: refused, never guessed.
+        let own_key: Option<String> = carried.is_empty().then(|| callback.clone());
+        let own = own_key.as_deref();
+        let exec_refused = own.filter(|k| c.node_paths.contains_key(*k)).map(|k| {
+            format!(
+                "the cost boundary `{k}` names both the callback `{k}` and a path `{k}` of \
+                 its node"
+            )
+        });
+        let own = own.filter(|_| exec_refused.is_none());
+        let exec = match own {
+            Some(k) => exec_ms(k),
+            None if carried.is_empty() => None,
+            None => carried.iter().map(|k| exec_ms(k)).sum::<Option<f64>>(),
         };
         // #6457: C is only as strong as its weakest path.
-        let exec_level = exec.and_then(|_| {
-            carried
+        let exec_level = exec.and_then(|_| match own {
+            Some(k) => exec_evidence(k),
+            None => carried
                 .iter()
                 .map(|k| exec_evidence(k))
                 .collect::<Option<Vec<_>>>()
-                .and_then(Evidence::weakest)
+                .and_then(Evidence::weakest),
         });
+        let own_suspension = own.and_then(suspension);
         let r = b.release;
         callbacks.push(CallbackRecord {
             node: node_of(&callback).to_string(),
@@ -843,7 +863,12 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
             miss,
             exec_us: exec.map(us_up),
             exec_evidence: exec_level,
-            suspension: crate::rta::Suspension::sum(carried.iter().map(|k| suspension(k))),
+            suspension: if own.is_some() {
+                own_suspension
+            } else {
+                crate::rta::Suspension::sum(carried.iter().map(|k| suspension(k)))
+            },
+            exec_refused,
             budget_us: r.budget_ms.map(us_nearest),
             budget_period_us: r.budget_period_ms.map(us_nearest),
             inherited_from: b.inherited_from,
@@ -1464,6 +1489,80 @@ mod tests {
                 .iter()
                 .all(|t| t.exec_us.is_none())
         );
+    }
+
+    /// A callback that carries no path (a sampled subscription) states its
+    /// cost under its own name; a boundary that would also name a path of
+    /// its node is refused, and no boundary leaves it unstated.
+    #[test]
+    fn a_callback_carrying_no_path_takes_its_cost_from_its_own_boundary() {
+        use crate::wcet::{BoundaryWcet, WcetProfile};
+        let bound = |suspension| BoundaryWcet {
+            suspension,
+            min_observed_cycles: 100,
+            max_observed_cycles: 700,
+            iterations: 10,
+            bound_cycles: Some(800),
+            bound_method: None,
+        };
+        let profile = WcetProfile {
+            cpu: s("cortex-m7"),
+            clock_hz: Some(1_000_000),
+            profile: s("release"),
+            measured_at_commit: s("a1b2c3d4e5f6"),
+            counter_valid: true,
+            source: s("nros.wcet.measurements/1"),
+            margin_percent: None,
+            coverage: None,
+            boundaries: [(
+                s("/n/by_topic_rate"),
+                bound(Some(crate::rta::Suspension::None)),
+            )]
+            .into_iter()
+            .collect(),
+        };
+        let m1 = s1(&fixture(), Some(&profile));
+        assert_eq!(
+            m1.carried("/n/by_topic_rate").count(),
+            0,
+            "it carries no path"
+        );
+        let r = m1.get("/n/by_topic_rate").unwrap();
+        assert_eq!(r.exec_us, Some(800));
+        assert!(r.exec_evidence.is_some());
+        assert_eq!(r.suspension, Some(crate::rta::Suspension::None));
+        assert_eq!(r.exec_refused, None);
+
+        // No boundary of its own: nothing is stated, and nothing refused.
+        let r = s1(&fixture(), None);
+        let r = r.get("/n/by_topic_rate").unwrap();
+        assert_eq!(
+            (r.exec_us, r.suspension, r.exec_refused.is_some()),
+            (None, None, false)
+        );
+
+        // A path of the same name on its node: the boundary is ambiguous.
+        let mut m = fixture();
+        // (a path another callback carries, so this one still carries none)
+        m.contracts.node_paths.insert(
+            s("/n/by_topic_rate"),
+            PathContract {
+                trigger: Some(EffectiveTrigger::Input(vec![s("gap")])),
+                input: vec![s("/n/by_gap")],
+                ..Default::default()
+            },
+        );
+        let m1 = s1(&m, Some(&profile));
+        assert_eq!(m1.carried("/n/by_topic_rate").count(), 0);
+        {
+            let r = m1.get("/n/by_topic_rate").unwrap();
+            assert_eq!((r.exec_us, r.suspension), (None, None));
+            let why = r.exec_refused.as_deref().expect("refused");
+            assert!(
+                why.contains("names both the callback `/n/by_topic_rate` and a path"),
+                "{why}"
+            );
+        }
     }
 
     // #6559: upper bounds round up, lower bounds down, and a whole µs, float
