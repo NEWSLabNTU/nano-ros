@@ -23,6 +23,34 @@ pub enum ParseError {
 
     #[error("Lexer error: {0}")]
     LexerError(String),
+
+    /// Any of the above, where it happened in the file (1-based).
+    // GitHub #6336 -- RFC-0152 D6 names a parse error by file and line.
+    #[error("line {line}, column {column}: {error}")]
+    At {
+        line: usize,
+        column: usize,
+        error: Box<ParseError>,
+    },
+}
+
+impl ParseError {
+    /// The line and column the error is at, when known.
+    #[must_use]
+    pub fn position(&self) -> Option<(usize, usize)> {
+        match self {
+            ParseError::At { line, column, .. } => Some((*line, *column)),
+            _ => None,
+        }
+    }
+}
+
+/// The 1-based line and column of byte `offset` in `input`.
+fn line_column(input: &str, offset: usize) -> (usize, usize) {
+    let before = &input[..offset.min(input.len())];
+    let line = before.matches('\n').count() + 1;
+    let column = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+    (line, column)
 }
 
 pub type ParseResult<T> = Result<T, ParseError>;
@@ -444,16 +472,56 @@ impl Parser {
     }
 }
 
+impl Parser {
+    /// `error`, at the token the parser stopped on: the one it just consumed,
+    /// or the end of `input` when it ran out.
+    fn locate(&self, input: &str, error: ParseError) -> ParseError {
+        if matches!(error, ParseError::At { .. }) {
+            return error;
+        }
+        let offset = match error {
+            ParseError::UnexpectedEOF => input.len(),
+            _ => self
+                .tokens
+                .get(self.pos.saturating_sub(1))
+                .map_or(input.len(), |t| t.span.start),
+        };
+        let (line, column) = line_column(input, offset);
+        ParseError::At {
+            line,
+            column,
+            error: Box::new(error),
+        }
+    }
+}
+
+/// Lex `input`, a lexer error located where it happened.
+fn lex_located(input: &str) -> ParseResult<Vec<crate::lexer::Token>> {
+    crate::lexer::lex_at(input).map_err(|(offset, why)| {
+        let (line, column) = line_column(input, offset);
+        ParseError::At {
+            line,
+            column,
+            error: Box::new(ParseError::LexerError(why)),
+        }
+    })
+}
+
 pub fn parse_message(input: &str) -> ParseResult<Message> {
-    let tokens = crate::lexer::lex(input).map_err(ParseError::LexerError)?;
+    let tokens = lex_located(input)?;
     let mut parser = Parser::new(tokens);
-    parser.parse_message_impl()
+    parser
+        .parse_message_impl()
+        .map_err(|e| parser.locate(input, e))
 }
 
 pub fn parse_service(input: &str) -> ParseResult<Service> {
-    let tokens = crate::lexer::lex(input).map_err(ParseError::LexerError)?;
+    let tokens = lex_located(input)?;
     let mut parser = Parser::new(tokens);
+    parse_service_tokens(&mut parser).map_err(|e| parser.locate(input, e))
+}
 
+fn parse_service_tokens(parser: &mut Parser) -> ParseResult<Service> {
     let request = parser.parse_message_impl()?;
 
     // Expect separator
@@ -465,9 +533,12 @@ pub fn parse_service(input: &str) -> ParseResult<Service> {
 }
 
 pub fn parse_action(input: &str) -> ParseResult<Action> {
-    let tokens = crate::lexer::lex(input).map_err(ParseError::LexerError)?;
+    let tokens = lex_located(input)?;
     let mut parser = Parser::new(tokens);
+    parse_action_tokens(&mut parser).map_err(|e| parser.locate(input, e))
+}
 
+fn parse_action_tokens(parser: &mut Parser) -> ParseResult<Action> {
     let goal = parser.parse_message_impl()?;
     parser.expect(TokenKind::TripleDash)?;
 
@@ -488,6 +559,25 @@ pub fn parse_action(input: &str) -> ParseResult<Action> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // GitHub #6336 -- RFC-0152 D6: a parse error names its line.
+    /// An error is at the token the parser stopped on, 1-based, and says so
+    /// first; a lexer error and running out of input are located too.
+    #[test]
+    fn a_parse_error_names_its_line_and_column() {
+        let e = parse_message("int32 x\nfloat64 y\nint32[z] w\n").unwrap_err();
+        assert_eq!(e.position().map(|p| p.0), Some(3), "{e}");
+        assert!(e.to_string().starts_with("line 3, column "), "{e}");
+
+        let e = parse_service("int32 a\n---\nint32[q] b\n").unwrap_err();
+        assert_eq!(e.position().map(|p| p.0), Some(3), "{e}");
+
+        let e = parse_message("int32 x\nint32 y = $\n").unwrap_err();
+        assert_eq!(e.position().map(|p| p.0), Some(2), "{e}");
+
+        let e = parse_message("int32[").unwrap_err();
+        assert_eq!(e.position(), Some((1, 6)), "{e}");
+    }
 
     #[test]
     fn parse_primitive_field() {

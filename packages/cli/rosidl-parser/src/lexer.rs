@@ -137,6 +137,11 @@ pub struct Token {
 }
 
 pub fn lex(input: &str) -> Result<Vec<Token>, String> {
+    lex_at(input).map_err(|(_, why)| why)
+}
+
+/// [`lex`], the error with the byte offset it happened at.
+pub fn lex_at(input: &str) -> Result<Vec<Token>, (usize, String)> {
     let mut lexer = TokenKind::lexer(input);
     let mut tokens = Vec::new();
 
@@ -150,10 +155,13 @@ pub fn lex(input: &str) -> Result<Vec<Token>, String> {
                 });
             }
             Err(_) => {
-                return Err(format!(
-                    "Unexpected character at position {}: '{}'",
+                return Err((
                     lexer.span().start,
-                    lexer.slice()
+                    format!(
+                        "Unexpected character at position {}: '{}'",
+                        lexer.span().start,
+                        lexer.slice()
+                    ),
                 ));
             }
         }
