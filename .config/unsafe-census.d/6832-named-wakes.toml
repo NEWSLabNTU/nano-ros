@@ -1,0 +1,72 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 9
+reason = "GitHub #6832: the link-traffic callback (a new optional RMW vtable slot, its fan-out and runtime trampolines), the spin stop query, per-slot guard wakes, and the action server and client arming one waker over every endpoint"
+
+[[change]]
+crate = "nros-node"
+kind = "fn"
+from = 290
+delta = 1
+reason = "GitHub #6832: the link-traffic callback (a new optional RMW vtable slot, its fan-out and runtime trampolines), the spin stop query, per-slot guard wakes, and the action server and client arming one waker over every endpoint"
+
+[[change]]
+crate = "nros-node"
+kind = "extern"
+from = 204
+delta = -4
+reason = "GitHub #6832: the link-traffic callback (a new optional RMW vtable slot, its fan-out and runtime trampolines), the spin stop query, per-slot guard wakes, and the action server and client arming one waker over every endpoint"
+
+[[change]]
+crate = "nros-rmw"
+kind = "fn"
+from = 7
+delta = 1
+reason = "GitHub #6832: the link-traffic callback (a new optional RMW vtable slot, its fan-out and runtime trampolines), the spin stop query, per-slot guard wakes, and the action server and client arming one waker over every endpoint"
+
+[[change]]
+crate = "nros-rmw"
+kind = "extern"
+from = 13
+delta = 1
+reason = "GitHub #6832: the link-traffic callback (a new optional RMW vtable slot, its fan-out and runtime trampolines), the spin stop query, per-slot guard wakes, and the action server and client arming one waker over every endpoint"
+
+[[change]]
+crate = "nros-rmw-cffi"
+kind = "block"
+from = 414
+delta = 3
+reason = "GitHub #6832: the link-traffic callback (a new optional RMW vtable slot, its fan-out and runtime trampolines), the spin stop query, per-slot guard wakes, and the action server and client arming one waker over every endpoint"
+
+[[change]]
+crate = "nros-rmw-cffi"
+kind = "fn"
+from = 44
+delta = 1
+reason = "GitHub #6832: the link-traffic callback (a new optional RMW vtable slot, its fan-out and runtime trampolines), the spin stop query, per-slot guard wakes, and the action server and client arming one waker over every endpoint"
+
+[[change]]
+crate = "nros-rmw-cffi"
+kind = "extern"
+from = 235
+delta = 5
+reason = "GitHub #6832: the link-traffic callback (a new optional RMW vtable slot, its fan-out and runtime trampolines), the spin stop query, per-slot guard wakes, and the action server and client arming one waker over every endpoint"
+
+[[change]]
+crate = "nros-rmw-zenoh"
+kind = "block"
+from = 148
+delta = -1
+reason = "GitHub #6832: the link-traffic callback (a new optional RMW vtable slot, its fan-out and runtime trampolines), the spin stop query, per-slot guard wakes, and the action server and client arming one waker over every endpoint"
+
+[[change]]
+crate = "nros-rmw-zenoh"
+kind = "fn"
+from = 12
+delta = 1
+reason = "GitHub #6832: the link-traffic callback (a new optional RMW vtable slot, its fan-out and runtime trampolines), the spin stop query, per-slot guard wakes, and the action server and client arming one waker over every endpoint"
