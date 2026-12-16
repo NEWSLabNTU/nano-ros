@@ -2920,7 +2920,16 @@ _require-build-sources:
         exit 0
     fi
     source scripts/build/cargo.sh
-    "$(nros_cli_bin)" setup --build-sources --check
+    # GitHub #6914 -- a NARROWED build (NROS_FIXTURE_ID / NROS_FIXTURE_BUILDER)
+    # checks only the sources its selection can read: the PX4-only members of
+    # the union are left out unless a PX4 compile-check unit is selected. An
+    # unnarrowed build checks the whole union, as before.
+    source scripts/build/px4-compile-checks.sh
+    only=()
+    for m in $(nros_build_sources_for_run "$(pwd)"); do
+        only+=(--source "$m")
+    done
+    "$(nros_cli_bin)" setup --build-sources --check "${only[@]}"
 
 # Warn (non-fatal) about prebuilt fixture cells whose inputs changed since the
 # binary was built — sources edited without re-running build-fixtures. Runs the

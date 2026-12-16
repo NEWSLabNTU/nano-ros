@@ -54,14 +54,19 @@
 # so tier 1 on the self-hosted runner was red on it every night (issue 1651).
 # The top tree is a depth-1 fetch by SHA (~406 MB); PX4's own sub-submodules are
 # `just px4 setup`'s concern and this fixture does not need them.
+#
+# GitHub #6914: a NARROWED fixture build (NROS_FIXTURE_ID / NROS_FIXTURE_BUILDER)
+# checks only the members its selection reads. The two PX4 members are read by
+# the PX4 compile-check units alone (scripts/build/px4-compile-checks.sh says
+# which), so a narrowing that selects none of those leaves them out.
 build_sources = [
     "zenoh-pico",             # zpico-sys build.rs (root member)
     "mbedtls",                # zpico-sys TLS build (root member)
     "cyclonedds-src",         # cyclonedds-sys build.rs (root member)
     "micro-xrce-dds-client",  # nros-rmw-xrce-cffi build.rs (root member)
     "micro-cdr",              # nros-rmw-xrce-cffi build.rs (root member)
-    "px4-rs",                 # px4-sitl-tests is a root cargo path-dep — the
-                              # workspace cannot even LOAD without it
+    "px4-rs",                 # the out-of-workspace SITL crate path-deps it
+                              # (`just px4 test-sitl`); no fixture build reads it
     "px4-autopilot",          # px4_bridge_ffi compile check reads its msg/ tree
 ]
 

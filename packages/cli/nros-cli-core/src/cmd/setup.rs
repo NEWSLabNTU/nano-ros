@@ -437,7 +437,9 @@ fn route(args: &Args) -> Result<Route> {
         Route::OfflineDirs => &["--offline-dirs"],
         Route::Workspace => &["--workspace", "--check"],
         Route::System => &["--system", "--check", "--role"],
-        Route::BuildSources => &["--build-sources", "--check"],
+        // GitHub #6914 -- `--source` names the members of the union a
+        // narrowed run needs; the arm checks (or provisions) only those.
+        Route::BuildSources => &["--build-sources", "--check", "--source"],
         Route::CheckTools => &["--check", "--tool"],
         // The board is RESOLVED there (phase-422 W7), not dropped.
         Route::CheckAll => &["--check", "<board>"],
@@ -784,6 +786,7 @@ fn run_setup(args: Args) -> Result<()> {
         return run_build_sources(
             &index,
             &index_path,
+            &args.sources,
             args.check,
             args.dry_run,
             shallow_override(&args),
@@ -2195,6 +2198,7 @@ fn build_stage_report(index: &SdkIndex, workspace: &Path) -> Vec<(String, ProbeR
 fn run_build_sources(
     index: &SdkIndex,
     index_path: &Path,
+    only: &[String],
     check: bool,
     dry_run: bool,
     shallow: Option<bool>,
@@ -2202,6 +2206,30 @@ fn run_build_sources(
     if index.build_sources.is_empty() {
         bail!("nros setup --build-sources: the index declares no top-level `build_sources`");
     }
+    // GitHub #6914 -- a run that needs part of the union names that part with
+    // `--source`. A name outside the union is refused, never silently checked
+    // as a member: it would read as "present" for a source no build stage has.
+    if let Some(stray) = only.iter().find(|n| !index.build_sources.contains(n)) {
+        bail!(
+            "nros setup --build-sources --source {stray}: `{stray}` is not in the index's \
+             `build_sources` (members: {})",
+            index.build_sources.join(", ")
+        );
+    }
+    let selected: Vec<String> = if only.is_empty() {
+        index.build_sources.clone()
+    } else {
+        index
+            .build_sources
+            .iter()
+            .filter(|n| only.contains(n))
+            .cloned()
+            .collect()
+    };
+    let index = &SdkIndex {
+        build_sources: selected,
+        ..index.clone()
+    };
     // A name in `build_sources` with no `[source.*]` is a data bug — catch it
     // before it looks like a provisioning miss.
     for name in &index.build_sources {
@@ -8676,7 +8704,6 @@ need = "opt-in"
             (&["--workspace", ".", "--tool", "ninja"], "--tool"),
             (&["--system", "--tool", "ninja"], "--tool"),
             (&["--system", "linux"], "<board>"),
-            (&["--build-sources", "--source", "lwip"], "--source"),
             (&["--tool", "ninja", "--rmw", "xrce"], "--rmw"),
             (&["--check", "linux", "--rmw", "xrce"], "--rmw"),
             (&["--source", "lwip", "--prefix", "/x"], "--prefix"),
@@ -8701,6 +8728,12 @@ need = "opt-in"
             (&["linux"], Route::Board),
             (&[], Route::Board),
             (&["--check", "linux"], Route::CheckAll),
+            // GitHub #6914 -- `--source` names the part of the union a
+            // narrowed run checks.
+            (
+                &["--build-sources", "--check", "--source", "zenoh-pico"],
+                Route::BuildSources,
+            ),
             (&["--check"], Route::CheckAll),
             (
                 &["--check", "--tool", "ninja", "--tool", "make"],
