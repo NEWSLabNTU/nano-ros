@@ -151,14 +151,18 @@ template <typename S> class Client {
     using RequestType = typename S::Request;
     using ResponseType = typename S::Response;
 
-#if defined(NROS_CPP_HAS_STD_PROMISE) // hosted-family: shared-future-interop
+#if defined(NROS_CPP_HAS_SHARED_PTR) // hosted-family: shared-ptr-interop
     /// Upstream's `Client<S>::SharedRequest` / `SharedResponse` /
     /// `SharedFuture`, the names a ported per-request callback is spelled in
     /// (`[](rclcpp::Client<S>::SharedFuture f) { f.get()->sum; }`). The same
     /// types as `PollClient<S>`'s, which is the client that sends such a request.
     using SharedRequest = ::std::shared_ptr<RequestType>;
     using SharedResponse = ::std::shared_ptr<ResponseType>;
+#if defined(NROS_CPP_HAS_STD_PROMISE) // hosted-family: shared-future-interop
     using SharedFuture = ::rclcpp::detail::DrivenSharedFuture<SharedResponse>;
+#else
+    using SharedFuture = ::rclcpp::detail::PumpedSharedFuture<SharedResponse>;
+#endif
 #endif
 
     /// Typed response-handler signature for the

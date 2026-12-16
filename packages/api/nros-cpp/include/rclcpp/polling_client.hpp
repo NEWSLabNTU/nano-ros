@@ -188,11 +188,13 @@ template <typename S> class PollClient {
             return future.wait_for(timeout);
         }
 #endif
-#if defined(NROS_CPP_HAS_STD_PROMISE) // hosted-family: shared-future-interop
+#if defined(NROS_CPP_HAS_SHARED_PTR) // hosted-family: shared-ptr-interop
         /// `share()`. Moves the future into shared state and returns
-        /// a `SharedFutureAndRequestId` whose `future` IS-A
-        /// `std::shared_future<std::shared_ptr<Response>>`
-        /// (`rclcpp::detail::DrivenSharedFuture`): copy it to as many waiters as
+        /// a `SharedFutureAndRequestId` whose `future` is a
+        /// `SharedFuture`: a `std::shared_future<std::shared_ptr<Response>>`
+        /// (`rclcpp::detail::DrivenSharedFuture`) where there is a
+        /// `std::promise`, and the same contract over a shared slot
+        /// (`rclcpp::detail::PumpedSharedFuture`) where there is not. Copy it to as many waiters as
         /// you like, and each `get()` returns the SAME response. Its waits
         /// drive the executor the client was created on; a request whose client
         /// went away (or that was removed) settles to a null response instead
@@ -201,20 +203,28 @@ template <typename S> class PollClient {
             return PollClient::share_request(static_cast<FutureAndRequestId&&>(*this));
         }
 #else
-        /// **REFUSED** without `std::promise`: a freestanding
-        /// build, or a hosted libstdc++ without threads. Keep the one
-        /// `FutureAndRequestId` and read it with `future.try_take` / `wait`.
+        /// **REFUSED** on a freestanding build (no `std::shared_ptr`). Keep
+        /// the one `FutureAndRequestId` and read it with `future.try_take` /
+        /// `wait`. A hosted libstdc++ without threads (no `std::promise`) has
+        /// it, over a shared slot instead of a promise.
         template <typename T = void> void share() {
             static_assert(::rclcpp::detail::refuse<T>::value, NROS_RCLCPP_REFUSE_SHARED_FUTURE);
         }
 #endif
     };
 
+#if defined(NROS_CPP_HAS_SHARED_PTR)  // hosted-family: shared-ptr-interop
 #if defined(NROS_CPP_HAS_STD_PROMISE) // hosted-family: shared-future-interop
     /// `rclcpp::Client<S>::SharedFuture`: a
     /// `std::shared_future<SharedResponse>` that drives the executor while it
     /// waits (`rclcpp::detail::DrivenSharedFuture`).
     using SharedFuture = ::rclcpp::detail::DrivenSharedFuture<::std::shared_ptr<ResponseType>>;
+#else
+    /// `rclcpp::Client<S>::SharedFuture` without `std::promise` (a libstdc++
+    /// built without threads, as an RTOS toolchain's is): the same driven
+    /// contract over a shared slot (`rclcpp::detail::PumpedSharedFuture`).
+    using SharedFuture = ::rclcpp::detail::PumpedSharedFuture<::std::shared_ptr<ResponseType>>;
+#endif
 
     /// `rclcpp::Client<S>::SharedFutureAndRequestId`: what
     /// `FutureAndRequestId::share()` returns. Copyable; every copy's `get()`
@@ -319,7 +329,7 @@ template <typename S> class PollClient {
     }
 #endif // NROS_CPP_HAS_SHARED_PTR
 
-#if defined(NROS_CPP_HAS_STD_PROMISE) // hosted-family: shared-future-interop
+#if defined(NROS_CPP_HAS_SHARED_PTR) // hosted-family: shared-ptr-interop
     /// `rclcpp::Client::async_send_request(request, callback)`.
     /// ADOPT-BOUNDED.
     ///
@@ -397,7 +407,7 @@ template <typename S> class PollClient {
     /// client has no pending request with that id.
     bool remove_pending_request(int64_t request_id) { return pending_.remove_seq(request_id); }
 
-#if defined(NROS_CPP_HAS_STD_PROMISE) // hosted-family: shared-future-interop
+#if defined(NROS_CPP_HAS_SHARED_PTR) // hosted-family: shared-ptr-interop
     /// `remove_pending_request(const SharedFutureAndRequestId&)`:
     /// by its request id. Every copy of the shared future then settles to a
     /// null response on its next poll.
@@ -674,8 +684,8 @@ template <typename S> class PollClient {
     /// A future still waiting on this client becomes invalid
     /// (`valid()` false) rather than pointing at freed storage.
     ~PollClient() {
-#if defined(NROS_CPP_HAS_STD_PROMISE) // hosted-family: shared-future-interop
-        drop_callback_pump();         // its timer stops before the requests go
+#if defined(NROS_CPP_HAS_SHARED_PTR) // hosted-family: shared-ptr-interop
+        drop_callback_pump();        // its timer stops before the requests go
 #endif
         pending_.orphan_all();
         if (initialized_) {
@@ -695,7 +705,7 @@ template <typename S> class PollClient {
             nros_cpp_service_client_relocate(other.storage_, storage_);
         }
         other.pending_.move_to(pending_, static_cast<void*>(storage_));
-#if defined(NROS_CPP_HAS_STD_PROMISE) // hosted-family: shared-future-interop
+#if defined(NROS_CPP_HAS_SHARED_PTR) // hosted-family: shared-ptr-interop
 #endif
         callback_pump_ = other.callback_pump_;
         other.callback_pump_ = nullptr;
@@ -704,7 +714,7 @@ template <typename S> class PollClient {
 
     PollClient& operator=(PollClient&& other) {
         if (this != &other) {
-#if defined(NROS_CPP_HAS_STD_PROMISE) // hosted-family: shared-future-interop
+#if defined(NROS_CPP_HAS_SHARED_PTR) // hosted-family: shared-ptr-interop
             drop_callback_pump();
 #endif
             pending_.orphan_all();
@@ -718,7 +728,7 @@ template <typename S> class PollClient {
                 nros_cpp_service_client_relocate(other.storage_, storage_);
             }
             other.pending_.move_to(pending_, static_cast<void*>(storage_));
-#if defined(NROS_CPP_HAS_STD_PROMISE) // hosted-family: shared-future-interop
+#if defined(NROS_CPP_HAS_SHARED_PTR) // hosted-family: shared-ptr-interop
 #endif
             callback_pump_ = other.callback_pump_;
             other.callback_pump_ = nullptr;
@@ -737,6 +747,7 @@ template <typename S> class PollClient {
 
     friend class ::rclcpp::Node;
 
+#if defined(NROS_CPP_HAS_SHARED_PTR)  // hosted-family: shared-ptr-interop
 #if defined(NROS_CPP_HAS_STD_PROMISE) // hosted-family: shared-future-interop
     /// What a `SharedFutureAndRequestId` drives: the request's own
     /// future, moved off the caller, and the promise every copy waits on. The
@@ -748,21 +759,42 @@ template <typename S> class PollClient {
         ::std::promise<::std::shared_ptr<ResponseType>> promise;
         bool settled = false;
 
-        /// One poll of the request: fulfil the promise with the reply, or with
-        /// a null response once the request can never be answered (removed,
-        /// or its client destroyed / moved over), so no copy waits forever.
-        static void pump(void* ctx) {
-            SharedRequestState* st = static_cast<SharedRequestState*>(ctx);
-            if (st->settled) return;
-            if (st->future.is_ready()) {
-                st->settled = true;
-                st->promise.set_value(st->future.get());
-            } else if (!st->future.valid()) {
-                st->settled = true;
-                st->promise.set_value(::std::shared_ptr<ResponseType>());
-            }
+        ::rclcpp::detail::PumpCell& pump_cell() { return cell; }
+        bool is_settled() const { return settled; }
+        void settle(::std::shared_ptr<ResponseType> v) {
+            settled = true;
+            promise.set_value(static_cast<::std::shared_ptr<ResponseType>&&>(v));
         }
     };
+#else
+    /// The same, with no `std::promise` to wait on (a libstdc++ without
+    /// threads): the value lands in a shared slot every copy reads. The slot,
+    /// and so its pump cell, is the first member.
+    struct SharedRequestState {
+        ::rclcpp::detail::SharedSlot<::std::shared_ptr<ResponseType>> slot;
+        ::rclcpp::Future<ResponseType> future;
+
+        ::rclcpp::detail::PumpCell& pump_cell() { return slot.cell; }
+        bool is_settled() const { return slot.settled; }
+        void settle(::std::shared_ptr<ResponseType> v) {
+            slot.value = static_cast<::std::shared_ptr<ResponseType>&&>(v);
+            slot.settled = true;
+        }
+    };
+#endif
+
+    /// One poll of a shared request: settle it with the reply, or with a null
+    /// response once it can never be answered (removed, or its client
+    /// destroyed / moved over), so no copy waits forever.
+    static void pump_request(void* ctx) {
+        SharedRequestState* st = static_cast<SharedRequestState*>(ctx);
+        if (st->is_settled()) return;
+        if (st->future.is_ready()) {
+            st->settle(st->future.get());
+        } else if (!st->future.valid()) {
+            st->settle(::std::shared_ptr<ResponseType>());
+        }
+    }
 
     /// The requests that were given a callback, and the timer
     /// that runs them. On the heap, so the timer's context survives the
@@ -834,15 +866,21 @@ template <typename S> class PollClient {
         out.request_id = f.request_id;
         if (!f.future.valid()) return out; // an empty future shares as an empty one
         ::std::shared_ptr<SharedRequestState> st = ::std::make_shared<SharedRequestState>();
-        st->cell.fn = &SharedRequestState::pump;
-        st->cell.ctx = st.get();
-        st->cell.executor = f.future.executor_;
+        st->pump_cell().fn = &PollClient::pump_request;
+        st->pump_cell().ctx = st.get();
+        st->pump_cell().executor = f.future.executor_;
         st->future = static_cast<::rclcpp::Future<ResponseType>&&>(f.future);
         f.request_id = ::rclcpp::detail::SEQUENCE_ID_UNKNOWN;
+#if defined(NROS_CPP_HAS_STD_PROMISE) // hosted-family: shared-future-interop
         ::std::shared_future<::std::shared_ptr<ResponseType>> sf = st->promise.get_future().share();
         ::std::shared_ptr<::rclcpp::detail::PumpCell> cell(st, &st->cell);
         out.future = SharedFuture(sf, cell);
-        SharedRequestState::pump(st.get()); // a reply already in settles now
+#else
+        out.future = SharedFuture(
+            ::std::shared_ptr<::rclcpp::detail::SharedSlot<::std::shared_ptr<ResponseType>>>(
+                st, &st->slot));
+#endif
+        pump_request(st.get()); // a reply already in settles now
         return out;
     }
 #endif

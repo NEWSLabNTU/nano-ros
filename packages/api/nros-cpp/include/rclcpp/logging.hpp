@@ -415,14 +415,14 @@ template <typename T> struct refuse {
     "spin_until_future_complete() inside a callback: its executor is already dispatching. "        \
     "Take the reply on a later callback. Returning INTERRUPTED."
 
-// `FutureAndRequestId::share()`. The shared future a request
-// shares into is a `std::shared_future` over a `std::promise`, which a
-// freestanding build (and a hosted libstdc++ without threads) does not have.
+// `FutureAndRequestId::share()`. The shared future a request shares into
+// lives in a `std::shared_ptr` every copy holds, which a freestanding build
+// (no `NROS_CPP_STD`) does not have.
 #define NROS_RCLCPP_REFUSE_SHARED_FUTURE                                                           \
-    "FutureAndRequestId::share() is REFUSED by nano-ros without std::promise: a "                  \
-    "SharedFutureAndRequestId is a std::shared_future, which needs std::promise and a "            \
-    "heap; a freestanding build, or a hosted libstdc++ built without threads, has neither. Keep "  \
-    "the one FutureAndRequestId: its .request_id is there, and .future.try_take(resp) / "          \
+    "FutureAndRequestId::share() is REFUSED by nano-ros on a freestanding build: a "               \
+    "SharedFutureAndRequestId is shared state behind a std::shared_ptr, and a build without "      \
+    "NROS_CPP_STD has neither std::shared_ptr nor a heap for it. Keep the one "                    \
+    "FutureAndRequestId: its .request_id is there, and .future.try_take(resp) / "                  \
     ".future.wait(executor_handle, timeout_ms, resp) read the reply into storage you own."
 
 // `rclcpp::ParameterEventHandler` hands its callbacks
