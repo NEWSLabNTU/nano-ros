@@ -7,10 +7,12 @@
 #
 # The number is `trim-caches.py --start-free <run>`: the run's measured peak
 # write (`[floor.<run>]` in .config/cache-budgets.toml) plus this host's
-# during-run guard. When the run is UNMEASURED (exit 4) it falls back to
-# <fallback-gib>, or to the guard alone when none is given. Any OTHER failure
-# to answer (an unreadable budgets file, a crash) refuses, naming it: a start
-# check that cannot read its number must not let the run start unchecked.
+# during-run guard. When the run's entry STATES it is unmeasured
+# (`unmeasured = "<why>"`, exit 4) it falls back to <fallback-gib>, or to the
+# guard alone when none is given. Any OTHER failure to answer refuses, naming
+# it: a kind with no entry or one that states neither (exit 5, so a misspelt
+# table never reads as unmeasured), an unreadable budgets file, a crash. A
+# start check that cannot read its number must not let the run start unchecked.
 # Then `nros_disk_floor` checks the checkout's filesystem, with its remedy
 # text and <knob> as the override.
 
