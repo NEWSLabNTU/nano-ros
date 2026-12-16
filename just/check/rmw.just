@@ -536,6 +536,18 @@ router-sourced-twins:
 router-alive-probe:
     @bash tests/router-alive-probe-tests.sh
 
+# GitHub #6916 -- a router started from the shell loads ITS OWN libzenohc:
+# `nros_router_env_exec` puts `<prefix>/opt/zenoh_cpp_vendor/lib` first,
+# whatever the caller inherited, like the test fixture's
+# `paired_zenoh_library_dir`. A partial ROS environment (`<prefix>/lib` but not
+# the vendor dir) used to skip `setup.bash` and die on `libzenohc.so: cannot
+# open`. Stand-in router plus a negative control against main's function; the
+# real router is checked with `ldd` where a ROS install has one. Starts no
+# router on a port.
+# guideline: none -- a regression test for one launcher defect (#6916), not a general rule
+router-zenohc-pairing:
+    @bash tests/router-zenohc-pairing-tests.sh
+
 # phase-519 W4 — the XRCE agent's sibling: no doc or example starts
 # `MicroXRCEAgent <transport>` by hand; `just xrce agent <locator>` is the door.
 xrce-agent-invocations:
