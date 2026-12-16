@@ -605,7 +605,13 @@ impl ResolvedRmwIn {
         let c_us = cost
             .filter(|c| c.is_finite() && *c >= 0.0)
             .map(|c| c.ceil() as u64);
-        Some(SessionDrive::Caller { c_us, fact: named })
+        // GitHub #6852: the sessions and their links are the image's facts,
+        // not the backend's; the road states them.
+        Some(SessionDrive::Caller {
+            c_us,
+            fact: named,
+            sessions: Vec::new(),
+        })
     }
 
     /// What the descriptor states for `fact` (`[rmw.facts]`, issue 2174):

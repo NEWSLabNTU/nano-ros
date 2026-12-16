@@ -2,7 +2,7 @@ use super::*;
 use nros_orchestration_ir::{
     callback_record::{CallbackKind, ReleaseSource, Rule},
     levels::{Level as Band, LevelMember, LevelMethod, LevelPlan},
-    rta::Finding as RtaFinding,
+    rta::{Finding as RtaFinding, SessionDrive},
 };
 use nros_rt_ir::{
     Diag, Dir, Rir, Tir,
@@ -153,7 +153,13 @@ fn ir(
         false,
         tir,
         Some(Dir::new(vec![plan], vec![], vec![])),
-        Some(Rir::default().with_kernel(false, None, stated_tick(FIXTURE_TICK_US), None)),
+        // GitHub #6852: the backend's own task reads the sessions, so no
+        // drain; a test of the drain states its drive itself.
+        Some(
+            Rir::default()
+                .with_kernel(false, None, stated_tick(FIXTURE_TICK_US), None)
+                .with_session_drive(Some(SessionDrive::Task)),
+        ),
     )
 }
 

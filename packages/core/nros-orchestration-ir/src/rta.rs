@@ -1515,13 +1515,67 @@ pub enum SessionDrive {
     /// pass (zenoh in caller mode, XRCE): an arrival for another level waits
     /// for that drain.
     Caller {
-        /// One drain's cost: the drive cost of every session the executor
-        /// drives, summed. `None` when the board does not state it.
+        /// One drain release's cost: reading one link frame (at most one
+        /// MTU) of one session, with the session timers then due. `None`
+        /// when the board does not state it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         c_us: Option<u64>,
         /// The board fact that states the cost (`zenoh.drive_io_cost`).
         fact: String,
+        /// Each session the executor drives, with its link's least frame
+        /// distance. Empty when the image's sessions are not known.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sessions: Vec<SessionLink>,
     },
+}
+
+// GitHub #6852.
+/// One RMW session the executor's boot worker drives, and how often its link
+/// can deliver a frame.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct SessionLink {
+    /// The session, as the image names it.
+    pub session: String,
+    /// The least distance, µs, between two frames its link can deliver:
+    /// `floor(wire_bytes(smallest frame) × 1e6 / byte_rate)` of the link the
+    /// session's locator uses, so the frame rate it gives errs high. The
+    /// smallest frame is the transport's (a keepalive) over the link's
+    /// headers. `None` when the link's bandwidth or MTU is not stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_frame_gap_us: Option<u64>,
+}
+
+// GitHub #6852.
+/// The least release distance of a drain over `sessions`: one release per
+/// frame of any of them, so `floor(1 / Σ 1/gap)`. `None` when no session is
+/// known or one states no frame distance. Exact over the gaps' least common
+/// multiple; past `u128`, `min gap / n`, which is never above it.
+#[must_use]
+pub fn drain_period_us(sessions: &[SessionLink]) -> Option<u64> {
+    if sessions.is_empty() {
+        return None;
+    }
+    let gaps = sessions
+        .iter()
+        .map(|s| s.min_frame_gap_us.map(|g| u128::from(g.max(1))))
+        .collect::<Option<Vec<u128>>>()?;
+    let gcd = |mut a: u128, mut b: u128| {
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        a
+    };
+    let exact = gaps
+        .iter()
+        .try_fold(1u128, |l, g| (l / gcd(l, *g)).checked_mul(*g));
+    let p = match exact {
+        Some(l) => {
+            let releases: u128 = gaps.iter().map(|g| l / g).sum();
+            l / releases
+        }
+        None => gaps.iter().min().copied().unwrap_or(1) / gaps.len() as u128,
+    };
+    Some(u64::try_from(p).unwrap_or(u64::MAX).max(1))
 }
 
 // GitHub #6852.
@@ -1575,9 +1629,10 @@ pub struct Drain {
     pub c_us: Option<u64>,
     /// The board fact that would state it (`zenoh.drive_io_cost`).
     pub fact: String,
-    /// Its least release distance: it runs at most once per arrival of an
-    /// input it feeds.
-    pub period_us: u64,
+    /// Its least release distance: one release per link frame of any session
+    /// it drives ([`drain_period_us`]). `None` when a session's link rate is
+    /// not stated.
+    pub period_us: Option<u64>,
 }
 
 // GitHub #6852.
@@ -1591,8 +1646,25 @@ pub struct Drain {
 /// of one job's cost, beside any other less urgent job it cannot preempt).
 /// An unstated cost leaves every callback it is charged to unbounded,
 /// naming `drain.fact`.
+/// An unstated release distance leaves them unbounded too, naming the
+/// link's bandwidth and MTU.
 pub fn charge_drain(core: &mut Core, boot: usize, drain: &Drain) {
-    let period = drain.period_us.max(1);
+    let unbounded = match (drain.c_us, drain.period_us) {
+        (None, _) => Some(gap(
+            "session-drain",
+            &format!(
+                "the boot level drives the RMW sessions, and the board states no \
+                 `{}`, the cost of one drain",
+                drain.fact
+            ),
+        )),
+        (Some(_), None) => Some(gap(
+            "wake-rate",
+            "the boot level drives the RMW sessions, and no session's link states the \
+             bandwidth and MTU (`[net.<name>]`) that bound how often a frame wakes the drain",
+        )),
+        (Some(_), Some(_)) => None,
+    };
     core.tasks.push(Task {
         refused: None,
         name: DRAIN.to_string(),
@@ -1603,23 +1675,14 @@ pub fn charge_drain(core: &mut Core, boot: usize, drain: &Drain) {
         suspension: None,
         queue: Queue::NotAQueue,
         evidence: Evidence::Declared,
-        arrival: Some(Arrival {
-            period_us: period,
+        arrival: drain.period_us.map(|p| Arrival {
+            period_us: p.max(1),
             jitter_us: 0,
         }),
-        d_us: Some(period),
+        d_us: drain.period_us.map(|p| p.max(1)),
         miss: None,
         service: Service::Direct,
-        unbounded: drain.c_us.is_none().then(|| {
-            gap(
-                "session-drain",
-                &format!(
-                    "the boot level drives the RMW sessions, and the board states no \
-                     `{}`, the cost of one drain",
-                    drain.fact
-                ),
-            )
-        }),
+        unbounded,
         np_with: Vec::new(),
         extra_pass: false,
         tick_released: false,
@@ -2824,6 +2887,33 @@ fn executor_server_before_6290(
 
 #[cfg(test)]
 mod tests {
+
+    // GitHub #6852.
+    #[test]
+    fn a_drains_period_is_one_release_per_frame_of_any_session() {
+        let on = |gaps: &[Option<u64>]| {
+            drain_period_us(
+                &gaps
+                    .iter()
+                    .map(|g| SessionLink {
+                        session: "s".into(),
+                        min_frame_gap_us: *g,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(on(&[Some(10)]), Some(10));
+        assert_eq!(on(&[Some(2), Some(2)]), Some(1));
+        // 1/3 + 1/6 = 1/2.
+        assert_eq!(on(&[Some(3), Some(6)]), Some(2));
+        // 1/4 + 1/6 = 5/12: 12/5 floors to 2, never rounded up.
+        assert_eq!(on(&[Some(4), Some(6)]), Some(2));
+        assert_eq!(on(&[]), None);
+        assert_eq!(on(&[Some(4), None]), None);
+        // Past u128, a bound that is never above the exact one.
+        let big = [Some(u64::MAX), Some(u64::MAX - 1), Some(u64::MAX - 2)];
+        assert!(on(&big).unwrap() <= u64::MAX / 3 + 1);
+    }
     use super::*;
 
     fn task(name: &str, level: usize, rank: usize, c: u64, t: u64, d: u64) -> Task {

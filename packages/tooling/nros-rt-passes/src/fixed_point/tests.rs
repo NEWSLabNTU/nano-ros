@@ -133,7 +133,13 @@ fn ir(records: Vec<CallbackRecord>, carries: &[(&str, &str)], merges: Vec<Callba
         false,
         tir,
         Some(Dir::new(vec![plan], vec![], vec![])),
-        Some(Rir::default().with_kernel(false, None, stated_tick(FIXTURE_TICK_US), None)),
+        // GitHub #6852: the backend's own task reads the sessions, so no
+        // drain; a test of the drain states its drive itself.
+        Some(
+            Rir::default()
+                .with_kernel(false, None, stated_tick(FIXTURE_TICK_US), None)
+                .with_session_drive(Some(SessionDrive::Task)),
+        ),
     )
 }
 
@@ -939,10 +945,27 @@ fn drained(boot_c: u64, drive: Option<SessionDrive>) -> Ir {
     ir
 }
 
+/// The least frame distance of [`caller`]'s one session's link.
+const FRAME_GAP_US: u64 = 10_000;
+
 fn caller(c_us: Option<u64>) -> Option<SessionDrive> {
+    caller_on(c_us, &[Some(FRAME_GAP_US)])
+}
+
+/// The boot worker drives one session per entry of `gaps`, each link with
+/// that least frame distance.
+fn caller_on(c_us: Option<u64>, gaps: &[Option<u64>]) -> Option<SessionDrive> {
     Some(SessionDrive::Caller {
         c_us,
         fact: "zenoh.drive_io_cost".into(),
+        sessions: gaps
+            .iter()
+            .enumerate()
+            .map(|(i, g)| rta::SessionLink {
+                session: format!("s{i}"),
+                min_frame_gap_us: *g,
+            })
+            .collect(),
     })
 }
 
@@ -1126,4 +1149,51 @@ fn a_sample_published_inside_the_image_skips_the_drain() {
     let caller = iterate(&ir_of(caller(None))).unwrap();
     assert_eq!(r_of(&thread, "/u/sub_x"), r_of(&caller, "/u/sub_x"));
     assert!(r_of(&caller, "/u/sub_x").is_some());
+}
+
+/// Only the boot level takes messages from outside the image, and a more
+/// urgent timer is fed by nothing: no input waits for the drain, but every
+/// frame the link delivers is still one drain on the boot level.
+fn boot_fed_only(drive: Option<SessionDrive>) -> FixedPoint {
+    let mut ir = ir(
+        vec![
+            timer_rec("/v", 10_000, 0, 500, 10_000),
+            sub_rec("/boot", "sub_own", 20_000, 500, 20_000),
+            timer_rec("/boot", 20_000, 0, 1_000, 20_000),
+        ],
+        &[],
+        vec![],
+    );
+    ir.rir = ir.rir.map(|r| r.with_session_drive(drive));
+    iterate(&ir).unwrap()
+}
+
+#[test]
+fn a_drain_is_released_by_every_link_frame_not_only_by_the_inputs_it_feeds() {
+    let thread = boot_fed_only(Some(SessionDrive::Task));
+    let slow = boot_fed_only(caller_on(Some(DRAIN_US), &[Some(10_000)]));
+    let fast = boot_fed_only(caller_on(Some(DRAIN_US), &[Some(1_000)]));
+    let r = |fp: &FixedPoint, cb: &str| r_of(fp, cb).expect("bounded");
+    // No callback off the boot level takes a session's message, yet the
+    // boot level drains: the urgent timer is blocked by one drain.
+    assert_eq!(r(&slow, "/v/tick"), r(&thread, "/v/tick") + DRAIN_US);
+    // A link that delivers frames ten times as often releases ten times as
+    // many drains into the boot level's window.
+    let (s, f) = (r(&slow, "/boot/tick"), r(&fast, "/boot/tick"));
+    assert!(s >= r(&thread, "/boot/tick") + DRAIN_US, "thread, slow {s}");
+    assert!(f >= s + DRAIN_US, "slow {s}, fast {f}");
+    // Two sessions' frames both release it: as often as their summed rates.
+    let two = boot_fed_only(caller_on(Some(DRAIN_US), &[Some(2_000), Some(2_000)]));
+    assert_eq!(r(&two, "/boot/tick"), f);
+}
+
+#[test]
+fn an_unstated_link_rate_is_a_wake_rate_gap_naming_the_link() {
+    for gaps in [&[][..], &[Some(FRAME_GAP_US), None][..]] {
+        let fp = iterate(&drained(1_000, caller_on(Some(DRAIN_US), gaps))).unwrap();
+        for cb in ["/u/sub_ext", "/boot/tick"] {
+            let why = verdict(&fp, cb).outcome.no_bound().expect("unbounded");
+            assert!(why.contains("[net.<name>]"), "{gaps:?} {cb}: {why}");
+        }
+    }
 }
