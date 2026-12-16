@@ -1,0 +1,5 @@
+{
+  "key": "rust:PARK_YIELDED",
+  "verdict": "extension",
+  "why": "GitHub #6832 -- the value a level's park returns when it gave the executor to a more urgent level instead of waiting. rclrs has no levels and no park of its own."
+}
