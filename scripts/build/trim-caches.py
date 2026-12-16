@@ -40,8 +40,11 @@ Units are not all cargo target dirs (`unit` in the budgets file):
 `cargo` finds them by `CACHEDIR.TAG` as above, `depth` takes the directories
 `depth` levels below the area (a Zephyr line's `build-*` dirs), `artifacts`
 takes each compiled artifact of a target dir (its fingerprint with the `deps/`,
-`build/` and `incremental/` entries of the same hash), so an over-budget warm
-dir loses its oldest artifacts instead of everything (GitHub #6847), and `cli-target`
+`build/` entries of the same hash; every other `deps/`, `build/`,
+`incremental/` and `examples/` entry is a unit of its own), so an over-budget
+warm dir loses its oldest artifacts instead of everything (GitHub #6847). Their
+recency survives a `relatime` mount only when the run ARMS the trim at its start
+(`--arm`, which `just ci gate` does): see `arm`. `cli-target`
 is the CLI's own target dir: every profile dir, `release/`'s caches last, never
 the `nros` binary the gate runs.
 
@@ -84,6 +87,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -247,6 +251,37 @@ def open_paths() -> list[str]:
     return out
 
 
+def holder_of(paths: list[Path]) -> str | None:
+    """`<comm> (pid N)` of a live process with a file open, or its cwd, under
+    one of `paths`, for the report: who keeps a unit (GitHub #6847)."""
+    prefixes = [str(p).rstrip("/") for p in paths]
+
+    def under(t: str) -> bool:
+        return any(t == q or t.startswith(q + "/") for q in prefixes)
+
+    for pid in _scandir(Path("/proc")):
+        if not pid.name.isdigit():
+            continue
+        base = Path(pid.path)
+        targets = []
+        try:
+            targets.append(os.readlink(base / "cwd"))
+        except OSError:
+            pass
+        for fd in _scandir(base / "fd"):
+            try:
+                targets.append(os.readlink(fd.path))
+            except OSError:
+                continue
+        if any(under(t) for t in targets):
+            try:
+                comm = (base / "comm").read_text().strip()
+            except OSError:
+                comm = "?"
+            return f"{comm} (pid {pid.name})"
+    return None
+
+
 def cargo_locked(unit: Path) -> bool:
     """A cargo build holds an exclusive lock on its profile dir's
     `.cargo-lock` while it runs, whoever runs it."""
@@ -396,38 +431,144 @@ def dead_entries(profile: Path) -> list[Path]:
     return out
 
 
-def artifact_groups(area: Path) -> list[tuple[Path, list[Path], float]]:
+# GitHub #6847 -- recency on a `relatime` mount. Every gate host here mounts
+# `relatime`, which updates a file's atime only when it is older than the
+# file's mtime or a day old. An artifact every gate reads therefore shows an
+# atime up to a day stale, and plain least-recently-used could evict it before
+# this morning's one-off. So the gate ARMS the trim when it starts
+# (`--arm`): every fingerprint file's atime is set back to its mtime, which is
+# exactly the state in which relatime records the next read. At housekeeping,
+# a unit whose fingerprint was read since the arm was used by THIS run, and
+# the trim stamps it in its own state file (`last-used.json` under the build
+# root's `trim-caches/`). A unit's last use is then the newer of that stamp
+# and its newest fingerprint mtime (its last rebuild), never an atime alone.
+# A trim that was not armed (a dev's own `just trim-caches`) falls back to the
+# atime, with relatime's one-day blur, and says so.
+ARMED_KEY = "armed_at"
+
+
+def state_path() -> Path:
+    return build_root.build_dir(ROOT, "trim-caches") / "last-used.json"
+
+
+def load_state() -> dict:
+    try:
+        return json.loads(state_path().read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state: dict) -> None:
+    p = state_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=0, sort_keys=True))
+    tmp.replace(p)
+
+
+def _fingerprint_files(area: Path):
+    for profile in profiles_in(area):
+        for e in _scandir(profile / ".fingerprint"):
+            if e.is_dir(follow_symlinks=False):
+                yield from (Path(f.path) for f in _scandir(Path(e.path)))
+
+
+def arm(areas: list[Path], state: dict, now: float) -> int:
+    """Make the next read of every fingerprint file visible under relatime:
+    atime = mtime. Returns how many files were reset."""
+    n = 0
+    for area in areas:
+        for f in _fingerprint_files(area):
+            try:
+                st = f.stat(follow_symlinks=False)
+                if st.st_atime > st.st_mtime:
+                    os.utime(f, (st.st_mtime, st.st_mtime), follow_symlinks=False)
+                    n += 1
+            except OSError:
+                pass
+    state[ARMED_KEY] = now
+    return n
+
+
+def _newest(paths: list[Path]) -> tuple[float, float]:
+    """(newest atime, newest mtime) of the files under `paths`."""
+    at = mt = 0.0
+    for p in paths:
+        walk = [p] if not p.is_dir() or p.is_symlink() else None
+        if walk is None:
+            walk = []
+            for dirpath, _, files in os.walk(p):  # walk-ok: build output under build/, never git-tracked
+                walk.extend(Path(dirpath) / f for f in files)
+        for f in walk:
+            try:
+                st = f.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            at, mt = max(at, st.st_atime), max(mt, st.st_mtime)
+    return at, mt
+
+
+def arm_areas(budgets_file: Path = BUDGETS) -> int:
+    cfg = tomllib.loads(budgets_file.read_text())
+    areas = [a for kind, spec in cfg.get("area", {}).items()
+             if spec.get("unit") == "artifacts"
+             and (a := area_path(kind, spec)) is not None and a.is_dir()]
+    state = load_state()
+    n = arm(areas, state, time.time())
+    save_state(state)
+    print(f"trim-caches: armed: {n} fingerprint file(s) reset to record this run's reads")
+    return 0
+
+
+def artifact_groups(area: Path, state: dict | None = None,
+                    now: float | None = None) -> list[tuple[Path, list[Path], float]]:
     """GitHub #6847: one unit per compiled artifact of every profile dir under
     `area`, for a target dir that must never go whole. A unit is
-    `.fingerprint/<name>-<hash>` with every entry of `deps/`, `build/` and
-    `incremental/` carrying the same hash. Its last use is its fingerprint
-    files' newest atime/mtime: cargo reads them on every build, fresh or not.
-    Evicting one costs a rebuild of that artifact alone, and cargo, finding
-    the fingerprint gone, rebuilds it (never links a half-evicted unit)."""
+    `.fingerprint/<name>-<hash>` with every entry of `deps/` and `build/`
+    carrying the same hash. Evicting one costs a rebuild of that artifact
+    alone, and cargo, finding the fingerprint gone, rebuilds it (never links
+    a half-evicted unit).
+
+    Every other entry of `deps/`, `build/`, `incremental/` and `examples/` is
+    a unit of its own. `incremental/` never matches: its session dirs carry a
+    hash of their own (243 measured 55 of 55 unmatched in cli-target's
+    `release/`), and as part of no artifact they were unreclaimable. Such an
+    orphan is aged by its newest file's mtime: it is written when its crate is
+    compiled and read by nothing else.
+
+    Recency: see `arm`. With `state` armed, a fingerprint read since the arm
+    stamps its unit `now`; last use = max(stamp, newest fingerprint mtime).
+    Unarmed, the newest fingerprint atime/mtime."""
+    state = {} if state is None else state
+    now = time.time() if now is None else now
+    armed = state.get(ARMED_KEY)
+    stamps = state.setdefault("units", {})
     out = []
     for profile in profiles_in(area):
         members: dict[str, list[Path]] = {}
-        used: dict[str, float] = {}
-        fp = profile / ".fingerprint"
-        for e in _scandir(fp):
-            if not e.is_dir(follow_symlinks=False) or "-" not in e.name:
-                continue
-            h = _hash_of(e.name)
-            members.setdefault(h, []).append(Path(e.path))
-            best = 0.0
-            for f in _scandir(Path(e.path)):
-                try:
-                    st = f.stat(follow_symlinks=False)
-                except OSError:
-                    continue
-                best = max(best, st.st_atime, st.st_mtime)
-            used[h] = max(used.get(h, 0.0), best)
-        for sub in ("deps", "build", "incremental"):
+        for e in _scandir(profile / ".fingerprint"):
+            if e.is_dir(follow_symlinks=False) and "-" in e.name:
+                members.setdefault(_hash_of(e.name), []).append(Path(e.path))
+        orphans: list[Path] = []
+        for sub in ("deps", "build", "incremental", "examples"):
             for e in _scandir(profile / sub):
-                if "-" in e.name and _hash_of(e.name) in members:
-                    members[_hash_of(e.name)].append(Path(e.path))
+                h = _hash_of(e.name) if "-" in e.name else None
+                if sub != "incremental" and h in members:
+                    members[h].append(Path(e.path))
+                else:
+                    orphans.append(Path(e.path))
         for h, paths in members.items():
-            out.append((paths[0], paths, used[h]))
+            at, mt = _newest([paths[0]])
+            key = str(paths[0])
+            if armed is not None:
+                if at >= armed:
+                    stamps[key] = now
+                used = max(stamps.get(key, 0.0), mt)
+            else:
+                used = max(at, mt, stamps.get(key, 0.0))
+            out.append((paths[0], paths, used))
+        for o in orphans:
+            out.append((o, [o], _newest([o])[1]))
     return out
 
 
@@ -570,6 +711,10 @@ def trim(apply: bool, budgets_file: Path = BUDGETS) -> int:
     freed = 0
     log: list[tuple[Path, int, float, str]] = []
     over: list[str] = []
+    state, now = load_state(), time.time()
+    if state.get(ARMED_KEY) is None:
+        print("trim-caches: not armed (`--arm` at the run's start): recency is the "
+              "fingerprints' atime, which relatime updates at most daily")
     for kind, spec in cfg.get("area", {}).items():
         area = area_path(kind, spec)
         if area is None or not area.is_dir():
@@ -590,7 +735,7 @@ def trim(apply: bool, budgets_file: Path = BUDGETS) -> int:
             # GitHub #6847: never the whole dir. A profile whose cargo lock is
             # held is in use as a whole; otherwise a group is in use when a
             # live process holds one of its files.
-            groups = artifact_groups(area)
+            groups = artifact_groups(area, state, now)
             total = size_of(area)
             locked = {pr for pr in profiles_in(area) if total > budget and cargo_locked(pr)}
             units = [(u, freed_by(m), used) for u, m, used in groups]
@@ -614,12 +759,27 @@ def trim(apply: bool, budgets_file: Path = BUDGETS) -> int:
         else:
             verdict = "nothing evictable"
         if after > budget:
-            # GitHub #6847: what is left is in use, by this run or another.
-            # Reported, never a failure: a check may not judge the run it is
-            # part of, and the next trim takes it once it is free.
-            verdict += (f"; still {after / GIB:.1f} G, over budget: the rest is in use by a "
-                        f"running build ({len(busy)} unit(s)), left for the next trim")
-            over.append(kind)
+            # GitHub #6847: never a failure (a check may not judge the run it
+            # is part of), so this line is the only signal and must say WHY:
+            # units a build holds (named), or bytes no unit covers.
+            busy_size = sum(sz for u, sz, _ in units if u in busy)
+            why = []
+            if busy:
+                names = sorted({h for h in (holder_of(members.get(u, [u])) for u in busy) if h})
+                locks = sorted({str(u.parent.parent) for u in busy
+                                if spec.get("unit") == "artifacts" and u.parent.parent in locked})
+                held_by = "; ".join(
+                    ([f"cargo lock held on {', '.join(locks)}"] if locks else [])
+                    + ([f"open in {', '.join(names)}"] if names else []))
+                why.append(f"{len(busy)} unit(s), {busy_size / GIB:.1f} G, in use "
+                           f"({held_by or 'held when checked, released since'})")
+            outside = after - busy_size
+            if outside > 0:
+                why.append(f"{outside / GIB:.1f} G in no evictable unit (files the trim "
+                           f"never removes, such as uplifted binaries)")
+            verdict += (f"; still {after / GIB:.1f} G, over budget: " + "; ".join(why)
+                        + ", left for the next trim")
+            over.append(f"{kind} ({'; '.join(why)})")
         print(f"trim-caches: {kind}: {len(units)} unit(s), {total / GIB:.1f} G "
               f"/ {budget / GIB:.0f} G budget -> {verdict}")
         if apply:
@@ -632,13 +792,18 @@ def trim(apply: bool, budgets_file: Path = BUDGETS) -> int:
                     log.append((p, size, used,
                                 f"over budget: {kind} {total / GIB:.1f}/{budget / GIB:.0f} G"))
             freed += gone
+    if apply:
+        # Stamps of units that are gone go with them; the arm is spent.
+        state["units"] = {k: v for k, v in state.get("units", {}).items() if Path(k).exists()}
+        state.pop(ARMED_KEY, None)
+        save_state(state)
     path = write_log(log) if apply else None
     if apply and freed:
         print(f"trim-caches: freed {freed / GIB:.1f} G"
               + (f"; deletion log {path}" if path else ""))
     if over:
-        print(f"trim-caches: WARNING: over budget after eviction, all of it in use: "
-              f"{', '.join(over)}", file=sys.stderr)
+        print(f"trim-caches: WARNING: over budget after eviction: {'; '.join(over)}",
+              file=sys.stderr)
     return 0
 
 
@@ -867,55 +1032,112 @@ def self_test() -> None:
         # artifacts, never the whole dir, and keeps what fits.
         tgt = t / "target"
         prof = tgt / "debug"
-        for i in range(4):
+        MB = 1_000_000
+
+        def artifact(i: int, age_h: float) -> None:
             h = f"{i:016x}"
             fpd = prof / ".fingerprint" / f"crate{i}-{h}"
             fpd.mkdir(parents=True)
             (fpd / "lib-crate").write_text("x")
             (prof / "deps").mkdir(exist_ok=True)
-            (prof / "deps" / f"libcrate{i}-{h}.rlib").write_bytes(b"\0" * 1_000_000)
+            (prof / "deps" / f"libcrate{i}-{h}.rlib").write_bytes(b"\0" * MB)
             (prof / "deps" / f"crate{i}-{h}.d").write_text("")
             (prof / "build" / f"crate{i}-{h}").mkdir(parents=True)
-            (prof / "incremental" / f"crate{i}-{h}").mkdir(parents=True)
-            age = now - (4 - i) * 3600  # crate0 oldest
-            os.utime(fpd / "lib-crate", (age, age))
-        groups = artifact_groups(tgt)
-        assert len(groups) == 4, groups
-        assert all(len(m) == 5 for _, m, _ in groups), [m for _, m, _ in groups]
+            when = now - age_h * 3600
+            os.utime(fpd / "lib-crate", (when, when))
+
+        for i in range(4):
+            artifact(i, 4 - i)  # crate0 oldest
+        # An incremental session dir carries a hash of its own: a unit of its
+        # own, aged by its newest file (243: 55 of 55 matched no artifact).
+        inc = prof / "incremental" / "crate0-0011223344556677"
+        inc.mkdir(parents=True)
+        (inc / "s").write_bytes(b"\0" * MB)
+        old = now - 10 * 3600
+        os.utime(inc / "s", (old, old))
+        groups = artifact_groups(tgt, {}, now)
+        by = {u.name: (m, used) for u, m, used in groups}
+        assert len(groups) == 5, sorted(by)
+        assert all(len(by[f"crate{i}-{i:016x}"][0]) == 4 for i in range(4)), by
+        assert by[inc.name][0] == [inc] and abs(by[inc.name][1] - old) < 1, by[inc.name]
         units = [(u, freed_by(m), used) for u, m, used in groups]
-        drop = plan(units, 2_500_000, total=size_of(tgt))
+        drop = plan(units, int(2.5 * MB), total=size_of(tgt))
         names = sorted(u.name.split("-")[0] for u in drop)
-        assert names == ["crate0", "crate1"], f"evicted {names}, wanted the two oldest"
-        busy = {u for u in (g[0] for g in groups) if u.name.startswith("crate0")}
-        drop = plan(units, 2_500_000, busy, total=size_of(tgt))
+        assert names == ["crate0", "crate0", "crate1"], (
+            f"evicted {names}, wanted the incremental dir and the two oldest artifacts")
+        busy = {u for u, _, _ in units if u.name.startswith("crate1")}
+        drop = plan(units, int(2.5 * MB), busy, total=size_of(tgt))
         names = sorted(u.name.split("-")[0] for u in drop)
-        assert names == ["crate1", "crate2"], f"a unit in use was evicted or skipped wrongly: {names}"
+        assert names == ["crate0", "crate0", "crate2"], f"in-use handling: {names}"
+
+        # Relatime: an artifact read by this run must count as used NOW even
+        # though its atime is a day old. Armed, a read after the arm stamps it.
+        st: dict = {}
+        stale = now - 26 * 3600
+        f2 = prof / ".fingerprint" / f"crate2-{2:016x}" / "lib-crate"
+        os.utime(f2, (stale, stale))
+        arm([tgt], st, now - 60)
+        assert os.stat(f2).st_atime == os.stat(f2).st_mtime, "arm did not reset the atime"
+        os.utime(f2, (now - 30, stale))  # what relatime records for a read now
+        used = {u.name.split("-")[0]: x for u, _, x in artifact_groups(tgt, st, now)
+                if u.parent.name == ".fingerprint"}
+        assert used["crate2"] == now, f"a read since the arm was not stamped: {used}"
+        assert used["crate3"] < now - 3000, "an unread artifact was stamped"
+        # The stamp outlives the atime: next run, unarmed reads are invisible.
+        st.pop(ARMED_KEY)
+        os.utime(f2, (stale, stale))
+        used = {u.name.split("-")[0]: x for u, _, x in artifact_groups(tgt, st, now + 10)
+                if u.parent.name == ".fingerprint"}
+        assert used["crate2"] == now, "the stamp was lost"
+
         cfgf = t / "budgets-artifacts.toml"
-        cfgf.write_text(f'[area.t]\nbudget_gib = 0.0025\nbase = "repo"\npath = "{tgt}"\nunit = "artifacts"\n')
+        cfgf.write_text(f'[area.t]\nbudget_gib = {2.5 * MB / GIB}\nbase = "repo"\npath = "{tgt}"\nunit = "artifacts"\n')
         # An absolute `path` is taken as is (`ROOT / "/abs"` is `/abs`). The
-        # real deletion log must not record a synthetic tree.
-        global write_log
-        real_log, write_log = write_log, lambda rows: None
+        # real deletion log and state must not record a synthetic tree.
+        global write_log, load_state, save_state
+        saved = (write_log, load_state, save_state)
+        write_log, load_state, save_state = (lambda rows: None), (lambda: {}), (lambda st: None)
         try:
+            for i in range(4):  # back to plain ages
+                f = prof / ".fingerprint" / f"crate{i}-{i:016x}" / "lib-crate"
+                w = now - (4 - i) * 3600
+                os.utime(f, (w, w))
             assert trim(True, cfgf) == 0
             assert tgt.is_dir() and (prof / ".fingerprint").is_dir(), "the target dir went whole"
             left = sorted(e.name.split("-")[0] for e in os.scandir(prof / ".fingerprint"))
             assert left == ["crate2", "crate3"], f"kept {left}, wanted the two newest"
+            assert not inc.exists(), "the incremental dir was never reclaimed"
             assert not any(e.name.startswith("libcrate0") for e in os.scandir(prof / "deps"))
             assert not (prof / "build" / f"crate0-{0:016x}").exists()
-            # A remainder still over budget because it is in use is a WARNING,
-            # exit 0: the gate whose own target dir this is must not go red.
+            # A remainder over budget because it is in use is a WARNING, exit
+            # 0 -- and it names the holder, never a bare "in use".
+            import contextlib
             import fcntl
+            import io
             lock = prof / ".cargo-lock"
             lock.write_text("")
             with open(lock, "rb") as fh:
                 fcntl.flock(fh, fcntl.LOCK_EX)
                 cfgf.write_text(f'[area.t]\nbudget_gib = 0.000001\nbase = "repo"\npath = "{tgt}"\nunit = "artifacts"\n')
-                assert trim(True, cfgf) == 0, "an in-use remainder failed the trim"
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    rc = trim(True, cfgf)
+                assert rc == 0, "an in-use remainder failed the trim"
+                assert f"cargo lock held on {prof}" in out.getvalue(), out.getvalue()
                 left = sorted(e.name.split("-")[0] for e in os.scandir(prof / ".fingerprint"))
                 assert left == ["crate2", "crate3"], f"evicted from a profile a build holds: {left}"
+            # Nothing running: what is left is named as unreachable, never as
+            # "in use by a running build (0 unit(s))".
+            (prof / "nros").write_bytes(b"\0" * MB)  # an uplifted binary: no unit
+            for e in list(os.scandir(prof / ".fingerprint")):
+                shutil.rmtree(e.path)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                assert trim(True, cfgf) == 0
+            text = out.getvalue()
+            assert "in no evictable unit" in text and "in use" not in text, text
         finally:
-            write_log = real_log
+            write_log, load_state, save_state = saved
 
 
 def main() -> int:
@@ -923,6 +1145,9 @@ def main() -> int:
     ap.add_argument("--apply", action="store_true", help="delete (default: report)")
     ap.add_argument("--measure-run", metavar="CMD",
                     help="run CMD and print how much each area grew")
+    ap.add_argument("--arm", action="store_true",
+                    help="at a run's start: make the run's reads of the artifact "
+                         "areas visible to the next trim (see `arm`)")
     ap.add_argument("--floor", metavar="RUN", nargs="?", const="gate",
                     help="print a run's measured free-space floor (default: gate)")
     ap.add_argument("--guard", action="store_true",
@@ -937,6 +1162,8 @@ def main() -> int:
     if args.start_free:
         return start_free(args.start_free)
     self_test()
+    if args.arm:
+        return arm_areas()
     if args.floor:
         return floor(args.floor)
     if args.measure_run:

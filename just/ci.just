@@ -119,6 +119,12 @@ _gate-inner:
     # which the hosted lanes provide with `init-moved` + `deepen`. Without them
     # `submodule-pins` can only say NOT VERIFIED, and the harness fails a skip.
     bash scripts/ci/pin-baseline.sh provide-moved
+    # GitHub #6847 — arm the housekeeping trim: on a relatime mount it can
+    # only see which cached artifacts THIS gate used if their atimes are reset
+    # first. Never decides the gate: a failure leaves the trim unarmed, which
+    # it reports.
+    python3 scripts/build/trim-caches.py --arm \
+        || echo "ci gate: could not arm the cache trim (it will say so)" >&2
     # User ruling 2026-11-14 — the tier is chosen by the DIFF: one whose every
     # path is documentation (`scripts/ci/gate-tier.py` says which paths count,
     # and why a Markdown file Rust source reads does not) owes `check fast`
