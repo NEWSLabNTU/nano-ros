@@ -1148,9 +1148,11 @@ pub unsafe extern "C" fn nros_cpp_node_has_param(
 // `nros::ComponentNode::declare_parameter<std::vector<T>>` (hosted) is the only
 // caller, and it is why these exist at all: deleting the C++ store without them
 // would have turned a working `std::vector<double>` weight matrix into a
-// silently-defaulted one. Three element types, matching the store's own
-// (`BoolArray` / `IntegerArray` / `DoubleArray`); a string array has no C++
-// facade to serve.
+// silently-defaulted one. Four element types, matching the store's own
+// (`BoolArray` / `IntegerArray` / `DoubleArray` / `StringArray`); GitHub #6955
+// added the string array, which an unmodified Autoware node declares as
+// `std::vector<std::string>`. Its elements cross as NUL-terminated pointers in
+// and one packed NUL-separated buffer out.
 //
 // Values are COPIED into the store, unlike `nros-c`'s `rclc_parameter_*_array`,
 // which records a borrowed pointer the caller must keep alive. That difference
@@ -1279,6 +1281,84 @@ pub unsafe extern "C" fn nros_cpp_node_declare_param_bool_array(
     }
 }
 
+/// Declare a string-array parameter on this node, copying `len` NUL-terminated
+/// elements.
+///
+/// `NROS_CPP_RET_FULL` when there are more elements than the store's
+/// `MAX_STRING_ARRAY_LEN` or one element is longer than its
+/// `MAX_STRING_VALUE_LEN`; `NROS_CPP_RET_INVALID_ARGUMENT` when an element
+/// pointer is null or an element is not UTF-8. Nothing is ever truncated.
+///
+/// # Safety
+/// As [`nros_cpp_node_declare_param_bool`]; `data` must be valid for `len`
+/// pointers (it may be null when `len` is 0), each null or a valid
+/// null-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_cpp_node_declare_param_string_array(
+    node: *const crate::nros_cpp_node_t,
+    name: *const c_char,
+    data: *const *const c_char,
+    len: usize,
+) -> nros_cpp_ret_t {
+    // GitHub #6955 -- the census hook, BEFORE the store's cfg split, as every
+    // other declare (issue 1679); ONE value serves the hook and the store.
+    let pv = unsafe { string_array_from_c(data, len) };
+    if let Some(n) = unsafe { census_name(node, name) }
+        && let Ok(v) = &pv
+    {
+        nros::census_hooks::on_param_declare(n, v);
+    }
+    #[cfg(all(feature = "param-store", feature = "rmw-cffi"))]
+    {
+        let (mut ctx, id, name) = node_param_prologue!(node, name);
+        match &pv {
+            Ok(pv) => declare_on_node(&mut ctx, id, name, pv),
+            Err(code) => *code,
+        }
+    }
+    #[cfg(not(all(feature = "param-store", feature = "rmw-cffi")))]
+    {
+        let _ = (node, name, pv);
+        NROS_CPP_RET_UNSUPPORTED
+    }
+}
+
+/// `len` C strings as one string-array value: `INVALID_ARGUMENT` for a null
+/// pointer (array or element) or a non-UTF-8 element, `FULL` past the store's
+/// element-count or element-length bound.
+///
+/// Every element is validated BEFORE any is copied, so a
+/// malformed element is reported as such even when the array would also
+/// overflow, and the store never sees a partially built value. An element is
+/// read to its NUL with no length cap of its own (unlike `cstr_to_str`'s
+/// 4096-byte guard): a long element is a value past the store's bound, which
+/// is `FULL`, not a malformed argument.
+///
+/// # Safety
+/// `data` must be valid for `len` pointers when `len != 0`; each must be null
+/// or a valid null-terminated string.
+// GitHub #6955 -- the one decoder both string-array entry points share.
+unsafe fn string_array_from_c(
+    data: *const *const c_char,
+    len: usize,
+) -> Result<nros::ParameterValue, nros_cpp_ret_t> {
+    // SAFETY: a non-null element is a NUL-terminated string by this
+    // function's contract.
+    let element = |p: *const c_char| {
+        (!p.is_null())
+            .then(|| unsafe { core::ffi::CStr::from_ptr(p) }.to_str().ok())
+            .flatten()
+    };
+    let Some(ptrs) = (unsafe { slice_or_empty(data, len) }) else {
+        return Err(crate::NROS_CPP_RET_INVALID_ARGUMENT);
+    };
+    if ptrs.iter().any(|&p| element(p).is_none()) {
+        return Err(crate::NROS_CPP_RET_INVALID_ARGUMENT);
+    }
+    nros::ParameterValue::from_string_array(ptrs.iter().map(|&p| element(p).unwrap_or_default()))
+        .ok_or(crate::NROS_CPP_RET_FULL)
+}
+
 /// Copy a double-array parameter of this node into `out`, writing the element
 /// count to `out_len`.
 ///
@@ -1390,6 +1470,71 @@ pub unsafe extern "C" fn nros_cpp_node_get_param_bool_array(
     }
 }
 
+/// Copy a string-array parameter of this node into `out`, PACKED: each element
+/// followed by its NUL, one after the other. `*out_count` receives the element
+/// count and `*out_bytes` the bytes the packed form takes, NULs included.
+///
+/// `NROS_CPP_RET_FULL` when `capacity` is smaller than that — NOTHING is
+/// written in that case, and both counts are still set, so a caller can ask
+/// with `capacity` 0 first and size one buffer for the copy. The copy is a
+/// single read of the store, so the elements always belong to one value.
+/// `NROS_CPP_RET_NOT_FOUND` when the name is undeclared for this node or holds
+/// another type.
+///
+/// # Safety
+/// As [`nros_cpp_node_get_param_bool`]; `out` must be valid for `capacity`
+/// bytes, and `out_count` / `out_bytes` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_cpp_node_get_param_string_array(
+    node: *const crate::nros_cpp_node_t,
+    name: *const c_char,
+    out: *mut c_char,
+    capacity: usize,
+    out_count: *mut usize,
+    out_bytes: *mut usize,
+) -> nros_cpp_ret_t {
+    #[cfg(all(feature = "param-store", feature = "rmw-cffi"))]
+    {
+        if out_count.is_null() || out_bytes.is_null() {
+            return NROS_CPP_RET_INVALID_ARGUMENT;
+        }
+        let (ctx, id, name) = node_param_prologue!(node, name);
+        let Some(ParameterValue::StringArray(src)) = ctx.executor.get_parameter_on(id, name) else {
+            return NROS_CPP_RET_NOT_FOUND;
+        };
+        let needed: usize = src.iter().map(|s| s.len() + 1).sum();
+        unsafe {
+            *out_count = src.len();
+            *out_bytes = needed;
+        }
+        if needed > capacity {
+            return NROS_CPP_RET_FULL;
+        }
+        if needed == 0 {
+            return NROS_CPP_RET_OK;
+        }
+        if out.is_null() {
+            return NROS_CPP_RET_INVALID_ARGUMENT;
+        }
+        let mut at = 0usize;
+        for s in src.iter() {
+            // SAFETY: `at + s.len() + 1 <= needed <= capacity`, and `out` is
+            // valid for `capacity` bytes by this function's contract.
+            unsafe {
+                core::ptr::copy_nonoverlapping(s.as_ptr().cast::<c_char>(), out.add(at), s.len());
+                *out.add(at + s.len()) = 0;
+            }
+            at += s.len() + 1;
+        }
+        NROS_CPP_RET_OK
+    }
+    #[cfg(not(all(feature = "param-store", feature = "rmw-cffi")))]
+    {
+        let _ = (node, name, out, capacity, out_count, out_bytes);
+        NROS_CPP_RET_UNSUPPORTED
+    }
+}
+
 // --- array setters ----------------------------------------------------------
 //
 // phase-426 W4 -- the declare/get pair above landed without a setter, so a
@@ -1495,6 +1640,36 @@ pub unsafe extern "C" fn nros_cpp_node_set_param_bool_array(
             return NROS_CPP_RET_FULL;
         };
         set_on_node(&mut ctx, id, name, pv)
+    }
+    #[cfg(not(all(feature = "param-store", feature = "rmw-cffi")))]
+    {
+        let _ = (node, name, data, len);
+        NROS_CPP_RET_UNSUPPORTED
+    }
+}
+
+/// Set a declared string-array parameter on this node, copying `len`
+/// NUL-terminated elements. The bounds and refusals are those of
+/// [`nros_cpp_node_declare_param_string_array`].
+///
+/// # Safety
+/// As [`nros_cpp_node_declare_param_string_array`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_cpp_node_set_param_string_array(
+    node: *const crate::nros_cpp_node_t,
+    name: *const c_char,
+    data: *const *const c_char,
+    len: usize,
+) -> nros_cpp_ret_t {
+    #[cfg(all(feature = "param-store", feature = "rmw-cffi"))]
+    {
+        let (mut ctx, id, name) = node_param_prologue!(node, name);
+        // Issue 2104 -- bound once and lent, as the numeric setters do.
+        let pv = unsafe { string_array_from_c(data, len) };
+        match &pv {
+            Ok(pv) => set_on_node(&mut ctx, id, name, pv),
+            Err(code) => *code,
+        }
     }
     #[cfg(not(all(feature = "param-store", feature = "rmw-cffi")))]
     {
@@ -2481,6 +2656,7 @@ mod tests {
             (ParameterValue::BoolArray(x), ParameterValue::BoolArray(y)) => x == y,
             (ParameterValue::IntegerArray(x), ParameterValue::IntegerArray(y)) => x == y,
             (ParameterValue::DoubleArray(x), ParameterValue::DoubleArray(y)) => x == y,
+            (ParameterValue::StringArray(x), ParameterValue::StringArray(y)) => x == y,
             _ => false,
         }
     }
@@ -2537,6 +2713,12 @@ mod tests {
         assert_value_eq!(
             read("[true, false]"),
             ParameterValue::from_bool_array(&[true, false]).unwrap()
+        );
+        // GitHub #6955 -- a YAML list of names (a plugin list) is a string
+        // array, which the C++ facade now declares and reads.
+        assert_value_eq!(
+            read("[stop, comfortable]"),
+            ParameterValue::from_string_array(["stop", "comfortable"]).unwrap()
         );
     }
 
@@ -2737,6 +2919,106 @@ mod tests {
         let bools = [false; 4096];
         assert!(ParameterValue::from_bool_array(&bools[..cap]).is_some());
         assert!(ParameterValue::from_bool_array(&bools[..cap + 1]).is_none());
+    }
+
+    /// C strings become ONE string-array value: a malformed
+    /// element is an invalid argument, a value past either store bound is
+    /// FULL, and neither is ever shortened into a value that fits.
+    #[test]
+    fn c_strings_become_one_string_array_value_or_a_refusal() {
+        let ptrs = [c"stop".as_ptr(), c"".as_ptr()];
+        assert_value_eq!(
+            unsafe { string_array_from_c(ptrs.as_ptr(), ptrs.len()) }.expect("fits"),
+            ParameterValue::from_string_array(["stop", ""]).unwrap()
+        );
+        // An empty `std::vector` may hand over a null `data()`.
+        assert_value_eq!(
+            unsafe { string_array_from_c(ptr::null(), 0) }.expect("empty"),
+            ParameterValue::from_string_array(core::iter::empty()).unwrap()
+        );
+        assert_eq!(
+            unsafe { string_array_from_c(ptr::null(), 1) }.err(),
+            Some(NROS_CPP_RET_INVALID_ARGUMENT)
+        );
+        let with_null = [c"a".as_ptr(), ptr::null()];
+        assert_eq!(
+            unsafe { string_array_from_c(with_null.as_ptr(), 2) }.err(),
+            Some(NROS_CPP_RET_INVALID_ARGUMENT)
+        );
+        let bad = [0xc3u8, 0x28, 0];
+        let non_utf8 = [bad.as_ptr().cast::<c_char>()];
+        assert_eq!(
+            unsafe { string_array_from_c(non_utf8.as_ptr(), 1) }.err(),
+            Some(NROS_CPP_RET_INVALID_ARGUMENT)
+        );
+
+        // Past the element-length bound, asked for rather than named (it is
+        // a build knob).
+        let long = "w".repeat(1 << 16);
+        let len = (1..long.len())
+            .find(|&n| ParameterValue::from_string(&long[..n]).is_none())
+            .expect("the store bounds a string")
+            - 1;
+        let mut over = alloc::string::String::from(&long[..=len]);
+        over.push('\0');
+        let over_len = [over.as_ptr().cast::<c_char>()];
+        assert_eq!(
+            unsafe { string_array_from_c(over_len.as_ptr(), 1) }.err(),
+            Some(NROS_CPP_RET_FULL)
+        );
+        // Past the element-count bound.
+        let many = alloc::vec![c"w".as_ptr(); 4096];
+        let cap = (1..many.len())
+            .find(|&n| unsafe { string_array_from_c(many.as_ptr(), n) }.is_err())
+            .expect("the store bounds the element count")
+            - 1;
+        assert!(unsafe { string_array_from_c(many.as_ptr(), cap) }.is_ok());
+        assert_eq!(
+            unsafe { string_array_from_c(many.as_ptr(), cap + 1) }.err(),
+            Some(NROS_CPP_RET_FULL)
+        );
+        // A malformed element is reported as such even when the array would
+        // also overflow.
+        let mut both = alloc::vec![c"w".as_ptr(); 4096];
+        both[0] = ptr::null();
+        assert_eq!(
+            unsafe { string_array_from_c(both.as_ptr(), cap + 1) }.err(),
+            Some(NROS_CPP_RET_INVALID_ARGUMENT)
+        );
+    }
+
+    /// The string-array read refuses a missing out-count before it touches
+    /// the node handle.
+    #[test]
+    fn a_string_array_read_needs_both_out_counts() {
+        let (mut n, mut m) = (0usize, 0usize);
+        assert_eq!(
+            unsafe {
+                nros_cpp_node_get_param_string_array(
+                    ptr::null(),
+                    c"p".as_ptr(),
+                    ptr::null_mut(),
+                    0,
+                    &mut n,
+                    ptr::null_mut(),
+                )
+            },
+            NROS_CPP_RET_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            unsafe {
+                nros_cpp_node_get_param_string_array(
+                    ptr::null(),
+                    c"p".as_ptr(),
+                    ptr::null_mut(),
+                    0,
+                    &mut n,
+                    &mut m,
+                )
+            },
+            NROS_CPP_RET_INVALID_ARGUMENT,
+            "and a null node is still refused"
+        );
     }
 
     /// A zero-initialised `nros_cpp_node_t`, the shape a C++ `rclcpp::Node` has

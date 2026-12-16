@@ -38,7 +38,7 @@
  * the store without it would have dropped that capability quietly, which is
  * the failure mode W4's ordering rule exists to prevent. So `Seq` moved ONTO
  * the store instead - `node_parameters.hpp` declares and reads it through
- * `nros_cpp_node_{declare,get}_param_{double,integer,bool}_array`, and a
+ * `nros_cpp_node_{declare,get}_param_{double,integer,bool,string}_array`, and a
  * sequence parameter is now visible to `ros2 param get` like every scalar.
  * That is strictly more than the deleted class had: the oldest header hid
  * sequences from the C server entirely, and the next one exposed them

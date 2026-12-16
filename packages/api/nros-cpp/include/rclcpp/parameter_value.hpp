@@ -29,10 +29,10 @@
  *
  * ## What it cannot hold
  *
- * The store's array FFI carries bool, integer and double arrays. A
- * `ParameterValue` can still HOLD a byte or string array, so ported code that
- * builds one compiles, but declaring or setting one through a node answers
- * `NOT_SET` / `Unsupported`, never a silent empty array.
+ * The store's array FFI carries bool, integer, double and string arrays. A
+ * `ParameterValue` can still HOLD a byte array, so ported code that builds one
+ * compiles, but declaring or setting one through a node answers `NOT_SET` /
+ * `Unsupported`, never a silent empty array.
  *
  * ## Wrong-type reads
  *

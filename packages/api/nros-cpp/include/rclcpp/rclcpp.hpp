@@ -2178,8 +2178,11 @@ inline ParameterValue node_declare_value(Node& n, const char* name, const Parame
     case PARAMETER_DOUBLE_ARRAY:
         return ParameterValue(
             node_declare_typed<::std::vector<double>>(n, name, v.as_double_array(), d));
+    case PARAMETER_STRING_ARRAY:
+        return ParameterValue(
+            node_declare_typed<::std::vector<::std::string>>(n, name, v.as_string_array(), d));
     default:
-        // NOT_SET, a byte array or a string array: no store form.
+        // NOT_SET or a byte array: no store form.
         return ParameterValue();
     }
 }
@@ -2288,6 +2291,12 @@ inline bool Node::get_parameter(const char* name, Parameter& out) const {
         v = ParameterValue(x);
         break;
     }
+    case PARAMETER_STRING_ARRAY: {
+        ::std::vector<::std::string> x;
+        if (!this->template get_parameter<::std::vector<::std::string>>(name, x)) return false;
+        v = ParameterValue(x);
+        break;
+    }
     default:
         return false;
     }
@@ -2335,6 +2344,9 @@ inline Node::SetParametersOutcome Node::set_parameter(const Parameter& p) {
         break;
     case PARAMETER_DOUBLE_ARRAY:
         r = this->template set_parameter<::std::vector<double>>(name, p.as_double_array());
+        break;
+    case PARAMETER_STRING_ARRAY:
+        r = this->template set_parameter<::std::vector<::std::string>>(name, p.as_string_array());
         break;
     default:
         break;

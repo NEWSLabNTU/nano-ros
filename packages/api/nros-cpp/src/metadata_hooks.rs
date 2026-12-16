@@ -570,7 +570,7 @@ mod census_without_store_tests {
             nros_cpp_node_declare_param_bool, nros_cpp_node_declare_param_bool_array,
             nros_cpp_node_declare_param_double, nros_cpp_node_declare_param_double_array,
             nros_cpp_node_declare_param_integer, nros_cpp_node_declare_param_integer_array,
-            nros_cpp_node_declare_param_string,
+            nros_cpp_node_declare_param_string, nros_cpp_node_declare_param_string_array,
         },
     };
 
@@ -617,6 +617,7 @@ mod census_without_store_tests {
         let d = [1.0f64, 2.0];
         let i = [3i64, 4];
         let b = [true, false];
+        let strs = [c"stop".as_ptr(), c"comfortable".as_ptr()];
         let rcs = unsafe {
             [
                 nros_cpp_node_declare_param_bool(node, c"p_bool".as_ptr(), true),
@@ -640,6 +641,12 @@ mod census_without_store_tests {
                     c"p_bool_array".as_ptr(),
                     b.as_ptr(),
                     b.len(),
+                ),
+                nros_cpp_node_declare_param_string_array(
+                    node,
+                    c"p_string_array".as_ptr(),
+                    strs.as_ptr(),
+                    strs.len(),
                 ),
             ]
         };
@@ -665,6 +672,7 @@ mod census_without_store_tests {
             "p_double_array",
             "p_integer_array",
             "p_bool_array",
+            "p_string_array",
         ] {
             assert!(
                 params.contains(&format!("\"name\":\"{name}\"")),
@@ -672,6 +680,354 @@ mod census_without_store_tests {
             );
         }
         nros::metadata_mode::reset();
+    }
+}
+
+// GitHub #6955.
+/// String-array parameters through the C++ FFI, on a real executor store,
+/// and the census row a declaration leaves.
+///
+/// The metadata backend is the one RMW a lib test can open, so these live in
+/// the lane that builds it (`just check census-hooks-complete`, filter
+/// `census`). Each test opens its own executor; the recorder is
+/// process-global, which is why that lane runs one test at a time.
+#[cfg(all(
+    test,
+    feature = "metadata-mode",
+    feature = "param-services",
+    feature = "rmw-cffi"
+))]
+mod census_string_array_params {
+    use alloc::{string::String, vec::Vec};
+    use core::{
+        ffi::{c_char, c_void},
+        mem::MaybeUninit,
+        ptr,
+    };
+
+    use crate::{
+        NROS_CPP_RET_FULL, NROS_CPP_RET_INVALID_ARGUMENT, NROS_CPP_RET_NOT_FOUND, NROS_CPP_RET_OK,
+        nros_cpp_fini, nros_cpp_init_rmw, nros_cpp_node_create_ex, nros_cpp_node_options_t,
+        nros_cpp_node_t,
+        params_shim::{
+            nros_cpp_node_declare_param_double_array, nros_cpp_node_declare_param_string_array,
+            nros_cpp_node_get_param_string_array, nros_cpp_node_set_param_string_array,
+        },
+    };
+
+    #[repr(C, align(16))]
+    struct ExecutorStorage([u64; crate::CPP_EXECUTOR_OPAQUE_U64S]);
+
+    /// One executor and one node on the metadata backend, closed on drop.
+    struct Fixture {
+        storage: alloc::boxed::Box<MaybeUninit<ExecutorStorage>>,
+        node: alloc::boxed::Box<MaybeUninit<nros_cpp_node_t>>,
+    }
+
+    impl Fixture {
+        fn open(name: &core::ffi::CStr) -> Self {
+            nros::metadata_mode::reset();
+            let mut f = Fixture {
+                storage: alloc::boxed::Box::new(MaybeUninit::uninit()),
+                node: alloc::boxed::Box::new(MaybeUninit::uninit()),
+            };
+            let rc = unsafe {
+                nros_cpp_init_rmw(
+                    c"metadata".as_ptr(),
+                    ptr::null(),
+                    0,
+                    name.as_ptr(),
+                    c"/".as_ptr(),
+                    f.exec(),
+                )
+            };
+            assert_eq!(rc, NROS_CPP_RET_OK, "the metadata backend must open");
+            let opts = nros_cpp_node_options_t::default();
+            let rc = unsafe {
+                nros_cpp_node_create_ex(f.exec(), name.as_ptr(), &opts, f.node.as_mut_ptr())
+            };
+            assert_eq!(rc, NROS_CPP_RET_OK);
+            f
+        }
+
+        fn exec(&mut self) -> *mut c_void {
+            self.storage.as_mut_ptr().cast::<c_void>()
+        }
+
+        fn node(&self) -> *const nros_cpp_node_t {
+            self.node.as_ptr()
+        }
+
+        fn declare(&self, name: &core::ffi::CStr, values: &[*const c_char]) -> i32 {
+            unsafe {
+                nros_cpp_node_declare_param_string_array(
+                    self.node(),
+                    name.as_ptr(),
+                    values.as_ptr(),
+                    values.len(),
+                )
+            }
+        }
+
+        fn set(&self, name: &core::ffi::CStr, values: &[*const c_char]) -> i32 {
+            unsafe {
+                nros_cpp_node_set_param_string_array(
+                    self.node(),
+                    name.as_ptr(),
+                    values.as_ptr(),
+                    values.len(),
+                )
+            }
+        }
+
+        /// The length probe, then one sized copy, unpacked.
+        fn get(&self, name: &core::ffi::CStr) -> Result<Vec<String>, i32> {
+            let (mut count, mut bytes) = (usize::MAX, usize::MAX);
+            let rc = unsafe {
+                nros_cpp_node_get_param_string_array(
+                    self.node(),
+                    name.as_ptr(),
+                    ptr::null_mut(),
+                    0,
+                    &mut count,
+                    &mut bytes,
+                )
+            };
+            if rc != NROS_CPP_RET_OK && rc != NROS_CPP_RET_FULL {
+                return Err(rc);
+            }
+            let mut buf = alloc::vec![0x55u8; bytes];
+            let rc = unsafe {
+                nros_cpp_node_get_param_string_array(
+                    self.node(),
+                    name.as_ptr(),
+                    buf.as_mut_ptr().cast::<c_char>(),
+                    buf.len(),
+                    &mut count,
+                    &mut bytes,
+                )
+            };
+            if rc != NROS_CPP_RET_OK {
+                return Err(rc);
+            }
+            assert_eq!(bytes, buf.len());
+            // Every element ends in its NUL, so splitting on NUL leaves one
+            // empty piece past the last terminator.
+            let mut out: Vec<String> = buf
+                .split(|&b| b == 0)
+                .map(|s| String::from_utf8(s.to_vec()).expect("utf-8"))
+                .collect();
+            assert_eq!(out.pop().as_deref(), Some(""), "the buffer ends in a NUL");
+            assert_eq!(out.len(), count, "the packed buffer holds `count` elements");
+            Ok(out)
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let rc = unsafe { nros_cpp_fini(self.exec()) };
+            assert_eq!(rc, NROS_CPP_RET_OK);
+            nros::metadata_mode::reset();
+        }
+    }
+
+    /// The store's element-count bound, ASKED FOR: it is a build knob, so a
+    /// literal here would assert this build's knob, not the property.
+    fn store_element_cap() -> usize {
+        (1..4096)
+            .find(|&n| nros::ParameterValue::from_string_array((0..n).map(|_| "w")).is_none())
+            .map(|n| n - 1)
+            .expect("the store refuses some element count")
+    }
+
+    /// The store's per-element length bound, asked for likewise.
+    fn store_element_len() -> usize {
+        let long = "w".repeat(1 << 16);
+        (1..long.len())
+            .find(|&n| nros::ParameterValue::from_string_array([&long[..n]]).is_none())
+            .map(|n| n - 1)
+            .expect("the store refuses some element length")
+    }
+
+    #[test]
+    fn census_a_string_array_declares_reads_back_and_is_recorded() {
+        let f = Fixture::open(c"census_strings");
+        let plugins = [c"stop".as_ptr(), c"".as_ptr(), c"comfortable".as_ptr()];
+        assert_eq!(f.declare(c"plugins", &plugins), NROS_CPP_RET_OK);
+        assert_eq!(
+            f.get(c"plugins").expect("declared"),
+            ["stop", "", "comfortable"],
+            "every element, the empty one included, in order"
+        );
+
+        let export =
+            nros::node_metadata::SourceMetadataExport::new("fixture_pkg", "census_strings")
+                .executable("census_strings")
+                .language("cpp");
+        let json = nros::metadata_mode::to_json(&export).expect("serialize");
+        assert!(
+            json.contains("\"name\":\"plugins\",\"type\":\"string_array\""),
+            "the census records the declaration as a string array: {json}"
+        );
+    }
+
+    #[test]
+    fn census_the_length_probe_answers_both_counts_and_writes_nothing() {
+        let f = Fixture::open(c"census_probe");
+        let v = [c"ab".as_ptr(), c"c".as_ptr()];
+        assert_eq!(f.declare(c"p", &v), NROS_CPP_RET_OK);
+
+        let mut buf = [0x55 as c_char; 4];
+        let (mut count, mut bytes) = (0usize, 0usize);
+        let rc = unsafe {
+            nros_cpp_node_get_param_string_array(
+                f.node(),
+                c"p".as_ptr(),
+                buf.as_mut_ptr(),
+                buf.len(),
+                &mut count,
+                &mut bytes,
+            )
+        };
+        assert_eq!(rc, NROS_CPP_RET_FULL, "\"ab\\0c\\0\" is 5 bytes, not 4");
+        assert_eq!((count, bytes), (2, 5));
+        assert!(
+            buf.iter().all(|&b| b == 0x55),
+            "a refused read writes nothing"
+        );
+
+        let mut exact = [0x55 as c_char; 5];
+        let rc = unsafe {
+            nros_cpp_node_get_param_string_array(
+                f.node(),
+                c"p".as_ptr(),
+                exact.as_mut_ptr(),
+                exact.len(),
+                &mut count,
+                &mut bytes,
+            )
+        };
+        assert_eq!(rc, NROS_CPP_RET_OK, "exactly the packed size fits");
+        assert_eq!(exact.map(|b| b as u8), *b"ab\0c\0");
+    }
+
+    #[test]
+    fn census_a_string_array_past_either_bound_is_refused_not_truncated() {
+        let f = Fixture::open(c"census_bounds");
+        let cap = store_element_cap();
+        let len = store_element_len();
+
+        // Exactly at both bounds: accepted.
+        let mut longest = "w".repeat(len);
+        longest.push('\0');
+        let at_len = [longest.as_ptr().cast::<c_char>()];
+        assert_eq!(f.declare(c"at_len", &at_len), NROS_CPP_RET_OK);
+        assert_eq!(f.get(c"at_len").unwrap()[0].len(), len);
+        let at_cap: Vec<*const c_char> = (0..cap).map(|_| c"w".as_ptr()).collect();
+        assert_eq!(f.declare(c"at_cap", &at_cap), NROS_CPP_RET_OK);
+        assert_eq!(f.get(c"at_cap").unwrap().len(), cap);
+
+        // One past either: FULL, and nothing declared.
+        let mut over = "w".repeat(len + 1);
+        over.push('\0');
+        let over_len = [over.as_ptr().cast::<c_char>()];
+        assert_eq!(f.declare(c"over_len", &over_len), NROS_CPP_RET_FULL);
+        let over_cap: Vec<*const c_char> = (0..=cap).map(|_| c"w".as_ptr()).collect();
+        assert_eq!(f.declare(c"over_cap", &over_cap), NROS_CPP_RET_FULL);
+        assert_eq!(f.get(c"over_len"), Err(NROS_CPP_RET_NOT_FOUND));
+        assert_eq!(f.get(c"over_cap"), Err(NROS_CPP_RET_NOT_FOUND));
+
+        // A set past either bound is refused too, and the value is kept.
+        assert_eq!(f.set(c"at_cap", &over_cap), NROS_CPP_RET_FULL);
+        assert_eq!(f.set(c"at_cap", &over_len), NROS_CPP_RET_FULL);
+        assert_eq!(f.get(c"at_cap").unwrap().len(), cap);
+    }
+
+    #[test]
+    fn census_a_null_or_non_utf8_element_is_an_invalid_argument() {
+        let f = Fixture::open(c"census_invalid");
+        let with_null = [c"a".as_ptr(), ptr::null()];
+        assert_eq!(f.declare(c"p", &with_null), NROS_CPP_RET_INVALID_ARGUMENT);
+        let bad = [0xffu8, 0xfe, 0];
+        let non_utf8 = [bad.as_ptr().cast::<c_char>()];
+        assert_eq!(f.declare(c"p", &non_utf8), NROS_CPP_RET_INVALID_ARGUMENT);
+        // A null array with a non-zero length is a caller bug, not an empty
+        // array.
+        let rc = unsafe {
+            nros_cpp_node_declare_param_string_array(f.node(), c"p".as_ptr(), ptr::null(), 2)
+        };
+        assert_eq!(rc, NROS_CPP_RET_INVALID_ARGUMENT);
+        assert_eq!(f.get(c"p"), Err(NROS_CPP_RET_NOT_FOUND));
+
+        assert_eq!(f.declare(c"p", &[c"a".as_ptr()]), NROS_CPP_RET_OK);
+        assert_eq!(f.set(c"p", &with_null), NROS_CPP_RET_INVALID_ARGUMENT);
+        assert_eq!(f.get(c"p").unwrap(), ["a"], "a refused set keeps the value");
+
+        // The out-counts are required.
+        let mut count = 0usize;
+        let rc = unsafe {
+            nros_cpp_node_get_param_string_array(
+                f.node(),
+                c"p".as_ptr(),
+                ptr::null_mut(),
+                0,
+                &mut count,
+                ptr::null_mut(),
+            )
+        };
+        assert_eq!(rc, NROS_CPP_RET_INVALID_ARGUMENT);
+    }
+
+    #[test]
+    fn census_a_set_replaces_the_whole_string_array() {
+        let f = Fixture::open(c"census_set");
+        assert_eq!(
+            f.declare(c"modes", &[c"a".as_ptr(), c"b".as_ptr(), c"c".as_ptr()]),
+            NROS_CPP_RET_OK
+        );
+        assert_eq!(f.set(c"modes", &[c"z".as_ptr()]), NROS_CPP_RET_OK);
+        assert_eq!(f.get(c"modes").unwrap(), ["z"]);
+        assert_eq!(
+            f.set(c"undeclared", &[c"z".as_ptr()]),
+            NROS_CPP_RET_NOT_FOUND,
+            "a set does not declare"
+        );
+    }
+
+    #[test]
+    fn census_another_type_or_an_absent_name_is_not_a_string_array() {
+        let f = Fixture::open(c"census_types");
+        let d = [1.0f64, 2.0];
+        let rc = unsafe {
+            nros_cpp_node_declare_param_double_array(f.node(), c"w".as_ptr(), d.as_ptr(), d.len())
+        };
+        assert_eq!(rc, NROS_CPP_RET_OK);
+        assert_eq!(f.get(c"w"), Err(NROS_CPP_RET_NOT_FOUND));
+        assert_eq!(f.get(c"absent"), Err(NROS_CPP_RET_NOT_FOUND));
+    }
+
+    #[test]
+    fn census_an_empty_string_array_round_trips() {
+        let f = Fixture::open(c"census_empty");
+        // An empty `std::vector` may hand over a null `data()`.
+        let rc = unsafe {
+            nros_cpp_node_declare_param_string_array(f.node(), c"none".as_ptr(), ptr::null(), 0)
+        };
+        assert_eq!(rc, NROS_CPP_RET_OK);
+        let (mut count, mut bytes) = (9usize, 9usize);
+        let rc = unsafe {
+            nros_cpp_node_get_param_string_array(
+                f.node(),
+                c"none".as_ptr(),
+                ptr::null_mut(),
+                0,
+                &mut count,
+                &mut bytes,
+            )
+        };
+        assert_eq!(rc, NROS_CPP_RET_OK, "an empty value fits capacity 0");
+        assert_eq!((count, bytes), (0, 0));
+        assert_eq!(f.get(c"none").unwrap(), Vec::<String>::new());
     }
 }
 

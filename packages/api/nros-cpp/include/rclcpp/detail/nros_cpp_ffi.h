@@ -6803,6 +6803,25 @@ nros_cpp_ret_t nros_cpp_node_declare_param_bool_array(const struct nros_cpp_node
                                                       size_t len);
 
 /**
+ * Declare a string-array parameter on this node, copying `len` NUL-terminated
+ * elements.
+ *
+ * `NROS_CPP_RET_FULL` when there are more elements than the store's
+ * `MAX_STRING_ARRAY_LEN` or one element is longer than its
+ * `MAX_STRING_VALUE_LEN`; `NROS_CPP_RET_INVALID_ARGUMENT` when an element
+ * pointer is null or an element is not UTF-8. Nothing is ever truncated.
+ *
+ * # Safety
+ * As [`nros_cpp_node_declare_param_bool`]; `data` must be valid for `len`
+ * pointers (it may be null when `len` is 0), each null or a valid
+ * null-terminated string.
+ */
+nros_cpp_ret_t nros_cpp_node_declare_param_string_array(const struct nros_cpp_node_t *node,
+                                                        const char *name,
+                                                        const char *const *data,
+                                                        size_t len);
+
+/**
  * Copy a double-array parameter of this node into `out`, writing the element
  * count to `out_len`.
  *
@@ -6848,6 +6867,29 @@ nros_cpp_ret_t nros_cpp_node_get_param_bool_array(const struct nros_cpp_node_t *
                                                   size_t *out_len);
 
 /**
+ * Copy a string-array parameter of this node into `out`, PACKED: each element
+ * followed by its NUL, one after the other. `*out_count` receives the element
+ * count and `*out_bytes` the bytes the packed form takes, NULs included.
+ *
+ * `NROS_CPP_RET_FULL` when `capacity` is smaller than that — NOTHING is
+ * written in that case, and both counts are still set, so a caller can ask
+ * with `capacity` 0 first and size one buffer for the copy. The copy is a
+ * single read of the store, so the elements always belong to one value.
+ * `NROS_CPP_RET_NOT_FOUND` when the name is undeclared for this node or holds
+ * another type.
+ *
+ * # Safety
+ * As [`nros_cpp_node_get_param_bool`]; `out` must be valid for `capacity`
+ * bytes, and `out_count` / `out_bytes` must be writable.
+ */
+nros_cpp_ret_t nros_cpp_node_get_param_string_array(const struct nros_cpp_node_t *node,
+                                                    const char *name,
+                                                    char *out,
+                                                    size_t capacity,
+                                                    size_t *out_count,
+                                                    size_t *out_bytes);
+
+/**
  * Set a declared double-array parameter on this node, copying `len` elements.
  *
  * # Safety
@@ -6881,6 +6923,19 @@ nros_cpp_ret_t nros_cpp_node_set_param_bool_array(const struct nros_cpp_node_t *
                                                   const char *name,
                                                   const bool *data,
                                                   size_t len);
+
+/**
+ * Set a declared string-array parameter on this node, copying `len`
+ * NUL-terminated elements. The bounds and refusals are those of
+ * [`nros_cpp_node_declare_param_string_array`].
+ *
+ * # Safety
+ * As [`nros_cpp_node_declare_param_string_array`].
+ */
+nros_cpp_ret_t nros_cpp_node_set_param_string_array(const struct nros_cpp_node_t *node,
+                                                    const char *name,
+                                                    const char *const *data,
+                                                    size_t len);
 
 /**
  * Attach a description and free-text constraints to a declared parameter —

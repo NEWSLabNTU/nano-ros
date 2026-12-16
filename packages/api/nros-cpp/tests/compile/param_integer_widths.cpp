@@ -87,6 +87,17 @@ inline void instantiate(rclcpp::Node& node) {
     seq<int64_t>(node, "si64");
     seq<float>(node, "sf");
     seq<double>(node, "sd");
+
+    // GitHub #6955 -- the freestanding string-array forms: declare and set from
+    // borrowed C strings, declare, read and set through fixed-capacity strings.
+    rclcpp::Seq<const char*, 2> names;
+    (void)names.push_back("stop");
+    (void)node.set_parameter<rclcpp::Seq<const char*, 2>>("names", names).ok();
+    (void)d::node_param_declare(node.ffi_handle(), "names", names);
+    rclcpp::Seq<rclcpp::FixedString<32>, 4> fixed;
+    (void)node.declare_parameter<rclcpp::Seq<rclcpp::FixedString<32>, 4>>("fixed", fixed);
+    (void)node.get_parameter<rclcpp::Seq<rclcpp::FixedString<32>, 4>>("fixed", fixed);
+    (void)node.set_parameter<rclcpp::Seq<rclcpp::FixedString<32>, 4>>("fixed", fixed).ok();
 }
 
 #ifdef NROS_CPP_STD
@@ -109,6 +120,12 @@ inline void instantiate_hosted(rclcpp::Node& node) {
     vec<unsigned>(node, "vu");
     vec<float>(node, "vf");
     vec<double>(node, "vd");
+
+    // GitHub #6955 -- STRING_ARRAY in the table, so it binds too.
+    std::vector<std::string> sv(2, "a");
+    (void)node.declare_parameter<std::vector<std::string>>("vs", sv);
+    (void)node.get_parameter<std::vector<std::string>>("vs", sv);
+    (void)node.set_parameter<std::vector<std::string>>("vs", sv).ok();
 }
 #endif // NROS_CPP_STD
 
