@@ -25,9 +25,10 @@ Everything an image runs becomes a **primitive schedulable item**. Each item has
 - a **release model**: periodic, sporadic, or triggered by another item.
 
 Items are linked by the **events** they produce and consume, so the image is one causal graph. Items are
-mapped onto **worker threads** (RTOS threads, each with fixed scheduling properties) **from those properties, the
-chains through them and the system's resources**, not from where the code happens to run today. A tool derives
-the mapping and the user can pin any part of it (D8). The analysis counts every item the same way. One generated item table feeds both the
+mapped onto **execution contexts the RTOS provides** (D17) **from those properties, the chains through them
+and the system's resources**, not from where the code happens to run today. The contract, launch files and user
+code stay RTOS-agnostic: the mapper derives the method for each target, and the build refuses where no method
+on that target can make a guarantee (D17). The analysis counts every item the same way. One generated item table feeds both the
 runtime and the analysis IR, so the two cannot disagree. An item with no stated release model is a gap, never a
 default.
 
@@ -409,9 +410,12 @@ derived.
   4. it balances cores, largest utilization first;
   5. it allocates priorities per RFC-0079;
   6. it then merges worker threads until the resource limits hold.
-- The user may pin any item to a named worker thread, and any worker thread's properties. As RFC-0079 and
-  `placement_is_unauthored` already rule, an authored fact wins for that fact only, and the report names
-  every derived choice it displaced.
+- A pin is never in the contract, a launch file or user code, which stay RTOS-agnostic (D17). It may sit
+  only in the **per-target deployment configuration** (today's `[tiers.<n>.<rtos>]` tables and the board
+  record), where an integrator constrains one target. As RFC-0079 and `placement_is_unauthored` already rule,
+  such a pin wins for that fact only, and the report names every derived choice it displaced. A pin under
+  which a guarantee cannot hold is refused like any other unmappable guarantee, never honoured with a weaker
+  bound.
 - The build prints the mapping it used: each worker thread with its properties and items, and why (co-located for
   chain X, split for deadline Y, merged for resource Z).
 
@@ -981,7 +985,7 @@ by kind). The derivation is:
    report naming the resource or deadline that failed.
 
 This is a heuristic, and the analysis never trusts it: the verdict comes from step 5 on the final mapping.
-An author's pin wins per fact (D8).
+A per-target pin wins per fact (D8), and never from user code (D17).
 
 **3. Mode changes.**
 - Each mode is a closed world of its own (D10 case 10).
@@ -1232,8 +1236,9 @@ thread actually has, read back from the RTOS at the seal, and the threshold wher
 - **Q4. Missing release models on a safety image.** Recommendation: denied, as RFC-0151 Q8 rules for every
   unstated fact.
 - **Q5. Who chooses the item → worker-thread mapping?** (a) The user only. (b) A tool only. (c) The tool derives it
-  and the user may pin any part. Recommendation: (c), with the derived mapping printed and every displaced
-  choice reported.
+  and the user may pin any part. Recommendation: (c), narrowed by the user's ruling of 2026-12-16 (D17): pins
+  live only in the per-target deployment configuration, never in the contract, launch or user code, and a pin
+  that breaks a guarantee is refused. The derived mapping is printed and every displaced choice reported.
 - **Q6. May one worker thread carry items of different criticality** (a safety monitor beside a logging chore)?
   Recommendation: not on a safety image, where safety items get worker threads of their own. Elsewhere yes. Note (139's review): items of different criticality
   on *different* worker threads still share the executor lock, so separate worker threads alone do not
