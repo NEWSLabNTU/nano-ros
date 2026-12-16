@@ -295,7 +295,13 @@ fn executor_key<C: Component>() -> String {
     let at = json
         .find("\"executor\":")
         .expect("the harness watched the executor");
-    json[at..at + json[at..].find('}').unwrap() + 1].to_string()
+    // GitHub #6832 -- the code's settings, then the runtime's own statement
+    // of its wake sources (schema v11), which is the same for every component.
+    let wake = at
+        + json[at..]
+            .find(",\"wake\":{\"complete\":true,\"sources\":[{")
+            .expect("the executor states its wake sources");
+    format!("{}}}", &json[at..wake])
 }
 
 #[test]

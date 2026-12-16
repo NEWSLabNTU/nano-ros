@@ -60,7 +60,7 @@ pub struct SourceMetadata {
 }
 
 /// A sidecar's `executor` (schema v10): what the code set on its executors.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutorSettings {
     /// The probe ran the image's own program (a census), so the executors it
@@ -71,6 +71,64 @@ pub struct ExecutorSettings {
     pub opened: bool,
     pub semantics: ExecutorSemanticsSeen,
     pub trigger: ExecutorTriggerSeen,
+    // GitHub #6832 (schema v11).
+    /// The executor's own statement of its sources of wakes that release no
+    /// member, as the runtime the probe linked states it. Absent from an older
+    /// probe, which states nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake: Option<SourceWake>,
+}
+
+// GitHub #6832 (schema v11).
+/// A sidecar's `executor.wake`: the executor's sources of wakes that release
+/// no member.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceWake {
+    /// The executor names every such source.
+    pub complete: bool,
+    pub sources: Vec<SourceWakeSource>,
+}
+
+/// One source of [`SourceWake`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceWakeSource {
+    pub name: String,
+    pub on: nros_orchestration_ir::rta::WakeLevel,
+    pub effect: nros_orchestration_ir::rta::WakeEffect,
+    /// The least distance between two of its wakes, µs; absent when the
+    /// executor cannot state it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period_us: Option<u64>,
+    /// It fires once per contract row of this kind of its node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub per_row: Option<nros_orchestration_ir::rta::PerRow>,
+    pub call_site: String,
+}
+
+impl SourceWake {
+    /// The statement the analysis reads.
+    #[must_use]
+    pub fn pass_wake(&self) -> nros_orchestration_ir::rta::PassWake {
+        nros_orchestration_ir::rta::PassWake {
+            complete: self.complete,
+            unattributed: Vec::new(),
+            sources: self
+                .sources
+                .iter()
+                .map(|s| nros_orchestration_ir::rta::WakeSource {
+                    name: s.name.clone(),
+                    on: s.on,
+                    effect: s.effect,
+                    period_us: s.period_us,
+                    call_site: Some(s.call_site.clone()),
+                    per_row: s.per_row,
+                    trigger: None,
+                })
+                .collect(),
+        }
+    }
 }
 
 /// The semantics the code set, the worst over its executors.
