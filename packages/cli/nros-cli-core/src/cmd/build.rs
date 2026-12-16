@@ -3471,6 +3471,34 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     a.push("always".to_string());
                     pristine_always = true;
                 }
+                // GitHub #6837 -- a build dir configured against another tree of
+                // the SAME Zephyr line (a gate's private copy of the shared
+                // workspace, then the shared one again, or the reverse) is
+                // rebuilt from scratch for this tree, saying so. Issue 2916's
+                // refusal below stays for a different LINE, which is the case
+                // it was written for: there the wrong line's checks ran.
+                if let (false, false, Some(dir)) = (pristine_always, args.dry_run, &cache_check_dir)
+                {
+                    if let Some(z) =
+                        zephyr_base(&root, args.zephyr_workspace.as_deref(), descriptor)
+                    {
+                        if let Some(cached) = west_cache_other_zephyr_base(dir, &z) {
+                            if same_zephyr_line_or_gone(&cached, &z) {
+                                eprintln!(
+                                    "nros build: `{image_id}`: {} was configured against {}, \
+                                     another tree of this Zephyr line; rebuilt from scratch \
+                                     for {} (`-p always`)",
+                                    dir.display(),
+                                    cached.display(),
+                                    z.display()
+                                );
+                                a.push("-p".to_string());
+                                a.push("always".to_string());
+                                pristine_always = true;
+                            }
+                        }
+                    }
+                }
                 let west_opts = crate::builder::zephyr::west_args(&overlays);
                 // RFC-0120 D2 (phase-530 W4) — no resolve path on the west
                 // line: the module hook runs `nros configure` for the image it
@@ -10881,6 +10909,34 @@ pub(crate) fn west_cache_other_zephyr_base(
     (!same).then_some(cached)
 }
 
+/// GitHub #6837 -- whether a build dir's cached Zephyr tree `cached` is the
+/// same Zephyr LINE as `current` (both `zephyr/VERSION` files name the same
+/// major.minor), or is gone. Such a dir is rebuilt for `current` rather than
+/// refused: it is a private copy of the shared workspace, or the shared one,
+/// and only a different line is the mix issue 2916 refuses.
+pub(crate) fn same_zephyr_line_or_gone(
+    cached: &std::path::Path,
+    current: &std::path::Path,
+) -> bool {
+    fn line(z: &std::path::Path) -> Option<(String, String)> {
+        let text = std::fs::read_to_string(z.join("VERSION")).ok()?;
+        let field = |k: &str| {
+            text.lines().find_map(|l| {
+                let (n, v) = l.split_once('=')?;
+                (n.trim() == k).then(|| v.trim().to_string())
+            })
+        };
+        Some((field("VERSION_MAJOR")?, field("VERSION_MINOR")?))
+    }
+    if !cached.exists() {
+        return true;
+    }
+    match (line(cached), line(current)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
 /// Whether a west application's own `CMakeLists.txt` layers its board package
 /// itself (`nano_ros_use_board(<board>)`), in which case `nros build` must not
 /// pass the same files again (issue 2177). A comment naming the function does
@@ -14256,6 +14312,51 @@ lines = ["4.4"]
         assert!(
             remedy.ends_with(&format!("--zephyr-workspace {}", ws44.display())),
             "{remedy}"
+        );
+    }
+
+    /// GitHub #6837 -- a private-copy run followed by a shared run (and the
+    /// reverse) must not refuse: the same line is rebuilt, a different line is
+    /// still refused, and a cached tree that is gone is rebuilt.
+    #[test]
+    fn a_private_copy_then_the_shared_tree_rebuilds_and_another_line_refuses() {
+        let td = tempfile::tempdir().unwrap();
+        let ver = |p: &std::path::Path, minor: u32| {
+            std::fs::create_dir_all(p).unwrap();
+            std::fs::write(
+                p.join("VERSION"),
+                format!("VERSION_MAJOR = 3\nVERSION_MINOR = {minor}\nPATCHLEVEL = 2\n"),
+            )
+            .unwrap();
+        };
+        let shared = td.path().join("home/workspaces/zephyr/3.7/zephyr");
+        let private = td.path().join("build/zephyr-private/3.7/zephyr");
+        let other = td.path().join("home/workspaces/zephyr/4.4/zephyr");
+        ver(&shared, 7);
+        ver(&private, 7);
+        ver(&other, 4);
+        assert!(
+            same_zephyr_line_or_gone(&private, &shared),
+            "private then shared"
+        );
+        assert!(
+            same_zephyr_line_or_gone(&shared, &private),
+            "shared then private"
+        );
+        assert!(
+            !same_zephyr_line_or_gone(&other, &shared),
+            "another line still refuses"
+        );
+        let gone = td.path().join("gone/zephyr");
+        assert!(
+            same_zephyr_line_or_gone(&gone, &shared),
+            "a removed copy is rebuilt"
+        );
+        let unreadable = td.path().join("noversion/zephyr");
+        std::fs::create_dir_all(&unreadable).unwrap();
+        assert!(
+            !same_zephyr_line_or_gone(&unreadable, &shared),
+            "an unreadable line refuses"
         );
     }
 
