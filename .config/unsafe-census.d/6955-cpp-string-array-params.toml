@@ -1,0 +1,23 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 33
+reason = "GitHub #6955: three new string-array parameter FFI entry points (declare/set/get) and their shared C-string decoder, which read caller pointers as the numeric array entry points do; the rest are the new FFI tests calling those extern fns on a real executor."
+
+[[change]]
+crate = "nros-cpp"
+kind = "fn"
+from = 51
+delta = 1
+reason = "GitHub #6955: three new string-array parameter FFI entry points (declare/set/get) and their shared C-string decoder, which read caller pointers as the numeric array entry points do; the rest are the new FFI tests calling those extern fns on a real executor."
+
+[[change]]
+crate = "nros-cpp"
+kind = "extern"
+from = 471
+delta = 3
+reason = "GitHub #6955: three new string-array parameter FFI entry points (declare/set/get) and their shared C-string decoder, which read caller pointers as the numeric array entry points do; the rest are the new FFI tests calling those extern fns on a real executor."
