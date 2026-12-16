@@ -44,6 +44,21 @@ base = "zephyr"
 unit = "depth"
 depth = 2
 
+# GitHub #6893: per-leaf output a fixture build fills and no other area
+# counts. `globs` (repo-relative) make every matching directory its own unit,
+# evicted least recently used first like the others. Budgets are provisional,
+# about 1.5x what issue 2840 measured a tier-1 build writing there (118 on
+# 142, at fb2c34e379: examples/workspaces 37.3 GiB, nros-tests 18.6 GiB);
+# #6868's `--measure-run` names both, and the next cold tier-1 measurement
+# replaces these with its own figures.
+[area.workspace-leaf-builds]
+budget_gib = 56
+globs = ["examples/workspaces/*/build", "examples/workspaces/*/target*"]
+
+[area.nros-tests-bin-targets]
+budget_gib = 28
+globs = ["packages/testing/nros-tests/bins/*/target*"]
+
 # GitHub #6847: the two target dirs a gate reuses warm are trimmed ARTIFACT by
 # artifact, oldest first (`unit = "artifacts"`), never removed whole. As one
 # unit each, a tree reused across gates (142: target 189.7 G, cli-target

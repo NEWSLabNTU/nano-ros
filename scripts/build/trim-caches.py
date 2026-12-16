@@ -104,6 +104,13 @@ except ModuleNotFoundError:
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import build_root  # noqa: E402
+from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
+
+
+def clean_git_env() -> dict:
+    """A copy of the environment without the inherited repository-local git
+    variables, for a git command that builds a scratch repository."""
+    return nros_clear_inherited_git_env(dict(os.environ))
 
 # NROS_CACHE_BUDGETS_FILE: another budgets file (the start-floor tests).
 BUDGETS = Path(os.environ.get("NROS_CACHE_BUDGETS_FILE") or ROOT / ".config" / "cache-budgets.toml")
@@ -711,6 +718,31 @@ def area_path(kind: str, spec: dict) -> Path | None:
     return build_root.build_dir(ROOT, kind)
 
 
+def area_roots(kind: str, spec: dict, root: Path = ROOT) -> list[Path]:
+    """The directories an area is made of. One root for most areas; for a
+    `globs` area (GitHub #6893), every directory those repo-relative globs
+    match, each its own unit: per-leaf output such as each workspace's
+    `build/` or each test bin's `target*` dir has no common parent that is
+    only output."""
+    if "globs" in spec:
+        found = sorted({p for g in spec["globs"] for p in root.glob(g)
+                        if p.is_dir() and not p.is_symlink()})
+        # A unit is deleted whole, so a directory holding a tracked file is
+        # never one, whatever the glob says.
+        try:
+            tracked = subprocess.run(
+                ["git", "-C", str(root), "ls-files", "-z", "--",
+                 *[f"{g}/*" for g in spec["globs"]]],
+                capture_output=True, text=True, check=True).stdout.split("\0")
+        except (OSError, subprocess.CalledProcessError):
+            tracked = []
+        held = {(root / t).resolve() for t in tracked if t}
+        return [p for p in found
+                if not any(p.resolve() == h or p.resolve() in h.parents for h in held)]
+    area = area_path(kind, spec)
+    return [area] if area is not None and area.is_dir() else []
+
+
 def area_units(area: Path, spec: dict, triples: set[str]) -> list[tuple[Path, float]]:
     unit = spec.get("unit", "cargo")
     if unit == "cargo":
@@ -745,11 +777,12 @@ def trim(apply: bool, budgets_file: Path = BUDGETS) -> int:
         print("trim-caches: not armed (`--arm` at the run's start): recency is the "
               "fingerprints' atime, which relatime updates at most daily")
     for kind, spec in cfg.get("area", {}).items():
-        area = area_path(kind, spec)
-        if area is None or not area.is_dir():
+        roots = area_roots(kind, spec)
+        if not roots:
             continue
+        area = roots[0]
         budget = budget_of(kind, spec)
-        if spec.get("prune_dead_roots"):
+        if spec.get("prune_dead_roots") and "globs" not in spec:
             dead = [e for prof in profiles_in(area) for e in dead_entries(prof)]
             dead_size = freed_by(dead)
             print(f"trim-caches: {kind}: {'pruning' if apply else 'would prune'} "
@@ -773,7 +806,10 @@ def trim(apply: bool, budgets_file: Path = BUDGETS) -> int:
                 u.parent.parent in locked or any(in_use(x, held) for x in m))}
         else:
             seen: set[tuple[int, int]] = set()
-            listed = area_units(area, spec, triples)
+            # GitHub #6893: in a `globs` area each matched directory IS a unit,
+            # last used when a build last ran in it.
+            listed = ([(r, build_dir_last_used(r)) for r in roots] if "globs" in spec
+                      else area_units(area, spec, triples))
             units = [(u, size_of(u, seen), used) for u, used in listed]
             total = sum(s for _, s, _ in units)
             busy = {u for u, _, _ in units if total > budget and in_use(u, held)}
@@ -839,8 +875,8 @@ def trim(apply: bool, budgets_file: Path = BUDGETS) -> int:
 def area_sizes(cfg: dict) -> dict[str, int]:
     out = {}
     for kind, spec in cfg.get("area", {}).items():
-        area = area_path(kind, spec)
-        out[kind] = size_of(area) if area is not None and area.is_dir() else 0
+        seen: set[tuple[int, int]] = set()
+        out[kind] = sum(size_of(r, seen) for r in area_roots(kind, spec))
     return out
 
 
@@ -852,8 +888,8 @@ def outside_area_dirs(cfg: dict) -> list[Path]:
     checkout outside the build root (`git ls-files --others --ignored
     --directory`: leaf `build/` dirs under `examples/`, `generated/` trees,
     per-leaf target dirs). Area roots, and anything under one, are left out."""
-    areas = [a.resolve() for k, sp in cfg.get("area", {}).items()
-             if (a := area_path(k, sp)) is not None]
+    areas = [r.resolve() for k, sp in cfg.get("area", {}).items()
+             for r in area_roots(k, sp)]
 
     def in_area(p: Path) -> bool:
         p = p.resolve()
@@ -1295,6 +1331,26 @@ def self_test() -> None:
             assert "in no evictable unit" in text and "in use" not in text, text
         finally:
             write_log, load_state, save_state = saved
+        # GitHub #6893: a `globs` area is every matching directory, each its
+        # own unit; a file, a symlink and a non-match are not units.
+        g = t / "globs"
+        for d in ("examples/workspaces/a/build", "examples/workspaces/b/build",
+                  "bins/x/target-linux", "bins/y/target"):
+            (g / d).mkdir(parents=True)
+        (g / "examples/workspaces/c").mkdir(parents=True)
+        (g / "examples/workspaces/c/build").write_text("a file, not a dir")
+        (g / "examples/workspaces/d").mkdir(parents=True)
+        (g / "examples/workspaces/d/build").symlink_to(g / "bins/x/target-linux")
+        spec = {"globs": ["examples/workspaces/*/build", "bins/*/target*"]}
+        got = [r.relative_to(g).as_posix() for r in area_roots("leaf", spec, g)]
+        assert got == ["bins/x/target-linux", "bins/y/target",
+                       "examples/workspaces/a/build", "examples/workspaces/b/build"], got
+        subprocess.run(["git", "init", "-q", str(g)], check=True, env=clean_git_env())
+        (g / "examples/workspaces/b/build/KEEP").write_text("tracked")
+        subprocess.run(["git", "-C", str(g), "add", "examples/workspaces/b/build/KEEP"],
+                       check=True, env=clean_git_env())
+        got = [r.relative_to(g).as_posix() for r in area_roots("leaf", spec, g)]
+        assert "examples/workspaces/b/build" not in got, "a dir with a tracked file became a unit"
 
 
 def main() -> int:
