@@ -133,20 +133,34 @@ Every item states exactly one release model:
 
 ```
 release  := periodic  { period, phase?, jitter? }
-          | sporadic  { min_interarrival, burst? }
-          | triggered { by: [<item>, ...], on: <event>, count?, delay? }   -- one or more producers
+          | sporadic  { min_interarrival, max_gap?, burst? }    -- each fact may be absent or refused
+          | triggered { by: [<item>, ...], on: <event>, merge?, count?, delay? }
+          | once                                     -- start-up only (D10 case 10)
           | absent                                   -- a named gap; never a default
+merge    := any | sync { exact | approximate <W> | timeout_any <τ> }   -- RFC-0154 D3's table
 ```
 
 - **periodic**: a timer, a transport lease or keepalive, a monitor check, a chore that runs on its own period.
   The period is a stated value: a contract key, a knob, or a runtime default. It is emitted into the item
   table, so a default is stated too (D6).
+  An unstated `jitter` is 0 **only because** the kernel tick is charged on every timer release, as
+  (T, J + tick) (RFC-0154 D5, #6786). An unstated tick is a gap, never 0.
 - **sporadic**: an external input with a known minimum distance: a subscription fed from outside the image,
-  or a service request with `min_interarrival` (#6712).
+  or a service request with `min_interarrival` (#6712). It carries **two** facts, as RFC-0154 D4 needs:
+  `min_interarrival` bounds interference, and `max_gap` (the longest gap, i.e. the minimum rate) bounds data
+  age. Each is separately absent or refused: a request from outside the image has its longest gap refused,
+  not absent (#6712). An **aperiodic** source is `sporadic` with both facts absent, so the report names both.
+- **once**: a one-shot item, such as a boot-time action. It is taken out of the steady state (RFC-0150
+  S7.R11) and analysed in the start-up mode (D10 case 10), so it does not count as `absent` against a safety
+  image.
 - **triggered**: released by an event another item produces. Examples: a subscription by its transport
   read, a tick by its component's callbacks, a judgement by its callback, a reaction by a violation. The
-  release inherits the producer's, with release jitter **J + R of the producer** (released at the producer's
-  completion, so the producer's own jitter carries through; #6820's tick ruling). `count` bounds how many
+  release inherits the producer's, with release jitter **J + R⁺ − R⁻ of the producer** (RFC-0154 D2's
+  output event model). It is released at the producer's completion, so the producer's own jitter carries
+  through (#6820's tick ruling). The value is J + R⁺ while no best-case bound R⁻ is stated.
+  `merge` is the contract's: `any` (each producer's release triggers, so arrivals sum, D10 case 2) or a `sync`
+  policy, which releases once per matched set (`exact`: at most the slowest input's rate; `approximate`: with
+  RFC-0154's M4 wait; `timeout_any`: bounded by the inputs and τ). `count` bounds how many
   consumer releases one producer release can make with no gap between them: one monitor check fires a
   reaction per hazard or route, charged worst case as all firing (#6714). It is stated, or derived from the
   monitor rows. This is RFC-0154's event source.
@@ -160,23 +174,44 @@ item's release, a drain included, and nothing else wakes a worker thread.
 
 ### D3 — Edges
 
-An edge is an event one item produces and another consumes:
+The item graph has **two relations over the same events** (133's review), because RFC-0154 bounds a hop by how
+the consumer reads:
+- **release edges** decide when an item runs. D2's `triggered`, D10 cases 1–3 (cycles, fan-in, bursts) and
+  the arrival curves are about these;
+- **data-flow edges** decide what a chain carries. RFC-0154's chains are paths over these.
 
 ```
-edge := <item> --<event>--> <item>      event ∈ { data(topic), request(service), reply(service),
-                                                   violation(monitor), completion(item), signal(guard) }
+edge  := <item> --<event>--> <item> : <read>
+event ∈ { data(topic), request(service), reply(service), violation(monitor), completion(item), signal(guard) }
+read  ∈ { triggering, sampled { latest | queue } }      -- the code's InputKind::{Triggering, Sampled{buffer}}
 ```
+
+- A **triggering** read is both a release edge and a data-flow edge: the consumer is released by the message.
+  Its hop is event-triggered (δ⁺ + R⁺ of the reader), and its arrivals are the producer's.
+- A **sampled** read (`buffer: latest` or `queue`) is a data-flow edge only. The reader runs on its own release
+  model, the producer adds no load to it, and its hop is RFC-0154's M2 (one reader period plus jitter).
+  Treating it as triggered would drop M2's term and under-state data age.
 
 For example:
-- `transport.read --data(/scan)--> callback(/planner/on_scan) --data(/cmd)--> transport.write`;
+- `transport.drive --data(/scan): triggering--> callback(/planner/on_scan) --data(/cmd)--> transport.write`;
 - `monitor(/route_a) --violation--> reaction(/route_a)`;
-- `callback(x) --completion--> judge(x)` and `callback(x) --completion--> tick(component(x))`.
+- `callback(x) --completion--> tick(component(x))`.
 
-Chains (RFC-0154) are paths in this graph. The graph also lets the build refuse what #6833 refuses at run time:
-an item that waits on another item placed on its own level, with no other thread to run it.
+`judge` has no edge: it is a named term inside its callback's hold (D1), so judgement adds to the callback's
+cost, not to a hop.
 
-*Needs 133:* the edge vocabulary must be RFC-0154's, with no second one. Event sources there (periodic,
-sporadic, event, aperiodic, fault-triggered, request) map onto D2 one to one. The `completion` edge is new.
+**The `completion → tick` hop.** A chain can carry data through component state: a callback writes it, and the
+tick publishes. RFC-0154 has no such hop, so this RFC states its lemma: an event-triggered hop with δ = 0,
+released at J + R⁺ of the callback, and back to back under P-order when co-located (D8).
+
+The other events map onto RFC-0154 one to one:
+- `request` and `reply` are its request source, released at the client's rate.
+- An action is three services plus two topics, so no action-specific edge is needed.
+- `signal(guard)` is today's guard hops (`j + r`).
+- `violation` starts a fault-triggered chain (D9).
+
+The graph also lets the build refuse what #6833 refuses at run time: an item that waits on another item placed
+on its own level, or two worker threads that wait on each other.
 
 ### D4 — Placement
 
@@ -188,7 +223,8 @@ level is exactly one worker thread, and D8 replaces that fixed mapping.
 2. **The lock is held per item.** An item takes the executor lock for itself and releases it before the next
    item. The port must hand the lock to the most urgent waiter (#6820's addendum; a per-port fact with a test).
    Without that handoff a level's run is charged as one hold.
-3. **A triggered item is placed at or above its producer's urgency when it lies on a chain with a deadline.**
+3. **A triggered item is placed at or above its producer's urgency when it lies on a *triggering* chain with a
+   deadline.** A sampled reader gains nothing from that: its latency comes from its own timer.
    Otherwise it goes on its owner's level. So a transport read that feeds an urgent subscription is placed to
    serve it, and is not left at the bottom.
 4. **System items get a level by rule, and a project can override it.**
@@ -391,8 +427,10 @@ derived.
   - blocking by the longest lower-rank item on its worker thread, and by lock holders (S7.R1-lock);
   - interference from more urgent worker threads on its core;
   - the kernel overheads per job (RFC-0150 S7), which are not items.
-- A chain's bound charges each cross-thread edge its hand-off overhead (o_rel + o_sched + o_cs) and jitter. A
-  co-located edge pays no hand-off overhead, but its consumer is still released at J + R of its producer and
+- **The hand-off overhead is charged once** (133's review): o_rel + o_sched + o_cs goes into the R⁺ of the item
+  released by a cross-thread wake, never again on the edge, and a co-located consumer needs no context switch,
+  so its R carries no o_cs. The edge itself contributes only the inherited jitter. A co-located edge thus pays
+  no hand-off overhead, but its consumer is still released at J + R of its producer and
   still waits behind whatever the worker thread dispatches in between. "Back to back" holds only under the
   premise **P-order**: a co-located triggered item is dispatched before any item released after its producer.
   The runtime states it and a test pins it. Without it, the consumer is charged like any other item on its
@@ -417,11 +455,30 @@ three, each with the assumptions it rests on.
    - blocking by the longest other item on its worker thread, and by lock holders;
    - interference from more urgent worker threads on its core;
    - the kernel overheads.
-2. **Per chain.** Every cause-effect chain gets an end-to-end bound over the item graph (RFC-0154), on both
-   end-to-end latency and data age. The path's system items are counted where they lie: a transport read
-   ahead of a subscription, a judgement or reaction after a callback. Each cross-thread edge is charged its
-   hand-off overhead and jitter; a co-located edge is charged nothing. Otherwise the chain gets the missing
-   fact, the path and the bound it would close (RFC-0154's report).
+2. **Per chain.** Every cause-effect chain gets an end-to-end bound over the item graph's data-flow edges (D3,
+   RFC-0154), on both end-to-end latency and data age. Otherwise the chain gets the missing fact, the path and
+   the bound it would close (RFC-0154's report). The path's system items are counted where they lie, with
+   these rules from 133's review:
+   - **each hop's lemma follows its read**: a triggering hop is event-triggered, and a sampled hop is M2 (one
+     reader period plus jitter). The hand-off overhead is already in each item's R⁺ (D8), so it is not added
+     again;
+   - **a transport hop inside the image is items, not a cut.** Its segment is R⁺(write item) + δ⁺ +
+     R⁺(receive interrupt, where stated) + R⁺(drive). The drive's interference already includes the whole
+     link (D10 case 5). RFC-0154 D5's cut (one maximum inter-arrival plus one WCRT of the crossing) is used
+     only where one side has no items: a hop that leaves the image, or a clock-domain change, which adds ε;
+   - **a polled drive makes the receiving hop sampled**: when the drive is released by its poll timer rather
+     than by the frame, the hop is M2 at the poll period (RFC-0154 D2's receiver sampling). The lemma is
+     chosen from the drive's release model on that board;
+   - **caller-mode drives are an expected gap**: where a worker thread runs the drive (ThreadX, bare metal,
+     stm32, XRCE, POSIX with `multi_thread=0`; #6852), the drive's R⁺ needs the board's
+     `zenoh.drive_io_cost` (#6861). Until it is stated, every chain through a received message on those
+     boards is Absent naming that key. This is correct, not a regression;
+   - **a fault-triggered chain starts at the fault**: a chain whose first edge is `violation` adds the
+     monitor's period, plus its R⁺, as its source term (RFC-0154 D4), so detection time is not lost;
+   - **cycles**: the chain level never unrolls a cycle past its stated iteration bound (D10 case 1). A
+     feedback loop that crosses images stays refused (RFC-0154 D7);
+   - **batching**: a subscription last in one drain's dispatch order waits behind the frame's other
+     consumers. D8's within-worker interference already charges that under rank order.
 3. **Whole system.** All worker threads are checked to be schedulable *together*: every item bound and every
    chain bound must hold at the same time under the one mapping, not each under its own assumptions. Alongside
    that, the resource checks:
@@ -453,6 +510,9 @@ isolation does not affect bounds inside it.
 each cost (measured or declared), so a reader can see what a bound would lose if a premise failed:
 - P-closed, P-group, P-lock, P-wake, P-order and P-nosuspend;
 - the transport's drive mode (its own task or driven by a worker thread, #6852);
+- the **no-loss premise** behind "reaction time equals data age" (Günzel et al., ECRTS 2023; RFC-0154 D5 step
+  4): through a `queue` read it is S3.R7's no-overwrite verdict, through `latest` a property of the lemma.
+  Where it does not hold, only the metric that still holds is reported;
 - the lock handoff per port;
 - the stated release models.
 
@@ -760,6 +820,17 @@ proofs assume.
 
 ## Changelog
 
+- 2026-12-16: 133's chain review folded in:
+  - D3 splits release edges from data-flow edges, with reads `triggering` or `sampled`, as the code's
+    `InputKind` already does; there is no `callback → judge` edge, and the `completion → tick` hop gets a
+    lemma;
+  - D2 gains `max_gap`, refused as well as absent, `once`, aperiodic as sporadic with both facts absent, the
+    tick/jitter coupling, `merge` policies, and J + R⁺ − R⁻;
+  - D8 charges the hand-off overhead once;
+  - D9 level 2: per-read lemmas, transport hops as items (the cut only at image or clock boundaries), polled
+    drives as sampled hops, caller-mode drives as an expected gap until #6861, fault chains from the fault,
+    cycle unrolling bounded, and the no-loss premise listed;
+  - D4 rule 3 applies to triggering chains only.
 - 2026-12-16: D12, eleven documented real-time failures (Mars Pathfinder, Apollo 11's 1202 alarms, Toyota's
   throttle control, the Patriot clock and the 787 counter, ROS 2 executor order, the revised CAN analysis,
   self-suspension analyses, scheduling anomalies, receive livelock, Spirit's memory growth, time jumps),
