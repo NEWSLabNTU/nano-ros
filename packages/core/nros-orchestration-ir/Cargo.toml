@@ -18,6 +18,10 @@ description = "Shared per-sched-task orchestration schema + resolver (RFC-0015),
 host-only = true
 host-only-reason = "host-side orchestration IR consumed by the CLI"
 
+[features]
+# GitHub #6878 -- `rta::test_support`'s builders for tests outside this crate.
+test-support = []
+
 [dependencies]
 # issue 0382 — `structure.nodes` preserves launch declaration order.
 indexmap = "2"

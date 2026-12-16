@@ -68,6 +68,7 @@ members = [
     "packages/tooling/nros-rt-views",
     "packages/tooling/nros-rt-ir",
     "packages/tooling/nros-rt-passes",
+    "packages/tooling/nros-rt-sim",
     # phase-336 — the build-profile table (CMAKE_BUILD_TYPE mapping, cargo
     # flags, artifact dir, env-injected preset definitions). One implementation
     # behind `nros profile`, so bash/cmake/just/Rust stop each spelling their
