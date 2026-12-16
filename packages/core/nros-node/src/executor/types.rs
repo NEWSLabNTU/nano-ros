@@ -1957,19 +1957,16 @@ pub struct GuardCondition<'s> {
     // backing the executor borrows for `'s`. This was `&'static`, asserted at
     // construction, so safe code could keep a handle past a stack backing.
     flag: &'s portable_atomic::AtomicBool,
-    /// Phase 124.B.5 — runtime wake callback. On std + rmw-cffi
-    /// builds the executor sets this to `nros_rmw_runtime_wake_cb`
-    /// with `ctx` pointing at the executor's WakeCtx. `trigger`
-    /// invokes it after writing the arena flag so a `spin_once`
-    /// blocked on its `NodeWake` resumes immediately (sub-poll wake
-    /// latency). Bare/no-std builds leave it `None` — the arena
-    /// flag is observed on the next spin iteration as before.
-    wake_cb: Option<unsafe extern "C" fn(ctx: *mut core::ffi::c_void)>,
-    /// Issue 2696 -- the same wake from an interrupt handler (on POSIX, a
-    /// signal handler): `nros_rmw_runtime_wake_cb_from_isr`, which reaches
-    /// the port's `nros_platform_wake_signal_from_isr`. Installed beside
-    /// `wake_cb`; [`trigger_from_isr`](Self::trigger_from_isr) calls it.
-    wake_cb_from_isr: Option<unsafe extern "C" fn(ctx: *mut core::ffi::c_void) -> bool>,
+    /// The entry's slot: a trigger marks it and wakes the level that owns it,
+    /// no other.
+    #[cfg_attr(
+        not(all(feature = "alloc", feature = "rmw-cffi")),
+        allow(dead_code) // no wake object to route to
+    )]
+    slot: usize,
+    /// The executor's wake state, `None` until the executor installs it.
+    /// Without it (a build with no wake object) the arena flag is observed on
+    /// the next spin.
     wake_ctx: GuardWakeCtx,
 }
 
@@ -2012,8 +2009,7 @@ impl Clone for GuardCondition<'_> {
     fn clone(&self) -> Self {
         Self {
             flag: self.flag,
-            wake_cb: self.wake_cb,
-            wake_cb_from_isr: self.wake_cb_from_isr,
+            slot: self.slot,
             wake_ctx: self.wake_ctx.clone(),
         }
     }
@@ -2047,8 +2043,7 @@ impl<'s> GuardCondition<'s> {
         // SAFETY: Caller guarantees the AtomicBool outlives this handle.
         Self {
             flag: unsafe { &*flag },
-            wake_cb: None,
-            wake_cb_from_isr: None,
+            slot: 0,
             wake_ctx: Default::default(),
         }
     }
@@ -2065,30 +2060,18 @@ impl<'s> GuardCondition<'s> {
         0
     }
 
-    /// The wake callbacks' context: the `WakeCtx` this handle holds.
-    #[inline]
-    fn wake_ctx_ptr(&self) -> *mut core::ffi::c_void {
-        #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
-        if let Some(arc) = self.wake_ctx.as_ref() {
-            return portable_atomic_util::Arc::as_ptr(arc) as *mut core::ffi::c_void;
-        }
-        core::ptr::null_mut()
-    }
-
-    /// Phase 124.B.5 — install the executor's wake callback. Called
-    /// once at handle creation; the executor passes its
-    /// `nros_rmw_runtime_wake_cb` + WakeCtx pointer here so
-    /// `trigger()` can signal the wake condvar from any thread / ISR.
+    // GitHub #6832: it installed the session's wake callback, which names no
+    // slot, so one trigger woke every level.
+    /// Wire the handle to its executor's wake state and its own slot. Called
+    /// once, when the executor creates the handle.
     #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
-    pub(crate) fn set_wake_cb(
+    pub(crate) fn set_wake(
         &mut self,
-        cb: unsafe extern "C" fn(ctx: *mut core::ffi::c_void),
-        cb_from_isr: unsafe extern "C" fn(ctx: *mut core::ffi::c_void) -> bool,
         ctx: portable_atomic_util::Arc<super::spin::WakeCtx>,
+        slot: usize,
     ) {
-        self.wake_cb = Some(cb);
-        self.wake_cb_from_isr = Some(cb_from_isr);
         self.wake_ctx = Some(ctx);
+        self.slot = slot;
     }
 
     /// Trigger the guard condition.
@@ -2103,10 +2086,9 @@ impl<'s> GuardCondition<'s> {
     /// [`trigger_from_isr`](Self::trigger_from_isr).
     pub fn trigger(&self) {
         self.flag.store(true, portable_atomic::Ordering::Release);
-        if let Some(cb) = self.wake_cb {
-            // SAFETY: cb + ctx installed by Executor::register_guard_condition;
-            // ctx is the `WakeCtx` this handle holds an `Arc` of (issue 2727).
-            unsafe { cb(self.wake_ctx_ptr()) };
+        #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+        if let Some(wake) = self.wake_ctx.as_ref() {
+            wake.mark_ready(self.slot);
         }
     }
 
@@ -2130,11 +2112,11 @@ impl<'s> GuardCondition<'s> {
     /// sees the trigger at its next deadline.
     pub fn trigger_from_isr(&self) -> bool {
         self.flag.store(true, portable_atomic::Ordering::Release);
-        match self.wake_cb_from_isr {
-            // SAFETY: as `trigger`; the callback is the interrupt-safe one.
-            Some(cb) => unsafe { cb(self.wake_ctx_ptr()) },
-            None => false,
+        #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+        if let Some(wake) = self.wake_ctx.as_ref() {
+            return wake.mark_ready_from_isr(self.slot);
         }
+        false
     }
 
     /// Is this guard condition triggered and not yet dispatched?
