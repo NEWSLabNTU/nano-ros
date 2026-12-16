@@ -236,7 +236,7 @@ pub(crate) fn test_default_response(
 
 // GitHub #6840.
 /// Serialize a `GetResult_Response` holding `result` into `buf`, with this
-/// image's encapsulation header ([`tx_writer`]), the status a placeholder the
+/// image's encapsulation header (`tx_writer`), the status a placeholder the
 /// action server sets on each reply. Returns its length.
 pub fn encode_get_result_response<R: nros_core::Serialize>(
     buf: &mut [u8],
