@@ -695,6 +695,16 @@ min_message_bytes = 1
 # alone, so link traffic with nothing in it for a callback is a drain of the
 # boot level, never a pass.
 link_callback = true
+# GitHub #6832 -- the session's own deadlines, each a drive of the boot level on
+# top of the drives its link's frames cause: the keep-alive, every
+# `Z_TRANSPORT_LEASE / Z_TRANSPORT_LEASE_EXPIRE_FACTOR` = 10000 / 3 ms (as the
+# `zpico_exec` keep-alive below). The lease check is a deadline too, paced on
+# the PEER's lease: the router's announced lease in client mode
+# (`src/transport/unicast/lease.c:175` of the pinned zenoh-pico), the shortest
+# of ours and every peer's in peer mode (`lease.c:201`). No fact here states a
+# peer's lease, so that part is named, and the analysis reports it as a gap.
+session_deadline = { expr = "3333" }
+session_deadline_unrated = "the lease check, paced on the peer's announced lease, which no fact states"
 
 # tx[0] -- the write batch. With tx batching on, a publication is encoded
 # into the transport's batch and leaves when the batch is flushed: by the

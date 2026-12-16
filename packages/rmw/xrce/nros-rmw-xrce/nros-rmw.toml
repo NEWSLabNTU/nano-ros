@@ -156,6 +156,10 @@ min_message_bytes = 4
 # alone, so link traffic with nothing in it for a callback is a drain of the
 # boot level, never a pass.
 link_callback = true
+# GitHub #6832 -- the session's own deadlines, each a drive of the boot level on
+# top of the drives its link's frames cause: the reliable stream's heartbeat,
+# sent from `drive_io` every `xrce.heartbeat_ms`.
+session_deadline = { knob = "xrce.heartbeat_ms" }
 describes = { submodule = "packages/rmw/xrce/xrce-sys/micro-xrce-dds-client", pin = "bdfa28090efc8c0e89aa5c95cdf0878c8289a18b" }
 
 [[rmw.realtime.tx]]

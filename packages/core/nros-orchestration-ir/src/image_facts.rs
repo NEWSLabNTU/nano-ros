@@ -627,6 +627,8 @@ mod tests {
                 })
                 .collect(),
             link_callback: None,
+            session_deadline_us: None,
+            session_deadline_unrated: None,
         };
         let costed = |timing: Option<&str>, drive: SessionDrive| {
             ImageFacts {
@@ -684,6 +686,8 @@ mod tests {
                         },
                     ],
                     link_callback: None,
+                    session_deadline_us: None,
+                    session_deadline_unrated: None,
                 }),
                 executors: Some(BTreeMap::from([
                     (

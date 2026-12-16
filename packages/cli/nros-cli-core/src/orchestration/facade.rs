@@ -2323,6 +2323,9 @@ mod tests {
                             ),
                         }],
                         link_callback: Some(true),
+                        // XRCE's heartbeat knob at its default.
+                        session_deadline_us: Some(100_000),
+                        session_deadline_unrated: None,
                     },
                 }),
                 "{rmw}"

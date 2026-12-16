@@ -544,6 +544,18 @@ pub struct RealtimeProfile {
     /// which the analysis reports as a gap.
     #[serde(default)]
     pub link_callback: Option<bool>,
+    // GitHub #6832.
+    /// The least time, ms, between two of a session's own deadlines (a
+    /// keep-alive, a heartbeat): each wakes the boot level for a drive, on
+    /// top of the drives its link's frames cause. `None` when it states
+    /// nothing, which the analysis reports as a gap.
+    #[serde(default)]
+    pub session_deadline: Option<Param>,
+    /// A part of the session's own deadlines nothing here rates (zenoh's
+    /// lease check, paced on the peer's lease), named: the analysis reports it
+    /// as a gap beside the rated part. `None` when every part is rated.
+    #[serde(default)]
+    pub session_deadline_unrated: Option<String>,
     /// Claim id (relative: `tx/0.server.cost`, `lowering/<policy>/<class>`)
     /// -> the level the author claims. Every key must name a claim of this
     /// profile ([`realtime_claims`]), so a reorder that orphans a level is a
@@ -737,8 +749,8 @@ pub fn digest(table: Option<&toml::Value>) -> String {
 /// timing claim of a component in hop order (`tx/0.server.cost`,
 /// `rx/5.relay.turnaround`, `tx/2.black-box.delay_max`,
 /// `tx/1.fragment.envelope`), and
-/// `lowering/<policy>/<class>` for each lowering row, and `link_callback`
-/// when it is stated. The kind is part of the
+/// `lowering/<policy>/<class>` for each lowering row, and `link_callback` and
+/// `session_deadline` when each is stated. The kind is part of the
 /// id so a reorder that swaps two components fails to resolve instead of
 /// pointing a level at the other one.
 pub fn realtime_claims(p: &RealtimeProfile) -> Vec<String> {
@@ -780,6 +792,9 @@ pub fn realtime_claims(p: &RealtimeProfile) -> Vec<String> {
     }
     if p.link_callback.is_some() {
         out.push("link_callback".to_string());
+    }
+    if p.session_deadline.is_some() {
+        out.push("session_deadline".to_string());
     }
     out
 }

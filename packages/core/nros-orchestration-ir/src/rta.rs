@@ -1079,7 +1079,7 @@ pub use executors::{
 pub use tail::{
     Handoff, LevelPiece, PassTail, PieceKind, TailLock, TailPiece, apply_tail_costs, tail_pieces,
 };
-pub use wake::{DrainLink, PassWake, WakeEffect, WakeLevel, WakeSource};
+pub use wake::{DrainLink, PassWake, PerRow, WakeEffect, WakeLevel, WakeSource, resolve_rows};
 
 /// What separates a callback's id from the index of one of its extra arrival
 /// streams, in records a caller splits per stream (one per publisher of the
@@ -1732,6 +1732,15 @@ pub enum SessionDrive {
         /// states nothing.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         link_callback: Option<bool>,
+        /// The least time, µs, between two of a session's own deadlines
+        /// (`[rmw.realtime] session_deadline`); `None` when its descriptor
+        /// states nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_deadline_us: Option<u64>,
+        /// A part of a session's own deadlines its descriptor cannot rate,
+        /// named (`[rmw.realtime] session_deadline_unrated`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_deadline_unrated: Option<String>,
     },
 }
 
@@ -1885,6 +1894,12 @@ pub struct Drain {
     /// traffic is this drain and no pass ([`PassWake`]); `None` when its
     /// descriptor states nothing.
     pub link_callback: Option<bool>,
+    /// The least time, µs, between two of a session's own deadlines, each a
+    /// drain of its own ([`PassWake`]); `None` when its descriptor states
+    /// nothing.
+    pub session_deadline_us: Option<u64>,
+    /// A part of those deadlines its descriptor cannot rate, named.
+    pub session_deadline_unrated: Option<String>,
 }
 
 // GitHub #6852.
@@ -1950,6 +1965,10 @@ pub fn charge_drain(core: &mut Core, boot: usize, drain: &Drain) {
     core.drain_link = Some(DrainLink {
         link_callback: drain.link_callback,
         period_us: drain.period_us,
+        session_deadline_us: drain.session_deadline_us,
+        session_deadline_unrated: drain.session_deadline_unrated.clone(),
+        c_us: drain.c.as_ref().map(|t| t.us),
+        level: boot,
     });
 }
 
@@ -3354,6 +3373,8 @@ mod tests {
                     period_us: Some(50),
                     period_unknown: String::new(),
                     link_callback: None,
+                    session_deadline_us: None,
+                    session_deadline_unrated: None,
                 },
             );
             let v = analyse(&c)
@@ -5931,6 +5952,8 @@ mod tests {
                 effect,
                 period_us: period,
                 call_site: Some("spin.rs".into()),
+                per_row: None,
+                trigger: None,
             }
         }
 
@@ -6121,6 +6144,10 @@ mod tests {
                 c.drain_link = Some(DrainLink {
                     link_callback,
                     period_us,
+                    level: 0,
+                    c_us: Some(1),
+                    session_deadline_us: None,
+                    session_deadline_unrated: None,
                 });
                 c
             };
@@ -6162,6 +6189,155 @@ mod tests {
                 m.iter().any(|g| g.reason.contains("`pass_chores_us`")),
                 "{m:?}"
             );
+        }
+
+        #[test]
+        fn a_sessions_own_deadline_is_one_more_drain_at_its_rate() {
+            let with = |session_deadline_us| {
+                let mut c = boot_only();
+                c.pass_wake = stating(vec![source(
+                    "session deadline",
+                    WakeLevel::Boot,
+                    WakeEffect::SessionDeadline,
+                    None,
+                )]);
+                c.drain_link = Some(DrainLink {
+                    link_callback: Some(true),
+                    period_us: Some(1_000_000),
+                    session_deadline_us,
+                    c_us: Some(3),
+                    level: 0,
+                    session_deadline_unrated: None,
+                });
+                c
+            };
+            // One drain of 3 µs ahead of `cb`, as a job of its own level.
+            assert_eq!(r_us(&with(Some(100)), "cb"), 13);
+            // A part the descriptor cannot rate is named beside the rated one.
+            let mut part = with(Some(100));
+            part.drain_link.as_mut().unwrap().session_deadline_unrated =
+                Some("the lease check".into());
+            let m = missing(&part, "cb");
+            assert!(
+                m.iter()
+                    .any(|g| g.dim == "wake-rate" && g.reason.contains("the lease check")),
+                "{m:?}"
+            );
+            let m = missing(&with(None), "cb");
+            assert!(
+                m.iter()
+                    .any(|g| g.dim == "wake-rate" && g.reason.contains("session_deadline")),
+                "{m:?}"
+            );
+        }
+
+        #[test]
+        fn a_route_deadline_fires_at_most_once_per_release_of_its_trigger() {
+            let with = |trigger: &str| {
+                let mut c = core(vec![
+                    task("cb", 0, 0, 10, 1_000, 1_000),
+                    task("/n/in", 0, 1, 10, 100, 1_000),
+                ]);
+                c.overheads.pass_chores = stated(5);
+                c.boot_level = Some(0);
+                c.pass_wake = stating(vec![WakeSource {
+                    trigger: Some(trigger.into()),
+                    ..source(
+                        "route deadline of `/n/out`",
+                        WakeLevel::Boot,
+                        WakeEffect::Turn,
+                        None,
+                    )
+                }]);
+                c
+            };
+            // Rated by `/n/in`'s 100 µs release: R = 10 + 10 + ⌈.⌉ passes of 5.
+            let rated = r_us(&with("/n/in"), "cb");
+            assert!(rated > 20, "{rated}");
+            // A trigger with no task of that name: unrated, named.
+            let m = missing(&with("/n/elsewhere"), "cb");
+            assert!(
+                m.iter().any(
+                    |g| g.dim == "wake-rate" && g.reason.contains("route deadline of `/n/out`")
+                ),
+                "{m:?}"
+            );
+        }
+
+        #[test]
+        fn a_per_row_source_not_read_against_the_model_is_a_gap() {
+            let mut c = boot_only();
+            c.pass_wake = stating(vec![WakeSource {
+                per_row: Some(PerRow::MonitorWindow),
+                ..source("monitor window", WakeLevel::Boot, WakeEffect::Turn, None)
+            }]);
+            let m = missing(&c, "cb");
+            assert!(
+                m.iter()
+                    .any(|g| g.dim == "wake-rate" && g.reason.contains("contract row")),
+                "{m:?}"
+            );
+        }
+
+        fn row(
+            fqn: &str,
+            rate_milli: u32,
+            route_ms: u32,
+            mechanism: u8,
+        ) -> crate::contract_monitors::MonitorRow {
+            crate::contract_monitors::MonitorRow {
+                topic: "/t".into(),
+                fqn: fqn.into(),
+                min_rate_hz_milli: rate_milli,
+                min_rate_tolerance_us: None,
+                max_latency_ms: 0,
+                route_trigger: String::new(),
+                route_max_latency_ms: 0,
+                route_deadline_ms: route_ms,
+                reaction: String::new(),
+                reaction_id: 0,
+                mechanism,
+            }
+        }
+
+        #[test]
+        fn per_row_sources_are_one_per_row_and_none_without_one() {
+            use crate::contract_monitors::{MECHANISM_EXECUTOR, MECHANISM_TIMER};
+            let pw = PassWake {
+                complete: true,
+                unattributed: Vec::new(),
+                sources: vec![
+                    WakeSource {
+                        per_row: Some(PerRow::MonitorWindow),
+                        ..source("monitor window", WakeLevel::Boot, WakeEffect::Turn, None)
+                    },
+                    WakeSource {
+                        per_row: Some(PerRow::RouteDeadline),
+                        ..source("route deadline", WakeLevel::Boot, WakeEffect::Turn, None)
+                    },
+                    source("link", WakeLevel::Boot, WakeEffect::Link, None),
+                ],
+            };
+            // No row: both per-row sources go, the rest stays.
+            let none = resolve_rows(pw.clone(), &[], &[], &|_| None);
+            assert_eq!(none.sources.len(), 1);
+            assert_eq!(none.sources[0].name, "link");
+            // A 10 Hz rate row: a window every 100 ms. A supervised route:
+            // unrated. A row its own timer checks wakes no executor.
+            let rate = row("/n/out", 10_000, 0, MECHANISM_EXECUTOR);
+            let route = row("/n/cmd", 0, 50, MECHANISM_EXECUTOR);
+            let timer = row("/n/aux", 10_000, 50, MECHANISM_TIMER);
+            let w = resolve_rows(pw, &[&rate, &route, &timer], &[], &|_| Some("/n/in".into()));
+            let by = |n: &str| w.sources.iter().find(|s| s.name == n).cloned();
+            assert_eq!(
+                by("monitor window of `/n/out`").and_then(|s| s.period_us),
+                Some(100_000)
+            );
+            let r = by("route deadline of `/n/cmd`").expect("route source");
+            assert_eq!(r.period_us, None);
+            assert_eq!(r.per_row, None);
+            assert_eq!(r.trigger.as_deref(), Some("/n/in"), "rated by its trigger");
+            assert_eq!(w.sources.len(), 3, "{:?}", w.sources);
         }
 
         #[test]
