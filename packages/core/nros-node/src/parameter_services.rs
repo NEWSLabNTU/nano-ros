@@ -1721,6 +1721,11 @@ impl<Svc> ParamServiceHandle<Svc> {
             _svc: core::marker::PhantomData,
         }
     }
+
+    fn has_request(&self) -> bool {
+        use nros_rmw::ServiceTrait as _;
+        self.handle.has_request()
+    }
 }
 
 type ParamServer<Svc> = ParamServiceHandle<Svc>;
@@ -2067,6 +2072,17 @@ impl ParameterServiceServers {
 }
 
 impl ParameterServiceServers {
+    // GitHub #6860.
+    /// Whether one of the six has a request waiting.
+    pub(crate) fn has_request(&self) -> bool {
+        self.get_parameters.has_request()
+            || self.set_parameters.has_request()
+            || self.set_parameters_atomically.has_request()
+            || self.list_parameters.has_request()
+            || self.describe_parameters.has_request()
+            || self.get_parameter_types.has_request()
+    }
+
     /// phase-426 W3 — which node this set of six serves.
     ///
     /// The executor holds one set PER NODE, so "have I already registered

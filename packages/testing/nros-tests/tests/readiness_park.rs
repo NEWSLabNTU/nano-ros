@@ -512,3 +512,274 @@ fn a_notify_session_wakes_the_park_from_its_wake_callback() {
          non-blockingly once its callback has woken the tier (RFC-0113 D2.6)"
     );
 }
+
+/// The requests the service stub holds: how many, for the service whose name
+/// ends so, and what the taken one says.
+static REQUESTS: AtomicUsize = AtomicUsize::new(0);
+static ASKED: Mutex<(&str, &[u8])> = Mutex::new(("", &[]));
+/// The new-request callback registered on that service (0 = none), and its
+/// user data.
+static ON_REQUEST: AtomicUsize = AtomicUsize::new(0);
+static ON_REQUEST_USER: AtomicUsize = AtomicUsize::new(0);
+/// Replies sent.
+static ANSWERED: AtomicUsize = AtomicUsize::new(0);
+
+/// `backend_data` of the service in [`ASKED`], and of every other entity.
+const THE_ASKED_SERVICE: usize = 16;
+const ANY_OTHER: usize = 8;
+
+unsafe extern "C" fn every_qos_policy(_: *const NrosRmwSession, mask: *mut u32) -> NrosRmwRet {
+    unsafe { *mask = u32::MAX };
+    NROS_RMW_RET_OK
+}
+unsafe extern "C" fn publisher_create(
+    _: *const NrosRmwNode,
+    _: *const nros_rmw_cffi::generated::rmw_message_type_support_t,
+    _: *const core::ffi::c_char,
+    _: u32,
+    _: *const NrosRmwQos,
+    _: *const nros_rmw_cffi::rmw_publisher_options_t,
+    out: *mut NrosRmwPublisher,
+) -> NrosRmwRet {
+    unsafe { (*out).backend_data = std::ptr::without_provenance_mut(ANY_OTHER) };
+    NROS_RMW_RET_OK
+}
+unsafe extern "C" fn publish_ok(
+    _: *const NrosRmwPublisher,
+    _: nros_rmw_cffi::generated::rmw_byte_span_t,
+) -> NrosRmwRet {
+    NROS_RMW_RET_OK
+}
+unsafe extern "C" fn service_create(
+    _: *const NrosRmwNode,
+    _: *const nros_rmw_cffi::generated::rmw_service_type_support_t,
+    name: *const core::ffi::c_char,
+    _: u32,
+    _: *const NrosRmwQos,
+    out: *mut NrosRmwService,
+) -> NrosRmwRet {
+    let name = unsafe { std::ffi::CStr::from_ptr(name) };
+    let asked = name
+        .to_bytes()
+        .ends_with(ASKED.lock().unwrap().0.as_bytes());
+    let tag = if asked { THE_ASKED_SERVICE } else { ANY_OTHER };
+    unsafe { (*out).backend_data = std::ptr::without_provenance_mut(tag) };
+    NROS_RMW_RET_OK
+}
+fn is_asked(service: *const NrosRmwService) -> bool {
+    // SAFETY: the runtime passes its own live service struct.
+    unsafe { (*service).backend_data }.addr() == THE_ASKED_SERVICE
+}
+unsafe extern "C" fn service_has_request(s: *mut NrosRmwService, out: *mut bool) -> NrosRmwRet {
+    unsafe { *out = is_asked(s) && REQUESTS.load(Ordering::SeqCst) > 0 };
+    NROS_RMW_RET_OK
+}
+unsafe extern "C" fn service_take(
+    s: *const NrosRmwService,
+    request: *mut nros_rmw_cffi::generated::rmw_mut_byte_span_t,
+    sequence: *mut i64,
+    taken: *mut bool,
+) -> NrosRmwRet {
+    let held = REQUESTS.load(Ordering::SeqCst);
+    let some = is_asked(s) && held > 0;
+    unsafe { *taken = some };
+    if some {
+        REQUESTS.store(held - 1, Ordering::SeqCst);
+        let mut bytes = ASKED.lock().unwrap().1.to_vec();
+        // Goals differ by their id, whose first byte this is.
+        if let Some(b) = bytes.get_mut(4) {
+            *b += if bytes_are_a_goal() { held as u8 } else { 0 };
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), (*request).data, bytes.len());
+            (*request).len = bytes.len();
+            *sequence = held as i64;
+        }
+    }
+    NROS_RMW_RET_OK
+}
+static GOALS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn bytes_are_a_goal() -> bool {
+    GOALS.load(Ordering::SeqCst)
+}
+unsafe extern "C" fn service_respond(
+    _: *const NrosRmwService,
+    _: i64,
+    _: nros_rmw_cffi::generated::rmw_byte_span_t,
+) -> NrosRmwRet {
+    ANSWERED.fetch_add(1, Ordering::SeqCst);
+    NROS_RMW_RET_OK
+}
+unsafe extern "C" fn service_on_request(
+    s: *mut NrosRmwService,
+    cb: nros_rmw_cffi::generated::rmw_event_callback_t,
+    user: *const core::ffi::c_void,
+) -> NrosRmwRet {
+    if is_asked(s) {
+        ON_REQUEST_USER.store(user as usize, Ordering::SeqCst);
+        ON_REQUEST.store(cb.map_or(0, |f| f as usize), Ordering::SeqCst);
+    }
+    NROS_RMW_RET_OK
+}
+
+/// A backend with services that names the entity a request is for.
+static VTABLE_WITH_SERVICES: NrosRmwVtable = NrosRmwVtable {
+    supported_qos_policies: Some(every_qos_policy),
+    create_publisher: Some(publisher_create),
+    publish: Some(publish_ok),
+    create_service: Some(service_create),
+    has_request: Some(service_has_request),
+    take_request: Some(service_take),
+    send_response: Some(service_respond),
+    service_set_on_new_request_callback: Some(service_on_request),
+    ..VTABLE_WITH_WAKE_SLOT
+};
+
+/// Three requests arrive together on the service whose name ends in `service`,
+/// which `register` creates. How long the executor takes to answer them all,
+/// when each of its parks may last [`BUDGET`].
+fn answer_a_burst(
+    service: &'static str,
+    request: &'static [u8],
+    register: impl FnOnce(&mut Executor<'static>, NodeId),
+) -> Duration {
+    const BURST: usize = 3;
+    KIND.store(NROS_RMW_READINESS_NOTIFY as u8, Ordering::SeqCst);
+    *ASKED.lock().unwrap() = (service, request);
+    ON_REQUEST.store(0, Ordering::SeqCst);
+    REQUESTS.store(0, Ordering::SeqCst);
+    let mut exec = open("readiness_park_stub_services", &VTABLE_WITH_SERVICES);
+    let node = exec.node_builder("burst").build().expect("node");
+    register(&mut exec, node);
+    for _ in 0..3 {
+        exec.spin_once(Duration::ZERO);
+    }
+    ANSWERED.store(0, Ordering::SeqCst);
+
+    REQUESTS.store(BURST, Ordering::SeqCst);
+    match ON_REQUEST.load(Ordering::SeqCst) {
+        // No waker on the entity: the backend wakes the session.
+        0 => fire_installed_wake_callback(),
+        cb => {
+            // SAFETY: stored from an `rmw_event_callback_t` by
+            // `service_on_request`; the executor, which owns its context, is
+            // alive.
+            let cb: unsafe extern "C" fn(*const core::ffi::c_void, usize) =
+                unsafe { std::mem::transmute(cb) };
+            unsafe { cb(ON_REQUEST_USER.load(Ordering::SeqCst) as *const _, 1) };
+        }
+    }
+    let start = Instant::now();
+    for _ in 0..BURST {
+        exec.spin_once(BUDGET);
+    }
+    let took = start.elapsed();
+    assert_eq!(ANSWERED.load(Ordering::SeqCst), BURST, "{service}");
+    took
+}
+
+// GitHub #6860.
+/// A pass answers one request of a service. Requests that arrived together
+/// are answered one pass after another: what a pass left behind does not wait
+/// for the next wake, which on a quiet link is the whole park.
+#[test]
+fn a_burst_of_requests_is_answered_without_a_park_between() {
+    unsafe extern "C" fn answer(
+        _: *const u8,
+        _: usize,
+        _: *mut RawRequestId,
+        reply: *mut u8,
+        _: usize,
+        reply_len: *mut usize,
+        _: *mut core::ffi::c_void,
+    ) -> bool {
+        unsafe {
+            std::ptr::copy_nonoverlapping([0u8, 1, 0, 0].as_ptr(), reply, 4);
+            *reply_len = 4;
+        }
+        true
+    }
+    unsafe extern "C" fn accept(
+        _: *const nros_core::GoalUuid,
+        _: *const u8,
+        _: usize,
+        _: *mut core::ffi::c_void,
+    ) -> nros_core::GoalResponse {
+        nros_core::GoalResponse::AcceptAndExecute
+    }
+    unsafe extern "C" fn cancel(
+        _: *const nros_core::GoalUuid,
+        _: nros_core::GoalStatusCode,
+        _: *mut core::ffi::c_void,
+    ) -> nros_core::CancelResponse {
+        nros_core::CancelResponse::Accept
+    }
+    // No `get_result` is sent here, so the unknown-goal reply is never asked for.
+    unsafe fn default_response(
+        _: *mut core::ffi::c_void,
+        _: &mut [u8],
+    ) -> Result<usize, nros_node::NodeError> {
+        Ok(0)
+    }
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+
+    let service = answer_a_burst("/burst", &[0, 1, 0, 0], |exec, node| {
+        exec.register_service_raw_with_request_id_sized::<64, 64>(
+            Some(node),
+            "/burst",
+            "T",
+            "H",
+            nros_node::QoSProfile::services_default(),
+            answer,
+            core::ptr::null_mut(),
+            None,
+            None,
+        )
+        .expect("service");
+    });
+    GOALS.store(true, Ordering::SeqCst);
+    let goals = answer_a_burst(
+        "/send_goal",
+        &[
+            0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+        |exec, node| {
+            exec.register_action_server_raw_sized::<64, 64, 64, 4>(RawActionServerSpec {
+                node_id: Some(node),
+                action_name: "/burst",
+                type_name: "T",
+                type_hash: "H",
+                hashes: nros_rmw::ActionEndpointHashes::uniform("H"),
+                qos: nros_node::QoSProfile::services_default(),
+                goal_callback: accept,
+                cancel_callback: cancel,
+                accepted_callback: None,
+                default_response,
+                context: core::ptr::null_mut(),
+            })
+            .expect("action server");
+        },
+    );
+    GOALS.store(false, Ordering::SeqCst);
+    // `names`, an empty sequence.
+    let parameters = answer_a_burst("/get_parameters", &[0, 1, 0, 0, 0, 0, 0, 0], |exec, _| {
+        exec.register_parameter_services()
+            .expect("parameter services");
+    });
+    let lifecycle = answer_a_burst("/get_state", &[0, 1, 0, 0], |exec, node| {
+        exec.register_lifecycle_services_on(node)
+            .expect("lifecycle services");
+    });
+
+    for (what, took) in [
+        ("service requests", service),
+        ("goals", goals),
+        ("parameter requests", parameters),
+        ("lifecycle requests", lifecycle),
+    ] {
+        assert!(
+            took < Duration::from_secs(1),
+            "three {what} took {took:?}: one a pass left behind waited out a park"
+        );
+    }
+}

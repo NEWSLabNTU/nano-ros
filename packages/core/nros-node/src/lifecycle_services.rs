@@ -1074,6 +1074,12 @@ pub(crate) trait LifecycleServiceProcessor {
     /// what `ros2 lifecycle` will look up.
     #[cfg(all(test, not(feature = "rmw-cffi")))]
     fn service_names(&self) -> [alloc::string::String; 5];
+
+    // GitHub #6860.
+    /// Whether one of the five has a request waiting.
+    fn has_request(&self) -> bool {
+        false
+    }
 }
 
 impl LifecycleServiceProcessor for LifecycleServiceServers {
@@ -1086,6 +1092,15 @@ impl LifecycleServiceProcessor for LifecycleServiceServers {
             self.get_transition_graph.handle.service_name(),
         ]
         .contains(&service)
+    }
+
+    fn has_request(&self) -> bool {
+        use nros_rmw::ServiceTrait as _;
+        self.change_state.handle.has_request()
+            || self.get_state.handle.has_request()
+            || self.get_available_states.handle.has_request()
+            || self.get_available_transitions.handle.has_request()
+            || self.get_transition_graph.handle.has_request()
     }
 
     #[cfg(all(test, not(feature = "rmw-cffi")))]

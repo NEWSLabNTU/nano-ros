@@ -9758,6 +9758,63 @@ impl<'s> Executor<'s> {
         }
     }
 
+    // GitHub #6860.
+    /// Whether a parameter or lifecycle service has a request to answer.
+    #[cfg_attr(not(all(feature = "alloc", feature = "rmw-cffi")), allow(dead_code))]
+    fn node_service_request_waits(&self) -> bool {
+        #[cfg(feature = "param-services")]
+        if self
+            .params
+            .as_ref()
+            .is_some_and(|p| p.services.iter().any(|set| set.has_request()))
+        {
+            return true;
+        }
+        #[cfg(feature = "lifecycle-services")]
+        if self
+            .lifecycle
+            .iter()
+            .any(|lc| lc.state.services.has_request())
+        {
+            return true;
+        }
+        false
+    }
+
+    // GitHub #6860.
+    /// `slot` was served. One dispatch takes one request (or reply, or goal),
+    /// and what arrived with it has spent its wake: wake the slot's level for
+    /// another pass when there is more. A subscription's dispatch takes all it
+    /// has.
+    fn ask_for_the_rest(&mut self, slot: usize) {
+        #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+        {
+            // A callback may have released its own entry.
+            let Some(meta) = self.entries.get(slot).and_then(|e| e.as_ref()) else {
+                return;
+            };
+            if !matches!(
+                meta.kind,
+                EntryKind::Service
+                    | EntryKind::ServiceClient
+                    | EntryKind::ActionServer
+                    | EntryKind::ActionClient
+            ) {
+                return;
+            }
+            // SAFETY: as the readiness scan: this live entry's arena slot, and
+            // `has_data` only reads it. An entry that cannot say answers yes,
+            // and the pass that finds nothing asks for no other.
+            let more =
+                unsafe { (meta.has_data)((self.arena.as_ptr() as *const u8).add(meta.offset)) };
+            if more && let Some(ctx) = self.wake_ctx.as_ref() {
+                ctx.mark_ready(slot);
+            }
+        }
+        #[cfg(not(all(feature = "alloc", feature = "rmw-cffi")))]
+        let _ = slot;
+    }
+
     /// Issue 1667 — `slot`'s callback has returned. Complete a release it
     /// requested while running.
     pub(super) fn finish_dispatch(&mut self, slot: usize) {
@@ -15190,6 +15247,9 @@ impl<'s> Executor<'s> {
                     &mut skipped_scs,
                 );
                 s.finish_dispatch(i);
+                if did_work {
+                    s.ask_for_the_rest(i);
+                }
             }
             if repick {
                 s.merge_mid_pass(&mut fifo, &mut edf, &mut settled, arena_ptr, band_mask);
@@ -15553,6 +15613,16 @@ impl<'s> Executor<'s> {
         // can still be asked. Reaching this stage is the positive result the
         // advisory above cannot deliver on the island: registration completed.
         crate::boot_report::checkpoint(crate::boot_report::Stage::FirstSpin);
+
+        // GitHub #6860 -- the last pass answered one request of each parameter
+        // and lifecycle service, and the wakes of any others are spent: do not
+        // park on them.
+        #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+        if s.node_service_request_waits()
+            && let Some(ctx) = s.wake_ctx.as_ref()
+        {
+            ctx.signal_own();
+        }
 
         // Phase 110.0 — the backend's next internal-event deadline (lease
         // keepalive, heartbeat, ACK-NACK timeout, ...). Default backend impl
