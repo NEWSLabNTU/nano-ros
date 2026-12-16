@@ -647,6 +647,127 @@ fn the_nano_ros_action_client_drives_a_stock_ros2_server_over_zenoh() {
     );
 }
 
+// ── GitHub #6839 / #6840 — a result request for a goal the server never saw ──
+//
+// A stock rclpy client asks the nano-ros server for the result of a goal id it
+// made up. rclcpp answers that with status UNKNOWN and the type's DEFAULT
+// result; nano-ros used to answer with the status alone, which no ROS 2 client
+// can decode (`RCLError: ... could not deserialize ROS response`), and before
+// that it wrote every GetResult reply as status + padding + a result
+// serialized on its own instead of ONE CDR stream. This is the real-peer half
+// of both: rclpy's typesupport decodes the reply, so a wrong layout fails here
+// however our own tests agree with themselves.
+
+/// The rclpy client: one GetResult request for a random goal id. Prints
+/// `STATUS=<n> SEQ=<list>` on a decoded reply; anything else is a failure.
+const UNKNOWN_GOAL_QUERY: &str = r#"
+import sys, uuid, rclpy
+from rclpy.node import Node
+from example_interfaces.action import Fibonacci
+rclpy.init()
+n = Node("unknown_goal")
+c = n.create_client(Fibonacci.Impl.GetResultService, "/fibonacci/_action/get_result")
+if not c.wait_for_service(timeout_sec=20):
+    print("NO_SERVICE"); sys.exit(2)
+r = Fibonacci.Impl.GetResultService.Request()
+r.goal_id.uuid = list(uuid.uuid4().bytes)
+f = c.call_async(r)
+rclpy.spin_until_future_complete(n, f, timeout_sec=10)
+res = f.result()
+if res is None:
+    print("NO_REPLY"); sys.exit(3)
+print("STATUS=%d SEQ=%s" % (res.status, list(res.result.sequence)))
+"#;
+
+/// Ask `env`'s bus for an unknown goal's result and assert the reply decoded,
+/// UNKNOWN, with the default (empty) Fibonacci result.
+fn assert_unknown_goal_answered_with_the_default(
+    env: &HostRosEnv,
+    server: &mut std::process::Child,
+) {
+    await_fibonacci_action(env, "nano-ros");
+    let deadline = nros_tests::process::deadline(45);
+    let out = env
+        .run(&format!(
+            "{deadline} python3 -c {}",
+            shell_escape(UNKNOWN_GOAL_QUERY)
+        ))
+        .expect("run the rclpy unknown-goal query");
+    let died = server.try_wait().ok().flatten();
+    let _ = server.kill();
+    let _ = server.wait();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        died.is_none(),
+        "the nano-ros action server exited on its own ({died:?}) before answering.\n{text}"
+    );
+    assert!(
+        !text.contains("could not deserialize"),
+        "rclpy could not decode the nano-ros GetResult reply -- its layout is not ROS 2's \
+         one-stream `{{int8 status; Result result}}`.\n{text}"
+    );
+    assert!(
+        text.contains("STATUS=0 SEQ=[]"),
+        "an unknown goal must be answered with status UNKNOWN (0) and the type's default \
+         result (an empty sequence), as rclcpp answers.\n{text}"
+    );
+}
+
+/// Interop cell: `native-action-rust-cyclone-r2n`.
+#[test]
+fn a_stock_client_asking_about_an_unknown_goal_gets_a_decodable_default() {
+    require_ros2_cyclonedds();
+    let server_bin = fixtures::build_native_rust_example_rmw(
+        "action-server",
+        "action-server",
+        fixtures::Rmw::Cyclonedds,
+    )
+    .unwrap_or_else(|e| {
+        nros_tests::unmet!("native rust cyclonedds action-server fixture: {e}");
+    });
+    let domain = action_domain();
+    let mut server_cmd = Command::new(&server_bin);
+    server_cmd
+        .env("RMW_IMPLEMENTATION", "rmw_cyclonedds_cpp")
+        .env("ROS_DOMAIN_ID", domain.to_string());
+    nros_tests::dds_isolation::apply_to_command(&mut server_cmd);
+    let mut server = server_cmd
+        .spawn()
+        .expect("start the nano-ros action server");
+    let env = HostRosEnv::new(
+        DEFAULT_ROS_DISTRO,
+        Middleware::Cyclonedds { domain_id: domain },
+    );
+    assert_unknown_goal_answered_with_the_default(&env, &mut server);
+}
+
+/// Interop cell: `native-action-rust-zenoh-r2n`.
+#[test]
+fn a_stock_client_asking_about_an_unknown_goal_gets_a_decodable_default_over_zenoh() {
+    require_ros2();
+    let server_bin = fixtures::build_native_rust_example_rmw(
+        "action-server",
+        "action-server",
+        fixtures::Rmw::Zenoh,
+    )
+    .unwrap_or_else(|e| {
+        nros_tests::unmet!("native rust zenoh action-server fixture: {e}");
+    });
+    let router = fixtures::or_unmet(fixtures::ZenohRouter::start_unique());
+    let locator = router.locator();
+    let mut server = Command::new(&server_bin)
+        .env("RUST_LOG", "info")
+        .env("NROS_LOCATOR", &locator)
+        .spawn()
+        .expect("start the nano-ros zenoh action server");
+    let env = zenoh_env(&locator);
+    assert_unknown_goal_answered_with_the_default(&env, &mut server);
+}
+
 // phase-433 W6 — bind this file to `interop::CELLS`. Directions collapse (per
 // `interop::coords_for`), so each BACKEND is one entry however many directions
 // the file grows: four cells, two coordinates. phase-455 W3 added the zenoh
