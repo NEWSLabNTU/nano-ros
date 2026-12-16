@@ -1232,9 +1232,13 @@ thread actually has, read back from the RTOS at the seal, and the threshold wher
 2. **Chain order and precedence** as D16 point 2 step 1.
 3. **Start fully separated:** every item an R1 thread, placed on cores by worst-fit decreasing, priorities by
    RFC-0079. Check with the full analysis.
-   - If a deadline fails here, it is retried with R2 or R4 merges only where per-switch overheads made R1 worse.
-   - Otherwise the guarantee cannot be met on this target, and the build refuses (D17's rule), naming the item,
-     the bound and the term that sank it.
+   - A deadline that fails here is **not** evidence that no realization can meet it. Fully preemptive
+     scheduling does not dominate limited-preemptive scheduling: deferring preemption can shorten a response
+     time, through fewer preemptions and their overheads (Buttazzo, Bertogna and Yao, IEEE TII 9(1), 2013).
+     The search therefore continues with step 4's merges, which are tried even when resources allow R1.
+   - A refusal says only "**no realization found by the search**", naming the item, the best bound reached and
+     the term that sank it. It never claims infeasibility. A claim of infeasibility needs an exact or exhaustive
+     test, and is reserved for the small images where exhaustive search over realizations is affordable.
 4. **Compress to the board's resources:** while the stated RAM for stacks or the thread limit is exceeded, merge
    the pair of contexts on one core whose merge leaves the most slack. The merged context is:
    - an R3 group where the RTOS has thresholds and the two may not preempt each other anyway;
@@ -1406,6 +1410,9 @@ fold it into the roadmap with a decision point". Each decision below holds until
 
 ## Changelog
 
+- 2026-12-16: correction to D17's mapping step 3: an R1 miss is not evidence of infeasibility, since full
+  preemption does not dominate limited preemption. A refusal reports "no realization found by the search",
+  never infeasibility.
 - 2026-12-16: **Accepted by the user.** Implementation proceeds by the migration order, with the decision points
   DP1–DP7 recorded here as they resolve. The status moves to `Stable` once the mapping (step 13) ships and
   ARCHITECTURE.md is updated, per the drift rule.
