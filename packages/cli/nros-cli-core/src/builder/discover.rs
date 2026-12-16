@@ -313,6 +313,26 @@ fn settle_duplicates(
     let mut drop: BTreeSet<PathBuf> = BTreeSet::new();
     let mut errors: Vec<String> = Vec::new();
     for (name, hits) in dups {
+        // GitHub #6796 -- two paths that are one directory (a link in one
+        // source root to a package in another) are one package, kept under
+        // its real path. Only different directories are duplicates.
+        let mut by_dir: BTreeMap<PathBuf, Vec<&WorkspacePackage>> = BTreeMap::new();
+        for p in &hits {
+            by_dir.entry(canonical(&p.dir)).or_default().push(p);
+        }
+        let mut hits: Vec<&WorkspacePackage> = Vec::with_capacity(by_dir.len());
+        for (real, same) in by_dir {
+            let keep = same.iter().find(|p| p.dir == real).unwrap_or(&same[0]);
+            drop.extend(
+                same.iter()
+                    .filter(|p| p.dir != keep.dir)
+                    .map(|p| p.dir.clone()),
+            );
+            hits.push(keep);
+        }
+        if hits.len() < 2 {
+            continue;
+        }
         let pinned = hits.iter().find(|p| {
             let dir = canonical(&p.dir);
             policy.declared.values().any(|d| d.path == dir)
@@ -1581,6 +1601,34 @@ mod tests {
         );
         assert!(e.contains("--base-paths: `b`"), "{e}");
         assert!(e.contains("--allow-overriding"), "the fixes: {e}");
+    }
+
+    // GitHub #6796.
+    /// A link in one source root to a package in another is one package, not
+    /// a duplicate: the two paths are one directory. The package is kept under
+    /// its real path. Two real copies are still refused (above).
+    #[cfg(unix)]
+    #[test]
+    fn a_package_linked_from_another_source_root_is_one_package() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().join("ws");
+        write(
+            &ws.join("src/real/my_msgs/package.xml"),
+            &pkg_xml("my_msgs", &[]),
+        );
+        std::fs::create_dir_all(ws.join("extra")).unwrap();
+        std::os::unix::fs::symlink("../src/real/my_msgs", ws.join("extra/my_msgs")).unwrap();
+        write(
+            &ws.join("nros.toml"),
+            "[workspace]\npackage_paths = [\"extra\"]\n",
+        );
+        let d = discover(&ws, &[]).expect("one directory is one package");
+        let hits: Vec<_> = d.packages.iter().filter(|p| p.name == "my_msgs").collect();
+        assert_eq!(hits.len(), 1, "{:?}", d.packages);
+        assert_eq!(
+            hits[0].dir.canonicalize().unwrap(),
+            ws.join("src/real/my_msgs").canonicalize().unwrap()
+        );
     }
 
     /// The same, from the default roots: the workspace and a `package_paths`
