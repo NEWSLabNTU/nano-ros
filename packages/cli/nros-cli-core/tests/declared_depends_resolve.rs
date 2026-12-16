@@ -291,3 +291,58 @@ fn a_misspelled_depend_is_refused() {
          (a bundled message package) — got {names:?}"
     );
 }
+
+/// GitHub #6941 -- a released Autoware package declares
+/// `<test_depend>autoware_lint_common</test_depend>`. Nothing of a test
+/// dependency is built for an image, so an unresolvable one is reported
+/// apart and does not refuse; the same name as a `<depend>` still does.
+#[test]
+fn an_unresolvable_test_depend_is_reported_not_refused() {
+    let repo = repo_root();
+    let ws = repo
+        .join("tmp")
+        .join(format!("declared-depends-test-only-{}", std::process::id()));
+    let write = |pkg: &str, deps: &str| {
+        let d = ws.join("src").join(pkg);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("package.xml"),
+            format!(
+                r#"<?xml version="1.0"?>
+<package format="3">
+  <name>{pkg}</name>
+  <version>0.1.0</version>
+  <description>test_depend control</description>
+  <maintainer email="dev@example.com">dev</maintainer>
+  <license>Apache-2.0</license>
+  <depend>std_msgs</depend>
+  {deps}
+  <export><build_type>ament_cmake</build_type></export>
+</package>
+"#
+            ),
+        )
+        .unwrap();
+    };
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(ws.join(".colcon_workspace"), "").unwrap();
+    write(
+        "decider",
+        "<test_depend>nros_no_such_lint_pkg</test_depend>",
+    );
+    let r = report_for(&ws, &repo);
+    write("other", "<depend>nros_no_such_lint_pkg</depend>");
+    let both = report_for(&ws, &repo);
+    let _ = std::fs::remove_dir_all(&ws);
+    let names = |v: &[nros_cli_core::orchestration::prereq_resolve::Unresolved]| {
+        v.iter().map(|u| u.name.clone()).collect::<Vec<_>>()
+    };
+    assert!(r.unresolved.is_empty(), "{:?}", names(&r.unresolved));
+    assert_eq!(names(&r.unresolved_test_only), ["nros_no_such_lint_pkg"]);
+    assert_eq!(
+        names(&both.unresolved),
+        ["nros_no_such_lint_pkg"],
+        "a name another package builds with is a build dependency"
+    );
+    assert!(both.unresolved_test_only.is_empty());
+}

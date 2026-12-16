@@ -12365,12 +12365,38 @@ pub(crate) fn check_declared_depends(
 ) -> Result<()> {
     let DependsReport {
         unresolved,
+        unresolved_test_only,
         wrong_role,
         from_snapshot,
         snapshot_ref,
         ..
     } = declared_depends_report(root, base_paths, packages, nano_ros_root)?;
+    if let Some(m) = test_only_note(&unresolved_test_only) {
+        eprintln!("nros build: {m}");
+    }
     report_declared_depends(unresolved, wrong_role, from_snapshot, snapshot_ref)
+}
+
+/// The note for names declared only as `<test_depend>` that resolve to
+/// nothing, or `None` when there are none. Reported, never refused: nothing
+/// of a test dependency is built for an image (GitHub #6941).
+fn test_only_note(names: &[crate::orchestration::prereq_resolve::Unresolved]) -> Option<String> {
+    if names.is_empty() {
+        return None;
+    }
+    let mut m = format!(
+        "{} <test_depend> name(s) resolve to nothing; nothing of a test \
+         dependency is built for an image, so they are not looked up:\n",
+        names.len()
+    );
+    for u in names {
+        m.push_str(&format!(
+            "  {} — declared by {}\n",
+            u.name,
+            u.declared_by.join(", ")
+        ));
+    }
+    Some(m)
 }
 
 /// What [`declared_depends_report`] found — the ladder's verdict on every
@@ -12379,6 +12405,10 @@ pub(crate) fn check_declared_depends(
 pub struct DependsReport {
     /// Names no rung resolved.
     pub unresolved: Vec<crate::orchestration::prereq_resolve::Unresolved>,
+    /// Names no rung resolved that every declaring `package.xml` names only
+    /// as a `<test_depend>`. Reported, not refused: nothing of a test
+    /// dependency is built for an image.
+    pub unresolved_test_only: Vec<crate::orchestration::prereq_resolve::Unresolved>,
     /// Names that resolved to a `[prereq.*]` key whose role is not `package`.
     pub wrong_role: Vec<(
         crate::orchestration::prereq_resolve::Unresolved,
@@ -12440,6 +12470,7 @@ pub fn declared_depends_report_with_ament(
     if declared.is_empty() {
         return Ok(DependsReport::default());
     }
+    let test_only = pr::test_only_depends(&roots);
 
     let ws: std::collections::BTreeSet<String> = packages.iter().map(|p| p.name.clone()).collect();
 
@@ -12513,6 +12544,7 @@ pub fn declared_depends_report_with_ament(
     self_buildtools.extend(pr::nano_ros_provided_packages(nano_ros_root));
 
     let mut unresolved: Vec<pr::Unresolved> = Vec::new();
+    let mut unresolved_test_only: Vec<pr::Unresolved> = Vec::new();
     // phase-422 W8 — a dep that RESOLVES but names infrastructure. `role` says
     // who may name a key; `infra` (emulators, cross toolchains, debug probes)
     // comes from WHERE you deploy, not from what your code needs, so
@@ -12559,10 +12591,15 @@ pub fn declared_depends_report_with_ament(
             from_snapshot.push(name.clone());
         }
         if res == pr::Resolution::Unknown {
-            unresolved.push(pr::Unresolved {
+            let u = pr::Unresolved {
                 name: name.clone(),
                 declared_by: files.clone(),
-            });
+            };
+            if test_only.contains(name) {
+                unresolved_test_only.push(u);
+            } else {
+                unresolved.push(u);
+            }
         } else if res == pr::Resolution::Prereq
             && let Some(dep) = prereq_map.get(name)
             && dep.role == crate::orchestration::sdk_index::PrereqRole::Infra
@@ -12579,6 +12616,7 @@ pub fn declared_depends_report_with_ament(
 
     Ok(DependsReport {
         unresolved,
+        unresolved_test_only,
         wrong_role,
         from_snapshot,
         snapshot_ref: snapshot.as_ref().map(|s| s.short_ref()),

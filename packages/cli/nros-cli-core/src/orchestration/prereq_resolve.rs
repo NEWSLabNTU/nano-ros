@@ -237,6 +237,28 @@ pub fn declared_depends(roots: &[PathBuf]) -> BTreeMap<String, Vec<String>> {
     out
 }
 
+/// Every name the `package.xml` files under `roots` declare ONLY as a
+/// `<test_depend>`: nothing of such a package is built for an image, so a
+/// name here that resolves to nothing is reported rather than refused.
+///
+/// "Only" across the whole workspace: a name one package tests with and
+/// another builds with is a build dependency.
+#[must_use]
+pub fn test_only_depends(roots: &[PathBuf]) -> BTreeSet<String> {
+    let mut test = BTreeSet::new();
+    let mut other = BTreeSet::new();
+    for (_, text) in package_xml_files(roots) {
+        for (tag, name) in depend_tags(&text) {
+            if tag == "test_depend" {
+                test.insert(name);
+            } else {
+                other.insert(name);
+            }
+        }
+    }
+    test.difference(&other).cloned().collect()
+}
+
 /// `<depend>`, `<build_depend>`, `<exec_depend>`, `<test_depend>` … all of them.
 ///
 /// A tiny scanner rather than an XML parser: the tree has no namespaces or
@@ -244,6 +266,14 @@ pub fn declared_depends(roots: &[PathBuf]) -> BTreeMap<String, Vec<String>> {
 /// would be the larger change.
 #[must_use]
 pub fn depend_names(xml: &str) -> Vec<String> {
+    let mut out: Vec<String> = depend_tags(xml).into_iter().map(|(_, n)| n).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Each `*depend` element in `xml`: its tag name and the name it declares.
+fn depend_tags(xml: &str) -> Vec<(String, String)> {
     // A comment is not markup: prose such as "declared as <depend> rows
     // here. -->" inside one must not be read as a dependency named
     // "rows here. -->".
@@ -256,17 +286,23 @@ pub fn depend_names(xml: &str) -> Vec<String> {
         if xml[open..].starts_with("</") {
             continue;
         }
+        let tag = &xml[open + 1..i + "depend".len()];
+        // `<depend>` itself, or a `<…_depend>`: not `<foodepend>`, and not
+        // an element whose name spans other markup.
+        if !(tag == "depend" || tag.ends_with("_depend"))
+            || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            continue;
+        }
         let Some(rest) = xml.get(i + "depend>".len()..) else {
             continue;
         };
         let Some(end) = rest.find('<') else { continue };
         let value = rest[..end].trim();
         if !value.is_empty() {
-            out.push(value.to_string());
+            out.push((tag.to_string(), value.to_string()));
         }
     }
-    out.sort();
-    out.dedup();
     out
 }
 
@@ -767,6 +803,35 @@ mod tests {
     fn names_are_trimmed_and_deduped() {
         let xml = "<depend> a </depend><exec_depend>a</exec_depend>";
         assert_eq!(depend_names(xml), vec!["a"]);
+    }
+
+    // GitHub #6941 -- a name only tested with is not built for an image.
+    #[test]
+    fn a_name_declared_only_as_a_test_depend_is_test_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (pkg, body) in [
+            (
+                "a",
+                "<depend>rclcpp</depend><test_depend>lint_x</test_depend>\
+                 <test_depend>gtest_y</test_depend>",
+            ),
+            ("b", "<build_depend>gtest_y</build_depend>"),
+        ] {
+            let d = tmp.path().join(pkg);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(
+                d.join("package.xml"),
+                format!("<package format=\"3\"><name>{pkg}</name>{body}</package>"),
+            )
+            .unwrap();
+        }
+        let roots = [tmp.path().to_path_buf()];
+        assert_eq!(
+            test_only_depends(&roots).into_iter().collect::<Vec<_>>(),
+            ["lint_x"],
+            "`gtest_y` is a build dependency of `b`"
+        );
+        assert!(declared_depends(&roots).contains_key("lint_x"));
     }
 
     /// The rung this item exists for: a name no rung above claims, which the
