@@ -314,6 +314,18 @@ impl<
     const MAX_GOALS: usize,
 > ActionServerCore<GOAL_BUF, RESULT_BUF, FEEDBACK_BUF, MAX_GOALS>
 {
+    // GitHub #6832.
+    /// Wake `waker` on a request to any of the three services. `true` only
+    /// when every one of them can: a server one service of which cannot is
+    /// asked every pass, as before.
+    pub(crate) fn register_waker(&self, waker: &core::task::Waker) -> bool {
+        use nros_rmw::ServiceTrait as _;
+        // Every one is asked: `&&` would leave the later ones unarmed.
+        self.send_goal_server.register_waker(waker)
+            & self.cancel_goal_server.register_waker(waker)
+            & self.get_result_server.register_waker(waker)
+    }
+
     /// Issue 2360 — build a core IN PLACE at `dst`, never on the stack.
     ///
     /// The core holds every buffer the server uses (goal, result, feedback,
@@ -1605,6 +1617,17 @@ pub type ActionRequests =
 impl<const GOAL_BUF: usize, const RESULT_BUF: usize, const FEEDBACK_BUF: usize>
     ActionClientCore<GOAL_BUF, RESULT_BUF, FEEDBACK_BUF>
 {
+    // GitHub #6832.
+    /// Wake `waker` on a reply to any of the three clients or on feedback.
+    /// `true` only when every one of them can.
+    pub(crate) fn register_waker(&self, waker: &core::task::Waker) -> bool {
+        use nros_rmw::{ClientTrait as _, Subscription as _};
+        self.send_goal_client.register_waker(waker)
+            & self.cancel_goal_client.register_waker(waker)
+            & self.get_result_client.register_waker(waker)
+            & self.feedback_subscriber.register_waker(waker)
+    }
+
     /// Whether the action server's `send_goal` service is CURRENTLY visible.
     /// See `ActionClient::action_server_is_ready` for the semantic; the C and
     /// C++ `wait_for_action_server` bindings spin on this (phase-428 W13 — the
