@@ -3738,6 +3738,12 @@ fn capability_reason(e: &nros_node::NodeError) -> &'static str {
              inventory does not allow, or an init endpoint missing at the first spin -- the \
              log line above names it)"
         }
+        // GitHub #6877.
+        NodeError::NodeIdentityCollision => {
+            "NodeIdentityCollision (this node's identity hash equals another node's in the \
+             executor, so their callback groups could not be told apart -- the log line \
+             above names both nodes; rename either)"
+        }
     }
 }
 

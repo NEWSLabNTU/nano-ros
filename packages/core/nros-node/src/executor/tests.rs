@@ -10931,6 +10931,35 @@ fn a_group_binding_finds_its_node_whatever_the_namespace_spelling() {
 }
 
 // GitHub #6877.
+/// Two different nodes whose identity hashes are equal are told apart by
+/// name: under a hash that maps every node to one value, a second node is a
+/// collision and the same node again is not. `NodeBuilder::build` asks this
+/// with the real hash and refuses the node on a hit.
+#[test]
+fn a_node_whose_identity_hash_collides_is_refused() {
+    use crate::executor::node_record::identity_collision;
+    fn one_hash(_: &str, _: &str) -> u64 {
+        7
+    }
+    let session = MockSession::new();
+    let mut executor = executor_with_clock(session);
+    executor.node_builder("first").build().unwrap();
+    let nodes = executor.nodes.as_slice();
+    let hit = identity_collision(nodes, "second", "/", one_hash).expect("a collision");
+    assert_eq!(hit.name.as_str(), "first");
+    assert!(identity_collision(nodes, "first", "", one_hash).is_none());
+    assert!(
+        identity_collision(
+            nodes,
+            "second",
+            "/",
+            crate::executor::storage::node_identity_hash
+        )
+        .is_none()
+    );
+}
+
+// GitHub #6877.
 /// The table reserves one entry per callback slot, so the entry must not hold
 /// the node's name and namespace again: it keys the node by hash.
 #[test]
