@@ -109,6 +109,33 @@ pub struct ImageFactsFile {
     pub images: BTreeMap<Option<String>, ImageFacts>,
 }
 
+impl ImageFacts {
+    // GitHub #6861.
+    /// [`Self::session_drive`] with the drain's cost the image's timing
+    /// profile states ([`crate::timing_profile::TimingProfile::drain_cost`])
+    /// over each session the boot worker drives, or over the backend's own
+    /// fact when the road named no session. A cost the backend states
+    /// itself (a knob or an expression) is kept; with no profile, or one
+    /// that does not state the fact, the cost stays unstated and the
+    /// analysis names the fact.
+    #[must_use]
+    pub fn session_drive_costed(&self) -> Option<crate::rta::SessionDrive> {
+        let mut drive = self.session_drive.clone();
+        if let Some(crate::rta::SessionDrive::Caller { c, fact, sessions }) = &mut drive
+            && c.is_none()
+            && let Some(profile) = &self.timing
+        {
+            let facts: Vec<&str> = if sessions.is_empty() {
+                vec![fact.as_str()]
+            } else {
+                sessions.iter().map(|s| s.fact.as_str()).collect()
+            };
+            *c = profile.drain_cost(&facts);
+        }
+        drive
+    }
+}
+
 impl ImageFactsFile {
     /// The facts for `image`. An image the file does not name has none,
     /// except that a reader naming no image takes the file's only entry.
@@ -575,6 +602,54 @@ mod tests {
         assert!(!out.contains("\n[conditions]"), "{out}");
     }
 
+    // GitHub #6861: the boot worker's drain is costed by the image's timing
+    // profile, over the sessions the road names (or the backend's own fact
+    // when it names none); a cost the backend states itself is kept, and
+    // with no profile the cost stays unstated.
+    #[test]
+    fn the_timing_profile_costs_the_drain_over_the_images_sessions() {
+        use crate::rta::{SessionDrive, SessionLink, Term, TermEvidence};
+        let z = "zenoh.drive_io_cost";
+        let caller = |c: Option<u64>, sessions: usize| SessionDrive::Caller {
+            c: c.map(|us| Term {
+                us,
+                evidence: TermEvidence::Stated,
+            }),
+            fact: z.into(),
+            sessions: (0..sessions)
+                .map(|i| SessionLink {
+                    session: format!("s{i}"),
+                    fact: z.into(),
+                    min_frame_gap_us: Some(10),
+                })
+                .collect(),
+        };
+        let costed = |timing: Option<&str>, drive: SessionDrive| {
+            ImageFacts {
+                timing: timing.map(|t| toml::from_str(t).unwrap()),
+                session_drive: Some(drive),
+                ..ImageFacts::default()
+            }
+            .session_drive_costed()
+        };
+        let profile = "board = \"b\"\nsource = \"stated\"\n\
+                       [drive_io_cost_us]\nzenoh = { frame_us = 40, idle_us = 6 }\n";
+        let cost = |d: Option<SessionDrive>| match d {
+            Some(SessionDrive::Caller { c, .. }) => c.map(|t| t.us),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(cost(costed(Some(profile), caller(None, 0))), Some(40));
+        assert_eq!(cost(costed(Some(profile), caller(None, 2))), Some(46));
+        assert_eq!(cost(costed(Some(profile), caller(Some(7), 2))), Some(7));
+        assert_eq!(cost(costed(None, caller(None, 1))), None);
+        let silent = "board = \"b\"\nsource = \"stated\"\n";
+        assert_eq!(cost(costed(Some(silent), caller(None, 1))), None);
+        assert_eq!(
+            costed(Some(profile), SessionDrive::Task),
+            Some(SessionDrive::Task)
+        );
+    }
+
     #[test]
     fn render_and_parse_round_trip() {
         let mut f = ImageFactsFile::default();
@@ -585,15 +660,20 @@ mod tests {
             ImageFacts {
                 transport: None,
                 session_drive: Some(crate::rta::SessionDrive::Caller {
-                    c_us: Some(12),
+                    c: Some(crate::rta::Term {
+                        us: 12,
+                        evidence: crate::rta::TermEvidence::Measured { run: "r1".into() },
+                    }),
                     fact: "zenoh.drive_io_cost".into(),
                     sessions: vec![
                         crate::rta::SessionLink {
                             session: "eth0".into(),
+                            fact: "zenoh.drive_io_cost".into(),
                             min_frame_gap_us: Some(7),
                         },
                         crate::rta::SessionLink {
                             session: "uart1".into(),
+                            fact: "xrce.drive_io_cost".into(),
                             min_frame_gap_us: None,
                         },
                     ],

@@ -581,18 +581,27 @@ impl ResolvedRmwIn {
     pub fn session_drive(
         &self,
         fact: &dyn Fn(&str) -> Option<f64>,
-        board: &dyn Fn(&str) -> Option<f64>,
+        board: &dyn Fn(&str) -> Option<nros_orchestration_ir::rta::Term>,
     ) -> Option<nros_orchestration_ir::rta::SessionDrive> {
         use crate::transport_profile::{Drive, Param};
-        use nros_orchestration_ir::rta::SessionDrive;
+        use nros_orchestration_ir::rta::{SessionDrive, Term, TermEvidence};
         let p = self.realtime.as_ref()?;
         if p.rx_drive(fact)? == Drive::Task {
             return Some(SessionDrive::Task);
         }
-        let (cost, named) = match p.rx_poll_cost(fact) {
+        // A knob or an expression is the build's own statement; a board
+        // fact carries the evidence its timing profile gives it.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let stated = |c: Option<f64>| {
+            c.filter(|c| c.is_finite() && *c >= 0.0).map(|c| Term {
+                us: c.ceil() as u64,
+                evidence: TermEvidence::Stated,
+            })
+        };
+        let (c, fact) = match p.rx_poll_cost(fact) {
             Some(Param::Board(key)) => (board(key), key.clone()),
-            Some(Param::Knob(key)) => (fact(&format!("knob.{key}")), format!("knob.{key}")),
-            Some(Param::Expr(e)) => (e.value(fact).ok(), e.to_string()),
+            Some(Param::Knob(key)) => (stated(fact(&format!("knob.{key}"))), format!("knob.{key}")),
+            Some(Param::Expr(e)) => (stated(e.value(fact).ok()), e.to_string()),
             None => (
                 None,
                 format!(
@@ -601,15 +610,11 @@ impl ResolvedRmwIn {
                 ),
             ),
         };
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let c_us = cost
-            .filter(|c| c.is_finite() && *c >= 0.0)
-            .map(|c| c.ceil() as u64);
         // GitHub #6852: the sessions and their links are the image's facts,
         // not the backend's; the road states them.
         Some(SessionDrive::Caller {
-            c_us,
-            fact: named,
+            c,
+            fact,
             sessions: Vec::new(),
         })
     }
