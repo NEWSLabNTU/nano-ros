@@ -680,6 +680,7 @@ mod tests {
                         name: "zp.tx".into(),
                         protocol: Some(crate::rta::LockProtocol::Inheritance),
                         io: true,
+                        nests: Some(true),
                         evidence: crate::evidence::Evidence::Declared,
                         users: vec![
                             crate::rta::HolderUse {
@@ -700,6 +701,7 @@ mod tests {
                         name: "plain".into(),
                         protocol: None,
                         io: false,
+                        nests: None,
                         evidence: crate::evidence::Evidence::Measured,
                         users: vec![],
                     },

@@ -525,6 +525,7 @@ fn own_locks(core: &Core, facts: &[super::RmwLockFact], task: &str) -> Vec<RmwLo
             name: f.name.clone(),
             protocol: f.protocol,
             io: f.io,
+            nests: f.nests,
             evidence: f.evidence,
             users: f
                 .users
@@ -917,6 +918,7 @@ mod tests {
             name: name.into(),
             protocol: Some(LockProtocol::Inheritance),
             io,
+            nests: Some(false),
             evidence: Evidence::Measured,
             users: users
                 .iter()

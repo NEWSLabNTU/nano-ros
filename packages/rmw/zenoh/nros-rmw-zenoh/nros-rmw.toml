@@ -154,6 +154,30 @@ arrival_waits_a_pass = false
 # when it declares (start-up, under the declared inventory) and by
 # `zpico_exec` across a reconnect, which the analysis takes as a premise.
 # `zp.link_tx` exists only with the split lock and is covered by `zp.tx`.
+#
+# GitHub #6884 -- `nests`: whether a holder takes another RMW lock while it
+# holds this one (the analysis charges a lock's own sections only when it
+# does not). Stated only where the source shows it, against zpico.c and the
+# pinned zenoh-pico; a row with no `nests` is the missing fact, not a "no":
+# - `zp.tx`: not audited; it is `io` anyway.
+# - `shim.declare`: true. It is a recursive mutex held across zenoh calls
+#   that take zenoh-pico's own locks, e.g. the history query (zpico.c,
+#   `zpico_declare_lock` around `z_get`, whose `_z_query` takes
+#   `zp.session_inner` and then sends).
+# - `zp.session_inner`: not audited (about seventy sections in zenoh-pico).
+# - `shim.slot`: false. Every section (the slot claim and release, the
+#   transient-local reference and entry, the ring's claim, consume and
+#   push, the sample producer) copies or flips fields and reads the clock,
+#   and calls the subscriber's `notify` only after the unlock.
+# - `zp.tp_users`: false. zenoh-pico's `_z_session_transport_use_begin` and
+#   `_use_end` hold it around a counter; it is a leaf ("nothing is locked
+#   while it is held", src/net/session.c), and teardown's condvar wait
+#   releases it.
+# - `shim.spin`: false. Held only around the spinner's condvar signal or
+#   timed wait, which releases it.
+# - `shim.graph_cache`: false. Held around `zpico_graph_set_apply`, the
+#   entry count and `zpico_entry_at`, pure functions over the cache buffer;
+#   the guard condition is woken after the unlock.
 [[rmw.facts.locks]]
 name = "zp.tx"
 protocol = "inheritance"
@@ -165,6 +189,7 @@ users = [{ holder = { kind = "callbacks", class = "callbacks" }, cs_us = 0 }, { 
 name = "shim.declare"
 protocol = "inheritance"
 io = true
+nests = true
 evidence = "declared"
 users = [{ holder = { kind = "callbacks", class = "callbacks" }, cs_us = 0 }]
 
@@ -177,18 +202,21 @@ users = [{ holder = { kind = "callbacks", class = "callbacks" }, cs_us = 28 }, {
 [[rmw.facts.locks]]
 name = "shim.slot"
 protocol = "inheritance"
+nests = false
 evidence = "declared"
 users = [{ holder = { kind = "callbacks", class = "callbacks" }, cs_us = 33 }, { holder = { kind = "task", name = "zpico_exec" }, cs_us = 33 }]
 
 [[rmw.facts.locks]]
 name = "zp.tp_users"
 protocol = "inheritance"
+nests = false
 evidence = "declared"
 users = [{ holder = { kind = "callbacks", class = "callbacks" }, cs_us = 43 }, { holder = { kind = "task", name = "zpico_exec" }, cs_us = 43 }]
 
 [[rmw.facts.locks]]
 name = "shim.spin"
 protocol = "inheritance"
+nests = false
 evidence = "declared"
 users = [{ holder = { kind = "callbacks", class = "callbacks" }, cs_us = 39 }, { holder = { kind = "task", name = "zpico_exec" }, cs_us = 39 }]
 
@@ -198,6 +226,7 @@ users = [{ holder = { kind = "callbacks", class = "callbacks" }, cs_us = 39 }, {
 [[rmw.facts.locks]]
 name = "shim.graph_cache"
 protocol = "inheritance"
+nests = false
 evidence = "declared"
 users = [{ holder = { kind = "callbacks", class = "callbacks" }, cs_us = 100 }, { holder = { kind = "task", name = "zpico_exec" }, cs_us = 100 }]
 
