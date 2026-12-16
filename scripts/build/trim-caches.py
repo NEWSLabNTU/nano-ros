@@ -1135,7 +1135,11 @@ def self_test() -> None:
                 f = prof / ".fingerprint" / f"crate{i}-{i:016x}" / "lib-crate"
                 w = now - (4 - i) * 3600
                 os.utime(f, (w, w))
-            assert trim(True, cfgf) == 0
+            import contextlib
+            import io
+            # The self-test runs on every invocation: its trims print nothing.
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert trim(True, cfgf) == 0
             assert tgt.is_dir() and (prof / ".fingerprint").is_dir(), "the target dir went whole"
             left = sorted(e.name.split("-")[0] for e in os.scandir(prof / ".fingerprint"))
             assert left == ["crate2", "crate3"], f"kept {left}, wanted the two newest"
@@ -1144,9 +1148,7 @@ def self_test() -> None:
             assert not (prof / "build" / f"crate0-{0:016x}").exists()
             # A remainder over budget because it is in use is a WARNING, exit
             # 0 -- and it names the holder, never a bare "in use".
-            import contextlib
             import fcntl
-            import io
             lock = prof / ".cargo-lock"
             lock.write_text("")
             with open(lock, "rb") as fh:
