@@ -2305,10 +2305,21 @@ mod tests {
                 system_road.session_drive,
                 Some(match rmw {
                     "zenoh" => nros_orchestration_ir::rta::SessionDrive::Task,
+                    // GitHub #6861: the image's one session, whose link
+                    // is not known while it states no locator.
                     _ => nros_orchestration_ir::rta::SessionDrive::Caller {
                         c: None,
                         fact: "xrce.drive_io_cost".into(),
-                        sessions: Vec::new(),
+                        sessions: vec![nros_orchestration_ir::rta::SessionLink {
+                            session: "linux".into(),
+                            fact: "xrce.drive_io_cost".into(),
+                            min_frame_gap_us: None,
+                            unknown: Some(
+                                "the image states no `locator`, so the link its session uses \
+                                 is not known"
+                                    .into(),
+                            ),
+                        }],
                     },
                 }),
                 "{rmw}"

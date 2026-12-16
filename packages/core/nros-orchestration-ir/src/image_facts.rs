@@ -621,6 +621,7 @@ mod tests {
                     session: format!("s{i}"),
                     fact: z.into(),
                     min_frame_gap_us: Some(10),
+                    unknown: None,
                 })
                 .collect(),
         };
@@ -670,11 +671,13 @@ mod tests {
                             session: "eth0".into(),
                             fact: "zenoh.drive_io_cost".into(),
                             min_frame_gap_us: Some(7),
+                            unknown: None,
                         },
                         crate::rta::SessionLink {
                             session: "uart1".into(),
                             fact: "xrce.drive_io_cost".into(),
                             min_frame_gap_us: None,
+                            unknown: Some("board `b` states no `[net.uart1]`".into()),
                         },
                     ],
                 }),

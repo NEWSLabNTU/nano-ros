@@ -684,6 +684,12 @@ heap = true
 # not stated yet (#6721), so a hop over them stays a gap at those stages.
 [rmw.realtime]
 status = "profiled"
+# GitHub #6861 -- the fewest bytes of any transport message a peer sends:
+# a KEEP_ALIVE is its one header byte and no body (zenoh-pico
+# `_z_keep_alive_encode` writes nothing after the header). On a datagram link
+# that is a whole datagram's payload; a stream link frames it with a 2-byte
+# length, and is bounded by its 1-byte segment instead.
+min_message_bytes = 1
 
 # tx[0] -- the write batch. With tx batching on, a publication is encoded
 # into the transport's batch and leaves when the batch is flushed: by the

@@ -395,7 +395,223 @@ pub fn session_drive_on(
         Some(id) => image_knob_rows(sys, id, bringup_dir, nano_ros_root, Some(catalog))?,
         None => Default::default(),
     };
-    session_drive_of_build(rmws, rmw, Some(platform), Some(&rows))
+    let mut drive = session_drive_of_build(rmws, rmw, Some(platform), Some(&rows));
+    // GitHub #6861 -- the image's one RMW session and the link it uses; the
+    // system's answer names no session, and its drain says so.
+    if let Some(nros_orchestration_ir::rta::SessionDrive::Caller { fact, sessions, .. }) =
+        &mut drive
+        && let Some(id) = image_id.filter(|id| sys.image.contains_key(*id))
+    {
+        let min_message_bytes = rmw
+            .filter(|r| !r.is_empty())
+            .and_then(|r| rmws.resolve(r).ok())
+            .and_then(|b| b.realtime.as_ref().and_then(|p| p.min_message_bytes));
+        sessions.push(image_session_link(
+            sys,
+            id,
+            fact,
+            min_message_bytes,
+            bringup_dir,
+            nano_ros_root,
+            catalog,
+        ));
+    }
+    drive
+}
+
+// GitHub #6861.
+/// What [`session_link`] reads for one session.
+pub struct SessionInputs<'a> {
+    /// The session, as the image names it.
+    pub session: &'a str,
+    /// The board fact that states one `drive_io` of it.
+    pub fact: &'a str,
+    /// The locator the session dials (image > system), if stated.
+    pub locator: Option<&'a str>,
+    /// The image's resolved interfaces, by name; `None` when its network
+    /// could not be resolved.
+    pub interfaces: Option<&'a [String]>,
+    /// The image's board.
+    pub board: &'a str,
+    /// The board's `[net.<iface>]` tables (its `nros-net.toml`); `None` when
+    /// it has no such file, `Err` when the file does not parse.
+    pub tables: Option<
+        &'a Result<
+            std::collections::BTreeMap<String, nros_orchestration_ir::net_link::NetTable>,
+            String,
+        >,
+    >,
+    /// The least IP bytes a frame of a link class (`stream`, `datagram`)
+    /// takes for a payload: its link profile's `overhead.min`; `None` when
+    /// the profile is unread or states none.
+    pub overhead_min: &'a dyn Fn(&str, u64) -> Option<u64>,
+    /// The backend's smallest transport message (`[rmw.realtime]
+    /// min_message_bytes`).
+    pub min_message_bytes: Option<u64>,
+}
+
+// GitHub #6861 (118's rulings).
+/// One RMW session's link and its least frame distance, or why it has none.
+///
+/// The link is the interface the session's locator reaches: the image's one
+/// resolved interface. With several, or none, the interface is never guessed;
+/// the session names its locator instead. Its table is the board's
+/// `[net.<iface>]`. The smallest frame depends on the link's class, from the
+/// locator's scheme: on a datagram link (`udp`) each of the backend's
+/// smallest transport messages is one datagram; on a stream link (`tcp`) a
+/// message may arrive split, and every segment can wake the drain, so the
+/// worst is a 1-byte segment, whatever the backend sends. A serial link has
+/// no table yet.
+#[must_use]
+pub fn session_link(i: &SessionInputs<'_>) -> nros_orchestration_ir::rta::SessionLink {
+    let link = |gap: Result<u64, String>| nros_orchestration_ir::rta::SessionLink {
+        session: i.session.to_string(),
+        fact: i.fact.to_string(),
+        min_frame_gap_us: gap.as_ref().ok().copied(),
+        unknown: gap.err(),
+    };
+    link((|| {
+        let locator = i
+            .locator
+            .ok_or("the image states no `locator`, so the link its session uses is not known")?;
+        let (class, payload) = match locator.split_once('/').map(|(s, _)| s) {
+            Some("tcp") => ("stream", 1),
+            Some("udp") => (
+                "datagram",
+                i.min_message_bytes.ok_or(
+                    "its backend states no `[rmw.realtime] min_message_bytes`, the smallest \
+                     datagram that wakes the drain",
+                )?,
+            ),
+            Some("serial") => {
+                return Err(format!(
+                    "locator `{locator}` is a serial link, and no serial link states its rate yet"
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "the link class of locator `{locator}` is not known"
+                ));
+            }
+        };
+        let iface = match i.interfaces {
+            Some([one]) => one,
+            Some([]) | None => {
+                return Err(format!(
+                    "the image resolves no interface, so the link locator `{locator}` reaches \
+                     is not known"
+                ));
+            }
+            Some(_) => {
+                return Err(format!(
+                    "the image resolves several interfaces, and which one locator `{locator}` \
+                     reaches is not known"
+                ));
+            }
+        };
+        let table = match i.tables {
+            None => None,
+            Some(Err(e)) => {
+                return Err(format!(
+                    "board `{}`'s `nros-net.toml` does not parse: {e}",
+                    i.board
+                ));
+            }
+            Some(Ok(t)) => t.get(iface),
+        }
+        .ok_or_else(|| {
+            format!(
+                "board `{}` states no `[net.{iface}]` (its `nros-net.toml`), the rate of the \
+                 link locator `{locator}` reaches",
+                i.board
+            )
+        })?;
+        let ip = (i.overhead_min)(class, payload)
+            .ok_or_else(|| format!("the `{class}` link profile states no `overhead.min`"))?;
+        Ok(table.min_frame_gap_us(ip))
+    })())
+}
+
+// GitHub #6861.
+/// The in-tree link profile of an IP link class (`stream`, `datagram`): the
+/// one place its location is spelled.
+#[must_use]
+pub fn link_profile_path(nano_ros_root: &std::path::Path, class: &str) -> std::path::PathBuf {
+    nano_ros_root
+        .join("packages/drivers/net/links")
+        .join(class)
+        .join("nros-link.toml")
+}
+
+/// [`session_link`] for `image_id`'s one RMW session, its inputs read here:
+/// the locator (image > system), the image's resolved network, its board's
+/// `nros-net.toml` beside the descriptor the catalog resolves, and the link
+/// profiles in this checkout.
+fn image_session_link(
+    sys: &SystemToml,
+    image_id: &str,
+    fact: &str,
+    min_message_bytes: Option<u64>,
+    bringup_dir: &std::path::Path,
+    nano_ros_root: Option<&std::path::Path>,
+    catalog: &crate::orchestration::board_descriptor::BoardCatalog,
+) -> nros_orchestration_ir::rta::SessionLink {
+    let img = sys
+        .resolved_images()
+        .into_iter()
+        .find(|(id, _)| id == image_id)
+        .map(|(_, img)| img);
+    let locator = img
+        .as_ref()
+        .and_then(|i| i.locator.clone())
+        .or_else(|| sys.system.locator.clone());
+    let interfaces: Option<Vec<String>> =
+        crate::cmd::build::workspace_image_net(catalog, bringup_dir, image_id, nano_ros_root)
+            .ok()
+            .map(|n| {
+                n.map(|n| n.interfaces.into_iter().map(|i| i.name).collect())
+                    .unwrap_or_default()
+            });
+    let board = img
+        .as_ref()
+        .and_then(|i| i.board.clone())
+        .unwrap_or_default();
+    let tables = img
+        .as_ref()
+        .and_then(|i| crate::orchestration::image::resolve_image_board(catalog, image_id, i).ok())
+        .and_then(|d| crate::cmd::build::board_descriptor_file(d, nano_ros_root))
+        .and_then(|f| {
+            let text = std::fs::read_to_string(f.parent()?.join("nros-net.toml")).ok()?;
+            Some(nros_orchestration_ir::net_link::parse_net_tables(&text))
+        });
+    let overhead_min = |class: &str, payload: u64| -> Option<u64> {
+        let path = link_profile_path(nano_ros_root?, class);
+        let text = std::fs::read_to_string(&path).ok()?;
+        let link = cargo_nano_ros::transport_profile::parse_link_profile(
+            &text,
+            &path.display().to_string(),
+        )
+        .ok()?;
+        let cargo_nano_ros::transport_profile::Param::Expr(e) = link.overhead?.min? else {
+            return None;
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let v = e
+            .value(&|k| (k == "frame.payload").then_some(payload as f64))
+            .ok()?;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        (v.is_finite() && v >= 0.0).then(|| v.ceil() as u64)
+    };
+    session_link(&SessionInputs {
+        session: image_id,
+        fact,
+        locator: locator.as_deref(),
+        interfaces: interfaces.as_deref(),
+        board: &board,
+        tables: tables.as_ref(),
+        overhead_min: &overhead_min,
+        min_message_bytes,
+    })
 }
 
 /// [`image_facts`] with the fact lookup injected, for tests.
@@ -807,6 +1023,118 @@ mod tests {
     // (ThreadX, bare metal, POSIX with the knob off) and always on XRCE,
     // each with the drain cost no board states and the fact that would.
     // Anything the road cannot read is unknown, never a task.
+    // GitHub #6861 (118's rulings) -- a session's link: the one interface,
+    // its board's `[net.<iface>]`, and the smallest frame its link class
+    // allows. Anything the road cannot pin down is a gap naming what would,
+    // never a guessed interface or a default link.
+    // GitHub #6861: both IP link classes' profiles are where the road reads
+    // them, and each states the `overhead.min` a session's frame is sized
+    // with.
+    #[test]
+    fn each_ip_link_class_has_a_profile_with_a_least_overhead() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        for class in ["stream", "datagram"] {
+            let path = link_profile_path(&root, class);
+            let text = std::fs::read_to_string(&path).unwrap();
+            let link = cargo_nano_ros::transport_profile::parse_link_profile(&text, class).unwrap();
+            assert_eq!(link.class, class);
+            assert!(
+                link.overhead.and_then(|o| o.min).is_some(),
+                "{class}: no overhead.min"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sessions_link_bounds_its_frame_rate_or_names_what_would() {
+        let eth = "bandwidth_bps = 100_000_000\nmtu = 1500\nl2_overhead = 38\n\
+                   min_frame_bytes = 84\n";
+        let tables = Ok(std::collections::BTreeMap::from([(
+            "eth0".to_string(),
+            nros_orchestration_ir::net_link::parse_net_table(eth).unwrap(),
+        )]));
+        let one = ["eth0".to_string()];
+        let two = ["eth0".to_string(), "eth1".to_string()];
+        // The stream and datagram profiles' `overhead.min`.
+        let overhead_min = |class: &str, payload: u64| match class {
+            "stream" => Some(payload + 40),
+            "datagram" => Some(payload + 28),
+            _ => None,
+        };
+        let link = |locator: Option<&str>, ifs: Option<&[String]>, tables, n: Option<u64>| {
+            session_link(&SessionInputs {
+                session: "board",
+                fact: "zenoh.drive_io_cost",
+                locator,
+                interfaces: ifs,
+                board: "mps2-an385",
+                tables,
+                overhead_min: &overhead_min,
+                min_message_bytes: n,
+            })
+        };
+        // 12.5 MB/s. TCP: a 1-byte segment, 41 IP bytes + 38 = 79, padded
+        // to 84: 6 µs (6.72, rounded down). UDP: a 1-byte message, 29 + 38
+        // = 67, padded to 84 too.
+        let tcp = link(
+            Some("tcp/10.0.2.2:7447"),
+            Some(&one),
+            Some(&tables),
+            Some(1),
+        );
+        assert_eq!((tcp.min_frame_gap_us, tcp.unknown), (Some(6), None));
+        let udp = link(
+            Some("udp/10.0.2.2:7447"),
+            Some(&one),
+            Some(&tables),
+            Some(1),
+        );
+        assert_eq!(udp.min_frame_gap_us, Some(6));
+        // A stream link never reads the backend's message size.
+        assert_eq!(
+            link(Some("tcp/h:1"), Some(&one), Some(&tables), None).min_frame_gap_us,
+            Some(6)
+        );
+        let why = |l: nros_orchestration_ir::rta::SessionLink| {
+            assert_eq!(l.min_frame_gap_us, None);
+            l.unknown.unwrap()
+        };
+        assert!(
+            why(link(Some("udp/h:1"), Some(&one), Some(&tables), None))
+                .contains("min_message_bytes")
+        );
+        assert!(why(link(None, Some(&one), Some(&tables), Some(1))).contains("`locator`"));
+        assert!(
+            why(link(
+                Some("serial/ttyS0"),
+                Some(&one),
+                Some(&tables),
+                Some(1)
+            ))
+            .contains("serial")
+        );
+        assert!(
+            why(link(Some("tcp/h:1"), Some(&two), Some(&tables), Some(1)))
+                .contains("several interfaces")
+        );
+        assert!(
+            why(link(Some("tcp/h:1"), Some(&[]), Some(&tables), Some(1))).contains("no interface")
+        );
+        let missing = why(link(Some("tcp/h:1"), Some(&one), None, Some(1)));
+        assert!(
+            missing.contains("`mps2-an385`") && missing.contains("`[net.eth0]`"),
+            "{missing}"
+        );
+        let other = Ok(std::collections::BTreeMap::new());
+        assert!(
+            why(link(Some("tcp/h:1"), Some(&one), Some(&other), Some(1))).contains("`[net.eth0]`")
+        );
+        let bad = Err("x".to_string());
+        assert!(
+            why(link(Some("tcp/h:1"), Some(&one), Some(&bad), Some(1))).contains("does not parse")
+        );
+    }
+
     #[test]
     fn the_road_reads_the_session_drive_from_the_platform_and_its_knobs() {
         use nros_orchestration_ir::rta::SessionDrive;

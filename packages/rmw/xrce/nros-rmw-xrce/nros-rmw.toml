@@ -145,6 +145,12 @@ arrival_waits_a_pass = true
 #   `drive_io`, so it is a blocking term between them.
 [rmw.realtime]
 status = "profiled"
+# GitHub #6861 -- the fewest bytes of any XRCE message an agent sends: the
+# message header alone, 4 bytes without a client key (`MIN_HEADER_SIZE`,
+# session_info_internal.h). Every real message adds at least one 4-byte
+# submessage header, so 4 is a lower bound, which is what the drain's release
+# rate needs.
+min_message_bytes = 4
 describes = { submodule = "packages/rmw/xrce/xrce-sys/micro-xrce-dds-client", pin = "bdfa28090efc8c0e89aa5c95cdf0878c8289a18b" }
 
 [[rmw.realtime.tx]]

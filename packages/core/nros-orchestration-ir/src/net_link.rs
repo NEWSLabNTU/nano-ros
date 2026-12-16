@@ -56,6 +56,16 @@ pub struct NetTable {
     /// (preamble and start delimiter 8, header 14, FCS 4, inter-frame gap
     /// 12), 0 on a loopback.
     pub l2_overhead: u64,
+    // GitHub #6861.
+    /// The fewest bytes any frame takes on the wire, layer-2 framing
+    /// included: a short frame is padded up to it. 84 on Ethernet (a 64-byte
+    /// minimum frame, and preamble, start delimiter and inter-frame gap 20);
+    /// 0 on a loopback. Absent is 0, which overstates the drain's load: it
+    /// makes a frame look no longer than its bytes, so a frame rate computed
+    /// from it errs high. It never means "no padding, so fine"; an Ethernet
+    /// interface states its 84.
+    #[serde(default)]
+    pub min_frame_bytes: u64,
     /// Absent: the path's delay is unstated.
     #[serde(default)]
     pub latency: Option<PathLatency>,
@@ -76,6 +86,7 @@ const CLAIMS: &[&str] = &[
     "bandwidth_bps",
     "mtu",
     "l2_overhead",
+    "min_frame_bytes",
     "latency",
     "background",
 ];
@@ -103,7 +114,19 @@ impl NetTable {
     /// the wire.
     #[must_use]
     pub fn wire_bytes(&self, ip_bytes: u64) -> u64 {
-        ip_bytes + self.l2_overhead
+        (ip_bytes + self.l2_overhead).max(self.min_frame_bytes)
+    }
+
+    // GitHub #6861.
+    /// The least distance, µs, between two frames of `ip_bytes` (IP header
+    /// included) this interface can deliver back to back:
+    /// `floor(wire_bytes × 1e6 / byte_rate)`, rounded DOWN so the frame rate
+    /// it gives errs high. At least 1.
+    #[must_use]
+    pub fn min_frame_gap_us(&self, ip_bytes: u64) -> u64 {
+        let gap =
+            u128::from(self.wire_bytes(ip_bytes)) * 1_000_000 / u128::from(self.byte_rate().max(1));
+        u64::try_from(gap).unwrap_or(u64::MAX).max(1)
     }
 }
 

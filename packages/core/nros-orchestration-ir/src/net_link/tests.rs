@@ -83,3 +83,24 @@ fn the_linux_host_states_its_loopback() {
             .is_some_and(|b| b.contains("not a guarantee") || b.contains("iperf"))
     );
 }
+
+// GitHub #6861: a short frame is padded up to the interface's minimum, and
+// the gap between two frames rounds down, so the frame rate errs high.
+#[test]
+fn a_short_frame_is_padded_and_its_gap_rounds_down() {
+    let eth = parse_net_table(
+        "bandwidth_bps = 100_000_000\nmtu = 1500\nl2_overhead = 38\nmin_frame_bytes = 84\n",
+    )
+    .unwrap();
+    assert_eq!(eth.wire_bytes(41), 84, "padded");
+    assert_eq!(eth.wire_bytes(1500), 1538);
+    // 84 B at 12.5 MB/s is 6.72 µs.
+    assert_eq!(eth.min_frame_gap_us(41), 6);
+    // Unstated padding is none: a frame never looks longer than it is.
+    let bare = parse_net_table(LO).unwrap();
+    assert_eq!(bare.wire_bytes(1), 39);
+    // Never 0: a loopback's tiny gap still counts one release a microsecond.
+    let lo =
+        parse_net_table("bandwidth_bps = 80_000_000_000\nmtu = 65536\nl2_overhead = 0\n").unwrap();
+    assert_eq!(lo.min_frame_gap_us(1), 1);
+}

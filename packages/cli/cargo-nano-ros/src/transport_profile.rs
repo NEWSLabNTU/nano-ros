@@ -528,6 +528,14 @@ pub struct RealtimeProfile {
     /// boot. Read by the start-up horizon.
     #[serde(default)]
     pub startup: Option<StartupRow>,
+    // GitHub #6861.
+    /// The fewest bytes of any transport message the peer can send this
+    /// backend (a keep-alive, an acknowledgement, a heartbeat: whichever is
+    /// smallest), as a datagram's payload. On a datagram link each one is a
+    /// frame that wakes a caller-mode drain, so it sets the drain's release
+    /// rate there. Absent: unstated, and a datagram link's rate is a gap.
+    #[serde(default)]
+    pub min_message_bytes: Option<u64>,
     /// Claim id (relative: `tx/0.server.cost`, `lowering/<policy>/<class>`)
     /// -> the level the author claims. Every key must name a claim of this
     /// profile ([`realtime_claims`]), so a reorder that orphans a level is a
@@ -757,6 +765,9 @@ pub fn realtime_claims(p: &RealtimeProfile) -> Vec<String> {
         for class in rows.keys() {
             out.push(format!("lowering/{policy}/{class}"));
         }
+    }
+    if p.min_message_bytes.is_some() {
+        out.push("min_message_bytes".to_string());
     }
     out
 }
