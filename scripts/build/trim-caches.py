@@ -282,22 +282,35 @@ def holder_of(paths: list[Path]) -> str | None:
     return None
 
 
+CARGO_LOCK_GLOBS = (".cargo*lock", "*/.cargo*lock", "*/*/.cargo*lock")
+
+
 def cargo_locked(unit: Path) -> bool:
-    """A cargo build holds an exclusive lock on its profile dir's
-    `.cargo-lock` while it runs, whoever runs it."""
+    """Whether a cargo build holds a lock in `unit`'s profile dir(s), whoever
+    runs it.
+
+    GitHub #6849: which lock, and in which mode, is cargo's choice and has
+    moved. cargo 1.98 holds `.cargo-lock` SHARED for a whole build and takes
+    its exclusive locks on `.cargo-build-lock` and `.cargo-artifact-lock`
+    (measured with lsof on a live build: `R` on the first, `W` on the other
+    two). A shared probe of `.cargo-lock` therefore SUCCEEDED beside a running
+    build, and a report planned to evict that build's own artifacts. So: every
+    `.cargo*lock`, probed EXCLUSIVE and non-blocking, which any holder in
+    either mode refuses. A successful probe holds the lock for no longer than
+    the unlock that follows it."""
     import fcntl
 
-    for lock in list(unit.glob(".cargo-lock")) + list(unit.glob("*/.cargo-lock")) + \
-            list(unit.glob("*/*/.cargo-lock")):
-        try:
-            with open(lock, "rb") as fh:
-                try:
-                    fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    return True
-                fcntl.flock(fh, fcntl.LOCK_UN)
-        except OSError:
-            continue
+    for pattern in CARGO_LOCK_GLOBS:
+        for lock in unit.glob(pattern):
+            try:
+                with open(lock, "rb") as fh:
+                    try:
+                        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        return True
+                    fcntl.flock(fh, fcntl.LOCK_UN)
+            except OSError:
+                continue
     return False
 
 
@@ -968,6 +981,21 @@ def self_test() -> None:
             pr.join()
             assert q.get() is True, "a held cargo lock is in use"
         assert not cargo_locked(t / "area" / "mid"), "a released lock is not"
+        # GitHub #6849: cargo 1.98 holds `.cargo-lock` SHARED and its
+        # exclusive locks on new names. Both shapes are in use.
+        for name, mode in ((".cargo-lock", fcntl.LOCK_SH), (".cargo-build-lock", fcntl.LOCK_EX),
+                           (".cargo-artifact-lock", fcntl.LOCK_SH)):
+            lk = t / "area" / "mid" / "debug" / name
+            lk.write_text("")
+            with open(lk, "rb") as fh:
+                fcntl.flock(fh, mode)
+                q2 = multiprocessing.get_context("fork").Queue()
+                pr = multiprocessing.get_context("fork").Process(
+                    target=lambda: q2.put(cargo_locked(t / "area" / "mid")))
+                pr.start()
+                pr.join()
+                assert q2.get() is True, f"{name} held {'shared' if mode == fcntl.LOCK_SH else 'exclusive'} is in use"
+        assert not cargo_locked(t / "area" / "mid"), "released locks are not"
         # Depth units (a Zephyr line's build dirs) and the CLI target's units.
         for d in ("3.7/build-a", "3.7/build-b", "4.4/build-c"):
             (t / "zw" / d).mkdir(parents=True)
