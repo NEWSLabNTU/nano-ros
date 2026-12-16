@@ -4,7 +4,7 @@ title: "End-to-end chain guarantees: a proved bound when the contract is enough,
 status: Draft
 area: build-toolchain-codegen
 since: 2026-12
-last-reviewed: 2026-12-14
+last-reviewed: 2026-12-16
 tracked-by: ["#6647"]
 amends: [0150, 0151]
 supersedes: []
@@ -132,12 +132,22 @@ RFC-0150 S7.R6 names three per-step facts. Composition needs these, each with it
 | Fact | Per | Source in nano-ros |
 | --- | --- | --- |
 | `R⁺`, `R⁻` | callback | S7 response time; `R⁻` is 0 until a best-case analysis exists |
-| activation | callback | S1's release kind: periodic `T` with jitter `J`, sporadic `T_min`, served `(Q, P)`, event-triggered by topic, one-shot |
+| activation | callback | S1's release kind: periodic `T` with jitter `J` (plus the kernel tick, D5), sporadic with **two** facts (`T_min` for interference, the longest gap for age; either absent or refused on its own), aperiodic (both facts absent, each named), served `(Q, P)`, event-triggered by topic or by a producer's completion, one-shot (start-up only) |
 | read semantics | subscription | latest value (`sampled`, `buffer: latest`), or a FIFO of depth `d` with S3.R7's no-overwrite verdict |
 | output event model | output endpoint | S3.R1: period, jitter `J + R⁺ − R⁻`, minimum distance |
 | `δ⁺`, `δ⁻` | hop | the transport-delay pass (RFC-0150 section 6) |
 | receiver sampling | hop | whether the receiver polls (a zenoh-pico or XRCE-DDS spin), and its period: a polled hop adds one sampling term |
 | clock domain | stamp writer and reader | RFC-0150's `ε` per stamped crossing |
+
+**Release edges and data-flow edges are two relations** (RFC-0155 D3). A chain is a path over **data flow**:
+what reaches the output. An arrival model propagates over **release** edges: what makes a callback ready. A
+triggering read (`InputKind::Triggering`) is both. A sampled read (`InputKind::Sampled { buffer }`) is data
+flow only: the reader runs on its own timer, contributes M2's sampling term to the chain, and takes no load
+from the producer. A merge's release is the contract's policy (`any` sums its inputs; `sync` follows D3's
+table and M4/M5), never a plain sum where the contract says `sync:`. A release edge can also carry no data
+at all, as a callback's `completion` releases its component's tick. That hop is event-triggered with `δ = 0`,
+released at `J + R⁺ − R⁻` of the callback, and back to back under RFC-0155's P-order when the two share a
+worker thread.
 
 These are L4 facts (they depend on the board) flowing back to an L2 analysis (which does not), and S3 needs
 `R⁺` while S7 needs S3's arrivals. D7 places that loop: one pass on the realized level, inside the image.
@@ -313,6 +323,27 @@ so it already holds the tick lateness, and an output's jitter `J_release + (R⁺
 That is sound, and it stays until `R⁻` exists; then it is removed at both sites together, `nros-rt-passes`'
 `fixed_point::behind` and the guard hop's `j + r` in `guard_hops`. It is never removed by dropping the tick
 from the release.
+
+**Realised on items** (RFC-0155 D9, level 2). Once every runnable job is an item, a chain's path holds
+system items too, and four rules keep the composition above sound and free of double counting:
+- **The transport hop is items, not a cut, inside an image.** The segment across a hop is `R⁺` of the
+  sending item, plus `δ⁺`, plus `R⁺` of the receive interrupt where stated, plus `R⁺` of the session's
+  `drive` item, whose interference already holds the whole link. Step 2's cut, with its one inter-arrival
+  plus one response time per crossing, stays only where one side has no item: a hop that leaves the image,
+  or a change of clock domain (which adds `ε`).
+- **A polled drive makes the hop a sampled hop.** Where the drive is released by its poll timer, not by the
+  frame (D2's "receiver sampling"), the receiving side is bounded by M2, not as an event-triggered hop. On a
+  caller-mode board the drive's `R⁺` needs the board's stated drain cost (#6861). Until it is stated, every
+  chain through a received message there is `Absent`, naming that key.
+- **A thread hand-off is charged once.** The kernel's per-job overhead (`o_rel + o_sched + o_cs`) sits in the
+  `R⁺` of the item a cross-thread wake releases. The edge itself adds only the inherited jitter. A co-located
+  consumer pays no context switch, and has none in its `R⁺`.
+- **A fault-triggered chain starts at the fault.** Its source term is the detection time from D4's
+  fault-triggered row (the monitor's period plus its `R⁺`), not the monitor item's release. Starting at the
+  release is one monitor period short.
+
+Step 4's premise that no message is lost or overwritten is listed with every item-level bound, beside
+RFC-0155's P-order. Without that premise, reaction time and data age are reported apart.
 
 ### D6 — Coupling between chains, and when settings can be chosen per chain
 
@@ -598,6 +629,8 @@ names the premises it rests on, with their kind.
   boundary a versioned interface (D10).
 - **RFC-0153.** Its declared premises and their containment are the vocabulary D1's premises use.
 - **RFC-0079.** Priority allocation stays global per core; D6 adds reservations as the way to isolate.
+- **RFC-0155.** Its item graph is where these chains run. D2's two edge relations and D5's "realised on items"
+  rules come from the chain review of #6855, so the two RFCs have one edge vocabulary.
 
 ## Questions for the ruling
 
