@@ -8,7 +8,7 @@
  * never a missing-member error deep in a template (#6840).
  *
  * `just check cpp` requires this TU to FAIL with `REFUSED by nano-ros` and
- * `nros sync` in the text, and WITHOUT a "has no member" / "is not a member"
+ * `nros configure` in the text, and WITHOUT a "has no member" / "is not a member"
  * error.
  */
 

@@ -340,7 +340,7 @@ pub const NROS_CODEGEN_VERSION: u32 = CODEGEN_RANGE.1;
 /// `ffi_deserialize_response`. A tree below 22 still compiles and runs every
 /// message and service; its ACTIONS are refused by name instead -- a C action
 /// server at `rclc_executor_attach_action_server`, a C++ action template by a
-/// `static_assert` -- both naming `nros sync`. MIN stays put because the
+/// `static_assert` -- both naming `nros configure`. MIN stays put because the
 /// pinned `nros` release emits 21; it moves to 22, and the refusals go, once a
 /// release emits 22.
 ///
