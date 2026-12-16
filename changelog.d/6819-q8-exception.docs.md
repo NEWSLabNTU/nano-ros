@@ -1,0 +1,1 @@
+Until timers and guard conditions are checked, a safety-critical image now builds with the assumption that none is created after the first spin, written into its timing evidence as unchecked, instead of stopping.

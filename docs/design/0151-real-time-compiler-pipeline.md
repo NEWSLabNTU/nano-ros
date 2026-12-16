@@ -4,7 +4,7 @@ title: "The real-time compiler: layered IRs from launch and contract to RTOS, an
 status: Accepted
 area: build-toolchain-codegen
 since: 2026-12
-last-reviewed: 2026-12-13
+last-reviewed: 2026-12-16
 tracked-by: ["#6300"]
 amends: [0129]
 supersedes: []
@@ -614,7 +614,9 @@ The analysable profile is that, as a lint group, `nros::analysable`:
 | no resource with protocol `None` | bounded blocking (D13) |
 | every interrupt source stated (#6301) | complete interference |
 
-A safety image denies the group. Other images warn (Q8). The diagnostic names the restriction broken and the
+A safety image denies the group. Other images warn (Q8). One assumption is excepted until #6819 lands: Q8's
+ruling of 2026-12-16 lets a safety image build with "no timer or guard condition is created after the first spin"
+written into its evidence as unchecked. The diagnostic names the restriction broken and the
 analysis it invalidates, instead of a bare "unanalysable".
 
 ### D16 — Modes
@@ -1085,6 +1087,18 @@ relayed them. All follow the recommendation, except Q8, which the user widened.
   stated. Each refusal names the fact to state and where it goes, and how to accept it for one image
   (`[lints] <lint> = "warn"`) when it cannot be stated yet. `rt-level-merge` stays a warning, because a merge
   is analysed, not assumed.
+  **Exception, the user's ruling of 2026-12-16 (relayed by the manager session, recorded on #6819).** One
+  unchecked assumption does not stop a safety image: *no timer or guard condition is created after the first
+  spin*. I(n) lists endpoints only, so nothing checks it yet, and no user can state it. Until #6819 extends
+  I(n) to timers and guard conditions in C, C++ and Rust, a safety image builds with it, and:
+  - its timing evidence names the assumption, "no timer or guard condition is created after the first spin
+    (unchecked, #6819)", in the machine-readable record and in the human report, never only in a log;
+  - the `nros::analysable` lint for "nothing created after start" reports it on a safety image as an
+    unchecked assumption, not as a stop.
+
+  The exception covers this one assumption and nothing else: every other unchecked assumption still stops a
+  safety image. It ends when #6819 lands, when the assumption becomes a checked fact and this paragraph is
+  removed. It must not outlive that issue.
 - **Q9: action release keys.** Yes (2026-12-12): proposed to ros-launch-manifest as issue 13 there, with the
   placement left to rlm.
 
@@ -1174,6 +1188,9 @@ All ruled; see [Rulings](#rulings). Kept as asked, with each ruling beside it.
 
 ## Changelog
 
+- 2026-12-16: Q8 gained one exception, on the user's ruling (relayed by the manager session, #6819): until
+  #6819 lands, a safety image builds with the unchecked assumption that no timer or guard condition is
+  created after the first spin, named in its evidence and reported by `nros::analysable`.
 - 2026-12-14: the user ruled that an unstated start-up or mode-change horizon on a safety image is a premise
   gap that stops the build (#6610): D8's horizon row says so. D12 point 7: the view formats are incubated in
   `nros-rt-views`, then moved to rlm. D9 no longer speaks of one overhead per release, names the conditions
