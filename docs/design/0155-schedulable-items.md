@@ -630,19 +630,102 @@ The four hardware facts that most often break a naive analysis are cases 12–15
 chip name. A fact the board measures (the masked-section length, the memory interference, the wake latency)
 carries its evidence class like any cost (D9).
 
+### D12 — Known real-time failures, checked against this design
+
+At the user's direction (2026-12-16), each documented failure below is restated in D0's primitives, and the
+design is checked for whether it could suffer the same failure. Where it could, the rule that prevents it is
+named. If a rule is new, it is part of this RFC.
+
+| Case | What failed, in D0's terms | Would this design suffer it? | Rule |
+| --- | --- | --- | --- |
+| **Mars Pathfinder (1997)**: a low-priority task held a VxWorks mutex, a medium-priority task preempted it, and a high-priority bus task missed its deadline; the watchdog reset the craft. Priority inheritance was an option on that mutex, and it was off. | a lock with no protocol; the protocol existed but was not enabled | Only if a lock's protocol is taken from a declaration rather than from the lock as created. | Locks need a stated protocol (RFC-0150 S7.R5), and P-closed covers foreign locks (D10 case 8). **New:** the protocol is read from the lock as the runtime creates it (the mutex attributes), not from a declaration, per D6's rule that premises are tested against the build's own predicate. |
+| **Apollo 11 (1969)**: the guidance computer's 1202/1201 alarms. A radar switch setting left an interface stealing cycles that no load estimate included, the executive ran out of job slots, and restarts that shed low-priority work kept the landing going. | interrupt or cycle-stealing load not in the table; capacity exhaustion; overload handling | Yes, without policing: a device configured differently from its row produces releases P-closed does not see, because the source *is* listed, only its rate is wrong. | **New: every sporadic and interrupt release model is policed at run time.** A per-source arrival monitor counts releases against the stated arrival curve, as the contract's rate monitors do for topics. A violation is a fault with a stated reaction, such as shedding by criticality, never silent. Slot capacity is checked at build time (D7). |
+| **Toyota electronic throttle (Bookout v. Toyota, 2013; expert reports by Barr and Koopman)**: one task carried most of the control functions; stack use was high, with recursion; and a task could die without the watchdog noticing, because the watchdog was not serviced by the tasks it should have supervised. | a catch-all worker; stack exhaustion; an execution context that dies unsupervised | Today, yes: the boot level is exactly such a catch-all (#6820 map). Under this design, the catch-all is removed (D4, D8). | Stack per worker thread is a measured peak, checked against its memory region (D9, D11). **New: liveness is supervised per worker thread and per safety item**, and the hardware watchdog is fed only by a supervisor that has seen every supervised item alive within its window, never by a timer interrupt alone. A worker thread that dies is a P-closed violation at run time. |
+| **Patriot battery, Dhahran (1991)**: time was kept in tenths of a second in a 24-bit register, and the truncation error grew with uptime to about 0.34 s after 100 hours. **Boeing 787 generator control (FAA AD 2015-09-07)**: a counter overflowed after about 248 days of continuous power. | a clock representation whose error or wrap depends on uptime | Only if a time value can drift or wrap within the mission. | **New: every time value is a monotonic 64-bit count with a stated unit**, and the build checks that the wrap horizon exceeds the stated mission time. Periodic releases are computed on an absolute grid, never re-armed relative to the last release (#6820's tick test pins this). One test starts the clock near its wrap. |
+| **ROS 2 executors (Casini et al., ECRTS 2019; Blass et al., RTAS 2021)**: the default executor collects ready callbacks at a polling point and serves them in a fixed order by kind rather than by priority. A callback that becomes ready just after the snapshot waits a whole processing window, and the order causes priority inversion. | a dispatch order that is not stated; snapshot semantics | Only if the dispatch order and the snapshot are left implicit. | D8 requires a stated dispatch order and P-order, and RFC-0150 S7 charges the extra pass a snapshot causes. **New:** whether a worker thread snapshots readiness, or rechecks it per item, is part of the dispatch-order premise, with a test. |
+| **CAN schedulability analysis, refuted and revised (Davis, Burns, Bril and Lukkien, 2007)**: the widely used analysis assumed the first frame in a busy period was the worst, which is false for non-preemptive transmission, and it was optimistic for 13 years. | an analysis bug, not a runtime bug | Possibly: any analysis can be wrong in this way. | RFC-0150 S7 already uses the full busy period. **New: D13's adversarial search** checks the implementation against an independent model, and RFC-0154's Lean proofs check the algorithms. |
+| **Self-suspension analyses (Chen et al., "Many suspensions, many problems", 2019)**: several published response-time analyses for tasks that suspend were shown to be unsound. | a job that suspends | No: P-nosuspend forbids suspension, and a wait becomes two items (D10 case 6). | None new. |
+| **Scheduling anomalies (Graham, 1969; sustainability, Baruah and Burns, 2006)**: a job finishing *earlier*, or an extra processor, can make a schedule *worse* under non-preemptive or global scheduling. | an analysis that is not sustainable | Possibly: worker threads are non-preemptive servers. | Scheduling is partitioned (D8), never global. **New:** the analysis must be sustainable in execution time, period and jitter, and D13 tests that as a metamorphic property. An anomaly found is a soundness bug. |
+| **Receive livelock (Mogul and Ramakrishnan, 1997)**: under a flood of received packets, interrupt handling consumed the CPU and useful throughput fell to zero. | an `interrupt` item whose rate is the link's | Yes, if the drain's interrupt runs at line rate with nothing to limit it. | D11 charges interrupt items at their arrival curve, so the analysis sees it. **New:** a device interrupt whose stated curve the core cannot absorb must be rate-limited in hardware or switched to polling (a budgeted `transport` item) by the board, and the policing rule above applies. |
+| **Spirit rover (2004)**: the flash file system's directory grew until memory ran out, and the rover reset repeatedly. | memory use that grows with time, not with load | Only if allocation is allowed after the init phase. | D9 checks static sizes. **New:** a safety image allocates nothing after the seal (RFC-0150 S1.R16), except from statically sized pools whose bound the sizing descriptor states. Growth beyond a pool is a refusal at the call, never a reset. |
+| **Simulated or ROS time jumps**: a monitor that measures on a clock that can jump (simulated time, a set wall clock) reports false violations or misses real ones. | a release or a monitor on the wrong clock | Only if timing uses a settable clock. | **New:** releases, monitors and every bound use the monotonic clock only. ROS time is data, never a timebase. |
+
+### D13 — Adversarial verification: guided search for counterexamples
+
+The user's direction: issues should be found systematically, in the style of a guided fuzzer in security
+analysis, not only by review. The design gets an adversary with a stated threat model, oracles that decide what
+counts as a finding, and a search that is guided toward findings.
+
+**The adversary's power.** The adversary may choose anything the stated model permits, and nothing else:
+- release times within each item's arrival curve: offsets, jitter at its extremes, bursts at their maximum;
+- execution times anywhere in [0, the stated cost], since a shorter job can be the worst case under
+  anomalies;
+- message sizes up to their bound, and link traffic up to the stated rate, including other traffic;
+- lock acquisition timing, interrupt arrivals within their curves, and threads created within the table.
+
+For premise testing, the adversary also gets one extra power: removing or falsifying exactly one stated fact or
+premise.
+
+**Oracles.** A finding is any of:
+1. **Soundness:** a run within the model where an item's response time, a chain's latency or data age, or a
+   resource exceeds the bound the analysis claimed.
+2. **Honest gaps:** with one fact removed, the analysis still says Bounded, where it must report the gap or a
+   refusal.
+3. **Sustainability (metamorphic):** improving a parameter (a smaller cost, a longer period, less jitter, one
+   item fewer) makes some bound larger.
+4. **Conformance:** the runtime's dispatch trace contradicts the item table or a premise: an unlisted thread,
+   a wake with no source, an item not dispatched next under P-order, or a lock held across items.
+
+**Two engines.**
+- **A discrete-event simulator of D0–D11's semantics**, small and deterministic, which runs millions of
+  schedules per minute. It is the search engine and the independent model the analysis is checked against.
+  It shares the item table with the analysis and nothing else, so a bug in the analysis is not copied into
+  it.
+- **The real runtime**, on the host and under QEMU with `-icount` for deterministic timing, which replays
+  every counterexample the simulator finds. It is the conformance oracle's source of traces.
+
+**Guidance.** The search is a fuzzer, not a random walk:
+- **seeds:** the critical instant (synchronous release with maximum jitter), every D10 and D12 case as a toy
+  image, and every past counterexample;
+- **generation:** item graphs, mappings and hardware facts are drawn from D2, D3, D8 and D11's grammars;
+- **fitness:** the ratio of observed to claimed bound, so the search climbs toward a violation;
+- **coverage:** which terms and branches of the analysis took part in a verdict (blocking, intra-worker
+  interference, inherited jitter, a budget, a refusal path), so the search keeps finding new paths;
+- **mutation:** release offsets, execution times (toward 0 and toward the bound), mappings (merge, split, move),
+  priorities, and removing one premise.
+
+**Shrinking.** A finding is reduced to a minimal image, with the fewest items, edges and releases that still
+violate, as property-based testing does. `proptest` is already a dependency of `nros-orchestration-ir` and
+`nros-rt-ir`.
+
+**From finding to rule.**
+- Every minimal counterexample becomes a committed regression test: a golden image plus its expected verdict.
+- If it reveals a class of failure rather than one bug, it also becomes a case in D10 or D12, with the rule
+  that prevents it.
+
+**Where it runs.**
+- A short, fixed-seed search runs on every pull request that touches the analysis or the runtime's dispatch.
+- A long search runs nightly.
+- Its corpus is kept, so coverage only grows.
+
+The proofs of RFC-0154 D8 cover the algorithms; this search covers the implementation and the premises the
+proofs assume.
+
 ## Migration order
 
 1. Land the in-flight steps: #6820 (the end-of-pass lock, event-driven ticks, named wake sources), #6832 (its
    drain is the first `transport` item and is being built now), #6714, #6833 and #6819.
 2. **A cheaper callback-group table** (D7): names stored once and indexed, which saves about 170 bytes per
    slot. It is independent of everything else here.
-3. **The item key and the item table, read-only** (D6): fix the key function first, then generate the table,
+3. **The simulator and the adversarial search (D13)**, against today's analysis first. It needs no runtime
+   change, and every finding sharpens the steps after it.
+4. **The item key and the item table, read-only** (D6): fix the key function first, then generate the table,
    check it against the runtime's actual dispatch, and report the gaps. Nothing changes at run time.
-4. **The analysis counts items** (D5), replacing the special terms; C_turn stays.
-5. **Ready bits and wake routing for non-callback items.** Each item gets a ready bit and is routed to its
+5. **The analysis counts items** (D5), replacing the special terms; C_turn stays.
+6. **Ready bits and wake routing for non-callback items.** Each item gets a ready bit and is routed to its
    worker thread's wake. Rule, learned on the #6832 branch: **registering an item wakes the parked worker
    threads**, or they never learn it is theirs.
-6. **The runtime dispatches system items as items**, one kind at a time:
+7. **The runtime dispatches system items as items**, one kind at a time:
    1. transport (in practice first, through #6832's drain), including letting a worker other than the boot
       level's drive a session;
    2. services;
@@ -651,10 +734,10 @@ carries its evidence class like any cost (D9).
    5. chores.
 
    Each step moves work out of the owned pass and is gated by a test that the item's hold is its own.
-7. **Placement by rule** (D4), with overrides.
-8. **The derived item → worker-thread mapping** (D8), checked by the analysis; one worker thread per level stays
+8. **Placement by rule** (D4), with overrides.
+9. **The derived item → worker-thread mapping** (D8), checked by the analysis; one worker thread per level stays
    the starting point until the derivation is trusted.
-9. Remove the owned pass's catch-all, per Q1.
+10. Remove the owned pass's catch-all, per Q1.
 
 ## Questions for the user
 
@@ -677,6 +760,12 @@ carries its evidence class like any cost (D9).
 
 ## Changelog
 
+- 2026-12-16: D12, eleven documented real-time failures (Mars Pathfinder, Apollo 11's 1202 alarms, Toyota's
+  throttle control, the Patriot clock and the 787 counter, ROS 2 executor order, the revised CAN analysis,
+  self-suspension analyses, scheduling anomalies, receive livelock, Spirit's memory growth, time jumps),
+  each checked against this design, with the rules it adds. D13, adversarial verification: the adversary's
+  power, four oracles, a simulator and the real runtime, a guided search with seeds, fitness, coverage,
+  mutation and shrinking. Both at the user's direction.
 - 2026-12-16: 139's runtime review folded in:
   - `judge` is a named term inside its callback's hold;
   - one transport `drive` item per session;
