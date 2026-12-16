@@ -55,6 +55,45 @@ The user's direction (#6848) is to stop fixing it piecemeal and give every kind 
 
 ## Design
 
+### D0 — Primitive concepts, and the closed world
+
+The user's direction of 2026-12-16 (on #6848): the design is founded on primitive concepts, and **every
+runnable job on the target, drivers and transport included, is part of the whole-system scheduling and resource
+analysis**. Every later decision is stated in these terms:
+
+| Concept | Definition |
+| --- | --- |
+| **job** | one execution of an item, from its release to its completion |
+| **item** | a piece of code that runs as jobs, with an owner, a cost, a release model and a placement (D1, D2) |
+| **event** | what one item's job produces and another consumes: data, a request, a reply, a violation, a completion, a signal, an interrupt (D3) |
+| **release model** | when an item's jobs can be released: periodic, sporadic, triggered by an event, or absent (D2) |
+| **execution context** | where a job runs: a **worker thread** (an RTOS thread with fixed priority, affinity and stack) or an **interrupt context** (a vector with a fixed hardware priority) |
+| **resource** | what jobs share or consume: a core, a lock, stack and heap memory, a link's bandwidth |
+| **mapping** | the assignment of items to execution contexts, and of contexts to cores (D8) |
+
+**The closed world.** The item table (D6) lists every item that can run on each core of the image, whoever wrote
+it:
+- nano-ros's own items: callbacks, ticks, judgement, reactions, monitors, services, chores;
+- the transport's items: zenoh-pico's read and lease tasks, XRCE's pump, Cyclone DDS's receive and
+  housekeeping threads;
+- **driver and network-stack items**: an Ethernet or CAN driver's receive path, lwIP's `tcpip_thread`, NetX
+  Duo's IP thread, smoltcp's poll;
+- **interrupt handlers**: each interrupt source in the board's timing profile, the kernel tick included;
+- any other thread the application or the board starts.
+
+Each is an item with an owner, a cost and a release model, even when nano-ros neither wrote nor dispatches it. A
+foreign thread is an item whose execution context is its own worker thread, with the priority the RTOS gives it.
+Work that preempts without being a job, namely the kernel's scheduling decision, context switch and
+cache-reload cost, stays a per-job overhead (RFC-0150 S7), not an item.
+
+**Premise P-closed: no runnable work exists outside the table.** It is checked, never assumed:
+- the build composes the table from every owner's declaration (D6);
+- at boot, the runtime compares the threads and interrupt vectors the RTOS reports with the table, and
+  refuses to start a safety image on a mismatch;
+- a test pins the comparison on every shipped board.
+
+A thread or vector with no entry is reported as **unlisted work**, a gap that sinks every bound on its core.
+
 ### D1 — The item taxonomy
 
 An item is the smallest unit the scheduler dispatches and the analysis counts. It runs under one hold of
@@ -64,13 +103,16 @@ whatever lock it needs, and only that hold.
 | --- | --- | --- | --- |
 | `callback` | a component | timer, subscription, service, client response, action callbacks | a task of its level |
 | `tick` | a component | the component's `tick`, triggered by its own callbacks (#6820) | counted nowhere |
-| `judge` | the callback it follows | deadline and route judgement after a callback | counted nowhere |
+| `judge` | the callback it follows | deadline and route judgement after a callback, including `check_deadline_miss`'s hook call (#6820 R6) | counted nowhere |
 | `reaction` | a monitor | a hazard or route reaction hook (#6714) | counted nowhere |
 | `monitor` | a monitor | one contract monitor's check (rate, latency, age, hazard, route deadline) | an uncharged overhead at the wrong level |
 | `service` | the runtime, for a node | one parameter request, one lifecycle request | counted nowhere |
 | `transport` | the transport | read on data, lease, keepalive, a poll where the stack cannot wake us | a backend task above every level, or nothing |
 | `chore` | the runtime | overrun and jitter accounting, stack and liveness checks, rosout and `/diagnostics` flush, clock and parameter reconcile | counted nowhere |
 | `guard` | whoever triggers it | a guard condition's callback | dispatched like a callback, with no kind of its own |
+| `driver` | a driver or network stack | an Ethernet or CAN receive path, lwIP's `tcpip_thread`, NetX Duo's IP thread, smoltcp's poll, Cyclone DDS's receive threads | partly: a few as backend tasks, most nowhere |
+| `interrupt` | the board | each interrupt source in the board's timing profile, the kernel tick handler | RFC-0150 S7 charges stated sources above every level; unstated ones are a gap |
+| `foreign` | the application or the board | any other thread started on the target | nowhere |
 
 The owner decides **attribution**: an item is charged to its owner, never to a component or a level it is not
 specific to. The level is a placement decision (D4), not an owner.
@@ -86,7 +128,7 @@ Every item states exactly one release model:
 ```
 release  := periodic  { period, phase?, jitter? }
           | sporadic  { min_interarrival, burst? }
-          | triggered { by: <item>, on: <event>, delay? }
+          | triggered { by: <item>, on: <event>, count?, delay? }
           | absent                                   -- a named gap; never a default
 ```
 
@@ -97,13 +139,18 @@ release  := periodic  { period, phase?, jitter? }
   or a service request with `min_interarrival` (#6712).
 - **triggered**: released by an event another item produces. Examples: a subscription by its transport
   read, a tick by its component's callbacks, a judgement by its callback, a reaction by a violation. The
-  release inherits the producer's, with jitter bounded by the producer's response time. This is RFC-0154's
-  event source.
+  release inherits the producer's, with release jitter **J + R of the producer** (released at the producer's
+  completion, so the producer's own jitter carries through; #6820's tick ruling). `count` bounds how many
+  consumer releases one producer release can make with no gap between them: one monitor check fires a
+  reaction per hazard or route, charged worst case as all firing (#6714). It is stated, or derived from the
+  monitor rows. This is RFC-0154's event source.
+- A **transport drain** (#6832) is an item of kind `transport`, released by link frames, with its rate from
+  the deployment's `[net]` rate and MTU. The items it makes ready are `triggered { by: <drain> }`.
 - **absent**: the item exists and nobody stated how often it runs. It is a gap named after the item, and a
   safety image denies it (RFC-0151 Q8).
 
-A wake is the release of an item. RFC-0150's P-wake becomes a property of the item table: nothing wakes a
-level except an item's release.
+A wake is the release of an item. RFC-0150's P-wake becomes a property of the item table: every wake is an
+item's release, a drain included, and nothing else wakes a worker thread.
 
 ### D3 — Edges
 
@@ -146,7 +193,10 @@ level is exactly one worker thread, and D8 replaces that fixed mapping.
    - Services and chores go to the least urgent level.
 5. **Placement reports what it chose and why** (one line per system item), like the core placement does today.
 
-*Needs 118:* rule 3 interacts with the fixed point (inherited releases). The rule must converge.
+**Convergence** (118's review). Rule 3 reads only static properties (chain membership, deadlines, the
+producer's urgency), never response times, so the placement is fixed before the fixed point runs. The fixed
+point then converges by monotonicity: J grows with R and R with J, iterating from J = 0 is non-decreasing, and
+it stops when nothing moves or at a round cap, where a still-moving item is Unbounded and never guessed.
 
 ### D5 — What the analysis counts
 
@@ -159,10 +209,25 @@ ordinary items:
 - `monitor_check` (outside realized FTTI);
 - the backend task.
 
-The kernel overheads (RFC-0150 S7) stay as they are: they are not items. A chain's bound (RFC-0154) is computed
+Interrupt handlers and the kernel tick are `interrupt` items: periodic or sporadic, in an interrupt context
+above every worker thread, counted with their own cost and release, as RFC-0150 S7 already charges stated
+interrupt sources. Only the kernel's per-job overheads (the scheduling decision, the context switch, the cache
+reload) stay per-job terms and are not items. A chain's bound (RFC-0154) is computed
 over items, edges included, so a transport read or a reaction hook on a chain is charged where it runs.
 
-*Needs 118:* which of #6820's terms survive as a convenience and which disappear.
+**What happens to each of #6820's terms** (118's review):
+
+| Today's term | Under items |
+| --- | --- |
+| pass-tail sum (`whole_tail`) | survives only as the **no-handoff fallback**: without D4 rule 2's lock handoff, a worker thread's run is charged as one hold |
+| per-piece max | becomes D8's blocking by the longest other item on the worker thread |
+| tick term | a `tick` item, `triggered{on: completion}`, at J + R |
+| `pass_chores_us` | `chore` items: a periodic chore is periodic, and a chore that runs on every wake is `triggered{by: any item on the worker thread}`, so its releases are the sum of the worker thread's releases |
+| `idle_poll_us` | a per-wake chore item; it shrinks to nothing once services are items released by their own requests |
+| `monitor_check` | a periodic `monitor` item |
+| reaction hook | a `reaction` item, `triggered{by: monitor, count}`; post-callback hook calls are part of `judge` |
+| backend task | `transport` items |
+| the caller-mode drain edge (#6852) | the drain is a `transport` item placed by D4 rule 4, and its consumers are `triggered{by: drain}` at J + R of the drain |
 
 ### D6 — One source of truth
 
@@ -179,6 +244,10 @@ probe. For each item it records:
 The runtime is built from that table: its slots, its timers and its wake routing. The analysis IR reads the same
 table. Neither re-derives a period, a level or an edge. A default is written into the table as the value the
 runtime will use.
+
+**Every premise in the table is generated from, or tested against, the build's own predicate.** #6852 showed
+why: a descriptor said the zenoh transport ran on its own thread on ThreadX, where the build actually drives it
+from a worker thread, so the analysis rested on a premise the build contradicted.
 
 ### D7 — Static cost
 
@@ -203,7 +272,8 @@ Two consequences:
 - **A cheaper group table** (an index into names stored once) saves about 170 bytes on every existing
   callback slot. It is its own migration step, whatever Q3 decides.
 
-Items keep the timing counters: an item's cost is measured, which is the point of D5.
+Items keep the timing counters: an item's cost is measured, which is the point of D5. A per-wake chore item
+costs one slot per worker thread, not one per wake.
 
 ### D8 — The item → worker-thread mapping
 
@@ -266,11 +336,26 @@ derived.
   chain X, split for deadline Y, merged for resource Z).
 
 **How the analysis checks a mapping**, derived or authored alike:
-- Each worker thread is a fixed-priority, non-preemptive (run-to-completion) server of its items on its core.
-- An item's bound is its own cost, plus blocking by the longest other item on its worker thread (and by lock holders,
-  S7.R1-lock), plus interference from more urgent worker threads on its core.
-- A chain's bound charges the hand-off overhead and jitter on each cross-thread edge, and nothing on a
-  co-located edge.
+- Each worker thread is a fixed-priority, non-preemptive (run-to-completion) server of its items on its core,
+  with a **stated dispatch order** among its ready items: by rank (RFC-0150 S2's within-level rank) or FIFO.
+  The order is a premise, stated by the runtime and pinned by a test.
+- An item's bound is:
+  - its own cost;
+  - **interference within its worker thread**: under rank order, every higher-or-equal-rank item on the same
+    worker thread (RFC-0150 L2.3's same-level term); under FIFO, every other item that can be queued ahead of
+    it;
+  - blocking by the longest lower-rank item on its worker thread, and by lock holders (S7.R1-lock);
+  - interference from more urgent worker threads on its core;
+  - the kernel overheads per job (RFC-0150 S7), which are not items.
+- A chain's bound charges each cross-thread edge its hand-off overhead (o_rel + o_sched + o_cs) and jitter. A
+  co-located edge pays no hand-off overhead, but its consumer is still released at J + R of its producer and
+  still waits behind whatever the worker thread dispatches in between. "Back to back" holds only under the
+  premise **P-order**: a co-located triggered item is dispatched before any item released after its producer.
+  The runtime states it and a test pins it. Without it, the consumer is charged like any other item on its
+  worker thread.
+- **The derivation's outer loop** (merge and split) terminates because each step only merges or splits over a
+  finite item set. The verdict always comes from a full fixed point on the final mapping. A trial during the
+  derivation may analyse only a first round to rank candidates, but never to accept one.
 - The resource checks (stack sum, thread count, priority range) run on the same table.
 - A mapping that misses a deadline or exceeds a resource is reported with the item, the chain and the term
   that broke it. On a safety image it is denied.
@@ -299,7 +384,12 @@ three, each with the assumptions it rests on.
    - per-core utilization within the analysis's bound;
    - the stack sum against the board's memory;
    - the thread count and priority range within the RTOS's limits;
-   - lock blocking under each lock's stated protocol.
+   - lock blocking under each lock's stated protocol;
+   - heap and pool memory against the sizing descriptor (RFC-0100);
+   - each link's bandwidth against the traffic every item puts on it (RFC-0150 §6).
+
+   All of it covers every item in the closed world (D0), drivers, transport, interrupts and foreign threads
+   included, not only nano-ros's own.
 
    The whole-system verdict is the conjunction: Bounded only if every item and every chain on the image is
    Bounded and every resource check holds.
@@ -310,16 +400,22 @@ inherited-release fixed point that RFC-0150 S3/S7 already defines, extended from
 The chain bounds read the converged item bounds, and the system verdict reads both. A level never re-derives
 what another computed.
 
+**A gap names what it sinks.** On a shared core, one `absent` item leaves every less urgent item on that core
+unbounded, so a non-safety item's gap can sink a safety item's bound. The report names each gap with the bounds
+it sinks ("bounds X, Y, Z"). Where isolation is stated (another core, a server budget), an item outside the
+isolation does not affect bounds inside it.
+
 **Assumptions are part of the result.** Each bound lists the premises it rests on, with the evidence class of
 each cost (measured or declared), so a reader can see what a bound would lose if a premise failed:
-- P-group, P-lock and P-wake;
+- P-closed, P-group, P-lock, P-wake and P-order;
+- the transport's drive mode (its own task or driven by a worker thread, #6852);
 - the lock handoff per port;
 - the stated release models.
 
 A safety image denies any level whose verdict is not Bounded, under RFC-0151 Q8 and its one recorded exception.
 
-*Review:* 118 (the item and system levels, the fixed point) and 133 (the chain level, RFC-0154) review this
-decision on the draft pull request. Their findings are recorded here before the user's review.
+*Review:* 118 reviewed the item and system levels and the fixed point on #6855 (2026-12-16); its findings are
+folded into D2, D4, D5, D6, D8 and this section. 133's review of the chain level is pending.
 
 ## Migration order
 
@@ -362,6 +458,12 @@ decision on the draft pull request. Their findings are recorded here before the 
 
 ## Changelog
 
+- 2026-12-16: D0, primitive concepts and the closed world (premise P-closed), from the user's direction that
+  every runnable job, drivers and transport included, is part of the whole-system analysis. Added the `driver`,
+  `interrupt` and `foreign` item kinds; D9's resource checks cover heap and link bandwidth.
+- 2026-12-16: 118's analysis review folded in: J + R inheritance and `count` (D2), drains as items, static
+  rule 3 and monotone convergence (D4), the term table (D5), premises tested against the build (D6),
+  intra-worker interference, dispatch order and P-order (D8), gaps naming what they sink (D9).
 - 2026-12-16: D9, bounds at three levels (item, chain, whole system) from the one item table, from the user's
   third direction on #6848.
 - 2026-12-16: D8, the item → worker-thread mapping, added from the user's second direction on #6848. Q5 and Q6 added.
