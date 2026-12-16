@@ -103,6 +103,15 @@ class HostedParamNode : public ::rclcpp::Node {
         (void)this->get_parameter<std::vector<double>>("mpc_weights");
         (void)this->get_parameter<std::vector<int64_t>>("horizons");
 
+        // `std::vector<std::string>` VALUES, as `autoware_command_mode_switcher`
+        // declares its plugin list: no default, then read and written back.
+        const std::vector<std::string> plugins =
+            this->declare_parameter<std::vector<std::string>>("plugins");
+        (void)this->declare_parameter<std::vector<std::string>>("modes", {"stop", "comfortable"});
+        (void)this->get_parameter<std::vector<std::string>>("plugins");
+        (void)this->set_parameter<std::vector<std::string>>("plugins", plugins).ok();
+        (void)this->get_parameter("plugins").as_string_array();
+
         // `std::string`-KEYED, covering scalar and vector through one overload.
         const std::string prefix("ctrl.");
         (void)this->declare_parameter<double>(prefix + "gain", 1.0);

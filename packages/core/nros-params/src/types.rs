@@ -420,6 +420,25 @@ impl ParameterValue {
         Some(Self::ByteArray(Vec::from_slice(values).ok()?))
     }
 
+    /// Create a string-array value from its elements.
+    ///
+    /// `None` when there are more than [`MAX_STRING_ARRAY_LEN`] elements or
+    /// one of them is longer than [`MAX_STRING_VALUE_LEN`]: the value is
+    /// refused whole, never shortened, so a caller cannot mistake a dropped
+    /// element for a shorter list. See [`from_bool_array`](Self::from_bool_array).
+    pub fn from_string_array<'a, I>(values: I) -> Option<Self>
+    where
+        I: IntoIterator<Item = &'a str>,
+    {
+        let mut out = Vec::new();
+        for value in values {
+            let mut s = String::new();
+            s.push_str(value).ok()?;
+            out.push(s).ok()?;
+        }
+        Some(Self::StringArray(out))
+    }
+
     /// Set `self` to a string, IN PLACE: the `from_*`
     /// constructors' in-place twins, for a caller filling a slot it already
     /// holds. `from_string(v)` returns an `Option<Self>`, and binding it puts

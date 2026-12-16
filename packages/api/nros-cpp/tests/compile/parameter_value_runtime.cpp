@@ -192,6 +192,12 @@ int main() {
     rclcpp::Executor exec;
     check(rclcpp::Executor::create_with_rmw(exec, NROS_STUB_RMW_NAME, nullptr, 0, "i2056").ok(),
           "executor create on the stub backend");
+    // GitHub #6955 -- a launch `<param>` holding a YAML list, seeded the way
+    // the generated entry seeds it: before the node exists, on the index the
+    // node is about to get.
+    check(nros_cpp_declare_param(exec.handle(), 0, "seeded_plugins", "[stop, comfortable]") ==
+              NROS_CPP_RET_OK,
+          "seed a launch list on the next node");
     rclcpp::Node node;
     check(exec.create_node(node, "pv_node").ok(), "create the node");
     check(node.start_parameter_services().ok(), "start the parameter services");
@@ -244,10 +250,94 @@ int main() {
         check(node.get_parameter("flags", fl) && fl.size() == 2 && fl[0] && !fl[1],
               "a BOOL_ARRAY declare and read (std::vector<bool>)");
 
-        check(node.declare_parameter("names", rclcpp::ParameterValue(std::vector<std::string>{"a"}))
-                      .get_type() == rclcpp::PARAMETER_NOT_SET,
-              "a STRING_ARRAY has no store form and answers NOT_SET");
-        check(!node.has_parameter("names"), "...and declares nothing");
+        rclcpp::ParameterValue names = node.declare_parameter(
+            "names", rclcpp::ParameterValue(std::vector<std::string>{"a", "bc"}));
+        check(names.get_type() == rclcpp::PARAMETER_STRING_ARRAY &&
+                  names.as_string_array() == std::vector<std::string>({"a", "bc"}),
+              "a STRING_ARRAY declare answers the value in effect");
+        std::vector<std::string> nm;
+        check(node.get_parameter("names", nm) && nm == std::vector<std::string>({"a", "bc"}),
+              "...and reaches the store");
+    }
+
+    // --- string arrays (GitHub #6955) -----------------------------------------
+    // `autoware_command_mode_switcher` declares its plugin list with no default
+    // and reads it back as a vector of strings.
+    {
+        const std::vector<std::string> none =
+            node.declare_parameter<std::vector<std::string>>("plugins");
+        check(none.empty() && node.ok(), "declare_parameter<std::vector<std::string>>(name)");
+        check(node.get_parameter_type("plugins") == rclcpp::PARAMETER_STRING_ARRAY,
+              "...declares a STRING_ARRAY");
+        check(node.declare_parameter<std::vector<std::string>>("seeded_plugins") ==
+                      std::vector<std::string>({"stop", "comfortable"}) &&
+                  node.ok(),
+              "the declaration adopts a launch list");
+
+        const std::vector<std::string> plugins = {"autoware::command_mode_switcher::Stop", "",
+                                                  "autoware::command_mode_switcher::Comfortable"};
+        check(node.set_parameter<std::vector<std::string>>("plugins", plugins).ok(),
+              "set_parameter<std::vector<std::string>>");
+        std::vector<std::string> got;
+        check(node.get_parameter("plugins", got) && got == plugins,
+              "get_parameter reads every element back, the empty one included");
+        check(node.get_parameter<std::vector<std::string>>("plugins") == plugins,
+              "the value-returning get_parameter<std::vector<std::string>>");
+
+        rclcpp::Parameter p = node.get_parameter("plugins");
+        check(p.get_type() == rclcpp::PARAMETER_STRING_ARRAY && p.as_string_array() == plugins,
+              "get_parameter(name).as_string_array()");
+        check(node.set_parameter(rclcpp::Parameter("plugins", std::vector<std::string>{"x"}))
+                      .successful &&
+                  node.get_parameter<std::vector<std::string>>("plugins") ==
+                      std::vector<std::string>({"x"}),
+              "set_parameter(Parameter) with a string array");
+
+        const std::vector<std::string> modes =
+            node.declare_parameter<std::vector<std::string>>("modes", {"a", "b"});
+        check(modes == std::vector<std::string>({"a", "b"}), "a declare with a default");
+
+        // Never truncated: an element past the store's element length, or
+        // more elements than it holds, is refused and the stored value kept.
+        check(node.set_parameter<std::vector<std::string>>("modes", {std::string(100000, 'w')})
+                      .code() == rclcpp::ErrorCode::Full,
+              "an over-long element is refused with Full");
+        check(node.set_parameter<std::vector<std::string>>("modes",
+                                                           std::vector<std::string>(100000, "w"))
+                      .code() == rclcpp::ErrorCode::Full,
+              "too many elements are refused with Full");
+        check(node.set_parameter<std::vector<std::string>>("modes", {std::string("a\0b", 3)})
+                      .code() == rclcpp::ErrorCode::InvalidArgument,
+              "an element holding a NUL is refused, not shortened");
+        check(node.get_parameter<std::vector<std::string>>("modes") ==
+                  std::vector<std::string>({"a", "b"}),
+              "...and each refusal leaves the stored value unchanged");
+
+        std::vector<double> wrong;
+        check(!node.get_parameter("modes", wrong), "a string array is not a double array");
+        std::vector<std::string> wrong_s;
+        check(!node.get_parameter("max_velocity", wrong_s), "a double array is not a string array");
+
+        // The freestanding forms on the same store.
+        rclcpp::Seq<const char*, 2> in;
+        (void)in.push_back("left");
+        (void)in.push_back("right");
+        check(rclcpp::detail::node_param_set(node.ffi_handle(), "modes", in).ok(),
+              "set from Seq<const char*, N>");
+        rclcpp::Seq<rclcpp::FixedString<8>, 4> fixed;
+        check(rclcpp::detail::node_param_get(node.ffi_handle(), "modes", fixed).ok() &&
+                  fixed.size() == 2 && fixed[0] == "left" && fixed[1] == "right",
+              "get into Seq<FixedString<M>, N>");
+        rclcpp::Seq<rclcpp::FixedString<4>, 4> narrow;
+        check(rclcpp::detail::node_param_get(node.ffi_handle(), "modes", narrow).code() ==
+                      rclcpp::ErrorCode::Full &&
+                  narrow.empty(),
+              "an element longer than FixedString<M> is refused, not truncated");
+        rclcpp::Seq<rclcpp::FixedString<8>, 1> few;
+        check(rclcpp::detail::node_param_get(node.ffi_handle(), "modes", few).code() ==
+                      rclcpp::ErrorCode::Full &&
+                  few.empty(),
+              "more elements than N is refused, not truncated");
     }
 
     // --- declare with upstream's descriptor MESSAGE --------------------------

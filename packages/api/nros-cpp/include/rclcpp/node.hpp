@@ -1657,7 +1657,7 @@ class Node {
     // only; nothing here is a member.
 
     /// `declare_parameter(name, ParameterValue)` — returns the value in effect
-    /// (an override's, if one applies). A byte or string array, or a
+    /// (an override's, if one applies). A byte array, or a
     /// `PARAMETER_NOT_SET` value, has no store form: nothing is declared and
     /// the answer is `PARAMETER_NOT_SET`.
     ParameterValue declare_parameter(const char* name, const ParameterValue& default_value);

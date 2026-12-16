@@ -62,6 +62,7 @@
 
 #include "rclcpp/detail/declared_params.hpp" // `rclcpp::param_type`
 #include "rclcpp/parameter.hpp"              // `rclcpp::Seq<T, N>`
+#include "rclcpp/fixed_string.hpp"           // `rclcpp::FixedString<N>`
 #include "rclcpp/result.hpp"
 #include "rclcpp/detail/traits.hpp" // `enable_if` without <type_traits>
 #include "rclcpp/detail/nros_cpp_ffi.h"
@@ -185,9 +186,12 @@ template <typename T> constexpr bool node_param_widens(T v) {
     return !(node_param_is_unsigned<T>::value && static_cast<int64_t>(v) < 0);
 }
 
-/// The store's slot type for a scalar `T` -- what an ARRAY of `T` crosses the
-/// FFI as. A string has no array slot, so `Seq<const char*, N>` names no type
-/// and does not compile, as it did not before.
+/// The store's slot type for a NUMERIC scalar `T` -- what an array of `T`
+/// crosses the FFI as. A string array crosses as NUL-terminated text, not as a
+/// slot, so a string names no type here: its array forms are separate, more
+/// specialized overloads below (`Seq<const char*, N>`, `Seq<FixedString<M>, N>`,
+/// `std::vector<std::string>`), which overload resolution prefers to the
+/// numeric templates, so those never ask this for a string's slot.
 template <int Code> struct node_param_slot_of {};
 template <> struct node_param_slot_of<::rclcpp::param_type::BOOL> {
     using type = bool;
@@ -503,6 +507,102 @@ inline Result node_param_get(const nros_cpp_node_t* node, const char* name,
     return r;
 }
 
+// --- string arrays ----------------------------------------------------------
+//
+// A string array crosses the FFI as text, not as a slot: in as `len` borrowed
+// NUL-terminated pointers, which the store copies, and out as ONE packed
+// buffer, each element followed by its NUL, written by a single read of the
+// store. The store bounds the element count (`max_string_array_len`) and each
+// element's length (`max_string_value_bytes`) and refuses a value past either
+// with `ErrorCode::Full`; nothing is truncated on the way in or out.
+
+inline Result node_param_declare(const nros_cpp_node_t* node, const char* name,
+                                 const char* const* data, ::size_t len) {
+    return Result(nros_cpp_node_declare_param_string_array(node, name, data, len));
+}
+inline Result node_param_set(const nros_cpp_node_t* node, const char* name, const char* const* data,
+                             ::size_t len) {
+    return Result(nros_cpp_node_set_param_string_array(node, name, data, len));
+}
+
+/// Declare a string-array parameter from borrowed C strings. The store copies
+/// them, so they need only outlive the call.
+template <::size_t N>
+inline Result node_param_declare(const nros_cpp_node_t* node, const char* name,
+                                 const ::rclcpp::Seq<const char*, N>& v) {
+    return node_param_declare(node, name, v.data(), v.size());
+}
+template <::size_t N>
+inline Result node_param_set(const nros_cpp_node_t* node, const char* name,
+                             const ::rclcpp::Seq<const char*, N>& v) {
+    return node_param_set(node, name, v.data(), v.size());
+}
+/// A `Seq<const char*, N>` cannot be READ into: its pointers would borrow
+/// storage nobody owns once the call returns. Read into
+/// `Seq<FixedString<M>, N>` instead.
+template <::size_t N>
+Result node_param_get(const nros_cpp_node_t* node, const char* name,
+                      ::rclcpp::Seq<const char*, N>& out) = delete;
+
+/// Declare a string-array parameter from fixed-capacity strings.
+template <::size_t M, ::size_t N>
+inline Result node_param_declare(const nros_cpp_node_t* node, const char* name,
+                                 const ::rclcpp::Seq<::rclcpp::FixedString<M>, N>& v) {
+    const char* ptrs[N > 0 ? N : 1];
+    for (::size_t i = 0; i < v.size(); ++i) {
+        ptrs[i] = v[i].c_str();
+    }
+    return node_param_declare(node, name, ptrs, v.size());
+}
+template <::size_t M, ::size_t N>
+inline Result node_param_set(const nros_cpp_node_t* node, const char* name,
+                             const ::rclcpp::Seq<::rclcpp::FixedString<M>, N>& v) {
+    const char* ptrs[N > 0 ? N : 1];
+    for (::size_t i = 0; i < v.size(); ++i) {
+        ptrs[i] = v[i].c_str();
+    }
+    return node_param_set(node, name, ptrs, v.size());
+}
+
+/// Read a string-array parameter into fixed-capacity strings.
+///
+/// More than `N` elements, or an element longer than `M - 1` characters, is
+/// refused (`ErrorCode::Full`) and `out` is left cleared, never truncated: a
+/// dropped plugin name is a plausible wrong answer rather than a visible
+/// failure. The packed text is read into a local of `N * M` bytes, which holds
+/// every value `out` can.
+template <::size_t M, ::size_t N>
+inline Result node_param_get(const nros_cpp_node_t* node, const char* name,
+                             ::rclcpp::Seq<::rclcpp::FixedString<M>, N>& out) {
+    char buf[N * M > 0 ? N * M : 1];
+    ::size_t count = 0;
+    ::size_t bytes = 0;
+    Result r(nros_cpp_node_get_param_string_array(node, name, buf, N * M, &count, &bytes));
+    out.clear();
+    if (!r.ok()) {
+        return r;
+    }
+    if (count > N) {
+        return Result(NROS_CPP_RET_FULL);
+    }
+    const char* p = buf;
+    for (::size_t i = 0; i < count; ++i) {
+        ::size_t len = 0;
+        while (p[len] != '\0') {
+            ++len;
+        }
+        if (len + 1 > M) {
+            out.clear();
+            return Result(NROS_CPP_RET_FULL);
+        }
+        ::rclcpp::FixedString<M> e;
+        e = p;
+        (void)out.push_back(e);
+        p += len + 1;
+    }
+    return r;
+}
+
 #ifdef NROS_CPP_STD // hosted-family: container-interop
 
 // --- std::string values -----------------------------------------------------
@@ -523,6 +623,75 @@ inline Result node_param_get(const nros_cpp_node_t* node, const char* name, ::st
         out.assign(buf);
     }
     return r;
+}
+
+// --- std::vector<std::string> values ----------------------------------------
+//
+// Non-templates, so they win over the `std::vector<T>` forms below, whose
+// bodies would ask `node_param_slot` for a string's slot. This is what
+// `declare_parameter<std::vector<std::string>>("plugins")` reaches.
+
+/// Borrow `v`'s elements as C strings into `ptrs`. `false` when an element
+/// holds a NUL: its C string would be a shorter value than the one written.
+inline bool node_param_string_ptrs(const ::std::vector<::std::string>& v,
+                                   ::std::vector<const char*>& ptrs) {
+    ptrs.clear();
+    ptrs.reserve(v.size());
+    for (const ::std::string& s : v) {
+        if (s.find('\0') != ::std::string::npos) {
+            return false;
+        }
+        ptrs.push_back(s.c_str());
+    }
+    return true;
+}
+
+inline Result node_param_declare(const nros_cpp_node_t* node, const char* name,
+                                 const ::std::vector<::std::string>& v) {
+    ::std::vector<const char*> ptrs;
+    if (!node_param_string_ptrs(v, ptrs)) {
+        return Result(NROS_CPP_RET_INVALID_ARGUMENT);
+    }
+    return node_param_declare(node, name, ptrs.data(), ptrs.size());
+}
+inline Result node_param_set(const nros_cpp_node_t* node, const char* name,
+                             const ::std::vector<::std::string>& v) {
+    ::std::vector<const char*> ptrs;
+    if (!node_param_string_ptrs(v, ptrs)) {
+        return Result(NROS_CPP_RET_INVALID_ARGUMENT);
+    }
+    return node_param_set(node, name, ptrs.data(), ptrs.size());
+}
+/// Read a string-array parameter into a `std::vector<std::string>`.
+///
+/// TWO calls, as the numeric `std::vector` read: the first asks only for the
+/// packed size (capacity 0, answered with `Full` and both counts), the second
+/// copies the whole value in one read of the store. `out` is replaced only on
+/// success.
+inline Result node_param_get(const nros_cpp_node_t* node, const char* name,
+                             ::std::vector<::std::string>& out) {
+    ::size_t count = 0;
+    ::size_t bytes = 0;
+    nros_cpp_ret_t probe =
+        nros_cpp_node_get_param_string_array(node, name, nullptr, 0, &count, &bytes);
+    if (probe != NROS_CPP_RET_OK && probe != NROS_CPP_RET_FULL) {
+        return Result(probe);
+    }
+    ::std::unique_ptr<char[]> buf(new char[bytes + 1]);
+    nros_cpp_ret_t r =
+        nros_cpp_node_get_param_string_array(node, name, buf.get(), bytes, &count, &bytes);
+    if (r != NROS_CPP_RET_OK) {
+        return Result(r);
+    }
+    ::std::vector<::std::string> values;
+    values.reserve(count);
+    const char* p = buf.get();
+    for (::size_t i = 0; i < count; ++i) {
+        values.emplace_back(p);
+        p += values.back().size() + 1;
+    }
+    out.swap(values);
+    return Result(r);
 }
 
 template <typename T>
