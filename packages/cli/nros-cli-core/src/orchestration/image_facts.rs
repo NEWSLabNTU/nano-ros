@@ -240,6 +240,10 @@ pub fn image_facts_with(
         startup: Default::default(),
         rmw_locks: None,
         rmw_tasks: None,
+        // GitHub #6852: no road resolves the session's drive mode yet (the
+        // image's platform and knobs against the backend's rx rows), so the
+        // analysis charges every image the boot worker's drain.
+        session_drive: None,
         // #6597: no road resolves the transport profiles yet, so every guard
         // hop is a gap that says so (the second part fills this).
         transport: None,

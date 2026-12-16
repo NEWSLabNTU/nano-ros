@@ -915,3 +915,159 @@ fn a_response_time_never_turns_a_refused_time_into_a_bound() {
     assert_eq!(moved.d_min_us, refused_gap("/s/srv"));
     assert_eq!(moved.max_gap_us, refused_gap("/s/srv"));
 }
+
+// GitHub #6852 -- the boot level's session drain.
+
+/// The cost of one drain in [`drained`]'s images.
+const DRAIN_US: u64 = 200;
+
+/// An urgent level 0 whose subscription `/u/sub_ext` is fed from outside the
+/// image, and the boot level 1 (the least urgent) with a timer of cost
+/// `boot_c` and a subscription of its own, `/boot/sub_own`, both fed from
+/// outside too, read under `drive`.
+fn drained(boot_c: u64, drive: Option<SessionDrive>) -> Ir {
+    let mut ir = ir(
+        vec![
+            sub_rec("/u", "sub_ext", 10_000, 1_000, 10_000),
+            timer_rec("/boot", 20_000, 0, boot_c, 20_000),
+            sub_rec("/boot", "sub_own", 20_000, 500, 20_000),
+        ],
+        &[],
+        vec![],
+    );
+    ir.rir = ir.rir.map(|r| r.with_session_drive(drive));
+    ir
+}
+
+fn caller(c_us: Option<u64>) -> Option<SessionDrive> {
+    Some(SessionDrive::Caller {
+        c_us,
+        fact: "zenoh.drive_io_cost".into(),
+    })
+}
+
+fn verdict<'a>(fp: &'a FixedPoint, callback: &str) -> &'a Verdict {
+    fp.verdicts
+        .iter()
+        .flat_map(|c| &c.verdicts)
+        .find(|v| v.callback == callback)
+        .expect("a verdict")
+}
+
+#[test]
+fn an_urgent_input_driven_by_the_boot_worker_waits_for_its_drain() {
+    let thread = iterate(&drained(1_000, Some(SessionDrive::Task))).unwrap();
+    let light = iterate(&drained(1_000, caller(Some(DRAIN_US)))).unwrap();
+    let heavy = iterate(&drained(4_000, caller(Some(DRAIN_US)))).unwrap();
+    assert!(light.settled && heavy.settled);
+    let r = |fp: &FixedPoint| r_of(fp, "/u/sub_ext").expect("bounded");
+    // The drain's response is at least its own cost plus the boot callback
+    // already running when it is released (the boot level's blocking).
+    assert!(r(&light) >= r(&thread) + DRAIN_US + 1_000, "{light:?}");
+    // Loading the boot level lengthens the drain, and so the urgent bound:
+    // by the 3 ms more the running boot callback blocks it, and by one more
+    // urgent job that the grown jitter fits into the drain's window (the
+    // fixed point: J + R on both sides).
+    assert_eq!(r(&heavy) - r(&light), 3_000 + 1_000, "{heavy:?}");
+}
+
+#[test]
+fn a_task_read_session_adds_no_drain() {
+    let light = iterate(&drained(1_000, Some(SessionDrive::Task))).unwrap();
+    let heavy = iterate(&drained(4_000, Some(SessionDrive::Task))).unwrap();
+    assert_eq!(
+        r_of(&light, "/u/sub_ext"),
+        r_of(&heavy, "/u/sub_ext"),
+        "the boot level's load reaches the urgent level only through the drain"
+    );
+    assert!(light.settled && light.rounds.len() == 1);
+}
+
+#[test]
+fn a_boot_level_input_pays_the_drain_in_its_own_pass() {
+    let thread = iterate(&drained(1_000, Some(SessionDrive::Task))).unwrap();
+    let caller = iterate(&drained(1_000, caller(Some(DRAIN_US)))).unwrap();
+    // No drain jitter on the boot level's own subscription; only the urgent
+    // level's grown jitter reaches it, as interference.
+    let (t, c) = (
+        r_of(&thread, "/boot/sub_own").unwrap(),
+        r_of(&caller, "/boot/sub_own").unwrap(),
+    );
+    assert!(c - t < DRAIN_US, "thread {t}, caller {c}");
+}
+
+#[test]
+fn an_unstated_drive_is_the_boot_workers() {
+    let fp = iterate(&drained(1_000, None)).unwrap();
+    let v = verdict(&fp, "/u/sub_ext");
+    assert!(
+        matches!(v.outcome, Outcome::Unbounded { .. }),
+        "an unstated drive is read as the boot worker's, with no cost: {v:?}"
+    );
+    // The same verdicts as the boot worker with no stated cost, but for the
+    // fact the reason names.
+    let stated = iterate(&drained(1_000, caller(None))).unwrap();
+    assert_eq!(
+        fp.verdicts
+            .iter()
+            .flat_map(|c| &c.verdicts)
+            .map(|v| std::mem::discriminant(&v.outcome))
+            .collect::<Vec<_>>(),
+        stated
+            .verdicts
+            .iter()
+            .flat_map(|c| &c.verdicts)
+            .map(|v| std::mem::discriminant(&v.outcome))
+            .collect::<Vec<_>>(),
+    );
+    // A task-read session bounds it.
+    assert!(
+        r_of(
+            &iterate(&drained(1_000, Some(SessionDrive::Task))).unwrap(),
+            "/u/sub_ext"
+        )
+        .is_some()
+    );
+}
+
+#[test]
+fn an_unstated_drain_cost_is_named() {
+    let fp = iterate(&drained(1_000, caller(None))).unwrap();
+    let v = verdict(&fp, "/u/sub_ext");
+    let why = v.outcome.no_bound().expect("unbounded");
+    assert!(
+        why.contains("session drain") && why.contains("`zenoh.drive_io_cost`"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_sample_published_inside_the_image_skips_the_drain() {
+    // `/u/sub_x` takes `/x` from `/boot/tick`'s path, delivered in the
+    // publish call: its jitter is the publisher's J + R, and nothing more.
+    let ir_of = |drive| {
+        let mut ir = ir(
+            vec![
+                sub_rec("/u", "sub_x", 20_000, 1_000, 20_000),
+                timer_rec("/boot", 20_000, 0, 1_000, 20_000),
+            ],
+            &[("/boot/tick", "/boot/tick"), ("/u/sub_x", "/u/p")],
+            vec![merge(
+                path("/u", "p"),
+                MergeRule::Sum,
+                vec![trig(
+                    "/u/sub_x",
+                    "/x",
+                    &[path("/boot", "tick")],
+                    periodic("/x", 20_000, 0),
+                )],
+            )],
+        );
+        ir.rir = ir.rir.map(|r| r.with_session_drive(drive));
+        ir
+    };
+    let thread = iterate(&ir_of(Some(SessionDrive::Task))).unwrap();
+    let caller = iterate(&ir_of(caller(None))).unwrap();
+    assert_eq!(r_of(&thread, "/u/sub_x"), r_of(&caller, "/u/sub_x"));
+    assert!(r_of(&caller, "/u/sub_x").is_some());
+}

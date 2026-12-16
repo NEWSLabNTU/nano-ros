@@ -771,6 +771,7 @@ pub fn lower(
         facts.rmw_locks.clone(),
     )
     .with_rmw_tasks(facts.rmw_tasks.clone())
+    .with_session_drive(facts.session_drive.clone())
     .with_executors(
         facts
             .executors
