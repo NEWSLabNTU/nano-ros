@@ -283,7 +283,7 @@ int main(void) {
      * from the backend's side.)
      *
      * The two probes measure two SENDERS. A guard condition signals the
-     * executor's wake primitive directly (`GuardCondition::set_wake_cb`); an
+     * executor's wake primitive directly (`GuardCondition::set_wake`); an
      * arrival signalled by the BACKEND, from a worker thread or an ISR, goes
      * through `set_wake_callback`, which is what 1385 was about and what
      * `executor_backend_wake.c` covers. */

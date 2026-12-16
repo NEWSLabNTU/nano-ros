@@ -99,7 +99,7 @@ static void sleep_ms(unsigned ms) {
  * the executor is already parked, then invokes the callback the backend was
  * handed. Nothing here touches the executor directly — that is the whole
  * point, since `rclc_executor_cancel` and `Executor::wake` reach the
- * `was_woken` arm without any backend involvement and are NOT what 1385 is
+ * ~~`was_woken`~~ arm without any backend involvement and are NOT what 1385 is
  * about. */
 
 #define ARRIVAL_AFTER_MS 60u
@@ -190,7 +190,7 @@ int main(void) {
      *
      * The runtime wake callback sets BOTH halves of one signal: the executor's
      * `wake_flag` and the platform wake primitive. `spin_once`'s fast arm
-     * consumes the flag (`was_woken`) and returns without entering the wait,
+     * consumes the flag (~~`was_woken`~~) and returns without entering the wait,
      * so unless it also drains the primitive, the primitive stays posted and
      * the NEXT spin's `wait_ms` returns instantly on a signal already acted
      * on. That spin then does not wait at all — which is precisely what the
