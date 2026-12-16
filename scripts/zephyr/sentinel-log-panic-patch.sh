@@ -91,13 +91,14 @@ applied() { # <file>
 ZEPHYR_LINE="$(awk '/^VERSION_MAJOR/ {ma = $3} /^VERSION_MINOR/ {mi = $3} END {print ma "." mi}' \
     "$WORKSPACE/zephyr/VERSION")"
 BACKPORT="$NROS_REPO_DIR/zephyr/patches/zephyr-123031-fatal-dump-alone-$ZEPHYR_LINE.patch"
-if [ ! -f "$BACKPORT" ]; then
-    echo "ERROR: no backport of Zephyr 96347c5274 for Zephyr $ZEPHYR_LINE ($BACKPORT)" >&2
-    exit 1
-fi
 if nros_grep_q -F 'static atomic_ptr_t panic_owner;' "$LOG_CORE"; then
-    echo "sentinel-log-panic-patch: upstream 96347c5274 backport already applied"
+    # Applied, or a Zephyr that already contains the upstream commit.
+    echo "sentinel-log-panic-patch: upstream 96347c5274 already present"
 else
+    if [ ! -f "$BACKPORT" ]; then
+        echo "ERROR: no backport of Zephyr 96347c5274 for Zephyr $ZEPHYR_LINE ($BACKPORT)" >&2
+        exit 1
+    fi
     nros_patch_would_apply sentinel-log-panic-patch "$LOG_CORE: backport upstream 96347c5274"
     if ! git -C "$WORKSPACE/zephyr" apply --check "$BACKPORT"; then
         echo "ERROR: the Zephyr 96347c5274 backport does not apply to $WORKSPACE/zephyr" >&2
