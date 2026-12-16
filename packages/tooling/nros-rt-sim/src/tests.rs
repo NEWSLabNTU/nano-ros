@@ -1,6 +1,6 @@
 use super::*;
 use nros_orchestration_ir::rta::{
-    self, Arrival, Core, Term, TermEvidence,
+    self, Arrival, Core, LockProtocol, LockUse, RmwLock, Term, TermEvidence,
     test_support::{core, task},
 };
 use proptest::prelude::*;
@@ -188,6 +188,234 @@ fn the_soundness_oracle_catches_a_bound_one_microsecond_too_small() {
     assert!(oracle::fitness_permille(&v, &t) > 1000);
 }
 
+fn lock(name: &str, protocol: Option<LockProtocol>, users: &[(&str, u64)]) -> RmwLock {
+    RmwLock {
+        name: name.into(),
+        protocol,
+        io: false,
+        evidence: nros_orchestration_ir::evidence::Evidence::Measured,
+        users: users
+            .iter()
+            .map(|&(h, cs)| LockUse {
+                holder: h.into(),
+                cs_us: cs,
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn a_less_urgent_holder_blocks_an_urgent_job_for_its_section_under_inheritance() {
+    // `lo` holds L for 3 from 0; `hi`, released at 1, needs L at its start:
+    // it waits until 3, then runs 3..4: R = 3 = C + the section left.
+    let mut c = core(vec![
+        task("hi", 0, 0, 1, 20, 20),
+        task("lo", 1, 0, 4, 40, 40),
+    ]);
+    c.rmw_locks = Some(vec![lock(
+        "l",
+        Some(LockProtocol::Inheritance),
+        &[("hi", 1), ("lo", 3)],
+    )]);
+    let mut ch = BTreeMap::new();
+    ch.insert(
+        "hi".to_string(),
+        Choices {
+            phase_us: 1,
+            ..Choices::default()
+        },
+    );
+    let t = simulate(
+        &c,
+        &Scenario {
+            horizon_us: 20,
+            choices: ch,
+        },
+    )
+    .unwrap();
+    assert_eq!(t.max_response_us("hi"), Some(3));
+    assert!(!t.deadlocked);
+    assert!(bound(&c, "hi") >= 3, "{}", bound(&c, "hi"));
+}
+
+#[test]
+fn inheritance_lifts_the_holder_above_a_middle_level_so_it_cannot_starve_it() {
+    // Mars Pathfinder's shape: `lo` holds L, `hi` waits on it, and `mid`
+    // (between them, no lock) is released meanwhile. With inheritance `lo`
+    // runs at `hi`'s level, so `mid` does not delay `hi`.
+    let mut c = core(vec![
+        task("hi", 0, 0, 1, 50, 50),
+        task("mid", 1, 0, 10, 50, 50),
+        task("lo", 2, 0, 4, 100, 100),
+    ]);
+    c.rmw_locks = Some(vec![lock(
+        "l",
+        Some(LockProtocol::Inheritance),
+        &[("hi", 1), ("lo", 3)],
+    )]);
+    let mut ch = BTreeMap::new();
+    for (n, p) in [("hi", 1), ("mid", 2)] {
+        ch.insert(
+            n.to_string(),
+            Choices {
+                phase_us: p,
+                ..Choices::default()
+            },
+        );
+    }
+    let t = simulate(
+        &c,
+        &Scenario {
+            horizon_us: 50,
+            choices: ch.clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(t.max_response_us("hi"), Some(3));
+    // Without a protocol, `mid` gets in: `hi` waits for all of it.
+    c.rmw_locks = Some(vec![lock("l", None, &[("hi", 1), ("lo", 3)])]);
+    let t = simulate(
+        &c,
+        &Scenario {
+            horizon_us: 50,
+            choices: ch,
+        },
+    )
+    .unwrap();
+    assert_eq!(t.max_response_us("hi"), Some(13));
+}
+
+// ── Finding F1, GitHub #6883 (the first the search made, 2026-12-16). rta charges a
+// lock's blocking as the less urgent holder's section alone. With a
+// non-zero kernel, the hand-off is not free: the urgent job runs its own
+// release, finds the lock held and blocks; the holder, preempted inside its
+// section, resumes (a decision, a switch back and its cache reload) before
+// it can finish the section and release. Those switches lie inside the
+// urgent job's response and are in no term. Pinned as a known finding: when
+// rta charges them this test fails, and it becomes a plain seed. ──
+#[test]
+fn finding_f1_lock_blocking_omits_the_holders_resume_on_a_non_zero_kernel() {
+    let c = {
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 30, 30),
+            task("lo", 1, 0, 2, 60, 60),
+        ]);
+        for o in [
+            &mut c.overheads.release,
+            &mut c.overheads.scheduling,
+            &mut c.overheads.context_switch,
+            &mut c.overheads.crpd,
+        ] {
+            *o = stated(2);
+        }
+        c.rmw_locks = Some(vec![lock(
+            "l",
+            Some(LockProtocol::Inheritance),
+            &[("hi", 1), ("lo", 2)],
+        )]);
+        c
+    };
+    // `lo` starts at 0 (6 of kernel, then its section from 6 to 8); `hi`
+    // arrives at 7, inside it.
+    let mut ch = BTreeMap::new();
+    ch.insert(
+        "hi".to_string(),
+        Choices {
+            phase_us: 7,
+            ..Choices::default()
+        },
+    );
+    let t = simulate(
+        &c,
+        &Scenario {
+            horizon_us: 30,
+            choices: ch,
+        },
+    )
+    .unwrap();
+    let v = rta::analyse(&c);
+    let bad = oracle::soundness(&v, &t);
+    // hi: its own 6 of kernel and 1 of body (7), the holder's resume (6)
+    // and the section left (1): 14, where rta claims 7 + 2 = 9.
+    assert_eq!(t.max_response_us("hi"), Some(14));
+    assert_eq!(
+        bad,
+        vec![oracle::Unsound {
+            callback: "hi".into(),
+            claimed_us: 9,
+            observed_us: 14,
+        }],
+        "F1 no longer reproduces: if rta now charges the hand-off, make this a plain seed"
+    );
+}
+
+// ── Finding F2, GitHub #6884 (118's seed (ii), 2026-12-16). rta's lock blocking counts a
+// lock only when a holder reaches the job's own level, and charges it once.
+// A nested section breaks that: `hi` waits on A, held by `mid`, which inside
+// A waits on B, held by `lo`. B has no holder at `hi`'s level, so `lo`'s
+// section is in no term of `hi`'s bound, yet `hi` waits for it. A zero
+// kernel: this is not F1. Pinned as a known finding (a missing non-nesting
+// premise, or a transitive term). ──
+#[test]
+fn finding_f2_a_nested_section_blocks_transitively_through_a_lock_that_never_reaches_the_level() {
+    let mut c = core(vec![
+        task("hi", 0, 0, 1, 100, 100),
+        task("mid", 1, 0, 4, 100, 100),
+        task("lo", 2, 0, 3, 100, 100),
+    ]);
+    c.rmw_locks = Some(vec![
+        lock(
+            "a",
+            Some(LockProtocol::Inheritance),
+            &[("hi", 1), ("mid", 4)],
+        ),
+        lock(
+            "b",
+            Some(LockProtocol::Inheritance),
+            &[("mid", 2), ("lo", 3)],
+        ),
+    ]);
+    // `lo` takes B at 0; `mid` (1) takes A, then B inside it, and blocks;
+    // `hi` (2) needs A. Chain: hi -> mid -> lo.
+    let mut ch = BTreeMap::new();
+    ch.insert(
+        "mid".to_string(),
+        Choices {
+            phase_us: 1,
+            nest: true,
+            ..Choices::default()
+        },
+    );
+    ch.insert(
+        "hi".to_string(),
+        Choices {
+            phase_us: 2,
+            ..Choices::default()
+        },
+    );
+    let t = simulate(
+        &c,
+        &Scenario {
+            horizon_us: 100,
+            choices: ch,
+        },
+    )
+    .unwrap();
+    assert!(!t.deadlocked);
+    let bad = oracle::soundness(&rta::analyse(&c), &t);
+    // hi: 1 of body, mid's A section (4) and lo's B left (1): 6, where rta
+    // claims 1 + 4 = 5.
+    assert_eq!(
+        bad,
+        vec![oracle::Unsound {
+            callback: "hi".into(),
+            claimed_us: 5,
+            observed_us: 6,
+        }],
+        "F2 no longer reproduces: if rta now bounds nesting, make this a plain seed"
+    );
+}
+
 // ── DP6: the multi-job level-i busy period (Davis, Burns, Bril and Lukkien
 // 2007; Bril et al. 2009). Non-preemptive work inside one level: the worst
 // response of a less urgent rank is not always its first job's. Davis et
@@ -283,12 +511,58 @@ fn arb_choices() -> impl Strategy<Value = Choices> {
         0u64..30,
         proptest::collection::vec(0u64..5, 0..4),
         proptest::collection::vec(0u16..=1000, 0..4),
+        proptest::collection::vec((0u16..=1000, 0u16..=1000), 0..4),
+        any::<bool>(),
     )
-        .prop_map(|(phase_us, delay_us, exec_permille)| Choices {
-            phase_us,
-            delay_us,
-            exec_permille,
+        .prop_map(
+            |(phase_us, delay_us, exec_permille, sections, nest)| Choices {
+                phase_us,
+                delay_us,
+                exec_permille,
+                sections: sections
+                    .into_iter()
+                    .map(|(offset_permille, len_permille)| Section {
+                        offset_permille,
+                        len_permille,
+                    })
+                    .collect(),
+                nest,
+            },
+        )
+}
+
+/// Up to two locks over the core's callbacks, each holder's section no
+/// longer than its C, under either protocol.
+fn with_locks(c: Core, spec: Vec<(bool, Vec<(usize, u64)>)>) -> Core {
+    let mut c = c;
+    let n = c.tasks.len();
+    let locks = spec
+        .into_iter()
+        .enumerate()
+        .map(|(i, (ceiling, users))| {
+            let mut seen = std::collections::BTreeSet::new();
+            let users: Vec<(String, u64)> = users
+                .into_iter()
+                .filter(|(t, _)| seen.insert(t % n))
+                .map(|(t, cs)| {
+                    let t = &c.tasks[t % n];
+                    (t.name.clone(), cs.min(t.c_us.unwrap_or(0)))
+                })
+                .collect();
+            let users: Vec<(&str, u64)> = users.iter().map(|(h, cs)| (h.as_str(), *cs)).collect();
+            lock(
+                &format!("l{i}"),
+                Some(if ceiling {
+                    LockProtocol::Ceiling
+                } else {
+                    LockProtocol::Inheritance
+                }),
+                &users,
+            )
         })
+        .collect();
+    c.rmw_locks = Some(locks);
+    c
 }
 
 proptest! {
@@ -296,8 +570,27 @@ proptest! {
     #[test]
     fn no_run_exceeds_a_bound_the_analysis_claims(
         c in arb_core(),
+        locks in proptest::collection::vec(
+            (any::<bool>(), proptest::collection::vec((0usize..5, 0u64..6), 0..4)),
+            0..3,
+        ),
         ch in proptest::collection::vec(arb_choices(), 5),
     ) {
+        // Locks are searched on a zero kernel until F1 is fixed: on a
+        // non-zero one every lock case reproduces F1, which would mask the
+        // next finding.
+        let mut c = c;
+        if !locks.is_empty() {
+            for o in [
+                &mut c.overheads.release,
+                &mut c.overheads.scheduling,
+                &mut c.overheads.context_switch,
+                &mut c.overheads.crpd,
+            ] {
+                *o = stated(0);
+            }
+        }
+        let c = with_locks(c, locks);
         let choices = c
             .tasks
             .iter()
@@ -311,6 +604,7 @@ proptest! {
         // many are.
         prop_assume!(v.iter().any(|v| oracle::claimed_us(v).is_some()));
         let t = simulate(&c, &s).expect("modelled");
+        prop_assume!(!t.deadlocked);
         let bad = oracle::soundness(&v, &t);
         prop_assert!(bad.is_empty(), "unsound: {:?}\ncore: {:?}\nscenario: {:?}", bad, c, s);
     }
