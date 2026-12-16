@@ -212,6 +212,39 @@ setup *ARGS:
         just xrce setup
     fi
 
+# GitHub #6837 -- a private FULL copy of this line's workspace, for a branch
+# whose Zephyr patch set is not main's: the shared store workspace carries
+# main's set only, and the patch scripts refuse it any other. `cp -a`, never
+# `cp -al`: the scripts write files in place, and a hardlink would carry the
+# edit back into the shared tree. The copy is gitignored build output of this
+# checkout; delete it when the branch is done.
+private-workspace:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source scripts/lib/zephyr-patchset.sh
+    src="$(realpath -m "{{ZEPHYR_WORKSPACE}}")"
+    if ! nros_zephyr_ws_is_shared "$src"; then
+        echo "zephyr private-workspace: $src is not the shared workspace; it is already yours." >&2
+        echo "  export NROS_ZEPHYR_WORKSPACE=$src"
+        exit 0
+    fi
+    if [ ! -d "$src/zephyr" ] || [ ! -d "$src/.west" ]; then
+        echo "zephyr private-workspace: $src is not a provisioned workspace (just zephyr setup)" >&2
+        exit 1
+    fi
+    source scripts/build/build-root.sh
+    dst="$(NROS_REPO_ROOT="$(pwd)" nros_build_root)/zephyr-private/{{NROS_ZEPHYR_VERSION}}"
+    if [ -d "$dst/zephyr" ]; then
+        echo "zephyr private-workspace: $dst exists; reusing it."
+    else
+        mkdir -p "$(dirname "$dst")"
+        echo "zephyr private-workspace: copying $src -> $dst (a full copy, not hardlinks)"
+        cp -a "$src" "$dst.partial"
+        mv "$dst.partial" "$dst"
+    fi
+    echo "Run with:"
+    echo "  export NROS_ZEPHYR_WORKSPACE=$dst"
+
 # Issue 0651. Two shallow clones, NOT a west workspace: Kconfig lives in the
 # `zephyr` repo plus the modules west pins, and of those only `zephyr-lang-rust`
 # defines a symbol this repo references (`RUST`). A full 4.4 west workspace is
@@ -307,7 +340,8 @@ doctor:
             fail=1
         fi
     fi
-    if rustup target list --installed 2>/dev/null | grep -q '^armv7a-none-eabi$'; then
+    installed_targets="$(rustup target list --installed 2>/dev/null || true)"
+    if grep -qx 'armv7a-none-eabi' <<<"$installed_targets"; then
         echo "  [OK] armv7a-none-eabi rust target (qemu_cortex_a9 DDS)"
     else
         echo "  [MISSING] armv7a-none-eabi rust target (run: just zephyr setup)"
@@ -607,6 +641,9 @@ build-fvp-board-import:
     if ! nros_host_idlc "$(pwd)" >/dev/null; then
         nros_lane_skip "$(nros_host_idlc_missing_reason native "FVP Cyclone images")"
     fi
+    # GitHub #6837 -- never this branch's patches on the shared workspace.
+    source scripts/lib/zephyr-patchset.sh
+    nros_zephyr_patch_target_ok "$(pwd)" "$workspace" "just/zephyr-setup.just" || exit 1
     bash ./scripts/zephyr/cortex-a9-rust-patch.sh "$workspace"
     bash ./scripts/zephyr/aarch64-rust-patch.sh "$workspace"
     # issue 0432 — the gpio pair, without which the `zephyr` crate does not

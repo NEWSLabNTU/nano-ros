@@ -10,6 +10,24 @@ The recipe runs `bash scripts/zephyr/patches/${NROS_ZEPHYR_VERSION}.sh
 "$WORKSPACE"` — there is **no inline `if version = …` branching** in
 `just/zephyr.just` anymore.
 
+## The shared workspace takes main's patch set only
+
+The store's workspaces (`$NROS_HOME/workspaces/zephyr/<line>`) are shared by
+every session and gate on the host. A patch set is applied there only when it
+is main's: a checkout whose patch files (`scripts/zephyr/*patch*.sh`,
+`scripts/zephyr/patches/`, `zephyr/patches/`, `zephyr/patches.yml`) differ from
+`origin/main` is refused whenever its set has something to WRITE there (its
+check mode finds an edit missing), and builds in a private full copy instead:
+
+```
+just zephyr private-workspace          # prints the NROS_ZEPHYR_WORKSPACE to use
+```
+
+Every apply records the set a workspace carries in `<ws>/.nros-patch-set`, and
+`just check zephyr-pin-drift` reports it. The guard is
+`nros_zephyr_patch_target_ok` (`scripts/lib/zephyr-patchset.sh`); each per-line
+set and each recipe that runs a patch script calls it first (GitHub #6837).
+
 ## Adding a new Zephyr line
 
 1. Confirm a `zephyr-lang-rust` revision builds against the target Zephyr

@@ -93,3 +93,126 @@ nros_zephyr_apply_patchset() {
         return 1
     fi
 }
+
+# ---------------------------------------------------------------------------
+# GitHub #6837 -- the SHARED workspace carries main's patch set, and only it.
+#
+# The store's workspaces (`$NROS_HOME/workspaces/zephyr/<line>`) are used by
+# every session and every gate on the host. A gate that applied its BRANCH's
+# patch set there left the PR's patches in place for every later build on that
+# host, PRs without the patch included, until main caught up, and nothing
+# recorded or reverted it. So a patch set is applied to a shared workspace only
+# when it is main's; a branch whose set differs builds in its own FULL copy
+# (`just zephyr private-workspace`; never `cp -al`, because the patch scripts
+# write files in place and a hardlink would carry the edit into the shared
+# tree). Every apply records which set the workspace carries, in
+# `<ws>/.nros-patch-set`, which `check zephyr-pin-drift` reports.
+
+# The files that ARE a patch set: what one workspace's patched state is made
+# of. Changing anything else under scripts/zephyr/ (setup, sync, preflight)
+# changes no workspace's content.
+NROS_PATCH_SET_PATHS=(
+    ':(glob)scripts/zephyr/*patch*.sh'
+    ':(glob)scripts/zephyr/patches/*.sh'
+    'zephyr/patches'
+    'zephyr/patches.yml'
+)
+
+# nros_patch_set_of <checkout>
+# Prints `main <id>` when <checkout>'s patch set is origin/main's (committed
+# and uncommitted alike), `branch <files>` when it differs, or `unknown
+# <reason>` when origin/main is not there to compare against. <id> is a short
+# hash of origin/main's patch-set trees, so two checkouts on the same main
+# print the same id.
+nros_patch_set_of() {
+    local co="$1" main ids p diff untracked
+    # shellcheck source=scripts/lib/git-history.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/git-history.sh"
+    if ! main="$(git -C "$co" rev-parse --verify --quiet 'origin/main^{commit}')"; then
+        echo "unknown origin/main is not in $co"
+        return 0
+    fi
+    # A diff against origin/main reads its trees; in a partial or truncated
+    # clone that would fetch them one object at a time (issue 2442).
+    if ! nros_git_tree_present "$main" -C "$co"; then
+        echo "unknown origin/main's trees are not in $co"
+        return 0
+    fi
+    ids=""
+    for p in scripts/zephyr zephyr/patches zephyr/patches.yml; do
+        ids="$ids $(git -C "$co" rev-parse --verify --quiet "$main:$p" || echo "-")"
+    done
+    diff="$(nros_git_history_run 30 -C "$co" diff --name-only "$main" -- "${NROS_PATCH_SET_PATHS[@]}" 2>/dev/null)"
+    untracked="$(git -C "$co" ls-files --others --exclude-standard -- "${NROS_PATCH_SET_PATHS[@]}" 2>/dev/null)"
+    if [ -n "$diff$untracked" ]; then
+        echo "branch $(printf '%s\n%s\n' "$diff" "$untracked" | sed '/^$/d' | sort -u | tr '\n' ' ')"
+    else
+        echo "main $(printf '%s' "$ids" | sha256sum | cut -c1-12)"
+    fi
+}
+
+# nros_patch_set_check_clean <checkout> <ws>: true when <checkout>'s per-line
+# patch set, run in check mode, finds nothing missing in <ws>.
+nros_patch_set_check_clean() {
+    local co="$1" ws="$2" line
+    line="$(nros_zephyr_workspace_line "$ws")" || return 1
+    [ -f "$co/scripts/zephyr/patches/$line.sh" ] || return 1
+    NROS_PATCH_CHECK=1 bash "$co/scripts/zephyr/patches/$line.sh" "$ws" >/dev/null 2>&1
+}
+
+# nros_zephyr_ws_is_shared <ws>: true when <ws> is in the host-wide store.
+# A GitHub-hosted runner's store lives and dies with one job, so nothing
+# there is shared; a self-hosted runner's store persists across jobs and is.
+nros_zephyr_ws_is_shared() {
+    local ws store
+    [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ] && return 1
+    ws="$(realpath -m "$1")"
+    store="$(realpath -m "${NROS_HOME:-$HOME/.nros}/workspaces")"
+    case "$ws/" in "$store"/*) return 0 ;; esac
+    return 1
+}
+
+# nros_zephyr_patch_target_ok <checkout> <ws> <who>
+# Called before a patch set (or any one of its scripts) is applied to <ws>.
+# Refuses (non-zero) when <ws> is shared and <checkout>'s set is not main's
+# and has something to write there; otherwise records the set the workspace
+# now carries (unless nothing will change) and returns 0. In check
+# mode (`NROS_PATCH_CHECK=1`) nothing is written and nothing refused: a check
+# reads the workspace and never edits it.
+nros_zephyr_patch_target_ok() {
+    local co="$1" ws="$2" who="$3" set kind rest
+    nros_patch_checking && return 0
+    set="$(nros_patch_set_of "$co")"
+    kind="${set%% *}"
+    rest="${set#* }"
+    if nros_zephyr_ws_is_shared "$ws"; then
+        case "$kind" in
+        branch)
+            # A differing set that has nothing to WRITE here leaves the shared
+            # tree as main's: its check mode finds every edit already present
+            # (a branch that only adds the guard line, say). Allowed, and
+            # nothing is recorded, because nothing changed.
+            if nros_patch_set_check_clean "$co" "$ws"; then
+                return 0
+            fi
+            echo "$who: REFUSED -- $ws is the host's SHARED Zephyr workspace, and this" >&2
+            echo "  checkout's patch set is not main's (it differs in: $rest)." >&2
+            echo "  Applying it here would leave this branch's patches in every later" >&2
+            echo "  build on the host (GitHub #6837). Build in a private FULL copy:" >&2
+            echo "    just zephyr private-workspace" >&2
+            echo "  then run again with the NROS_ZEPHYR_WORKSPACE it prints." >&2
+            return 1
+            ;;
+        unknown)
+            echo "$who: NOTE: cannot tell whether this checkout's patch set is main's" >&2
+            echo "  ($rest); applying to the shared workspace unverified." >&2
+            ;;
+        esac
+    fi
+    {
+        echo "set=$set"
+        echo "checkout=$co"
+        echo "applied=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    } >"$ws/.nros-patch-set" 2>/dev/null || true
+    return 0
+}

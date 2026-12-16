@@ -26,6 +26,8 @@ esac
 REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$REPO_ROOT"
 source "$REPO_ROOT/scripts/lib/zephyr-patchset.sh"
+# GitHub #6837 -- never this branch's set on the host's shared workspace.
+nros_zephyr_patch_target_ok "$REPO_ROOT" "$WORKSPACE" "patches/$(basename "$0" .sh)" || exit 1
 
 # Issue 2177 — the cyclonedds steps patch nano-ros's OWN source tree
 # (`third-party/dds/cyclonedds`), not the Zephyr workspace. An installed SDK

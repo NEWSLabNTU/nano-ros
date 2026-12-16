@@ -433,6 +433,22 @@ def self_test():
     return True
 
 
+def patch_set_carried(ws):
+    """GitHub #6837: which patch set a workspace carries, as the last apply
+    recorded it (`<ws>/.nros-patch-set`, written by
+    `nros_zephyr_patch_target_ok`): `main <id>` is main's set; `branch <files>`
+    a branch's (only ever in a private copy, since the shared one refuses it)."""
+    rec = {}
+    try:
+        for row in (Path(ws) / ".nros-patch-set").read_text().splitlines():
+            k, _, v = row.partition("=")
+            rec[k.strip()] = v.strip()
+    except OSError:
+        return "an UNRECORDED patch set (applied before GitHub #6837, or never)"
+    return (f"patch set `{rec.get('set', '?')}`, applied {rec.get('applied', '?')} "
+            f"from {rec.get('checkout', '?')}")
+
+
 def main(argv):
     lines = []
     it = iter(argv)
@@ -460,6 +476,7 @@ def main(argv):
         fails += f
         notes += n
         projects_checked += c
+        notes.append(f"{line}: {ws} carries {patch_set_carried(ws)}")
     for n in notes:
         print(f"check-zephyr-pin-drift: {n}", file=sys.stderr)
     if fails:
