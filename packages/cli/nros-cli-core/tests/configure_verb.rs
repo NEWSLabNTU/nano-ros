@@ -242,6 +242,29 @@ fn second_configure_is_a_no_op() {
     cleanup(&leaf);
 }
 
+/// What a concurrent build does to a leaf is not an input: a
+/// byte-identical rewrite of its `Cargo.lock` and a file under its build
+/// output dirs leave the second configure current. (The probe closure's half
+/// of this, an ignored file inside a repo crate, is pinned by
+/// `the_closure_digest_ignores_what_a_concurrent_build_writes`.)
+#[test]
+fn build_noise_between_two_configures_keeps_the_stamp_current() {
+    setup();
+    let leaf = scratch_leaf("noise");
+    let leaf_s = leaf.to_str().unwrap();
+    configure_outcome(&[leaf_s]);
+    let lock = leaf.join("Cargo.lock");
+    let bytes = fs::read(&lock).expect("configure seeded the leaf's Cargo.lock");
+    fs::write(&lock, &bytes).unwrap();
+    for dir in ["target/debug", "build/scratch"] {
+        fs::create_dir_all(leaf.join(dir)).unwrap();
+        fs::write(leaf.join(dir).join("noise"), "x").unwrap();
+    }
+    let out = configure_outcome(&[leaf_s]);
+    assert!(out.up_to_date, "build noise reconfigured: {out:?}");
+    cleanup(&leaf);
+}
+
 #[test]
 fn system_toml_edit_reconfigures() {
     setup();
@@ -393,18 +416,30 @@ fn second_concurrent_configure_finds_stamp_current() {
                 .args(["configure_child", "--exact", "--ignored", "--nocapture"])
                 .env(CHILD_LEAF, &leaf)
                 .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
                 .spawn()
                 .expect("spawn a configure child")
         })
         .collect();
-    let outs: Vec<String> = children
+    // Each child's stdout carries its outcome; its stderr says WHY a
+    // configure ran (`configure: <key>: <stale reason>`), which is the one
+    // thing a `[false, false]` needs to be read.
+    let (outs, errs): (Vec<String>, Vec<String>) = children
         .into_iter()
         .map(|c| {
             let out = c.wait_with_output().expect("a configure child ran");
             let text = String::from_utf8_lossy(&out.stdout).into_owned();
-            assert!(out.status.success(), "a configure child failed:\n{text}");
-            text
+            let err = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(
+                out.status.success(),
+                "a configure child failed:\n{text}\n{err}"
+            );
+            (text, err)
         })
+        .unzip();
+    let why: Vec<&str> = errs
+        .iter()
+        .flat_map(|e| e.lines().filter(|l| l.starts_with("configure: ")))
         .collect();
     let up_to_date: Vec<bool> = outs
         .iter()
@@ -419,7 +454,8 @@ fn second_concurrent_configure_finds_stamp_current() {
     assert_eq!(
         up_to_date.iter().filter(|u| **u).count(),
         1,
-        "exactly one finds the other's stamp: {up_to_date:?}"
+        "exactly one finds the other's stamp: {up_to_date:?}; why each configured:\n{}",
+        why.join("\n")
     );
     cleanup(&leaf);
 }

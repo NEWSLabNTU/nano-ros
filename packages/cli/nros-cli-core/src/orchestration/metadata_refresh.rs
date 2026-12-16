@@ -2379,10 +2379,24 @@ pub fn probe_closure_digest(nano_ros: &Path) -> Option<String> {
             *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
     };
+    // In a git checkout the closure is what git would call the
+    // tree's sources: tracked files plus untracked ones it does NOT ignore.
+    // A filesystem walk also read whatever a concurrent build had just
+    // written under these crates, so the key could move between two
+    // configures with no source changed. Ignored files are build output by
+    // the checkout's own definition; an untracked file git does not ignore
+    // (a new `.rs` a `mod` names) is a real input and stays in.
+    let listed = closure_files_from_git(nano_ros, &dirs);
     for d in dirs {
         let root = nano_ros.join(d);
-        let mut files = Vec::new();
-        collect_sources(&root, &root, &mut files).ok()?;
+        let mut files = match &listed {
+            Some(by_dir) => by_dir.get(d).cloned().unwrap_or_default(),
+            None => {
+                let mut files = Vec::new();
+                collect_sources(&root, &root, &mut files).ok()?;
+                files
+            }
+        };
         files.sort();
         // The DIR name is mixed too, so a crate that moves is a different key
         // even if its bytes are identical.
@@ -2398,6 +2412,75 @@ pub fn probe_closure_digest(nano_ros: &Path) -> Option<String> {
         }
     }
     Some(format!("fnv1a64:{hash:016x}"))
+}
+
+/// The closure's files per listed dir (relative to that dir),
+/// from `git ls-files --cached --others --exclude-standard`, or `None` when
+/// `nano_ros` is not a git checkout (an installed SDK root), where the caller
+/// walks instead. Dot-named entries and build-output dirs are dropped, as the
+/// walk drops them, so the two answers name the same kind of files.
+fn closure_files_from_git(
+    nano_ros: &Path,
+    dirs: &[&str],
+) -> Option<std::collections::BTreeMap<String, Vec<PathBuf>>> {
+    // Only for the top of a checkout: a root that merely sits INSIDE some
+    // other repository (an ignored dir of it) would list nothing, which is
+    // not "no sources".
+    let prefix = nros_build_paths::git_env::nros_git_command("git")
+        .arg("-C")
+        .arg(nano_ros)
+        .args(["rev-parse", "--show-prefix"])
+        .output()
+        .ok()?;
+    if !prefix.status.success() || !prefix.stdout.trim_ascii().is_empty() {
+        return None;
+    }
+    let out = nros_build_paths::git_env::nros_git_command("git")
+        .arg("-C")
+        .arg(nano_ros)
+        .args([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+        ])
+        .args(dirs)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let mut by_dir: std::collections::BTreeMap<String, Vec<PathBuf>> = dirs
+        .iter()
+        .map(|d| ((*d).to_string(), Vec::new()))
+        .collect();
+    for path in out.stdout.split(|b| *b == 0).filter(|p| !p.is_empty()) {
+        let path = Path::new(std::str::from_utf8(path).ok()?);
+        let Some((dir, rel)) = dirs
+            .iter()
+            .filter_map(|d| path.strip_prefix(d).ok().map(|r| (*d, r)))
+            .max_by_key(|(d, _)| d.len())
+        else {
+            continue;
+        };
+        let skipped = rel.components().any(|c| {
+            let name = c.as_os_str().to_string_lossy();
+            name.starts_with('.')
+        }) || rel
+            .parent()
+            .into_iter()
+            .flat_map(Path::components)
+            .any(|c| is_build_output_dir(&c.as_os_str().to_string_lossy()));
+        if !skipped {
+            by_dir
+                .entry(dir.to_string())
+                .or_default()
+                .push(rel.to_path_buf());
+        }
+    }
+    Some(by_dir)
 }
 
 pub fn source_digest(package_root: &Path) -> Result<String> {
@@ -2960,6 +3043,77 @@ mod tests {
                    is not able to compile a simple test program.\n";
         let line = first_error_line(why);
         assert!(line.contains("CMake Error at"), "got {line:?}");
+    }
+
+    /// A scratch checkout with one closure crate, committed.
+    fn closure_checkout(name: &str) -> PathBuf {
+        let root = tmp(name);
+        let write = |rel: &str, text: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        write(PROBE_SOURCE_DIRS, "crates/core\n");
+        write("crates/core/Cargo.toml", "[package]\nname = \"core\"\n");
+        write("crates/core/src/lib.rs", "pub fn f() {}\n");
+        write(".gitignore", "*.ignored\n");
+        for args in [&["init", "-q"][..], &["add", "-A"][..]] {
+            let ok = nros_build_paths::git_env::nros_git_command("git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        }
+        root
+    }
+
+    #[test]
+    fn the_closure_digest_ignores_what_a_concurrent_build_writes() {
+        let root = closure_checkout("closure-ignored");
+        let before = probe_closure_digest(&root).expect("a digest");
+        // What a build writes beside the sources: an ignored file, and a
+        // file under a build-output dir. Neither is a source.
+        std::fs::write(root.join("crates/core/scratch.ignored"), "x").unwrap();
+        std::fs::create_dir_all(root.join("crates/core/target/debug")).unwrap();
+        std::fs::write(root.join("crates/core/target/debug/out"), "x").unwrap();
+        // A byte-identical rewrite of a source.
+        std::fs::write(root.join("crates/core/src/lib.rs"), "pub fn f() {}\n").unwrap();
+        assert_eq!(
+            probe_closure_digest(&root).as_deref(),
+            Some(before.as_str())
+        );
+    }
+
+    #[test]
+    fn the_closure_digest_moves_with_a_real_source() {
+        let root = closure_checkout("closure-moves");
+        let before = probe_closure_digest(&root).expect("a digest");
+        // An untracked file git does not ignore is a source someone is about
+        // to add: a `mod` can name it, so the probe compiles it.
+        std::fs::write(root.join("crates/core/src/new.rs"), "pub fn g() {}\n").unwrap();
+        let added = probe_closure_digest(&root).expect("a digest");
+        assert_ne!(added, before, "a new source did not move the key");
+        std::fs::write(root.join("crates/core/src/lib.rs"), "pub fn f2() {}\n").unwrap();
+        let edited = probe_closure_digest(&root).expect("a digest");
+        assert_ne!(edited, added, "an edited source did not move the key");
+    }
+
+    #[test]
+    fn outside_a_checkout_the_closure_digest_walks() {
+        let root = tmp("closure-no-git");
+        std::fs::create_dir_all(root.join("crates/core/src")).unwrap();
+        std::fs::create_dir_all(root.join(PROBE_SOURCE_DIRS).parent().unwrap()).unwrap();
+        std::fs::write(root.join(PROBE_SOURCE_DIRS), "crates/core\n").unwrap();
+        std::fs::write(root.join("crates/core/src/lib.rs"), "pub fn f() {}\n").unwrap();
+        let before = probe_closure_digest(&root).expect("a walked digest");
+        std::fs::write(root.join("crates/core/src/lib.rs"), "pub fn f2() {}\n").unwrap();
+        assert_ne!(
+            probe_closure_digest(&root).expect("a walked digest"),
+            before
+        );
     }
 
     fn tmp(name: &str) -> PathBuf {
