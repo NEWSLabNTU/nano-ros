@@ -1124,10 +1124,17 @@ pub(crate) struct ViolationChannel<'s> {
     pub(crate) ring: super::storage::CarvedVec<'s, Violation>,
     /// phase-474 I1/I2 -- the counters and the arming state.
     pub(crate) counts: ViolationCounts,
-    /// GitHub #6731 -- how many verdicts of each rule ([`rule_code`]) reached
-    /// the log floor, for [`log_due`].
-    pub(crate) logged: [u32; RULE_IDS.len() + 1],
 }
+
+// GitHub #6731, #5774.
+/// How many verdicts of each rule ([`rule_code`]) reached the log floor, for
+/// [`log_due`]: one count per rule for the image, not per executor. It used
+/// to be a field of every [`ViolationChannel`], so 72 bytes of every
+/// `Executor` value, which a board's boot holds on its stack; that took the
+/// MPS2-AN385 bare-metal `entry::boot` frame past the 4 KiB cap. Counting per
+/// image also thins the console the way the flood is seen: one noisy rule
+/// floods one console, whichever executor judged it.
+static LOGGED: [AtomicU32; RULE_IDS.len() + 1] = [const { AtomicU32::new(0) }; RULE_IDS.len() + 1];
 
 // GitHub #6731.
 /// Whether the `n`th verdict of a rule (counting from 1) is logged at
@@ -1137,11 +1144,13 @@ pub(crate) struct ViolationChannel<'s> {
 /// image with one line each. The ring, the sink, the trace marker and the SWD
 /// record still get every verdict; only the log floor thins, and each line
 /// after the first says which occurrence it is. A counter, no clock and no
-/// lock: the check path stays non-waiting (`check_never_waits`).
-pub(crate) fn log_due(logged: &mut [u32], rule: &str) -> Option<u32> {
-    let slot = logged.get_mut(rule_code(rule) as usize)?;
-    *slot = slot.saturating_add(1);
-    slot.is_power_of_two().then_some(*slot)
+/// lock: one atomic add, so the check path stays non-waiting
+/// (`check_never_waits`). The count wraps after `u32::MAX` verdicts of one
+/// rule, which restarts the 1st, 2nd, 4th, ... floor.
+pub(crate) fn log_due(logged: &[AtomicU32], rule: &str) -> Option<u32> {
+    let slot = logged.get(rule_code(rule) as usize)?;
+    let n = slot.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+    n.is_power_of_two().then_some(n)
 }
 
 /// The names a rule's two numbers go by in a log line. `measured` and
@@ -1205,7 +1214,6 @@ impl<'s> ViolationChannel<'s> {
                 first_spin_ms: 0,
                 arm_requests_seen: arm_requests(),
             },
-            logged: [0; RULE_IDS.len() + 1],
         }
     }
 
@@ -1229,7 +1237,7 @@ impl<'s> ViolationChannel<'s> {
         }
         if self.report
             && !self.drain_report
-            && let Some(n) = log_due(&mut self.logged, v.rule)
+            && let Some(n) = log_due(&LOGGED, v.rule)
         {
             log_violation(&v, n);
         }
@@ -4940,24 +4948,25 @@ mod unserved_deadline_tests {
 // GitHub #6731.
 #[cfg(test)]
 mod log_floor {
-    use super::{RULE_IDS, log_due, quantity_names};
+    use super::{AtomicU32, RULE_IDS, log_due, quantity_names};
 
     #[test]
     fn a_rule_is_logged_at_its_1st_2nd_4th_8th_verdict_and_each_rule_counts_alone() {
-        let mut logged = [0u32; RULE_IDS.len() + 1];
+        let logged: [AtomicU32; RULE_IDS.len() + 1] =
+            [const { AtomicU32::new(0) }; RULE_IDS.len() + 1];
         let mut lines = [0u32; 8];
         let mut k = 0;
         for _ in 0..20 {
-            if let Some(n) = log_due(&mut logged, "timer-overrun-runtime") {
+            if let Some(n) = log_due(&logged, "timer-overrun-runtime") {
                 lines[k] = n;
                 k += 1;
             }
         }
         assert_eq!(&lines[..k], &[1, 2, 4, 8, 16]);
         // Another rule is not thinned by the first one's count.
-        assert_eq!(log_due(&mut logged, "max-latency-runtime"), Some(1));
+        assert_eq!(log_due(&logged, "max-latency-runtime"), Some(1));
         // An unknown rule has slot 0 of its own, and is logged the first time.
-        assert_eq!(log_due(&mut logged, "not-a-rule"), Some(1));
+        assert_eq!(log_due(&logged, "not-a-rule"), Some(1));
     }
 
     #[test]
