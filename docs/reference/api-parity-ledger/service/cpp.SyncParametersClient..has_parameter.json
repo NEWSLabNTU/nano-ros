@@ -1,0 +1,6 @@
+{
+  "key": "cpp:SyncParametersClient::has_parameter",
+  "disposition": "refuse-loud",
+  "verdict": "declined",
+  "why": "2026-12-17 (GitHub #6969). A member template whose body is `static_assert(detail::refuse<NameT>::value, NROS_RCLCPP_REFUSE_PARAMETERS_CLIENT)`, so a call is a build error carrying the reason. The arity differs because the name is a template over the argument type, not a real signature. Probe: `sync_parameters_client_refusal_probe.cpp` in `just check cpp-headers`. See `cpp:SyncParametersClient`."
+}

@@ -500,6 +500,10 @@ Result Node::create_subscription(Subscription<M>& out, const char* topic, const 
     // message the linked backend cannot encode never reaches the wire.
     NROS_CPP_ASSERT_MESSAGE_FORMAT(M);
     if (!initialized_) return Result(::rclcpp::ErrorCode::NotInitialized);
+    // A group not added to the executor asks for no dispatch, and this create
+    // registers a callback; only the `SharedPtr` create can hold the other kind.
+    if (!::rclcpp::detail::options_dispatch(options))
+        return Result(::rclcpp::ErrorCode::Unsupported);
     nros_cpp_qos_t ffi_qos = ::rclcpp::detail::qos_to_ffi(qos);
 
     // Store the user handler (compile error if F isn't convertible to the
@@ -554,6 +558,10 @@ Result Node::create_subscription_in_group(const ::rclcpp::CallbackGroup& group,
     // message the linked backend cannot encode never reaches the wire.
     NROS_CPP_ASSERT_MESSAGE_FORMAT(M);
     if (!initialized_) return Result(::rclcpp::ErrorCode::NotInitialized);
+    // A group not added to the executor asks for no dispatch, and this create
+    // registers a callback; only the `SharedPtr` create can hold the other kind.
+    if (!::rclcpp::detail::options_dispatch(options))
+        return Result(::rclcpp::ErrorCode::Unsupported);
     nros_cpp_qos_t ffi_qos = ::rclcpp::detail::qos_to_ffi(qos);
 
     out.user_fn_ = typename Subscription<M>::TypedSubscriptionFn(callback);
@@ -604,6 +612,10 @@ Result Node::create_subscription_with_info(Subscription<M>& out, const char* top
     // message the linked backend cannot encode never reaches the wire.
     NROS_CPP_ASSERT_MESSAGE_FORMAT(M);
     if (!initialized_) return Result(::rclcpp::ErrorCode::NotInitialized);
+    // A group not added to the executor asks for no dispatch, and this create
+    // registers a callback; only the `SharedPtr` create can hold the other kind.
+    if (!::rclcpp::detail::options_dispatch(options))
+        return Result(::rclcpp::ErrorCode::Unsupported);
     nros_cpp_qos_t ffi_qos = ::rclcpp::detail::qos_to_ffi(qos);
 
     out.user_fn_info_ = typename Subscription<M>::TypedSubscriptionInfoFn(callback);
@@ -656,6 +668,10 @@ Result Node::create_subscription_with_safety(Subscription<M>& out, const char* t
     // message the linked backend cannot encode never reaches the wire.
     NROS_CPP_ASSERT_MESSAGE_FORMAT(M);
     if (!initialized_) return Result(::rclcpp::ErrorCode::NotInitialized);
+    // A group not added to the executor asks for no dispatch, and this create
+    // registers a callback; only the `SharedPtr` create can hold the other kind.
+    if (!::rclcpp::detail::options_dispatch(options))
+        return Result(::rclcpp::ErrorCode::Unsupported);
     nros_cpp_qos_t ffi_qos = ::rclcpp::detail::qos_to_ffi(qos);
 
     out.user_fn_safety_ = typename Subscription<M>::TypedSubscriptionSafetyFn(callback);

@@ -635,13 +635,64 @@ _CPP_TABLE_ROW = re.compile(
 _CPP_CALL = re.compile(r"\.([a-z_]+)\(([^()]*(?:\([^()]*(?:\([^()]*\))?[^()]*\))?[^()]*)\)")
 
 
+# `QoS` stores upstream's `rmw_qos_profile_s` (GitHub #6969), so `QoS()`
+# initialises it POSITIONALLY, in that struct's member order, plus its own
+# `tx_express_`. The order is upstream's ABI, not ours to choose.
+_RMW_PROFILE_ORDER = (
+    "history", "depth", "reliability", "durability", "deadline_ms", "lifespan_ms",
+    "liveliness", "liveliness_lease_ms", "avoid_ros_namespace_conventions",
+)
+_RMW_TIME_ZERO = re.compile(r"rmw_time_t\{\s*0u?\s*,\s*0u?\s*\}")
+_TO_RMW = re.compile(r"detail::qos_[a-z]+_to_rmw\((.*)\)$")
+
+
+def _split_top(text):
+    """Split at the commas not inside any bracket."""
+    out, depth, cur = [], 0, []
+    for ch in text:
+        if ch in "({[":
+            depth += 1
+        elif ch in ")}]":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    if "".join(cur).strip():
+        out.append("".join(cur).strip())
+    return out
+
+
+def _cpp_ctor_init(init_list, where):
+    """`QoS()`'s member-init list as `field -> spelling`."""
+    m = re.search(r"profile_\{(.*)\}\s*,\s*tx_express_\(([^)]*)\)", init_list, re.S)
+    if not m:
+        raise Fail(f"{where}: `QoS()` does not initialise `profile_{{...}}, tx_express_(...)`")
+    vals = _split_top(m.group(1))
+    if len(vals) != len(_RMW_PROFILE_ORDER):
+        raise Fail(
+            f"{where}: `QoS()`'s `profile_` initialiser has {len(vals)} values, "
+            f"rmw_qos_profile_s has {len(_RMW_PROFILE_ORDER)}"
+        )
+    init = {"tx_express": m.group(2).strip()}
+    for field, raw in zip(_RMW_PROFILE_ORDER, vals):
+        conv = _TO_RMW.match(raw)
+        if conv:
+            raw = conv.group(1)
+        elif _RMW_TIME_ZERO.fullmatch(raw):
+            raw = "0"
+        elif raw in ("false", "true"):
+            raw = "1" if raw == "true" else "0"
+        init[field] = raw
+    return init
+
+
 def _cpp_base_profile(text, where):
     m = _CPP_CTOR.search(text)
     if not m:
         raise Fail(f"{where}: `constexpr QoS()`'s member-init list is not where the gate reads it")
-    init = {}
-    for field, raw in re.findall(r"([a-z_]+)_\(([^)]*)\)", m.group(1)):
-        init[field] = raw.strip()
+    init = _cpp_ctor_init(m.group(1), where)
     base = {}
     spellings = {
         "reliability": {"Reliable": "RELIABLE", "BestEffort": "BEST_EFFORT"},

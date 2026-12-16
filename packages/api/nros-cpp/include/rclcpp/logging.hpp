@@ -258,6 +258,13 @@ template <typename T> struct refuse {
     "Upstream throws here; nano-ros has no exceptions, so it aborts. To handle it, "               \
     "use the Result form: node.create_publisher(pub, topic, qos)."
 
+// `rclcpp::SyncParametersClient`: another node's parameters, over services.
+#define NROS_RCLCPP_REFUSE_PARAMETERS_CLIENT                                                       \
+    "rclcpp::SyncParametersClient is REFUSED by nano-ros: there is no parameter-services CLIENT. " \
+    "A nano-ros node serves its own parameters and is set from baked config or a launch "          \
+    "file, and a client that blocks on its own spin cannot run on a single-threaded executor. "    \
+    "Read the value where it is declared (Node::get_parameter), or pass it in the launch file."
+
 #define NROS_RCLCPP_REFUSE_SYSTEM_DEFAULTS_QOS                                                     \
     "rclcpp::SystemDefaultsQoS is REFUSED by nano-ros. Upstream's "                                \
     "rmw_qos_profile_system_default names NO concrete policy: every field is a sentinel meaning "  \

@@ -24,4 +24,6 @@ integrations/px4/**
 # (ament_uncrustify, 2-space): `edit_count.py` diffs ported/ against upstream/
 # line by line, so a reflow would count every line as an edit.
 packages/api/nros-cpp/tests/compile/rclcpp-examples/upstream/**
+# GitHub #6969 -- autoware_utils_rclcpp's headers, unmodified fixtures.
+packages/api/nros-cpp/tests/compile/autoware-utils-upstream/**
 packages/api/nros-cpp/tests/compile/rclcpp-examples/ported/**

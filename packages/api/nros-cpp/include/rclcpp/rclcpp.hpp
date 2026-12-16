@@ -24,10 +24,12 @@
 // The standard headers upstream's `rclcpp.hpp` brings in
 // transitively, which ported code uses without including: Autoware's
 // `control_command_gate` names `std::optional` and `std::isfinite` and
-// includes neither. Only on the porting surface, whose C++ is hosted
-// (`NanoRosPortedCxx.cmake`), so a freestanding nano-ros build includes
-// nothing new.
+// includes neither, and `autoware_utils_rclcpp`'s `polling_subscriber.hpp`
+// calls `assert` without `<cassert>`. Only on the porting surface, whose C++
+// is hosted (`NanoRosPortedCxx.cmake`), so a freestanding nano-ros build
+// includes nothing new.
 #if defined(NROS_CPP_STD) // hosted-family: upstream-transitive
+#include <cassert>
 #include <cmath>
 #include <optional>
 #endif
@@ -64,6 +66,7 @@
 #include "rclcpp/polling_service.hpp"
 #include "rclcpp/polling_subscription.hpp"
 #include "rclcpp/parameter.hpp"
+#include "rclcpp/parameter_client.hpp" // SyncParametersClient: a name that refuses when used
 // The ONE parameter facade. Forwards a node's
 // declare/get/set/has onto the executor's store across the FFI, so a parameter
 // means the same thing wherever it is declared. There is now one node type to
@@ -1471,13 +1474,38 @@ inline typename Subscription<M>::SharedPtr
 Node::create_subscription(const char* topic, const ::rclcpp::QoS& qos, Cb cb,
                           const ::rclcpp::SubscriptionOptions& options) {
     // `options.callback_group` is upstream's anonymous group, which
-    // selects the node default (`rclcpp::CallbackGroupToken`), so it needs no
-    // handling here. A scheduling context is a different matter: this overload
-    // cannot bind one, and dropping it would schedule the callback somewhere
-    // the caller did not ask for.
+    // selects the node default (`rclcpp::CallbackGroupToken`). A scheduling
+    // context is a different matter: this overload cannot bind one, and
+    // dropping it would schedule the callback somewhere the caller did not ask
+    // for.
     if (options.sched_context != ::rclcpp::SCHED_CONTEXT_UNSET) {
         ::rclcpp::detail::require_created(::rclcpp::Result(::rclcpp::ErrorCode::Unsupported),
                                           "create_subscription(..., options.sched_context)", topic);
+    }
+    // A group created with `automatically_add_to_executor_with_node = false`
+    // is upstream's subscription NOTHING dispatches: its owner reads it with
+    // `sub_->take(msg, info)`, and the callback never runs. So no callback is
+    // registered: the handle holds a polling subscription on the heap, which
+    // still reaches the image's census and sizing as a subscription (one
+    // with no callback). A freestanding build has no shared handle to hold
+    // one in, and dispatching the callback anyway would run what the caller
+    // asked not to run, so the create aborts naming why.
+    if (!::rclcpp::detail::options_dispatch(options)) {
+#if defined(NROS_CPP_HAS_SHARED_PTR) // hosted-family: shared-ptr-interop
+        (void)cb;
+        ::std::shared_ptr<::rclcpp::PollSubscription<M>> poll =
+            ::std::make_shared<::rclcpp::PollSubscription<M>>();
+        ::rclcpp::detail::require_created(this->create_subscription<M>(*poll, topic, qos),
+                                          "create_subscription", topic);
+        return typename Subscription<M>::SharedPtr(
+            static_cast<::std::shared_ptr<::rclcpp::PollSubscription<M>>&&>(poll));
+#else
+        ::rclcpp::detail::require_created(
+            ::rclcpp::Result(::rclcpp::ErrorCode::Unsupported),
+            "create_subscription(..., a callback group not added to the executor) on a "
+            "freestanding build",
+            topic);
+#endif
     }
     // Metadata delivery is chosen by the CALLBACK, as upstream
     // chooses it: a callback taking `const rclcpp::MessageInfo&` gets it.

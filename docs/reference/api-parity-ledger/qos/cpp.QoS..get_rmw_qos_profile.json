@@ -3,8 +3,8 @@
   "disposition": "adopt-bounded",
   "envelope": {
     "file": "packages/api/nros-cpp/include/rclcpp/qos.hpp",
-    "text": "Returns by VALUE where upstream hands"
+    "text": "that way reaches the backend as the C ABI carries it"
   },
   "verdict": "divergence",
-  "why": "RE-VERDICTED 2026-10-27 (phase-515 P3), was `declined`/`absent` (\"hands out the underlying DDS-shaped profile so a caller can bypass the API\"): issue 2054 shipped it, so the row described an API that no longer existed -- found by the new `misdeclared_absences` check. It correlates `same:ret`. ENVELOPE: it returns the profile BY VALUE where upstream returns a reference to its stored struct, because `QoS` stores the C ABI's fields, not upstream's; a ported read (`auto p = qos.get_rmw_qos_profile();`) is unchanged, and a write through the result does not compile."
+  "why": "AMENDED 2026-12-17 (GitHub #6969): `QoS` now STORES upstream's `rmw_qos_profile_t`, so this returns a REFERENCE, as upstream's does, and a write through it changes the QoS (`qos.get_rmw_qos_profile().depth = 1;`, Autoware's `single_depth_sensor_qos`). The const overload returns a const reference. ENVELOPE: a window written that way reaches the backend as the C ABI carries it, whole milliseconds rounded up (a 500 us deadline is 1 ms, never 0, which the ABI reads as infinite); that is the platform constraint, the C ABI's `uint32_t` milliseconds. `sizeof(QoS)` grew from 36 to 96 bytes (host) / 88 (arm); no entity stores a `QoS`, it crosses the FFI as `nros_cpp_qos_t`.\n\nRE-VERDICTED 2026-10-27 (phase-515 P3), was `declined`/`absent` (\"hands out the underlying DDS-shaped profile so a caller can bypass the API\"): issue 2054 shipped it, so the row described an API that no longer existed -- found by the new `misdeclared_absences` check. It correlates `same:ret`. ENVELOPE: it returns the profile BY VALUE where upstream returns a reference to its stored struct, because `QoS` stores the C ABI's fields, not upstream's; a ported read (`auto p = qos.get_rmw_qos_profile();`) is unchanged, and a write through the result does not compile."
 }

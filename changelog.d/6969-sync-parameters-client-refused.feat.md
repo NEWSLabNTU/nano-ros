@@ -1,0 +1,1 @@
+`rclcpp::SyncParametersClient` now exists as a name, so a header that mentions it inside a function template nobody calls compiles. Autoware's `autoware_utils_rclcpp/parameter.hpp` does this in `wait_for_param`. Code that constructs one, or calls any of its members, fails to build with an error that says nano-ros has no parameter-services client and what to use instead.

@@ -55,7 +55,8 @@ class CallbackGroupToken {
   public:
     CallbackGroupToken() = default;
     CallbackGroupToken(decltype(nullptr)) {}
-    explicit CallbackGroupToken(CallbackGroupType type) : valid_(true), type_(type) {}
+    explicit CallbackGroupToken(CallbackGroupType type, bool automatically_add = true)
+        : valid_(true), type_(type), automatically_add_(automatically_add) {}
 
     /// Every group-taking verb reads null as the node default.
     operator const CallbackGroup*() const { return nullptr; }
@@ -64,12 +65,18 @@ class CallbackGroupToken {
     /// `group_->type()`.
     const CallbackGroupToken* operator->() const { return this; }
     CallbackGroupType type() const { return type_; }
+    /// `group_->automatically_add_to_executor_with_node()`: what the group was
+    /// created with. A subscription in a group that is NOT added has no
+    /// callback dispatched; its owner reads it with `sub_->take(msg, info)`
+    /// (hosted builds; see `Node::create_subscription`).
+    bool automatically_add_to_executor_with_node() const { return automatically_add_; }
     /// `group_.reset()`.
     void reset() { valid_ = false; }
 
   private:
     bool valid_ = false;
     CallbackGroupType type_ = CallbackGroupType::MutuallyExclusive;
+    bool automatically_add_ = true;
 };
 
 /// Named callback-group token.

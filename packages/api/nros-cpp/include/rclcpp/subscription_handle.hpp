@@ -13,6 +13,8 @@
 #include <cstddef>
 
 #include "rclcpp/detail/nros_cpp_ffi.h"
+#include "rclcpp/detail/std_detect.hpp" // NROS_CPP_HAS_SHARED_PTR
+#include "rclcpp/logging.hpp"           // rclcpp::detail::say_refused
 
 /// `rclcpp::Subscription<M>` is what this handle REFERS to, and `element_type`
 /// below names it. Declared rather than included: `rclcpp/subscription.hpp`
@@ -20,7 +22,29 @@
 /// alias member is satisfied by an incomplete type.
 namespace rclcpp {
 template <typename M> class Subscription;
+template <typename M> class PollSubscription;
+class MessageInfo;
+} // namespace rclcpp
+
+// A take() on a handle whose samples go to a callback. Short: it is said at
+// run time through nros_log, whose buffer bounds it.
+#define NROS_RCLCPP_REFUSE_TAKE_ON_DISPATCHED_RUNTIME                                              \
+    "take() on a subscription with a callback REFUSED by nano-ros: its samples go to the "         \
+    "callback. Create it in a group not added to the executor to take() it."
+
+namespace rclcpp {
+namespace detail {
+/// Said once per process, however many handles are misused: a take() in a
+/// loop must not flood the log.
+inline void say_take_on_dispatched_once() {
+    static bool said = false;
+    if (!said) {
+        said = true;
+        NROS_RCLCPP_SAY_REFUSED(NROS_RCLCPP_REFUSE_TAKE_ON_DISPATCHED_RUNTIME);
+    }
 }
+} // namespace detail
+} // namespace rclcpp
 
 namespace rclcpp {
 
@@ -101,6 +125,70 @@ template <typename M> class SubscriptionHandle {
     constexpr SubscriptionHandle(void* executor, size_t handle_id)
         : executor_(executor), handle_id_(handle_id) {}
 
+#if defined(NROS_CPP_HAS_SHARED_PTR) // hosted-family: shared-ptr-interop
+    /// HOLD a subscription nothing dispatches: what `create_subscription`
+    /// returns for a callback group created with
+    /// `automatically_add_to_executor_with_node = false`, upstream's way to own
+    /// a subscription and read it with `take()`. The subscription lives on the
+    /// heap and copies of the handle share it, as upstream's `shared_ptr` does.
+    explicit SubscriptionHandle(::std::shared_ptr<::rclcpp::PollSubscription<M>> poll)
+        : executor_(
+              new PollRef(static_cast<::std::shared_ptr<::rclcpp::PollSubscription<M>>&&>(poll))),
+          handle_id_(kPollArm) {}
+
+    // The poll arm owns a heap `shared_ptr`, so copies share the subscription
+    // and the last one destroys it; a dispatch handle copies its two words.
+    SubscriptionHandle(const SubscriptionHandle& o)
+        : executor_(o.poll_ref() ? new PollRef(*o.poll_ref()) : o.executor_),
+          handle_id_(o.handle_id_) {}
+    SubscriptionHandle(SubscriptionHandle&& o) : executor_(o.executor_), handle_id_(o.handle_id_) {
+        o.executor_ = nullptr;
+        o.handle_id_ = 0;
+    }
+    SubscriptionHandle& operator=(const SubscriptionHandle& o) {
+        if (this != &o) {
+            SubscriptionHandle copy(o);
+            swap(copy);
+        }
+        return *this;
+    }
+    SubscriptionHandle& operator=(SubscriptionHandle&& o) {
+        if (this != &o) {
+            drop_poll_ref();
+            executor_ = o.executor_;
+            handle_id_ = o.handle_id_;
+            o.executor_ = nullptr;
+            o.handle_id_ = 0;
+        }
+        return *this;
+    }
+    ~SubscriptionHandle() { drop_poll_ref(); }
+
+    /// `sub_->take(msg, info)`, the spelling of a handle held as a
+    /// `shared_ptr`. The verb is this handle's own.
+    const SubscriptionHandle* operator->() const { return this; }
+
+    /// upstream's `Subscription::take(msg, message_info)`: the next sample,
+    /// without blocking. `true` with `msg` and `info` filled, `false` when
+    /// nothing is waiting.
+    ///
+    /// Only a subscription nothing dispatches can be taken. On one with a
+    /// callback the samples go to the callback, so this answers `false` and
+    /// says so once through nros_log at error level, rather than competing
+    /// with the callback for samples.
+    bool take(M& msg, ::rclcpp::MessageInfo& info) const {
+        ::rclcpp::PollSubscription<M>* p = poll();
+        if (p == nullptr) {
+            if (executor_ != nullptr) ::rclcpp::detail::say_take_on_dispatched_once();
+            return false;
+        }
+        return p->take(msg, info).ok();
+    }
+
+    /// The held subscription nothing dispatches, or null.
+    const ::rclcpp::PollSubscription<M>* poll_subscription() const { return poll(); }
+#endif
+
     /// `if (sub_)` / `if (!sub_)`. A default-constructed handle is empty; one
     /// from a successful `create_subscription` never is.
     explicit constexpr operator bool() const { return executor_ != nullptr; }
@@ -114,6 +202,13 @@ template <typename M> class SubscriptionHandle {
     /// stops, the subscriber leaves the graph, and this handle becomes empty.
     /// Other copies become stale and fail safely. A no-op on an empty handle.
     void reset() {
+#if defined(NROS_CPP_HAS_SHARED_PTR) // hosted-family: shared-ptr-interop
+        if (poll_ref()) {            // the last holder destroys the subscription
+            drop_poll_ref();
+            handle_id_ = 0;
+            return;
+        }
+#endif
         if (executor_ != nullptr) {
             (void)nros_cpp_subscription_unregister(executor_, handle_id_);
         }
@@ -122,16 +217,49 @@ template <typename M> class SubscriptionHandle {
     }
 
   private:
+#if defined(NROS_CPP_HAS_SHARED_PTR) // hosted-family: shared-ptr-interop
+    /// The poll arm keeps the handle TWO WORDS: `executor_` points at a heap
+    /// `shared_ptr` to the subscription and `handle_id_` is `kPollArm`, an id
+    /// no arena registration has.
+    using PollRef = ::std::shared_ptr<::rclcpp::PollSubscription<M>>;
+    static constexpr size_t kPollArm = static_cast<size_t>(-1);
+    PollRef* poll_ref() const {
+        return (executor_ != nullptr && handle_id_ == kPollArm) ? static_cast<PollRef*>(executor_)
+                                                                : nullptr;
+    }
+    ::rclcpp::PollSubscription<M>* poll() const {
+        PollRef* r = poll_ref();
+        return r ? r->get() : nullptr;
+    }
+    void drop_poll_ref() {
+        if (PollRef* r = poll_ref()) {
+            delete r;
+            executor_ = nullptr;
+        }
+    }
+    void swap(SubscriptionHandle& o) {
+        void* e = executor_;
+        size_t h = handle_id_;
+        executor_ = o.executor_;
+        handle_id_ = o.handle_id_;
+        o.executor_ = e;
+        o.handle_id_ = h;
+    }
+#endif
     void* executor_;
     size_t handle_id_;
 };
 
 template <typename M>
-constexpr bool operator==(const SubscriptionHandle<M>& a, const SubscriptionHandle<M>& b) {
+inline bool operator==(const SubscriptionHandle<M>& a, const SubscriptionHandle<M>& b) {
+#if defined(NROS_CPP_HAS_SHARED_PTR) // hosted-family: shared-ptr-interop
+    // Every poll arm carries the same id; the subscription tells them apart.
+    if (a.poll_subscription() != b.poll_subscription()) return false;
+#endif
     return a.handle_id() == b.handle_id() && static_cast<bool>(a) == static_cast<bool>(b);
 }
 template <typename M>
-constexpr bool operator!=(const SubscriptionHandle<M>& a, const SubscriptionHandle<M>& b) {
+inline bool operator!=(const SubscriptionHandle<M>& a, const SubscriptionHandle<M>& b) {
     return !(a == b);
 }
 template <typename M> constexpr bool operator==(const SubscriptionHandle<M>& a, decltype(nullptr)) {

@@ -2719,13 +2719,14 @@ class Node {
     /// group-taking verb reads as the node default: one executor task already
     /// keeps every callback mutually exclusive, so the kind asks for nothing
     /// that is not already true. `automatically_add_to_executor_with_node` is
-    /// accepted for the same reason: the node's callbacks are on its executor.
+    /// RECORDED on the token: `false` is upstream's way to own a subscription
+    /// nothing dispatches and read it with `take()`, and a subscription created
+    /// in such a group is exactly that (see `create_subscription`).
     /// Named groups (the sched task derivation's) are `create_callback_group("name")`.
     ::rclcpp::CallbackGroup::SharedPtr
     create_callback_group(::rclcpp::CallbackGroupType type,
                           bool automatically_add_to_executor_with_node = true) {
-        (void)automatically_add_to_executor_with_node;
-        return ::rclcpp::CallbackGroup::SharedPtr(type);
+        return ::rclcpp::CallbackGroup::SharedPtr(type, automatically_add_to_executor_with_node);
     }
 
     /// Create a repeating timer **in** a callback group.

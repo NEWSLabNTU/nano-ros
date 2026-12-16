@@ -1,0 +1,1 @@
+`Node::create_callback_group(type, automatically_add_to_executor_with_node)` used to discard its second argument. The group now records it, and `group->automatically_add_to_executor_with_node()` returns it.

@@ -104,7 +104,7 @@ private:
     RCLCPP_INFO(
       this->get_logger(),
       "Next number in sequence received: %" PRId32,
-      feedback->sequence[feedback->sequence.length() - 1]);
+      feedback->sequence.back());
   }
 
   void result_callback(const GoalHandleFibonacci::WrappedResult & result)

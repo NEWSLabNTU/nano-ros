@@ -1,0 +1,7 @@
+{
+  "key": "cpp:SyncParametersClient::*",
+  "bucket": "theirs-only",
+  "disposition": "absent",
+  "verdict": "declined",
+  "why": "2026-12-17 (GitHub #6969). `SyncParametersClient` exists only as a refusal (`cpp:SyncParametersClient`): constructing one fails to build, so its other members would be unreachable even if they existed. Declined for the type's reason, which that row states: there is no parameter-services client, and a client that blocks on its own spin cannot run on a single-threaded executor."
+}
