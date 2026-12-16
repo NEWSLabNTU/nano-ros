@@ -23,6 +23,10 @@ check mode finds an edit missing), and builds in a private full copy instead:
 just zephyr private-workspace          # prints the NROS_ZEPHYR_WORKSPACE to use
 ```
 
+`just ci gate` does this by itself: when its checkout's set has something to
+write, it makes (or reuses) the copy and runs with that workspace, and `nros
+build` keeps the copy on the branch's set (`.nros-private-workspace` marks it).
+
 Every apply records the set a workspace carries in `<ws>/.nros-patch-set`, and
 `just check zephyr-pin-drift` reports it. The guard is
 `nros_zephyr_patch_target_ok` (`scripts/lib/zephyr-patchset.sh`); each per-line

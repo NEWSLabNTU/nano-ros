@@ -200,7 +200,8 @@ nros_zephyr_patch_target_ok() {
             echo "  Applying it here would leave this branch's patches in every later" >&2
             echo "  build on the host (GitHub #6837). Build in a private FULL copy:" >&2
             echo "    just zephyr private-workspace" >&2
-            echo "  then run again with the NROS_ZEPHYR_WORKSPACE it prints." >&2
+            echo "  then run again with the NROS_ZEPHYR_WORKSPACE it prints (\`just ci gate\`" >&2
+            echo "  does this by itself)." >&2
             return 1
             ;;
         unknown)

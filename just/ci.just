@@ -125,6 +125,19 @@ _gate-inner:
     # it reports.
     python3 scripts/build/trim-caches.py --arm \
         || echo "ci gate: could not arm the cache trim (it will say so)" >&2
+    # GitHub #6837 — a branch whose Zephyr patch set is not main's builds in a
+    # private full copy of the shared workspace, never in the shared one, so
+    # its patches reach the tree this run uses and no other run's. Nothing is
+    # exported for main's set, or when NROS_ZEPHYR_WORKSPACE is already set.
+    if ! zws="$(bash scripts/zephyr/private-workspace.sh "$(pwd)" "${NROS_ZEPHYR_VERSION:-3.7}" --if-needed)"; then
+        echo "ci gate: NOT RUN — could not make the private Zephyr workspace this branch needs." >&2
+        exit 1
+    fi
+    if [ -n "$zws" ]; then
+        eval "$zws"
+        export NROS_ZEPHYR_WORKSPACE
+        echo "ci gate: Zephyr builds use $NROS_ZEPHYR_WORKSPACE (this branch's patch set)"
+    fi
     # User ruling 2026-11-14 — the tier is chosen by the DIFF: one whose every
     # path is documentation (`scripts/ci/gate-tier.py` says which paths count,
     # and why a Markdown file Rust source reads does not) owes `check fast`

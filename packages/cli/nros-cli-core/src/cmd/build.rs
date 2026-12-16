@@ -11909,7 +11909,11 @@ fn board_zephyr_line_with(
 /// Issue 3090 -- when the Zephyr tree `zephyr_base` resolved is the store's
 /// own workspace for a line (`<store>/workspaces/zephyr/<line>/zephyr`), make
 /// that workspace carry the patch set `nano_ros_root` ships, once per process.
-/// Any other tree is left alone.
+/// GitHub #6837 -- and the same for a PRIVATE copy `just zephyr
+/// private-workspace` made (it carries [`PRIVATE_WORKSPACE_MARKER`]): a branch
+/// whose patch set differs from main's builds there, and its set has to reach
+/// the tree the run actually uses, not the shared one. Any other tree (a
+/// user's own west workspace) is left alone.
 fn ensure_store_zephyr_patchset(
     nano_ros_root: &std::path::Path,
     zephyr_base: Option<&std::path::Path>,
@@ -11918,7 +11922,9 @@ fn ensure_store_zephyr_patchset(
     let Some(ws) = zephyr_base.and_then(std::path::Path::parent) else {
         return Ok(());
     };
-    let Some(line) = store_workspace_line(&crate::orchestration::store::root(), ws) else {
+    let Some(line) = store_workspace_line(&crate::orchestration::store::root(), ws)
+        .or_else(|| private_workspace_line(ws))
+    else {
         return Ok(());
     };
     let mut done = DONE
@@ -11938,6 +11944,21 @@ fn ensure_store_zephyr_patchset(
     }
     done.push(ws.to_path_buf());
     Ok(())
+}
+
+/// GitHub #6837 -- the file `just zephyr private-workspace` leaves at the top of
+/// a private full copy of a store workspace.
+const PRIVATE_WORKSPACE_MARKER: &str = ".nros-private-workspace";
+
+/// The line of a private copy `just zephyr private-workspace` made (its
+/// marker names it), or `None` for any other tree.
+fn private_workspace_line(ws: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(ws.join(PRIVATE_WORKSPACE_MARKER)).ok()?;
+    text.lines()
+        .find_map(|l| l.strip_prefix("line="))
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
 }
 
 /// The line `ws` is the store's workspace for, or `None` for any other tree.
@@ -14055,6 +14076,29 @@ mod zephyr_base_tests {
         let deeper = ws44.join("modules");
         std::fs::create_dir_all(&deeper).unwrap();
         assert_eq!(store_workspace_line(&store, &deeper), None);
+    }
+
+    /// GitHub #6837 -- a private copy `just zephyr private-workspace` made is
+    /// kept patched like the store's (a branch's set reaches the tree the run
+    /// uses); a user's own workspace, unmarked, still is not.
+    #[test]
+    fn a_marked_private_copy_is_kept_patched_and_an_unmarked_tree_is_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let copy = tmp.path().join("zephyr-private").join("3.7");
+        std::fs::create_dir_all(&copy).unwrap();
+        assert_eq!(private_workspace_line(&copy), None, "unmarked");
+        std::fs::write(
+            copy.join(PRIVATE_WORKSPACE_MARKER),
+            "line=3.7\nsource=/somewhere\n",
+        )
+        .unwrap();
+        assert_eq!(private_workspace_line(&copy).as_deref(), Some("3.7"));
+        std::fs::write(copy.join(PRIVATE_WORKSPACE_MARKER), "source=/x\n").unwrap();
+        assert_eq!(
+            private_workspace_line(&copy),
+            None,
+            "a marker naming no line"
+        );
     }
 
     /// Issue 1767 item 7 — the rungs below the command's own are
