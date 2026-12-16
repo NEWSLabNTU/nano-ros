@@ -1885,6 +1885,17 @@ jobs:
         run: |
           source ./activate.sh
           just check freertos-layout-link
+      # GitHub #6948 -- a Rust FreeRTOS Cortex-M image linked at debug and
+      # release (compile-check row `orch_sched_tasks_freertos`), on the kernel,
+      # lwIP and arm-none-eabi-gcc this job provisioned above. Merge queue and
+      # manual runs only: a pull request stays cheap, and the queue's batch is
+      # where a link break must stop. #6926's duplicate `__malloc_lock` broke
+      # only this row's links and reached main through every merge-gating lane.
+      - name: just check freertos-rust-link (a Rust FreeRTOS image, debug + release)
+        if: ${{ contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name) && !cancelled() }}
+        run: |
+          source ./activate.sh
+          just check freertos-rust-link
       - name: sccache stats (compile tier)
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) && always() }}
         run: |
