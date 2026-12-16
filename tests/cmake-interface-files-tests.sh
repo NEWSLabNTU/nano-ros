@@ -35,6 +35,11 @@
 #      the remedy (RFC-0152 D6, GitHub #6336).
 #  13. a package that is on the list and declares no interfaces is that
 #      reason, never "not found", on the three roads alike.
+#  14. an interface file that does not parse is NROS-0044 naming the file and
+#      line, the same text on the three roads;
+#  15. so is one using a construct nano-ros generates no code for. Only the
+#      cargo road reads an .idl file yet (the CMake and west generators list
+#      .msg/.srv/.action only), so only it can reach this reason.
 # A throwaway `project(NONE)` configure per case (CONFIGURE_DEPENDS is refused
 # in script mode); no compiler, seconds.
 set -euo pipefail
@@ -411,6 +416,47 @@ run_empty "$root/cmake/NanoRosGenerateInterfaces.cmake"
 check "13. ...and the CMake road prints the same text" "$(says_empty "$out")"
 run_empty "$root/zephyr/cmake/nros_generate_interfaces.cmake"
 check "13. ...and the west road" "$(says_empty "$out")"
+
+# bad_file_case <n> <label> <pkg> <file rel> <content> <expect>: the cargo
+# road's NROS-0044 for a file of <pkg>, then the CMake and west roads print
+# every line of it, generating <pkg> from a node's CMakeLists.
+bad_file_case() {
+    local num="$1" label="$2" pkg="$3" rel="$4" body="$5" expect="$6" roads="${7:-all}" w="$tmp/bad_$1"
+    put "$w/src/$pkg/package.xml" "<package format=\"3\"><name>$pkg</name><version>0.1.0</version><member_of_group>rosidl_interface_packages</member_of_group></package>"
+    put "$w/src/$pkg/$rel" "$body"
+    put "$w/node/package.xml" "<package format=\"3\"><name>my_node</name><version>0.1.0</version><depend>$pkg</depend></package>"
+    rc=0
+    cargo_out="$(env -u AMENT_PREFIX_PATH NROS_INTERFACE_SEARCH_PATH="$w/src" \
+        "$NROS_BIN" interface generate c --manifest "$w/node/package.xml" --output "$w/out" 2>&1)" || rc=$?
+    block="$(sed -n '/error\[NROS-0044\]/,/explain: nros code show NROS-0044/p' <<<"$cargo_out")"
+    check "$num. $label is NROS-0044 on the cargo road" \
+        "$([ "$rc" -ne 0 ] && grep -qF "$expect" <<<"$block"; echo $?)"
+    [ "$roads" = all ] || return 0
+    local gen
+    for gen in "$root/cmake/NanoRosGenerateInterfaces.cmake" "$root/zephyr/cmake/nros_generate_interfaces.cmake"; do
+        printf '%s\n' \
+            'cmake_minimum_required(VERSION 3.22)' \
+            'project(my_node NONE)' \
+            "set(NROS_INTERFACE_SEARCH_PATH \"$w/src\")" \
+            "set(_NROS_ZEPHYR_CODEGEN_TOOL \"$NROS_BIN\")" \
+            "include(\"$gen\")" \
+            "nros_generate_interfaces($pkg)" \
+            >"$w/node/CMakeLists.txt"
+        rm -rf "$w/b"
+        rc=0
+        out="$(env -u AMENT_PREFIX_PATH -u NROS_INTERFACE_SEARCH_PATH cmake -S "$w/node" \
+            -B "$w/b" -D_NANO_ROS_CODEGEN_TOOL="$NROS_BIN" 2>&1)" || rc=$?
+        case "$gen" in
+            */zephyr/*) check "$num. ...and the west road prints the same text" "$(says_block "$out")" ;;
+            *) check "$num. ...and the CMake road prints the same text" "$(says_block "$out")" ;;
+        esac
+    done
+}
+bad_file_case 14 "a file that does not parse" bad_msgs msg/Bad.msg \
+    $'int32 x\nint32[q] y' "bad_msgs/msg/Bad.msg:2 does not parse"
+bad_file_case 15 "a construct with no .msg spelling" grid_msgs msg/Grid.idl \
+    'module grid_msgs { module msg { struct Grid { long double x; }; }; };' \
+    "uses a construct nano-ros does not generate code for" cargo-only
 
 [ "$fail" -eq 0 ] || exit 1
 echo "cmake-interface-files: OK"

@@ -29,6 +29,12 @@ pub enum Interface {
 pub struct InterfaceFileError {
     pub path: PathBuf,
     pub why: String,
+    /// The 1-based line the parser stopped at, when it got that far.
+    // GitHub #6336 -- RFC-0152 D6 names a parse error by file and line.
+    pub line: Option<usize>,
+    /// The file parsed, and uses a construct outside the subset nano-ros
+    /// generates code for (an IDL member with no `.msg` spelling).
+    pub unsupported: bool,
 }
 
 impl fmt::Display for InterfaceFileError {
@@ -61,6 +67,8 @@ pub fn load_interface_file(path: &Path) -> Result<(String, Interface), Interface
     let err = |why: String| InterfaceFileError {
         path: path.to_path_buf(),
         why,
+        line: None,
+        unsupported: false,
     };
     let name = path
         .file_stem()
@@ -76,20 +84,29 @@ pub fn load_interface_file(path: &Path) -> Result<(String, Interface), Interface
     })?;
     let text = std::fs::read_to_string(path).map_err(|e| err(format!("cannot be read: {e}")))?;
     let interface = if path.extension().is_some_and(|e| e == "idl") {
-        let file = parse_idl_file(&text).map_err(|e| err(e.to_string()))?;
+        let file = parse_idl_file(&text).map_err(|e| InterfaceFileError {
+            line: Some(e.line),
+            ..err(e.to_string())
+        })?;
         match kind {
             "msg" => lower_message(&file, &name).map(Interface::Message),
             "srv" => lower_service(&file, &name).map(Interface::Service),
             _ => lower_action(&file, &name).map(Interface::Action),
         }
-        .map_err(|e| err(e.to_string()))?
+        .map_err(|e| InterfaceFileError {
+            unsupported: matches!(e, crate::idl::LowerError::Unsupported { .. }),
+            ..err(e.to_string())
+        })?
     } else {
         match kind {
             "msg" => parse_message(&text).map(Interface::Message),
             "srv" => parse_service(&text).map(Interface::Service),
             _ => parse_action(&text).map(Interface::Action),
         }
-        .map_err(|e| err(e.to_string()))?
+        .map_err(|e| InterfaceFileError {
+            line: e.position().map(|(line, _)| line),
+            ..err(e.to_string())
+        })?
     };
     Ok((name, interface))
 }
@@ -103,6 +120,8 @@ fn expect<T>(
     pick(interface).ok_or_else(|| InterfaceFileError {
         path: path.to_path_buf(),
         why: format!("is not a {wanted}"),
+        line: None,
+        unsupported: false,
     })
 }
 

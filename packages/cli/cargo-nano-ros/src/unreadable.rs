@@ -30,6 +30,16 @@ pub enum Reason {
     /// its own CMake failed in the recording configure, with CMake's message,
     /// or a file could not be read.
     ListUnreadable(PathBuf, String),
+    /// An interface file does not parse: the file, the line when known, and
+    /// what the parser expected.
+    BadFile {
+        file: PathBuf,
+        line: Option<usize>,
+        what: String,
+    },
+    /// An interface file uses a construct outside the subset nano-ros
+    /// generates code for.
+    Unsupported { file: PathBuf, what: String },
 }
 
 impl Reason {
@@ -51,6 +61,14 @@ impl Reason {
             Reason::NoInterfaces(dir) => {
                 format!("it is at {}, and declares no interfaces", dir.display())
             }
+            Reason::BadFile { file, line, what } => match line {
+                Some(line) => format!("{}:{line} does not parse: {what}", file.display()),
+                None => format!("{} does not parse: {what}", file.display()),
+            },
+            Reason::Unsupported { file, what } => format!(
+                "{} uses a construct nano-ros does not generate code for: {what}",
+                file.display()
+            ),
             Reason::ListUnreadable(dir, said) => format!(
                 "it is at {}, and its interface list could not be read:\n    {}",
                 dir.display(),
@@ -126,6 +144,16 @@ impl fmt::Display for Help<'_> {
                 "list its interface files in `rosidl_generate_interfaces(...)` in its \
                  CMakeLists.txt, or depend on the package that provides the type"
             ),
+            Reason::BadFile { .. } => write!(
+                f,
+                "fix the file at the line given; `ros2 interface show <pkg>/<kind>/<Type>` \
+                 reads the same file with ROS's own parser"
+            ),
+            Reason::Unsupported { .. } => write!(
+                f,
+                "spell the member as a `.msg` type can (a sequence, a fixed array, a \
+                 primitive or another message), or file an issue naming the construct"
+            ),
             Reason::ListUnreadable(..) => write!(
                 f,
                 "fix what is quoted above in `{}`, then run the command again",
@@ -156,6 +184,49 @@ pub fn unreadable_here(package: &str, wanted_by: Option<&Path>, reason: Reason) 
         searched: crate::interface_paths::interface_paths_of(search_path.as_deref()),
     }
     .render()
+}
+
+/// [`Unreadable::render`] for a file of `package` that could not be read
+/// while generating its bindings, as an error to return.
+pub fn bad_file(package: &str, err: &rosidl_parser::InterfaceFileError) -> eyre::Report {
+    // The parsers' own texts carry the position first ("line N, column M: "
+    // for a .msg, "Parse error at N:M: " for an .idl); the reason states the
+    // line once, after the file.
+    let what = match err.why.split_once(": ") {
+        Some((head, rest))
+            if err.line.is_some()
+                && (head.starts_with("line ") || head.starts_with("Parse error at ")) =>
+        {
+            rest
+        }
+        _ => err.why.as_str(),
+    };
+    let reason = if err.unsupported {
+        Reason::Unsupported {
+            file: err.path.clone(),
+            what: what.to_owned(),
+        }
+    } else {
+        Reason::BadFile {
+            file: err.path.clone(),
+            line: err.line,
+            what: what.to_owned(),
+        }
+    };
+    eyre::eyre!(unreadable_here(package, None, reason))
+}
+
+/// `report`, or when an interface file of `package` could not be read
+/// somewhere below it, [`bad_file`] in its place: what a generator that
+/// returns an eyre report (the Rust one) raises, said as NROS-0044.
+pub fn explain(package: &str, report: eyre::Report) -> eyre::Report {
+    let found = report
+        .chain()
+        .find_map(|c| c.downcast_ref::<rosidl_parser::InterfaceFileError>());
+    match found {
+        Some(err) => bad_file(package, err),
+        None => report,
+    }
 }
 
 /// The name a `package.xml` declares, or its directory's name when it cannot

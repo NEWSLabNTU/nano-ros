@@ -516,7 +516,8 @@ pub fn generate_from_package_xml(config: GenerateConfig) -> Result<()> {
             edition,
             &resolver,
             &msg_resolve,
-        )?;
+        )
+        .map_err(|e| unreadable::explain(pkg_name, e))?;
 
         println!(
             "  ✓ {} ({} messages, {} services, {} actions)",
@@ -1384,7 +1385,8 @@ pub fn generate_bindings(config: BindgenConfig) -> Result<()> {
         RosEdition::Humble,
         &resolver,
         &generator::no_cross_pkg_resolver,
-    )?;
+    )
+    .map_err(|e| unreadable::explain(&config.package_name, e))?;
 
     if config.verbose {
         eprintln!(
@@ -1634,7 +1636,7 @@ pub fn generate_c_from_args_file(config: GenerateCConfig) -> Result<()> {
         match extension {
             "msg" => {
                 let parsed = rosidl_parser::load_message_file(file_path)
-                    .wrap_err_with(|| format!("Failed to parse message: {}", file_name))?;
+                    .map_err(|e| unreadable::bad_file(&args.package_name, &e))?;
 
                 let generated = rosidl_codegen::generate_c_message_package_with_lookup(
                     &args.package_name,
@@ -1674,7 +1676,7 @@ pub fn generate_c_from_args_file(config: GenerateCConfig) -> Result<()> {
             }
             "srv" => {
                 let parsed = rosidl_parser::load_service_file(file_path)
-                    .wrap_err_with(|| format!("Failed to parse service: {}", file_name))?;
+                    .map_err(|e| unreadable::bad_file(&args.package_name, &e))?;
 
                 let generated = rosidl_codegen::generate_c_service_package(
                     &args.package_name,
@@ -1717,7 +1719,7 @@ pub fn generate_c_from_args_file(config: GenerateCConfig) -> Result<()> {
             }
             "action" => {
                 let parsed = rosidl_parser::load_action_file(file_path)
-                    .wrap_err_with(|| format!("Failed to parse action: {}", file_name))?;
+                    .map_err(|e| unreadable::bad_file(&args.package_name, &e))?;
 
                 let generated = rosidl_codegen::generate_c_action_package(
                     &args.package_name,
@@ -1893,7 +1895,7 @@ pub fn generate_c_from_package_xml(config: GenerateCStandaloneConfig) -> Result<
             match extension {
                 "msg" => {
                     let parsed = rosidl_parser::load_message_file(file_path)
-                        .wrap_err_with(|| format!("Failed to parse message: {}", file_name))?;
+                        .map_err(|e| unreadable::bad_file(pkg_name, &e))?;
                     let generated = rosidl_codegen::generate_c_message_package_with_lookup(
                         pkg_name,
                         file_name,
@@ -1920,7 +1922,7 @@ pub fn generate_c_from_package_xml(config: GenerateCStandaloneConfig) -> Result<
                 }
                 "srv" => {
                     let parsed = rosidl_parser::load_service_file(file_path)
-                        .wrap_err_with(|| format!("Failed to parse service: {}", file_name))?;
+                        .map_err(|e| unreadable::bad_file(pkg_name, &e))?;
                     let generated = rosidl_codegen::generate_c_service_package(
                         pkg_name,
                         file_name,
@@ -1950,7 +1952,7 @@ pub fn generate_c_from_package_xml(config: GenerateCStandaloneConfig) -> Result<
                 }
                 "action" => {
                     let parsed = rosidl_parser::load_action_file(file_path)
-                        .wrap_err_with(|| format!("Failed to parse action: {}", file_name))?;
+                        .map_err(|e| unreadable::bad_file(pkg_name, &e))?;
                     let generated = rosidl_codegen::generate_c_action_package(
                         pkg_name,
                         file_name,
@@ -2586,7 +2588,7 @@ fn generate_cpp_with(
         match extension {
             "msg" => {
                 let parsed = rosidl_parser::load_message_file(file_path)
-                    .wrap_err_with(|| format!("Failed to parse message: {}", file_name))?;
+                    .map_err(|e| unreadable::bad_file(&args.package_name, &e))?;
 
                 // phase-408 W1 — the SAME `nested_lookup` the inventory below
                 // uses, so the header's `RX_MAX_SERIALIZED_SIZE` and the
@@ -2651,7 +2653,7 @@ fn generate_cpp_with(
             }
             "srv" => {
                 let parsed = rosidl_parser::load_service_file(file_path)
-                    .wrap_err_with(|| format!("Failed to parse service: {}", file_name))?;
+                    .map_err(|e| unreadable::bad_file(&args.package_name, &e))?;
 
                 let generated = rosidl_codegen::generate_cpp_service_package(
                     &args.package_name,
@@ -2707,7 +2709,7 @@ fn generate_cpp_with(
             }
             "action" => {
                 let parsed = rosidl_parser::load_action_file(file_path)
-                    .wrap_err_with(|| format!("Failed to parse action: {}", file_name))?;
+                    .map_err(|e| unreadable::bad_file(&args.package_name, &e))?;
 
                 let generated = rosidl_codegen::generate_cpp_action_package(
                     &args.package_name,
@@ -3694,6 +3696,49 @@ mod unresolved_dependency_tests {
             codegen_config: None,
             interface_search_path: Some(ws.display().to_string()),
         })
+    }
+
+    // GitHub #6336 -- RFC-0152 D6 reason 4, on the Rust generator.
+    /// A file that does not parse stops the Rust bindings with NROS-0044,
+    /// naming the file and its line.
+    #[test]
+    fn a_file_that_does_not_parse_is_said_on_the_rust_road() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().join("ws");
+        write(
+            &ws.join("w6336p_msgs/package.xml"),
+            &pkg("w6336p_msgs", &[], true),
+        );
+        write(&ws.join("w6336p_msgs/msg/P.msg"), "int32 x\nint32[q] y\n");
+        let leaf = tmp.path().join("leaf");
+        write(
+            &leaf.join("package.xml"),
+            &pkg("leaf", &["w6336p_msgs"], false),
+        );
+        let err = generate_from_package_xml(GenerateConfig {
+            manifest_path: leaf.join("package.xml"),
+            output_dir: tmp.path().join("out"),
+            generate_config: false,
+            nano_ros_path: None,
+            nano_ros_git: false,
+            force: true,
+            verbose: false,
+            ros_edition: "humble".to_string(),
+            renames: Default::default(),
+            codegen_config: None,
+            interface_search_path: Some(ws.display().to_string()),
+        })
+        .expect_err("P.msg does not parse");
+        let text = format!("{err:#}");
+        let file = ws.join("w6336p_msgs/msg/P.msg");
+        assert!(
+            text.contains(&format!(
+                "error[NROS-0044]: interface package `w6336p_msgs` cannot be read: {}:2 does not \
+                 parse",
+                file.display()
+            )),
+            "{text}"
+        );
     }
 
     // GitHub #6336 -- RFC-0152 D6 reason 2.

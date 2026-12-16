@@ -6127,6 +6127,7 @@ fn codegen_workspace_pkg(
         &resolver,
         &msg_resolve,
     )
+    .map_err(|e| cargo_nano_ros::unreadable::explain(&pkg.name, e))
     .wrap_err_with(|| format!("sync: generate_package failed for {}", pkg.name))?;
     record_generated_stamp(&package, out_dir, ws_root, scan, search)?;
     // Codegen emits <out_dir>/<pkg>/{Cargo.toml,src/} with sibling `path =
@@ -6168,6 +6169,7 @@ fn codegen_ament_pkg(
     let resolver = codegen_capacity_resolver(&amented.share_dir, ws_root)?;
     let msg_resolve = ament_msg_resolver(search);
     rosidl_bindgen::generator::generate_package(amented, out_dir, edition, &resolver, &msg_resolve)
+        .map_err(|e| cargo_nano_ros::unreadable::explain(&amented.name, e))
         .wrap_err_with(|| format!("sync: generate_package failed for {}", amented.name))?;
     record_generated_stamp(amented, out_dir, ws_root, scan, search)
 }
