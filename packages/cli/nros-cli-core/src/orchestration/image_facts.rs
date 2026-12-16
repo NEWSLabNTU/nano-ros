@@ -437,6 +437,14 @@ pub fn session_drive_on(
 }
 
 // GitHub #6861.
+/// The board's `[net.<iface>]` tables (its `nros-net.toml`), or why they are
+/// not known: the board does not resolve, its descriptor is not found, the
+/// file is absent, unreadable or does not parse. The reason is a sentence
+/// the drain's gap quotes.
+pub type NetTables =
+    Result<std::collections::BTreeMap<String, nros_orchestration_ir::net_link::NetTable>, String>;
+
+// GitHub #6861.
 /// What [`session_link`] reads for one session.
 pub struct SessionInputs<'a> {
     /// The session, as the image names it.
@@ -445,29 +453,24 @@ pub struct SessionInputs<'a> {
     pub fact: &'a str,
     /// The locator the session dials (image > system), if stated.
     pub locator: Option<&'a str>,
-    /// The image's resolved interfaces, by name; `None` when its network
-    /// could not be resolved.
-    pub interfaces: Option<&'a [String]>,
-    /// The image's board.
-    pub board: &'a str,
-    /// The board's `[net.<iface>]` tables (its `nros-net.toml`); `None` when
-    /// it has no such file, `Err` when the file does not parse.
-    pub tables: Option<
-        &'a Result<
-            std::collections::BTreeMap<String, nros_orchestration_ir::net_link::NetTable>,
-            String,
-        >,
-    >,
+    /// The image's resolved interfaces, by name, or why its network does not
+    /// resolve.
+    pub interfaces: Result<&'a [String], &'a str>,
+    /// The image's board, or `None` when no board resolves; a reason then
+    /// names the image.
+    pub board: Option<&'a str>,
+    /// The board's tables ([`NetTables`]).
+    pub tables: &'a NetTables,
     /// The least IP bytes a frame of a link class (`stream`, `datagram`)
-    /// takes for a payload: its link profile's `overhead.min`; `None` when
-    /// the profile is unread or states none.
-    pub overhead_min: &'a dyn Fn(&str, u64) -> Option<u64>,
+    /// takes for a payload: its link profile's `overhead.min`, or why the
+    /// road cannot evaluate it.
+    pub overhead_min: &'a dyn Fn(&str, u64) -> Result<u64, String>,
     /// The backend's smallest transport message (`[rmw.realtime]
     /// min_message_bytes`).
     pub min_message_bytes: Option<u64>,
 }
 
-// GitHub #6861 (118's rulings).
+// GitHub #6861 (the rulings in its issue comment 7764808096).
 /// One RMW session's link and its least frame distance, or why it has none.
 ///
 /// The link is the interface the session's locator reaches: the image's one
@@ -512,39 +515,37 @@ pub fn session_link(i: &SessionInputs<'_>) -> nros_orchestration_ir::rta::Sessio
             }
         };
         let iface = match i.interfaces {
-            Some([one]) => one,
-            Some([]) | None => {
+            Err(e) => {
+                return Err(format!(
+                    "the image's network does not resolve ({e}), so the link locator \
+                     `{locator}` reaches is not known"
+                ));
+            }
+            Ok([one]) => one,
+            Ok([]) => {
                 return Err(format!(
                     "the image resolves no interface, so the link locator `{locator}` reaches \
                      is not known"
                 ));
             }
-            Some(_) => {
+            Ok(_) => {
                 return Err(format!(
                     "the image resolves several interfaces, and which one locator `{locator}` \
                      reaches is not known"
                 ));
             }
         };
-        let table = match i.tables {
-            None => None,
-            Some(Err(e)) => {
-                return Err(format!(
-                    "board `{}`'s `nros-net.toml` does not parse: {e}",
-                    i.board
-                ));
-            }
-            Some(Ok(t)) => t.get(iface),
-        }
-        .ok_or_else(|| {
+        let tables = i.tables.as_ref().map_err(|why| {
+            format!("{why}, so the rate of `[net.{iface}]`, the link locator `{locator}` reaches, is not known")
+        })?;
+        let table = tables.get(iface).ok_or_else(|| {
             format!(
-                "board `{}` states no `[net.{iface}]` (its `nros-net.toml`), the rate of the \
+                "board `{}` states no `[net.{iface}]` in its `nros-net.toml`, the rate of the \
                  link locator `{locator}` reaches",
-                i.board
+                i.board.unwrap_or("?")
             )
         })?;
-        let ip = (i.overhead_min)(class, payload)
-            .ok_or_else(|| format!("the `{class}` link profile states no `overhead.min`"))?;
+        let ip = (i.overhead_min)(class, payload)?;
         Ok(table.min_frame_gap_us(ip))
     })())
 }
@@ -558,6 +559,84 @@ pub fn link_profile_path(nano_ros_root: &std::path::Path, class: &str) -> std::p
         .join("packages/drivers/net/links")
         .join(class)
         .join("nros-link.toml")
+}
+
+/// The board's `nros-net.toml` tables for `image_id`, or the sentence that
+/// says which step failed.
+fn board_net_tables(
+    img: Option<&crate::orchestration::cargo_metadata_schema::ImageBlock>,
+    image_id: &str,
+    nano_ros_root: Option<&std::path::Path>,
+    catalog: &crate::orchestration::board_descriptor::BoardCatalog,
+) -> NetTables {
+    let img = img.ok_or_else(|| format!("image `{image_id}` does not resolve"))?;
+    let Some(board) = img.board.as_deref() else {
+        return Err(format!("image `{image_id}` names no board"));
+    };
+    let d = crate::orchestration::image::resolve_image_board(catalog, image_id, img)
+        .map_err(|e| format!("board `{board}`'s descriptor is not found: {e}"))?;
+    let file = crate::cmd::build::board_descriptor_file(d, nano_ros_root)
+        .and_then(|f| Some(f.parent()?.join("nros-net.toml")))
+        .ok_or_else(|| format!("board `{board}`'s descriptor has no path in this checkout"))?;
+    let text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(format!(
+                "board `{board}` has no `nros-net.toml` beside its descriptor"
+            ));
+        }
+        Err(e) => {
+            return Err(format!(
+                "board `{board}`'s `nros-net.toml` cannot be read: {e}"
+            ));
+        }
+    };
+    nros_orchestration_ir::net_link::parse_net_tables(&text)
+        .map_err(|e| format!("board `{board}`'s `nros-net.toml` does not parse: {e}"))
+}
+
+/// The least IP bytes of a `class` frame carrying `payload`: the in-tree
+/// link profile's `overhead.min` at that payload, or why the road cannot
+/// evaluate it.
+fn link_overhead_min(
+    nano_ros_root: Option<&std::path::Path>,
+    class: &str,
+    payload: u64,
+) -> Result<u64, String> {
+    let root = nano_ros_root.ok_or_else(|| {
+        format!("no nano-ros checkout is known, so the `{class}` link profile is not read")
+    })?;
+    let path = link_profile_path(root, class);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("the `{class}` link profile cannot be read: {e}"))?;
+    let link =
+        cargo_nano_ros::transport_profile::parse_link_profile(&text, &path.display().to_string())?;
+    let min = link
+        .overhead
+        .and_then(|o| o.min)
+        .ok_or_else(|| format!("the `{class}` link profile states no `overhead.min`"))?;
+    let cargo_nano_ros::transport_profile::Param::Expr(e) = min else {
+        return Err(format!(
+            "the `{class}` link profile's `overhead.min` is not an expression over \
+             `frame.payload`, so the road cannot evaluate it"
+        ));
+    };
+    #[allow(clippy::cast_precision_loss)]
+    let v = e
+        .value(&|k| (k == "frame.payload").then_some(payload as f64))
+        .map_err(|_| {
+            format!(
+                "the `{class}` link profile's `overhead.min` reads a fact other than \
+                 `frame.payload`, so the road cannot evaluate it"
+            )
+        })?;
+    if !(v.is_finite() && v >= 0.0) {
+        return Err(format!(
+            "the `{class}` link profile's `overhead.min` is not a size"
+        ));
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Ok(v.ceil() as u64)
 }
 
 /// [`session_link`] for `image_id`'s one RMW session, its inputs read here:
@@ -582,51 +661,22 @@ fn image_session_link(
         .as_ref()
         .and_then(|i| i.locator.clone())
         .or_else(|| sys.system.locator.clone());
-    let interfaces: Option<Vec<String>> =
+    let interfaces: Result<Vec<String>, String> =
         crate::cmd::build::workspace_image_net(catalog, bringup_dir, image_id, nano_ros_root)
-            .ok()
             .map(|n| {
                 n.map(|n| n.interfaces.into_iter().map(|i| i.name).collect())
                     .unwrap_or_default()
-            });
-    let board = img
-        .as_ref()
-        .and_then(|i| i.board.clone())
-        .unwrap_or_default();
-    let tables = img
-        .as_ref()
-        .and_then(|i| crate::orchestration::image::resolve_image_board(catalog, image_id, i).ok())
-        .and_then(|d| crate::cmd::build::board_descriptor_file(d, nano_ros_root))
-        .and_then(|f| {
-            let text = std::fs::read_to_string(f.parent()?.join("nros-net.toml")).ok()?;
-            Some(nros_orchestration_ir::net_link::parse_net_tables(&text))
-        });
-    let overhead_min = |class: &str, payload: u64| -> Option<u64> {
-        let path = link_profile_path(nano_ros_root?, class);
-        let text = std::fs::read_to_string(&path).ok()?;
-        let link = cargo_nano_ros::transport_profile::parse_link_profile(
-            &text,
-            &path.display().to_string(),
-        )
-        .ok()?;
-        let cargo_nano_ros::transport_profile::Param::Expr(e) = link.overhead?.min? else {
-            return None;
-        };
-        #[allow(clippy::cast_precision_loss)]
-        let v = e
-            .value(&|k| (k == "frame.payload").then_some(payload as f64))
-            .ok()?;
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        (v.is_finite() && v >= 0.0).then(|| v.ceil() as u64)
-    };
+            })
+            .map_err(|e| e.to_string());
+    let tables = board_net_tables(img.as_ref(), image_id, nano_ros_root, catalog);
     session_link(&SessionInputs {
         session: image_id,
         fact,
         locator: locator.as_deref(),
-        interfaces: interfaces.as_deref(),
-        board: &board,
-        tables: tables.as_ref(),
-        overhead_min: &overhead_min,
+        interfaces: interfaces.as_deref().map_err(String::as_str),
+        board: img.as_ref().and_then(|i| i.board.as_deref()),
+        tables: &tables,
+        overhead_min: &|class, payload| link_overhead_min(nano_ros_root, class, payload),
         min_message_bytes,
     })
 }
@@ -1041,7 +1091,8 @@ mod tests {
     // (ThreadX, bare metal, POSIX with the knob off) and always on XRCE,
     // each with the drain cost no board states and the fact that would.
     // Anything the road cannot read is unknown, never a task.
-    // GitHub #6861 (118's rulings) -- a session's link: the one interface,
+    // GitHub #6861 (the rulings in its issue comment 7764808096) -- a
+    // session's link: the one interface,
     // its board's `[net.<iface>]`, and the smallest frame its link class
     // allows. Anything the road cannot pin down is a gap naming what would,
     // never a guessed interface or a default link.
@@ -1067,7 +1118,7 @@ mod tests {
     fn a_sessions_link_bounds_its_frame_rate_or_names_what_would() {
         let eth = "bandwidth_bps = 100_000_000\nmtu = 1500\nl2_overhead = 38\n\
                    min_frame_bytes = 84\n";
-        let tables = Ok(std::collections::BTreeMap::from([(
+        let tables: NetTables = Ok(std::collections::BTreeMap::from([(
             "eth0".to_string(),
             nros_orchestration_ir::net_link::parse_net_table(eth).unwrap(),
         )]));
@@ -1075,17 +1126,20 @@ mod tests {
         let two = ["eth0".to_string(), "eth1".to_string()];
         // The stream and datagram profiles' `overhead.min`.
         let overhead_min = |class: &str, payload: u64| match class {
-            "stream" => Some(payload + 40),
-            "datagram" => Some(payload + 28),
-            _ => None,
+            "stream" => Ok(payload + 40),
+            "datagram" => Ok(payload + 28),
+            _ => Err(format!("no `{class}` profile")),
         };
-        let link = |locator: Option<&str>, ifs: Option<&[String]>, tables, n: Option<u64>| {
+        let link = |locator: Option<&str>,
+                    ifs: Result<&[String], &str>,
+                    tables: &NetTables,
+                    n: Option<u64>| {
             session_link(&SessionInputs {
                 session: "board",
                 fact: "zenoh.drive_io_cost",
                 locator,
                 interfaces: ifs,
-                board: "mps2-an385",
+                board: Some("mps2-an385"),
                 tables,
                 overhead_min: &overhead_min,
                 min_message_bytes: n,
@@ -1094,62 +1148,79 @@ mod tests {
         // 12.5 MB/s. TCP: a 1-byte segment, 41 IP bytes + 38 = 79, padded
         // to 84: 6 µs (6.72, rounded down). UDP: a 1-byte message, 29 + 38
         // = 67, padded to 84 too.
-        let tcp = link(
-            Some("tcp/10.0.2.2:7447"),
-            Some(&one),
-            Some(&tables),
-            Some(1),
-        );
+        let tcp = link(Some("tcp/10.0.2.2:7447"), Ok(&one), &tables, Some(1));
         assert_eq!((tcp.min_frame_gap_us, tcp.unknown), (Some(6), None));
-        let udp = link(
-            Some("udp/10.0.2.2:7447"),
-            Some(&one),
-            Some(&tables),
-            Some(1),
-        );
+        let udp = link(Some("udp/10.0.2.2:7447"), Ok(&one), &tables, Some(1));
         assert_eq!(udp.min_frame_gap_us, Some(6));
         // A stream link never reads the backend's message size.
         assert_eq!(
-            link(Some("tcp/h:1"), Some(&one), Some(&tables), None).min_frame_gap_us,
+            link(Some("tcp/h:1"), Ok(&one), &tables, None).min_frame_gap_us,
             Some(6)
         );
         let why = |l: nros_orchestration_ir::rta::SessionLink| {
             assert_eq!(l.min_frame_gap_us, None);
             l.unknown.unwrap()
         };
+        assert!(why(link(Some("udp/h:1"), Ok(&one), &tables, None)).contains("min_message_bytes"));
+        assert!(why(link(None, Ok(&one), &tables, Some(1))).contains("`locator`"));
+        assert!(why(link(Some("serial/ttyS0"), Ok(&one), &tables, Some(1))).contains("serial"));
         assert!(
-            why(link(Some("udp/h:1"), Some(&one), Some(&tables), None))
-                .contains("min_message_bytes")
+            why(link(Some("tcp/h:1"), Ok(&two), &tables, Some(1))).contains("several interfaces")
         );
-        assert!(why(link(None, Some(&one), Some(&tables), Some(1))).contains("`locator`"));
+        assert!(why(link(Some("tcp/h:1"), Ok(&[]), &tables, Some(1))).contains("no interface"));
+        let unresolved = why(link(
+            Some("tcp/h:1"),
+            Err("no such network"),
+            &tables,
+            Some(1),
+        ));
         assert!(
-            why(link(
-                Some("serial/ttyS0"),
-                Some(&one),
-                Some(&tables),
-                Some(1)
-            ))
-            .contains("serial")
+            unresolved.contains("does not resolve") && unresolved.contains("no such network"),
+            "{unresolved}"
         );
+        // Why the tables are unknown is the road's sentence, quoted.
+        let absent: NetTables = Err("board `mps2-an385` has no `nros-net.toml`".into());
+        let missing = why(link(Some("tcp/h:1"), Ok(&one), &absent, Some(1)));
         assert!(
-            why(link(Some("tcp/h:1"), Some(&two), Some(&tables), Some(1)))
-                .contains("several interfaces")
-        );
-        assert!(
-            why(link(Some("tcp/h:1"), Some(&[]), Some(&tables), Some(1))).contains("no interface")
-        );
-        let missing = why(link(Some("tcp/h:1"), Some(&one), None, Some(1)));
-        assert!(
-            missing.contains("`mps2-an385`") && missing.contains("`[net.eth0]`"),
+            missing.contains("has no `nros-net.toml`") && missing.contains("`[net.eth0]`"),
             "{missing}"
         );
-        let other = Ok(std::collections::BTreeMap::new());
+        let other: NetTables = Ok(std::collections::BTreeMap::new());
+        let no_table = why(link(Some("tcp/h:1"), Ok(&one), &other, Some(1)));
         assert!(
-            why(link(Some("tcp/h:1"), Some(&one), Some(&other), Some(1))).contains("`[net.eth0]`")
+            no_table.contains("`mps2-an385` states no `[net.eth0]`"),
+            "{no_table}"
         );
-        let bad = Err("x".to_string());
+        // A link profile the road cannot evaluate says so.
+        let unread = session_link(&SessionInputs {
+            session: "board",
+            fact: "zenoh.drive_io_cost",
+            locator: Some("tcp/h:1"),
+            interfaces: Ok(&one),
+            board: Some("mps2-an385"),
+            tables: &tables,
+            overhead_min: &|_, _| Err("not an expression".into()),
+            min_message_bytes: None,
+        });
+        assert_eq!(unread.unknown.as_deref(), Some("not an expression"));
+    }
+
+    // GitHub #6861: the road's reasons for a board's tables name the step
+    // that failed, and the image when no board resolves.
+    #[test]
+    fn a_boards_net_tables_say_which_step_failed() {
+        let catalog = crate::orchestration::board_descriptor::BoardCatalog::default();
+        let e = board_net_tables(None, "img", None, &catalog).unwrap_err();
+        assert!(e.contains("image `img`"), "{e}");
+        let unnamed = crate::orchestration::cargo_metadata_schema::ImageBlock::default();
+        let e = board_net_tables(Some(&unnamed), "img", None, &catalog).unwrap_err();
+        assert!(e.contains("image `img` names no board"), "{e}");
+        let mut named = unnamed.clone();
+        named.board = Some("no-such-board".into());
+        let e = board_net_tables(Some(&named), "img", None, &catalog).unwrap_err();
         assert!(
-            why(link(Some("tcp/h:1"), Some(&one), Some(&bad), Some(1))).contains("does not parse")
+            e.contains("`no-such-board`'s descriptor is not found"),
+            "{e}"
         );
     }
 

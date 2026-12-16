@@ -120,12 +120,15 @@ impl NetTable {
     // GitHub #6861.
     /// The least distance, µs, between two frames of `ip_bytes` (IP header
     /// included) this interface can deliver back to back:
-    /// `floor(wire_bytes × 1e6 / byte_rate)`, rounded DOWN so the frame rate
-    /// it gives errs high. At least 1.
+    /// `floor(wire_bytes × 8e6 / bandwidth_bps)`, rounded DOWN so the frame
+    /// rate it gives errs high. At least 1. It divides by the stated bit
+    /// rate, never by [`Self::byte_rate`]: that one rounds down, which would
+    /// make the gap longer than the link allows when the rate is not a
+    /// multiple of 8.
     #[must_use]
     pub fn min_frame_gap_us(&self, ip_bytes: u64) -> u64 {
-        let gap =
-            u128::from(self.wire_bytes(ip_bytes)) * 1_000_000 / u128::from(self.byte_rate().max(1));
+        let gap = u128::from(self.wire_bytes(ip_bytes)) * 8_000_000
+            / u128::from(self.bandwidth_bps.max(1));
         u64::try_from(gap).unwrap_or(u64::MAX).max(1)
     }
 }

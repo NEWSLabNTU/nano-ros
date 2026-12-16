@@ -103,4 +103,13 @@ fn a_short_frame_is_padded_and_its_gap_rounds_down() {
     let lo =
         parse_net_table("bandwidth_bps = 80_000_000_000\nmtu = 65536\nl2_overhead = 0\n").unwrap();
     assert_eq!(lo.min_frame_gap_us(1), 1);
+    // A rate that is not a multiple of 8 bits: the gap is over the stated
+    // bit rate, never the rounded-down byte rate. 100 wire bytes at
+    // 115_201 bit/s are 6944.38 µs, so 6944; over 14_400 byte/s it would be
+    // 6944.44, the same here, but at 9 bit/s one byte is 888_888 µs, where
+    // the 1 byte/s it rounds to would give 1_000_000.
+    let uart = parse_net_table("bandwidth_bps = 115_201\nmtu = 1500\nl2_overhead = 0\n").unwrap();
+    assert_eq!(uart.min_frame_gap_us(100), 6944);
+    let slow = parse_net_table("bandwidth_bps = 9\nmtu = 1\nl2_overhead = 0\n").unwrap();
+    assert_eq!(slow.min_frame_gap_us(1), 888_888);
 }
