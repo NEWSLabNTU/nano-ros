@@ -53,6 +53,11 @@ prints the current answer when run directly; ARCHITECTURE §2 "What core means" 
 statement, including the rulings on `nros-rmw-abi` (no Rust, correctly placed), `nros-macros` and
 `nros-orchestration-ir` (host, correctly placed).
 
+The layers as data are `config/layer-map.toml`: a layer per directory, plus per-crate overrides
+that each give a reason. `just check layer-dependencies` (GL-0016) fails on any dependency that
+points to a higher layer. A proc-macro's own dependencies are judged from the host layer,
+because the macro runs in the compiler and none of them reach an image.
+
 The diagrams below group crates by LAYER, and a layer does not always match a directory:
 `nros-rmw-cffi` (`packages/rmw/cffi/`) and `nros-c` (`packages/api/nros-c/`) are drawn inside the
 core stack because that is where they sit in the dependency order, not because they live in

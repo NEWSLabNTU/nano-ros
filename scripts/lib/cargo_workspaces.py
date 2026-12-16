@@ -61,6 +61,18 @@ def _lib_from_metadata(pkg: dict) -> str | None:
     return None
 
 
+def _from_metadata(pkg: dict) -> dict:
+    """A package as `cargo metadata` reports it, in this module's shape."""
+    return {
+        "name": pkg["name"],
+        "manifest_path": pkg["manifest_path"],
+        "lib": _lib_from_metadata(pkg),
+        "dependencies": pkg.get("dependencies", []),
+        "proc_macro": any("proc-macro" in t.get("kind", []) for t in pkg.get("targets", [])),
+        "source": "metadata",
+    }
+
+
 def _from_manifest(manifest: Path) -> dict | None:
     """A package read straight from its manifest: cargo's own default
     (`src/lib.rs`) unless `[lib] path` says otherwise."""
@@ -77,9 +89,58 @@ def _from_manifest(manifest: Path) -> dict | None:
         "name": pkg["name"],
         "manifest_path": str(manifest.resolve()),
         "lib": str(lib_path.resolve()) if lib_path.is_file() else None,
-        "dependencies": [],
+        "dependencies": _manifest_path_deps(manifest, doc),
+        "proc_macro": bool((doc.get("lib") or {}).get("proc-macro")
+                           or (doc.get("lib") or {}).get("proc_macro")),
         "source": "manifest",
     }
+
+
+_KINDS = {"dependencies": None, "build-dependencies": "build", "dev-dependencies": "dev"}
+
+
+def _inherited(manifest: Path, name: str) -> dict | None:
+    """`[workspace.dependencies] <name>` of the nearest enclosing workspace,
+    for a `name = { workspace = true }` row."""
+    for d in manifest.parent.parents:
+        root = d / "Cargo.toml"
+        if not root.is_file():
+            continue
+        try:
+            ws = tomllib.loads(root.read_text()).get("workspace")
+        except (OSError, ValueError):
+            continue
+        if ws is None:
+            continue
+        spec = (ws.get("dependencies") or {}).get(name)
+        if isinstance(spec, dict) and "path" in spec:
+            return {**spec, "path": str((d / spec["path"]).resolve())}
+        return None
+    return None
+
+
+def _manifest_path_deps(manifest: Path, doc: dict) -> list[dict]:
+    """The path dependencies a manifest names, in the shape `cargo metadata`
+    reports them (`name`, `path`, `kind`), for a package cargo could not read.
+    Registry and git dependencies are left out: no layer rule is about them."""
+    tables = [doc] + [t for t in (doc.get("target") or {}).values() if isinstance(t, dict)]
+    out = []
+    for t in tables:
+        for section, kind in _KINDS.items():
+            for key, spec in (t.get(section) or {}).items():
+                if not isinstance(spec, dict):
+                    continue
+                name = spec.get("package", key)
+                if spec.get("workspace") is True:
+                    spec = _inherited(manifest, key) or {}
+                    path = spec.get("path")
+                elif "path" in spec:
+                    path = str((manifest.parent / spec["path"]).resolve())
+                else:
+                    path = None
+                if path:
+                    out.append({"name": spec.get("package", name), "path": path, "kind": kind})
+    return out
 
 
 @functools.lru_cache(maxsize=None)
@@ -93,7 +154,7 @@ def packages(scope: str = "packages") -> list[dict]:
 
 
 def _collect(scope: str) -> list[dict]:
-    """`[{name, manifest_path, lib, dependencies, source}]` for every package
+    """`[{name, manifest_path, lib, dependencies, proc_macro, source}]` for every package
     tracked under `scope`, each once. `lib` is the library target's root
     source (absolute), or None when the package has no library target."""
     manifests = _manifests(scope)
@@ -123,13 +184,7 @@ def _collect(scope: str) -> list[dict]:
             unreadable.append(root.parent)
             continue
         for p in meta.get("packages", []):
-            take({
-                "name": p["name"],
-                "manifest_path": p["manifest_path"],
-                "lib": _lib_from_metadata(p),
-                "dependencies": p.get("dependencies", []),
-                "source": "metadata",
-            })
+            take(_from_metadata(p))
     loose = [
         m for m, d in docs.items()
         if "package" in d and str(m.resolve()) not in seen
@@ -144,13 +199,7 @@ def _collect(scope: str) -> list[dict]:
         if meta is not None:
             for p in meta.get("packages", []):
                 if Path(p["manifest_path"]).resolve() == m.resolve():
-                    take({
-                        "name": p["name"],
-                        "manifest_path": p["manifest_path"],
-                        "lib": _lib_from_metadata(p),
-                        "dependencies": p.get("dependencies", []),
-                        "source": "metadata",
-                    })
+                    take(_from_metadata(p))
         if str(m.resolve()) not in seen:
             pkg = _from_manifest(m)
             if pkg is not None:
