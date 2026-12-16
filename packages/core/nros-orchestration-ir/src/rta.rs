@@ -1730,6 +1730,41 @@ pub struct SessionLink {
     /// headers. `None` when the link's bandwidth or MTU is not stated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_frame_gap_us: Option<u64>,
+    // GitHub #6861.
+    /// Why [`Self::min_frame_gap_us`] is `None`: the fact that would state
+    /// it, for the gap the drain reports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unknown: Option<String>,
+}
+
+// GitHub #6861.
+/// Why a drain over `sessions` has no release distance
+/// ([`drain_period_us`] is `None`): each session's reason, or that no
+/// session is known.
+#[must_use]
+pub fn drain_period_unknown(sessions: &[SessionLink]) -> String {
+    if sessions.is_empty() {
+        return "the road names no session the boot level drives, so no link bounds how \
+                often a frame wakes the drain"
+            .into();
+    }
+    let why: Vec<String> = sessions
+        .iter()
+        .filter(|s| s.min_frame_gap_us.is_none())
+        .map(|s| {
+            format!(
+                "session `{}`: {}",
+                s.session,
+                s.unknown
+                    .as_deref()
+                    .unwrap_or("its link states no bandwidth and MTU (`[net.<name>]`)")
+            )
+        })
+        .collect();
+    format!(
+        "no link bounds how often a frame wakes the drain ({})",
+        why.join("; ")
+    )
 }
 
 // GitHub #6852.
@@ -1821,6 +1856,8 @@ pub struct Drain {
     /// it drives ([`drain_period_us`]). `None` when a session's link rate is
     /// not stated.
     pub period_us: Option<u64>,
+    /// Why `period_us` is `None` ([`drain_period_unknown`]), for the gap.
+    pub period_unknown: String,
 }
 
 // GitHub #6852.
@@ -1848,8 +1885,10 @@ pub fn charge_drain(core: &mut Core, boot: usize, drain: &Drain) {
         )),
         (Some(_), None) => Some(gap(
             "wake-rate",
-            "the boot level drives the RMW sessions, and no session's link states the \
-             bandwidth and MTU (`[net.<name>]`) that bound how often a frame wakes the drain",
+            &format!(
+                "the boot level drives the RMW sessions, and {}",
+                drain.period_unknown
+            ),
         )),
         (Some(_), Some(_)) => None,
     };
@@ -3255,6 +3294,7 @@ mod tests {
                     c: Some(Term { us: 3, evidence }),
                     fact: "zenoh.drive_io_cost".into(),
                     period_us: Some(50),
+                    period_unknown: String::new(),
                 },
             );
             let v = analyse(&c)
@@ -3285,6 +3325,7 @@ mod tests {
                     .map(|g| SessionLink {
                         session: "s".into(),
                         fact: "zenoh.drive_io_cost".into(),
+                        unknown: None,
                         min_frame_gap_us: *g,
                     })
                     .collect::<Vec<_>>(),

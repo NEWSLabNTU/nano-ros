@@ -968,6 +968,9 @@ fn caller_on(c_us: Option<u64>, gaps: &[Option<u64>]) -> Option<SessionDrive> {
                 session: format!("s{i}"),
                 fact: "zenoh.drive_io_cost".into(),
                 min_frame_gap_us: *g,
+                unknown: g
+                    .is_none()
+                    .then(|| format!("link `s{i}` states no `[net]` table")),
             })
             .collect(),
     })
@@ -1191,13 +1194,25 @@ fn a_drain_is_released_by_every_link_frame_not_only_by_the_inputs_it_feeds() {
     assert_eq!(r(&two, "/boot/tick"), f);
 }
 
+// GitHub #6861: the gap names each session whose link is unknown, with
+// the fact that would state it (`caller_on`'s reason names its link's
+// `[net]` table), and a session whose link is known is not named; with no
+// session at all, it says so.
 #[test]
 fn an_unstated_link_rate_is_a_wake_rate_gap_naming_the_link() {
-    for gaps in [&[][..], &[Some(FRAME_GAP_US), None][..]] {
+    for (gaps, named, not) in [
+        (&[][..], "names no session", None),
+        (
+            &[Some(FRAME_GAP_US), None][..],
+            "session `s1`: link `s1` states no `[net]` table",
+            Some("session `s0`"),
+        ),
+    ] {
         let fp = iterate(&drained(1_000, caller_on(Some(DRAIN_US), gaps))).unwrap();
         for cb in ["/u/sub_ext", "/boot/tick"] {
             let why = verdict(&fp, cb).outcome.no_bound().expect("unbounded");
-            assert!(why.contains("[net.<name>]"), "{gaps:?} {cb}: {why}");
+            assert!(why.contains(named), "{gaps:?} {cb}: {why}");
+            assert!(not.is_none_or(|n| !why.contains(n)), "{gaps:?} {cb}: {why}");
         }
     }
 }
