@@ -2058,7 +2058,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.48.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2525,7 +2525,7 @@ dependencies = [
 [[package]]
 name = "ros-launch-manifest-check"
 version = "0.26.0"
-source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.43#af19061bb3735f6bfab0f38b4002a4f5024ed092"
+source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.47#d9e9de036746bd979d2aa0722acdf59f28898dc0"
 dependencies = [
  "codespan-reporting",
  "petgraph",
@@ -2538,7 +2538,7 @@ dependencies = [
 [[package]]
 name = "ros-launch-manifest-derive"
 version = "0.26.0"
-source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.43#af19061bb3735f6bfab0f38b4002a4f5024ed092"
+source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.47#d9e9de036746bd979d2aa0722acdf59f28898dc0"
 dependencies = [
  "ros-launch-manifest-model",
  "ros-launch-manifest-sched",
@@ -2548,7 +2548,7 @@ dependencies = [
 [[package]]
 name = "ros-launch-manifest-model"
 version = "0.26.0"
-source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.43#af19061bb3735f6bfab0f38b4002a4f5024ed092"
+source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.47#d9e9de036746bd979d2aa0722acdf59f28898dc0"
 dependencies = [
  "indexmap",
  "ros-launch-manifest-sched",
@@ -2562,7 +2562,7 @@ dependencies = [
 [[package]]
 name = "ros-launch-manifest-rlx"
 version = "0.26.0"
-source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.43#af19061bb3735f6bfab0f38b4002a4f5024ed092"
+source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.47#d9e9de036746bd979d2aa0722acdf59f28898dc0"
 dependencies = [
  "sha2",
  "unicode-normalization",
@@ -2571,7 +2571,7 @@ dependencies = [
 [[package]]
 name = "ros-launch-manifest-sched"
 version = "0.26.0"
-source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.43#af19061bb3735f6bfab0f38b4002a4f5024ed092"
+source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.47#d9e9de036746bd979d2aa0722acdf59f28898dc0"
 dependencies = [
  "ros-launch-manifest-types",
  "serde",
@@ -2582,7 +2582,7 @@ dependencies = [
 [[package]]
 name = "ros-launch-manifest-types"
 version = "0.26.0"
-source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.43#af19061bb3735f6bfab0f38b4002a4f5024ed092"
+source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.47#d9e9de036746bd979d2aa0722acdf59f28898dc0"
 dependencies = [
  "ros-launch-manifest-rlx",
  "serde",
@@ -3396,7 +3396,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
