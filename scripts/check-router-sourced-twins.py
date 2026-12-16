@@ -15,9 +15,15 @@ image sets AMENT_PREFIX_PATH as a plain ENV with nothing sourced, so all three
 skipped setup.bash and the router died on `libament_index_cpp.so`. The test
 that matches what running NEEDS is `<prefix>/lib` on LD_LIBRARY_PATH.
 
-This gate holds each twin to that: its decider must test the prefix's lib dir
-against LD_LIBRARY_PATH, and must not test the prefix against
-AMENT_PREFIX_PATH. A twin that drifts back fails here, by name.
+GitHub #6919 added the other half: running also needs AMENT_PREFIX_PATH (the
+router finds its default config through the ament index), and a shell that
+inherited the loader path without it skipped setup.bash and aborted on
+`Environment variable 'AMENT_PREFIX_PATH' is not set or empty`. So "sourced"
+is BOTH: `<prefix>/lib` on LD_LIBRARY_PATH and AMENT_PREFIX_PATH naming the
+prefix. Neither alone; issue 2344's image is the ament half alone.
+
+This gate holds each twin to both tests. A twin that drops either half fails
+here, by name.
 
 Buildless, milliseconds. The self-test runs on the normal path.
 """
@@ -29,7 +35,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
-# (path, what the decider must say, what it must not say)
+# (path, the loader-path test, the AMENT_PREFIX_PATH test): a decider says both.
 TWINS = [
     (
         "scripts/dev/zenohd.sh",
@@ -54,27 +60,30 @@ TWINS = [
 
 def check(texts: dict[str, str]) -> list[str]:
     problems = []
-    for path, want, forbid in TWINS:
+    for path, want_ld, want_ament in TWINS:
         text = texts.get(path)
         if text is None:
             problems.append(f"  {path}: missing. A twin that moved must be re-pointed here, "
                             "not dropped (its decider still exists somewhere).")
             continue
-        if forbid.search(text):
-            problems.append(f"  {path}: decides \"sourced\" by AMENT_PREFIX_PATH naming the "
-                            "prefix. The runner image sets that with nothing sourced (issue "
-                            "2344); test `<prefix>/lib` on LD_LIBRARY_PATH instead.")
-        if not want.search(text):
+        if not want_ld.search(text):
             problems.append(f"  {path}: no `<prefix>/lib`-on-LD_LIBRARY_PATH test in the "
-                            "shape its twins use. Change all three together, and this "
-                            "gate's patterns with them.")
+                            "shape its twins use. AMENT_PREFIX_PATH alone is issue 2344's "
+                            "image (set, nothing sourced). Change all three together, and "
+                            "this gate's patterns with them.")
+        if not want_ament.search(text):
+            problems.append(f"  {path}: no AMENT_PREFIX_PATH-names-the-prefix test in the "
+                            "shape its twins use. The loader path alone lets a router start "
+                            "with no AMENT_PREFIX_PATH, and it aborts (GitHub #6919).")
     return problems
 
 
 def self_test() -> None:
     good = {p: (REPO / p).read_text() for p, _, _ in TWINS}
     assert check(good) == [], check(good)
-    # Each twin reverted to the AMENT test is caught, by name.
+    # Each twin losing either half is caught, by name: each half is replaced
+    # by the other, which is both of the ways this has gone wrong (issue 2344
+    # kept only the ament half; #6919's defect kept only the loader path).
     reverts = {
         "scripts/dev/zenohd.sh": ('":${LD_LIBRARY_PATH:-}:" != *":$prefix/lib:"*',
                                   '":${AMENT_PREFIX_PATH:-}:" != *":$prefix:"*'),
@@ -83,14 +92,16 @@ def self_test() -> None:
             "ament_prefix_path.is_some_and(|v| std::env::split_paths(v).any(|p| p == prefix))"),
         "packages/cli/nros-cli-core/src/cmd/run_exec.rs": (
             'std::env::var_os("LD_LIBRARY_PATH")\n            .is_some_and(|v| std::env::split_paths(&v).any(|x| x == lib))',
-            'std::env::var_os("AMENT_PREFIX_PATH")\n            .is_some_and(|v| std::env::split_paths(&v).any(|x| x == p))'),
+            'std::env::var_os("AMENT_PREFIX_PATH")\n                .is_some_and(|v| std::env::split_paths(&v).any(|x| x == p))'),
     }
-    for path, (new, old) in reverts.items():
-        assert new in good[path], f"self-test: {path} no longer holds the fixed spelling"
-        bad = dict(good)
-        bad[path] = good[path].replace(new, old)
-        got = check(bad)
-        assert got and all(path in g for g in got), f"self-test: missed a revert of {path}: {got}"
+    for path, (ld, ament) in reverts.items():
+        for keep, drop in ((ld, ament), (ament, ld)):
+            assert drop in good[path], f"self-test: {path} no longer holds {drop!r}"
+            bad = dict(good)
+            bad[path] = good[path].replace(drop, keep)
+            got = check(bad)
+            assert got and all(path in g for g in got), (
+                f"self-test: {path} with only one half passed: {got}")
     # A twin that disappeared is a failure, not a pass.
     gone = dict(good)
     del gone[TWINS[0][0]]
@@ -110,8 +121,8 @@ def main() -> int:
               file=sys.stderr)
         print("\n".join(problems), file=sys.stderr)
         return 1
-    print(f"check-router-sourced-twins OK -- {len(TWINS)} launchers test <prefix>/lib on "
-          "LD_LIBRARY_PATH, none tests AMENT_PREFIX_PATH")
+    print(f"check-router-sourced-twins OK -- {len(TWINS)} launchers test both <prefix>/lib "
+          "on LD_LIBRARY_PATH and AMENT_PREFIX_PATH naming the prefix")
     return 0
 
 
