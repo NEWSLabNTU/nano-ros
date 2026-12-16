@@ -475,17 +475,36 @@ def _fingerprint_files(area: Path):
 
 def arm(areas: list[Path], state: dict, now: float) -> int:
     """Make the next read of every fingerprint file visible under relatime:
-    atime = mtime. Returns how many files were reset."""
+    atime = mtime. Returns how many files were reset.
+
+    A read made since the last trim (a dev build, cli-tests, a fixture build
+    between gates) lives only in that atime, so it is saved as the unit's
+    stamp BEFORE the reset; resetting first made an artifact read minutes ago
+    look days old (243 measured 72.5 h) and evicted it first."""
+    stamps = state.setdefault("units", {})
     n = 0
     for area in areas:
-        for f in _fingerprint_files(area):
-            try:
-                st = f.stat(follow_symlinks=False)
-                if st.st_atime > st.st_mtime:
-                    os.utime(f, (st.st_mtime, st.st_mtime), follow_symlinks=False)
-                    n += 1
-            except OSError:
-                pass
+        for profile in profiles_in(area):
+            for e in _scandir(profile / ".fingerprint"):
+                if not e.is_dir(follow_symlinks=False):
+                    continue
+                files = []
+                for f in _scandir(Path(e.path)):
+                    try:
+                        files.append((Path(f.path), f.stat(follow_symlinks=False)))
+                    except OSError:
+                        pass
+                read = max((st.st_atime for _, st in files if st.st_atime > st.st_mtime),
+                           default=0.0)
+                if read > stamps.get(e.path, 0.0):
+                    stamps[e.path] = read
+                for f, st in files:
+                    if st.st_atime > st.st_mtime:
+                        try:
+                            os.utime(f, (st.st_mtime, st.st_mtime), follow_symlinks=False)
+                            n += 1
+                        except OSError:
+                            pass
     state[ARMED_KEY] = now
     return n
 
@@ -1083,6 +1102,20 @@ def self_test() -> None:
                 if u.parent.name == ".fingerprint"}
         assert used["crate2"] == now, f"a read since the arm was not stamped: {used}"
         assert used["crate3"] < now - 3000, "an unread artifact was stamped"
+        # A read BETWEEN runs (after the last trim, before this arm) is saved
+        # as the stamp before the arm resets its atime (243: an artifact read
+        # 6 minutes earlier looked 72.5 h old after the arm).
+        st2: dict = {}
+        f3 = prof / ".fingerprint" / f"crate3-{3:016x}" / "lib-crate"
+        built = now - 72 * 3600
+        between = now - 360
+        os.utime(f3, (between, built))
+        arm([tgt], st2, now)
+        assert os.stat(f3).st_atime == built, "arm did not reset the atime"
+        used = {u.name.split("-")[0]: x for u, _, x in artifact_groups(tgt, st2, now + 5)
+                if u.parent.name == ".fingerprint"}
+        assert abs(used["crate3"] - between) < 1, (
+            f"a read between runs was forgotten by the arm: {(now - used['crate3']) / 3600:.1f} h")
         # The stamp outlives the atime: next run, unarmed reads are invisible.
         st.pop(ARMED_KEY)
         os.utime(f2, (stale, stale))
