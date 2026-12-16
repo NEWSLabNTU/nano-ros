@@ -31,12 +31,17 @@ back-to-back gates touched, so on a busy gate host `sizes-probe` stayed at 50 G
 (and then 74 G) against a 40 G budget while `--apply` freed 0.7 G. The only
 exemption is a unit the CURRENT run is using (`in_use`): a cargo lock held on
 one of its profile dirs, or a live process with a file open or its cwd inside
-it. An area still over budget once everything else is gone exits non-zero,
-naming it, so a budget is never reported as met when it is not.
+it. An area still over budget once everything else is gone is named in a
+WARNING, never reported as met, and never a failure (GitHub #6847): what is
+left is in use, possibly by the very run whose housekeeping this is, and a
+check may not judge the run it is part of. The next trim takes it.
 
 Units are not all cargo target dirs (`unit` in the budgets file):
 `cargo` finds them by `CACHEDIR.TAG` as above, `depth` takes the directories
-`depth` levels below the area (a Zephyr line's `build-*` dirs), and `cli-target`
+`depth` levels below the area (a Zephyr line's `build-*` dirs), `artifacts`
+takes each compiled artifact of a target dir (its fingerprint with the `deps/`,
+`build/` and `incremental/` entries of the same hash), so an over-budget warm
+dir loses its oldest artifacts instead of everything (GitHub #6847), and `cli-target`
 is the CLI's own target dir: every profile dir, `release/`'s caches last, never
 the `nros` binary the gate runs.
 
@@ -391,6 +396,41 @@ def dead_entries(profile: Path) -> list[Path]:
     return out
 
 
+def artifact_groups(area: Path) -> list[tuple[Path, list[Path], float]]:
+    """GitHub #6847: one unit per compiled artifact of every profile dir under
+    `area`, for a target dir that must never go whole. A unit is
+    `.fingerprint/<name>-<hash>` with every entry of `deps/`, `build/` and
+    `incremental/` carrying the same hash. Its last use is its fingerprint
+    files' newest atime/mtime: cargo reads them on every build, fresh or not.
+    Evicting one costs a rebuild of that artifact alone, and cargo, finding
+    the fingerprint gone, rebuilds it (never links a half-evicted unit)."""
+    out = []
+    for profile in profiles_in(area):
+        members: dict[str, list[Path]] = {}
+        used: dict[str, float] = {}
+        fp = profile / ".fingerprint"
+        for e in _scandir(fp):
+            if not e.is_dir(follow_symlinks=False) or "-" not in e.name:
+                continue
+            h = _hash_of(e.name)
+            members.setdefault(h, []).append(Path(e.path))
+            best = 0.0
+            for f in _scandir(Path(e.path)):
+                try:
+                    st = f.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                best = max(best, st.st_atime, st.st_mtime)
+            used[h] = max(used.get(h, 0.0), best)
+        for sub in ("deps", "build", "incremental"):
+            for e in _scandir(profile / sub):
+                if "-" in e.name and _hash_of(e.name) in members:
+                    members[_hash_of(e.name)].append(Path(e.path))
+        for h, paths in members.items():
+            out.append((paths[0], paths, used[h]))
+    return out
+
+
 def remove(paths: list[Path]) -> None:
     for p in paths:
         if p.is_dir() and not p.is_symlink():
@@ -428,10 +468,12 @@ def freed_by(paths: list[Path]) -> int:
 
 
 def plan(units: list[tuple[Path, int, float]], budget: int,
-         busy: set[Path] | frozenset = frozenset()) -> list[Path]:
+         busy: set[Path] | frozenset = frozenset(), total: int | None = None) -> list[Path]:
     """Least recently used first, until the area fits. Only a unit in `busy`
-    (used by the current run) is skipped: age never exempts one."""
-    total = sum(s for _, s, _ in units)
+    (used by the current run) is skipped: age never exempts one. `total` is
+    the area's measured size when the units' sizes do not add up to it (an
+    artifact unit's size is what removing it frees)."""
+    total = sum(s for _, s, _ in units) if total is None else total
     out = []
     # Lower tier first (a unit's stated priority: `release/`'s caches go
     # last), then least recently used, then the larger of two units used in
@@ -454,7 +496,8 @@ LAST_TIER_PARTS = {"release"}
 
 
 def tier_of(unit: Path) -> int:
-    return 1 if LAST_TIER_PARTS & set(unit.parts[-2:-1]) else 0
+    # `<profile>/<cache>` (cli-target) or `<profile>/.fingerprint/<artifact>`.
+    return 1 if LAST_TIER_PARTS & set(unit.parts[-3:-1]) else 0
 
 
 LOG_KEEP = 20
@@ -542,12 +585,25 @@ def trim(apply: bool, budgets_file: Path = BUDGETS) -> int:
                 remove(dead)
                 freed += dead_size
                 log.extend((e, 0, 0.0, "sources deleted") for e in dead)
-        seen: set[tuple[int, int]] = set()
-        listed = area_units(area, spec, triples)
-        units = [(u, size_of(u, seen), used) for u, used in listed]
-        total = sum(s for _, s, _ in units)
-        busy = {u for u, _, _ in units if total > budget and in_use(u, held)}
-        drop = plan(units, budget, busy)
+        members: dict[Path, list[Path]] = {}
+        if spec.get("unit") == "artifacts":
+            # GitHub #6847: never the whole dir. A profile whose cargo lock is
+            # held is in use as a whole; otherwise a group is in use when a
+            # live process holds one of its files.
+            groups = artifact_groups(area)
+            total = size_of(area)
+            locked = {pr for pr in profiles_in(area) if total > budget and cargo_locked(pr)}
+            units = [(u, freed_by(m), used) for u, m, used in groups]
+            members = {u: m for u, m, _ in groups}
+            busy = {u for u, m, _ in groups if total > budget and (
+                u.parent.parent in locked or any(in_use(x, held) for x in m))}
+        else:
+            seen: set[tuple[int, int]] = set()
+            listed = area_units(area, spec, triples)
+            units = [(u, size_of(u, seen), used) for u, used in listed]
+            total = sum(s for _, s, _ in units)
+            busy = {u for u, _, _ in units if total > budget and in_use(u, held)}
+        drop = plan(units, budget, busy, total)
         gone = sum(s for p, s, _ in units if p in drop)
         after = total - gone
         if drop:
@@ -558,15 +614,21 @@ def trim(apply: bool, budgets_file: Path = BUDGETS) -> int:
         else:
             verdict = "nothing evictable"
         if after > budget:
-            verdict += (f"; still {after / GIB:.1f} G, OVER budget: the rest is in use by a "
-                        f"running build ({len(busy)} unit(s))")
+            # GitHub #6847: what is left is in use, by this run or another.
+            # Reported, never a failure: a check may not judge the run it is
+            # part of, and the next trim takes it once it is free.
+            verdict += (f"; still {after / GIB:.1f} G, over budget: the rest is in use by a "
+                        f"running build ({len(busy)} unit(s)), left for the next trim")
             over.append(kind)
         print(f"trim-caches: {kind}: {len(units)} unit(s), {total / GIB:.1f} G "
               f"/ {budget / GIB:.0f} G budget -> {verdict}")
         if apply:
             for p, size, used in units:
                 if p in drop:
-                    shutil.rmtree(p, ignore_errors=True)
+                    if p in members:
+                        remove(members[p])
+                    else:
+                        shutil.rmtree(p, ignore_errors=True)
                     log.append((p, size, used,
                                 f"over budget: {kind} {total / GIB:.1f}/{budget / GIB:.0f} G"))
             freed += gone
@@ -575,8 +637,8 @@ def trim(apply: bool, budgets_file: Path = BUDGETS) -> int:
         print(f"trim-caches: freed {freed / GIB:.1f} G"
               + (f"; deletion log {path}" if path else ""))
     if over:
-        print(f"trim-caches: over budget after eviction: {', '.join(over)}", file=sys.stderr)
-        return 3
+        print(f"trim-caches: WARNING: over budget after eviction, all of it in use: "
+              f"{', '.join(over)}", file=sys.stderr)
     return 0
 
 
@@ -800,6 +862,60 @@ def self_test() -> None:
         remove(dead_entries(p))
         assert (p / "deps" / "liblive-aaaa.rlib").exists() and (p / ".fingerprint" / "live-aaaa").exists()
         assert dead_entries(p) == [], "a second pass finds nothing"
+
+        # GitHub #6847: a warm target dir over budget loses its OLDEST
+        # artifacts, never the whole dir, and keeps what fits.
+        tgt = t / "target"
+        prof = tgt / "debug"
+        for i in range(4):
+            h = f"{i:016x}"
+            fpd = prof / ".fingerprint" / f"crate{i}-{h}"
+            fpd.mkdir(parents=True)
+            (fpd / "lib-crate").write_text("x")
+            (prof / "deps").mkdir(exist_ok=True)
+            (prof / "deps" / f"libcrate{i}-{h}.rlib").write_bytes(b"\0" * 1_000_000)
+            (prof / "deps" / f"crate{i}-{h}.d").write_text("")
+            (prof / "build" / f"crate{i}-{h}").mkdir(parents=True)
+            (prof / "incremental" / f"crate{i}-{h}").mkdir(parents=True)
+            age = now - (4 - i) * 3600  # crate0 oldest
+            os.utime(fpd / "lib-crate", (age, age))
+        groups = artifact_groups(tgt)
+        assert len(groups) == 4, groups
+        assert all(len(m) == 5 for _, m, _ in groups), [m for _, m, _ in groups]
+        units = [(u, freed_by(m), used) for u, m, used in groups]
+        drop = plan(units, 2_500_000, total=size_of(tgt))
+        names = sorted(u.name.split("-")[0] for u in drop)
+        assert names == ["crate0", "crate1"], f"evicted {names}, wanted the two oldest"
+        busy = {u for u in (g[0] for g in groups) if u.name.startswith("crate0")}
+        drop = plan(units, 2_500_000, busy, total=size_of(tgt))
+        names = sorted(u.name.split("-")[0] for u in drop)
+        assert names == ["crate1", "crate2"], f"a unit in use was evicted or skipped wrongly: {names}"
+        cfgf = t / "budgets-artifacts.toml"
+        cfgf.write_text(f'[area.t]\nbudget_gib = 0.0025\nbase = "repo"\npath = "{tgt}"\nunit = "artifacts"\n')
+        # An absolute `path` is taken as is (`ROOT / "/abs"` is `/abs`). The
+        # real deletion log must not record a synthetic tree.
+        global write_log
+        real_log, write_log = write_log, lambda rows: None
+        try:
+            assert trim(True, cfgf) == 0
+            assert tgt.is_dir() and (prof / ".fingerprint").is_dir(), "the target dir went whole"
+            left = sorted(e.name.split("-")[0] for e in os.scandir(prof / ".fingerprint"))
+            assert left == ["crate2", "crate3"], f"kept {left}, wanted the two newest"
+            assert not any(e.name.startswith("libcrate0") for e in os.scandir(prof / "deps"))
+            assert not (prof / "build" / f"crate0-{0:016x}").exists()
+            # A remainder still over budget because it is in use is a WARNING,
+            # exit 0: the gate whose own target dir this is must not go red.
+            import fcntl
+            lock = prof / ".cargo-lock"
+            lock.write_text("")
+            with open(lock, "rb") as fh:
+                fcntl.flock(fh, fcntl.LOCK_EX)
+                cfgf.write_text(f'[area.t]\nbudget_gib = 0.000001\nbase = "repo"\npath = "{tgt}"\nunit = "artifacts"\n')
+                assert trim(True, cfgf) == 0, "an in-use remainder failed the trim"
+                left = sorted(e.name.split("-")[0] for e in os.scandir(prof / ".fingerprint"))
+                assert left == ["crate2", "crate3"], f"evicted from a profile a build holds: {left}"
+        finally:
+            write_log = real_log
 
 
 def main() -> int:
