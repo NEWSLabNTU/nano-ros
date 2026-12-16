@@ -67,6 +67,9 @@ fn main() {
     // compiles `nros_platform_freertos` below.
     if nros_board_common::platform_port::defer_to_graph_provider("nros-board-freertos", "FreeRTOS")
     {
+        // The C library still links here, where the board overlay used to link
+        // it. GitHub #6926.
+        nros_board_common::freertos_build::link_newlib();
         println!("cargo:rerun-if-changed=build.rs");
         return;
     }
@@ -505,6 +508,10 @@ fn main() {
         "cargo:rustc-link-lib=static={}",
         nros_board_common::freertos_build::KERNEL_ARCHIVE
     );
+    // Newlib and libgcc AFTER the archives above, so the platform object's
+    // strong `__malloc_lock` / `__malloc_unlock` come first on the link line and
+    // libc's do-nothing pair is never taken. GitHub #6926.
+    nros_board_common::freertos_build::link_newlib();
 
     // --- Rerun triggers ---
     // Compiled inputs are declared by `emit_header_deps` above (issue 1580);

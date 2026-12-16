@@ -685,19 +685,8 @@ pub fn run_overlay(overlay: &Overlay<'_>) {
         println!("cargo:rustc-link-lib=static={lib}");
     }
 
-    // --- Newlib (libc + nosys stubs) — multilib-correct discovery ---
-    // zenoh-pico and lwIP call standard C functions; `--print-file-name` finds
-    // the multilib-correct paths (`--print-sysroot` is empty on some distros).
-    for file in ["libc.a", "libgcc.a"] {
-        let path = gcc_print_file(file);
-        let dir = Path::new(&path)
-            .parent()
-            .unwrap_or_else(|| panic!("arm-none-eabi-gcc returned a parentless path for {file}"));
-        println!("cargo:rustc-link-search={}", dir.display());
-    }
-    println!("cargo:rustc-link-lib=static=c");
-    println!("cargo:rustc-link-lib=static=nosys");
-    println!("cargo:rustc-link-lib=static=gcc");
+    // --- Newlib --- NOT here: `nros-board-freertos` links it, after the
+    // platform archive, through `link_newlib` below. GitHub #6926.
 
     // --- Rerun triggers ---
     // The compiled inputs (board C files, config headers) are declared by
@@ -712,6 +701,40 @@ pub fn run_overlay(overlay: &Overlay<'_>) {
     // and unset. Their CONTENT is what the depfiles above declare.
     println!("cargo:rerun-if-env-changed=FREERTOS_PORT");
     println!("cargo:rerun-if-env-changed=FREERTOS_CFLAGS");
+}
+
+/// Link newlib (libc + nosys stubs) and libgcc for the RIGHT multilib, placed
+/// so the platform's strong `__malloc_lock` / `__malloc_unlock` are the ones the
+/// image takes.
+///
+/// `nros-board-freertos` calls this right after it names its own archives. The
+/// libraries are unbundled (`-bundle`), and rustc puts a crate's unbundled
+/// native libraries right after that crate's rlib on the link line. So libc
+/// comes after the rlib holding the platform object, as it does in a C image.
+///
+/// It used to be the board overlay's job. The overlay depends on
+/// `nros-board-freertos`, so its rlib, with libc bundled inside, came first on
+/// the line. rust-lld takes an archive symbol from the first archive that
+/// defines it, so an image whose first `__malloc_lock` reference came before
+/// anything else from the platform object took libc's do-nothing `mlock.o`,
+/// and then the platform object collided with it.
+///
+/// # Panics
+/// When `arm-none-eabi-gcc` cannot be run or cannot resolve a multilib file.
+// GitHub #6926.
+pub fn link_newlib() {
+    // zenoh-pico and lwIP call standard C functions; `--print-file-name` finds
+    // the multilib-correct paths (`--print-sysroot` is empty on some distros).
+    for file in ["libc.a", "libgcc.a"] {
+        let path = gcc_print_file(file);
+        let dir = Path::new(&path)
+            .parent()
+            .unwrap_or_else(|| panic!("arm-none-eabi-gcc returned a parentless path for {file}"));
+        println!("cargo:rustc-link-search={}", dir.display());
+    }
+    println!("cargo:rustc-link-lib=static:-bundle=c");
+    println!("cargo:rustc-link-lib=static:-bundle=nosys");
+    println!("cargo:rustc-link-lib=static:-bundle=gcc");
 }
 
 fn resolve_overlay_env(default_port: &str) -> OverlayEnv {
