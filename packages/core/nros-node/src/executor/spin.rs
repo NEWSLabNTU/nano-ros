@@ -7369,7 +7369,13 @@ impl<'s> Executor<'s> {
     /// bridge's source sub + dest pub agree on topic construction.
     // Issue 2956 -- `on_demand` is the eighth: the writer's put shape, which the
     // topic construction below must see, so it rides with the rest.
+    // GitHub #5774 -- never inlined: it builds the topic, the QoS and the
+    // backend handle in a frame of its own. Under the compact log format its
+    // log sites shrink it under the inline threshold, and then it lands in
+    // its callers' frames: twice in `enable_parameter_events_on`, which took
+    // that frame from 2,868 B to 4,328 B, past the 4 KiB cap.
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     fn create_raw_publisher_handle_on(
         &mut self,
         node_id: super::node_record::NodeId,
