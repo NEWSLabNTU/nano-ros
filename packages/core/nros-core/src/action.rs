@@ -726,7 +726,7 @@ mod get_result_response_tests {
     impl Oracle {
         fn align(&mut self, n: usize) {
             let a = n.min(self.max_align);
-            while self.out.len() % a != 0 {
+            while !self.out.len().is_multiple_of(a) {
                 self.out.push(0);
             }
         }
