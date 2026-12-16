@@ -188,8 +188,24 @@ nros_zenohd_warn_if_unpaired() {
 # signal the Rust harness sets with `prctl(PR_SET_PDEATHSIG)`
 # (`nros_tests::process::set_new_process_group`). Without `setpriv` (a host
 # that is not Linux, or a util-linux older than 2.33) it starts as before.
+# GitHub #6916 -- the router's OWN zenoh library dir, the shell twin of
+# `paired_zenoh_library_dir` (nros-tests' zenohd_router.rs):
+#   <prefix>/lib/rmw_zenoh_cpp/rmw_zenohd -> <prefix>/opt/zenoh_cpp_vendor/lib
+# printed only when it holds `libzenohc.so`. `rmw_zenohd` loads libzenohc by
+# SONAME from there, a different dir from `<prefix>/lib`, so a shell that has
+# `<prefix>/lib` on the loader path but not this dir (part of a ROS setup
+# inherited) skips the `setup.bash` below and then cannot start the router:
+# `libzenohc.so: cannot open shared object file`.
+nros_router_paired_lib_dir() {
+    local bin="${1:?nros_router_paired_lib_dir: a router path is required}" prefix dir
+    prefix="$(dirname "$(dirname "$(dirname "$bin")")")"
+    dir="$prefix/opt/zenoh_cpp_vendor/lib"
+    [ -e "$dir/libzenohc.so" ] && printf '%s\n' "$dir"
+    return 0
+}
+
 nros_router_env_exec() {
-    local bin="${1:?nros_router_env_exec: a router path is required}" dir prefix
+    local bin="${1:?nros_router_env_exec: a router path is required}" dir prefix paired
     dir="$(dirname "$bin")"
     prefix="$(dirname "$(dirname "$dir")")"
     # "Sourced" means the prefix's lib dir is on the loader path, which is
@@ -201,6 +217,13 @@ nros_router_env_exec() {
         set +u
         # shellcheck disable=SC1091
         . "$prefix/setup.bash"
+    fi
+    # GitHub #6916 -- pair the zenoh library whatever was sourced, and FIRST,
+    # so neither a partial ROS environment nor another libzenohc on the loader
+    # path (issue 0774) decides which one the router loads.
+    paired="$(nros_router_paired_lib_dir "$bin")"
+    if [ -n "$paired" ]; then
+        export LD_LIBRARY_PATH="$paired${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     fi
     if command -v setpriv >/dev/null 2>&1 \
        && setpriv --help 2>&1 | grep -q -- '--pdeathsig'; then
