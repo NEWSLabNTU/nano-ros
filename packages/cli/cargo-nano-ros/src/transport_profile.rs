@@ -63,6 +63,12 @@ pub const FACT_SCOPES: &[&str] = &[
     // `knob.<registry key>`: the knob's value on this build (a bool is 1 or
     // 0), for a stage or a flow a knob switches (`knob.zenoh.tx_batch`).
     "knob",
+    // `platform.<port>`: 1 when the image builds for the platform port
+    // `<port>` (a `[port.<port>]` key of the backend's descriptor, spelled as
+    // there), else 0. For a stage the port, not a knob, decides: a port fixes
+    // its own threading mode, and a knob it never reads states nothing about
+    // its build. GitHub #6852.
+    "platform",
     "queue",
     "server",
     "link",
@@ -537,6 +543,36 @@ impl RealtimeProfile {
     /// Every component list with the name its rows and claims go by.
     pub fn directions(&self) -> [(&'static str, &Vec<Component>); 3] {
         [("tx", &self.tx), ("rx", &self.rx), ("local", &self.local)]
+    }
+
+    /// Who drives the receive path on a build whose facts `fact` states: a
+    /// task of the backend's own only when an rx `server` row with
+    /// `drive = "task"` is present on it (its condition holds, with every
+    /// fact it reads stated). Anything else, an unstated fact included, is
+    /// [`Drive::ExecutorPolled`]: the executor's caller drives the session,
+    /// which charges the arrival a drain on the worker that runs it, the
+    /// sound direction. `None` when the profile states no rx server.
+    // GitHub #6852: unknown is never read as a task.
+    pub fn rx_drive(&self, fact: &dyn Fn(&str) -> Option<f64>) -> Option<Drive> {
+        let servers: Vec<(&Option<Expr>, &Drive)> = self
+            .rx
+            .iter()
+            .filter_map(|c| match c {
+                Component::Server { when, drive, .. } => Some((when, drive)),
+                _ => None,
+            })
+            .collect();
+        if servers.is_empty() {
+            return None;
+        }
+        let task = servers.iter().any(|(when, drive)| {
+            **drive == Drive::Task && when.as_ref().is_none_or(|w| w.holds(fact) == Ok(true))
+        });
+        Some(if task {
+            Drive::Task
+        } else {
+            Drive::ExecutorPolled
+        })
     }
 }
 
@@ -1979,6 +2015,225 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
             unknown.is_empty(),
             "knobs no registry declares: {unknown:?}"
         );
+    }
+
+    // GitHub #6852 -- the drive mode the descriptor states is the shim's.
+    /// zpico.c's `ZPICO_DRIVE_THREAD` condition, as its terms: each is
+    /// `Z_FEATURE_MULTI_THREAD == 1` or `!defined(<macro>)`. A term of any
+    /// other shape fails, so a change to the macro is a change to this test.
+    fn shim_drive_thread_terms() -> Vec<String> {
+        let (_, c) = in_tree("rmw/zenoh/zpico-sys/c/zpico/zpico.c");
+        let lines: Vec<&str> = c.lines().collect();
+        let define = lines
+            .iter()
+            .position(|l| l.trim() == "#define ZPICO_DRIVE_THREAD 1")
+            .expect("zpico.c defines ZPICO_DRIVE_THREAD");
+        let start = (0..define)
+            .rev()
+            .find(|&i| lines[i].trim_start().starts_with("#if"))
+            .expect("the define sits under an #if");
+        let cond: String = lines[start..define]
+            .iter()
+            .map(|l| l.trim().trim_end_matches('\\').trim())
+            .collect::<Vec<_>>()
+            .join(" ");
+        cond.trim_start_matches("#if")
+            .split("&&")
+            .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect()
+    }
+
+    /// The shim's answer for a build with `defined` macros and this
+    /// `Z_FEATURE_MULTI_THREAD`.
+    fn shim_drives_a_thread(terms: &[String], defined: &[String], multi_thread: u8) -> bool {
+        terms.iter().all(|t| {
+            if t == "Z_FEATURE_MULTI_THREAD == 1" {
+                multi_thread == 1
+            } else if let Some(m) = t
+                .strip_prefix("!defined(")
+                .and_then(|m| m.strip_suffix(')'))
+            {
+                !defined.iter().any(|d| d == m)
+            } else {
+                panic!("a term of ZPICO_DRIVE_THREAD this test cannot read: `{t}`")
+            }
+        })
+    }
+
+    /// For every port the zenoh descriptor builds, every link it can build it
+    /// with, and either value of `zenoh.multi_thread`, the descriptor's rx
+    /// drive is a task exactly when the shim's macro chooses THREAD mode.
+    ///
+    /// The macros a port's build defines are its `[port.*]` `defines` and
+    /// `defines_kv`. Its `Z_FEATURE_MULTI_THREAD` is the `defines_kv` value;
+    /// where the port states none, POSIX takes the knob (nros-zpico-build's
+    /// `posix_multi_thread`) and so does Zephyr (its module maps
+    /// `CONFIG_NROS_ZENOH_MULTI_THREAD`), and any other port gets the
+    /// generated config header's default, 0. A bare-metal build with a
+    /// serial link alone swaps `ZPICO_SMOLTCP` for `ZPICO_SERIAL` (the
+    /// zpico build runner's step 6).
+    #[test]
+    fn rx_drive_agrees_with_the_shim_on_every_port() {
+        let terms = shim_drive_thread_terms();
+        assert!(terms.len() >= 4, "{terms:?}");
+        let (path, text) = in_tree("rmw/zenoh/nros-rmw-zenoh/nros-rmw.toml");
+        let p = parse_rmw_realtime(&text, &path.display().to_string())
+            .unwrap()
+            .unwrap();
+        let doc: toml::Value = toml::from_str(&text).unwrap();
+        let ports = doc["port"].as_table().unwrap();
+        let strs = |v: Option<&toml::Value>| -> Vec<String> {
+            v.and_then(toml::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|d| d.as_str().map(str::to_string))
+                .collect()
+        };
+        let mut checked = Vec::new();
+        for (port, t) in ports {
+            let kv = t.get("defines_kv").and_then(toml::Value::as_table);
+            let mut defined = strs(t.get("defines"));
+            defined.extend(kv.into_iter().flat_map(|kv| kv.keys().cloned()));
+            // A conditional define the macro reads would make the answer
+            // depend on a capability this test does not walk.
+            let conditional: Vec<String> = t
+                .get("defines_conditional")
+                .and_then(toml::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|d| d.get("name")?.as_str().map(str::to_string))
+                .collect();
+            assert!(
+                !conditional
+                    .iter()
+                    .any(|d| terms.iter().any(|t| t.contains(d.as_str()))),
+                "{port}: the macro reads a conditional define"
+            );
+            let mut links = vec![("as stated", defined.clone())];
+            if defined.iter().any(|d| d == "ZPICO_SMOLTCP") {
+                let serial = defined
+                    .iter()
+                    .map(|d| {
+                        if d == "ZPICO_SMOLTCP" {
+                            "ZPICO_SERIAL".to_string()
+                        } else {
+                            d.clone()
+                        }
+                    })
+                    .collect();
+                links.push(("serial only", serial));
+            }
+            let stated_mt = kv
+                .and_then(|kv| kv.get("Z_FEATURE_MULTI_THREAD"))
+                .and_then(toml::Value::as_str)
+                .map(|v| v.parse::<u8>().unwrap());
+            for knob in [0u8, 1] {
+                let mt = match (stated_mt, port.as_str()) {
+                    (Some(mt), _) => mt,
+                    (None, "posix" | "zephyr") => knob,
+                    (None, _) => 0,
+                };
+                for (link, defined) in &links {
+                    let shim = shim_drives_a_thread(&terms, defined, mt);
+                    let fact = |f: &str| match f.strip_prefix("platform.") {
+                        Some(name) => Some(if name == port { 1.0 } else { 0.0 }),
+                        None => (f == "knob.zenoh.multi_thread").then_some(f64::from(knob)),
+                    };
+                    let drive = p.rx_drive(&fact).unwrap();
+                    assert_eq!(
+                        drive == Drive::Task,
+                        shim,
+                        "port `{port}`, link {link}, zenoh.multi_thread = {knob}: the shim \
+                         drives a thread: {shim}, the descriptor says {drive:?}"
+                    );
+                    checked.push((port.clone(), shim));
+                }
+            }
+        }
+        // Both modes are reached, so neither side is constant.
+        assert!(checked.iter().any(|(_, t)| *t) && checked.iter().any(|(_, t)| !*t));
+        for port in [
+            "posix",
+            "zephyr",
+            "freertos",
+            "nuttx",
+            "threadx",
+            "bare-metal",
+        ] {
+            assert!(checked.iter().any(|(p, _)| p == port), "{port} unchecked");
+        }
+    }
+
+    /// ThreadX sets `Z_FEATURE_MULTI_THREAD = 1` and still runs zenoh in
+    /// caller mode, so the knob at 1 does not make its drive a task; nor on
+    /// a bare-metal build.
+    #[test]
+    fn threadx_and_bare_metal_with_multi_thread_on_are_driven_by_the_caller() {
+        let (path, text) = in_tree("rmw/zenoh/nros-rmw-zenoh/nros-rmw.toml");
+        let p = parse_rmw_realtime(&text, &path.display().to_string())
+            .unwrap()
+            .unwrap();
+        for port in ["threadx", "bare-metal"] {
+            let fact = |f: &str| match f.strip_prefix("platform.") {
+                Some(name) => Some(if name == port { 1.0 } else { 0.0 }),
+                None => (f == "knob.zenoh.multi_thread").then_some(1.0),
+            };
+            assert_eq!(p.rx_drive(&fact), Some(Drive::ExecutorPolled), "{port}");
+        }
+    }
+
+    /// A build whose platform or knob nobody states is driven by the caller:
+    /// unknown is never read as a task of the backend's own.
+    #[test]
+    fn an_unstated_drive_is_the_callers() {
+        let (path, text) = in_tree("rmw/zenoh/nros-rmw-zenoh/nros-rmw.toml");
+        let p = parse_rmw_realtime(&text, &path.display().to_string())
+            .unwrap()
+            .unwrap();
+        assert_eq!(p.rx_drive(&|_| None), Some(Drive::ExecutorPolled));
+        // The knob alone, at 1, says nothing about the port.
+        let knob_only = |f: &str| (f == "knob.zenoh.multi_thread").then_some(1.0);
+        assert_eq!(p.rx_drive(&knob_only), Some(Drive::ExecutorPolled));
+        // A port the rows do not name is caller mode.
+        let other = |f: &str| {
+            f.starts_with("platform.")
+                .then_some(0.0)
+                .or_else(|| (f == "knob.zenoh.multi_thread").then_some(1.0))
+        };
+        assert_eq!(p.rx_drive(&other), Some(Drive::ExecutorPolled));
+    }
+
+    /// XRCE's read path is always the caller's.
+    #[test]
+    fn the_xrce_drive_is_always_the_callers() {
+        let (path, text) = in_tree("rmw/xrce/nros-rmw-xrce/nros-rmw.toml");
+        let p = parse_rmw_realtime(&text, &path.display().to_string())
+            .unwrap()
+            .unwrap();
+        assert_eq!(p.rx_drive(&|_| Some(1.0)), Some(Drive::ExecutorPolled));
+    }
+
+    /// Every `platform.<port>` the zenoh profile names is a port its
+    /// descriptor builds, so a misspelt port cannot read as "another port"
+    /// and quietly take caller mode where the build runs a thread.
+    #[test]
+    fn every_platform_the_zenoh_profile_names_is_one_of_its_ports() {
+        let (path, text) = in_tree("rmw/zenoh/nros-rmw-zenoh/nros-rmw.toml");
+        let p = parse_rmw_realtime(&text, &path.display().to_string())
+            .unwrap()
+            .unwrap();
+        let doc: toml::Value = toml::from_str(&text).unwrap();
+        let ports = doc["port"].as_table().unwrap();
+        let mut named = 0;
+        for c in &p.rx {
+            for f in c.when().map(Expr::facts).unwrap_or_default() {
+                if let Some(port) = f.strip_prefix("platform.") {
+                    named += 1;
+                    assert!(ports.contains_key(port), "`{f}` names no [port.{port}]");
+                }
+            }
+        }
+        assert!(named >= 4);
     }
 
     /// The registry check is not vacuous: a misspelt knob is caught.
