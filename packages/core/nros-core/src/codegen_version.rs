@@ -332,14 +332,17 @@ pub const NROS_CODEGEN_VERSION: u32 = CODEGEN_RANGE.1;
 /// still compiles: it includes neither the new header nor anything that does.
 /// A version-21 tree includes a header a 20 runtime does not ship.
 ///
-/// 22, MIN 22: an action's raw result bytes are the whole serialized
+/// 22, MIN unchanged: an action's raw result bytes are the whole serialized
 /// `GetResult_Response`, one CDR stream, as every ROS 2 peer encodes the
 /// reply. A generated C action fills three new descriptor slots
-/// (`get_result_response_serialize`, `_deserialize`, `_serialize_default`),
-/// which the runtime requires to register a server; a generated C++ result
-/// exports `ffi_serialize_response` / `ffi_deserialize_response`, which the
-/// runtime's templates call. A version-21 tree has neither, so it cannot run
-/// here, and MIN moves with the version.
+/// (`get_result_response_serialize`, `_deserialize`, `_serialize_default`)
+/// and a generated C++ result exports `ffi_serialize_response` /
+/// `ffi_deserialize_response`. A tree below 22 still compiles and runs every
+/// message and service; its ACTIONS are refused by name instead -- a C action
+/// server at `rclc_executor_attach_action_server`, a C++ action template by a
+/// `static_assert` -- both naming `nros sync`. MIN stays put because the
+/// pinned `nros` release emits 21; it moves to 22, and the refusals go, once a
+/// release emits 22.
 ///
 /// The range `[NROS_CODEGEN_VERSION_MIN, NROS_CODEGEN_VERSION]` is expressed to
 /// C and C++ as a SET OF DEFINED SYMBOLS rather than as a comparison — see

@@ -4390,6 +4390,32 @@ cpp-headers:
         fi; \
     done
 
+    # #6840 -- an action Result type from codegen 21 or older (no
+    # GetResult_Response codec) is refused ONCE, readably, naming `nros sync`,
+    # and never as a missing member deep in a template.
+    echo "  - an action Result from codegen 21 is REFUSED, naming nros sync"
+    f="packages/api/nros-cpp/tests/compile/ros2_refuse_codegen21_action_result_probe.cpp"; \
+    test -f "$f" || { echo "ERROR: $f is MISSING -- this check passes on absence." >&2; exit 1; }; \
+    if "$_cxx" -fsyntax-only -std=c++14 -DNROS_CPP_STD=1 -fno-exceptions -fno-rtti \
+           -I"$cppgen" -I"$cgen" \
+           -Ipackages/api/nros-cpp/include -Ipackages/api/nros-c/include \
+           -Ipackages/platform/nros-platform-api/include "$f" 2>"tmp/refuse-codegen21-result.log"; then \
+        echo "ERROR: $f COMPILED. A codegen-21 action Result was accepted." >&2; exit 1; \
+    fi; \
+    for _needle in "REFUSED by nano-ros" "nros sync"; do \
+        nros_grep_q "$_needle" "tmp/refuse-codegen21-result.log" && _rc=0 || _rc=$?; \
+        if [ "$_rc" -ne 0 ]; then \
+            echo "ERROR: $f failed WITHOUT '$_needle' -- see tmp/refuse-codegen21-result.log" >&2; \
+            exit 1; \
+        fi; \
+    done; \
+    nros_grep_q -E "has no member|is not a member" "tmp/refuse-codegen21-result.log" && _rc=0 || _rc=$?; \
+    if [ "$_rc" -eq 0 ]; then \
+        echo "ERROR: $f also failed with a raw missing-member error; the refusal must be the only one." >&2; \
+        echo "       See tmp/refuse-codegen21-result.log" >&2; \
+        exit 1; \
+    fi
+
     # issue 3003 -- `rclcpp::Executor` is NOT movable: its context points
     # into itself. C++14, the lowest standard a toolchain builds nros-cpp
     # with. The diagnostic is matched on the deleted move, in either
