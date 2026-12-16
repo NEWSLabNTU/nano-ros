@@ -1,0 +1,5 @@
+{
+  "key": "cpp:Client::probe_service_is_ready",
+  "verdict": "extension",
+  "why": "2026-12-17 (GitHub #6953): the tri-state that `cpp:Client::service_is_ready` used to return, under a name of its own. RFC-0018 has no exceptions, so a failed probe and a successful \"no server\" must stay distinguishable: `ok(true)` a server is visible, `ok(false)` none is, `error(Unsupported)` the backend cannot tell (XRCE), `error(<code>)` the probe failed. Upstream has no such method, because rclcpp throws where we return; the upstream name now returns upstream's bare `bool` (an error reads as not ready), and the verdict on that move is written at `cpp:Client::service_is_ready`. The same method is on `ClientHandle<S>` and `PollClient<S>`, which inherit this row's verdict."
+}
