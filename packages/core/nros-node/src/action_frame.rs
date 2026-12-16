@@ -1,7 +1,8 @@
 //! Wire framing of the action messages an action CLIENT takes off the wire —
 //! the ONE place their payload offsets are spelled.
 //!
-//! The producer side (`action_core::write_get_result_header`,
+//! The producer side (~~`action_core::write_get_result_header`~~, now the
+//! producer's own serialized `GetResult_Response`,
 //! `publish_feedback_raw`) writes these frames with a [`CdrWriter`], so its
 //! offsets fall out of `align()` and are never written down. Every CONSUMER
 //! used to spell them itself — the arena dispatch, the typed dispatch, the C
@@ -277,7 +278,10 @@ mod tests {
         // GitHub #6840 -- a reply that ends at its header carries no status;
         // one byte after it IS the status (a result may be empty).
         assert_eq!(result_status(&[0, 1, 0, 0]), None);
-        assert_eq!(result_status(&[0, 1, 0, 0, 4]), Some(GoalStatusCode::Succeeded));
+        assert_eq!(
+            result_status(&[0, 1, 0, 0, 4]),
+            Some(GoalStatusCode::Succeeded)
+        );
         assert_eq!(result_status(&[0, 9, 0, 0, 1, 0, 0, 0]), None);
         assert_eq!(feedback_fields(&[0u8; FEEDBACK_PAYLOAD_OFFSET]), None);
         assert!(!goal_accepted(&[0, 1, 0, 0]));

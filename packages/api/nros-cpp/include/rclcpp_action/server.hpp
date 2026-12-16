@@ -98,7 +98,7 @@ template <class A> inline nros_cpp_action_hashes_t action_endpoint_hashes() {
 // of the five names.
 namespace rclcpp_action {
 namespace detail {
-// GitHub #6839 -- what an action server answers a goal it does not know with:
+// what an action server answers a goal it does not know with:
 // a `GetResult_Response` holding a value-initialized result, as rclcpp answers.
 template <typename A>
 int32_t default_get_result_response(uint8_t* buf, size_t cap, size_t* out_len) {
@@ -523,7 +523,7 @@ template <typename A> class Server {
                                    const ResultType& result) {
         if (!initialized_) return ::rclcpp::Result(::rclcpp::ErrorCode::NotInitialized);
 
-        // GitHub #6840 -- the whole `GetResult_Response`, one stream, as every
+        // the whole `GetResult_Response`, one stream, as every
         // ROS 2 peer decodes it; the runtime sets its status.
         uint8_t buf[::rclcpp::detail::buffer_bounds<ResultType>::tx +
                     ::rclcpp::detail::kGetResultResponseOverhead];

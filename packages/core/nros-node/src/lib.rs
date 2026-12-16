@@ -203,6 +203,10 @@ pub(crate) fn tx_writer(buf: &mut [u8]) -> Result<nros_core::CdrWriter<'_>, nros
 // valid `GetResult_Response` for a result whose first member is 4-aligned:
 // `[header][status][pad to 4][bytes]`, so the result starts at reply byte 8.
 #[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "used by the executor tests, which some feature sets compile out"
+)]
 pub(crate) fn test_response(result: &[u8]) -> heapless::Vec<u8, 512> {
     let mut v = heapless::Vec::new();
     v.extend_from_slice(&[0x00, 0x01, 0x00, 0x00, 0, 0, 0, 0])
@@ -214,6 +218,10 @@ pub(crate) fn test_response(result: &[u8]) -> heapless::Vec<u8, 512> {
 // GitHub #6839 -- the unknown-goal reply of a raw server in a test: an empty
 // result, in the same opaque shape as `test_response`.
 #[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "used by the executor tests, which some feature sets compile out"
+)]
 pub(crate) fn test_default_response(
     _context: *mut core::ffi::c_void,
     buf: &mut [u8],

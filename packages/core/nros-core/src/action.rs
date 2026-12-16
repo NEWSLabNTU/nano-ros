@@ -733,7 +733,8 @@ mod get_result_response_tests {
         fn put(&mut self, f: F) {
             if let F::Str(s) = f {
                 self.align(4);
-                self.out.extend_from_slice(&((s.len() + 1) as u32).to_le_bytes());
+                self.out
+                    .extend_from_slice(&((s.len() + 1) as u32).to_le_bytes());
                 self.out.extend_from_slice(s.as_bytes());
                 self.out.push(0);
                 return;

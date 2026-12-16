@@ -1,0 +1,65 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros"
+kind = "extern"
+from = 33
+delta = 1
+reason = "GitHub #6840 and #6839: an action raw result is the whole serialized GetResult_Response, and every raw server registration carries an unknown-goal reply producer. The C and C++ producers are unsafe fns called through the registration context (the server struct or storage); the C++ server keeps the template extern C producer; one C helper completes a goal from bytes for succeed, abort and canceled; the component result dispatch builds its callback context inline."
+
+[[change]]
+crate = "nros-c"
+kind = "block"
+from = 600
+delta = 2
+reason = "GitHub #6840 and #6839: an action raw result is the whole serialized GetResult_Response, and every raw server registration carries an unknown-goal reply producer. The C and C++ producers are unsafe fns called through the registration context (the server struct or storage); the C++ server keeps the template extern C producer; one C helper completes a goal from bytes for succeed, abort and canceled; the component result dispatch builds its callback context inline."
+
+[[change]]
+crate = "nros-c"
+kind = "fn"
+from = 107
+delta = 2
+reason = "GitHub #6840 and #6839: an action raw result is the whole serialized GetResult_Response, and every raw server registration carries an unknown-goal reply producer. The C and C++ producers are unsafe fns called through the registration context (the server struct or storage); the C++ server keeps the template extern C producer; one C helper completes a goal from bytes for succeed, abort and canceled; the component result dispatch builds its callback context inline."
+
+[[change]]
+crate = "nros-c"
+kind = "extern"
+from = 528
+delta = 1
+reason = "GitHub #6840 and #6839: an action raw result is the whole serialized GetResult_Response, and every raw server registration carries an unknown-goal reply producer. The C and C++ producers are unsafe fns called through the registration context (the server struct or storage); the C++ server keeps the template extern C producer; one C helper completes a goal from bytes for succeed, abort and canceled; the component result dispatch builds its callback context inline."
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 1
+reason = "GitHub #6840 and #6839: an action raw result is the whole serialized GetResult_Response, and every raw server registration carries an unknown-goal reply producer. The C and C++ producers are unsafe fns called through the registration context (the server struct or storage); the C++ server keeps the template extern C producer; one C helper completes a goal from bytes for succeed, abort and canceled; the component result dispatch builds its callback context inline."
+
+[[change]]
+crate = "nros-cpp"
+kind = "fn"
+from = 51
+delta = 1
+reason = "GitHub #6840 and #6839: an action raw result is the whole serialized GetResult_Response, and every raw server registration carries an unknown-goal reply producer. The C and C++ producers are unsafe fns called through the registration context (the server struct or storage); the C++ server keeps the template extern C producer; one C helper completes a goal from bytes for succeed, abort and canceled; the component result dispatch builds its callback context inline."
+
+[[change]]
+crate = "nros-cpp"
+kind = "extern"
+from = 471
+delta = 1
+reason = "GitHub #6840 and #6839: an action raw result is the whole serialized GetResult_Response, and every raw server registration carries an unknown-goal reply producer. The C and C++ producers are unsafe fns called through the registration context (the server struct or storage); the C++ server keeps the template extern C producer; one C helper completes a goal from bytes for succeed, abort and canceled; the component result dispatch builds its callback context inline."
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 1
+reason = "GitHub #6840 and #6839: an action raw result is the whole serialized GetResult_Response, and every raw server registration carries an unknown-goal reply producer. The C and C++ producers are unsafe fns called through the registration context (the server struct or storage); the C++ server keeps the template extern C producer; one C helper completes a goal from bytes for succeed, abort and canceled; the component result dispatch builds its callback context inline."
+
+[[change]]
+crate = "nros-node"
+kind = "fn"
+from = 290
+delta = 1
+reason = "GitHub #6840 and #6839: an action raw result is the whole serialized GetResult_Response, and every raw server registration carries an unknown-goal reply producer. The C and C++ producers are unsafe fns called through the registration context (the server struct or storage); the C++ server keeps the template extern C producer; one C helper completes a goal from bytes for succeed, abort and canceled; the component result dispatch builds its callback context inline."

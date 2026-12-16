@@ -335,9 +335,9 @@ template <typename A> class PollingActionClient {
         return Result::success();
     }
 
-    /// Decode a get_result reply of `rc` bytes in `buf` into `out`. GitHub
-    /// #6840 -- the reply is ONE stream; there is no fixed payload offset to
-    /// splice at, so it is decoded whole.
+    /// Decode a get_result reply of `rc` bytes in `buf` into `out`. The
+    /// reply is ONE stream; there is no fixed payload offset to splice at,
+    /// so it is decoded whole.
     static Result decode_result(int32_t rc, uint8_t* buf, ResultType& out) {
         if (rc < 0) return Result(static_cast<nros_cpp_ret_t>(rc));
         if (rc == 0) return Result(ErrorCode::TryAgain);
