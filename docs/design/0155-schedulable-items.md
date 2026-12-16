@@ -306,13 +306,13 @@ derived.
   rule 3? Recommendation: by rule 3. An own task stays an explicit choice.
 - **Q3. Chores.** One item per chore, or one per level? Recommendation: **one per chore**, because without a
   group entry a slot costs about 100 bytes (D7, measured). Each chore is then measured and placed on its own.
+- **Q4. Missing release models on a safety image.** Recommendation: denied, as RFC-0151 Q8 rules for every
+  unstated fact.
 - **Q5. Who chooses the item → worker mapping?** (a) The user only. (b) A tool only. (c) The tool derives it
   and the user may pin any part. Recommendation: (c), with the derived mapping printed and every displaced
   choice reported.
 - **Q6. May one worker carry items of different criticality** (a safety monitor beside a logging chore)?
   Recommendation: not on a safety image, where safety items get workers of their own. Elsewhere yes.
-- **Q4. Missing release models on a safety image.** Recommendation: denied, as RFC-0151 Q8 rules for every
-  unstated fact.
 
 ## Changelog
 
