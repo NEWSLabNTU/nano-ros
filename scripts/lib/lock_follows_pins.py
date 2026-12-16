@@ -56,7 +56,7 @@ def metadata(directory):
     return out.stdout if out.returncode == 0 else None
 
 
-def self_test():
+def self_test(quiet=False):
     ours = "/r/packages/core/nros-node/Cargo.toml"
     sub = "/r/packages/cli/third-party/play_launch/src/x/Cargo.toml"
     doc = lambda *paths: json.dumps(
@@ -77,7 +77,8 @@ def self_test():
         for b in bad:
             print(f"lock_follows_pins --self-test: FAIL {b}", file=sys.stderr)
         return 1
-    print(f"lock_follows_pins --self-test: {len(cases)} case(s) OK")
+    if not quiet:
+        print(f"lock_follows_pins --self-test: {len(cases)} case(s) OK")
     return 0
 
 
@@ -87,6 +88,10 @@ def main(argv):
     if len(argv) < 3:
         print("usage: lock_follows_pins.py <dir> <manifest>...", file=sys.stderr)
         return 2
+    # The negative controls run on every classification too, so a classifier
+    # that has stopped telling the cases apart refuses instead of answering.
+    if self_test(quiet=True) != 0:
+        return 1
     print(classify(metadata(argv[1]), argv[2:]))
     return 0
 
