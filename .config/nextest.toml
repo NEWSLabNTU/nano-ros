@@ -447,6 +447,16 @@ slow-timeout = { period = "60s", terminate-after = 2 }
 filter = "binary(isr_wake_rtos) or (binary(emulator) and test(=test_qemu_rtic_levels_preempt_and_wake_on_time))"
 threads-required = "num-test-threads"
 
+# The schedule simulator's search (nros-rt-sim) runs 64 random cases by
+# default. A case whose core the kernel overheads overload makes the analysis
+# iterate to its horizon before it gives up: 1 to 5 s each in a debug build,
+# measured 2026-12-16. Two such cases in one run, on a hosted 2-vCPU runner,
+# passed the default 60 s ceiling. One more period. The long search is an
+# ignored test (`..._long_search`), for a lane with its own budget.
+[[profile.default.overrides]]
+filter = "package(nros-rt-sim)"
+slow-timeout = { period = "60s", terminate-after = 2 }
+
 [[profile.default.overrides]]
 filter = "binary(emulator) or binary(large_msg)"
 test-group = "qemu-baremetal"

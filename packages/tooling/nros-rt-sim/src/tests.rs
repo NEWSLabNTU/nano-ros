@@ -606,12 +606,12 @@ fn with_locks(c: Core, spec: Vec<LockSpec>) -> Core {
     c
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 500, ..ProptestConfig::default() })]
-    #[test]
-    fn no_run_exceeds_a_bound_the_analysis_claims(
-        c in arb_core(),
-        locks in proptest::collection::vec(
+/// The search's inputs: a core, up to two locks over it (with each lock's
+/// `nests` premise), and each entity's adversarial choices.
+fn arb_case() -> impl Strategy<Value = (Core, Vec<LockSpec>, Vec<Choices>)> {
+    (
+        arb_core(),
+        proptest::collection::vec(
             (
                 any::<bool>(),
                 proptest::option::of(any::<bool>()),
@@ -619,24 +619,70 @@ proptest! {
             ),
             0..3,
         ),
-        ch in proptest::collection::vec(arb_choices(), 5),
-    ) {
-        let c = with_locks(c, locks);
-        let choices = c
-            .tasks
-            .iter()
-            .zip(ch)
-            .map(|(t, ch)| (t.name.clone(), ch))
-            .collect();
-        let s = Scenario { horizon_us: 400, choices };
-        let v = rta::analyse(&c);
-        // Not vacuous: a case where the analysis claims no bound checks
-        // nothing, so it is rejected, and proptest fails the run when too
-        // many are.
-        prop_assume!(v.iter().any(|v| oracle::claimed_us(v).is_some()));
-        let t = simulate(&c, &s).expect("modelled");
-        prop_assume!(!t.deadlocked);
-        let bad = oracle::soundness(&v, &t);
-        prop_assert!(bad.is_empty(), "unsound: {:?}\ncore: {:?}\nscenario: {:?}", bad, c, s);
+        proptest::collection::vec(arb_choices(), 5),
+    )
+}
+
+/// One search case: no run within the model exceeds a bound the analysis
+/// claims for it.
+fn no_run_exceeds_a_claimed_bound(
+    (c, locks, ch): (Core, Vec<LockSpec>, Vec<Choices>),
+) -> Result<(), TestCaseError> {
+    let c = with_locks(c, locks);
+    let choices = c
+        .tasks
+        .iter()
+        .zip(ch)
+        .map(|(t, ch)| (t.name.clone(), ch))
+        .collect();
+    let s = Scenario {
+        horizon_us: 400,
+        choices,
+    };
+    let v = rta::analyse(&c);
+    // Not vacuous: a case where the analysis claims no bound checks
+    // nothing, so it is rejected, and proptest fails the run when too
+    // many are.
+    prop_assume!(v.iter().any(|v| oracle::claimed_us(v).is_some()));
+    let t = simulate(&c, &s).expect("modelled");
+    prop_assume!(!t.deadlocked);
+    let bad = oracle::soundness(&v, &t);
+    prop_assert!(
+        bad.is_empty(),
+        "unsound: {:?}\ncore: {:?}\nscenario: {:?}",
+        bad,
+        c,
+        s
+    );
+    Ok(())
+}
+
+// The search, sized for a hosted unit-test lane: 64 cases. Most of a
+// case's time is the analysis itself: on a core the kernel overheads
+// overload, it iterates to its horizon before it gives up, which takes
+// seconds in a debug build, so 500 cases passed a hosted runner's 60 s.
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 64,
+        ..ProptestConfig::default()
+    })]
+    #[test]
+    fn no_run_exceeds_a_bound_the_analysis_claims(case in arb_case()) {
+        no_run_exceeds_a_claimed_bound(case)?;
+    }
+}
+
+// The long search, for a lane with its own budget
+// (`cargo test -p nros-rt-sim -- --ignored`): the same check over 1000
+// cases.
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 1000,
+        ..ProptestConfig::default()
+    })]
+    #[test]
+    #[ignore = "the long search: minutes in a debug build; run with --ignored"]
+    fn no_run_exceeds_a_bound_the_analysis_claims_long_search(case in arb_case()) {
+        no_run_exceeds_a_claimed_bound(case)?;
     }
 }
