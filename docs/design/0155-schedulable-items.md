@@ -183,17 +183,36 @@ runtime will use.
 An item costs RAM only if the image has it. The table is derived per image and sized by the same machinery as
 the pools (the sizing descriptor, RFC-0100). A kind the image does not use generates no slot.
 
-*Needs 139:* what a slot costs today (ready bit, level index, entry), measured on one RTOS image. The answer
-decides whether `chore` items are one per chore or one per level.
+**Measured (139, 2026-12-16).** One executor slot costs **273 bytes** of static RAM for `thumbv7m-none-eabi`
+(mps2-an385, `alloc` + `rmw-cffi`, main `7de4427c17`). This was computed from the executor's storage layout,
+not read off a running image.
+- About 170 bytes is one callback-group scheduling entry, which holds three name strings of 64, 64 and 32
+  characters. Every slot reserves one, whether or not it has a group.
+- About 100 bytes is the dispatch entry, the slot tag, the context binding and the per-callback timing
+  counters.
+
+Neither figure includes the item's own state or any thread stack. For comparison, a scheduling context costs
+112 bytes and a node 1,224 bytes.
+
+Two consequences:
+- **A slot without a group entry costs about 100 bytes**, so a system item (which has no callback group) costs
+  about that. One item per chore is then affordable: about 0.5 KB per executor for 5 chores. The count of 5 is
+  139's, and D1 fixes the real list.
+- **A cheaper group table** (an index into names stored once) saves about 170 bytes on every existing
+  callback slot. It is its own migration step, whatever Q3 decides.
+
+Items keep the timing counters: an item's cost is measured, which is the point of D5.
 
 ## Migration order
 
 1. Land the in-flight steps: #6820 (the end-of-pass lock, event-driven ticks, named wake sources), #6832, #6714,
    #6833 and #6819.
-2. **The item table, read-only**: generate it, check it against the runtime's actual dispatch, and report the
+2. **A cheaper callback-group table** (D7): names stored once and indexed, which saves about 170 bytes per
+   slot. It is independent of everything else here.
+3. **The item table, read-only**: generate it, check it against the runtime's actual dispatch, and report the
    gaps. Nothing changes at run time.
-3. **The analysis counts items** (D5), replacing the special terms.
-4. **The runtime dispatches system items as items**, one kind at a time:
+4. **The analysis counts items** (D5), replacing the special terms.
+5. **The runtime dispatches system items as items**, one kind at a time:
    1. services;
    2. judgement and reactions;
    3. monitors;
@@ -201,8 +220,8 @@ decides whether `chore` items are one per chore or one per level.
    5. transport.
 
    Each step moves work out of the owned pass and is gated by a test that the item's hold is its own.
-5. **Placement by rule** (D4), with overrides.
-6. Remove the owned pass's catch-all, per Q1.
+6. **Placement by rule** (D4), with overrides.
+7. Remove the owned pass's catch-all, per Q1.
 
 ## Questions for the user
 
@@ -211,7 +230,8 @@ decides whether `chore` items are one per chore or one per level.
   keeps the rclc-style API working.
 - **Q2. Transport reads.** By default, on their own task where the RMW supports one, or placed on a level by D4
   rule 3? Recommendation: by rule 3. An own task stays an explicit choice.
-- **Q3. Chores.** One item per chore, or one per level? Recommendation: decide from 139's RAM measurement (D7).
+- **Q3. Chores.** One item per chore, or one per level? Recommendation: **one per chore**, because without a
+  group entry a slot costs about 100 bytes (D7, measured). Each chore is then measured and placed on its own.
 - **Q4. Missing release models on a safety image.** Recommendation: denied, as RFC-0151 Q8 rules for every
   unstated fact.
 
