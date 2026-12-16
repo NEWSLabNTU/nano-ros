@@ -82,6 +82,8 @@ set(_NROS_DIAG_CODE_RtChainUnanalysable "NROS-0038")
 set(_NROS_DIAG_REMEDY_RtChainUnanalysable "the reason names the construct and the rule that refuses it; start the chain from a source the steady-state analysis covers")
 set(_NROS_DIAG_CODE_RtChainMisses "NROS-0039")
 set(_NROS_DIAG_REMEDY_RtChainMisses "the reason gives each segment's terms; shorten the largest (a reader's period, a synchroniser's window, a response time), or relax `max_latency`")
+set(_NROS_DIAG_CODE_RtLateCreation "NROS-0043")
+set(_NROS_DIAG_REMEDY_RtLateCreation "create every timer and guard condition before the first spin; the report lists this as an unchecked assumption, for a reviewer to confirm in the code")
 
 function(nros_refuse _name)
     if(DEFINED _NROS_DIAG_RETIRED_${_name})

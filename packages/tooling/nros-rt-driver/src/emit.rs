@@ -33,7 +33,9 @@ use serde_json::{Map, Value, json};
 // 2: enum values took stable snake_case wire names (#6669).
 // 3: an rta outcome with no bound is `unbounded` (its missing facts) or
 // `refused` (a construct and a rule), never `unanalysable` (#6711).
-pub const SCHEMA_VERSION: u32 = 3;
+// 4: the report lists `assumptions` (#6819). Raised for an added field, because
+// an older safety report without the list would read as assuming nothing.
+pub const SCHEMA_VERSION: u32 = 4;
 
 /// Something a compilation can write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -249,6 +251,11 @@ impl Compilation {
                 })
             })
             .collect();
+        let assumptions: Vec<Value> = self
+            .assumptions()
+            .iter()
+            .map(|a| json!({"text": a.text, "checked": false, "issue": a.issue}))
+            .collect();
         // The response-time verdicts, one entry per core, for the views to
         // read: `null` when the analysis did not run (a level above it
         // stopped). Adding the field keeps `SCHEMA_VERSION`.
@@ -259,6 +266,7 @@ impl Compilation {
         json!({
             "passes": self.results.names().collect::<Vec<_>>(),
             "findings": findings,
+            "assumptions": assumptions,
             "rta": rta,
         })
     }

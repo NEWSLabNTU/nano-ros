@@ -386,4 +386,15 @@ diagnostics! {
                  a synchroniser's window, a response time), or relax `max_latency`",
         lint: ("rt-chain-misses", Warn),
     }
+
+    // #6819, RFC-0151 Q8 as amended 2026-12-16.
+    /// Nothing checks that no timer or guard condition is created after the
+    /// first spin, so a safety image's timing evidence assumes it.
+    0043 RtLateCreation {
+        title: "nothing checks that no timer or guard condition is created after the first spin",
+        surfaces: [Cli, BuildScript],
+        remedy: "create every timer and guard condition before the first spin; the report lists \
+                 this as an unchecked assumption, for a reviewer to confirm in the code",
+        lint: ("rt-late-creation", Warn),
+    }
 }

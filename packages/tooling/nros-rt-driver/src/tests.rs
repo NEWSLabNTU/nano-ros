@@ -2,6 +2,7 @@ use super::*;
 use nros_orchestration_ir::{
     callback_record::ReleaseKind, derive::derive_sched_tasks_in_plan_with_facts,
 };
+use serde_json::json;
 
 /// Every degradation dimension the derivation writes as a literal has a
 /// code, so no finding reaches a user uncoded. Reads the derivation's
@@ -131,6 +132,40 @@ fn a_safety_image_stops_on_a_premise_and_says_what_to_state() {
     );
 }
 
+/// The user's ruling of 2026-12-16: a safety image builds on this one
+/// unchecked assumption, and its evidence says so whatever `[lints]` says.
+#[test]
+fn a_safety_image_builds_on_a_stated_unchecked_assumption() {
+    let mut c = compiled(DerivedSchedule::default(), true);
+    let r = c.report("road");
+    assert_eq!(r.error, None, "it does not stop the build");
+    assert!(
+        r.lines.len() == 1
+            && r.lines[0].starts_with("road: warning[NROS-0043]")
+            && r.lines[0].contains("no timer or guard condition is created after the first spin"),
+        "{:?}",
+        r.lines
+    );
+    let stated = json!([{
+        "text": "no timer or guard condition is created after the first spin",
+        "checked": false,
+        "issue": 6819,
+    }]);
+    assert_eq!(c.emit_json(Emit::Report)["report"]["assumptions"], stated);
+    for d in &mut c.diagnostics {
+        d.level = Level::Allow;
+    }
+    assert!(c.report("road").lines.is_empty());
+    assert_eq!(c.emit_json(Emit::Report)["report"]["assumptions"], stated);
+
+    let plain = compiled(DerivedSchedule::default(), false);
+    assert!(plain.report("road").lines.is_empty());
+    assert_eq!(
+        plain.emit_json(Emit::Report)["report"]["assumptions"],
+        json!([])
+    );
+}
+
 /// Every dimension a safety image stops on because of this ruling says what
 /// to state.
 #[test]
@@ -197,7 +232,7 @@ fn an_allowed_finding_is_not_printed() {
             inherited_from: vec![],
             miss: None,
         });
-    let c = compiled(s, true);
+    let c = compiled(s, false);
     assert_eq!(c.diagnostics.len(), 1);
     assert_eq!(c.diagnostics[0].diag, Diag::RtOutOfAnalysis);
     assert_eq!(c.diagnostics[0].level, Level::Allow);

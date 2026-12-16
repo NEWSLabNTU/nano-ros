@@ -166,6 +166,28 @@ pub const SAFETY_DENY: &[&str] = &[
 
 pub use nros_rt_passes::{diag_for, help_for};
 
+/// Something an image's timing evidence rests on that nothing checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Assumption {
+    /// What is assumed, as the evidence states it.
+    pub text: &'static str,
+    /// The GitHub issue whose check will replace the assumption.
+    pub issue: u32,
+    /// The finding that reports it.
+    pub diag: Diag,
+}
+
+// The user's ruling of 2026-12-16 on #6819: for this gap alone, a safety image
+// builds with the assumption in its evidence instead of stopping (an exception
+// to RFC-0151 Q8). Delete the row, and retire the code, when I(n) covers timers
+// and guard conditions: it is a checked fact then.
+/// What a safety image's evidence assumes and nothing checks.
+pub const SAFETY_ASSUMPTIONS: &[Assumption] = &[Assumption {
+    text: "no timer or guard condition is created after the first spin",
+    issue: 6819,
+    diag: Diag::RtLateCreation,
+}];
+
 impl Diagnostic {
     /// One line: the head, the subject and reason, and where to read more.
     #[must_use]
@@ -188,6 +210,13 @@ impl Diagnostic {
 }
 
 impl Compilation {
+    /// The unchecked assumptions this image's evidence rests on. No `[lints]`
+    /// row removes one: a row sets how loudly the build says it.
+    #[must_use]
+    pub fn assumptions(&self) -> &'static [Assumption] {
+        if self.safety { SAFETY_ASSUMPTIONS } else { &[] }
+    }
+
     /// What `road` prints: every diagnostic not at `allow`, one line each,
     /// prefixed with the road's name, and the error when any is at `deny`.
     #[must_use]
@@ -272,6 +301,16 @@ fn diagnostics_of(
             f.message.clone(),
             f.help,
         ));
+    }
+    if safety {
+        for a in SAFETY_ASSUMPTIONS {
+            out.push(leveled(
+                a.diag,
+                "<system>".into(),
+                format!("the timing evidence assumes, unchecked, that {}", a.text),
+                None,
+            ));
+        }
     }
     out
 }

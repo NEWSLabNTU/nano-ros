@@ -45,6 +45,7 @@ CODES = {
     "RtChainUnbounded": ("NROS-0037", "an event chain's route has no end-to-end bound", "state each fact the reason lists as missing, on the endpoint it names; a term named as not analysed has no key to state"),
     "RtChainUnanalysable": ("NROS-0038", "an event chain's route holds a construct the analysis cannot bound", "the reason names the construct and the rule that refuses it; start the chain from a source the steady-state analysis covers"),
     "RtChainMisses": ("NROS-0039", "an event chain's end-to-end bound exceeds its `max_latency`", "the reason gives each segment's terms; shorten the largest (a reader's period, a synchroniser's window, a response time), or relax `max_latency`"),
+    "RtLateCreation": ("NROS-0043", "nothing checks that no timer or guard condition is created after the first spin", "create every timer and guard condition before the first spin; the report lists this as an unchecked assumption, for a reviewer to confirm in the code"),
 }
 
 
