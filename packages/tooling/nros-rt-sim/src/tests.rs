@@ -686,3 +686,75 @@ proptest! {
         no_run_exceeds_a_claimed_bound(case)?;
     }
 }
+
+// ── #6942's seed, from the long search: a more urgent job that blocks on a
+// lock a less urgent holder took pays two switches to hand the lock over,
+// and that time is inside the holder's window too. `t1` (level 0) and `t0`
+// (level 1) share an inheritance lock; `t0` holds it for 2 of its 5. ──
+fn handoff_core(t1_period: u64) -> Core {
+    let mut c = core(vec![
+        task("t0", 1, 0, 5, 13, 52),
+        task("t1", 0, 0, 1, t1_period, t1_period * 4),
+    ]);
+    c.overheads.release = stated(1);
+    c.overheads.scheduling = stated(1);
+    c.overheads.context_switch = stated(1);
+    c.overheads.crpd = stated(1);
+    c.rmw_locks = Some(vec![lock(
+        "l0",
+        Some(LockProtocol::Inheritance),
+        None,
+        &[("t1", 1), ("t0", 2)],
+    )]);
+    c
+}
+
+#[test]
+fn a_holder_is_charged_the_hand_offs_of_the_jobs_that_block_on_it() {
+    // The shrunk case: `t0` reaches 20 µs, past the 17 the analysis claimed
+    // when the hand-offs were charged to `t1` alone. Charged to every level
+    // below `t1` as well, `t0`'s load passes 1 and no bound is claimed.
+    let c = handoff_core(19);
+    let t = critical(&c, 400);
+    assert_eq!(t.max_response_us("t0"), Some(20));
+    let v = rta::analyse(&c);
+    assert!(
+        oracle::soundness(&v, &t).is_empty(),
+        "{:?}",
+        oracle::soundness(&v, &t)
+    );
+    // Slower `t1`: a bound is claimed, and no phase of either exceeds it.
+    let c = handoff_core(40);
+    let v = rta::analyse(&c);
+    let b = bound(&c, "t0");
+    let mut worst = 0;
+    for p0 in 0..13 {
+        for p1 in 0..40 {
+            let mut ch = BTreeMap::new();
+            for (n, p) in [("t0", p0), ("t1", p1)] {
+                ch.insert(
+                    n.to_string(),
+                    Choices {
+                        phase_us: p,
+                        ..Choices::default()
+                    },
+                );
+            }
+            let t = simulate(
+                &c,
+                &Scenario {
+                    horizon_us: 520,
+                    choices: ch,
+                },
+            )
+            .unwrap();
+            assert!(
+                oracle::soundness(&v, &t).is_empty(),
+                "{:?}",
+                oracle::soundness(&v, &t)
+            );
+            worst = worst.max(t.max_response_us("t0").unwrap_or(0));
+        }
+    }
+    assert!(b >= worst, "{b} < {worst}");
+}

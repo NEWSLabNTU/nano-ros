@@ -2477,11 +2477,13 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
                 return refused(r, "S7.R5", gaps);
             }
         };
-        let charge = if more_urgent_level {
-            os + preemption
-        } else {
-            os
-        };
+        // GitHub #6942: and the hand-offs it pays when it blocks on a lock.
+        let charge = own_handoffs(core, &o.name, o.level)
+            + if more_urgent_level {
+                os + preemption
+            } else {
+                os
+            };
         let load = match load_of(o, charge) {
             Ok(l) => l,
             Err(Stop::Missing(g)) => {
@@ -2493,7 +2495,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         evidence = evidence.min(o.evidence);
         if blocks {
             // One started job, of at most its full C (a served one too).
-            blocking = blocking.max(oc + os);
+            blocking = blocking.max(oc + charge);
         } else {
             before.push(load.clone());
             if more_urgent_level {
@@ -2514,7 +2516,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         }
         evidence = evidence.min(b.evidence);
         let load = Load {
-            c: b.c_us + os + preemption,
+            c: b.c_us + os + preemption + own_handoffs(core, &b.name, b.level),
             arrival: b.arrival,
             carry_in: 0,
         };
@@ -2717,6 +2719,37 @@ fn gap(dim: &'static str, reason: &str) -> Gap {
 }
 
 /// The level a lock holder runs at: a callback's level, or a backend task's.
+// GitHub #6942.
+/// What a job of `holder` (at `level`) spends per release in lock hand-offs
+/// of its own: each time it blocks on a lock a less urgent holder took, the
+/// holder's resume and its own resume ([`Overheads::per_handoff`]). That
+/// time is charged to its blocking, and it is also processor time inside
+/// the window of every level below it, the holder's included, so it is part
+/// of the job's load there. Counted as its blocking term counts it: once
+/// per lock under inheritance, or with no protocol stated, and once in all
+/// for its ceiling locks.
+fn own_handoffs(core: &Core, holder: &str, level: usize) -> u64 {
+    let Some(locks) = &core.rmw_locks else {
+        return 0;
+    };
+    let (mut ceiling, mut other) = (false, 0u64);
+    for lock in locks {
+        let takes = lock.users.iter().any(|u| u.holder == holder);
+        let lower = lock
+            .users
+            .iter()
+            .any(|u| holder_level(core, &u.holder).is_some_and(|l| l > level));
+        if !(takes && lower) {
+            continue;
+        }
+        match lock.protocol {
+            Some(LockProtocol::Ceiling) => ceiling = true,
+            Some(LockProtocol::Inheritance) | None => other += 1,
+        }
+    }
+    (other + u64::from(ceiling)) * core.overheads.per_handoff()
+}
+
 fn holder_level(core: &Core, holder: &str) -> Option<usize> {
     core.tasks
         .iter()
@@ -5967,5 +6000,43 @@ mod tests {
             let o = r_of(&analyse(&c), "urgent");
             assert!(matches!(o, Outcome::Meets { .. }), "{o:?}");
         }
+    }
+
+    // GitHub #6942: a more urgent job that can block on a lock pays its
+    // hand-off in the window of every level below it, the holder's too.
+    #[test]
+    fn a_lock_users_hand_off_is_charged_to_the_less_urgent_levels_it_interferes_with() {
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 100, 100),
+            task("lo", 1, 0, 5, 100, 100),
+        ]);
+        c.overheads.context_switch = stated(1);
+        // o_job = 1, o_pre = 1, o_hand = 2: lo 5 + 1, hi 1 + 1 + 1.
+        assert_eq!(r_of(&analyse(&c), "lo"), Outcome::Meets { r_us: 9 });
+        c.rmw_locks = Some(vec![RmwLock {
+            name: "l".into(),
+            protocol: Some(LockProtocol::Inheritance),
+            io: false,
+            nests: Some(false),
+            evidence: Evidence::Measured,
+            users: vec![
+                LockUse {
+                    holder: "hi".into(),
+                    cs_us: 1,
+                },
+                LockUse {
+                    holder: "lo".into(),
+                    cs_us: 2,
+                },
+            ],
+        }]);
+        let v = analyse(&c);
+        // hi blocks on lo's section: its own section and hand-off...
+        assert_eq!(r_of(&v, "hi"), Outcome::Meets { r_us: 6 });
+        // ...and lo's window carries hi's hand-off as well.
+        assert_eq!(r_of(&v, "lo"), Outcome::Meets { r_us: 11 });
+        // A lock no less urgent level takes hands nothing off.
+        c.rmw_locks.as_mut().unwrap()[0].users.pop();
+        assert_eq!(r_of(&analyse(&c), "lo"), Outcome::Meets { r_us: 9 });
     }
 }
