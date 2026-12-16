@@ -1024,3 +1024,13 @@ deny:
         cargo deny --manifest-path "$m" --config deny.toml --locked check || rc=1
     done
     exit "$rc"
+
+# guideline: none -- a tool's own rule, not a code convention
+# `just bump-manifest` refreshes every tracked lock that holds
+# ros-launch-manifest, except one that reaches it only through another
+# repository's pin (nros-launch-resolve, through play_launch): that lock is
+# skipped and named. The rule's helper self-tests here: a graph holding a
+# bumped manifest follows our pins, a submodule-only graph does not, and no
+# answer from cargo refreshes as before. Buildless.
+bump-manifest-lock-rule:
+    @python3 scripts/lib/lock_follows_pins.py --self-test
