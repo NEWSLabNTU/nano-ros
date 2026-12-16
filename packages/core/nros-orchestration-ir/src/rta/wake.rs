@@ -416,18 +416,27 @@ pub(super) fn pass_wake_loads(
                 },
             },
         };
-        // A supervised route's deadline: at most once per release of the
-        // callback it follows.
-        let period = period.or_else(|| {
+        let stated = period.map(|p| Arrival {
+            period_us: p.max(1),
+            jitter_us: 0,
+        });
+        // A supervised route's deadline fires a deadline after each take of
+        // the callback it follows, so it is released as that callback is,
+        // jitter included: two firings can come `period - jitter` apart. Over
+        // the callback's streams, the shortest period and the largest jitter.
+        let trigger = || {
             let t = s.trigger.as_deref()?;
             let stream = format!("{t}{}", super::STREAM);
             core.tasks
                 .iter()
                 .filter(|k| k.name == t || k.name.starts_with(&stream))
-                .filter_map(|k| k.arrival.map(|a| a.period_us))
-                .min()
-        });
-        let Some(period) = period else {
+                .filter_map(|k| k.arrival)
+                .reduce(|a, b| Arrival {
+                    period_us: a.period_us.min(b.period_us),
+                    jitter_us: a.jitter_us.max(b.jitter_us),
+                })
+        };
+        let Some(arrival) = stated.or_else(trigger) else {
             let at = s
                 .call_site
                 .as_deref()
@@ -445,8 +454,8 @@ pub(super) fn pass_wake_loads(
             continue;
         };
         let arrival = Arrival {
-            period_us: period.max(1),
-            jitter_us: 0,
+            period_us: arrival.period_us.max(1),
+            ..arrival
         };
         for &l in levels.iter().filter(|&&l| match s.on {
             WakeLevel::Boot => is_boot(l),

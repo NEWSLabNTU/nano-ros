@@ -602,8 +602,8 @@ impl ResolvedRmwIn {
         let session_deadline_us = p.session_deadline.as_ref().and_then(|d| {
             let ms = match d {
                 Param::Knob(key) => fact(&format!("knob.{key}")),
-                // The board closure states costs, not periods: a
-                // deadline named by a board fact stays unstated.
+                // Refused when the descriptor is parsed: a board fact
+                // states a cost, not a period.
                 Param::Board(_) => None,
                 Param::Expr(e) => e.value(fact).ok(),
             }?;
