@@ -8,6 +8,7 @@ status: active
 source: []
 gate:
 - record-jitter-through-helper
+- semihosting-traps
 nets: []
 incidents:
 - 88
@@ -43,4 +44,6 @@ of this is category K. The fix itself goes through one shared helper
 
 When the class has a grep-able shape, a gate refuses it outside that helper,
 allowlisted by function: `record-jitter-through-helper` holds every read of a
-callback record's release jitter to the one helper (#6786).
+callback record's release jitter to the one helper (#6786). `semihosting-traps`
+keeps semihosting traps out of shared code, which reports through
+`nros_platform_log_write` (#6854).
