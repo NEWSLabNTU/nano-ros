@@ -582,7 +582,7 @@ impl LinuxBoard {
         // Issue 1732 — a SIGTERM / SIGINT ends the spin instead of the process,
         // so the session below is closed on the way out. Before the session
         // opens, so a signal during registration is not lost.
-        ::nros_platform::termination::install_guard();
+        install_termination_guard();
 
         // Phase 212.N.7 step-3.5 — open the executor + wrap it in an
         // `ExecutorNodeRuntime` so the codegen-emitted `run_plan(runtime)` body
@@ -770,7 +770,7 @@ impl LinuxBoard {
         install_stdout_log_bridge();
         // Issue 1732 — see `boot_hosted`: a termination signal ends every
         // sched task's spin, and the session is closed once they have all returned.
-        ::nros_platform::termination::install_guard();
+        install_termination_guard();
 
         if sched_tasks.is_empty() {
             <Self as BoardPrint>::println(format_args!(
@@ -1206,6 +1206,13 @@ unsafe extern "C" {
 unsafe extern "C" fn posix_thread_id() -> usize {
     // SAFETY: `pthread_self` takes nothing and never fails.
     unsafe { libc::pthread_self() as usize }
+}
+
+/// Install the termination guard, and have a parked spin return on it: the
+/// signal only posts the wake object, which a spin with no work parks on again.
+fn install_termination_guard() {
+    ::nros::set_spin_stop_query(::nros_platform::termination::requested);
+    ::nros_platform::termination::install_guard();
 }
 
 /// Whether a level run ends: a termination signal (issue 1732) or a bounded

@@ -865,20 +865,9 @@ rmw_ret_t xrce_readiness_source(const rmw_session_t* session, uint8_t* out_kind,
     return NROS_RMW_RET_OK;
 }
 
-/* phase-521 W4 (RFC-0113 D4) — the executor's wake callback goes straight to
- * the UDP stack's receive notification, which calls it from the stack's own
- * thread on every arrival; `cb == NULL` takes it off, and the stack guarantees
- * no call after that returns. A session whose transport has no such hook
- * accepts the call and installs nothing — its readiness says so
- * (`xrce_readiness_source`), which is what the runtime reads. */
-rmw_ret_t xrce_set_wake_callback(rmw_session_t* session, void (*cb)(void* ctx), void* ctx) {
-    if (session == NULL) {
-        return NROS_RMW_RET_INVALID_ARGUMENT;
-    }
-    xrce_session_state_t* st = (xrce_session_state_t*)session->backend_data;
-    if (st == NULL) {
-        return NROS_RMW_RET_ERROR;
-    }
+/* Hand the transport's receive notification to `cb`, where it has one. */
+static rmw_ret_t xrce_install_rx_notify(xrce_session_state_t* st, void (*cb)(void* ctx),
+                                        void* ctx) {
     if (!st->rx_notify_capable) {
         return NROS_RMW_RET_OK;
     }
@@ -889,6 +878,43 @@ rmw_ret_t xrce_set_wake_callback(rmw_session_t* session, void (*cb)(void* ctx), 
         return NROS_RMW_RET_ERROR;
     }
     return NROS_RMW_RET_OK;
+}
+
+/* phase-521 W4 (RFC-0113 D4) — the executor's wake callback goes straight to
+ * the UDP stack's receive notification, which calls it from the stack's own
+ * thread on every arrival; `cb == NULL` takes it off, and the stack guarantees
+ * no call after that returns. A session whose transport has no such hook
+ * says so in its readiness (`xrce_readiness_source`); its callback is still
+ * kept for what a drive delivers. */
+rmw_ret_t xrce_set_wake_callback(rmw_session_t* session, void (*cb)(void* ctx), void* ctx) {
+    if (session == NULL) {
+        return NROS_RMW_RET_INVALID_ARGUMENT;
+    }
+    xrce_session_state_t* st = (xrce_session_state_t*)session->backend_data;
+    if (st == NULL) {
+        return NROS_RMW_RET_ERROR;
+    }
+    xrce_session_lock(st);
+    st->wake_cb = cb;
+    st->wake_ctx = cb != NULL ? ctx : NULL;
+    xrce_session_unlock(st);
+    return xrce_install_rx_notify(st, cb, ctx);
+}
+
+/* GitHub #6832 — the receive notification says that bytes arrived, not that a
+ * message did: the executor's link callback takes it over from the wake
+ * callback, which then fires only for what a drive delivers
+ * (`xrce_fire_on_new`). Both share one `ctx`, so a notification between the two
+ * installs reaches a live context either way. */
+rmw_ret_t xrce_set_link_callback(rmw_session_t* session, void (*cb)(void* ctx), void* ctx) {
+    if (session == NULL) {
+        return NROS_RMW_RET_INVALID_ARGUMENT;
+    }
+    xrce_session_state_t* st = (xrce_session_state_t*)session->backend_data;
+    if (st == NULL) {
+        return NROS_RMW_RET_ERROR;
+    }
+    return xrce_install_rx_notify(st, cb, ctx);
 }
 
 rmw_ret_t xrce_next_deadline_ms(const rmw_session_t* session, uint32_t* out_ms,

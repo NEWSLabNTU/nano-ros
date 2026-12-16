@@ -627,6 +627,9 @@ impl<R: RustBackend> RustBackendAdapter<R> {
         subscription_mark_runtime_created: Some(subscription_mark_runtime_created_trampoline::<R>),
         service_mark_runtime_created: Some(service_mark_runtime_created_trampoline::<R>),
         client_mark_runtime_created: Some(client_mark_runtime_created_trampoline::<R>),
+        // GitHub #6832 -- installed for every Rust backend; one that does not
+        // tell link traffic from a message answers UNSUPPORTED through it.
+        set_link_callback: Some(set_link_callback_trampoline::<R>),
         // Phase 124.A — zero-copy slots default to NULL on the
         // generic adapter; per-backend opt-in via dedicated trampolines
         // (see `nros-rmw-zenoh` for the first implementation in 124.A.4).
@@ -2149,6 +2152,24 @@ unsafe extern "C" fn set_wake_callback_trampoline<R: RustBackend>(
     // lifetime contract to the Rust backend.
     unsafe { Session::set_wake_callback(s, cb, ctx) };
     NROS_RMW_RET_OK
+}
+
+unsafe extern "C" fn set_link_callback_trampoline<R: RustBackend>(
+    session: *mut NrosRmwSession,
+    cb: Option<unsafe extern "C" fn(ctx: *mut core::ffi::c_void)>,
+    ctx: *mut core::ffi::c_void,
+) -> NrosRmwRet {
+    // SAFETY: the slot's contract: `session` is the runtime's live view.
+    let Some(s) = (unsafe { session_mut::<R::Session>(session) }) else {
+        return NROS_RMW_RET_INVALID_ARGUMENT;
+    };
+    // SAFETY: this trampoline forwards the C ABI's callback/context lifetime
+    // contract to the Rust backend.
+    if unsafe { Session::set_link_callback(s, cb, ctx) } {
+        NROS_RMW_RET_OK
+    } else {
+        NROS_RMW_RET_UNSUPPORTED
+    }
 }
 
 unsafe extern "C" fn readiness_source_trampoline<R: RustBackend>(

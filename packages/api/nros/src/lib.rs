@@ -1320,7 +1320,9 @@ pub use nros_node::executor::trace_marker;
 /// `Executor::last_park()`, so without this re-export it could match on
 /// neither.
 #[cfg(feature = "rmw-cffi")]
-pub use nros_node::executor::{MAX_WAKE_SOURCES, NextDeadlineFn, WakeSourceId};
+pub use nros_node::executor::{
+    MAX_WAKE_SOURCES, NextDeadlineFn, WakeSourceId, set_spin_stop_query,
+};
 
 /// The spawned sched tasks' executor backing. `nros::main!` emits one
 /// `SchedTaskExecutorBacking` static per sched-task entry and hands its slots to the

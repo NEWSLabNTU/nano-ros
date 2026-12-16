@@ -1007,6 +1007,14 @@ pub struct nros_rmw_vtable_t {
             client: *const rmw_client_t,
         ) -> rmw_ret_t,
     >,
+    #[doc = " Link-traffic callback: tell bytes on the link from a message.\n\n  Optional, appended. No upstream counterpart: upstream's executor waits\n  on entities, never on a transport.\n\n  The runtime calls it right after `set_wake_callback`, with the same\n  @p ctx. A backend that answers `NROS_RMW_RET_OK` to a non-NULL @p cb\n  states two things until it is cleared:\n\n  - it calls the WAKE callback once it has delivered a message, a request\n    or a reply to an entity with no `*_set_on_new_*_callback` registered,\n    also from inside `drive_io`, and for nothing else;\n  - it calls @p cb where it only knows that bytes arrived (a network\n    stack's receive notification). The runtime then drives the session\n    to learn whether they held a message. A backend with no such\n    notification stores nothing and still answers OK.\n\n  The runtime needs the difference because a peer decides how often link\n  traffic comes: a keep-alive or a discovery message costs the image one\n  `drive_io`, and no pass over its callbacks.\n\n  `cb == NULL` clears it, with the guarantee `set_wake_callback` gives.\n  The runtime clears this one first.\n\n  NULL slot, or any answer but OK: every wake, and every ready\n  `readiness_source` handle, may stand for a message, and the runtime\n  runs a pass for each."]
+    pub set_link_callback: ::core::option::Option<
+        unsafe extern "C" fn(
+            session: *mut rmw_session_t,
+            cb: ::core::option::Option<unsafe extern "C" fn(ctx: *mut core::ffi::c_void)>,
+            ctx: *mut core::ffi::c_void,
+        ) -> rmw_ret_t,
+    >,
 }
 #[doc = " Runtime-pluggable custom transport. The runtime never\n dereferences `user_data`; it's the caller's per-transport\n context, threaded back into every callback's first argument.\n\n THIS declaration is the ABI single source of truth: Rust\n consumes the committed bindgen output of this header, and\n `nros_rmw::NrosTransportOps` is the hand-written Rust-side view kept in\n lockstep with it — not the other way round. The previous wording had that\n backwards. Layout equivalence is asserted on both sides: see\n `nros_transport_ops_t` in `nros-rmw-cffi/tests/c_stubs/abi_layout_check.c`\n and the `const _` size/align block beside\n `nros_rmw_cffi_set_custom_transport` in `nros-rmw-cffi/src/lib.rs`. Same\n layout, same threading contract, same return codes."]
 #[repr(C)]

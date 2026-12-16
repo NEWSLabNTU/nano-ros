@@ -100,14 +100,6 @@ pub struct ZenohSession {
     /// a token undeclares it).
     per_node_liveliness:
         heapless::Vec<(heapless::String<64>, LivelinessToken), MAX_PER_NODE_LIVELINESS>,
-    /// Phase 124.B.3 — executor wake callback. Installed by
-    /// `set_wake_callback`; non-null after the runtime has wired
-    /// the executor through the cffi vtable. Invoked by
-    /// `drive_io` after work was observed; the runtime cb does
-    /// flag-write + condvar-signal atomically so the executor
-    /// wakes from its park instead of polling on a deadline.
-    wake_cb: core::sync::atomic::AtomicPtr<core::ffi::c_void>,
-    wake_ctx: core::sync::atomic::AtomicPtr<core::ffi::c_void>,
     /// phase-521 W6 (RFC-0113 D4) — the link's network stack reports arrivals
     /// on its TCP socket (`zpico_set_link_rx_notify`, ThreadX CALLER mode over
     /// NetX Duo), probed once at open. Then `set_wake_callback` installs the
@@ -866,8 +858,6 @@ impl ZenohSession {
         let session = Self {
             context,
             per_node_liveliness: heapless::Vec::new(),
-            wake_cb: core::sync::atomic::AtomicPtr::new(core::ptr::null_mut()),
-            wake_ctx: core::sync::atomic::AtomicPtr::new(core::ptr::null_mut()),
             link_rx_notify,
             entity_counter: portable_atomic::AtomicU32::new(1),
             domain_id: config.domain_id,
@@ -1786,25 +1776,11 @@ impl Session for ZenohSession {
                 "drive_io error: {e:?}"
             );
         }
-        // Phase 124.B.3 — when zenoh's spin_once observed any work
-        // (n > 0), call the runtime-supplied wake callback so the
-        // executor's park is signalled (flag-write +
-        // condvar-signal happen atomically inside the cb).
-        // Best-effort: if the cb hasn't been installed yet the
-        // executor still drains via its deadline-bound cv-wait.
-        if matches!(res, Ok(n) if n > 0) {
-            let cb = self.wake_cb.load(core::sync::atomic::Ordering::Acquire);
-            if !cb.is_null() {
-                let ctx = self.wake_ctx.load(core::sync::atomic::Ordering::Acquire);
-                // SAFETY: cb was installed via `set_wake_callback`
-                // and points at a runtime-owned function; ctx
-                // points at WakeCtx allocated for the executor's
-                // lifetime.
-                let f: unsafe extern "C" fn(*mut core::ffi::c_void) =
-                    unsafe { core::mem::transmute(cb) };
-                unsafe { f(ctx) };
-            }
-        }
+        // GitHub #6832 -- no wake for "the drive did something". A message it
+        // delivered has already woken whoever it is for, or the session when
+        // nobody claims it (`wake_entity_or_session`). What is left is link
+        // traffic with nothing in it for a callback, at a rate the peer
+        // decides, and the executor must not run a turn for it.
         res.map(|_| ())
     }
 
@@ -1813,15 +1789,9 @@ impl Session for ZenohSession {
         cb: Option<unsafe extern "C" fn(ctx: *mut core::ffi::c_void)>,
         ctx: *mut core::ffi::c_void,
     ) {
-        let cb_ptr = cb.map_or(core::ptr::null_mut(), |f| f as *mut core::ffi::c_void);
-        self.wake_cb
-            .store(cb_ptr, core::sync::atomic::Ordering::Release);
-        self.wake_ctx
-            .store(ctx, core::sync::atomic::Ordering::Release);
-        // Issue #0317 — also mirror into this session's row of the wake table so
-        // the async read-task arrival hook (`subscriber_notify_callback`) can fire
-        // the wake-cb on the multi-threaded backend, where `drive_io`'s poll path
-        // never sees the work. Keyed by session, not process-global (issue 1929).
+        // Issue #0317 — into this session's row of the wake table, where the
+        // arrival hooks (`wake_entity_or_session`) find it, on the read task or
+        // inside a drive. Keyed by session, not process-global (issue 1929).
         super::set_runtime_wake_cb(super::session_wake_index(self.context.handle()), cb, ctx);
         // phase-521 W6 (RFC-0113 D4) — in CALLER mode nothing reads the link
         // between spins, so the arrival that ends the park is the network
@@ -1832,6 +1802,22 @@ impl Session for ZenohSession {
             // (the runtime removes the callback before freeing it).
             let _ = unsafe { zpico_sys::zpico_set_link_rx_notify(self.context.handle(), cb, ctx) };
         }
+    }
+
+    unsafe fn set_link_callback(
+        &mut self,
+        cb: Option<unsafe extern "C" fn(ctx: *mut core::ffi::c_void)>,
+        ctx: *mut core::ffi::c_void,
+    ) -> bool {
+        // The one place this backend sees bytes and no message: the socket's
+        // receive notification, which `set_wake_callback` just gave its own
+        // callback to. Same `ctx`, so a notification between the two calls
+        // reaches a live context either way.
+        if self.link_rx_notify {
+            // SAFETY: as in `set_wake_callback`.
+            let _ = unsafe { zpico_sys::zpico_set_link_rx_notify(self.context.handle(), cb, ctx) };
+        }
+        true
     }
 
     /// phase-467 Row 8 — the graph-CHANGE edge.

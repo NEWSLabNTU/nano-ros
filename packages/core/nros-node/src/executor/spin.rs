@@ -1641,6 +1641,10 @@ pub(crate) struct WakeCtx {
     /// only ever pushed to. An attributed arrival wakes the worker whose band
     /// holds its slot; an unattributed one wakes every worker.
     pub(crate) band_waiters: portable_atomic::AtomicPtr<super::scheduler::BandWaiter>,
+    /// Bytes arrived on a session's link since the executor's own worker last
+    /// looked ([`signal_link`](Self::signal_link)). `flag` is every other
+    /// reason, and asks for a pass.
+    link: portable_atomic::AtomicBool,
 }
 
 #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
@@ -1655,6 +1659,7 @@ impl WakeCtx {
             node_wake,
             ready: super::slot_mask::AtomicSlotMask::new(),
             band_waiters: portable_atomic::AtomicPtr::new(core::ptr::null_mut()),
+            link: portable_atomic::AtomicBool::new(false),
         }
     }
 
@@ -1680,6 +1685,17 @@ impl WakeCtx {
             .is_null()
         {
             self.signal();
+        }
+    }
+
+    // GitHub #6832.
+    /// The wake for bytes on the link, which may or may not hold a message.
+    /// Only the executor's own worker drives the sessions, so only it wakes,
+    /// and not for a pass: what the drive delivers signals for itself.
+    pub(crate) fn signal_link(&self) {
+        self.link.store(true, portable_atomic::Ordering::SeqCst);
+        if let Some(nw) = self.node_wake.as_ref() {
+            nw.signal();
         }
     }
 
@@ -1814,6 +1830,43 @@ pub(crate) unsafe extern "C" fn nros_rmw_fanout_wake_cb(ctx: *mut core::ffi::c_v
     // SAFETY: `ctx` is `WakeFanout::as_ctx` of a `static` pool entry.
     let fanout = unsafe { &*(ctx as *const super::wake_fanout::WakeFanout) };
     fanout.fire(nros_rmw_runtime_wake_cb);
+}
+
+// GitHub #6832.
+/// The callback a backend fires for link traffic ([`WakeCtx::signal_link`]).
+#[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+pub(crate) unsafe extern "C" fn nros_rmw_runtime_link_cb(ctx: *mut core::ffi::c_void) {
+    if ctx.is_null() {
+        return;
+    }
+    // SAFETY: as `nros_rmw_runtime_wake_cb`: the two are installed and cleared
+    // together over one `ctx`.
+    unsafe { &*(ctx as *const WakeCtx) }.signal_link();
+}
+
+/// [`nros_rmw_runtime_link_cb`] for every member of a shared session, as
+/// [`nros_rmw_fanout_wake_cb`].
+#[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+pub(crate) unsafe extern "C" fn nros_rmw_fanout_link_cb(ctx: *mut core::ffi::c_void) {
+    if ctx.is_null() {
+        return;
+    }
+    // SAFETY: `ctx` is `WakeFanout::as_ctx` of a `static` pool entry.
+    let fanout = unsafe { &*(ctx as *const super::wake_fanout::WakeFanout) };
+    fanout.fire(nros_rmw_runtime_link_cb);
+}
+
+/// Take both wake callbacks off `session`, the link's first.
+///
+/// # Safety
+/// The session is live.
+#[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+unsafe fn clear_session_wakes(session: &mut impl nros_rmw::Session) {
+    // SAFETY: clearing takes no context.
+    unsafe {
+        session.set_link_callback(None, core::ptr::null_mut());
+        session.set_wake_callback(None, core::ptr::null_mut());
+    }
 }
 
 /// phase-467 Row 8 — the symbol a backend invokes when the ROS GRAPH changes.
@@ -2675,6 +2728,13 @@ pub struct Executor<'s> {
     /// redelivery never fires).
     #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
     pub(crate) has_async_wake: bool,
+    // GitHub #6832.
+    /// Every session tells link traffic from a message
+    /// (`Session::set_link_callback`). Without it, bytes on a link may have
+    /// been a message for an entity that is no slot of this executor, and a
+    /// wake for them is a turn.
+    #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+    link_is_split: bool,
     /// phase-397 W2 — one bit per entry slot whose handle accepted an entity
     /// waker (`arm_entity_wake`): its arrivals mark [`WakeCtx::ready`] and wake
     /// this executor alone. A clear bit is an entry whose backend cannot
@@ -3195,6 +3255,8 @@ impl<'s> Executor<'s> {
             #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
             has_async_wake: false,
             #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+            link_is_split: false,
+            #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
             entity_attributed: super::slot_mask::SlotMask::EMPTY,
             #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
             entity_recheck: super::slot_mask::SlotMask::EMPTY,
@@ -3523,6 +3585,33 @@ pub const MAX_WAKE_SOURCES: usize = 8;
 /// multiplexes: one per session of a sched task, and the POSIX port's own cap.
 #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
 pub(crate) const MAX_WAITABLE_HANDLES: usize = 8;
+
+/// The process's stop query ([`set_spin_stop_query`]), as an address.
+static SPIN_STOP_QUERY: portable_atomic::AtomicPtr<()> =
+    portable_atomic::AtomicPtr::new(core::ptr::null_mut());
+
+/// Say how a spin asks whether the image was told to stop.
+///
+/// A port that turns a termination signal into a flag can only wake a parked
+/// executor, which parks again when it finds no work. With this set, the spin
+/// returns instead, so the loop around it sees the flag. One query per process;
+/// the last one set holds.
+pub fn set_spin_stop_query(query: fn() -> bool) {
+    SPIN_STOP_QUERY.store(query as *mut (), portable_atomic::Ordering::Release);
+}
+
+#[cfg_attr(not(all(feature = "alloc", feature = "rmw-cffi")), allow(dead_code))]
+/// The answer of the process's stop query, `false` without one.
+fn spin_stop_requested() -> bool {
+    let query = SPIN_STOP_QUERY.load(portable_atomic::Ordering::Acquire);
+    if query.is_null() {
+        return false;
+    }
+    // SAFETY: only `set_spin_stop_query` stores here, and it stores a
+    // `fn() -> bool`.
+    let query: fn() -> bool = unsafe { core::mem::transmute::<*mut (), fn() -> bool>(query) };
+    query()
+}
 
 /// When this source will next need the executor, in the executor's clock,
 /// as microseconds FROM NOW.
@@ -5597,6 +5686,57 @@ impl<'s> Executor<'s> {
         })
     }
 
+    /// Take the sign that bytes arrived on a link ([`WakeCtx::signal_link`]).
+    #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+    fn take_link_signal(&self) -> bool {
+        self.wake_ctx
+            .as_ref()
+            .is_some_and(|ctx| ctx.link.swap(false, portable_atomic::Ordering::SeqCst))
+    }
+
+    #[cfg_attr(not(all(feature = "alloc", feature = "rmw-cffi")), allow(dead_code))]
+    /// Whether the executor's own worker has a reason for a turn that is not
+    /// one of its slots: someone asked for one without its wake flag, or there
+    /// is work only a turn does.
+    fn turn_is_owed(&mut self) -> bool {
+        let now_us = self.now_us();
+        if self.is_halted() || spin_stop_requested() {
+            return true;
+        }
+        // Asked only while unarmed: an armed executor never marks a request
+        // seen.
+        let v = &self.violations.counts;
+        let arm_now = !v.armed
+            && (super::monitor::arm_requests() != v.arm_requests_seen
+                || (v.arm_grace_ms != 0
+                    && now_us.is_some_and(|us| {
+                        ((us / 1_000) as u32).wrapping_sub(v.first_spin_ms) >= v.arm_grace_ms
+                    })));
+        if arm_now
+            || (!self.mode_tables.is_empty() && super::monitor::requested_mode() != self.mode_seen)
+            || (self.violations.sink.is_some() && !self.violations.reports.pending.is_empty())
+        {
+            return true;
+        }
+        #[cfg(feature = "rosout")]
+        if crate::rosout::has_work() {
+            return true;
+        }
+        #[cfg(feature = "param-services")]
+        if self
+            .params
+            .as_ref()
+            .is_some_and(|p| p.services.iter().any(|set| set.has_request()))
+        {
+            return true;
+        }
+        #[cfg(feature = "lifecycle-services")]
+        if self.lifecycle.iter().any(|lc| lc.state.has_work()) {
+            return true;
+        }
+        false
+    }
+
     /// End-of-pass credit of silence evidence (#6586): see
     /// [`super::monitor::credit_silence_evidence`].
     fn credit_silence_evidence(&mut self) {
@@ -7583,6 +7723,10 @@ impl<'s> Executor<'s> {
                 unsafe {
                     self.session
                         .set_wake_callback(Some(nros_rmw_fanout_wake_cb), f.as_ctx());
+                    f.set_split(
+                        self.session
+                            .set_link_callback(Some(nros_rmw_fanout_link_cb), f.as_ctx()),
+                    );
                 }
             }),
         };
@@ -7590,6 +7734,7 @@ impl<'s> Executor<'s> {
             Some(f) => {
                 if let Some(m) = f.join(ctx) {
                     self.wake_membership = Some(m);
+                    self.link_is_split = f.split();
                     // Issue 1385 — this executor now owes a teardown: leaving
                     // the fan-out (and, for the session's owner or its last
                     // member, taking the callback off the backend).
@@ -7603,6 +7748,9 @@ impl<'s> Executor<'s> {
                 unsafe {
                     self.session
                         .set_wake_callback(Some(nros_rmw_runtime_wake_cb), ctx);
+                    self.link_is_split = self
+                        .session
+                        .set_link_callback(Some(nros_rmw_runtime_link_cb), ctx);
                 }
                 self.wake_cb_installed = true;
                 if supports {
@@ -7633,6 +7781,7 @@ impl<'s> Executor<'s> {
             // the extra session is owned by this executor.
             unsafe {
                 s.set_wake_callback(Some(nros_rmw_runtime_wake_cb), ctx);
+                self.link_is_split &= s.set_link_callback(Some(nros_rmw_runtime_link_cb), ctx);
             }
             // Issue 1385 — as on the primary.
             self.wake_cb_installed = true;
@@ -7668,7 +7817,6 @@ impl<'s> Executor<'s> {
     /// off the backend only with the session's owner or its last member.
     #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
     pub(crate) fn clear_wake_signal(&mut self) {
-        use nros_rmw::Session as _;
         if !self.wake_cb_installed {
             return;
         }
@@ -7687,7 +7835,7 @@ impl<'s> Executor<'s> {
                 if current && (owned || fanout.member_count() == 0) {
                     // SAFETY: as below; the entry is released only after the
                     // backend can no longer start a callback on it.
-                    unsafe { self.session.set_wake_callback(None, core::ptr::null_mut()) };
+                    unsafe { clear_session_wakes(&mut *self.session) };
                     fanout.release(nros_platform_api::yield_now);
                 }
                 false
@@ -7699,13 +7847,14 @@ impl<'s> Executor<'s> {
         // session field is dropped in `Drop`.
         unsafe {
             if take_off_primary {
-                self.session.set_wake_callback(None, core::ptr::null_mut());
+                clear_session_wakes(&mut *self.session);
             }
             for s in self.extra_sessions.iter_mut() {
-                s.set_wake_callback(None, core::ptr::null_mut());
+                clear_session_wakes(s);
             }
         }
         self.has_async_wake = false;
+        self.link_is_split = false;
     }
 
     /// phase-467 Row 8 — hand the PRIMARY session a graph-change target it may
@@ -15700,153 +15849,400 @@ impl<'s> Executor<'s> {
             ctx.signal_own();
         }
 
-        // Phase 110.0 — the backend's next internal-event deadline (lease
-        // keepalive, heartbeat, ACK-NACK timeout, ...). Default backend impl
-        // returns `None`, so this contributes nothing unless the active
-        // backend opts in.
-        //
-        // phase-436 W6 — a CANDIDATE now, not a pre-cap. Folding it into the
-        // budget here meant a park the session won was attributed to
-        // `CallerBudget`, so the one number that explains a wake named the
-        // wrong source.
-        let session_us = s
-            .session
-            .next_deadline_ms()
-            .map(|next| (next as u64).saturating_mul(1000));
-
-        // phase-436 W1 (issue 1192) — and by the next TIMER deadline, which is
-        // the one class of deadline the executor itself owns. Before this the
-        // park was bounded by the caller's budget narrowed only by the
-        // BACKEND's next event, so ~~`spin_default`~~'s 50 ms slept straight past
-        // a registered 10 ms timer.
-        //
-        // Attribution is recorded here rather than derived later: this is the
-        // only point where the losing candidates are still in hand.
-        let (park_bound_us, park_source) =
-            s.next_wake_bound_attributed_us(grid_budget_us, session_us);
-        s.worker.last_park_bound_us = park_bound_us;
-        s.worker.last_park_source = park_source;
-        // phase-436 W2 (issue 1193) — round UP to what the primitive can
-        // express. The old `as_millis()` truncated, so a sub-millisecond
-        // request became a zero park: the non-blocking path, a busy loop.
-        let park_achieved_us = s.round_park_up_us(park_bound_us);
-        s.worker.last_park_achieved_us = park_achieved_us;
-
-        // phase-436 W6 — a port that installed a park primitive does its
-        // waiting HERE, on the bound every source agreed on, and the transport
-        // is then drained non-blockingly.
-        //
-        // This is the path bare metal needs: a `ParkUntilFn` can arm a
-        // timer compare before `wfi`, which `sleep(duration)` cannot express —
-        // and `nros-baremetal-common` notes that `wfi` with no pending
-        // interrupt deadlocks, so arming first is not optional there.
-        //
-        // Additive by construction: with no primitive installed this is a
-        // no-op and every existing port keeps the behaviour it has.
-        // phase-436 — park only when something can END the park early. A
-        // park ends on the bound or on the wake object; with a poll-only
-        // backend (XRCE), or a session whose wake callback is gone, nothing
-        // signals that object, so the park would be a blind sleep and data
-        // arriving mid-park would wait out the whole bound — the Phase
-        // 127.C.4 stall (a reliable stream whose ACK lands in a session nobody
-        // drives). Those executors wait on the wake object below, on the short
-        // entry budget (`entry_spin_budget`).
-        let park_can_be_woken = s.park_can_be_woken();
-
-        // phase-521 W3 (RFC-0113 D3) -- a session whose readiness is a
-        // WAITABLE handle (a socket on POSIX / NuttX) is parked on: the port
-        // multiplexes the handles with this executor's own wake object, so
-        // data arriving ends the park and a guard trigger still does too. The
-        // sched task then drains its sessions non-blockingly below, instead of
-        // blocking inside the transport's `recv` (and slicing that wait for
-        // a guard condition, phase-436 D5). A port that cannot wait on handles
-        // answers `None` and the wait below is the one it always had.
+        // GitHub #6832 -- a wake is not a turn. What ends a park is often link
+        // traffic with nothing in it for a callback: a router's keep-alive,
+        // another node's declaration, a liveliness token. The peer decides how
+        // often, so no one could state how often this level runs. Such a wake
+        // is a DRAIN: the sessions are driven, and the worker parks again for
+        // the time left. The pass that follows this function is a TURN. It
+        // needs a reason: a callback, a request or a deadline of this level, or
+        // someone who asked (`wake`, `cancel`).
+        let entered_us = s.now_us();
+        let mut spin_start_us = None;
+        // Returns from the park in a row that nothing explains.
         #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
-        let handle_parked = if park_achieved_us > 0 {
-            let mut handles = [0i32; MAX_WAITABLE_HANDLES];
-            let n = s.waitable_handles(&mut handles);
-            match s.node_wake.as_ref() {
-                Some(wake) if n > 0 => {
-                    let wake: *const super::node_wake::NodeWake = &**wake;
-                    let _window = window_lock.map(super::exec_lock::Window::open);
-                    // SAFETY: the wake object is the executor's (`Arc`, set at
-                    // open and never replaced), so it outlives the window.
-                    unsafe { &*wake }
-                        .park_handles_us(&handles[..n], park_achieved_us)
-                        .is_some()
+        let mut unexplained = 0u8;
+        // A node another level created while this worker was parked gets its
+        // services from a turn.
+        #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+        let nodes = s.nodes.len();
+        let mut first = true;
+        let timeout_ms = loop {
+            let left_us = match (entered_us, s.now_us()) {
+                (Some(entered), Some(now)) if !first => {
+                    grid_budget_us.saturating_sub(now.saturating_sub(entered))
                 }
-                _ => false,
-            }
-        } else {
-            false
-        };
-        #[cfg(not(all(feature = "alloc", feature = "rmw-cffi")))]
-        let handle_parked = false;
-        // SAFETY: the lock is held again (the window, if any, has closed).
-        s = unsafe { &mut *this };
-
-        // phase-509 P9b item 3 -- a shared pass parks with the lock released
-        // (a window), so the band workers run while the executor's own
-        // worker waits. Nothing borrowed from the executor crosses it.
-        let mut yielded = false;
-        let parked = handle_parked
-            || match s.worker.park_primitive {
-                Some((park, ctx)) if park_achieved_us > 0 && park_can_be_woken => {
-                    let _window = window_lock.map(super::exec_lock::Window::open);
-                    // SAFETY: `park` and `ctx` were supplied together by the port
-                    // through `set_park_primitive` and outlive the executor by its
-                    // contract.
-                    //
-                    // phase-436 — a negative answer is "cannot park": the ABI's
-                    // own contract, and what a Rust-implemented port's trait
-                    // default returns at once. Counting that as a park would
-                    // drop the drain below to non-blocking and spin hot, so the
-                    // spin falls back to the wait it would have had uninstalled.
-                    let rc = unsafe { park(ctx, park_achieved_us) };
-                    yielded = rc == PARK_YIELDED;
-                    rc >= 0
-                }
-                _ => false,
+                _ => grid_budget_us,
             };
-        // SAFETY: the lock is held again (the window, if any, has closed).
-        s = unsafe { &mut *this };
-        // phase-521 W8 (c) -- a YIELDED slot did not wait: its framework runs
-        // this sched task again at the bound or on an arrival, so the pass returns.
-        // Not while a wake is already pending, though: then the work is here
-        // now, and the answer counts as a park that ended at once.
-        #[cfg(feature = "alloc")]
-        let pending = s.wake_flag.load(portable_atomic::Ordering::SeqCst);
-        #[cfg(not(feature = "alloc"))]
-        let pending = false;
-        s.worker.park_yielded = yielded && !pending;
+            let round_us = s.now_us();
+            if !first {
+                super::level_liveness::LEVELS.check_in(s.worker.level, round_us);
+            }
+            // Phase 110.0 — the backend's next internal-event deadline (lease
+            // keepalive, heartbeat, ACK-NACK timeout, ...). Default backend impl
+            // returns `None`, so this contributes nothing unless the active
+            // backend opts in.
+            //
+            // phase-436 W6 — a CANDIDATE now, not a pre-cap. Folding it into the
+            // budget here meant a park the session won was attributed to
+            // `CallerBudget`, so the one number that explains a wake named the
+            // wrong source.
+            let session_us = s
+                .session
+                .next_deadline_ms()
+                .map(|next| (next as u64).saturating_mul(1000));
 
-        // Having already waited, the transport drain must not block again —
-        // otherwise the park and the drive would sum, and the cadence would be
-        // up to twice what was asked. Same trap as passing a period to
-        // `spin_once` instead of declaring it (#648).
-        let timeout_ms = if parked {
-            0
-        } else {
-            (park_achieved_us / 1000).min(i32::MAX as u64) as i32
+            // phase-436 W1 (issue 1192) — and by the next TIMER deadline, which is
+            // the one class of deadline the executor itself owns. Before this the
+            // park was bounded by the caller's budget narrowed only by the
+            // BACKEND's next event, so ~~`spin_default`~~'s 50 ms slept straight past
+            // a registered 10 ms timer.
+            //
+            // Attribution is recorded here rather than derived later: this is the
+            // only point where the losing candidates are still in hand.
+            let (park_bound_us, park_source) = s.next_wake_bound_attributed_us(left_us, session_us);
+            // A deadline this level was parked for has come. The session's own
+            // needs a drive and no turn.
+            if !first && park_bound_us == 0 && park_source != WakeSourceId::Session {
+                break 0;
+            }
+            s.worker.last_park_bound_us = park_bound_us;
+            s.worker.last_park_source = park_source;
+            // phase-436 W2 (issue 1193) — round UP to what the primitive can
+            // express. The old `as_millis()` truncated, so a sub-millisecond
+            // request became a zero park: the non-blocking path, a busy loop.
+            let park_achieved_us = s.round_park_up_us(park_bound_us);
+            s.worker.last_park_achieved_us = park_achieved_us;
+
+            // phase-436 W6 — a port that installed a park primitive does its
+            // waiting HERE, on the bound every source agreed on, and the transport
+            // is then drained non-blockingly.
+            //
+            // This is the path bare metal needs: a `ParkUntilFn` can arm a
+            // timer compare before `wfi`, which `sleep(duration)` cannot express —
+            // and `nros-baremetal-common` notes that `wfi` with no pending
+            // interrupt deadlocks, so arming first is not optional there.
+            //
+            // Additive by construction: with no primitive installed this is a
+            // no-op and every existing port keeps the behaviour it has.
+            // phase-436 — park only when something can END the park early. A
+            // park ends on the bound or on the wake object; with a poll-only
+            // backend (XRCE), or a session whose wake callback is gone, nothing
+            // signals that object, so the park would be a blind sleep and data
+            // arriving mid-park would wait out the whole bound — the Phase
+            // 127.C.4 stall (a reliable stream whose ACK lands in a session nobody
+            // drives). Those executors wait on the wake object below, on the short
+            // entry budget (`entry_spin_budget`).
+            let park_can_be_woken = s.park_can_be_woken();
+
+            // phase-521 W3 (RFC-0113 D3) -- a session whose readiness is a
+            // WAITABLE handle (a socket on POSIX / NuttX) is parked on: the port
+            // multiplexes the handles with this executor's own wake object, so
+            // data arriving ends the park and a guard trigger still does too. The
+            // sched task then drains its sessions non-blockingly below, instead of
+            // blocking inside the transport's `recv` (and slicing that wait for
+            // a guard condition, phase-436 D5). A port that cannot wait on handles
+            // answers `None` and the wait below is the one it always had.
+            #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+            let mut handle_woke = false;
+            #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+            let handle_parked = if park_achieved_us > 0 {
+                let mut handles = [0i32; MAX_WAITABLE_HANDLES];
+                let n = s.waitable_handles(&mut handles);
+                match s.node_wake.as_ref() {
+                    Some(wake) if n > 0 => {
+                        let wake: *const super::node_wake::NodeWake = &**wake;
+                        let _window = window_lock.map(super::exec_lock::Window::open);
+                        // SAFETY: the wake object is the executor's (`Arc`, set at
+                        // open and never replaced), so it outlives the window.
+                        let woke =
+                            unsafe { &*wake }.park_handles_us(&handles[..n], park_achieved_us);
+                        handle_woke = woke == Some(true);
+                        woke.is_some()
+                    }
+                    _ => false,
+                }
+            } else {
+                false
+            };
+            #[cfg(not(all(feature = "alloc", feature = "rmw-cffi")))]
+            let handle_parked = false;
+            // SAFETY: the lock is held again (the window, if any, has closed).
+            s = unsafe { &mut *this };
+
+            // phase-509 P9b item 3 -- a shared pass parks with the lock released
+            // (a window), so the band workers run while the executor's own
+            // worker waits. Nothing borrowed from the executor crosses it.
+            let mut yielded = false;
+            let parked = handle_parked
+                || match s.worker.park_primitive {
+                    Some((park, ctx)) if park_achieved_us > 0 && park_can_be_woken => {
+                        let _window = window_lock.map(super::exec_lock::Window::open);
+                        // SAFETY: `park` and `ctx` were supplied together by the port
+                        // through `set_park_primitive` and outlive the executor by its
+                        // contract.
+                        //
+                        // phase-436 — a negative answer is "cannot park": the ABI's
+                        // own contract, and what a Rust-implemented port's trait
+                        // default returns at once. Counting that as a park would
+                        // drop the drain below to non-blocking and spin hot, so the
+                        // spin falls back to the wait it would have had uninstalled.
+                        let rc = unsafe { park(ctx, park_achieved_us) };
+                        yielded = rc == PARK_YIELDED;
+                        rc >= 0
+                    }
+                    _ => false,
+                };
+            // SAFETY: the lock is held again (the window, if any, has closed).
+            s = unsafe { &mut *this };
+            // phase-521 W8 (c) -- a YIELDED slot did not wait: its framework runs
+            // this sched task again at the bound or on an arrival, so the pass returns.
+            // Not while a wake is already pending, though: then the work is here
+            // now, and the answer counts as a park that ended at once.
+            #[cfg(feature = "alloc")]
+            let pending = s.wake_flag.load(portable_atomic::Ordering::SeqCst);
+            #[cfg(not(feature = "alloc"))]
+            let pending = false;
+            s.worker.park_yielded = yielded && !pending;
+
+            // Having already waited, the transport drain must not block again —
+            // otherwise the park and the drive would sum, and the cadence would be
+            // up to twice what was asked. Same trap as passing a period to
+            // `spin_once` instead of declaring it (#648).
+            let timeout_ms = if parked {
+                0
+            } else {
+                (park_achieved_us / 1000).min(i32::MAX as u64) as i32
+            };
+
+            // Wall-clock-accurate timer accumulation. Measure real time
+            // since the previous `spin_once` exited (or, on the first call,
+            // since `drive_io` started). Two failure modes the requested
+            // `timeout_ms` doesn't capture:
+            //  1. `drive_io` returns early — e.g. zenoh-pico's condvar wakes
+            //     on data arrival, well under 1 ms.
+            //  2. The caller spends time outside `spin_once` (explicit sleep,
+            //     ROS-2 cooperative scheduling, etc.) and that time should
+            //     still count toward timers.
+            // Crediting the requested timeout to timers in either case ticks
+            // them faster than wall-clock — observed as a 30 Hz control loop
+            // overshooting to >200 Hz under sustained traffic. Carry the
+            // sub-ms remainder across calls so precision is preserved.
+            // phase-359 W4 — the spin-ENTRY read, one spelling. Kept distinct from
+            // the post-IO read below because the first spin's delta is measured from
+            // entry; collapsing them would make that delta 0 on the first call only.
+            if first {
+                spin_start_us = s.now_us();
+            }
+
+            // Phase 104.C.6 — shared executor wake. Swap-and-clear the
+            // wake flag; if it was set before this `spin_once` entered,
+            // skip the blocking wait on the primary session and poll
+            // every session non-blockingly. Lets a wake signal from any
+            // thread (or, post-104.C.6.b, any backend's vtable hook)
+            // pre-empt whichever session the executor would otherwise
+            // sleep on. Cost on the no-wake path is one atomic swap.
+            // phase-359 W10 — ONE swap, at `alloc` scope.
+            //
+            // This was `#[cfg(feature = "std")]` while the alloc wait arm did its
+            // own swap further down. Merging the two arms made that two swaps of
+            // one flag per spin, the first consuming what the second tested, so the
+            // arm would have read `was_woken == false` forever. Deleting the outer
+            // one instead broke a different thing: `wake_flag` is `alloc`-gated and
+            // "spin_once consumes the wake flag" is an invariant of every alloc
+            // build, but the merged arm only runs with `rmw-cffi` — so a
+            // `std`-without-`rmw-cffi` build stopped clearing it, which
+            // `test_wake_cleared_each_spin` catches. It belongs here, at the scope
+            // of the field it reads.
+            #[cfg(feature = "alloc")]
+            #[allow(unused_variables)]
+            let asked = s.wake_flag.swap(false, portable_atomic::Ordering::SeqCst);
+            // Bytes on the link need the drive below and no wait before it.
+            #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+            let mut linked = s.take_link_signal();
+
+            // Phase 124.B.4 — condvar-blocked wait.
+            //
+            // RT contract:
+            //  * cv.wait_timeout_while: bounded by `timeout_ms`.
+            //    Predicate is O(1) — one atomic swap + Instant::now.
+            //    No allocation. PI-mutex consideration: wake_mu held
+            //    only during predicate check (microseconds);
+            //    contended worst-case = notify_all execution time
+            //    (~10s of µs).
+            //  * Backend's `set_wake_callback`-installed cb is called
+            //    on async data arrival from its transport-notify path
+            //    (worker thread, ISR-safe variant via 124.B.7). The
+            //    runtime cb writes wake_flag + signals wake_cv,
+            //    unblocking this loop sub-poll-period.
+            //  * Poll-only backends (XRCE, bare-metal) leave the slot
+            //    NULL; the cv wait still fires on its deadline, then
+            //    drive_io(0) drains whatever the backend's internal
+            //    poll has buffered. Equivalent to their pre-124
+            //    behaviour minus the blocking wait inside drive_io.
+            //
+            // Lost-wakeup safe: SeqCst flag write happens-before
+            // notify, and the waiter checks the flag under wake_mu in
+            // the predicate. If wake fires between drain and cv.wait
+            // entry, the predicate sees flag=true on first eval and
+            // exits immediately.
+            // Phase 130.4 — only sleep in the wake wait when a backend actually
+            // installed `set_wake_callback`. Poll-only backends (XRCE) leave the
+            // vtable slot NULL → `has_async_wake == false` →
+            // drive_io for the caller's full timeout instead of sleeping in a
+            // never-signaled wait that starves reliable retransmission (Phase
+            // 127.C.4 root cause: the server's `send_response` flushes 100 ms once,
+            // then a blind `wait_ms(100)` sleeps with zero session activity, so the
+            // agent's ACK arrives into a stalled session and reliable redelivery
+            // never fires).
+            //
+            // Phase 248 (C2) — which primitive is a RUNTIME choice from the
+            // platform vtable's wake probe, not a compile-time per-RTOS `cfg`:
+            // `node_wake.is_some()` means `nros_platform_wake_*` is linked and
+            // `nros_rmw_runtime_wake_cb` signals it on transport arrival.
+            // phase-359 W10 — ONE arm. This was a `std` arm and an `alloc` arm with
+            // the same body: block on the platform wake primitive when a backend
+            // installed the callback and nothing has woken us yet, else drive the
+            // transport for the caller's full timeout. They stopped differing when
+            // the condvar fallback was deleted — the std arm's `else` branch had
+            // already become "drive for the full timeout", which is what the alloc
+            // arm always did — so keeping two was keeping a fork that agreed.
+            // phase-417 W4.e — the FIRST arm is what the swap-and-clear above says
+            // it is for, and it was missing: a wake that landed BETWEEN two spins
+            // set the flag, and this expression then took the `else` and drove the
+            // transport for the caller's FULL timeout, so the pending work waited
+            // out the very budget the wake exists to cut short. Measured with a
+            // guard condition triggered from another thread just before a 400 ms
+            // spin: 400 ms to dispatch, against 50 ms for the same trigger issued
+            // while the spin was already parked in `wait_ms`. Being woken means
+            // there IS work, so the right timeout is 0 — poll every session
+            // non-blockingly and go dispatch it, which is what the comment at the
+            // swap has claimed since Phase 104.C.6.
+            #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+            let primary_drive_timeout_ms = {
+                if asked || linked {
+                    // Issue 1385 — drain the wake PRIMITIVE too.
+                    //
+                    // `nros_rmw_runtime_wake_cb` sets both halves of one signal:
+                    // the flag, and the platform primitive. The swap above
+                    // consumed the flag and this arm returns without entering the
+                    // wait, so a primitive left posted makes the NEXT spin's
+                    // `wait_ms` return instantly on a signal already acted on —
+                    // that spin does not wait at all, and whatever it should have
+                    // waited for is dispatched a whole spin late.
+                    //
+                    // `wait_ms(0)` is the non-blocking take: every port's wait is a
+                    // deadline (`sem_timedwait`, `k_sem_take`, `xSemaphoreTake`),
+                    // so zero means "take it if it is there", never "wait
+                    // forever".
+                    //
+                    // Measured, not reasoned: with the C executor installing a
+                    // callback (the other half of 1385), an arrival taken by this
+                    // arm left the spin after it returning in 0 ms where it owed
+                    // 60 ms of waiting — which is what `node_guard_condition.c`'s
+                    // mid-spin case caught, and what `executor_backend_wake.c`'s
+                    // second lower bound now pins. Latent until then only because
+                    // no C spin had ever entered the wait arm.
+                    if let Some(wake) = s.node_wake.as_ref() {
+                        let _ = wake.wait_ms(0);
+                    }
+                    0
+                } else if let Some(wake) = s.node_wake.as_ref() {
+                    // phase-521 W6 (RFC-0113 D2) — the wait is on the wake object
+                    // whatever the session's form. A session that states no
+                    // readiness form is refused at open (D5), so the transport's
+                    // own `recv` is never the wait any more. A `Notify` session
+                    // whose callback is live posts this object on an arrival; a
+                    // `Waitable` session was parked on above. What reaches here
+                    // unwoken by its data (a wake fan-out with no free member, more
+                    // waitable sessions than one park multiplexes) is the case
+                    // `entry_spin_budget` keeps on the short budget, so the wait
+                    // stays bounded by it and the drain below picks the data up.
+                    // phase-436 — after a park this wait has a zero timeout and
+                    // the park has already waited on this same object, so it is a
+                    // second syscall that can only time out. Measured on a native
+                    // sched task: one extra futex wait per iteration, doubling the idle
+                    // context switches. A signal that lands between the park's
+                    // return and here stays posted and ends the next park at once,
+                    // which costs one spin and loses nothing.
+                    if !parked {
+                        // phase-509 P9b item 3 -- the wait is a window too: the
+                        // wake object is the executor's (`Arc`, set at open and
+                        // never replaced), reached through a raw pointer.
+                        let wake: *const super::node_wake::NodeWake = &**wake;
+                        let _window = window_lock.map(super::exec_lock::Window::open);
+                        // SAFETY: the object outlives the executor's open window.
+                        let _ = unsafe { &*wake }.wait_ms(timeout_ms as u32);
+                    }
+                    // SAFETY: the lock is held again.
+                    s = unsafe { &mut *this };
+                    linked |= s.take_link_signal();
+                    0
+                } else {
+                    // No wake object linked (a port that supplies no
+                    // `nros_platform_wake_*`): the backend's drive is the only
+                    // wait there is.
+                    timeout_ms
+                }
+            };
+
+            // std builds without rmw-cffi (mock-session tests, future alternative
+            // backends) keep the original "drive_io is non-blocking" assumption.
+            // `std` implies `alloc`, so this is the only std configuration the arm
+            // above does not cover.
+            #[cfg(all(feature = "alloc", not(feature = "rmw-cffi")))]
+            let primary_drive_timeout_ms = 0;
+
+            // no_std without (alloc + rmw-cffi) keeps the legacy
+            // full-timeout drive_io call.
+            #[cfg(all(
+                not(feature = "alloc"),
+                not(all(feature = "alloc", feature = "rmw-cffi"))
+            ))]
+            let primary_drive_timeout_ms = timeout_ms;
+
+            s.drive_sessions(primary_drive_timeout_ms);
+
+            first = false;
+            // Without a backend's wake there is nothing to tell apart: every
+            // return is a turn.
+            #[cfg(not(all(feature = "alloc", feature = "rmw-cffi")))]
+            let drained = false;
+            #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+            let drained = {
+                // The drive signals too, when it delivered a message nothing
+                // attributes to a slot: one a program polls for itself, say.
+                let delivered = s.wake_flag.swap(false, portable_atomic::Ordering::SeqCst);
+                let expired = park_bound_us > 0
+                    && round_us
+                        .zip(s.now_us())
+                        .is_some_and(|(from, to)| to.saturating_sub(from) >= park_bound_us);
+                // A signal's post on the wake object can come after its flag
+                // was taken, and ends one more park: one return nothing
+                // explains is let by. A second is a wait that cannot wait.
+                unexplained = if handle_woke || linked || expired {
+                    0
+                } else {
+                    unexplained + 1
+                };
+                let mask = s.band_slots(s.worker.level, s.worker.band);
+                unexplained < 2
+                    && (s.link_is_split || !handle_woke)
+                    && !asked
+                    && !delivered
+                    && left_us > 0
+                    && entered_us.is_some()
+                    && s.consecutive_io_failures == 0
+                    && !s.worker.park_yielded
+                    && s.nodes.len() == nodes
+                    && !s.slots_have_work(mask)
+                    && !s.turn_is_owed()
+            };
+            if drained {
+                continue;
+            }
+            break timeout_ms;
         };
-
-        // Wall-clock-accurate timer accumulation. Measure real time
-        // since the previous `spin_once` exited (or, on the first call,
-        // since `drive_io` started). Two failure modes the requested
-        // `timeout_ms` doesn't capture:
-        //  1. `drive_io` returns early — e.g. zenoh-pico's condvar wakes
-        //     on data arrival, well under 1 ms.
-        //  2. The caller spends time outside `spin_once` (explicit sleep,
-        //     ROS-2 cooperative scheduling, etc.) and that time should
-        //     still count toward timers.
-        // Crediting the requested timeout to timers in either case ticks
-        // them faster than wall-clock — observed as a 30 Hz control loop
-        // overshooting to >200 Hz under sustained traffic. Carry the
-        // sub-ms remainder across calls so precision is preserved.
-        // phase-359 W4 — the spin-ENTRY read, one spelling. Kept distinct from
-        // the post-IO read below because the first spin's delta is measured from
-        // entry; collapsing them would make that delta 0 on the first call only.
-        let spin_start_us = s.now_us();
 
         // phase-474 I2 -- arm the monitors when the policy says start-up is over,
         // before any rule of this spin can judge.
@@ -15858,172 +16254,6 @@ impl<'s> Executor<'s> {
         // RFC-0052 W3b.4 — contract monitors tick once per spin (window
         // logic inside; single branch when the baked table is empty).
         s.run_contract_monitors();
-
-        // Phase 104.C.6 — shared executor wake. Swap-and-clear the
-        // wake flag; if it was set before this `spin_once` entered,
-        // skip the blocking wait on the primary session and poll
-        // every session non-blockingly. Lets a wake signal from any
-        // thread (or, post-104.C.6.b, any backend's vtable hook)
-        // pre-empt whichever session the executor would otherwise
-        // sleep on. Cost on the no-wake path is one atomic swap.
-        // phase-359 W10 — ONE swap, at `alloc` scope.
-        //
-        // This was `#[cfg(feature = "std")]` while the alloc wait arm did its
-        // own swap further down. Merging the two arms made that two swaps of
-        // one flag per spin, the first consuming what the second tested, so the
-        // arm would have read `was_woken == false` forever. Deleting the outer
-        // one instead broke a different thing: `wake_flag` is `alloc`-gated and
-        // "spin_once consumes the wake flag" is an invariant of every alloc
-        // build, but the merged arm only runs with `rmw-cffi` — so a
-        // `std`-without-`rmw-cffi` build stopped clearing it, which
-        // `test_wake_cleared_each_spin` catches. It belongs here, at the scope
-        // of the field it reads.
-        #[cfg(feature = "alloc")]
-        #[allow(unused_variables)]
-        let was_woken = s.wake_flag.swap(false, portable_atomic::Ordering::SeqCst);
-
-        // Phase 124.B.4 — condvar-blocked wait.
-        //
-        // RT contract:
-        //  * cv.wait_timeout_while: bounded by `timeout_ms`.
-        //    Predicate is O(1) — one atomic swap + Instant::now.
-        //    No allocation. PI-mutex consideration: wake_mu held
-        //    only during predicate check (microseconds);
-        //    contended worst-case = notify_all execution time
-        //    (~10s of µs).
-        //  * Backend's `set_wake_callback`-installed cb is called
-        //    on async data arrival from its transport-notify path
-        //    (worker thread, ISR-safe variant via 124.B.7). The
-        //    runtime cb writes wake_flag + signals wake_cv,
-        //    unblocking this loop sub-poll-period.
-        //  * Poll-only backends (XRCE, bare-metal) leave the slot
-        //    NULL; the cv wait still fires on its deadline, then
-        //    drive_io(0) drains whatever the backend's internal
-        //    poll has buffered. Equivalent to their pre-124
-        //    behaviour minus the blocking wait inside drive_io.
-        //
-        // Lost-wakeup safe: SeqCst flag write happens-before
-        // notify, and the waiter checks the flag under wake_mu in
-        // the predicate. If wake fires between drain and cv.wait
-        // entry, the predicate sees flag=true on first eval and
-        // exits immediately.
-        // Phase 130.4 — only sleep in the wake wait when a backend actually
-        // installed `set_wake_callback`. Poll-only backends (XRCE) leave the
-        // vtable slot NULL → `has_async_wake == false` →
-        // drive_io for the caller's full timeout instead of sleeping in a
-        // never-signaled wait that starves reliable retransmission (Phase
-        // 127.C.4 root cause: the server's `send_response` flushes 100 ms once,
-        // then a blind `wait_ms(100)` sleeps with zero session activity, so the
-        // agent's ACK arrives into a stalled session and reliable redelivery
-        // never fires).
-        //
-        // Phase 248 (C2) — which primitive is a RUNTIME choice from the
-        // platform vtable's wake probe, not a compile-time per-RTOS `cfg`:
-        // `node_wake.is_some()` means `nros_platform_wake_*` is linked and
-        // `nros_rmw_runtime_wake_cb` signals it on transport arrival.
-        // phase-359 W10 — ONE arm. This was a `std` arm and an `alloc` arm with
-        // the same body: block on the platform wake primitive when a backend
-        // installed the callback and nothing has woken us yet, else drive the
-        // transport for the caller's full timeout. They stopped differing when
-        // the condvar fallback was deleted — the std arm's `else` branch had
-        // already become "drive for the full timeout", which is what the alloc
-        // arm always did — so keeping two was keeping a fork that agreed.
-        // phase-417 W4.e — the FIRST arm is what the swap-and-clear above says
-        // it is for, and it was missing: a wake that landed BETWEEN two spins
-        // set the flag, and this expression then took the `else` and drove the
-        // transport for the caller's FULL timeout, so the pending work waited
-        // out the very budget the wake exists to cut short. Measured with a
-        // guard condition triggered from another thread just before a 400 ms
-        // spin: 400 ms to dispatch, against 50 ms for the same trigger issued
-        // while the spin was already parked in `wait_ms`. Being woken means
-        // there IS work, so the right timeout is 0 — poll every session
-        // non-blockingly and go dispatch it, which is what the comment at the
-        // swap has claimed since Phase 104.C.6.
-        #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
-        let primary_drive_timeout_ms = {
-            if was_woken {
-                // Issue 1385 — drain the wake PRIMITIVE too.
-                //
-                // `nros_rmw_runtime_wake_cb` sets both halves of one signal:
-                // the flag, and the platform primitive. The swap above
-                // consumed the flag and this arm returns without entering the
-                // wait, so a primitive left posted makes the NEXT spin's
-                // `wait_ms` return instantly on a signal already acted on —
-                // that spin does not wait at all, and whatever it should have
-                // waited for is dispatched a whole spin late.
-                //
-                // `wait_ms(0)` is the non-blocking take: every port's wait is a
-                // deadline (`sem_timedwait`, `k_sem_take`, `xSemaphoreTake`),
-                // so zero means "take it if it is there", never "wait
-                // forever".
-                //
-                // Measured, not reasoned: with the C executor installing a
-                // callback (the other half of 1385), an arrival taken by this
-                // arm left the spin after it returning in 0 ms where it owed
-                // 60 ms of waiting — which is what `node_guard_condition.c`'s
-                // mid-spin case caught, and what `executor_backend_wake.c`'s
-                // second lower bound now pins. Latent until then only because
-                // no C spin had ever entered the wait arm.
-                if let Some(wake) = s.node_wake.as_ref() {
-                    let _ = wake.wait_ms(0);
-                }
-                0
-            } else if let Some(wake) = s.node_wake.as_ref() {
-                // phase-521 W6 (RFC-0113 D2) — the wait is on the wake object
-                // whatever the session's form. A session that states no
-                // readiness form is refused at open (D5), so the transport's
-                // own `recv` is never the wait any more. A `Notify` session
-                // whose callback is live posts this object on an arrival; a
-                // `Waitable` session was parked on above. What reaches here
-                // unwoken by its data (a wake fan-out with no free member, more
-                // waitable sessions than one park multiplexes) is the case
-                // `entry_spin_budget` keeps on the short budget, so the wait
-                // stays bounded by it and the drain below picks the data up.
-                // phase-436 — after a park this wait has a zero timeout and
-                // the park has already waited on this same object, so it is a
-                // second syscall that can only time out. Measured on a native
-                // sched task: one extra futex wait per iteration, doubling the idle
-                // context switches. A signal that lands between the park's
-                // return and here stays posted and ends the next park at once,
-                // which costs one spin and loses nothing.
-                if !parked {
-                    // phase-509 P9b item 3 -- the wait is a window too: the
-                    // wake object is the executor's (`Arc`, set at open and
-                    // never replaced), reached through a raw pointer.
-                    let wake: *const super::node_wake::NodeWake = &**wake;
-                    let _window = window_lock.map(super::exec_lock::Window::open);
-                    // SAFETY: the object outlives the executor's open window.
-                    let _ = unsafe { &*wake }.wait_ms(timeout_ms as u32);
-                }
-                // SAFETY: the lock is held again.
-                s = unsafe { &mut *this };
-                // Drain any flag the cb set while we were waiting.
-                let _ = s.wake_flag.swap(false, portable_atomic::Ordering::SeqCst);
-                0
-            } else {
-                // No wake object linked (a port that supplies no
-                // `nros_platform_wake_*`): the backend's drive is the only
-                // wait there is.
-                timeout_ms
-            }
-        };
-
-        // std builds without rmw-cffi (mock-session tests, future alternative
-        // backends) keep the original "drive_io is non-blocking" assumption.
-        // `std` implies `alloc`, so this is the only std configuration the arm
-        // above does not cover.
-        #[cfg(all(feature = "alloc", not(feature = "rmw-cffi")))]
-        let primary_drive_timeout_ms = 0;
-
-        // no_std without (alloc + rmw-cffi) keeps the legacy
-        // full-timeout drive_io call.
-        #[cfg(all(
-            not(feature = "alloc"),
-            not(all(feature = "alloc", feature = "rmw-cffi"))
-        ))]
-        let primary_drive_timeout_ms = timeout_ms;
-
-        s.drive_sessions(primary_drive_timeout_ms);
 
         // phase-359 W4 — ONE clock read per spin, shared by the delta below and
         // every consumer further down. Replaces the std/no_std delta pair AND

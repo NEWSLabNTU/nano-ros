@@ -20164,6 +20164,10 @@ mod p9b_windows {
     struct Transitions(&'static Tail);
     #[cfg(feature = "lifecycle-services")]
     impl crate::lifecycle_services::LifecycleServiceProcessor for Transitions {
+        fn has_request(&self) -> bool {
+            true
+        }
+
         fn serves(&self, _service: &str) -> bool {
             false
         }
@@ -20236,6 +20240,10 @@ mod p9b_windows {
     fn the_boot_pass_gives_up_the_lock_after_a_request_whose_reply_failed() {
         struct Fails(&'static Tail);
         impl crate::lifecycle_services::LifecycleServiceProcessor for Fails {
+            fn has_request(&self) -> bool {
+                true
+            }
+
             fn serves(&self, _service: &str) -> bool {
                 false
             }

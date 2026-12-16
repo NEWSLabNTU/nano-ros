@@ -579,6 +579,9 @@ const nros_rmw_vtable_t kVtable = {
     /*subscription_mark_runtime_created*/ nullptr,
     /*service_mark_runtime_created*/ nullptr,
     /*client_mark_runtime_created*/ nullptr,
+    /* A wake here always stands for data: there is no link notification to
+     * tell apart. */
+    /*set_link_callback*/ nullptr,
 };
 
 } // namespace

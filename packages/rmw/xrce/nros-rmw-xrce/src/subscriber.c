@@ -72,7 +72,7 @@ void xrce_topic_callback(uxrSession* session, uxrObjectId object_id, uint16_t re
         /* Issue 2109 — takeable now (an oversized entry too: its take reports
          * MESSAGE_TOO_LARGE, which is still something to take). A dropped
          * arrival above fires nothing — nothing became takeable. */
-        xrce_fire_on_new(slot->on_new, slot->on_new_user);
+        xrce_fire_on_new(st, slot->on_new, slot->on_new_user);
         return;
     }
     /* TODO 115.K.2.x: bump a per-session "unmatched callback" counter

@@ -475,6 +475,12 @@ impl LifecyclePollingNodeCtx {
         self.announcements.pop_front()
     }
 
+    /// Whether [`Self::take_announcement`] has one to give.
+    #[cfg(all(feature = "lifecycle-services", any(has_rmw, test)))]
+    pub(crate) fn has_announcement(&self) -> bool {
+        !self.announcements.is_empty()
+    }
+
     /// How many announcements have been dropped since this was last called —
     /// and reset the counter.
     ///

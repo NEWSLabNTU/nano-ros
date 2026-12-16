@@ -314,6 +314,15 @@ ADDED = {
             "family, and this is not a substitute for them"
         ),
     ),
+    "set_link_callback": Added(
+        ret="rmw_ret_t",
+        args=("rmw_session_t *", "void (*)(void *ctx)", "void *"),
+        why=(
+            "tell link traffic (a peer's keep-alive, discovery) from a delivered message, so "
+            "the executor drains the link for the first without a pass over its callbacks. "
+            "Upstream's executor waits on entities and never sees a transport"
+        ),
+    ),
     "readiness_source": Added(
         ret="rmw_ret_t",
         args=("const rmw_session_t *", "uint8_t *", "int32_t *"),

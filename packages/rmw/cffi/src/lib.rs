@@ -344,6 +344,7 @@ pub const EMPTY_VTABLE: NrosRmwVtable = NrosRmwVtable {
     subscription_mark_runtime_created: None,
     service_mark_runtime_created: None,
     client_mark_runtime_created: None,
+    set_link_callback: None,
 };
 
 /// Compat alias for the generated `rmw_service_t`.
@@ -3829,6 +3830,27 @@ impl Session for CffiSession {
         // SAFETY: vtable trampoline owns the install/clear; result is
         // ignored — best-effort.
         let _ = unsafe { f(&mut view as *mut _, cb, ctx) };
+    }
+
+    unsafe fn set_link_callback(
+        &mut self,
+        cb: Option<unsafe extern "C" fn(ctx: *mut core::ffi::c_void)>,
+        ctx: *mut core::ffi::c_void,
+    ) -> bool {
+        let Some(f) = self.vtable.set_link_callback else {
+            return false;
+        };
+        let mut view = NrosRmwSession {
+            node_name: self.node_name_buf.as_ptr().cast(),
+            namespace_: self.namespace_buf.as_ptr().cast(),
+            _reserved: [0u8; 8],
+            backend_data: self.backend_data,
+        };
+        // SAFETY: the caller's contract on `cb` and `ctx` is the slot's; the
+        // view is live for the call. Any answer but OK means the backend does
+        // not tell the two apart, which is what `false` says.
+        let rc = unsafe { f(&mut view as *mut _, cb, ctx) };
+        rc == NROS_RMW_RET_OK
     }
 
     fn supports_wake_callback(&self) -> bool {

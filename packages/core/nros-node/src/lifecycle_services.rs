@@ -1186,6 +1186,13 @@ impl LifecycleRuntimeState {
         }
     }
 
+    // GitHub #6832.
+    /// Whether [`Self::process_one`] has something to do: a request, or a
+    /// transition not yet announced.
+    pub(crate) fn has_work(&self) -> bool {
+        self.services.has_request() || self.state_machine.has_announcement()
+    }
+
     /// Pump the five services, then announce whatever transitions ran.
     ///
     /// ONE method rather than two calls at each of `spin_once`'s two lifecycle

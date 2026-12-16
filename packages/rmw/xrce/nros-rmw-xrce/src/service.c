@@ -122,7 +122,7 @@ void xrce_request_callback(uxrSession* session, uxrObjectId object_id, uint16_t 
         slot->req_write_idx =
             (uint16_t)((slot->req_write_idx + 1) % XRCE_SERVICE_REQUEST_RING_DEPTH);
         slot->req_count++;
-        xrce_fire_on_new(slot->on_new, slot->on_new_user); /* issue 2109 */
+        xrce_fire_on_new(st, slot->on_new, slot->on_new_user); /* issue 2109 */
         return;
     }
 }
@@ -154,7 +154,7 @@ void xrce_reply_callback(uxrSession* session, uxrObjectId object_id, uint16_t re
             !xrce_stage_inbound(slot->data, XRCE_SERVICE_REPLY_BUFFER_SIZE, ub, len, &slot->len);
         slot->recv_ns = xrce_wall_clock_ns(); /* issue 2136 */
         slot->has_reply = true;
-        xrce_fire_on_new(slot->on_new, slot->on_new_user); /* issue 2109 */
+        xrce_fire_on_new(st, slot->on_new, slot->on_new_user); /* issue 2109 */
         return;
     }
 }

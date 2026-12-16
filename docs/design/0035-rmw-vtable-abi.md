@@ -81,7 +81,7 @@ slot, and moved the transport hints (`tx_express`, `rx_buffer_hint`) out of
      first_missing_vtable_slot's require!() list. Do not hand-edit:
      `just check rmw-slot-table` fails on drift (issue 0826). -->
 
-83 slots, 17 of them required.
+84 slots, 17 of them required.
 
 | # | slot | group | required |
 |---|------|-------|----------|
@@ -168,6 +168,7 @@ slot, and moved the transport hints (`tx_express`, `rx_buffer_hint`) out of
 | 81 | `subscription_mark_runtime_created` | The Jazzy contract's four ADOPT additions | optional |
 | 82 | `service_mark_runtime_created` | The Jazzy contract's four ADOPT additions | optional |
 | 83 | `client_mark_runtime_created` | The Jazzy contract's four ADOPT additions | optional |
+| 84 | `set_link_callback` | The Jazzy contract's four ADOPT additions | optional |
 
 <!-- END GENERATED SLOT TABLE -->
 
