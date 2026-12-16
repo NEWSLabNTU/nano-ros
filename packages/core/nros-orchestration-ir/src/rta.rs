@@ -1107,6 +1107,64 @@ impl Load {
     }
 }
 
+// GitHub #6923: the fixed-point steps taken, so a test bounds how much
+// work an answer cost rather than how long it took.
+#[cfg(test)]
+thread_local! {
+    static FIXED_POINT_STEPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn fixed_point_step() {
+    #[cfg(test)]
+    FIXED_POINT_STEPS.with(|n| n.set(n.get() + 1));
+}
+
+// GitHub #6923.
+/// Whether the window `W(t) = base + Σ η_i(t)·c_i + carry_i` of `loads` can
+/// never reach `W(t) = t`, so a fixed-point iteration over it would only
+/// climb to the horizon. Exact: `U = Σ c_i / T_i` in integers.
+///
+/// - `U > 1`: the demand outgrows any window.
+/// - `U = 1`: `η_i(t) ≥ (t + J_i) / T_i`, so `W(t) ≥ t + base + Σ carry_i +
+///   Σ J_i·c_i / T_i`. With any of those positive, `W(t) > t` for every
+///   `t`; with none, it can close (at the hyperperiod at the latest), so it
+///   is iterated.
+///
+/// `false` when the exact sum does not fit in `u128`: the iteration then
+/// decides, as before, only slower.
+fn never_closes(base: u64, loads: &[Load]) -> bool {
+    fn gcd(mut a: u128, mut b: u128) -> u128 {
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        a
+    }
+    // U = num / den, kept reduced.
+    let (mut num, mut den) = (0u128, 1u128);
+    for l in loads.iter().filter(|l| l.c > 0) {
+        let (c, t) = (u128::from(l.c), u128::from(l.arrival.period_us));
+        let Some((n, d)) = num
+            .checked_mul(t)
+            .and_then(|a| a.checked_add(c.checked_mul(den)?))
+            .zip(den.checked_mul(t))
+        else {
+            return false;
+        };
+        let g = gcd(n, d);
+        (num, den) = (n / g, d / g);
+    }
+    match num.cmp(&den) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Equal => {
+            base > 0
+                || loads
+                    .iter()
+                    .any(|l| l.carry_in > 0 || (l.c > 0 && l.arrival.jitter_us > 0))
+        }
+        std::cmp::Ordering::Less => false,
+    }
+}
+
 /// Why one callback's own verdict is refused before its response is
 /// analysed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -3086,17 +3144,21 @@ fn busy_period_jobs(
             rule: PERIOD_BACKSTOP_RULE,
         });
     }
-    let util = c as f64 / me.period_us as f64
-        + before
-            .iter()
-            .map(|l| l.c as f64 / l.arrival.period_us as f64)
-            .sum::<f64>();
-    if util > 1.0 {
+    // GitHub #6923: an overloaded level is answered here, exactly, rather
+    // than by iterating to the horizon.
+    let mut all = before.to_vec();
+    all.push(Load {
+        c,
+        arrival: me,
+        carry_in: 0,
+    });
+    if never_closes(blocking, &all) {
         return Err(never_lets_up());
     }
     // The level-i busy period.
     let mut len = blocking + c + before.iter().map(|l| l.c + l.carry_in).sum::<u64>();
     loop {
+        fixed_point_step();
         let next =
             blocking + me.eta(len) * c + before.iter().map(|l| l.in_window(len)).sum::<u64>();
         if next == len {
@@ -3116,6 +3178,7 @@ fn busy_period_jobs(
         // Its start: everything ahead of it released by then.
         let mut s = blocking + q * c + before.iter().map(|l| l.c + l.carry_in).sum::<u64>();
         loop {
+            fixed_point_step();
             let next = blocking + q * c + before.iter().map(|l| l.released_by(s)).sum::<u64>();
             if next == s {
                 break;
@@ -3128,6 +3191,7 @@ fn busy_period_jobs(
         // Its finish: only more urgent levels preempt it once it runs.
         let mut f = s + c;
         loop {
+            fixed_point_step();
             let next = s
                 + c
                 + preempt
@@ -3274,9 +3338,14 @@ fn preempted_run(x: u64, preempt: &[Load]) -> Option<u64> {
     if x == 0 {
         return Some(0);
     }
+    // GitHub #6923: the same exact check as the busy period's.
+    if never_closes(x, preempt) {
+        return None;
+    }
     // From x, below the least fixed point, so the iteration reaches it.
     let mut r = x;
     loop {
+        fixed_point_step();
         let next = x + preempt.iter().map(|l| l.in_window(r)).sum::<u64>();
         if next == r {
             return Some(r);
@@ -6079,5 +6148,105 @@ mod tests {
         // A lock no less urgent level takes hands nothing off.
         c.rmw_locks.as_mut().unwrap()[0].users.pop();
         assert_eq!(r_of(&analyse(&c), "lo"), Outcome::Meets { r_us: 9 });
+    }
+
+    // GitHub #6923: the exact overload check, on its own.
+    #[test]
+    fn an_overloaded_window_is_known_never_to_close_exactly() {
+        let l = |c, t, j, carry_in| Load {
+            c,
+            arrival: Arrival {
+                period_us: t,
+                jitter_us: j,
+            },
+            carry_in,
+        };
+        // U > 1.
+        assert!(never_closes(0, &[l(2, 3, 0, 0), l(1, 2, 0, 0)]));
+        // U < 1, even with jitter, blocking and carry-in.
+        assert!(!never_closes(5, &[l(1, 3, 4, 2), l(1, 2, 0, 0)]));
+        // U = 1 exactly (1/3 + 2/3): closes with nothing extra...
+        assert!(!never_closes(0, &[l(1, 3, 0, 0), l(2, 3, 0, 0)]));
+        // ...and never with blocking, a carried-in job or jitter.
+        assert!(never_closes(1, &[l(1, 3, 0, 0), l(2, 3, 0, 0)]));
+        assert!(never_closes(0, &[l(1, 3, 0, 1), l(2, 3, 0, 0)]));
+        assert!(never_closes(0, &[l(1, 3, 1, 0), l(2, 3, 0, 0)]));
+        // Jitter on a load that costs nothing adds nothing.
+        assert!(!never_closes(
+            0,
+            &[l(1, 3, 0, 0), l(2, 3, 0, 0), l(0, 5, 9, 0)]
+        ));
+        // A sum just above 1 that f64 rounds to exactly 1.0: 1/2 + 1/4 +
+        // 1/4 + 1/2^60.
+        let tiny = 1 << 60;
+        assert_eq!(1.0 / 2.0 + 1.0 / 4.0 + 1.0 / 4.0 + 1.0 / (tiny as f64), 1.0);
+        assert!(never_closes(
+            0,
+            &[
+                l(1, 2, 0, 0),
+                l(1, 4, 0, 0),
+                l(1, 4, 0, 0),
+                l(1, tiny, 0, 0)
+            ]
+        ));
+        // Past u128, the check stands aside and the iteration decides.
+        let primes = [
+            4_294_967_291,
+            4_294_967_279,
+            4_294_967_231,
+            4_294_967_197,
+            4_294_967_189,
+        ];
+        let big: Vec<Load> = primes.iter().map(|&t| l(1, t, 0, 0)).collect();
+        assert!(!never_closes(0, &big));
+    }
+
+    // GitHub #6923: the case the simulator's search timed out on. The
+    // kernel overheads bring the less urgent level to U = 1 exactly, and its
+    // tick-released jitter means its busy period never closes; it is
+    // answered without iterating towards the horizon.
+    #[test]
+    fn an_overloaded_level_is_answered_without_iterating_to_the_horizon() {
+        let mk = |name: &str, level, c, t, j, tick_released| {
+            let mut x = task(name, level, 0, c, t, t * 4);
+            x.arrival = Some(Arrival {
+                period_us: t,
+                jitter_us: j,
+            });
+            x.tick_released = tick_released;
+            x
+        };
+        let mut c = core(vec![
+            mk("t0", 0, 2, 24, 1, false),
+            mk("t1", 1, 3, 9, 2, true),
+        ]);
+        c.overheads.release = stated(1);
+        c.overheads.scheduling = stated(1);
+        c.overheads.context_switch = stated(1);
+        c.overheads.crpd = stated(1);
+        c.overheads.tick = stated(3);
+        c.overheads.tick_handler = stated(0);
+        FIXED_POINT_STEPS.with(|n| n.set(0));
+        let v = analyse(&c);
+        let steps = FIXED_POINT_STEPS.with(std::cell::Cell::get);
+        assert_eq!(r_of(&v, "t1"), never_lets_up());
+        assert!(matches!(r_of(&v, "t0"), Outcome::Meets { .. }));
+        assert!(steps < 100, "{steps} fixed-point steps");
+    }
+
+    // GitHub #6923: U = 1 exactly with nothing carried still closes, and
+    // is iterated to its bound rather than refused.
+    #[test]
+    fn a_level_at_exactly_full_load_with_nothing_extra_still_has_a_bound() {
+        let c = core(vec![task("hi", 0, 0, 1, 3, 3), task("lo", 1, 0, 2, 3, 3)]);
+        assert_eq!(r_of(&analyse(&c), "lo"), Outcome::Meets { r_us: 3 });
+        // The same level with one more microsecond of release jitter never
+        // lets up.
+        let mut j = c.clone();
+        j.tasks[0].arrival = Some(Arrival {
+            period_us: 3,
+            jitter_us: 1,
+        });
+        assert_eq!(r_of(&analyse(&j), "lo"), never_lets_up());
     }
 }

@@ -571,6 +571,7 @@ Written by phase-601 W6 (S4: path ranking to callback urgency; S5: preemption le
          I_os(t) = the kernel's overheads, each charged where it occurs     (below; a gap per term until stated)
          I_irq(t) = Σ_{interrupt source q on c} η_q(t) · C_q                (above every level; a gap until stated)
   examining every job of the busy period, not only the first                (non-preemptive work is not sustainable otherwise)
+  no bound when the busy period cannot close: U > 1, or U = 1 with any B, J or carried-in job   (decided exactly, before iterating)
 
   κ served alone by a kernel server:  ρ(κ) = Served(Q, P),  realized Native,
   the server, as the periodic task (Q, P) with D = P, meets its deadline by S7.R1 against everything ahead of κ
