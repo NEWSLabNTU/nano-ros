@@ -1036,6 +1036,23 @@ pub struct ComponentEntities {
 /// The unit is the IMAGE, not the package: `MAX_CBS` sizes one executor and an
 /// image has one. That is the same reason `nros_derive_message_bound_knobs`
 /// composes over the whole linked closure rather than per package.
+/// How a registered component pairs with a contract row.
+enum LaunchPairing<'a> {
+    /// The row name to look up.
+    Name(&'a str),
+    /// Every launch node that could be it, when more than one.
+    Ambiguous(Vec<&'a str>),
+}
+
+/// One launch node as a contract row sees it: the row's name (the node name)
+/// and the `(package, executable)` the launch tree runs it from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NodeLaunch {
+    node: String,
+    pkg: Option<String>,
+    exec: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EntityInventory {
     /// Where this inventory came from, for the provenance line. Usually the
@@ -1132,6 +1149,17 @@ pub struct EntityInventory {
     /// Issue 2076 -- bridges whose rows could not be expanded (they forward
     /// every declared topic and no runtime config was read). Refuses.
     unresolved_bridges: Vec<String>,
+    /// For an inventory built from a model's contract: each launch node's row
+    /// name (the node name) with the `(package, executable)` the launch tree
+    /// runs it from. A registered component is named by its executable, and the
+    /// launch file may give the node another name (`exec="foo_node"` running
+    /// `Node("foo")`), so this is how [`Self::merged_per_kind_max`] pairs the
+    /// two when the names differ.
+    node_launch: Vec<NodeLaunch>,
+    /// Registered components that more than one launch node could be (same
+    /// package and executable, different node names), each with the reason.
+    /// Pairing either would be a guess, so the derivation refuses.
+    ambiguous_launch: Vec<String>,
     /// Issue 2650 -- what the probe saw of the code's parameter descriptions.
     param_prose: ParamProse,
     /// Issue 2768 -- the parameters each launched node's code DECLARED while
@@ -3990,6 +4018,8 @@ impl EntityInventory {
             bridges: Vec::new(),
             bridge_backends: std::collections::BTreeSet::new(),
             unresolved_bridges: Vec::new(),
+            node_launch: Vec::new(),
+            ambiguous_launch: Vec::new(),
             param_prose: ParamProse::NotConsulted,
             recorded_params: None,
             recorded_params_whole: false,
@@ -4776,6 +4806,18 @@ impl EntityInventory {
         // this and for a shared runtime's unwired images.
         inv.apply_frame(&ImageFrame::from_model(model));
         inv.stated_by = StatedBy::Contract;
+        inv.node_launch = model
+            .structure
+            .nodes
+            .iter()
+            .filter_map(|(fqn, n)| {
+                Some(NodeLaunch {
+                    node: fqn.rsplit('/').next().unwrap_or(fqn).to_string(),
+                    pkg: n.pkg.clone(),
+                    exec: n.exec.clone()?,
+                })
+            })
+            .collect();
         for (node_fqn, entities) in per_node {
             let component = node_fqn.rsplit('/').next().unwrap_or(&node_fqn).to_string();
             inv.insert(ComponentEntities {
@@ -5356,6 +5398,12 @@ impl EntityInventory {
                 out.unresolved_bridges.push(b.clone());
             }
         }
+        out.ambiguous_launch = self.ambiguous_launch.clone();
+        for a in &model.ambiguous_launch {
+            if !out.ambiguous_launch.contains(a) {
+                out.ambiguous_launch.push(a.clone());
+            }
+        }
         let mut seen: Vec<&str> = Vec::new();
 
         for decl_row in &self.components {
@@ -5377,7 +5425,32 @@ impl EntityInventory {
             {
                 continue;
             }
-            let Some(model_row) = model_rows.get(decl_row.component.as_str()) else {
+            // A registered component is named by its executable; the contract's
+            // row by the node name the launch tree gives it. When the names
+            // differ, the launch node that runs this executable from this
+            // package is the pairing -- if exactly one does.
+            let key: &str = match model.launch_node_for(decl_row, &model_rows) {
+                LaunchPairing::Name(k) => k,
+                LaunchPairing::Ambiguous(nodes) => {
+                    let why = format!(
+                        "{}::{} is run by {} launch nodes ({}); which contract row \
+                         describes it cannot be told, so give each launch node its \
+                         own executable or name the component after the node",
+                        decl_row.pkg,
+                        decl_row.component,
+                        nodes.len(),
+                        nodes.join(", ")
+                    );
+                    if !out.ambiguous_launch.contains(&why) {
+                        out.ambiguous_launch.push(why);
+                    }
+                    let mut row = decl_row.clone();
+                    row.declaration = Declaration::Absent;
+                    out.insert(row);
+                    continue;
+                }
+            };
+            let Some(model_row) = model_rows.get(key) else {
                 // Issue 1694 -- a component the launch tree STARTS and the
                 // contract does not describe is NOT "not launched": it runs,
                 // and the contract says nothing about what it creates. Its
@@ -5414,7 +5487,7 @@ impl EntityInventory {
                 out.insert(row);
                 continue;
             };
-            seen.push(decl_row.component.as_str());
+            seen.push(key);
 
             // A component the declaration says nothing about is NOT a zero, so
             // the model simply stands. `Declaration::None` IS a zero and the
@@ -5471,6 +5544,38 @@ impl EntityInventory {
             p => p.clone(),
         };
         out
+    }
+
+    /// The contract row a registered component pairs with. Its own name when
+    /// the contract has a row by that name; else the one launch node that runs
+    /// its executable from its package; else its own name, which then finds
+    /// no row. More than one such launch node is [`LaunchPairing::Ambiguous`].
+    fn launch_node_for<'a>(
+        &'a self,
+        decl_row: &'a ComponentEntities,
+        model_rows: &std::collections::BTreeMap<&str, &ComponentEntities>,
+    ) -> LaunchPairing<'a> {
+        let own = decl_row.component.as_str();
+        if model_rows.contains_key(own) {
+            return LaunchPairing::Name(own);
+        }
+        let mut via: Vec<&'a str> = self
+            .node_launch
+            .iter()
+            .filter(|l| {
+                l.exec == own
+                    && l.pkg.as_deref().is_none_or(|p| p == decl_row.pkg)
+                    && model_rows.contains_key(l.node.as_str())
+            })
+            .map(|l| l.node.as_str())
+            .collect();
+        via.sort_unstable();
+        via.dedup();
+        match via.as_slice() {
+            [] => LaunchPairing::Name(own),
+            [one] => LaunchPairing::Name(one),
+            _ => LaunchPairing::Ambiguous(via),
+        }
     }
 
     /// phase-454 W12 -- this inventory with its component ROWS replaced.
@@ -5593,6 +5698,11 @@ impl EntityInventory {
             };
         }
 
+        if !self.ambiguous_launch.is_empty() {
+            return Derivation::Refused {
+                reason: self.ambiguous_launch.join("\n"),
+            };
+        }
         // Issue 1402 -- `NotLaunched` is deliberately NOT in this filter. It is
         // the half of the old `Absent` that says "this image does not run it",
         // and refusing on it voided the sizing of every component the image DOES
@@ -14848,6 +14958,106 @@ contracts:
             "an unlaunched component stays NotLaunched: {:?}",
             merged.derive()
         );
+    }
+
+    /// A launch tree whose nodes are each `(node name, package, executable)`,
+    /// every node with one contracted publisher.
+    fn renamed_model(nodes: &[(&str, &str, &str)]) -> SystemModel {
+        let mut y = String::from("meta: { version: 1 }\nstructure:\n  nodes:\n");
+        for (n, pkg, exec) in nodes {
+            y.push_str(&format!(
+                "    /{n}:\n      {{ scope: system.launch.xml, pkg: {pkg}, exec: {exec}, \
+                 node_name: {n} }}\n"
+            ));
+        }
+        y.push_str("  topics:\n");
+        for (n, _, _) in nodes {
+            y.push_str(&format!(
+                "    /{n}_out:\n      type: std_msgs/msg/Int32\n      pub: [/{n}/out]\n"
+            ));
+        }
+        y.push_str("contracts:\n  pub_endpoints:\n");
+        for (n, _, _) in nodes {
+            y.push_str(&format!("    /{n}/out:\n      min_rate_hz: 0.5\n"));
+        }
+        serde_yaml_ng::from_str(&y).expect("model fixture parses")
+    }
+
+    fn registered(pkg: &str, component: &str) -> EntityInventory {
+        let mut metadata = EntityInventory::new("nros-metadata.json");
+        metadata.insert(ComponentEntities {
+            pkg: pkg.into(),
+            component: component.into(),
+            class: component.into(),
+            declaration: Declaration::Absent,
+        });
+        metadata
+    }
+
+    #[test]
+    fn a_component_named_after_its_executable_pairs_with_its_launch_nodes_contract() {
+        // The common upstream shape: the executable is `stop_mode_operator_node`,
+        // the code calls `Node("stop_mode_operator")`, and the launch file sets
+        // no other name. The component registers under the executable's name and
+        // the contract describes the node, so the two meet only through the
+        // launch node that runs one as the other.
+        let m = renamed_model(&[("stop_mode_operator", "op_pkg", "stop_mode_operator_node")]);
+        let contract = EntityInventory::from_model(
+            "contract",
+            &nros_orchestration_ir::overlay::LoadedModel::bare(m),
+        )
+        .expect("a contract");
+        let merged = registered("op_pkg", "stop_mode_operator_node").merged_per_kind_max(&contract);
+        assert!(
+            merged.derive().knobs().is_some(),
+            "the contract describes the node this component runs as: {:?}",
+            merged.derive()
+        );
+        let row = merged
+            .components()
+            .into_iter()
+            .find(|c| c.component == "stop_mode_operator_node")
+            .expect("the registered row");
+        assert!(
+            row.declaration
+                .entities()
+                .iter()
+                .any(|e| e.kind == EntityKind::Publisher),
+            "its declaration is the contract's: {row:?}"
+        );
+
+        // The package is part of the key: the same executable name in another
+        // package is a different component, and stays undescribed.
+        let merged =
+            registered("other_pkg", "stop_mode_operator_node").merged_per_kind_max(&contract);
+        assert!(
+            matches!(merged.derive(), Derivation::Refused { .. }),
+            "{:?}",
+            merged.derive()
+        );
+    }
+
+    #[test]
+    fn a_component_two_launch_nodes_run_refuses_as_ambiguous() {
+        // One executable launched twice under two node names, each with its own
+        // contract: which row describes the registered component is a guess.
+        let m = renamed_model(&[
+            ("left", "op_pkg", "op_node"),
+            ("right", "op_pkg", "op_node"),
+        ]);
+        let contract = EntityInventory::from_model(
+            "contract",
+            &nros_orchestration_ir::overlay::LoadedModel::bare(m),
+        )
+        .expect("a contract");
+        let merged = registered("op_pkg", "op_node").merged_per_kind_max(&contract);
+        match merged.derive() {
+            Derivation::Refused { reason } => assert!(
+                reason.contains("op_pkg::op_node is run by 2 launch nodes (left, right)"),
+                "{reason}"
+            ),
+            other => panic!("an ambiguous pairing must refuse: {other:?}"),
+        }
     }
 
     #[test]

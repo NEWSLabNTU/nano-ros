@@ -1,0 +1,17 @@
+# Both launch nodes run `op_pkg/op_node`, and the contract describes each.
+
+nodes:
+  left:
+    pub:
+      out: { qos: { depth: 1 } }
+  right:
+    pub:
+      out: { qos: { depth: 1 } }
+
+topics:
+  /left_out:
+    type: std_msgs/msg/Int32
+    pub: [left/out]
+  /right_out:
+    type: std_msgs/msg/Int32
+    pub: [right/out]
