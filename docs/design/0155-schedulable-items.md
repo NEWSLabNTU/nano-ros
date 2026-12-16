@@ -656,6 +656,25 @@ after it is part of the design.
       A data-flow **cycle** among co-released items has no precedence order. The build reports it and asks
       for a stated rank on the cycle. An authored rank that contradicts a precedence is honoured for that
       fact, and reported with the age it adds (as `placement_is_unauthored` rules).
+    - *Evidence (L4, measured on #6873, which runs a same-session message ahead of a later timer in rank, then
+      registration, order):*
+      | Case | Median age |
+      | --- | --- |
+      | producer registered first | 0.00 ms |
+      | consumer registered first | 9.96 ms |
+      | consumer first, producer given a higher rank by hand | 0.00 ms |
+      | control, before #6873 | 10.10 ms |
+
+      So order alone decides the age, and a hand-set rank is the only lever today. L4 could not use even that
+      in its real image:
+      - criticality cannot be set on an included node from a test launch contract;
+      - rank is seeded only under a derived schedule (`group_tasks` in `system.toml` plus a `callback_group`
+        in code), and the Rust group is not seen on the C++ entry road (#6693);
+      - in the real `safety_floor` bringup both nodes derive ASIL_D/high, so their ranks tie and launch order
+        decides.
+
+      Derived precedence is therefore the only lever that works in a real image, which is why this rule
+      exists.
     - *Analysis:* under the premise **P-precedence** (the runtime dispatches co-released items in the order
       the table states, pinned by a test that releases both together with each registration order), a
       same-period sampled hop with precedence costs the producer's response, not an extra period. Without
@@ -949,6 +968,7 @@ kinds count.
 
 ## Changelog
 
+- 2026-12-16: D10 case 12 cites L4's measurements on #6873 as the motivating evidence.
 - 2026-12-16: D10 case 12, precedence from data-flow edges within a common release (L4's #6866): a producer
   runs before its co-released consumer with no hand-set rank, by dispatch order, derived priority or a
   release phase; premise P-precedence. Hardware cases renumbered 13-16.
