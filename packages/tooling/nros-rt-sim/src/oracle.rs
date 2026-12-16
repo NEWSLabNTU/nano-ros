@@ -1,4 +1,5 @@
-//! RFC-0155 D13's oracles over a [`Trace`]: what counts as a finding.
+// RFC-0155 D13's oracles.
+//! The search's oracles over a [`Trace`]: what counts as a finding.
 
 use nros_orchestration_ir::rta::{Outcome, Verdict};
 

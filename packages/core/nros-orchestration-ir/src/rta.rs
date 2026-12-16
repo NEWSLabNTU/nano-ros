@@ -911,7 +911,7 @@ pub struct Verdict {
 // GitHub #6689 -- the backend's own tasks: their facts, the interference
 // they cause, and their verdicts.
 // GitHub #6878.
-/// Small cores for tests outside this crate (the RFC-0155 D13 simulator):
+/// Small cores for tests outside this crate (the schedule simulator):
 /// the builders this module's own tests use, so a second copy cannot drift.
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {

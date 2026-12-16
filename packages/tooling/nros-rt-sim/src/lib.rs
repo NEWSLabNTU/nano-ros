@@ -1,6 +1,6 @@
+// RFC-0155 D13 and D17, GitHub #6878.
 //! A discrete-event simulator of one core's schedule: the independent model
-//! RFC-0155 D13's adversarial search checks the response-time analysis
-//! against (GitHub #6878).
+//! an adversarial search checks the response-time analysis against.
 //!
 //! It reads the same [`Core`] the analysis reads (`rta::analyse`) and nothing
 //! else of it: no term, no formula, no helper of `rta` is called here, so a
