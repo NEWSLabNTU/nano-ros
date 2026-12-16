@@ -226,13 +226,7 @@ function(nros_generate_interfaces target)
     endif()
 
     if(NOT _interface_files)
-      message(FATAL_ERROR
-        "nros_generate_interfaces(): no interface files found for '${target}'.\n"
-        "  Searched:\n"
-        "    ${CMAKE_CURRENT_SOURCE_DIR}/{msg,srv,action}/\n"
-        "    AMENT_PREFIX_PATH/share/${target}/{msg,srv,action}/\n"
-        "    ${_NANO_ROS_PREFIX}/share/nano-ros/interfaces/${target}/{msg,srv,action}/\n"
-        "  Hint: add msg/*.msg locally or source ROS 2 setup.bash to populate AMENT_PREFIX_PATH.")
+      _nros_interface_package_has_no_files("${target}" "${_found_dir}")
     endif()
   endif()
 

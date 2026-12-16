@@ -72,19 +72,25 @@ function(_nros_interface_packages_tool _out)
     set(${_out} "${_tool}" PARENT_SCOPE)
 endfunction()
 
-# nros_refuse_unreadable_interface_package(<pkg> [WANTED_BY <package.xml>])
+# nros_refuse_unreadable_interface_package(<pkg> [WANTED_BY <package.xml>]
+#                                          [NO_INTERFACES_AT <dir>])
 #
 # Stop the configure with the CLI's diagnostic for an interface package that
-# cannot be read (`NROS-0044`), over the search list the configure uses. The
+# cannot be read (`NROS-0044`), over the search list the configure uses: on no
+# entry of the list, or (NO_INTERFACES_AT) found there with no interface
+# files. The
 # text is the one the cargo road prints: CMake and Zephyr compose none of
 # their own (RFC-0152 D6, GitHub #6336).
 function(nros_refuse_unreadable_interface_package pkg)
-    cmake_parse_arguments(_A "" "WANTED_BY" "" ${ARGN})
+    cmake_parse_arguments(_A "" "WANTED_BY;NO_INTERFACES_AT" "" ${ARGN})
     nros_codegen_search_path(_search)
     _nros_interface_packages_tool(_tool)
     set(_args --package "${pkg}")
     if(_A_WANTED_BY)
         list(APPEND _args --wanted-by "${_A_WANTED_BY}")
+    endif()
+    if(_A_NO_INTERFACES_AT)
+        list(APPEND _args --no-interfaces-at "${_A_NO_INTERFACES_AT}")
     endif()
     execute_process(
         COMMAND "${CMAKE_COMMAND}" -E env "NROS_INTERFACE_SEARCH_PATH=${_search}"

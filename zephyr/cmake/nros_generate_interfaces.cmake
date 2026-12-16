@@ -1,12 +1,4 @@
 #[=======================================================================[.rst:
-# phase-336 — the shared cargo-profile resolver (`nros dev profile`), included
-# at FILE scope so a function body never include()s inside its own frame.
-include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosCargoProfile.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosRustToolchain.cmake")  # issue 2312
-include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosBoardFacts.cmake")
-# Issue 1547 — the one edition resolver, at FILE scope for the same reason.
-include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosRosEdition.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosInterfaceFiles.cmake")  # #6218
 
 nros_generate_interfaces (Zephyr)
 ---------------------------------
@@ -56,6 +48,17 @@ Prerequisites:
   (see Kconfig help for ``NROS_CODEGEN_TOOL``).
 
 #]=======================================================================]
+
+# GitHub #6336 -- these includes sat inside the bracket comment above, so they
+# never ran; the generator worked only where another file had included them.
+# phase-336 — the shared cargo-profile resolver (`nros dev profile`), included
+# at FILE scope so a function body never include()s inside its own frame.
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosCargoProfile.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosRustToolchain.cmake")  # issue 2312
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosBoardFacts.cmake")
+# Issue 1547 — the one edition resolver, at FILE scope for the same reason.
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosRosEdition.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NanoRosInterfaceFiles.cmake")  # #6218
 
 # Phase 246 — shared codegen helpers (lib.rs assembly, rs-closure collect/export)
 # from the repo's `cmake/` dir (this file lives at `zephyr/cmake/`). include_guard'd
@@ -213,10 +216,7 @@ function(nros_generate_interfaces target)
     endif()
 
     if(NOT _interface_files)
-      message(FATAL_ERROR
-        "nros_generate_interfaces(): no interface files found for '${target}'.\n"
-        "  Searched: ${CMAKE_CURRENT_SOURCE_DIR}/{msg,srv,action}/ and AMENT_PREFIX_PATH.\n"
-        "  Hint: add msg/Int32.msg locally or source ROS 2 setup.bash.")
+      _nros_interface_package_has_no_files("${target}" "${_found_dir}")
     endif()
   endif()
 

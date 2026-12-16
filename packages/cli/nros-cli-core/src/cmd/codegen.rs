@@ -98,6 +98,10 @@ pub enum Sub {
         /// The `package.xml` of the package that wanted it.
         #[arg(long)]
         wanted_by: Option<PathBuf>,
+        /// The package is at this directory and declares no interfaces;
+        /// without it, the package is on no entry of the search list.
+        #[arg(long)]
+        no_interfaces_at: Option<PathBuf>,
     },
 
     /// Print the workspace the package at `dir` is in, or nothing when it is
@@ -420,10 +424,18 @@ pub fn run(args: Args) -> Result<()> {
         Some(Sub::InterfacePackages { output_cmake }) => {
             cargo_nano_ros::write_interface_packages(&output_cmake)
         }
-        Some(Sub::InterfaceUnreadable { package, wanted_by }) => {
+        Some(Sub::InterfaceUnreadable {
+            package,
+            wanted_by,
+            no_interfaces_at,
+        }) => {
+            let reason = match no_interfaces_at {
+                Some(dir) => cargo_nano_ros::unreadable::Reason::NoInterfaces(dir),
+                None => cargo_nano_ros::unreadable::Reason::NotFound,
+            };
             println!(
                 "{}",
-                cargo_nano_ros::unreadable::not_found_here(&package, wanted_by.as_deref())
+                cargo_nano_ros::unreadable::unreadable_here(&package, wanted_by.as_deref(), reason)
             );
             Ok(())
         }

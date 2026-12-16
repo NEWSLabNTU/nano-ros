@@ -241,6 +241,18 @@ fn parse_package_version(share_dir: &Path) -> String {
     "0.0.0".to_string()
 }
 
+/// A package directory an index load found and did not index, and why.
+// GitHub #6336 -- RFC-0152 D6 reasons 2 and 3. The loaders used to drop these
+// silently, so a package nano-ros could not read reported as "not found".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Skipped {
+    /// The package is there and lists no interface files.
+    NoInterfaces(PathBuf),
+    /// Its interface list could not be read; the message says why (its own
+    /// CMake failed in the recording configure, or a file could not be read).
+    Unreadable(PathBuf, String),
+}
+
 /// Ament index for discovering ROS 2 packages
 pub struct AmentIndex {
     /// Map of package name to Package
@@ -249,6 +261,45 @@ pub struct AmentIndex {
     /// directory holding it. `packages` keeps the first; a reader that needs
     /// the package refuses ([`AmentIndex::refuse_ambiguous`]).
     ambiguous: HashMap<String, Vec<PathBuf>>,
+    /// Each name a load found and did not index, with why; the first place
+    /// in search order decides, as for `packages`.
+    skipped: HashMap<String, Skipped>,
+}
+
+/// Index `package` from `dir`, or record why not.
+fn index_or_skip(
+    found: Result<Package>,
+    dir: &Path,
+    packages: &mut HashMap<String, Package>,
+    skipped: &mut HashMap<String, Skipped>,
+) -> Option<Package> {
+    let named = |p: &Path| {
+        nros_pkg_index::read_package_xml_name(&p.join("package.xml"))
+            .ok()
+            .or_else(|| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_default()
+    };
+    match found {
+        Ok(package) if package.has_interfaces() => Some(package),
+        Ok(package) => {
+            let name = named(dir);
+            if !packages.contains_key(&name) {
+                skipped
+                    .entry(name)
+                    .or_insert(Skipped::NoInterfaces(package.share_dir));
+            }
+            None
+        }
+        Err(e) => {
+            let name = named(dir);
+            if !packages.contains_key(&name) {
+                skipped
+                    .entry(name)
+                    .or_insert_with(|| Skipped::Unreadable(dir.to_path_buf(), format!("{e:#}")));
+            }
+            None
+        }
+    }
 }
 
 impl AmentIndex {
@@ -263,6 +314,7 @@ impl AmentIndex {
     /// Create a new AmentIndex from a path string (colon-separated paths)
     pub fn from_path_string(path_string: &str) -> Result<Self> {
         let mut packages = HashMap::new();
+        let mut skipped = HashMap::new();
 
         // Split by ':' (Unix) or ';' (Windows)
         let separator = if cfg!(windows) { ';' } else { ':' };
@@ -293,17 +345,19 @@ impl AmentIndex {
                 for entry in entries.flatten() {
                     let path = entry.path();
                     if path.is_dir() {
-                        // Try to create a Package from this directory
-                        if let Ok(package) = Package::from_share_dir(path) {
-                            // Only add if it has interface files. The FIRST
-                            // prefix that has a package wins — ament's rule,
-                            // and what makes a sourced overlay shadow its
-                            // underlay. `insert` let the LAST win, so an
-                            // overlay's interface package was silently
-                            // replaced by `/opt/ros`'s (issue 1781).
-                            if package.has_interfaces() {
-                                packages.entry(package.name.clone()).or_insert(package);
-                            }
+                        // Only a package with interface files is indexed; one
+                        // without, or one that cannot be read, is recorded
+                        // with why (#6336). The FIRST prefix that has a
+                        // package wins — ament's rule, and what makes a
+                        // sourced overlay shadow its underlay. `insert` let
+                        // the LAST win, so an overlay's interface package was
+                        // silently replaced by `/opt/ros`'s (issue 1781).
+                        let found = Package::from_share_dir(path.clone());
+                        if let Some(package) =
+                            index_or_skip(found, &path, &mut packages, &mut skipped)
+                        {
+                            skipped.remove(&package.name);
+                            packages.entry(package.name.clone()).or_insert(package);
                         }
                     }
                 }
@@ -313,6 +367,7 @@ impl AmentIndex {
         Ok(AmentIndex {
             packages,
             ambiguous: HashMap::new(),
+            skipped,
         })
     }
 
@@ -332,23 +387,25 @@ impl AmentIndex {
     pub fn from_directory(dir: &Path) -> Result<Self> {
         let mut packages: HashMap<String, Package> = HashMap::new();
         let mut ambiguous: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        let mut skipped: HashMap<String, Skipped> = HashMap::new();
 
         if !dir.exists() {
             return Ok(AmentIndex {
                 packages,
                 ambiguous,
+                skipped,
             });
         }
 
         for pkg_dir in nros_pkg_index::package_dirs(dir).dirs {
-            if let Ok(mut package) = Package::from_share_dir(pkg_dir.clone())
-                && package.has_interfaces()
-            {
+            let found = Package::from_share_dir(pkg_dir.clone());
+            if let Some(mut package) = index_or_skip(found, &pkg_dir, &mut packages, &mut skipped) {
                 if let Ok(name) =
                     nros_pkg_index::read_package_xml_name(&pkg_dir.join("package.xml"))
                 {
                     package.name = name;
                 }
+                skipped.remove(&package.name);
                 match packages.entry(package.name.clone()) {
                     Entry::Vacant(v) => {
                         v.insert(package);
@@ -364,6 +421,7 @@ impl AmentIndex {
             return Ok(AmentIndex {
                 packages,
                 ambiguous,
+                skipped,
             });
         }
         for entry in std::fs::read_dir(dir)
@@ -383,6 +441,7 @@ impl AmentIndex {
         Ok(AmentIndex {
             packages,
             ambiguous,
+            skipped,
         })
     }
 
@@ -398,8 +457,21 @@ impl AmentIndex {
             }
         }
         for (name, package) in other.packages {
+            self.skipped.remove(&name);
             self.packages.entry(name).or_insert(package);
         }
+        for (name, why) in other.skipped {
+            if !self.packages.contains_key(&name) {
+                self.skipped.entry(name).or_insert(why);
+            }
+        }
+    }
+
+    /// Why `name` is not indexed though a load found it: it lists no
+    /// interfaces, or its interface list could not be read. `None` for a name
+    /// that is indexed or was found nowhere.
+    pub fn skipped(&self, name: &str) -> Option<&Skipped> {
+        self.skipped.get(name)
     }
 
     /// Refuse when the place that decides `name` holds it more than once,
