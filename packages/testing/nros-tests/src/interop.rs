@@ -1153,6 +1153,13 @@ pub const CASE_CELLS: &[CaseOwner] = &[
        "native-action-rust-zenoh-r2n"),
     co("ros2_action_e2e", "the_nano_ros_action_client_drives_a_stock_ros2_server_over_zenoh",
        "native-action-rust-zenoh-n2r"),
+    // GitHub #6839 / #6840 — the same r2n cells, asked about a goal the
+    // server never saw: rclpy must decode the one-stream default reply.
+    co("ros2_action_e2e", "a_stock_client_asking_about_an_unknown_goal_gets_a_decodable_default",
+       "native-action-rust-cyclone-r2n"),
+    co("ros2_action_e2e",
+       "a_stock_client_asking_about_an_unknown_goal_gets_a_decodable_default_over_zenoh",
+       "native-action-rust-zenoh-r2n"),
 
     // ── qos_event_interop — issue 2039 gave it a second cell ────────────
     // One case per language; each spawns its own probe (the Rust cargo
