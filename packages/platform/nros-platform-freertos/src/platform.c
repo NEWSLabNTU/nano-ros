@@ -92,20 +92,6 @@ extern int _heap_end;
 #define MS_PER_TICK ((uint64_t) (1000U / configTICK_RATE_HZ))
 #define US_PER_TICK ((uint64_t) (1000000U / configTICK_RATE_HZ))
 
-/* Phase 121.3.freertos-parity — semihosting trace for diagnostic
- * builds. Enable by setting `NROS_PLATFORM_FREERTOS_TRACE` on the
- * compile line. ARM Cortex-M only (uses SYS_WRITE0 / BKPT 0xAB). */
-#ifdef NROS_PLATFORM_FREERTOS_TRACE
-static void _trace(const char *s) {
-    register unsigned r0 __asm__("r0") = 0x04; /* SYS_WRITE0 */
-    register const char *r1 __asm__("r1") = s;
-    __asm__ volatile("bkpt #0xAB" : : "r"(r0), "r"(r1) : "memory");
-}
-#define TRACE(s) _trace(s)
-#else
-#define TRACE(s) ((void) 0)
-#endif
-
 /* ---- Clock ---- */
 
 /* RFC-0073 — nanoseconds, and cheaper than the microseconds they replace.

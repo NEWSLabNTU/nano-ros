@@ -38,7 +38,7 @@
  * platforms have it: lwIP (`ZENOH_FREERTOS_LWIP`) and the host-socket arm
  * (`NROS_ZENOH_FREERTOS_HOST`, set by `nros_zenoh_freertos_host.h`, which
  * `<zenoh-pico.h>` has already included through `ZP_SYSTEM_PLATFORM_HEADER`).
- * The lwIP-only arms (semihosting printk, the stack report) keep testing
+ * The lwIP-only arms (the board-log printk, the stack report) keep testing
  * `ZENOH_FREERTOS_LWIP`. */
 #if defined(ZENOH_FREERTOS_LWIP) || defined(NROS_ZENOH_FREERTOS_HOST)
 #define ZPICO_FREERTOS_KERNEL 1
@@ -69,28 +69,33 @@
 #include <zephyr/net/net_if.h>
 #endif
 #elif defined(ZENOH_FREERTOS_LWIP)
-// On FreeRTOS, route printk to semihosting for debug output.
-// Uses SYS_WRITE0 semihosting call (null-terminated string to stdout).
+// GitHub #6854.
+/* On FreeRTOS a diagnostic goes to the writer the BOARD registered, and is
+ * dropped until it registers one (`nros_platform_log_write`). Never a
+ * semihosting trap: with no semihosting host, or with the Thumb trap on an
+ * Arm-state core, that is a fault, and a diagnostic must not stop the image.
+ * The writer ends the line, so the newline is dropped here. */
 #include <stdio.h>
-static void _freertos_printk(const char* fmt, ...) {
+#define ZPICO_LOG_INFO 2u
+#define ZPICO_LOG_ERROR 4u
+static void _freertos_printk(uint8_t severity, const char* fmt, ...) {
+    static const uint8_t name[] = "zpico";
     char buf[128];
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, ap);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    // ARM semihosting SYS_WRITE0 (op=0x04): write null-terminated string.
-    // ARM-only (the `r0`/`r1` register binds + `bkpt` are invalid elsewhere);
-    // guarded so this TU also compiles when zpico-sys is built for a host target
-    // (phase-243 — surfaced when the freertos config TU is host-compiled).
-#if defined(__arm__) || defined(__thumb__)
-    register unsigned r0 __asm__("r0") = 0x04;
-    register const char* r1 __asm__("r1") = buf;
-    __asm__ volatile("bkpt #0xAB" : : "r"(r0), "r"(r1) : "memory");
-#else
-    (void)buf;
-#endif
+    if (n <= 0) {
+        return;
+    }
+    size_t len = (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1u;
+    while (len > 0u && buf[len - 1u] == '\n') {
+        len--;
+    }
+    nros_platform_log_write(severity, name, sizeof(name) - 1u, (const uint8_t*)buf, len);
 }
-#define printk(...) _freertos_printk(__VA_ARGS__)
+#define printk(...) _freertos_printk(ZPICO_LOG_ERROR, __VA_ARGS__)
+#define printk_info(...) _freertos_printk(ZPICO_LOG_INFO, __VA_ARGS__)
 #elif defined(ZENOH_THREADX)
 // On ThreadX route printk through printf (Linux sim) or uart_puts (bare-metal)
 #include <stdio.h>
@@ -137,6 +142,11 @@ static void _threadx_printk(const char* fmt, ...) {
 #define printk(...) ZPICO_HOSTED_PRINTK(__VA_ARGS__)
 #else
 #define printk(...) // No-op on other platforms
+#endif
+/* A line that reports no fault. Only an arm whose sink takes a severity tells
+ * the two apart. */
+#ifndef printk_info
+#define printk_info(...) printk(__VA_ARGS__)
 #endif
 
 // ============================================================================
@@ -2598,10 +2608,10 @@ static _z_fut_fn_result_t _zpico_exec_stack_fn(void* arg, _z_executor_t* executo
     }
     // RFC-0110 D2
     if (size != 0u) {
-        printk("nros: zenoh executor stack peak %lu of %lu bytes (%lu free)\n", (unsigned long)used,
+        printk_info("nros: zenoh executor stack peak %lu of %lu bytes (%lu free)\n", (unsigned long)used,
                (unsigned long)size, (unsigned long)(size - used));
     } else {
-        printk("nros: zenoh executor stack peak: %lu bytes never touched, size not stated\n",
+        printk_info("nros: zenoh executor stack peak: %lu bytes never touched, size not stated\n",
                (unsigned long)used);
     }
     return _z_fut_fn_result_ready();

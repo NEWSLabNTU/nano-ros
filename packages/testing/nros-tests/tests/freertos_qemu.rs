@@ -178,6 +178,12 @@ fn an536_cyclonedds_cpp_entry_delivers_within_the_dds_heap_default() {
 /// QEMU guests on separate user-mode networks that meet only at a router on
 /// the host. The listener must print what the talker published.
 ///
+/// It must also outlive zpico's own diagnostics (#6854): some seconds in,
+/// zenoh-pico's executor task reports its stack peak, once per process. That
+/// print was a Thumb semihosting trap, which this Arm-state core takes as a
+/// fault, so the image stopped there with nothing on the console. The line
+/// must reach the console, and delivery must go on after it.
+///
 /// The cell sits on a `FreertosMps2` coordinate (`Pubsub/Workspace`) because
 /// the board has no axis of its own (issue #6439); the images are AN536 ones.
 #[test]
@@ -203,6 +209,18 @@ fn an536_rust_zenoh_talker_reaches_listener() {
     let mut publ = QemuProcess::start_mps3_an536_user(talker).expect("spawn the AN536 talker");
     let heard = nros_tests::output::LISTENER_LOG_PREFIX;
     let out = sub.collect_until_count(heard, 3, Duration::from_secs(90));
+    let reported = "zenoh executor stack peak";
+    // Skipped when delivery already failed: the assertion below says so.
+    let report = if out.matches(heard).count() < 3 || out.contains(reported) {
+        String::new()
+    } else {
+        sub.collect_until(reported, Duration::from_secs(120))
+    };
+    let later = if out.contains(reported) || report.contains(reported) {
+        sub.collect_until_count(heard, 3, Duration::from_secs(60))
+    } else {
+        String::new()
+    };
     let sub_cmd = sub.command_line().to_string();
     let pub_out = publ.collect_until(
         nros_tests::output::TALKER_LOG_PREFIX,
@@ -217,6 +235,19 @@ fn an536_rust_zenoh_talker_reaches_listener() {
         "the AN536 Rust listener heard {received} `{heard}` lines from the AN536 Rust \
          talker (want >= 3).\nlistener qemu: {sub_cmd}\nlistener boot:\n{ready}\n\
          listener output:\n{out}\ntalker output (tail):\n{pub_out}"
+    );
+    assert!(
+        out.contains(reported) || report.contains(reported),
+        "the AN536 Rust listener never printed `{reported}`: it stopped at that print, or the \
+         line no longer reaches the board's log writer.\nlistener qemu: {sub_cmd}\n\
+         listener output:\n{out}{report}"
+    );
+    let after = later.matches(heard).count();
+    assert!(
+        after >= 3,
+        "the AN536 Rust listener heard {after} message(s) after `{reported}` (want >= 3): \
+         printing it stopped the image.\nlistener qemu: {sub_cmd}\n\
+         listener output:\n{out}{report}{later}"
     );
 }
 

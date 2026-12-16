@@ -63,6 +63,15 @@ eyre-context-alias:
 record-jitter-through-helper:
     @python3 scripts/check/check-record-jitter-through-helper.py
 
+# GitHub #6854 -- shared code executes no semihosting trap: with no semihosting
+# host (silicon, or the Thumb trap on an Arm-state core) it faults, and zpico.c
+# stopped every FreeRTOS Cortex-R image that way. Diagnostics go through
+# `nros_platform_log_write`; the trap belongs to a board package. Buildless.
+# guideline: GL-0055
+[private]
+semihosting-traps:
+    @python3 scripts/check/check-semihosting-traps.py
+
 # guideline: GL-0031
 # Issue 0481 — a readiness grep naming an AMBIGUOUS literal waits out its whole
 # timeout in silence and still passes. Buildless: reads sources only.
