@@ -69,26 +69,28 @@
 #include <zephyr/net/net_if.h>
 #endif
 #elif defined(ZENOH_FREERTOS_LWIP)
-// On FreeRTOS, route printk to semihosting for debug output.
-// Uses SYS_WRITE0 semihosting call (null-terminated string to stdout).
+// #6854 -- to the platform's log, whose writer the BOARD registers (a no-op until it does).
+// This used to trap into semihosting itself with `bkpt #0xAB`, which is Cortex-M's trap: on a
+// Cortex-R it is a prefetch abort, so the first line printed stopped the image.
 #include <stdio.h>
 static void _freertos_printk(const char* fmt, ...) {
     char buf[128];
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, ap);
+    int len = vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    // ARM semihosting SYS_WRITE0 (op=0x04): write null-terminated string.
-    // ARM-only (the `r0`/`r1` register binds + `bkpt` are invalid elsewhere);
-    // guarded so this TU also compiles when zpico-sys is built for a host target
-    // (phase-243 — surfaced when the freertos config TU is host-compiled).
-#if defined(__arm__) || defined(__thumb__)
-    register unsigned r0 __asm__("r0") = 0x04;
-    register const char* r1 __asm__("r1") = buf;
-    __asm__ volatile("bkpt #0xAB" : : "r"(r0), "r"(r1) : "memory");
-#else
-    (void)buf;
-#endif
+    if (len < 0) {
+        return;
+    }
+    if ((size_t)len >= sizeof(buf)) {
+        len = (int)sizeof(buf) - 1;
+    }
+    if (len > 0 && buf[len - 1] == '\n') {
+        len--;  // the writer ends its own line
+    }
+    static const uint8_t name[] = "zpico";
+    nros_platform_log_write(/* Info */ 2, name, sizeof(name) - 1, (const uint8_t*)buf,
+                            (uintptr_t)len);
 }
 #define printk(...) _freertos_printk(__VA_ARGS__)
 #elif defined(ZENOH_THREADX)
