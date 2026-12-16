@@ -940,6 +940,12 @@ pub enum NodeError {
         /// Why.
         reason: crate::declared_inventory::InventoryRefusal,
     },
+    /// The node's identity hash equals that of a different node already in
+    /// this executor. The executor keys a node by that hash in its
+    /// callback-group tables, so the two nodes' groups could not be told
+    /// apart. Refused rather than merged; the log line written before it
+    /// names both nodes. Rename either node.
+    NodeIdentityCollision,
 }
 
 /// A callback group, as a [`NodeError::CallbackGroupSplit`] refusal names it.
@@ -1052,6 +1058,10 @@ impl core::fmt::Display for NodeError {
             NodeError::InventoryRefused { entry, reason } => {
                 crate::declared_inventory::fmt_refusal(f, *entry, *reason)
             }
+            NodeError::NodeIdentityCollision => f.write_str(
+                "the node's identity hash equals another node's in this executor, so their \
+                 callback groups could not be told apart; rename either node",
+            ),
         }
     }
 }

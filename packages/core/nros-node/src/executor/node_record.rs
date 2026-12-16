@@ -523,6 +523,27 @@ impl<'a, 'cfg, 's> NodeBuilder<'a, 'cfg, 's> {
                 namespace: record.namespace.as_str(),
             },
         );
+        // GitHub #6877 -- the callback-group tables key a node by its
+        // identity hash. Two different nodes with one hash would share their
+        // groups' bindings silently, so the second is refused here, where both
+        // names are still known.
+        if let Some(other) = identity_collision(
+            &self.executor.nodes,
+            record.name.as_str(),
+            record.namespace.as_str(),
+            crate::executor::storage::node_identity_hash,
+        ) {
+            nros_log::log_error!(
+                nros_log::get_logger("nros"),
+                "node `{}` in namespace `{}` has the same identity hash as node `{}` in \
+                 namespace `{}`; rename either node",
+                record.name.as_str(),
+                record.namespace.as_str(),
+                other.name.as_str(),
+                other.namespace.as_str()
+            );
+            return Err(NodeError::NodeIdentityCollision);
+        }
         self.executor
             .nodes
             .push(record)
@@ -555,6 +576,24 @@ impl<'a, 'cfg, 's> NodeBuilder<'a, 'cfg, 's> {
         }
         Ok(NodeId(idx as u8))
     }
+}
+
+// GitHub #6877.
+/// The node in `nodes` that is a different node from `(name, namespace)` but
+/// has the same identity under `hash`. `hash` is a parameter so a test can
+/// force a collision; the executor passes `node_identity_hash`.
+pub(crate) fn identity_collision<'n>(
+    nodes: &'n [NodeRecord],
+    name: &str,
+    namespace: &str,
+    hash: fn(&str, &str) -> u64,
+) -> Option<&'n NodeRecord> {
+    let key = hash(name, namespace);
+    nodes.iter().find(|n| {
+        hash(n.name.as_str(), n.namespace.as_str()) == key
+            && !(n.name.as_str() == name
+                && nros_rmw::same_namespace(n.namespace.as_str(), namespace))
+    })
 }
 
 #[cfg(test)]
