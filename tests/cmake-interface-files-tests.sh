@@ -29,6 +29,10 @@
 #      each is taken away, on the CMake, west and cargo roads alike; a package added under a group re-runs the configure;
 #  11. one name twice under the workspace is refused where it is used, naming
 #      both, on the three roads; an unused one stops nothing.
+#  12. a package nothing on the search list holds is NROS-0044 on the cargo
+#      road, and the CMake and west roads print the same text: the package,
+#      the package that wanted it, every entry searched with its reason, and
+#      the remedy (RFC-0152 D6, GitHub #6336).
 # A throwaway `project(NONE)` configure per case (CONFIGURE_DEPENDS is refused
 # in script mode); no compiler, seconds.
 set -euo pipefail
@@ -321,6 +325,51 @@ check "11. ...and by the index the cargo road reads" "$(names_both)"
 run_dup '_nros_find_msg_package_root(ok_msgs _r)'
 check "11. a duplicate nobody uses stops nothing" \
     "$([ "$rc" -eq 0 ] && grep -qF -- "-- GOT=$d/src/ok_msgs" <<<"$out"; echo $?)"
+
+n="$tmp/notfound_ws"
+put "$n/src/mid_msgs/package.xml" '<package format="3"><name>mid_msgs</name><version>0.1.0</version><depend>missing_msgs</depend><member_of_group>rosidl_interface_packages</member_of_group></package>'
+put "$n/src/mid_msgs/msg/Mid.msg" 'missing_msgs/Foo f'
+put "$n/node/package.xml" '<package format="3"><name>my_node</name><version>0.1.0</version><depend>mid_msgs</depend></package>'
+# The cargo road: generating my_node's bindings needs mid_msgs, whose Mid.msg
+# nests a type of missing_msgs.
+rc=0
+cargo_out="$(env -u AMENT_PREFIX_PATH NROS_INTERFACE_SEARCH_PATH="$n/src" \
+    "$NROS_BIN" generate c --manifest "$n/node/package.xml" --output "$n/out" 2>&1)" || rc=$?
+block="$(sed -n '/error\[NROS-0044\]/,/explain: nros code show NROS-0044/p' <<<"$cargo_out")"
+check "12. not found is NROS-0044 on the cargo road, naming the wanting package" \
+    "$([ "$rc" -ne 0 ] && grep -qF 'interface package `missing_msgs` cannot be read' <<<"$block" \
+        && grep -qF "wanted by: mid_msgs ($n/src/mid_msgs/package.xml)" <<<"$block" \
+        && grep -qF "1. $n/src  (NROS_INTERFACE_SEARCH_PATH)" <<<"$block"; echo $?)"
+# says_block <out>: every line of the cargo road's block, however CMake wrapped it.
+says_block() {
+    local line
+    [ "$rc" -ne 0 ] && [ -n "$block" ] || { echo 1; return; }
+    while IFS= read -r line; do
+        nros_cmake_says "$1" "$line" || { echo 1; return; }
+    done <<<"$block"
+    echo 0
+}
+# run_nf <generator file> -> rc, out: mid_msgs's own CMakeLists asks for the
+# missing package's file, so mid_msgs is the package that wanted it.
+run_nf() {
+    printf '%s\n' \
+        'cmake_minimum_required(VERSION 3.22)' \
+        'project(mid_msgs NONE)' \
+        "set(NROS_INTERFACE_SEARCH_PATH \"$n/src\")" \
+        "set(_NROS_ZEPHYR_CODEGEN_TOOL \"$NROS_BIN\")" \
+        "include(\"$1\")" \
+        'nros_generate_interfaces(missing_msgs "msg/Foo.msg")' \
+        >"$n/src/mid_msgs/CMakeLists.txt"
+    rm -rf "$n/b"
+    rc=0
+    out="$(env -u AMENT_PREFIX_PATH -u NROS_INTERFACE_SEARCH_PATH cmake -S "$n/src/mid_msgs" \
+        -B "$n/b" -D_NANO_ROS_CODEGEN_TOOL="$NROS_BIN" 2>&1)" || rc=$?
+}
+run_nf "$root/cmake/NanoRosGenerateInterfaces.cmake"
+check "12. ...and the CMake road prints the same text" "$(says_block "$out")"
+run_nf "$root/zephyr/cmake/nros_generate_interfaces.cmake"
+check "12. ...and the west road" "$(says_block "$out")"
+rm -f "$n/src/mid_msgs/CMakeLists.txt"
 
 [ "$fail" -eq 0 ] || exit 1
 echo "cmake-interface-files: OK"

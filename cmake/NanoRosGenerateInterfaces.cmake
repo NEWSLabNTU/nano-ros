@@ -197,15 +197,7 @@ function(nros_generate_interfaces target)
     foreach(_relpath ${_ARG_UNPARSED_ARGUMENTS})
       _nros_resolve_interface("${target}" "${_relpath}" _abs_path)
       if(_abs_path STREQUAL "NOTFOUND")
-        message(FATAL_ERROR
-          "nros_generate_interfaces(): cannot find '${_relpath}' for "
-          "package '${target}'.\n"
-          "  Searched:\n"
-          "    ${CMAKE_CURRENT_SOURCE_DIR}/${_relpath}\n"
-          "    AMENT_PREFIX_PATH/share/${target}/${_relpath}\n"
-          "    ${_NANO_ROS_PREFIX}/share/nano-ros/interfaces/${target}/${_relpath}\n"
-          "    ${_NANO_ROS_PREFIX}/packages/cli/interfaces/${target}/${_relpath}\n"
-          "  Hint: check the file path or set AMENT_PREFIX_PATH.")
+        _nros_interface_file_not_found("${target}" "${_relpath}")
       endif()
       list(APPEND _interface_files "${_abs_path}")
     endforeach()

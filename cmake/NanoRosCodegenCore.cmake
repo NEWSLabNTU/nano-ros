@@ -1320,6 +1320,40 @@ function(_nros_resolve_interface_file target relpath out_var)
     endif()
 endfunction()
 
+# _nros_interface_file_not_found(<target> <relpath>)
+#
+# The configure stops: `<relpath>` of interface package `<target>` was found
+# nowhere. When the package itself is on no entry of the search list (and is
+# not the package being configured), that is `NROS-0044`, in the CLI's words
+# (RFC-0152 D6, GitHub #6336); otherwise the file is what is missing. One
+# spelling for the CMake and the Zephyr generators.
+function(_nros_interface_file_not_found target relpath)
+    nros_interface_package(${target} _dir)
+    set(_xml "${CMAKE_CURRENT_SOURCE_DIR}/package.xml")
+    set(_own "")
+    if(EXISTS "${_xml}")
+        file(READ "${_xml}" _text)
+        if(_text MATCHES "<name>[ \t\r\n]*([^< \t\r\n]+)")
+            set(_own "${CMAKE_MATCH_1}")
+        endif()
+    endif()
+    if(NOT _dir AND NOT _own STREQUAL target)
+        if(EXISTS "${_xml}")
+            nros_refuse_unreadable_interface_package(${target} WANTED_BY "${_xml}")
+        else()
+            nros_refuse_unreadable_interface_package(${target})
+        endif()
+    endif()
+    set(_where "${CMAKE_CURRENT_SOURCE_DIR}/${relpath}")
+    if(_dir)
+        string(APPEND _where "\n    ${_dir}/${relpath}")
+    endif()
+    message(FATAL_ERROR
+        "nros_generate_interfaces(): cannot find '${relpath}' for package '${target}'.\n"
+        "  Searched:\n    ${_where}\n"
+        "  Hint: check the file path.")
+endfunction()
+
 # nros_find_interfaces([PACKAGE_XML <path>] [LANGUAGE C|CPP] [SKIP_INSTALL]
 #                      [ROS_EDITION <e>])
 #

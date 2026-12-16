@@ -86,6 +86,20 @@ pub enum Sub {
         output_cmake: PathBuf,
     },
 
+    /// Print the diagnostic for an interface package that cannot be read
+    /// (`NROS-0044`), over the search list this process runs with, as
+    /// `interface-packages` lists it. The CMake and Zephyr generators print
+    /// this text and compose none of their own.
+    // RFC-0152 D6, GitHub #6336.
+    InterfaceUnreadable {
+        /// The package that cannot be read.
+        #[arg(long)]
+        package: String,
+        /// The `package.xml` of the package that wanted it.
+        #[arg(long)]
+        wanted_by: Option<PathBuf>,
+    },
+
     /// Print the workspace the package at `dir` is in, or nothing when it is
     /// in none. The one rule, for CMake.
     WorkspaceRoot {
@@ -405,6 +419,13 @@ pub fn run(args: Args) -> Result<()> {
         }
         Some(Sub::InterfacePackages { output_cmake }) => {
             cargo_nano_ros::write_interface_packages(&output_cmake)
+        }
+        Some(Sub::InterfaceUnreadable { package, wanted_by }) => {
+            println!(
+                "{}",
+                cargo_nano_ros::unreadable::not_found_here(&package, wanted_by.as_deref())
+            );
+            Ok(())
         }
         Some(Sub::WorkspaceRoot { dir }) => {
             if let Ok(root) = nros_orchestration_ir::model_location::workspace_root(&dir) {

@@ -79,6 +79,7 @@ pub mod serdes_descriptor;
 pub mod serdes_resolver;
 pub mod single_package;
 pub mod transport_profile;
+pub mod unreadable;
 pub mod workflow;
 pub mod workspace_scaffold;
 
@@ -1123,31 +1124,56 @@ fn fields_of_unresolved_types(
     out
 }
 
-/// [`unresolved_report`] and, when a type to generate nests a type from a
-/// package that resolved nowhere, the refusal naming each such field.
+/// [`unresolved_report`] for the dependencies no type to generate uses, and,
+/// when a type to generate nests a type from a package that resolved nowhere,
+/// the refusal: `NROS-0044` for each such package (RFC-0152 D6, GitHub
+/// #6336), then the fields that use it.
 fn check_unresolved(
     interface_packages: &[(String, Package)],
     unresolved: &std::collections::BTreeMap<String, PathBuf>,
     search_path: Option<&str>,
 ) -> Result<()> {
-    let report = unresolved_report(unresolved, search_path);
     let fields = fields_of_unresolved_types(interface_packages, unresolved);
-    if fields.is_empty() {
-        if let Some(r) = report {
-            eprint!("{r}");
-        }
+    let used: std::collections::BTreeSet<&str> = fields
+        .iter()
+        .filter_map(|f| f.rsplit_once(": ").and_then(|(_, t)| t.split('/').next()))
+        .collect();
+    let (needed, unused): (
+        std::collections::BTreeMap<_, _>,
+        std::collections::BTreeMap<_, _>,
+    ) = unresolved
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .partition(|(name, _)| used.contains(name.as_str()));
+    if let Some(r) = unresolved_report(&unused, search_path) {
+        eprint!("{r}");
+    }
+    if needed.is_empty() {
         return Ok(());
     }
+    // With no list passed, the index read the exported one (its edge,
+    // `load_index_with_fallback`): the list searched is that one.
+    // search-path-edge: the same variable the index read.
+    let exported = std::env::var("NROS_INTERFACE_SEARCH_PATH").ok();
+    let searched = interface_paths::interface_paths_of(search_path.or(exported.as_deref()));
+    let refusals: Vec<String> = needed
+        .iter()
+        .map(|(name, declarer)| {
+            unreadable::Unreadable {
+                package: name.clone(),
+                wanted_by: Some((unreadable::wanting_package(declarer), declarer.clone())),
+                reason: unreadable::Reason::NotFound,
+                searched: searched.clone(),
+            }
+            .render()
+        })
+        .collect();
     Err(eyre!(
-        "{} field(s) use a type from a package that resolved nowhere, so their bindings \
-         cannot be generated:\n  {}\n{}",
+        "{}\n{} field(s) use a type from a package that resolved nowhere, so their bindings \
+         cannot be generated:\n  {}",
+        refusals.join("\n"),
         fields.len(),
         fields.join("\n  "),
-        report
-            .as_deref()
-            .unwrap_or_default()
-            .trim_start_matches("warning: ")
-            .trim_end()
     ))
 }
 
@@ -3621,8 +3647,11 @@ mod unresolved_dependency_tests {
         let text = format!("{err:#}");
         assert!(
             text.contains("w6454a_msgs/msg/A.f: w6454_missing_msgs/Foo")
-                && text.contains("w6454_missing_msgs")
-                && text.contains("declared by"),
+                && text.contains(
+                    "error[NROS-0044]: interface package `w6454_missing_msgs` cannot be read"
+                )
+                && text.contains("wanted by: w6454a_msgs")
+                && text.contains("(NROS_INTERFACE_SEARCH_PATH)"),
             "{text}"
         );
         run("w6454b_msgs").expect("an unresolved `eigen` alone is reported, not refused");
