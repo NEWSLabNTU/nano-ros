@@ -363,6 +363,17 @@ pub fn recorded_floor(table: &str, key: &str) -> Option<u64> {
 /// in its `if NROS_RMW_<RMW>` block of `zephyr/Kconfig`, READ there so it
 /// cannot drift from the default it describes. `None` when neither answers,
 /// or a `default` carries a condition this reader does not know.
+///
+/// GitHub #6785 -- each `default`'s condition is EVALUATED ([`kconfig_cond`])
+/// over the facts the board package states, rather than matched against known
+/// spellings: the 64-bit rows (`... && 64BIT`, `... && (DEBUG_OPTIMIZATIONS ||
+/// NO_OPTIMIZATIONS)`) made a spelling match refuse every board. The facts:
+/// `NROS_RUST_API` is the image's language, `ARCH_POSIX` its `west_board`
+/// being native_sim/native_posix, `64BIT` its `rust_target`'s architecture,
+/// `BOARD_<SYM>` its `west_board`; `DEBUG_OPTIMIZATIONS` and `NO_OPTIMIZATIONS`
+/// are false, because an image with no `os_config` of its own builds at the
+/// default optimization level. Any other symbol is unknown, so the answer is
+/// `None` rather than a guess.
 #[must_use]
 pub fn zephyr_main_stack_default(root: &Path, board: &str, rust: bool, rmw: &str) -> Option<u64> {
     let pkg = root
@@ -396,29 +407,47 @@ pub fn zephyr_main_stack_default(root: &Path, board: &str, rust: bool, rmw: &str
         return stated;
     }
     let kconfig = std::fs::read_to_string(root.join("zephyr/Kconfig")).ok()?;
-    // A board's Rust-only line (`... && BOARD_<SYM>`, phase-557 W10) applies to
-    // this board only: its Zephyr symbol is its `west_board` up to the first
-    // `/`, upper-cased (hwmv2).
-    let board_cond = std::fs::read_to_string(pkg.join("nros-board.toml"))
-        .ok()
-        .and_then(|t| {
-            t.lines().find_map(|l| {
-                let v = l.trim().strip_prefix("west_board")?.trim_start();
-                let v = v.strip_prefix('=')?.trim().trim_matches('"');
-                let name = v.split(['/', '@']).next()?;
-                let sym: String = name
-                    .chars()
-                    .map(|c| {
-                        if c.is_ascii_alphanumeric() {
-                            c.to_ascii_uppercase()
-                        } else {
-                            '_'
-                        }
-                    })
-                    .collect();
-                Some(format!("NROS_RUST_API && !ARCH_POSIX && BOARD_{sym}"))
-            })
-        });
+    let descriptor = std::fs::read_to_string(pkg.join("nros-board.toml")).unwrap_or_default();
+    let field = |key: &str| -> Option<String> {
+        descriptor.lines().find_map(|l| {
+            let v = l.trim().strip_prefix(key)?.trim_start();
+            Some(v.strip_prefix('=')?.trim().trim_matches('"').to_string())
+        })
+    };
+    let west_board = field("west_board");
+    // A board's Zephyr symbol is its `west_board` up to the first `/`,
+    // upper-cased (hwmv2) -- what a Rust-only line (`... && BOARD_<SYM>`,
+    // phase-557 W10) names.
+    let board_sym = west_board.as_deref().and_then(|v| {
+        let name = v.split(['/', '@']).next()?;
+        Some(format!(
+            "BOARD_{}",
+            name.chars()
+                .map(|c| if c.is_ascii_alphanumeric() {
+                    c.to_ascii_uppercase()
+                } else {
+                    '_'
+                })
+                .collect::<String>()
+        ))
+    });
+    let posix = west_board
+        .as_deref()
+        .is_some_and(|v| v.starts_with("native_sim") || v.starts_with("native_posix"));
+    // The architecture is the triple's first field; every 64-bit one
+    // (aarch64, x86_64, riscv64*) carries "64", no 32-bit one does.
+    let is_64 =
+        field("rust_target").is_some_and(|t| t.split('-').next().is_some_and(|a| a.contains("64")));
+    let fact = |sym: &str| -> Option<bool> {
+        match sym {
+            "NROS_RUST_API" => Some(rust),
+            "ARCH_POSIX" => Some(posix),
+            "64BIT" => Some(is_64),
+            "DEBUG_OPTIMIZATIONS" | "NO_OPTIMIZATIONS" => Some(false),
+            s if s.starts_with("BOARD_") => Some(board_sym.as_deref() == Some(s)),
+            _ => None,
+        }
+    };
     let open = format!("if NROS_RMW_{}", rmw.to_ascii_uppercase());
     let close = format!("endif # NROS_RMW_{}", rmw.to_ascii_uppercase());
     // the module opens one `if NROS_RMW_<RMW>` block several times; the
@@ -443,19 +472,98 @@ pub fn zephyr_main_stack_default(root: &Path, board: &str, rust: bool, rmw: &str
                 let value: u64 = value.trim().parse().ok()?;
                 match cond {
                     None => return Some(value),
-                    // a row names a cross board, never ARCH_POSIX
-                    Some("NROS_RUST_API && !ARCH_POSIX") if rust => return Some(value),
-                    Some("NROS_RUST_API && !ARCH_POSIX") => {}
-                    Some(c) if rust && board_cond.as_deref() == Some(c) => return Some(value),
-                    // another board's Rust-only line
-                    Some(c) if c.starts_with("NROS_RUST_API && !ARCH_POSIX && BOARD_") => {}
-                    Some(_) => return None,
+                    // Kconfig takes the first `default` whose condition holds.
+                    Some(c) => {
+                        if kconfig_cond(c, &fact)? {
+                            return Some(value);
+                        }
+                    }
                 }
             }
             return None;
         }
     }
     None
+}
+
+/// A Kconfig `if` condition over `!`, `&&`, `||` and parentheses, each symbol
+/// answered by `fact`. `None` when a symbol is unknown or the expression does
+/// not parse -- a reader that cannot evaluate a condition must not guess it.
+fn kconfig_cond(expr: &str, fact: &dyn Fn(&str) -> Option<bool>) -> Option<bool> {
+    let mut toks: Vec<String> = Vec::new();
+    let mut chars = expr.chars().peekable();
+    while let Some(&c) = chars.peek() {
+        match c {
+            ' ' | '\t' => {
+                chars.next();
+            }
+            '(' | ')' | '!' => {
+                toks.push(c.to_string());
+                chars.next();
+            }
+            '&' | '|' => {
+                chars.next();
+                if chars.next() != Some(c) {
+                    return None;
+                }
+                toks.push(format!("{c}{c}"));
+            }
+            c if c.is_ascii_alphanumeric() || c == '_' => {
+                let mut id = String::new();
+                while let Some(&d) = chars.peek() {
+                    if !(d.is_ascii_alphanumeric() || d == '_') {
+                        break;
+                    }
+                    id.push(d);
+                    chars.next();
+                }
+                toks.push(id);
+            }
+            _ => return None,
+        }
+    }
+    // or := and ("||" and)* ; and := not ("&&" not)* ; not := "!" not | atom
+    fn or(t: &[String], i: &mut usize, f: &dyn Fn(&str) -> Option<bool>) -> Option<bool> {
+        let mut v = and(t, i, f)?;
+        while t.get(*i).map(String::as_str) == Some("||") {
+            *i += 1;
+            let r = and(t, i, f)?;
+            v = v || r;
+        }
+        Some(v)
+    }
+    fn and(t: &[String], i: &mut usize, f: &dyn Fn(&str) -> Option<bool>) -> Option<bool> {
+        let mut v = not(t, i, f)?;
+        while t.get(*i).map(String::as_str) == Some("&&") {
+            *i += 1;
+            let r = not(t, i, f)?;
+            v = v && r;
+        }
+        Some(v)
+    }
+    fn not(t: &[String], i: &mut usize, f: &dyn Fn(&str) -> Option<bool>) -> Option<bool> {
+        match t.get(*i).map(String::as_str)? {
+            "!" => {
+                *i += 1;
+                Some(!not(t, i, f)?)
+            }
+            "(" => {
+                *i += 1;
+                let v = or(t, i, f)?;
+                (t.get(*i).map(String::as_str) == Some(")")).then_some(())?;
+                *i += 1;
+                Some(v)
+            }
+            "&&" | "||" | ")" => None,
+            sym => {
+                *i += 1;
+                f(sym)
+            }
+        }
+    }
+    let mut i = 0;
+    let v = or(&toks, &mut i, fact)?;
+    (i == toks.len()).then_some(v)
 }
 
 /// The ONE spelling of a template's stack-floor key (issue 2400, key (c),
@@ -1289,6 +1397,40 @@ mod tests {
             zephyr_main_stack_default(&r, "mps2-an385-zephyr", true, "zenoh"),
             Some(131072)
         );
+        // GitHub #6785: a 64-bit board (its `rust_target` is aarch64) takes
+        // the 64-bit rows, at the default optimization level, in both blocks.
+        for rmw in ["zenoh", "xrce"] {
+            assert_eq!(
+                zephyr_main_stack_default(&r, "qemu-cortex-a53", true, rmw),
+                Some(34064),
+                "{rmw}"
+            );
+            assert_eq!(
+                zephyr_main_stack_default(&r, "qemu-cortex-a53", false, rmw),
+                Some(32768),
+                "{rmw}"
+            );
+        }
+    }
+
+    /// GitHub #6785: the condition reader evaluates, and refuses what it does
+    /// not know rather than guessing.
+    #[test]
+    fn a_kconfig_condition_is_evaluated_not_matched() {
+        let f = |s: &str| match s {
+            "A" => Some(true),
+            "B" | "C" => Some(false),
+            _ => None,
+        };
+        assert_eq!(kconfig_cond("A", &f), Some(true));
+        assert_eq!(kconfig_cond("A && !B", &f), Some(true));
+        assert_eq!(kconfig_cond("A && (B || C)", &f), Some(false));
+        assert_eq!(kconfig_cond("B || A && !C", &f), Some(true));
+        assert_eq!(kconfig_cond("!(A && B)", &f), Some(true));
+        assert_eq!(kconfig_cond("A && UNKNOWN", &f), None, "an unknown symbol");
+        assert_eq!(kconfig_cond("A && (B", &f), None, "unbalanced");
+        assert_eq!(kconfig_cond("A & B", &f), None, "not an operator");
+        assert_eq!(kconfig_cond("A B", &f), None, "trailing token");
     }
 
     /// Ruling (A)(3), for EVERY row: the image `nros new` makes from a measured
