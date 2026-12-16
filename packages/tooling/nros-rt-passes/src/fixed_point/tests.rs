@@ -973,6 +973,7 @@ fn caller_on(c_us: Option<u64>, gaps: &[Option<u64>]) -> Option<SessionDrive> {
                     .then(|| format!("link `s{i}` states no `[net]` table")),
             })
             .collect(),
+        link_callback: None,
     })
 }
 

@@ -690,6 +690,11 @@ status = "profiled"
 # that is a whole datagram's payload; a stream link frames it with a 2-byte
 # length, and is bounded by its 1-byte segment instead.
 min_message_bytes = 1
+# GitHub #6832 -- the backend accepts the executor's link callback
+# (`set_link_callback`): its wake callback stands for a delivered message
+# alone, so link traffic with nothing in it for a callback is a drain of the
+# boot level, never a pass.
+link_callback = true
 
 # tx[0] -- the write batch. With tx batching on, a publication is encoded
 # into the transport's batch and leaves when the batch is flushed: by the

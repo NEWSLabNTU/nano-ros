@@ -718,6 +718,8 @@ mod tests {
             pass_tail: None,
             tail_pieces: Vec::new(),
             boot_level: None,
+            drain_link: None,
+            pass_wake: None,
         }
     }
 

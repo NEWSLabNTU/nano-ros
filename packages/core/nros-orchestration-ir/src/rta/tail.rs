@@ -121,7 +121,7 @@ impl PieceKind {
 
     /// The service servers the executor polls for it at the end of each
     /// pass of the level that serves it.
-    fn servers(self) -> u64 {
+    pub(super) fn servers(self) -> u64 {
         use crate::executor_sizing::{LIFECYCLE_SERVICE_SLOTS, PARAM_SERVICE_SLOTS};
         match self {
             PieceKind::Tick => 0,

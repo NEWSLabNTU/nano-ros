@@ -536,6 +536,14 @@ pub struct RealtimeProfile {
     /// rate there. Absent: unstated, and a datagram link's rate is a gap.
     #[serde(default)]
     pub min_message_bytes: Option<u64>,
+    // GitHub #6832.
+    /// Whether the backend accepts the executor's link callback
+    /// (`set_link_callback`): its wake callback then stands for a delivered
+    /// message alone, and link traffic with nothing in it for a callback is
+    /// a drain of the boot level, not a pass. `None` when it states nothing,
+    /// which the analysis reports as a gap.
+    #[serde(default)]
+    pub link_callback: Option<bool>,
     /// Claim id (relative: `tx/0.server.cost`, `lowering/<policy>/<class>`)
     /// -> the level the author claims. Every key must name a claim of this
     /// profile ([`realtime_claims`]), so a reorder that orphans a level is a
@@ -729,7 +737,8 @@ pub fn digest(table: Option<&toml::Value>) -> String {
 /// timing claim of a component in hop order (`tx/0.server.cost`,
 /// `rx/5.relay.turnaround`, `tx/2.black-box.delay_max`,
 /// `tx/1.fragment.envelope`), and
-/// `lowering/<policy>/<class>` for each lowering row. The kind is part of the
+/// `lowering/<policy>/<class>` for each lowering row, and `link_callback`
+/// when it is stated. The kind is part of the
 /// id so a reorder that swaps two components fails to resolve instead of
 /// pointing a level at the other one.
 pub fn realtime_claims(p: &RealtimeProfile) -> Vec<String> {
@@ -768,6 +777,9 @@ pub fn realtime_claims(p: &RealtimeProfile) -> Vec<String> {
     }
     if p.min_message_bytes.is_some() {
         out.push("min_message_bytes".to_string());
+    }
+    if p.link_callback.is_some() {
+        out.push("link_callback".to_string());
     }
     out
 }

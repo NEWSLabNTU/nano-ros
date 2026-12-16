@@ -1128,12 +1128,18 @@ fn behind_drains(
 /// (the boot level's own messages, keepalives, declarations), each of which
 /// is a drain too.
 fn drain_loads(rir: &nros_rt_ir::Rir, drained: &BTreeSet<usize>) -> BTreeMap<usize, rta::Drain> {
-    let (c, fact, period_us, period_unknown) = match &rir.session_drive {
-        Some(SessionDrive::Caller { c, fact, sessions }) => (
+    let (c, fact, period_us, period_unknown, link_callback) = match &rir.session_drive {
+        Some(SessionDrive::Caller {
+            c,
+            fact,
+            sessions,
+            link_callback,
+        }) => (
             c.clone(),
             fact.clone(),
             rta::drain_period_us(sessions),
             rta::drain_period_unknown(sessions),
+            *link_callback,
         ),
         Some(SessionDrive::Task) => return BTreeMap::new(),
         None => (
@@ -1141,6 +1147,7 @@ fn drain_loads(rir: &nros_rt_ir::Rir, drained: &BTreeSet<usize>) -> BTreeMap<usi
             "the session drive cost the RMW's `[[rmw.realtime.rx]]` server names".to_string(),
             None,
             rta::drain_period_unknown(&[]),
+            None,
         ),
     };
     drained
@@ -1153,6 +1160,7 @@ fn drain_loads(rir: &nros_rt_ir::Rir, drained: &BTreeSet<usize>) -> BTreeMap<usi
                     fact: fact.clone(),
                     period_us,
                     period_unknown: period_unknown.clone(),
+                    link_callback,
                 },
             )
         })

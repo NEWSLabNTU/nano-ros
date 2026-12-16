@@ -213,6 +213,7 @@ pub fn executor_facts(
                     // statement yet: the executor's runtime change states it,
                     // and until then every tail that can block is a gap.
                     pass_tail: None,
+                    pass_wake: None,
                 },
             ))
         })
@@ -774,6 +775,7 @@ mod tests {
                         narrow_trigger: true,
                         opens_own_executor: false,
                         pass_tail: None,
+                        pass_wake: None,
                     }
                 ),
                 (
@@ -1239,6 +1241,7 @@ mod tests {
                 c: None,
                 fact: fact.into(),
                 sessions: Vec::new(),
+                link_callback: Some(true),
             })
         };
         let drive = |rmw: &str, platform: Option<&str>, rows| {

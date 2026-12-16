@@ -616,6 +616,8 @@ impl ResolvedRmwIn {
             c,
             fact,
             sessions: Vec::new(),
+            // GitHub #6832.
+            link_callback: p.link_callback,
         })
     }
 
