@@ -134,6 +134,19 @@ capability-flavour-guards:
     @python3 scripts/check-std-census.py --self-test
     @python3 scripts/check-std-census.py --check-guards
 
+# guideline: GL-0016
+# Dependencies follow the layer map. Each crate under `packages/` gets a layer
+# from `config/layer-map.toml` (its directory's, or a per-crate override with a
+# reason), and every normal or build dependency on another in-tree crate must
+# point to the same layer or a lower one. Edges come from `cargo metadata` over
+# every workspace and loose package, so no sub-workspace is out of reach. A
+# proc-macro runs on the host at build time, so its own dependencies are judged
+# from the map's `proc-macro` layer. The upward edges main carried when this
+# landed sit in `config/layer-map-ratchet.toml`, each with a tracking issue; the
+# list only shrinks. Self-tests 17 cases on the normal path. About 5 s.
+layer-dependencies:
+    @python3 scripts/check-layer-dependencies.py --check
+
 # guideline: GL-0078
 # A leaf `.cargo/config.toml` under `packages/` or `tests/` is tracked iff it
 # holds content `nros configure` cannot regenerate. `**/.cargo/config.toml` is

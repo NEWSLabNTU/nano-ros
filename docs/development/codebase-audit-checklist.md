@@ -66,7 +66,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | Guideline | Legacy | Rule | Gate | Nets |
 | --- | --- | --- | --- | --- |
 | [GL-0015](../guidelines/0015-c-cpp-api-is-thin-wrapper.md) | C1 | The C and C++ user API is a thin wrapper over Rust | convention | 0 |
-| [GL-0016](../guidelines/0016-layer-map-conformance.md) | C2 | Dependencies follow the layer map | convention | 0 |
+| [GL-0016](../guidelines/0016-layer-map-conformance.md) | C2 | Dependencies follow the layer map | `layer-dependencies` | 0 |
 | [GL-0017](../guidelines/0017-generated-code-is-not-edited.md) | C3 | Generated code is never edited by hand | convention | 0 |
 | [GL-0018](../guidelines/0018-configuration-hierarchy.md) | C4 | Configuration resolves through RFC-0049's hierarchy | convention | 0 |
 | [GL-0019](../guidelines/0019-core-is-axis-agnostic.md) | C5 | The core is axis-agnostic; RMW and platform cross only their C-ABI bridges | convention | 2 |

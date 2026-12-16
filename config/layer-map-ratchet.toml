@@ -1,0 +1,77 @@
+# Upward edges main carried when `check-layer-dependencies` landed (GL-0016).
+# This list only SHRINKS: the gate fails on an entry that matches no live edge,
+# so the PR that removes an edge deletes its entry. Never add one for a new
+# edge -- move the dependency down, or the crate to the layer it belongs in.
+#
+# One `[[edge]]` per (crate, dependency), keyed by crate name.
+
+# core -> boards: the `platform_config` re-export of nros-platform-config.
+[[edge]]
+from = "nros-node"
+to = "nros-board-common"
+reason = "build-dependency, for nros-board-common's platform_config re-export"
+issue = "#6842"
+
+[[edge]]
+from = "nros-params"
+to = "nros-board-common"
+reason = "build-dependency, for nros-board-common's platform_config re-export"
+issue = "#6842"
+
+# rmw -> boards: the build-helpers modules in nros-board-common.
+[[edge]]
+from = "nros-rmw-cffi"
+to = "nros-board-common"
+reason = "build-dependency on nros-board-common's build-helpers"
+issue = "#6842"
+
+[[edge]]
+from = "nros-zpico-build"
+to = "nros-board-common"
+reason = "uses nros-board-common's build-helpers"
+issue = "#6842"
+
+# core -> host: the entry macro lowers through CLI crates.
+# rmw -> api
+[[edge]]
+from = "nros-rmw-metadata"
+to = "nros"
+reason = "the recorder and schema emitter live once, in nros"
+issue = "#6898"
+
+# hal -> rmw: zenoh-pico's allocator and serial link.
+[[edge]]
+from = "nros-platform"
+to = "zpico-alloc"
+reason = "the free-list allocator lives under packages/rmw/zenoh/"
+issue = "#6844"
+
+[[edge]]
+from = "nros-baremetal-common"
+to = "zpico-alloc"
+reason = "the free-list allocator lives under packages/rmw/zenoh/"
+issue = "#6844"
+
+[[edge]]
+from = "nros-platform-mps2-an385"
+to = "zpico-alloc"
+reason = "the free-list allocator lives under packages/rmw/zenoh/"
+issue = "#6844"
+
+[[edge]]
+from = "nros-platform-stm32f4"
+to = "zpico-alloc"
+reason = "the free-list allocator lives under packages/rmw/zenoh/"
+issue = "#6844"
+
+[[edge]]
+from = "cmsdk-uart"
+to = "zpico-serial"
+reason = "implements zpico-serial's SerialPort trait"
+issue = "#6899"
+
+[[edge]]
+from = "stm32f4-usart"
+to = "zpico-serial"
+reason = "implements zpico-serial's SerialPort trait"
+issue = "#6899"

@@ -1,0 +1,47 @@
+# The layer map as data (RFC-0001 "Directory map", GL-0016), read by
+# `scripts/check-layer-dependencies.py` (`just check layer-dependencies`).
+#
+# A crate's layer is its `packages/<dir>/`'s, unless a longer path prefix in
+# `[overrides]` names another. A dependency (normal or build; dev-dependencies
+# are a test's business) may point to the same layer or a LOWER one, never a
+# higher one. Same-layer edges go both ways: a layer is a set of peers.
+#
+# A directory under `packages/` with no row here fails the gate, so a new
+# directory is placed on purpose rather than by default.
+
+# Lowest first.
+layers = ["build", "base", "hal", "core", "rmw", "api", "boards", "host"]
+
+# A proc-macro crate runs on the HOST, inside the compiler, at build time: its
+# own dependencies are build-time edges, never linked into an image, so they are
+# judged from this layer rather than from the macro crate's directory. An edge
+# INTO a proc-macro is still judged at the macro crate's own layer.
+proc-macro = "host"
+
+[directories]
+tooling = "build"        # build-support crates: build.rs helpers, flags, paths
+platform = "hal"         # the platform ports
+drivers = "hal"          # device drivers (net/ serial/ ipc/ sys/)
+core = "core"            # the core library stack
+interfaces = "core"      # pre-generated core message packages; core crates use them
+rmw = "rmw"              # the RMW backends
+api = "api"              # nros, nros-c, nros-cpp
+boards = "boards"        # the RMW x platform selection point (RFC-0012)
+cli = "host"             # the nros CLI sub-workspace
+runners = "host"         # host runner packages
+testing = "host"         # test crates and bins
+reference = "host"       # reference / comparison material
+verification = "host"    # Kani / Verus harnesses
+
+# A crate whose layer is not its directory's. Each says why.
+[overrides]
+"packages/tooling/nros-rt-ir" = { layer = "host", reason = "analysis tool over the orchestration IR, not a build helper" }
+"packages/tooling/nros-rt-passes" = { layer = "host", reason = "analysis tool over the orchestration IR, not a build helper" }
+"packages/tooling/nros-rt-driver" = { layer = "host", reason = "analysis tool over the orchestration IR, not a build helper" }
+"packages/tooling/nros-cbindgen-headers" = { layer = "host", reason = "generates the C headers from the RMW build crates" }
+"packages/boards/mps2-an385-pac" = { layer = "hal", reason = "a peripheral access crate: register definitions a platform port reads" }
+"packages/rmw/cffi" = { layer = "core", reason = "the C vtable adapter is part of the core stack (RFC-0001 crate graph)" }
+"packages/rmw/xrce/nros_px4_tools" = { layer = "host", reason = "a host code generator for PX4, not a backend" }
+"packages/core/nros-log" = { layer = "base", reason = "the portable logging facade every layer logs through, platform ports included; delivery is a link-time platform symbol, not a dependency" }
+"packages/core/nros-log-wire" = { layer = "base", reason = "nros-log's wire format" }
+"packages/core/nros-log-macros" = { layer = "base", reason = "nros-log's macros" }
