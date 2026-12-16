@@ -987,13 +987,69 @@ fn a_task_read_session_adds_no_drain() {
 fn a_boot_level_input_pays_the_drain_in_its_own_pass() {
     let thread = iterate(&drained(1_000, Some(SessionDrive::Task))).unwrap();
     let caller = iterate(&drained(1_000, caller(Some(DRAIN_US)))).unwrap();
-    // No drain jitter on the boot level's own subscription; only the urgent
-    // level's grown jitter reaches it, as interference.
+    // No drain jitter on the boot level's own subscription: its message is
+    // drained in the pass that dispatches it. The drain is still a job of its
+    // level, charged once per drain release in its window.
     let (t, c) = (
         r_of(&thread, "/boot/sub_own").unwrap(),
         r_of(&caller, "/boot/sub_own").unwrap(),
     );
-    assert!(c - t < DRAIN_US, "thread {t}, caller {c}");
+    assert!(c >= t + DRAIN_US, "thread {t}, caller {c}");
+}
+
+/// An urgent timer `/v/tick` (fed by nothing), the urgent subscription
+/// `/u/sub_ext` the drain feeds, and the boot level's timer, read with a
+/// drain of cost `c_drain`.
+fn drain_loaded(c_drain: Option<SessionDrive>) -> FixedPoint {
+    let mut ir = ir(
+        vec![
+            timer_rec("/v", 10_000, 0, 500, 10_000),
+            sub_rec("/u", "sub_ext", 10_000, 1_000, 10_000),
+            timer_rec("/boot", 20_000, 0, 1_000, 20_000),
+        ],
+        &[],
+        vec![],
+    );
+    ir.rir = ir.rir.map(|r| r.with_session_drive(c_drain));
+    iterate(&ir).unwrap()
+}
+
+#[test]
+fn the_drain_loads_the_boot_level_and_blocks_the_more_urgent_ones() {
+    let thread = drain_loaded(Some(SessionDrive::Task));
+    let light = drain_loaded(caller(Some(DRAIN_US)));
+    let heavy = drain_loaded(caller(Some(2 * DRAIN_US)));
+    assert!(light.settled && heavy.settled);
+    let r = |fp: &FixedPoint, cb: &str| r_of(fp, cb).expect("bounded");
+    // A more urgent level, fed by nothing, waits for one drain already
+    // started under the executor's hold: its blocking is one drain's cost.
+    assert_eq!(r(&light, "/v/tick"), r(&thread, "/v/tick") + DRAIN_US);
+    assert_eq!(r(&heavy, "/v/tick") - r(&light, "/v/tick"), DRAIN_US);
+    // The boot level's own callback pays each drain released in its window.
+    assert!(
+        r(&heavy, "/boot/tick") >= r(&light, "/boot/tick") + DRAIN_US,
+        "light {}, heavy {}",
+        r(&light, "/boot/tick"),
+        r(&heavy, "/boot/tick")
+    );
+    assert!(r(&light, "/boot/tick") >= r(&thread, "/boot/tick") + DRAIN_US);
+    // The drain's own verdict is not a callback's.
+    assert!(
+        light
+            .verdicts
+            .iter()
+            .flat_map(|c| &c.verdicts)
+            .all(|v| v.callback != rta::DRAIN)
+    );
+    // Unstated, every callback it is charged to names the board fact.
+    let unstated = drain_loaded(caller(None));
+    for cb in ["/v/tick", "/boot/tick"] {
+        let why = verdict(&unstated, cb)
+            .outcome
+            .no_bound()
+            .expect("unbounded");
+        assert!(why.contains("`zenoh.drive_io_cost`"), "{cb}: {why}");
+    }
 }
 
 #[test]
@@ -1036,7 +1092,7 @@ fn an_unstated_drain_cost_is_named() {
     let v = verdict(&fp, "/u/sub_ext");
     let why = v.outcome.no_bound().expect("unbounded");
     assert!(
-        why.contains("session drain") && why.contains("`zenoh.drive_io_cost`"),
+        why.contains("drain") && why.contains("`zenoh.drive_io_cost`"),
         "{why}"
     );
 }

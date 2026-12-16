@@ -722,34 +722,44 @@ impl AdapterSite<'_> {
                 Vec::new()
             },
             // #6305 -- and the tick of the timing profile the image selects.
-            facts: crate::orchestration::image_facts::image_facts(
-                rmws,
-                Some(&declared_rmw),
-                crate::orchestration::image_facts::timing_profile(
+            facts: nros_orchestration_ir::image_facts::ImageFacts {
+                session_drive: crate::orchestration::image_facts::session_drive_for_image(
+                    rmws,
                     sys,
                     image_id,
-                    image_id
-                        .and_then(|id| sys.image_for(id))
-                        .and_then(|img| img.board)
-                        .as_deref(),
+                    Some(&declared_rmw),
+                    bringup_dir,
+                    crate::orchestration::nano_ros_root::resolve(None, workspace).as_deref(),
+                ),
+                ..crate::orchestration::image_facts::image_facts(
+                    rmws,
+                    Some(&declared_rmw),
+                    crate::orchestration::image_facts::timing_profile(
+                        sys,
+                        image_id,
+                        image_id
+                            .and_then(|id| sys.image_for(id))
+                            .and_then(|img| img.board)
+                            .as_deref(),
+                    )
+                    .map_err(|e| eyre::eyre!("{e}"))?,
+                    // GitHub #6763 -- and the WCET profile it selects, held to
+                    // its board's platform.
+                    crate::orchestration::image_facts::wcet_profile(
+                        sys,
+                        image_id,
+                        image_id
+                            .and_then(|id| sys.image_for(id))
+                            .and_then(|img| img.board)
+                            .and_then(|b| crate::orchestration::board_key::board_family(&b).ok())
+                            .map(crate::orchestration::image_facts::family_platform),
+                    )
+                    .map_err(|e| eyre::eyre!("{e}"))?,
+                    // #6308 -- the networks' clock facts.
+                    crate::orchestration::image_facts::image_clocks(sys, bringup_dir, image_id),
+                    crate::orchestration::image_facts::lifecycle_activation_us(sys, image_id),
                 )
-                .map_err(|e| eyre::eyre!("{e}"))?,
-                // GitHub #6763 -- and the WCET profile it selects, held to
-                // its board's platform.
-                crate::orchestration::image_facts::wcet_profile(
-                    sys,
-                    image_id,
-                    image_id
-                        .and_then(|id| sys.image_for(id))
-                        .and_then(|img| img.board)
-                        .and_then(|b| crate::orchestration::board_key::board_family(&b).ok())
-                        .map(crate::orchestration::image_facts::family_platform),
-                )
-                .map_err(|e| eyre::eyre!("{e}"))?,
-                // #6308 -- the networks' clock facts.
-                crate::orchestration::image_facts::image_clocks(sys, bringup_dir, image_id),
-                crate::orchestration::image_facts::lifecycle_activation_us(sys, image_id),
-            ),
+            },
         })
     }
 }
@@ -2276,6 +2286,32 @@ mod tests {
                 crate::orchestration::image_facts::lifecycle_activation_us(&sys, Some("linux")),
             );
             assert_eq!(system_road.arrival_waits_a_pass, expected, "{rmw}");
+            // GitHub #6852 -- who reads the sessions, resolved by the road
+            // from the image's board platform (POSIX) and its knobs: zenoh's
+            // own thread at the knob's default, XRCE's caller with the drain
+            // cost no board states.
+            let mut system_road = system_road;
+            system_road.session_drive = crate::orchestration::image_facts::session_drive_on(
+                &idx,
+                &sys,
+                Some("linux"),
+                Some(&sys.resolved_rmw(Some("linux"), None)),
+                "posix",
+                &bringup,
+                Some(&sdk),
+                &crate::orchestration::board_descriptor::BoardCatalog::load(&sdk).unwrap(),
+            );
+            assert_eq!(
+                system_road.session_drive,
+                Some(match rmw {
+                    "zenoh" => nros_orchestration_ir::rta::SessionDrive::Task,
+                    _ => nros_orchestration_ir::rta::SessionDrive::Caller {
+                        c_us: None,
+                        fact: "xrce.drive_io_cost".into(),
+                    },
+                }),
+                "{rmw}"
+            );
             // #6305, #6328 -- the profile reaches the macro road the same
             // way, overheads and all.
             let timing = system_road.timing.as_ref().expect("the selected profile");

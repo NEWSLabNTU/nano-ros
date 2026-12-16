@@ -574,6 +574,24 @@ impl RealtimeProfile {
             Drive::ExecutorPolled
         })
     }
+
+    /// The cost of one release of the receive path's executor-polled server
+    /// on a build whose facts `fact` states: the `cost` of the first
+    /// `drive = "executor-polled"` rx server row that may be present on it
+    /// (its condition holds, or reads a fact `fact` does not state). `None`
+    /// when no such row states one.
+    // GitHub #6852.
+    pub fn rx_poll_cost(&self, fact: &dyn Fn(&str) -> Option<f64>) -> Option<&Param> {
+        self.rx.iter().find_map(|c| match c {
+            Component::Server {
+                when,
+                drive: Drive::ExecutorPolled,
+                cost: Some(cost),
+                ..
+            } if when.as_ref().is_none_or(|w| w.holds(fact) != Ok(false)) => Some(cost),
+            _ => None,
+        })
+    }
 }
 
 // ------------------------------------------------------------ link profile

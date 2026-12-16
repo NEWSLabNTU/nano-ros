@@ -296,6 +296,14 @@ pub(crate) fn place_by_analysis(
         input.spans_cores = n_cores > 1;
         a.rmw.apply(&mut input, a.m1);
         crate::rta::apply_executor_facts(&mut input, a.m1, a.executors);
+        // GitHub #6852: a known optimism. A trial charges no session drain:
+        // neither the drain's load and blocking (`rta::charge_drain`) nor the
+        // release jitter it adds to an input fed off the boot level. Both
+        // depend on the fixed point over the whole image's arrivals, which a
+        // per-core trial does not run, and on who drives the sessions, which
+        // `Analysis` does not carry. So a trial may accept a core that the
+        // fixed point then finds missing; the fixed point's verdicts, not the
+        // trial's, are the image's.
         let verdicts = crate::rta::analyse(&input);
         // Judged: the trial's free nodes and the work pinned to THIS core.
         // Floating work only interferes here: a task that migrates is not
