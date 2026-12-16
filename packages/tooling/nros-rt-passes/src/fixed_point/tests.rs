@@ -32,6 +32,8 @@ fn timer_rec(node: &str, t: u64, j: u64, c: u64, d: u64) -> CallbackRecord {
         budget_us: None,
         budget_period_us: None,
         inherited_from: vec![],
+        queue_depth: None,
+        queue_shared_by: None,
     }
 }
 
@@ -340,6 +342,70 @@ fn a_topic_with_two_publishers_is_two_streams_and_one_verdict() {
         .count();
     assert_eq!(named, 1, "one verdict per callback");
     assert!(r_of(&fp, "/b/sub_x").unwrap() >= 4_000, "{fp:?}");
+}
+
+/// GitHub #6764: `/b/sub_x` with a stated KEEP_LAST depth of 4, fed by the
+/// timers of `pubs`, and the `queue-depth` gaps on its one verdict.
+fn queue_depth_gaps(pubs: &[&str]) -> Vec<String> {
+    let mut records: Vec<CallbackRecord> = pubs
+        .iter()
+        .map(|n| timer_rec(n, 10_000, 0, 500, 10_000))
+        .collect();
+    let mut sub = sub_rec("/b", "sub_x", 10_000, 2_000, 10_000);
+    sub.queue_depth = Some(4);
+    records.push(sub);
+    let carries: Vec<(String, String)> = pubs
+        .iter()
+        .map(|n| (format!("{n}/tick"), format!("{n}/tick")))
+        .chain([("/b/sub_x".to_string(), "/b/p".to_string())])
+        .collect();
+    let carries: Vec<(&str, &str)> = carries
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let publishers: Vec<CallbackRef> = pubs.iter().map(|n| path(n, "tick")).collect();
+    let ir = ir(
+        records,
+        &carries,
+        vec![merge(
+            path("/b", "p"),
+            MergeRule::Sum,
+            vec![trig(
+                "/b/sub_x",
+                "/x",
+                &publishers,
+                periodic("/x", 10_000, 0),
+            )],
+        )],
+    );
+    let fp = iterate(&ir).expect("built");
+    let v = fp
+        .verdicts
+        .iter()
+        .flat_map(|c| &c.verdicts)
+        .find(|v| v.callback == "/b/sub_x")
+        .expect("a verdict");
+    assert!(bounded_response(v).is_some(), "{v:?}");
+    v.gaps
+        .iter()
+        .filter(|g| g.dim == "queue-depth")
+        .map(|g| g.reason.clone())
+        .collect()
+}
+
+#[test]
+fn a_depth_shared_by_two_publishers_streams_keeps_a_queue_depth_gap() {
+    let gaps = queue_depth_gaps(&["/a", "/z"]);
+    assert!(
+        gaps.iter()
+            .any(|g| g.contains("depth 4 of `/b/sub_x` is shared by 2")),
+        "{gaps:?}"
+    );
+}
+
+#[test]
+fn a_depth_one_publisher_fills_is_judged_with_no_queue_depth_gap() {
+    assert_eq!(queue_depth_gaps(&["/a"]), Vec::<String>::new());
 }
 
 #[test]

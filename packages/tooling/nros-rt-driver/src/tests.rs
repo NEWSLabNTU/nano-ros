@@ -195,6 +195,8 @@ fn an_allowed_finding_is_not_printed() {
             budget_us: None,
             budget_period_us: None,
             inherited_from: vec![],
+            queue_depth: None,
+            queue_shared_by: None,
             miss: None,
         });
     let c = compiled(s, true);
@@ -340,6 +342,8 @@ fn a_silenced_gap_is_still_in_the_result() {
         budget_period_us: None,
         inherited_from: vec![],
         miss: None,
+        queue_depth: None,
+        queue_shared_by: None,
     };
     let schedule = DerivedSchedule {
         callback_records: vec![record.clone()],
@@ -410,6 +414,8 @@ fn timer(callback: &str) -> nros_orchestration_ir::callback_record::CallbackReco
         budget_us: None,
         budget_period_us: None,
         inherited_from: Vec::new(),
+        queue_depth: None,
+        queue_shared_by: None,
     }
 }
 
@@ -694,6 +700,13 @@ fn every_enum_in_a_level_has_a_stable_wire_name() {
             json!({"kind": "keep_last", "depth": 4}),
         ),
         (wire(Queue::Unstated), json!({"kind": "unstated"})),
+        (
+            wire(Queue::Shared {
+                depth: 4,
+                streams: 2,
+            }),
+            json!({"kind": "shared", "depth": 4, "streams": 2}),
+        ),
         (wire(TermEvidence::Stated), json!({"kind": "stated"})),
         (
             wire(TermEvidence::Measured { run: "r".into() }),

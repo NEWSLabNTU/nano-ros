@@ -298,6 +298,15 @@ pub struct CallbackRecord {
     /// A client response's I (S1.R7): the callbacks that carry the paths
     /// issuing its requests. Empty for every other callback.
     pub inherited_from: Vec<String>,
+    /// A subscription's KEEP_LAST depth, the bound of the queue it reads
+    /// ([`keep_last_depth`]). `None` for every other callback, and for a
+    /// subscription whose contract states none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue_depth: Option<u32>,
+    /// How many arrival streams (one per publisher) share that queue, on a
+    /// record split per stream; `None` when one stream fills it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue_shared_by: Option<u32>,
 }
 
 impl CallbackRecord {
@@ -821,7 +830,6 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
         let r = b.release;
         callbacks.push(CallbackRecord {
             node: node_of(&callback).to_string(),
-            callback,
             kind: b.kind,
             rule: b.rule,
             release_rule: r.rule,
@@ -839,6 +847,15 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
             budget_us: r.budget_ms.map(us_nearest),
             budget_period_us: r.budget_period_ms.map(us_nearest),
             inherited_from: b.inherited_from,
+            // GitHub #6764 -- the contract's depth is the task's queue bound.
+            queue_depth: match b.kind {
+                CallbackKind::Subscription => {
+                    keep_last_depth(c.sub_endpoints.get(&callback).and_then(|s| s.qos.as_ref()))
+                }
+                _ => None,
+            },
+            queue_shared_by: None,
+            callback,
         });
     }
     // `built` is a BTreeMap, so this is already in callback order.
@@ -860,6 +877,22 @@ fn miss_tolerance(m: &ros_launch_manifest_sched::MapperMiss) -> Option<crate::rt
         consecutive: m.consecutive,
     };
     (tol.in_window.is_some() || tol.consecutive.is_some()).then_some(tol)
+}
+
+/// The KEEP_LAST depth a subscription's QoS states: its `depth` when its
+/// history is `keep_last` or unstated (ROS 2's default). `None` when no depth
+/// is stated, under `keep_all` (no depth bounds that queue), and under a
+/// history spelling this build does not model.
+///
+/// The one reader of a subscription's queue bound: the response-time
+/// analysis and the chain composition both take it from here.
+pub fn keep_last_depth(qos: Option<&ros_launch_manifest_model::Qos>) -> Option<u32> {
+    use crate::qos_override::{QoSHistoryPolicy, parse_history};
+    let q = qos?;
+    match q.history.as_deref().map(parse_history) {
+        None | Some(Some(QoSHistoryPolicy::KeepLast)) => q.depth,
+        Some(_) => None,
+    }
 }
 
 /// The callback record of every callback the model names, sorted by callback.
@@ -1184,6 +1217,41 @@ mod tests {
         r.iter()
             .find(|t| t.callback == cb)
             .unwrap_or_else(|| panic!("no record for {cb}: {r:#?}"))
+    }
+
+    // GitHub #6764: a subscription's stated KEEP_LAST depth is its record's
+    // queue bound; KEEP_ALL, an unknown history and no depth state none.
+    #[test]
+    fn a_subscriptions_keep_last_depth_reaches_its_record() {
+        use ros_launch_manifest_model::Qos;
+        let with = |history: Option<&str>, depth: Option<u32>| {
+            let mut m = fixture();
+            m.contracts.sub_endpoints.get_mut("/n/by_gap").unwrap().qos = Some(Qos {
+                history: history.map(s),
+                depth,
+                ..Default::default()
+            });
+            get(&callback_records(&m, None), "/n/by_gap").queue_depth
+        };
+        assert_eq!(with(Some("keep_last"), Some(3)), Some(3));
+        // ROS 2's default history is KEEP_LAST.
+        assert_eq!(with(None, Some(3)), Some(3));
+        assert_eq!(with(Some("keep_all"), Some(3)), None);
+        assert_eq!(with(Some("keep_most"), Some(3)), None);
+        assert_eq!(with(Some("keep_last"), None), None);
+        let records = callback_records(&fixture(), None);
+        assert_eq!(
+            get(&records, "/n/by_gap").queue_depth,
+            None,
+            "no QoS stated"
+        );
+        // A depth is a subscription's: no other callback carries one.
+        assert!(
+            records
+                .iter()
+                .filter(|r| r.kind != CallbackKind::Subscription)
+                .all(|r| r.queue_depth.is_none())
+        );
     }
 
     /// #6458: a path's `tolerate: "m / K"` reaches the callback that runs it

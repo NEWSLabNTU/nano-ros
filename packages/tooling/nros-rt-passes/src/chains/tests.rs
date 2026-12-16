@@ -34,6 +34,8 @@ fn timer_rec(node: &str, t: u64, j: u64, c: u64, d: u64) -> CallbackRecord {
         budget_us: None,
         budget_period_us: None,
         inherited_from: vec![],
+        queue_depth: None,
+        queue_shared_by: None,
     }
 }
 

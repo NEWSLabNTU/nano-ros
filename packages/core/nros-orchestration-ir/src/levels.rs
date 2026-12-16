@@ -1130,6 +1130,8 @@ mod tests {
             budget_us: None,
             budget_period_us: None,
             inherited_from: Vec::new(),
+            queue_depth: None,
+            queue_shared_by: None,
         }
     }
 
