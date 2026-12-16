@@ -699,6 +699,7 @@ mod tests {
             name: "zp.tx".into(),
             protocol: Some(LockProtocol::Inheritance),
             io: true,
+            nests: Some(false),
             evidence: crate::evidence::Evidence::Declared,
             users: vec![HolderUse {
                 holder: Holder::Callbacks {

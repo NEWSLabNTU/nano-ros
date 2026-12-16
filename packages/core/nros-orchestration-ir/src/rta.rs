@@ -573,6 +573,12 @@ pub struct RmwLock {
     /// a holder's own execution time nor the blocking it causes (the typed
     /// gap `rmw-lock-io`).
     pub io: bool,
+    /// Whether a holder takes another RMW lock while it holds this one.
+    /// `Some(false)` is the premise that lets the analysis charge the lock's
+    /// own sections alone: with nesting, a job waits on this lock for a
+    /// holder that waits on another, so blocking is transitive. `None`:
+    /// nobody stated it (a gap).
+    pub nests: Option<bool>,
     /// How the critical sections were obtained.
     pub evidence: Evidence,
     pub users: Vec<LockUse>,
@@ -615,6 +621,8 @@ pub struct RmwLockFact {
     pub protocol: Option<LockProtocol>,
     /// See [`RmwLock::io`].
     pub io: bool,
+    /// See [`RmwLock::nests`].
+    pub nests: Option<bool>,
     pub evidence: Evidence,
     pub users: Vec<HolderUse>,
 }
@@ -628,6 +636,8 @@ impl RmwLockFact {
     /// name = "zp.tx"
     /// protocol = "inheritance"   # or "ceiling"; absent: none stated
     /// io = true                  # a holder writes to a socket under it
+    /// nests = false              # no holder takes another RMW lock under it;
+    ///                            # absent: not stated
     /// evidence = "declared"      # how `cs_us` was obtained
     /// users = [
     ///     { holder = { kind = "callbacks", class = "callbacks" }, cs_us = 0 },
@@ -652,7 +662,7 @@ impl RmwLockFact {
             .as_table()
             .ok_or_else(|| format!("`{at}` is not a table"))?;
         for k in t.keys() {
-            if !["name", "protocol", "io", "evidence", "users"].contains(&k.as_str()) {
+            if !["name", "protocol", "io", "nests", "evidence", "users"].contains(&k.as_str()) {
                 return Err(format!("`{at}.{k}` is not a lock fact"));
             }
         }
@@ -679,6 +689,13 @@ impl RmwLockFact {
             Some(v) => v
                 .as_bool()
                 .ok_or_else(|| format!("`{at}.io` is not a boolean"))?,
+        };
+        let nests = match t.get("nests") {
+            None => None,
+            Some(v) => Some(
+                v.as_bool()
+                    .ok_or_else(|| format!("`{at}.nests` is not a boolean"))?,
+            ),
         };
         let e = str_of("evidence")?;
         let evidence = Evidence::ALL
@@ -740,6 +757,7 @@ impl RmwLockFact {
             name,
             protocol,
             io,
+            nests,
             evidence,
             users,
         })
@@ -758,6 +776,9 @@ impl RmwLockFact {
                 t.insert("protocol".into(), p.into());
             }
             t.insert("io".into(), f.io.into());
+            if let Some(n) = f.nests {
+                t.insert("nests".into(), n.into());
+            }
             t.insert("evidence".into(), f.evidence.name().into());
             let users = f
                 .users
@@ -805,6 +826,7 @@ pub fn expand_rmw_locks(core: &Core, facts: &[RmwLockFact]) -> Vec<RmwLock> {
             name: f.name.clone(),
             protocol: f.protocol,
             io: f.io,
+            nests: f.nests,
             evidence: f.evidence,
             users: f
                 .users
@@ -2266,6 +2288,10 @@ fn holder_c(core: &Core, holder: &str) -> Option<u64> {
         .max()
 }
 
+/// Why a lock a holder nests another RMW lock under is refused.
+const NESTED_LOCK_RULE: &str = "blocking through a lock is charged as its own critical sections \
+                                only when no holder waits on another lock inside one";
+
 /// A class holder's section, no longer than the member's own C: the class
 /// states one section for every member, and a member cannot hold a lock
 /// longer than it runs.
@@ -2294,7 +2320,11 @@ fn section_within_c(cs_us: u64, t: &Task) -> u64 {
 /// (`io`) bounds nothing, so it refuses with the dim `rmw-lock-io` both a
 /// holder (its own C rests on the network) and a callback it can block.
 /// A holder's stated section longer than its own C is a contradiction, and
-/// refuses. Returns the blocking and the weakest evidence of the locks it
+/// refuses. A charged lock's sections bound the blocking only when no holder
+/// takes another RMW lock inside one ([`RmwLock::nests`]); a ceiling
+/// protocol rules the chain out, so on a core whose every lock is under one
+/// the premise is not needed. Stated nesting refuses, an unstated premise is
+/// a missing `rmw-locks` fact. Returns the blocking and the weakest evidence of the locks it
 /// charged; a refusal carries its dim.
 fn rmw_lock_blocking(
     core: &Core,
@@ -2320,6 +2350,15 @@ fn rmw_lock_blocking(
         ));
     }
     let handoff = core.overheads.per_handoff();
+    // GitHub #6884: with nesting, `me` can wait on a lock for a holder that
+    // waits on another lock no holder at `me`'s level takes, so the second
+    // section is in no term. A ceiling protocol (immediate or original, or
+    // SRP) never lets a job wait inside a section, so a core whose every
+    // lock is under one needs no premise; a mix does, since a ceiling lock's
+    // holder can wait on an inheritance lock inside its section.
+    let all_ceiling = locks
+        .iter()
+        .all(|l| l.protocol == Some(LockProtocol::Ceiling));
     let mut ceiling_max = 0u64;
     let mut inherit_sum = 0u64;
     let mut charged: Vec<Evidence> = Vec::new();
@@ -2381,7 +2420,8 @@ fn rmw_lock_blocking(
         if lower_cs == 0 {
             continue;
         }
-        match lock.protocol {
+        let protocol = match lock.protocol {
+            Some(p) => p,
             None => {
                 // Merely unstated: `protocol` has no "none" value, so stating
                 // it gives a bound (GitHub #6711).
@@ -2398,10 +2438,44 @@ fn rmw_lock_blocking(
                     )),
                 ));
             }
-            Some(LockProtocol::Ceiling) => ceiling_max = ceiling_max.max(lower_cs),
+        };
+        match lock.nests {
+            _ if all_ceiling => {}
+            Some(false) => {}
+            // No transitive rule yet: stating more would not give a bound.
+            Some(true) => {
+                return Err((
+                    "rmw-locks",
+                    Stop::Refused(Refusal {
+                        construct: format!(
+                            "RMW lock `{}`, under which a holder takes another RMW lock, so the \
+                             blocking it causes is transitive",
+                            lock.name
+                        ),
+                        rule: NESTED_LOCK_RULE,
+                    }),
+                ));
+            }
+            None => {
+                return Err((
+                    "rmw-locks",
+                    Stop::Missing(gap(
+                        "rmw-locks",
+                        &format!(
+                            "RMW lock `{}` is taken at its level and at a less urgent one, and \
+                             does not state whether a holder takes another RMW lock under it \
+                             (`nests`), so blocking through a lock it nests is not in the bound",
+                            lock.name
+                        ),
+                    )),
+                ));
+            }
+        }
+        match protocol {
+            LockProtocol::Ceiling => ceiling_max = ceiling_max.max(lower_cs),
             // GitHub #6883: blocked once per lock, each time through a
             // hand-off.
-            Some(LockProtocol::Inheritance) => inherit_sum += lower_cs + handoff,
+            LockProtocol::Inheritance => inherit_sum += lower_cs + handoff,
         }
         charged.push(lock.evidence);
     }
@@ -3021,6 +3095,7 @@ mod tests {
             name: name.into(),
             protocol,
             io: false,
+            nests: Some(false),
             evidence: Evidence::Measured,
             users: users
                 .iter()
@@ -3391,6 +3466,7 @@ mod tests {
             name: "s".into(),
             protocol: Some(LockProtocol::Inheritance),
             io: false,
+            nests: Some(false),
             evidence: Evidence::Declared,
             users: vec![HolderUse {
                 holder: Holder::Callbacks {
@@ -3407,6 +3483,80 @@ mod tests {
         assert_eq!(cut, [("hi".into(), 1), ("lo".into(), 1)]);
     }
 
+    // GitHub #6884 (the simulator's nested chain, zero kernel): `hi` (C 1),
+    // `mid` (C 4) and `lo` (C 3); lock A held by `hi` 1 and `mid` 4, lock B
+    // by `mid` 2 and `lo` 3, both inheritance. `mid` takes B inside A, so
+    // `hi` waits on A for `mid`, which waits on B for `lo`: the simulator saw
+    // R(hi) = 6, and A's own section gives 5. With nesting unstated the
+    // bound is a missing fact naming A; stated, it is refused; stated
+    // absent, the sections are charged as before.
+    fn nested_chain(a_nests: Option<bool>) -> Core {
+        let mut c = core(vec![
+            task("hi", 0, 0, 1, 100, 100),
+            task("mid", 1, 0, 4, 100, 100),
+            task("lo", 2, 0, 3, 100, 100),
+        ]);
+        let mut a = lock(
+            "A",
+            Some(LockProtocol::Inheritance),
+            &[("hi", 1), ("mid", 4)],
+        );
+        a.nests = a_nests;
+        let b = lock(
+            "B",
+            Some(LockProtocol::Inheritance),
+            &[("mid", 2), ("lo", 3)],
+        );
+        c.rmw_locks = Some(vec![a, b]);
+        c
+    }
+
+    #[test]
+    fn a_nested_lock_chain_has_no_bound_unless_the_lock_states_it_does_not_nest() {
+        let v = analyse(&nested_chain(None));
+        let hi = v.iter().find(|x| x.callback == "hi").unwrap();
+        assert!(
+            matches!(&hi.outcome, Outcome::Unbounded { missing }
+                if missing.iter().any(|g| g.dim == "rmw-locks"
+                    && g.reason.contains("`A`") && g.reason.contains("`nests`"))),
+            "{:?}",
+            hi.outcome
+        );
+        assert!(hi.gaps.iter().any(|g| g.dim == "rmw-locks"));
+
+        let v = analyse(&nested_chain(Some(true)));
+        let hi = v.iter().find(|x| x.callback == "hi").unwrap();
+        assert!(
+            matches!(&hi.outcome, Outcome::Refused { construct, rule }
+                if construct.contains("`A`") && *rule == NESTED_LOCK_RULE),
+            "{:?}",
+            hi.outcome
+        );
+
+        let v = analyse(&nested_chain(Some(false)));
+        assert_eq!(r_of(&v, "hi"), Outcome::Meets { r_us: 5 });
+    }
+
+    // GitHub #6884: a ceiling protocol never lets a job wait inside a
+    // section, so on a core whose every lock is under one the chain cannot
+    // form and nesting needs no premise; one inheritance lock beside them
+    // brings it back.
+    #[test]
+    fn a_core_whose_every_lock_is_under_a_ceiling_needs_no_nesting_premise() {
+        let mut c = nested_chain(None);
+        for l in c.rmw_locks.as_mut().unwrap() {
+            l.protocol = Some(LockProtocol::Ceiling);
+            l.nests = None;
+        }
+        // Blocked once in all, by the longest section that reaches it: 4.
+        assert_eq!(r_of(&analyse(&c), "hi"), Outcome::Meets { r_us: 5 });
+        c.rmw_locks.as_mut().unwrap()[1].protocol = Some(LockProtocol::Inheritance);
+        assert!(matches!(
+            r_of(&analyse(&c), "hi"),
+            Outcome::Unbounded { .. }
+        ));
+    }
+
     // GitHub #6456: a stated class names every task on the core; a backend
     // task the core does not carry is left out (its work is the
     // `rmw-backend` gap), and one it carries is kept.
@@ -3417,6 +3567,7 @@ mod tests {
             name: "s".into(),
             protocol: Some(LockProtocol::Inheritance),
             io: false,
+            nests: Some(false),
             evidence: Evidence::Declared,
             users: vec![
                 HolderUse {
@@ -3489,8 +3640,16 @@ mod tests {
             RmwLockFact::parse_rows(&RmwLockFact::render_rows(&got), "x").unwrap(),
             got
         );
+        assert_eq!(got[0].nests, None);
+        let nests = rows(&ok.replace("io = true", "io = true, nests = false")).unwrap();
+        assert_eq!(nests[0].nests, Some(false));
+        assert_eq!(
+            RmwLockFact::parse_rows(&RmwLockFact::render_rows(&nests), "x").unwrap(),
+            nests
+        );
         for bad in [
             ok.replace("io = true", "io = true, color = 1"),
+            ok.replace("io = true", "io = true, nests = \"no\""),
             ok.replace("\"inheritance\"", "\"priority\""),
             ok.replace("\"declared\"", "\"guessed\""),
             ok.replace("class = \"callbacks\"", "class = \"publishers\""),

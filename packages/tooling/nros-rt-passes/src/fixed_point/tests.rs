@@ -422,6 +422,7 @@ fn a_root_cause_names_the_gap_that_refused_it() {
         name: "tx".into(),
         protocol: Some(rta::LockProtocol::Inheritance),
         io: true,
+        nests: None,
         evidence: D,
         users: vec![HolderUse {
             holder: Holder::Callbacks {
