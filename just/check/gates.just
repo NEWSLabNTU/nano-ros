@@ -515,10 +515,14 @@ gate-needs:
 # run at the end of `just ci gate`). Report only; the script runs its own
 # negative controls first (unit boundaries, least-recently-used order, the
 # budget winning over recency with only an in-use unit spared, and that its own
-# scan does not refresh the access times it reads).
+# scan does not refresh the access times it reads). GitHub #6849: then a real
+# `cargo build` holds a scratch target dir while the report runs, which must
+# spare that profile and name its lock (a hand-taken flock cannot show which
+# lock cargo takes, or in which mode).
 [private]
 cache-trim:
     @python3 scripts/build/trim-caches.py
+    @bash tests/trim-caches-live-cargo-tests.sh
 
 # Issue 3123: a store tool held at a version other than this checkout's pin
 # is off PATH, and the only notice was activate.sh's stderr, which gate
