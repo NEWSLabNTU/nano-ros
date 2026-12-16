@@ -30,7 +30,8 @@
 //! - **RMW locks**: each holder's job holds each of its locks for one
 //!   section inside its own execution (a section is part of the holder's C,
 //!   never time added to it), placed and sized by the adversary within the
-//!   stated `cs_us`, nested when the adversary chooses. A job that finds its
+//!   stated `cs_us`, nested when the adversary chooses (never under a lock
+//!   stated not to nest, `nests = false`). A job that finds its
 //!   lock held blocks, and its worker with it. Under `Inheritance` the holder
 //!   runs at the most urgent priority of the jobs it blocks, transitively;
 //!   under `Ceiling` it runs at the lock's ceiling (the most urgent holder's
@@ -181,6 +182,9 @@ struct Lock {
     protocol: Option<LockProtocol>,
     /// The most urgent holder's urgency.
     ceiling: usize,
+    /// The stated premise: `Some(false)` means no holder takes another lock
+    /// while it holds this one, so the adversary never nests under it.
+    nests: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -214,7 +218,7 @@ fn us(t: Option<&Term>) -> u64 {
 /// [`Unsupported`] naming the first construct the simulator does not model.
 pub fn simulate(core: &Core, scenario: &Scenario) -> Result<Trace, Unsupported> {
     let (entities, locks) = entities(core, scenario)?;
-    let releases = releases(&entities, core, scenario.horizon_us);
+    let releases = releases(&entities, &locks, core, scenario.horizon_us);
     Ok(run(&entities, &locks, &releases, core))
 }
 
@@ -326,6 +330,7 @@ fn entities(core: &Core, scenario: &Scenario) -> Result<(Vec<Entity>, Vec<Lock>)
         locks.push(Lock {
             protocol: l.protocol,
             ceiling,
+            nests: l.nests,
         });
     }
     Ok((out, locks))
@@ -340,7 +345,13 @@ struct Release {
 }
 
 /// A job's lock sections in body coordinates, from the adversary's choices.
-fn sections(e: &Entity, job: usize, body_us: u64) -> Vec<(usize, u64, u64)> {
+///
+/// A job holding a lock whose premise says no holder takes another lock
+/// under it (`nests: Some(false)`) keeps its sections apart: each moves to
+/// start no earlier than the one before ends, cut at the body's end. That
+/// also forbids nesting under its other locks, which asks less of the
+/// adversary than the premise allows, never more.
+fn sections(e: &Entity, locks: &[Lock], job: usize, body_us: u64) -> Vec<(usize, u64, u64)> {
     let ch = &e.choices;
     let mut out = Vec::new();
     let mut nest_at = None;
@@ -372,10 +383,24 @@ fn sections(e: &Entity, job: usize, body_us: u64) -> Vec<(usize, u64, u64)> {
     }
     // Nested properly: outer first and longest.
     out.sort_by_key(|&(lock, s, e)| (s, std::cmp::Reverse(e), lock));
+    if out.len() > 1 && out.iter().any(|&(l, _, _)| locks[l].nests == Some(false)) {
+        let mut free = 0;
+        out = out
+            .into_iter()
+            .filter_map(|(lock, s, e)| {
+                let e = (e - s + s.max(free)).min(body_us);
+                let s = s.max(free);
+                (e > s).then(|| {
+                    free = e;
+                    (lock, s, e)
+                })
+            })
+            .collect();
+    }
     out
 }
 
-fn releases(entities: &[Entity], core: &Core, horizon_us: u64) -> Vec<Release> {
+fn releases(entities: &[Entity], locks: &[Lock], core: &Core, horizon_us: u64) -> Vec<Release> {
     let tick = core.overheads.tick.as_ref().map_or(0, |t| t.us);
     let mut out = Vec::new();
     for (i, e) in entities.iter().enumerate() {
@@ -406,7 +431,7 @@ fn releases(entities: &[Entity], core: &Core, horizon_us: u64) -> Vec<Release> {
                 entity: i,
                 nominal_us: nominal,
                 body_us: body,
-                sections: sections(e, k, body),
+                sections: sections(e, locks, k, body),
             });
             k += 1;
         }

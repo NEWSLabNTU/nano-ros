@@ -188,11 +188,17 @@ fn the_soundness_oracle_catches_a_bound_one_microsecond_too_small() {
     assert!(oracle::fitness_permille(&v, &t) > 1000);
 }
 
-fn lock(name: &str, protocol: Option<LockProtocol>, users: &[(&str, u64)]) -> RmwLock {
+fn lock(
+    name: &str,
+    protocol: Option<LockProtocol>,
+    nests: Option<bool>,
+    users: &[(&str, u64)],
+) -> RmwLock {
     RmwLock {
         name: name.into(),
         protocol,
         io: false,
+        nests,
         evidence: nros_orchestration_ir::evidence::Evidence::Measured,
         users: users
             .iter()
@@ -215,6 +221,7 @@ fn a_less_urgent_holder_blocks_an_urgent_job_for_its_section_under_inheritance()
     c.rmw_locks = Some(vec![lock(
         "l",
         Some(LockProtocol::Inheritance),
+        Some(false),
         &[("hi", 1), ("lo", 3)],
     )]);
     let mut ch = BTreeMap::new();
@@ -251,6 +258,7 @@ fn inheritance_lifts_the_holder_above_a_middle_level_so_it_cannot_starve_it() {
     c.rmw_locks = Some(vec![lock(
         "l",
         Some(LockProtocol::Inheritance),
+        Some(false),
         &[("hi", 1), ("lo", 3)],
     )]);
     let mut ch = BTreeMap::new();
@@ -273,7 +281,7 @@ fn inheritance_lifts_the_holder_above_a_middle_level_so_it_cannot_starve_it() {
     .unwrap();
     assert_eq!(t.max_response_us("hi"), Some(3));
     // Without a protocol, `mid` gets in: `hi` waits for all of it.
-    c.rmw_locks = Some(vec![lock("l", None, &[("hi", 1), ("lo", 3)])]);
+    c.rmw_locks = Some(vec![lock("l", None, Some(false), &[("hi", 1), ("lo", 3)])]);
     let t = simulate(
         &c,
         &Scenario {
@@ -285,16 +293,14 @@ fn inheritance_lifts_the_holder_above_a_middle_level_so_it_cannot_starve_it() {
     assert_eq!(t.max_response_us("hi"), Some(13));
 }
 
-// ── Finding F1, GitHub #6883 (the first the search made, 2026-12-16). rta charges a
-// lock's blocking as the less urgent holder's section alone. With a
-// non-zero kernel, the hand-off is not free: the urgent job runs its own
-// release, finds the lock held and blocks; the holder, preempted inside its
-// section, resumes (a decision, a switch back and its cache reload) before
-// it can finish the section and release. Those switches lie inside the
-// urgent job's response and are in no term. Pinned as a known finding: when
-// rta charges them this test fails, and it becomes a plain seed. ──
+// ── Was finding F1 (GitHub #6883, the first the search made): a lock's
+// blocking omitted the holder's resume on a non-zero kernel. The urgent job
+// runs its own release, finds the lock held and blocks; the holder,
+// preempted inside its section, resumes (a decision, a switch back and its
+// cache reload) before it can finish the section and release. rta now
+// charges each section with that hand-off, so this is a plain seed. ──
 #[test]
-fn finding_f1_lock_blocking_omits_the_holders_resume_on_a_non_zero_kernel() {
+fn lock_blocking_charges_the_holders_resume_on_a_non_zero_kernel() {
     let c = {
         let mut c = core(vec![
             task("hi", 0, 0, 1, 30, 30),
@@ -311,6 +317,7 @@ fn finding_f1_lock_blocking_omits_the_holders_resume_on_a_non_zero_kernel() {
         c.rmw_locks = Some(vec![lock(
             "l",
             Some(LockProtocol::Inheritance),
+            Some(false),
             &[("hi", 1), ("lo", 2)],
         )]);
         c
@@ -334,30 +341,21 @@ fn finding_f1_lock_blocking_omits_the_holders_resume_on_a_non_zero_kernel() {
     )
     .unwrap();
     let v = rta::analyse(&c);
-    let bad = oracle::soundness(&v, &t);
     // hi: its own 6 of kernel and 1 of body (7), the holder's resume (6)
-    // and the section left (1): 14, where rta claims 7 + 2 = 9.
+    // and the section left (1): 14, within the bound.
     assert_eq!(t.max_response_us("hi"), Some(14));
-    assert_eq!(
-        bad,
-        vec![oracle::Unsound {
-            callback: "hi".into(),
-            claimed_us: 9,
-            observed_us: 14,
-        }],
-        "F1 no longer reproduces: if rta now charges the hand-off, make this a plain seed"
-    );
+    assert!(oracle::soundness(&v, &t).is_empty());
+    assert!(bound(&c, "hi") >= 14, "{}", bound(&c, "hi"));
 }
 
-// ── Finding F2, GitHub #6884 (118's seed (ii), 2026-12-16). rta's lock blocking counts a
-// lock only when a holder reaches the job's own level, and charges it once.
-// A nested section breaks that: `hi` waits on A, held by `mid`, which inside
-// A waits on B, held by `lo`. B has no holder at `hi`'s level, so `lo`'s
-// section is in no term of `hi`'s bound, yet `hi` waits for it. A zero
-// kernel: this is not F1. Pinned as a known finding (a missing non-nesting
-// premise, or a transitive term). ──
-#[test]
-fn finding_f2_a_nested_section_blocks_transitively_through_a_lock_that_never_reaches_the_level() {
+// ── Was finding F2 (GitHub #6884, 118's seed (ii)): `hi` waits on A, held
+// by `mid`, which inside A waits on B, held by `lo`. B has no holder at
+// `hi`'s level, so `lo`'s section is in no term of `hi`'s bound, yet `hi`
+// waits for it (observed 6, A's own section gives 5). rta now asks the lock
+// to state the premise that makes its own sections enough: unstated is a
+// missing fact, stated nesting is refused, and stated absence is charged.
+// A zero kernel: this is not F1. ──
+fn nested_chain(a_nests: Option<bool>) -> Core {
     let mut c = core(vec![
         task("hi", 0, 0, 1, 100, 100),
         task("mid", 1, 0, 4, 100, 100),
@@ -367,16 +365,25 @@ fn finding_f2_a_nested_section_blocks_transitively_through_a_lock_that_never_rea
         lock(
             "a",
             Some(LockProtocol::Inheritance),
+            a_nests,
             &[("hi", 1), ("mid", 4)],
         ),
         lock(
             "b",
             Some(LockProtocol::Inheritance),
+            // Unstated: the simulator keeps every section of a job apart
+            // once any of its locks is stated not to nest, so stating B
+            // would hide the chain whatever A says.
+            None,
             &[("mid", 2), ("lo", 3)],
         ),
     ]);
-    // `lo` takes B at 0; `mid` (1) takes A, then B inside it, and blocks;
-    // `hi` (2) needs A. Chain: hi -> mid -> lo.
+    c
+}
+
+/// `lo` takes B at 0; `mid` (1) takes A, then B inside it if it may; `hi`
+/// (2) needs A.
+fn nested_chain_run(c: &Core) -> Trace {
     let mut ch = BTreeMap::new();
     ch.insert(
         "mid".to_string(),
@@ -393,27 +400,56 @@ fn finding_f2_a_nested_section_blocks_transitively_through_a_lock_that_never_rea
             ..Choices::default()
         },
     );
-    let t = simulate(
-        &c,
+    simulate(
+        c,
         &Scenario {
             horizon_us: 100,
             choices: ch,
         },
     )
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn a_nested_chain_unstated_or_stated_to_nest_claims_no_bound_the_run_could_exceed() {
+    for nests in [None, Some(true)] {
+        let c = nested_chain(nests);
+        let t = nested_chain_run(&c);
+        assert!(!t.deadlocked);
+        // The chain forms: hi waits for mid's A (4) and lo's B left (1).
+        assert_eq!(t.max_response_us("hi"), Some(6));
+        let v = rta::analyse(&c);
+        let hi = v.iter().find(|v| v.callback == "hi").unwrap();
+        assert_eq!(oracle::claimed_us(hi), None, "{nests:?}: {:?}", hi.outcome);
+        match nests {
+            None => assert!(
+                matches!(&hi.outcome, rta::Outcome::Unbounded { missing }
+                    if missing.iter().any(|g| g.dim == "rmw-locks"
+                        && g.reason.contains("`a`") && g.reason.contains("`nests`"))),
+                "{:?}",
+                hi.outcome
+            ),
+            _ => assert!(
+                matches!(&hi.outcome, rta::Outcome::Refused { construct, .. }
+                    if construct.contains("`a`")),
+                "{:?}",
+                hi.outcome
+            ),
+        }
+    }
+}
+
+#[test]
+fn a_lock_stated_not_to_nest_is_never_nested_under_and_its_bound_holds() {
+    let c = nested_chain(Some(false));
+    let t = nested_chain_run(&c);
     assert!(!t.deadlocked);
-    let bad = oracle::soundness(&rta::analyse(&c), &t);
-    // hi: 1 of body, mid's A section (4) and lo's B left (1): 6, where rta
-    // claims 1 + 4 = 5.
-    assert_eq!(
-        bad,
-        vec![oracle::Unsound {
-            callback: "hi".into(),
-            claimed_us: 5,
-            observed_us: 6,
-        }],
-        "F2 no longer reproduces: if rta now bounds nesting, make this a plain seed"
-    );
+    // `mid` asked to nest and may not: B would come after A, and A's
+    // section fills `mid`'s C, so B is never taken. `mid` (1) runs A to 5
+    // at `hi`'s priority; `hi` (2) runs 5..6.
+    assert_eq!(t.max_response_us("hi"), Some(4));
+    assert!(oracle::soundness(&rta::analyse(&c), &t).is_empty());
+    assert_eq!(bound(&c, "hi"), 5);
 }
 
 // ── DP6: the multi-job level-i busy period (Davis, Burns, Bril and Lukkien
@@ -532,14 +568,18 @@ fn arb_choices() -> impl Strategy<Value = Choices> {
 }
 
 /// Up to two locks over the core's callbacks, each holder's section no
-/// longer than its C, under either protocol.
-fn with_locks(c: Core, spec: Vec<(bool, Vec<(usize, u64)>)>) -> Core {
+/// longer than its C, under either protocol and any nesting premise.
+/// Per lock: under a ceiling, its `nests` premise, and its (holder index,
+/// section) uses.
+type LockSpec = (bool, Option<bool>, Vec<(usize, u64)>);
+
+fn with_locks(c: Core, spec: Vec<LockSpec>) -> Core {
     let mut c = c;
     let n = c.tasks.len();
     let locks = spec
         .into_iter()
         .enumerate()
-        .map(|(i, (ceiling, users))| {
+        .map(|(i, (ceiling, nests, users))| {
             let mut seen = std::collections::BTreeSet::new();
             let users: Vec<(String, u64)> = users
                 .into_iter()
@@ -557,6 +597,7 @@ fn with_locks(c: Core, spec: Vec<(bool, Vec<(usize, u64)>)>) -> Core {
                 } else {
                     LockProtocol::Inheritance
                 }),
+                nests,
                 &users,
             )
         })
@@ -571,25 +612,15 @@ proptest! {
     fn no_run_exceeds_a_bound_the_analysis_claims(
         c in arb_core(),
         locks in proptest::collection::vec(
-            (any::<bool>(), proptest::collection::vec((0usize..5, 0u64..6), 0..4)),
+            (
+                any::<bool>(),
+                proptest::option::of(any::<bool>()),
+                proptest::collection::vec((0usize..5, 0u64..6), 0..4),
+            ),
             0..3,
         ),
         ch in proptest::collection::vec(arb_choices(), 5),
     ) {
-        // Locks are searched on a zero kernel until F1 is fixed: on a
-        // non-zero one every lock case reproduces F1, which would mask the
-        // next finding.
-        let mut c = c;
-        if !locks.is_empty() {
-            for o in [
-                &mut c.overheads.release,
-                &mut c.overheads.scheduling,
-                &mut c.overheads.context_switch,
-                &mut c.overheads.crpd,
-            ] {
-                *o = stated(0);
-            }
-        }
         let c = with_locks(c, locks);
         let choices = c
             .tasks
