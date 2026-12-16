@@ -712,25 +712,35 @@ envelope = { expr = "78" }
 [[rmw.realtime.tx]]
 kind = "link"
 
-# rx[0] -- the link. rx[1] -- the read path. On a multi-threaded build one
+# rx[0] -- the link. rx[1] -- the read path. On a THREAD-mode build one
 # task, `zpico_exec`, runs the read path, the lease, the keep-alive and every
-# zenoh callback (zenoh-pico 1.10's executor thread). Without it the read
-# runs inside `zpico_spin_once`, an `io` pseudo-callback of the executor.
-# Defragmentation happens on this path: a sequence-number gap drops the
-# partial message (`src/transport/multicast/rx.c`), so one lost frame loses
-# one message and never more.
+# zenoh callback (zenoh-pico 1.10's executor thread). On a CALLER-mode build
+# the read runs inside `zpico_spin_once`, an `io` pseudo-callback of the
+# executor. Defragmentation happens on this path: a sequence-number gap drops
+# the partial message (`src/transport/multicast/rx.c`), so one lost frame
+# loses one message and never more.
+#
+# The mode is zpico.c's `ZPICO_DRIVE_THREAD`: `Z_FEATURE_MULTI_THREAD == 1`
+# and not ThreadX, smoltcp or serial. Each port fixes
+# `Z_FEATURE_MULTI_THREAD` (`[port.*]` above) except POSIX and Zephyr, which
+# read the `zenoh.multi_thread` knob; ThreadX sets it to 1 and still runs in
+# caller mode, and every bare-metal build (smoltcp or serial) sets it to 0.
+# So the knob decides only on those two ports, and a port these rows do not
+# name reads as caller mode. `rx_drive_agrees_with_the_shim_on_every_port`
+# (cargo-nano-ros) holds these rows to the macro, port by port (GitHub
+# #6852).
 [[rmw.realtime.rx]]
 kind = "link"
 
 [[rmw.realtime.rx]]
 kind = "server"
-when = "knob.zenoh.multi_thread == 1"
+when = "platform.freertos + platform.nuttx + knob.zenoh.multi_thread * (platform.posix + platform.zephyr) == 1"
 drive = "task"
 task = "zpico_exec"
 
 [[rmw.realtime.rx]]
 kind = "server"
-when = "knob.zenoh.multi_thread == 0"
+when = "platform.freertos + platform.nuttx + knob.zenoh.multi_thread * (platform.posix + platform.zephyr) == 0"
 drive = "executor-polled"
 cost = { board = "zenoh.drive_io_cost" }
 
