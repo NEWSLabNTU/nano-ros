@@ -1,0 +1,5 @@
+{
+  "key": "c:default_serialize_fn_t",
+  "verdict": "extension",
+  "why": "the signature of a generated `<Action>_GetResult_Response__serialize_default`, the descriptor slot `rclc_action_type_t.get_result_response_serialize_default` points at. An action server answers a result request for a goal it does not know with the action type's default result, as rclcpp does; rclc has no slot for it because rcl_action builds that reply from the typesupport at run time, which a no-heap C runtime cannot. Without it the reply was the status alone, which no ROS 2 client decodes (GitHub #6839, #6840)."
+}
