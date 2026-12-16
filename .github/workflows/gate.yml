@@ -340,6 +340,7 @@ jobs:
     #   check-feature-sets   PR/MG/nightly   node-std-tests (PR/MG), built-feature-sets-clippy (MG)
     #   check-workspace-all  PR/MG/nightly   workspace-all
     #   check-test-unit      MG/nightly      test-unit
+    #   check-cpp-lanes      MG/nightly      cpp-runtime, cpp-runtime-scoped, cpp-headers (gcc + clang)
     #   check-lane-contracts PR/MG/nightly   test-lane-contracts
     #   check-build          nightly/manual  compile-check fixtures, generate-bindings, check build, no-std
     #
@@ -1905,11 +1906,14 @@ jobs:
     # `check-workspace-all` comment block. The expression is spelled ONCE, and
     # `check-workflow-runner-isolation` parses it (scripts/lib/runner_route.py).
     runs-on: ${{ vars.NROS_GATE_SELF_HOSTED == 'true' && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name) && fromJSON('["self-hosted","linux","nros-sdk-zephyr","nros-big"]') || 'ubuntu-22.04' }}
-    # Longest successful run measured 2026-11-12: 9 min (n=15). Twice that, so a
-    # stalled runner fails fast instead of holding the merge queue for 6 h.
-    # Issue 3016 added the two-compiler `check cpp` lanes (92 s each warm, plus
-    # one cold nros-c / nros-cpp cargo build, not yet measured in CI), so the
-    # ceiling moves to 30 until a run measures the new longest.
+    # Budget (the merge queue ejected a batch whose job reached 30:35). The
+    # two-compiler `check cpp` lanes moved to `check-cpp-lanes` beside this job.
+    # Measured on hosted runners, five merge groups to 2026-12-16, in seconds:
+    # container start 75-99 (one outlier 831, an image pull), CLI build
+    # 28-488 (cache hit or miss), `just test-unit` 283-376 (compile; the tests
+    # themselves run in about 20). Budget: start 2 min, CLI 8, test-unit 7,
+    # setup steps 2 -- 19 min, so 30 leaves 11 min for a slow pull or a cold
+    # cache. A run past 19 min is growth to explain, not noise to absorb.
     timeout-minutes: 30
     permissions:
       contents: read
@@ -2104,6 +2108,100 @@ jobs:
             target/nextest/*/junit-red.xml
           if-no-files-found: ignore
           retention-days: 14
+      - name: sccache stats (compile tier)
+        if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) && always() }}
+        run: |
+          command -v sccache >/dev/null 2>&1 && sccache --show-stats || true
+          if [ -s /tmp/sccache-server.log ]; then
+            echo "--- sccache server log (deduped) ---"
+            { sort /tmp/sccache-server.log | uniq -c | sort -rn | head -25; } || true
+          fi
+
+  # The two-compiler C++ lanes of `check cpp`, split out of `check-test-unit`
+  # so neither job carries both halves inside one 30-minute ceiling: the merge
+  # queue ejected a batch whose test-unit job reached 30:35 (an 831 s container
+  # pull on top of a CLI cache miss). The two jobs run side by side, so a batch
+  # waits for the longer of them, not their sum. Same events, same routing,
+  # same container as `check-test-unit`. It provisions only what the three
+  # recipes reach: the CLI (`nros_locate_artifact` runs `nros locate artifact`)
+  # and the compile-tier sources (the nros-c / nros-cpp cargo build). No
+  # Corrosion, clang-format, launch-resolve or pin baseline: no step here
+  # reads them.
+  check-cpp-lanes:
+    name: check / cpp lanes, gcc + clang (merge group + nightly/manual)
+    needs: changes
+    if: >-
+      ${{ !cancelled() && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name)
+          && needs.changes.outputs.code != 'false' }}
+    # Routed like `check-test-unit` (see `check-workspace-all`).
+    runs-on: ${{ vars.NROS_GATE_SELF_HOSTED == 'true' && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name) && fromJSON('["self-hosted","linux","nros-sdk-zephyr","nros-big"]') || 'ubuntu-22.04' }}
+    # Budget, from the same five merge groups (the six steps measured 437-614 s
+    # together inside test-unit): container start 2 min, CLI 8, compile-tier
+    # sources 1, cpp lanes 11 -- 22 min, so 30 leaves 8 for a slow pull.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ !(vars.NROS_GATE_SELF_HOSTED == 'true' && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name)) && 'ghcr.io/newslabntu/nano-ros-ci:humble' || '' }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # #5203 -- see `check-test-unit`'s copy of this step.
+      - name: The job workspace is empty (#5203)
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          shopt -s nullglob dotglob
+          ws=("$GITHUB_WORKSPACE"/*)
+          up=("$(dirname "$GITHUB_WORKSPACE")"/*)
+          if [ "${NROS_RUNNER_FRESH_WORK:-}" != 1 ]; then
+            echo "::notice::NOT VERIFIED: this runner predates #5203 (NROS_RUNNER_FRESH_WORK unset), so its _work may hold an earlier job's files"
+          elif [ "${#ws[@]}" -ne 0 ] || [ "${#up[@]}" -ne 1 ] || [ "${up[0]}" != "$GITHUB_WORKSPACE" ]; then
+            echo "::error::the job workspace is not empty at job start (#5203): ${ws[*]} ${up[*]}"
+            exit 1
+          fi
+      - name: Checkout nano-ros
+        uses: actions/checkout@v4
+
+      - name: Start from a clean tree (self-hosted only)
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: scripts/ci/self-hosted-clean-tree.sh
+
+      - name: Cache sccache directory (compiling events)
+        if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) && runner.environment == 'github-hosted' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/sccache
+          key: sccache-${{ runner.os }}-check-${{ github.sha }}
+          restore-keys: |
+            sccache-${{ runner.os }}-check-
+
+      - name: Report runner hardware
+        run: scripts/ci/report-runner-hardware.sh
+
+      - name: Configure sccache (compiling events)
+        if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
+        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 2G --log /tmp/sccache-server.log --skip-self-hosted --what 'the compile tier'
+
+      - name: Build the in-tree nros CLI (every event)
+        uses: ./.github/actions/setup-nros-cli
+        with:
+          launch-resolve: 'false'
+
+      - name: Provision compile-tier sources
+        if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
+        run: |
+          source ./activate.sh
+          nros setup \
+            --source px4-rs --source zenoh-pico --source mbedtls --source micro-cdr \
+            --source micro-xrce-dds-client --source cyclonedds-src
+
       # Issue 3016 -- the C++ runtime, scoped and header lanes of `check cpp`,
       # under BOTH compilers, once per merge-queue batch. Until this step they
       # ran only inside `check build` (schedule / dispatch), so no merge-gating
@@ -3381,6 +3479,7 @@ jobs:
       - check-feature-sets
       - check-workspace-all
       - check-test-unit
+      - check-cpp-lanes
       - check-template-copy-out
       - check-lane-contracts
       - warm-cache
@@ -3468,6 +3567,7 @@ jobs:
           sibling check-feature-sets   "${{ needs.check-feature-sets.result }}"   "pull_request merge_group workflow_dispatch"
           sibling check-workspace-all  "${{ needs.check-workspace-all.result }}"  "pull_request merge_group workflow_dispatch"
           sibling check-test-unit      "${{ needs.check-test-unit.result }}"      "merge_group workflow_dispatch"
+          sibling check-cpp-lanes      "${{ needs.check-cpp-lanes.result }}"      "merge_group workflow_dispatch"
           sibling check-template-copy-out "${{ needs.check-template-copy-out.result }}" "merge_group workflow_dispatch"
           sibling check-lane-contracts "${{ needs.check-lane-contracts.result }}" "pull_request merge_group workflow_dispatch"
           sibling warm-cache           "${{ needs.warm-cache.result }}"           "push workflow_dispatch"
