@@ -766,6 +766,7 @@ mod tests {
 
     fn record(callback: &str, exec_us: Option<u64>) -> CallbackRecord {
         CallbackRecord {
+            exec_refused: None,
             suspension: None,
             callback: callback.to_string(),
             node: "/n".to_string(),

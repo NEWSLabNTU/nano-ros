@@ -6,6 +6,7 @@ use crate::{
 
 fn record(callback: &str, release: ReleaseKind, period_us: u64) -> CallbackRecord {
     CallbackRecord {
+        exec_refused: None,
         suspension: None,
         callback: callback.into(),
         node: "/n".into(),

@@ -596,6 +596,7 @@ mod tests {
             CallbackKind, CallbackRecord, ReleaseKind, ReleaseSource, Rule,
         };
         let served = CallbackRecord {
+            exec_refused: None,
             suspension: None,
             callback: "/s/in".into(),
             node: "/s".into(),
@@ -669,6 +670,7 @@ mod tests {
             rta::{CallbackClass, Holder, HolderUse, LockProtocol, RmwLockFact},
         };
         let tick = CallbackRecord {
+            exec_refused: None,
             suspension: None,
             callback: "/p/tick".into(),
             node: "/p".into(),

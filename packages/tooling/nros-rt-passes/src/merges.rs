@@ -1178,6 +1178,7 @@ mod tests {
         };
         let timer = release == ReleaseKind::Periodic;
         CallbackRecord {
+            exec_refused: None,
             suspension: None,
             callback: format!("/src/{name}"),
             node: "/src".into(),

@@ -1111,6 +1111,7 @@ mod tests {
 
     fn timer(node: &str, c: Option<u64>, t: u64) -> CallbackRecord {
         CallbackRecord {
+            exec_refused: None,
             suspension: None,
             callback: format!("{node}/tick"),
             node: node.to_string(),

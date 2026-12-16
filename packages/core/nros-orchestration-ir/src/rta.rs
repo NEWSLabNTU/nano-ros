@@ -960,22 +960,38 @@ impl Load {
 
 /// Why one callback's own verdict is refused before its response is
 /// analysed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskRefusal {
     /// A service client's response whose issuers are bounded: its arrivals
     /// are their releases after the request, the server's response and the
     /// reply, which nothing derives yet.
     ClientResponseNotDerived,
+    /// A cost boundary that names both the callback and a path of its node,
+    /// so the cost it states belongs to neither: the construct it names.
+    AmbiguousCostBoundary(String),
 }
 
 impl TaskRefusal {
-    fn refusal(self, name: &str) -> Refusal {
+    /// The rule of the verdict it refuses.
+    fn verdict_rule(&self) -> &'static str {
+        match self {
+            TaskRefusal::ClientResponseNotDerived => "S1.R7",
+            TaskRefusal::AmbiguousCostBoundary(_) => "S1",
+        }
+    }
+
+    fn refusal(&self, name: &str) -> Refusal {
         match self {
             // GitHub #6813, #6814.
             TaskRefusal::ClientResponseNotDerived => Refusal {
                 construct: format!("the response arrivals of the service client `{name}`"),
                 rule: CLIENT_RESPONSE_RULE,
+            },
+            // GitHub #6788.
+            TaskRefusal::AmbiguousCostBoundary(construct) => Refusal {
+                construct: construct.clone(),
+                rule: "a cost boundary names one callback or one path",
             },
         }
     }
@@ -1204,12 +1220,20 @@ pub(crate) fn core_from_levels(
                     miss: r.miss,
                     service,
                     unbounded,
-                    // GitHub #6813 -- an unanalysable client response whose
-                    // issuers are bounded (S1.R7) is refused: no fact the
-                    // user states bounds it until its arrivals are derived.
-                    refused: (r.release == ReleaseKind::Unanalysable
-                        && r.source == crate::callback_record::ReleaseSource::Request)
-                        .then_some(TaskRefusal::ClientResponseNotDerived),
+                    // GitHub #6788 -- an ambiguous cost boundary is a
+                    // contradiction, not a missing fact: refused. GitHub #6813
+                    // -- an unanalysable client response whose issuers are
+                    // bounded (S1.R7) is refused: no fact the user states
+                    // bounds it until its arrivals are derived.
+                    refused: r
+                        .exec_refused
+                        .clone()
+                        .map(TaskRefusal::AmbiguousCostBoundary)
+                        .or_else(|| {
+                            (r.release == ReleaseKind::Unanalysable
+                                && r.source == crate::callback_record::ReleaseSource::Request)
+                                .then_some(TaskRefusal::ClientResponseNotDerived)
+                        }),
                     np_with: Vec::new(),
                     extra_pass: slot_rmw == Some(true),
                     // A timer path is released by the kernel's timer.
@@ -1940,8 +1964,8 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             gaps,
         )
     };
-    if let Some(why) = me.refused {
-        return refused(why.refusal(&me.name), "S1.R7", gaps);
+    if let Some(why) = &me.refused {
+        return refused(why.refusal(&me.name), why.verdict_rule(), gaps);
     }
     if order == LevelOrder::Edf {
         let r = Refusal {
@@ -4116,6 +4140,7 @@ mod tests {
 
         fn record(callback: &str, node: &str, release: ReleaseKind) -> CallbackRecord {
             CallbackRecord {
+                exec_refused: None,
                 suspension: None,
                 callback: callback.into(),
                 node: node.into(),
@@ -4233,6 +4258,29 @@ mod tests {
             m[0].source = ReleaseSource::None;
             let c = core_from_levels(&plan(), &m, &|_| false, None, Overheads::default());
             assert_eq!(task(&c, &me).refused, None);
+        }
+
+        /// A callback whose cost boundary is ambiguous is refused, naming
+        /// both things the boundary names; no further fact resolves it.
+        #[test]
+        fn an_ambiguous_cost_boundary_refuses_its_callback_naming_both() {
+            let mut m = m1();
+            let why = "the cost boundary `/a/tick` names both the callback `/a/tick` and a \
+                       path `/a/tick` of its node";
+            m[0].exec_us = None;
+            m[0].exec_refused = Some(why.into());
+            let c = core_from_levels(&plan(), &m, &|_| false, None, Overheads::default());
+            assert_eq!(
+                task(&c, "/a/tick").refused,
+                Some(TaskRefusal::AmbiguousCostBoundary(why.into()))
+            );
+            let v = analyse(&c);
+            let v = v.iter().find(|v| v.callback == "/a/tick").unwrap();
+            assert!(
+                matches!(&v.outcome, Outcome::Refused { construct, .. } if construct == why),
+                "{:?}",
+                v.outcome
+            );
         }
 
         #[test]

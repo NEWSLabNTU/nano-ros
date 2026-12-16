@@ -13,6 +13,7 @@ const D: Evidence = Evidence::Measured;
 /// A timer callback `<node>/tick`, which is its own path.
 fn timer_rec(node: &str, t: u64, j: u64, c: u64, d: u64) -> CallbackRecord {
     CallbackRecord {
+        exec_refused: None,
         suspension: None,
         callback: format!("{node}/tick"),
         node: node.into(),
