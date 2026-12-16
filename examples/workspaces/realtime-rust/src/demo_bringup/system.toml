@@ -237,6 +237,18 @@ locator = "tcp/10.0.2.2:7491"
 [image.zephyr_a53.knobs.zenoh]
 socket_timeout_ms = 5
 
+# GitHub #6785 -- the same 64-bit board built from the native_sim image's
+# configuration (connection manager, net shell, CONFIG_DEBUG): three Zephyr
+# stacks sized for 32-bit overflowed there, behind a shell that hid the fault.
+[image.zephyr_a53_debug]
+board = "qemu-cortex-a53"
+os_config = ["prj-zenoh-native-sim.conf"]
+locator = "tcp/10.0.2.2:7491"
+
+[image.zephyr_a53_debug.knobs.zenoh]
+socket_timeout_ms = 5
+connect_timeout_ms = 10000
+
 # GitHub #6753 -- and on a 32-bit one (mps2/an385, Cortex-M3, QEMU), where the
 # same level overflowed the 16 KiB C pool slot it used to get.
 [image.zephyr_mps2]

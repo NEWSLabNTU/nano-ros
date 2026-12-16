@@ -6673,6 +6673,18 @@ pub fn build_zephyr_workspace_rust_realtime_entry_a53() -> TestResult<PathBuf> {
     )
 }
 
+/// GitHub #6785 -- `realtime-rust`'s `[image.zephyr_a53_debug]`: the a53 image
+/// built from the native_sim image's configuration (connection manager, net
+/// shell, CONFIG_DEBUG). Consumed by `tests/realtime_sched_tasks_e2e.rs`.
+pub fn build_zephyr_workspace_rust_realtime_entry_a53_debug() -> TestResult<PathBuf> {
+    let binary_path =
+        zephyr_build_root().join("build-ws-rs-realtime-entry-a53-debug/zephyr/zephyr.elf");
+    require_prebuilt_binary_fresh_zephyr(
+        &binary_path,
+        ZephyrLeafSource::zenoh("examples/workspaces/realtime-rust", "rust"),
+    )
+}
+
 /// GitHub #6753 -- `realtime-rust`'s `[image.zephyr_mps2]`: the same image on
 /// `mps2/an385`, the 32-bit sibling. Consumed by
 /// `tests/realtime_sched_tasks_e2e.rs`.

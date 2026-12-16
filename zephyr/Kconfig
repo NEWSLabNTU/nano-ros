@@ -4005,7 +4005,17 @@ configdefault MAIN_STACK_SIZE
     # `nros-stack-floor.py --board-floor <board>`, which
     # check-zephyr-rust-main-stack holds this line to).
     default 33368 if NROS_RUST_API && !ARCH_POSIX && BOARD_NUCLEO_F767ZI
+    # GitHub #6785 -- a 64-bit Rust image's main, measured (see the
+    # 64-bit block after the XRCE block for the method): 30,964 B at -Os,
+    # 37,540 B at -Og (CONFIG_DEBUG) and 39,576 B at -O0, against 32,768.
+    # Peak + 10 %.
+    default 43536 if NROS_RUST_API && !ARCH_POSIX && 64BIT && (DEBUG_OPTIMIZATIONS || NO_OPTIMIZATIONS)
+    default 34064 if NROS_RUST_API && !ARCH_POSIX && 64BIT
     default 32768 if NROS_RUST_API && !ARCH_POSIX
+    # GitHub #6785 -- a C/C++ image on a 64-bit target keeps the 32 KiB the
+    # qemu-cortex-a53 board used to state for every image (it took
+    # instruction aborts through a smashed return address at 16 KiB).
+    default 32768 if !ARCH_POSIX && 64BIT
     default 16384
 
 configdefault SYSTEM_WORKQUEUE_STACK_SIZE
@@ -4052,10 +4062,71 @@ configdefault MAIN_STACK_SIZE
     # `nros-stack-floor.py --board-floor <board>`, which
     # check-zephyr-rust-main-stack holds this line to).
     default 33368 if NROS_RUST_API && !ARCH_POSIX && BOARD_NUCLEO_F767ZI
+    # GitHub #6785 -- a 64-bit Rust image's main, measured (see the
+    # 64-bit block after the XRCE block for the method): 30,964 B at -Os,
+    # 37,540 B at -Og (CONFIG_DEBUG) and 39,576 B at -O0, against 32,768.
+    # Peak + 10 %.
+    default 43536 if NROS_RUST_API && !ARCH_POSIX && 64BIT && (DEBUG_OPTIMIZATIONS || NO_OPTIMIZATIONS)
+    default 34064 if NROS_RUST_API && !ARCH_POSIX && 64BIT
     default 32768 if NROS_RUST_API && !ARCH_POSIX
+    # GitHub #6785 -- a C/C++ image on a 64-bit target keeps the 32 KiB the
+    # qemu-cortex-a53 board used to state for every image (it took
+    # instruction aborts through a smashed return address at 16 KiB).
+    default 32768 if !ARCH_POSIX && 64BIT
     default 16384
 
 endif # NROS_RMW_XRCE
+
+# GitHub #6785 -- Zephyr's own thread stacks on a 64-bit target.
+#
+# Zephyr sizes these for a 32-bit target, and on a 64-bit one (wider frames,
+# wider saved registers) they overflow in a nano-ros network image, and
+# silently: the shell owns the UART and enables its log backend only once its
+# thread runs, so a fault before that prints nothing at all. Measured on
+# qemu_cortex_a53/smp, Zephyr 3.7.2, examples/workspaces/realtime-rust with
+# the native_sim prj-zenoh.conf (connection manager and net shell on), each
+# stack raised to 16 KiB, CONFIG_INIT_STACKS and the thread analyzer every
+# 5 s for 60 s (12 passes, both levels publishing), the highest of the passes
+# at -Os / -Og (CONFIG_DEBUG) / -O0, 2026-12-16:
+#
+#   conn_mgr_monitor    676 /   868 / 1,460 B   Zephyr default   512
+#   net_mgmt            868 /   932 / 2,296 B   Zephyr default   768
+#   ISR0 (init + IRQ) 4,068 / 4,116 / 5,028 B   Zephyr default 4,096
+#   rx_q[0]           1,748 / 1,956 / 5,800 B   Zephyr default 4,096
+#
+# Each default is the highest peak + 10 %, rounded up to 16 (the arm64 stack
+# alignment). rx_q overflows only at -O0, so only -O0 raises it. A 64-bit
+# target not measured here gets the same numbers: they only ever add RAM.
+# Every other thread kept at least 30 % headroom at every level.
+configdefault NET_CONNECTION_MANAGER_MONITOR_STACK_SIZE
+    default 1616 if 64BIT
+
+configdefault NET_MGMT_EVENT_STACK_SIZE
+    default 2528 if 64BIT
+
+configdefault ISR_STACK_SIZE
+    default 5536 if 64BIT
+
+# rx_q: 4096 on any 64-bit target is #6578's value (1,760 B peak on the
+# realtime-c SMP image, where 1500 overflowed on every run), moved here from
+# the qemu-cortex-a53 board conf, where it would have beaten the -O0 line.
+configdefault NET_RX_STACK_SIZE
+    default 6384 if 64BIT && NO_OPTIMIZATIONS
+    default 4096 if 64BIT
+
+# GitHub #6785 -- a fault must reach the console even when the shell owns the
+# UART. The shell's log backend is enabled by the shell THREAD, so anything
+# that dies before that thread runs (each overflow above did, within 0.2 s)
+# is logged to no backend and the image shows nothing, not even the boot
+# banner. On a hardware-shaped target the UART backend, which starts at boot,
+# takes the logs instead; the shell still owns its prompt and its commands.
+# native_sim (ARCH_POSIX) keeps the shell backend: its logs reach stdout
+# through the native backend either way.
+configdefault SHELL_LOG_BACKEND
+    default n if !ARCH_POSIX && SHELL_BACKEND_SERIAL
+
+configdefault LOG_BACKEND_UART
+    default y if !ARCH_POSIX
 
 config NROS_MEMORY_HEAP_REST_OF_RAM
     bool
