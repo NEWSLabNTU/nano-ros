@@ -1284,6 +1284,13 @@ fn an_action_server_and_client_are_armed_over_every_endpoint(zenohd_unique: Zeno
     ) -> CancelResponse {
         CancelResponse::Accept
     }
+    // No `get_result` is sent here, so the unknown-goal reply is never asked for.
+    unsafe fn default_response(
+        _: *mut core::ffi::c_void,
+        _: &mut [u8],
+    ) -> Result<usize, nros_node::NodeError> {
+        Ok(0)
+    }
     require_zenohd();
     let locator = zenohd_unique.locator();
     let domain = u32::from(nros_tests::unique_ros_domain_id());
@@ -1305,6 +1312,7 @@ fn an_action_server_and_client_are_armed_over_every_endpoint(zenohd_unique: Zeno
         goal_callback: accept,
         cancel_callback: cancel,
         accepted_callback: None,
+        default_response,
         context: core::ptr::null_mut(),
     })
     .expect("action server");
