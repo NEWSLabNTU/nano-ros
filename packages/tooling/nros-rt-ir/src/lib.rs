@@ -482,6 +482,12 @@ pub struct Rir {
     /// The RMW backend's own tasks and their work, as it states them; `None`
     /// when nobody states them (a gap).
     pub rmw_tasks: Option<Vec<nros_orchestration_ir::rta::BackendTaskFact>>,
+    // GitHub #6852.
+    /// Who reads the image's RMW sessions; `None` when nobody states it,
+    /// which the analysis takes as the executor's boot worker (the sound
+    /// direction).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_drive: Option<nros_orchestration_ir::rta::SessionDrive>,
     // GitHub #6713.
     /// What each node's code set on the executor that runs it, by node FQN;
     /// `None` when nobody states it (a gap on every level).
@@ -522,6 +528,7 @@ impl Rir {
             arrival_waits_a_pass: None,
             rmw_locks: None,
             rmw_tasks: None,
+            session_drive: None,
             executors: None,
             overheads: Overheads::default(),
             clock_offsets: Vec::new(),
@@ -560,6 +567,16 @@ impl Rir {
         rmw_tasks: Option<Vec<nros_orchestration_ir::rta::BackendTaskFact>>,
     ) -> Self {
         self.rmw_tasks = rmw_tasks;
+        self
+    }
+
+    /// The same level, with who reads the image's RMW sessions.
+    #[must_use]
+    pub fn with_session_drive(
+        mut self,
+        session_drive: Option<nros_orchestration_ir::rta::SessionDrive>,
+    ) -> Self {
+        self.session_drive = session_drive;
         self
     }
 

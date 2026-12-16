@@ -1458,6 +1458,103 @@ pub fn check_response(
     analyse(&core).into_iter().find(|v| v.callback == name)
 }
 
+// GitHub #6852 (RFC-0150 S7.R1, "Session drain").
+/// Who reads the image's RMW sessions, as the backend's descriptor states it
+/// for the image's build (its `[[rmw.realtime.rx]]` server row).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SessionDrive {
+    /// A task of the backend's own reads the sessions and hands each arrival
+    /// to the level that takes it: no drain on any executor level.
+    Task,
+    /// The executor's boot worker reads them, in a drain at the front of its
+    /// pass (zenoh in caller mode, XRCE): an arrival for another level waits
+    /// for that drain.
+    Caller {
+        /// One drain's cost: the drive cost of every session the executor
+        /// drives, summed. `None` when the board does not state it.
+        c_us: Option<u64>,
+        /// The board fact that states the cost (`zenoh.drive_io_cost`).
+        fact: String,
+    },
+}
+
+// GitHub #6852.
+/// The response time of one session drain on `plan`'s boot level, as one
+/// more job of that level analysed with its task set ([`analyse`]), the way
+/// [`check_response`] analyses the monitor check.
+///
+/// The boot worker is the least urgent level's: every board boots its least
+/// urgent sched task (`nros_platform::boot_sched_task_index`, and
+/// `sched_tasks[0]` on ThreadX and Zephyr, whose order makes it the least
+/// urgent). The drain runs first in its pass, so it takes the level's most
+/// urgent rank and waits only for a callback of its level already running,
+/// which the level's own blocking charges. It is released by an arrival, at
+/// most once every `period_us`, and must be done before the next. Its cost is
+/// `c_us`; unstated, the verdict is unbounded and names `fact`, the board
+/// fact that would state it. `None` when the plan has no level.
+#[allow(clippy::too_many_arguments)]
+pub fn drain_response(
+    plan: &crate::levels::LevelPlan,
+    records: &[crate::callback_record::CallbackRecord],
+    kernel_budget: bool,
+    arrival_waits_a_pass: Option<bool>,
+    overheads: &Overheads,
+    n_cores: u16,
+    rmw: RmwFacts<'_>,
+    executors: Option<&ExecutorFacts>,
+    c_us: Option<u64>,
+    fact: &str,
+    period_us: u64,
+) -> Option<Verdict> {
+    let boot = plan.levels.iter().map(|l| l.index).max()?;
+    let mut core = core_from_levels(
+        plan,
+        records,
+        &|_| kernel_budget,
+        arrival_waits_a_pass,
+        overheads.clone(),
+    );
+    core.spans_cores = n_cores > 1;
+    rmw.apply(&mut core, records);
+    apply_executor_facts(&mut core, records, executors);
+    let name = DRAIN.to_string();
+    core.tasks.push(Task {
+        refused: None,
+        name: name.clone(),
+        level: boot,
+        rank: 0,
+        c_us,
+        // Whether a session read waits is the board's fact, not stated yet.
+        suspension: None,
+        queue: Queue::NotAQueue,
+        evidence: Evidence::Declared,
+        arrival: Some(Arrival {
+            period_us: period_us.max(1),
+            jitter_us: 0,
+        }),
+        d_us: Some(period_us.max(1)),
+        miss: None,
+        service: Service::Direct,
+        unbounded: c_us.is_none().then(|| {
+            gap(
+                "session-drain",
+                &format!(
+                    "the boot level drives the RMW sessions, and the board states no \
+                     `{fact}`, the cost of one drain"
+                ),
+            )
+        }),
+        np_with: Vec::new(),
+        extra_pass: false,
+        tick_released: false,
+    });
+    analyse(&core).into_iter().find(|v| v.callback == name)
+}
+
+/// The name [`drain_response`] gives the drain's verdict.
+pub const DRAIN: &str = "session drain";
+
 pub fn analyse(core: &Core) -> Vec<Verdict> {
     let core = &with_tick_jitter(core);
     core.tasks
@@ -1506,7 +1603,7 @@ fn tick_charged(jitter_us: u64, overheads: &Overheads) -> u64 {
 /// jitter is 0, as it has none.
 // GitHub #6786: the one reader of a record's jitter; every other site goes
 // through it (gate `record-jitter-through-helper`).
-pub(crate) fn stated_jitter_us(r: &crate::callback_record::CallbackRecord) -> Option<u64> {
+pub fn stated_jitter_us(r: &crate::callback_record::CallbackRecord) -> Option<u64> {
     if r.tick_released() {
         r.jitter_us
     } else {

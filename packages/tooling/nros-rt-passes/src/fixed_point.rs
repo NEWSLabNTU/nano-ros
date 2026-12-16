@@ -16,6 +16,11 @@
 //!    which only widens the jitter);
 //! 4. repeat until nothing changes.
 //!
+//! When the executor's boot worker reads the RMW sessions, a callback of
+//! another level released by a session's message is also released behind the
+//! boot level's drain: its jitter grows by the drain's response time, which
+//! depends on the jitters it grows, so the drain joins the same iteration.
+//!
 //! Every step is monotone non-decreasing in the jitters, and a release that
 //! has no bound is the top of the order, so the iteration settles. A response
 //! time that grows without bound ends as an unbounded verdict, which makes
@@ -35,10 +40,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nros_orchestration_ir::{
-    callback_record::{CallbackRecord, ReleaseKind},
+    callback_record::{CallbackKind, CallbackRecord, ReleaseKind},
     evidence::Evidence,
     guard_hops::SettledRelease,
-    rta::{self, CoreVerdicts, Outcome, Overheads, Verdict},
+    rta::{self, CoreVerdicts, Outcome, Overheads, SessionDrive, Verdict},
 };
 use nros_rt_ir::{
     Ir,
@@ -975,14 +980,213 @@ pub fn settled_release(ir: &Ir, fp: Option<&FixedPoint>, callback: &str) -> Sett
     }
 }
 
+// GitHub #6852 (RFC-0150 S7.R1, "Session drain").
+/// Each level plan's session drain this round, by the plan's index in the
+/// dispatch level: its response time, or why it has none. A plan whose drain
+/// feeds no callback has no entry.
+type Drains = BTreeMap<usize, Result<Premised, String>>;
+
+// GitHub #6852.
+/// Whether a callback of `kind` is released by a message that reaches the
+/// image through an RMW session.
+fn released_by_a_session(kind: CallbackKind) -> bool {
+    matches!(
+        kind,
+        CallbackKind::Subscription
+            | CallbackKind::ServiceServer
+            | CallbackKind::ServiceClient
+            | CallbackKind::ActionServer
+            | CallbackKind::ActionClient
+    )
+}
+
+// GitHub #6852.
+/// The callbacks each plan's session drain feeds, by plan index; empty when a
+/// task of the backend's own reads the sessions.
+///
+/// When the executor's boot worker reads them (or nobody states who does,
+/// read so), a message for a callback of another level is taken off the
+/// session by the drain at the front of the boot level's pass, and only then
+/// can that level dispatch it. So the drain feeds every callback released by
+/// a session's message (a sample, a request, a response, an action's) whose
+/// node runs on a level other than the boot level, the least urgent
+/// ([`rta::drain_response`]), except:
+///
+/// - a callback on the boot level itself: its message is in the session until
+///   its own level's pass drains it, which is the pass it is dispatched in;
+/// - a subscription whose every input is published inside the image: the
+///   backend delivers a local sample inside the publish call, never through
+///   the session (zenoh's `[[rmw.realtime.local]]`), and its release jitter
+///   is already its publishers' `J + R`;
+/// - a served callback, whose release is its server's budget, not its
+///   message's arrival.
+fn drain_fed(ir: &Ir, dir: &nros_rt_ir::Dir) -> BTreeMap<usize, BTreeSet<String>> {
+    let Some(rir) = ir.rir.as_ref() else {
+        return BTreeMap::new();
+    };
+    if rir.session_drive == Some(SessionDrive::Task) {
+        return BTreeMap::new();
+    }
+    let mut via_session: BTreeSet<&str> = BTreeSet::new();
+    let mut local: BTreeSet<&str> = BTreeSet::new();
+    for i in ir.tir.merges.iter().flat_map(|m| &m.inputs) {
+        if i.publishers.is_empty() {
+            via_session.insert(i.callback.as_str());
+        } else {
+            local.insert(i.callback.as_str());
+        }
+    }
+    let mut out: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    for (pi, plan) in dir.levels.iter().enumerate() {
+        let Some(boot) = plan.levels.iter().map(|l| l.index).max() else {
+            continue;
+        };
+        for r in &ir.tir.callback_records {
+            let off_boot = plan
+                .levels
+                .iter()
+                .any(|l| l.index != boot && l.members.iter().any(|m| m.node == r.node));
+            let only_local =
+                local.contains(r.callback.as_str()) && !via_session.contains(r.callback.as_str());
+            if off_boot
+                && released_by_a_session(r.kind)
+                && r.release != ReleaseKind::Served
+                && !only_local
+            {
+                out.entry(pi).or_default().insert(r.callback.clone());
+            }
+        }
+    }
+    out
+}
+
+/// The callback a record of [`records_for`] stands for: its id without the
+/// stream suffix.
+fn base_id(callback: &str) -> &str {
+    callback.find(STREAM).map_or(callback, |at| &callback[..at])
+}
+
+// GitHub #6852.
+/// `records` with each fed callback released behind its plan's drain: its
+/// release jitter grows by the drain's response time (`R⁻` is 0), like a
+/// publisher's `J + R`; a drain with no bound leaves it unanalysable, naming
+/// why.
+fn behind_drains(
+    mut records: Vec<CallbackRecord>,
+    drains: &Drains,
+    fed: &BTreeMap<usize, BTreeSet<String>>,
+) -> Vec<CallbackRecord> {
+    for r in &mut records {
+        let Some(drain) = fed
+            .iter()
+            .find(|(_, f)| f.contains(base_id(&r.callback)))
+            .and_then(|(pi, _)| drains.get(pi))
+        else {
+            continue;
+        };
+        if !matches!(r.release, ReleaseKind::Periodic | ReleaseKind::Sporadic) {
+            continue;
+        }
+        // GitHub #6786: a record's own jitter is read through the one helper,
+        // so an unstated tick-released jitter stays unknown, never 0.
+        match (drain, rta::stated_jitter_us(r)) {
+            (Ok(d), Some(j)) => r.jitter_us = Some(j.saturating_add(d.us)),
+            (Ok(_), None) => {}
+            (Err(why), _) => {
+                r.release = ReleaseKind::Unanalysable;
+                r.reason = Some(format!(
+                    "its arrivals have no bound: its message waits for the boot level's session \
+                     drain, which has no bound: {why}"
+                ));
+                r.period_us = None;
+                r.jitter_us = None;
+            }
+        }
+    }
+    records
+}
+
+// GitHub #6852.
+/// Each plan's drain response over `records` (already behind the previous
+/// round's drains, so a fed callback's grown jitter loads the boot level as
+/// it should). The drain is released at most once per arrival of a fed
+/// callback, so its least distance is the one their summed rates give. A
+/// drain that had no bound keeps none: the iteration only climbs.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
+fn drains_of(
+    dir: &nros_rt_ir::Dir,
+    rir: &nros_rt_ir::Rir,
+    records: &[CallbackRecord],
+    fed: &BTreeMap<usize, BTreeSet<String>>,
+    prev: &Drains,
+) -> Drains {
+    let (c_us, fact) = match &rir.session_drive {
+        Some(SessionDrive::Caller { c_us, fact }) => (*c_us, fact.as_str()),
+        Some(SessionDrive::Task) => return Drains::new(),
+        None => (
+            None,
+            "the session drive cost the RMW's `[[rmw.realtime.rx]]` server names",
+        ),
+    };
+    let mut out = Drains::new();
+    for (pi, callbacks) in fed {
+        if let Some(Err(why)) = prev.get(pi) {
+            out.insert(*pi, Err(why.clone()));
+            continue;
+        }
+        let rate: f64 = records
+            .iter()
+            .filter(|r| callbacks.contains(base_id(&r.callback)))
+            .filter_map(|r| r.period_us.filter(|t| *t > 0))
+            .map(|t| 1.0 / t as f64)
+            .sum();
+        if rate <= 0.0 {
+            continue;
+        }
+        let period_us = ((1.0 / rate).floor() as u64).max(1);
+        let Some(v) = rta::drain_response(
+            &dir.levels[*pi],
+            records,
+            rir.kernel_budget,
+            rir.arrival_waits_a_pass,
+            &rir.overheads,
+            rir.cores.n_cores.unwrap_or(1),
+            rir.rmw(),
+            rir.executors.as_ref(),
+            c_us,
+            fact,
+            period_us,
+        ) else {
+            continue;
+        };
+        let drain = bounded_response(&v)
+            .ok_or_else(|| cause_of_verdict(&v).map(|c| c.reason).unwrap_or_default());
+        out.insert(*pi, drain);
+    }
+    out
+}
+
 /// Iterate the arrivals and the response times of `ir` to their fixed point.
 /// `None` when the dispatch or realized level was not built.
 #[must_use]
 pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
     let (dir, rir) = (ir.dir.as_ref()?, ir.rir.as_ref()?);
     let f = Facts::new(ir);
-    let analyse = |arrivals: &Arrivals| {
-        let records = records_for(&ir.tir.callback_records, arrivals);
+    // GitHub #6852: the callbacks a session drain on the boot level feeds.
+    let fed = drain_fed(ir, dir);
+    let records_of = |arrivals: &Arrivals, drains: &Drains| {
+        behind_drains(
+            records_for(&ir.tir.callback_records, arrivals),
+            drains,
+            &fed,
+        )
+    };
+    let analyse = |arrivals: &Arrivals, drains: &Drains| {
+        let records = records_of(arrivals, drains);
         let mut cores = one_per_callback(rta::analyse_levels(
             &dir.levels,
             &records,
@@ -996,22 +1200,29 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
         inherit_refusals(&f, arrivals, &mut cores);
         cores
     };
+    let next_drains = |arrivals: &Arrivals, drains: &Drains| {
+        drains_of(dir, rir, &records_of(arrivals, drains), &fed, drains)
+    };
     let as_map = |r: &[(CallbackRef, Released)]| -> BTreeMap<String, Released> {
         r.iter().map(|(c, rel)| (key(c), rel.clone())).collect()
     };
-    // Round 0: every input as the timing level states it.
+    // Round 0: every input as the timing level states it, and each drain
+    // against those inputs.
     let (first, mut arrivals) = round(&f, &BTreeMap::new(), None, &Arrivals::new());
-    let mut verdicts = analyse(&arrivals);
+    let mut drains = next_drains(&arrivals, &Drains::new());
+    let mut verdicts = analyse(&arrivals, &drains);
     let mut rounds = vec![Round { releases: first }];
-    let mut settled = ir.tir.merges.is_empty();
+    let mut settled = ir.tir.merges.is_empty() && fed.is_empty();
     while !settled && rounds.len() < MAX_ROUNDS {
         let prev = &rounds.last().expect("round 0").releases;
         let (next, next_arrivals) = round(&f, &as_map(prev), Some(&verdicts), &arrivals);
-        settled = &next == prev && next_arrivals == arrivals;
+        let moved_drains = next_drains(&next_arrivals, &drains);
+        settled = &next == prev && next_arrivals == arrivals && moved_drains == drains;
         if !settled {
-            verdicts = analyse(&next_arrivals);
+            verdicts = analyse(&next_arrivals, &moved_drains);
         }
         arrivals = next_arrivals;
+        drains = moved_drains;
         rounds.push(Round { releases: next });
     }
     if !settled {
@@ -1043,6 +1254,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             Some(&verdicts),
             &arrivals,
         );
+        let again_drains = next_drains(&arrivals, &drains);
         arrivals = arrivals
             .into_iter()
             .map(|(cb, a)| {
@@ -1050,7 +1262,17 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
                 (cb, if moved { Err(cap()) } else { a })
             })
             .collect();
-        verdicts = analyse(&arrivals);
+        drains = drains
+            .into_iter()
+            .map(|(pi, d)| {
+                let moved = again_drains.get(&pi) != Some(&d);
+                let why = format!(
+                    "its response did not settle within {MAX_ROUNDS} rounds: it kept growing"
+                );
+                (pi, if moved { Err(why) } else { d })
+            })
+            .collect();
+        verdicts = analyse(&arrivals, &drains);
         rounds.push(Round { releases: capped });
     }
     let mut fp = FixedPoint {

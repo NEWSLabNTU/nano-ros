@@ -2262,6 +2262,7 @@ mod tests {
                     startup: Default::default(),
                     rmw_locks: None,
                     rmw_tasks: None,
+                    session_drive: None,
                 },
             )
         };

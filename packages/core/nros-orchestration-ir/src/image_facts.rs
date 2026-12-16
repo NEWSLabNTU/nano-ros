@@ -74,6 +74,14 @@ pub struct ImageFacts {
     /// states them (`[[rmw.facts.tasks]]`); `None` when nobody states them.
     pub rmw_tasks: Option<Vec<crate::rta::BackendTaskFact>>,
 
+    // GitHub #6852.
+    /// Who reads the image's RMW sessions: a task of the backend's own, or
+    /// the executor's boot worker, with the board's cost of one drain. `None`
+    /// when the road cannot resolve it (it needs the image's platform and
+    /// knobs against the backend's `[[rmw.realtime.rx]]` rows), which the
+    /// analysis takes as the boot worker with the cost unstated.
+    pub session_drive: Option<crate::rta::SessionDrive>,
+
     // RFC-0150 §6.3, S8.R5r's L; #6597.
     /// What the image's RMW and links state about a guard topic's hop, as
     /// the road resolves them; `None` when the road states nothing, which
@@ -386,6 +394,8 @@ impl ImageFactsFile {
                 startup,
                 rmw_locks,
                 rmw_tasks,
+                // Not in the file: no road resolves it yet (GitHub #6852).
+                session_drive: None,
                 executors,
             })
         };
@@ -518,6 +528,7 @@ mod tests {
             startup: Default::default(),
             rmw_locks: None,
             rmw_tasks: None,
+            session_drive: None,
         }
     }
 
@@ -557,6 +568,7 @@ mod tests {
             Some("ticked".into()),
             ImageFacts {
                 transport: None,
+                session_drive: None,
                 executors: Some(BTreeMap::from([
                     (
                         "demo/talker".to_string(),
@@ -699,6 +711,7 @@ mod tests {
             None,
             ImageFacts {
                 transport: None,
+                session_drive: None,
                 // Stated for no node, which is not unstated.
                 executors: Some(BTreeMap::new()),
                 arrival_waits_a_pass: Some(true),
