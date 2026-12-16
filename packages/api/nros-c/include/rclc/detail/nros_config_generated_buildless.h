@@ -131,7 +131,7 @@
  * while both gates read the FIRST — a bump that edited one copy would pass them
  * and compile against the other. Both gates now refuse a second definition. */
 #define NROS_CODEGEN_VERSION 22
-#define NROS_CODEGEN_VERSION_MIN 22
+#define NROS_CODEGEN_VERSION_MIN 18
 
 /* This file is a hand-maintained SNAPSHOT, so the pairs below can
  * drift against each other, and one of them did: a fix bumped

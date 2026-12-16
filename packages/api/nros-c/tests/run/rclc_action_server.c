@@ -138,6 +138,29 @@ static const rclc_action_type_t COUNT = {
     .get_result_response_serialize_default = response_serialize_default,
 };
 
+/* A descriptor from codegen 21: everything but the GetResult_Response codec,
+ * which is how an action generated before #6840 reaches this runtime. Its
+ * server is refused at attach, naming `nros sync`. */
+static const rclc_action_type_t COUNT_CODEGEN_21 = {
+    .type_name = "test_msgs::action::dds_::Count_",
+    .type_hash = "RIHS01_0000000000000000000000000000000000000000000000000000000000000000",
+    .goal_serialized_size_max = 64,
+    .result_serialized_size_max = 64,
+    .feedback_serialized_size_max = 64,
+    .goal_serialize = i64_serialize,
+    .goal_deserialize = i64_deserialize,
+    .result_serialize = i64_serialize,
+    .result_deserialize = i64_deserialize,
+    .feedback_serialize = i64_serialize,
+    .feedback_deserialize = i64_deserialize,
+    .send_goal_request_size = sizeof(count_send_goal_request_t),
+    .send_goal_request_goal_offset = offsetof(count_send_goal_request_t, goal),
+    .get_result_response_size = sizeof(count_get_result_response_t),
+    .get_result_response_result_offset = offsetof(count_get_result_response_t, result),
+    .feedback_message_size = sizeof(count_feedback_message_t),
+    .feedback_message_feedback_offset = offsetof(count_feedback_message_t, feedback),
+};
+
 /* A descriptor from an older generator: codecs, no envelope layout. */
 static const rclc_action_type_t COUNT_NO_LAYOUT = {
     .type_name = "test_msgs::action::dds_::Count_",
@@ -246,6 +269,12 @@ int main(void) {
                   RCL_RET_UNSUPPORTED,
               "a descriptor with no envelope layout is UNSUPPORTED");
         CHECK(rclc_action_server_fini(&old, &node) == RCL_RET_OK, "old fini");
+        rclc_action_server_t v21 = rcl_action_get_zero_initialized_server();
+        CHECK(init(&v21, &node, &support, &COUNT_CODEGEN_21, "v21") == RCL_RET_OK, "v21 init");
+        CHECK(add(&executor, &v21, HANDLES, reqs, sizeof reqs[0], on_goal, on_cancel, &app) ==
+                  RCL_RET_INVALID_ARGUMENT,
+              "a codegen-21 descriptor (no GetResult_Response codec) is refused at attach");
+        CHECK(rclc_action_server_fini(&v21, &node) == RCL_RET_OK, "v21 fini");
     }
     rclc_action_server_t server = rcl_action_get_zero_initialized_server();
     CHECK(init(&server, &node, &support, &COUNT, "count") == RCL_RET_OK, "init_default");

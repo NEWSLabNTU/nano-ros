@@ -28,6 +28,7 @@
 #include "rclcpp/node.hpp"
 #include "rclcpp/detail/nros_cpp_config_generated.h"
 #include "rclcpp/result.hpp"
+#include "rclcpp/detail/get_result_response.hpp"
 #include "rclcpp/size_bound.hpp" // rclcpp::rx_buffer_capacity<M> — the receive-buffer size
 
 #include "rclcpp/detail/nros_cpp_ffi.h"
@@ -342,7 +343,8 @@ template <typename A> class PollingActionClient {
         if (rc < 0) return Result(static_cast<nros_cpp_ret_t>(rc));
         if (rc == 0) return Result(ErrorCode::TryAgain);
         int8_t status = 0;
-        if (ResultType::ffi_deserialize_response(buf, static_cast<size_t>(rc), &status, &out) != 0)
+        if (::rclcpp::detail::deserialize_get_result_response(buf, static_cast<size_t>(rc), &status,
+                                                              &out) != 0)
             return Result(ErrorCode::Error);
         return Result::success();
     }

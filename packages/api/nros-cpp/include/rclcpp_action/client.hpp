@@ -19,6 +19,7 @@
 #include "rclcpp/logging.hpp"            // NROS_RCLCPP_REFUSE_* + rclcpp::detail::refuse
 #include "rclcpp/owned.hpp"              // `Client<A>::SharedPtr`
 #include "rclcpp/result.hpp"
+#include "rclcpp/detail/get_result_response.hpp"
 #include "rclcpp/size_bound.hpp" // rclcpp::rx_buffer_capacity<M> — the receive-buffer size
 #include "rclcpp/future.hpp"
 #include "rclcpp/stream.hpp"
@@ -454,7 +455,7 @@ template <typename A> class Client {
         if (ret != 0) return ::rclcpp::Result(ret);
 
         int8_t status = 0;
-        if (ResultType::ffi_deserialize_response(buf, len, &status, &result) != 0) {
+        if (::rclcpp::detail::deserialize_get_result_response(buf, len, &status, &result) != 0) {
             return ::rclcpp::Result(::rclcpp::ErrorCode::Error);
         }
         return ::rclcpp::Result::success();
@@ -1143,7 +1144,8 @@ template <typename A> class Client {
             ResultType result{};
             int8_t reply_status = 0;
             size_t n = 0;
-            if (ResultType::ffi_deserialize_response(data, len, &reply_status, &result) != 0 ||
+            if (::rclcpp::detail::deserialize_get_result_response(data, len, &reply_status,
+                                                                  &result) != 0 ||
                 ResultType::ffi_serialize(&result, owner->buf, owner->cap, &n) != 0) {
                 n = 0;
             }
@@ -1489,8 +1491,8 @@ template <typename A> class Client {
         wrapped.result = ::std::make_shared<ResultType>();
         // `data` is the whole `GetResult_Response`.
         int8_t reply_status = 0;
-        if (ResultType::ffi_deserialize_response(data, len, &reply_status, wrapped.result.get()) !=
-            0) {
+        if (::rclcpp::detail::deserialize_get_result_response(data, len, &reply_status,
+                                                              wrapped.result.get()) != 0) {
             wrapped.result.reset();
         }
 #ifdef NROS_CPP_HAS_STD_PROMISE // hosted-family: action-interop

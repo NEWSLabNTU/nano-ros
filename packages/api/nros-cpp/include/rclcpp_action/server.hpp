@@ -23,6 +23,7 @@
 // The feedback/result TX buffers below size through
 // `detail::buffer_bounds`, so this header needs it directly rather than by
 // luck through a transitive include.
+#include "rclcpp/detail/get_result_response.hpp"
 #include "rclcpp/size_bound.hpp"
 
 // Most action_server FFI symbols come from
@@ -103,7 +104,8 @@ namespace detail {
 template <typename A>
 int32_t default_get_result_response(uint8_t* buf, size_t cap, size_t* out_len) {
     typename A::Result result{};
-    return static_cast<int32_t>(A::Result::ffi_serialize_response(&result, 0, buf, cap, out_len));
+    return static_cast<int32_t>(
+        ::rclcpp::detail::serialize_get_result_response(&result, 0, buf, cap, out_len));
 }
 } // namespace detail
 } // namespace rclcpp_action
@@ -528,7 +530,8 @@ template <typename A> class Server {
         uint8_t buf[::rclcpp::detail::buffer_bounds<ResultType>::tx +
                     ::rclcpp::detail::kGetResultResponseOverhead];
         size_t len = 0;
-        if (ResultType::ffi_serialize_response(&result, 0, buf, sizeof(buf), &len) != 0) {
+        if (::rclcpp::detail::serialize_get_result_response(&result, 0, buf, sizeof(buf), &len) !=
+            0) {
             return ::rclcpp::Result(::rclcpp::ErrorCode::Error);
         }
         return ::rclcpp::Result(nros_cpp_action_server_complete_goal(

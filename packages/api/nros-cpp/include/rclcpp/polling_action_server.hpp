@@ -27,6 +27,7 @@
 #include "rclcpp/node.hpp"
 #include "rclcpp/detail/nros_cpp_config_generated.h"
 #include "rclcpp/result.hpp"
+#include "rclcpp/detail/get_result_response.hpp"
 #include "rclcpp/size_bound.hpp" // rclcpp::rx_buffer_capacity<M> — the receive-buffer size
 
 #include "rclcpp/detail/nros_cpp_ffi.h"
@@ -171,7 +172,8 @@ template <typename A> class PollingActionServer {
         uint8_t buf[::rclcpp::detail::buffer_bounds<ResultType>::tx +
                     ::rclcpp::detail::kGetResultResponseOverhead];
         size_t len = 0;
-        if (ResultType::ffi_serialize_response(&result, 0, buf, sizeof(buf), &len) != 0)
+        if (::rclcpp::detail::serialize_get_result_response(&result, 0, buf, sizeof(buf), &len) !=
+            0)
             return Result(ErrorCode::Error);
         return Result(nros_cpp_action_server_complete_goal_raw(
             storage_, reinterpret_cast<const uint8_t(*)[16]>(goal_id), static_cast<int32_t>(status),
@@ -320,7 +322,8 @@ template <typename A> class PollingActionServer {
         uint8_t buf[::rclcpp::detail::buffer_bounds<ResultType>::tx +
                     ::rclcpp::detail::kGetResultResponseOverhead];
         size_t len = 0;
-        if (ResultType::ffi_serialize_response(&default_result, 0, buf, sizeof(buf), &len) != 0)
+        if (::rclcpp::detail::serialize_get_result_response(&default_result, 0, buf, sizeof(buf),
+                                                            &len) != 0)
             return Result(ErrorCode::Error);
         int32_t rc = nros_cpp_action_server_try_handle_get_result_raw(storage_, buf, len);
         if (rc < 0) return Result(static_cast<nros_cpp_ret_t>(rc));
