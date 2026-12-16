@@ -15,19 +15,22 @@
 # CPU: it spins forever, and nothing queued is ever printed. Measured on
 # qemu_cortex_a53/smp, Zephyr 3.7.2 (gdb backtrace in #6829).
 #
-# Three edits, the same on both lines:
+# First, upstream's fix for the SMP half, backported unchanged: Zephyr
+# 96347c5274 (zephyrproject-rtos/zephyr#123031) lets only the panicking
+# context consume messages during the flush and parks the other CPUs before
+# the halt (`zephyr/patches/zephyr-123031-fatal-dump-alone-<line>.patch`).
+# It runs from the fatal error handler, i.e. after the arch fault dump has
+# been logged, so it never reaches the hang below: that spins first.
+#
+# Then three edits of ours, the same on both lines, written against it:
 #   * subsys/logging/log_core.c: no `k_sem_give(&log_process_thread_sem)` in
 #     panic mode (nothing is left for the thread to do: panic mode processes
 #     each message where it is logged), and `log_panic` enters panic mode
 #     BEFORE its early `z_log_init`, so that init gives no semaphore either;
-#     it also marks the log buffer `MPSC_PBUF_NO_WAKE`, and a message logged
-#     in panic mode drains the queue instead of printing one message; and
-#     the log thread stops consuming once panic mode is set, with the panic
-#     waiting (bounded) for the message it is printing, because on SMP both
-#     CPUs formatted into the backend's one output buffer at once and the
-#     report came out garbled or cut short; `backend_attached` is set before
-#     the first backend wakes the log thread, not after, because a panic that
-#     read it false (while that wake waited on the lock) printed nothing;
+#     it also marks the log buffer `MPSC_PBUF_NO_WAKE`; and `backend_attached`
+#     is set before the first backend wakes the log thread, not after,
+#     because a panic that read it false (while that wake waited on the lock)
+#     printed nothing;
 #   * include/zephyr/sys/mpsc_pbuf.h + lib/os/mpsc_pbuf.c: a buffer marked
 #     `MPSC_PBUF_NO_WAKE` gives no semaphore when an item is freed or
 #     claimed. The flush frees every message it prints, and that give (for
@@ -38,7 +41,7 @@
 #
 # After a sentinel trip logging stays in panic mode, as after any LOG_PANIC.
 #
-# `zephyr/patches.yml` carries the same change for `west patch` (4.4).
+# `zephyr/patches.yml` carries the same two patches for `west patch` (4.4).
 # Idempotent: each edit is skipped once its marker is present.
 
 set -euo pipefail
@@ -79,6 +82,31 @@ applied() { # <file>
     [ "$rc" -eq 0 ]
 }
 
+# Upstream's fix first: Zephyr 96347c5274 (zephyrproject-rtos/zephyr#123031),
+# backported to this line unchanged. It keeps a second consumer from printing
+# during the panic flush and parks the other CPUs before the fatal halt.
+# What it does not reach (the wake under the scheduler lock, the early init,
+# the attach order, the buffer's wake on free, the sentinel's own flush) is
+# the nano-ros part below, which is written against the backported file.
+ZEPHYR_LINE="$(awk '/^VERSION_MAJOR/ {ma = $3} /^VERSION_MINOR/ {mi = $3} END {print ma "." mi}' \
+    "$WORKSPACE/zephyr/VERSION")"
+BACKPORT="$NROS_REPO_DIR/zephyr/patches/zephyr-123031-fatal-dump-alone-$ZEPHYR_LINE.patch"
+if [ ! -f "$BACKPORT" ]; then
+    echo "ERROR: no backport of Zephyr 96347c5274 for Zephyr $ZEPHYR_LINE ($BACKPORT)" >&2
+    exit 1
+fi
+if nros_grep_q -F 'static atomic_ptr_t panic_owner;' "$LOG_CORE"; then
+    echo "sentinel-log-panic-patch: upstream 96347c5274 backport already applied"
+else
+    nros_patch_would_apply sentinel-log-panic-patch "$LOG_CORE: backport upstream 96347c5274"
+    if ! git -C "$WORKSPACE/zephyr" apply --check "$BACKPORT"; then
+        echo "ERROR: the Zephyr 96347c5274 backport does not apply to $WORKSPACE/zephyr" >&2
+        exit 1
+    fi
+    git -C "$WORKSPACE/zephyr" apply "$BACKPORT"
+    echo "  [patched] upstream 96347c5274 backport ($ZEPHYR_LINE)"
+fi
+
 if applied "$LOG_CORE"; then
     echo "sentinel-log-panic-patch: log_core.c already applied"
 else
@@ -93,29 +121,12 @@ assert n >= 5, f"log_core.c: expected the log thread's semaphore gives, found {n
 decl = "static bool panic_mode;\n"
 assert t.count(decl) == 1, "log_core.c: `static bool panic_mode;` is not where expected"
 t = t.replace(give, "z_log_wake_thread();")
-# Panic mode processed ONE message per message logged, which drains nothing
-# when a backlog exists. On SMP one does: the log thread on another CPU
-# claims a message while the panicking CPU flushes, the flush stops at that
-# busy message, and the report's last lines were never printed.
-one = """k_spin_lock(&process_lock);
-		(void)log_process();
-"""
-assert t.count(one) == 1, "log_core.c: the panic branch of z_log_msg_post_finalize is not where expected"
-t = t.replace(one, """k_spin_lock(&process_lock);
-		/* nano-ros (GitHub #6829): drain, not one: a backlog left by
-		 * another CPU's log thread would otherwise never be printed.
-		 */
-		while (log_process()) {
-		}
-""", 1)
 t = t.replace(decl, decl + """
 /* nano-ros (GitHub #6829): in panic mode every message is processed where it
  * is logged, so the log thread has nothing to do, and waking it takes the
  * scheduler lock. A fatal error raised under that lock (the stack sentinel,
  * checked in do_swap) would then spin on it forever before printing anything.
  */
-static atomic_t z_log_thread_busy;
-
 #define z_log_wake_thread()                                                  \\
 	do {                                                                   \\
 		if (!panic_mode) {                                             \\
@@ -144,36 +155,6 @@ t = t.replace(notify, """	bool first = !backend_attached;
 		z_log_wake_thread();
 	}
 """, 1)
-# One consumer at a time. On SMP the log thread on another CPU can be
-# printing while the panicking CPU flushes; both format into the backend's one
-# output buffer, and the report came out garbled or cut short. The thread
-# stops consuming once panic mode is set, and the panic waits (bounded) for
-# the message it is printing.
-call = "		if (log_process() == false) {"
-assert t.count(call) == 1, "log_core.c: the log thread's log_process call is not where expected"
-t = t.replace(call, "		if (z_log_thread_process() == false) {", 1)
-anchor = "static void log_process_thread_func(void *dummy1, void *dummy2, void *dummy3)"
-assert t.count(anchor) == 1, "log_core.c: log_process_thread_func is not where expected"
-t = t.replace(anchor, """/* nano-ros (GitHub #6829): the log thread's log_process. It stops consuming
- * once panic mode is set, and says when it is mid-message, so that a panic on
- * another CPU does not format into the same output buffer.
- */
-static bool z_log_thread_process(void)
-{
-	bool more;
-
-	atomic_set(&z_log_thread_busy, 1);
-	__atomic_thread_fence(__ATOMIC_SEQ_CST);
-	if (panic_mode) {
-		atomic_set(&z_log_thread_busy, 0);
-		return false;
-	}
-	more = log_process();
-	atomic_set(&z_log_thread_busy, 0);
-	return more;
-}
-
-""" + anchor, 1)
 old = """	if (panic_mode) {
 		return;
 	}
@@ -191,18 +172,9 @@ t = t.replace(old, """	if (panic_mode) {
 	panic_mode = true;
 	__atomic_thread_fence(__ATOMIC_SEQ_CST);
 
-	/* nano-ros (GitHub #6829): let a log thread on another CPU finish the
-	 * message it is printing (bounded: it may be the one that faulted).
-	 */
-	for (int spins = 0; spins < 100000 && atomic_get(&z_log_thread_busy) != 0; spins++) {
-		k_busy_wait(1);
-	}
-
 	/* If panic happened early logger might not be initialized.""", 1)
 old = """	(void)z_log_init(true, false);
-
-	if (IS_ENABLED(CONFIG_LOG_FRONTEND)) {
-		log_frontend_panic();"""
+"""
 assert t.count(old) == 1, "log_core.c: z_impl_log_panic's init call is not where expected"
 t = t.replace(old, """	(void)z_log_init(true, false);
 
@@ -217,9 +189,7 @@ t = t.replace(old, """	(void)z_log_init(true, false);
 		k_spin_unlock(&curr_log_buffer->lock, pkey);
 	}
 #endif
-
-	if (IS_ENABLED(CONFIG_LOG_FRONTEND)) {
-		log_frontend_panic();""", 1)
+""", 1)
 p.write_text(t)
 PY
     echo "  [patched] $LOG_CORE"

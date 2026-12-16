@@ -129,8 +129,20 @@ patch papers over. Upstream-paced; track here as PRs open.
 
 ## Logging: a stack-sentinel fault under deferred logging (GitHub #6829)
 
-`scripts/zephyr/sentinel-log-panic-patch.sh` (both lines) and
-`zephyr/patches/sentinel-log-panic-4.4.patch` (`patches.yml` entry 8).
+`scripts/zephyr/sentinel-log-panic-patch.sh` (both lines), and for `west patch`
+on 4.4 `zephyr/patches/zephyr-123031-fatal-dump-alone-4.4.patch` followed by
+`zephyr/patches/sentinel-log-panic-4.4.patch`.
+
+**Upstream already fixed part of it.** Zephyr commit `96347c5274`
+(zephyrproject-rtos/zephyr#123031, merged 2026-11-18, "logging, kernel: print
+the fatal error dump alone on SMP") lets only the panicking context consume
+messages during the flush, finishes a message another CPU is printing first,
+and parks the other CPUs by IPI before the halt. We carry it as a backport
+(`zephyr/patches/zephyr-123031-fatal-dump-alone-<line>.patch`, code unchanged,
+hunks re-anchored on 3.7 and 4.4) in place of our own rows 3 and 4. Drop it on
+a Zephyr that contains that commit. It runs from `k_sys_fatal_error_handler`,
+after the arch fault dump has been logged, so it does not reach the hang
+itself: that spins first, in the fault dump's own log calls.
 
 **The bug.** On an SMP image with deferred logging, a stack overflow caught
 by `CONFIG_STACK_SENTINEL` hangs with nothing on the console. The sentinel is
@@ -151,19 +163,25 @@ names, and re-run the deferred sentinel cell
 |---|---|---|---|
 | 1 | `log_core.c` | Every `k_sem_give(&log_process_thread_sem)` becomes `z_log_wake_thread()`, which gives nothing in panic mode. | In panic mode each message is processed where it is logged; a wake takes the scheduler lock the panicking CPU may hold. |
 | 2 | `log_core.c` | `z_impl_log_panic` sets `panic_mode` before its early `z_log_init`. | That init enables the backend, and `z_log_notify_backend_enabled` wakes the log thread. |
-| 3 | `log_core.c` | In panic mode, `z_log_msg_post_finalize` drains the queue (`while (log_process())`) instead of processing one message. | On SMP the flush can stop at a message another CPU's log thread holds; one-per-message never clears that backlog, and the report's last lines were lost. |
-| 4 | `log_core.c` | The log thread consumes through `z_log_thread_process()`, which stops once `panic_mode` is set and marks itself busy; `log_panic` waits (at most 100 ms) for a busy thread to finish its message. | Both CPUs formatted into the backend's one output buffer at once, and the report came out garbled or cut short. |
+| 3 | — | Replaced by the upstream backport. (Was: drain the queue in panic mode.) | With no other consumer during the flush, no backlog is left. |
+| 4 | — | Replaced by the upstream backport. (Was: a busy flag and a bounded wait between the log thread and the panic.) | Upstream's owner tracking does the same, and parks the other CPUs too. |
 | 5 | `log_core.c` | `z_log_notify_backend_enabled` sets `backend_attached` before the first wake, not after. | A panic during the log thread's own start-up (its wake waiting on the lock) read `backend_attached` false, and `log_process` printed nothing at all. |
 | 6 | `mpsc_pbuf.h`, `mpsc_pbuf.c` | New flag `MPSC_PBUF_NO_WAKE` (`BIT(4)`): a buffer with it gives no semaphore on free or claim. `log_panic` sets it on the log buffer. | The flush frees each printed message, and that free woke writers blocked on a full buffer, under the same lock. |
 | 7 | `thread.c` | `z_check_stack_sentinel` calls `log_panic()` before `z_except_reason(K_ERR_STACK_CHK_FAIL)`. | The queue is flushed by polling, and the fatal report prints as it is logged. |
 
 After a sentinel trip logging stays in panic mode, as after any `LOG_PANIC`.
-Measured: unpatched, the deferred cell times out with an empty console;
-patched, 60 of 60 boots print the full report. 4.4 is compile-checked
-(`qemu_x86_64` SMP), not booted.
+Measured on `qemu_cortex_a53/smp`, Zephyr 3.7.2, 40 s per boot:
 
-Upstream: generic, and a candidate for one PR (rows 1 to 6 in logging, 7 in
-the kernel). Held until the user agrees to the report.
+| Patch set | Report printed |
+|---|---|
+| none (main's set) | 0 of 20; every console empty |
+| upstream backport alone | 0 of 20; every console empty |
+| upstream backport + rows 1, 2, 5, 6, 7 (what ships) | 60 of 60, and the two a53 cells 5 of 5 |
+
+4.4 is compile-checked (`qemu_x86_64` SMP), not booted.
+
+Upstream: rows 1, 2, 5, 6 and 7 are generic, and a candidate for one PR on
+top of `96347c5274`. Held until the user agrees to the report.
 
 ## cyclonedds-on-Zephyr
 

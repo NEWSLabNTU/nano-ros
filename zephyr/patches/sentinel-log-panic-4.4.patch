@@ -60,10 +60,10 @@ index 637c620..ff126ed 100644
  }
  
 diff --git a/subsys/logging/log_core.c b/subsys/logging/log_core.c
-index 69858e4..a278ae0 100644
+index 24e122a..ecdf993 100644
 --- a/subsys/logging/log_core.c
 +++ b/subsys/logging/log_core.c
-@@ -107,6 +107,20 @@ K_SEM_DEFINE(log_process_thread_sem, 0, 1);
+@@ -107,6 +107,18 @@ K_SEM_DEFINE(log_process_thread_sem, 0, 1);
  
  static atomic_t initialized;
  static bool panic_mode;
@@ -73,8 +73,6 @@ index 69858e4..a278ae0 100644
 + * scheduler lock. A fatal error raised under that lock (the stack sentinel,
 + * checked in do_swap) would then spin on it forever before printing anything.
 + */
-+static atomic_t z_log_thread_busy;
-+
 +#define z_log_wake_thread()                                                  \
 +	do {                                                                   \
 +		if (!panic_mode) {                                             \
@@ -84,20 +82,7 @@ index 69858e4..a278ae0 100644
  static bool backend_attached;
  static atomic_t buffered_cnt;
  static atomic_t dropped_cnt;
-@@ -172,7 +186,11 @@ static void z_log_msg_post_finalize(void)
- 
- 	if (panic_mode) {
- 		k_spinlock_key_t key = k_spin_lock(&process_lock);
--		(void)log_process();
-+		/* nano-ros (GitHub #6829): drain, not one: a backlog left by
-+		 * another CPU's log thread would otherwise never be printed.
-+		 */
-+		while (log_process()) {
-+		}
- 
- 		k_spin_unlock(&process_lock, key);
- 	} else if (proc_tid != NULL) {
-@@ -183,7 +201,7 @@ static void z_log_msg_post_finalize(void)
+@@ -191,7 +203,7 @@ static void z_log_msg_post_finalize(void)
  		 */
  		if (CONFIG_LOG_PROCESS_TRIGGER_THRESHOLD == 1) {
  			if (cnt == 0) {
@@ -106,7 +91,7 @@ index 69858e4..a278ae0 100644
  			}
  		} else {
  			if (cnt == 0) {
-@@ -193,7 +211,7 @@ static void z_log_msg_post_finalize(void)
+@@ -201,7 +213,7 @@ static void z_log_msg_post_finalize(void)
  			} else if (CONFIG_LOG_PROCESS_TRIGGER_THRESHOLD &&
  				   (cnt + 1) == CONFIG_LOG_PROCESS_TRIGGER_THRESHOLD) {
  				k_timer_stop(&log_process_thread_timer);
@@ -115,7 +100,7 @@ index 69858e4..a278ae0 100644
  			} else {
  				/* No action needed. Message processing will be triggered by the
  				 * timeout or when number of upcoming messages exceeds the
-@@ -396,7 +414,7 @@ void log_thread_trigger(void)
+@@ -404,7 +416,7 @@ void log_thread_trigger(void)
  	}
  
  	k_timer_stop(&log_process_thread_timer);
@@ -124,7 +109,7 @@ index 69858e4..a278ae0 100644
  }
  
  static void thread_set(k_tid_t process_tid)
-@@ -410,7 +428,7 @@ static void thread_set(k_tid_t process_tid)
+@@ -418,7 +430,7 @@ static void thread_set(k_tid_t process_tid)
  	if (CONFIG_LOG_PROCESS_TRIGGER_THRESHOLD &&
  	    process_tid &&
  	    buffered_cnt >= CONFIG_LOG_PROCESS_TRIGGER_THRESHOLD) {
@@ -133,7 +118,7 @@ index 69858e4..a278ae0 100644
  	}
  }
  
-@@ -448,11 +466,37 @@ void z_impl_log_panic(void)
+@@ -564,11 +576,30 @@ void z_impl_log_panic(void)
  		return;
  	}
  
@@ -143,13 +128,6 @@ index 69858e4..a278ae0 100644
 +	 */
 +	panic_mode = true;
 +	__atomic_thread_fence(__ATOMIC_SEQ_CST);
-+
-+	/* nano-ros (GitHub #6829): let a log thread on another CPU finish the
-+	 * message it is printing (bounded: it may be the one that faulted).
-+	 */
-+	for (int spins = 0; spins < 100000 && atomic_get(&z_log_thread_busy) != 0; spins++) {
-+		k_busy_wait(1);
-+	}
 +
  	/* If panic happened early logger might not be initialized.
  	 * Forcing initialization of the logger and auto-starting backends.
@@ -168,10 +146,10 @@ index 69858e4..a278ae0 100644
 +	}
 +#endif
 +
- 	if (IS_ENABLED(CONFIG_LOG_FRONTEND)) {
- 		log_frontend_panic();
- 		if (IS_ENABLED(CONFIG_LOG_FRONTEND_ONLY)) {
-@@ -550,11 +594,16 @@ void z_log_notify_backend_enabled(void)
+ 	if (!panic_begin()) {
+ 		return;
+ 	}
+@@ -671,11 +702,16 @@ void z_log_notify_backend_enabled(void)
  	/* Wakeup logger thread after attaching first backend. It might be
  	 * blocked with log messages pending.
  	 */
@@ -191,7 +169,7 @@ index 69858e4..a278ae0 100644
  }
  
  static inline bool z_log_unordered_pending(void)
-@@ -642,7 +691,7 @@ void z_log_dropped(bool buffered)
+@@ -789,7 +825,7 @@ void z_log_dropped(bool buffered)
  
  	if (IS_ENABLED(CONFIG_LOG_PROCESS_THREAD)) {
  		k_timer_stop(&log_process_thread_timer);
@@ -200,40 +178,12 @@ index 69858e4..a278ae0 100644
  	}
  }
  
-@@ -948,7 +997,26 @@ static void log_backend_notify_all(enum log_backend_evt event,
+@@ -1095,7 +1131,7 @@ static void log_backend_notify_all(enum log_backend_evt event,
  
  static void log_process_thread_timer_expiry_fn(struct k_timer *timer)
  {
 -	k_sem_give(&log_process_thread_sem);
 +	z_log_wake_thread();
-+}
-+
-+/* nano-ros (GitHub #6829): the log thread's log_process. It stops consuming
-+ * once panic mode is set, and says when it is mid-message, so that a panic on
-+ * another CPU does not format into the same output buffer.
-+ */
-+static bool z_log_thread_process(void)
-+{
-+	bool more;
-+
-+	atomic_set(&z_log_thread_busy, 1);
-+	__atomic_thread_fence(__ATOMIC_SEQ_CST);
-+	if (panic_mode) {
-+		atomic_set(&z_log_thread_busy, 0);
-+		return false;
-+	}
-+	more = log_process();
-+	atomic_set(&z_log_thread_busy, 0);
-+	return more;
  }
  
  static void log_process_thread_func(void *dummy1, void *dummy2, void *dummy3)
-@@ -986,7 +1054,7 @@ static void log_process_thread_func(void *dummy1, void *dummy2, void *dummy3)
- 		}
- 
- 
--		if (log_process() == false) {
-+		if (z_log_thread_process() == false) {
- 			if (processed_any) {
- 				processed_any = false;
- 				log_backend_notify_all(LOG_BACKEND_EVT_PROCESS_THREAD_DONE, NULL);

@@ -34,6 +34,9 @@
 # container build to it. Upstream history, not ours.
 2687c5135
 e5db0ce8a
+# Upstream Zephyr's 96347c5274 (zephyrproject-rtos/zephyr#123031), which
+# zephyr-upstreaming.md cites as the commit our backport carries.
+96347c5274
 
 # ---- DEAD -------------------------------------------------------------------
 
