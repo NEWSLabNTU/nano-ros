@@ -9,8 +9,9 @@
 //!
 //! - **levels** are fixed priority, 0 the most urgent, with preemption
 //!   between them; inside a level one worker runs its callbacks to
-//!   completion, by rank, first in first out at equal rank. A started job of
-//!   a level finishes before any other job of that level starts;
+//!   completion, by rank, first in first out at equal rank. While a level's
+//!   job is started and unfinished (running, preempted or blocked on a lock)
+//!   no other job of that level starts: the worker is one thread;
 //! - **`np_with`**: a callback does not preempt a less urgent callback it
 //!   names;
 //! - **backend tasks** run at their level, above that level's callbacks and
@@ -25,21 +26,40 @@
 //! - **releases**: a job falls due at its nominal release plus an
 //!   adversarial delay within the stated jitter, and a tick-released one is
 //!   made ready at the next tick, mechanically. Its response is measured
-//!   from the NOMINAL release, as the analysis measures it.
+//!   from the NOMINAL release, as the analysis measures it;
+//! - **RMW locks**: each holder's job holds each of its locks for one
+//!   section inside its own execution (a section is part of the holder's C,
+//!   never time added to it), placed and sized by the adversary within the
+//!   stated `cs_us`, nested when the adversary chooses. A job that finds its
+//!   lock held blocks, and its worker with it. Under `Inheritance` the holder
+//!   runs at the most urgent priority of the jobs it blocks, transitively;
+//!   under `Ceiling` it runs at the lock's ceiling (the most urgent holder's
+//!   priority) while it holds it; a lock with no protocol is a plain mutex.
 //!
 //! What it does not model yet is refused by [`simulate`] with the construct
-//! named ([`Unsupported`]), never run as if absent: servers, RMW locks,
-//! `extra_pass`, suspension and EDF levels.
+//! named ([`Unsupported`]), never run as if absent: servers, `extra_pass`,
+//! suspension and EDF levels.
 //!
 //! The adversary's choices are a [`Scenario`]: per entity, a phase, a delay
-//! per job within its jitter and an execution time per job within `[0, C]`.
-//! [`oracle::soundness`] compares a run with the analysis's verdicts.
+//! per job within its jitter, an execution time per job within `[0, C]` and
+//! where its lock sections fall. [`oracle`] compares a run with the
+//! analysis's verdicts.
 
 use std::collections::BTreeMap;
 
-use nros_orchestration_ir::rta::{Core, Service, Suspension, Term};
+use nros_orchestration_ir::rta::{Core, LevelOrder, LockProtocol, Service, Suspension, Term};
 
 pub mod oracle;
+
+/// Where one lock section of a job falls, in per-mille.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Section {
+    /// Its start, as a fraction of the room the job's execution leaves
+    /// before it (`exec − len`).
+    pub offset_permille: u16,
+    /// Its length, as a fraction of the stated `cs_us`.
+    pub len_permille: u16,
+}
 
 /// What the adversary chooses for one released entity (a callback, a backend
 /// task, an interrupt source).
@@ -53,6 +73,13 @@ pub struct Choices {
     /// Per job, its execution time in per-mille of C (clamped to 1000);
     /// cycled. Empty: every job takes its full C.
     pub exec_permille: Vec<u16>,
+    /// Per job and per lock the entity holds (in the core's lock order),
+    /// where the section falls; cycled. Empty: every section is its full
+    /// `cs_us`, at the start of the job.
+    pub sections: Vec<Section>,
+    /// Every section of a job starts at the first one's offset, so they
+    /// nest (the longest outermost).
+    pub nest: bool,
 }
 
 /// One run's adversarial choices, by entity name, and how long it runs.
@@ -87,6 +114,10 @@ impl Job {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Trace {
     pub jobs: BTreeMap<String, Vec<Job>>,
+    /// The run stopped with work still waiting on a lock nobody would
+    /// release (a deadlock the adversary's nesting made): no response of the
+    /// stuck jobs is listed, and a reader must not read the trace as clean.
+    pub deadlocked: bool,
 }
 
 impl Trace {
@@ -107,13 +138,23 @@ impl std::fmt::Display for Unsupported {
     }
 }
 
-/// Who runs, most urgent first: interrupts, then per level its backend
-/// tasks, then its callbacks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Class {
     Interrupt,
     Backend { level: usize },
     Callback { level: usize, rank: usize },
+}
+
+impl Class {
+    /// Smaller is more urgent: interrupts, then per level its backend tasks,
+    /// then its callbacks.
+    fn urgency(self) -> usize {
+        match self {
+            Class::Interrupt => 0,
+            Class::Backend { level } => 2 * level + 1,
+            Class::Callback { level, .. } => 2 * level + 2,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -131,6 +172,15 @@ struct Entity {
     recorded: bool,
     /// What one of its jobs costs besides its own C before it runs.
     prefix_us: u64,
+    /// The locks it holds, with each section's stated length.
+    locks: Vec<(usize, u64)>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Lock {
+    protocol: Option<LockProtocol>,
+    /// The most urgent holder's urgency.
+    ceiling: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -138,7 +188,16 @@ struct Live {
     entity: usize,
     nominal_us: u64,
     ready_us: u64,
-    remaining_us: u64,
+    /// Kernel work owed before the body continues (the prefix, then each
+    /// resume's).
+    overhead_us: u64,
+    /// The body's length and how much of it has run.
+    body_us: u64,
+    done_us: u64,
+    /// (lock, start, end) in body coordinates.
+    sections: Vec<(usize, u64, u64)>,
+    held: Vec<usize>,
+    blocked_on: Option<usize>,
     /// Release order, for FIFO at equal rank.
     seq: u64,
     started: bool,
@@ -154,24 +213,18 @@ fn us(t: Option<&Term>) -> u64 {
 ///
 /// [`Unsupported`] naming the first construct the simulator does not model.
 pub fn simulate(core: &Core, scenario: &Scenario) -> Result<Trace, Unsupported> {
-    let entities = entities(core, scenario)?;
+    let (entities, locks) = entities(core, scenario)?;
     let releases = releases(&entities, core, scenario.horizon_us);
-    Ok(run(&entities, releases, core))
+    Ok(run(&entities, &locks, &releases, core))
 }
 
-fn entities(core: &Core, scenario: &Scenario) -> Result<Vec<Entity>, Unsupported> {
+fn entities(core: &Core, scenario: &Scenario) -> Result<(Vec<Entity>, Vec<Lock>), Unsupported> {
     let o = &core.overheads;
     let per_job =
         us(o.release.as_ref()) + us(o.scheduling.as_ref()) + us(o.context_switch.as_ref());
     let pick = |name: &str| scenario.choices.get(name).cloned().unwrap_or_default();
-    if core
-        .level_order
-        .contains(&nros_orchestration_ir::rta::LevelOrder::Edf)
-    {
+    if core.level_order.contains(&LevelOrder::Edf) {
         return Err(Unsupported("an EDF level".into()));
-    }
-    if core.rmw_locks.as_ref().is_some_and(|l| !l.is_empty()) {
-        return Err(Unsupported("RMW locks".into()));
     }
     let mut out = Vec::new();
     for t in &core.tasks {
@@ -203,6 +256,7 @@ fn entities(core: &Core, scenario: &Scenario) -> Result<Vec<Entity>, Unsupported
             choices: pick(&t.name),
             recorded: true,
             prefix_us: per_job,
+            locks: vec![],
         });
     }
     for b in core.backend.iter().flatten() {
@@ -217,11 +271,11 @@ fn entities(core: &Core, scenario: &Scenario) -> Result<Vec<Entity>, Unsupported
             choices: pick(&b.name),
             recorded: false,
             prefix_us: per_job,
+            locks: vec![],
         });
     }
     let irq_entry = us(o.interrupt.as_ref());
-    let irqs = core.interrupts.iter().flatten();
-    for i in irqs {
+    for i in core.interrupts.iter().flatten() {
         let Some(a) = i.arrival else {
             return Err(Unsupported(format!("interrupt `{}` with no rate", i.name)));
         };
@@ -236,32 +290,92 @@ fn entities(core: &Core, scenario: &Scenario) -> Result<Vec<Entity>, Unsupported
             choices: pick(&i.name),
             recorded: false,
             prefix_us: irq_entry,
+            locks: vec![],
         });
     }
-    if let (Some(tick), Some(h)) = (o.tick.as_ref(), o.tick_handler.as_ref()) {
-        if tick.us > 0 {
-            out.push(Entity {
-                name: "\u{0}tick".into(),
-                class: Class::Interrupt,
-                c_us: h.us,
-                period_us: tick.us,
-                jitter_us: 0,
-                tick_released: false,
-                np_with: vec![],
-                choices: Choices::default(),
-                recorded: false,
-                prefix_us: 0,
-            });
-        }
+    if let (Some(tick), Some(h)) = (o.tick.as_ref(), o.tick_handler.as_ref())
+        && tick.us > 0
+    {
+        out.push(Entity {
+            name: "\u{0}tick".into(),
+            class: Class::Interrupt,
+            c_us: h.us,
+            period_us: tick.us,
+            jitter_us: 0,
+            tick_released: false,
+            np_with: vec![],
+            choices: Choices::default(),
+            recorded: false,
+            prefix_us: 0,
+            locks: vec![],
+        });
     }
     if out.iter().any(|e| e.period_us == 0) {
         return Err(Unsupported("a release with period 0".into()));
     }
-    Ok(out)
+    let mut locks = Vec::new();
+    for l in core.rmw_locks.iter().flatten() {
+        let id = locks.len();
+        let mut ceiling = usize::MAX;
+        for u in &l.users {
+            if let Some(e) = out.iter_mut().find(|e| e.name == u.holder) {
+                ceiling = ceiling.min(e.class.urgency());
+                e.locks.push((id, u.cs_us));
+            }
+        }
+        locks.push(Lock {
+            protocol: l.protocol,
+            ceiling,
+        });
+    }
+    Ok((out, locks))
 }
 
-/// Every job's (ready, entity, nominal, demand), sorted by ready time.
-fn releases(entities: &[Entity], core: &Core, horizon_us: u64) -> Vec<(u64, usize, u64, u64)> {
+struct Release {
+    ready_us: u64,
+    entity: usize,
+    nominal_us: u64,
+    body_us: u64,
+    sections: Vec<(usize, u64, u64)>,
+}
+
+/// A job's lock sections in body coordinates, from the adversary's choices.
+fn sections(e: &Entity, job: usize, body_us: u64) -> Vec<(usize, u64, u64)> {
+    let ch = &e.choices;
+    let mut out = Vec::new();
+    let mut nest_at = None;
+    for (n, &(lock, cs)) in e.locks.iter().enumerate() {
+        let s = if ch.sections.is_empty() {
+            Section {
+                offset_permille: 0,
+                len_permille: 1000,
+            }
+        } else {
+            ch.sections[(job * e.locks.len() + n) % ch.sections.len()]
+        };
+        // Part of the holder's C: never longer than what the job runs.
+        let len = (cs * u64::from(s.len_permille.min(1000)))
+            .div_ceil(1000)
+            .min(body_us);
+        let start = match (ch.nest, nest_at) {
+            (true, Some(at)) => at,
+            _ => ((body_us - len) * u64::from(s.offset_permille.min(1000))) / 1000,
+        };
+        if ch.nest && nest_at.is_none() {
+            nest_at = Some(start);
+        }
+        let end = (start + len).min(body_us);
+        // An empty section never contends.
+        if end > start {
+            out.push((lock, start, end));
+        }
+    }
+    // Nested properly: outer first and longest.
+    out.sort_by_key(|&(lock, s, e)| (s, std::cmp::Reverse(e), lock));
+    out
+}
+
+fn releases(entities: &[Entity], core: &Core, horizon_us: u64) -> Vec<Release> {
     let tick = core.overheads.tick.as_ref().map_or(0, |t| t.us);
     let mut out = Vec::new();
     for (i, e) in entities.iter().enumerate() {
@@ -286,122 +400,273 @@ fn releases(entities: &[Entity], core: &Core, horizon_us: u64) -> Vec<(u64, usiz
             } else {
                 u64::from(ch.exec_permille[k % ch.exec_permille.len()].min(1000))
             };
-            let exec = (e.c_us * permille).div_ceil(1000);
-            out.push((ready, i, nominal, exec + e.prefix_us));
+            let body = (e.c_us * permille).div_ceil(1000);
+            out.push(Release {
+                ready_us: ready,
+                entity: i,
+                nominal_us: nominal,
+                body_us: body,
+                sections: sections(e, k, body),
+            });
             k += 1;
         }
     }
-    out.sort_by_key(|&(ready, i, nominal, _)| (ready, i, nominal));
+    out.sort_by_key(|r| (r.ready_us, r.entity, r.nominal_us));
     out
 }
 
-/// Whether `new` may preempt `running`.
-fn preempts(new: &Entity, running: &Entity) -> bool {
-    match (new.class, running.class) {
-        (Class::Interrupt, Class::Interrupt) => false,
-        (Class::Interrupt, _) => true,
-        (_, Class::Interrupt) => false,
-        (Class::Backend { level: n }, Class::Backend { level: r }) => n < r,
-        (Class::Backend { level: n }, Class::Callback { level: r, .. }) => n <= r,
-        (Class::Callback { level: n, .. }, Class::Backend { level: r }) => n < r,
-        (Class::Callback { level: n, .. }, Class::Callback { level: r, .. }) => {
-            n < r && !new.np_with.contains(&running.name)
+struct Sim<'a> {
+    entities: &'a [Entity],
+    locks: &'a [Lock],
+    /// Every live job: ready, running, preempted or blocked.
+    jobs: Vec<Live>,
+    /// Index into `jobs` of the running one.
+    running: Option<usize>,
+    holder: Vec<Option<usize>>,
+}
+
+impl Sim<'_> {
+    fn base(&self, j: usize) -> usize {
+        self.entities[self.jobs[j].entity].class.urgency()
+    }
+
+    /// Its urgency now: raised by the ceilings of the ceiling-protocol
+    /// locks it holds and, transitively, by the jobs blocked on its
+    /// inheritance-protocol locks.
+    fn effective(&self, j: usize) -> usize {
+        let mut eff: Vec<usize> = (0..self.jobs.len()).map(|i| self.base(i)).collect();
+        for (i, l) in self.jobs.iter().enumerate() {
+            for &h in &l.held {
+                if self.locks[h].protocol == Some(LockProtocol::Ceiling) {
+                    eff[i] = eff[i].min(self.locks[h].ceiling);
+                }
+            }
         }
+        // Inheritance, to a fixed point: chains are at most as long as the
+        // job set.
+        for _ in 0..self.jobs.len() {
+            let mut moved = false;
+            for (w, l) in self.jobs.iter().enumerate() {
+                let Some(lock) = l.blocked_on else { continue };
+                if self.locks[lock].protocol != Some(LockProtocol::Inheritance) {
+                    continue;
+                }
+                if let Some(h) = self.holder[lock]
+                    && eff[w] < eff[h]
+                {
+                    eff[h] = eff[w];
+                    moved = true;
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+        eff[j]
+    }
+
+    /// Whether `j` may run now: not blocked, and not a callback whose level's
+    /// worker is busy with another started job.
+    fn eligible(&self, j: usize) -> bool {
+        let l = &self.jobs[j];
+        if l.blocked_on.is_some() {
+            return false;
+        }
+        let Class::Callback { level, .. } = self.entities[l.entity].class else {
+            return true;
+        };
+        l.started
+            || !self.jobs.iter().any(|o| {
+                o.started
+                    && matches!(self.entities[o.entity].class,
+                        Class::Callback { level: ol, .. } if ol == level)
+            })
+    }
+
+    fn key(&self, j: usize) -> (usize, bool, usize, u64) {
+        let l = &self.jobs[j];
+        let rank = match self.entities[l.entity].class {
+            Class::Callback { rank, .. } => rank,
+            _ => 0,
+        };
+        (self.effective(j), !l.started, rank, l.seq)
+    }
+
+    fn preempts(&self, new: usize, running: usize) -> bool {
+        let (n, r) = (
+            &self.entities[self.jobs[new].entity],
+            &self.entities[self.jobs[running].entity],
+        );
+        if matches!(n.class, Class::Callback { .. })
+            && matches!(r.class, Class::Callback { .. })
+            && n.np_with.contains(&r.name)
+        {
+            return false;
+        }
+        self.effective(new) < self.effective(running)
+    }
+
+    fn best(&self, except: Option<usize>) -> Option<usize> {
+        (0..self.jobs.len())
+            .filter(|&j| Some(j) != except && self.eligible(j))
+            .min_by_key(|&j| self.key(j))
     }
 }
 
-/// The dispatch key: most urgent first; within a level a started job of a
-/// callback finishes before another starts (run to completion), then rank,
-/// then release order.
-fn key(e: &Entity, l: &Live) -> (u8, usize, u8, bool, usize, u64) {
-    match e.class {
-        Class::Interrupt => (0, 0, 0, !l.started, 0, l.seq),
-        Class::Backend { level } => (1, level, 0, !l.started, 0, l.seq),
-        Class::Callback { level, rank } => (1, level, 1, !l.started, rank, l.seq),
-    }
-}
-
-fn run(entities: &[Entity], releases: Vec<(u64, usize, u64, u64)>, core: &Core) -> Trace {
+fn run(entities: &[Entity], locks: &[Lock], releases: &[Release], core: &Core) -> Trace {
     let o = &core.overheads;
     let resume_us = us(o.scheduling.as_ref()) + us(o.context_switch.as_ref()) + us(o.crpd.as_ref());
+    let mut sim = Sim {
+        entities,
+        locks,
+        jobs: Vec::new(),
+        running: None,
+        holder: vec![None; locks.len()],
+    };
     let mut trace = Trace::default();
-    let mut ready: Vec<Live> = Vec::new();
-    let mut running: Option<Live> = None;
     let mut now = 0u64;
     let mut next = 0usize;
     let mut seq = 0u64;
     loop {
-        // Admit every release due now.
-        while next < releases.len() && releases[next].0 <= now {
-            let (r, entity, nominal, demand) = releases[next];
-            ready.push(Live {
-                entity,
-                nominal_us: nominal,
-                ready_us: r,
-                remaining_us: demand,
+        while next < releases.len() && releases[next].ready_us <= now {
+            let r = &releases[next];
+            sim.jobs.push(Live {
+                entity: r.entity,
+                nominal_us: r.nominal_us,
+                ready_us: r.ready_us,
+                overhead_us: entities[r.entity].prefix_us,
+                body_us: r.body_us,
+                done_us: 0,
+                sections: r.sections.clone(),
+                held: vec![],
+                blocked_on: None,
                 seq,
                 started: false,
             });
             seq += 1;
             next += 1;
         }
-        // Preempt the running job if a ready one may.
-        if let Some(cur) = running.take() {
-            let best = ready
-                .iter()
-                .enumerate()
-                .filter(|(_, l)| preempts(&entities[l.entity], &entities[cur.entity]))
-                .min_by_key(|(_, l)| key(&entities[l.entity], l))
-                .map(|(i, _)| i);
-            match best {
-                Some(i) => {
-                    let mut preempted = cur;
-                    // It pays a decision, the switch back and the reload
-                    // when it resumes; interrupts return without a switch.
-                    if entities[ready[i].entity].class != Class::Interrupt {
-                        preempted.remaining_us += resume_us;
+        // Dispatch: keep the running job unless a ready one preempts it, or
+        // it blocked.
+        let cur = sim.running.filter(|&c| sim.jobs[c].blocked_on.is_none());
+        let pick = match cur {
+            Some(c) => match sim.best(Some(c)) {
+                Some(b) if sim.preempts(b, c) => {
+                    if entities[sim.jobs[b].entity].class != Class::Interrupt {
+                        sim.jobs[c].overhead_us += resume_us;
                     }
-                    ready.push(preempted);
-                    let mut chosen = ready.swap_remove(i);
-                    chosen.started = true;
-                    running = Some(chosen);
+                    Some(b)
                 }
-                None => running = Some(cur),
-            }
+                _ => Some(c),
+            },
+            None => sim.best(None),
+        };
+        sim.running = pick;
+        if let Some(j) = pick {
+            sim.jobs[j].started = true;
         }
-        if running.is_none() {
-            if let Some(i) = ready
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, l)| key(&entities[l.entity], l))
-                .map(|(i, _)| i)
-            {
-                let mut chosen = ready.swap_remove(i);
-                chosen.started = true;
-                running = Some(chosen);
-            }
-        }
-        let next_release = releases.get(next).map(|r| r.0);
-        match (&mut running, next_release) {
-            (None, None) => break,
-            (None, Some(t)) => now = t,
-            (Some(cur), nr) => {
-                let done = now + cur.remaining_us;
-                if nr.is_some_and(|t| t < done) {
-                    let t = nr.unwrap_or(done);
-                    cur.remaining_us -= t - now;
+        let next_release = releases.get(next).map(|r| r.ready_us);
+        let Some(j) = pick else {
+            match next_release {
+                Some(t) => {
                     now = t;
-                } else {
-                    now = done;
-                    let finished = running.take().expect("running");
-                    let e = &entities[finished.entity];
-                    if e.recorded {
-                        trace.jobs.entry(e.name.clone()).or_default().push(Job {
-                            nominal_us: finished.nominal_us,
-                            ready_us: finished.ready_us,
-                            finish_us: now,
-                        });
+                    continue;
+                }
+                None => {
+                    trace.deadlocked = !sim.jobs.is_empty();
+                    break;
+                }
+            }
+        };
+        // At a section start whose lock it does not hold yet: take it or
+        // block.
+        if sim.jobs[j].overhead_us == 0 {
+            let at = sim.jobs[j].done_us;
+            let want = sim.jobs[j]
+                .sections
+                .iter()
+                .find(|&&(l, s, _)| s == at && !sim.jobs[j].held.contains(&l))
+                .map(|&(l, ..)| l);
+            if let Some(l) = want {
+                match sim.holder[l] {
+                    None => {
+                        sim.holder[l] = Some(j);
+                        sim.jobs[j].held.push(l);
+                        continue;
                     }
+                    Some(h) if h != j => {
+                        sim.jobs[j].blocked_on = Some(l);
+                        sim.running = None;
+                        continue;
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        // Run until the next event.
+        let live = &sim.jobs[j];
+        let step = if live.overhead_us > 0 {
+            live.overhead_us
+        } else {
+            let at = live.done_us;
+            live.sections
+                .iter()
+                .flat_map(|&(_, s, e)| [s, e])
+                .filter(|&b| b > at)
+                .min()
+                .unwrap_or(live.body_us)
+                .min(live.body_us)
+                - at
+        };
+        let step = match next_release {
+            Some(t) if t < now + step => t - now,
+            _ => step,
+        };
+        now += step;
+        let live = &mut sim.jobs[j];
+        if live.overhead_us > 0 {
+            live.overhead_us -= step;
+        } else {
+            live.done_us += step;
+        }
+        // Release every section that ended here.
+        if live.overhead_us == 0 {
+            let at = live.done_us;
+            let ended: Vec<usize> = live
+                .sections
+                .iter()
+                .filter(|&&(_, _, e)| e == at)
+                .map(|&(l, ..)| l)
+                .filter(|l| live.held.contains(l))
+                .collect();
+            for l in ended {
+                sim.jobs[j].held.retain(|&h| h != l);
+                sim.holder[l] = None;
+                for w in &mut sim.jobs {
+                    if w.blocked_on == Some(l) {
+                        w.blocked_on = None;
+                    }
+                }
+            }
+        }
+        let live = &sim.jobs[j];
+        if live.overhead_us == 0 && live.done_us == live.body_us {
+            let finished = sim.jobs.remove(j);
+            sim.running = None;
+            let e = &entities[finished.entity];
+            if e.recorded {
+                trace.jobs.entry(e.name.clone()).or_default().push(Job {
+                    nominal_us: finished.nominal_us,
+                    ready_us: finished.ready_us,
+                    finish_us: now,
+                });
+            }
+            // Indices above `j` moved down by one.
+            for h in &mut sim.holder {
+                if let Some(x) = h
+                    && *x > j
+                {
+                    *x -= 1;
                 }
             }
         }
