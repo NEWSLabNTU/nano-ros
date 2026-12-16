@@ -472,7 +472,8 @@ pub fn run(args: Args) -> Result<()> {
     // Issue 1397 — resolve the image's PLATFORM once; `target_rtos` is a view
     // of it, and so is what the executor capacity check reads below. The block
     // id is the author's namespace and answers neither question.
-    let target_platform = {
+    // GitHub #6852 -- the catalog is kept for the image's board knob rung.
+    let (target_platform, board_catalog) = {
         let catalog = if crate::orchestration::sched_task_resolver::target_board_id(
             &bringup.system,
             target.as_deref(),
@@ -501,8 +502,11 @@ pub fn run(args: Args) -> Result<()> {
         } else {
             crate::orchestration::board_descriptor::BoardCatalog::default()
         };
-        derive_target_platform(&bringup.system, target.as_deref(), &catalog)
-            .map_err(|e| eyre::eyre!("codegen-system: {e}"))?
+        (
+            derive_target_platform(&bringup.system, target.as_deref(), &catalog)
+                .map_err(|e| eyre::eyre!("codegen-system: {e}"))?,
+            catalog,
+        )
     };
     let target_rtos = target_platform.sched_task_rtos_key().to_string();
     // phase-304 W2 (RFC-0056) — resolve + VALIDATE the declared ROS edition
@@ -815,6 +819,29 @@ pub fn run(args: Args) -> Result<()> {
                 )
                 .as_deref(),
             );
+            // GitHub #6852 -- who reads the sessions: the backend's rx rows
+            // over the image's platform and knobs; unknown when they cannot
+            // be read (the boot worker's drain).
+            facts.session_drive = bringup.manifest_path.parent().and_then(|dir| {
+                crate::orchestration::image_facts::session_drive_on(
+                    &rmws,
+                    &bringup.system,
+                    target.as_deref(),
+                    Some(
+                        &bringup
+                            .system
+                            .resolved_rmw(target.as_deref(), args.rmw.as_deref()),
+                    ),
+                    target_platform.kebab(),
+                    dir,
+                    crate::orchestration::nano_ros_root::resolve(
+                        args.nano_ros_path.clone(),
+                        &workspace,
+                    )
+                    .as_deref(),
+                    &board_catalog,
+                )
+            });
             let (derived, warnings) = crate::orchestration::model_ingest::derive_execution_in_plan(
                 &mut owned.system,
                 &model,

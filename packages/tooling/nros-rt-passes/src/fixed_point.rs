@@ -1107,37 +1107,32 @@ fn behind_drains(
 }
 
 // GitHub #6852.
-/// Each plan's drain response over `records` (already behind the previous
+/// Each plan's session drain over `records` (already behind the previous
 /// round's drains, so a fed callback's grown jitter loads the boot level as
-/// it should). The drain is released at most once per arrival of a fed
-/// callback, so its least distance is the one their summed rates give. A
-/// drain that had no bound keeps none: the iteration only climbs.
+/// it should): its cost and the fact that states it, and its least release
+/// distance. The drain is released at most once per arrival of a fed
+/// callback, so that distance is the one their summed rates give. A plan
+/// whose fed callbacks state no rate has none.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-fn drains_of(
-    dir: &nros_rt_ir::Dir,
+fn drain_loads(
     rir: &nros_rt_ir::Rir,
     records: &[CallbackRecord],
     fed: &BTreeMap<usize, BTreeSet<String>>,
-    prev: &Drains,
-) -> Drains {
+) -> BTreeMap<usize, rta::Drain> {
     let (c_us, fact) = match &rir.session_drive {
-        Some(SessionDrive::Caller { c_us, fact }) => (*c_us, fact.as_str()),
-        Some(SessionDrive::Task) => return Drains::new(),
+        Some(SessionDrive::Caller { c_us, fact }) => (*c_us, fact.clone()),
+        Some(SessionDrive::Task) => return BTreeMap::new(),
         None => (
             None,
-            "the session drive cost the RMW's `[[rmw.realtime.rx]]` server names",
+            "the session drive cost the RMW's `[[rmw.realtime.rx]]` server names".to_string(),
         ),
     };
-    let mut out = Drains::new();
+    let mut out = BTreeMap::new();
     for (pi, callbacks) in fed {
-        if let Some(Err(why)) = prev.get(pi) {
-            out.insert(*pi, Err(why.clone()));
-            continue;
-        }
         let rate: f64 = records
             .iter()
             .filter(|r| callbacks.contains(base_id(&r.callback)))
@@ -1147,9 +1142,36 @@ fn drains_of(
         if rate <= 0.0 {
             continue;
         }
-        let period_us = ((1.0 / rate).floor() as u64).max(1);
+        out.insert(
+            *pi,
+            rta::Drain {
+                c_us,
+                fact: fact.clone(),
+                period_us: ((1.0 / rate).floor() as u64).max(1),
+            },
+        );
+    }
+    out
+}
+
+// GitHub #6852.
+/// Each plan's drain response over `records` ([`drain_loads`]). A drain that
+/// had no bound keeps none: the iteration only climbs.
+fn drains_of(
+    dir: &nros_rt_ir::Dir,
+    rir: &nros_rt_ir::Rir,
+    records: &[CallbackRecord],
+    fed: &BTreeMap<usize, BTreeSet<String>>,
+    prev: &Drains,
+) -> Drains {
+    let mut out = Drains::new();
+    for (pi, drain) in drain_loads(rir, records, fed) {
+        if let Some(Err(why)) = prev.get(&pi) {
+            out.insert(pi, Err(why.clone()));
+            continue;
+        }
         let Some(v) = rta::drain_response(
-            &dir.levels[*pi],
+            &dir.levels[pi],
             records,
             rir.kernel_budget,
             rir.arrival_waits_a_pass,
@@ -1157,15 +1179,13 @@ fn drains_of(
             rir.cores.n_cores.unwrap_or(1),
             rir.rmw(),
             rir.executors.as_ref(),
-            c_us,
-            fact,
-            period_us,
+            &drain,
         ) else {
             continue;
         };
-        let drain = bounded_response(&v)
+        let bounded = bounded_response(&v)
             .ok_or_else(|| cause_of_verdict(&v).map(|c| c.reason).unwrap_or_default());
-        out.insert(*pi, drain);
+        out.insert(pi, bounded);
     }
     out
 }
@@ -1187,7 +1207,10 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
     };
     let analyse = |arrivals: &Arrivals, drains: &Drains| {
         let records = records_of(arrivals, drains);
-        let mut cores = one_per_callback(rta::analyse_levels(
+        // GitHub #6852: each drain is load on its executor too, charged to
+        // the boot level's callbacks and blocking the more urgent levels'.
+        let loads = drain_loads(rir, &records, &fed);
+        let mut cores = one_per_callback(rta::analyse_levels_charged(
             &dir.levels,
             &records,
             rir.kernel_budget,
@@ -1196,6 +1219,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             rir.cores.n_cores.unwrap_or(1),
             rir.rmw(),
             rir.executors.as_ref(),
+            &loads,
         ));
         inherit_refusals(&f, arrivals, &mut cores);
         cores

@@ -211,6 +211,14 @@ impl ImageFactsFile {
                 };
                 render_table(&mut out, &table, e);
             }
+            // GitHub #6852 -- read back by the `nros::main!` road.
+            if let Some(d) = &f.session_drive {
+                let table = match image {
+                    Some(id) => format!("image.{}.session_drive", toml_key(id)),
+                    None => format!("{SYSTEM}.session_drive"),
+                };
+                render_table(&mut out, &table, d);
+            }
             if f.startup != crate::horizons::StartupFacts::default() {
                 let table = match image {
                     Some(id) => format!("image.{}.startup", toml_key(id)),
@@ -384,6 +392,15 @@ impl ImageFactsFile {
                     )
                 })?),
             };
+            let session_drive = match t.get("session_drive") {
+                None => None,
+                Some(v) => Some(v.clone().try_into().map_err(|e| {
+                    format!(
+                        "{}: `{at}.session_drive` is not a session drive: {e}",
+                        origin.display()
+                    )
+                })?),
+            };
             Ok(ImageFacts {
                 transport: None,
                 arrival_waits_a_pass,
@@ -394,8 +411,7 @@ impl ImageFactsFile {
                 startup,
                 rmw_locks,
                 rmw_tasks,
-                // Not in the file: no road resolves it yet (GitHub #6852).
-                session_drive: None,
+                session_drive,
                 executors,
             })
         };
@@ -568,7 +584,10 @@ mod tests {
             Some("ticked".into()),
             ImageFacts {
                 transport: None,
-                session_drive: None,
+                session_drive: Some(crate::rta::SessionDrive::Caller {
+                    c_us: Some(12),
+                    fact: "zenoh.drive_io_cost".into(),
+                }),
                 executors: Some(BTreeMap::from([
                     (
                         "demo/talker".to_string(),
@@ -711,7 +730,7 @@ mod tests {
             None,
             ImageFacts {
                 transport: None,
-                session_drive: None,
+                session_drive: Some(crate::rta::SessionDrive::Task),
                 // Stated for no node, which is not unstated.
                 executors: Some(BTreeMap::new()),
                 arrival_waits_a_pass: Some(true),

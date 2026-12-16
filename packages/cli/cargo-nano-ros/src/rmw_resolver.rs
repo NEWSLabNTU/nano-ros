@@ -313,7 +313,8 @@ pub fn resolve_rmw_in(scan: &ScanResult, declared: &str) -> Result<ResolvedRmwIn
     let realtime = crate::transport_profile::parse_rmw_realtime(&text, &origin).map_err(fail)?;
     // #6309 -- the start-up bounds the horizon reads.
     d.startup_us = realtime
-        .and_then(|p| p.startup)
+        .as_ref()
+        .and_then(|p| p.startup.as_ref())
         .map_or((None, None), |s| (s.session_us, s.discovery_us));
     // GitHub #6456 -- the backend's stated locks, read by their one reader; a
     // malformed row stops selection here, like a malformed profile.
@@ -399,6 +400,7 @@ pub fn resolve_rmw_in(scan: &ScanResult, declared: &str) -> Result<ResolvedRmwIn
         descriptor: d,
         locks,
         tasks,
+        realtime,
     })
 }
 
@@ -431,6 +433,9 @@ pub struct ResolvedRmwIn {
     /// `[[rmw.facts.tasks]]`: the backend's own tasks and their work
     /// (GitHub #6689), `None` when it states none.
     pub tasks: Option<Vec<nros_orchestration_ir::rta::BackendTaskFact>>,
+    /// `[rmw.realtime]`: the backend's transport profile, `None` when it
+    /// states none.
+    pub realtime: Option<crate::transport_profile::RealtimeProfile>,
 }
 
 /// Why [`resolve_rmw_in`] could not lower a name.
@@ -563,6 +568,44 @@ impl ResolvedRmwIn {
     #[must_use]
     pub fn task_facts(&self) -> Option<&[nros_orchestration_ir::rta::BackendTaskFact]> {
         self.tasks.as_deref()
+    }
+
+    /// Who reads the backend's sessions on a build whose facts `fact` states
+    /// (`platform.<port>`, `knob.<key>`), from its `[[rmw.realtime.rx]]`
+    /// server rows ([`crate::transport_profile::RealtimeProfile::rx_drive`]):
+    /// a task of its own, or the executor's caller, with the cost of one
+    /// drain as `board` states it and the fact that names it. `None` when the
+    /// backend states no transport profile or no rx server.
+    // GitHub #6852: unknown is never read as a task.
+    #[must_use]
+    pub fn session_drive(
+        &self,
+        fact: &dyn Fn(&str) -> Option<f64>,
+        board: &dyn Fn(&str) -> Option<f64>,
+    ) -> Option<nros_orchestration_ir::rta::SessionDrive> {
+        use crate::transport_profile::{Drive, Param};
+        use nros_orchestration_ir::rta::SessionDrive;
+        let p = self.realtime.as_ref()?;
+        if p.rx_drive(fact)? == Drive::Task {
+            return Some(SessionDrive::Task);
+        }
+        let (cost, named) = match p.rx_poll_cost(fact) {
+            Some(Param::Board(key)) => (board(key), key.clone()),
+            Some(Param::Knob(key)) => (fact(&format!("knob.{key}")), format!("knob.{key}")),
+            Some(Param::Expr(e)) => (e.value(fact).ok(), e.to_string()),
+            None => (
+                None,
+                format!(
+                    "the cost of the `{}` backend's executor-polled `[[rmw.realtime.rx]]` server",
+                    self.declared
+                ),
+            ),
+        };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let c_us = cost
+            .filter(|c| c.is_finite() && *c >= 0.0)
+            .map(|c| c.ceil() as u64);
+        Some(SessionDrive::Caller { c_us, fact: named })
     }
 
     /// What the descriptor states for `fact` (`[rmw.facts]`, issue 2174):

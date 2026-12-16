@@ -1029,6 +1029,12 @@ fn bad_budget(q: u64, p: u64) -> Option<String> {
 
 /// The missing C of `t`.
 fn unstated_c(t: &Task) -> Gap {
+    // GitHub #6852: the drain's cost is a board fact, which its gap names.
+    if t.name == DRAIN
+        && let Some(g) = &t.unbounded
+    {
+        return g.clone();
+    }
     gap(
         "execution-time",
         &format!("`{}` states no execution time (C)", t.name),
@@ -1322,9 +1328,39 @@ pub fn analyse_levels(
     rmw: RmwFacts<'_>,
     executors: Option<&ExecutorFacts>,
 ) -> Vec<CoreVerdicts> {
+    analyse_levels_charged(
+        plans,
+        records,
+        kernel_budget,
+        arrival_waits_a_pass,
+        overheads,
+        n_cores,
+        rmw,
+        executors,
+        &std::collections::BTreeMap::new(),
+    )
+}
+
+// GitHub #6852.
+/// [`analyse_levels`] with each plan's session drain charged on its core
+/// ([`charge_drain`]), keyed by plan index. The drain's own verdict is
+/// [`drain_response`]'s, so it is not among a core's verdicts.
+#[allow(clippy::too_many_arguments)]
+pub fn analyse_levels_charged(
+    plans: &[crate::levels::LevelPlan],
+    records: &[crate::callback_record::CallbackRecord],
+    kernel_budget: bool,
+    arrival_waits_a_pass: Option<bool>,
+    overheads: &Overheads,
+    n_cores: u16,
+    rmw: RmwFacts<'_>,
+    executors: Option<&ExecutorFacts>,
+    drains: &std::collections::BTreeMap<usize, Drain>,
+) -> Vec<CoreVerdicts> {
     plans
         .iter()
-        .map(|plan| {
+        .enumerate()
+        .map(|(pi, plan)| {
             let mut core = core_from_levels(
                 plan,
                 records,
@@ -1335,9 +1371,17 @@ pub fn analyse_levels(
             core.spans_cores = n_cores > 1;
             rmw.apply(&mut core, records);
             apply_executor_facts(&mut core, records, executors);
+            if let (Some(d), Some(boot)) =
+                (drains.get(&pi), plan.levels.iter().map(|l| l.index).max())
+            {
+                charge_drain(&mut core, boot, d);
+            }
             CoreVerdicts {
                 core: plan.core,
-                verdicts: analyse(&core),
+                verdicts: analyse(&core)
+                    .into_iter()
+                    .filter(|v| v.callback != DRAIN)
+                    .collect(),
                 backend: rmw.verdicts(&core, records),
             }
         })
@@ -1461,7 +1505,7 @@ pub fn check_response(
 // GitHub #6852 (RFC-0150 S7.R1, "Session drain").
 /// Who reads the image's RMW sessions, as the backend's descriptor states it
 /// for the image's build (its `[[rmw.realtime.rx]]` server row).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SessionDrive {
     /// A task of the backend's own reads the sessions and hands each arrival
@@ -1473,6 +1517,7 @@ pub enum SessionDrive {
     Caller {
         /// One drain's cost: the drive cost of every session the executor
         /// drives, summed. `None` when the board does not state it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         c_us: Option<u64>,
         /// The board fact that states the cost (`zenoh.drive_io_cost`).
         fact: String,
@@ -1490,9 +1535,10 @@ pub enum SessionDrive {
 /// urgent). The drain runs first in its pass, so it takes the level's most
 /// urgent rank and waits only for a callback of its level already running,
 /// which the level's own blocking charges. It is released by an arrival, at
-/// most once every `period_us`, and must be done before the next. Its cost is
-/// `c_us`; unstated, the verdict is unbounded and names `fact`, the board
-/// fact that would state it. `None` when the plan has no level.
+/// most once every `drain.period_us`, and must be done before the next. Its
+/// cost is `drain.c_us`; unstated, the verdict is unbounded and names
+/// `drain.fact`, the board fact that would state it. `None` when the plan has
+/// no level.
 #[allow(clippy::too_many_arguments)]
 pub fn drain_response(
     plan: &crate::levels::LevelPlan,
@@ -1503,9 +1549,7 @@ pub fn drain_response(
     n_cores: u16,
     rmw: RmwFacts<'_>,
     executors: Option<&ExecutorFacts>,
-    c_us: Option<u64>,
-    fact: &str,
-    period_us: u64,
+    drain: &Drain,
 ) -> Option<Verdict> {
     let boot = plan.levels.iter().map(|l| l.index).max()?;
     let mut core = core_from_levels(
@@ -1518,30 +1562,61 @@ pub fn drain_response(
     core.spans_cores = n_cores > 1;
     rmw.apply(&mut core, records);
     apply_executor_facts(&mut core, records, executors);
-    let name = DRAIN.to_string();
+    charge_drain(&mut core, boot, drain);
+    analyse(&core).into_iter().find(|v| v.callback == DRAIN)
+}
+
+// GitHub #6852.
+/// One plan's session drain: what [`drain_response`] bounds and
+/// [`charge_drain`] charges.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Drain {
+    /// One drain's cost; `None` when the board does not state it.
+    pub c_us: Option<u64>,
+    /// The board fact that would state it (`zenoh.drive_io_cost`).
+    pub fact: String,
+    /// Its least release distance: it runs at most once per arrival of an
+    /// input it feeds.
+    pub period_us: u64,
+}
+
+// GitHub #6852.
+/// Charge `drain` on `core`, whose boot (least urgent) level is `boot`.
+///
+/// The drain is one more job of the boot level at its most urgent rank, so
+/// each of that level's callbacks is charged one drain per drain release
+/// (interference, at the drain's rate). It runs at the front of the boot
+/// pass under the executor's hold, so a callback of a more urgent level on
+/// this executor waits for one drain already started (blocking, the most
+/// of one job's cost, beside any other less urgent job it cannot preempt).
+/// An unstated cost leaves every callback it is charged to unbounded,
+/// naming `drain.fact`.
+pub fn charge_drain(core: &mut Core, boot: usize, drain: &Drain) {
+    let period = drain.period_us.max(1);
     core.tasks.push(Task {
         refused: None,
-        name: name.clone(),
+        name: DRAIN.to_string(),
         level: boot,
         rank: 0,
-        c_us,
+        c_us: drain.c_us,
         // Whether a session read waits is the board's fact, not stated yet.
         suspension: None,
         queue: Queue::NotAQueue,
         evidence: Evidence::Declared,
         arrival: Some(Arrival {
-            period_us: period_us.max(1),
+            period_us: period,
             jitter_us: 0,
         }),
-        d_us: Some(period_us.max(1)),
+        d_us: Some(period),
         miss: None,
         service: Service::Direct,
-        unbounded: c_us.is_none().then(|| {
+        unbounded: drain.c_us.is_none().then(|| {
             gap(
                 "session-drain",
                 &format!(
                     "the boot level drives the RMW sessions, and the board states no \
-                     `{fact}`, the cost of one drain"
+                     `{}`, the cost of one drain",
+                    drain.fact
                 ),
             )
         }),
@@ -1549,7 +1624,9 @@ pub fn drain_response(
         extra_pass: false,
         tick_released: false,
     });
-    analyse(&core).into_iter().find(|v| v.callback == name)
+    for t in core.tasks.iter_mut().filter(|t| t.level < boot) {
+        t.np_with.push(DRAIN.to_string());
+    }
 }
 
 /// The name [`drain_response`] gives the drain's verdict.

@@ -226,6 +226,178 @@ pub fn executor_facts_in(
     Some(executor_facts(&rows))
 }
 
+// GitHub #6852.
+/// The knob rows `image`'s build reads, as its roads compose them: its
+/// board's `[knobs]` under its own `[image.<id>.knobs]` and `env`
+/// ([`crate::cmd::leaf_settings::image_block_layers_over`]), by env
+/// spelling. No board: the image's rows alone, as its build has. `None` when
+/// a rung cannot be read: the image is not in `sys`, its board is not in
+/// `catalog`, or a row is refused (the build refuses it too).
+pub fn image_knob_rows(
+    sys: &SystemToml,
+    image_id: &str,
+    bringup_dir: &std::path::Path,
+    nano_ros_root: Option<&std::path::Path>,
+    catalog: Option<&crate::orchestration::board_descriptor::BoardCatalog>,
+) -> Option<std::collections::BTreeMap<String, String>> {
+    use crate::cmd::leaf_settings::{BoardPackages, BoardRung, BoardRungCarries};
+    let image = sys.image_for(image_id)?;
+    let pkg = crate::knob_catalog::load_written_for(bringup_dir);
+    let rung = match image.board.as_deref() {
+        None => BoardRung::new(),
+        Some(board) => {
+            let descriptor = crate::cmd::board_facts::resolve_board(catalog?, board)?;
+            let linked = crate::knob_catalog::linked_owners(
+                image.rmw.as_deref(),
+                Some(board),
+                Some(descriptor.platform.kebab()),
+                nano_ros_root,
+            );
+            crate::cmd::leaf_settings::board_rung_of(
+                descriptor,
+                nano_ros_root,
+                board,
+                // Every key the board states: the knob may reach the build
+                // by `NROS_BOARD_TOML` rather than these rows.
+                BoardRungCarries::Every,
+                BoardPackages {
+                    catalog: pkg.as_ref(),
+                    linked: &linked,
+                },
+            )
+            .ok()?
+        }
+    };
+    crate::cmd::leaf_settings::image_block_layers_over(Some(image_id), &image, &rung, pkg.as_ref())
+        .ok()
+}
+
+// GitHub #6852.
+/// A registry knob's value on a build, by its key (`zenoh.multi_thread`),
+/// through the ladder: the environment (`env`, given the knob's env
+/// spelling), then `rows` ([`image_knob_rows`]), then the registry's own
+/// unconditional default. A bool reads 1 or 0. `None` when no rung states
+/// it, the rows are unknown, or the value is not a number.
+pub fn knob_value(
+    key: &str,
+    rows: Option<&std::collections::BTreeMap<String, String>>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<f64> {
+    let row = nros_zephyr_build::knob_by_image_key(key)?;
+    let default = || match row.default {
+        nros_zephyr_build::KnobDefault::Kconfig([only]) if only.when.is_none() => {
+            Some(only.value.to_string())
+        }
+        _ => None,
+    };
+    let stated = match env(row.env) {
+        Some(v) => v,
+        None => match rows?.get(row.env) {
+            Some(v) => v.clone(),
+            None => default()?,
+        },
+    };
+    match stated.trim() {
+        "0" | "false" | "FALSE" | "off" | "OFF" | "n" | "N" => Some(0.0),
+        "true" | "TRUE" | "on" | "ON" | "y" | "Y" => Some(1.0),
+        v => v.parse().ok(),
+    }
+}
+
+// GitHub #6852.
+/// Who reads the image's RMW sessions on its build: the backend's
+/// `[[rmw.realtime.rx]]` server rows read with the image's platform port
+/// (`platform.<port>`) and its knobs ([`knob_value`] over `rows`). A task
+/// of the backend's own, or the executor's caller with the cost of one drain
+/// and the board fact that would state it. No board file states such a
+/// cost yet, so a caller-driven image's cost is unstated and its analysis
+/// names the fact. `None` when the RMW, its profile or the platform is not
+/// known, which the analysis reads as the caller with the cost unstated.
+pub fn session_drive(
+    rmws: &crate::orchestration::rmw_index::RmwIndex,
+    rmw: Option<&str>,
+    platform: Option<&str>,
+    rows: Option<&std::collections::BTreeMap<String, String>>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<nros_orchestration_ir::rta::SessionDrive> {
+    let platform = platform?;
+    let backend = rmws.resolve(rmw.filter(|r| !r.is_empty())?).ok()?;
+    let fact = |f: &str| {
+        if let Some(port) = f.strip_prefix("platform.") {
+            return Some(if port == platform { 1.0 } else { 0.0 });
+        }
+        knob_value(f.strip_prefix("knob.")?, rows, env)
+    };
+    backend.session_drive(&fact, &|_board_fact| None)
+}
+
+/// [`session_drive`] with the environment rung read through the one ladder
+/// (`nros_zephyr_build::knob`).
+pub fn session_drive_of_build(
+    rmws: &crate::orchestration::rmw_index::RmwIndex,
+    rmw: Option<&str>,
+    platform: Option<&str>,
+    rows: Option<&std::collections::BTreeMap<String, String>>,
+) -> Option<nros_orchestration_ir::rta::SessionDrive> {
+    session_drive(rmws, rmw, platform, rows, &|env| {
+        nros_zephyr_build::knob(env).stated_str()
+    })
+}
+
+// GitHub #6852.
+/// [`session_drive_of_build`] for `image_id` (`None`: the system's answer),
+/// for a road that has not resolved the image's platform: it is resolved
+/// here as `codegen-system` resolves it (the image's board's platform; no
+/// board, the host's). `None` when the board catalog, the platform or the
+/// knob rows cannot be read.
+pub fn session_drive_for_image(
+    rmws: &crate::orchestration::rmw_index::RmwIndex,
+    sys: &SystemToml,
+    image_id: Option<&str>,
+    rmw: Option<&str>,
+    bringup_dir: &std::path::Path,
+    nano_ros_root: Option<&std::path::Path>,
+) -> Option<nros_orchestration_ir::rta::SessionDrive> {
+    use crate::orchestration::{board_descriptor::BoardCatalog, sched_task_resolver};
+    let catalog = match sched_task_resolver::target_board_id(sys, image_id) {
+        None => BoardCatalog::default(),
+        Some(_) => crate::cmd::board::catalog_for_dir(nano_ros_root?, bringup_dir).ok()?,
+    };
+    let platform = sched_task_resolver::derive_target_platform(sys, image_id, &catalog).ok()?;
+    session_drive_on(
+        rmws,
+        sys,
+        image_id,
+        rmw,
+        platform.kebab(),
+        bringup_dir,
+        nano_ros_root,
+        &catalog,
+    )
+}
+
+// GitHub #6852.
+/// [`session_drive_of_build`] for `image_id` on `platform`, its knob rows
+/// read over `catalog` ([`image_knob_rows`]); the system's answer
+/// (`image_id` naming no image) reads none, as its build does.
+#[allow(clippy::too_many_arguments)]
+pub fn session_drive_on(
+    rmws: &crate::orchestration::rmw_index::RmwIndex,
+    sys: &SystemToml,
+    image_id: Option<&str>,
+    rmw: Option<&str>,
+    platform: &str,
+    bringup_dir: &std::path::Path,
+    nano_ros_root: Option<&std::path::Path>,
+    catalog: &crate::orchestration::board_descriptor::BoardCatalog,
+) -> Option<nros_orchestration_ir::rta::SessionDrive> {
+    let rows = match image_id.filter(|id| sys.image.contains_key(*id)) {
+        Some(id) => image_knob_rows(sys, id, bringup_dir, nano_ros_root, Some(catalog))?,
+        None => Default::default(),
+    };
+    session_drive_of_build(rmws, rmw, Some(platform), Some(&rows))
+}
+
 /// [`image_facts`] with the fact lookup injected, for tests.
 pub fn image_facts_with(
     rmw: Option<&str>,
@@ -240,9 +412,8 @@ pub fn image_facts_with(
         startup: Default::default(),
         rmw_locks: None,
         rmw_tasks: None,
-        // GitHub #6852: no road resolves the session's drive mode yet (the
-        // image's platform and knobs against the backend's rx rows), so the
-        // analysis charges every image the boot worker's drain.
+        // GitHub #6852: each road sets it ([`session_drive`]), with the
+        // image's platform and knobs this constructor is not handed.
         session_drive: None,
         // #6597: no road resolves the transport profiles yet, so every guard
         // hop is a gap that says so (the second part fills this).
@@ -595,6 +766,95 @@ mod tests {
         assert!(err.contains("`zpico_exec`"), "{err}");
         assert_eq!(
             image_facts(&idx, None, None, None, Default::default(), None).rmw_tasks,
+            None
+        );
+    }
+
+    // GitHub #6852 -- a knob's value through the ladder: the environment,
+    // then the image's rows, then the registry's default; rows that could
+    // not be read state nothing below the environment.
+    #[test]
+    fn a_knob_is_read_env_first_then_the_rows_then_the_registry_default() {
+        let rows = |v: &str| {
+            std::collections::BTreeMap::from([(
+                "NROS_ZENOH_MULTI_THREAD".to_string(),
+                v.to_string(),
+            )])
+        };
+        let no_env = |_: &str| None;
+        let off_env = |_: &str| Some("0".to_string());
+        let empty = std::collections::BTreeMap::new();
+        assert_eq!(
+            knob_value("zenoh.multi_thread", Some(&empty), &no_env),
+            Some(1.0)
+        );
+        assert_eq!(
+            knob_value("zenoh.multi_thread", Some(&rows("0")), &no_env),
+            Some(0.0)
+        );
+        assert_eq!(
+            knob_value("zenoh.multi_thread", Some(&rows("1")), &off_env),
+            Some(0.0)
+        );
+        assert_eq!(knob_value("zenoh.multi_thread", None, &no_env), None);
+        assert_eq!(knob_value("zenoh.multi_thread", None, &off_env), Some(0.0));
+        assert_eq!(knob_value("no.such_knob", Some(&empty), &no_env), None);
+    }
+
+    // GitHub #6852 -- the road's answer to who reads the sessions, port by
+    // port: zenoh's own thread where its port runs one (POSIX and Zephyr
+    // with the knob on, its default; FreeRTOS; NuttX), the caller elsewhere
+    // (ThreadX, bare metal, POSIX with the knob off) and always on XRCE,
+    // each with the drain cost no board states and the fact that would.
+    // Anything the road cannot read is unknown, never a task.
+    #[test]
+    fn the_road_reads_the_session_drive_from_the_platform_and_its_knobs() {
+        use nros_orchestration_ir::rta::SessionDrive;
+        let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
+        let no_env = |_: &str| None;
+        let empty = std::collections::BTreeMap::new();
+        let off = std::collections::BTreeMap::from([(
+            "NROS_ZENOH_MULTI_THREAD".to_string(),
+            "0".to_string(),
+        )]);
+        let caller = |fact: &str| {
+            Some(SessionDrive::Caller {
+                c_us: None,
+                fact: fact.into(),
+            })
+        };
+        let drive = |rmw: &str, platform: Option<&str>, rows| {
+            session_drive(&idx, Some(rmw), platform, rows, &no_env)
+        };
+        for platform in ["posix", "zephyr", "freertos", "nuttx"] {
+            assert_eq!(
+                drive("zenoh", Some(platform), Some(&empty)),
+                Some(SessionDrive::Task),
+                "{platform}"
+            );
+        }
+        for platform in ["threadx-linux", "threadx-riscv64", "bare-metal", "stm32"] {
+            assert_eq!(
+                drive("zenoh", Some(platform), Some(&empty)),
+                caller("zenoh.drive_io_cost"),
+                "{platform}"
+            );
+        }
+        assert_eq!(
+            drive("zenoh", Some("posix"), Some(&off)),
+            caller("zenoh.drive_io_cost")
+        );
+        assert_eq!(
+            drive("zenoh", Some("posix"), None),
+            caller("zenoh.drive_io_cost")
+        );
+        assert_eq!(
+            drive("xrce", Some("posix"), Some(&empty)),
+            caller("xrce.drive_io_cost")
+        );
+        assert_eq!(drive("zenoh", None, Some(&empty)), None);
+        assert_eq!(
+            session_drive(&idx, None, Some("posix"), Some(&empty), &no_env),
             None
         );
     }
