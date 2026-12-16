@@ -45,6 +45,9 @@ pub fn collect_callback_groups(
     components: &[SystemComponentEntry],
 ) -> BTreeMap<String, Vec<CallbackGroupDecl>> {
     let from_metadata = metadata_callback_groups(&cfg.workspace_root);
+    // GitHub #6976 -- the groups a Rust node's code states reach this road as
+    // they reach the entry macro.
+    let from_sidecars = sidecar_callback_groups(&cfg.workspace_root);
     let mut map = BTreeMap::new();
     for c in components {
         // Two sources, merged PER GROUP by the row builder every road uses
@@ -66,7 +69,11 @@ pub fn collect_callback_groups(
         //
         // The package manifest's `callback_groups` was once a third rung; it is
         // refused at parse now (`ComponentMetadata::retired_callback_groups`).
-        let declared = from_metadata.get(&c.name).cloned().unwrap_or_default();
+        let mut declared = from_metadata.get(&c.name).cloned().unwrap_or_default();
+        union_groups(
+            &mut declared,
+            from_sidecars.get(&(c.pkg.clone(), c.name.clone())),
+        );
         let rows =
             nros_orchestration_ir::entry_groups::node_callback_groups(&declared, &c.group_tasks);
         if !rows.is_empty() {
@@ -74,6 +81,37 @@ pub fn collect_callback_groups(
         }
     }
     map
+}
+
+// GitHub #6976 -- one reader for both roads: the macro reads the same
+// sidecars through the same function (`nros-macros` `source_metadata_sidecars`).
+/// The callback groups each Rust node's code states (`node.callback_group(..)`),
+/// from the source-metadata sidecars `nros sync` writes (`callbacks[].group`),
+/// keyed `(package, executable)`.
+///
+/// Read through [`nros_orchestration_ir::entry_groups::groups_of_component`],
+/// the function the entry macro reads them with, so the CLI roads and the macro
+/// see the same group ids. An unreadable sidecar is skipped, as
+/// [`load_workspace_metadata`](super::model_ingest::load_workspace_metadata)
+/// skips it for the slot count.
+pub fn sidecar_callback_groups(ws_root: &Path) -> BTreeMap<(String, String), Vec<String>> {
+    let mut out: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    for doc in super::model_ingest::load_workspace_metadata(ws_root) {
+        if let Some((key, ids)) = nros_orchestration_ir::entry_groups::groups_of_component(&doc) {
+            union_groups(out.entry(key).or_default(), Some(&ids));
+        }
+    }
+    out
+}
+
+/// Add each group id of `more` to `into` that it does not hold yet, keeping
+/// the order each was first stated in.
+pub fn union_groups(into: &mut Vec<String>, more: Option<&Vec<String>>) {
+    for id in more.into_iter().flatten() {
+        if !into.contains(id) {
+            into.push(id.clone());
+        }
+    }
 }
 
 /// phase-459 W1 (issue 1426) - `CALLBACK_GROUPS` as a `codegen-system` input.
@@ -871,6 +909,118 @@ priority = 10
                 &[component("telem_pkg", "telem_node")],
             );
             assert!(map.is_empty(), "{map:?}");
+        }
+
+        // GitHub #6976.
+        /// A Rust node's sidecar as `nros sync` writes it: one timer callback
+        /// in each of `groups`.
+        fn rust_sidecar(pkg: &str, exec: &str, groups: &[&str]) -> String {
+            let cbs: Vec<String> = groups
+                .iter()
+                .enumerate()
+                .map(|(i, g)| {
+                    format!(
+                        "{{\"id\":\"tick{i}\",\"kind\":\"timer\",\"group\":\"{g}\",\
+                         \"effects\":[],\"source\":{{\"artifact\":\"src/lib.rs\",\
+                         \"line\":null,\"column\":null}}}}"
+                    )
+                })
+                .collect();
+            format!(
+                "{{\"version\":10,\"package\":\"{pkg}\",\"component\":\"{exec}\",\
+                 \"language\":\"rust\",\"executable\":\"{exec}\",\
+                 \"exported_symbol\":\"nros_component_{exec}\",\"nodes\":[],\
+                 \"callbacks\":[{}],\"parameters\":[],\
+                 \"trace\":{{\"generator\":\"test\",\"package_manifest\":\"package.xml\",\
+                 \"source_artifacts\":[]}}}}",
+                cbs.join(",")
+            )
+        }
+
+        /// A colcon workspace with one Rust package whose sidecar states
+        /// `groups` for `(pkg, exec)`.
+        fn rust_workspace(pkg: &str, exec: &str, groups: &[&str]) -> tempfile::TempDir {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            write(&tmp.path().join(".colcon_workspace"), "");
+            write(
+                &tmp.path().join(format!("src/{pkg}/package.xml")),
+                &format!(
+                    "<package format=\"3\"><name>{pkg}</name><version>0.1.0</version>\
+                     <description>d</description><maintainer email=\"a@b.c\">a</maintainer>\
+                     <license>Apache-2.0</license></package>\n"
+                ),
+            );
+            write(
+                &tmp.path().join(format!("src/{pkg}/metadata/{exec}.json")),
+                &rust_sidecar(pkg, exec, groups),
+            );
+            tmp
+        }
+
+        /// The groups a Rust node's code states reach `codegen-system`, and
+        /// they are the rows the entry macro builds from the same sidecar:
+        /// `groups_of_component` for the ids, `node_callback_groups` for the
+        /// rows.
+        #[test]
+        fn a_rust_nodes_stated_groups_reach_the_cli_as_they_reach_the_macro() {
+            let tmp = rust_workspace("urgent_pkg", "urgent", &["main", "aux"]);
+            let mut urgent = component("urgent_pkg", "urgent");
+            urgent
+                .group_tasks
+                .insert("aux".to_string(), "background".to_string());
+            let cli = collect_callback_groups(&cfg_at(tmp.path()), &[urgent.clone()]);
+
+            let raw =
+                std::fs::read_to_string(tmp.path().join("src/urgent_pkg/metadata/urgent.json"))
+                    .expect("sidecar");
+            let value: serde_json::Value = serde_json::from_str(&raw).expect("json");
+            let (key, ids) = nros_orchestration_ir::entry_groups::groups_of_component(&value)
+                .expect("identity keys");
+            assert_eq!(key, ("urgent_pkg".to_string(), "urgent".to_string()));
+            let macro_rows = nros_orchestration_ir::entry_groups::node_callback_groups(
+                &ids,
+                &urgent.group_tasks,
+            );
+
+            assert_eq!(cli.get("urgent"), Some(&macro_rows), "{cli:?}");
+            let by_id: BTreeMap<&str, &str> = macro_rows
+                .iter()
+                .map(|d| (d.id.as_str(), d.sched_task.as_str()))
+                .collect();
+            assert_eq!(by_id.get("main"), Some(&DEFAULT_SCHED_TASK));
+            assert_eq!(by_id.get("aux"), Some(&"background"));
+        }
+
+        /// A sidecar names its node by package and executable: another
+        /// package's node of the same name gets none of its groups.
+        #[test]
+        fn a_sidecar_states_groups_only_for_its_own_package_and_executable() {
+            let tmp = rust_workspace("urgent_pkg", "urgent", &["main"]);
+            let map = collect_callback_groups(
+                &cfg_at(tmp.path()),
+                &[
+                    component("other_pkg", "urgent"),
+                    component("urgent_pkg", "burner"),
+                ],
+            );
+            assert!(map.is_empty(), "{map:?}");
+        }
+
+        /// The cmake keyword and the Rust sidecar are unioned, each id once.
+        #[test]
+        fn the_cmake_keyword_and_the_rust_sidecar_are_one_set_of_ids() {
+            let tmp = rust_workspace("urgent_pkg", "urgent", &["main", "aux"]);
+            write(
+                &tmp.path().join("build/nros-metadata.json"),
+                &doc(&[("urgent", &["main", "extra"])]),
+            );
+            let map =
+                collect_callback_groups(&cfg_at(tmp.path()), &[component("urgent_pkg", "urgent")]);
+            let ids: Vec<&str> = map["urgent"].iter().map(|d| d.id.as_str()).collect();
+            assert_eq!(ids.len(), 3, "{ids:?}");
+            for id in ["main", "extra", "aux"] {
+                assert!(ids.contains(&id), "{ids:?}");
+            }
         }
     }
 }
