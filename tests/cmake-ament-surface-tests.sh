@@ -595,4 +595,161 @@ expect "15. ...naming both remedies" "or state DEPLOY zephyr" "$out"
 
 fi  # have_cli (cases 14-15)
 
+# 16. GitHub #6929 / #6941 -- released Autoware packages, CMakeLists.txt
+#     unmodified (autoware_universe 0.53.2): `autoware_package()` from
+#     `autoware_cmake`, a component registered through
+#     `autoware_agnocast_wrapper_register_node`, and the `<test_depend>`s
+#     every Autoware package names. The package.xml keeps the upstream
+#     dependency names this case can answer without message codegen.
+if [ "$have_cli" -eq 1 ]; then
+w="$WORK/autoware"; d="$w/src/autoware_command_mode_decider"
+mkdir -p "$d/src/plugin" "$w/src/autoware_stop_mode_operator/src"
+for f in src/plugin/plugin.cpp src/plugin/status.cpp src/command_mode_decider_base.cpp; do
+    : > "$d/$f"
+done
+: > "$w/src/autoware_stop_mode_operator/src/stop_mode_operator.cpp"
+: > "$w/src/autoware_stop_mode_operator/src/continuous_condition.cpp"
+cat > "$d/package.xml" <<'XML'
+<?xml version="1.0"?>
+<package format="3">
+  <name>autoware_command_mode_decider</name>
+  <version>0.53.0</version>
+  <description>The autoware_command_mode_decider package</description>
+  <maintainer email="isamu.takagi@tier4.jp">Takagi, Isamu</maintainer>
+  <license>Apache License 2.0</license>
+  <buildtool_depend>ament_cmake_auto</buildtool_depend>
+  <buildtool_depend>autoware_cmake</buildtool_depend>
+  <depend>autoware_agnocast_wrapper</depend>
+  <depend>autoware_utils_rclcpp</depend>
+  <depend>rclcpp</depend>
+  <depend>rclcpp_components</depend>
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>autoware_lint_common</test_depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
+XML
+sed -e 's/autoware_command_mode_decider/autoware_stop_mode_operator/' \
+    -e '/agnocast/d' -e '/autoware_utils_rclcpp/d' "$d/package.xml" \
+    > "$w/src/autoware_stop_mode_operator/package.xml"
+# autoware_utils_rclcpp (autoware_utils 1.4.2): a header-only package, built
+# from source as a sibling, CMakeLists verbatim.
+u="$w/src/autoware_utils_rclcpp"
+mkdir -p "$u/include/autoware_utils_rclcpp"
+: > "$u/include/autoware_utils_rclcpp/polling_subscriber.hpp"
+sed -e 's/autoware_command_mode_decider/autoware_utils_rclcpp/' \
+    -e '/agnocast/d' -e '/autoware_utils_rclcpp<\/depend>/d' -e '/rclcpp_components/d' \
+    "$d/package.xml" > "$u/package.xml"
+cat > "$u/CMakeLists.txt" <<'CML'
+cmake_minimum_required(VERSION 3.14)
+project(autoware_utils_rclcpp)
+
+find_package(autoware_cmake REQUIRED)
+autoware_package()
+
+if(BUILD_TESTING)
+  file(GLOB_RECURSE test_files test/*.cpp)
+  ament_auto_add_gtest(test_${PROJECT_NAME} ${test_files})
+endif()
+
+ament_auto_package()
+CML
+# Verbatim from autoware_universe 0.53.2.
+cat > "$d/CMakeLists.txt" <<'CML'
+cmake_minimum_required(VERSION 3.8)
+project(autoware_command_mode_decider)
+
+find_package(autoware_cmake REQUIRED)
+autoware_package()
+
+ament_auto_add_library(${PROJECT_NAME} SHARED
+  "src/plugin/plugin.cpp"
+  "src/plugin/status.cpp"
+  "src/command_mode_decider_base.cpp"
+)
+
+target_include_directories(${PROJECT_NAME} PRIVATE
+  "src"
+)
+
+autoware_agnocast_wrapper_register_node(${PROJECT_NAME}
+  PLUGIN "autoware::command_mode_decider::CommandModeDeciderBase"
+  EXECUTABLE "command_mode_decider_node"
+  AGNOCAST_EXECUTOR CallbackIsolatedAgnocastExecutor
+  ROS2_EXECUTOR MultiThreadedExecutor
+)
+
+if(BUILD_TESTING)
+endif()
+
+ament_auto_package(INSTALL_TO_SHARE config launch)
+CML
+cat > "$w/src/autoware_stop_mode_operator/CMakeLists.txt" <<'CML'
+cmake_minimum_required(VERSION 3.8)
+project(autoware_stop_mode_operator)
+
+find_package(autoware_cmake REQUIRED)
+autoware_package()
+
+ament_auto_add_library(${PROJECT_NAME} SHARED
+  "src/stop_mode_operator.cpp"
+  "src/continuous_condition.cpp"
+)
+
+rclcpp_components_register_node(${PROJECT_NAME}
+  PLUGIN "autoware::stop_mode_operator::StopModeOperator"
+  EXECUTABLE "stop_mode_operator_node"
+)
+
+if(BUILD_TESTING)
+endif()
+
+ament_auto_package(INSTALL_TO_SHARE config launch)
+CML
+cat > "$w/CMakeLists.txt" <<CML
+cmake_minimum_required(VERSION 3.22)
+project(ws CXX)
+add_library(nros_runtime_stand_in INTERFACE)
+add_library(NanoRos::NanoRosCpp ALIAS nros_runtime_stand_in)
+set(NROS_INTERFACE_SEARCH_PATH "\${CMAKE_SOURCE_DIR}/src")
+include("$ROOT/cmake/NanoRosAmentSurface.cmake")
+add_subdirectory(src/autoware_utils_rclcpp)
+add_subdirectory(src/autoware_command_mode_decider)
+add_subdirectory(src/autoware_stop_mode_operator)
+foreach(_t command_mode_decider_node stop_mode_operator_node)
+    get_target_property(_std \${_t} CXX_STANDARD)
+    message(STATUS "\${_t} std=[\${_std}]")
+endforeach()
+get_directory_property(_opts DIRECTORY src/autoware_command_mode_decider COMPILE_OPTIONS)
+get_directory_property(_root_opts COMPILE_OPTIONS)
+message(STATUS "decider opts=[\${_opts}] root opts=[\${_root_opts}]")
+get_target_property(_dl autoware_command_mode_decider LINK_LIBRARIES)
+message(STATUS "decider LINK=[\${_dl}]")
+CML
+out="$(AMENT_PREFIX_PATH= cmake -S "$w" -B "$w/b" 2>&1)" || true
+expect "16. released Autoware packages configure unmodified" "Generating done" "$out"
+expect "16. the agnocast-wrapped component is an executable, built as C++17" \
+    "command_mode_decider_node std=[17]" "$out"
+expect "16. ...and the plain rclcpp_components one" "stop_mode_operator_node std=[17]" "$out"
+expect "16. autoware_utils_rclcpp builds from source and the component links it" \
+    "autoware_utils_rclcpp::autoware_utils_rclcpp" "$out"
+expect "16. ...and upstream's warning flags, in the package's own directory" \
+    "decider opts=[-Wall;-Wextra;-Wpedantic] root opts=[]" "$out"
+main="$w/b/src/autoware_command_mode_decider/nros_ament_main/command_mode_decider_node_main.cpp"
+if [ -f "$main" ]; then
+    expect "16. the wrapper's main constructs the PLUGIN" \
+        "make_component<autoware::command_mode_decider::CommandModeDeciderBase>" "$(cat "$main")"
+else
+    echo "  FAIL  16. no generated main at $main"; fail=1
+fi
+out="$(ENABLE_AGNOCAST=1 AMENT_PREFIX_PATH= cmake -S "$w" -B "$w/b2" 2>&1)" || true
+expect "16. ENABLE_AGNOCAST=1 is refused by name" \
+    "ENABLE_AGNOCAST=1, but nano-ros has no agnocast" "$out"
+sed -i 's/ROS2_EXECUTOR MultiThreadedExecutor/ROS2_EXECUTOR EventsExecutor/' "$d/CMakeLists.txt"
+out="$(AMENT_PREFIX_PATH= cmake -S "$w" -B "$w/b3" 2>&1 | tr -s ' \n' '  ')" || true
+expect "16. an executor upstream does not accept is refused as upstream does" \
+    "invalid ROS2_EXECUTOR 'EventsExecutor'" "$out"
+fi  # have_cli (case 16)
+
 [ "$fail" -eq 0 ] && echo "cmake-ament-surface: OK" || { echo "cmake-ament-surface: FAILED"; exit 1; }

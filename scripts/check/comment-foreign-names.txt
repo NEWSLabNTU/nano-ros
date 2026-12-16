@@ -339,7 +339,6 @@ DiagnosedPublisher::publish
 InterProcessPollingSubscriber::takeData
 aon_echo
 autoware_external_cmd_selector
-autoware_package
 autoware_sentinel
 autoware_utils
 autoware_utils::InterProcessPollingSubscriber
