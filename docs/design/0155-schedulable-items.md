@@ -1168,7 +1168,10 @@ only from primitives the target RTOS has, and each has its own analysis.
   - This is the dynamic-priority executor analysed for ROS 2 by Arafat et al. ("Response time analysis for
     dynamic priority scheduling in ROS2", DAC 2022, UNVERIFIED citation, to be checked before the RFC is
     marked Stable).
-  - *Analysis:* as R2, except that while an item runs, only threads above the item's own priority interfere.
+  - *Analysis:* as R2, except that only threads above the item's own priority interfere. **Correction (the
+    appendix proof):** another R4 thread that is elevated above an item's priority still finishes the lower item
+    it is running first, so each higher release in another R4 thread is charged `C_j + max C_l` over that
+    thread's lower items. This is an inheritance-like term that R2 does not have.
   - *Cost:* two priority-set calls per item, measured per board as a kernel overhead (D11).
   - It removes R2's inversion, where a high-priority item waits in a low-priority thread.
 
@@ -1410,6 +1413,8 @@ fold it into the roadmap with a decision point". Each decision below holds until
 
 ## Changelog
 
+- 2026-12-16: correction to R4's analysis: a higher release in another elevated R4 thread is charged with
+  that thread's longest lower item (inheritance-like term).
 - 2026-12-16: correction to D17's mapping step 3: an R1 miss is not evidence of infeasibility, since full
   preemption does not dominate limited preemption. A refusal reports "no realization found by the search",
   never infeasibility.
