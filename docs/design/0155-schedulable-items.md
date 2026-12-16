@@ -246,7 +246,9 @@ it stops when nothing moves or at a round cap, where a still-moving item is Unbo
 
 ### D5 — What the analysis counts
 
-Every item is a task in the analysis, with its own cost, release and blocking. Today's special terms become
+Every item is a task in the analysis, with its own cost, release and blocking. How it blocks and interferes
+depends on its realization (D17): preemptively as an R1 or R3 thread, non-preemptively inside an R2 or R4
+thread; D17's limited-preemption analysis covers both on one core. Today's special terms become
 ordinary items:
 - the pass-tail sum (#6820 R1);
 - the tick term (#6820);
@@ -343,6 +345,9 @@ Two consequences:
 Items keep the timing counters: an item's cost is measured, which is the point of D5. A per-wake chore item
 costs one slot per worker thread, not one per wake. Only **two** chore items exist (D1), not 5 as first
 counted.
+
+**An R1 or R3 item costs a thread, not only a slot** (D17): its stack and the RTOS's control block, both board
+facts. The mapper weighs that against the board's stated RAM (D17, compress step).
 
 **Slots are also a capacity.** A ready set is a bit mask, so an executor has at most 256 slots, and system
 items use some of them. They are counted in the same derivation as callbacks, so an image near the limit is
@@ -790,7 +795,9 @@ premise.
    a wake with no source, an item not dispatched next under P-order, or a lock held across items.
 
 **Two engines.**
-- **A discrete-event simulator of D0–D11's semantics**, small and deterministic, which runs millions of
+- **A discrete-event simulator of D0–D11's and D17's semantics** (the four realizations, R4's priority
+  raise, preemption thresholds, and equal-priority time slicing where the target has it on), small and
+  deterministic, which runs millions of
   schedules per minute. It is the search engine and the independent model the analysis is checked against.
   It shares the item table with the analysis and nothing else, so a bug in the analysis is not copied into
   it.
@@ -972,9 +979,9 @@ by kind). The derivation is:
    - on a **triggering** edge, a consumer is not below its producer: PiCAS's rule, so that downstream work
      runs as soon as its input exists instead of queueing behind unrelated work;
    - on a **sampled** co-released edge, the producer is dispatched first (D10 case 12).
-2. **Group into worker threads.** Start with one worker thread per criticality-and-period class. Merge a
-   chain's consecutive items into their producer's worker thread while the blocking that merging adds
-   (D8) keeps every deadline, and split where it does not.
+2. **Choose realizations and group.** Superseded by D17's algorithm: start fully separated (R1), then merge
+   to the board's resources (R3, R4 or R2), refusing where no mapping keeps every guarantee. Steps 3–5 below
+   are its placement, priority and check steps.
 3. **Place worker threads on cores.** Worst-fit decreasing by utilization, as PiCAS does, so per-core load
    stays balanced. Items that share data through a mutually exclusive group are kept on one core.
 4. **Allocate priorities** by RFC-0079 (Audsley's optimal priority assignment where the test is OPA-compatible,
@@ -1193,6 +1200,77 @@ thread actually has, read back from the RTOS at the seal, and the threshold wher
   - an RTIC task is R1 on hardware interrupt priorities;
   - its shared-resource ceiling is the Stack Resource Policy, which R3's threshold generalises.
 
+**Mixing realizations on one core: the one analysis.**
+- **What each realization is to the RTOS:**
+  - an R1 or R3 item is a preemptible RTOS thread;
+  - an R2 or R4 thread is also a preemptible thread, whose own items do not preempt each other.
+
+  The fixed point (D9) is therefore a fixed-priority analysis with **limited preemption**: an item's response is
+  - its own cost;
+  - **blocking**: the longest item already running that it cannot preempt (a lower-order item in its R2 or R4
+    thread, or a lower-priority thread inside its R3 non-preemptive group), plus lock blocking (D4);
+  - **interference** from every higher-priority RTOS thread on the core, preemptively;
+  - **interference** from higher-order items of its own R2 or R4 thread released before it starts.
+- **The busy period spans several jobs.** A non-preemptive or threshold analysis that checks only the first
+  job of a busy period is optimistic. That was shown for deferred preemption by Bril, Lukkien and Verhaegh
+  ("Worst-case response time analysis of real-time tasks under fixed-priority scheduling with deferred
+  preemption", Real-Time Systems 42, 2009), and the same correction applies to preemption thresholds (Regehr,
+  RTSS 2002, UNVERIFIED citation). The analysis therefore iterates over every job in the level-i active
+  period. The incubated `rta.rs` is checked against this before step 9 of the migration, and the D13
+  simulator has a seed built for it.
+- **R4's priority rule.** The thread's priority is the maximum of its running item's priority and those of
+  its ready items, raised on release by whoever releases the item (the transport drive, a timer, an ISR's
+  wake path). Without the raise, a high-priority item released while a low one runs would wait at the low
+  priority behind middle-priority threads: Pathfinder's inversion inside one thread (D12). With it, the wait
+  is ordinary non-preemptive blocking. Each raise is one priority-set call, charged per release.
+
+**The mapping algorithm, with realizations** (replaces the grouping step of D16 point 2):
+1. **Available realizations per target:**
+   - R1, R2 and R4 on every RTOS;
+   - R3 on ThreadX, and on Zephyr for its cooperative band;
+   - on bare metal, the realizations of "Bare metal" below.
+2. **Chain order and precedence** as D16 point 2 step 1.
+3. **Start fully separated:** every item an R1 thread, placed on cores by worst-fit decreasing, priorities by
+   RFC-0079. Check with the full analysis.
+   - If a deadline fails here, it is retried with R2 or R4 merges only where per-switch overheads made R1 worse.
+   - Otherwise the guarantee cannot be met on this target, and the build refuses (D17's rule), naming the item,
+     the bound and the term that sank it.
+4. **Compress to the board's resources:** while the stated RAM for stacks or the thread limit is exceeded, merge
+   the pair of contexts on one core whose merge leaves the most slack. The merged context is:
+   - an R3 group where the RTOS has thresholds and the two may not preempt each other anyway;
+   - else R4 where their priorities differ;
+   - else R2.
+
+   Re-check after each merge.
+5. **Termination and refusal:** each merge removes a context, so the loop ends. If no merge keeps every deadline
+   while resources are still exceeded, the build refuses, naming the resource and the smallest shortfall.
+6. Per-target pins (D8) restrict the search; they never widen it.
+
+**What happens across modes (D16 point 3) under R1.**
+- Creating a thread at a mode change would break P-closed after the seal. Every mode's R1 threads are
+  therefore created at boot and wait on their wake primitive, and an item is released only in its own modes.
+- Dormant threads still cost their stacks. The mapper may put items of **mutually exclusive** modes into one R2
+  thread whose item set changes with the mode, which shares the stack. Such a merge is checked per mode.
+
+**Bare metal** (no RTOS; phase-562's RTIC is the model). The primitives are the interrupt controller's
+priorities and one main context:
+- R1 is an item on its own interrupt priority, through a software-triggered interrupt (RTIC's dispatchers);
+- R2 is the main loop, or one dispatcher shared by several items;
+- R3 is the Stack Resource Policy's ceilings, which RTIC implements by masking (BASEPRI on Cortex-M).
+
+The priority count is the controller's (D11). A deadline that needs more priorities than the controller has is
+a refusal.
+
+**Multiple cores.** Every context is placed on one core at build time (partitioned). The affinity primitives
+are:
+- Zephyr's `SCHED_CPU_MASK`;
+- FreeRTOS's SMP core affinity;
+- ThreadX SMP's thread exclusion;
+- NuttX's `sched_setaffinity`.
+
+Global scheduling and arbitrary affinity stay unanalysable and are refused, as RFC-0151 D12's note (section 11)
+rules. A target whose RTOS cannot pin a thread to a core gets no multi-core mapping.
+
 ## Migration order
 
 1. Land the in-flight steps: #6820 (the end-of-pass lock, event-driven ticks, named wake sources), #6832 (its
@@ -1228,7 +1306,14 @@ thread actually has, read back from the RTOS at the seal, and the threshold wher
 
 - **Q1. The owned pass.** (a) Remove it: every image runs items through levels. (b) Keep it as a single-level
   mode for C users of `spin_some`, but dispatch items one hold each inside it. Recommendation: (b), since it
-  keeps the rclc-style API working.
+  keeps the rclc-style API working. **Revisited after D17:** an image whose user code calls `spin_some` has
+  one shared loop, so only R2 or R4 can realize it. The mapper keeps those items in R2 or R4 and refuses a
+  guarantee that needs R1 or R3, naming the `spin_some` call. User code stays agnostic; the call is a fact
+  the mapper respects, not a pin.
+  **Ruled by the user, 2026-12-16:** `spin_some` keeps working. An image that calls it is realized by R2 or
+  R4 only, and the mapper refuses any guarantee that would need R1 or R3 there, naming the call. (This is
+  option (a) of the two the user was offered on #6848's thread; in this list's terms it is (b) plus the
+  revisit above.)
 - **Q2. Transport reads.** By default, on their own task where the RMW supports one, or placed on a level by D4
   rule 3? Recommendation: by rule 3. An own task stays an explicit choice.
 - **Q3. Chores.** One item per chore, or one per level? Recommendation: **one per chore**, because without a
@@ -1239,6 +1324,7 @@ thread actually has, read back from the RTOS at the seal, and the threshold wher
   and the user may pin any part. Recommendation: (c), narrowed by the user's ruling of 2026-12-16 (D17): pins
   live only in the per-target deployment configuration, never in the contract, launch or user code, and a pin
   that breaks a guarantee is refused. The derived mapping is printed and every displaced choice reported.
+  **Ruled by the user, 2026-12-16:** as recommended.
 - **Q6. May one worker thread carry items of different criticality** (a safety monitor beside a logging chore)?
   Recommendation: not on a safety image, where safety items get worker threads of their own. Elsewhere yes. Note (139's review): items of different criticality
   on *different* worker threads still share the executor lock, so separate worker threads alone do not
@@ -1257,6 +1343,15 @@ thread actually has, read back from the RTOS at the seal, and the threshold wher
 
 ## Changelog
 
+- 2026-12-16: the consistency pass after D17:
+  - D17 gains the limited-preemption analysis for mixed realizations on one core (multi-job busy period,
+    Bril et al. 2009), R4's priority-raise rule, the mapping algorithm with realizations (start separated,
+    compress to the board's resources, refuse), modes under R1, bare metal (RTIC) and multi-core
+    (partitioned only);
+  - D5, D7, D13 and D16 point 2 are aligned.
+
+  The user ruled Q5 (pins only in per-target deployment configuration) and Q1 (`spin_some` keeps working, and
+  its images map to R2 or R4 only).
 - 2026-12-16: D17, at the user's direction: execution contexts are what the RTOS provides. The fixed-attribute
   worker thread is no longer assumed. Four realizations (a thread per item; a shared run-to-completion thread;
   ThreadX preemption thresholds or Zephyr cooperative priorities; a shared thread whose priority follows the
