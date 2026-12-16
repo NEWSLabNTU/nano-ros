@@ -177,6 +177,10 @@ trigger-test = [
     # phase-521 W3 — `readiness_park` registers a stub backend of its own
     # through the cffi registry, by name, beside the zenoh one.
     "dep:nros-rmw-cffi",
+    "nros-rmw",
+    # GitHub #6860 — and asks the runtime's own services there too.
+    "nros-node/param-services",
+    "nros-node/lifecycle-services",
     # phase-359 W10 — `nros-node/std` used to be here. None of the three
     # `trigger-test` targets touches nros-node's std-only surface (the
     # wall-clock spin loops and `open_threaded`); they drive `spin_once` and
