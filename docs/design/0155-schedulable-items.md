@@ -771,6 +771,95 @@ violate, as property-based testing does. `proptest` is already a dependency of `
 The proofs of RFC-0154 D8 cover the algorithms; this search covers the implementation and the premises the
 proofs assume.
 
+### D14 — Timing evidence and practical guarantees
+
+The user's question (2026-12-16): WCET is pessimistic, and the tools that compute it are mostly paid, so which
+metrics are more practical? This decision answers it. A bound is only as good as the costs under it, so the
+design states what kind of cost each guarantee uses, and offers guarantees that do not need a true worst case.
+
+**The evidence scale already exists** (`nros-orchestration-ir` `Evidence`, RFC-0150 §6.7), weakest first:
+`Declared`, `Derived`, `Tested`, `Measured` (observed on the target, with a stated margin over the largest
+observation), `Probabilistic` (a pWCET at a stated exceedance probability), `Static` (a bound from static
+analysis of the binary). A verdict carries the weakest evidence it used. This decision says what each level
+must record, and what each one can support.
+
+**1. `Measured` records how it was measured.**
+- An observed high-water mark is only as good as the runs behind it.
+- So a measured cost also states:
+  - the margin applied;
+  - the number of runs;
+  - the coverage those runs achieved over the item's code (branch coverage on the target, or path coverage
+    where the build can report it);
+  - the conditions: the other bus masters active, the cache state, the load (RFC-0150 S7 already requires
+    conditions for overheads).
+- A measured cost with no coverage is reported as such. This is the common industrial practice, and it is
+  auditable even though it proves nothing.
+
+**2. Two costs per item, for mixed criticality** (Vestal 2007; Baruah, Burns and Davis, "adaptive mixed
+criticality", 2011).
+- Every item has a **nominal cost**, normally `Measured`.
+- A safety item also has a **conservative cost**: `Static` where a static tool supports the target, or the
+  nominal cost under a stated, larger margin, or `Probabilistic` at a stated exceedance.
+- The analysis checks two scenarios:
+  - **nominal:** every item at its nominal cost; every bound holds;
+  - **overrun:** some item exceeds its nominal cost. Every item of lower criticality is then shed, and the
+    safety items, at their conservative costs, must still meet their deadlines.
+- Run-time budget monitors detect the overrun and trigger the shedding (D12's Apollo rule).
+- Pessimism is paid only on the few items that need it, not on the whole image.
+
+**3. Detection-time guarantees.**
+- Where even a conservative cost is unavailable, a safety requirement can be met by detection and reaction
+  instead of prevention, in the style of ISO 26262's fault-tolerant time interval.
+- Every item's execution and response are budgeted and monitored at run time, and the guarantee is: **either
+  the bound holds, or the overrun is detected within D and the stated reaction completes within D + R(reaction)**.
+- D depends only on the monitor's period and cost, and R(reaction) on the reaction chain's own bound (D9 level
+  2, fault-triggered).
+- This needs no worst-case cost for the monitored item, only for the monitor and the reaction, which are small.
+- Whether a safety image may rely on it is Q7.
+
+**4. Static analysis is optional, per board.**
+- Where the core is simple (in-order, with little or no cache: most Cortex-M0 to M4 parts), static bounds are
+  close to the measured ones, and open-source academic tools cover some of them:
+  - OTAWA (IRIT, LGPL, with ARM support);
+  - Heptane (IRISA);
+  - SWEET (Mälardalen).
+- The commercial tools (AbsInt aiT, Rapita RapiTime) are never required.
+- A board states whether a static tool is supported, and which one. Static analysis needs loop bounds, so the
+  measurement harness also records the largest loop counts it saw, as a starting point an author confirms.
+
+**5. Probabilistic bounds are evidence, not proof.**
+- Measurement-based probabilistic timing analysis fits an extreme-value distribution to many measured costs
+  and reports a cost exceeded with probability below a stated value per run. The open-source framework
+  Chronovise does this.
+- It is tighter than static analysis, but valid only if the measurements are representative and close to
+  independent, which the literature still debates (Davis and Cucu-Grosjean's 2019 survey).
+- A `Probabilistic` cost records its exceedance probability and its fit diagnostics, and a guarantee built on
+  it says "with probability at least 1 − p per run".
+
+**6. Weakly-hard contracts for control.**
+- A control loop often tolerates an occasional late cycle. A contract may state **(m, k)**: at most m deadline
+  misses in any k consecutive releases (Bernat, Burns and Llamosí 2001).
+- The analysis then uses typical costs and bounds the rare overload as misses (typical worst-case analysis,
+  Quinton et al.). The open-source pyCPA toolkit implements related analyses.
+- A weakly-hard verdict reports m and k achieved, never a hard bound it does not have.
+
+**7. Observed distributions are reported beside bounds, never instead of them.**
+- From run-time traces: the 99th and 99.9th percentile of response time and end-to-end latency, the
+  deadline-miss rate, and the slack.
+- They are labelled as observations, with their run conditions, and are used for tuning and acceptance. They
+  never turn a gap into a bound.
+
+**The guarantee a report states**, per item and chain, is one of:
+- **hard**, at a named evidence level;
+- **hard under nominal costs, with safety items guaranteed under overrun** (2);
+- **detected within D, with the reaction completed within D + R** (3);
+- **probabilistic**, at 1 − p (5);
+- **weakly-hard**, (m, k) (6);
+- **unanalysed**, with its missing facts.
+
+Each guarantee names its kind, and the user's acceptance rule for a safety image (RFC-0151 Q8) decides which
+kinds count.
+
 ## Migration order
 
 1. Land the in-flight steps: #6820 (the end-of-pass lock, event-driven ticks, named wake sources), #6832 (its
@@ -795,9 +884,12 @@ proofs assume.
 
    Each step moves work out of the owned pass and is gated by a test that the item's hold is its own.
 8. **Placement by rule** (D4), with overrides.
-9. **The derived item → worker-thread mapping** (D8), checked by the analysis; one worker thread per level stays
+9. **Timing evidence (D14)**: coverage and conditions on `Measured` costs, then two costs per safety item,
+   budget monitors with shedding, and weakly-hard contracts. Static and probabilistic tools are added per board
+   as they are adopted.
+10. **The derived item → worker-thread mapping** (D8), checked by the analysis; one worker thread per level stays
    the starting point until the derivation is trusted.
-10. Remove the owned pass's catch-all, per Q1.
+11. Remove the owned pass's catch-all, per Q1.
 
 ## Questions for the user
 
@@ -817,9 +909,23 @@ proofs assume.
   Recommendation: not on a safety image, where safety items get worker threads of their own. Elsewhere yes. Note (139's review): items of different criticality
   on *different* worker threads still share the executor lock, so separate worker threads alone do not
   isolate them; the lock's blocking term remains until a safety item's worker thread uses a lock of its own.
+- **Q7. May a safety image rely on detection and reaction instead of a conservative cost?** (a) No: every safety
+  item needs a conservative cost (static, or measured with a stated larger margin, or probabilistic), and its
+  bound must hold under overrun. (b) Yes, for an item whose requirement states a fault-tolerant time interval:
+  "detected within D and reacted within D + R" satisfies it, with only the monitor and the reaction needing
+  conservative costs. Recommendation: (b), with (a) required where the requirement states a hard deadline and
+  no fault-tolerant time interval. Either way the report names which kind of guarantee each item has.
+- **Q8. Which evidence counts on a safety image?** Today RFC-0151 Q8 denies anything below `Measured`.
+  Recommendation: keep that floor, and require `Measured` costs to record their coverage and conditions (D14
+  point 1). Probabilistic costs count only with their exceedance probability stated in the requirement.
 
 ## Changelog
 
+- 2026-12-16: D14, timing evidence and practical guarantees, answering the user's question about WCET
+  pessimism and paid tools: coverage and conditions on measured costs; two costs per item (mixed
+  criticality, with shedding on overrun); detection-time guarantees; optional static analysis per board
+  (OTAWA, Heptane, SWEET); probabilistic bounds as evidence; weakly-hard (m, k) contracts; observed
+  percentiles beside bounds. Q7 and Q8 added.
 - 2026-12-16: 133's chain review folded in:
   - D3 splits release edges from data-flow edges, with reads `triggering` or `sampled`, as the code's
     `InputKind` already does; there is no `callback → judge` edge, and the `completion → tick` hop gets a
