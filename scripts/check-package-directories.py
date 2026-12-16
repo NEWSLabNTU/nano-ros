@@ -58,7 +58,7 @@ SITES = [
 
 BRACE_LIST = re.compile(r"`packages/\{([^}]*)\}/`", re.S)
 
-# Issue 6845: the same rule one level down. Each of these documents names the
+# GitHub issue #6845: the same rule one level down. Each of these documents names the
 # subdirectories of a `packages/` directory as ONE brace list
 # (`packages/drivers/{can,ipc,net,serial}/`), and the list is held to the tree
 # exactly like the top-level one. The drivers row had read `net/ serial/ ipc/
@@ -82,18 +82,18 @@ SUB_SITES = {
 # phase-521.
 DRIVERS_README = "packages/drivers/README.md"
 
-# Issue 6845: a crate's directory carries its `[package] name`. These do not
+# GitHub issue #6845: a crate's directory carries its `[package] name`. These do not
 # yet, each with the reason. An entry that has started conforming is itself an
 # error, so the list only shrinks.
 DIR_NAME_EXCEPTIONS = {
-    # 6845 B1: the directory is renamed in its own PR.
+    # #6845 B1: the directory is renamed in its own PR.
     "packages/cli/colcon-cargo-ros2": "colcon-nano-ros",
-    # 6845 B3: the four rmw directories take their crate names.
+    # #6845 B3: the four rmw directories take their crate names.
     "packages/rmw/bridge": "nros-bridge",
     "packages/rmw/cffi": "nros-rmw-cffi",
     "packages/rmw/metadata": "nros-rmw-metadata",
     "packages/rmw/transport-callbacks": "nros-transport-callbacks",
-    # 6845 B4: test and bench crates take their directory names.
+    # #6845 B4: test and bench crates take their directory names.
     "packages/testing/nros-bench/executor-fairness": "native-rs-fairness-bench",
     "packages/testing/nros-bench/large-msg-xrce": "native-rs-xrce-large-msg-test",
     "packages/testing/nros-bench/stress-xrce": "native-rs-xrce-stress-test",
@@ -104,7 +104,7 @@ DIR_NAME_EXCEPTIONS = {
     "packages/testing/nros-tests/bins/cdr-roundtrip-qemu": "qemu-rs-test",
     "packages/testing/qemu-smoltcp-bridge": "qemu-rs-common",
     "packages/testing/nros-smoke/stm32f4-smoltcp-echo": "stm32f4-rs-smoltcp",
-    # 6845 B5, kept: role-named sub-examples inside a porting guide, where the
+    # #6845 B5, kept: role-named sub-examples inside a porting guide, where the
     # parent directory already carries the words the crate name repeats.
     "packages/reference/stm32f4-porting/polling": "stm32f4-rs-polling-example",
     "packages/reference/stm32f4-porting/rtic": "stm32f4-rs-rtic-example",
@@ -350,7 +350,7 @@ def self_test():
 
 
 def self_test_layout():
-    """Negative controls for the issue-6845 checks, on a throwaway repository."""
+    """Negative controls for the GitHub #6845 checks, on a throwaway repository."""
     import tempfile
 
     failures = 0
@@ -437,7 +437,7 @@ def main(argv):
             f" the {len(actual_dirs(REPO))} directories under packages/;"
             f" {sum(len(s) for s in SUB_SITES.values())} subdirectory list(s), the drivers"
             f" Members column, and every crate directory's name"
-            f" ({len(DIR_NAME_EXCEPTIONS)} tracked exception(s), issue 6845)."
+            f" ({len(DIR_NAME_EXCEPTIONS)} tracked exception(s), GitHub #6845)."
         )
         return 0
     print("check-package-directories: a documented layout or a crate directory disagrees with the tree:", file=sys.stderr)
