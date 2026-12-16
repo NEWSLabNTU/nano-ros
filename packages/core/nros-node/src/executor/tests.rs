@@ -12084,11 +12084,11 @@ fn a_timer_counts_a_job_only_when_it_fires() {
 
 private_test_clock!(counters_sweep_clock);
 
-/// A timer on a node that also subscribes fires in the trigger-miss sweep
-/// (the default trigger fails while the subscription is idle), which is a
-/// dispatch path of its own: its jobs count there too.
+/// A timer on a node that also subscribes, while the subscription is idle,
+/// counts its job. It fired in a sweep of its own until #6866, and its job was
+/// missing from the pass's result there; it is the drain's now.
 #[test]
-fn a_timer_firing_in_the_trigger_miss_sweep_counts_its_job() {
+fn a_timer_beside_an_idle_subscription_counts_its_job() {
     counters_sweep_clock::claim_at_us(1_000_000);
     let mut executor: Executor =
         executor_with_clock_fn(MockSession::new(), counters_sweep_clock::now_us);
@@ -12101,22 +12101,18 @@ fn a_timer_firing_in_the_trigger_miss_sweep_counts_its_job() {
         .register_timer(TimerDuration::from_millis(100), || {})
         .unwrap();
     let r = counters_sweep_clock::elapse_then_spin_once(&mut executor, 110);
-    assert_eq!(
-        r.timers_fired, 0,
-        "the sweep's fires are not in the drain's result"
-    );
+    assert_eq!(r.timers_fired, 1, "the pass's result counts it");
     let c = executor.callback_counters()[h.slot()];
     assert_eq!((c.jobs, c.timed_jobs), (1, 1), "{c:?}");
 }
 
 private_test_clock!(counters_sweep_deadline_clock);
 
-/// #6572 -- the trigger-miss sweep, where a timer on a node that also
-/// subscribes fires, judged no deadline at all. A timer dispatched 30 ms
-/// after it was due against a 10 ms deadline is reported from the sweep, on
-/// its exact response.
+/// #6572 -- a timer on a node that also subscribes, while the subscription is
+/// idle, was judged by no deadline at all. One dispatched 30 ms after it was
+/// due against a 10 ms deadline is reported, on its exact response.
 #[test]
-fn a_late_timer_in_the_trigger_miss_sweep_is_reported_missed() {
+fn a_late_timer_beside_an_idle_subscription_is_reported_missed() {
     counters_sweep_deadline_clock::claim_at_us(1_000_000);
     use crate::executor::sched_context::{DeadlineAction, OptUs, SchedContext};
     let mut executor: Executor =
@@ -12138,7 +12134,7 @@ fn a_late_timer_in_the_trigger_miss_sweep_is_reported_missed() {
         .unwrap();
     executor.bind_handle_to_sched_context(h, sc).unwrap();
     let r = counters_sweep_deadline_clock::elapse_then_spin_once(&mut executor, 130);
-    assert_eq!(r.timers_fired, 0, "fired in the sweep, not the drain");
+    assert_eq!(r.timers_fired, 1);
     let mut misses = alloc::vec::Vec::new();
     executor.drain_violations(|v| {
         if v.rule == "deadline-miss-runtime" {

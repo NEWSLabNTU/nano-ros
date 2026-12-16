@@ -380,6 +380,171 @@ fn spin_across_an_arrival(
     (elapsed, max_drive)
 }
 
+/// Messages published on the loopback stub and not yet taken.
+static LOOPBACK: AtomicUsize = AtomicUsize::new(0);
+/// The subscription's new-message callback (0 = none) and its user data.
+static ON_MESSAGE: AtomicUsize = AtomicUsize::new(0);
+static ON_MESSAGE_USER: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "C" fn loopback_qos(_: *const NrosRmwSession, mask: *mut u32) -> NrosRmwRet {
+    unsafe { *mask = u32::MAX };
+    NROS_RMW_RET_OK
+}
+unsafe extern "C" fn loopback_create_publisher(
+    _: *const NrosRmwNode,
+    _: *const nros_rmw_cffi::generated::rmw_message_type_support_t,
+    _: *const core::ffi::c_char,
+    _: u32,
+    _: *const NrosRmwQos,
+    _: *const nros_rmw_cffi::rmw_publisher_options_t,
+    out: *mut NrosRmwPublisher,
+) -> NrosRmwRet {
+    unsafe { (*out).backend_data = std::ptr::dangling_mut::<core::ffi::c_void>() };
+    NROS_RMW_RET_OK
+}
+/// Same-session loopback: the message is takeable at once, and its arrival is
+/// announced on the subscription, as zenoh's local subscriber does.
+unsafe extern "C" fn loopback_publish(
+    _: *const NrosRmwPublisher,
+    _: nros_rmw_cffi::generated::rmw_byte_span_t,
+) -> NrosRmwRet {
+    LOOPBACK.fetch_add(1, Ordering::SeqCst);
+    let cb = ON_MESSAGE.load(Ordering::SeqCst);
+    if cb != 0 {
+        // SAFETY: stored from an `rmw_event_callback_t`; the executor that
+        // owns its user data is alive while it publishes.
+        let cb: unsafe extern "C" fn(*const core::ffi::c_void, usize) =
+            unsafe { std::mem::transmute(cb) };
+        unsafe { cb(ON_MESSAGE_USER.load(Ordering::SeqCst) as *const _, 1) };
+    }
+    NROS_RMW_RET_OK
+}
+unsafe extern "C" fn loopback_create_subscription(
+    _: *const NrosRmwNode,
+    _: *const nros_rmw_cffi::generated::rmw_message_type_support_t,
+    _: *const core::ffi::c_char,
+    _: u32,
+    _: *const NrosRmwQos,
+    _: *const nros_rmw_cffi::rmw_subscription_options_t,
+    out: *mut NrosRmwSubscription,
+) -> NrosRmwRet {
+    unsafe { (*out).backend_data = std::ptr::dangling_mut::<core::ffi::c_void>() };
+    NROS_RMW_RET_OK
+}
+unsafe extern "C" fn loopback_has_data(_: *mut NrosRmwSubscription, out: *mut bool) -> NrosRmwRet {
+    unsafe { *out = LOOPBACK.load(Ordering::SeqCst) > 0 };
+    NROS_RMW_RET_OK
+}
+unsafe extern "C" fn loopback_take(
+    _: *const NrosRmwSubscription,
+    out: *mut nros_rmw_cffi::generated::rmw_mut_byte_span_t,
+    taken: *mut bool,
+) -> NrosRmwRet {
+    let held = LOOPBACK.load(Ordering::SeqCst);
+    unsafe { *taken = held > 0 };
+    if held > 0 {
+        LOOPBACK.store(held - 1, Ordering::SeqCst);
+        unsafe {
+            std::ptr::copy_nonoverlapping([0u8, 1, 0, 0].as_ptr(), (*out).data, 4);
+            (*out).len = 4;
+        }
+    }
+    NROS_RMW_RET_OK
+}
+unsafe extern "C" fn loopback_on_message(
+    _: *mut NrosRmwSubscription,
+    cb: nros_rmw_cffi::generated::rmw_event_callback_t,
+    user: *const core::ffi::c_void,
+) -> NrosRmwRet {
+    ON_MESSAGE_USER.store(user as usize, Ordering::SeqCst);
+    ON_MESSAGE.store(cb.map_or(0, |f| f as usize), Ordering::SeqCst);
+    NROS_RMW_RET_OK
+}
+
+/// A backend whose publish reaches its own session's subscription at once.
+static VTABLE_LOOPBACK: NrosRmwVtable = NrosRmwVtable {
+    supported_qos_policies: Some(loopback_qos),
+    create_publisher: Some(loopback_create_publisher),
+    publish: Some(loopback_publish),
+    create_subscription: Some(loopback_create_subscription),
+    has_data: Some(loopback_has_data),
+    take: Some(loopback_take),
+    subscription_set_on_new_message_callback: Some(loopback_on_message),
+    ..VTABLE_WITH_WAKE_SLOT
+};
+
+// GitHub #6866.
+/// Two timers of one period, as two nodes launched A then B: A's timer
+/// publishes, and node B has a subscription to it and a timer. In the pass
+/// where both timers are due, B's subscription takes A's message before B's
+/// timer runs, so B's timer reads data of this pass, not of the last one.
+///
+/// Every pass of this executor holds a subscription with no data at its start,
+/// which is the case that fired the timers in a separate sweep: in slot order,
+/// with nothing published meanwhile joining the pass.
+#[test]
+fn a_message_published_by_an_earlier_timer_is_taken_before_a_later_timer() {
+    use std::sync::Arc;
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    KIND.store(NROS_RMW_READINESS_NOTIFY as u8, Ordering::SeqCst);
+    LOOPBACK.store(0, Ordering::SeqCst);
+    ON_MESSAGE.store(0, Ordering::SeqCst);
+    let mut exec = open("readiness_park_stub_loopback", &VTABLE_LOOPBACK);
+    let log: Arc<Mutex<Vec<&str>>> = Arc::new(Mutex::new(Vec::new()));
+
+    let a = exec.node_builder("a").build().expect("node a");
+    let publisher = exec
+        .node_mut(a)
+        .create_publisher_raw("/a_to_b", "T", "H")
+        .expect("publisher");
+    let l = log.clone();
+    exec.register_timer(nros_node::TimerDuration::from_millis(20), move || {
+        l.lock().unwrap().push("a publishes");
+        publisher
+            .publish_serialized(&[0, 1, 0, 0])
+            .expect("publish");
+    })
+    .expect("timer a");
+
+    let b = exec.node_builder("b").build().expect("node b");
+    let l = log.clone();
+    exec.node_mut(b)
+        .subscription("/a_to_b")
+        .generic("T", "H")
+        .qos(nros_node::QoSProfile::default())
+        .rx_buffer::<64>()
+        .build(move |_: &[u8]| l.lock().unwrap().push("b takes"))
+        .expect("subscription b");
+    let l = log.clone();
+    exec.register_timer(nros_node::TimerDuration::from_millis(20), move || {
+        l.lock().unwrap().push("b's timer")
+    })
+    .expect("timer b");
+    assert_ne!(
+        ON_MESSAGE.load(Ordering::SeqCst),
+        0,
+        "the executor armed no waker on the subscription"
+    );
+
+    let start = Instant::now();
+    while log.lock().unwrap().len() < 6 && start.elapsed() < Duration::from_secs(2) {
+        exec.spin_once(Duration::from_millis(50));
+    }
+    let log = log.lock().unwrap();
+    assert_eq!(
+        log[..6],
+        [
+            "a publishes",
+            "b takes",
+            "b's timer",
+            "a publishes",
+            "b takes",
+            "b's timer"
+        ],
+        "{log:?}"
+    );
+}
+
 #[test]
 fn a_waitable_session_wakes_the_park_with_no_wake_callback() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());

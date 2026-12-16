@@ -14508,6 +14508,8 @@ impl<'s> Executor<'s> {
         // never holds `Any` or `All` back, so it stays out of `non_timer_mask`.
         let mut guard_mask = SlotMask::EMPTY;
         let mut always_mask = SlotMask::EMPTY;
+        // GitHub #6866 -- the band's timers.
+        let mut timer_mask = SlotMask::EMPTY;
 
         // phase-397 W3 (RFC-0084) — an ATTRIBUTED slot's readiness is pushed,
         // not probed. Its arrivals set its bit in the ready word (W2), so the
@@ -14580,7 +14582,7 @@ impl<'s> Executor<'s> {
                     bits |= bit;
                 }
                 match meta.kind {
-                    EntryKind::Timer => {}
+                    EntryKind::Timer => timer_mask |= bit,
                     EntryKind::GuardCondition => guard_mask |= bit,
                     _ => non_timer_mask |= bit,
                 }
@@ -14635,8 +14637,18 @@ impl<'s> Executor<'s> {
             // waited for unrelated traffic (possibly forever) while `Any`
             // read only `non_timer_mask`. The `non_timer_mask == 0` arm is
             // unchanged: a timer/guard-only executor still passes every spin.
+            //
+            // GitHub #6866 -- and a band with a timer passes too, so its due
+            // timers run in the drain below: in rank, then registration
+            // order, with what an earlier callback made ready (a message it
+            // published on this session) joining the pass. The sweep that ran
+            // them when no subscription had data fired them in slot order and
+            // saw nothing new, so a timer read the message before the one
+            // published ahead of it in the same pass. A timer not yet due costs
+            // the drain one call, as it cost the sweep.
             Trigger::Any => {
-                bits.intersects(non_timer_mask | guard_mask) || non_timer_mask.is_empty()
+                bits.intersects(non_timer_mask | guard_mask | timer_mask)
+                    || non_timer_mask.is_empty()
             }
             Trigger::All => bits.contains_all(non_timer_mask),
             Trigger::One(id) => snapshot.is_ready(*id),

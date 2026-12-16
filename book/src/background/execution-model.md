@@ -154,6 +154,15 @@ Within a level, a callback's scheduling class orders the ready work:
 A sched task's `class` (`real_time`, `best_effort` or `time_triggered`) is
 the deployment-side spelling.
 
+Timers follow the same order. Timers of one period that come due in the same
+pass run in rank order, and within a rank in the order they were registered,
+which for nodes is the order they were launched. What a callback makes ready
+while the pass runs joins it. So if node A's timer publishes and node B
+subscribes to it, B's subscription takes the message before B's timer of the
+same period runs, as long as A was launched first or holds the higher rank. If
+B comes first, B's timer runs first and reads the message from the period
+before.
+
 ### Who enforces a budget
 
 A level whose sched task states a budget and a period has exactly one
