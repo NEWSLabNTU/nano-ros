@@ -128,7 +128,7 @@ Every item states exactly one release model:
 ```
 release  := periodic  { period, phase?, jitter? }
           | sporadic  { min_interarrival, burst? }
-          | triggered { by: <item>, on: <event>, count?, delay? }
+          | triggered { by: [<item>, ...], on: <event>, count?, delay? }   -- one or more producers
           | absent                                   -- a named gap; never a default
 ```
 
@@ -407,7 +407,7 @@ isolation does not affect bounds inside it.
 
 **Assumptions are part of the result.** Each bound lists the premises it rests on, with the evidence class of
 each cost (measured or declared), so a reader can see what a bound would lose if a premise failed:
-- P-closed, P-group, P-lock, P-wake and P-order;
+- P-closed, P-group, P-lock, P-wake, P-order and P-nosuspend;
 - the transport's drive mode (its own task or driven by a worker thread, #6852);
 - the lock handoff per port;
 - the stated release models.
@@ -416,6 +416,116 @@ A safety image denies any level whose verdict is not Bounded, under RFC-0151 Q8 
 
 *Review:* 118 reviewed the item and system levels and the fixed point on #6855 (2026-12-16); its findings are
 folded into D2, D4, D5, D6, D8 and this section. 133's review of the chain level is pending.
+
+### D10 — Edge cases that break a naive version, and the rule each one adds
+
+Each case below is a small image where a straightforward reading of D0–D9 gives a wrong bound or none. The rule
+after it is part of the design.
+
+1. **A causal cycle.**
+   - *Toy:* a subscription on `/a` publishes on `/b`, and another subscription on `/b` republishes on `/a`. Or
+     a reaction hook publishes a message whose late arrival is itself a monitored violation.
+   - *Flaw:* every item on the cycle is `triggered` and none has an independent rate, so the release model is
+     defined only in terms of itself, and the fixed point diverges or, worse, converges at zero load.
+   - *Rule:* the build finds every cycle (a strongly connected component of the item graph). A cycle is
+     analysable only if some edge on it is rate-limited by a stated periodic or sporadic bound, or the cycle
+     carries a stated iteration bound. Otherwise every item on it is **refused** ("a causal cycle with no
+     stated rate"). No statement other than a rate on the cycle fixes it.
+
+2. **Fan-in.**
+   - *Toy:* one subscription is fed by two publishers. Or a per-wake chore is triggered by every item on its
+     worker thread.
+   - *Flaw:* `triggered { by: <item> }` names one producer, so the second stream is lost.
+   - *Rule:* `by` is a set. The consumer's arrivals are the **sum** of its producers' arrival bounds, each
+     with its own inherited jitter. An unstated producer makes the sum a gap.
+
+3. **Bursts and multiplicity.**
+   - *Toy:* one monitor check fires three reactions, each reaction publishes, and each message reaches two
+     subscribers: six releases with no gap between them, from one periodic check.
+   - *Flaw:* (period, jitter) cannot express a burst, and a `count` applied at one edge only under-counts the
+     product along a path.
+   - *Rule:* internally every release model is an **arrival curve** η(Δ), the most releases in any window Δ.
+     Periodic, sporadic and triggered models are ways of stating one, and `count` multiplies along each edge:
+     η_consumer(Δ) = Σ over producers of count × η_producer(Δ + J_producer + R_producer). An unstated `count`
+     is a gap, never 1.
+
+4. **Batching and fragmentation at the transport.**
+   - *Toy:* zenoh-pico batches several small messages into one frame, so one drain readies several
+     subscriptions, or the same subscription several times. A large message spans several frames, so several
+     drains ready one callback.
+   - *Flaw:* "one drain, one consumer release" under-counts batches, and over-counts fragments.
+   - *Rule:* the drain→callback edge's `count` is the most messages one frame can carry, from the MTU and the
+     smallest serialized message on that stream. The consumer's arrivals are the minimum of that bound and the
+     sender's own stated rate, if any, since both are sound upper bounds.
+
+5. **A high-priority drain on a shared link.**
+   - *Toy:* an urgent 1 kHz control topic and a bulk point-cloud stream share one link. D4 rule 3 places the
+     drain at the urgency of its most urgent consumer, so the bulk traffic is now drained at control priority,
+     at the link's full rate.
+   - *Flaw:* an item placed above its owner's criticality carries all its traffic up with it, and the urgent
+     items suffer the bulk stream's interference.
+   - *Rule:* an item placed above the criticality of some of its consumers must run under a **budget**: a
+     sporadic or deferrable server with a stated capacity and period, charged as that server (RFC-0150
+     S7.R2). Without a stated budget it is charged at its full arrival rate, which the report names as the
+     interference that sank the urgent bounds. Where the transport can separate streams (a session or socket
+     per stream), separate drain items are preferred to a budget.
+
+6. **A job that suspends.**
+   - *Toy:* a callback calls a service and waits for the reply, or a socket write blocks on a full send
+     buffer.
+   - *Flaw:* a worker thread is analysed as a run-to-completion server. A suspended job either holds the
+     worker thread idle (if the dispatcher waits) or lets others overtake it (if it yields), and both break the
+     model.
+   - *Rule:* premise **P-nosuspend**: an item's job never suspends. A wait is split into two items joined by
+     an edge (the request, and the reply as a `triggered` item). A blocking call inside an item is refused at
+     build time where the graph shows it (D3, #6833) and at run time otherwise. A write that can block on I/O
+     is `rmw-lock-io`, as today.
+
+7. **Foreign execution contexts nano-ros does not control.**
+   - *Toy:* a driver defers its receive work to Zephyr's shared system workqueue, which also runs other
+     drivers' work. Or lwIP's `tcpip_thread` runs every socket's work in arrival order.
+   - *Flaw:* D8 assumes the mapping can be chosen. A foreign context's priority is fixed, and its internal
+     order among other owners' work is unknown.
+   - *Rule:* a foreign context is part of the mapping but **pinned**, not derivable. Its items are analysed
+     with FIFO order among themselves (the worst case when the order is unknown) unless its owner states
+     otherwise, and every item sharing it, whoever's, is in the table under P-closed.
+
+8. **Locks nobody listed.**
+   - *Toy:* two items on different worker threads both allocate from the heap, and the allocator takes a
+     lock (#6768's `malloc` lock). Or lwIP's core lock is taken by both the stack thread and an application
+     socket call.
+   - *Flaw:* the blocking term counts only the executor lock and the RMW's stated locks. A foreign lock
+     causes unbounded priority inversion with no term.
+   - *Rule:* P-closed covers **locks** as well as items: every lock an item can take, allocator and stack
+     locks included, is a resource in the table with its holders and its protocol. An item that calls into
+     code with an unlisted lock gets the gap `unlisted-lock`, naming the call. A lock with no protocol is
+     Unanalysable, as RFC-0150 S7.R5 rules for RMW locks.
+
+9. **Threads created after boot.**
+   - *Toy:* Cyclone DDS starts its receive threads when the participant is created, and a driver starts a
+     thread on first link-up, both after any check "at boot" has passed.
+   - *Flaw:* a single comparison at boot misses them, so P-closed would be checked at the wrong time.
+   - *Rule:* the comparison runs when the init phase is sealed (RFC-0150 S1.R16), not at the first
+     instruction. After the seal, the RTOS's thread-create hook (FreeRTOS `traceTASK_CREATE`, Zephyr's
+     thread-create hook, ThreadX's notify) checks every new thread against the table. An unlisted creation
+     faults a safety image and is reported on any other.
+
+10. **Modes.**
+    - *Toy:* a lifecycle node's callbacks exist only while it is active, and a degraded mode adds a
+      fallback controller.
+    - *Flaw:* one item table with every item always present over-charges, and one with only the nominal set
+      under-charges the transition.
+    - *Rule:* the table is **per mode** (RFC-0151 D16). Each mode is analysed as a closed world of its own,
+      and a mode change is analysed as a transition: the outgoing mode's pending jobs plus the incoming
+      mode's releases, for one transition window. A mode the build cannot enumerate is a gap.
+
+11. **Cross-core triggering.**
+    - *Toy:* a transport read on core 0 readies a subscription placed on core 1.
+    - *Flaw:* the hand-off cost differs from an on-core edge: an inter-processor interrupt, and the consumer
+      core's scheduling.
+    - *Rule:* a cross-core edge is charged the IPI as an `interrupt` item on the receiving core, released by
+      the producer's arrivals. Until a board states its IPI cost, the edge is the gap `kernel-overhead`, as
+      RFC-0150 S7 rules today.
 
 ## Migration order
 
@@ -458,6 +568,9 @@ folded into D2, D4, D5, D6, D8 and this section. 133's review of the chain level
 
 ## Changelog
 
+- 2026-12-16: D10, eleven edge cases worked as toy images, each with the rule it adds: causal cycles, fan-in,
+  bursts (arrival curves), transport batching, budgets for drains placed high, P-nosuspend, pinned foreign
+  contexts, unlisted locks, threads created after the seal, modes, cross-core edges. D2's `by` is a set.
 - 2026-12-16: D0, primitive concepts and the closed world (premise P-closed), from the user's direction that
   every runnable job, drivers and transport included, is part of the whole-system analysis. Added the `driver`,
   `interrupt` and `foreign` item kinds; D9's resource checks cover heap and link bandwidth.
