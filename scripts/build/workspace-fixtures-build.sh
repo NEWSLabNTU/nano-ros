@@ -124,14 +124,19 @@ case "$platform" in
         fi
         ;;
     zephyr)
-        if [ "${lang_filter:-}" = "rust" ]; then
-            echo "[ERROR] the Zephyr rust workspace entries are west-built staticlibs" >&2
-            echo "        (west apps, not cargo members — RFC-0098 D9 leaves the" >&2
-            echo "        workspace no root manifest to exclude them from, issue" >&2
-            echo "        1288). Build them via \`just zephyr build-fixtures\`" >&2
-            echo "        (scripts/build/zephyr-fixture-leaves.sh), not this script." >&2
-            exit 2
-        fi
+        # GitHub #6915 -- EVERY Zephyr workspace row is a west row, in every
+        # language, so this script builds none of them: it would pass cargo's
+        # `--profile` to west's CMake configure, which refuses it deep in the
+        # build. The guard used to refuse only `lang=rust`, so a call with no
+        # language, or one narrowed by NROS_FIXTURE_ID, got past it.
+        # `tests/workspace-fixtures-zephyr-guard-tests.sh` holds the premise
+        # (no Zephyr row without west_* fields) and the refusal.
+        echo "[ERROR] the Zephyr workspace rows are west applications (every one" >&2
+        echo "        states west_* fields), which this script does not build." >&2
+        echo "        Build them via \`just zephyr build-fixtures\`" >&2
+        echo "        (scripts/build/zephyr-fixture-leaves.sh); narrow one row with" >&2
+        echo "        NROS_FIXTURE_ID=<row> just zephyr build-fixtures." >&2
+        exit 2
         ;;
 esac
 

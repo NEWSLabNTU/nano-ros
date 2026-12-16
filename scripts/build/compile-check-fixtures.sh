@@ -951,8 +951,12 @@ fi
 # EVERY unit regardless of its id — 87 redundant px4 codegens per sweep — and
 # skipped with exit 0 when the submodule was absent, so a lane that needed
 # `px4_bridge_ffi` built nothing and said so only on stderr.
-_cc_px4_ids="px4_probe px4_stub px4_offboard_companion px4_bridge_ffi"
-_cc_is_px4_id() { case " $_cc_px4_ids " in *" $1 "*) return 0 ;; esac; return 1; }
+# GitHub #6914 -- the ids live in one file, which the build-source preflight
+# reads too.
+# shellcheck source=scripts/build/px4-compile-checks.sh
+source "$repo_root/scripts/build/px4-compile-checks.sh"
+_cc_px4_ids="$NROS_PX4_COMPILE_CHECK_IDS"
+_cc_is_px4_id() { nros_px4_compile_check_id "$1"; }
 # Selected when the px4 lane is on, no builder narrowing excludes it (px4 is
 # not a manifest builder, so any NROS_FIXTURE_BUILDER narrowing leaves it out),
 # and the id narrowing names it — or there is none.

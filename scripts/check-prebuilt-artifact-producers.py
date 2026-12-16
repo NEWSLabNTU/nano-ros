@@ -77,6 +77,7 @@ ROW_FUNNELS = ("require_compile_check", "require_compile_check_bin", "require_co
 ROW_BUILDER_RECIPE = "build-compile-check-fixtures"
 MANIFEST = "examples/fixtures.toml"
 ROW_SCRIPT = "scripts/build/compile-check-fixtures.sh"
+PX4_IDS_FILE = "scripts/build/px4-compile-checks.sh"
 SWEEP_RECIPE = "test-all"
 
 IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -321,9 +322,15 @@ def row_ids(script_text: str) -> set[str]:
     ids = {ln.split("\x1f", 1)[0] for ln in out.stdout.splitlines() if ln}
     if not ids:
         raise SystemExit("check-prebuilt-artifact-producers: list-compile-checks listed no rows")
-    m = re.search(r'^_cc_px4_ids="([^"]*)"', script_text, re.M)
-    if m:
-        ids |= set(m.group(1).split())
+    # GitHub #6914 -- the PX4 ids live in one file both the builder and the
+    # build-source preflight source. Read there, and refuse rather than pass
+    # when it names none: a missing list would read every PX4 test as orphaned.
+    px4 = (ROOT / PX4_IDS_FILE).read_text()
+    m = re.search(r'^NROS_PX4_COMPILE_CHECK_IDS="([^"]*)"', px4, re.M)
+    if not m or not m.group(1).split():
+        raise SystemExit(f"check-prebuilt-artifact-producers: {PX4_IDS_FILE} names no "
+                         "NROS_PX4_COMPILE_CHECK_IDS")
+    ids |= set(m.group(1).split())
     return ids
 
 

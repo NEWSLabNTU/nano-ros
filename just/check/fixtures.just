@@ -884,3 +884,13 @@ fixture-row-rmw:
 template-scaffolds:
     @python3 scripts/lib/template_scaffolds.py --check
     @python3 scripts/build/scaffold-fixtures.py --self-test
+
+# GitHub #6914 + #6915 -- what a narrowed fixture build checks and builds: the
+# build-source preflight checks only the sources its selection reads (no PX4
+# sources for a row that is not a PX4 compile check), and
+# workspace-fixtures-build.sh refuses every Zephyr row up front, since all of
+# them are west rows. ~2 s, no build.
+# guideline: none -- regression tests for two fixture-build scoping defects (#6914, #6915), not a general rule
+[group("checks")]
+fixture-build-scope:
+    @bash tests/fixture-build-scope-tests.sh
