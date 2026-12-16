@@ -243,6 +243,9 @@ selftest || fail=1
 # fact is stated here on the GCC twin, in a second copy of the package, and the
 # Rust example must come out of the CMake road as an R5F hard-float image with
 # its component registered.
+# #6850 -- in a workspace that also holds a CMake package the image does not
+# deploy: the C example's node package is copied beside the Rust one, and must
+# be left out of the image rather than refuse it.
 cmk="$work/cmake-linked"
 mkdir -p "$cmk"
 cp -r "$fixture/boards" "$fixture/sdk" "$cmk/"
@@ -250,6 +253,7 @@ cmk_toml="$cmk/boards/nros-board-fixture-r5f-freertos/nros-board.toml"
 sed -i '/^names = \["fixture-r5f-freertos"\]$/a link_kind = "cmake"' "$cmk_toml"
 cmk_ex="$cmk/boards/nros-board-fixture-r5f-freertos/examples/rust-talker"
 rm -rf "${cmk_ex:?}/build" "${cmk_ex:?}/generated" "${cmk_ex:?}/.cargo"
+cp -r "$cmk/boards/nros-board-fixture-r5f-freertos/examples/c-talker/src/freertos_c_talker" "$cmk_ex/src/"
 if ! nros_grep_q -x 'link_kind = "cmake"' "$cmk_toml"; then
     say "cmake-linked: could not state link_kind = \"cmake\" on the twin ($cmk_toml)"; fail=1
 elif ! (cd "$cmk_ex" && NROS_EXTRA_BOARD_PATH="$cmk/boards" FIXTURE_R5F_SDK_ROOT="$cmk/sdk" \
@@ -280,4 +284,4 @@ else
 fi
 
 [ "$fail" -eq 0 ] || exit 1
-say "OK — a pure-Rust image on the twin with link_kind = \"cmake\" takes the CMake road, R5F hard-float, its component registered; the board package's own knob reached its build script; C, C++ and Rust images from the out-of-tree board package (copied, reached by NROS_EXTRA_BOARD_PATH and FIXTURE_R5F_SDK_ROOT) all carry Tag_ABI_VFP_args: VFP registers and Tag_FP_arch: VFPv3-D16, and every member of every target archive is R-profile with that FPU, and every member stating a calling convention uses VFP registers; a user CFLAGS is merged and reported; selftest: a softfp object, an archive with an M-profile member and one with a softfp member are refused, an archive with a hard-float assembly member passes"
+say "OK — a pure-Rust image on the twin with link_kind = \"cmake\", beside a C node package it does not deploy, takes the CMake road, R5F hard-float, its component registered; the board package's own knob reached its build script; C, C++ and Rust images from the out-of-tree board package (copied, reached by NROS_EXTRA_BOARD_PATH and FIXTURE_R5F_SDK_ROOT) all carry Tag_ABI_VFP_args: VFP registers and Tag_FP_arch: VFPv3-D16, and every member of every target archive is R-profile with that FPU, and every member stating a calling convention uses VFP registers; a user CFLAGS is merged and reported; selftest: a softfp object, an archive with an M-profile member and one with a softfp member are refused, an archive with a hard-float assembly member passes"
