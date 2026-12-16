@@ -579,7 +579,9 @@ only the first:
 wakes only for a member's release or for a named periodic source with a stated period: the transport's polling
 and keepalive, a monitor's check, a timer a component declares. Each source keeps its own period and is
 counted at that rate; none is merged into a level rate, and there is no anonymous idle cadence. A component's
-tick runs only after its own callbacks, so it is charged at their rate, as its own term. A wake whose source
+tick runs only after its own callbacks, so it is charged at their rate, as its own term. A component with a tick
+and nothing that can run one of its callbacks is refused (at registration, and at build time where the model
+shows it). A wake whose source
 has no name and no stated rate (#6832) refuses the pass-overhead term until the runner states P-wake.
 
 A queue's depth is none of these: it bounds a backlog, and decides loss (RFC-0150 §6).
