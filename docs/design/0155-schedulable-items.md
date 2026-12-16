@@ -1314,7 +1314,22 @@ rules. A target whose RTOS cannot pin a thread to a core gets no multi-core mapp
 14. **The vocabulary proposal to rlm** (D15), signed off jointly with play_launch. It can start any time after
     step 4 fixes the item key, and runs in parallel with everything above.
 
-## Questions for the user
+## Decision points
+
+Experiments the decisions above depend on. Each is a work item on #6848 with its own acceptance, scheduled
+against the migration order. Its outcome is recorded here, and it either confirms the decision or replaces it.
+
+| DP | After step | Question | Experiment | Confirms if | Otherwise |
+| --- | --- | --- | --- | --- | --- |
+| **DP1** | 7.1 (transport as an item) | Per RMW, does caller-mode driving beat the RMW's own task? | On each reference board (mps2 FreeRTOS, AN536 FreeRTOS, a Zephyr native_sim and an mps2 image, ThreadX, NuttX), compare receive latency, CPU per frame and worst observed RX-buffer fill under a saturating link, both ways | caller mode is no worse on latency and buffer fill | the RMW's own task stays that RMW's default, placed as a `foreign` item |
+| **DP2** | 5 (the analysis counts items) | Is the per-item dispatch overhead C_turn small enough that items do not cost more than the special terms they replace? | Measure C_turn per board from the run-time counters; recompute today's verdicts under items | bounds no worse than today's on the in-tree images | C_turn is charged per worker-thread wake instead of per item, as an approximation stated in the report |
+| **DP3** | 12 (realizations) | Split the executor lock per context? | Measure the shared lock's hold time and its blocking term in safety-image bounds | the blocking term is below 5% of the tightest safety deadline | split the lock per context (a runtime change, its own step) |
+| **DP4** | 9 (budget monitors) | Is a monitor fast enough for the FTTIs in the in-tree safety images affordable? | Measure monitor cost and detection latency per board at the periods those FTTIs need | monitor CPU share below 5% per core | Q7 falls back to (a) for those items, and the report says why |
+| **DP5** | 9, with step 3's search | What margin makes `Measured` hold in practice? | For each reference item: measured maximum vs the adversarial search's maximum, over many seeds | the search never exceeds the measured cost times the default margin, starting at 1.2 | raise the margin per board class to the observed ratio, or require `Static` evidence on that class |
+| **DP6** | 10 (limited preemption) | Does the incubated `rta.rs` already iterate the multi-job busy period? | The simulator's seed built for it (D17), against `rta.rs` | `rta.rs` matches the simulator | fix `rta.rs` before any non-R2 realization ships |
+| **DP7** | 12 | Is R4's priority raise affordable per board? | Measure the priority-set call per RTOS | below the blocking it removes, on the reference images | the mapper never chooses R4 on that board |
+
+## Questions and decisions
 
 - **Q1. The owned pass.** (a) Remove it: every image runs items through levels. (b) Keep it as a single-level
   mode for C users of `spin_some`, but dispatch items one hold each inside it. Recommendation: (b), since it
@@ -1326,35 +1341,74 @@ rules. A target whose RTOS cannot pin a thread to a core gets no multi-core mapp
   R4 only, and the mapper refuses any guarantee that would need R1 or R3 there, naming the call. (This is
   option (a) of the two the user was offered on #6848's thread; in this list's terms it is (b) plus the
   revisit above.)
-- **Q2. Transport reads.** By default, on their own task where the RMW supports one, or placed on a level by D4
-  rule 3? Recommendation: by rule 3. An own task stays an explicit choice.
-- **Q3. Chores.** One item per chore, or one per level? Recommendation: **one per chore**, because without a
-  group entry a slot costs about 100 bytes (D7, measured). Each chore is then measured and placed on its own.
-- **Q4. Missing release models on a safety image.** Recommendation: denied, as RFC-0151 Q8 rules for every
-  unstated fact.
+Q2–Q4 and Q6–Q8 were **decided by the RFC owner under the user's delegation of 2026-12-16**: "prefer
+practical engineering effort, and guarantees in practice; where a question needs experiments or further study,
+fold it into the roadmap with a decision point". Each decision below holds until its decision point (DP, see
+*Decision points*) says otherwise.
+
+- **Q2. Transport reads. Decided: the mapper places them like any item (D17), within what the RMW lets
+  nano-ros control.**
+  - Where the RMW lets nano-ros drive the session (caller mode, #6832), the drive is an item. The mapper chooses
+    its realization, with one extra constraint for guarantees in practice: the drive's R⁺ must keep the
+    receive buffer from overflowing at the link's stated rate (D11 case 14). Otherwise the build refuses,
+    naming the buffer and the rate.
+  - Where the RMW owns its task (zenoh-pico's read and lease tasks on a multi-threaded platform), the task is a
+    `foreign` item. The mapper sets only its priority, through the knobs that already exist
+    (`zenoh_read_priority` and `zenoh_lease_priority`, RFC-0079's `priority_plan`), and its cost is measured.
+  - There is no default "own task": under D17 that is R1, chosen only where a guarantee needs it.
+  - **DP1** chooses each RMW's default mode.
+- **Q3. Chores. Decided: one item per chore.** A slot without a group entry costs about 100 bytes (D7,
+  measured), only two chores exist (D1), and one item each makes each chore measurable and placeable. No
+  experiment is needed.
+- **Q4. Missing release models on a safety image. Decided: denied, with derivation first.**
+  - Before denying, the build derives what it can see:
+    - a timer's period from the metadata probe;
+    - a subscription's arrival from its producer's release over the data-flow edge (D3);
+    - a service's from its clients' contracts.
+
+    Each derived model is `Derived` evidence.
+  - Only an item with no stated or derivable release model is denied on a safety image, naming the item and
+    the fact to state. On other images it is a reported gap.
+  - This keeps the engineering effort to the cases the build truly cannot see.
 - **Q5. Who chooses the item → worker-thread mapping?** (a) The user only. (b) A tool only. (c) The tool derives it
   and the user may pin any part. Recommendation: (c), narrowed by the user's ruling of 2026-12-16 (D17): pins
   live only in the per-target deployment configuration, never in the contract, launch or user code, and a pin
   that breaks a guarantee is refused. The derived mapping is printed and every displaced choice reported.
   **Ruled by the user, 2026-12-16:** as recommended.
-- **Q6. May one worker thread carry items of different criticality** (a safety monitor beside a logging chore)?
-  Recommendation: not on a safety image, where safety items get worker threads of their own. Elsewhere yes. Note (139's review): items of different criticality
-  on *different* worker threads still share the executor lock, so separate worker threads alone do not
-  isolate them; the lock's blocking term remains until a safety item's worker thread uses a lock of its own.
-- **Q7. May a safety image rely on detection and reaction instead of a conservative cost?** (a) No: every safety
-  item needs a conservative cost (static, or measured with a stated larger margin, or probabilistic), and its
-  bound must hold under overrun. (b) Yes, for an item whose requirement states a fault-tolerant time interval:
-  "detected within D and reacted within D + R" satisfies it, with only the monitor and the reaction needing
-  conservative costs. Recommendation: (b), with (a) required where the requirement states a hard deadline and
-  no fault-tolerant time interval. Either way the report names which kind of guarantee each item has.
-- **Q8. Which evidence counts on a safety image?** Today RFC-0151 Q8 denies anything below `Measured`.
-  Recommendation: keep that floor, and require `Measured` costs to record their coverage and conditions (D14
-  point 1). Probabilistic costs count only with their exceedance probability stated in the requirement.
+- **Q6. Mixed criticality in one context. Decided: never in a non-preemptive context unless the lower
+  item's cost carries safety-grade evidence.**
+  - In R2, R4 or an R3 group an item runs to completion, so a lower-criticality item that overruns blocks the
+    safety item without limit, and no budget check can stop it mid-item. On a safety image, the mapper keeps a
+    safety item out of such a context unless every other item in it has a cost with the evidence its
+    requirement demands (Q8).
+  - Separate preemptive contexts (R1, or threads at different priorities) are allowed. The remaining coupling
+    is the shared executor lock (139's review): its blocking term stays in every bound until the lock is split.
+  - Elsewhere, mixing is allowed.
+  - **DP3** decides whether to split the executor lock per context.
+- **Q7. Detection and reaction instead of a conservative cost. Decided: (b).** For an item whose requirement
+  states a fault-tolerant time interval (FTTI), "detected within D and reacted within D + R" satisfies it.
+  Only the monitor and the reaction need conservative costs. This is how ISO 26262 practice meets a
+  requirement when static WCET tools are out of reach.
+  - Where the requirement states a hard deadline and no FTTI, (a) applies: a conservative cost, with the bound
+    holding under overrun.
+  - The report names which kind of guarantee each item has.
+  - **DP4** checks that a monitor fast enough for the FTTIs we see is affordable.
+- **Q8. Evidence on a safety image. Decided: keep the `Measured` floor, made honest.**
+  - A `Measured` cost records its coverage and conditions (D14 point 1), and carries a stated margin.
+  - The adversarial search (D13) is pointed at each safety item's measured cost: it searches inputs and
+    interference for a run above it. An exceedance the search finds is a refusal until the cost is
+    re-measured with that case covered. This makes "measured" mean "measured, and attacked".
+  - Probabilistic costs count only with the exceedance probability stated in the requirement. Static costs
+    count wherever a board adopts a tool.
+  - **DP5** sets the default margin from data, not by assumption.
 - **Q9 (ruled by the user, 2026-12-16).** No realization is chosen by the user. The mapper derives it per
   target from the contract and the board's resources, and refuses where none can make the guarantee (D17).
 
 ## Changelog
 
+- 2026-12-16: Q2–Q4 and Q6–Q8 decided under the user's delegation (practical effort, guarantees in
+  practice), with seven decision points (DP1–DP7) placing the experiments they depend on in the migration
+  order.
 - 2026-12-16: migration order updated for D15–D17: the owned pass is kept (Q1), and new steps cover the
   limited-preemption analysis, the RTOS facilities per port, the realizations, the mapping with refusal, and
   the rlm proposal.
