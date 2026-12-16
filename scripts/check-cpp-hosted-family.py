@@ -65,7 +65,11 @@ FAMILY = {
         {"NROS_CPP_HAS_SHARED_PTR"},
         "`Node::SharedPtr` = `std::shared_ptr<Node>` (`std::make_shared<"
         "rclcpp::Node>` is how a ported `main` builds its node) and the "
-        "`SharedPtr`-taking spin verbs over the `Node&` ones",
+        "`SharedPtr`-taking spin verbs over the `Node&` ones; and a service "
+        "client's shared-future road (GitHub #6954): `Client<S>::SharedPtr` "
+        "holding `create_client<S>(name)`, `share()`, and "
+        "`async_send_request(request, callback)` run from the executor, which "
+        "need a `shared_ptr` and no `std::promise`",
     ),
     "action-interop": (
         {"NROS_CPP_HAS_SHARED_PTR", "NROS_CPP_HAS_STD_PROMISE"},
@@ -82,8 +86,9 @@ FAMILY = {
         "the driven `std::shared_future` (`rclcpp::detail::DrivenSharedFuture`, "
         "issue 2027) and what returns one outside `rclcpp_action`: a service "
         "request's `FutureAndRequestId::share()` and `SharedFutureAndRequestId` "
-        "(issue 2037), over a `std::promise` and a heap shared state. Freestanding "
-        "refuses `share()`",
+        "(issue 2037), over a `std::promise` and a heap shared state. Only the "
+        "promise-backed TYPE lives here; without a promise the same road uses "
+        "`PumpedSharedFuture` (shared-ptr-interop), and freestanding refuses `share()`",
     ),
     "shutdown-interop": (
         {"NROS_CPP_STD"},

@@ -2509,20 +2509,28 @@ cpp-runtime:
         echo "ERROR: client_per_request_callback_runtime.cpp is MISSING -- this check would pass on absence." >&2; \
         exit 1; \
     }
-    echo "  - client per-request callback: Client<S>::SharedPtr + async_send_request(req, cb) (runtime, issue 2055)"
-    "$_cxx" -std=c++17 -DNROS_CPP_STD=1 -fno-exceptions -fno-rtti \
-        -I"$cppgen" \
-        -I"$cgen" \
-        -Ipackages/api/nros-cpp/include \
-        -Ipackages/api/nros-c/include \
-        -Ipackages/core/nros-rmw-abi/include \
-        -Ipackages/platform/nros-platform-api/include \
-        -Ipackages/api/nros-c/tests/run \
-        -o "$gen/nros-cpp-tests-runtime"/client_per_request_callback_runtime \
-        packages/api/nros-cpp/tests/compile/client_per_request_callback_runtime.cpp \
-        "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o \
-        "$nros_cpp_lib" -lpthread -ldl -lm
-    "$gen/nros-cpp-tests-runtime"/client_per_request_callback_runtime
+    # GitHub #6954 -- and again with `-DNROS_CPP_NO_GTHR_=1`: what a libstdc++
+    # without threads (an RTOS toolchain's) gets, no `std::promise`, so the
+    # promise-free SharedFuture. `cpp-headers` compiles the same file with
+    # arm-none-eabi-g++, the toolchain L4's s32z270 image failed on.
+    _cpr=packages/api/nros-cpp/tests/compile/client_per_request_callback_runtime.cpp
+    for _cpr_arm in "" "-DNROS_CPP_NO_GTHR_=1"; do
+        echo "  - client per-request callback: Client<S>::SharedPtr + async_send_request(req, cb) (runtime, issue 2055) ${_cpr_arm:-[std::promise]}"
+        # shellcheck disable=SC2086
+        "$_cxx" -std=c++17 -DNROS_CPP_STD=1 $_cpr_arm -fno-exceptions -fno-rtti \
+            -I"$cppgen" \
+            -I"$cgen" \
+            -Ipackages/api/nros-cpp/include \
+            -Ipackages/api/nros-c/include \
+            -Ipackages/core/nros-rmw-abi/include \
+            -Ipackages/platform/nros-platform-api/include \
+            -Ipackages/api/nros-c/tests/run \
+            -o "$gen/nros-cpp-tests-runtime"/client_per_request_callback_runtime \
+            "$_cpr" \
+            "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o \
+            "$nros_cpp_lib" -lpthread -ldl -lm
+        "$gen/nros-cpp-tests-runtime"/client_per_request_callback_runtime
+    done
     # issue 3112 -- inside a callback a C++ wait cannot drive the executor that
     # is dispatching it: an unbounded spin_until_future_complete returns
     # INTERRUPTED instead of spinning forever, the same-level recipe (send now,
@@ -4320,6 +4328,32 @@ cpp-headers:
         source scripts/build/check-skip.sh
         nros_check_skip cpp-future-wait-for-arm \
             "arm-none-eabi-g++ not on PATH (nros setup arm-none-eabi-gcc) -- the RTOS half of issue 3114's wait_for probe did not run"
+    fi
+
+    # GitHub #6954 -- the stock rclcpp client callback road (Client<S>::SharedPtr,
+    # create_client<S>(name), async_send_request(req, cb)) compiles on an RTOS
+    # toolchain with no std::promise. `cpp-runtime` runs it, both arms.
+    _cpr=packages/api/nros-cpp/tests/compile/client_per_request_callback_runtime.cpp
+    if command -v arm-none-eabi-g++ >/dev/null 2>&1; then
+        echo "  - the stock client callback road on arm-none-eabi (no std::promise), GitHub #6954"
+        arm-none-eabi-g++ -mcpu=cortex-m3 -mthumb -fsyntax-only -std=c++17 -fno-exceptions \
+            -fno-rtti -DNROS_CPP_STD=1 \
+            -I"$cppgen" \
+            -I"$cgen" \
+            -Ipackages/api/nros-cpp/include \
+            -Ipackages/api/nros-c/include \
+            -Ipackages/core/nros-rmw-abi/include \
+            -Ipackages/platform/nros-platform-api/include \
+            -Ipackages/api/nros-c/tests/run \
+            "$_cpr" || {
+            echo "check-cpp: Client<S>::SharedPtr + async_send_request(req, cb) does not compile on arm-none-eabi" >&2
+            exit 1
+        }
+    else
+        # shellcheck source=scripts/build/check-skip.sh
+        source scripts/build/check-skip.sh
+        nros_check_skip cpp-client-callback-arm \
+            "arm-none-eabi-g++ not on PATH (nros setup arm-none-eabi-gcc) -- the RTOS half of the client-callback check did not run"
     fi
 
     # `nros_grep_q`, not `grep -q`: grep exits 1 for "no match" and >=2 for a

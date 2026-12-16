@@ -14,6 +14,15 @@
 //
 // Real `libnros_cpp.a` + the stub backend, whose replies the test stages by
 // request id (`nros_stub_rmw_stage_reply_for`).
+//
+// GitHub #6954 -- built TWICE: as is, and with `-DNROS_CPP_NO_GTHR_=1`, which
+// is what a libstdc++ without threads (an RTOS toolchain's: arm-none-eabi)
+// gets. There is no `std::promise` there, so `Client<S>::SharedFuture` is the
+// promise-free `PumpedSharedFuture`, and every case below must hold the same.
+// `just check cpp` also compiles this file with arm-none-eabi-g++. The block
+// marked UPSTREAM is Autoware's `autoware_command_mode_switcher` (0.53.2,
+// `src/common/selector_interface.cpp`), unmodified, the code L4's RTOS image
+// could not compile.
 
 #include "rclcpp/rclcpp.hpp"
 
@@ -27,6 +36,10 @@ extern "C" {
 #include <future>
 #include <memory>
 #include <vector>
+
+#if defined(NROS_CPP_NO_GTHR_) && defined(NROS_CPP_HAS_STD_PROMISE)
+#error "the no-promise arm of this test still has NROS_CPP_HAS_STD_PROMISE"
+#endif
 
 extern "C" void nros_app_register_backends(void);
 extern "C" void nros_app_register_backends(void) {
@@ -76,6 +89,33 @@ struct AddTwoInts {
         }
     };
     static constexpr const char* TYPE_NAME = "example_interfaces::srv::dds_::AddTwoInts_";
+};
+
+// A second stub service, with the request field the upstream block sets.
+struct ControlModeCommand {
+    struct Request {
+        uint8_t mode = 0;
+        static constexpr uint8_t AUTONOMOUS = 1;
+        static constexpr uint8_t MANUAL = 4;
+        static constexpr const char* TYPE_NAME =
+            "autoware_vehicle_msgs::srv::dds_::ControlModeCommand_Request_";
+        static constexpr const char* TYPE_HASH = "RIHS01_stub";
+        static const size_t SERIALIZED_SIZE_MAX = sizeof(uint8_t);
+        static int ffi_serialize(const void* msg, uint8_t* buf, size_t cap, size_t* out) {
+            if (cap < sizeof(Request)) return -1;
+            ::std::memcpy(buf, msg, sizeof(Request));
+            *out = sizeof(Request);
+            return 0;
+        }
+        static int ffi_deserialize(const uint8_t* data, size_t len, void* out) {
+            if (len != sizeof(Request)) return -1;
+            ::std::memcpy(out, data, sizeof(Request));
+            return 0;
+        }
+    };
+    using Response = AddTwoInts::Response;
+    static constexpr const char* TYPE_NAME =
+        "autoware_vehicle_msgs::srv::dds_::ControlModeCommand_";
 };
 
 int g_failures = 0;
@@ -130,6 +170,46 @@ class ClientNode {
     int64_t first_id_ = -1;
     std::vector<int64_t> got_;
 };
+
+/// Autoware's `VehicleGateInterface`, the members and the one method the port
+/// needs; the method body is upstream's.
+class VehicleGateInterface {
+  public:
+    explicit VehicleGateInterface(rclcpp::Node& node) : node_(node) {
+        cli_control_mode_ = node.create_client<ControlModeCommand>("control_mode/request");
+    }
+    bool request(uint8_t control_mode_command);
+    bool is_requesting() const { return requesting_; }
+    rclcpp::Client<ControlModeCommand>::SharedPtr cli_control_mode_;
+
+  private:
+    rclcpp::Node& node_;
+    bool requesting_ = false;
+};
+
+// clang-format off
+// UPSTREAM: src/common/selector_interface.cpp (VehicleGateInterface::request).
+bool VehicleGateInterface::request(uint8_t control_mode_command)
+{
+  if (requesting_) {
+    return false;
+  }
+  if (!cli_control_mode_->service_is_ready()) {
+    RCLCPP_WARN_STREAM(node_.get_logger(), "vehicle gate service is not ready");
+    return false;
+  }
+
+  RCLCPP_INFO_STREAM(node_.get_logger(), "vehicle gate request");
+
+  using SharedFuture = rclcpp::Client<ControlModeCommand>::SharedFuture;
+  auto request = std::make_shared<ControlModeCommand::Request>();
+  request->mode = control_mode_command;
+  requesting_ = true;
+  cli_control_mode_->async_send_request(request, [this](SharedFuture) { requesting_ = false; });
+  return true;
+}
+// END UPSTREAM
+// clang-format on
 
 void spin_for(const rclcpp::Node::SharedPtr& node, int ms) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
@@ -216,6 +296,33 @@ int main() {
         stage_sum_for(f.request_id, 9);
         spin_for(node, 100);
         check(!ran, "a removed request's callback does not run");
+    }
+
+    // --- GitHub #6954: the upstream command_mode_switcher request ----------
+    {
+#if defined(NROS_CPP_HAS_STD_PROMISE)
+        const bool promise_free = false;
+#else
+        const bool promise_free = true;
+#endif
+#if defined(NROS_CPP_NO_GTHR_)
+        check(promise_free, "the no-promise arm builds the promise-free SharedFuture");
+#else
+        (void)promise_free;
+#endif
+        nros_stub_rmw_set_server_available(1);
+        VehicleGateInterface gate(*node);
+        check(static_cast<bool>(gate.cli_control_mode_),
+              "Client<S>::SharedPtr holds create_client<S>(name) on a Node&");
+        check(gate.request(ControlModeCommand::Request::AUTONOMOUS), "the upstream request sends");
+        check(gate.is_requesting(), "...and marks itself requesting");
+        check(!gate.request(ControlModeCommand::Request::MANUAL),
+              "a second request is refused while one is in flight");
+        stage_sum_for(nros_stub_rmw_last_request_seq(), 0);
+        spin_for(node, 100);
+        check(!gate.is_requesting(),
+              "the per-request callback ran from the executor and cleared requesting_");
+        nros_stub_rmw_set_server_available(-1);
     }
 
     if (g_failures != 0) {
