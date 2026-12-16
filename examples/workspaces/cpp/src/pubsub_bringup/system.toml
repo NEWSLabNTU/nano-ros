@@ -239,8 +239,20 @@ locator = "tcp/10.0.2.2:8400"
 
 [board_config."mps2-an385-freertos"]
 netstack = "lwip"
+# GitHub #6895 -- these images reach the router over QEMU's user network (slirp),
+# which can drop a handshake frame under host load, and one connect attempt then
+# fails. The budget retries until the handshake gets through, and still fails if
+# no router is there.
+connect_timeout_ms = 10000
 
 [board_config."threadx-linux"]
 netstack = "netxduo"
 
 [board_config."qemu-armv7a-nuttx"]
+connect_timeout_ms = 10000
+
+[board_config."mps2-an385-baremetal"]
+connect_timeout_ms = 10000
+
+[board_config."rv-virt-threadx"]
+connect_timeout_ms = 10000
