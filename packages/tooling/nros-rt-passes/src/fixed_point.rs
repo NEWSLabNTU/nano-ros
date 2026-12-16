@@ -1128,12 +1128,10 @@ fn behind_drains(
 /// (the boot level's own messages, keepalives, declarations), each of which
 /// is a drain too.
 fn drain_loads(rir: &nros_rt_ir::Rir, drained: &BTreeSet<usize>) -> BTreeMap<usize, rta::Drain> {
-    let (c_us, fact, period_us) = match &rir.session_drive {
-        Some(SessionDrive::Caller {
-            c_us,
-            fact,
-            sessions,
-        }) => (*c_us, fact.clone(), rta::drain_period_us(sessions)),
+    let (c, fact, period_us) = match &rir.session_drive {
+        Some(SessionDrive::Caller { c, fact, sessions }) => {
+            (c.clone(), fact.clone(), rta::drain_period_us(sessions))
+        }
         Some(SessionDrive::Task) => return BTreeMap::new(),
         None => (
             None,
@@ -1147,7 +1145,7 @@ fn drain_loads(rir: &nros_rt_ir::Rir, drained: &BTreeSet<usize>) -> BTreeMap<usi
             (
                 *pi,
                 rta::Drain {
-                    c_us,
+                    c: c.clone(),
                     fact: fact.clone(),
                     period_us,
                 },

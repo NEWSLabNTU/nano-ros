@@ -2306,7 +2306,7 @@ mod tests {
                 Some(match rmw {
                     "zenoh" => nros_orchestration_ir::rta::SessionDrive::Task,
                     _ => nros_orchestration_ir::rta::SessionDrive::Caller {
-                        c_us: None,
+                        c: None,
                         fact: "xrce.drive_io_cost".into(),
                         sessions: Vec::new(),
                     },

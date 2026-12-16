@@ -771,7 +771,8 @@ pub fn lower(
         facts.rmw_locks.clone(),
     )
     .with_rmw_tasks(facts.rmw_tasks.clone())
-    .with_session_drive(facts.session_drive.clone())
+    // GitHub #6861: costed by the board's timing profile, as the overheads are.
+    .with_session_drive(facts.session_drive_costed())
     .with_executors(
         facts
             .executors

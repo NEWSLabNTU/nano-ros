@@ -309,9 +309,9 @@ pub fn knob_value(
 /// `[[rmw.realtime.rx]]` server rows read with the image's platform port
 /// (`platform.<port>`) and its knobs ([`knob_value`] over `rows`). A task
 /// of the backend's own, or the executor's caller with the cost of one drain
-/// and the board fact that would state it. No board file states such a
-/// cost yet, so a caller-driven image's cost is unstated and its analysis
-/// names the fact. `None` when the RMW, its profile or the platform is not
+/// and the board fact that would state it. A board fact's cost is left for
+/// the image's timing profile, which the analysis reads it from
+/// (`ImageFacts::session_drive_costed`), so it is unstated here. `None` when the RMW, its profile or the platform is not
 /// known, which the analysis reads as the caller with the cost unstated.
 pub fn session_drive(
     rmws: &crate::orchestration::rmw_index::RmwIndex,
@@ -819,7 +819,7 @@ mod tests {
         )]);
         let caller = |fact: &str| {
             Some(SessionDrive::Caller {
-                c_us: None,
+                c: None,
                 fact: fact.into(),
                 sessions: Vec::new(),
             })

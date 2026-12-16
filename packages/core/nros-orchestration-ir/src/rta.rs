@@ -334,7 +334,7 @@ pub struct IrqSource {
 }
 
 /// Where a kernel fact comes from.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TermEvidence {
     /// Written by hand, from the kernel's configuration.
@@ -344,7 +344,7 @@ pub enum TermEvidence {
 }
 
 /// One kernel fact: a cost or a period in µs, and where it comes from.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Term {
     pub us: u64,
     pub evidence: TermEvidence,
@@ -1582,11 +1582,13 @@ pub enum SessionDrive {
     /// pass (zenoh in caller mode, XRCE): an arrival for another level waits
     /// for that drain.
     Caller {
-        /// One drain release's cost: reading one link frame (at most one
-        /// MTU) of one session, with the session timers then due. `None`
-        /// when the board does not state it.
+        /// One drain release's cost: the worst single `drive_io(0)` call
+        /// (the backend's per-call step budget of full reads, the timers then
+        /// due and the output flush) on the session a frame woke, with an
+        /// idle poll of each other session. Releases are still counted per
+        /// frame. `None` when the board's timing profile does not state it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        c_us: Option<u64>,
+        c: Option<Term>,
         /// The board fact that states the cost (`zenoh.drive_io_cost`).
         fact: String,
         /// Each session the executor drives, with its link's least frame
@@ -1603,6 +1605,9 @@ pub enum SessionDrive {
 pub struct SessionLink {
     /// The session, as the image names it.
     pub session: String,
+    /// The board fact that states one `drive_io` of it
+    /// (`zenoh.drive_io_cost`): its backend's.
+    pub fact: String,
     /// The least distance, µs, between two frames its link can deliver:
     /// `floor(wire_bytes(smallest frame) × 1e6 / byte_rate)` of the link the
     /// session's locator uses, so the frame rate it gives errs high. The
@@ -1657,7 +1662,7 @@ pub fn drain_period_us(sessions: &[SessionLink]) -> Option<u64> {
 /// urgent rank and waits only for a callback of its level already running,
 /// which the level's own blocking charges. It is released by an arrival, at
 /// most once every `drain.period_us`, and must be done before the next. Its
-/// cost is `drain.c_us`; unstated, the verdict is unbounded and names
+/// cost is `drain.c`; unstated, the verdict is unbounded and names
 /// `drain.fact`, the board fact that would state it. `None` when the plan has
 /// no level.
 #[allow(clippy::too_many_arguments)]
@@ -1692,8 +1697,9 @@ pub fn drain_response(
 /// [`charge_drain`] charges.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Drain {
-    /// One drain's cost; `None` when the board does not state it.
-    pub c_us: Option<u64>,
+    /// One drain's cost, with its evidence; `None` when the board does not
+    /// state it.
+    pub c: Option<Term>,
     /// The board fact that would state it (`zenoh.drive_io_cost`).
     pub fact: String,
     /// Its least release distance: one release per link frame of any session
@@ -1716,7 +1722,7 @@ pub struct Drain {
 /// An unstated release distance leaves them unbounded too, naming the
 /// link's bandwidth and MTU.
 pub fn charge_drain(core: &mut Core, boot: usize, drain: &Drain) {
-    let unbounded = match (drain.c_us, drain.period_us) {
+    let unbounded = match (&drain.c, drain.period_us) {
         (None, _) => Some(gap(
             "session-drain",
             &format!(
@@ -1737,11 +1743,14 @@ pub fn charge_drain(core: &mut Core, boot: usize, drain: &Drain) {
         name: DRAIN.to_string(),
         level: boot,
         rank: 0,
-        c_us: drain.c_us,
+        c_us: drain.c.as_ref().map(|t| t.us),
         // Whether a session read waits is the board's fact, not stated yet.
         suspension: None,
         queue: Queue::NotAQueue,
-        evidence: Evidence::Declared,
+        evidence: match drain.c.as_ref().map(|t| &t.evidence) {
+            Some(TermEvidence::Measured { .. }) => Evidence::Measured,
+            _ => Evidence::Declared,
+        },
         arrival: drain.period_us.map(|p| Arrival {
             period_us: p.max(1),
             jitter_us: 0,
@@ -3068,6 +3077,39 @@ fn executor_server_before_6290(
 #[cfg(test)]
 mod tests {
 
+    // GitHub #6861: the drain's cost carries its timing profile's
+    // evidence into the drain's own verdict, measured only from a run.
+    #[test]
+    fn a_drains_verdict_carries_its_costs_evidence() {
+        let drain_evidence = |evidence: TermEvidence| {
+            let mut c = core(vec![task("boot", 0, 1, 2, 100, 100)]);
+            charge_drain(
+                &mut c,
+                0,
+                &Drain {
+                    c: Some(Term { us: 3, evidence }),
+                    fact: "zenoh.drive_io_cost".into(),
+                    period_us: Some(50),
+                },
+            );
+            let v = analyse(&c)
+                .into_iter()
+                .find(|v| v.callback == DRAIN)
+                .unwrap();
+            assert!(
+                matches!(v.outcome, Outcome::Meets { .. }),
+                "{:?}",
+                v.outcome
+            );
+            v.evidence
+        };
+        assert_eq!(
+            drain_evidence(TermEvidence::Measured { run: "r1".into() }),
+            Evidence::Measured
+        );
+        assert_eq!(drain_evidence(TermEvidence::Stated), Evidence::Declared);
+    }
+
     // GitHub #6852.
     #[test]
     fn a_drains_period_is_one_release_per_frame_of_any_session() {
@@ -3077,6 +3119,7 @@ mod tests {
                     .iter()
                     .map(|g| SessionLink {
                         session: "s".into(),
+                        fact: "zenoh.drive_io_cost".into(),
                         min_frame_gap_us: *g,
                     })
                     .collect::<Vec<_>>(),

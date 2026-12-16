@@ -958,13 +958,17 @@ fn caller(c_us: Option<u64>) -> Option<SessionDrive> {
 /// that least frame distance.
 fn caller_on(c_us: Option<u64>, gaps: &[Option<u64>]) -> Option<SessionDrive> {
     Some(SessionDrive::Caller {
-        c_us,
+        c: c_us.map(|us| rta::Term {
+            us,
+            evidence: rta::TermEvidence::Stated,
+        }),
         fact: "zenoh.drive_io_cost".into(),
         sessions: gaps
             .iter()
             .enumerate()
             .map(|(i, g)| rta::SessionLink {
                 session: format!("s{i}"),
+                fact: "zenoh.drive_io_cost".into(),
                 min_frame_gap_us: *g,
             })
             .collect(),
