@@ -12306,11 +12306,15 @@ pub(crate) fn fold_site_knobs(
     let defaults = set.defaults.clone().unwrap_or_default();
     for (id, img) in &mut set.images {
         let board = img.board.clone().or_else(|| defaults.board.clone());
+        // The RMW over its whole ladder (image, `[image_defaults]`,
+        // `[system]`), never the image's own key alone: a zenoh row on an
+        // xrce image is read by nothing and moves its configure digest.
+        let rmw = sys.resolved_rmw(Some(id), None);
         let site = crate::cmd::board_facts::site_image_knobs(
             &sys.board_config,
             catalog,
             board.as_deref(),
-            img.rmw.as_deref(),
+            Some(&rmw),
             origin,
         )
         .wrap_err_with(|| format!("[image.{id}]"))?;
@@ -13468,6 +13472,24 @@ mod effective_images_tests {
                 "{id}: {rows:?}"
             );
         }
+    }
+
+    /// An image that states no RMW takes `[system]`'s, so an xrce system's
+    /// image gets no zenoh row.
+    #[test]
+    fn a_board_config_connect_budget_follows_the_rmw_ladder() {
+        let text = SLIRP.replace("rmw = \"\"", "rmw = \"xrce\"");
+        let rows = site_rows(&text, "qemu").unwrap();
+        assert!(
+            !rows.contains_key("NROS_ZENOH_CONNECT_TIMEOUT_MS"),
+            "{rows:?}"
+        );
+        let text = format!("{SLIRP}\n[image_defaults]\nrmw = \"xrce\"\n");
+        let rows = site_rows(&text, "qemu").unwrap();
+        assert!(
+            !rows.contains_key("NROS_ZENOH_CONNECT_TIMEOUT_MS"),
+            "{rows:?}"
+        );
     }
 
     /// The block is still read with its schema: an unknown key is refused,
