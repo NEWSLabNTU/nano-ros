@@ -275,6 +275,52 @@ derived.
 - A mapping that misses a deadline or exceeds a resource is reported with the item, the chain and the term
   that broke it. On a safety image it is denied.
 
+### D9 — Bounds at three levels, from the one item table
+
+The user's third direction on #6848. Once every item and its attributes are stated, the build analyses bounds at
+three levels. All three come from the item table (D6) under the chosen mapping (D8), and the report shows all
+three, each with the assumptions it rests on.
+
+1. **Per item.** Every item gets a worst-case response-time bound, system items included: a transport read, a
+   monitor check, a chore. Otherwise it gets the name of the missing attribute (cost, release model, placement,
+   lock protocol). The bound is RFC-0150 S7's response-time analysis over the item's worker thread:
+   - its own cost;
+   - blocking by the longest other item on its worker thread, and by lock holders;
+   - interference from more urgent worker threads on its core;
+   - the kernel overheads.
+2. **Per chain.** Every cause-effect chain gets an end-to-end bound over the item graph (RFC-0154), on both
+   end-to-end latency and data age. The path's system items are counted where they lie: a transport read
+   ahead of a subscription, a judgement or reaction after a callback. Each cross-thread edge is charged its
+   hand-off overhead and jitter; a co-located edge is charged nothing. Otherwise the chain gets the missing
+   fact, the path and the bound it would close (RFC-0154's report).
+3. **Whole system.** All worker threads are checked to be schedulable *together*: every item bound and every
+   chain bound must hold at the same time under the one mapping, not each under its own assumptions. Alongside
+   that, the resource checks:
+   - per-core utilization within the analysis's bound;
+   - the stack sum against the board's memory;
+   - the thread count and priority range within the RTOS's limits;
+   - lock blocking under each lock's stated protocol.
+
+   The whole-system verdict is the conjunction: Bounded only if every item and every chain on the image is
+   Bounded and every resource check holds.
+
+**One fixed point, not three analyses.** Inherited releases (a triggered item's jitter is its producer's
+response time) make the levels depend on each other. So the item bounds are computed once, in the
+inherited-release fixed point that RFC-0150 S3/S7 already defines, extended from callbacks to all items.
+The chain bounds read the converged item bounds, and the system verdict reads both. A level never re-derives
+what another computed.
+
+**Assumptions are part of the result.** Each bound lists the premises it rests on, with the evidence class of
+each cost (measured or declared), so a reader can see what a bound would lose if a premise failed:
+- P-group, P-lock and P-wake;
+- the lock handoff per port;
+- the stated release models.
+
+A safety image denies any level whose verdict is not Bounded, under RFC-0151 Q8 and its one recorded exception.
+
+*Review:* 118 (the item and system levels, the fixed point) and 133 (the chain level, RFC-0154) review this
+decision on the draft pull request. Their findings are recorded here before the user's review.
+
 ## Migration order
 
 1. Land the in-flight steps: #6820 (the end-of-pass lock, event-driven ticks, named wake sources), #6832, #6714,
@@ -316,5 +362,7 @@ derived.
 
 ## Changelog
 
+- 2026-12-16: D9, bounds at three levels (item, chain, whole system) from the one item table, from the user's
+  third direction on #6848.
 - 2026-12-16: D8, the item → worker-thread mapping, added from the user's second direction on #6848. Q5 and Q6 added.
 - 2026-12-16: drafted from the user's direction on #6848 and the verified map on #6820.
