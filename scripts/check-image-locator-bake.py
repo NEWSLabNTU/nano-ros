@@ -55,6 +55,16 @@ policed by `check-entry-locator-ssot`):
      went missing. Unlike rules 1-4 this reads EVERY tracked `system.toml`
      image, not only fixture rows: a user copies an example, not a row.
 
+  7. (GitHub #6895) an image that dials the slirp host (`tcp/10.0.2.2`)
+     and runs zenoh states a non-zero connect budget: its own
+     `[image.<id>.knobs.zenoh] connect_timeout_ms`, `[image_defaults]`'s, or
+     its board's `[board_config."<board>"] connect_timeout_ms`, or sets
+     `connect_forever`. The default is ONE attempt, and slirp drops a
+     handshake frame under host load, so the image exits before it ever
+     reaches the router. It reads every tracked `system.toml` image under
+     `examples/`, leaves included: what a user copies. The test images under
+     `packages/` are not held to it yet.
+
 Scope (phase-484 W4e): a single-package cargo LEAF row — no `image`, a
 `system.toml` beside its `Cargo.toml` declaring its one image — is an image row
 too; `nros::main!` reads its `system.toml` exactly as a bringup's. Rows that
@@ -484,6 +494,93 @@ def check_host_process_locators(images, host_boards):
     return problems
 
 
+def board_spellings(root):
+    """Every legal spelling of a board -> one canonical name: a `[[board]]`
+    entry's `names`, plus its directory's suffix when the descriptor holds one
+    entry -- the rule `BoardCatalog::resolve_deploy` and `check-site-config`
+    resolve a `[board_config]` key by."""
+    out = subprocess.run(
+        ["git", "-C", root, "ls-files", "packages/boards/**/nros-board.toml"],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()
+    spell = {}
+    for rel in out:
+        with open(os.path.join(root, rel), "rb") as f:
+            doc = tomllib.load(f)
+        entries = doc.get("board", [])
+        d = os.path.basename(os.path.dirname(rel))
+        d = d[len("nros-board-"):] if d.startswith("nros-board-") else d
+        for entry in entries:
+            names = list(entry.get("names", []))
+            if not names:
+                continue
+            if len(entries) == 1:
+                names.append(d)
+            for n in names:
+                spell.setdefault(n, names[0])
+    return spell
+
+
+def connect_budget(doc, image_id, spellings):
+    """Where image `image_id` of `doc` states a zenoh connect budget, or
+    None: its own knobs, then `[image_defaults]`'s, then its board's
+    `[board_config]` block (matched by resolution, as the CLI matches it).
+    A zero budget is one attempt, so it states none."""
+    image = doc.get("image", {}).get(image_id, {})
+    defaults = doc.get("image_defaults", {})
+    for where, table in ((f"[image.{image_id}.knobs.zenoh]", image),
+                         ("[image_defaults.knobs.zenoh]", defaults)):
+        zenoh = (table.get("knobs") or {}).get("zenoh") or {}
+        if zenoh.get("connect_forever") is True:
+            return f"{where} connect_forever"
+        if zenoh.get("connect_timeout_ms"):
+            return f"{where} connect_timeout_ms"
+    board = image.get("board", defaults.get("board"))
+    canon = spellings.get(board, board)
+    for key, block in (doc.get("board_config") or {}).items():
+        if spellings.get(key, key) == canon and isinstance(block, dict) \
+                and block.get("connect_timeout_ms"):
+            return f'[board_config."{key}"] connect_timeout_ms'
+    return None
+
+
+def check_slirp_connect_budgets(docs, spellings, host_boards=()):
+    """Rule 7 over `[(where, doc)]`: every zenoh image dialling the slirp
+    host states a connect budget."""
+    problems = []
+    for where, doc in docs:
+        defaults = doc.get("image_defaults", {})
+        system = doc.get("system", {})
+        for image_id, image in doc.get("image", {}).items():
+            board = image.get("board", defaults.get("board"))
+            # Rule 6 already refuses the slirp address on a host process.
+            if board in host_boards:
+                continue
+            rmw = image.get("rmw") or defaults.get("rmw") or system.get("rmw") or "zenoh"
+            locator, _ = stated_locator(doc, image_id)
+            if rmw != "zenoh" or not isinstance(locator, str) \
+                    or not locator.startswith(f"tcp/{SLIRP_HOST}:"):
+                continue
+            if connect_budget(doc, image_id, spellings) is None:
+                problems.append(
+                    f"{where} [image.{image_id}]: dials `{locator}` over QEMU's user "
+                    f"network with one connect attempt, which fails when slirp drops a "
+                    f"handshake frame under load. State the budget once for its board: "
+                    f"`[board_config.\"{board}\"] connect_timeout_ms = 10000` "
+                    f"(GitHub #6895)"
+                )
+    return problems
+
+
+def tracked_docs(root):
+    """Every tracked example `system.toml`, as `(path, doc)`."""
+    out = subprocess.run(
+        ["git", "-C", root, "ls-files", "examples/**/system.toml"],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()
+    return [(rel, system_toml.load(Path(os.path.join(root, rel)))) for rel in out]
+
+
 def tracked_images(root):
     """Every image of every tracked example/test `system.toml`, with the board
     and locator it resolves (`[image.<id>]` over `[image_defaults]` over
@@ -552,6 +649,31 @@ def self_test():
         got = len(check_host_process_locators([img], host))
         if got != want:
             bad.append(f"self-test rule 6 '{name}': {got} problem(s), expected {want}")
+    # Rule 7 -- the GitHub #6895 shape (one attempt over slirp), and each of
+    # the places a budget may be stated.
+    spell = {"freertos": "mps2-an385-freertos", "mps2-an385-freertos": "mps2-an385-freertos"}
+    slirp = {"image": {"q": {"board": "freertos", "locator": "tcp/10.0.2.2:7447"}}}
+    for name, doc, want in (
+        ("one attempt over slirp", slirp, 1),
+        ("a budget on the board's block, by another spelling",
+         dict(slirp, board_config={"mps2-an385-freertos": {"connect_timeout_ms": 10000}}), 0),
+        ("a zero budget is one attempt",
+         dict(slirp, board_config={"freertos": {"connect_timeout_ms": 0}}), 1),
+        ("a budget in the image's own knobs",
+         {"image": {"q": dict(slirp["image"]["q"],
+                              knobs={"zenoh": {"connect_timeout_ms": 3000}})}}, 0),
+        ("a budget in the defaults' knobs",
+         dict(slirp, image_defaults={"knobs": {"zenoh": {"connect_forever": True}}}), 0),
+        ("another board's block covers nothing",
+         dict(slirp, board_config={"rv-virt-threadx": {"connect_timeout_ms": 10000}}), 1),
+        ("an xrce image is not zenoh's",
+         {"image": {"q": dict(slirp["image"]["q"], rmw="xrce")}}, 0),
+        ("loopback is not slirp",
+         {"image": {"q": {"board": "freertos", "locator": "tcp/127.0.0.1:7447"}}}, 0),
+    ):
+        got = len(check_slirp_connect_budgets([("s", doc)], spell))
+        if got != want:
+            bad.append(f"self-test rule 7 '{name}': {got} problem(s), expected {want}")
     if "zephyr" not in host_process_boards(ROOT):
         bad.append("self-test rule 6: the native_sim `zephyr` board was not found as a host-process board")
     # The table verifier must catch a claim the sources contradict.
@@ -588,7 +710,11 @@ def main(argv):
             sources.append((os.path.relpath(path, ROOT), f.read()))
     problems += check_router_recipes(sources, rows)
     images = tracked_images(ROOT)
-    problems += check_host_process_locators(images, host_process_boards(ROOT))
+    host_boards = host_process_boards(ROOT)
+    problems += check_host_process_locators(images, host_boards)
+    problems += check_slirp_connect_budgets(
+        tracked_docs(ROOT), board_spellings(ROOT), host_boards
+    )
     if "--audit" in argv:
         print("\n".join(audit))
     if problems:

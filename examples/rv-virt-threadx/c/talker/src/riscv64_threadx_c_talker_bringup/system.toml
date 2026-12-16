@@ -32,3 +32,10 @@ board = "rv-virt-threadx"
 rmw = "cyclonedds"
 domain_id = 128
 os_config = ["board-net-rv-virt-threadx-cyclonedds.toml"]
+
+# GitHub #6895 -- these images reach the router over QEMU's user network (slirp),
+# which can drop a handshake frame under host load, and one connect attempt then
+# fails. The budget retries until the handshake gets through, and still fails if
+# no router is there.
+[board_config."rv-virt-threadx"]
+connect_timeout_ms = 10000

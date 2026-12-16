@@ -236,7 +236,6 @@ locator = "tcp/10.0.2.2:7491"
 
 [image.zephyr_a53.knobs.zenoh]
 socket_timeout_ms = 5
-connect_timeout_ms = 10000
 
 # GitHub #6753 -- and on a 32-bit one (mps2/an385, Cortex-M3, QEMU), where the
 # same level overflowed the 16 KiB C pool slot it used to get.
@@ -247,7 +246,6 @@ locator = "tcp/10.0.2.2:7491"
 
 [image.zephyr_mps2.knobs.zenoh]
 socket_timeout_ms = 5
-connect_timeout_ms = 10000
 
 # SITE config for this board (RFC-0072 §5): where THIS checkout keeps the
 # SDK roots it builds against. Keyed by BOARD, not by a deploy or image
@@ -256,6 +254,11 @@ connect_timeout_ms = 10000
 # rather than a literal so the value survives a second checkout.
 [board_config."mps2-an385-freertos"]
 netstack = "lwip"
+# GitHub #6895 -- these images reach the router over QEMU's user network (slirp),
+# which can drop a handshake frame under host load, and one connect attempt then
+# fails. The budget retries until the handshake gets through, and still fails if
+# no router is there.
+connect_timeout_ms = 10000
 
 # SITE config for this board (RFC-0072 §5): where THIS checkout keeps the
 # SDK roots it builds against. Keyed by BOARD, not by a deploy or image
@@ -278,3 +281,9 @@ netstack = "lwip"
 # rather than a literal so the value survives a second checkout.
 [board_config."threadx-linux"]
 netstack = "netxduo"
+
+[board_config."mps2-an385-zephyr"]
+connect_timeout_ms = 10000
+
+[board_config."qemu-cortex-a53"]
+connect_timeout_ms = 10000
