@@ -1659,6 +1659,19 @@ impl WakeCtx {
     }
 
     // GitHub #6832.
+    /// Have every level's next wake end its park, work or none. Before the
+    /// [`signal`](Self::signal) that wakes them.
+    fn stop_parks(&self) {
+        let mut w = self.band_waiters.load(portable_atomic::Ordering::Acquire);
+        while !w.is_null() {
+            // SAFETY: only `'static` waiters are linked, never unlinked.
+            let waiter = unsafe { &*w };
+            waiter.stops.fetch_add(1, portable_atomic::Ordering::AcqRel);
+            w = waiter.next.load(portable_atomic::Ordering::Acquire);
+        }
+    }
+
+    // GitHub #6832.
     /// Wake every parked level, to read again which slots are its own.
     pub(crate) fn refresh_levels(&self) {
         if !self
@@ -5451,24 +5464,58 @@ impl<'s> Executor<'s> {
         // SAFETY: the caller's contract; derived again after the park.
         let mut s: &mut Self = unsafe { &mut *this };
         if let Some(waiter) = w.waiter {
-            let mask = s.band_slots(w.level, w.band);
-            waiter.slots.store(mask);
             let budget_us = timeout.as_micros().min(u64::MAX as u128) as u64;
-            // A band timer's remainder is as of the worker's last pass; the
-            // time since is already spent.
-            let since_us = match (s.now_us(), w.last_spin_end_us) {
-                (Some(now), Some(prev)) => now.saturating_sub(prev),
-                _ => 0,
-            };
-            let bound_us = s
-                .next_timer_deadline_in_us(mask)
-                .map_or(budget_us, |t| t.saturating_sub(since_us).min(budget_us));
-            if bound_us > 0 && !s.band_has_arrivals(mask) {
+            let entered_us = s.now_us();
+            // GitHub #6832 -- a wake is not a pass. It can be one that no slot
+            // of this level is for (a session's arrival nothing attributes, a
+            // slot registered meanwhile) or the port's wait returning early;
+            // the level then parks again for the time left.
+            let mut woken = false;
+            loop {
+                let mask = s.band_slots(w.level, w.band);
+                waiter.slots.store(mask);
+                let now_us = s.now_us();
+                let spent_us = match (now_us, entered_us) {
+                    (Some(now), Some(entered)) => now.saturating_sub(entered),
+                    _ => 0,
+                };
+                let left_us = budget_us.saturating_sub(spent_us);
+                // A band timer's remainder is as of the worker's last pass; the
+                // time since is already spent.
+                let since_us = match (now_us, w.last_spin_end_us) {
+                    (Some(now), Some(prev)) => now.saturating_sub(prev),
+                    _ => 0,
+                };
+                let bound_us = s
+                    .next_timer_deadline_in_us(mask)
+                    .map_or(left_us, |t| t.saturating_sub(since_us).min(left_us));
+                // Compared with the last one this worker left a park for, so one
+                // raised before it got here is not missed.
+                let stops = waiter.stops.load(portable_atomic::Ordering::Acquire);
+                if stops != w.seen_stops {
+                    w.seen_stops = stops;
+                    break;
+                }
+                let work = if woken {
+                    s.slots_have_work(mask)
+                } else {
+                    s.band_has_arrivals(mask)
+                };
+                if bound_us == 0 || work {
+                    break;
+                }
                 let window = window_lock.map(super::exec_lock::Window::open);
-                waiter.wait_us(bound_us);
+                let waited = waiter.wait_us(bound_us);
+                woken = true;
                 drop(window);
                 // SAFETY: the lock is held again.
                 s = unsafe { &mut *this };
+                // Without a clock the time left is unknown, and a run-to-
+                // completion level, or a wait that failed, did not wait at
+                // all: one wait, one pass.
+                if now_us.is_none() || waited < 0 || waited == i32::from(PARK_YIELDED) {
+                    break;
+                }
             }
         }
         let now = s.now_us();
@@ -5492,6 +5539,62 @@ impl<'s> Executor<'s> {
         }
         let _ = mask;
         false
+    }
+
+    /// Whether a slot of `mask` has something to run, its timers apart (their
+    /// deadline bounds the park): an attributed arrival, or an entry that says
+    /// it has data and whose backend may not have said so.
+    ///
+    /// Asked of the entries themselves and not of the ready word alone: a pass
+    /// takes a slot's bit, and a guard condition triggered while that pass ran
+    /// then has its flag left and no bit.
+    ///
+    /// Asked after a wake. Before a worker's first wait only the ready word is
+    /// read ([`Self::band_has_arrivals`]): data a pass cannot dispatch yet (a
+    /// spent budget, a trigger not met) would keep it from ever parking, and
+    /// whatever came since the last pass has its signal still posted.
+    ///
+    /// An entry that runs in every pass (a service client, an action's) always
+    /// says it is ready, which tells nothing: its attributed arrivals are in
+    /// the ready word, and one the backend cannot attribute may be what the
+    /// wake was for.
+    fn slots_have_work(&self, mask: super::slot_mask::SlotMask) -> bool {
+        use super::slot_mask::SlotMask;
+        #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+        let (attributed, ask) = {
+            if self.band_has_arrivals(mask) {
+                return true;
+            }
+            (
+                self.entity_attributed,
+                self.entity_recheck | self.entity_status_polled,
+            )
+        };
+        #[cfg(not(all(feature = "alloc", feature = "rmw-cffi")))]
+        let (attributed, ask) = (SlotMask::EMPTY, SlotMask::EMPTY);
+        let arena = self.arena.as_ptr() as *const u8;
+        self.entries.iter().enumerate().any(|(i, meta)| {
+            let Some(meta) = meta else {
+                return false;
+            };
+            if i >= MAX_CALLBACK_SLOTS
+                || !mask.test(i)
+                || matches!(meta.kind, EntryKind::Timer)
+                || Self::slot_held(self.slot_tags, i)
+            {
+                return false;
+            }
+            let bit = SlotMask::bit(i);
+            if matches!(meta.invocation, InvocationMode::Always) {
+                return !attributed.intersects(bit);
+            }
+            if attributed.and_not(ask).intersects(bit) {
+                return false;
+            }
+            // SAFETY: as the readiness scan: this live entry's arena slot, and
+            // `has_data` only reads it.
+            unsafe { (meta.has_data)(arena.add(meta.offset)) }
+        })
     }
 
     /// End-of-pass credit of silence evidence (#6586): see
@@ -19685,6 +19788,7 @@ impl<'s> Executor<'s> {
     pub fn wake_all_workers(&self) {
         #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
         if let Some(ctx) = self.wake_ctx.as_ref() {
+            ctx.stop_parks();
             ctx.signal();
         }
     }

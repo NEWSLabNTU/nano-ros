@@ -5960,7 +5960,7 @@ fn rtic_multi_level_tokens(
             ::nros::levels::RunToCompletionLevels::new();
         // A level never waits: its pass returns, and a wake spawns it again.
         unsafe extern "C" fn __nros_level_wait(_ctx: *mut ::core::ffi::c_void, _us: u64) -> i32 {
-            0
+            ::nros::levels::PARK_YIELDED as i32
         }
         #( #waiter_items )*
     };

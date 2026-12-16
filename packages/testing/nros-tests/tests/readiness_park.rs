@@ -861,3 +861,86 @@ fn a_guard_condition_wakes_its_own_level_only() {
     guards[1].trigger();
     assert_eq!(level_wakes(), [before[0], before[1] + 1]);
 }
+
+/// A level's wake object: a counting semaphore.
+static LEVEL_SEM: (Mutex<u32>, std::sync::Condvar) = (Mutex::new(0), std::sync::Condvar::new());
+
+unsafe extern "C" fn sem_post(_: *mut core::ffi::c_void) {
+    *LEVEL_SEM.0.lock().unwrap() += 1;
+    LEVEL_SEM.1.notify_all();
+}
+
+unsafe extern "C" fn sem_wait(_: *mut core::ffi::c_void, us: u64) -> i32 {
+    let g = LEVEL_SEM.0.lock().unwrap();
+    let (mut g, _) = LEVEL_SEM
+        .1
+        .wait_timeout_while(g, Duration::from_micros(us), |n| *n == 0)
+        .unwrap();
+    if *g == 0 {
+        return 1;
+    }
+    *g -= 1;
+    0
+}
+
+// GitHub #6832.
+/// Link traffic wakes every parked level when nothing says which callback it
+/// is for. A level with nothing to run parks again; only a runner that stops
+/// its levels ends the park, and not only when it does so mid-park.
+#[test]
+fn a_parked_level_ignores_link_traffic_and_leaves_for_a_stop() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    KIND.store(NROS_RMW_READINESS_NOTIFY as u8, Ordering::SeqCst);
+    // SAFETY: the functions use a static and ignore the context.
+    static WAITER: BandWaiter =
+        unsafe { BandWaiter::new(sem_post, sem_post, sem_wait, core::ptr::null_mut()) };
+    let mut exec = open(STUB_WITH_WAKE_SLOT, &VTABLE_WITH_WAKE_SLOT);
+    assert!(exec.set_level(1));
+    // The executor's own worker installs the session's wake callback.
+    exec.spin_once(Duration::ZERO);
+    let mut level = BandWorker::new(0, Band::ALL).with_waiter(&WAITER);
+    exec.attach_band_worker(&level);
+    let exec = &mut exec as *mut Executor<'static>;
+    struct Remote(*const Executor<'static>);
+    // SAFETY: `wake_all_workers` is documented safe from any thread, and the
+    // executor outlives the thread (scoped below).
+    unsafe impl Send for Remote {}
+    let remote = Remote(exec);
+    let start = Instant::now();
+    let took = std::thread::scope(|sc| {
+        sc.spawn(move || {
+            let remote = remote;
+            for _ in 0..10 {
+                std::thread::sleep(Duration::from_millis(10));
+                fire_installed_wake_callback();
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            // SAFETY: see `Remote`.
+            unsafe { &*remote.0 }.wake_all_workers();
+        });
+        // SAFETY: this thread alone spins the executor.
+        unsafe { Executor::spin_band_once(exec, &mut level, BUDGET) };
+        // Before the scope waits for the helper.
+        start.elapsed()
+    });
+    assert!(
+        took >= Duration::from_millis(145),
+        "link traffic ended the park: {took:?}"
+    );
+    assert!(
+        took < Duration::from_secs(1),
+        "the stop did not end it: {took:?}"
+    );
+
+    // A stop raised before the level parks, its signal already used up.
+    // SAFETY: as above; nothing else runs now.
+    unsafe { &*exec }.wake_all_workers();
+    *LEVEL_SEM.0.lock().unwrap() = 0;
+    let start = Instant::now();
+    // SAFETY: as above.
+    unsafe { Executor::spin_band_once(exec, &mut level, BUDGET) };
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "the earlier stop was missed"
+    );
+}
