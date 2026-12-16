@@ -3701,6 +3701,26 @@ cpp-headers:
         echo "       small for a message the user legitimately sends (issue 0964)." >&2; \
         exit 1; \
     fi
+    # GitHub #6953 -- `ResultOf<bool>`'s bool conversion is REFUSED: it reads
+    # the call's success where upstream's `bool` is the answer, so
+    # `if (!client->service_is_ready())` used to test the wrong one. Expected
+    # to fail with the static_assert's text, and to compile once spelled
+    # `.ok()` / `.value()` (the control), so the refusal is the conversion's.
+    _rbp=packages/api/nros-cpp/tests/compile/resultof_bool_conversion_probe.cpp
+    test -f "$_rbp" || { echo "ERROR: $_rbp is MISSING -- the expected-failure check would PASS on absence." >&2; exit 1; }
+    echo "  - ResultOf<bool> has no bool conversion: refused with its reason, compiles as .ok()/.value() (GitHub #6953)"
+    _rbp_flags=(-fsyntax-only -std=c++14 -I"$cppgen" -I"$cgen" -Ipackages/api/nros-cpp/include
+        -Ipackages/api/nros-c/include -Ipackages/platform/nros-platform-api/include)
+    "$_cxx" "${_rbp_flags[@]}" -DNROS_RESULTOF_BOOL_CONTROL "$_rbp" || { \
+        echo "ERROR: the control spelling of $_rbp does not compile -- the refusal below proves nothing." >&2; exit 1; }
+    _rbp_rc=0
+    _rbp_err="$("$_cxx" "${_rbp_flags[@]}" "$_rbp" 2>&1)" || _rbp_rc=$?
+    if [ "$_rbp_rc" -eq 0 ] || [[ "$_rbp_err" != *"ResultOf<bool> has no bool conversion"* ]]; then \
+        echo "ERROR: ResultOf<bool> converted to bool (rc $_rbp_rc), or was refused for another reason." >&2; \
+        echo "       \`if (!x)\` on a ResultOf<bool> tests whether the call succeeded, not its answer." >&2; \
+        printf '%s\n' "$_rbp_err" | head -20 >&2; \
+        exit 1; \
+    fi
     test -f packages/api/nros-cpp/tests/compile/serialization_format_mismatch_probe.cpp || { \
         echo "ERROR: serialization_format_mismatch_probe.cpp is MISSING -- the expected-failure" >&2; \
         echo "       check below would PASS on a missing file." >&2; \

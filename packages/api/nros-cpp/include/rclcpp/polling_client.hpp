@@ -578,10 +578,11 @@ template <typename S> class PollClient {
     /// @ref get_request_publisher_actual_qos.
     ::rclcpp::QoS get_response_subscription_actual_qos() const { return actual_qos_half(false); }
 
-    /// Graph-aware "is the matching server up?" probe.
+    /// Graph-aware "is the matching server up?" probe, behind
+    /// @ref service_is_ready.
     ///
-    /// Returns the count from the RMW backend's matched-server view:
-    /// * `1`  — at least one matching server is currently visible.
+    /// Returns the RMW backend's matched-server view:
+    /// * `ok(true)` — at least one matching server is currently visible.
     /// * `ok(false)` — no matching server discovered yet.
     /// * `error(Unsupported)` — backend cannot answer (e.g. XRCE without
     ///           participant enumeration); caller must fall back to a timed
@@ -589,9 +590,9 @@ template <typename S> class PollClient {
     /// * `error(<code>)` — the probe itself failed.
     ///
     /// Never spins the executor — synchronous, safe to call from
-    /// inside callbacks. Mirrors `rclcpp::ClientBase::service_is_ready`
-    /// but with a tri-state result instead of collapsing
-    /// "don't know" and "no" into the same `false`.
+    /// inside callbacks. The tri-state result keeps "don't know" and "no"
+    /// apart, where @ref service_is_ready, upstream's `bool`, reads both as
+    /// not ready.
     ///
     /// The split put this on THIS half only, because
     /// `nros_cpp_service_client_server_available` read the `RmwServiceClient` in
@@ -599,7 +600,7 @@ template <typename S> class PollClient {
     /// that entry point the `(executor, handle_id)` arm, so `rclcpp::Client<S>`
     /// and `rclcpp::ClientHandle<S>` answer it too; this half keeps passing its
     /// own `storage_`, and the FFI takes exactly one of the two roads.
-    ::rclcpp::ResultOf<bool> service_is_ready() const {
+    ::rclcpp::ResultOf<bool> probe_service_is_ready() const {
         if (!initialized_)
             return ::rclcpp::ResultOf<bool>::error(::rclcpp::ErrorCode::NotInitialized);
         int32_t out = -1;
@@ -610,6 +611,17 @@ template <typename S> class PollClient {
         if (ret != 0) return ::rclcpp::ResultOf<bool>::error(static_cast<::rclcpp::ErrorCode>(ret));
         if (out < 0) return ::rclcpp::ResultOf<bool>::error(::rclcpp::ErrorCode::Unsupported);
         return ::rclcpp::ResultOf<bool>::ok(out != 0);
+    }
+
+    /// Is a matching service server visible? — `rclcpp::ClientBase::
+    /// service_is_ready`, with upstream's signature: `true` only when the probe
+    /// succeeded AND a server is visible. A probe that failed, or a backend
+    /// that cannot tell, reads as not ready, so upstream's
+    /// `if (!client->service_is_ready())` waits rather than sending into the
+    /// void. @ref probe_service_is_ready keeps the three answers apart.
+    bool service_is_ready() const {
+        const ::rclcpp::ResultOf<bool> ready = probe_service_is_ready();
+        return ready.ok() && ready.value();
     }
 
     /// Block until a matching service server is discoverable.

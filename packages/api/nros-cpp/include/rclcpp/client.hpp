@@ -261,8 +261,8 @@ template <typename S> class Client {
     /// @ref get_request_publisher_actual_qos.
     ::rclcpp::QoS get_response_subscription_actual_qos() const { return actual_qos_half(false); }
 
-    /// Is a matching service server visible? — `rclcpp::ClientBase::
-    /// service_is_ready`, no arguments, as upstream's is.
+    /// The probe behind @ref service_is_ready, with its three answers kept
+    /// apart:
     ///
     /// * `ok(true)`  — at least one matching server is currently visible.
     /// * `ok(false)` — none discovered yet.
@@ -271,10 +271,9 @@ template <typename S> class Client {
     ///   assume reachability.
     /// * `error(<code>)` — the probe itself failed.
     ///
-    /// Never spins the executor, so it is safe inside a callback. The tri-state
-    /// is the divergence from upstream's bare `bool` and is ledgered at
-    /// `cpp:Client::service_is_ready`: the C++ API has no exceptions, so a failed
-    /// probe and a successful "no" must be distinguishable by return value.
+    /// Never spins the executor, so it is safe inside a callback. The C++ API
+    /// has no exceptions, so a failed probe and a successful "no" are told
+    /// apart by return value here; @ref service_is_ready is upstream's `bool`.
     ///
     /// **This is the gap the split RECORDED, closed 2026-09-28.** The split
     /// left this verb on the future-style half alone, because
@@ -286,7 +285,7 @@ template <typename S> class Client {
     /// for a long time, and this class already holds `{executor_, handle_id_}`.
     /// Inventing an `Executor&` parameter here was refused — a method that
     /// exists to adopt the upstream spelling cannot close a gap by leaving it.
-    ::rclcpp::ResultOf<bool> service_is_ready() const {
+    ::rclcpp::ResultOf<bool> probe_service_is_ready() const {
         if (!initialized_)
             return ::rclcpp::ResultOf<bool>::error(::rclcpp::ErrorCode::NotInitialized);
         int32_t out = -1;
@@ -297,6 +296,17 @@ template <typename S> class Client {
         if (ret != 0) return ::rclcpp::ResultOf<bool>::error(static_cast<::rclcpp::ErrorCode>(ret));
         if (out < 0) return ::rclcpp::ResultOf<bool>::error(::rclcpp::ErrorCode::Unsupported);
         return ::rclcpp::ResultOf<bool>::ok(out != 0);
+    }
+
+    /// Is a matching service server visible? — `rclcpp::ClientBase::
+    /// service_is_ready`, with upstream's signature: `true` only when the probe
+    /// succeeded AND a server is visible. A probe that failed, or a backend
+    /// that cannot tell, reads as not ready, so upstream's
+    /// `if (!client->service_is_ready())` waits rather than sending into the
+    /// void. @ref probe_service_is_ready keeps the three answers apart.
+    bool service_is_ready() const {
+        const ::rclcpp::ResultOf<bool> ready = probe_service_is_ready();
+        return ready.ok() && ready.value();
     }
 
     /// Block until a matching service server is discoverable —
