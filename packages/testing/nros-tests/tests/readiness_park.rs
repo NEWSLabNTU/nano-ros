@@ -783,3 +783,81 @@ fn a_burst_of_requests_is_answered_without_a_park_between() {
         );
     }
 }
+
+static LEVEL_WAKES: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+
+unsafe extern "C" fn level_wake(ctx: *mut core::ffi::c_void) {
+    LEVEL_WAKES[ctx as usize].fetch_add(1, Ordering::SeqCst);
+}
+
+unsafe extern "C" fn level_wait(_: *mut core::ffi::c_void, _: u64) -> i32 {
+    0
+}
+
+fn level_wakes() -> [usize; 2] {
+    [0, 1].map(|i| LEVEL_WAKES[i].load(Ordering::SeqCst))
+}
+
+// GitHub #6832.
+/// On an executor that levels share, a guard condition's trigger wakes the
+/// level it was registered on and no other, and one registered while the
+/// levels are parked wakes them once, to read their slots again.
+#[test]
+fn a_guard_condition_wakes_its_own_level_only() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: the contexts are plain indices `level_wake` decodes.
+    static WAITERS: [BandWaiter; 2] = unsafe {
+        [
+            BandWaiter::new(level_wake, level_wake, level_wait, core::ptr::null_mut()),
+            BandWaiter::new(
+                level_wake,
+                level_wake,
+                level_wait,
+                core::ptr::without_provenance_mut(1),
+            ),
+        ]
+    };
+    KIND.store(NROS_RMW_READINESS_NOTIFY as u8, Ordering::SeqCst);
+    let mut exec = open(STUB_WITH_WAKE_SLOT, &VTABLE_WITH_WAKE_SLOT);
+    let mut workers =
+        [0u8, 1].map(|l| BandWorker::new(l, Band::ALL).with_waiter(&WAITERS[l as usize]));
+    assert!(exec.set_level(2));
+    let mut guards = [0u8, 1].map(|level| {
+        exec.set_registering_level(level);
+        exec.register_guard_condition(|| {}).expect("a guard").1
+    });
+    for w in &workers {
+        exec.attach_band_worker(w);
+    }
+    for w in &mut workers {
+        // SAFETY: one thread, and no borrow of the executor is live.
+        unsafe { Executor::spin_band_once(&mut exec, w, Duration::ZERO) };
+    }
+    let start = level_wakes();
+    guards[1].trigger();
+    assert_eq!(level_wakes(), [start[0], start[1] + 1], "level 1's alone");
+    guards[0].trigger();
+    assert_eq!(
+        level_wakes(),
+        [start[0] + 1, start[1] + 1],
+        "level 0's alone"
+    );
+
+    exec.set_registering_level(1);
+    guards[1] = exec
+        .register_guard_condition(|| {})
+        .expect("a late guard")
+        .1;
+    assert_eq!(
+        level_wakes(),
+        [start[0] + 2, start[1] + 2],
+        "a late registration wakes every parked level once"
+    );
+    for w in &mut workers {
+        // SAFETY: one thread, and no borrow of the executor is live.
+        unsafe { Executor::spin_band_once(&mut exec, w, Duration::ZERO) };
+    }
+    let before = level_wakes();
+    guards[1].trigger();
+    assert_eq!(level_wakes(), [before[0], before[1] + 1]);
+}
