@@ -1,0 +1,24 @@
+[package]
+name = "nros-rt-sim"
+version.workspace = true
+edition = "2024"
+license = "Apache-2.0"
+description = "A discrete-event simulator of one core's schedule, the independent model RFC-0155 D13's adversarial search checks the response-time analysis against."
+publish = false
+
+[package.metadata.nros]
+host-only = true
+host-only-reason = "a host-side checker of the build-time real-time analysis; nothing runs on a target"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+nros-orchestration-ir = { path = "../../core/nros-orchestration-ir" }
+
+[dev-dependencies]
+nros-orchestration-ir = { path = "../../core/nros-orchestration-ir", features = ["test-support"] }
+proptest = "1.5"
+
+[lints]
+workspace = true

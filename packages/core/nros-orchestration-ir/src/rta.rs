@@ -394,8 +394,9 @@ impl Overheads {
     }
 
     /// Every cost term stated at zero: a kernel that costs nothing.
-    #[cfg(test)]
-    pub(crate) fn zero() -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn zero() -> Self {
         let z = || {
             Some(Term {
                 us: 0,
@@ -909,6 +910,59 @@ pub struct Verdict {
 
 // GitHub #6689 -- the backend's own tasks: their facts, the interference
 // they cause, and their verdicts.
+// GitHub #6878.
+/// Small cores for tests outside this crate (the RFC-0155 D13 simulator):
+/// the builders this module's own tests use, so a second copy cannot drift.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use super::{Arrival, Core, Evidence, Overheads, Queue, Service, Suspension, Task};
+
+    /// A periodic callback with no jitter, measured C, deadline `d`, served
+    /// directly, with every other fact stated empty.
+    #[must_use]
+    pub fn task(name: &str, level: usize, rank: usize, c: u64, t: u64, d: u64) -> Task {
+        Task {
+            refused: None,
+            name: name.into(),
+            level,
+            rank,
+            c_us: Some(c),
+            suspension: Some(Suspension::None),
+            queue: Queue::NotAQueue,
+            evidence: Evidence::Measured,
+            arrival: Some(Arrival {
+                period_us: t,
+                jitter_us: 0,
+            }),
+            d_us: Some(d),
+            miss: None,
+            service: Service::Direct,
+            unbounded: None,
+            np_with: vec![],
+            extra_pass: false,
+            tick_released: false,
+        }
+    }
+
+    /// A core of `tasks` with every other fact stated empty and a kernel
+    /// that costs nothing ([`Overheads::zero`]).
+    #[must_use]
+    pub fn core(tasks: Vec<Task>) -> Core {
+        Core {
+            tasks,
+            level_order: vec![],
+            backend: Some(vec![]),
+            backend_unstated: None,
+            overheads: Overheads::zero(),
+            spans_cores: false,
+            pass_facts: Some(std::collections::BTreeMap::new()),
+            slot_rmw_unstated: false,
+            rmw_locks: Some(vec![]),
+            interrupts: Some(vec![]),
+        }
+    }
+}
+
 mod backend;
 mod executors;
 pub use backend::{
@@ -2621,42 +2675,11 @@ mod tests {
     use super::*;
 
     fn task(name: &str, level: usize, rank: usize, c: u64, t: u64, d: u64) -> Task {
-        Task {
-            refused: None,
-            name: name.into(),
-            level,
-            rank,
-            c_us: Some(c),
-            suspension: Some(Suspension::None),
-            queue: Queue::NotAQueue,
-            evidence: Evidence::Measured,
-            arrival: Some(Arrival {
-                period_us: t,
-                jitter_us: 0,
-            }),
-            d_us: Some(d),
-            miss: None,
-            service: Service::Direct,
-            unbounded: None,
-            np_with: vec![],
-            extra_pass: false,
-            tick_released: false,
-        }
+        super::test_support::task(name, level, rank, c, t, d)
     }
 
     fn core(tasks: Vec<Task>) -> Core {
-        Core {
-            tasks,
-            level_order: vec![],
-            backend: Some(vec![]),
-            backend_unstated: None,
-            overheads: Overheads::zero(),
-            spans_cores: false,
-            pass_facts: Some(std::collections::BTreeMap::new()),
-            slot_rmw_unstated: false,
-            rmw_locks: Some(vec![]),
-            interrupts: Some(vec![]),
-        }
+        super::test_support::core(tasks)
     }
 
     fn stated(us: u64) -> Option<Term> {
