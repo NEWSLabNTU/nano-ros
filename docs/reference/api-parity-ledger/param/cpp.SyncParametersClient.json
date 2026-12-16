@@ -1,6 +1,6 @@
 {
   "key": "cpp:SyncParametersClient",
-  "disposition": "absent",
+  "disposition": "refuse-loud",
   "verdict": "declined",
-  "why": "the CLIENT side of the parameter services -- a service client speaking `rcl_interfaces/srv/*` on someone else's behalf. Ours registers the SERVER side (`rclc_parameter_server_init_default`) and ships no client: a device sets its own parameters from baked config (RFC-0045) and is the thing a desktop tool queries, not the thing that queries. See the param stage for the server half. The sync form additionally blocks on its own spin, which RFC-0021 forbids."
+  "why": "REFUSE-LOUD since 2026-12-17 (GitHub #6969): the NAME now exists, as a class whose every member is a template with a dependent static_assert (`NROS_RCLCPP_REFUSE_PARAMETERS_CLIENT`, `rclcpp/parameter_client.hpp`). Released packages name it in code nobody calls: Autoware's `autoware_utils_rclcpp/parameter.hpp` has a `[[deprecated]]` `wait_for_param` that upstream notes is unused, and an uncalled function template must still parse, so `absent` broke the include. Measured on g++, clang++ and arm-none-eabi-g++: that header compiles, and a caller of `wait_for_param` fails to build with the reason. The verdict is unchanged, and so is the reason below.\n\nthe CLIENT side of the parameter services -- a service client speaking `rcl_interfaces/srv/*` on someone else's behalf. Ours registers the SERVER side (`rclc_parameter_server_init_default`) and ships no client: a device sets its own parameters from baked config (RFC-0045) and is the thing a desktop tool queries, not the thing that queries. See the param stage for the server half. The sync form additionally blocks on its own spin, which RFC-0021 forbids."
 }

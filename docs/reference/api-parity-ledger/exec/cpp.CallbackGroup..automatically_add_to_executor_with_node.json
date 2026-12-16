@@ -1,6 +1,10 @@
 {
   "key": "cpp:CallbackGroup::automatically_add_to_executor_with_node",
-  "disposition": "absent",
-  "verdict": "declined",
-  "why": "the flag that decides whether an executor picks this group up when its node is added. Nodes are created BY the executor here and are never added to one; see `cpp:Executor::add_node`."
+  "disposition": "adopt-bounded",
+  "verdict": "divergence",
+  "why": "RE-VERDICTED 2026-12-17 (GitHub #6969), was `declined`/`absent`: the flag is RECORDED on the anonymous group token (`create_callback_group(type, false)` used to discard it) and read back here, because `false` is upstream's way to own a subscription nothing dispatches -- Autoware's `InterProcessPollingSubscriber` is built on it. ENVELOPE: it decides dispatch for a SUBSCRIPTION only (a hosted `SharedPtr` create holds one read with `take()`; a callback-registering create refuses it). Nodes are still created BY the executor and never added to one (`cpp:Executor::add_node`), single-threaded executor, so there is no later `add_callback_group` that would start dispatching the group.\n\nWas: the flag that decides whether an executor picks this group up when its node is added. Nodes are created BY the executor here and are never added to one; see `cpp:Executor::add_node`.",
+  "envelope": {
+    "file": "packages/api/nros-cpp/include/rclcpp/callback_group.hpp",
+    "text": "what the group was"
+  }
 }

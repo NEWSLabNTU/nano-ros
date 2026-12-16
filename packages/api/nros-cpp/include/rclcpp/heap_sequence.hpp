@@ -62,10 +62,10 @@ namespace rclcpp {
 /// ```
 template <typename T> struct HeapSequence {
     T* data;
-    size_t size;
+    size_t size_;
     size_t capacity;
 
-    HeapSequence() : data(nullptr), size(0), capacity(0) {}
+    HeapSequence() : data(nullptr), size_(0), capacity(0) {}
     ~HeapSequence() {
         destroy_elements();
         nros_platform_free(data);
@@ -74,9 +74,9 @@ template <typename T> struct HeapSequence {
     // Owns memory → non-copyable, movable.
     HeapSequence(const HeapSequence&) = delete;
     HeapSequence& operator=(const HeapSequence&) = delete;
-    HeapSequence(HeapSequence&& o) noexcept : data(o.data), size(o.size), capacity(o.capacity) {
+    HeapSequence(HeapSequence&& o) noexcept : data(o.data), size_(o.size_), capacity(o.capacity) {
         o.data = nullptr;
-        o.size = 0;
+        o.size_ = 0;
         o.capacity = 0;
     }
     HeapSequence& operator=(HeapSequence&& o) noexcept {
@@ -84,10 +84,10 @@ template <typename T> struct HeapSequence {
             destroy_elements();
             nros_platform_free(data);
             data = o.data;
-            size = o.size;
+            size_ = o.size_;
             capacity = o.capacity;
             o.data = nullptr;
-            o.size = 0;
+            o.size_ = 0;
             o.capacity = 0;
         }
         return *this;
@@ -104,7 +104,7 @@ template <typename T> struct HeapSequence {
         if (fresh == nullptr) return false;
         const unsigned char* src = reinterpret_cast<const unsigned char*>(data);
         unsigned char* dst = reinterpret_cast<unsigned char*>(fresh);
-        for (size_t b = 0; b < size * sizeof(T); ++b)
+        for (size_t b = 0; b < size_ * sizeof(T); ++b)
             dst[b] = src[b];
         nros_platform_free(data);
         data = fresh;
@@ -118,12 +118,12 @@ template <typename T> struct HeapSequence {
     /// available for copy-constructible `T`; owning (non-copyable) element
     /// types use [`emplace_back`].
     bool push_back(const T& val) {
-        if (size >= capacity) {
+        if (size_ >= capacity) {
             size_t next = capacity == 0 ? 4 : capacity * 2;
             if (!reserve(next)) return false;
         }
-        new (data + size) T(val);
-        ++size;
+        new (data + size_) T(val);
+        ++size_;
         return true;
     }
 
@@ -132,12 +132,12 @@ template <typename T> struct HeapSequence {
     /// (non-copyable) element types: fill the returned element through its
     /// own mutators (the two-level heap use case).
     T* emplace_back() {
-        if (size >= capacity) {
+        if (size_ >= capacity) {
             size_t next = capacity == 0 ? 4 : capacity * 2;
             if (!reserve(next)) return nullptr;
         }
-        T* slot = new (data + size) T();
-        ++size;
+        T* slot = new (data + size_) T();
+        ++size_;
         return slot;
     }
 
@@ -146,7 +146,7 @@ template <typename T> struct HeapSequence {
         destroy_elements();
         nros_platform_free(data);
         data = nullptr;
-        size = 0;
+        size_ = 0;
         capacity = 0;
     }
 
@@ -157,18 +157,41 @@ template <typename T> struct HeapSequence {
     /// call is valid for scalar `T` too and compiles to nothing when `T` is
     /// trivially destructible — no `<type_traits>` needed.
     void destroy_elements() {
-        for (size_t i = 0; i < size; ++i)
+        for (size_t i = 0; i < size_; ++i)
             data[i].~T();
     }
 
     /// Current number of elements.
-    size_t length() const { return size; }
+    size_t length() const { return size_; }
 
+    /// `std::vector::size()`, the spelling ported code reads
+    /// (`if (msg.items.size() == 0)`). The element count is the `size_` member,
+    /// whose position in the struct is the C layout the runtime shares.
+    size_t size() const { return size_; }
+    /// `std::vector::empty()`.
+    bool empty() const { return size_ == 0; }
+    /// `std::vector::at(i)`: bounds-checked. Upstream throws
+    /// `std::out_of_range`; with no exceptions here an out-of-range index
+    /// stops the program at the call (a trap), never reads past the end.
+    T& at(size_t i) {
+        if (i >= size_) __builtin_trap();
+        return data[i];
+    }
+    const T& at(size_t i) const {
+        if (i >= size_) __builtin_trap();
+        return data[i];
+    }
+    /// `std::vector::front()` / `back()`, checked as `at()` is: on an empty
+    /// sequence they trap rather than read an element that is not there.
+    T& front() { return at(0); }
+    const T& front() const { return at(0); }
+    T& back() { return at(size_ - 1); }
+    const T& back() const { return at(size_ - 1); }
     /// Iterator support.
     T* begin() { return data; }
-    T* end() { return data + size; }
+    T* end() { return data + size_; }
     const T* begin() const { return data; }
-    const T* end() const { return data + size; }
+    const T* end() const { return data + size_; }
 };
 
 } // namespace rclcpp

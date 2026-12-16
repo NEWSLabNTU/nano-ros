@@ -2119,6 +2119,31 @@ cpp-runtime:
             "$nros_cpp_lib" -lpthread -ldl -lm
         "$gen/nros-cpp-tests-runtime"/log_stream_runtime
     done
+    # GitHub #6940 -- FixedSequence / HeapSequence answer std::vector's read API
+    # (size, empty, at, front, back, clear) over an unchanged C layout, with and
+    # without NROS_CPP_STD. `oob` reads past the end through at(), which must
+    # stop the process (a trap), never return a value.
+    _sva=packages/api/nros-cpp/tests/compile/sequence_vector_api_runtime.cpp
+    test -f "$_sva" || { echo "ERROR: $_sva is MISSING -- this check would pass on absence." >&2; exit 1; }
+    echo "  - FixedSequence / HeapSequence: std::vector's read API (runtime, GitHub #6940)"
+    for _std_arm in "-DNROS_CPP_STD=1" ""; do
+        # shellcheck disable=SC2086
+        "$_cxx" -std=c++14 $_std_arm -Wall -Wextra -Werror -fno-exceptions -fno-rtti \
+            -I"$cppgen" \
+            -I"$cgen" \
+            -Ipackages/api/nros-cpp/include \
+            -Ipackages/api/nros-c/include \
+            -Ipackages/platform/nros-platform-api/include \
+            -o "$gen/nros-cpp-tests-runtime"/sequence_vector_api_runtime "$_sva" \
+            "$nros_cpp_lib" -lpthread -ldl -lm
+        "$gen/nros-cpp-tests-runtime"/sequence_vector_api_runtime
+    done
+    _sva_rc=0
+    "$gen/nros-cpp-tests-runtime"/sequence_vector_api_runtime oob >/dev/null 2>&1 || _sva_rc=$?
+    if [ "$_sva_rc" -le 128 ]; then
+        echo "ERROR: at() past the end did not stop the process (exit $_sva_rc, want a signal)." >&2
+        exit 1
+    fi
     # GitHub #4010 -- `RCLCPP_*_THROTTLE` on the clock ARGUMENT (a simulated
     # clock the test drives, a real steady clock, a ROS clock on system time),
     # `_ONCE`, `_SKIPFIRST`, `_SKIPFIRST_THROTTLE` at every level, and the loud
@@ -2886,6 +2911,30 @@ cpp-runtime:
     "$_cxx" "${_ps_flags[@]}" -o "$gen/nros-cpp-tests-runtime"/ament_port_surface_runtime "$_ps" \
         "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o "$nros_cpp_lib" -lpthread -ldl -lm
     "$gen/nros-cpp-tests-runtime"/ament_port_surface_runtime
+    # GitHub #6969 -- a subscription in a callback group not added to the
+    # executor is one nothing dispatches, read with `sub->take(msg, info)`; a
+    # take() on a dispatched one is false and said once at error level.
+    _stu=packages/api/nros-cpp/tests/compile/subscription_take_unadded_group_runtime.cpp
+    test -f "$_stu" || { echo "ERROR: $_stu is MISSING -- this check would pass on absence." >&2; exit 1; }
+    echo "  - a subscription nothing dispatches is read with take() (runtime, GitHub #6969)"
+    "$_cxx" "${_ps_flags[@]}" -o "$gen/nros-cpp-tests-runtime"/subscription_take_unadded_group_runtime "$_stu" \
+        "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o "$nros_cpp_lib" -lpthread -ldl -lm
+    "$gen/nros-cpp-tests-runtime"/subscription_take_unadded_group_runtime
+    # GitHub #6969 -- autoware_utils_rclcpp's polling_subscriber.hpp and
+    # parameter.hpp, UNMODIFIED, driven through all three polling policies. With
+    # exceptions, as an ament package builds: the header throws on depth > 1.
+    _awu=packages/api/nros-cpp/tests/compile/autoware_utils_polling_runtime.cpp
+    test -f "$_awu" || { echo "ERROR: $_awu is MISSING -- this check would pass on absence." >&2; exit 1; }
+    echo "  - autoware_utils_rclcpp's polling subscriber, unmodified (runtime, GitHub #6969)"
+    "$_cxx" -std=c++17 -DNROS_CPP_STD=1 -Wall -Wextra -Werror \
+        -I"$cppgen" -I"$cgen" \
+        -Ipackages/api/nros-cpp/include -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include -Ipackages/platform/nros-platform-api/include \
+        -Ipackages/api/nros-c/tests/run \
+        -Ipackages/api/nros-cpp/tests/compile/autoware-utils-upstream \
+        -o "$gen/nros-cpp-tests-runtime"/autoware_utils_polling_runtime "$_awu" \
+        "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o "$nros_cpp_lib" -lpthread -ldl -lm
+    "$gen/nros-cpp-tests-runtime"/autoware_utils_polling_runtime
     # issue 2081 -- the three-argument handler's request header carries the
     # request id the backend's take_request_with_info slot reported (a frame-
     # lent function pointer and an arena-captured lambda), zero when none.
@@ -4314,6 +4363,42 @@ cpp-headers:
         nros_check_skip cpp-param-integer-widths-ilp32 \
             "arm-none-eabi-g++ not on PATH (nros setup arm-none-eabi-gcc) -- the ILP32 half of issue 1678's probe did not run"
     fi
+
+    # GitHub #6969 -- rclcpp::SyncParametersClient: a name that parses in an
+    # uncalled template and REFUSES when used. Must fail with the refusal text;
+    # the control (named, unused) must compile.
+    _spc=packages/api/nros-cpp/tests/compile/sync_parameters_client_refusal_probe.cpp
+    test -f "$_spc" || { echo "ERROR: $_spc is MISSING -- this check would pass on absence." >&2; exit 1; }
+    echo "  - SyncParametersClient refuses when used, parses when not (GitHub #6969)"
+    _spc_flags=(-fsyntax-only -std=c++17 -DNROS_CPP_STD=1 -I"$cppgen" -I"$cgen"
+        -Ipackages/api/nros-cpp/include -Ipackages/api/nros-c/include
+        -Ipackages/platform/nros-platform-api/include)
+    "$_cxx" "${_spc_flags[@]}" -DNROS_SYNC_PARAMS_CONTROL "$_spc"
+    _spc_rc=0
+    _spc_out="$("$_cxx" "${_spc_flags[@]}" "$_spc" 2>&1)" || _spc_rc=$?
+    if [ "$_spc_rc" -eq 0 ] || [[ "$_spc_out" != *"SyncParametersClient is REFUSED by nano-ros"* ]]; then
+        echo "ERROR: using rclcpp::SyncParametersClient did not fail with its refusal (rc=$_spc_rc)." >&2
+        printf '%s\n' "$_spc_out" | tail -20 >&2
+        exit 1
+    fi
+
+    # GitHub #6969 -- QoS stores upstream's rmw_qos_profile_t, so
+    # get_rmw_qos_profile() writes through; every preset, every qos_table row
+    # and a custom profile round-trip the C ABI, all as static_asserts, with
+    # and without NROS_CPP_STD.
+    _qsr=packages/api/nros-cpp/tests/compile/qos_storage_roundtrip.cpp
+    test -f "$_qsr" || { echo "ERROR: $_qsr is MISSING -- this check would pass on absence." >&2; exit 1; }
+    echo "  - QoS storage: round-trips and a write-through get_rmw_qos_profile() (GitHub #6969)"
+    for _std_arm in "-DNROS_CPP_STD=1" ""; do
+        # shellcheck disable=SC2086
+        "$_cxx" -fsyntax-only -std=c++14 $_std_arm -Wall -Wextra -Werror -fno-exceptions -fno-rtti \
+            -I"$cppgen" \
+            -I"$cgen" \
+            -Ipackages/api/nros-cpp/include \
+            -Ipackages/api/nros-c/include \
+            -Ipackages/platform/nros-platform-api/include \
+            "$_qsr"
+    done
 
     # issue 3114 (W3b) -- upstream's `f.wait_for(10ms) == std::future_status::ready`
     # compiles on the ported surface of an RTOS toolchain: arm-none-eabi's

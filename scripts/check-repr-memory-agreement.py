@@ -306,6 +306,19 @@ def container_subs(rust_structs: dict[str, dict], pair_names: set[str]) -> dict[
     return out
 
 
+def cpp_member(container_type: str, member: str) -> str:
+    """The C++ spelling of a container member the Rust struct names `member`.
+
+    A sequence's element count is the data member `size_` on the C++ side,
+    because `size()` is the `std::vector`-shaped accessor
+    (`nros::FixedSequence` / `nros::HeapSequence`, GitHub #6940); the Rust
+    mirror keeps the field `size`. Every other member has one spelling.
+    """
+    if member == "size" and "_seq" in container_type:
+        return "size_"
+    return member
+
+
 def cpp_probe_tu(
     headers: list[Path], pairs: list[tuple[str, str]], subs: dict[str, dict],
     rust_structs: dict[str, dict], arm: str,
@@ -321,10 +334,11 @@ def cpp_probe_tu(
             lines.append(
                 f"char {sym(arm, r_name, 'f', f)}[__builtin_offsetof({cpp}, {f}) + 1];"
             )
+            ctype = rust_structs[r_name]["types"].get(f, "")
             for sub in subs[r_name].get(f, []):
                 lines.append(
                     f"char {sym(arm, r_name, 'f', f, sub)}"
-                    f"[__builtin_offsetof({cpp}, {f}.{sub}) + 1];"
+                    f"[__builtin_offsetof({cpp}, {f}.{cpp_member(ctype, sub)}) + 1];"
                 )
     lines.append("}")
     return "\n".join(lines) + "\n"

@@ -256,6 +256,214 @@ constexpr Duration qos_window_duration(uint32_t ms) {
 constexpr QoS qos_from_ffi(const nros_cpp_qos_t& f);
 
 } // namespace detail
+} // namespace rclcpp
+
+// upstream's `rmw_qos_profile_t`, its policy enums and
+// its `rmw_qos_profile_*` constants, as ported code spells them:
+//
+//     create_service<S>(name, cb, rmw_qos_profile_services_default, group);
+//     rmw_qos_profile_t profile = rmw_qos_profile_default;
+//     profile.depth = 1;
+//     rclcpp::QoS qos(rclcpp::QoSInitialization::from_rmw(profile), profile);
+//
+// Field names, field types and enumerator values are upstream's
+// (`rmw/types.h` and `rmw/time.h`, ROS 2 Humble; the BEST_AVAILABLE values are
+// Iron's, and Humble code never names them). A profile converts IMPLICITLY to
+// `rclcpp::QoS`, which is what every verb here takes, so Humble's
+// `create_service(..., const rmw_qos_profile_t&, ...)` call sites compile
+// unchanged; `QoS::get_rmw_qos_profile()` goes back.
+//
+// On every target, as the rest of this header is: there is one API on
+// every platform, and `rclcpp::QoSInitialization` is a public type. Nothing
+// here needs the STL.
+//
+// The RMW ABI's `<nros/rmw_entity.h>` also defines a struct named
+// `rmw_qos_profile_t` — the backend vtable's, with ABI field widths
+// (`uint16_t depth`, `uint32_t deadline_ms`). That header is for a backend's
+// implementation, never for a node, so a translation unit that includes both
+// is a backend that also includes rclcpp; it is refused below with the reason
+// rather than left to a redefinition error naming two files.
+//
+// `rmw_qos_profile_system_default` is still absent: every field of it is a
+// sentinel, which a `QoS` request may not carry (see `qos_table`), and the two
+// reference RMWs resolve it differently.
+#if defined(NROS_RMW_ENTITY_H)
+#error                                                                                             \
+    "<rclcpp/qos.hpp> defines upstream's rmw_qos_profile_t, and <nros/rmw_entity.h> defines the RMW ABI's struct under the same name. A node includes rclcpp only; a backend includes the ABI header only."
+#endif
+
+#include <stddef.h>
+
+/// Upstream's `rmw_time_t` (`rmw/time.h`): a duration as seconds plus
+/// nanoseconds, both unsigned.
+typedef struct rmw_time_s {
+    uint64_t sec;
+    uint64_t nsec;
+} rmw_time_t;
+
+#define RMW_DURATION_INFINITE                                                                      \
+    { 9223372036LL, 854775807LL }
+#define RMW_DURATION_UNSPECIFIED                                                                   \
+    { 0LL, 0LL }
+#define RMW_QOS_POLICY_DEPTH_SYSTEM_DEFAULT 0
+#define RMW_QOS_DEADLINE_DEFAULT RMW_DURATION_UNSPECIFIED
+#define RMW_QOS_DEADLINE_BEST_AVAILABLE                                                            \
+    { 9223372036LL, 854775806LL }
+#define RMW_QOS_LIFESPAN_DEFAULT RMW_DURATION_UNSPECIFIED
+#define RMW_QOS_LIVELINESS_LEASE_DURATION_DEFAULT RMW_DURATION_UNSPECIFIED
+#define RMW_QOS_LIVELINESS_LEASE_DURATION_BEST_AVAILABLE                                           \
+    { 9223372036LL, 854775806LL }
+
+typedef enum rmw_qos_reliability_policy_e {
+    RMW_QOS_POLICY_RELIABILITY_SYSTEM_DEFAULT = 0,
+    RMW_QOS_POLICY_RELIABILITY_RELIABLE = 1,
+    RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT = 2,
+    RMW_QOS_POLICY_RELIABILITY_UNKNOWN = 3,
+    RMW_QOS_POLICY_RELIABILITY_BEST_AVAILABLE = 4,
+} rmw_qos_reliability_policy_t;
+
+typedef enum rmw_qos_history_policy_e {
+    RMW_QOS_POLICY_HISTORY_SYSTEM_DEFAULT = 0,
+    RMW_QOS_POLICY_HISTORY_KEEP_LAST = 1,
+    RMW_QOS_POLICY_HISTORY_KEEP_ALL = 2,
+    RMW_QOS_POLICY_HISTORY_UNKNOWN = 3,
+} rmw_qos_history_policy_t;
+
+typedef enum rmw_qos_durability_policy_e {
+    RMW_QOS_POLICY_DURABILITY_SYSTEM_DEFAULT = 0,
+    RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL = 1,
+    RMW_QOS_POLICY_DURABILITY_VOLATILE = 2,
+    RMW_QOS_POLICY_DURABILITY_UNKNOWN = 3,
+    RMW_QOS_POLICY_DURABILITY_BEST_AVAILABLE = 4,
+} rmw_qos_durability_policy_t;
+
+typedef enum rmw_qos_liveliness_policy_e {
+    RMW_QOS_POLICY_LIVELINESS_SYSTEM_DEFAULT = 0,
+    RMW_QOS_POLICY_LIVELINESS_AUTOMATIC = 1,
+    /// Deprecated upstream; kept because the value is upstream's.
+    RMW_QOS_POLICY_LIVELINESS_MANUAL_BY_NODE = 2,
+    RMW_QOS_POLICY_LIVELINESS_MANUAL_BY_TOPIC = 3,
+    RMW_QOS_POLICY_LIVELINESS_UNKNOWN = 4,
+    RMW_QOS_POLICY_LIVELINESS_BEST_AVAILABLE = 5,
+} rmw_qos_liveliness_policy_t;
+
+namespace rclcpp {
+namespace detail {
+
+/// A C ABI window (milliseconds, `0` = unset) as upstream's `rmw_time_t`.
+///
+/// `0` is upstream's UNSPECIFIED `{0, 0}`, which is what every upstream profile
+/// states and what both sides read as "no window". The two sentinels map onto
+/// upstream's: `UINT32_MAX` (explicit infinite) onto `RMW_DURATION_INFINITE`,
+/// `UINT32_MAX - 1` (best available) onto `RMW_QOS_DEADLINE_BEST_AVAILABLE`.
+constexpr rmw_time_t qos_window_to_rmw(uint32_t ms) {
+    return ms == 0u                ? rmw_time_t{0u, 0u}
+           : ms == UINT32_MAX      ? rmw_time_t{9223372036u, 854775807u}
+           : ms == UINT32_MAX - 1u ? rmw_time_t{9223372036u, 854775806u}
+                                   : rmw_time_t{ms / 1000u, (ms % 1000u) * 1000000u};
+}
+
+/// The inverse, rounding as `qos_window_ms` does: up to the next whole
+/// millisecond, saturating to infinite, never wrapping into a short window.
+constexpr uint32_t qos_window_from_rmw(const rmw_time_t& t) {
+    return (t.sec == 0u && t.nsec == 0u)                    ? 0u
+           : (t.sec == 9223372036u && t.nsec == 854775807u) ? UINT32_MAX
+           : (t.sec == 9223372036u && t.nsec == 854775806u)
+               ? UINT32_MAX - 1u
+               : (t.sec > 9000000000u ? UINT32_MAX
+                                      : qos_window_ms(Duration::from_nanoseconds(
+                                            static_cast<int64_t>(t.sec) * 1000000000 +
+                                            static_cast<int64_t>(t.nsec))));
+}
+
+// Each policy as a switch, because the two vocabularies number them
+// differently (`rclcpp::ReliabilityPolicy::Reliable` is 0, upstream's
+// `RMW_QOS_POLICY_RELIABILITY_RELIABLE` is 1), so no cast could be right.
+constexpr rmw_qos_reliability_policy_t qos_reliability_to_rmw(ReliabilityPolicy p) {
+    return p == ReliabilityPolicy::Reliable        ? RMW_QOS_POLICY_RELIABILITY_RELIABLE
+           : p == ReliabilityPolicy::BestEffort    ? RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT
+           : p == ReliabilityPolicy::Unknown       ? RMW_QOS_POLICY_RELIABILITY_UNKNOWN
+           : p == ReliabilityPolicy::BestAvailable ? RMW_QOS_POLICY_RELIABILITY_BEST_AVAILABLE
+                                                   : RMW_QOS_POLICY_RELIABILITY_SYSTEM_DEFAULT;
+}
+constexpr ReliabilityPolicy qos_reliability_from_rmw(rmw_qos_reliability_policy_t p) {
+    return p == RMW_QOS_POLICY_RELIABILITY_RELIABLE         ? ReliabilityPolicy::Reliable
+           : p == RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT    ? ReliabilityPolicy::BestEffort
+           : p == RMW_QOS_POLICY_RELIABILITY_UNKNOWN        ? ReliabilityPolicy::Unknown
+           : p == RMW_QOS_POLICY_RELIABILITY_BEST_AVAILABLE ? ReliabilityPolicy::BestAvailable
+                                                            : ReliabilityPolicy::SystemDefault;
+}
+constexpr rmw_qos_history_policy_t qos_history_to_rmw(HistoryPolicy p) {
+    return p == HistoryPolicy::KeepLast  ? RMW_QOS_POLICY_HISTORY_KEEP_LAST
+           : p == HistoryPolicy::KeepAll ? RMW_QOS_POLICY_HISTORY_KEEP_ALL
+           : p == HistoryPolicy::Unknown ? RMW_QOS_POLICY_HISTORY_UNKNOWN
+                                         : RMW_QOS_POLICY_HISTORY_SYSTEM_DEFAULT;
+}
+constexpr HistoryPolicy qos_history_from_rmw(rmw_qos_history_policy_t p) {
+    return p == RMW_QOS_POLICY_HISTORY_KEEP_LAST  ? HistoryPolicy::KeepLast
+           : p == RMW_QOS_POLICY_HISTORY_KEEP_ALL ? HistoryPolicy::KeepAll
+           : p == RMW_QOS_POLICY_HISTORY_UNKNOWN  ? HistoryPolicy::Unknown
+                                                  : HistoryPolicy::SystemDefault;
+}
+constexpr rmw_qos_durability_policy_t qos_durability_to_rmw(DurabilityPolicy p) {
+    return p == DurabilityPolicy::Volatile         ? RMW_QOS_POLICY_DURABILITY_VOLATILE
+           : p == DurabilityPolicy::TransientLocal ? RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL
+           : p == DurabilityPolicy::Unknown        ? RMW_QOS_POLICY_DURABILITY_UNKNOWN
+           : p == DurabilityPolicy::BestAvailable  ? RMW_QOS_POLICY_DURABILITY_BEST_AVAILABLE
+                                                   : RMW_QOS_POLICY_DURABILITY_SYSTEM_DEFAULT;
+}
+constexpr DurabilityPolicy qos_durability_from_rmw(rmw_qos_durability_policy_t p) {
+    return p == RMW_QOS_POLICY_DURABILITY_VOLATILE          ? DurabilityPolicy::Volatile
+           : p == RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL ? DurabilityPolicy::TransientLocal
+           : p == RMW_QOS_POLICY_DURABILITY_UNKNOWN         ? DurabilityPolicy::Unknown
+           : p == RMW_QOS_POLICY_DURABILITY_BEST_AVAILABLE  ? DurabilityPolicy::BestAvailable
+                                                            : DurabilityPolicy::SystemDefault;
+}
+constexpr rmw_qos_liveliness_policy_t qos_liveliness_to_rmw(LivelinessPolicy p) {
+    return p == LivelinessPolicy::Automatic       ? RMW_QOS_POLICY_LIVELINESS_AUTOMATIC
+           : p == LivelinessPolicy::ManualByTopic ? RMW_QOS_POLICY_LIVELINESS_MANUAL_BY_TOPIC
+           : p == LivelinessPolicy::ManualByNode  ? RMW_QOS_POLICY_LIVELINESS_MANUAL_BY_NODE
+           : p == LivelinessPolicy::Unknown       ? RMW_QOS_POLICY_LIVELINESS_UNKNOWN
+           : p == LivelinessPolicy::BestAvailable ? RMW_QOS_POLICY_LIVELINESS_BEST_AVAILABLE
+                                                  : RMW_QOS_POLICY_LIVELINESS_SYSTEM_DEFAULT;
+}
+constexpr LivelinessPolicy qos_liveliness_from_rmw(rmw_qos_liveliness_policy_t p) {
+    return p == RMW_QOS_POLICY_LIVELINESS_AUTOMATIC         ? LivelinessPolicy::Automatic
+           : p == RMW_QOS_POLICY_LIVELINESS_MANUAL_BY_TOPIC ? LivelinessPolicy::ManualByTopic
+           : p == RMW_QOS_POLICY_LIVELINESS_MANUAL_BY_NODE  ? LivelinessPolicy::ManualByNode
+           : p == RMW_QOS_POLICY_LIVELINESS_UNKNOWN         ? LivelinessPolicy::Unknown
+           : p == RMW_QOS_POLICY_LIVELINESS_BEST_AVAILABLE  ? LivelinessPolicy::BestAvailable
+                                                            : LivelinessPolicy::SystemDefault;
+}
+
+} // namespace detail
+} // namespace rclcpp
+
+/// Upstream's `rmw_qos_profile_t` (`rmw/types.h`): same fields, same order,
+/// same types. An aggregate, so upstream's brace initialisers compile.
+///
+/// The one addition is the conversion to `rclcpp::QoS`, which is what lets a
+/// profile reach a verb that takes `QoS` — Humble's `create_service` takes the
+/// struct, ours takes `QoS`. A profile carrying a `SYSTEM_DEFAULT` or `UNKNOWN`
+/// policy converts to a `QoS` carrying the same sentinel, exactly as a
+/// `get_actual_qos()` read-back does; no constant below carries one except
+/// liveliness, which every upstream profile leaves to the middleware.
+typedef struct rmw_qos_profile_s {
+    rmw_qos_history_policy_t history;
+    size_t depth;
+    rmw_qos_reliability_policy_t reliability;
+    rmw_qos_durability_policy_t durability;
+    rmw_time_t deadline;
+    rmw_time_t lifespan;
+    rmw_qos_liveliness_policy_t liveliness;
+    rmw_time_t liveliness_lease_duration;
+    bool avoid_ros_namespace_conventions;
+
+    // NOLINTNEXTLINE(google-explicit-constructor)
+    constexpr operator ::rclcpp::QoS() const; // defined below `QoS`
+} rmw_qos_profile_t;
+
+namespace rclcpp {
 
 /// QoS profile for publishers and subscriptions.
 ///
@@ -278,10 +486,16 @@ class QoS {
     /// Default QoS: reliable, volatile, keep-last(10), automatic
     /// liveliness, no deadline / lifespan / lease.
     constexpr QoS()
-        : reliability_(ReliabilityPolicy::Reliable), durability_(DurabilityPolicy::Volatile),
-          history_(HistoryPolicy::KeepLast), liveliness_(::rclcpp::LivelinessPolicy::SystemDefault),
-          depth_(10), deadline_ms_(0), lifespan_ms_(0), liveliness_lease_ms_(0),
-          avoid_ros_namespace_conventions_(0), tx_express_(0) {}
+        : profile_{detail::qos_history_to_rmw(HistoryPolicy::KeepLast),
+                   10,
+                   detail::qos_reliability_to_rmw(ReliabilityPolicy::Reliable),
+                   detail::qos_durability_to_rmw(DurabilityPolicy::Volatile),
+                   rmw_time_t{0u, 0u},
+                   rmw_time_t{0u, 0u},
+                   detail::qos_liveliness_to_rmw(::rclcpp::LivelinessPolicy::SystemDefault),
+                   rmw_time_t{0u, 0u},
+                   false},
+          tx_express_(0) {}
 
     /// rclcpp's depth ctor: `QoS(1)` == default profile with keep-last(1).
     /// IMPLICIT, as upstream's `QoS(size_t history_depth)` is, so a bare depth
@@ -289,7 +503,7 @@ class QoS {
     /// This used to be an explicit `int` ctor on `nros::QoS` and a
     /// derived `rclcpp::QoS` added the implicit one; the two are one class now.
     // NOLINTNEXTLINE(google-explicit-constructor)
-    constexpr QoS(::size_t depth) : QoS() { depth_ = static_cast<int>(depth); }
+    constexpr QoS(::size_t depth) : QoS() { profile_.depth = depth; }
 
     /// Upstream's `QoS(QoSInitialization, rmw_qos_profile_t)` and its
     /// one-argument form, which starts from `rmw_qos_profile_default` (issue
@@ -304,25 +518,25 @@ class QoS {
 
     /// Set reliability to `RELIABLE` (acked transport, retransmits on loss).
     constexpr QoS& reliable() {
-        reliability_ = ReliabilityPolicy::Reliable;
+        profile_.reliability = detail::qos_reliability_to_rmw(ReliabilityPolicy::Reliable);
         return *this;
     }
 
     /// Set reliability to `BEST_EFFORT` (fire-and-forget; default for sensors).
     constexpr QoS& best_effort() {
-        reliability_ = ReliabilityPolicy::BestEffort;
+        profile_.reliability = detail::qos_reliability_to_rmw(ReliabilityPolicy::BestEffort);
         return *this;
     }
 
     /// Set durability to `TRANSIENT_LOCAL` — late joiners get the last value.
     constexpr QoS& transient_local() {
-        durability_ = DurabilityPolicy::TransientLocal;
+        profile_.durability = detail::qos_durability_to_rmw(DurabilityPolicy::TransientLocal);
         return *this;
     }
 
     /// Set durability to `VOLATILE` — late joiners get nothing (default).
     constexpr QoS& durability_volatile() {
-        durability_ = DurabilityPolicy::Volatile;
+        profile_.durability = detail::qos_durability_to_rmw(DurabilityPolicy::Volatile);
         return *this;
     }
 
@@ -331,7 +545,7 @@ class QoS {
     /// RELIABLE only if every publisher already discovered offers it, a
     /// publisher always takes RELIABLE. `get_actual_qos()` reports the result.
     constexpr QoS& reliability_best_available() {
-        reliability_ = ReliabilityPolicy::BestAvailable;
+        profile_.reliability = detail::qos_reliability_to_rmw(ReliabilityPolicy::BestAvailable);
         return *this;
     }
 
@@ -339,21 +553,21 @@ class QoS {
     /// Same creation-time resolution as
     /// `reliability_best_available()`, over TRANSIENT_LOCAL / VOLATILE.
     constexpr QoS& durability_best_available() {
-        durability_ = DurabilityPolicy::BestAvailable;
+        profile_.durability = detail::qos_durability_to_rmw(DurabilityPolicy::BestAvailable);
         return *this;
     }
 
     /// Use `KEEP_LAST` history with the given depth.
     /// @param depth maximum number of messages buffered per entity.
     constexpr QoS& keep_last(int depth) {
-        history_ = HistoryPolicy::KeepLast;
-        depth_ = depth;
+        profile_.history = detail::qos_history_to_rmw(HistoryPolicy::KeepLast);
+        profile_.depth = depth < 0 ? 0u : static_cast<::size_t>(depth);
         return *this;
     }
 
     /// Use `KEEP_ALL` history (bounded by transport).
     constexpr QoS& keep_all() {
-        history_ = HistoryPolicy::KeepAll;
+        profile_.history = detail::qos_history_to_rmw(HistoryPolicy::KeepAll);
         return *this;
     }
 
@@ -365,35 +579,35 @@ class QoS {
     /// reads as infinity. Above ~49.7 days it saturates. See
     /// `detail::qos_window_ms`.
     constexpr QoS& deadline(const Duration& d) {
-        deadline_ms_ = detail::qos_window_ms(d);
+        profile_.deadline = detail::qos_window_to_rmw(detail::qos_window_ms(d));
         return *this;
     }
 
     /// Sample expiry. A zero or negative duration = infinite.
     /// Same millisecond boundary as `deadline()`.
     constexpr QoS& lifespan(const Duration& d) {
-        lifespan_ms_ = detail::qos_window_ms(d);
+        profile_.lifespan = detail::qos_window_to_rmw(detail::qos_window_ms(d));
         return *this;
     }
 
     /// Liveliness kind. Pair with `liveliness_lease_duration()` for
     /// `MANUAL_BY_TOPIC` / `MANUAL_BY_NODE`. AUTOMATIC is the default.
     constexpr QoS& liveliness(LivelinessPolicy kind) {
-        liveliness_ = kind;
+        profile_.liveliness = detail::qos_liveliness_to_rmw(kind);
         return *this;
     }
 
     /// Liveliness lease duration. A zero or negative duration = infinite.
     /// Same millisecond boundary as `deadline()`.
     constexpr QoS& liveliness_lease_duration(const Duration& d) {
-        liveliness_lease_ms_ = detail::qos_window_ms(d);
+        profile_.liveliness_lease_duration = detail::qos_window_to_rmw(detail::qos_window_ms(d));
         return *this;
     }
 
     /// Skip the ROS `/rt/` topic-name prefix. Off by default; enable
     /// when interoperating with non-ROS DDS endpoints.
     constexpr QoS& avoid_ros_namespace_conventions(bool on) {
-        avoid_ros_namespace_conventions_ = on ? 1 : 0;
+        profile_.avoid_ros_namespace_conventions = on;
         return *this;
     }
 
@@ -428,36 +642,51 @@ class QoS {
     // -- Accessors --
 
     /// The reliability policy.
-    constexpr ReliabilityPolicy reliability() const { return reliability_; }
+    constexpr ReliabilityPolicy reliability() const {
+        return detail::qos_reliability_from_rmw(profile_.reliability);
+    }
     /// The durability policy.
-    constexpr DurabilityPolicy durability() const { return durability_; }
+    constexpr DurabilityPolicy durability() const {
+        return detail::qos_durability_from_rmw(profile_.durability);
+    }
     /// The history policy.
-    constexpr HistoryPolicy history() const { return history_; }
+    constexpr HistoryPolicy history() const {
+        return detail::qos_history_from_rmw(profile_.history);
+    }
     /// The liveliness policy kind.
-    constexpr LivelinessPolicy liveliness() const { return liveliness_; }
+    constexpr LivelinessPolicy liveliness() const {
+        return detail::qos_liveliness_from_rmw(profile_.liveliness);
+    }
     /// Configured queue depth (only meaningful for `KEEP_LAST`).
-    constexpr int depth() const { return depth_; }
+    constexpr int depth() const { return static_cast<int>(profile_.depth); }
     /// The deadline window. `Duration()` (zero) = infinite.
-    constexpr Duration deadline() const { return detail::qos_window_duration(deadline_ms_); }
+    constexpr Duration deadline() const {
+        return detail::qos_window_duration(detail::qos_window_from_rmw(profile_.deadline));
+    }
     /// The lifespan window. `Duration()` (zero) = infinite.
-    constexpr Duration lifespan() const { return detail::qos_window_duration(lifespan_ms_); }
+    constexpr Duration lifespan() const {
+        return detail::qos_window_duration(detail::qos_window_from_rmw(profile_.lifespan));
+    }
     /// The liveliness lease window. `Duration()` (zero) = infinite.
     constexpr Duration liveliness_lease_duration() const {
-        return detail::qos_window_duration(liveliness_lease_ms_);
+        return detail::qos_window_duration(
+            detail::qos_window_from_rmw(profile_.liveliness_lease_duration));
     }
     /// Whether to skip the `/rt/` ROS topic-name prefix.
     constexpr bool avoid_ros_namespace_conventions() const {
-        return avoid_ros_namespace_conventions_ != 0;
+        return profile_.avoid_ros_namespace_conventions;
     }
     /// Whether this publisher's samples bypass transport tx batching.
     constexpr bool tx_express() const { return tx_express_ != 0; }
 
-    /// Upstream's `get_rmw_qos_profile()` — this profile as an
-    /// `rmw_qos_profile_t`. Returns by VALUE where upstream hands
-    /// back a reference to its stored struct: `QoS` stores the C ABI's fields,
-    /// not upstream's, so there is no struct to refer to, and a copy is what
-    /// every ported caller (`auto p = qos.get_rmw_qos_profile();`) takes anyway.
-    constexpr ::rmw_qos_profile_s get_rmw_qos_profile() const;
+    /// Upstream's `get_rmw_qos_profile()` — this profile as upstream's
+    /// struct, which is what a `QoS` stores. The non-const overload is a
+    /// reference that writes through, as upstream's is:
+    /// `qos.get_rmw_qos_profile().depth = 1;` changes `qos`. A value written
+    /// that way reaches the backend as the C ABI carries it (a window rounded
+    /// up to whole milliseconds, see `detail::qos_window_ms`).
+    constexpr const ::rmw_qos_profile_s& get_rmw_qos_profile() const { return profile_; }
+    constexpr ::rmw_qos_profile_s& get_rmw_qos_profile() { return profile_; }
 
   private:
     // The ONE function allowed to write these directly.
@@ -472,18 +701,14 @@ class QoS {
     // the read-back direction alone keeps both properties.
     friend constexpr QoS detail::qos_from_ffi(const nros_cpp_qos_t& f);
 
-    // The private members keep their `_ms_` spelling: they hold exactly what
-    // the C ABI carries (`uint32_t` milliseconds), and renaming them would say
-    // the storage changed when only the accessors did.
-    ReliabilityPolicy reliability_;
-    DurabilityPolicy durability_;
-    HistoryPolicy history_;
-    LivelinessPolicy liveliness_;
-    int depth_;
-    uint32_t deadline_ms_;
-    uint32_t lifespan_ms_;
-    uint32_t liveliness_lease_ms_;
-    uint8_t avoid_ros_namespace_conventions_;
+    // Upstream's struct IS the storage, so `get_rmw_qos_profile()` can hand
+    // back a reference that writes through, as upstream's does
+    // (`qos.get_rmw_qos_profile().depth = 1;`, Autoware's
+    // `single_depth_sensor_qos`). The setters still store a window the C ABI
+    // can carry (whole milliseconds, rounded as `qos_window_ms` does), so every
+    // value the accessors report is the one the backend is given. `tx_express`
+    // has no upstream field and stays beside it.
+    ::rmw_qos_profile_s profile_;
     uint8_t tx_express_;
 };
 
@@ -777,15 +1002,17 @@ constexpr QoS qos_all_unknown() {
 /// `qos_to_ffi` is exact.
 constexpr QoS qos_from_ffi(const nros_cpp_qos_t& f) {
     QoS q;
-    q.reliability_ = static_cast<ReliabilityPolicy>(f.reliability);
-    q.durability_ = static_cast<DurabilityPolicy>(f.durability);
-    q.history_ = static_cast<HistoryPolicy>(f.history);
-    q.liveliness_ = static_cast<LivelinessPolicy>(f.liveliness_kind);
-    q.depth_ = f.depth;
-    q.deadline_ms_ = f.deadline_ms;
-    q.lifespan_ms_ = f.lifespan_ms;
-    q.liveliness_lease_ms_ = f.liveliness_lease_ms;
-    q.avoid_ros_namespace_conventions_ = f.avoid_ros_namespace_conventions;
+    q.profile_.reliability = qos_reliability_to_rmw(static_cast<ReliabilityPolicy>(f.reliability));
+    q.profile_.durability = qos_durability_to_rmw(static_cast<DurabilityPolicy>(f.durability));
+    q.profile_.history = qos_history_to_rmw(static_cast<HistoryPolicy>(f.history));
+    q.profile_.liveliness = qos_liveliness_to_rmw(static_cast<LivelinessPolicy>(f.liveliness_kind));
+    // A negative depth carries no meaning on the ABI; upstream's field is a
+    // `size_t`, and every read of it clamped to 0 before.
+    q.profile_.depth = f.depth < 0 ? 0u : static_cast<::size_t>(f.depth);
+    q.profile_.deadline = qos_window_to_rmw(f.deadline_ms);
+    q.profile_.lifespan = qos_window_to_rmw(f.lifespan_ms);
+    q.profile_.liveliness_lease_duration = qos_window_to_rmw(f.liveliness_lease_ms);
+    q.profile_.avoid_ros_namespace_conventions = f.avoid_ros_namespace_conventions != 0;
     q.tx_express_ = f.tx_express;
     return q;
 }
@@ -1027,226 +1254,25 @@ constexpr QoS KeepAll() {
 
 } // namespace rclcpp
 
-// upstream's `rmw_qos_profile_t`, its policy enums and
-// its `rmw_qos_profile_*` constants, as ported code spells them:
-//
-//     create_service<S>(name, cb, rmw_qos_profile_services_default, group);
-//     rmw_qos_profile_t profile = rmw_qos_profile_default;
-//     profile.depth = 1;
-//     rclcpp::QoS qos(rclcpp::QoSInitialization::from_rmw(profile), profile);
-//
-// Field names, field types and enumerator values are upstream's
-// (`rmw/types.h` and `rmw/time.h`, ROS 2 Humble; the BEST_AVAILABLE values are
-// Iron's, and Humble code never names them). A profile converts IMPLICITLY to
-// `rclcpp::QoS`, which is what every verb here takes, so Humble's
-// `create_service(..., const rmw_qos_profile_t&, ...)` call sites compile
-// unchanged; `QoS::get_rmw_qos_profile()` goes back.
-//
-// On every target, as the rest of this header is: there is one API on
-// every platform, and `rclcpp::QoSInitialization` is a public type. Nothing
-// here needs the STL.
-//
-// The RMW ABI's `<nros/rmw_entity.h>` also defines a struct named
-// `rmw_qos_profile_t` — the backend vtable's, with ABI field widths
-// (`uint16_t depth`, `uint32_t deadline_ms`). That header is for a backend's
-// implementation, never for a node, so a translation unit that includes both
-// is a backend that also includes rclcpp; it is refused below with the reason
-// rather than left to a redefinition error naming two files.
-//
-// `rmw_qos_profile_system_default` is still absent: every field of it is a
-// sentinel, which a `QoS` request may not carry (see `qos_table`), and the two
-// reference RMWs resolve it differently.
-#if defined(NROS_RMW_ENTITY_H)
-#error                                                                                             \
-    "<rclcpp/qos.hpp> defines upstream's rmw_qos_profile_t, and <nros/rmw_entity.h> defines the RMW ABI's struct under the same name. A node includes rclcpp only; a backend includes the ABI header only."
-#endif
-
-#include <stddef.h>
-
-/// Upstream's `rmw_time_t` (`rmw/time.h`): a duration as seconds plus
-/// nanoseconds, both unsigned.
-typedef struct rmw_time_s {
-    uint64_t sec;
-    uint64_t nsec;
-} rmw_time_t;
-
-#define RMW_DURATION_INFINITE                                                                      \
-    { 9223372036LL, 854775807LL }
-#define RMW_DURATION_UNSPECIFIED                                                                   \
-    { 0LL, 0LL }
-#define RMW_QOS_POLICY_DEPTH_SYSTEM_DEFAULT 0
-#define RMW_QOS_DEADLINE_DEFAULT RMW_DURATION_UNSPECIFIED
-#define RMW_QOS_DEADLINE_BEST_AVAILABLE                                                            \
-    { 9223372036LL, 854775806LL }
-#define RMW_QOS_LIFESPAN_DEFAULT RMW_DURATION_UNSPECIFIED
-#define RMW_QOS_LIVELINESS_LEASE_DURATION_DEFAULT RMW_DURATION_UNSPECIFIED
-#define RMW_QOS_LIVELINESS_LEASE_DURATION_BEST_AVAILABLE                                           \
-    { 9223372036LL, 854775806LL }
-
-typedef enum rmw_qos_reliability_policy_e {
-    RMW_QOS_POLICY_RELIABILITY_SYSTEM_DEFAULT = 0,
-    RMW_QOS_POLICY_RELIABILITY_RELIABLE = 1,
-    RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT = 2,
-    RMW_QOS_POLICY_RELIABILITY_UNKNOWN = 3,
-    RMW_QOS_POLICY_RELIABILITY_BEST_AVAILABLE = 4,
-} rmw_qos_reliability_policy_t;
-
-typedef enum rmw_qos_history_policy_e {
-    RMW_QOS_POLICY_HISTORY_SYSTEM_DEFAULT = 0,
-    RMW_QOS_POLICY_HISTORY_KEEP_LAST = 1,
-    RMW_QOS_POLICY_HISTORY_KEEP_ALL = 2,
-    RMW_QOS_POLICY_HISTORY_UNKNOWN = 3,
-} rmw_qos_history_policy_t;
-
-typedef enum rmw_qos_durability_policy_e {
-    RMW_QOS_POLICY_DURABILITY_SYSTEM_DEFAULT = 0,
-    RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL = 1,
-    RMW_QOS_POLICY_DURABILITY_VOLATILE = 2,
-    RMW_QOS_POLICY_DURABILITY_UNKNOWN = 3,
-    RMW_QOS_POLICY_DURABILITY_BEST_AVAILABLE = 4,
-} rmw_qos_durability_policy_t;
-
-typedef enum rmw_qos_liveliness_policy_e {
-    RMW_QOS_POLICY_LIVELINESS_SYSTEM_DEFAULT = 0,
-    RMW_QOS_POLICY_LIVELINESS_AUTOMATIC = 1,
-    /// Deprecated upstream; kept because the value is upstream's.
-    RMW_QOS_POLICY_LIVELINESS_MANUAL_BY_NODE = 2,
-    RMW_QOS_POLICY_LIVELINESS_MANUAL_BY_TOPIC = 3,
-    RMW_QOS_POLICY_LIVELINESS_UNKNOWN = 4,
-    RMW_QOS_POLICY_LIVELINESS_BEST_AVAILABLE = 5,
-} rmw_qos_liveliness_policy_t;
-
-namespace rclcpp {
-namespace detail {
-
-/// A C ABI window (milliseconds, `0` = unset) as upstream's `rmw_time_t`.
-///
-/// `0` is upstream's UNSPECIFIED `{0, 0}`, which is what every upstream profile
-/// states and what both sides read as "no window". The two sentinels map onto
-/// upstream's: `UINT32_MAX` (explicit infinite) onto `RMW_DURATION_INFINITE`,
-/// `UINT32_MAX - 1` (best available) onto `RMW_QOS_DEADLINE_BEST_AVAILABLE`.
-constexpr rmw_time_t qos_window_to_rmw(uint32_t ms) {
-    return ms == 0u                ? rmw_time_t{0u, 0u}
-           : ms == UINT32_MAX      ? rmw_time_t{9223372036u, 854775807u}
-           : ms == UINT32_MAX - 1u ? rmw_time_t{9223372036u, 854775806u}
-                                   : rmw_time_t{ms / 1000u, (ms % 1000u) * 1000000u};
+/// The conversion `rmw_qos_profile_t` declares: a profile reaches a verb that
+/// takes `QoS`. Out of line because it needs `QoS` complete.
+constexpr rmw_qos_profile_s::operator ::rclcpp::QoS() const {
+    nros_cpp_qos_t f{};
+    f.reliability = static_cast<nros_cpp_qos_reliability_t>(
+        ::rclcpp::detail::qos_reliability_from_rmw(reliability));
+    f.durability = static_cast<nros_cpp_qos_durability_t>(
+        ::rclcpp::detail::qos_durability_from_rmw(durability));
+    f.history =
+        static_cast<nros_cpp_qos_history_t>(::rclcpp::detail::qos_history_from_rmw(history));
+    f.liveliness_kind = static_cast<nros_cpp_qos_liveliness_t>(
+        ::rclcpp::detail::qos_liveliness_from_rmw(liveliness));
+    f.depth = static_cast<int>(depth);
+    f.deadline_ms = ::rclcpp::detail::qos_window_from_rmw(deadline);
+    f.lifespan_ms = ::rclcpp::detail::qos_window_from_rmw(lifespan);
+    f.liveliness_lease_ms = ::rclcpp::detail::qos_window_from_rmw(liveliness_lease_duration);
+    f.avoid_ros_namespace_conventions = avoid_ros_namespace_conventions ? 1 : 0;
+    return ::rclcpp::detail::qos_from_ffi(f);
 }
-
-/// The inverse, rounding as `qos_window_ms` does: up to the next whole
-/// millisecond, saturating to infinite, never wrapping into a short window.
-constexpr uint32_t qos_window_from_rmw(const rmw_time_t& t) {
-    return (t.sec == 0u && t.nsec == 0u)                    ? 0u
-           : (t.sec == 9223372036u && t.nsec == 854775807u) ? UINT32_MAX
-           : (t.sec == 9223372036u && t.nsec == 854775806u)
-               ? UINT32_MAX - 1u
-               : (t.sec > 9000000000u ? UINT32_MAX
-                                      : qos_window_ms(Duration::from_nanoseconds(
-                                            static_cast<int64_t>(t.sec) * 1000000000 +
-                                            static_cast<int64_t>(t.nsec))));
-}
-
-// Each policy as a switch, because the two vocabularies number them
-// differently (`rclcpp::ReliabilityPolicy::Reliable` is 0, upstream's
-// `RMW_QOS_POLICY_RELIABILITY_RELIABLE` is 1), so no cast could be right.
-constexpr rmw_qos_reliability_policy_t qos_reliability_to_rmw(ReliabilityPolicy p) {
-    return p == ReliabilityPolicy::Reliable        ? RMW_QOS_POLICY_RELIABILITY_RELIABLE
-           : p == ReliabilityPolicy::BestEffort    ? RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT
-           : p == ReliabilityPolicy::Unknown       ? RMW_QOS_POLICY_RELIABILITY_UNKNOWN
-           : p == ReliabilityPolicy::BestAvailable ? RMW_QOS_POLICY_RELIABILITY_BEST_AVAILABLE
-                                                   : RMW_QOS_POLICY_RELIABILITY_SYSTEM_DEFAULT;
-}
-constexpr ReliabilityPolicy qos_reliability_from_rmw(rmw_qos_reliability_policy_t p) {
-    return p == RMW_QOS_POLICY_RELIABILITY_RELIABLE         ? ReliabilityPolicy::Reliable
-           : p == RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT    ? ReliabilityPolicy::BestEffort
-           : p == RMW_QOS_POLICY_RELIABILITY_UNKNOWN        ? ReliabilityPolicy::Unknown
-           : p == RMW_QOS_POLICY_RELIABILITY_BEST_AVAILABLE ? ReliabilityPolicy::BestAvailable
-                                                            : ReliabilityPolicy::SystemDefault;
-}
-constexpr rmw_qos_history_policy_t qos_history_to_rmw(HistoryPolicy p) {
-    return p == HistoryPolicy::KeepLast  ? RMW_QOS_POLICY_HISTORY_KEEP_LAST
-           : p == HistoryPolicy::KeepAll ? RMW_QOS_POLICY_HISTORY_KEEP_ALL
-           : p == HistoryPolicy::Unknown ? RMW_QOS_POLICY_HISTORY_UNKNOWN
-                                         : RMW_QOS_POLICY_HISTORY_SYSTEM_DEFAULT;
-}
-constexpr HistoryPolicy qos_history_from_rmw(rmw_qos_history_policy_t p) {
-    return p == RMW_QOS_POLICY_HISTORY_KEEP_LAST  ? HistoryPolicy::KeepLast
-           : p == RMW_QOS_POLICY_HISTORY_KEEP_ALL ? HistoryPolicy::KeepAll
-           : p == RMW_QOS_POLICY_HISTORY_UNKNOWN  ? HistoryPolicy::Unknown
-                                                  : HistoryPolicy::SystemDefault;
-}
-constexpr rmw_qos_durability_policy_t qos_durability_to_rmw(DurabilityPolicy p) {
-    return p == DurabilityPolicy::Volatile         ? RMW_QOS_POLICY_DURABILITY_VOLATILE
-           : p == DurabilityPolicy::TransientLocal ? RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL
-           : p == DurabilityPolicy::Unknown        ? RMW_QOS_POLICY_DURABILITY_UNKNOWN
-           : p == DurabilityPolicy::BestAvailable  ? RMW_QOS_POLICY_DURABILITY_BEST_AVAILABLE
-                                                   : RMW_QOS_POLICY_DURABILITY_SYSTEM_DEFAULT;
-}
-constexpr DurabilityPolicy qos_durability_from_rmw(rmw_qos_durability_policy_t p) {
-    return p == RMW_QOS_POLICY_DURABILITY_VOLATILE          ? DurabilityPolicy::Volatile
-           : p == RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL ? DurabilityPolicy::TransientLocal
-           : p == RMW_QOS_POLICY_DURABILITY_UNKNOWN         ? DurabilityPolicy::Unknown
-           : p == RMW_QOS_POLICY_DURABILITY_BEST_AVAILABLE  ? DurabilityPolicy::BestAvailable
-                                                            : DurabilityPolicy::SystemDefault;
-}
-constexpr rmw_qos_liveliness_policy_t qos_liveliness_to_rmw(LivelinessPolicy p) {
-    return p == LivelinessPolicy::Automatic       ? RMW_QOS_POLICY_LIVELINESS_AUTOMATIC
-           : p == LivelinessPolicy::ManualByTopic ? RMW_QOS_POLICY_LIVELINESS_MANUAL_BY_TOPIC
-           : p == LivelinessPolicy::ManualByNode  ? RMW_QOS_POLICY_LIVELINESS_MANUAL_BY_NODE
-           : p == LivelinessPolicy::Unknown       ? RMW_QOS_POLICY_LIVELINESS_UNKNOWN
-           : p == LivelinessPolicy::BestAvailable ? RMW_QOS_POLICY_LIVELINESS_BEST_AVAILABLE
-                                                  : RMW_QOS_POLICY_LIVELINESS_SYSTEM_DEFAULT;
-}
-constexpr LivelinessPolicy qos_liveliness_from_rmw(rmw_qos_liveliness_policy_t p) {
-    return p == RMW_QOS_POLICY_LIVELINESS_AUTOMATIC         ? LivelinessPolicy::Automatic
-           : p == RMW_QOS_POLICY_LIVELINESS_MANUAL_BY_TOPIC ? LivelinessPolicy::ManualByTopic
-           : p == RMW_QOS_POLICY_LIVELINESS_MANUAL_BY_NODE  ? LivelinessPolicy::ManualByNode
-           : p == RMW_QOS_POLICY_LIVELINESS_UNKNOWN         ? LivelinessPolicy::Unknown
-           : p == RMW_QOS_POLICY_LIVELINESS_BEST_AVAILABLE  ? LivelinessPolicy::BestAvailable
-                                                            : LivelinessPolicy::SystemDefault;
-}
-
-} // namespace detail
-} // namespace rclcpp
-
-/// Upstream's `rmw_qos_profile_t` (`rmw/types.h`): same fields, same order,
-/// same types. An aggregate, so upstream's brace initialisers compile.
-///
-/// The one addition is the conversion to `rclcpp::QoS`, which is what lets a
-/// profile reach a verb that takes `QoS` — Humble's `create_service` takes the
-/// struct, ours takes `QoS`. A profile carrying a `SYSTEM_DEFAULT` or `UNKNOWN`
-/// policy converts to a `QoS` carrying the same sentinel, exactly as a
-/// `get_actual_qos()` read-back does; no constant below carries one except
-/// liveliness, which every upstream profile leaves to the middleware.
-typedef struct rmw_qos_profile_s {
-    rmw_qos_history_policy_t history;
-    size_t depth;
-    rmw_qos_reliability_policy_t reliability;
-    rmw_qos_durability_policy_t durability;
-    rmw_time_t deadline;
-    rmw_time_t lifespan;
-    rmw_qos_liveliness_policy_t liveliness;
-    rmw_time_t liveliness_lease_duration;
-    bool avoid_ros_namespace_conventions;
-
-    // NOLINTNEXTLINE(google-explicit-constructor)
-    constexpr operator ::rclcpp::QoS() const {
-        nros_cpp_qos_t f{};
-        f.reliability = static_cast<nros_cpp_qos_reliability_t>(
-            ::rclcpp::detail::qos_reliability_from_rmw(reliability));
-        f.durability = static_cast<nros_cpp_qos_durability_t>(
-            ::rclcpp::detail::qos_durability_from_rmw(durability));
-        f.history =
-            static_cast<nros_cpp_qos_history_t>(::rclcpp::detail::qos_history_from_rmw(history));
-        f.liveliness_kind = static_cast<nros_cpp_qos_liveliness_t>(
-            ::rclcpp::detail::qos_liveliness_from_rmw(liveliness));
-        f.depth = static_cast<int>(depth);
-        f.deadline_ms = ::rclcpp::detail::qos_window_from_rmw(deadline);
-        f.lifespan_ms = ::rclcpp::detail::qos_window_from_rmw(lifespan);
-        f.liveliness_lease_ms = ::rclcpp::detail::qos_window_from_rmw(liveliness_lease_duration);
-        f.avoid_ros_namespace_conventions = avoid_ros_namespace_conventions ? 1 : 0;
-        return ::rclcpp::detail::qos_from_ffi(f);
-    }
-} rmw_qos_profile_t;
 
 namespace rclcpp {
 namespace detail {
@@ -1292,12 +1318,8 @@ struct QoSInitialization {
 
 constexpr QoS::QoS(const QoSInitialization& init, const ::rmw_qos_profile_s& profile)
     : QoS(static_cast<QoS>(profile)) {
-    history_ = detail::qos_history_from_rmw(init.history_policy);
-    depth_ = static_cast<int>(init.depth);
-}
-
-constexpr ::rmw_qos_profile_s QoS::get_rmw_qos_profile() const {
-    return detail::qos_to_rmw(*this);
+    profile_.history = init.history_policy;
+    profile_.depth = init.depth;
 }
 
 } // namespace rclcpp

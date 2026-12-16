@@ -20,12 +20,12 @@ int main() {
     Borrowed msg{};
     msg.width = 0xDEADBEEFu;
     msg.label = "hello";
-    msg.data.size = 0;
+    msg.data.clear();
     msg.data.push_back(10);
     msg.data.push_back(20);
     msg.data.push_back(30);
     msg.data.push_back(40);
-    msg.ranges.size = 0;
+    msg.ranges.clear();
     msg.ranges.push_back(1.5f);
     msg.ranges.push_back(2.5f);
 

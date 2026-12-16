@@ -344,6 +344,13 @@ pub const NROS_CODEGEN_VERSION: u32 = CODEGEN_RANGE.1;
 /// pinned `nros` release emits 21; it moves to 22, and the refusals go, once a
 /// release emits 22.
 ///
+/// 23, MIN unchanged: `rclcpp::FixedSequence` / `HeapSequence` answer
+/// `std::vector`'s read API (`size()`, `empty()`, `at()`, `front()`, `back()`),
+/// so the element count moved from a member named `size` to `size_`, at the
+/// same offset. The C layout is unchanged and no generated C++ names the
+/// member (the Rust mirror reads the count through its own field, by layout),
+/// so every tree from 18 up still compiles and runs.
+///
 /// The range `[NROS_CODEGEN_VERSION_MIN, NROS_CODEGEN_VERSION]` is expressed to
 /// C and C++ as a SET OF DEFINED SYMBOLS rather than as a comparison — see
 /// `nros-build-helpers`' codegen-version anchor — so there is no range check on

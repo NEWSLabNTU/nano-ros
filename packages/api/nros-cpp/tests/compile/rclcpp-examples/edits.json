@@ -1,5 +1,5 @@
 {
-  "_doc": "phase-488 \u2014 per-example edit counts for porting the stock rclcpp examples to nros-cpp. See edit_count.py. `edited_lines_before_phase_488` is the measurement against the headers this fixture was added to; `remaining` names each cause still costing edits.",
+  "_doc": "phase-488 — per-example edit counts for porting the stock rclcpp examples to nros-cpp. See edit_count.py. `edited_lines_before_phase_488` is the measurement against the headers this fixture was added to; `remaining` names each cause still costing edits.",
   "upstream": {
     "repo": "https://github.com/ros2/examples",
     "humble": "09899ca6b6361f2cca6d4f626c0304c86e7b9ada",
@@ -84,18 +84,16 @@
     },
     "minimal_action_client_member_functions": {
       "source": "rclcpp/actions/minimal_action_client/member_functions.cpp",
-      "edited_lines": 2,
+      "edited_lines": 0,
       "edited_lines_before_phase_488": 88,
-      "remaining": [
-        "generated sequences are FixedSequence/HeapSequence, not std::vector: `.back()` is spelled `[length() - 1]` (adding `back()` would move the codegen version surface, RFC-0090, for one line)"
-      ]
+      "remaining": []
     },
     "multithreaded_executor": {
       "source": "rclcpp/executors/multithreaded_executor/multithreaded_executor.cpp",
       "edited_lines": 18,
       "edited_lines_before_phase_488": 29,
       "remaining": [
-        "MultiThreadedExecutor is refused (RFC-0002: one task per executor, no hidden threads) \u2014 renamed to SingleThreadedExecutor",
+        "MultiThreadedExecutor is refused (RFC-0002: one task per executor, no hidden threads) — renamed to SingleThreadedExecutor",
         "callback groups: create_callback_group(CallbackGroupType) / SubscriptionOptions::callback_group / CallbackGroup::SharedPtr have no counterpart (every group is mutually exclusive on one task); the group plumbing is deleted"
       ]
     }

@@ -1,0 +1,6 @@
+{
+  "key": "cpp:SyncParametersClient::wait_for_service",
+  "disposition": "refuse-loud",
+  "verdict": "declined",
+  "why": "2026-12-17 (GitHub #6969). A member template over the `std::chrono::duration`, whose body is `static_assert(detail::refuse<Rep>::value, NROS_RCLCPP_REFUSE_PARAMETERS_CLIENT)`: a call is a build error carrying the reason. The arity differs because upstream's default argument is not reproduced on a refusal. Probe: `sync_parameters_client_refusal_probe.cpp` in `just check cpp-headers`. See `cpp:SyncParametersClient`."
+}

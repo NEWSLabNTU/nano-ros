@@ -78,8 +78,14 @@ struct SubscriptionOptions {
     int sched_context = SCHED_CONTEXT_UNSET;
 
     /// `options.callback_group = group_;` — upstream's anonymous group token.
-    /// Accepted and read as the node default, the same as every
-    /// other group-taking verb's null group; see `rclcpp::CallbackGroupToken`.
+    /// A group added to the executor (the default) is read as the node
+    /// default, the same as every other group-taking verb's null group; see
+    /// `rclcpp::CallbackGroupToken`. A group created with
+    /// `automatically_add_to_executor_with_node = false` means nothing
+    /// dispatches the subscription: the `SharedPtr`-returning
+    /// `create_subscription` then holds one its owner reads with
+    /// `sub_->take(msg, info)` (hosted builds), and every other create refuses
+    /// it rather than dispatch a callback the caller asked not to run.
     ::rclcpp::CallbackGroup::SharedPtr callback_group;
 
     /// Upstream has no such field: rclcpp delivers metadata to a
@@ -164,6 +170,15 @@ struct ClientOptions {
     /// `SCHED_CONTEXT_UNSET` = executor / Node default.
     int sched_context = SCHED_CONTEXT_UNSET;
 };
+
+namespace detail {
+/// Whether a subscription created with `options` is DISPATCHED: no group, or a
+/// group added to the executor. One question every create asks the same way.
+inline bool options_dispatch(const SubscriptionOptions& options) {
+    return !options.callback_group ||
+           options.callback_group.automatically_add_to_executor_with_node();
+}
+} // namespace detail
 
 } // namespace rclcpp
 

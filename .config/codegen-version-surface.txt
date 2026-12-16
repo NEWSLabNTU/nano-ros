@@ -12,11 +12,11 @@
 #
 # Regenerate after a DELIBERATE surface move (bump the constant first):
 #     python3 scripts/check-codegen-version-surface.py --write-baseline
-version 22
+version 23
 9a40c1a1fadbae06 cpp|fn|rclcpp/detail/component.hpp|bind_subscription_sized
-b6d43fd88d42eb91 cpp|struct|rclcpp/fixed_sequence.hpp|FixedSequence
+777d90da2534be5e cpp|struct|rclcpp/fixed_sequence.hpp|FixedSequence
 05b2ecfd67796b30 cpp|struct|rclcpp/fixed_string.hpp|FixedString
-c2bd21803d713aa0 cpp|struct|rclcpp/heap_sequence.hpp|HeapSequence
+e37dd3a9a12b9d96 cpp|struct|rclcpp/heap_sequence.hpp|HeapSequence
 4ce650fb152a9df1 cpp|struct|rclcpp/heap_string.hpp|HeapString
 5feab3fc0e37c2db cpp|struct|rclcpp/size_bound.hpp|size_bound_dependent_false
 c3a4962bef9b0e39 cpp|struct|rclcpp/span.hpp|LeSpan
