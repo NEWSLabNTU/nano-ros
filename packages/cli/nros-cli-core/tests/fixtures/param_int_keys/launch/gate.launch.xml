@@ -1,0 +1,7 @@
+<launch>
+  <!-- A node loading a parameter file whose mapping keys are integers, the
+       shape of Autoware's autoware_control_command_gate default.param.yaml. -->
+  <node pkg="gate_pkg" exec="control_command_gate_node" name="control_command_gate">
+    <param from="$(dirname)/../config/default.param.yaml"/>
+  </node>
+</launch>

@@ -1,0 +1,11 @@
+# The shape of autoware_control_command_gate's config/default.param.yaml: the
+# node reads `declare_parameter<std::string>("inputs_names." +
+# std::to_string(input))`, so an integer key is a name segment.
+/**:
+  ros__parameters:
+    inputs_names:
+      11: stop
+      12: main
+      13: remote
+    flags: {true: enabled}
+    rate: 10
