@@ -1,0 +1,1 @@
+The `RCLCPP_<LEVEL>_STREAM_ONCE`, `_STREAM_SKIPFIRST`, `_STREAM_THROTTLE` and `_STREAM_SKIPFIRST_THROTTLE` logging macros, at every level, as upstream rclcpp has them. The condition is checked first: a record it suppresses evaluates none of its streamed operands.

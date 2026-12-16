@@ -3311,6 +3311,25 @@ cpp-runtime-scoped:
         packages/api/nros-cpp/tests/compile/ament_port_surface_runtime.cpp \
         "$gen/nros-cpp-tests-runtime-scoped"/stub_rmw_backend.o "$pe_lib" -lpthread -ldl -lm
     "$gen/nros-cpp-tests-runtime-scoped"/ament_port_surface_param_services
+    # GitHub #6934 / #6935 / #6936 -- Autoware's control_command_gate, as the
+    # L4 port found it: std::optional / std::isfinite through the umbrella,
+    # RCLCPP_ERROR_STREAM_THROTTLE with a std::string operand, and the
+    # Updater's diagnostic_updater.period / use_fqn parameters. Upstream code
+    # unmodified, inside marked blocks. On this runtime because the Updater
+    # declares parameters, which needs the parameter store.
+    _ccg=packages/api/nros-cpp/tests/compile/control_command_gate_port_runtime.cpp
+    test -f "$_ccg" || { echo "ERROR: $_ccg is MISSING -- this check would pass on absence." >&2; exit 1; }
+    echo "  - Autoware control_command_gate's rclcpp surface (runtime, GitHub #6934-#6936)"
+    "$_cxx" -std=c++17 -DNROS_CPP_STD=1 -fno-exceptions -fno-rtti -Wall -Wextra -Werror \
+        -I"$(nros_locate_artifact cpp-include --placed-dir "$pe_dir/placed")" \
+        -I"$(nros_locate_artifact c-include --placed-dir "$pe_dir/placed")" \
+        -Ipackages/api/nros-cpp/include -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include -Ipackages/platform/nros-platform-api/include \
+        -Ipackages/api/nros-c/tests/run -Ipackages/api/nros-diagnostic-updater/include \
+        -Ipackages/api/nros-cpp/tests/compile/port-surface-msgs \
+        -o "$gen/nros-cpp-tests-runtime-scoped"/control_command_gate_port_runtime "$_ccg" \
+        "$gen/nros-cpp-tests-runtime-scoped"/stub_rmw_backend.o "$pe_lib" -lpthread -ldl -lm
+    "$gen/nros-cpp-tests-runtime-scoped"/control_command_gate_port_runtime
     # issue 2035 -- NodeOptions().start_parameter_event_publisher(false) turns
     # ONE node's /parameter_events off (Executor::disable_parameter_events_on,
     # the switch C's notify_changed_over_dds reaches): its set publishes

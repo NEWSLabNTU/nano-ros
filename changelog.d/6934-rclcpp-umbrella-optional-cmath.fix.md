@@ -1,0 +1,1 @@
+On the ROS 2 porting surface, `#include <rclcpp/rclcpp.hpp>` brings in `<optional>` and `<cmath>`, as upstream's does. Ported code that uses `std::optional` or `std::isfinite` without including those headers now compiles.
