@@ -321,8 +321,10 @@ pub(crate) fn site_image_knobs(
     };
     let section = format!("board_config.{key}");
     let site = SiteConfig::from_value(value, &section, origin)?;
-    // The ladder's last rung (`SystemToml::resolved_rmw`): no RMW is zenoh.
-    if rmw.unwrap_or("zenoh") != "zenoh" {
+    // The ladder's last rung (`SystemToml::resolved_rmw`): no RMW, or an
+    // empty one (undeclared), is zenoh. Callers pass the RMW resolved over
+    // image, `[image_defaults]` and `[system]`.
+    if rmw.filter(|r| !r.is_empty()).unwrap_or("zenoh") != "zenoh" {
         return Ok(out);
     }
     if let Some(ms) = site.connect_timeout_ms {
