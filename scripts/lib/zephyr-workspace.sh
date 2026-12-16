@@ -226,7 +226,8 @@ nros_zephyr_ws_resolve_or_default() {
 #
 # So the build root is a BUILD CACHE of this checkout:
 #
-#   $NROS_ZEPHYR_BUILD_ROOT/<version>             explicit operator choice (issue 2925)
+#   <$NROS_ZEPHYR_BUILD_ROOT, checkout-scoped>/<version>   explicit operator choice
+#                                                 (issue 2925; scoped: GitHub #6928)
 #   <nros_build_root>/zephyr-workspace-builds/<version>   otherwise
 #
 # `nros_build_root` is RFC-0070's one root (`<checkout>/build`, `NROS_BUILD_ROOT`
@@ -246,16 +247,29 @@ nros_zephyr_ws_resolve_or_default() {
 nros_zephyr_build_root() {
     local version="${1:-}" root="${2:-}"
     [ -n "$version" ] || version="$(nros_zephyr_ws_version)"
+    local lib
+    lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     if [ -n "${NROS_ZEPHYR_BUILD_ROOT:-}" ]; then
         # Issue 2925 -- the override RELOCATES the build root; it does not
         # drop the line. Taken "as is", it put a 3.7 and a 4.4 build of one
         # leaf in one directory, and the second configure inherited the
         # first's ZEPHYR_BASE and Python.
-        printf '%s/%s\n' "${NROS_ZEPHYR_BUILD_ROOT%/}" "$version"
+        #
+        # GitHub #6928 -- nor does it drop the CHECKOUT. Taken as is, every
+        # checkout that inherited one value (agent sessions here do, from
+        # their launch environment) built into one dir, so one checkout's
+        # build overwrote another's image and a cell measured the wrong tree
+        # with nothing reporting it. Issue 1921's rule, the one spelling
+        # `nros_checkout_scoped_root`: a root this checkout does not own
+        # becomes `<root>/checkouts/<name>-<hash>`; one it owns is unchanged.
+        local here="${root:-$(cd "$lib/../.." && pwd)}"
+        printf '%s/%s\n' "$(
+            # shellcheck source=scripts/lib/checkout-paths.sh
+            . "$lib/checkout-paths.sh"
+            nros_checkout_scoped_root "${NROS_ZEPHYR_BUILD_ROOT%/}" "$here"
+        )" "$version"
         return 0
     fi
-    local lib
-    lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     (
         [ -z "$root" ] || export NROS_REPO_ROOT="$root"
         # shellcheck source=scripts/build/build-root.sh

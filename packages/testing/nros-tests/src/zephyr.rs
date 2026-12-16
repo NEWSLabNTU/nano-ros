@@ -888,7 +888,7 @@ pub fn zephyr_workspace_path() -> Option<PathBuf> {
 /// `build_root_derivation.sh`:
 ///
 /// ```text
-/// $NROS_ZEPHYR_BUILD_ROOT/<NROS_ZEPHYR_VERSION or 3.7>        else (issue 2925)
+/// <$NROS_ZEPHYR_BUILD_ROOT, checkout-scoped>/<version>      if set (issue 2925, #6928)
 /// <build_root()>/zephyr-workspace-builds/<NROS_ZEPHYR_VERSION or 3.7>
 /// ```
 ///
@@ -898,9 +898,13 @@ pub fn zephyr_workspace_path() -> Option<PathBuf> {
 /// west-leaf routing keys on the build-dir NAME and is unaffected.
 pub fn zephyr_build_root() -> PathBuf {
     if let Some(path) = std::env::var_os("NROS_ZEPHYR_BUILD_ROOT").filter(|p| !p.is_empty()) {
-        // Issue 2925 -- relocated, still keyed by line.
+        // Issue 2925 -- relocated, still keyed by line. GitHub #6928 -- and by
+        // checkout: issue 1921's rule, the same call `crate::build_root` makes,
+        // so a value every checkout inherited names a dir per checkout.
         let s = path.to_string_lossy();
-        return PathBuf::from(s.trim_end_matches('/')).join(zephyr_line());
+        let root = PathBuf::from(s.trim_end_matches('/'));
+        return nros_build_paths::checkout_scoped_root(&root, &crate::project_root())
+            .join(zephyr_line());
     }
     crate::build_dir(crate::kind::ZEPHYR_WORKSPACE_BUILDS, &[&zephyr_line()])
 }

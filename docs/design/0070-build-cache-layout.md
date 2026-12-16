@@ -94,7 +94,8 @@ overridable so the whole tree can move to a faster or larger volume — the
 generalisation of the jobs audit's NVMe relocation, which `zephyr` once
 honoured alone via `NROS_ZEPHYR_BUILD_ROOT`; since issue 1596 the Zephyr west
 dirs are the `zephyr-workspace-builds/<version>` kind under this root, with
-`NROS_ZEPHYR_BUILD_ROOT` kept as their own override).
+`NROS_ZEPHYR_BUILD_ROOT` kept as their own override — checkout-scoped by the
+same rule as the root below, since GitHub #6928).
 
 **The root is ONE checkout's cache** (issue 1921, amended 2026-10-15). A root
 the checkout does not own — outside every checkout, or inside ANOTHER checkout —
