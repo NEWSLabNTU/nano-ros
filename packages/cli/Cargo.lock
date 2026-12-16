@@ -190,6 +190,7 @@ dependencies = [
  "eyre",
  "indicatif",
  "nros-build-paths",
+ "nros-diagnostic-codes",
  "nros-extension",
  "nros-lang",
  "nros-launcher",

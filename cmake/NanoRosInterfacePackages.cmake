@@ -56,6 +56,52 @@ function(nros_codegen_search_path _out)
     set(${_out} "${_search}" PARENT_SCOPE)
 endfunction()
 
+# _nros_interface_packages_tool(<out>)
+#
+# The CLI that answers for interface packages. Each generator keeps the tool
+# under its own name; the Zephyr one first, as `nros_find_interfaces` reads
+# them.
+function(_nros_interface_packages_tool _out)
+    set(_tool "${_NROS_ZEPHYR_CODEGEN_TOOL}")
+    if(NOT _tool)
+        set(_tool "${_NANO_ROS_CODEGEN_TOOL}")
+    endif()
+    if(NOT _tool)
+        nros_resolve_cli(_tool)
+    endif()
+    set(${_out} "${_tool}" PARENT_SCOPE)
+endfunction()
+
+# nros_refuse_unreadable_interface_package(<pkg> [WANTED_BY <package.xml>])
+#
+# Stop the configure with the CLI's diagnostic for an interface package that
+# cannot be read (`NROS-0044`), over the search list the configure uses. The
+# text is the one the cargo road prints: CMake and Zephyr compose none of
+# their own (RFC-0152 D6, GitHub #6336).
+function(nros_refuse_unreadable_interface_package pkg)
+    cmake_parse_arguments(_A "" "WANTED_BY" "" ${ARGN})
+    nros_codegen_search_path(_search)
+    _nros_interface_packages_tool(_tool)
+    set(_args --package "${pkg}")
+    if(_A_WANTED_BY)
+        list(APPEND _args --wanted-by "${_A_WANTED_BY}")
+    endif()
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E env "NROS_INTERFACE_SEARCH_PATH=${_search}"
+                "${_tool}" dev codegen interface-unreadable ${_args}
+        RESULT_VARIABLE _rc
+        OUTPUT_VARIABLE _out
+        ERROR_VARIABLE _err
+        OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT _rc EQUAL 0 OR _out STREQUAL "")
+        message(FATAL_ERROR
+            "nano-ros: interface package `${pkg}` is not on the search list, and "
+            "`${_tool} dev codegen interface-unreadable` could not say more "
+            "(exit ${_rc}):\n${_err}")
+    endif()
+    message(FATAL_ERROR "${_out}")
+endfunction()
+
 # _nros_interface_packages_load(<key_out>)
 #
 # Run the CLI for the search path as it stands now, and return the key its
@@ -72,15 +118,7 @@ function(_nros_interface_packages_load _key_out)
         return()
     endif()
 
-    # Each generator keeps the tool under its own name; the Zephyr one first,
-    # as `nros_find_interfaces` reads them.
-    set(_tool "${_NROS_ZEPHYR_CODEGEN_TOOL}")
-    if(NOT _tool)
-        set(_tool "${_NANO_ROS_CODEGEN_TOOL}")
-    endif()
-    if(NOT _tool)
-        nros_resolve_cli(_tool)
-    endif()
+    _nros_interface_packages_tool(_tool)
 
     set(_file "${CMAKE_BINARY_DIR}/nros/interface-packages-${_key}.cmake")
     execute_process(

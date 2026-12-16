@@ -19,6 +19,9 @@ path = "src/lib.rs"
 
 [dependencies]
 nros-system-include = { path = "../../tooling/nros-system-include" }
+# GitHub #6336 -- NROS-0044, the one diagnostic for an unreadable interface
+# package (RFC-0152 D6). A dependency-free crate.
+nros-diagnostic-codes = { path = "../../tooling/nros-diagnostic-codes", features = ["std"] }
 clap = { version = "4.5", features = ["derive"] }
 eyre = "0.6"
 serde = { version = "1.0", features = ["derive"] }
