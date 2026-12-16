@@ -140,7 +140,7 @@ static const rclc_action_type_t COUNT = {
 
 /* A descriptor from codegen 21: everything but the GetResult_Response codec,
  * which is how an action generated before #6840 reaches this runtime. Its
- * server is refused at attach, naming `nros sync`. */
+ * server is refused at attach, naming `nros configure`. */
 static const rclc_action_type_t COUNT_CODEGEN_21 = {
     .type_name = "test_msgs::action::dds_::Count_",
     .type_hash = "RIHS01_0000000000000000000000000000000000000000000000000000000000000000",
