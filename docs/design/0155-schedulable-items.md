@@ -907,6 +907,186 @@ criticality", 2011).
 Each guarantee names its kind, and the user's acceptance rule for a safety image (RFC-0151 Q8) decides which
 kinds count.
 
+### D15 — Which repository owns what (the RFC-0151 D12 split, applied to items)
+
+RFC-0151 D12 (ruled 2026-12-11) splits the real-time compiler three ways:
+- **ros-launch-manifest (rlm)** owns what is runtime- and platform-agnostic: the System IR (L1), the Timing
+  IR (L2), the response-time arithmetic once it settles, the `Diagnostic` type and the guarantee vocabulary.
+- **nano-ros** owns the RTOS realization: L3 dispatch and L4 realized.
+- **play_launch** owns the Linux realization.
+
+Items follow the same line. A fact a ROS system has whatever it runs on is rlm's. A fact about how a realizer
+runs it is the realizer's.
+
+| Piece | Owner | Why |
+| --- | --- | --- |
+| The item **vocabulary**: D0's primitives, D1's kinds, D2's release grammar (`periodic`, `sporadic` with `max_gap`, `triggered` with `merge` and `count`, `once`, `absent`), D3's two edge relations and reads, the `(m, k)` and guarantee kinds of D14 | rlm, as part of L2 | A Linux realizer runs callbacks, monitors, parameter and lifecycle services and transports too, so it needs the same words. Proposed jointly with play_launch, as D12 point 11 requires |
+| **Component items and their facts**: callbacks, ticks, their release models, merges, chains, deadlines, `(m, k)` contracts, monitors and reactions as the contract states them | rlm (L1/L2), from the contract | They come from the contract and the launch tree, which rlm already owns |
+| **System items a realizer adds**: the transport `drive`, C_turn, chores, worker threads, `driver`, `interrupt` and `foreign` items | each realizer (nano-ros L3/L4) | They exist only because of how this runtime and this RTOS run the system. play_launch has different ones (a Linux executor thread, the kernel's softirqs) |
+| The **mapping** onto worker threads and cores (D8), and **precedence** (D10 case 12) | each realizer, from rlm's chains | The chains are shared; the dispatch order and priorities that realize precedence are the realizer's |
+| **Hardware facts** (D11) and the closed-world check (P-closed) | nano-ros (the board record) | RFC-0151 D12: target facts are each realizer's own record, with a shared term list in rlm |
+| **Premise names** (P-closed, P-order, P-precedence, P-wake, P-nosuspend, P-lock, P-group) | the term list in rlm; how each is checked is the realizer's | A bound reads the same everywhere, and each realizer says how its runtime meets each premise |
+| The **simulator** (D13) | nano-ros first, as the arithmetic was (D12 point 1); its L2-level core moves to rlm once it settles | The arithmetic's independent oracle belongs beside the arithmetic |
+| The **item table** file (D6) | each realizer writes it | It holds L3 facts. Its L2 part is rlm's model, read, never copied |
+
+**What goes to rlm as a proposal**, through the path-override-then-tag-bump route (D12 point 10), and signed
+off by both realizers:
+1. D2's grammar, including `max_gap`, `once`, `merge`, `count`;
+2. D3's read kinds (`triggering`, `sampled { latest | queue }`; nano-ros's `InputKind` is the model);
+3. the `(m, k)` contract and D14's guarantee kinds;
+4. the premise term list.
+
+Until rlm takes them, nano-ros keeps them in its own overlay (`nros.toml`, RFC-0060's amendment), and the
+report marks each as "nano-ros extension, proposed to rlm".
+
+### D16 — Resolutions of the questions the draft left open
+
+The user asked (2026-12-16) that the open design questions be settled, studying ROS sources and related work.
+This section records each answer and the source that informed it. Sources read for it:
+- rclcpp (Humble) and rclc (Humble), cloned and read;
+- PiCAS's rclcpp fork (`rtenlab/ros2-picas`, RTAS 2021);
+- the vendored FreeRTOS, ThreadX and NuttX kernels, and Zephyr v3.7 (the survey in point 5);
+- the literature cited per point.
+
+**1. Levels, ranks and worker threads: one vocabulary.**
+- A **worker thread** (D8) is the realized thing: an execution context with fixed priority, affinity and stack.
+- A **level** is a worker thread's priority band, as RFC-0079 allocates it. RFC-0150's within-level **rank** is
+  the dispatch order among a worker thread's items (D8), with data-flow precedence first (D10 case 12).
+- Today's "one level, one worker thread" is the starting mapping (migration step 10). RFC-0079's allocation
+  stays the priority allocator, and D8's derivation feeds it the worker threads to rank.
+- Nothing is renamed in code until the mapping step. The RFC uses "worker thread" for the realized context
+  and "level" only for a priority band.
+
+**2. The mapping algorithm (D8).** Grounded in PiCAS (Choi, Xiang and Kim, RTAS 2021), which made the same
+three moves for rclcpp: priority-driven dispatch inside an executor, chain-aware priorities, and allocation of
+executors to cores. Its fork adds a callback priority to rclcpp's dispatch (`executor.cpp`,
+`get_next_ready_executable`, which otherwise serves timers, then subscriptions, then services, then clients,
+by kind). The derivation is:
+1. **Chain order.** Rank chains by deadline, then criticality. A chain's items get priorities so that:
+   - on a **triggering** edge, a consumer is not below its producer: PiCAS's rule, so that downstream work
+     runs as soon as its input exists instead of queueing behind unrelated work;
+   - on a **sampled** co-released edge, the producer is dispatched first (D10 case 12).
+2. **Group into worker threads.** Start with one worker thread per criticality-and-period class. Merge a
+   chain's consecutive items into their producer's worker thread while the blocking that merging adds
+   (D8) keeps every deadline, and split where it does not.
+3. **Place worker threads on cores.** Worst-fit decreasing by utilization, as PiCAS does, so per-core load
+   stays balanced. Items that share data through a mutually exclusive group are kept on one core.
+4. **Allocate priorities** by RFC-0079 (Audsley's optimal priority assignment where the test is OPA-compatible,
+   deadline-monotonic otherwise).
+5. **Check** with the full fixed point (D9). If it fails, split the worker thread with the worst slack and
+   go back to step 3. **Termination:** each split increases the number of worker threads, which is bounded by
+   the item count and by the RTOS's thread limit (D11), so the loop ends with either a feasible mapping or a
+   report naming the resource or deadline that failed.
+
+This is a heuristic, and the analysis never trusts it: the verdict comes from step 5 on the final mapping.
+An author's pin wins per fact (D8).
+
+**3. Mode changes.**
+- Each mode is a closed world of its own (D10 case 10).
+- For transitions, the design adopts a **synchronous protocol with periodicity**, in the classification of
+  Real and Crespo ("Mode change protocols for real-time systems: a survey and a new proposal", Real-Time
+  Systems 26(2), 2004): new-mode items start only once the old mode's discarded items have finished, and
+  unchanged items keep their period across the change. Their minimum-single-offset proposal is of this kind,
+  and the choice among such protocols is left to the implementing step. In outline:
+  1. at a mode-change request, items of the old mode that are not kept finish their current job;
+  2. new items start only after their release offset in the new mode;
+  3. kept items continue with their period unchanged.
+- The **transition window** is bounded by the longest response of an old-mode item that is not kept. The
+  analysis checks the old mode's pending jobs plus the new mode's releases inside that window as one extra
+  scenario.
+- Lifecycle transitions are mode changes. A lifecycle node's callbacks exist only in the modes where it is
+  active, and the transition callbacks themselves are `service` items of the boot worker thread.
+- Start-up is its own mode, holding `once` items (D2) and the set-up reconciles (D1), and it ends at the seal
+  (RFC-0150 S1.R16). A mode whose items the build cannot enumerate is a gap.
+
+**4. Best-case response times (R⁻).**
+- R⁻ is sound only as a lower bound. An observed minimum is not one, because a run can always be faster.
+- **Default:** R⁻ = 0, giving J + R⁺, which is sound.
+- **Where a best-case cost C⁻ is stated** (by static analysis, `Static` evidence): Redell and Sanfridson's exact
+  best-case response time for fixed priorities ("Exact best-case response time analysis of fixed priority
+  scheduled tasks", ECRTS 2002) gives R⁻ ≥ C⁻ plus the least interference.
+- **Measured best cases never tighten jitter.** They are reported as observations only.
+
+**5. RTOS facilities, checked against the kernels.**
+
+Sources: the vendored FreeRTOS, ThreadX and NuttX kernels and Zephyr v3.7.2, read for this RFC. The
+spot-checked citations are Zephyr `kernel/mutex.c:255-273` and FreeRTOS `queue.c:1042`. The full table, with
+file:line for every cell, is in the survey on #6848 (comment 7759168351).
+
+| Needed by | FreeRTOS | Zephyr 3.7 | NuttX | ThreadX |
+| --- | --- | --- | --- | --- |
+| P-closed, enumerate threads | `uxTaskGetSystemState` (`configUSE_TRACE_FACILITY`); **no entry function** | `k_thread_foreach` (+ `THREAD_MONITOR`, `THREAD_STACK_INFO`) | `nxsched_foreach` | the `_tx_thread_created_ptr` list |
+| P-closed after the seal, create hook | `traceTASK_CREATE`, a compile-time macro | `sys_trace_thread_create` (`TRACING_USER`) | `sched_note_start` (`SCHED_INSTRUMENTATION`) | `TX_THREAD_CREATE_EXTENSION`, a compile-time macro |
+| D11, interrupt list and ceiling | no list; ceiling `configMAX_SYSCALL_INTERRUPT_PRIORITY` | handler table and `irq_is_enabled`; no priority read-back | `irq_foreach` (attached only) | none |
+| D11 case 13, longest masked section | not measured | not measured | **measured**: `SCHED_CRITMONITOR` | not measured |
+| D10 case 5, D14, budgets | none | per-thread time slice with an expiry callback, nearest | **`SCHED_SPORADIC`**, a POSIX sporadic server whose overrun drops priority | none |
+| D4.2, lock handoff | wakes the top waiter and yields, but does not hand over ownership | hands over (`k_mutex_unlock`) | hands over with `PRIORITY_INHERITANCE` | hands over with `TX_INHERIT` |
+| D14, per-thread cost counters | `configGENERATE_RUN_TIME_STATS` | `k_thread_runtime_stats_get` | `SCHED_CRITMONITOR`, `SCHED_CPULOAD` | `TX_EXECUTION_PROFILE_ENABLE` |
+
+What the design does with it:
+- **P-closed is checkable on all four**, behind config switches the board sets. nano-ros owns the configuration
+  headers (`FreeRTOSConfig.h`, `tx_user.h`), so it injects the compile-time create hooks.
+- **FreeRTOS reports no entry function.** The create hook records the handle, name and stack base into the
+  table at creation, and the audit matches on those.
+- **Interrupts are stated by the board.** No RTOS lists enabled vectors with their priorities. Where the
+  architecture allows (the NVIC priority registers on Cortex-M, the GIC on Cortex-A and R), board code reads
+  them back at the seal and compares them with the stated table. Elsewhere the table is stated and unchecked,
+  and the report says so.
+- **The longest masked section is measured on NuttX** (`SCHED_CRITMONITOR`). On the other three, the board
+  wraps the port's critical-section macros with the cycle counter. Where it does not, the value is stated and
+  unchecked, at `Declared` evidence.
+- **Budgets are enforced by nano-ros for its own items.**
+  - A worker thread's items run to completion, so a budget is checked at item boundaries. A transport drain
+    checks its remaining budget between frames and yields when it is spent. That is a deferrable server
+    realized cooperatively, on every RTOS.
+  - For a thread nano-ros does not control, overrun is detected from the per-thread run-time counter by a
+    periodic `monitor` item. Detection latency is its period (D14 point 3).
+  - NuttX's sporadic server is used where available, and its reaction (a priority drop) is the stated
+    reaction.
+- **Lock handoff per port:**
+  - On Zephyr, NuttX with `PRIORITY_INHERITANCE`, and ThreadX with `TX_INHERIT` (read from the created mutex,
+    D12's Pathfinder rule), unlock hands the lock to the top waiter.
+  - On FreeRTOS, unlock wakes the top waiter and yields. A same-core waiter of higher priority therefore runs
+    and takes the lock before the releaser continues, which is equivalent to handoff. Any other waiter can
+    lose the race, so handoff is `none` for it.
+  - Each port's handoff premise states exactly this, and the analysis follows it (#6820's addendum).
+
+**6. Logical execution time as an option.**
+- rclc already implements LET semantics (`rclc_executor_set_semantics(…, LET)`: read every input at the start of
+  the period, then run, `rclc/executor.h`).
+- An item may state `let: true` in the contract. Its inputs are sampled at its release and its outputs
+  published at its deadline, so its data age and latency are fixed by the contract, not by response times.
+  That trades latency for determinism, and the chain composition is the LET form.
+- Not the default. Offered where a control loop wants a fixed sampling delay.
+
+**7. Facts nobody yet knows how to obtain.** Each has a measurement path, using free tools:
+- **Costs of foreign threads** (lwIP, NetX Duo, Cyclone DDS): per-thread runtime counters (point 5) during the
+  same measurement runs as nano-ros's own items, reported as `Measured` with the run's coverage of that code.
+- **Interrupt-masking lengths:** instrument the RTOS's enter and exit critical hooks with the core's cycle
+  counter (DWT on Cortex-M), where the kernel has hooks (point 5). Report the maximum, with run conditions.
+- **Bus interference:** a board measures it with a memory-bound antagonist on the other masters, as the
+  measurement-based multicore literature does. Unstated means a gap (D11 case 15).
+- **Wake-up latency:** measured from a timer interrupt to the first instruction of the woken thread, per
+  enabled sleep state.
+- **Tracing:** where a timeline is needed, use the RTOS's own free tracing (Zephyr's CTF tracing, FreeRTOS trace
+  macros, NuttX `sched_note`, ThreadX's event trace). SEGGER SystemView is free for non-commercial use;
+  Percepio Tracealyzer is commercial and never required.
+
+**8. The item table's format, and the simulator's semantics.**
+- **Format:** the item table is a versioned file beside the SystemModel, written by `nros sync` like the sizing
+  descriptor (RFC-0100), and read through one crate. Its key is D6's `(owner, kind, name)`. Its L2 part is a
+  reference into rlm's model, never a copy.
+- **Simulator semantics:** written as a small formal state machine before the simulator is built
+  (migration step 3):
+  - per-item states: idle, released, ready, running, done;
+  - per worker thread: dispatch by the stated order;
+  - per lock: by its protocol;
+  - kernel overheads as charged.
+
+  Its executable form is the oracle (D13). Open-source schedule simulators (SimSo, Cheddar, MAST) were
+  considered as the oracle and not adopted: none models run-to-completion worker threads with data-flow
+  precedence and sampled reads. Their test task sets are used as seeds.
+
 ## Migration order
 
 1. Land the in-flight steps: #6820 (the end-of-pass lock, event-driven ticks, named wake sources), #6832 (its
@@ -968,6 +1148,18 @@ kinds count.
 
 ## Changelog
 
+- 2026-12-16: D15, the repository split applied to items (rlm owns the vocabulary and the component items;
+  each realizer owns its system items, mapping and hardware facts). D16, resolutions of the open questions,
+  from the user's direction to study ROS sources and related work:
+  - levels and worker threads reconciled;
+  - a mapping algorithm grounded in PiCAS (RTAS 2021), with termination;
+  - mode changes as a synchronous protocol with periodicity (Real and Crespo 2004);
+  - sound best-case response times only (Redell and Sanfridson 2002);
+  - an optional LET mode, as rclc implements it;
+  - a survey of what FreeRTOS, Zephyr, NuttX and ThreadX provide for P-closed, interrupts, masked sections,
+    budgets, lock handoff and cost counters, with the design consequences;
+  - measurement paths for foreign facts;
+  - the item-table format and the simulator's semantics.
 - 2026-12-16: D10 case 12 cites L4's measurements on #6873 as the motivating evidence.
 - 2026-12-16: D10 case 12, precedence from data-flow edges within a common release (L4's #6866): a producer
   runs before its co-released consumer with no hand-set rank, by dispatch order, derived priority or a
