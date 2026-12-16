@@ -13,6 +13,8 @@
 #   * the same checkout is allowed on a private workspace, recording `branch`;
 #   * check mode (`NROS_PATCH_CHECK=1`) neither refuses nor writes;
 #   * a GitHub-hosted job's store is not shared;
+#   * the gate's per-run copy is made only for a branch's set with something
+#     to write, is full and marked, and is never forced over a foreign dir;
 #   * every `just` recipe that runs a patch script on a workspace asks the
 #     guard first, and so does every per-line patch set.
 set -euo pipefail
@@ -106,6 +108,48 @@ if [ "$rc" -ne 0 ] && [[ "$out" == *"zephyr/patches.yml"* ]]; then
     ok "an edited patch file is a branch's set"
 else bad "an edited patch file (rc $rc): $out"; fi
 
+# The gate's per-run copy (scripts/zephyr/private-workspace.sh --if-needed):
+# main's set, or nothing to write, exports nothing; a branch's set with
+# something to write gets a full, marked copy under the checkout's build root,
+# and the export names it; a run that already names its workspace is left
+# alone; a directory there that the script did not make is refused.
+mkdir -p "$shared/.west"
+pw() { # -> rc, out (stdout only), err
+    rc=0
+    out="$(env -u RUNNER_ENVIRONMENT -u NROS_ZEPHYR_WORKSPACE -u NROS_BUILD_ROOT NROS_HOME="$home" "$@" \
+        bash "$root/scripts/zephyr/private-workspace.sh" "$co" 9.9 --if-needed 2>"$tmp/pw.err")" || rc=$?
+    err="$(cat "$tmp/pw.err")"
+}
+git -C "$co" checkout -q -- zephyr/patches.yml          # back to main's set
+pw
+if [ "$rc" -eq 0 ] && [ -z "$out" ] && [ ! -e "$co/build/zephyr-private" ]; then
+    ok "the gate copies nothing for main's set"
+else bad "main's set (rc $rc): $out $err"; fi
+echo 'echo three' >"$co/scripts/zephyr/three-patch.sh"   # a branch's set, nothing applied
+pw
+copy="$co/build/zephyr-private/9.9"
+if [ "$rc" -eq 0 ] && [ "$out" = "export NROS_ZEPHYR_WORKSPACE=$copy" ] && [ -d "$copy/zephyr" ] \
+    && nros_grep_q '^line=9.9$' "$copy/.nros-private-workspace" && [ ! -L "$copy/zephyr/VERSION" ] \
+    && [ "$(stat -c %h "$copy/zephyr/VERSION")" = 1 ]; then
+    ok "a branch's set gets a full (not hardlinked), marked copy, and the export names it"
+else bad "a branch's set (rc $rc): '$out' $err"; fi
+touch "$shared/applied"
+pw
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then
+    ok "a branch's set with nothing to write in the shared workspace copies nothing"
+else bad "nothing to write (rc $rc): '$out' $err"; fi
+rm -f "$shared/applied"
+pw NROS_ZEPHYR_WORKSPACE=/elsewhere
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then
+    ok "a run that already names its workspace is left alone"
+else bad "an explicit workspace (rc $rc): '$out' $err"; fi
+rm -rf "$copy"; mkdir -p "$copy"
+pw
+if [ "$rc" -ne 0 ] && [[ "$err" == *"not a copy this script made"* ]]; then
+    ok "a directory the script did not make is refused, never overwritten"
+else bad "a foreign directory (rc $rc): '$out' $err"; fi
+rm -rf "$co/build" "$co/scripts/zephyr/three-patch.sh"
+
 # Every caller asks first. A `just` recipe that runs a patch script on
 # "$workspace" must call the guard before its first one; every per-line set
 # must call it before applying anything.
@@ -121,6 +165,11 @@ done
 for f in "$root"/scripts/zephyr/patches/*.sh; do
     nros_grep_q 'nros_zephyr_patch_target_ok' "$f" || missing="$missing ${f#"$root"/}"
 done
+inner="$(awk '/^_gate-inner:/ { on = 1; next } on && /^[^ \t#]/ { exit } on' "$root/just/ci.just")"
+if ! nros_grep_q -F 'scripts/zephyr/private-workspace.sh "$(pwd)"' <<<"$inner" \
+    || ! nros_grep_q -F -- '--if-needed' <<<"$inner"; then
+    missing="$missing just/ci.just:_gate-inner (no per-run private workspace)"
+fi
 if [ -z "$missing" ]; then
     ok "every recipe and per-line patch set asks the guard before patching"
 else bad "patching without asking the guard: $missing"; fi

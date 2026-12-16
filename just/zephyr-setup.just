@@ -219,31 +219,7 @@ setup *ARGS:
 # edit back into the shared tree. The copy is gitignored build output of this
 # checkout; delete it when the branch is done.
 private-workspace:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    source scripts/lib/zephyr-patchset.sh
-    src="$(realpath -m "{{ZEPHYR_WORKSPACE}}")"
-    if ! nros_zephyr_ws_is_shared "$src"; then
-        echo "zephyr private-workspace: $src is not the shared workspace; it is already yours." >&2
-        echo "  export NROS_ZEPHYR_WORKSPACE=$src"
-        exit 0
-    fi
-    if [ ! -d "$src/zephyr" ] || [ ! -d "$src/.west" ]; then
-        echo "zephyr private-workspace: $src is not a provisioned workspace (just zephyr setup)" >&2
-        exit 1
-    fi
-    source scripts/build/build-root.sh
-    dst="$(NROS_REPO_ROOT="$(pwd)" nros_build_root)/zephyr-private/{{NROS_ZEPHYR_VERSION}}"
-    if [ -d "$dst/zephyr" ]; then
-        echo "zephyr private-workspace: $dst exists; reusing it."
-    else
-        mkdir -p "$(dirname "$dst")"
-        echo "zephyr private-workspace: copying $src -> $dst (a full copy, not hardlinks)"
-        cp -a "$src" "$dst.partial"
-        mv "$dst.partial" "$dst"
-    fi
-    echo "Run with:"
-    echo "  export NROS_ZEPHYR_WORKSPACE=$dst"
+    @bash scripts/zephyr/private-workspace.sh "$(pwd)" "{{NROS_ZEPHYR_VERSION}}"
 
 # Issue 0651. Two shallow clones, NOT a west workspace: Kconfig lives in the
 # `zephyr` repo plus the modules west pins, and of those only `zephyr-lang-rust`
