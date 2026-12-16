@@ -16050,7 +16050,7 @@ impl<'s> Executor<'s> {
             // This was `#[cfg(feature = "std")]` while the alloc wait arm did its
             // own swap further down. Merging the two arms made that two swaps of
             // one flag per spin, the first consuming what the second tested, so the
-            // arm would have read `was_woken == false` forever. Deleting the outer
+            // arm would have read ~~`was_woken`~~ `== false` forever. Deleting the outer
             // one instead broke a different thing: `wake_flag` is `alloc`-gated and
             // "spin_once consumes the wake flag" is an invariant of every alloc
             // build, but the merged arm only runs with `rmw-cffi` — so a

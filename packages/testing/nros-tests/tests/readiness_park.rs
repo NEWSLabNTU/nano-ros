@@ -914,7 +914,7 @@ unsafe extern "C" fn sem_post(_: *mut core::ffi::c_void) {
     LEVEL_SEM.1.notify_all();
 }
 
-unsafe extern "C" fn sem_wait(_: *mut core::ffi::c_void, us: u64) -> i32 {
+unsafe extern "C" fn level_sem_wait(_: *mut core::ffi::c_void, us: u64) -> i32 {
     let g = LEVEL_SEM.0.lock().unwrap();
     let (mut g, _) = LEVEL_SEM
         .1
@@ -937,7 +937,7 @@ fn a_parked_level_ignores_link_traffic_and_leaves_for_a_stop() {
     KIND.store(NROS_RMW_READINESS_NOTIFY as u8, Ordering::SeqCst);
     // SAFETY: the functions use a static and ignore the context.
     static WAITER: BandWaiter =
-        unsafe { BandWaiter::new(sem_post, sem_post, sem_wait, core::ptr::null_mut()) };
+        unsafe { BandWaiter::new(sem_post, sem_post, level_sem_wait, core::ptr::null_mut()) };
     let mut exec = open(STUB_WITH_WAKE_SLOT, &VTABLE_WITH_WAKE_SLOT);
     assert!(exec.set_level(1));
     // The executor's own worker installs the session's wake callback.

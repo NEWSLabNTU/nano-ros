@@ -245,10 +245,10 @@ pub const fn posix_nice_for(normalized: u8) -> i32 {
 // the sched task. `Executor::spin_once` takes the blocking arm only when nothing has
 // already woken it:
 //
-//     if !was_woken && has_async_wake && node_wake => wake.wait_ms(timeout)
+//     if !asked && has_async_wake && node_wake => wake.wait_ms(timeout)
 //     else                                        => drive_io(timeout_ms)
 //
-// The `was_woken` arm drives I/O with a ZERO timeout — deliberately, because a
+// The ~~`was_woken`~~ arm drives I/O with a ZERO timeout — deliberately, because a
 // wake means there is data to drain. So under sustained arrival every iteration
 // takes the non-blocking arm, and the loop has no blocking point exactly when
 // the system is busiest. That is the "transport luck" this type removes.
