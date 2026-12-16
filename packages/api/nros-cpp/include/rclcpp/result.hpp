@@ -346,7 +346,16 @@ template <typename T> class NROS_NODISCARD ResultOf {
     static ResultOf error(const Result& r) { return error(r.code()); }
 
     bool ok() const { return ok_; }
-    explicit operator bool() const { return ok_; }
+    /// Did the operation succeed? Refused for `ResultOf<bool>`: there the
+    /// conversion would read the success flag where upstream's `bool` holds the
+    /// ANSWER, so `if (!x)` would compile and test the wrong one. Spell it
+    /// `.ok()` / `.value()` instead.
+    explicit operator bool() const {
+        static_assert(!::rclcpp::tr::is_same<T, bool>::value,
+                      "ResultOf<bool> has no bool conversion: it would test whether the call "
+                      "succeeded, not its answer. Use .ok() and .value().");
+        return ok_;
+    }
 
     T& value() & { return value_; }
     const T& value() const& { return value_; }

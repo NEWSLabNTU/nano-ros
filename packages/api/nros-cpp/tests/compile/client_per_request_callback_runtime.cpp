@@ -149,6 +149,34 @@ int main() {
     auto node = rclcpp::Node::make_shared("i2055_client");
     check(node && node->initialized(), "a node comes up on the stub backend");
 
+    // --- service_is_ready() is upstream's bool (GitHub #6953) ----------------
+    // `if (!cli->service_is_ready())` must test READINESS. It used to return a
+    // `ResultOf<bool>` whose bool conversion is the probe-succeeded flag, so a
+    // successful "no server" read as ready and the caller sent into the void.
+    {
+        Client::SharedPtr cli = node->create_client<AddTwoInts>("readiness_probe");
+        const int answers[3] = {0, -1, 1};
+        const bool want[3] = {false, false, true};
+        for (int i = 0; i < 3; ++i) {
+            nros_stub_rmw_set_server_available(answers[i]);
+            bool waited = false;
+            if (!cli->service_is_ready()) {
+                waited = true;
+            }
+            check(waited == !want[i], "if (!cli->service_is_ready()) waits exactly when no "
+                                      "server is known to be up");
+            check(cli->service_is_ready() == want[i],
+                  "service_is_ready(): true only for a visible server");
+        }
+        nros_stub_rmw_set_server_available(0);
+        auto probed = cli->probe_service_is_ready();
+        check(probed.ok() && !probed.value(), "probe_service_is_ready(): ok(false) for no server");
+        nros_stub_rmw_set_server_available(-1);
+        probed = cli->probe_service_is_ready();
+        check(!probed.ok() && probed.error() == rclcpp::ErrorCode::Unsupported,
+              "probe_service_is_ready(): Unsupported when the backend cannot tell");
+    }
+
     // --- the composition client: member SharedPtr, request from a timer ----
     ClientNode c(node);
     check(static_cast<bool>(c.client_),

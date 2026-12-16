@@ -252,16 +252,14 @@ template <typename S> class ClientHandle {
             nros_cpp_service_client_send_on_handle(executor_, handle_id_, req_buf, req_len));
     }
 
-    /// Is a matching service server visible? — `rclcpp::ClientBase::
-    /// service_is_ready`, no arguments, as upstream's is. Same body and same
-    /// tri-state as @ref rclcpp::Client::service_is_ready, on the same two
-    /// words; see that method for what the three answers mean and why the
-    /// result is not a bare `bool`.
+    /// The probe behind @ref service_is_ready. Same body and same tri-state as
+    /// @ref rclcpp::Client::probe_service_is_ready, on the same two words; see
+    /// that method for what the three answers mean.
     ///
     /// `NotInitialized` on an empty handle.
-    ::rclcpp::ResultOf<bool> service_is_ready() const {
+    ::rclcpp::ResultOf<bool> probe_service_is_ready() const {
 #if defined(NROS_CPP_HAS_STD_PROMISE) // hosted-family: shared-future-interop
-        if (auto* p = poll()) return p->service_is_ready();
+        if (auto* p = poll()) return p->probe_service_is_ready();
 #endif
         if (executor_ == nullptr) {
             return ::rclcpp::ResultOf<bool>::error(::rclcpp::ErrorCode::NotInitialized);
@@ -272,6 +270,17 @@ template <typename S> class ClientHandle {
         if (ret != 0) return ::rclcpp::ResultOf<bool>::error(static_cast<::rclcpp::ErrorCode>(ret));
         if (out < 0) return ::rclcpp::ResultOf<bool>::error(::rclcpp::ErrorCode::Unsupported);
         return ::rclcpp::ResultOf<bool>::ok(out != 0);
+    }
+
+    /// Is a matching service server visible? — `rclcpp::ClientBase::
+    /// service_is_ready`, with upstream's signature: `true` only when the probe
+    /// succeeded AND a server is visible. A probe that failed, or a backend
+    /// that cannot tell, reads as not ready, so upstream's
+    /// `if (!client->service_is_ready())` waits rather than sending into the
+    /// void. @ref probe_service_is_ready keeps the three answers apart.
+    bool service_is_ready() const {
+        const ::rclcpp::ResultOf<bool> ready = probe_service_is_ready();
+        return ready.ok() && ready.value();
     }
 
     /// Block until a matching service server is discoverable —
