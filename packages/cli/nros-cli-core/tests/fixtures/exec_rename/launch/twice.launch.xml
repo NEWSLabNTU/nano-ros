@@ -1,0 +1,6 @@
+<launch>
+  <!-- One executable launched as two nodes, each with its own contract: which
+       one describes the registered component cannot be told. -->
+  <node pkg="op_pkg" exec="op_node" name="left" />
+  <node pkg="op_pkg" exec="op_node" name="right" />
+</launch>

@@ -1,0 +1,17 @@
+# The contract describes the node by its node name, which is not the name the
+# component registers under (`stop_mode_operator_node`, the executable).
+
+nodes:
+  stop_mode_operator:
+    pub:
+      mode: { qos: { depth: 1 } }
+    sub:
+      control_cmd: { qos: { depth: 1 } }
+
+topics:
+  /mode:
+    type: std_msgs/msg/Int32
+    pub: [stop_mode_operator/mode]
+  /control_cmd:
+    type: std_msgs/msg/Int32
+    sub: [stop_mode_operator/control_cmd]
