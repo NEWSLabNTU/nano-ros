@@ -2888,6 +2888,53 @@ bringup = "src/graph_probe_bringup"
 image = "linux_xrce"
 target_dir = "target-linux-xrce"
 
+# GitHub #6840 — the action-result LAYOUT witness. A `test_msgs/NestedMessage`
+# server and client on `/nested`, one per backend, against a STOCK peer
+# (`ros2_action_layout_e2e.rs`, interop cells
+# `native-action-layout-rust-{cyclone,zenoh}-{r2n,n2r}`). Its result holds
+# `float64`/`int64`/`uint64` members, which under XCDR1 sit at different
+# offsets in ROS's one-stream `GetResult_Response` than in a result serialized
+# on its own — the Fibonacci rows above cannot see that difference.
+[[workspace_fixture]]
+id = "linux-rust-zenoh-nested-action-server"
+platform = "linux"
+lang = "rust"
+rmw = "zenoh"
+dir = "packages/testing/nros-tests/bins/nested-action-server"
+bringup = "src/nested_action_server_bringup"
+image = "linux"
+target_dir = "target-zenoh"
+
+[[workspace_fixture]]
+id = "linux-rust-cyclonedds-nested-action-server"
+platform = "linux"
+lang = "rust"
+rmw = "cyclonedds"
+dir = "packages/testing/nros-tests/bins/nested-action-server"
+bringup = "src/nested_action_server_bringup"
+image = "linux_cyclonedds"
+target_dir = "target-cyclonedds"
+
+[[workspace_fixture]]
+id = "linux-rust-zenoh-nested-action-client"
+platform = "linux"
+lang = "rust"
+rmw = "zenoh"
+dir = "packages/testing/nros-tests/bins/nested-action-client"
+bringup = "src/nested_action_client_bringup"
+image = "linux"
+target_dir = "target-zenoh"
+
+[[workspace_fixture]]
+id = "linux-rust-cyclonedds-nested-action-client"
+platform = "linux"
+lang = "rust"
+rmw = "cyclonedds"
+dir = "packages/testing/nros-tests/bins/nested-action-client"
+bringup = "src/nested_action_client_bringup"
+image = "linux_cyclonedds"
+target_dir = "target-cyclonedds"
+
 # phase-467 Q4 — the `/rosout` bridge probe (ledger row
 # `c:logging_rosout_enabled`). Logs through its node's logger and spins; the
 # executor's per-node writer (phase-556 W13) publishes onto `/rosout`, so

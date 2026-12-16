@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>nested_action_server</name>
+  <version>0.1.0</version>
+  <description>GitHub #6840 fixture: a test_msgs/NestedMessage action server whose result a stock ROS 2 client must decode</description>
+  <maintainer email="example@example.com">Developer</maintainer>
+  <license>Apache-2.0</license>
+
+  <depend>test_msgs</depend>
+
+  <export>
+    <build_type>nros_cargo</build_type>
+  </export>
+</package>

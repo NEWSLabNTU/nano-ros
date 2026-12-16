@@ -1,0 +1,31 @@
+# GitHub #6840 — the nano-ros CLIENT half of the action-result layout witness.
+#
+# Sends one `test_msgs/action/NestedMessage` goal to `/nested` and prints the
+# decoded result's members on one `NESTED_RESULT ...` line. The server is a
+# stock rclpy one returning distinct non-zero values; a client that cut the
+# reply at a fixed offset and decoded the result as its own stream would read
+# the XCDR1 8-byte members (`float64` / `int64` / `uint64`) from the wrong
+# place, so the printed numbers are the assertion.
+#
+# Not an example: a regression probe, so it lives under `packages/testing/`
+# (examples are copy-out projects). Consumed by tests/ros2_action_layout_e2e.rs.
+[package]
+name = "nested_action_client"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "nested_action_client"
+crate-type = ["rlib"]
+path = "src/lib.rs"
+
+# The board, RMW, ROS edition, domain and node declaration live in the
+# bringup's `system.toml` (`../nested_action_client_bringup/`, RFC-0121 D1).
+
+[dependencies]
+nros = { version = "*", default-features = false, features = ["log", "alloc", "env", "rmw-cffi", "macros"] }
+test_msgs = { path = "../../generated/test_msgs", default-features = false }  # nros-managed
+log = "0.4"
+env_logger = "0.11"

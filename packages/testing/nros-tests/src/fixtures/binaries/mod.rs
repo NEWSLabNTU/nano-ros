@@ -5302,6 +5302,54 @@ pub fn build_graph_probe_rmw(rmw: Rmw) -> TestResult<&'static Path> {
     .map(|p| p.as_path())
 }
 
+/// GitHub #6840 — resolve the prebuilt `nested-action-server` fixture: a
+/// `test_msgs/action/NestedMessage` server on `/nested` that completes every
+/// goal with known non-zero values, for `ros2_action_layout_e2e.rs`'s
+/// stock-client cells. Zenoh and Cyclone only — one row per backend.
+pub fn build_nested_action_server(rmw: Rmw) -> TestResult<&'static Path> {
+    static ZENOH_BIN: OnceCell<PathBuf> = OnceCell::new();
+    static CYCLONE_BIN: OnceCell<PathBuf> = OnceCell::new();
+    let cell = match rmw {
+        Rmw::Zenoh => &ZENOH_BIN,
+        Rmw::Cyclonedds => &CYCLONE_BIN,
+        other => {
+            return Err(TestError::BuildFailed(format!(
+                "nested-action-server has no {other:?} fixture build"
+            )));
+        }
+    };
+    cell.get_or_try_init(|| {
+        let dir = "packages/testing/nros-tests/bins/nested-action-server";
+        migrated_leaf_binary(dir, rmw, crate::fixtures::migrated_leaf::LeafVariant::Plain)
+            .unwrap_or_else(|| Err(not_migrated(dir)))
+    })
+    .map(|p| p.as_path())
+}
+
+/// GitHub #6840 — resolve the prebuilt `nested-action-client` fixture: sends
+/// one `test_msgs/action/NestedMessage` goal to `/nested` and prints the decoded
+/// result on a `NESTED_RESULT` line (`output::NESTED_RESULT_PREFIX`), for
+/// `ros2_action_layout_e2e.rs`'s stock-server cells. Zenoh and Cyclone only.
+pub fn build_nested_action_client(rmw: Rmw) -> TestResult<&'static Path> {
+    static ZENOH_BIN: OnceCell<PathBuf> = OnceCell::new();
+    static CYCLONE_BIN: OnceCell<PathBuf> = OnceCell::new();
+    let cell = match rmw {
+        Rmw::Zenoh => &ZENOH_BIN,
+        Rmw::Cyclonedds => &CYCLONE_BIN,
+        other => {
+            return Err(TestError::BuildFailed(format!(
+                "nested-action-client has no {other:?} fixture build"
+            )));
+        }
+    };
+    cell.get_or_try_init(|| {
+        let dir = "packages/testing/nros-tests/bins/nested-action-client";
+        migrated_leaf_binary(dir, rmw, crate::fixtures::migrated_leaf::LeafVariant::Plain)
+            .unwrap_or_else(|| Err(not_migrated(dir)))
+    })
+    .map(|p| p.as_path())
+}
+
 /// phase-433 W6 — resolve the prebuilt `advertised-state-probe` fixture.
 ///
 /// Holds a Cyclone publisher and subscription open and prints what the

@@ -1,0 +1,9 @@
+# Build output and the USER-side generated message tree, never committed.
+# Message deps from an uncommitted `generated/` tree: the lock is user-side
+# (check-leaf-lockfiles).
+/build/
+/target/
+/target-*/
+/generated/
+/metadata/
+/Cargo.lock

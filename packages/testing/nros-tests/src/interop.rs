@@ -398,6 +398,33 @@ pub const CELLS: &[InteropCell] = &[
        c(Linux, Rust, Zenoh, Action, Interop, Runtime),
        LinuxFixtures, RosEdition(Zenoh), NanoToRos, "ros2_action_e2e"),
 
+    // ── GitHub #6840 — the action RESULT LAYOUT, against a stock peer ────
+    // tests/ros2_action_layout_e2e.rs. The rows above all carry
+    // `example_interfaces/Fibonacci`, whose result (`int32[] sequence`) is
+    // laid out identically whether the GetResult reply is ROS's ONE stream
+    // `{int8 status; Result result}` or status + pad + a result serialized on
+    // its own — so they passed while nano-ros wrote the second. These use the
+    // stock `test_msgs/NestedMessage`, whose result's `float64`/`int64`/
+    // `uint64` members move under XCDR1 (Humble) between the two layouts: a
+    // wrong one decodes as wrong numbers on the peer.
+    //
+    // Same coordinates as the Fibonacci rows, a different binary: the subject
+    // is the layout, not the action plumbing, and a red here must not read as
+    // evidence about those cells (or theirs about these). Both directions per
+    // backend — the server's encode and the client's decode are separate code.
+    ic("native-action-layout-rust-cyclone-r2n",
+       c(Linux, Rust, Cyclonedds, Action, Interop, Runtime),
+       LinuxFixtures, RosEdition(Cyclonedds), RosToNano, "ros2_action_layout_e2e"),
+    ic("native-action-layout-rust-cyclone-n2r",
+       c(Linux, Rust, Cyclonedds, Action, Interop, Runtime),
+       LinuxFixtures, RosEdition(Cyclonedds), NanoToRos, "ros2_action_layout_e2e"),
+    ic("native-action-layout-rust-zenoh-r2n",
+       c(Linux, Rust, Zenoh, Action, Interop, Runtime),
+       LinuxFixtures, RosEdition(Zenoh), RosToNano, "ros2_action_layout_e2e"),
+    ic("native-action-layout-rust-zenoh-n2r",
+       c(Linux, Rust, Zenoh, Action, Interop, Runtime),
+       LinuxFixtures, RosEdition(Zenoh), NanoToRos, "ros2_action_layout_e2e"),
+
     // ── Native nano XRCE ↔ Agent ↔ fastrtps ─────────────────────────────
     // tests/xrce_ros2_interop.rs.
     ic("native-pubsub-rust-xrce-n2r",
@@ -1160,6 +1187,22 @@ pub const CASE_CELLS: &[CaseOwner] = &[
     co("ros2_action_e2e",
        "a_stock_client_asking_about_an_unknown_goal_gets_a_decodable_default_over_zenoh",
        "native-action-rust-zenoh-r2n"),
+
+    // ── ros2_action_layout_e2e — GitHub #6840, the same shape as above ──
+    // Two coordinates, two directions each; direction is the whole difference
+    // between a backend's two cells, so the map is what tells them apart.
+    co("ros2_action_layout_e2e",
+       "a_stock_client_decodes_a_nested_result_from_the_nano_ros_server",
+       "native-action-layout-rust-cyclone-r2n"),
+    co("ros2_action_layout_e2e",
+       "the_nano_ros_client_decodes_a_nested_result_from_a_stock_server",
+       "native-action-layout-rust-cyclone-n2r"),
+    co("ros2_action_layout_e2e",
+       "a_stock_client_decodes_a_nested_result_from_the_nano_ros_server_over_zenoh",
+       "native-action-layout-rust-zenoh-r2n"),
+    co("ros2_action_layout_e2e",
+       "the_nano_ros_client_decodes_a_nested_result_from_a_stock_server_over_zenoh",
+       "native-action-layout-rust-zenoh-n2r"),
 
     // ── qos_event_interop — issue 2039 gave it a second cell ────────────
     // One case per language; each spawns its own probe (the Rust cargo

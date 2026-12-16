@@ -1075,6 +1075,24 @@ slow-timeout = { period = "120s", terminate-after = 3 }
 filter = "binary(=ros2_action_e2e)"
 test-group = "host-dds-ros2-interop"
 slow-timeout = { period = "60s", terminate-after = 3 }
+
+# GitHub #6840 — the action RESULT LAYOUT cells, routed exactly like
+# `ros2_action_e2e` above and for the same reasons: the zenoh pair runs on
+# domain 0 against a per-case router and shares the ros2cli daemon singleton
+# (`ros2-interop`, serial), the Cyclone pair is a real RTPS participant on a
+# unique domain (`host-dds-ros2-interop`). The zenoh row MUST precede the
+# blanket one (first match wins). Budget: up to 20 s of discovery polling plus
+# a `timeout 60` goal (r2n) or a 45 s result wait (n2r); 90s × 3 covers both.
+# No retries: a layout answer that passes on the second try is not an answer.
+[[profile.default.overrides]]
+filter = "binary(=ros2_action_layout_e2e) and test(zenoh)"
+test-group = "ros2-interop"
+slow-timeout = { period = "90s", terminate-after = 3 }
+
+[[profile.default.overrides]]
+filter = "binary(=ros2_action_layout_e2e)"
+test-group = "host-dds-ros2-interop"
+slow-timeout = { period = "90s", terminate-after = 3 }
 # phase-433 W6 — the advertised-state cell. A real Cyclone participant on a
 # per-test `unique_ros_domain_id()`, so it belongs to the host-DDS group with
 # the other RTPS suites and NOT to `native-qos-discovery`, even though it does

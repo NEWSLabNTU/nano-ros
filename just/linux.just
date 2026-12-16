@@ -882,6 +882,15 @@ test-ros2-action verbose="":
 test-ros2-action-zenoh verbose="":
     @just _test-focused 'binary(=ros2_action_e2e) and test(zenoh)' {{verbose}}
 
+# GitHub #6840 — the action GetResult reply LAYOUT against a stock peer, cells
+# `native-action-layout-rust-{cyclone,zenoh}-{r2n,n2r}`. `test_msgs/
+# NestedMessage`'s result moves its 8-byte members under XCDR1 between ROS's
+# one-stream reply and a standalone result, which Fibonacci cannot show.
+# Runs `ros2_action_layout_e2e`; needs ROS 2 + `ros-<distro>-test-msgs` + `rmw_cyclonedds_cpp`/`rmw_zenoh_cpp` + the nested-action fixtures.
+[group("debug")]
+test-ros2-action-layout verbose="":
+    @just _test-focused 'binary(=ros2_action_layout_e2e)' {{verbose}}
+
 # Every ACCEPTED action goal returns a RESULT, and the zenoh reply-slot table
 # refused nothing — issue 0902 / phase-455 W2. A live-peer cell, so it needs a
 # runner rather than a sweep: an unmet precondition inside one renders as
