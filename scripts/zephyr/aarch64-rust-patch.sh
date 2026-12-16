@@ -70,6 +70,7 @@ else
     nros_patch_would_apply aarch64-rust-patch "$CMAKE_FILE: AArch64 Cortex-A case"
     echo "[apply] CMakeLists.txt += AArch64 Cortex-A case"
     python3 - "$CMAKE_FILE" <<'PY'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys
 path = sys.argv[1]
 with open(path) as f:
@@ -97,6 +98,7 @@ else
     nros_patch_would_apply aarch64-rust-patch "$KCONFIG_FILE: AArch64 Cortex-A in RUST_SUPPORTED"
     echo "[apply] Kconfig += AArch64 Cortex-A to RUST_SUPPORTED"
     python3 - "$KCONFIG_FILE" <<'PY'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys
 path = sys.argv[1]
 with open(path) as f:
@@ -143,6 +145,7 @@ if [ "$arm64_rc" -eq 1 ]; then
     nros_patch_would_apply aarch64-rust-patch "$KCONFIG_FILE: ARM64 in RUST_SUPPORTED"
     echo "[apply] Kconfig += ARM64 to RUST_SUPPORTED"
     python3 - "$KCONFIG_FILE" <<'PY'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys
 path = sys.argv[1]
 with open(path) as f:

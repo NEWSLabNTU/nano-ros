@@ -48,6 +48,7 @@ done
 
 _py_rc=0
 python3 - "$TRACING" <<'PYEOF' || _py_rc=$?
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import os
 import re
 import sys

@@ -544,6 +544,16 @@ zephyr-patch-set-workspace:
 zephyr-tracing-custom-backend-patch:
     @bash tests/zephyr-tracing-custom-backend-patch-tests.sh
 
+# GitHub #6881 -- N concurrent applies of a new patch set to one workspace:
+# locked, all succeed and each edit lands once; unlocked with plain writes
+# (the negative control), the race shows. Also: atomic writes keep a file
+# whole when a write fails, and every patch body and per-line set uses both.
+# ~2 s, tmpdir, no Zephyr checkout needed.
+# guideline: none -- a regression test for one race in the patch scripts (#6881), not a general rule
+[group("checks")]
+zephyr-patch-concurrent-apply:
+    @bash tests/zephyr-patch-concurrent-apply-tests.sh
+
 # phase-460 W6 -- the Zephyr stack-slot pool gives back what it hands out.
 #
 # `zephyr/nros_platform_zephyr_shims.c` owns the ENTIRE task pool of the Zephyr

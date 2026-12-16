@@ -113,6 +113,7 @@ if applied "$LOG_CORE"; then
 else
     nros_patch_would_apply sentinel-log-panic-patch "$LOG_CORE: no log-thread wake in panic mode"
     python3 - "$LOG_CORE" <<'PY'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys, pathlib
 p = pathlib.Path(sys.argv[1])
 t = p.read_text()
@@ -201,6 +202,7 @@ if applied "$PBUF_H"; then
 else
     nros_patch_would_apply sentinel-log-panic-patch "$PBUF_C: a NO_WAKE buffer gives no semaphore"
     python3 - "$PBUF_H" "$PBUF_C" <<'PY'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys, pathlib
 h = pathlib.Path(sys.argv[1])
 t = h.read_text()
@@ -229,6 +231,7 @@ if applied "$THREAD_C"; then
 else
     nros_patch_would_apply sentinel-log-panic-patch "$THREAD_C: flush the log before a sentinel fault"
     python3 - "$THREAD_C" <<'PY'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys, pathlib
 p = pathlib.Path(sys.argv[1])
 t = p.read_text()

@@ -63,6 +63,7 @@ else
     nros_patch_would_apply cortex-r-rust-patch "$CMAKE_FILE: Cortex-R AArch32 case"
     echo "[apply] CMakeLists.txt += Cortex-R AArch32 case"
     python3 - "$CMAKE_FILE" <<'PY'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys
 path = sys.argv[1]
 with open(path) as f:
@@ -96,6 +97,7 @@ else
     nros_patch_would_apply cortex-r-rust-patch "$KCONFIG_FILE: Cortex-R in RUST_SUPPORTED"
     echo "[apply] Kconfig += Cortex-R to RUST_SUPPORTED"
     python3 - "$KCONFIG_FILE" <<'PY'
+exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
 import sys
 path = sys.argv[1]
 with open(path) as f:
