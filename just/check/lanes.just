@@ -5665,6 +5665,43 @@ sched-dim-arms:
 freertos-layout-link:
     @bash scripts/check-freertos-layout-link.sh
 
+# GitHub #6948 -- a Rust FreeRTOS Cortex-M image, linked at cargo's debug AND
+# release profiles, before a merge. Whether a link-order fault shows depends on
+# the image: #6926's duplicate `__malloc_lock` broke this row's debug and
+# release links and nothing else a merge-gating lane linked, so it reached main
+# and the scheduled tier-2 nightly was the first to fail. The row
+# (`orch_sched_tasks_freertos`, `profiles = ["debug", "release"]`) is the one
+# that caught it. It needs the provisioned kernel, lwIP and arm-none-eabi-gcc,
+# which no lane claims, so gate.yml runs it by name in the job that provisions
+# them, on merge_group and workflow_dispatch only. A narrowing that leaves the
+# row unbuilt is a failure here, never a quiet pass.
+# guideline: none -- a build-and-link check of one image at two profiles
+[group('needs:cc')]
+[group('needs:freertos-kernel')]
+[group('needs:arm-gcc-any')]
+[group('cpu:2')]
+[metadata("cpu-basis", "default")]
+freertos-rust-link:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    row=orch_sched_tasks_freertos
+    log="$(mktemp)"
+    trap 'rm -f "$log"' EXIT
+    # shellcheck source=scripts/lib/grep-q.sh
+    source scripts/lib/grep-q.sh
+    NROS_FIXTURE_ID="$row" bash scripts/build/compile-check-fixtures.sh 2>&1 | tee "$log"
+    found=0
+    nros_grep_q -E "^ +(built|reused) .*/compile-check-fixtures/$row" "$log" || found=$?
+    case $found in
+        0) ;;
+        1)
+            echo "freertos-rust-link: compile-check row \`$row\` was not built (narrowed out or skipped)" >&2
+            echo "  this check passes only on a debug + release link of that image" >&2
+            exit 1
+            ;;
+        *) echo "freertos-rust-link: could not read the build log $log" >&2; exit 2 ;;
+    esac
+
 # Scheduling wiring matrix — parsed from sched_caps_for() (the function the
 # realizer executes) + SchedClass dispatch sites in spin.rs. Prose versions of
 # this drifted three ways at once (scheduling-models said EDF unused while
