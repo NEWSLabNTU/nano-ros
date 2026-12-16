@@ -24,12 +24,38 @@ use crate::interface_paths::InterfacePath;
 pub enum Reason {
     /// No entry of the search list holds a package of that name.
     NotFound,
+    /// The package at this directory lists no interface files.
+    NoInterfaces(PathBuf),
+    /// The interface list of the package at this directory could not be read:
+    /// its own CMake failed in the recording configure, with CMake's message,
+    /// or a file could not be read.
+    ListUnreadable(PathBuf, String),
 }
 
 impl Reason {
-    fn says(&self) -> &'static str {
+    /// The reason an index load recorded for a package it found and did not
+    /// index.
+    #[must_use]
+    pub fn of_skipped(why: &rosidl_bindgen::ament::Skipped) -> Self {
+        match why {
+            rosidl_bindgen::ament::Skipped::NoInterfaces(dir) => Reason::NoInterfaces(dir.clone()),
+            rosidl_bindgen::ament::Skipped::Unreadable(dir, said) => {
+                Reason::ListUnreadable(dir.clone(), said.clone())
+            }
+        }
+    }
+
+    fn says(&self) -> String {
         match self {
-            Reason::NotFound => "it is not on the search list",
+            Reason::NotFound => "it is not on the search list".into(),
+            Reason::NoInterfaces(dir) => {
+                format!("it is at {}, and declares no interfaces", dir.display())
+            }
+            Reason::ListUnreadable(dir, said) => format!(
+                "it is at {}, and its interface list could not be read:\n    {}",
+                dir.display(),
+                said.trim_end().replace('\n', "\n    ")
+            ),
         }
     }
 }
@@ -94,7 +120,17 @@ struct Help<'a>(&'a Unreadable);
 
 impl fmt::Display for Help<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0.reason {
+        match &self.0.reason {
+            Reason::NoInterfaces(_) => write!(
+                f,
+                "list its interface files in `rosidl_generate_interfaces(...)` in its \
+                 CMakeLists.txt, or depend on the package that provides the type"
+            ),
+            Reason::ListUnreadable(..) => write!(
+                f,
+                "fix what is quoted above in `{}`, then run the command again",
+                self.0.package
+            ),
             Reason::NotFound => write!(
                 f,
                 "source the underlay that provides `{}`, or add the directory that holds it \
@@ -106,17 +142,17 @@ impl fmt::Display for Help<'_> {
     }
 }
 
-/// [`Unreadable`] for `package`, not found on the search list this process
-/// runs with (`NROS_INTERFACE_SEARCH_PATH`, then ament, then the bundled
-/// packages), rendered: what the CMake and Zephyr generators print.
+/// [`Unreadable`] for `package`, over the search list this process runs with
+/// (`NROS_INTERFACE_SEARCH_PATH`, then ament, then the bundled packages),
+/// rendered: what the CMake and Zephyr generators print.
 #[must_use]
-pub fn not_found_here(package: &str, wanted_by: Option<&Path>) -> String {
+pub fn unreadable_here(package: &str, wanted_by: Option<&Path>, reason: Reason) -> String {
     // search-path-edge: the codegen subprocess's form, as `interface-packages`.
     let search_path = std::env::var("NROS_INTERFACE_SEARCH_PATH").ok();
     Unreadable {
         package: package.to_owned(),
         wanted_by: wanted_by.map(|xml| (wanting_package(xml), xml.to_path_buf())),
-        reason: Reason::NotFound,
+        reason,
         searched: crate::interface_paths::interface_paths_of(search_path.as_deref()),
     }
     .render()

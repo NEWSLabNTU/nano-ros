@@ -33,6 +33,8 @@
 #      road, and the CMake and west roads print the same text: the package,
 #      the package that wanted it, every entry searched with its reason, and
 #      the remedy (RFC-0152 D6, GitHub #6336).
+#  13. a package that is on the list and declares no interfaces is that
+#      reason, never "not found", on the three roads alike.
 # A throwaway `project(NONE)` configure per case (CONFIGURE_DEPENDS is refused
 # in script mode); no compiler, seconds.
 set -euo pipefail
@@ -370,6 +372,45 @@ check "12. ...and the CMake road prints the same text" "$(says_block "$out")"
 run_nf "$root/zephyr/cmake/nros_generate_interfaces.cmake"
 check "12. ...and the west road" "$(says_block "$out")"
 rm -f "$n/src/mid_msgs/CMakeLists.txt"
+
+e="$tmp/empty_ws"
+put "$e/src/empty_msgs/package.xml" '<package format="3"><name>empty_msgs</name><version>0.1.0</version><member_of_group>rosidl_interface_packages</member_of_group></package>'
+put "$e/src/user_msgs/package.xml" '<package format="3"><name>user_msgs</name><version>0.1.0</version><depend>empty_msgs</depend><member_of_group>rosidl_interface_packages</member_of_group></package>'
+put "$e/src/user_msgs/msg/User.msg" 'empty_msgs/Foo f'
+put "$e/node/package.xml" '<package format="3"><name>my_node</name><version>0.1.0</version><depend>user_msgs</depend></package>'
+rc=0
+cargo_out="$(env -u AMENT_PREFIX_PATH NROS_INTERFACE_SEARCH_PATH="$e/src" \
+    "$NROS_BIN" interface generate c --manifest "$e/node/package.xml" --output "$e/out" 2>&1)" || rc=$?
+block="$(sed -n '/error\[NROS-0044\]/,/explain: nros code show NROS-0044/p' <<<"$cargo_out")"
+check "13. no interfaces is NROS-0044 with that reason on the cargo road" \
+    "$([ "$rc" -ne 0 ] && grep -qF "cannot be read: it is at $e/src/empty_msgs, and declares no interfaces" <<<"$block" \
+        && ! grep -qF 'not on the search list' <<<"$block"; echo $?)"
+# my_node's CMakeLists asks for every interface of empty_msgs, so my_node is
+# the package that wanted it there; every other line is the cargo road's.
+run_empty() {
+    printf '%s\n' \
+        'cmake_minimum_required(VERSION 3.22)' \
+        'project(my_node NONE)' \
+        "set(NROS_INTERFACE_SEARCH_PATH \"$e/src\")" \
+        "set(_NROS_ZEPHYR_CODEGEN_TOOL \"$NROS_BIN\")" \
+        "include(\"$1\")" \
+        'nros_generate_interfaces(empty_msgs)' \
+        >"$e/node/CMakeLists.txt"
+    rm -rf "$e/b"
+    rc=0
+    out="$(env -u AMENT_PREFIX_PATH -u NROS_INTERFACE_SEARCH_PATH cmake -S "$e/node" \
+        -B "$e/b" -D_NANO_ROS_CODEGEN_TOOL="$NROS_BIN" 2>&1)" || rc=$?
+}
+says_empty() {
+    local got
+    got="$(block="$(grep -v 'wanted by:' <<<"$block")" says_block "$1")"
+    [ "$got" = 0 ] && nros_cmake_says "$1" "wanted by: my_node ($e/node/package.xml)"
+    echo $?
+}
+run_empty "$root/cmake/NanoRosGenerateInterfaces.cmake"
+check "13. ...and the CMake road prints the same text" "$(says_empty "$out")"
+run_empty "$root/zephyr/cmake/nros_generate_interfaces.cmake"
+check "13. ...and the west road" "$(says_empty "$out")"
 
 [ "$fail" -eq 0 ] || exit 1
 echo "cmake-interface-files: OK"

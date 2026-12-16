@@ -1329,14 +1329,8 @@ endfunction()
 # spelling for the CMake and the Zephyr generators.
 function(_nros_interface_file_not_found target relpath)
     nros_interface_package(${target} _dir)
+    _nros_configured_package_name(_own)
     set(_xml "${CMAKE_CURRENT_SOURCE_DIR}/package.xml")
-    set(_own "")
-    if(EXISTS "${_xml}")
-        file(READ "${_xml}" _text)
-        if(_text MATCHES "<name>[ \t\r\n]*([^< \t\r\n]+)")
-            set(_own "${CMAKE_MATCH_1}")
-        endif()
-    endif()
     if(NOT _dir AND NOT _own STREQUAL target)
         if(EXISTS "${_xml}")
             nros_refuse_unreadable_interface_package(${target} WANTED_BY "${_xml}")
@@ -1352,6 +1346,48 @@ function(_nros_interface_file_not_found target relpath)
         "nros_generate_interfaces(): cannot find '${relpath}' for package '${target}'.\n"
         "  Searched:\n    ${_where}\n"
         "  Hint: check the file path.")
+endfunction()
+
+# _nros_configured_package_name(<out>)
+#
+# The name the `package.xml` of the package being configured declares, or
+# empty when it has none.
+function(_nros_configured_package_name _out)
+    set(_own "")
+    set(_xml "${CMAKE_CURRENT_SOURCE_DIR}/package.xml")
+    if(EXISTS "${_xml}")
+        file(READ "${_xml}" _text)
+        if(_text MATCHES "<name>[ \t\r\n]*([^< \t\r\n]+)")
+            set(_own "${CMAKE_MATCH_1}")
+        endif()
+    endif()
+    set(${_out} "${_own}" PARENT_SCOPE)
+endfunction()
+
+# _nros_interface_package_has_no_files(<target> <found_dir>)
+#
+# The configure stops: `nros_generate_interfaces(<target>)` with no file list
+# found no interface file, in the package being configured or where the search
+# list finds `<target>` (`<found_dir>`, or NOTFOUND). Always `NROS-0044`, in
+# the CLI's words (RFC-0152 D6, GitHub #6336): the package is on no entry of
+# the list, or it is there and declares no interfaces. One spelling for the
+# CMake and the Zephyr generators.
+function(_nros_interface_package_has_no_files target found_dir)
+    _nros_configured_package_name(_own)
+    set(_xml "${CMAKE_CURRENT_SOURCE_DIR}/package.xml")
+    set(_wanted "")
+    if(EXISTS "${_xml}" AND NOT _own STREQUAL target)
+        set(_wanted WANTED_BY "${_xml}")
+    endif()
+    if(_own STREQUAL target)
+        nros_refuse_unreadable_interface_package(${target}
+            NO_INTERFACES_AT "${CMAKE_CURRENT_SOURCE_DIR}")
+    elseif(found_dir)
+        nros_refuse_unreadable_interface_package(${target} ${_wanted}
+            NO_INTERFACES_AT "${found_dir}")
+    else()
+        nros_refuse_unreadable_interface_package(${target} ${_wanted})
+    endif()
 endfunction()
 
 # nros_find_interfaces([PACKAGE_XML <path>] [LANGUAGE C|CPP] [SKIP_INSTALL]

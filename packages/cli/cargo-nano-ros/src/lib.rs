@@ -470,6 +470,7 @@ pub fn generate_from_package_xml(config: GenerateConfig) -> Result<()> {
     // Filter to interface packages only
     let interface_packages = filter_interface_packages(&index, &all_deps, config.verbose)?;
     check_unresolved(
+        &index,
         &interface_packages,
         &resolved.unresolved,
         config.interface_search_path.as_deref(),
@@ -1128,7 +1129,12 @@ fn fields_of_unresolved_types(
 /// when a type to generate nests a type from a package that resolved nowhere,
 /// the refusal: `NROS-0044` for each such package (RFC-0152 D6, GitHub
 /// #6336), then the fields that use it.
+///
+/// A dependency the index found and did not index is not "not found": it
+/// lists no interfaces (an ordinary dependency, silent unless a type uses it),
+/// or its interface list could not be read (warned, and refused when used).
 fn check_unresolved(
+    index: &AmentIndex,
     interface_packages: &[(String, Package)],
     unresolved: &std::collections::BTreeMap<String, PathBuf>,
     search_path: Option<&str>,
@@ -1145,8 +1151,22 @@ fn check_unresolved(
         .iter()
         .map(|(k, v)| (k.clone(), v.clone()))
         .partition(|(name, _)| used.contains(name.as_str()));
+    let (skipped_unused, unused): (std::collections::BTreeMap<_, _>, _) = unused
+        .into_iter()
+        .partition(|(name, _)| index.skipped(name).is_some());
     if let Some(r) = unresolved_report(&unused, search_path) {
         eprint!("{r}");
+    }
+    for (name, declarer) in &skipped_unused {
+        if let Some(rosidl_bindgen::ament::Skipped::Unreadable(dir, said)) = index.skipped(name) {
+            eprintln!(
+                "warning: the interface list of `{name}` (wanted by {}) could not be read, so no \
+                 bindings were generated for it: {}\n  {}",
+                declarer.display(),
+                dir.display(),
+                said.lines().next().unwrap_or_default()
+            );
+        }
     }
     if needed.is_empty() {
         return Ok(());
@@ -1162,7 +1182,9 @@ fn check_unresolved(
             unreadable::Unreadable {
                 package: name.clone(),
                 wanted_by: Some((unreadable::wanting_package(declarer), declarer.clone())),
-                reason: unreadable::Reason::NotFound,
+                reason: index
+                    .skipped(name)
+                    .map_or(unreadable::Reason::NotFound, unreadable::Reason::of_skipped),
                 searched: searched.clone(),
             }
             .render()
@@ -2047,6 +2069,7 @@ fn standalone_interface_packages(
     );
     let packages = filter_interface_packages(&index, &resolved.all, config.verbose)?;
     check_unresolved(
+        &index,
         &packages,
         &resolved.unresolved,
         config.interface_search_path.as_deref(),
@@ -3656,5 +3679,93 @@ mod unresolved_dependency_tests {
         );
         run("w6454b_msgs").expect("an unresolved `eigen` alone is reported, not refused");
         assert!(tmp.path().join("out-w6454b_msgs/w6454b_msgs").is_dir());
+    }
+
+    /// Generate the C++ bindings of a leaf depending on `user`, over `ws`.
+    fn generate_leaf(tmp: &Path, ws: &Path, user: &str) -> Result<()> {
+        let leaf = tmp.join("leaf");
+        write(&leaf.join("package.xml"), &pkg("leaf", &[user], false));
+        generate_cpp_from_package_xml(GenerateCStandaloneConfig {
+            manifest_path: leaf.join("package.xml"),
+            output_dir: tmp.join("out"),
+            force: true,
+            verbose: false,
+            ros_edition: "humble".to_string(),
+            codegen_config: None,
+            interface_search_path: Some(ws.display().to_string()),
+        })
+    }
+
+    // GitHub #6336 -- RFC-0152 D6 reason 2.
+    /// A type nesting one from a package that is on the list but declares no
+    /// interfaces is refused with that reason, not as "not found".
+    #[test]
+    fn a_field_of_a_package_with_no_interfaces_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().join("ws");
+        write(
+            &ws.join("w6336u_msgs/package.xml"),
+            &pkg("w6336u_msgs", &["w6336_empty"], true),
+        );
+        write(&ws.join("w6336u_msgs/msg/U.msg"), "w6336_empty/Foo f\n");
+        write(
+            &ws.join("w6336_empty/package.xml"),
+            &pkg("w6336_empty", &[], false),
+        );
+        let text = format!(
+            "{:#}",
+            generate_leaf(tmp.path(), &ws, "w6336u_msgs").expect_err("Foo is nowhere")
+        );
+        let dir = ws.join("w6336_empty");
+        assert!(
+            text.contains(&format!(
+                "error[NROS-0044]: interface package `w6336_empty` cannot be read: it is at {}, \
+                 and declares no interfaces",
+                dir.display()
+            )) && text.contains("rosidl_generate_interfaces")
+                && text.contains("wanted by: w6336u_msgs"),
+            "{text}"
+        );
+        assert!(!text.contains("not on the search list"), "{text}");
+    }
+
+    // GitHub #6336 -- RFC-0152 D6 reason 3.
+    /// A type nesting one from a package whose own CMake fails in the
+    /// recording configure is refused with CMake's message, not as "not found".
+    #[test]
+    fn a_field_of_a_package_whose_cmake_fails_quotes_cmake() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().join("ws");
+        write(
+            &ws.join("w6336v_msgs/package.xml"),
+            &pkg("w6336v_msgs", &["w6336_broken_msgs"], true),
+        );
+        write(
+            &ws.join("w6336v_msgs/msg/V.msg"),
+            "w6336_broken_msgs/Bar b\n",
+        );
+        write(
+            &ws.join("w6336_broken_msgs/package.xml"),
+            &pkg("w6336_broken_msgs", &[], true),
+        );
+        write(&ws.join("w6336_broken_msgs/msg/Bar.msg"), "int32 x\n");
+        write(
+            &ws.join("w6336_broken_msgs/CMakeLists.txt"),
+            "cmake_minimum_required(VERSION 3.16)\nproject(w6336_broken_msgs NONE)\n\
+             message(FATAL_ERROR \"w6336-recording-says-no\")\n",
+        );
+        let text = format!(
+            "{:#}",
+            generate_leaf(tmp.path(), &ws, "w6336v_msgs").expect_err("its list is unknown")
+        );
+        assert!(
+            text.contains(
+                "error[NROS-0044]: interface package `w6336_broken_msgs` cannot be read: it is at"
+            ) && text.contains("its interface list could not be read")
+                && text.contains("w6336-recording-says-no")
+                && text.contains("wanted by: w6336v_msgs"),
+            "{text}"
+        );
+        assert!(!text.contains("not on the search list"), "{text}");
     }
 }
