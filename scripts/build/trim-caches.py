@@ -98,9 +98,6 @@ import build_root  # noqa: E402
 
 # NROS_CACHE_BUDGETS_FILE: another budgets file (the start-floor tests).
 BUDGETS = Path(os.environ.get("NROS_CACHE_BUDGETS_FILE") or ROOT / ".config" / "cache-budgets.toml")
-# `--start-free` of a run with no measured floor: not an error, the caller's
-# own fallback applies. Every other non-zero exit is a failure to answer.
-UNMEASURED_RC = 4
 GIB = 1 << 30
 
 
@@ -627,10 +624,35 @@ def measure_run(cmd: str, budgets_file: Path = BUDGETS, interval: float = 5.0) -
     return rc
 
 
+class FloorError(Exception):
+    """A run kind with no `[floor.<run>]` entry, or one that states neither
+    a measurement nor why there is none (GitHub #6838 follow-up)."""
+
+
+# Exit status of `--floor`/`--start-free` for a run kind whose floor is
+# STATED unmeasured (`unmeasured = "<reason>"`): its caller's own fallback
+# applies. A kind with no entry, or an entry that says neither, is UNKNOWN_RC:
+# a refusal, never a fallback, because a misspelt or forgotten table must not
+# read as "unmeasured" and let a run start on the guard alone.
+UNMEASURED_RC = 4
+UNKNOWN_RC = 5
+
+
 def floor_of(run: str, budgets_file: Path = BUDGETS) -> dict | None:
-    """`[floor.<run>]` when it is measured (has `free_gib`), else None."""
-    f = tomllib.loads(budgets_file.read_text()).get("floor", {}).get(run, {})
-    return f if "free_gib" in f else None
+    """`[floor.<run>]` when measured, None when it says `unmeasured`.
+    Raises FloorError for a kind with no entry or a malformed one."""
+    floors = tomllib.loads(budgets_file.read_text()).get("floor", {})
+    if run not in floors:
+        raise FloorError(f"no [floor.{run}] in {budgets_file.name}: every run kind states "
+                         f"its floor, or `unmeasured = \"<reason>\"`")
+    f = floors[run]
+    measured, why = "free_gib" in f, f.get("unmeasured")
+    if measured and why is None and str(f.get("source", "")).strip():
+        return f
+    if not measured and isinstance(why, str) and why.strip():
+        return None
+    raise FloorError(f"[floor.{run}] states neither a measurement (`free_gib` with its "
+                     f"`source`) nor `unmeasured = \"<reason>\"`, or states both")
 
 
 def guard_gib() -> int:
@@ -646,13 +668,17 @@ def guard_gib() -> int:
 def floor(run: str, budgets_file: Path = BUDGETS) -> int:
     """Print a run's free-space floor and its source, or say it is
     unmeasured (exit 1): never a default."""
-    f = floor_of(run, budgets_file)
+    try:
+        f = floor_of(run, budgets_file)
+    except FloorError as e:
+        print(f"trim-caches: {e}", file=sys.stderr)
+        return UNKNOWN_RC
     if f is None:
         print(f"trim-caches: the `{run}` floor is not measured yet: run "
               f"`just trim-caches --measure-run '<the {run} run>'` on a warm gate host "
               f"and record it as [floor.{run}] in .config/cache-budgets.toml",
               file=sys.stderr)
-        return 1
+        return UNMEASURED_RC
     print(f"{f['free_gib']}\t{f.get('source', '')}")
     return 0
 
@@ -661,7 +687,11 @@ def start_free(run: str, budgets_file: Path = BUDGETS) -> int:
     """Print what a host needs free to START `run`: its measured floor plus
     the host's during-run guard, in whole GiB. Exit `UNMEASURED_RC` when
     unmeasured; any other failure (an unreadable budgets file) raises."""
-    f = floor_of(run, budgets_file)
+    try:
+        f = floor_of(run, budgets_file)
+    except FloorError as e:
+        print(f"trim-caches: {e}", file=sys.stderr)
+        return UNKNOWN_RC
     if f is None:
         print(f"trim-caches: the `{run}` floor is not measured yet", file=sys.stderr)
         return UNMEASURED_RC

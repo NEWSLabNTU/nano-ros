@@ -74,7 +74,7 @@ case "$out" in *"reclaiming"*) echo "  FAIL an unset NROS_DISK_RECLAIM reclaimed
 # file it cannot read REFUSES instead of letting the run start unchecked.
 bud="$(dirname "$ev")/budgets"
 mkdir -p "$bud"
-printf '[floor.big]\nfree_gib = 999999\nsource = "test"\n[floor.none]\n' >"$bud/ok.toml"
+printf '[floor.big]\nfree_gib = 999999\nsource = "test"\n[floor.none]\nunmeasured = "test"\n[floor.empty]\n[floor.nosource]\nfree_gib = 1\n' >"$bud/ok.toml"
 printf '[floor.big\nfree_gib = \n' >"$bud/broken.toml"
 start() {  # <expect-rc> <name> <env...> -- <run> <knob> [<fallback>]
     local want="$1" name="$2"; shift 2
@@ -98,6 +98,15 @@ case "$LAST" in *"run guard (1 GiB) alone"*) echo "  ok   and says so";;
 start 1 "a budgets file it cannot read refuses (never fail-open)" NROS_CACHE_BUDGETS_FILE="$bud/broken.toml" -- big NROS_T_START
 case "$LAST" in *"cannot read the \`big\` start floor"*) echo "  ok   naming the failure";;
     *) echo "  FAIL the unreadable-budgets refusal text"; echo "$LAST" | sed 's/^/       /'; fail=1;; esac
+# GitHub #6838 follow-up: unmeasured is STATED, never inferred from absence.
+# A kind with no entry (a typo, a forgotten table) and an entry that states
+# neither a measurement nor why there is none both refuse; with a fixed
+# fallback given they must not reach it.
+for k in missing empty nosource; do
+    start 1 "a floor that is not stated refuses ($k)" NROS_CACHE_BUDGETS_FILE="$bud/ok.toml" -- "$k" NROS_T_START 1
+    case "$LAST" in *"cannot read the \`$k\` start floor"*"exited 5"*) ;;
+        *) echo "  FAIL the refusal names the unstated floor ($k)"; echo "$LAST" | sed 's/^/       /'; fail=1;; esac
+done
 start 0 "an explicit override still decides when the file cannot be read" NROS_CACHE_BUDGETS_FILE="$bud/broken.toml" NROS_T_START=1 -- big NROS_T_START
 # Where it is called, read from the recipes themselves: the gate checks before
 # waiting for the lock AND again once it holds it; `ci quick` checks under its
@@ -115,4 +124,48 @@ else echo "  FAIL \`ci quick\` checks its start floor under its lock"; fail=1; f
 if nros_grep_q -F 'nros_start_floor build-test-fixtures "fixtures-{{lane}}"' <<<"$(body _require-fixture-disk-floor "$here/justfile")"; then
     echo "  ok   the fixture build checks its lane's start floor"
 else echo "  FAIL the fixture build checks its lane's start floor"; fail=1; fi
+# Every run kind a start check names has a stated entry, and no entry is
+# unused. The kinds are read from the call sites (`nros_start_floor <who>
+# <kind>`), with the fixture build's `{{lane}}` expanded over the lane list
+# that `build-test-fixtures` validates against (scripts/build/fixture-lane.sh).
+lanes="$(sed -n 's/^_NROS_LANES="\(.*\)"$/\1/p' "$here/scripts/build/fixture-lane.sh")"
+called="$(grep -ho 'nros_start_floor  *[^ ]*  *"\{0,1\}[A-Za-z0-9{}_.-]*' "$here/justfile" "$here"/just/*.just \
+    | awk '{print $3}' | tr -d '"' | sort -u)"
+kinds=""
+for k in $called; do
+    case "$k" in
+    *"{{lane}}"*) for l in $lanes; do kinds="$kinds ${k//\{\{lane\}\}/$l}"; done ;;
+    *) kinds="$kinds $k" ;;
+    esac
+done
+cover_fail=0
+entries="$(python3 -c '
+import sys
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib
+print(" ".join(tomllib.load(open(sys.argv[1], "rb")).get("floor", {})))' "$here/.config/cache-budgets.toml")" \
+    || entries=""
+if [ -z "$lanes" ] || [ -z "$entries" ] || [ "$(wc -w <<<"$called")" -lt 3 ]; then
+    echo "  FAIL could not read the lane list, the floors or the start checks" \
+        "(lanes: '$lanes', floors: '$entries', calls: '$called')"
+    cover_fail=1
+fi
+for k in $kinds; do
+    rc=0
+    python3 "$here/scripts/build/trim-caches.py" --floor "$k" >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+    0 | 4) ;;
+    *) echo "  FAIL the \`$k\` run's floor is not stated in .config/cache-budgets.toml (--floor exit $rc)"; cover_fail=1 ;;
+    esac
+done
+for e in $entries; do
+    case " $kinds " in *" $e "*) ;; *) echo "  FAIL [floor.$e] is named by no start check"; cover_fail=1 ;; esac
+done
+if [ "$cover_fail" -eq 0 ]; then
+    echo "  ok   every start check's run kind ($(wc -w <<<"$kinds")) states its floor, and no entry is unused"
+else
+    fail=1
+fi
 [ "$fail" -eq 0 ] && echo "disk-floor tests: OK" || { echo "disk-floor tests: FAILED" >&2; exit 1; }

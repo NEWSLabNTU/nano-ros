@@ -63,8 +63,15 @@ path = "target"
 # floor is the write alone. What a host needs free to START is that plus the
 # host's during-run guard (`disk-guard.py`, NROS_DISK_GUARD_MIN_FREE_GIB),
 # which `trim-caches.py --start-free <run>` adds, so no host does the sum by
-# hand (243's 70 G guard: 75 + 70 = 145 G before a gate). A run with no
-# `free_gib` is unmeasured: its entry check keeps its old fixed floor.
+# hand (243's 70 G guard: 75 + 70 = 145 G before a gate).
+#
+# EVERY kind of run a start check names has an entry here, and the entry
+# STATES its floor: `free_gib` with its `source`, or `unmeasured = "<why>"`.
+# Only a stated `unmeasured` lets the run fall back (to its old fixed floor,
+# or the guard alone); a kind with no entry, or one that says neither, makes
+# the start check REFUSE, so a misspelt or forgotten table can never pass as
+# unmeasured. tests/disk-floor-tests.sh checks that every kind a start check
+# names has an entry and that no entry is unused.
 #
 # `just ci gate`, measured cold: target 49.9 G, sizes-probe 6.8 G,
 # metadata-probe 1.7 G, corrosion-cargo 0.4 G, and nothing in fixture-classes,
@@ -78,10 +85,30 @@ source = "243 (m596), 2026-12-16, cold `just ci gate` at #6816 head 966816be5f: 
 # on ENOSPC, and GitHub #5770 records that a tier-1 build needs more than
 # 127 G. Measure with
 #   just trim-caches --measure-run 'just build-test-fixtures lane=tier1'
-# on a gate host and record `free_gib` and `source` here.
+# on a gate host and record `free_gib` and `source` here (175 is measuring
+# it).
 [floor.fixtures-tier1]
+unmeasured = "175 measures it during its #6781 fixture redo; GitHub #5770: a tier-1 build needs more than 127 G"
+
+# The other fixture lanes (`scripts/build/fixture-lane.sh`'s lane list): each
+# keeps the fixed 60 G until measured the same way.
+[floor.fixtures-all]
+unmeasured = "never measured; every row of the manifest, so at least the tier-1 figure"
+
+[floor.fixtures-linux]
+unmeasured = "never measured"
+
+[floor.fixtures-tier2]
+unmeasured = "never measured"
+
+[floor.fixtures-tier2-nightly]
+unmeasured = "never measured"
+
+[floor.fixtures-merge]
+unmeasured = "never measured"
 
 # `just ci quick` (the smaller tier). Unmeasured: until it is, a quick run
 # checks this host's run guard alone. Measure with
 #   just trim-caches --measure-run 'just ci quick'
 [floor.quick]
+unmeasured = "never measured; a quick run writes less than a gate"
