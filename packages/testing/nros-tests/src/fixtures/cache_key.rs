@@ -521,7 +521,9 @@ fn kconfig_files(build_root: &Path) -> Vec<(String, u64)> {
 /// that observes three times passed in 10 s alone and hit its 60 s timeout
 /// in a gate (issue 2683). The CLI's sources do not move while a test run
 /// runs; the observations every test process makes all describe one tree, so
-/// the answer is shared across the run ([`crate::run_shared`]).
+/// the answer is shared across the run ([`crate::run_shared`]). Only a
+/// SUCCESSFUL answer is shared, so a stale CLI (non-zero exit) is asked again
+/// by each test process: correct, just not faster.
 fn cli_source_stamp() -> Option<u64> {
     static STAMP: OnceLock<Option<u64>> = OnceLock::new();
     *STAMP.get_or_init(cli_source_stamp_uncached)

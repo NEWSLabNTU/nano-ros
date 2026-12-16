@@ -20,8 +20,10 @@
 //!   the command's own env overrides, and this process's environment (less the
 //!   `NEXTEST_*` names that differ per test). A test that changes any input
 //!   it can see gets its own answer.
-//! - Only an answer that EXITED is stored. A process killed by a signal is not
-//!   an answer about the inputs.
+//! - Only an answer that SUCCEEDED is stored. A failure may be transient (a
+//!   killed process, a full disk, a lock held elsewhere), and a stored failure
+//!   would fail every test of the run that needs the answer. So a failing
+//!   caller gets its own failure, and the next caller runs the command again.
 //!
 //! Outside nextest (`cargo test`, a single binary run by hand) there is no run
 //! to share with, and [`output`] is `Command::output`.
@@ -81,11 +83,11 @@ fn key(cmd: &Command) -> String {
     format!("{:016x}", h.finish())
 }
 
+#[cfg(unix)]
 fn shared(cmd: &mut Command, dir: &Path) -> io::Result<Output> {
+    use std::os::unix::io::AsRawFd;
     let key = key(cmd);
     let stored = dir.join(format!("{key}.out"));
-    // `File::lock` is the standard library's exclusive whole-file lock,
-    // released when `lock` is dropped, however this process ends.
     let Ok(lock) = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -94,20 +96,35 @@ fn shared(cmd: &mut Command, dir: &Path) -> io::Result<Output> {
     else {
         return cmd.output();
     };
-    if lock.lock().is_err() {
-        return cmd.output();
+    // `std::fs::File::lock` would do, but it is stable since 1.89 and this
+    // crate's MSRV is 1.87; the same `flock(2)` call `claim_domain` makes.
+    loop {
+        // SAFETY: flock(2) on a descriptor this function owns; the kernel
+        // releases it when `lock` is dropped, however this process ends.
+        let rc = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) };
+        if rc == 0 {
+            break;
+        }
+        if io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+            return cmd.output();
+        }
     }
     if let Some(out) = std::fs::read(&stored).ok().and_then(|b| decode(&b)) {
         return Ok(out);
     }
     let out = cmd.output()?;
-    if out.status.code().is_some() {
+    if out.status.success() {
         let tmp = dir.join(format!("{key}.{}.tmp", std::process::id()));
         if std::fs::write(&tmp, encode(&out)).is_ok() {
             let _ = std::fs::rename(&tmp, &stored);
         }
     }
     Ok(out)
+}
+
+#[cfg(not(unix))]
+fn shared(cmd: &mut Command, _dir: &Path) -> io::Result<Output> {
+    cmd.output()
 }
 
 /// Remove this module's run dirs that are a day old: each run writes a few
@@ -264,6 +281,31 @@ mod tests {
         assert_eq!(b.stdout, b"two\n");
         assert_eq!(c.stdout, b"/\n");
         assert_eq!(d.stdout, b"three\n");
+    }
+
+    #[test]
+    fn a_failure_is_not_stored_and_the_next_caller_runs_again() {
+        // A failure may be transient; storing it would fail every test of the
+        // run. The first two callers fail and each runs the command; the third
+        // succeeds, and only then does a fourth read a stored answer.
+        let dir = tempfile::tempdir().unwrap();
+        let count = dir.path().join("ran");
+        let script = format!(
+            "echo x >> {c}; n=$(wc -l < {c}); [ $n -ge 3 ] && echo ok && exit 0; \
+             echo boom >&2; exit 2",
+            c = count.display()
+        );
+        let runs = || std::fs::read_to_string(&count).unwrap().lines().count();
+        let a = shared(&mut sh(&script), dir.path()).unwrap();
+        assert_eq!(a.status.code(), Some(2));
+        let b = shared(&mut sh(&script), dir.path()).unwrap();
+        assert_eq!(b.status.code(), Some(2));
+        assert_eq!(runs(), 2, "a failure was served from the store");
+        let c = shared(&mut sh(&script), dir.path()).unwrap();
+        assert_eq!(c.stdout, b"ok\n");
+        let d = shared(&mut sh(&script), dir.path()).unwrap();
+        assert_eq!(d.stdout, b"ok\n");
+        assert_eq!(runs(), 3, "a success was not stored");
     }
 
     #[test]
