@@ -1260,3 +1260,71 @@ fn a_zenoh_arrival_calls_the_wake_hook_without_a_spin(zenohd_unique: ZenohRouter
         "a cleared wake hook was still called"
     );
 }
+
+// GitHub #6832.
+/// An action server and an action client are armed like any entity: one waker
+/// over all their endpoints, so a goal, a reply or feedback names its slot.
+/// Unarmed, they read as always ready, and every wake of the executor that
+/// carried no message for them would still be a pass over its callbacks.
+#[rstest]
+fn an_action_server_and_client_are_armed_over_every_endpoint(zenohd_unique: ZenohRouter) {
+    use nros_node::{CancelResponse, GoalResponse, GoalStatusCode, GoalUuid};
+    unsafe extern "C" fn accept(
+        _: *const GoalUuid,
+        _: *const u8,
+        _: usize,
+        _: *mut core::ffi::c_void,
+    ) -> GoalResponse {
+        GoalResponse::AcceptAndExecute
+    }
+    unsafe extern "C" fn cancel(
+        _: *const GoalUuid,
+        _: GoalStatusCode,
+        _: *mut core::ffi::c_void,
+    ) -> CancelResponse {
+        CancelResponse::Accept
+    }
+    require_zenohd();
+    let locator = zenohd_unique.locator();
+    let domain = u32::from(nros_tests::unique_ros_domain_id());
+    let mut exec = open(&locator, "entity_wake_action", domain);
+    let node = exec
+        .node_builder("entity_wake_action")
+        .build()
+        .expect("node");
+    let hashes = nros_node::ActionEndpointHashes::uniform("H");
+
+    let before = exec.entity_attributed_slots();
+    exec.register_action_server_raw_sized::<64, 64, 64, 2>(RawActionServerSpec {
+        node_id: Some(node),
+        action_name: "/entity_wake/act",
+        type_name: "T",
+        type_hash: "H",
+        hashes,
+        qos: QoSProfile::services_default(),
+        goal_callback: accept,
+        cancel_callback: cancel,
+        accepted_callback: None,
+        context: core::ptr::null_mut(),
+    })
+    .expect("action server");
+    let armed = exec.entity_attributed_slots() & !before;
+    assert_eq!(armed.count_ones(), 1, "the server's slot is armed");
+
+    let before = exec.entity_attributed_slots();
+    exec.register_action_client_raw_sized::<64, 64, 64>(RawActionClientSpec {
+        node_id: Some(node),
+        action_name: "/entity_wake/act",
+        type_name: "T",
+        type_hash: "H",
+        hashes,
+        goal_response_callback: None,
+        feedback_callback: None,
+        result_callback: None,
+        cancel_response_callback: None,
+        context: core::ptr::null_mut(),
+    })
+    .expect("action client");
+    let armed = exec.entity_attributed_slots() & !before;
+    assert_eq!(armed.count_ones(), 1, "the client's slot is armed");
+}

@@ -387,6 +387,12 @@ impl<'s> Executor<'s> {
             >,
         };
         self.emplace_entry(slot, meta, TraceName::Text(action_name));
+        // SAFETY: the entry was written at `offset` above and is `slot`'s.
+        unsafe {
+            self.arm_entry_wake::<
+                Entry<A, GoalF, CancelF, GOAL_BUF, RESULT_BUF, FEEDBACK_BUF, MAX_GOALS>,
+            >(slot, offset, |e, w| e.server.core.register_waker(w));
+        }
 
         Ok(ActionServerHandle {
             entry_index: slot,
@@ -859,6 +865,15 @@ impl<'s> Executor<'s> {
             drop_fn: drop_entry::<Entry<GOAL_BUF, RESULT_BUF, FEEDBACK_BUF, MAX_GOALS>>,
         };
         self.emplace_entry(slot, meta, TraceName::Text(spec.action_name));
+        // SAFETY: the core was built at `core_offset` above and is `slot`'s.
+        unsafe {
+            self.arm_entry_wake::<super::action_core::ActionServerCore<
+                GOAL_BUF,
+                RESULT_BUF,
+                FEEDBACK_BUF,
+                MAX_GOALS,
+            >>(slot, core_offset, |c, w| c.register_waker(w));
+        }
         self.apply_node_default_sched(slot, node_id, None);
 
         Ok(ActionServerRawHandle {
@@ -2287,6 +2302,14 @@ impl<'s> Executor<'s> {
             drop_fn: drop_entry::<Entry<GOAL_BUF, RESULT_BUF, FEEDBACK_BUF>>,
         };
         self.emplace_entry(slot, meta, TraceName::Text(spec.action_name));
+        // SAFETY: the core was built at `core_offset` above and is `slot`'s.
+        unsafe {
+            self.arm_entry_wake::<super::action_core::ActionClientCore<
+                GOAL_BUF,
+                RESULT_BUF,
+                FEEDBACK_BUF,
+            >>(slot, core_offset, |c, w| c.register_waker(w));
+        }
         self.apply_node_default_sched(slot, node_id, None);
 
         Ok(ActionClientRawHandle { entry_index: slot })
@@ -2448,6 +2471,14 @@ impl<'s> Executor<'s> {
             drop_fn: drop_entry::<Entry<A, GRespF, FbF, ResF, GOAL_BUF, RESULT_BUF, FEEDBACK_BUF>>,
         };
         self.emplace_entry(slot, meta, TraceName::Text(action_name));
+        // SAFETY: the core was built at `core_offset` above and is `slot`'s.
+        unsafe {
+            self.arm_entry_wake::<super::action_core::ActionClientCore<
+                GOAL_BUF,
+                RESULT_BUF,
+                FEEDBACK_BUF,
+            >>(slot, core_offset, |c, w| c.register_waker(w));
+        }
         self.apply_node_default_sched(slot, node_id, None);
         Ok((self.handle_for(slot), core_ptr))
     }
@@ -2506,6 +2537,14 @@ impl<'s> Executor<'s> {
             drop_fn: drop_entry::<Entry<GOAL_BUF, RESULT_BUF, FEEDBACK_BUF>>,
         };
         self.emplace_entry(slot, meta, TraceName::Slot("action_client", slot));
+        // SAFETY: the entry was written at `offset` above and is `slot`'s.
+        unsafe {
+            self.arm_entry_wake::<Entry<GOAL_BUF, RESULT_BUF, FEEDBACK_BUF>>(
+                slot,
+                offset,
+                |e, w| e.core.register_waker(w),
+            );
+        }
 
         Ok(ActionClientRawHandle { entry_index: slot })
     }
