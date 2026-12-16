@@ -21,3 +21,10 @@ name = "talker_node"
 board = "mps3-an536-freertos"
 locator = "tcp/10.0.2.2:8120"
 stack_floor_image = "talker/rust/zenoh@mps3-an536-freertos"
+
+# GitHub #6895 -- these images reach the router over QEMU's user network (slirp),
+# which can drop a handshake frame under host load, and one connect attempt then
+# fails. The budget retries until the handshake gets through, and still fails if
+# no router is there.
+[board_config."mps3-an536-freertos"]
+connect_timeout_ms = 10000

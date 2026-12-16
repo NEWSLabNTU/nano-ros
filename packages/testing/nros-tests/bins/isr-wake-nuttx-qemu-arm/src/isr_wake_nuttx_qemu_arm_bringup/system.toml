@@ -20,3 +20,8 @@ locator = "tcp/10.0.2.2:8500"
 no_inventory = "an interrupt-wake test: main registers one guard condition and nothing else"
 
 [board_config."qemu-armv7a-nuttx"]
+# GitHub #6895 -- these images reach the router over QEMU's user network (slirp),
+# which can drop a handshake frame under host load, and one connect attempt then
+# fails. The budget retries until the handshake gets through, and still fails if
+# no router is there.
+connect_timeout_ms = 10000
