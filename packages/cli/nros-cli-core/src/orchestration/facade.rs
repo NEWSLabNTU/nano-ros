@@ -1949,6 +1949,7 @@ mod tests {
                 narrow_trigger: false,
                 opens_own_executor: false,
                 pass_tail: None,
+                pass_wake: None,
             },
         )]
         .into();
@@ -2321,6 +2322,7 @@ mod tests {
                                     .into(),
                             ),
                         }],
+                        link_callback: Some(true),
                     },
                 }),
                 "{rmw}"

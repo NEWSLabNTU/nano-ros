@@ -578,6 +578,16 @@ pub struct Core {
     /// `None` when not known, which counts those pieces on every level.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub boot_level: Option<usize>,
+    // GitHub #6832.
+    /// The sources of wakes that release no member, as the core's executor
+    /// states them ([`PassWake`]); `None` when it states none, which charges
+    /// nothing for them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pass_wake: Option<PassWake>,
+    /// The session drain's link, recorded by [`charge_drain`] for the link
+    /// wake sources; `None` when no drain is charged on the core.
+    #[serde(skip)]
+    pub drain_link: Option<DrainLink>,
 }
 
 /// The protocol that realizes a lock, which decides its blocking term.
@@ -1050,6 +1060,8 @@ pub mod test_support {
             pass_tail: None,
             tail_pieces: Vec::new(),
             boot_level: None,
+            drain_link: None,
+            pass_wake: None,
         }
     }
 }
@@ -1057,6 +1069,7 @@ pub mod test_support {
 mod backend;
 mod executors;
 mod tail;
+mod wake;
 pub use backend::{
     BackendTaskFact, BackendWork, WorkRelease, apply_backend, backend_rows, backend_verdicts,
 };
@@ -1066,6 +1079,7 @@ pub use executors::{
 pub use tail::{
     Handoff, LevelPiece, PassTail, PieceKind, TailLock, TailPiece, apply_tail_costs, tail_pieces,
 };
+pub use wake::{DrainLink, PassWake, WakeEffect, WakeLevel, WakeSource};
 
 /// What separates a callback's id from the index of one of its extra arrival
 /// streams, in records a caller splits per stream (one per publisher of the
@@ -1487,6 +1501,8 @@ pub(crate) fn core_from_levels(
         // absent (R4), their costs from `apply_tail_costs`.
         tail_pieces: tail::plan_pieces(plan),
         boot_level: None,
+        drain_link: None,
+        pass_wake: None,
     }
 }
 
@@ -1768,6 +1784,12 @@ pub enum SessionDrive {
         /// distance. Empty when the image's sessions are not known.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         sessions: Vec<SessionLink>,
+        // GitHub #6832.
+        /// Whether the backend accepts the executor's link callback
+        /// (`[rmw.realtime] link_callback`); `None` when its descriptor
+        /// states nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link_callback: Option<bool>,
     },
 }
 
@@ -1916,6 +1938,11 @@ pub struct Drain {
     pub period_us: Option<u64>,
     /// Why `period_us` is `None` ([`drain_period_unknown`]), for the gap.
     pub period_unknown: String,
+    // GitHub #6832.
+    /// Whether the backend accepts the executor's link callback, so link
+    /// traffic is this drain and no pass ([`PassWake`]); `None` when its
+    /// descriptor states nothing.
+    pub link_callback: Option<bool>,
 }
 
 // GitHub #6852.
@@ -1978,6 +2005,10 @@ pub fn charge_drain(core: &mut Core, boot: usize, drain: &Drain) {
     for t in core.tasks.iter_mut().filter(|t| t.level < boot) {
         t.np_with.push(DRAIN.to_string());
     }
+    core.drain_link = Some(DrainLink {
+        link_callback: drain.link_callback,
+        period_us: drain.period_us,
+    });
 }
 
 /// The name [`drain_response`] gives the drain's verdict.
@@ -2667,6 +2698,32 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         before.push(load.clone());
         preempt.push(load);
     }
+    // GitHub #6832 -- the passes the executor's wake sources run with
+    // nothing released (RFC-0150 P-wake): each firing is one more job of the
+    // level it wakes, on top of the passes releases cause.
+    let wake_runs = match wake::pass_wake_loads(core, me, os, preemption) {
+        Ok(w) => {
+            for l in w.loads {
+                let load = Load {
+                    c: l.c,
+                    arrival: l.arrival,
+                    carry_in: 0,
+                };
+                before.push(load.clone());
+                if l.preempts {
+                    preempt.push(load);
+                }
+            }
+            for g in w.missing {
+                if !gaps.contains(&g) {
+                    gaps.push(g.clone());
+                }
+                missing.push(g);
+            }
+            w.runs
+        }
+        Err(r) => return refused(r, "S7.R1", gaps),
+    };
 
     // GitHub #6820 -- the pass tail of a less urgent level holds the
     // executor's lock: one piece joins the run-to-completion term, a hold that
@@ -2795,6 +2852,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
     };
     let mut runs = ov.runs();
     runs.extend(tail_runs);
+    runs.extend(wake_runs);
     runs.sort();
     runs.dedup();
     Verdict {
@@ -3397,6 +3455,7 @@ mod tests {
                     fact: "zenoh.drive_io_cost".into(),
                     period_us: Some(50),
                     period_unknown: String::new(),
+                    link_callback: None,
                 },
             );
             let v = analyse(&c)
@@ -5816,17 +5875,19 @@ mod tests {
                 narrow_trigger: false,
                 opens_own_executor: false,
                 pass_tail: None,
+                pass_wake: None,
             };
             let narrow = ExecutorPass {
                 logical_execution_time: true,
                 narrow_trigger: true,
                 opens_own_executor: false,
                 pass_tail: None,
+                pass_wake: None,
             };
             // Every node states the defaults: no gap, and no extra pass.
             let all: ExecutorFacts = BTreeMap::from([
-                ("/a".into(), plain),
-                ("/b".into(), plain),
+                ("/a".into(), plain.clone()),
+                ("/b".into(), plain.clone()),
                 ("/c".into(), plain),
             ]);
             let c = core(&all);
@@ -5956,6 +6017,277 @@ mod tests {
     }
 
     // GitHub #6820 -- the pass tail's blocking, per the joint ruling's tests.
+    // GitHub #6832.
+    mod pass_wake {
+        use super::*;
+
+        fn source(
+            name: &str,
+            on: WakeLevel,
+            effect: WakeEffect,
+            period: Option<u64>,
+        ) -> WakeSource {
+            WakeSource {
+                name: name.into(),
+                on,
+                effect,
+                period_us: period,
+                call_site: Some("spin.rs".into()),
+            }
+        }
+
+        fn stating(sources: Vec<WakeSource>) -> Option<PassWake> {
+            Some(PassWake {
+                complete: true,
+                unattributed: Vec::new(),
+                sources,
+            })
+        }
+
+        /// One callback of 10 µs every 1 ms on the boot level, and chores of
+        /// 5 µs a pass.
+        fn boot_only() -> Core {
+            let mut c = core(vec![task("cb", 0, 0, 10, 1_000, 1_000)]);
+            c.overheads.pass_chores = stated(5);
+            c.boot_level = Some(0);
+            c
+        }
+
+        fn r_us(c: &Core, name: &str) -> u64 {
+            match r_of(&analyse(c), name) {
+                Outcome::Meets { r_us } => r_us,
+                o => panic!("{o:?}"),
+            }
+        }
+
+        fn missing(c: &Core, name: &str) -> Vec<Gap> {
+            match r_of(&analyse(c), name) {
+                Outcome::Unbounded { missing } => missing,
+                o => panic!("{o:?}"),
+            }
+        }
+
+        #[test]
+        fn an_unstated_statement_charges_nothing() {
+            let c = boot_only();
+            assert_eq!(c.pass_wake, None);
+            assert_eq!(r_us(&c, "cb"), 10);
+            // Stated with no turn source, it charges nothing either.
+            let mut d = boot_only();
+            d.pass_wake = stating(vec![source(
+                "poll",
+                WakeLevel::Boot,
+                WakeEffect::Drain,
+                Some(10_000),
+            )]);
+            assert_eq!(analyse(&c), analyse(&d));
+        }
+
+        #[test]
+        fn each_firing_of_a_turn_source_is_one_pass_of_chores() {
+            let mut c = boot_only();
+            c.pass_wake = stating(vec![source(
+                "grace",
+                WakeLevel::Every,
+                WakeEffect::Turn,
+                Some(100),
+            )]);
+            // R = 10 + ⌈R / 100⌉ · 5 = 15.
+            assert_eq!(r_us(&c, "cb"), 15);
+            // At twice the rate, twice the passes in a longer window.
+            let mut c = boot_only();
+            c.tasks[0].c_us = Some(150);
+            c.pass_wake = stating(vec![source(
+                "grace",
+                WakeLevel::Every,
+                WakeEffect::Turn,
+                Some(50),
+            )]);
+            // A pass of its own level runs to completion, so it delays `cb`
+            // only before `cb` starts: one pass ahead of it, then its run.
+            assert_eq!(r_us(&c, "cb"), 5 + 150);
+            // A pass of a more urgent level also preempts it once it runs:
+            // 150 + ⌈R / 50⌉ · 5 = 170 on the boot level below.
+            let mut c = core(vec![
+                task("urgent", 0, 0, 1, 1_000_000, 1_000_000),
+                task("cb", 1, 0, 150, 1_000, 1_000),
+            ]);
+            c.overheads.pass_chores = stated(5);
+            c.boot_level = Some(1);
+            c.pass_wake = stating(vec![source(
+                "grace",
+                WakeLevel::Every,
+                WakeEffect::Turn,
+                Some(50),
+            )]);
+            assert!(r_us(&c, "cb") >= 1 + 150 + 4 * 5, "{}", r_us(&c, "cb"));
+        }
+
+        #[test]
+        fn the_boot_levels_pass_also_pays_the_monitor_check_and_its_idle_polls() {
+            let mut c = boot_only();
+            c.overheads.monitor_check = stated(7);
+            c.overheads.idle_poll = stated(1);
+            c.tail_pieces = vec![LevelPiece {
+                level: Some(0),
+                piece: TailPiece::unstated("/n", PieceKind::Parameters),
+            }];
+            c.pass_wake = stating(vec![source(
+                "grace",
+                WakeLevel::Boot,
+                WakeEffect::Turn,
+                Some(1_000),
+            )]);
+            let polls = crate::executor_sizing::PARAM_SERVICE_SLOTS as u64;
+            assert_eq!(r_us(&c, "cb"), 10 + 5 + 7 + polls);
+        }
+
+        #[test]
+        fn a_boot_source_does_not_reach_a_more_urgent_level() {
+            let mut c = core(vec![
+                task("urgent", 0, 0, 10, 1_000, 1_000),
+                task("boot", 1, 0, 10, 1_000, 1_000),
+            ]);
+            c.overheads.pass_chores = stated(5);
+            c.boot_level = Some(1);
+            c.pass_wake = stating(vec![source(
+                "poll",
+                WakeLevel::Boot,
+                WakeEffect::Turn,
+                Some(100),
+            )]);
+            assert_eq!(r_us(&c, "urgent"), 10);
+            assert_eq!(r_us(&c, "boot"), 10 + 10 + 5);
+            // On every level, the urgent level's passes reach the boot level
+            // too, and the urgent level pays its own.
+            c.pass_wake = stating(vec![source(
+                "any",
+                WakeLevel::Every,
+                WakeEffect::Turn,
+                Some(100),
+            )]);
+            assert_eq!(r_us(&c, "urgent"), 15);
+            assert_eq!(r_us(&c, "boot"), 10 + 10 + 5 + 5);
+        }
+
+        #[test]
+        fn a_turn_with_no_rate_is_a_wake_rate_gap_naming_its_call_site() {
+            let mut c = boot_only();
+            c.pass_wake = stating(vec![source(
+                "wake()",
+                WakeLevel::Every,
+                WakeEffect::Turn,
+                None,
+            )]);
+            let m = missing(&c, "cb");
+            assert!(
+                m.iter().any(|g| g.dim == "wake-rate"
+                    && g.reason.contains("`wake()`")
+                    && g.reason.contains("spin.rs")),
+                "{m:?}"
+            );
+            let v = analyse(&c);
+            assert!(v[0].gaps.iter().any(|g| g.dim == "wake-rate"));
+        }
+
+        #[test]
+        fn an_executor_that_cannot_name_a_wake_refuses_naming_the_session() {
+            let mut c = boot_only();
+            c.pass_wake = Some(PassWake {
+                complete: false,
+                unattributed: vec!["eth0".into()],
+                sources: Vec::new(),
+            });
+            match r_of(&analyse(&c), "cb") {
+                Outcome::Refused { construct, .. } => {
+                    assert!(construct.contains("`eth0`"), "{construct}");
+                    assert!(construct.contains("no named source and no stated rate"));
+                }
+                o => panic!("{o:?}"),
+            }
+        }
+
+        #[test]
+        fn link_traffic_is_a_drain_or_a_turn_by_the_descriptor() {
+            let link = || {
+                stating(vec![source(
+                    "link",
+                    WakeLevel::Boot,
+                    WakeEffect::Link,
+                    None,
+                )])
+            };
+            let with = |link_callback, period_us| {
+                let mut c = boot_only();
+                c.pass_wake = link();
+                c.drain_link = Some(DrainLink {
+                    link_callback,
+                    period_us,
+                });
+                c
+            };
+            // Accepted: the drain charges it, no pass.
+            assert_eq!(r_us(&with(Some(true), Some(100)), "cb"), 10);
+            // Refused: a pass per frame.
+            assert_eq!(r_us(&with(Some(false), Some(100)), "cb"), 15);
+            // Refused over a link with no stated rate: unrated.
+            assert!(
+                missing(&with(Some(false), None), "cb")
+                    .iter()
+                    .any(|g| g.dim == "wake-rate")
+            );
+            // Unstated: a gap naming the key.
+            let m = missing(&with(None, Some(100)), "cb");
+            assert!(
+                m.iter()
+                    .any(|g| g.dim == "wake-rate" && g.reason.contains("link_callback")),
+                "{m:?}"
+            );
+            // No drain on the core: the backend's own task reads the link.
+            let mut c = boot_only();
+            c.pass_wake = link();
+            assert_eq!(r_us(&c, "cb"), 10);
+        }
+
+        #[test]
+        fn an_unstated_chore_cost_is_named() {
+            let mut c = boot_only();
+            c.overheads.pass_chores = None;
+            c.pass_wake = stating(vec![source(
+                "grace",
+                WakeLevel::Every,
+                WakeEffect::Turn,
+                Some(100),
+            )]);
+            let m = missing(&c, "cb");
+            assert!(
+                m.iter().any(|g| g.reason.contains("`pass_chores_us`")),
+                "{m:?}"
+            );
+        }
+
+        #[test]
+        fn two_nodes_statements_are_their_union() {
+            let a = PassWake {
+                complete: true,
+                unattributed: Vec::new(),
+                sources: vec![source("a", WakeLevel::Boot, WakeEffect::Turn, Some(1))],
+            };
+            let b = PassWake {
+                complete: false,
+                unattributed: vec!["s".into()],
+                sources: vec![
+                    source("a", WakeLevel::Boot, WakeEffect::Turn, Some(1)),
+                    source("b", WakeLevel::Every, WakeEffect::Drain, None),
+                ],
+            };
+            let w = a.worst(b);
+            assert!(!w.complete);
+            assert_eq!(w.unattributed, ["s"]);
+            assert_eq!(w.sources.len(), 2);
+        }
+    }
+
     mod pass_tail {
         use super::*;
 

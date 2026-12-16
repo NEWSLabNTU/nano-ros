@@ -22,7 +22,7 @@ use super::Core;
 use crate::callback_record::CallbackRecord;
 
 /// What one node's code set on the executor that runs it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutorPass {
     /// Its executor samples every input at the start of a pass.
@@ -41,6 +41,12 @@ pub struct ExecutorPass {
     /// that executor states it; `None` when it states nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pass_tail: Option<super::PassTail>,
+    // GitHub #6832 -- an executor fact read through this channel, as
+    // `pass_tail` is.
+    /// The sources of wakes that release no member, as the executor that runs
+    /// it states them; `None` when it states nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass_wake: Option<super::PassWake>,
 }
 
 /// Each node's [`ExecutorPass`], by node FQN; a node absent states nothing.
@@ -72,7 +78,7 @@ pub fn executors_by_node(
         .iter()
         .filter_map(|(fqn, n)| {
             let key = component_key(n.pkg.as_deref()?, n.exec.as_deref()?);
-            by_component.get(&key).map(|p| (fqn.clone(), *p))
+            by_component.get(&key).map(|p| (fqn.clone(), p.clone()))
         })
         .collect()
 }
@@ -88,6 +94,7 @@ pub fn apply_executor_facts(
     let Some(facts) = facts else {
         core.pass_facts = None;
         core.pass_tail = None;
+        core.pass_wake = None;
         return;
     };
     let node_of = |task: &str| {
@@ -113,6 +120,13 @@ pub fn apply_executor_facts(
         .map(|n| facts.get(*n).and_then(|p| p.pass_tail))
         .collect::<Option<Vec<_>>>()
         .and_then(|all| all.into_iter().reduce(super::PassTail::worst));
+    // GitHub #6832 -- the same for the wake sources: stated only when every
+    // node's executor states them, and the union when they differ.
+    core.pass_wake = nodes
+        .iter()
+        .map(|n| facts.get(*n).and_then(|p| p.pass_wake.clone()))
+        .collect::<Option<Vec<_>>>()
+        .and_then(|all| all.into_iter().reduce(super::PassWake::worst));
     let mut why = Vec::new();
     let mut lets = false;
     for node in nodes {

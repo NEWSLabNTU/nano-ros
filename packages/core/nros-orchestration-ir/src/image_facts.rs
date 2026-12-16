@@ -121,7 +121,9 @@ impl ImageFacts {
     #[must_use]
     pub fn session_drive_costed(&self) -> Option<crate::rta::SessionDrive> {
         let mut drive = self.session_drive.clone();
-        if let Some(crate::rta::SessionDrive::Caller { c, fact, sessions }) = &mut drive
+        if let Some(crate::rta::SessionDrive::Caller {
+            c, fact, sessions, ..
+        }) = &mut drive
             && c.is_none()
             && let Some(profile) = &self.timing
         {
@@ -624,6 +626,7 @@ mod tests {
                     unknown: None,
                 })
                 .collect(),
+            link_callback: None,
         };
         let costed = |timing: Option<&str>, drive: SessionDrive| {
             ImageFacts {
@@ -680,6 +683,7 @@ mod tests {
                             unknown: Some("board `b` states no `[net.uart1]`".into()),
                         },
                     ],
+                    link_callback: None,
                 }),
                 executors: Some(BTreeMap::from([
                     (
@@ -693,6 +697,7 @@ mod tests {
                             narrow_trigger: true,
                             opens_own_executor: false,
                             pass_tail: None,
+                            pass_wake: None,
                         },
                     ),
                 ])),
