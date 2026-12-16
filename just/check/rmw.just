@@ -525,9 +525,14 @@ zenohd-flag-invocations:
 # issue 2344 — the three router launchers (zenohd.sh, nros-tests'
 # zenohd_router.rs, `nros run`'s run_exec.rs) decide "is this ROS prefix
 # sourced?" in three spellings no shared helper reaches. They must all test
-# `<prefix>/lib` on LD_LIBRARY_PATH, never AMENT_PREFIX_PATH naming the prefix.
+# BOTH `<prefix>/lib` on LD_LIBRARY_PATH and AMENT_PREFIX_PATH naming the
+# prefix (GitHub #6919): the ament half alone is issue 2344's image, the
+# loader half alone starts a router that aborts on a missing AMENT_PREFIX_PATH.
+# The shell twin's behaviour in each environment shape:
+# tests/router-sourced-env-tests.sh.
 router-sourced-twins:
     @python3 scripts/check-router-sourced-twins.py
+    @bash tests/router-sourced-env-tests.sh
 
 # Issue 2973 — "the router is still running" is `nros_router_alive_after`'s
 # answer (present at the deadline AND a clean exit on SIGTERM), never

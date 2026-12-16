@@ -162,9 +162,16 @@ fn paired_zenoh_library_dir(router: &std::path::Path) -> Option<std::path::PathB
 /// nothing sourced, and keyed on it this skipped `setup.bash` and the router
 /// died on `libament_index_cpp.so: cannot open shared object file` (the image
 /// build's own router check, 2026-11-09).
+///
+/// GitHub #6919 -- and `AMENT_PREFIX_PATH` naming the prefix TOO: running also
+/// needs it (the router finds its default config through the ament index), and
+/// an environment that inherited the loader path without it aborted on
+/// `Environment variable 'AMENT_PREFIX_PATH' is not set or empty`. Either one
+/// alone is not "sourced"; issue 2344's image is the ament half alone.
 fn unsourced_prefix_setup(
     router: &std::path::Path,
     ld_library_path: Option<&std::ffi::OsStr>,
+    ament_prefix_path: Option<&std::ffi::OsStr>,
 ) -> Option<std::path::PathBuf> {
     let dir = router.parent()?;
     if dir.file_name()? != "rmw_zenoh_cpp" {
@@ -177,7 +184,8 @@ fn unsourced_prefix_setup(
         return None;
     }
     let lib = prefix.join("lib");
-    let sourced = ld_library_path.is_some_and(|v| std::env::split_paths(v).any(|p| p == lib));
+    let sourced = ld_library_path.is_some_and(|v| std::env::split_paths(v).any(|p| p == lib))
+        && ament_prefix_path.is_some_and(|v| std::env::split_paths(v).any(|p| p == prefix));
     (!sourced).then_some(setup)
 }
 
@@ -218,7 +226,8 @@ fn router_command(overrides: &[String]) -> TestResult<std::process::Command> {
     }
 
     let ld_path = std::env::var_os("LD_LIBRARY_PATH");
-    let mut cmd = match unsourced_prefix_setup(&path, ld_path.as_deref()) {
+    let ament = std::env::var_os("AMENT_PREFIX_PATH");
+    let mut cmd = match unsourced_prefix_setup(&path, ld_path.as_deref(), ament.as_deref()) {
         // `exec`, so the child IS the router: the pid the fixture waits on and
         // kills is the router's, exactly as with the direct spawn below.
         Some(setup) => {
@@ -1008,26 +1017,33 @@ mod tests {
         std::fs::create_dir_all(router.parent().unwrap()).unwrap();
 
         assert_eq!(
-            unsourced_prefix_setup(&router, None),
+            unsourced_prefix_setup(&router, None, None),
             None,
             "no setup.bash in the prefix: nothing to source"
         );
         std::fs::write(tmp.join("setup.bash"), b"").unwrap();
         assert_eq!(
-            unsourced_prefix_setup(&router, None).as_deref(),
+            unsourced_prefix_setup(&router, None, None).as_deref(),
             Some(tmp.join("setup.bash").as_path()),
             "unsourced: the router's own prefix is sourced for it"
         );
         let sourced =
             std::env::join_paths([std::path::Path::new("/elsewhere"), &tmp.join("lib")]).unwrap();
+        let ament = std::env::join_paths([std::path::Path::new("/elsewhere"), &tmp]).unwrap();
         assert_eq!(
-            unsourced_prefix_setup(&router, Some(&sourced)),
+            unsourced_prefix_setup(&router, Some(&sourced), Some(&ament)),
             None,
             "a prefix the caller already sourced is left alone"
         );
+        // GitHub #6919: the loader path without AMENT_PREFIX_PATH is half a
+        // sourced prefix, and the router aborts on the missing half.
+        assert!(
+            unsourced_prefix_setup(&router, Some(&sourced), None).is_some(),
+            "<prefix>/lib on the loader path with no AMENT_PREFIX_PATH is not sourced"
+        );
         let other = std::env::join_paths([std::path::Path::new("/elsewhere")]).unwrap();
         assert!(
-            unsourced_prefix_setup(&router, Some(&other)).is_some(),
+            unsourced_prefix_setup(&router, Some(&other), Some(&ament)).is_some(),
             "sourcing a DIFFERENT prefix does not source this one"
         );
         // Issue 2344's image: the prefix ITSELF on the path (as
@@ -1035,12 +1051,16 @@ mod tests {
         // still gets its prefix's environment.
         let prefix_only = std::env::join_paths([&tmp]).unwrap();
         assert!(
-            unsourced_prefix_setup(&router, Some(&prefix_only)).is_some(),
+            unsourced_prefix_setup(&router, Some(&prefix_only), Some(&ament)).is_some(),
             "a prefix named without its lib dir on the loader path is not sourced"
+        );
+        assert!(
+            unsourced_prefix_setup(&router, None, Some(&ament)).is_some(),
+            "AMENT_PREFIX_PATH alone (issue 2344's image) is not sourced"
         );
         let foreign = tmp.join("bin/zenohd");
         assert_eq!(
-            unsourced_prefix_setup(&foreign, None),
+            unsourced_prefix_setup(&foreign, None, None),
             None,
             "a router without the ROS layout (NROS_RMW_ZENOHD) is not ours to wrap"
         );

@@ -611,10 +611,16 @@ fn zenoh_router(listen: &[String], connect: &[String]) -> Result<Command, String
     // and keyed on it the router died on `libament_index_cpp.so`. Twins:
     // scripts/dev/zenohd.sh `nros_router_env_exec`, nros-tests
     // `unsourced_prefix_setup`.
+    // GitHub #6919 -- and AMENT_PREFIX_PATH naming the prefix TOO: the router
+    // finds its default config through the ament index, and with the loader
+    // path alone it aborted on `Environment variable 'AMENT_PREFIX_PATH' is
+    // not set or empty`. Neither half alone is "sourced".
     let sourced = |p: &Path| {
         let lib = p.join("lib");
         std::env::var_os("LD_LIBRARY_PATH")
             .is_some_and(|v| std::env::split_paths(&v).any(|x| x == lib))
+            && std::env::var_os("AMENT_PREFIX_PATH")
+                .is_some_and(|v| std::env::split_paths(&v).any(|x| x == p))
     };
     let setup = prefix
         .as_deref()

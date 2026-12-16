@@ -192,11 +192,15 @@ nros_router_env_exec() {
     local bin="${1:?nros_router_env_exec: a router path is required}" dir prefix
     dir="$(dirname "$bin")"
     prefix="$(dirname "$(dirname "$dir")")"
-    # "Sourced" means the prefix's lib dir is on the loader path, which is
-    # what running needs -- not AMENT_PREFIX_PATH naming the prefix: issue
-    # 2344's runner image sets that as a plain ENV with nothing sourced.
+    # "Sourced" means both things running needs: the prefix's lib dir on the
+    # loader path AND AMENT_PREFIX_PATH naming the prefix (the router finds its
+    # default config through the ament index). Neither alone: issue 2344's
+    # runner image sets AMENT_PREFIX_PATH as a plain ENV with nothing sourced,
+    # and a shell that inherited the loader path without it aborted on
+    # `Environment variable 'AMENT_PREFIX_PATH' is not set or empty` (#6919).
     if [ "$(basename "$dir")" = "rmw_zenoh_cpp" ] && [ -f "$prefix/setup.bash" ] \
-       && [[ ":${LD_LIBRARY_PATH:-}:" != *":$prefix/lib:"* ]]; then
+       && { [[ ":${LD_LIBRARY_PATH:-}:" != *":$prefix/lib:"* ]] \
+            || [[ ":${AMENT_PREFIX_PATH:-}:" != *":$prefix:"* ]]; }; then
         # setup.bash reads unset variables, so it cannot run under `set -u`.
         set +u
         # shellcheck disable=SC1091
