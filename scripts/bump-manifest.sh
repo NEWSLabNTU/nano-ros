@@ -43,6 +43,8 @@ cd "$ROOT"
 # --- discover the pinned manifests -----------------------------------------
 mapfile -t MANIFESTS < <(git ls-files '*Cargo.toml' \
     | xargs grep -lE '^ros-launch-manifest[a-z-]* *=' 2>/dev/null | sort)
+MANIFESTS_ABS=()
+for m in "${MANIFESTS[@]}"; do MANIFESTS_ABS+=("$ROOT/$m"); done
 if [ "${#MANIFESTS[@]}" -eq 0 ]; then
     echo "ERROR: no manifest pins ros-launch-manifest — has the dep been removed?" >&2
     exit 1
@@ -136,13 +138,34 @@ echo "  rewrote ${#MANIFESTS[@]} manifest(s)"
 # (issue 0359: a bare `generate-lockfile` once moved 5388 lines).
 for ws in "${!WORKSPACES[@]}"; do
     echo "  refreshing lock in ${ws#"$ROOT"/}"
-    for crate in ros-launch-manifest-types ros-launch-manifest-model ros-launch-manifest-sched; do
-        (cd "$ws" && cargo update -p "$crate" >/dev/null 2>&1) || true
-    done
+    # Every rlm crate the lock holds, in ONE update: a fixed list of three left
+    # `-check` and `-derive` on the old tag, which then forced the fallback.
+    wlock="${ws#"$ROOT"/}"; [ "$wlock" = "$ws" ] && wlock="Cargo.lock" || wlock="$wlock/Cargo.lock"
+    args=()
+    if [ -f "$wlock" ]; then
+        for crate in $( { grep -B1 -E '^version' "$wlock" || true; } \
+                | { grep -oE 'name = "ros-launch-manifest[a-z-]*"' || true; } \
+                | sed 's/name = "//; s/"//' | sort -u); do
+            args+=(-p "$crate")
+        done
+    fi
+    if [ "${#args[@]}" -gt 0 ]; then
+        (cd "$ws" && cargo update "${args[@]}" >/dev/null 2>&1) || true
+    fi
     # A pin move can add or drop a member crate, which `-p` on a name that is no
-    # longer in the graph cannot express; this settles the rest without
-    # re-resolving unrelated packages.
-    (cd "$ws" && cargo update --workspace >/dev/null 2>&1) || true
+    # longer in the graph cannot express. Only then does the workspace settle
+    # with `--workspace`: run unconditionally it also re-unified unrelated
+    # registry crates (it dropped windows-sys 0.59 from the root lock), which is
+    # a lock change nobody asked for.
+    lock="${ws#"$ROOT"/}"; [ "$lock" = "$ws" ] && lock="Cargo.lock" || lock="$lock/Cargo.lock"
+    stale=""
+    if [ -f "$lock" ]; then
+        stale="$( { grep -oE 'ros-launch-manifest[a-z-]*\.git\?(tag|rev)=[^#"]*' "$lock" || true; } \
+            | sed -E 's/.*(tag|rev)=//' | sort -u | { grep -vxF "$TAG" || true; })"
+    fi
+    if [ -n "$stale" ]; then
+        (cd "$ws" && cargo update --workspace >/dev/null 2>&1) || true
+    fi
 done
 
 # --- verify: every lock names exactly ONE revision, and it is the one asked for
@@ -186,6 +209,16 @@ for lock in $(git ls-files '*Cargo.lock'); do
         continue
     fi
     dir="$(dirname "$lock")"
+    # A lock whose graph reaches rlm only through ANOTHER repository's pin (a
+    # submodule's own manifest -- `nros-launch-resolve` reaches it through
+    # play_launch) follows that pin, not ours, and moves when that pin moves.
+    # Refreshing it here could only fail or pull in a second revision, so it is
+    # skipped and named (scripts/lib/lock_follows_pins.py; `unknown` refreshes).
+    follows="$(python3 "$ROOT/scripts/lib/lock_follows_pins.py" "$dir" "${MANIFESTS_ABS[@]}")"
+    if [ "$follows" = foreign ]; then
+        echo "  skipping $lock: it reaches rlm ($other) only through another repository's pin"
+        continue
+    fi
     backup_file "$lock"
     crates="$(grep -B1 -E '^version' "$lock" | grep -oE 'name = "ros-launch-manifest[a-z-]*"' | sed 's/name = "//; s/"//' | sort -u)"
     echo "  refreshing lock in $dir ($other -> $TAG)"
