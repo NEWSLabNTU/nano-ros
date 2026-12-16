@@ -587,6 +587,16 @@ mod tests {
                 session_drive: Some(crate::rta::SessionDrive::Caller {
                     c_us: Some(12),
                     fact: "zenoh.drive_io_cost".into(),
+                    sessions: vec![
+                        crate::rta::SessionLink {
+                            session: "eth0".into(),
+                            min_frame_gap_us: Some(7),
+                        },
+                        crate::rta::SessionLink {
+                            session: "uart1".into(),
+                            min_frame_gap_us: None,
+                        },
+                    ],
                 }),
                 executors: Some(BTreeMap::from([
                     (

@@ -1020,12 +1020,20 @@ fn released_by_a_session(kind: CallbackKind) -> bool {
 ///   is already its publishers' `J + R`;
 /// - a served callback, whose release is its server's budget, not its
 ///   message's arrival.
-fn drain_fed(ir: &Ir, dir: &nros_rt_ir::Dir) -> BTreeMap<usize, BTreeSet<String>> {
+///
+/// It also gives the plans whose boot worker drains at all: those with any
+/// such callback on any level, the boot level's included. Each frame a
+/// session delivers is one drain, whoever its message is for.
+fn drain_fed(
+    ir: &Ir,
+    dir: &nros_rt_ir::Dir,
+) -> (BTreeMap<usize, BTreeSet<String>>, BTreeSet<usize>) {
+    let none = || (BTreeMap::new(), BTreeSet::new());
     let Some(rir) = ir.rir.as_ref() else {
-        return BTreeMap::new();
+        return none();
     };
     if rir.session_drive == Some(SessionDrive::Task) {
-        return BTreeMap::new();
+        return none();
     }
     let mut via_session: BTreeSet<&str> = BTreeSet::new();
     let mut local: BTreeSet<&str> = BTreeSet::new();
@@ -1037,6 +1045,7 @@ fn drain_fed(ir: &Ir, dir: &nros_rt_ir::Dir) -> BTreeMap<usize, BTreeSet<String>
         }
     }
     let mut out: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    let mut drained = BTreeSet::new();
     for (pi, plan) in dir.levels.iter().enumerate() {
         let Some(boot) = plan.levels.iter().map(|l| l.index).max() else {
             continue;
@@ -1046,18 +1055,23 @@ fn drain_fed(ir: &Ir, dir: &nros_rt_ir::Dir) -> BTreeMap<usize, BTreeSet<String>
                 .levels
                 .iter()
                 .any(|l| l.index != boot && l.members.iter().any(|m| m.node == r.node));
+            let on_plan = plan
+                .levels
+                .iter()
+                .any(|l| l.members.iter().any(|m| m.node == r.node));
             let only_local =
                 local.contains(r.callback.as_str()) && !via_session.contains(r.callback.as_str());
-            if off_boot
-                && released_by_a_session(r.kind)
-                && r.release != ReleaseKind::Served
-                && !only_local
-            {
+            let session_fed =
+                released_by_a_session(r.kind) && r.release != ReleaseKind::Served && !only_local;
+            if on_plan && session_fed {
+                drained.insert(pi);
+            }
+            if off_boot && session_fed {
                 out.entry(pi).or_default().insert(r.callback.clone());
             }
         }
     }
-    out
+    (out, drained)
 }
 
 /// The callback a record of [`records_for`] stands for: its id without the
@@ -1107,51 +1121,39 @@ fn behind_drains(
 }
 
 // GitHub #6852.
-/// Each plan's session drain over `records` (already behind the previous
-/// round's drains, so a fed callback's grown jitter loads the boot level as
-/// it should): its cost and the fact that states it, and its least release
-/// distance. The drain is released at most once per arrival of a fed
-/// callback, so that distance is the one their summed rates give. A plan
-/// whose fed callbacks state no rate has none.
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
-)]
-fn drain_loads(
-    rir: &nros_rt_ir::Rir,
-    records: &[CallbackRecord],
-    fed: &BTreeMap<usize, BTreeSet<String>>,
-) -> BTreeMap<usize, rta::Drain> {
-    let (c_us, fact) = match &rir.session_drive {
-        Some(SessionDrive::Caller { c_us, fact }) => (*c_us, fact.clone()),
+/// Each draining plan's session drain: its cost and the fact that states it,
+/// and its least release distance, one release per link frame of any session
+/// the executor drives ([`rta::drain_period_us`]). Counting releases by the
+/// inputs a drain feeds would miss the frames no fed callback waits for
+/// (the boot level's own messages, keepalives, declarations), each of which
+/// is a drain too.
+fn drain_loads(rir: &nros_rt_ir::Rir, drained: &BTreeSet<usize>) -> BTreeMap<usize, rta::Drain> {
+    let (c_us, fact, period_us) = match &rir.session_drive {
+        Some(SessionDrive::Caller {
+            c_us,
+            fact,
+            sessions,
+        }) => (*c_us, fact.clone(), rta::drain_period_us(sessions)),
         Some(SessionDrive::Task) => return BTreeMap::new(),
         None => (
             None,
             "the session drive cost the RMW's `[[rmw.realtime.rx]]` server names".to_string(),
+            None,
         ),
     };
-    let mut out = BTreeMap::new();
-    for (pi, callbacks) in fed {
-        let rate: f64 = records
-            .iter()
-            .filter(|r| callbacks.contains(base_id(&r.callback)))
-            .filter_map(|r| r.period_us.filter(|t| *t > 0))
-            .map(|t| 1.0 / t as f64)
-            .sum();
-        if rate <= 0.0 {
-            continue;
-        }
-        out.insert(
-            *pi,
-            rta::Drain {
-                c_us,
-                fact: fact.clone(),
-                period_us: ((1.0 / rate).floor() as u64).max(1),
-            },
-        );
-    }
-    out
+    drained
+        .iter()
+        .map(|pi| {
+            (
+                *pi,
+                rta::Drain {
+                    c_us,
+                    fact: fact.clone(),
+                    period_us,
+                },
+            )
+        })
+        .collect()
 }
 
 // GitHub #6852.
@@ -1161,11 +1163,11 @@ fn drains_of(
     dir: &nros_rt_ir::Dir,
     rir: &nros_rt_ir::Rir,
     records: &[CallbackRecord],
-    fed: &BTreeMap<usize, BTreeSet<String>>,
+    drained: &BTreeSet<usize>,
     prev: &Drains,
 ) -> Drains {
     let mut out = Drains::new();
-    for (pi, drain) in drain_loads(rir, records, fed) {
+    for (pi, drain) in drain_loads(rir, drained) {
         if let Some(Err(why)) = prev.get(&pi) {
             out.insert(pi, Err(why.clone()));
             continue;
@@ -1197,7 +1199,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
     let (dir, rir) = (ir.dir.as_ref()?, ir.rir.as_ref()?);
     let f = Facts::new(ir);
     // GitHub #6852: the callbacks a session drain on the boot level feeds.
-    let fed = drain_fed(ir, dir);
+    let (fed, drained) = drain_fed(ir, dir);
     let records_of = |arrivals: &Arrivals, drains: &Drains| {
         behind_drains(
             records_for(&ir.tir.callback_records, arrivals),
@@ -1209,7 +1211,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
         let records = records_of(arrivals, drains);
         // GitHub #6852: each drain is load on its executor too, charged to
         // the boot level's callbacks and blocking the more urgent levels'.
-        let loads = drain_loads(rir, &records, &fed);
+        let loads = drain_loads(rir, &drained);
         let mut cores = one_per_callback(rta::analyse_levels_charged(
             &dir.levels,
             &records,
@@ -1225,7 +1227,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
         cores
     };
     let next_drains = |arrivals: &Arrivals, drains: &Drains| {
-        drains_of(dir, rir, &records_of(arrivals, drains), &fed, drains)
+        drains_of(dir, rir, &records_of(arrivals, drains), &drained, drains)
     };
     let as_map = |r: &[(CallbackRef, Released)]| -> BTreeMap<String, Released> {
         r.iter().map(|(c, rel)| (key(c), rel.clone())).collect()

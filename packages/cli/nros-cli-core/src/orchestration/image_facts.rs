@@ -821,6 +821,7 @@ mod tests {
             Some(SessionDrive::Caller {
                 c_us: None,
                 fact: fact.into(),
+                sessions: Vec::new(),
             })
         };
         let drive = |rmw: &str, platform: Option<&str>, rows| {

@@ -2308,6 +2308,7 @@ mod tests {
                     _ => nros_orchestration_ir::rta::SessionDrive::Caller {
                         c_us: None,
                         fact: "xrce.drive_io_cost".into(),
+                        sessions: Vec::new(),
                     },
                 }),
                 "{rmw}"
