@@ -17,8 +17,9 @@ Options:
   --zephyr-version VERSION  Zephyr line selector (default: $NROS_ZEPHYR_VERSION or 3.7)
   --nros-root DIR           nano-ros checkout root (default: current repo)
   --build-root DIR          Zephyr build root (default: `zephyr-workspace.sh
-                            build-root` — $NROS_ZEPHYR_BUILD_ROOT, else this
-                            checkout's build/zephyr-workspace-builds/<version>)
+                            build-root` — $NROS_ZEPHYR_BUILD_ROOT scoped to this
+                            checkout, else this checkout's
+                            build/zephyr-workspace-builds/<version>)
   --codegen-tool PATH       host codegen tool used in signatures
                             (default: resolved nros CLI, or build/host-codegen/nros-codegen
                             when nros is unavailable)

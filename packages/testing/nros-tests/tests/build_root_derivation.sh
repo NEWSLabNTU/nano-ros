@@ -698,19 +698,54 @@ scenario '
     check "NROS_BUILD_ROOT relocates it with the rest of the cache" \
         "/scratch/nros/$S/zephyr-workspace-builds/3.7" \
         "$(NROS_BUILD_ROOT=/scratch/nros bash scripts/lib/zephyr-workspace.sh build-root)"
-    check "NROS_ZEPHYR_BUILD_ROOT wins, trailing slash stripped, line kept" \
-        "/z/builds/3.7" \
+    check "NROS_ZEPHYR_BUILD_ROOT wins, trailing slash stripped, scoped, line kept" \
+        "/z/builds/$S/3.7" \
         "$(NROS_ZEPHYR_BUILD_ROOT=/z/builds/ bash scripts/lib/zephyr-workspace.sh build-root)"
     check "under NROS_ZEPHYR_BUILD_ROOT the line is still a coordinate (issue 2925)" \
-        "/z/builds/4.4" \
+        "/z/builds/$S/4.4" \
         "$(NROS_ZEPHYR_BUILD_ROOT=/z/builds bash scripts/lib/zephyr-workspace.sh --version 4.4 build-root)"
     check "the kind is the vocabulary constant" "zephyr-workspace-builds" \
         "$NROS_KIND_ZEPHYR_WORKSPACE_BUILDS"
+'
+# GitHub #6928 -- two checkouts that INHERIT one NROS_ZEPHYR_BUILD_ROOT (agent
+# sessions here get it from their launch environment) must name two dirs.
+# Before, both resolved `<override>/<line>`, so one checkout's west build
+# overwrote the other's image and a cell run from either executed whichever
+# built last. On REAL directories: a second checkout beside this one (the
+# marker is all a checkout needs), and a root this checkout owns, which stays
+# put so a warm cache under `<checkout>/build` is not orphaned.
+scenario '
+    scratch="$(mktemp -d)"
+    scratch="$(cd "$scratch" && pwd -P)"
+    mkdir -p "$scratch/other/packages/core/nros-core"
+    : >"$scratch/other/packages/core/nros-core/Cargo.toml"
+    O="checkouts/other-$(printf '%s' "$scratch/other" | sha256sum | cut -c1-12)"
+    export NROS_ZEPHYR_BUILD_ROOT="$scratch/shared"
+    here="$(bash scripts/lib/zephyr-workspace.sh --root "$repo_root" build-root)"
+    there="$(bash scripts/lib/zephyr-workspace.sh --root "$scratch/other" build-root)"
+    check "this checkout gets its own scope under a shared override" \
+        "$scratch/shared/$S/3.7" "$here"
+    check "another checkout inheriting the same value gets ITS own scope" \
+        "$scratch/shared/$O/3.7" "$there"
+    if [ "$here" != "$there" ]; then
+        echo "  ok   the two checkouts name two build dirs"
+    else
+        echo "  FAIL two checkouts share one west build dir: $here"
+        rc=1
+    fi
+    check "an override this checkout owns is unchanged" \
+        "$repo_real/build/zb/3.7" \
+        "$(NROS_ZEPHYR_BUILD_ROOT="$repo_real/build/zb" bash scripts/lib/zephyr-workspace.sh --root "$repo_root" build-root)"
+    check "an already-scoped override is not scoped twice" \
+        "$scratch/shared/$S/3.7" \
+        "$(NROS_ZEPHYR_BUILD_ROOT="$scratch/shared/$S" bash scripts/lib/zephyr-workspace.sh --root "$repo_root" build-root)"
+    rm -rf "$scratch"
 '
 scenario '
     f=packages/testing/nros-tests/src/zephyr.rs
     if nros_grep_q "pub fn zephyr_build_root() -> PathBuf" "$f" \
        && nros_grep_q "var_os(\"NROS_ZEPHYR_BUILD_ROOT\")" "$f" \
+       && nros_grep_q "nros_build_paths::checkout_scoped_root(&root, &crate::project_root())" "$f" \
        && nros_grep_q ".join(zephyr_line())" "$f" \
        && nros_grep_q "var(\"NROS_ZEPHYR_VERSION\")" "$f" \
        && nros_grep_q "build_dir(crate::kind::ZEPHYR_WORKSPACE_BUILDS, &\[&zephyr_line()\])" "$f" \
