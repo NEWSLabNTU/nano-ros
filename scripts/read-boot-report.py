@@ -197,6 +197,7 @@ ERR_CLASS = {
     21: "LifecycleNodeUnnamed",
     22: "CallbackGroupSplit",
     23: "InventoryRefused",
+    24: "NodeIdentityCollision",
 }
 
 # Assigned by `transport_error_class` in the same file.
