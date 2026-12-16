@@ -40,6 +40,8 @@
 #  15. so is one using a construct nano-ros generates no code for. Only the
 #      cargo road reads an .idl file yet (the CMake and west generators list
 #      .msg/.srv/.action only), so only it can reach this reason.
+#  16. two packages whose types nest each other's are one NROS-0044 naming
+#      each field on the cycle, the same text on the three roads.
 # A throwaway `project(NONE)` configure per case (CONFIGURE_DEPENDS is refused
 # in script mode); no compiler, seconds.
 set -euo pipefail
@@ -457,6 +459,41 @@ bad_file_case 14 "a file that does not parse" bad_msgs msg/Bad.msg \
 bad_file_case 15 "a construct with no .msg spelling" grid_msgs msg/Grid.idl \
     'module grid_msgs { module msg { struct Grid { long double x; }; }; };' \
     "uses a construct nano-ros does not generate code for" cargo-only
+
+c="$tmp/cycle"
+for p in cyc_a_msgs:cyc_b_msgs cyc_b_msgs:cyc_a_msgs; do
+    put "$c/src/${p%%:*}/package.xml" "<package format=\"3\"><name>${p%%:*}</name><version>0.1.0</version><depend>${p#*:}</depend><member_of_group>rosidl_interface_packages</member_of_group></package>"
+done
+put "$c/src/cyc_a_msgs/msg/A.msg" 'cyc_b_msgs/B[] bs'
+put "$c/src/cyc_b_msgs/msg/B.msg" 'cyc_a_msgs/A[] as'
+put "$c/node/package.xml" '<package format="3"><name>my_node</name><version>0.1.0</version><depend>cyc_a_msgs</depend></package>'
+rc=0
+cargo_out="$(env -u AMENT_PREFIX_PATH NROS_INTERFACE_SEARCH_PATH="$c/src" \
+    "$NROS_BIN" interface generate c --manifest "$c/node/package.xml" --output "$c/out" 2>&1)" || rc=$?
+block="$(sed -n '/error\[NROS-0044\]/,/explain: nros code show NROS-0044/p' <<<"$cargo_out")"
+check "16. a cycle is NROS-0044 naming each field on it, on the cargo road" \
+    "$([ "$rc" -ne 0 ] && grep -qF 'interface package `cyc_a_msgs` cannot be read: it is on a dependency cycle:' <<<"$block" \
+        && grep -qF 'cyc_a_msgs/msg/A.bs: cyc_b_msgs/B' <<<"$block" \
+        && grep -qF 'cyc_b_msgs/msg/B.as: cyc_a_msgs/A' <<<"$block" \
+        && grep -qF "wanted by: cyc_b_msgs ($c/src/cyc_b_msgs/package.xml)" <<<"$block"; echo $?)"
+for gen in "$root/cmake/NanoRosGenerateInterfaces.cmake" "$root/zephyr/cmake/nros_generate_interfaces.cmake"; do
+    printf '%s\n' \
+        'cmake_minimum_required(VERSION 3.22)' \
+        'project(my_node NONE)' \
+        "set(NROS_INTERFACE_SEARCH_PATH \"$c/src\")" \
+        "set(_NROS_ZEPHYR_CODEGEN_TOOL \"$NROS_BIN\")" \
+        "include(\"$gen\")" \
+        'nros_generate_interfaces(cyc_a_msgs)' \
+        >"$c/node/CMakeLists.txt"
+    rm -rf "$c/b"
+    rc=0
+    out="$(env -u AMENT_PREFIX_PATH -u NROS_INTERFACE_SEARCH_PATH cmake -S "$c/node" \
+        -B "$c/b" -D_NANO_ROS_CODEGEN_TOOL="$NROS_BIN" 2>&1)" || rc=$?
+    case "$gen" in
+        */zephyr/*) check "16. ...and the west road prints the same text" "$(says_block "$out")" ;;
+        *) check "16. ...and the CMake road prints the same text" "$(says_block "$out")" ;;
+    esac
+done
 
 [ "$fail" -eq 0 ] || exit 1
 echo "cmake-interface-files: OK"

@@ -54,6 +54,7 @@ pub mod dependency_parser;
 pub mod derived_descriptor;
 // phase-527 W1 / RFC-0119 D2 — the `runner` and `command` descriptors, read
 // only for the provider a resolution selects.
+pub mod cycle;
 pub mod extension_descriptor;
 pub mod node_role;
 pub mod package_discovery;
@@ -475,6 +476,7 @@ pub fn generate_from_package_xml(config: GenerateConfig) -> Result<()> {
         &resolved.unresolved,
         config.interface_search_path.as_deref(),
     )?;
+    check_cycles(&interface_packages, config.interface_search_path.as_deref())?;
 
     if interface_packages.is_empty() {
         println!("No interface packages found in dependencies");
@@ -1172,11 +1174,7 @@ fn check_unresolved(
     if needed.is_empty() {
         return Ok(());
     }
-    // With no list passed, the index read the exported one (its edge,
-    // `load_index_with_fallback`): the list searched is that one.
-    // search-path-edge: the same variable the index read.
-    let exported = std::env::var("NROS_INTERFACE_SEARCH_PATH").ok();
-    let searched = interface_paths::interface_paths_of(search_path.or(exported.as_deref()));
+    let searched = searched_list(search_path);
     let refusals: Vec<String> = needed
         .iter()
         .map(|(name, declarer)| {
@@ -1198,6 +1196,77 @@ fn check_unresolved(
         fields.len(),
         fields.join("\n  "),
     ))
+}
+
+/// The search list a generation used: `search_path`, else the exported one
+/// (what the index read with no list passed, `load_index_with_fallback`).
+fn searched_list(search_path: Option<&str>) -> Vec<interface_paths::InterfacePath> {
+    // search-path-edge: the same variable the index read.
+    let exported = std::env::var("NROS_INTERFACE_SEARCH_PATH").ok();
+    interface_paths::interface_paths_of(search_path.or(exported.as_deref()))
+}
+
+// GitHub #6336 -- RFC-0152 D6 reason 6.
+/// Refuse a cycle among the packages to generate: NROS-0044 naming the field
+/// of each package that names the next.
+fn check_cycles(interface_packages: &[(String, Package)], search_path: Option<&str>) -> Result<()> {
+    let by_name: std::collections::BTreeMap<&str, &Package> = interface_packages
+        .iter()
+        .map(|(n, p)| (n.as_str(), p))
+        .collect();
+    let roots: Vec<String> = by_name.keys().map(|n| (*n).to_owned()).collect();
+    let found = cycle::find(&roots, |p| {
+        by_name
+            .get(p)
+            .map(|pkg| cycle::uses(p, &cycle::package_messages(p, pkg)))
+    });
+    match found {
+        Some(steps) => Err(unreadable::cycle(
+            steps,
+            |p| by_name.get(p).map(|pkg| pkg.share_dir.join("package.xml")),
+            searched_list(search_path),
+        )),
+        None => Ok(()),
+    }
+}
+
+// GitHub #6336 -- RFC-0152 D6 reason 6, on the CMake and west roads.
+/// Refuse a cycle through the package an args file generates: its own files,
+/// then each package they name, over the search list.
+fn check_args_cycle(args: &GenerateCArgs, search_path: Option<&str>) -> Result<()> {
+    let own = args.package_name.as_str();
+    let mut own_messages = Vec::new();
+    for file in &args.interface_files {
+        if let Ok((name, interface)) = rosidl_parser::load_interface_file(file) {
+            own_messages.extend(cycle::interface_messages(own, &name, interface));
+        }
+    }
+    let index = interface_index_for(search_path);
+    let found = cycle::find(&[own.to_owned()], |p| {
+        if p == own {
+            return Some(cycle::uses(own, &own_messages));
+        }
+        let pkg = index?.find_package(p)?;
+        Some(cycle::uses(p, &cycle::package_messages(p, pkg)))
+    });
+    match found {
+        Some(steps) => Err(unreadable::cycle(
+            steps,
+            |p| {
+                if p == own {
+                    args.interface_files
+                        .first()
+                        .and_then(|f| cycle::package_xml_above(f))
+                } else {
+                    index?
+                        .find_package(p)
+                        .map(|pkg| pkg.share_dir.join("package.xml"))
+                }
+            },
+            searched_list(search_path),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// The report a direct `nros generate` prints for dependencies that resolve
@@ -1574,6 +1643,7 @@ pub fn generate_c_from_args_file(config: GenerateCConfig) -> Result<()> {
         .wrap_err_with(|| format!("Failed to parse args file: {}", config.args_file.display()))?;
 
     let edition = parse_ros_edition(&args.ros_edition)?;
+    check_args_cycle(&args, None)?;
 
     // Per-field capacity config (RFC-0033) — one spelling for both languages.
     let resolver = resolve_caps_for_args(&args)?;
@@ -2076,6 +2146,7 @@ fn standalone_interface_packages(
         &resolved.unresolved,
         config.interface_search_path.as_deref(),
     )?;
+    check_cycles(&packages, config.interface_search_path.as_deref())?;
     Ok(packages)
 }
 
@@ -2534,6 +2605,7 @@ fn generate_cpp_with(
     verbose: bool,
 ) -> Result<()> {
     let edition = parse_ros_edition(&args.ros_edition)?;
+    check_args_cycle(args, search_path)?;
 
     if verbose {
         println!("Generating C++ bindings for package: {}", args.package_name);
