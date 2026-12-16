@@ -10,7 +10,7 @@ resolved: 2026-11-18
 related: [phase-478, phase-566]
 ---
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md).**
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md).**
 Reported by the Autoware Safety Island (phase-15 P3) on nano-ros 5b9e8844a4.
 
 ## What happens

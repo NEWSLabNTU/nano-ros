@@ -11,7 +11,7 @@ resolved_in: "the change that filed it"
 related: [0756, 1033, 2634, 2649, 2650, phase-478]
 ---
 
-**Home:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)
+**Home:** [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)
 — I28. The parameter store is the largest RAM item in the parameter surface on
 an embedded image, and this is the biggest lever in it.
 

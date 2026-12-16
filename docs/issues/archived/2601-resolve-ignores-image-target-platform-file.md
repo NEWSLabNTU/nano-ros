@@ -11,7 +11,7 @@ resolved_in: "the change that filed it"
 related: [phase-478]
 ---
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md), I14.**
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md), I14.**
 Reported from the Autoware Safety Island (`safety_island_bringup`), reproduced
 on main.
 

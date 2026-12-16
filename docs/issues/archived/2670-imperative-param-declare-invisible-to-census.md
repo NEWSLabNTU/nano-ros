@@ -11,7 +11,7 @@ resolved_in: "the change that archived it"
 related: [1419, 1421, 2589, 2647, 2650, 2681, phase-478]
 ---
 
-**Home:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md),
+**Home:** [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md),
 "Issues homed here (2026-11-17)". Found while checking whether the metadata
 probe can see parameter descriptions (issue 2650's follow-up). This is the
 UNDER direction, so it is filed ahead of that work.

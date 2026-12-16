@@ -13,7 +13,7 @@ related: [phase-478, 1946, 2433]
 
 GitHub: NEWSLabNTU/nano-ros#3856
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)**,
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)**,
 which holds what the island's port meets while building its image. Found on
 the Autoware Safety Island port (`actuation_module/src/freertos_an536_entry`),
 on main `37232ecff1`.

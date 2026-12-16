@@ -3,7 +3,7 @@
 **Status (2026-11-22). DONE: W1-W4 landed in one PR; D4 has nothing to bind
 yet.** Implements [RFC-0136](../design/0136-image-alternatives.md) (approved
 2026-11-18) for [issue 2690](../issues/archived/2690-image-alternatives.md),
-homed as [phase-478](phase-478-island-developer-experience-findings.md) I32.
+homed as [phase-478](archived/phase-478-island-developer-experience-findings.md) I32.
 
 ## Why
 

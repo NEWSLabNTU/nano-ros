@@ -11,7 +11,7 @@ resolved_in: "PR #2743 (2026-10-27)"
 related: [phase-478, 0288, 0390, 0641, 1469, 1578, 1593, 2070]
 ---
 
-**Home:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)
+**Home:** [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)
 (what a refusal tells the person building the image to do).
 
 ## Measured

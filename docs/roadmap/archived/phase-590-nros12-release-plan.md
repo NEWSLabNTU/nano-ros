@@ -2,7 +2,7 @@
 
 **Status (2026-12-07). DONE: `0.6.0-nros12` is published (tag `nros-0.6.0-nros12`, W4), and the island has moved to it (W5).** The original header read: plan approved by the user (blockers first), the date tentative, the user confirming before the cut and before publish. Tracks [issue 2882](../../issues/archived/2882-nros12-release-for-consumers.md) (filed in the
 phase-478 batch as item I42 of
-[phase-478](../phase-478-island-developer-experience-findings.md)); release rules are
+[phase-478](phase-478-island-developer-experience-findings.md)); release rules are
 [phase-567](phase-567-regression-prevention.md) W1-W3, as AGENTS.md
 "Release branches" states them.
 

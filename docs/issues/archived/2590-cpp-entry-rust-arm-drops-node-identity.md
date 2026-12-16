@@ -11,7 +11,7 @@ resolved_in: "fix(nros, issue 2590): a Rust component in a C++ entry takes the l
 related: [phase-478, issue-2568]
 ---
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md).**
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md).**
 Found while fixing [issue 2568](2568-rust-ctx-param-misses-launch-values.md).
 
 ## What happens

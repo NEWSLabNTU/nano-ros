@@ -14,7 +14,7 @@ resolved_in: "a groupless node is a persisted callback_groups PlanSchedWarning; 
 related: [issue-0259, issue-1283, issue-1286, phase-296, rfc-0047, rfc-0052, phase-459, phase-478]
 ---
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)** — homed 2026-10-17; the phase doc already tracks it in its body.
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)** — homed 2026-10-17; the phase doc already tracks it in its body.
 
 ## The gate
 

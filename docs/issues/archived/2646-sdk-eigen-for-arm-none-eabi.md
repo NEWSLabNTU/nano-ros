@@ -8,7 +8,7 @@ related: [phase-478, rfc-0014]
 found: 2026-11-16
 ---
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md) I27.**
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md) I27.**
 GitHub [#4013](https://github.com/NEWSLabNTU/nano-ros/issues/4013).
 
 ## Resolution (2026-11-17): wontfix, user ruling

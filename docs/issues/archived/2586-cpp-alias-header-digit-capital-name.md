@@ -11,7 +11,7 @@ resolved: 2026-11-15
 resolved_in: "the change that filed it"
 ---
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md).**
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md).**
 Mirrors GitHub #3882.
 
 ## What

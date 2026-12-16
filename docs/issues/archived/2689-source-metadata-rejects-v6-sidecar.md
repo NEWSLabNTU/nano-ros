@@ -10,7 +10,7 @@ found: 2026-11-18
 related: [2650, 0518, phase-307, phase-478]
 ---
 
-**Home:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)
+**Home:** [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)
 
 Found on the safety island's CI against nano-ros main `a49a8dacaf`: every
 Zephyr C++ configure fails at `NanoRosPromise.cmake:402`.

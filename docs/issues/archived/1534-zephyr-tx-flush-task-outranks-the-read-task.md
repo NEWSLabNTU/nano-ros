@@ -10,7 +10,7 @@ rfcs: []
 related: [0626, 0623, 0852, 1533, 2164, phase-474, phase-478]
 ---
 
-**Resolved 2026-10-30** -- see the last section; residue in [issue 2164](2164-zephyr-serial-join-main-priority-and-rx-ring-default.md). **Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)** — homed 2026-10-17; the phase doc already tracks it in its body.
+**Resolved 2026-10-30** -- see the last section; residue in [issue 2164](2164-zephyr-serial-join-main-priority-and-rx-ring-default.md). **Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)** — homed 2026-10-17; the phase doc already tracks it in its body.
 
 # On Zephyr the tx-flush task runs above the read task
 

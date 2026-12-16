@@ -16,7 +16,7 @@ GitHub: NEWSLabNTU/nano-ros#4456
 Filed by phase-560 W9.f as RFC-0132 open question 4's follow-up (issue
 [2633](2633-board-owned-can-frame-driver.md)).
 
-**Tracked by:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md) I48, owner the ASI port session (claimed 2026-11-23).
+**Tracked by:** [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md) I48, owner the ASI port session (claimed 2026-11-23).
 
 ## What is missing
 

@@ -13,7 +13,7 @@ resolved_in: "phase-478 I23"
 
 GitHub: NEWSLabNTU/nano-ros#4025
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)
 I23** (island and consumer findings). Found by ASI's phase-15 migration.
 
 ## What happened

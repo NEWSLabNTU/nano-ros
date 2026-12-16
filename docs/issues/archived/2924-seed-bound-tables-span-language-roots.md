@@ -11,7 +11,7 @@ resolved_in: "fix(cli, issue 2924): the west seed finds each bound table under e
 related: [phase-478, phase-590, 2911, 2644, 2876]
 ---
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)**
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)**
 (the owned west entry fixtures are island-shaped). Blocked the nros12 tier-1
 lane ([phase-590](../../roadmap/archived/phase-590-nros12-release-plan.md)).
 

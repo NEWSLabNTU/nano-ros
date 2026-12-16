@@ -105,7 +105,7 @@
 4 docs/roadmap/data/phase-581-w8-measure.md
 2 docs/roadmap/data/phase-581-w9-measure.md
 2 docs/roadmap/phase-466-scheduled-lanes-produce-verdicts.md
-14 docs/roadmap/phase-478-island-developer-experience-findings.md
+14 docs/roadmap/archived/phase-478-island-developer-experience-findings.md
 1 docs/roadmap/phase-489-ci-build-speedup.md
 1 docs/roadmap/phase-512-on-hardware-measurements.md
 6 docs/roadmap/phase-523-education-labs-adoption-probes.md

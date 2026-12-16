@@ -9,7 +9,7 @@ found: 2026-11-16
 related: [2647, 2649, phase-478]
 ---
 
-**Home:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)
+**Home:** [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)
 — follow-up to I28. This is the next largest part of a slot once issue 2647 has
 removed the string-array product.
 

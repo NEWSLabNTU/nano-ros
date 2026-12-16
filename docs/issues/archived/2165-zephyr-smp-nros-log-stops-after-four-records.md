@@ -10,7 +10,7 @@ found: 2026-10-30
 related: [2000, 1037, 1123, 2738, phase-478]
 ---
 
-**Home:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)
+**Home:** [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md)
 — an island finding. The ASI Zephyr SMP image loses every `nros_log` record after the early ring.
 
 ## What was measured

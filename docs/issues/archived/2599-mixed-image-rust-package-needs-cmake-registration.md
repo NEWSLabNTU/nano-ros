@@ -13,7 +13,7 @@ related: [phase-478]
 
 GitHub: NEWSLabNTU/nano-ros#3857
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md), I13.**
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md), I13.**
 Re-reported by the Autoware Safety Island on 0.6.0-nros10.
 
 ## What happens

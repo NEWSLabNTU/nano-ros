@@ -12,7 +12,7 @@ resolved: 2026-11-22
 
 GitHub: NEWSLabNTU/nano-ros#4008
 
-**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md) I33** (found by the safety island).
+**Home: [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md) I33** (found by the safety island).
 
 ## What happens
 

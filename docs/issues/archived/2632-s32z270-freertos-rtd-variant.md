@@ -18,7 +18,7 @@ GitHub: NEWSLabNTU/nano-ros#4015
 **Home: [phase-524](../../roadmap/phase-524-emulator-twins.md) W3** (board
 descriptors). Consumer: ASI's FreeRTOS lane on S32Z270 hardware.
 
-**Tracked by:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md) I46, owner the ASI port session (claimed 2026-11-23).
+**Tracked by:** [phase-478](../../roadmap/archived/phase-478-island-developer-experience-findings.md) I46, owner the ASI port session (claimed 2026-11-23).
 
 ## What happens
 
