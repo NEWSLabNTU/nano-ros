@@ -758,3 +758,132 @@ fn a_holder_is_charged_the_hand_offs_of_the_jobs_that_block_on_it() {
     }
     assert!(b >= worst, "{b} < {worst}");
 }
+
+// ── Oracle 2, honest gaps: a fact the analysis was not given must not be
+// silently read as zero. Drop one overhead term; wherever the analysis still
+// claims a gap-free bound, the schedule with that term back at its value
+// (and at three times it) must stay within that bound. A violation means the
+// analysis took an unstated cost as free. ──
+
+/// The core's overhead term `which` (a fixed order), to read or rewrite.
+fn term_mut(c: &mut Core, which: usize) -> &mut Option<Term> {
+    let o = &mut c.overheads;
+    [
+        &mut o.tick,
+        &mut o.release,
+        &mut o.scheduling,
+        &mut o.context_switch,
+        &mut o.tick_handler,
+        &mut o.interrupt,
+        &mut o.crpd,
+    ]
+    .into_iter()
+    .nth(which)
+    .expect("a term")
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(300))]
+    #[test]
+    fn an_unstated_overhead_is_never_read_as_free(
+        c in arb_core(),
+        which in 0usize..7,
+        extra in 1u64..6,
+        ch in proptest::collection::vec(arb_choices(), 5),
+    ) {
+        let mut dropped = c.clone();
+        *term_mut(&mut dropped, which) = None;
+        let v = rta::analyse(&dropped);
+        let claims: Vec<_> = v
+            .iter()
+            .filter_map(|v| oracle::claimed_us(v).map(|b| (v.callback.clone(), b)))
+            .collect();
+        // Today the analysis claims nothing once any charged term is
+        // unstated (the deterministic test below pins that); should it ever
+        // exempt a term it judges irrelevant, its claims are checked here.
+        if claims.is_empty() {
+            return Ok(());
+        }
+        let names: Vec<String> = c.tasks.iter().map(|t| t.name.clone()).collect();
+        let s = Scenario {
+            horizon_us: 400,
+            choices: names.into_iter().zip(ch).collect(),
+        };
+        // The schedule with the unstated term at a real, non-zero value (the
+        // tick is a period, so only its handler and the costs are raised; a
+        // tick the core never had stays absent).
+        let mut real = c.clone();
+        if which != 0 {
+            let t = term_mut(&mut real, which);
+            *t = stated(t.as_ref().map_or(0, |t| t.us) + extra);
+        }
+        let t = simulate(&real, &s).expect("modelled");
+        for (name, b) in &claims {
+            if let Some(r) = t.max_response_us(name) {
+                prop_assert!(
+                    r <= *b,
+                    "term {which} unstated: `{name}` claimed {b}, observed {r} with it at its value"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn every_charged_overhead_left_unstated_is_reported_as_a_gap_on_every_verdict() {
+    let mut c = core(vec![
+        task("hi", 0, 0, 1, 10, 10),
+        task("lo", 1, 0, 2, 20, 20),
+    ]);
+    for which in 0..7 {
+        *term_mut(&mut c, which) = stated(1);
+    }
+    c.overheads.tick = stated(5);
+    for which in 0..7 {
+        let mut d = c.clone();
+        *term_mut(&mut d, which) = None;
+        for v in rta::analyse(&d) {
+            assert!(
+                oracle::claimed_us(&v).is_none(),
+                "term {which} unstated, yet `{}` has a gap-free bound: {v:?}",
+                v.callback
+            );
+            assert!(
+                !v.gaps.is_empty() || !matches!(v.outcome, rta::Outcome::Meets { .. }),
+                "term {which}: `{}` names no gap",
+                v.callback
+            );
+        }
+    }
+}
+
+// ── Was finding F3 (GitHub #6894, oracle 2): with the tick period unstated,
+// rta charged no tick handler even when a non-zero handler cost WAS stated,
+// and named no gap. A stated handler cost says a tick runs, and on a ticking
+// kernel the handler interferes with every job. rta now names the tick as a
+// gap, so this is a plain seed: `hi` claims no gap-free bound, and the run
+// with the tick at 5 (observed 5) is within anything it does claim. ──
+#[test]
+fn an_unstated_tick_with_a_stated_handler_is_a_tick_gap() {
+    let mut c = core(vec![
+        task("hi", 0, 0, 1, 10, 10),
+        task("lo", 1, 0, 2, 20, 20),
+    ]);
+    for which in 1..7 {
+        *term_mut(&mut c, which) = stated(1);
+    }
+    c.overheads.tick = stated(5);
+    let mut no_tick = c.clone();
+    no_tick.overheads.tick = None;
+    let v = rta::analyse(&no_tick);
+    let hi = v.iter().find(|v| v.callback == "hi").unwrap();
+    assert_eq!(oracle::claimed_us(hi), None, "{:?}", hi.outcome);
+    assert!(
+        hi.gaps.iter().any(|g| g.dim == "tick")
+            || matches!(&hi.outcome, rta::Outcome::Unbounded { missing }
+                if missing.iter().any(|g| g.dim == "tick")),
+        "`hi` names no tick gap: {hi:?}"
+    );
+    let t = critical(&c, 100);
+    assert!(oracle::soundness(&v, &t).is_empty());
+}
