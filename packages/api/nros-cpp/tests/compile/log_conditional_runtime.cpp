@@ -20,6 +20,11 @@
 //      throttled, on the platform's monotonic clock: neither silenced nor
 //      flooded.
 //   6. Every one of the twenty macros emits at its own severity.
+//   7. GitHub #6935 -- the `_STREAM_` forms of all four families: the same
+//      per-site conditions, the streamed text as the record, every one of the
+//      twenty at its own severity, and an operand evaluated only for a record
+//      the condition admits (as upstream builds its stream inside the
+//      condition).
 
 #include <cstdio>
 #include <cstring>
@@ -91,6 +96,19 @@ void steady_site(const rclcpp::Logger& logger, const rclcpp::Clock& clock) {
 
 void invalid_site(const rclcpp::Logger& logger, const rclcpp::Clock& clock) {
     RCLCPP_INFO_THROTTLE(logger, clock, 30, "invalid-clock-record");
+}
+
+int g_formatted = 0;
+int formatted() {
+    return ++g_formatted;
+}
+
+void stream_throttle_site(const rclcpp::Logger& logger, const rclcpp::Clock& clock) {
+    RCLCPP_ERROR_STREAM_THROTTLE(logger, clock, 100, "stream-throttle " << formatted());
+}
+
+void stream_skipfirst_throttle_site(const rclcpp::Logger& logger, const rclcpp::Clock& clock) {
+    RCLCPP_WARN_STREAM_SKIPFIRST_THROTTLE(logger, clock, 100, "stream-sf-throttle " << 7);
 }
 
 } // namespace
@@ -251,6 +269,86 @@ int main() {
             }
             if (n != 4) {
                 ::std::fprintf(stderr, "FAIL: severity %d -- want 4 records, got %zu\n",
+                               static_cast<int>(levels[l]), n);
+                ++failures;
+            }
+        }
+    }
+
+    // 7 -- the stream forms.
+    {
+        set_sim(20000 * MS);
+        rclcpp::Clock sim(RCL_ROS_TIME);
+        for (int i = 0; i < 5; ++i) {
+            stream_throttle_site(logger, sim);
+        }
+        expect(count("stream-throttle 1"), 1, "STREAM_THROTTLE: the first call logs its text");
+        expect(count("stream-throttle"), 1, "STREAM_THROTTLE: suppressed with the clock frozen");
+        expect(static_cast<size_t>(g_formatted), 1,
+               "STREAM_THROTTLE: a suppressed record evaluates no operand");
+        set_sim(20100 * MS);
+        stream_throttle_site(logger, sim);
+        expect(count("stream-throttle 2"), 1, "STREAM_THROTTLE: logs again past the window");
+
+        stream_skipfirst_throttle_site(logger, sim);
+        expect(count("stream-sf-throttle"), 0, "STREAM_SKIPFIRST_THROTTLE: first admitted dropped");
+        set_sim(20200 * MS);
+        stream_skipfirst_throttle_site(logger, sim);
+        expect(count("stream-sf-throttle 7"), 1, "STREAM_SKIPFIRST_THROTTLE: next window logs");
+        (void)rcl_disable_ros_time_override(&g_sim);
+
+        for (int i = 0; i < 4; ++i) {
+            RCLCPP_INFO_STREAM_ONCE(logger, "stream-once " << i);
+            RCLCPP_INFO_STREAM_SKIPFIRST(logger, "stream-skipfirst " << i);
+        }
+        expect(count("stream-once"), 1, "STREAM_ONCE: one record over 4 calls");
+        expect(count("stream-once 0"), 1, "STREAM_ONCE: the first call's text");
+        expect(count("stream-skipfirst"), 3, "STREAM_SKIPFIRST: every call but the first");
+        expect(count("stream-skipfirst 0"), 0,
+               "STREAM_SKIPFIRST: the first call is the one dropped");
+
+        rclcpp::Clock steady(RCL_STEADY_TIME);
+        const size_t before = g_count;
+        for (int i = 0; i < 2; ++i) {
+            RCLCPP_DEBUG_STREAM_ONCE(logger, "slvl"
+                                                 << "");
+            RCLCPP_INFO_STREAM_ONCE(logger, "slvl"
+                                                << "");
+            RCLCPP_WARN_STREAM_ONCE(logger, "slvl"
+                                                << "");
+            RCLCPP_ERROR_STREAM_ONCE(logger, "slvl"
+                                                 << "");
+            RCLCPP_FATAL_STREAM_ONCE(logger, "slvl"
+                                                 << "");
+            RCLCPP_DEBUG_STREAM_SKIPFIRST(logger, "slvl");
+            RCLCPP_INFO_STREAM_SKIPFIRST(logger, "slvl");
+            RCLCPP_WARN_STREAM_SKIPFIRST(logger, "slvl");
+            RCLCPP_ERROR_STREAM_SKIPFIRST(logger, "slvl");
+            RCLCPP_FATAL_STREAM_SKIPFIRST(logger, "slvl");
+            RCLCPP_DEBUG_STREAM_THROTTLE(logger, steady, 10000, "slvl");
+            RCLCPP_INFO_STREAM_THROTTLE(logger, steady, 10000, "slvl");
+            RCLCPP_WARN_STREAM_THROTTLE(logger, steady, 10000, "slvl");
+            RCLCPP_ERROR_STREAM_THROTTLE(logger, steady, 10000, "slvl");
+            RCLCPP_FATAL_STREAM_THROTTLE(logger, steady, 10000, "slvl");
+            RCLCPP_DEBUG_STREAM_SKIPFIRST_THROTTLE(logger, steady, 0, "slvl");
+            RCLCPP_INFO_STREAM_SKIPFIRST_THROTTLE(logger, steady, 0, "slvl");
+            RCLCPP_WARN_STREAM_SKIPFIRST_THROTTLE(logger, steady, 0, "slvl");
+            RCLCPP_ERROR_STREAM_SKIPFIRST_THROTTLE(logger, steady, 0, "slvl");
+            RCLCPP_FATAL_STREAM_SKIPFIRST_THROTTLE(logger, steady, 0, "slvl");
+        }
+        const rcl_log_severity_t levels[5] = {RCLC_LOG_SEVERITY_DEBUG, RCLC_LOG_SEVERITY_INFO,
+                                              RCLC_LOG_SEVERITY_WARN, RCLC_LOG_SEVERITY_ERROR,
+                                              RCLC_LOG_SEVERITY_FATAL};
+        for (size_t l = 0; l < 5; ++l) {
+            size_t n = 0;
+            for (size_t i = before; i < g_count; ++i) {
+                if (g_records[i].severity == levels[l] &&
+                    ::strcmp(g_records[i].message, "slvl") == 0) {
+                    ++n;
+                }
+            }
+            if (n != 4) {
+                ::std::fprintf(stderr, "FAIL: stream severity %d -- want 4 records, got %zu\n",
                                static_cast<int>(levels[l]), n);
                 ++failures;
             }

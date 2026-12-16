@@ -1030,28 +1030,28 @@ inline bool throttle_admit(const ClockT& clock, uint64_t* last_ns, bool* refused
 // so the state is per CALL SITE as upstream's is. The logger's level is tested
 // FIRST, as rcutils does: a record the level filters consumes no `_ONCE` and
 // no throttle window.
-#define NROS_RCLCPP_LOG_ONCE_(severity, logger, ...)                                               \
+#define NROS_RCLCPP_LOG_ONCE_(emit, severity, logger, ...)                                         \
     do {                                                                                           \
         static bool nros_rclcpp_once_ = false;                                                     \
         const rclc_logger_t nros_rclcpp_handle_ = ::rclcpp::detail::log_handle(logger);            \
         if (rclc_logger_is_enabled(nros_rclcpp_handle_, (severity)) &&                             \
             ::rclcpp::detail::claim_once(&nros_rclcpp_once_)) {                                    \
-            RCLC_LOG_AT_(nros_rclcpp_handle_, (severity), __VA_ARGS__);                            \
+            emit(nros_rclcpp_handle_, (severity), __VA_ARGS__);                                    \
         }                                                                                          \
     } while (0)
-#define NROS_RCLCPP_LOG_SKIPFIRST_(severity, logger, ...)                                          \
+#define NROS_RCLCPP_LOG_SKIPFIRST_(emit, severity, logger, ...)                                    \
     do {                                                                                           \
         static bool nros_rclcpp_seen_ = false;                                                     \
         const rclc_logger_t nros_rclcpp_handle_ = ::rclcpp::detail::log_handle(logger);            \
         if (rclc_logger_is_enabled(nros_rclcpp_handle_, (severity)) &&                             \
             !::rclcpp::detail::claim_once(&nros_rclcpp_seen_)) {                                   \
-            RCLC_LOG_AT_(nros_rclcpp_handle_, (severity), __VA_ARGS__);                            \
+            emit(nros_rclcpp_handle_, (severity), __VA_ARGS__);                                    \
         }                                                                                          \
     } while (0)
 // `skipfirst` is a literal 0 or 1. With it, the first record the throttle
 // admits arms the window and is dropped, which is upstream's
 // `_SKIPFIRST_THROTTLE` order (throttle, then skip-first).
-#define NROS_RCLCPP_LOG_THROTTLE_(severity, skipfirst, logger, clock, period_ms, ...)              \
+#define NROS_RCLCPP_LOG_THROTTLE_(emit, severity, skipfirst, logger, clock, period_ms, ...)        \
     do {                                                                                           \
         static uint64_t nros_rclcpp_throttle_last_ = 0;                                            \
         static bool nros_rclcpp_throttle_refused_ = false;                                         \
@@ -1062,59 +1062,69 @@ inline bool throttle_admit(const ClockT& clock, uint64_t* last_ns, bool* refused
                 (clock), &nros_rclcpp_throttle_last_, &nros_rclcpp_throttle_refused_,              \
                 ::rclcpp::detail::throttle_period_ms(period_ms), __FILE__, (uint32_t)__LINE__) &&  \
             (!(skipfirst) || !::rclcpp::detail::claim_once(&nros_rclcpp_throttle_seen_))) {        \
-            RCLC_LOG_AT_(nros_rclcpp_handle_, (severity), __VA_ARGS__);                            \
+            emit(nros_rclcpp_handle_, (severity), __VA_ARGS__);                                    \
         }                                                                                          \
     } while (0)
 #define RCLCPP_DEBUG_ONCE(logger, ...)                                                             \
-    NROS_RCLCPP_AT_DEBUG_(NROS_RCLCPP_LOG_ONCE_)(RCLC_LOG_SEVERITY_DEBUG, logger, __VA_ARGS__)
+    NROS_RCLCPP_AT_DEBUG_(NROS_RCLCPP_LOG_ONCE_)                                                   \
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_DEBUG, logger, __VA_ARGS__)
 #define RCLCPP_DEBUG_SKIPFIRST(logger, ...)                                                        \
-    NROS_RCLCPP_AT_DEBUG_(NROS_RCLCPP_LOG_SKIPFIRST_)(RCLC_LOG_SEVERITY_DEBUG, logger, __VA_ARGS__)
+    NROS_RCLCPP_AT_DEBUG_(NROS_RCLCPP_LOG_SKIPFIRST_)                                              \
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_DEBUG, logger, __VA_ARGS__)
 #define RCLCPP_DEBUG_THROTTLE(logger, clock, period_ms, ...)                                       \
     NROS_RCLCPP_AT_DEBUG_(NROS_RCLCPP_LOG_THROTTLE_)                                               \
-    (RCLC_LOG_SEVERITY_DEBUG, 0, logger, clock, period_ms, __VA_ARGS__)
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_DEBUG, 0, logger, clock, period_ms, __VA_ARGS__)
 #define RCLCPP_DEBUG_SKIPFIRST_THROTTLE(logger, clock, period_ms, ...)                             \
     NROS_RCLCPP_AT_DEBUG_(NROS_RCLCPP_LOG_THROTTLE_)                                               \
-    (RCLC_LOG_SEVERITY_DEBUG, 1, logger, clock, period_ms, __VA_ARGS__)
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_DEBUG, 1, logger, clock, period_ms, __VA_ARGS__)
 #define RCLCPP_INFO_ONCE(logger, ...)                                                              \
-    NROS_RCLCPP_AT_INFO_(NROS_RCLCPP_LOG_ONCE_)(RCLC_LOG_SEVERITY_INFO, logger, __VA_ARGS__)
+    NROS_RCLCPP_AT_INFO_(NROS_RCLCPP_LOG_ONCE_)                                                    \
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_INFO, logger, __VA_ARGS__)
 #define RCLCPP_INFO_SKIPFIRST(logger, ...)                                                         \
-    NROS_RCLCPP_AT_INFO_(NROS_RCLCPP_LOG_SKIPFIRST_)(RCLC_LOG_SEVERITY_INFO, logger, __VA_ARGS__)
+    NROS_RCLCPP_AT_INFO_(NROS_RCLCPP_LOG_SKIPFIRST_)                                               \
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_INFO, logger, __VA_ARGS__)
 #define RCLCPP_INFO_THROTTLE(logger, clock, period_ms, ...)                                        \
     NROS_RCLCPP_AT_INFO_(NROS_RCLCPP_LOG_THROTTLE_)                                                \
-    (RCLC_LOG_SEVERITY_INFO, 0, logger, clock, period_ms, __VA_ARGS__)
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_INFO, 0, logger, clock, period_ms, __VA_ARGS__)
 #define RCLCPP_INFO_SKIPFIRST_THROTTLE(logger, clock, period_ms, ...)                              \
     NROS_RCLCPP_AT_INFO_(NROS_RCLCPP_LOG_THROTTLE_)                                                \
-    (RCLC_LOG_SEVERITY_INFO, 1, logger, clock, period_ms, __VA_ARGS__)
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_INFO, 1, logger, clock, period_ms, __VA_ARGS__)
 #define RCLCPP_WARN_ONCE(logger, ...)                                                              \
-    NROS_RCLCPP_AT_WARN_(NROS_RCLCPP_LOG_ONCE_)(RCLC_LOG_SEVERITY_WARN, logger, __VA_ARGS__)
+    NROS_RCLCPP_AT_WARN_(NROS_RCLCPP_LOG_ONCE_)                                                    \
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_WARN, logger, __VA_ARGS__)
 #define RCLCPP_WARN_SKIPFIRST(logger, ...)                                                         \
-    NROS_RCLCPP_AT_WARN_(NROS_RCLCPP_LOG_SKIPFIRST_)(RCLC_LOG_SEVERITY_WARN, logger, __VA_ARGS__)
+    NROS_RCLCPP_AT_WARN_(NROS_RCLCPP_LOG_SKIPFIRST_)                                               \
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_WARN, logger, __VA_ARGS__)
 #define RCLCPP_WARN_THROTTLE(logger, clock, period_ms, ...)                                        \
     NROS_RCLCPP_AT_WARN_(NROS_RCLCPP_LOG_THROTTLE_)                                                \
-    (RCLC_LOG_SEVERITY_WARN, 0, logger, clock, period_ms, __VA_ARGS__)
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_WARN, 0, logger, clock, period_ms, __VA_ARGS__)
 #define RCLCPP_WARN_SKIPFIRST_THROTTLE(logger, clock, period_ms, ...)                              \
     NROS_RCLCPP_AT_WARN_(NROS_RCLCPP_LOG_THROTTLE_)                                                \
-    (RCLC_LOG_SEVERITY_WARN, 1, logger, clock, period_ms, __VA_ARGS__)
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_WARN, 1, logger, clock, period_ms, __VA_ARGS__)
 #define RCLCPP_ERROR_ONCE(logger, ...)                                                             \
-    NROS_RCLCPP_AT_ERROR_(NROS_RCLCPP_LOG_ONCE_)(RCLC_LOG_SEVERITY_ERROR, logger, __VA_ARGS__)
+    NROS_RCLCPP_AT_ERROR_(NROS_RCLCPP_LOG_ONCE_)                                                   \
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_ERROR, logger, __VA_ARGS__)
 #define RCLCPP_ERROR_SKIPFIRST(logger, ...)                                                        \
-    NROS_RCLCPP_AT_ERROR_(NROS_RCLCPP_LOG_SKIPFIRST_)(RCLC_LOG_SEVERITY_ERROR, logger, __VA_ARGS__)
+    NROS_RCLCPP_AT_ERROR_(NROS_RCLCPP_LOG_SKIPFIRST_)                                              \
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_ERROR, logger, __VA_ARGS__)
 #define RCLCPP_ERROR_THROTTLE(logger, clock, period_ms, ...)                                       \
     NROS_RCLCPP_AT_ERROR_(NROS_RCLCPP_LOG_THROTTLE_)                                               \
-    (RCLC_LOG_SEVERITY_ERROR, 0, logger, clock, period_ms, __VA_ARGS__)
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_ERROR, 0, logger, clock, period_ms, __VA_ARGS__)
 #define RCLCPP_ERROR_SKIPFIRST_THROTTLE(logger, clock, period_ms, ...)                             \
     NROS_RCLCPP_AT_ERROR_(NROS_RCLCPP_LOG_THROTTLE_)                                               \
-    (RCLC_LOG_SEVERITY_ERROR, 1, logger, clock, period_ms, __VA_ARGS__)
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_ERROR, 1, logger, clock, period_ms, __VA_ARGS__)
 #define RCLCPP_FATAL_ONCE(logger, ...)                                                             \
-    NROS_RCLCPP_AT_FATAL_(NROS_RCLCPP_LOG_ONCE_)(RCLC_LOG_SEVERITY_FATAL, logger, __VA_ARGS__)
+    NROS_RCLCPP_AT_FATAL_(NROS_RCLCPP_LOG_ONCE_)                                                   \
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_FATAL, logger, __VA_ARGS__)
 #define RCLCPP_FATAL_SKIPFIRST(logger, ...)                                                        \
-    NROS_RCLCPP_AT_FATAL_(NROS_RCLCPP_LOG_SKIPFIRST_)(RCLC_LOG_SEVERITY_FATAL, logger, __VA_ARGS__)
+    NROS_RCLCPP_AT_FATAL_(NROS_RCLCPP_LOG_SKIPFIRST_)                                              \
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_FATAL, logger, __VA_ARGS__)
 #define RCLCPP_FATAL_THROTTLE(logger, clock, period_ms, ...)                                       \
     NROS_RCLCPP_AT_FATAL_(NROS_RCLCPP_LOG_THROTTLE_)                                               \
-    (RCLC_LOG_SEVERITY_FATAL, 0, logger, clock, period_ms, __VA_ARGS__)
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_FATAL, 0, logger, clock, period_ms, __VA_ARGS__)
 #define RCLCPP_FATAL_SKIPFIRST_THROTTLE(logger, clock, period_ms, ...)                             \
     NROS_RCLCPP_AT_FATAL_(NROS_RCLCPP_LOG_THROTTLE_)                                               \
-    (RCLC_LOG_SEVERITY_FATAL, 1, logger, clock, period_ms, __VA_ARGS__)
+    (RCLC_LOG_AT_, RCLC_LOG_SEVERITY_FATAL, 1, logger, clock, period_ms, __VA_ARGS__)
 #endif // RCLCPP_INFO
 
 /// Emit a refusal message, with the call site.
@@ -1271,6 +1281,79 @@ template <typename T> inline LogStream& operator<<(LogStream& out, const T& valu
     NROS_RCLCPP_AT_ERROR_(NROS_RCLCPP_STREAM_)(RCLCPP_ERROR, logger, __VA_ARGS__)
 #define RCLCPP_FATAL_STREAM(logger, ...)                                                           \
     NROS_RCLCPP_AT_FATAL_(NROS_RCLCPP_STREAM_)(RCLCPP_FATAL, logger, __VA_ARGS__)
+
+// The conditional stream families, upstream's set at every
+// level: `_STREAM_ONCE`, `_STREAM_SKIPFIRST`, `_STREAM_THROTTLE` and
+// `_STREAM_SKIPFIRST_THROTTLE`. Each is its non-stream twin with a different
+// `emit`: the condition is decided first, and only a record it admits builds
+// its `LogStream` (as upstream builds its `std::stringstream` inside the
+// condition), so a throttled-away record costs no formatting.
+#define NROS_RCLCPP_STREAM_AT_(handle, severity, ...)                                              \
+    do {                                                                                           \
+        ::rclcpp::detail::LogStream nros_rclcpp_stream_;                                           \
+        nros_rclcpp_stream_ << __VA_ARGS__;                                                        \
+        RCLC_LOG_AT_(handle, severity, "%s", nros_rclcpp_stream_.c_str());                         \
+    } while (0)
+#define RCLCPP_DEBUG_STREAM_ONCE(logger, ...)                                                      \
+    NROS_RCLCPP_AT_DEBUG_(NROS_RCLCPP_LOG_ONCE_)                                                   \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_DEBUG, logger, __VA_ARGS__)
+#define RCLCPP_DEBUG_STREAM_SKIPFIRST(logger, ...)                                                 \
+    NROS_RCLCPP_AT_DEBUG_(NROS_RCLCPP_LOG_SKIPFIRST_)                                              \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_DEBUG, logger, __VA_ARGS__)
+#define RCLCPP_DEBUG_STREAM_THROTTLE(logger, clock, period_ms, ...)                                \
+    NROS_RCLCPP_AT_DEBUG_(NROS_RCLCPP_LOG_THROTTLE_)                                               \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_DEBUG, 0, logger, clock, period_ms, __VA_ARGS__)
+#define RCLCPP_DEBUG_STREAM_SKIPFIRST_THROTTLE(logger, clock, period_ms, ...)                      \
+    NROS_RCLCPP_AT_DEBUG_(NROS_RCLCPP_LOG_THROTTLE_)                                               \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_DEBUG, 1, logger, clock, period_ms, __VA_ARGS__)
+#define RCLCPP_INFO_STREAM_ONCE(logger, ...)                                                       \
+    NROS_RCLCPP_AT_INFO_(NROS_RCLCPP_LOG_ONCE_)                                                    \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_INFO, logger, __VA_ARGS__)
+#define RCLCPP_INFO_STREAM_SKIPFIRST(logger, ...)                                                  \
+    NROS_RCLCPP_AT_INFO_(NROS_RCLCPP_LOG_SKIPFIRST_)                                               \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_INFO, logger, __VA_ARGS__)
+#define RCLCPP_INFO_STREAM_THROTTLE(logger, clock, period_ms, ...)                                 \
+    NROS_RCLCPP_AT_INFO_(NROS_RCLCPP_LOG_THROTTLE_)                                                \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_INFO, 0, logger, clock, period_ms, __VA_ARGS__)
+#define RCLCPP_INFO_STREAM_SKIPFIRST_THROTTLE(logger, clock, period_ms, ...)                       \
+    NROS_RCLCPP_AT_INFO_(NROS_RCLCPP_LOG_THROTTLE_)                                                \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_INFO, 1, logger, clock, period_ms, __VA_ARGS__)
+#define RCLCPP_WARN_STREAM_ONCE(logger, ...)                                                       \
+    NROS_RCLCPP_AT_WARN_(NROS_RCLCPP_LOG_ONCE_)                                                    \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_WARN, logger, __VA_ARGS__)
+#define RCLCPP_WARN_STREAM_SKIPFIRST(logger, ...)                                                  \
+    NROS_RCLCPP_AT_WARN_(NROS_RCLCPP_LOG_SKIPFIRST_)                                               \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_WARN, logger, __VA_ARGS__)
+#define RCLCPP_WARN_STREAM_THROTTLE(logger, clock, period_ms, ...)                                 \
+    NROS_RCLCPP_AT_WARN_(NROS_RCLCPP_LOG_THROTTLE_)                                                \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_WARN, 0, logger, clock, period_ms, __VA_ARGS__)
+#define RCLCPP_WARN_STREAM_SKIPFIRST_THROTTLE(logger, clock, period_ms, ...)                       \
+    NROS_RCLCPP_AT_WARN_(NROS_RCLCPP_LOG_THROTTLE_)                                                \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_WARN, 1, logger, clock, period_ms, __VA_ARGS__)
+#define RCLCPP_ERROR_STREAM_ONCE(logger, ...)                                                      \
+    NROS_RCLCPP_AT_ERROR_(NROS_RCLCPP_LOG_ONCE_)                                                   \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_ERROR, logger, __VA_ARGS__)
+#define RCLCPP_ERROR_STREAM_SKIPFIRST(logger, ...)                                                 \
+    NROS_RCLCPP_AT_ERROR_(NROS_RCLCPP_LOG_SKIPFIRST_)                                              \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_ERROR, logger, __VA_ARGS__)
+#define RCLCPP_ERROR_STREAM_THROTTLE(logger, clock, period_ms, ...)                                \
+    NROS_RCLCPP_AT_ERROR_(NROS_RCLCPP_LOG_THROTTLE_)                                               \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_ERROR, 0, logger, clock, period_ms, __VA_ARGS__)
+#define RCLCPP_ERROR_STREAM_SKIPFIRST_THROTTLE(logger, clock, period_ms, ...)                      \
+    NROS_RCLCPP_AT_ERROR_(NROS_RCLCPP_LOG_THROTTLE_)                                               \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_ERROR, 1, logger, clock, period_ms, __VA_ARGS__)
+#define RCLCPP_FATAL_STREAM_ONCE(logger, ...)                                                      \
+    NROS_RCLCPP_AT_FATAL_(NROS_RCLCPP_LOG_ONCE_)                                                   \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_FATAL, logger, __VA_ARGS__)
+#define RCLCPP_FATAL_STREAM_SKIPFIRST(logger, ...)                                                 \
+    NROS_RCLCPP_AT_FATAL_(NROS_RCLCPP_LOG_SKIPFIRST_)                                              \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_FATAL, logger, __VA_ARGS__)
+#define RCLCPP_FATAL_STREAM_THROTTLE(logger, clock, period_ms, ...)                                \
+    NROS_RCLCPP_AT_FATAL_(NROS_RCLCPP_LOG_THROTTLE_)                                               \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_FATAL, 0, logger, clock, period_ms, __VA_ARGS__)
+#define RCLCPP_FATAL_STREAM_SKIPFIRST_THROTTLE(logger, clock, period_ms, ...)                      \
+    NROS_RCLCPP_AT_FATAL_(NROS_RCLCPP_LOG_THROTTLE_)                                               \
+    (NROS_RCLCPP_STREAM_AT_, RCLC_LOG_SEVERITY_FATAL, 1, logger, clock, period_ms, __VA_ARGS__)
 #endif // !RCLCPP_INFO_STREAM
 
 #endif // NROS_RCLCPP_LOGGING_HPP
