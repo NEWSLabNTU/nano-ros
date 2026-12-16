@@ -61,9 +61,9 @@ policed by `check-entry-locator-ssot`):
      its board's `[board_config."<board>"] connect_timeout_ms`, or sets
      `connect_forever`. The default is ONE attempt, and slirp drops a
      handshake frame under host load, so the image exits before it ever
-     reaches the router. It reads every tracked `system.toml` image under
-     `examples/`, leaves included: what a user copies. The test images under
-     `packages/` are not held to it yet.
+     reaches the router. Like rule 6 it reads every tracked `system.toml`
+     image under `examples/` and `packages/`, leaves included: what a user
+     copies, and the test images whose cells flaked on it.
 
 Scope (phase-484 W4e): a single-package cargo LEAF row — no `image`, a
 `system.toml` beside its `Cargo.toml` declaring its one image — is an image row
@@ -573,9 +573,11 @@ def check_slirp_connect_budgets(docs, spellings, host_boards=()):
 
 
 def tracked_docs(root):
-    """Every tracked example `system.toml`, as `(path, doc)`."""
+    """Every tracked example/test `system.toml`, as `(path, doc)`: the walk
+    rule 6's `tracked_images` takes."""
     out = subprocess.run(
-        ["git", "-C", root, "ls-files", "examples/**/system.toml"],
+        ["git", "-C", root, "ls-files", "examples/**/system.toml",
+         "packages/**/system.toml"],
         capture_output=True, text=True, check=True,
     ).stdout.split()
     return [(rel, system_toml.load(Path(os.path.join(root, rel)))) for rel in out]
