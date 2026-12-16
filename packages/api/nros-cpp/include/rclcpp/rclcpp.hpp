@@ -20,6 +20,17 @@
 #include "rclcpp/detail/traits.hpp"
 #include "rclcpp/logging.hpp"
 #include "rclcpp/result.hpp"
+
+// The standard headers upstream's `rclcpp.hpp` brings in
+// transitively, which ported code uses without including: Autoware's
+// `control_command_gate` names `std::optional` and `std::isfinite` and
+// includes neither. Only on the porting surface, whose C++ is hosted
+// (`NanoRosPortedCxx.cmake`), so a freestanding nano-ros build includes
+// nothing new.
+#if defined(NROS_CPP_STD) // hosted-family: upstream-transitive
+#include <cmath>
+#include <optional>
+#endif
 // The clock / time / duration surface. `node.now()` and
 // `node.get_clock()->now()` are what a ported rclcpp publisher calls to
 // stamp a header, so the umbrella carries all three. A later change moved

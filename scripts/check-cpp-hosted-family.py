@@ -147,6 +147,13 @@ FAMILY = {
         "from (`timer_->cancel()`, `timer_->reset()`, `detail::StatementResult`). "
         "Code written for nano-ros keeps the `[[nodiscard]] Result` (RFC-0018)",
     ),
+    "upstream-transitive": (
+        {"NROS_CPP_STD"},
+        "standard headers upstream's `rclcpp.hpp` includes transitively "
+        "(`<optional>`, `<cmath>`), which ported code uses without including "
+        "them (GitHub #6934: Autoware's control_command_gate). Ported C++ is "
+        "hosted, and nano-ros's own code needs none of them",
+    ),
 }
 
 CONDITIONAL = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif)\b(.*)$")
