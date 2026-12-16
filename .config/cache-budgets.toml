@@ -44,19 +44,29 @@ base = "zephyr"
 unit = "depth"
 depth = 2
 
-# The CLI's own target dir. Never the `nros` binary a gate runs.
+# GitHub #6847: the two target dirs a gate reuses warm are trimmed ARTIFACT by
+# artifact, oldest first (`unit = "artifacts"`), never removed whole. As one
+# unit each, a tree reused across gates (142: target 189.7 G, cli-target
+# 105 G) lost everything after every gate and the next started cold. Their
+# budgets are what one gate's working set needs plus room: a cold gate wrote
+# 49.9 G into `target`; cli-target's 50 is provisional (243 measured it at
+# 45 G) until a gate host measures it.
+
+# The CLI's own target dir. Never the `nros` binary a gate runs: an uplifted
+# binary is a hardlink its `deps/` twin's eviction leaves in place, and
+# `release/` artifacts go last.
 [area.cli-target]
-budget_gib = 25
+budget_gib = 50
 base = "repo"
 path = "packages/cli/target"
-unit = "cli-target"
+unit = "artifacts"
 
-# The checkout's own cargo target dir, the biggest single writer (about 50 G
-# cold). One unit: over budget and not in use, the whole dir goes.
+# The checkout's own cargo target dir, the biggest single writer.
 [area.target]
 budget_gib = 80
 base = "repo"
 path = "target"
+unit = "artifacts"
 
 # Free-space floors, one per kind of run: what the run WRITES at its peak,
 # plus 25 %, measured with `just trim-caches --measure-run '<the run>'`. A
