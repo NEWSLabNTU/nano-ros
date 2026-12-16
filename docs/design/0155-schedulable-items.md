@@ -674,11 +674,11 @@ timing profile, RFC-0151 D9 and RFC-0012). An unstated one is a gap naming the b
 | periodic release | a **hardware timer**: the kernel tick (SysTick, the architected timer) or a tickless one-shot compare | tick period or timer resolution; how many hardware timers the RTOS multiplexes | the tick term in J (RFC-0150 S7); a release is late by at most one tick or one resolution step |
 | event from a device | an **interrupt request**: NIC receive or transmit done, CAN frame received, UART FIFO threshold, DMA transfer complete | each source's worst-case arrival bound, from the device (frame rate at the link's speed, CAN bit rate) | the `interrupt` item's arrival curve, and the drain it triggers (D10 case 4) |
 | event across cores | an **inter-processor interrupt** or a hardware **mailbox or doorbell** (MU, IVC) | its cost and latency | the IPI item of D10 case 11 |
-| lock | a **critical section that masks interrupts**, an exclusive-access **spinlock** (LDREX/STREX, AMO), or a **hardware semaphore** across cores | the longest interrupt-masked section of the RTOS and of each driver; the spinlock's protocol | see case 12 below |
-| buffer | a **hardware FIFO or descriptor ring** (NIC RX ring, CAN mailboxes, UART FIFO) | its depth, in frames or bytes | see case 13 below |
+| lock | a **critical section that masks interrupts**, an exclusive-access **spinlock** (LDREX/STREX, AMO), or a **hardware semaphore** across cores | the longest interrupt-masked section of the RTOS and of each driver; the spinlock's protocol | see case 13 below |
+| buffer | a **hardware FIFO or descriptor ring** (NIC RX ring, CAN mailboxes, UART FIFO) | its depth, in frames or bytes | see case 14 below |
 | memory | **SRAM banks, tightly coupled memory, caches**, under an **MPU or MMU** | sizes, which bank holds which stacks and pools, cache sizes | D9's stack and heap checks are per memory region, not per image |
-| data movement | **DMA engines** and the **bus** they share with the cores | bus bandwidth, and the DMA's worst-case cycle stealing per core | see case 14 below |
-| idle | **sleep states** (WFI, deeper low-power modes) | the wake-up latency of each state the image enables | see case 15 below |
+| data movement | **DMA engines** and the **bus** they share with the cores | bus bandwidth, and the DMA's worst-case cycle stealing per core | see case 15 below |
+| idle | **sleep states** (WFI, deeper low-power modes) | the wake-up latency of each state the image enables | see case 16 below |
 | execution cost | the **core's pipeline and FPU** | whether FPU context is saved eagerly or lazily, and its cost | added to o_cs for an item that uses the FPU |
 
 The four hardware facts that most often break a naive analysis are cases 13–16 of D10's kind:
