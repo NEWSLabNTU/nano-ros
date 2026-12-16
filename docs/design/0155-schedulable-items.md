@@ -1086,7 +1086,7 @@ What the design does with it:
   Percepio Tracealyzer is commercial and never required.
 
 **8. The item table's format, and the simulator's semantics.**
-- **Format:** the item table is a versioned file beside the SystemModel, written by `nros sync` like the sizing
+- **Format:** the item table is a versioned file beside the SystemModel, written by `nros configure` like the sizing
   descriptor (RFC-0100), and read through one crate. Its key is D6's `(owner, kind, name)`. Its L2 part is a
   reference into rlm's model, never a copy.
 - **Simulator semantics:** written as a small formal state machine before the simulator is built
