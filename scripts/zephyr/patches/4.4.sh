@@ -23,6 +23,8 @@ esac
 REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$REPO_ROOT"
 source "$REPO_ROOT/scripts/lib/zephyr-patchset.sh"
+# GitHub #6837 -- never this branch's set on the host's shared workspace.
+nros_zephyr_patch_target_ok "$REPO_ROOT" "$WORKSPACE" "patches/$(basename "$0" .sh)" || exit 1
 
 # CHECKS by default; CREATES only when the caller owns its interpreter and says
 # so. A CI container is that caller — the zephyr CI image ships `uv` for exactly

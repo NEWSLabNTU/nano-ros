@@ -527,10 +527,14 @@ zephyr-programs:
 # zephyr-lang-rust) is set up with every Rust-module patch SAYING it skipped,
 # `zephyr/` stays a hard requirement, and a RELATIVE workspace argument keeps
 # the caller's cwd rather than the SDK root the sets `cd` to. ~1 s, tmpdir,
-# no Zephyr checkout needed.
+# no Zephyr checkout needed. And GitHub #6837: the host's SHARED workspace
+# takes main's patch set only (a branch's is refused, naming the files and the
+# private-copy remedy), every apply records the set it leaves, and every
+# recipe and per-line set asks that guard before patching.
 [group("checks")]
 zephyr-patch-set-workspace:
     @bash tests/zephyr-patch-set-workspace-tests.sh
+    @bash tests/zephyr-shared-workspace-patch-set-tests.sh
 
 # Issue 2878 -- the out-of-tree tracing backend patch against synthetic 3.7 and
 # 4.4 `subsys/tracing/` trees: check mode, apply, idempotent, half-applied and

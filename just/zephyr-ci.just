@@ -114,6 +114,9 @@ build-fixtures:
     if [ "{{NROS_ZEPHYR_VERSION}}" != "4.4" ]; then
     # Apply Cortex-A9 patches (idempotent; required for the
     # build-dds-a9-{talker,listener} entries below).
+    # GitHub #6837 -- never this branch's patches on the shared workspace.
+    source scripts/lib/zephyr-patchset.sh
+    nros_zephyr_patch_target_ok "$(pwd)" "$workspace" "just/zephyr-ci.just" || exit 1
     bash ./scripts/zephyr/cortex-a9-rust-patch.sh "$workspace"
     # Phase 117.10/13 — add AArch64 Cortex-A/R support to
     # zephyr-lang-rust so the FVP Base_RevC AEMv8-R SMP target
