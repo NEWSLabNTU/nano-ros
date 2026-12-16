@@ -1298,9 +1298,21 @@ rules. A target whose RTOS cannot pin a thread to a core gets no multi-core mapp
 9. **Timing evidence (D14)**: coverage and conditions on `Measured` costs, then two costs per safety item,
    budget monitors with shedding, and weakly-hard contracts. Static and probabilistic tools are added per board
    as they are adopted.
-10. **The derived item → worker-thread mapping** (D8), checked by the analysis; one worker thread per level stays
-   the starting point until the derivation is trusted.
-11. Remove the owned pass's catch-all, per Q1.
+10. **The limited-preemption analysis** (D17): the multi-job busy period, thresholds and R4's raise, checked
+    against the simulator's seeds before any realization other than R2 ships.
+11. **RTOS facilities per port** (D16 point 5): the configuration switches, the compile-time create hooks in
+    the headers nano-ros owns, the boot-time audit (P-closed), the read-back of interrupt priorities where the
+    architecture allows, and the equal-priority slicing setting.
+12. **Realizations in the runtime** (D17), one at a time, each gated by a test that reads the realized
+    priorities back from the RTOS at the seal:
+    1. R1 (a thread per item);
+    2. R4 (priority follows the item, with the raise on release);
+    3. R3 (thresholds on ThreadX, cooperative priorities on Zephyr).
+13. **The derived mapping with refusal** (D8, D17), printed per target. One worker thread per level (R2)
+    stays the starting point until the derivation is trusted. Images that call `spin_some` stay R2 or R4
+    (Q1).
+14. **The vocabulary proposal to rlm** (D15), signed off jointly with play_launch. It can start any time after
+    step 4 fixes the item key, and runs in parallel with everything above.
 
 ## Questions for the user
 
@@ -1343,6 +1355,9 @@ rules. A target whose RTOS cannot pin a thread to a core gets no multi-core mapp
 
 ## Changelog
 
+- 2026-12-16: migration order updated for D15–D17: the owned pass is kept (Q1), and new steps cover the
+  limited-preemption analysis, the RTOS facilities per port, the realizations, the mapping with refusal, and
+  the rlm proposal.
 - 2026-12-16: the consistency pass after D17:
   - D17 gains the limited-preemption analysis for mixed realizations on one core (multi-job busy period,
     Bril et al. 2009), R4's priority-raise rule, the mapping algorithm with realizations (start separated,
