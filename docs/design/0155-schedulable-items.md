@@ -103,23 +103,29 @@ whatever lock it needs, and only that hold.
 | --- | --- | --- | --- |
 | `callback` | a component | timer, subscription, service, client response, action callbacks | a task of its level |
 | `tick` | a component | the component's `tick`, triggered by its own callbacks (#6820) | counted nowhere |
-| `judge` | the callback it follows | deadline and route judgement after a callback, including `check_deadline_miss`'s hook call (#6820 R6) | counted nowhere |
+| `judge` (a named term, not an item) | the callback it follows | deadline and route judgement after a callback, including `check_deadline_miss`'s hook call (#6820 R6). It stays **inside its callback's hold**, as a named term like the tick, so no other level runs between a callback and its verdict and the stamps it reads cannot move (139's review) | counted nowhere |
 | `reaction` | a monitor | a hazard or route reaction hook (#6714) | counted nowhere |
-| `monitor` | a monitor | one contract monitor's check (rate, latency, age, hazard, route deadline) | an uncharged overhead at the wrong level |
+| `monitor` | a monitor, or the runtime's own supervision | one contract monitor's check (rate, latency, age, hazard, route deadline); the runtime's timer-overrun, release-jitter, stack-headroom, alive-supervision and silence-credit checks, each with its own period | an uncharged overhead at the wrong level, or nowhere |
 | `service` | the runtime, for a node | one parameter request, one lifecycle request | counted nowhere |
-| `transport` | the transport | read on data, lease, keepalive, a poll where the stack cannot wake us | a backend task above every level, or nothing |
-| `chore` | the runtime | overrun and jitter accounting, stack and liveness checks, rosout and `/diagnostics` flush, clock and parameter reconcile | counted nowhere |
+| `transport` | the transport | **one `drive` item per session**, with several releases (data arrival, the session's next timer for lease, keepalive and query timeout, a poll where the stack cannot wake us). zenoh-pico runs these as one queue in one call, so they cannot be placed or measured apart. Where the RMW runs its own thread, the item is that thread's and is pinned (D10 case 7) | a backend task above every level, or nothing |
+| `chore` | the runtime | the violation reports (triggered by a violation) and the `/rosout` pump (triggered by a log record); both are triggered, not periodic | counted nowhere |
 | `guard` | whoever triggers it | a guard condition's callback | dispatched like a callback, with no kind of its own |
 | `driver` | a driver or network stack | an Ethernet or CAN receive path, lwIP's `tcpip_thread`, NetX Duo's IP thread, smoltcp's poll, Cyclone DDS's receive threads | partly: a few as backend tasks, most nowhere |
 | `interrupt` | the board | each interrupt source in the board's timing profile, the kernel tick handler | RFC-0150 S7 charges stated sources above every level; unstated ones are a gap |
 | `foreign` | the application or the board | any other thread started on the target | nowhere |
 
+**Not items:**
+- **Dispatch overhead, C_turn.** Every turn of a worker does bookkeeping that belongs to dispatching itself:
+  the readiness scan over its slots, crediting its timers, the liveness check-in, freeing released entries. It
+  has no owner and no release of its own, and cannot move to another thread. It stays a per-turn overhead,
+  charged with every release on that worker (D5).
+- **Set-up reconciles** (`/rosout`, parameter services, simulated time): they run until settled and then cost
+  one comparison a turn, which is inside C_turn. Their settling phase belongs to the start-up mode (D10 case 10).
+
 The owner decides **attribution**: an item is charged to its owner, never to a component or a level it is not
 specific to. The level is a placement decision (D4), not an owner.
 
-*Needs 139:* the list of chores is the runtime's, and each must be split or merged into items deliberately. An
-item that is too fine costs a hold and a slot. One that is too coarse holds the lock for work that does not need
-it.
+The list above is the runtime's, from 139's review of what a pass does today (#6855).
 
 ### D2 — The release model
 
@@ -186,9 +192,12 @@ level is exactly one worker thread, and D8 replaces that fixed mapping.
    Otherwise it goes on its owner's level. So a transport read that feeds an urgent subscription is placed to
    serve it, and is not left at the bottom.
 4. **System items get a level by rule, and a project can override it.**
-   - Transport reads go at the urgency of their most urgent consumer chain, or on their own task where the
-     RMW has one.
-   - Lease and keepalive go just above the level whose session they keep alive.
+   - A session's `drive` item goes at the urgency of its most urgent consumer chain, unless the RMW runs its
+     own thread. **One drive takes whatever the link holds, for every subscriber of the session**, so placing
+     it for an urgent consumer raises the whole link's traffic to that urgency: its interference is the whole
+     link's rate (D10 case 5). Placement reports that, naming the bulk streams carried up. Today only the boot
+     level's worker can drive a session; letting another worker drive one is a runtime change (migration
+     step 5), not a placement setting.
    - Safety monitors and their reactions go at the most urgent level among the routes they supervise.
    - Services and chores go to the least urgent level.
 5. **Placement reports what it chose and why** (one line per system item), like the core placement does today.
@@ -222,11 +231,11 @@ over items, edges included, so a transport read or a reaction hook on a chain is
 | pass-tail sum (`whole_tail`) | survives only as the **no-handoff fallback**: without D4 rule 2's lock handoff, a worker thread's run is charged as one hold |
 | per-piece max | becomes D8's blocking by the longest other item on the worker thread |
 | tick term | a `tick` item, `triggered{on: completion}`, at J + R |
-| `pass_chores_us` | `chore` items: a periodic chore is periodic, and a chore that runs on every wake is `triggered{by: any item on the worker thread}`, so its releases are the sum of the worker thread's releases |
+| `pass_chores_us` | split three ways: **C_turn**, the dispatch overhead charged per release on the worker; the runtime's supervision checks, as periodic `monitor` items; and the two triggered `chore` items |
 | `idle_poll_us` | a per-wake chore item; it shrinks to nothing once services are items released by their own requests |
 | `monitor_check` | a periodic `monitor` item |
 | reaction hook | a `reaction` item, `triggered{by: monitor, count}`; post-callback hook calls are part of `judge` |
-| backend task | `transport` items |
+| backend task | one `transport` drive item per session |
 | the caller-mode drain edge (#6852) | the drain is a `transport` item placed by D4 rule 4, and its consumers are `triggered{by: drain}` at J + R of the drain |
 
 ### D6 — One source of truth
@@ -248,6 +257,28 @@ runtime will use.
 **Every premise in the table is generated from, or tested against, the build's own predicate.** #6852 showed
 why: a descriptor said the zenoh transport ran on its own thread on ThreadX, where the build actually drives it
 from a worker thread, so the analysis rested on a premise the build contradicted.
+
+**The table is not required for every image** (139's review). Three kinds of image have no table, or not all
+of it:
+- a C or C++ program that uses the API by hand, with no bringup;
+- an entity created at run time;
+- anything the host probe recorded about the transport, which describes the host's transport, not the
+  target's (#6832).
+
+The rule:
+- **no table: no bounds and no refusal.** The report says the image is unanalysed;
+- **with a table:** a registration that matches no row is refused, or reported, by the same rule as the
+  declared inventory (RFC-0150 S1.R16).
+
+**The matching key is fixed now**, because joining probed and declared rows on the wrong name has caused
+several bugs. An item's key is `(owner, kind, name)`:
+- **owner:** the node's fully qualified name, or `runtime`, `transport:<session>`, `board`;
+- **kind:** D1's kind;
+- **name:** the contract path for a callback, the endpoint's resolved name for an endpoint-driven item, and
+  the source's registry name for a system item.
+
+One function computes it, and the build, the runtime and the analysis all call it. Nothing joins on a
+callback's label.
 
 ### D7 — Static cost
 
@@ -273,7 +304,12 @@ Two consequences:
   callback slot. It is its own migration step, whatever Q3 decides.
 
 Items keep the timing counters: an item's cost is measured, which is the point of D5. A per-wake chore item
-costs one slot per worker thread, not one per wake.
+costs one slot per worker thread, not one per wake. Only **two** chore items exist (D1), not 5 as first
+counted.
+
+**Slots are also a capacity.** A ready set is a bit mask, so an executor has at most 256 slots, and system
+items use some of them. They are counted in the same derivation as callbacks, so an image near the limit is
+told at build time, not when it runs.
 
 ### D8 — The item → worker-thread mapping
 
@@ -283,6 +319,14 @@ creation:
 - a core affinity;
 - a stack size;
 - whatever else the RTOS fixes then, such as a preemption threshold or a time slice.
+
+Not every execution context is an RTOS thread. On RTIC a level is an interrupt-priority task that runs to
+completion on one shared stack, and bare metal has a single context. The same model applies with the
+properties those contexts lack (a stack of its own, an affinity) left absent.
+
+**Callback groups weigh on the mapping.** Two items of one mutually exclusive callback group, placed on
+different worker threads, still exclude each other: each is a blocking term for the other. That term is a reason
+to co-locate them, and the derivation weighs it.
 
 Today's "one level = one worker thread" is one possible mapping, not the model. The mapping from items to worker threads is
 derived.
@@ -476,6 +520,8 @@ after it is part of the design.
    - *Flaw:* a worker thread is analysed as a run-to-completion server. A suspended job either holds the
      worker thread idle (if the dispatcher waits) or lets others overtake it (if it yields), and both break the
      model.
+   - *Also:* two worker threads that wait on each other (an item on each calls a service served by the other)
+     deadlock. That holds whether or not the waits are on one level.
    - *Rule:* premise **P-nosuspend**: an item's job never suspends. A wait is split into two items joined by
      an edge (the request, and the reply as a `triggered` item). A blocking call inside an item is refused at
      build time where the graph shows it (D3, #6833) and at run time otherwise. A write that can block on I/O
@@ -586,25 +632,29 @@ carries its evidence class like any cost (D9).
 
 ## Migration order
 
-1. Land the in-flight steps: #6820 (the end-of-pass lock, event-driven ticks, named wake sources), #6832, #6714,
-   #6833 and #6819.
+1. Land the in-flight steps: #6820 (the end-of-pass lock, event-driven ticks, named wake sources), #6832 (its
+   drain is the first `transport` item and is being built now), #6714, #6833 and #6819.
 2. **A cheaper callback-group table** (D7): names stored once and indexed, which saves about 170 bytes per
    slot. It is independent of everything else here.
-3. **The item table, read-only**: generate it, check it against the runtime's actual dispatch, and report the
-   gaps. Nothing changes at run time.
-4. **The analysis counts items** (D5), replacing the special terms.
-5. **The runtime dispatches system items as items**, one kind at a time:
-   1. services;
-   2. judgement and reactions;
-   3. monitors;
-   4. chores;
-   5. transport.
+3. **The item key and the item table, read-only** (D6): fix the key function first, then generate the table,
+   check it against the runtime's actual dispatch, and report the gaps. Nothing changes at run time.
+4. **The analysis counts items** (D5), replacing the special terms; C_turn stays.
+5. **Ready bits and wake routing for non-callback items.** Each item gets a ready bit and is routed to its
+   worker thread's wake. Rule, learned on the #6832 branch: **registering an item wakes the parked worker
+   threads**, or they never learn it is theirs.
+6. **The runtime dispatches system items as items**, one kind at a time:
+   1. transport (in practice first, through #6832's drain), including letting a worker other than the boot
+      level's drive a session;
+   2. services;
+   3. reactions (`judge` stays in its callback's hold);
+   4. monitors;
+   5. chores.
 
    Each step moves work out of the owned pass and is gated by a test that the item's hold is its own.
-6. **Placement by rule** (D4), with overrides.
-7. **The derived item → worker-thread mapping** (D8), checked by the analysis; one worker thread per level stays the
-   starting point until the derivation is trusted.
-8. Remove the owned pass's catch-all, per Q1.
+7. **Placement by rule** (D4), with overrides.
+8. **The derived item → worker-thread mapping** (D8), checked by the analysis; one worker thread per level stays
+   the starting point until the derivation is trusted.
+9. Remove the owned pass's catch-all, per Q1.
 
 ## Questions for the user
 
@@ -621,10 +671,23 @@ carries its evidence class like any cost (D9).
   and the user may pin any part. Recommendation: (c), with the derived mapping printed and every displaced
   choice reported.
 - **Q6. May one worker thread carry items of different criticality** (a safety monitor beside a logging chore)?
-  Recommendation: not on a safety image, where safety items get worker threads of their own. Elsewhere yes.
+  Recommendation: not on a safety image, where safety items get worker threads of their own. Elsewhere yes. Note (139's review): items of different criticality
+  on *different* worker threads still share the executor lock, so separate worker threads alone do not
+  isolate them; the lock's blocking term remains until a safety item's worker thread uses a lock of its own.
 
 ## Changelog
 
+- 2026-12-16: 139's runtime review folded in:
+  - `judge` is a named term inside its callback's hold;
+  - one transport `drive` item per session;
+  - C_turn stays as dispatch overhead;
+  - the chore list is cut to two triggered chores, with the supervision checks becoming monitors;
+  - placing a drive high carries the whole link with it, and placement reports it;
+  - an image without a table is unanalysed, not refused, and the item key `(owner, kind, name)` is fixed;
+  - slots are a capacity of 256;
+  - RTIC and bare-metal contexts are covered;
+  - callback groups add a term across worker threads, and mutual waits across worker threads are refused;
+  - migration gains the key, ready bits and wake routing steps.
 - 2026-12-16: D11, the mapping from D0's software primitives onto hardware primitives (cores, the interrupt
   controller, timers, IRQs, IPIs and mailboxes, masking, spinlocks and hardware semaphores, FIFOs and rings,
   memory regions under an MPU, DMA and the bus, sleep states, the FPU), with four hardware edge cases
