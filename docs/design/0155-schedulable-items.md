@@ -1,7 +1,7 @@
 ---
 rfc: 0155
 title: "Schedulable items: everything an image runs is one item with an owner, a cost and a release model, scheduled from those properties and its causal chains"
-status: Draft
+status: Accepted
 area: build-toolchain-codegen
 since: 2026-12
 last-reviewed: 2026-12-16
@@ -1406,6 +1406,9 @@ fold it into the roadmap with a decision point". Each decision below holds until
 
 ## Changelog
 
+- 2026-12-16: **Accepted by the user.** Implementation proceeds by the migration order, with the decision points
+  DP1–DP7 recorded here as they resolve. The status moves to `Stable` once the mapping (step 13) ships and
+  ARCHITECTURE.md is updated, per the drift rule.
 - 2026-12-16: Q2–Q4 and Q6–Q8 decided under the user's delegation (practical effort, guarantees in
   practice), with seven decision points (DP1–DP7) placing the experiments they depend on in the migration
   order.
