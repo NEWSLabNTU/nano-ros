@@ -80,15 +80,19 @@ path = "target"
 free_gib = 75
 source = "243 (m596), 2026-12-16, cold `just ci gate` at #6816 head 966816be5f: peak write 59.7 G + 25 %"
 
-# `just build-test-fixtures lane=tier1`. Unmeasured: on 175 a gate worktree
-# plus a tier-1 build took 255 G down to 16 G and #6781's fixture step died
-# on ENOSPC, and GitHub #5770 records that a tier-1 build needs more than
-# 127 G. Measure with
-#   just trim-caches --measure-run 'just build-test-fixtures lane=tier1'
-# on a gate host and record `free_gib` and `source` here (175 is measuring
-# it).
+# `just build-test-fixtures lane=tier1`, measured COLD on 175, 2026-12-16
+# (`just trim-caches --measure-run`): peak write 176 G, and three readings
+# agree (the tool's low point, the worktree's own growth from 5 to 181 G, no
+# other tree changing). By area: fixture-classes 44.6, zephyr-workspace-builds
+# 39.4, sizes-probe 23.5, corrosion-cargo 4.3, metadata-probe 3.1, target 2.2,
+# cli-target 0.9: 118 G. The other 58 G landed outside every area; since this
+# change `--measure-run` names those directories too (build-root kinds that
+# are not areas, and every gitignored directory in the checkout), so the next
+# measurement says where. A warm run writes far less, so this floor is the
+# cold host's: what a fresh worktree needs before its first tier-1 build.
 [floor.fixtures-tier1]
-unmeasured = "175 measures it during its #6781 fixture redo; GitHub #5770: a tier-1 build needs more than 127 G"
+free_gib = 220
+source = "175, 2026-12-16, cold `just build-test-fixtures lane=tier1`: peak write 176 G + 25 %"
 
 # The other fixture lanes (`scripts/build/fixture-lane.sh`'s lane list): each
 # keeps the fixed 60 G until measured the same way.

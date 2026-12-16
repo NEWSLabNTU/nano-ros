@@ -585,6 +585,48 @@ def area_sizes(cfg: dict) -> dict[str, int]:
     return out
 
 
+def outside_area_dirs(cfg: dict) -> list[Path]:
+    """Where a run can write that no area counts (GitHub #6838 follow-up: a
+    cold tier-1 fixture build on 175 wrote 176 G, 58 G of it outside every
+    area). Two sources, neither a hand-kept list: each kind dir under the
+    build root that is not an area, and each gitignored directory in the
+    checkout outside the build root (`git ls-files --others --ignored
+    --directory`: leaf `build/` dirs under `examples/`, `generated/` trees,
+    per-leaf target dirs). Area roots, and anything under one, are left out."""
+    areas = [a.resolve() for k, sp in cfg.get("area", {}).items()
+             if (a := area_path(k, sp)) is not None]
+
+    def in_area(p: Path) -> bool:
+        p = p.resolve()
+        return any(p == a or a in p.parents or p in a.parents for a in areas)
+
+    out: list[Path] = []
+    broot = build_root.build_root(ROOT)
+    if broot.is_dir():
+        out += [c for c in sorted(broot.iterdir()) if c.is_dir() and not in_area(c)]
+    try:
+        listed = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "--others", "--ignored",
+             "--exclude-standard", "--directory", "-z"],
+            capture_output=True, text=True, check=True).stdout.split("\0")
+    except (OSError, subprocess.CalledProcessError):
+        listed = []
+    broot_r = broot.resolve()
+    for rel in listed:
+        if not rel.endswith("/"):
+            continue  # a loose ignored file, not a directory a run fills
+        p = ROOT / rel.rstrip("/")
+        pr = p.resolve()
+        if pr == broot_r or broot_r in pr.parents or in_area(p):
+            continue
+        out.append(p)
+    return out
+
+
+def outside_area_sizes(dirs: list[Path]) -> dict[Path, int]:
+    return {d: size_of(d) for d in dirs if d.is_dir()}
+
+
 def measure_run(cmd: str, budgets_file: Path = BUDGETS, interval: float = 5.0) -> int:
     """Run `cmd` (a shell command) and print what it wrote: each area's growth,
     and the filesystem's LOW POINT of free space while it ran, sampled every
@@ -597,6 +639,7 @@ def measure_run(cmd: str, budgets_file: Path = BUDGETS, interval: float = 5.0) -
 
     cfg = tomllib.loads(budgets_file.read_text())
     before, free0 = area_sizes(cfg), shutil.disk_usage(ROOT).free
+    others0 = outside_area_sizes(outside_area_dirs(cfg))
     low = [free0]
     done = threading.Event()
 
@@ -618,9 +661,30 @@ def measure_run(cmd: str, budgets_file: Path = BUDGETS, interval: float = 5.0) -
     for kind in before:
         print(f"trim-caches: measure: {kind}: {before[kind] / GIB:.1f} -> "
               f"{after[kind] / GIB:.1f} G ({(after[kind] - before[kind]) / GIB:+.1f} G)")
+    # GitHub #6838 follow-up -- what the areas do not count, by directory, so
+    # a floor's measurement says where the rest of the write went.
+    others1 = outside_area_sizes(outside_area_dirs(cfg))
+    grew = sorted(((d, others1.get(d, 0) - others0.get(d, 0))
+                   for d in set(others0) | set(others1)), key=lambda x: -x[1])
+    in_areas = sum(after[k] - before[k] for k in before)
+    outside = sum(g for _, g in grew if g > 0)
+    print(f"trim-caches: measure: outside the areas: {outside / GIB:+.1f} G "
+          f"(the areas: {in_areas / GIB:+.1f} G)")
+    for d, g in grew:
+        if g < 0.1 * GIB:
+            break
+        try:
+            shown = d.relative_to(ROOT)
+        except ValueError:
+            shown = d
+        print(f"trim-caches: measure:   {shown}: {g / GIB:+.1f} G")
     print(f"trim-caches: measure: filesystem free {free0 / GIB:.1f} G before, "
           f"{low[0] / GIB:.1f} G at its lowest, {free1 / GIB:.1f} G after: "
           f"peak write {(free0 - low[0]) / GIB:.1f} G")
+    unseen = (free0 - free1) - in_areas - outside
+    if unseen > GIB:
+        print(f"trim-caches: measure: {unseen / GIB:.1f} G of the net write is in neither "
+              f"(outside this checkout: the shared store, a Zephyr workspace, /tmp)")
     return rc
 
 
