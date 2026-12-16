@@ -849,6 +849,14 @@ fn validate_realtime(p: &RealtimeProfile) -> Result<(), String> {
     if let Some(d) = &p.describes {
         validate_describes(d)?;
     }
+    // GitHub #6832 -- a board fact states a cost, so it cannot name a period.
+    if let Some(Param::Board(key)) = &p.session_deadline {
+        return Err(format!(
+            "`session_deadline` names the board fact `{key}`, which states a cost, not \
+             a period; name a knob ({{ knob = \"...\" }}) or write an expression \
+             ({{ expr = \"...\" }})"
+        ));
+    }
     let tasks: Vec<&str> = p.tasks.iter().map(|t| t.name.as_str()).collect();
     for (dir, list) in p.directions() {
         for (i, c) in list.iter().enumerate() {
@@ -1397,6 +1405,24 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
     fn refused(text: &str, needle: &str) {
         let e = parse_rmw_realtime(text, "x").unwrap_err();
         assert!(e.contains(needle), "{needle:?} not in {e}");
+    }
+
+    // GitHub #6832.
+    #[test]
+    fn a_session_deadline_is_a_knob_or_an_expression_and_a_claim() {
+        let head = "[rmw.realtime]\nstatus = \"unprofiled\"\nlink_callback = true\n";
+        refused(
+            &format!("{head}session_deadline = {{ board = \"net.lease\" }}\n"),
+            "states a cost, not a period",
+        );
+        for d in ["{ knob = \"xrce.heartbeat_ms\" }", "{ expr = \"3333\" }"] {
+            let p = parse_rmw_realtime(&format!("{head}session_deadline = {d}\n"), "x")
+                .unwrap()
+                .unwrap();
+            assert!(p.session_deadline.is_some());
+            assert_eq!(p.link_callback, Some(true));
+            assert_eq!(realtime_claims(&p), ["link_callback", "session_deadline"]);
+        }
     }
 
     #[test]

@@ -6027,8 +6027,7 @@ mod tests {
             // A pass of its own level runs to completion, so it delays `cb`
             // only before `cb` starts: one pass ahead of it, then its run.
             assert_eq!(r_us(&c, "cb"), 5 + 150);
-            // A pass of a more urgent level also preempts it once it runs:
-            // 150 + ⌈R / 50⌉ · 5 = 170 on the boot level below.
+            // A pass of a more urgent level also preempts it once it runs.
             let mut c = core(vec![
                 task("urgent", 0, 0, 1, 1_000_000, 1_000_000),
                 task("cb", 1, 0, 150, 1_000, 1_000),
@@ -6041,7 +6040,10 @@ mod tests {
                 WakeEffect::Turn,
                 Some(50),
             )]);
-            assert!(r_us(&c, "cb") >= 1 + 150 + 4 * 5, "{}", r_us(&c, "cb"));
+            // Before `cb` starts: the urgent job (1), and one pass of each
+            // level (5 + 5). Then its 150, and the level-0 passes that preempt
+            // it: ⌈176 / 50⌉ = 4, one already counted, so 3 more (15).
+            assert_eq!(r_us(&c, "cb"), 1 + 5 + 5 + 150 + 15);
         }
 
         #[test]
@@ -6233,11 +6235,13 @@ mod tests {
 
         #[test]
         fn a_route_deadline_fires_at_most_once_per_release_of_its_trigger() {
-            let with = |trigger: &str| {
-                let mut c = core(vec![
-                    task("cb", 0, 0, 10, 1_000, 1_000),
-                    task("/n/in", 0, 1, 10, 100, 1_000),
-                ]);
+            let with_jitter = |trigger: &str, jitter_us: u64| {
+                let mut input = task("/n/in", 0, 1, 10, 100, 1_000);
+                input.arrival = Some(Arrival {
+                    period_us: 100,
+                    jitter_us,
+                });
+                let mut c = core(vec![task("cb", 0, 0, 10, 1_000, 1_000), input]);
                 c.overheads.pass_chores = stated(5);
                 c.boot_level = Some(0);
                 c.pass_wake = stating(vec![WakeSource {
@@ -6251,9 +6255,15 @@ mod tests {
                 }]);
                 c
             };
-            // Rated by `/n/in`'s 100 µs release: R = 10 + 10 + ⌈.⌉ passes of 5.
-            let rated = r_us(&with("/n/in"), "cb");
-            assert!(rated > 20, "{rated}");
+            let with = |trigger: &str| with_jitter(trigger, 0);
+            // Rated by `/n/in`'s release, 100 µs: `/n/in` (rank 1, 10 µs)
+            // blocks `cb`, one route pass (5 µs) is released before `cb`
+            // starts, then `cb` runs: 10 + 5 + 10.
+            assert_eq!(r_us(&with("/n/in"), "cb"), 25);
+            // With the trigger's release jitter, two firings can come
+            // `period - jitter` apart: at 90 µs, a second pass is released
+            // before `cb` starts (⌊(15 + 90) / 100⌋ + 1 = 2): 10 + 10 + 10.
+            assert_eq!(r_us(&with_jitter("/n/in", 90), "cb"), 30);
             // A trigger with no task of that name: unrated, named.
             let m = missing(&with("/n/elsewhere"), "cb");
             assert!(
