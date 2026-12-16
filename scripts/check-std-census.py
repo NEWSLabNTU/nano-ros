@@ -857,6 +857,89 @@ def site_features(rs: Path, file_cfgs: set):
 
 
 
+def _balanced(text: str, start: int) -> int | None:
+    """Index just past the `]` closing the `[` at `start`, or None."""
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "[":
+            depth += 1
+        elif text[i] == "]":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+    return None
+
+
+def _split_top(body: str) -> list:
+    """`body` split on the commas at parenthesis depth 0."""
+    out, depth, cur = [], 0, []
+    for ch in body:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    if "".join(cur).strip():
+        out.append("".join(cur).strip())
+    return out
+
+
+def no_std_attr(lib_rs: Path):
+    """How a crate root declares `no_std`, read from its inner attributes.
+
+    Returns None (not `no_std`), `("no_std", set())`, or
+    `("cfg_attr", <features that make it std>)`. Comments are stripped first,
+    so a doc comment that names `#![no_std]` changes nothing: the crate set
+    used to be chosen by the literal text, and a doc line pulled a crate in
+    while a `cfg_attr` declaration kept another out.
+
+    For `#![cfg_attr(not(feature = "X"), no_std)]` (or `not(any(feature =
+    "X", feature = "Y"))`), the crate is `std` whenever X is on, so X GRANTS
+    std: a site gated on X compiles against `std` by construction and needs
+    no `compile_error!`. Any other predicate (`not(test)`, a target test)
+    grants nothing here, so the crate is checked as plainly `no_std`.
+    """
+    try:
+        text = strip_comments(lib_rs.read_text(errors="replace"))
+    except OSError:
+        return None
+    for m in re.finditer(r"#!\s*\[", text):
+        end = _balanced(text, m.end() - 1)
+        if end is None:
+            continue
+        body = re.sub(r"\s+", " ", text[m.end() : end - 1]).strip()
+        if body == "no_std":
+            return ("no_std", set())
+        cm = re.fullmatch(r"cfg_attr\s*\((.*)\)", body)
+        if not cm:
+            continue
+        parts = _split_top(cm.group(1))
+        if len(parts) < 2 or "no_std" not in parts[1:]:
+            continue
+        pred = parts[0]
+        grants = set()
+        nm = re.fullmatch(r"not\s*\((.*)\)", pred)
+        if nm:
+            inner = nm.group(1).strip()
+            am = re.fullmatch(r"any\s*\((.*)\)", inner)
+            items = _split_top(am.group(1)) if am else [inner]
+            feats = [FEATURE_RE.fullmatch(i.strip()) for i in items]
+            if all(feats):
+                grants = {f.group(1) for f in feats}
+        return ("cfg_attr", grants)
+    return None
+
+
+def std_grants(crate_dir: Path) -> set:
+    """Features that make `crate_dir`'s crate `std` (see `no_std_attr`)."""
+    attr = no_std_attr(crate_dir / "src" / "lib.rs")
+    return attr[1] if attr else set()
+
+
 def default_guard_crates():
     """The nine census crates, plus every other `no_std` crate in `packages/`.
 
@@ -865,24 +948,22 @@ def default_guard_crates():
     in a board or a backend, and widening it is FREE — measured at 132 further
     `no_std` crates and zero violations, so the wider scope costs a walk and
     buys the whole tree.
+
+    The packages come from cargo (`cargo_workspaces.packages`, one `cargo
+    metadata` per workspace root), and a package is in when its library root
+    declares `no_std` (`no_std_attr`), unconditionally or through `cfg_attr`.
     """
+    import cargo_workspaces
+
     out = []
     for scope in SCOPE:
         root = REPO / scope
         if root.is_dir():
             out += sorted(root.iterdir())
-    skip = {"target", "build", "third-party", "generated", ".git", "node_modules"}
-    stack = [REPO / "packages"]
-    while stack:
-        d = stack.pop()
-        for child in sorted(d.iterdir()):
-            if not child.is_dir() or child.name in skip:
-                continue
-            lib = child / "src" / "lib.rs"
-            if (child / "Cargo.toml").is_file() and lib.is_file():
-                if "#![no_std]" in lib.read_text(errors="replace"):
-                    out.append(child)
-            stack.append(child)
+    for pkg in cargo_workspaces.packages("packages"):
+        lib = pkg["lib"]
+        if lib and no_std_attr(Path(lib)) is not None:
+            out.append(Path(pkg["manifest_path"]).parent)
     seen, uniq = set(), []
     for c in out:
         if c not in seen:
@@ -903,6 +984,7 @@ def guard_check(crate_dirs=None):
                 continue
             mod_cfgs = module_cfgs(src)
             guards = guarded_features(src)
+            flavours = FLAVOURS | std_grants(crate_dir)
             for rs in tracked(src, suffix=".rs"):
                 if rs.name == "generated.rs":
                     continue
@@ -913,9 +995,11 @@ def guard_check(crate_dirs=None):
                 # has been here since issue 0701 and could never fire while
                 # `FEATURE_RE` was the only source of `feats`.
                 for n, feats in site_features(rs, mod_cfgs.get(rs, set())):
-                    if feats & FLAVOURS or "test" in feats:
-                        continue  # gated on the flavour itself, or test-only
-                    caps = feats - FLAVOURS
+                    if feats & flavours or "test" in feats:
+                        # gated on a flavour, on a feature that makes this
+                        # crate `std` (a `cfg_attr` root), or test-only
+                        continue
+                    caps = feats - flavours
                     if caps and not (caps & guards):
                         try:
                             shown = rs.relative_to(REPO)
@@ -1037,18 +1121,86 @@ def self_test():
                 file=sys.stderr,
             )
             return 1
+
+        # The crate set is decided by PARSED inner attributes. A doc comment
+        # that names the attribute is prose; a `cfg_attr` declaration is not.
+        def attr_of(text):
+            lib = tmp / "attr" / "src" / "lib.rs"
+            lib.parent.mkdir(parents=True, exist_ok=True)
+            lib.write_text(text)
+            return no_std_attr(lib)
+
+        attr_cases = [
+            ("//! This crate is `#![no_std]`-clean.\npub fn f() {}\n", None),
+            ("/* #![no_std] */\npub fn f() {}\n", None),
+            ("#![no_std]\n", ("no_std", set())),
+            ('#![cfg_attr(not(feature = "build-helpers"), no_std)]\n', ("cfg_attr", {"build-helpers"})),
+            ('#![cfg_attr(\n    not(any(feature = "a", feature = "b")),\n    no_std\n)]\n', ("cfg_attr", {"a", "b"})),
+            ("#![cfg_attr(not(test), no_std)]\n", ("cfg_attr", set())),
+            ('#![cfg_attr(any(target_os = "none"), no_std)]\n', ("cfg_attr", set())),
+            ('#![cfg_attr(docsrs, feature(doc_cfg))]\n', None),
+        ]
+        for text, want in attr_cases:
+            got = attr_of(text)
+            if got != want:
+                print(f"[self-test FAIL] no_std_attr({text!r}) = {got}, want {want}", file=sys.stderr)
+                return 1
+
+        # A `cfg_attr` crate is CHECKED, and a site gated on the feature that
+        # makes it `std` is fine by construction, while a site gated on any
+        # other capability still needs its guard (the negative control).
+        src3 = tmp / "fake-cfg-attr" / "src"
+        src3.mkdir(parents=True)
+        (src3 / "lib.rs").write_text(
+            '#![cfg_attr(not(feature = "build-helpers"), no_std)]\n'
+            '#[cfg(feature = "build-helpers")]\n'
+            "pub fn helper() { let _ = std::fs::read(\"x\"); }\n"
+            '#[cfg(feature = "other-cap")]\n'
+            "pub fn other() { let _ = std::fs::read(\"y\"); }\n"
+        )
+        bad = guard_check([tmp / "fake-cfg-attr"])
+        if [sorted(b[3]) for b in bad] != [["other-cap"]]:
+            print(
+                "[self-test FAIL] a cfg_attr crate must report its `other-cap` site and "
+                f"only that one (`build-helpers` makes it std); got {bad}",
+                file=sys.stderr,
+            )
+            return 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("check-std-census --check-guards: self-test OK (11 cases)")
+    print("check-std-census --check-guards: self-test OK (20 cases)")
     return 0
 
 
 def main_guards():
-    bad = guard_check()
+    import cargo_workspaces
+
+    crates = default_guard_crates()
+    # Reach: every package whose library root PARSES as `no_std` is checked.
+    # Choosing by the literal text left out each crate that is `no_std` only
+    # through `cfg_attr`, and let a doc comment pull one in; this holds the
+    # selection to the rule rather than to a spelling.
+    missing = sorted(
+        str(Path(p["manifest_path"]).parent.relative_to(REPO))
+        for p in cargo_workspaces.packages("packages")
+        if p["lib"]
+        and no_std_attr(Path(p["lib"])) is not None
+        and Path(p["manifest_path"]).parent not in set(crates)
+    )
+    if missing:
+        print(
+            "[FAIL] capability flavour guards: these crates are `no_std` by their "
+            f"attributes but not in the checked set: {missing}",
+            file=sys.stderr,
+        )
+        return 1
+    cfg_attr = [c for c in crates if (no_std_attr(c / "src" / "lib.rs") or ("",))[0] == "cfg_attr"]
+    bad = guard_check(crates)
     if not bad:
         print(
             "capability flavour guards: OK "
-            "(every capability-gated `std::` site names a `compile_error!`)"
+            "(every capability-gated `std::` site names a `compile_error!`; "
+            f"{len(crates)} no_std crates, {len(cfg_attr)} of them through `cfg_attr`)"
         )
         return 0
     print(
