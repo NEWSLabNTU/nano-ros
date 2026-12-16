@@ -91,7 +91,23 @@ pub struct SiteConfig {
     /// while `AUTOPILOT_HOST` is supplied per invocation.
     #[serde(default)]
     pub upload: BTreeMap<String, String>,
+
+    /// The zenoh connect budget, in milliseconds, of every zenoh image in this
+    /// `system.toml` that builds for this board: the image's
+    /// `zenoh.connect_timeout_ms` knob, under the image's own
+    /// `[image.<id>.knobs.zenoh]` and `[image_defaults.knobs.zenoh]`, which
+    /// win over it.
+    ///
+    /// The project's fact, not the board's: the same board reached over a TAP
+    /// connects in one attempt, while QEMU's user network can drop a handshake
+    /// frame under host load, and only the project knows how it boots the
+    /// image. An image whose RMW is not zenoh ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect_timeout_ms: Option<i64>,
 }
+
+/// The registry key [`SiteConfig::connect_timeout_ms`] states for an image.
+pub const CONNECT_TIMEOUT_KNOB: &str = "zenoh.connect_timeout_ms";
 
 /// Which rung of the ladder supplied a value.
 ///

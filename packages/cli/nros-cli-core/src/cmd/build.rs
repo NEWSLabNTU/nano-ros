@@ -12257,6 +12257,9 @@ pub(crate) fn collect_images(
     packages: &[cargo_nano_ros::provider_scan::WorkspacePackage],
 ) -> Result<Bringups> {
     let mut out = Vec::new();
+    // GitHub #6895 -- the board catalog a `[board_config]` key is matched
+    // through, loaded once, and only for a bringup that has the table.
+    let mut catalog: Option<Option<crate::orchestration::board_descriptor::BoardCatalog>> = None;
     for pkg in packages {
         let system_toml = pkg.dir.join("system.toml");
         if !system_toml.is_file() {
@@ -12270,9 +12273,54 @@ pub(crate) fn collect_images(
         // this point went with the table.
         let sys: crate::orchestration::cargo_metadata_schema::SystemToml =
             toml::from_str(&text).wrap_err_with(|| format!("parsing {}", system_toml.display()))?;
-        out.push((pkg.name.clone(), pkg.dir.clone(), image_set(&sys)));
+        let mut set = image_set(&sys);
+        if !sys.board_config.is_empty() {
+            let catalog = catalog.get_or_insert_with(|| {
+                crate::orchestration::nano_ros_root::resolve(None, &pkg.dir)
+                    .and_then(|root| crate::cmd::board::catalog_for_dir(&root, &pkg.dir).ok())
+            });
+            fold_site_knobs(
+                &sys,
+                &mut set,
+                catalog.as_ref(),
+                &system_toml.display().to_string(),
+            )?;
+        }
+        out.push((pkg.name.clone(), pkg.dir.clone(), set));
     }
     Ok(out)
+}
+
+// GitHub #6895.
+/// Each image's knobs from its board's `[board_config]` block
+/// ([`crate::cmd::board_facts::site_image_knobs`]), folded UNDER what the
+/// image and `[image_defaults]` state, so every reader of the image set --
+/// the cargo road's env rows, the cmake road's image-env file and the
+/// configure digest that names its build directory -- reads one answer.
+pub(crate) fn fold_site_knobs(
+    sys: &crate::orchestration::cargo_metadata_schema::SystemToml,
+    set: &mut plan::ImageSet,
+    catalog: Option<&crate::orchestration::board_descriptor::BoardCatalog>,
+    origin: &str,
+) -> Result<()> {
+    let defaults = set.defaults.clone().unwrap_or_default();
+    for (id, img) in &mut set.images {
+        let board = img.board.clone().or_else(|| defaults.board.clone());
+        let site = crate::cmd::board_facts::site_image_knobs(
+            &sys.board_config,
+            catalog,
+            board.as_deref(),
+            img.rmw.as_deref(),
+            origin,
+        )
+        .wrap_err_with(|| format!("[image.{id}]"))?;
+        for (k, v) in site {
+            if !defaults.knobs.0.contains_key(&k) {
+                img.knobs.0.entry(k).or_insert(v);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The `[image.*]` half of one parsed `system.toml`: every image with its RMW
@@ -13312,7 +13360,8 @@ mod lock_names_package_tests {
 
 #[cfg(test)]
 mod effective_images_tests {
-    use super::effective_images;
+    use super::{effective_images, fold_site_knobs, image_set, plan};
+    use std::path::PathBuf;
 
     /// `[system]` requires `name`, `rmw` and `domain_id`, so a fixture cannot
     /// omit `rmw` to mean "undeclared" — it carries the EMPTY string, which is
@@ -13351,6 +13400,85 @@ mod effective_images_tests {
     fn nothing_declared_resolves_to_the_default() {
         let got = effective_images(&sys("", ""));
         assert_eq!(got["linux"].rmw.as_deref(), Some("zenoh"));
+    }
+
+    /// The env rows `nros build` writes for image `id` of `text`: its image
+    /// set with the `[board_config]` knobs folded in, then the image's layers.
+    fn site_rows(text: &str, id: &str) -> eyre::Result<std::collections::BTreeMap<String, String>> {
+        let sys: crate::orchestration::cargo_metadata_schema::SystemToml =
+            toml::from_str(text).unwrap_or_else(|e| panic!("parse: {e}\n{text}"));
+        let mut set = image_set(&sys);
+        fold_site_knobs(&sys, &mut set, None, "system.toml")?;
+        let images = plan::all_images(&[(String::new(), PathBuf::new(), set)]);
+        let (_, _, _, img) = images
+            .iter()
+            .find(|(_, _, i, _)| i == id)
+            .expect("the image");
+        crate::cmd::leaf_settings::image_block_layers(Some(id), img, None)
+    }
+
+    const SLIRP: &str = "[system]\nname = \"demo\"\nrmw = \"\"\ndomain_id = 0\n\n\
+        [image.qemu]\nboard = \"mps2-an385-freertos\"\nlocator = \"tcp/10.0.2.2:7447\"\n\n\
+        [board_config.\"mps2-an385-freertos\"]\nconnect_timeout_ms = 10000\n";
+
+    /// A board's `[board_config]` budget reaches the env rows of an image
+    /// that builds for it, by the registry's env spelling.
+    #[test]
+    fn a_board_config_connect_budget_reaches_the_image_rows() {
+        let rows = site_rows(SLIRP, "qemu").unwrap();
+        assert_eq!(
+            rows.get("NROS_ZENOH_CONNECT_TIMEOUT_MS")
+                .map(String::as_str),
+            Some("10000")
+        );
+    }
+
+    /// The image's own knob, and `[image_defaults]`'s, win over the board's.
+    #[test]
+    fn an_images_own_connect_budget_wins_over_its_board_config() {
+        let own = format!("{SLIRP}\n[image.qemu.knobs.zenoh]\nconnect_timeout_ms = 3000\n");
+        let rows = site_rows(&own, "qemu").unwrap();
+        assert_eq!(
+            rows.get("NROS_ZENOH_CONNECT_TIMEOUT_MS")
+                .map(String::as_str),
+            Some("3000")
+        );
+        let defaults =
+            format!("{SLIRP}\n[image_defaults.knobs.zenoh]\nconnect_timeout_ms = 2000\n");
+        let rows = site_rows(&defaults, "qemu").unwrap();
+        assert_eq!(
+            rows.get("NROS_ZENOH_CONNECT_TIMEOUT_MS")
+                .map(String::as_str),
+            Some("2000")
+        );
+    }
+
+    /// An image whose RMW is not zenoh gets no row and no refusal, and an
+    /// image on another board is untouched.
+    #[test]
+    fn a_board_config_connect_budget_skips_other_rmws_and_boards() {
+        let text = format!(
+            "{SLIRP}\n[image.qemu_xrce]\nboard = \"mps2-an385-freertos\"\nrmw = \"xrce\"\n\n\
+             [image.linux]\nboard = \"linux\"\n"
+        );
+        for id in ["qemu_xrce", "linux"] {
+            let rows = site_rows(&text, id).unwrap();
+            assert!(
+                !rows.contains_key("NROS_ZENOH_CONNECT_TIMEOUT_MS"),
+                "{id}: {rows:?}"
+            );
+        }
+    }
+
+    /// The block is still read with its schema: an unknown key is refused,
+    /// and a value the registry row does not admit is refused naming the key.
+    #[test]
+    fn a_board_config_block_is_still_checked() {
+        let typo = SLIRP.replace("connect_timeout_ms", "connect_timeout");
+        let e = format!("{:#}", site_rows(&typo, "qemu").unwrap_err());
+        assert!(e.contains("connect_timeout"), "{e}");
+        let bad = SLIRP.replace("10000", "\"ten\"");
+        assert!(site_rows(&bad, "qemu").is_err());
     }
 }
 
