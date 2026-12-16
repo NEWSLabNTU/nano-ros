@@ -10890,6 +10890,60 @@ fn test_bind_group_sched_seeded_resolves() {
     );
 }
 
+// GitHub #6877.
+/// The group table keys a node by its identity hash, which normalises the
+/// namespace as the node table does: a binding seeded under `""` applies to
+/// the node built under `"/"`, and one seeded under another node or another
+/// namespace does not.
+#[test]
+fn a_group_binding_finds_its_node_whatever_the_namespace_spelling() {
+    use crate::executor::sched_context::{SchedContext, SchedContextId};
+
+    let session = MockSession::new();
+    let mut executor = executor_with_clock(session);
+    let _sc1 = executor
+        .create_sched_context(SchedContext::default())
+        .unwrap();
+    let sc2 = executor
+        .create_sched_context(SchedContext::default())
+        .unwrap();
+    executor
+        .bind_group_sched("other", "/", "ctrl", SchedContextId(1))
+        .unwrap();
+    executor
+        .bind_group_sched("node", "/elsewhere", "ctrl", SchedContextId(1))
+        .unwrap();
+    executor.bind_group_sched("node", "", "ctrl", sc2).unwrap();
+    let nid = executor.node_builder("node").build().unwrap();
+    executor.apply_node_default_sched(0, Some(nid), Some("ctrl"));
+    assert_eq!(executor.sched_context_bindings[0], sc2);
+    // The other node's group of the same name keeps its own binding.
+    let other = executor.node_builder("other").build().unwrap();
+    executor.apply_node_default_sched(1, Some(other), Some("ctrl"));
+    assert_eq!(executor.sched_context_bindings[1], SchedContextId(1));
+    // A name the node table cannot hold is refused, as it was when the entry
+    // held the name.
+    let long = "n".repeat(65);
+    assert_eq!(
+        executor.bind_group_sched(&long, "/", "ctrl", sc2),
+        Err(crate::executor::types::BindError::NameTooLong)
+    );
+}
+
+// GitHub #6877.
+/// The table reserves one entry per callback slot, so the entry must not hold
+/// the node's name and namespace again: it keys the node by hash.
+#[test]
+fn a_group_entry_holds_no_node_name() {
+    use core::mem::size_of;
+    assert!(
+        size_of::<crate::executor::storage::GroupSchedEntry>()
+            < 2 * size_of::<heapless::String<64>>(),
+        "group entry is {} bytes",
+        size_of::<crate::executor::storage::GroupSchedEntry>()
+    );
+}
+
 /// Two groups on the SAME node each resolve to their own SC (sub-node split).
 #[test]
 fn test_bind_group_sched_sub_node_split() {
