@@ -334,7 +334,7 @@ put "$n/node/package.xml" '<package format="3"><name>my_node</name><version>0.1.
 # nests a type of missing_msgs.
 rc=0
 cargo_out="$(env -u AMENT_PREFIX_PATH NROS_INTERFACE_SEARCH_PATH="$n/src" \
-    "$NROS_BIN" generate c --manifest "$n/node/package.xml" --output "$n/out" 2>&1)" || rc=$?
+    "$NROS_BIN" interface generate c --manifest "$n/node/package.xml" --output "$n/out" 2>&1)" || rc=$?
 block="$(sed -n '/error\[NROS-0044\]/,/explain: nros code show NROS-0044/p' <<<"$cargo_out")"
 check "12. not found is NROS-0044 on the cargo road, naming the wanting package" \
     "$([ "$rc" -ne 0 ] && grep -qF 'interface package `missing_msgs` cannot be read' <<<"$block" \

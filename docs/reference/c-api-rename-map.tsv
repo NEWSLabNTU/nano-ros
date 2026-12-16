@@ -131,6 +131,7 @@ NROS_DIAG_IMAGE_ENV_NAMES_KNOB	NROS_DIAG_IMAGE_ENV_NAMES_KNOB	build	a diagnostic
 NROS_DIAG_IMAGE_FRAMEWORK_REFUSED	NROS_DIAG_IMAGE_FRAMEWORK_REFUSED	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_IMAGE_NO_BOARD	NROS_DIAG_IMAGE_NO_BOARD	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_IMAGE_OVER_MEMORY_BUDGET	NROS_DIAG_IMAGE_OVER_MEMORY_BUDGET	build	a diagnostic code, generated from the code list (RFC-0129 D4)
+NROS_DIAG_INTERFACE_PACKAGE_UNREADABLE	NROS_DIAG_INTERFACE_PACKAGE_UNREADABLE	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_LINK_NOT_ON_BOARD	NROS_DIAG_LINK_NOT_ON_BOARD	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_NO_IMAGE_DECLARED	NROS_DIAG_NO_IMAGE_DECLARED	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_PLATFORM_NO_FAMILY	NROS_DIAG_PLATFORM_NO_FAMILY	build	a diagnostic code, generated from the code list (RFC-0129 D4)
