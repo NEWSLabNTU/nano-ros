@@ -416,6 +416,8 @@ derived.
   chain X, split for deadline Y, merged for resource Z).
 
 **How the analysis checks a mapping**, derived or authored alike:
+- (D17 replaces the fixed-attribute assumption: an item may also be its own thread, or a thread with a
+  preemption threshold, and a shared thread's priority may follow its item. What follows is the R2/R4 case.)
 - Each worker thread is a fixed-priority, non-preemptive (run-to-completion) server of its items on its core,
   with a **stated dispatch order** among its ready items: by rank (RFC-0150 S2's within-level rank) or FIFO.
   Among items released at the same instant, **data-flow precedence comes first** (D10 case 12): a producer
@@ -1087,6 +1089,106 @@ What the design does with it:
   considered as the oracle and not adopted: none models run-to-completion worker threads with data-flow
   precedence and sampled reads. Their test task sets are used as seeds.
 
+### D17 — Execution contexts are what the RTOS provides
+
+The user's direction of 2026-12-16: the design relies on what the RTOS actually provides. "A worker thread
+with fixed attributes" was an assumption, not a requirement, and it may change. This section replaces that
+assumption.
+
+**The rule (user, 2026-12-16):** the contract, the launch files and nano-ros user code stay agnostic of the
+RTOS. None of them names a thread, a priority, a threshold or a realization. **The mapper derives the
+method** from the contract's guarantees and the target's primitives and resources. **Where no method on the
+target can make a guarantee, the build refuses**, naming the guarantee and what the target lacks (a
+primitive, RAM, a thread slot, a stated fact). A refusal is never answered by weakening the guarantee
+silently. D8's mapping now chooses, per group of items, one of the **realizations** below. Each is built
+only from primitives the target RTOS has, and each has its own analysis.
+
+**What all four RTOSes provide** (read from the kernels for this RFC, D16 point 5, plus):
+- preemptive fixed-priority threads, with the priority set at creation and **changeable at run time**:
+  `vTaskPrioritySet` (FreeRTOS `task.h:1190`), `k_thread_priority_set` (Zephyr `kernel.h:847`),
+  `tx_thread_priority_change` (ThreadX), `sched_setparam` (NuttX, POSIX);
+- a wake primitive (task notification, semaphore, event flags), message queues, and priority-inheriting
+  mutexes (with FreeRTOS's no-handoff caveat, D16 point 5);
+- an interrupt-priority ceiling.
+
+**What only some provide:**
+
+| Primitive | Where | Use |
+| --- | --- | --- |
+| **Preemption threshold**: a thread runs at its priority, but only threads above its threshold may preempt it | ThreadX: `tx_thread_create(…, priority, preempt_threshold, …)`, `tx_thread_preemption_change` (`tx_api.h:1763`, `1208`) | a group of items that cannot preempt each other, without sharing a thread |
+| **Cooperative priorities**: a thread no other thread can preempt | Zephyr: negative priorities, `K_PRIO_COOP` (`kernel.h:53`, `NUM_COOP_PRIORITIES`) | the same non-preemptive group, at its top band only |
+| **EDF among equal priorities** | Zephyr: `CONFIG_SCHED_DEADLINE`, `k_thread_deadline_set` (`kernel.h:883`) | deadline order within one priority band |
+| **A sporadic server** | NuttX: `CONFIG_SCHED_SPORADIC` | a budget enforced by the kernel (D16 point 5) |
+| **Kernel work queues** | NuttX `SCHED_HPWORK`/`SCHED_LPWORK`; Zephyr `k_work_q` | deferred work already present in the image, which is a `foreign` or `driver` item to account for, not a realization nano-ros chooses |
+
+**Equal-priority behaviour is a target fact, not a default.**
+- FreeRTOS time-slices equal-priority tasks by default (`configUSE_TIME_SLICING` defaults to 1,
+  `FreeRTOS.h:2750`). Zephyr (`CONFIG_TIMESLICING`), ThreadX (a per-thread time slice) and NuttX (`SCHED_RR`
+  with `RR_INTERVAL`) can do the same.
+- Two threads at one priority with slicing on interleave at tick boundaries, so neither runs to completion
+  relative to the other.
+- nano-ros sets this switch in the configuration it owns, and the analysis reads it: either distinct
+  priorities, or slicing off (FIFO), or round-robin modelled with its quantum. An unknown setting is a gap.
+
+**The realizations D8 chooses from:**
+- **R1. One thread per item.**
+  - The item runs in its own RTOS thread at its own priority, released by a wake primitive.
+  - *Analysis:* classic preemptive fixed-priority response time analysis (Joseph and Pandya 1986; Audsley
+    et al. 1993) with blocking from locks. The tightest of the four: there is no blocking by lower-priority
+    items except through locks.
+  - *Cost:* a stack and a control block per item, which RAM and the RTOS's thread limit bound.
+  - *Precedence (D10 case 12):* the producer gets the higher priority.
+- **R2. Items sharing a thread, run to completion.** Today's executor.
+  - nano-ros dispatches the items in the stated order (D8). The RTOS sees one thread.
+  - *Analysis:* non-preemptive within the thread. An item waits for at most the longest lower-order item
+    already running, plus every higher-order item released meanwhile.
+  - *Cost:* one stack. The bounds are looser than R1's.
+  - *Precedence:* by dispatch order.
+- **R3. Threads with a preemption threshold** (ThreadX natively; Zephyr cooperative priorities as the
+  special case "threshold = top").
+  - Each item keeps its own thread and priority, but items in a group cannot preempt each other.
+  - *Analysis:* response time analysis with preemption thresholds (Wang and Saksena, RTCSA 1999). It sits
+    between R1 and R2: R2's stack sharing is possible (threads of one non-preemptive group never run
+    interleaved) with tighter bounds than R2 for items outside the group.
+  - Used only where the RTOS has the primitive. It is never emulated.
+- **R4. A shared thread whose priority follows the dispatched item.**
+  - Before running an item, the dispatcher sets the thread's priority to the item's priority with the RTOS's
+    priority-set call, and sets it back after.
+  - This is the dynamic-priority executor analysed for ROS 2 by Arafat et al. ("Response time analysis for
+    dynamic priority scheduling in ROS2", DAC 2022, UNVERIFIED citation, to be checked before the RFC is
+    marked Stable).
+  - *Analysis:* as R2, except that while an item runs, only threads above the item's own priority interfere.
+  - *Cost:* two priority-set calls per item, measured per board as a kernel overhead (D11).
+  - It removes R2's inversion, where a high-priority item waits in a low-priority thread.
+
+**How the mapper chooses** (D8, with nothing from user code):
+1. Start from R1 for every item whose deadline R2 would miss, while the board's stated RAM and thread limit
+   allow.
+2. Group the rest into R2 threads, by the D8 algorithm and D16 point 2.
+3. On ThreadX, prefer R3 over R2 for a group.
+4. Use R4 where a thread holds items of different priorities, and the measured priority-set cost is below
+   the blocking it removes.
+
+5. If some guarantee holds under no realization the target offers, **refuse**. The refusal names the
+   guarantee (the item or chain and its deadline), the best bound any realization reached, and what would
+   close the gap: for example "R1 would meet it, but the board's thread limit is reached", or "needs a
+   preemption threshold, which this RTOS lacks". The same contract on another target may map without
+   change.
+
+The resources the mapper may spend (RAM for stacks, the thread limit, the priority range) are **board
+facts**, stated by the board record (D11), never by user code. The verdict comes from the analysis of the
+chosen realization, never from the choice. Each realization is a
+premise of the item table (P-realization), and a test pins that the runtime realizes it: the priority each
+thread actually has, read back from the RTOS at the seal, and the threshold where one is used.
+
+**What this changes elsewhere:**
+- D8's "each worker thread is a fixed-priority, non-preemptive server" becomes "an R2 or R4 thread is …".
+  R1 and R3 items are threads of their own.
+- D7's slot costs are per R2 item. An R1 item costs a thread instead.
+- RFC-0150's levels and RTIC (phase-562) correspond to realizations:
+  - an RTIC task is R1 on hardware interrupt priorities;
+  - its shared-resource ceiling is the Stack Resource Policy, which R3's threshold generalises.
+
 ## Migration order
 
 1. Land the in-flight steps: #6820 (the end-of-pass lock, event-driven ticks, named wake sources), #6832 (its
@@ -1145,9 +1247,18 @@ What the design does with it:
 - **Q8. Which evidence counts on a safety image?** Today RFC-0151 Q8 denies anything below `Measured`.
   Recommendation: keep that floor, and require `Measured` costs to record their coverage and conditions (D14
   point 1). Probabilistic costs count only with their exceedance probability stated in the requirement.
+- **Q9 (ruled by the user, 2026-12-16).** No realization is chosen by the user. The mapper derives it per
+  target from the contract and the board's resources, and refuses where none can make the guarantee (D17).
 
 ## Changelog
 
+- 2026-12-16: D17, at the user's direction: execution contexts are what the RTOS provides. The fixed-attribute
+  worker thread is no longer assumed. Four realizations (a thread per item; a shared run-to-completion thread;
+  ThreadX preemption thresholds or Zephyr cooperative priorities; a shared thread whose priority follows the
+  item), each built from verified RTOS primitives with its own analysis. Equal-priority time slicing is a
+  stated target fact (FreeRTOS slices by default). The user ruled that contract, launch and user code stay
+  RTOS-agnostic: the mapper derives the realization, and the build refuses where no realization can make a
+  guarantee (Q9).
 - 2026-12-16: D15, the repository split applied to items (rlm owns the vocabulary and the component items;
   each realizer owns its system items, mapping and hardware facts). D16, resolutions of the open questions,
   from the user's direction to study ROS sources and related work:
