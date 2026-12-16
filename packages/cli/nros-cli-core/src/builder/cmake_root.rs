@@ -527,7 +527,11 @@ pub fn render(
         let rel = super::paths::relative_or_err(&spec.workspace, &pkg.dir)?;
         subdirs.push((rel, pkg.name.clone()));
     }
-    if subdirs.is_empty() && !left_out.is_empty() {
+    // GitHub #6850 -- only when the bringup registers no Rust node either: a
+    // pure-Rust image on a `link_kind = "cmake"` board adds no subdir, and the
+    // workspace's other CMake packages (another bringup's C twins, a message
+    // package) are left out of it as they are of any image.
+    if subdirs.is_empty() && !left_out.is_empty() && spec.cargo_nodes.is_empty() {
         return Err(format!(
             "no cmake package of this workspace belongs to this image: {} {} left out as \
              another board's or a framework's entry (a `DEPLOY <target>` in a package's \
@@ -1961,6 +1965,36 @@ mod tests {
             .next()
             .unwrap();
         assert!(subdirs.trim().is_empty(), "no subdir to add: {body}");
+    }
+
+    /// GitHub #6850 -- the same Rust-only image in a workspace that also holds
+    /// CMake packages it does not deploy (another bringup's C twin, a message
+    /// package): those are left out, and the image renders with its Rust node
+    /// and no subdir, as it does in a workspace that holds none.
+    #[test]
+    fn a_rust_only_root_renders_beside_cmake_packages_it_leaves_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let c_twin = pkg(root, "c_talker", true);
+        let msgs = pkg(root, "demo_msgs", true);
+        let mut s = spec(root);
+        s.excluded.insert(c_twin.dir.clone());
+        s.excluded.insert(msgs.dir.clone());
+        let d = discovered(vec![pkg(root, "rust_pkg", false), c_twin, msgs]);
+        s.cargo_nodes = vec![super::super::cargo_node::CargoNodeRegistration {
+            package: "rust_pkg".into(),
+            dir: root.join("src/rust_pkg"),
+            name: "talker".into(),
+            class: "rust_pkg::Talker".into(),
+        }];
+        let body = render(&d, &root.join("build/posix"), &s).expect("renders");
+        let call = body
+            .split("nano_ros_workspace(")
+            .nth(1)
+            .expect("a nano_ros_workspace call");
+        assert!(call.contains("CARGO_NODES"), "{body}");
+        assert!(!body.contains("src/c_talker"), "left out: {body}");
+        assert!(!body.contains("src/demo_msgs"), "left out: {body}");
     }
 
     #[test]
