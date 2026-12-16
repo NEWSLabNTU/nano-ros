@@ -40,6 +40,9 @@ pub enum Reason {
     /// An interface file uses a construct outside the subset nano-ros
     /// generates code for.
     Unsupported { file: PathBuf, what: String },
+    /// The package is on a cycle: each step's field names a type of the next
+    /// package, and the last names one of the first.
+    Cycle(Vec<crate::cycle::Step>),
 }
 
 impl Reason {
@@ -65,6 +68,13 @@ impl Reason {
                 Some(line) => format!("{}:{line} does not parse: {what}", file.display()),
                 None => format!("{} does not parse: {what}", file.display()),
             },
+            Reason::Cycle(steps) => {
+                let mut s = String::from("it is on a dependency cycle:");
+                for step in steps {
+                    s.push_str(&format!("\n    {}", step.field));
+                }
+                s
+            }
             Reason::Unsupported { file, what } => format!(
                 "{} uses a construct nano-ros does not generate code for: {what}",
                 file.display()
@@ -149,6 +159,11 @@ impl fmt::Display for Help<'_> {
                 "fix the file at the line given; `ros2 interface show <pkg>/<kind>/<Type>` \
                  reads the same file with ROS's own parser"
             ),
+            Reason::Cycle(_) => write!(
+                f,
+                "a package cannot nest a type from a package that nests one of its own: move \
+                 the types they share into one of them, or into a third package both depend on"
+            ),
             Reason::Unsupported { .. } => write!(
                 f,
                 "spell the member as a `.msg` type can (a sequence, a fixed array, a \
@@ -214,6 +229,28 @@ pub fn bad_file(package: &str, err: &rosidl_parser::InterfaceFileError) -> eyre:
         }
     };
     eyre::eyre!(unreadable_here(package, None, reason))
+}
+
+/// The refusal for a cycle [`crate::cycle::find`] returned, as an error:
+/// NROS-0044 for its first package, wanted by its last, over `searched`.
+pub fn cycle(
+    steps: Vec<crate::cycle::Step>,
+    xml_of: impl Fn(&str) -> Option<PathBuf>,
+    searched: Vec<crate::interface_paths::InterfacePath>,
+) -> eyre::Report {
+    let package = steps.first().map(|s| s.package.clone()).unwrap_or_default();
+    let wanted_by = steps
+        .last()
+        .and_then(|s| xml_of(&s.package).map(|xml| (s.package.clone(), xml)));
+    eyre::eyre!(
+        Unreadable {
+            package,
+            wanted_by,
+            reason: Reason::Cycle(steps),
+            searched,
+        }
+        .render()
+    )
 }
 
 /// `report`, or when an interface file of `package` could not be read
