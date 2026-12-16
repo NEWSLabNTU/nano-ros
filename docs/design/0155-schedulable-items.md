@@ -527,6 +527,63 @@ after it is part of the design.
       the producer's arrivals. Until a board states its IPI cost, the edge is the gap `kernel-overhead`, as
       RFC-0150 S7 rules today.
 
+### D11 — Hardware primitives, and the mapping onto them
+
+The user's direction of 2026-12-16 (on #6848): the software primitives of D0 map onto the hardware's own
+primitives, and the mapping is explicit. Every hardware fact below is stated by the board (its descriptor and
+timing profile, RFC-0151 D9 and RFC-0012). An unstated one is a gap naming the board key, never a default.
+
+| Software primitive (D0) | Hardware primitive | What the board states | How the analysis uses it |
+| --- | --- | --- | --- |
+| worker thread | a **core**, through the RTOS's thread priority | core count; the RTOS's priority count; which cores the RTOS may schedule | D8's mapping is onto (core, priority) pairs within those limits |
+| interrupt context | an **interrupt line** on the interrupt controller (NVIC, GIC, PLIC), with a hardware priority and, where the controller has one, a preemption group | the line, its priority, the priority bits implemented, the preemption grouping, which priorities may call the RTOS (`configMAX_SYSCALL_INTERRUPT_PRIORITY` and its equivalents) | `interrupt` items are ordered by hardware priority above every worker thread; an ISR that signals a worker thread must sit at an RTOS-callable priority, or the mapping is refused |
+| periodic release | a **hardware timer**: the kernel tick (SysTick, the architected timer) or a tickless one-shot compare | tick period or timer resolution; how many hardware timers the RTOS multiplexes | the tick term in J (RFC-0150 S7); a release is late by at most one tick or one resolution step |
+| event from a device | an **interrupt request**: NIC receive or transmit done, CAN frame received, UART FIFO threshold, DMA transfer complete | each source's worst-case arrival bound, from the device (frame rate at the link's speed, CAN bit rate) | the `interrupt` item's arrival curve, and the drain it triggers (D10 case 4) |
+| event across cores | an **inter-processor interrupt** or a hardware **mailbox or doorbell** (MU, IVC) | its cost and latency | the IPI item of D10 case 11 |
+| lock | a **critical section that masks interrupts**, an exclusive-access **spinlock** (LDREX/STREX, AMO), or a **hardware semaphore** across cores | the longest interrupt-masked section of the RTOS and of each driver; the spinlock's protocol | see case 12 below |
+| buffer | a **hardware FIFO or descriptor ring** (NIC RX ring, CAN mailboxes, UART FIFO) | its depth, in frames or bytes | see case 13 below |
+| memory | **SRAM banks, tightly coupled memory, caches**, under an **MPU or MMU** | sizes, which bank holds which stacks and pools, cache sizes | D9's stack and heap checks are per memory region, not per image |
+| data movement | **DMA engines** and the **bus** they share with the cores | bus bandwidth, and the DMA's worst-case cycle stealing per core | see case 14 below |
+| idle | **sleep states** (WFI, deeper low-power modes) | the wake-up latency of each state the image enables | see case 15 below |
+| execution cost | the **core's pipeline and FPU** | whether FPU context is saved eagerly or lazily, and its cost | added to o_cs for an item that uses the FPU |
+
+The four hardware facts that most often break a naive analysis are cases 12–15 of D10's kind:
+
+12. **Interrupts masked by software.**
+    - *Toy:* the RTOS's critical section, or a driver's, disables interrupts for 40 µs, and an urgent CAN
+      receive ISR waits for it.
+    - *Rule:* the longest interrupt-masked section reachable on a core is a **blocking term for every
+      `interrupt` item** on that core below the mask level. It is stated by the RTOS port and each driver, and
+      unstated means a gap. A worker-thread lock implemented by masking interrupts is charged as that blocking
+      too, not as an ordinary lock.
+
+13. **A hardware buffer that overflows before the drain runs.**
+    - *Toy:* a NIC receive ring of 8 descriptors, with frames arriving every 12 µs at line rate. If the drain's
+      response time exceeds 96 µs, frames are dropped by the hardware, which no software counter sees.
+    - *Rule:* every device buffer gives a **deadline to its drain**: depth × the minimum inter-arrival of what
+      fills it. The drain item gets that implicit deadline, and a miss is reported as hardware loss on that
+      stream (RFC-0150 §6, a loss budget), never as silence.
+
+14. **DMA and bus contention on multi-core.**
+    - *Toy:* core 1 runs a camera DMA into shared SRAM while core 0 runs a control loop whose cost was measured
+      on an idle bus.
+    - *Rule:* a cost measured with no other bus master active holds only under that condition (RFC-0150 S7,
+      "the conditions of the run that measured it"). On a board with other bus masters, an item's cost is the
+      measured cost plus the board's stated **memory-interference bound** for the masters that can be active;
+      unstated, it is the gap `memory-interference` on every item of a multi-master core.
+
+15. **Sleep and wake-up latency.**
+    - *Toy:* an idle core enters a deep sleep state whose exit takes 200 µs, and the next release is a 1 kHz
+      control timer.
+    - *Rule:* each enabled sleep state adds its **exit latency to the release jitter** of every item whose
+      release can find the core asleep. The image enables only the states whose latency every deadline on
+      that core tolerates, and the derivation (D8) may disable a state to meet a deadline, reporting that it
+      did.
+
+**Who states the hardware facts.** The board states each one. The analysis never infers a hardware fact from a
+chip name. A fact the board measures (the masked-section length, the memory interference, the wake latency)
+carries its evidence class like any cost (D9).
+
 ## Migration order
 
 1. Land the in-flight steps: #6820 (the end-of-pass lock, event-driven ticks, named wake sources), #6832, #6714,
@@ -568,6 +625,10 @@ after it is part of the design.
 
 ## Changelog
 
+- 2026-12-16: D11, the mapping from D0's software primitives onto hardware primitives (cores, the interrupt
+  controller, timers, IRQs, IPIs and mailboxes, masking, spinlocks and hardware semaphores, FIFOs and rings,
+  memory regions under an MPU, DMA and the bus, sleep states, the FPU), with four hardware edge cases
+  (12-15), from the user's direction.
 - 2026-12-16: D10, eleven edge cases worked as toy images, each with the rule it adds: causal cycles, fan-in,
   bursts (arrival curves), transport batching, budgets for drains placed high, P-nosuspend, pinned foreign
   contexts, unlisted locks, threads created after the seal, modes, cross-core edges. D2's `by` is a set.
