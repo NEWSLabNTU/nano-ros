@@ -156,7 +156,7 @@ mod tests {
                     origin: Origin::SearchPath,
                 },
                 InterfacePath {
-                    dir: PathBuf::from("/opt/ros/humble/share"),
+                    dir: PathBuf::from("/prefix/share"),
                     origin: Origin::Ament,
                 },
             ],
@@ -183,10 +183,7 @@ mod tests {
             t.contains("1. /ws/src  (NROS_INTERFACE_SEARCH_PATH)"),
             "{t}"
         );
-        assert!(
-            t.contains("2. /opt/ros/humble/share  (AMENT_PREFIX_PATH)"),
-            "{t}"
-        );
+        assert!(t.contains("2. /prefix/share  (AMENT_PREFIX_PATH)"), "{t}");
         assert!(
             t.contains("help: source the underlay that provides `missing_msgs`"),
             "{t}"
