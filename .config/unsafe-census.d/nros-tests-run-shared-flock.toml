@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-tests"
+kind = "block"
+from = 47
+delta = 1
+reason = "run_shared shares a command's output across the test processes of one nextest run; the first process holds an exclusive flock(2) while it computes. std::fs::File::lock is stable since 1.89 and nros-tests' MSRV is 1.87, so this is the same libc::flock call claim_domain already makes."
