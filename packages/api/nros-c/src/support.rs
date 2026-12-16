@@ -84,6 +84,9 @@ pub(crate) fn node_error_to_ret(err: nros_node::NodeError) -> rcl_ret_t {
         // The image contradicting its own declared inventory, like the two
         // declared-QoS refusals above.
         E::InventoryRefused { .. } => RCLC_RET_REJECTED,
+        // GitHub #6877 -- two nodes whose identity hashes are equal; the log
+        // line before it names both. Renaming either node is the remedy.
+        E::NodeIdentityCollision => RCL_RET_INVALID_ARGUMENT,
     }
 }
 
