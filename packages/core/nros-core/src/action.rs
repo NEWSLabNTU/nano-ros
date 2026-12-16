@@ -642,6 +642,232 @@ pub fn get_result_status(response: &[u8]) -> Result<i8, DeserError> {
 }
 
 #[cfg(test)]
+mod get_result_response_tests {
+    // GitHub #6840 -- a `GetResult_Response` is ONE CDR stream,
+    // `{int8 status; Result result}`. Each case below is a result shape, and
+    // the bytes `encode_get_result_response` writes are compared with an
+    // oracle that lays the same stream out by hand, from the XTypes
+    // alignment rules alone: XCDR1 aligns a primitive to its size (8 at
+    // most) from the stream origin; XCDR2 caps that at 4, and a struct opens
+    // with a 4-byte DHEADER holding its body length.
+    extern crate std;
+
+    use super::*;
+    use nros_serdes::EncodingVersion;
+    use std::{vec, vec::Vec};
+
+    #[derive(Clone, Copy, Debug)]
+    enum F {
+        Bool(bool),
+        I8(i8),
+        U8(u8),
+        I16(i16),
+        I32(i32),
+        F32(f32),
+        I64(i64),
+        F64(f64),
+        Str(&'static str),
+    }
+
+    impl F {
+        fn bytes(self) -> (usize, Vec<u8>) {
+            match self {
+                F::Bool(v) => (1, vec![v as u8]),
+                F::I8(v) => (1, v.to_le_bytes().to_vec()),
+                F::U8(v) => (1, vec![v]),
+                F::I16(v) => (2, v.to_le_bytes().to_vec()),
+                F::I32(v) => (4, v.to_le_bytes().to_vec()),
+                F::F32(v) => (4, v.to_le_bytes().to_vec()),
+                F::I64(v) => (8, v.to_le_bytes().to_vec()),
+                F::F64(v) => (8, v.to_le_bytes().to_vec()),
+                F::Str(_) => unreachable!("strings are laid out by `put`"),
+            }
+        }
+    }
+
+    /// The result type of one case: a struct of `fields`, serialized the way
+    /// generated code does (its own DHEADER under XCDR2).
+    struct Shape(&'static [F]);
+
+    impl Serialize for Shape {
+        fn serialize(&self, w: &mut CdrWriter) -> Result<(), SerError> {
+            let mark = w.begin_dheader()?;
+            for f in self.0 {
+                match *f {
+                    F::Bool(v) => w.write_bool(v)?,
+                    F::I8(v) => w.write_i8(v)?,
+                    F::U8(v) => w.write_u8(v)?,
+                    F::I16(v) => w.write_i16(v)?,
+                    F::I32(v) => w.write_i32(v)?,
+                    F::F32(v) => w.write_f32(v)?,
+                    F::I64(v) => w.write_i64(v)?,
+                    F::F64(v) => w.write_f64(v)?,
+                    F::Str(v) => w.write_string(v)?,
+                }
+            }
+            w.end_dheader(mark)
+        }
+    }
+
+    impl Deserialize for Shape {
+        fn deserialize(r: &mut CdrReader) -> Result<Self, DeserError> {
+            // Reads nothing back: the round trip below compares bytes.
+            let _ = r;
+            Ok(Shape(&[]))
+        }
+    }
+
+    /// The oracle: the stream after the 4-byte encapsulation header.
+    struct Oracle {
+        out: Vec<u8>,
+        max_align: usize,
+    }
+
+    impl Oracle {
+        fn align(&mut self, n: usize) {
+            let a = n.min(self.max_align);
+            while self.out.len() % a != 0 {
+                self.out.push(0);
+            }
+        }
+        fn put(&mut self, f: F) {
+            if let F::Str(s) = f {
+                self.align(4);
+                self.out.extend_from_slice(&((s.len() + 1) as u32).to_le_bytes());
+                self.out.extend_from_slice(s.as_bytes());
+                self.out.push(0);
+                return;
+            }
+            let (size, bytes) = f.bytes();
+            self.align(size);
+            self.out.extend_from_slice(&bytes);
+        }
+        /// A DHEADER under XCDR2: reserve 4 bytes, return where.
+        fn open(&mut self, xcdr2: bool) -> Option<usize> {
+            xcdr2.then(|| {
+                self.align(4);
+                self.out.extend_from_slice(&[0; 4]);
+                self.out.len()
+            })
+        }
+        fn close(&mut self, at: Option<usize>) {
+            if let Some(body) = at {
+                let len = (self.out.len() - body) as u32;
+                self.out[body - 4..body].copy_from_slice(&len.to_le_bytes());
+            }
+        }
+    }
+
+    fn oracle(xcdr2: bool, status: i8, fields: &[F]) -> Vec<u8> {
+        let mut o = Oracle {
+            out: Vec::new(),
+            max_align: if xcdr2 { 4 } else { 8 },
+        };
+        let outer = o.open(xcdr2);
+        o.put(F::I8(status));
+        let inner = o.open(xcdr2);
+        for f in fields {
+            o.put(*f);
+        }
+        o.close(inner);
+        o.close(outer);
+        let mut v = vec![0x00, if xcdr2 { 0x09 } else { 0x01 }, 0x00, 0x00];
+        v.extend_from_slice(&o.out);
+        v
+    }
+
+    const CASES: &[&[F]] = &[
+        &[F::Bool(true), F::I32(0x0a0b_0c0d)],
+        &[F::I32(0x0102_0304), F::F64(1.5)],
+        &[F::F64(-2.25)],
+        &[F::I64(i64::MIN), F::Bool(false)],
+        &[F::I8(-7)],
+        &[F::U8(3), F::U8(4), F::I64(0x1122_3344_5566_7788)],
+        &[F::I16(-300), F::F32(0.5), F::F64(9.0)],
+        &[F::Bool(true), F::F64(2.0), F::Bool(false), F::I64(5)],
+        &[F::Str("done"), F::F64(3.0)],
+        &[F::Bool(true), F::Str("x"), F::I16(1)],
+        &[],
+    ];
+
+    #[test]
+    fn a_get_result_response_is_one_stream_for_every_shape_and_encoding() {
+        for xcdr2 in [false, true] {
+            for (n, fields) in CASES.iter().enumerate() {
+                for status in [0i8, 4, 5, 6] {
+                    let mut buf = [0u8; 256];
+                    let mut w = if xcdr2 {
+                        CdrWriter::new_with_header_xcdr2(&mut buf).unwrap()
+                    } else {
+                        CdrWriter::new_with_header(&mut buf).unwrap()
+                    };
+                    encode_get_result_response(&mut w, status, &Shape(fields)).unwrap();
+                    let len = w.position();
+                    let want = oracle(xcdr2, status, fields);
+                    assert_eq!(
+                        &buf[..len],
+                        &want[..],
+                        "case {n} {fields:?}, xcdr2 = {xcdr2}, status {status}"
+                    );
+
+                    // The status reads back where the representation puts it,
+                    // and can be set there without touching the result.
+                    assert_eq!(get_result_status(&buf[..len]), Ok(status));
+                    set_get_result_status(&mut buf[..len], 6).unwrap();
+                    let mut moved = want.clone();
+                    moved[if xcdr2 { 8 } else { 4 }] = 6;
+                    assert_eq!(&buf[..len], &moved[..], "case {n}: only the status moved");
+
+                    let r = CdrReader::new_with_header(&buf[..len]).unwrap();
+                    assert_eq!(
+                        r.version(),
+                        if xcdr2 {
+                            EncodingVersion::Xcdr2
+                        } else {
+                            EncodingVersion::Xcdr1
+                        }
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_decoded_response_yields_its_status_and_result() {
+        struct P(bool, f64);
+        impl Serialize for P {
+            fn serialize(&self, w: &mut CdrWriter) -> Result<(), SerError> {
+                let m = w.begin_dheader()?;
+                w.write_bool(self.0)?;
+                w.write_f64(self.1)?;
+                w.end_dheader(m)
+            }
+        }
+        impl Deserialize for P {
+            fn deserialize(r: &mut CdrReader) -> Result<Self, DeserError> {
+                let s = r.begin_dheader()?;
+                let v = P(r.read_bool()?, r.read_f64()?);
+                r.end_dheader(s)?;
+                Ok(v)
+            }
+        }
+        for xcdr2 in [false, true] {
+            let mut buf = [0u8; 64];
+            let mut w = if xcdr2 {
+                CdrWriter::new_with_header_xcdr2(&mut buf).unwrap()
+            } else {
+                CdrWriter::new_with_header(&mut buf).unwrap()
+            };
+            encode_get_result_response(&mut w, 4, &P(true, 1.25)).unwrap();
+            let len = w.position();
+            let mut r = CdrReader::new_with_header(&buf[..len]).unwrap();
+            let (status, p) = decode_get_result_response::<P>(&mut r).unwrap();
+            assert_eq!((status, p.0, p.1), (4, true, 1.25), "xcdr2 = {xcdr2}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     extern crate std;
 
