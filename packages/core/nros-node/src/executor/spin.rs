@@ -4295,7 +4295,7 @@ impl<'s> Executor<'s> {
         sc: super::sched_context::SchedContextId,
     ) -> Result<(), super::types::BindError> {
         let i = self.group_entry(name, namespace, group)?;
-        self.group_sched_table[i].3 = Some(sc);
+        self.group_sched_table[i].sched_context = Some(sc);
         let sc_idx = sc.0 as usize;
         if sc_idx < self.sched_contexts.len() && self.sched_contexts[sc_idx].is_some() {
             let gid = Self::group_id_of_entry(i);
@@ -4330,7 +4330,7 @@ impl<'s> Executor<'s> {
         rank: u8,
     ) -> Result<(), super::types::BindError> {
         let i = self.group_entry(name, namespace, group)?;
-        self.group_sched_table[i].4 = Some(rank);
+        self.group_sched_table[i].rank = Some(rank);
         let gid = Self::group_id_of_entry(i);
         for slot in 0..self.entries.len() {
             if self.in_named_group(slot, gid) {
@@ -4349,30 +4349,33 @@ impl<'s> Executor<'s> {
         namespace: &str,
         group: &str,
     ) -> Result<usize, super::types::BindError> {
-        let found = self.group_sched_table.iter().position(|e| {
-            e.0.as_str() == name
-                && nros_rmw::same_namespace(e.1.as_str(), namespace)
-                && e.2.as_str() == group
-        });
+        // Same contract as the node-name table: too long, or table full, is an
+        // ERROR the caller surfaces, never a dropped binding. The entry keeps
+        // only the node's identity hash, but a name the node table could not
+        // hold is still refused here, as it was when the entry held the name.
+        let norm_ns = nros_rmw::canonical_namespace(namespace);
+        if name.len() > 64 || norm_ns.len() > 64 {
+            return Err(super::types::BindError::NameTooLong);
+        }
+        let node = super::storage::node_identity_hash(name, namespace);
+        let found = self
+            .group_sched_table
+            .iter()
+            .position(|e| e.node == node && e.group.as_str() == group);
         if let Some(i) = found {
             return Ok(i);
         }
-        let norm_ns = nros_rmw::canonical_namespace(namespace);
-        // Same contract as the node-name table: too long, or table full, is an
-        // ERROR the caller surfaces, never a dropped binding.
-        let mut name_s = heapless::String::<64>::new();
-        let mut ns_s = heapless::String::<64>::new();
         let mut grp_s = heapless::String::<32>::new();
-        name_s
-            .push_str(name)
-            .map_err(|_| super::types::BindError::NameTooLong)?;
-        ns_s.push_str(norm_ns)
-            .map_err(|_| super::types::BindError::NameTooLong)?;
         grp_s
             .push_str(group)
             .map_err(|_| super::types::BindError::NameTooLong)?;
         self.group_sched_table
-            .push((name_s, ns_s, grp_s, None, None))
+            .push(super::storage::GroupSchedEntry {
+                node,
+                group: grp_s,
+                sched_context: None,
+                rank: None,
+            })
             .map_err(|_| super::types::BindError::TableFull)?;
         Ok(self.group_sched_table.len() - 1)
     }
@@ -7018,7 +7021,7 @@ impl<'s> Executor<'s> {
         }
         self.group_sched_table
             .get(group as usize - 1)
-            .map(|e| e.2.clone())
+            .map(|e| e.group.clone())
             .unwrap_or_default()
     }
 
@@ -7873,7 +7876,7 @@ impl<'s> Executor<'s> {
             (None, None)
         } else {
             let e = &self.group_sched_table[gid as usize - 1];
-            (e.3, e.4)
+            (e.sched_context, e.rank)
         };
         let sc = group_sc.unwrap_or(node_sc);
         let rank = group_rank.unwrap_or(node_rank);

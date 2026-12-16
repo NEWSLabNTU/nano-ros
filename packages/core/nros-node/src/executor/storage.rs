@@ -57,19 +57,29 @@ pub(crate) type NodeSchedEntry = (
     SchedContextId,
     u8,
 );
-/// phase-273 — [`NodeSchedEntry`] plus the callback-group name that narrows it.
+/// phase-273 — one callback group's scheduling entry: the node it belongs
+/// to, its name, and what it is bound to.
 ///
-/// `(node name, namespace, group, sched context, rank)`. The table is also
-/// where a registered entity's group name is interned (a slot's
-/// `SlotTag::group` indexes it), so an entry may carry neither binding: `None`
-/// sched context and `None` rank mean "not seeded, fall back to the node's".
-pub(crate) type GroupSchedEntry = (
-    heapless::String<64>,
-    heapless::String<64>,
-    heapless::String<32>,
-    Option<SchedContextId>,
-    Option<u8>,
-);
+/// The table is also where a registered entity's group name is interned (a
+/// slot's `SlotTag::group` indexes it), so an entry may carry neither binding:
+/// `None` sched context and `None` rank mean "not seeded, fall back to the
+/// node's".
+///
+/// The table reserves one entry per callback slot, so its size is paid per
+/// slot. The node is kept as its identity hash ([`node_identity_hash`], the
+/// key [`ActiveGroup`] already uses), not as its name and namespace: those
+/// two strings were 136 of the entry's 176 bytes on a 32-bit target, and the
+/// table only ever compared them (GitHub #6877).
+pub(crate) struct GroupSchedEntry {
+    /// [`node_identity_hash`] of the node's `(name, namespace)`.
+    pub(crate) node: u64,
+    /// The group's name.
+    pub(crate) group: GroupName,
+    /// The sched context the group is bound to, if one was seeded.
+    pub(crate) sched_context: Option<SchedContextId>,
+    /// The group's contract rank, if one was seeded.
+    pub(crate) rank: Option<u8>,
+}
 /// Issue 0436 — `(rmw name, locator)` for one extra session.
 pub(crate) type ExtraSessionId = (heapless::String<32>, heapless::String<128>);
 /// Phase 228.C — one callback-group name in a sched task executor's filter.
