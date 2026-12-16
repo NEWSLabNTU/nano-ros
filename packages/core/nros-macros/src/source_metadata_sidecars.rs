@@ -103,6 +103,17 @@ fn sibling_package_dirs(entry_manifest_dir: &Path) -> Vec<PathBuf> {
     if let Ok(ws) = nros_orchestration_ir::model_location::workspace_root(entry_manifest_dir) {
         return nros_pkg_index::package_dirs(&ws.join("src")).dirs;
     }
+    // GitHub #6966 -- an entry `nros configure` generates lives under the
+    // workspace's build directory, not under its `src/`, so the bringup rule
+    // above does not place it. The walk the macro builds its package index
+    // with does (`NROS_WORKSPACE_ROOT`, then the workspace marker). Its later
+    // passes can answer the entry's own cargo workspace or the checkout, so the
+    // answer counts only when its `src/` holds packages.
+    if let Ok(ws) = nros_pkg_index::detect_workspace_root(entry_manifest_dir)
+        && nros_pkg_index::src_holds_package(&ws.join("src"))
+    {
+        return nros_pkg_index::package_dirs(&ws.join("src")).dirs;
+    }
     let mut dirs: Vec<PathBuf> = entry_manifest_dir
         .parent()
         .and_then(|p| std::fs::read_dir(p).ok())
@@ -190,6 +201,35 @@ mod tests {
                 from.display()
             );
         }
+    }
+
+    // GitHub #6966.
+    /// An entry generated under the workspace's build directory reads the
+    /// workspace's packages, so the groups and slots its nodes' code states
+    /// reach it.
+    #[test]
+    fn an_entry_generated_under_the_build_directory_reads_the_workspace() {
+        let dir = ws("generated");
+        std::fs::write(dir.join(nros_pkg_index::COLCON_WORKSPACE_MARKER), "").unwrap();
+        std::fs::write(
+            dir.join("src/talker_pkg/metadata/talker.json"),
+            sidecar("talker_pkg", "talker", 1, 1),
+        )
+        .unwrap();
+        let entry = dir.join("build/bare-metal-zenoh/board_entry");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::write(
+            entry.join("Cargo.toml"),
+            "[package]\nname = \"board_entry\"\n[workspace]\n",
+        )
+        .unwrap();
+        let found = collect(&entry);
+        assert_eq!(
+            found.slots.get(&("talker_pkg".into(), "talker".into())),
+            Some(&2),
+            "{:?}",
+            found.paths
+        );
     }
 
     /// issue 2432 — the groups the node's code states reach the macro.
