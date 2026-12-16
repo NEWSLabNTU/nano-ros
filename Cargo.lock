@@ -1853,6 +1853,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nros-rt-sim"
+version = "0.6.0"
+dependencies = [
+ "nros-orchestration-ir",
+ "proptest",
+]
+
+[[package]]
 name = "nros-rt-views"
 version = "0.6.0"
 dependencies = [
