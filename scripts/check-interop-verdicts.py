@@ -793,7 +793,7 @@ def _pair_rows_named(cells, ids, pairs, read=None, helpers=None) -> set[str]:
 
 
 # B16 — the most workspace rows the host cells may derive (`self_test`).
-HOST_WORKSPACE_ROWS_CEILING = 70
+HOST_WORKSPACE_ROWS_CEILING = 74
 
 _CALLS: "dict[int, dict[str, set[str]]]" = {}
 
@@ -2443,6 +2443,9 @@ def _self_test_runner_split(
     # pair images were derived by name too (issue 3001), of which 39 were
     # resolved in three green runs. Raise it deliberately when cells are
     # added, with the new count.
+    # 73 on 2026-12-16: #6840's four `native-action-layout-rust-*` cells add
+    # the four NestedMessage probe rows (server + client x zenoh + cyclone),
+    # 14-18 s each on a warm local build.
     _real_cells = runtime_cells()
     _passing = in_runner(_real_cells, sorted(
         e["cell"] for e in load_ledger(read_ledger(
