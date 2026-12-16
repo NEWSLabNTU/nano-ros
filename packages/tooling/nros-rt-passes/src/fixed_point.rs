@@ -1219,6 +1219,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             rir.cores.n_cores.unwrap_or(1),
             rir.rmw(),
             rir.executors.as_ref(),
+            &ir.tir.tail,
             &loads,
         ));
         inherit_refusals(&f, arrivals, &mut cores);

@@ -209,6 +209,10 @@ pub fn executor_facts(
                     // handed, unless its code opens one of its own; the probe
                     // counts that open rather than trust the API to forbid it.
                     opens_own_executor: !seen.whole_program && seen.opened,
+                    // GitHub #6820 -- the sidecar carries no pass-tail
+                    // statement yet: the executor's runtime change states it,
+                    // and until then every tail that can block is a gap.
+                    pass_tail: None,
                 },
             ))
         })
@@ -490,6 +494,7 @@ mod tests {
                         logical_execution_time: true,
                         narrow_trigger: true,
                         opens_own_executor: false,
+                        pass_tail: None,
                     }
                 ),
                 (

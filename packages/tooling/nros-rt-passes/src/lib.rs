@@ -548,6 +548,7 @@ pub const FTTI_REALIZED: Pass = Pass {
             n_cores: rir.cores.n_cores.unwrap_or(1),
             rmw: rir.rmw(),
             executors: rir.executors.as_ref(),
+            tail: &ir.tir.tail,
             clock_offsets: &rir.clock_offsets,
             hops,
         };
@@ -753,7 +754,8 @@ pub fn lower(
     let tir = Tir::new(schedule.m1.clone(), schedule.callback_records.clone())
         .with_hazards(hazards)
         .with_modes(modes, managed)
-        .with_merges(merges, routes);
+        .with_merges(merges, routes)
+        .with_tail(schedule.tail.clone());
     let dir = Dir::new(
         schedule.levels.clone(),
         schedule.callback_ranks.clone(),
@@ -835,8 +837,15 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
         "kernel-overhead" => {
             "state each kernel overhead the reason names in the timing profile this image \
              selects (`release_us`, `scheduling_us`, `context_switch_us`, `tick_handler_us`, \
-             `interrupt_us`, `crpd_us` under `[timing.profiles.<name>]` in `system.toml`); a \
-             release from another core is not charged yet, so accept that one for the image"
+             `interrupt_us`, `crpd_us`, and the executor's `pass_chores_us` and `idle_poll_us` \
+             under `[timing.profiles.<name>]` in `system.toml`); a release from another core is \
+             not charged yet, so accept that one for the image"
+        }
+        "pass-tail-lock" => {
+            "the executor that runs the image states how it holds its lock across the work at \
+             the end of a pass (released per piece or held whole, and whether a release hands \
+             the lock to the most urgent waiter); until the executor states it, a level image \
+             has no bound here: run the image's work on one level per core, or accept the gap"
         }
         "tick" => {
             "state the kernel's tick period, `tick_us`, in the timing profile this image \
@@ -970,7 +979,7 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         | "served-release" | "merge-release" | "rmw-locks" | "rmw-lock-io" | "self-suspension"
         | "interrupts" | "queue-depth" | "level-order" | "tick" | "transport-delay"
         | "wake-granularity" | "monitor-check-cost" | "clock-offset" | "startup"
-        | "mode-change" => Diag::RtPremiseUnstated,
+        | "mode-change" | "pass-tail-lock" => Diag::RtPremiseUnstated,
         "execution-time-evidence" => Diag::RtEvidenceWeak,
         "execution-time-headroom" => Diag::RtHeadroomTight,
         _ => return None,

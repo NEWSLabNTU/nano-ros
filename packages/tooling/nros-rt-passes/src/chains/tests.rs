@@ -150,7 +150,7 @@ fn ir(
     tir.callback_records = records;
     tir.merges = merges;
     tir.routes = routes;
-    Ir::new(
+    crate::tests::with_a_free_pass_tail(Ir::new(
         false,
         tir,
         Some(Dir::new(vec![plan], vec![], vec![])),
@@ -161,7 +161,7 @@ fn ir(
                 .with_kernel(false, None, stated_tick(FIXTURE_TICK_US), None)
                 .with_session_drive(Some(SessionDrive::Task)),
         ),
-    )
+    ))
 }
 
 fn r_of(fp: &FixedPoint, callback: &str) -> u64 {
@@ -830,12 +830,9 @@ fn a_refused_step_refuses_the_route_with_its_construct() {
 
 /// `ir` on a kernel whose timing profile states a `tick_us` tick.
 fn on_a_tick(mut ir: Ir, tick_us: u64) -> Ir {
-    let rir = ir
-        .rir
-        .take()
-        .expect("realized")
-        .with_kernel(false, None, stated_tick(tick_us), None);
-    ir.rir = Some(rir);
+    // Only the tick: the rest of the kernel's overheads (a free pass tail)
+    // stay as the fixture states them.
+    ir.rir.as_mut().expect("realized").overheads.tick = stated_tick(tick_us).tick;
     ir
 }
 

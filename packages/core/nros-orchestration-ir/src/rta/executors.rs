@@ -34,6 +34,13 @@ pub struct ExecutorPass {
     /// that runs this node.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub opens_own_executor: bool,
+    // GitHub #6820 -- an executor fact read through this channel: the
+    // executor states it, not the node's code, so it is the same for every
+    // node one executor runs.
+    /// How the executor that runs it holds its lock across a pass's tail, as
+    /// that executor states it; `None` when it states nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass_tail: Option<super::PassTail>,
 }
 
 /// Each node's [`ExecutorPass`], by node FQN; a node absent states nothing.
@@ -80,6 +87,7 @@ pub fn apply_executor_facts(
 ) {
     let Some(facts) = facts else {
         core.pass_facts = None;
+        core.pass_tail = None;
         return;
     };
     let node_of = |task: &str| {
@@ -98,6 +106,13 @@ pub fn apply_executor_facts(
             nodes.insert(n);
         }
     }
+    // The pass tail is stated only when every node's executor states it; the
+    // core runs one executor, so a disagreement takes the worse statement.
+    core.pass_tail = nodes
+        .iter()
+        .map(|n| facts.get(*n).and_then(|p| p.pass_tail))
+        .collect::<Option<Vec<_>>>()
+        .and_then(|all| all.into_iter().reduce(super::PassTail::worst));
     let mut why = Vec::new();
     let mut lets = false;
     for node in nodes {

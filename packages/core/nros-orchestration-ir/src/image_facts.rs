@@ -689,6 +689,7 @@ mod tests {
                             logical_execution_time: true,
                             narrow_trigger: true,
                             opens_own_executor: false,
+                            pass_tail: None,
                         },
                     ),
                 ])),

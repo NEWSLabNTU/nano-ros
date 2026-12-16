@@ -180,7 +180,69 @@
       ]
     },
     "managed": [],
-    "modes": []
+    "modes": [],
+    "tail": [
+      {
+        "c_us": null,
+        "kind": "tick",
+        "node": "/mrm_emergency_stop_operator"
+      },
+      {
+        "c_us": null,
+        "kind": "parameters",
+        "node": "/mrm_emergency_stop_operator"
+      },
+      {
+        "c_us": null,
+        "kind": "lifecycle",
+        "node": "/mrm_emergency_stop_operator"
+      },
+      {
+        "c_us": null,
+        "kind": "tick",
+        "node": "/mrm_comfortable_stop_operator"
+      },
+      {
+        "c_us": null,
+        "kind": "parameters",
+        "node": "/mrm_comfortable_stop_operator"
+      },
+      {
+        "c_us": null,
+        "kind": "lifecycle",
+        "node": "/mrm_comfortable_stop_operator"
+      },
+      {
+        "c_us": null,
+        "kind": "tick",
+        "node": "/stop_mode_operator"
+      },
+      {
+        "c_us": null,
+        "kind": "parameters",
+        "node": "/stop_mode_operator"
+      },
+      {
+        "c_us": null,
+        "kind": "lifecycle",
+        "node": "/stop_mode_operator"
+      },
+      {
+        "c_us": null,
+        "kind": "tick",
+        "node": "/mrm_handler"
+      },
+      {
+        "c_us": null,
+        "kind": "parameters",
+        "node": "/mrm_handler"
+      },
+      {
+        "c_us": null,
+        "kind": "lifecycle",
+        "node": "/mrm_handler"
+      }
+    ]
   },
   "version": 3
 }

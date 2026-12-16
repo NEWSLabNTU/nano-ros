@@ -489,6 +489,9 @@ pub fn backend_verdicts(
                 .collect();
             apply_backend(&mut c, Some(&others), records);
             c.pass_facts = Some(std::collections::BTreeMap::new());
+            // GitHub #6820 -- a backend task never takes the executor's lock,
+            // so no pass tail blocks it.
+            c.tail_pieces.clear();
             c.slot_rmw_unstated = false;
             c.rmw_locks = locks.map(|l| own_locks(&c, l, &task.name));
             let judged: Vec<&Stream> = if mine.iter().any(|s| s.of.is_some()) {
@@ -712,6 +715,9 @@ mod tests {
             slot_rmw_unstated: false,
             rmw_locks: Some(vec![]),
             interrupts: Some(vec![]),
+            pass_tail: None,
+            tail_pieces: Vec::new(),
+            boot_level: None,
         }
     }
 
