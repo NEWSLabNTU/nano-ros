@@ -245,7 +245,20 @@ pub fn image_knob_rows(
     catalog: Option<&crate::orchestration::board_descriptor::BoardCatalog>,
 ) -> Option<std::collections::BTreeMap<String, String>> {
     use crate::cmd::leaf_settings::{BoardPackages, BoardRung, BoardRungCarries};
-    let image = sys.image_for(image_id)?;
+    let mut image = sys.image_for(image_id)?;
+    // GitHub #6895 -- under the image's own knobs, its board's
+    // `[board_config]` ones, as `nros build` folds them.
+    let site = crate::cmd::board_facts::site_image_knobs(
+        &sys.board_config,
+        catalog,
+        image.board.as_deref(),
+        Some(&sys.resolved_rmw(Some(image_id), None)),
+        &bringup_dir.join("system.toml").display().to_string(),
+    )
+    .ok()?;
+    for (k, v) in site {
+        image.knobs.0.entry(k).or_insert(v);
+    }
     let pkg = crate::knob_catalog::load_written_for(bringup_dir);
     let rung = match image.board.as_deref() {
         None => BoardRung::new(),

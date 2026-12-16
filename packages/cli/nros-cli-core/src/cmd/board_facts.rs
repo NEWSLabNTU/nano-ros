@@ -280,6 +280,104 @@ fn site_for_board<'a>(
         .find(|(key, _)| resolve_board(catalog, key).is_some_and(|d| same_board(d, descriptor)))
 }
 
+// GitHub #6895.
+/// The image knobs `[board_config."<board>"]` states for an image on `board`
+/// whose resolved RMW is `rmw`: `zenoh.connect_timeout_ms` from its
+/// `connect_timeout_ms` key, or nothing.
+///
+/// The block is found as [`resolve_one`] finds it, through the catalog, so
+/// every spelling of the board reaches it; with no catalog, or a board the
+/// catalog does not hold, by the key's text. The block is parsed with the
+/// one schema ([`SiteConfig`]), so an unknown key is refused here as on the
+/// board-facts road, and the value is checked by the registry row the
+/// image's own knob is checked by.
+///
+/// These are folded into the image's knobs UNDER what the
+/// image and `[image_defaults]` state, where every road reads the image:
+/// `crate::cmd::build::collect_images` (the workspace cargo and cmake roads
+/// and their configure digest), the leaf cargo road
+/// (`leaf_settings::resolve_image`), the Zephyr module hook
+/// (`nros dev image leaf-system`) and `image_facts::image_knob_rows`. A
+/// zenoh knob on an image of another RMW renders a row nothing reads and
+/// moves its configure digest, so it is not folded there.
+pub(crate) fn site_image_knobs(
+    site_table: &BTreeMap<String, toml::Value>,
+    catalog: Option<&BoardCatalog>,
+    board: Option<&str>,
+    rmw: Option<&str>,
+    origin: &str,
+) -> Result<BTreeMap<String, nros_orchestration_ir::leaf_system::KnobValue>> {
+    use nros_orchestration_ir::leaf_system::KnobValue;
+    let mut out = BTreeMap::new();
+    let Some(board) = board else {
+        return Ok(out);
+    };
+    let hit = match catalog.and_then(|c| resolve_board(c, board).map(|d| (c, d))) {
+        Some((c, d)) => site_for_board(site_table, c, d),
+        None => site_table.get_key_value(board),
+    };
+    let Some((key, value)) = hit else {
+        return Ok(out);
+    };
+    let section = format!("board_config.{key}");
+    let site = SiteConfig::from_value(value, &section, origin)?;
+    // The ladder's last rung (`SystemToml::resolved_rmw`): no RMW is zenoh.
+    if rmw.unwrap_or("zenoh") != "zenoh" {
+        return Ok(out);
+    }
+    if let Some(ms) = site.connect_timeout_ms {
+        let v = KnobValue::Int(ms);
+        crate::cmd::leaf_settings::knob_env_row(
+            &section,
+            crate::orchestration::site_config::CONNECT_TIMEOUT_KNOB,
+            &v,
+        )
+        .map_err(|e| eyre!("{origin}: `[board_config.\"{key}\"] connect_timeout_ms`: {e}"))?;
+        out.insert(
+            crate::orchestration::site_config::CONNECT_TIMEOUT_KNOB.to_string(),
+            v,
+        );
+    }
+    Ok(out)
+}
+
+// GitHub #6895.
+/// [`site_image_knobs`] folded into a leaf image's knobs (already the image's
+/// over `[image_defaults]`'s), under them, from the `[board_config]` of the
+/// `system.toml` the image was read from.
+pub(crate) fn fold_leaf_site_knobs(
+    leaf: &mut nros_orchestration_ir::leaf_system::LeafSystem,
+    catalog: Option<&BoardCatalog>,
+) -> Result<()> {
+    let path = leaf.origin_path().to_path_buf();
+    let Ok(raw) = nros_system_include::read_to_string(&path) else {
+        // The reader that produced `leaf` read this file; a vanished one
+        // states no site block.
+        return Ok(());
+    };
+    let table: toml::Table = raw
+        .parse()
+        .map_err(|e| eyre!("parsing {}: {e}", path.display()))?;
+    let Some(site_table) = table.get("board_config").and_then(|v| v.as_table()) else {
+        return Ok(());
+    };
+    let site_table: BTreeMap<String, toml::Value> = site_table
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let site = site_image_knobs(
+        &site_table,
+        catalog,
+        leaf.board.as_deref(),
+        leaf.rmw.as_deref(),
+        &path.display().to_string(),
+    )?;
+    for (k, v) in site {
+        leaf.knobs.entry(k).or_insert(v);
+    }
+    Ok(())
+}
+
 fn resolve_one(
     origin: &str,
     nano_ros_root: &Path,
@@ -2221,5 +2319,42 @@ sdk = { freertos = "/opt/freertos" }
             "declared name"
         );
         assert!(resolve_board(&catalog, "no-such-board").is_none());
+    }
+
+    /// A `[board_config]` block keyed by another spelling of the image's
+    /// board still states its connect budget, and a leaf image's own knob
+    /// wins over it.
+    #[test]
+    fn a_leaf_image_reads_its_board_config_budget_through_the_catalog() {
+        use nros_orchestration_ir::leaf_system::{self, KnobValue};
+        let root = repo_root();
+        let catalog = crate::orchestration::board_descriptor::BoardCatalog::load(&root)
+            .expect("in-tree catalog");
+        let leaf = tempfile::tempdir().unwrap();
+        std::fs::write(
+            leaf.path().join("Cargo.toml"),
+            "[package]\nname = \"leaf\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let body = "[system]\nname = \"leaf\"\n\n\
+                    [image.qemu]\nboard = \"mps2-an385-freertos\"\n\
+                    locator = \"tcp/10.0.2.2:7447\"\n\n\
+                    [board_config.freertos]\nconnect_timeout_ms = 10000\n";
+        std::fs::write(leaf.path().join("system.toml"), body).unwrap();
+        let mut l = leaf_system::read(leaf.path()).unwrap().expect("a leaf");
+        fold_leaf_site_knobs(&mut l, Some(&catalog)).unwrap();
+        assert_eq!(
+            l.knobs.get("zenoh.connect_timeout_ms"),
+            Some(&KnobValue::Int(10000))
+        );
+
+        let own = format!("{body}\n[image.qemu.knobs.zenoh]\nconnect_timeout_ms = 3000\n");
+        std::fs::write(leaf.path().join("system.toml"), own).unwrap();
+        let mut l = leaf_system::read(leaf.path()).unwrap().expect("a leaf");
+        fold_leaf_site_knobs(&mut l, Some(&catalog)).unwrap();
+        assert_eq!(
+            l.knobs.get("zenoh.connect_timeout_ms"),
+            Some(&KnobValue::Int(3000))
+        );
     }
 }

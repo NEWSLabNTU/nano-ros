@@ -1385,6 +1385,20 @@ Also in the registry:
   `XRCE_BUILTIN_SERVICE_REQUEST_BUFFER_SIZE` are bytes (a byte array, a
   string capacity or a comparison with payload lengths); `LET_BUFFER_SIZE`
   has no reader (above).
+- `zenoh.connect_timeout_ms` has a second, per-board surface (GitHub #6895,
+  2026-12): `[board_config."<board>"] connect_timeout_ms` states the connect
+  budget of every zenoh image in that `system.toml` whose board resolves to
+  that block. It is the project's fact, not the board descriptor's (issue
+  2384's ruling: the same board on a TAP connects in one attempt, on QEMU's
+  user network it can lose a handshake frame). The CLI folds it into the
+  image's knobs under the image's own and `[image_defaults]`'s, where every
+  road reads the image (the workspace image set, the leaf cargo road, the
+  Zephyr module hook), and checks it against this row, so it renders as
+  `NROS_ZENOH_CONNECT_TIMEOUT_MS` / `CONFIG_NROS_ZENOH_CONNECT_TIMEOUT_MS`
+  like the image key. An image of another RMW ignores it.
+  `check-image-locator-bake` rule 7 holds every example image that dials
+  `tcp/10.0.2.2` to a non-zero budget. The registry has no field for a second
+  surface, so the row's `surface` still names the image key only.
 
 ### A.2 Hand-written `zephyr/Kconfig` symbols (13)
 

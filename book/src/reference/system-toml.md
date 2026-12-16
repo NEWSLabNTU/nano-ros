@@ -389,6 +389,19 @@ registry row's board key where it has one (`executor.max_cbs`); otherwise the
 or an out-of-range value stops `nros build`, naming the key. The image rung
 sits above the board and below an exported variable.
 
+One knob has a per-board spelling too. `connect_timeout_ms` in a
+`[board_config."<board>"]` block sets `zenoh.connect_timeout_ms` for every
+zenoh image in the file that builds for that board. Images that dial
+`tcp/10.0.2.2` through QEMU's user network need one: by default the session
+makes one connect attempt, and the user network can drop a handshake frame
+on a loaded host. An image's own `[image.<id>.knobs.zenoh]` value, or
+`[image_defaults]`'s, wins.
+
+```toml
+[board_config."mps2-an385-freertos"]
+connect_timeout_ms = 10000
+```
+
 ## `[sources]`: build against your own copy of a tree
 
 `[sources]` names a directory on this machine to build against instead of

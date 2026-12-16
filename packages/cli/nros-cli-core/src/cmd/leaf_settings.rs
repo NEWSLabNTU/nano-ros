@@ -266,7 +266,7 @@ fn leaf_image_from_decl(
     nano_ros_root: &Path,
     want: Driver,
     package: String,
-    decl: LeafSystem,
+    mut decl: LeafSystem,
 ) -> Result<Option<LeafImage>> {
     let Some(board) = decl.board.clone() else {
         // RFC-0098 D3.
@@ -286,6 +286,9 @@ fn leaf_image_from_decl(
             nano_ros_root.display()
         );
     };
+    // GitHub #6895 -- the image's knobs its board's `[board_config]` block
+    // states, under its own, before anything renders them.
+    crate::cmd::board_facts::fold_leaf_site_knobs(&mut decl, Some(&catalog))?;
     let platform = d.platform.kebab().to_string();
     // #6204: a board whose image its CMake toolchain links has no cargo road,
     // and a single-package cargo leaf is nothing but a cargo road. Refused

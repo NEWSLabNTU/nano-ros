@@ -721,6 +721,10 @@ pub fn run(args: LeafSystemArgs) -> Result<()> {
         crate::orchestration::image::resolve_board_id(cat, &origin, &board)
             .map_err(|e| eyre!("{}: {e}", leaf.origin_path().display()))?;
     }
+    // GitHub #6895 -- the image's knobs its board's `[board_config]` block
+    // states, under its own: the Kconfig fragment and the cargo rows below
+    // both render `leaf.knobs`.
+    crate::cmd::board_facts::fold_leaf_site_knobs(&mut leaf, catalog.as_ref())?;
     let deploy = deploy_token(catalog.as_ref(), &board);
     let cmake_board = cmake_board_provider(catalog.as_ref(), &board);
     let mut build_dir: Option<PathBuf> = None;
