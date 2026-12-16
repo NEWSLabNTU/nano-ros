@@ -157,12 +157,57 @@ fn self_test() -> ExitCode {
     if !unread.is_empty() {
         bad.push(unread_msg.as_str());
     }
+    // The config's exact-name filters: one naming no gate is a stale entry
+    // (a renamed or retired recipe) that nextest would match to nothing.
+    let config_names = match gates(&root) {
+        Ok(listed) => {
+            let listed: Vec<String> = listed.into_iter().map(|(n, _)| n).collect();
+            config_names_without_gate(&root, &listed)
+        }
+        Err(e) => vec![e],
+    };
+    let config_msg = format!(
+        "the harness's nextest config names a test that lists no gate: {}",
+        config_names.join(", ")
+    );
+    if !config_names.is_empty() {
+        bad.push(config_msg.as_str());
+    }
+    if config_names_in("test(=fast::x) | test(=nope::y)", &["fast::x".into()]) != ["nope::y"] {
+        bad.push("a config filter naming no gate was not reported");
+    }
     let _ = std::fs::remove_dir_all(&dir);
     if bad.is_empty() {
         ExitCode::SUCCESS
     } else {
         fail(format_args!("{SELF_TEST}: {}", bad.join("; ")))
     }
+}
+
+/// Every `test(=<name>)` in the harness's own nextest config whose name is not
+/// in `listed`. nextest matches such a filter to nothing and says nothing, so a
+/// renamed gate would silently lose its override or its test-group.
+fn config_names_without_gate(root: &Path, listed: &[String]) -> Vec<String> {
+    let path = root.join("packages/testing/nros-gates/.config/nextest.toml");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => config_names_in(&text, listed),
+        Err(e) => vec![format!("cannot read {}: {e}", path.display())],
+    }
+}
+
+fn config_names_in(text: &str, listed: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("test(=") {
+        rest = &rest[at + "test(=".len()..];
+        let Some(end) = rest.find(')') else { break };
+        let name = &rest[..end];
+        if !listed.iter().any(|l| l == name) && !out.iter().any(|o: &String| o == name) {
+            out.push(name.to_string());
+        }
+        rest = &rest[end..];
+    }
+    out
 }
 
 /// phase-584 W3 (RFC-0131 D3) -- a lane precondition's test. The lane wrapper
