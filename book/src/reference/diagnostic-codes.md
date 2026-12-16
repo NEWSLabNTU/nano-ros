@@ -52,6 +52,7 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0037](#NROS-0037) | an event chain's route has no end-to-end bound |
 | [NROS-0038](#NROS-0038) | an event chain's route holds a construct the analysis cannot bound |
 | [NROS-0039](#NROS-0039) | an event chain's end-to-end bound exceeds its `max_latency` |
+| [NROS-0044](#NROS-0044) | an interface package the image needs cannot be read |
 
 <a id="NROS-0001"></a>
 
@@ -1208,5 +1209,56 @@ event_chains:
 The refusal's `help` line, unless the site gives a more specific one:
 
 > the reason gives each segment's terms; shorten the largest (a reader's period, a synchroniser's window, a response time), or relax `max_latency`
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0044"></a>
+
+## NROS-0044: an interface package the image needs cannot be read
+
+An interface package (one that provides `.msg`, `.srv`, `.action` or `.idl`
+files) that the image needs could not be read. The message names the package,
+the package that depends on it, the search list that was used, and one reason:
+
+- **not found**: no directory on the search list holds a package of that name;
+- **declares no interfaces**: the package was found, but it lists no interface
+  files;
+- **its CMake failed**: running the package's own `CMakeLists.txt` to record
+  its interface list failed, and CMake's message follows;
+- **parse error**: an interface file does not parse; the file, the line and
+  what was expected follow;
+- **unsupported construct**: an interface file uses a construct nano-ros does
+  not generate code for;
+- **dependency cycle**: the interface packages depend on each other in a loop,
+  which the message prints.
+
+The text is the same whether the build runs through `nros build`, CMake or
+west.
+
+### How to fix it
+
+See the search list with:
+
+```sh
+nros ws interface-paths
+```
+
+For a package that is not found, source the ROS underlay that provides it
+(`source /opt/ros/<distro>/setup.bash`, or an overlay's
+`install/setup.bash`), or add the directory that holds it to the workspace's
+`nros.toml`:
+
+```toml
+[workspace]
+package_paths = ["../my_interfaces"]
+```
+
+For the other reasons, change the package the message names: list its
+interface files in `rosidl_generate_interfaces`, fix the file and line given,
+or break the cycle.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> the reason names what to change: for a package that is not found, source the underlay that provides it or add its directory to `[workspace] package_paths` in nros.toml; `nros ws interface-paths` prints the list that was searched
 
 [Back to the list of codes](#diagnostic-codes)

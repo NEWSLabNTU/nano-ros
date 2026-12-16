@@ -386,4 +386,17 @@ diagnostics! {
                  a synchroniser's window, a response time), or relax `max_latency`",
         lint: ("rt-chain-misses", Warn),
     }
+
+    /// A ROS interface package an image needs cannot be read: it is not on
+    /// the search list, declares no interfaces, its own CMake failed in the
+    /// recording configure, an interface file does not parse or uses a
+    /// construct outside the supported subset, or its dependencies form a
+    /// cycle. One text on every road. History: RFC-0152 D6, GitHub #6336.
+    0044 InterfacePackageUnreadable {
+        title: "an interface package the image needs cannot be read",
+        surfaces: [Cli, Cmake],
+        remedy: "the reason names what to change: for a package that is not found, source the \
+                 underlay that provides it or add its directory to `[workspace] package_paths` \
+                 in nros.toml; `nros ws interface-paths` prints the list that was searched",
+    }
 }
