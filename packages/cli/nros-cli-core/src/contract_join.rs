@@ -1180,6 +1180,9 @@ pub fn observe_registrations_waived(
         .into_iter()
         .map(|c| c.component.clone())
         .collect();
+    // GitHub #7001 -- (component, key) of attributed probe rows that carry no
+    // registration observation.
+    let mut unregistered: BTreeSet<(String, Key)> = BTreeSet::new();
     if joined.contract_seen {
         for c in joined.inventory.components() {
             for r in c.declaration.entities() {
@@ -1193,8 +1196,14 @@ pub fn observe_registrations_waived(
                         .push(why.clone());
                     continue;
                 }
-                let (Some(obs), Some(k)) = (r.in_place_capable, key_of(r, r.name.as_deref()))
-                else {
+                let Some(k) = key_of(r, r.name.as_deref()) else {
+                    continue;
+                };
+                // GitHub #7001 -- a row the join attributed but no registration
+                // observed: the probe DID record the subscription, so the
+                // refusal must not say it did not.
+                let Some(obs) = r.in_place_capable else {
+                    unregistered.insert((c.component.clone(), k));
                     continue;
                 };
                 seen.insert((c.component.clone(), k), (obs, r.observed_buffered_row));
@@ -1251,6 +1260,9 @@ pub fn observe_registrations_waived(
                                 &per_key,
                                 &probed,
                                 refusals.get(&c.component),
+                                key.as_ref().is_some_and(|k| {
+                                    unregistered.contains(&(c.component.clone(), k.clone()))
+                                }),
                             )),
                             ..r.clone()
                         }
@@ -1280,6 +1292,9 @@ fn why_unobserved(
     per_key: &BTreeMap<Key, usize>,
     probed: &BTreeSet<String>,
     refused: Option<&Vec<String>>,
+    // GitHub #7001 -- the probe recorded a subscription under this key, and
+    // nothing observed its registration.
+    recorded_unregistered: bool,
 ) -> String {
     let Some(k) = key else {
         return "this row carries no absolute name and type to look an observation up by".into();
@@ -1295,6 +1310,14 @@ fn why_unobserved(
         return format!(
             "no current probe sidecar describes component `{component}` (none was written, or \
              it is stale)"
+        );
+    }
+    if recorded_unregistered {
+        return format!(
+            "component `{component}`'s probe records the subscription of `{}` on `{}`, but \
+             no registration of it with the executor: it was created through a path that \
+             registers no callback, so how it receives is unobserved",
+            k.1, k.2
         );
     }
     match refused {
@@ -3073,6 +3096,45 @@ mod tests {
                 .unwrap_or_default();
             assert!(!reason.is_empty(), "{why}: no reason carried");
         }
+    }
+
+    /// GitHub #7001 -- the refusal names what the join knew, never "the probe
+    /// records no subscription" for a subscription the probe did record. L4's
+    /// `mrm_handler` read that for all seven of its subscriptions.
+    #[test]
+    fn an_unobserved_row_says_whether_the_probe_recorded_it() {
+        let reason_for = |m: &SystemModel, rows: Vec<EntityDecl>| {
+            let loaded = nros_orchestration_ir::overlay::LoadedModel::bare(m.clone());
+            let target = EntityInventory::from_model("model", &loaded).unwrap();
+            let o = observe_registrations(&target, &probe("listener", rows), &loaded);
+            assert_eq!(
+                (o.observed, o.unobserved),
+                (0, 1),
+                "{:?}",
+                rows_of(&o.inventory)
+            );
+            rows_of(&o.inventory)
+                .into_iter()
+                .find(|r| r.kind == EntityKind::Subscription)
+                .and_then(|r| r.observation_refusal)
+                .expect("an unobserved row carries its reason")
+        };
+        let m = model_yaml("listener", "/chatter", "std_msgs/msg/String", "");
+
+        // Recorded, attributed, and no registration observed.
+        let why = reason_for(&m, vec![observed_sub("on_chatter", Some("/chatter"), None)]);
+        assert!(
+            why.contains("records the subscription of `std_msgs/msg/String` on `/chatter`")
+                && why.contains("no registration"),
+            "{why}"
+        );
+
+        // Not recorded at all: the probe ran and created no subscription.
+        let why = reason_for(&m, vec![]);
+        assert!(
+            why.contains("records no subscription of `std_msgs/msg/String` on `/chatter`"),
+            "{why}"
+        );
     }
 
     /// Two registrations on one topic: the join refuses the pair, so the model
