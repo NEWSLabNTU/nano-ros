@@ -896,6 +896,26 @@ pub fn sched_task_rtos_key_for(board: &str) -> &'static str {
     board_family(board).map_or(NO_RTOS_SCHED_TASK_KEY, BoardFamily::sched_task_rtos_key)
 }
 
+/// The `[tasks.<name>.<rtos>]` key of an image that boots RTIC.
+pub const RTIC_SCHED_TASK_KEY: &str = "rtic";
+
+/// The `[tasks.<name>.<rtos>]` key an image's levels live under, given the
+/// framework the image boots and its board's own key (`board_key`, from
+/// [`sched_task_rtos_key_for`] or the board's family).
+///
+/// An RTIC image's levels are RTIC software tasks, so its key is
+/// [`RTIC_SCHED_TASK_KEY`] whatever family its board has: a bare-metal board
+/// has no RTOS family, and its own key is empty. Every other image takes its
+/// board's key. The CLI's entry plan and the `nros::main!` proc-macro both
+/// decide the key here, so the two derive the same schedule for one image.
+pub fn image_sched_task_key<'a>(framework: Option<&str>, board_key: &'a str) -> &'a str {
+    if framework.map(str::trim) == Some(RTIC_SCHED_TASK_KEY) {
+        RTIC_SCHED_TASK_KEY
+    } else {
+        board_key
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -919,6 +939,19 @@ mod tests {
         ] {
             assert_eq!(sched_task_rtos_key_for(key), rtos, "`{key}`");
         }
+    }
+
+    /// An RTIC image's levels are RTIC software tasks, whatever the board's
+    /// family; any other framework keeps the board's key.
+    #[test]
+    fn an_rtic_image_keys_its_levels_on_rtic_whatever_its_board() {
+        let bare = sched_task_rtos_key_for("mps2-an385-baremetal");
+        assert_eq!(bare, NO_RTOS_SCHED_TASK_KEY);
+        assert_eq!(image_sched_task_key(Some("rtic"), bare), "rtic");
+        assert_eq!(image_sched_task_key(Some("owned-spin"), bare), bare);
+        assert_eq!(image_sched_task_key(None, bare), bare);
+        let freertos = sched_task_rtos_key_for("mps2-an385-freertos");
+        assert_eq!(image_sched_task_key(None, freertos), "freertos");
     }
 
     /// An unknown key names no RTOS, including one whose NAME contains an RTOS.

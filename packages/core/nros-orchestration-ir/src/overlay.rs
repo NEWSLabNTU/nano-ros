@@ -32,7 +32,7 @@ use std::{
 pub const OVERLAY_FILE: &str = "nros.toml";
 
 /// Overlay schema version. A reader refuses a newer one.
-pub const OVERLAY_VERSION: u32 = 3;
+pub const OVERLAY_VERSION: u32 = 4;
 
 /// The resolved nano-ros facts for one bringup.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -69,6 +69,12 @@ pub struct Overlay {
     /// own table over `[image_defaults]`. Only images where one of the two
     /// states it appear; the rest fall back to [`Self::node_interfaces`].
     pub image_node_interfaces: BTreeMap<String, crate::node_interfaces::NodeInterfaces>,
+    /// Version 4 -- the `framework` each `[image.<id>]` states, from its own
+    /// table over `[image_defaults]`, as written (the board resolves an absent
+    /// one). Only images where one of the two states it appear. The entry plan
+    /// reads it to key an RTIC image's levels the way `nros::main!` does.
+    // GitHub #6996: the CLI keyed them on the board alone.
+    pub image_frameworks: BTreeMap<String, String>,
 }
 
 /// One `[[bridge]]`, reduced to what sizes the image: its name,
@@ -97,6 +103,7 @@ impl Overlay {
             && self.bridges.is_empty()
             && self.node_interfaces.is_none()
             && self.image_node_interfaces.is_empty()
+            && self.image_frameworks.is_empty()
     }
 
     /// The switches image `id` builds with: the system list plus whatever the
@@ -206,11 +213,21 @@ impl Overlay {
             crate::node_interfaces::from_table(doc.get("image_defaults"), "[image_defaults]")
                 .map_err(at)?;
         let mut image_node_interfaces = BTreeMap::new();
+        let mut image_frameworks = BTreeMap::new();
         let mut images = BTreeMap::new();
         if let Some(tbl) = doc.get("image").and_then(|i| i.as_table()) {
             for (id, block) in tbl {
                 let own = crate::node_interfaces::from_table(Some(block), &format!("[image.{id}]"))
                     .map_err(at)?;
+                if let Some(fw) = block
+                    .get("framework")
+                    .or_else(|| doc.get("image_defaults").and_then(|d| d.get("framework")))
+                    .and_then(|f| f.as_str())
+                    .map(str::trim)
+                    .filter(|f| !f.is_empty())
+                {
+                    image_frameworks.insert(id.clone(), fw.to_string());
+                }
                 // Issue 2772 -- the entry's own default applies only where no
                 // table states a switch; `[system]` is held apart (it is
                 // `node_interfaces` above), so it is consulted here, not
@@ -331,6 +348,7 @@ impl Overlay {
             bridges,
             node_interfaces,
             image_node_interfaces,
+            image_frameworks,
         })
     }
 
@@ -371,6 +389,7 @@ impl Overlay {
             .images
             .keys()
             .chain(self.image_node_interfaces.keys())
+            .chain(self.image_frameworks.keys())
             .collect();
         for id in ids {
             out.push_str(&format!("\n[image.{id:?}]\n"));
@@ -384,6 +403,9 @@ impl Overlay {
                     crate::node_interfaces::KEY,
                     sw.to_toml()
                 ));
+            }
+            if let Some(fw) = self.image_frameworks.get(id) {
+                out.push_str(&format!("framework = {fw:?}\n"));
             }
         }
         for (name, bytes) in &self.component_stacks {
@@ -454,9 +476,13 @@ impl Overlay {
         let node_interfaces =
             crate::node_interfaces::from_table(doc.get("system"), "[system]").map_err(at)?;
         let mut image_node_interfaces = BTreeMap::new();
+        let mut image_frameworks = BTreeMap::new();
         let mut images = BTreeMap::new();
         if let Some(tbl) = doc.get("image").and_then(|i| i.as_table()) {
             for (id, block) in tbl {
+                if let Some(fw) = block.get("framework").and_then(|f| f.as_str()) {
+                    image_frameworks.insert(id.clone(), fw.to_string());
+                }
                 if let Some(sw) =
                     crate::node_interfaces::from_table(Some(block), &format!("[image.{id}]"))
                         .map_err(at)?
@@ -518,6 +544,7 @@ impl Overlay {
             bridges,
             node_interfaces,
             image_node_interfaces,
+            image_frameworks,
         })
     }
 }
@@ -953,6 +980,29 @@ mod tests {
         assert!(off.features_for_image("a").is_empty());
         let back = Overlay::parse(&off.render(), Path::new("nros.toml")).unwrap();
         assert!(back.features_for_image("a").is_empty());
+    }
+
+    /// GitHub #6996 -- each image's stated framework, its own over
+    /// `[image_defaults]`, reaches the overlay and survives the file.
+    #[test]
+    fn an_images_stated_framework_reaches_the_overlay_and_round_trips() {
+        let ov = o(
+            "[system]\nname = \"t\"\n[image_defaults]\nframework = \"owned-spin\"\n\
+                    [image.a]\nboard = \"linux\"\n\
+                    [image.r]\nboard = \"mps2-an385-baremetal\"\nframework = \"rtic\"\n",
+        );
+        assert_eq!(
+            ov.image_frameworks.get("r").map(String::as_str),
+            Some("rtic")
+        );
+        assert_eq!(
+            ov.image_frameworks.get("a").map(String::as_str),
+            Some("owned-spin")
+        );
+        let back = Overlay::parse(&ov.render(), Path::new("nros.toml")).unwrap();
+        assert_eq!(back, ov);
+        let none = o("[system]\nname = \"t\"\n[image.a]\nboard = \"linux\"\n");
+        assert!(none.image_frameworks.is_empty());
     }
 
     /// Issue 2772 -- an RTIC image, whose entry registers none of the

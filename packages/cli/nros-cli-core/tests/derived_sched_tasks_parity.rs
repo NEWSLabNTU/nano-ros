@@ -33,7 +33,9 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use common::derived_sched_tasks::{FAST, Fixture, SLOW, resolve_model, resolve_model_path};
 use nros_cli_core::{
-    codegen::entry::{metadata, plan_from_model, resolve_plan_sched},
+    codegen::entry::{
+        image_sched_task_key, metadata, plan_from_model, resolve_plan_sched_in, rtic_priority_plan,
+    },
     orchestration::{
         cargo_metadata_schema::SystemToml,
         model_ingest,
@@ -67,13 +69,24 @@ fn table(t: &ResolvedSchedTaskTable) -> Table {
 
 /// The C/C++ entry road.
 fn c_entry(fixture: &Fixture) -> Table {
+    c_entry_on(fixture, TARGET_RTOS, TARGET_RTOS, None)
+}
+
+/// The C/C++ entry road for `board`, keyed on `key`, deriving out of `plan`
+/// (`None`: the key's own projection).
+fn c_entry_on(
+    fixture: &Fixture,
+    board: &str,
+    key: &str,
+    priority_plan: Option<&nros_orchestration_ir::priority_plan::PriorityPlan>,
+) -> Table {
     let meta = fixture.configure(&["main"]);
     let model = resolve_model_path(&fixture.bringup(), true);
     let mut plan =
-        plan_from_model(&model, Some(TARGET_RTOS.to_string()), None).expect("plan from the model");
+        plan_from_model(&model, Some(board.to_string()), None).expect("plan from the model");
     let index = metadata::ComponentIndex::load(&meta).expect("the cmake metadata loads");
     metadata::enrich_plan(&mut plan, &index).expect("enrich from the cmake metadata");
-    resolve_plan_sched(&mut plan, TARGET_RTOS).expect("resolve (and derive)");
+    resolve_plan_sched_in(&mut plan, key, priority_plan).expect("resolve (and derive)");
     table(
         plan.resolved_sched_tasks
             .as_ref()
@@ -234,5 +247,70 @@ fn every_road_derives_the_same_schedule_from_one_model() {
         rust,
         Ok(c),
         "nros::main! derived a different schedule from the one model"
+    );
+}
+
+/// GitHub #6996 -- an RTIC image on a bare-metal board. The macro keys its
+/// levels on `rtic` (they are RTIC software tasks) and allocates them out of
+/// the board's RTIC plan, at priorities 4 and 3 here. The CLI keyed them on the
+/// board, whose key is empty, and derived nothing. It now decides the key by
+/// the macro's rule, from the image's stated framework, and allocates out of
+/// the same RTIC plan, so it derives the macro's levels.
+#[test]
+fn the_cli_derives_an_rtic_images_levels_as_the_macro_does() {
+    const BOARD: &str = "mps2-an385-baremetal";
+    let fixture = Fixture::copy("parity-rtic");
+    let board_key = nros_entry_lower::sched_task_rtos_key_for(BOARD);
+    assert_eq!(board_key, "", "a bare-metal board has no RTOS family");
+
+    // The framework as `nros sync` carries it from `[image.<id>] framework`.
+    let overlay = nros_orchestration_ir::overlay::Overlay::from_system_toml_str(
+        "[system]\nname = \"t\"\n\
+         [image.levels]\nboard = \"mps2-an385-baremetal\"\nframework = \"rtic\"\n",
+        std::path::Path::new("system.toml"),
+    )
+    .expect("the overlay");
+    let cli_key = image_sched_task_key(&overlay, Some("levels"), BOARD, board_key);
+    let macro_key = nros_entry_lower::image_sched_task_key(Some("rtic"), board_key);
+    assert_eq!(cli_key, "rtic");
+    assert_eq!(
+        cli_key, macro_key,
+        "the CLI and the macro key the image apart"
+    );
+
+    // The RTIC plan the macro derives out of (`rtic_priority_plan`), from the
+    // board's descriptor `entry_types`.
+    let entry_types: BTreeMap<String, String> = [
+        ("owned-spin".to_string(), "Mps2An385".to_string()),
+        ("rtic".to_string(), "RticMps2An385".to_string()),
+    ]
+    .into();
+    let plan = rtic_priority_plan(BOARD, cli_key, &entry_types).expect("an RTIC plan");
+    assert_eq!(
+        plan.app,
+        nros_orchestration_ir::priority_plan::Band::new(1, 4)
+    );
+
+    let c = c_entry_on(&fixture, BOARD, cli_key, Some(&plan));
+    let prio = |node: &str| {
+        c.values()
+            .find(|(_, m)| m.iter().any(|n| n == node))
+            .map(|(p, _)| *p)
+            .unwrap_or_else(|| panic!("{node} is in no sched task: {c:#?}"))
+    };
+    // Two derived levels, at the macro's RTIC priorities: the 30 Hz pair at the
+    // top of the pool, the 10 Hz pair one below.
+    for fast in FAST {
+        assert_eq!(prio(fast), 4, "{c:#?}");
+    }
+    for slow in SLOW {
+        assert_eq!(prio(slow), 3, "{c:#?}");
+    }
+
+    // The board's own key, which the CLI used before, derives no level.
+    let by_board = c_entry_on(&fixture, BOARD, board_key, None);
+    assert!(
+        !by_board.keys().any(|n| n.starts_with("derived-")),
+        "the board key alone was expected to derive nothing: {by_board:#?}"
     );
 }

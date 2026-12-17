@@ -669,8 +669,21 @@ fn run_entry(args: EntryArgs) -> Result<()> {
         // here, naming the known ones, instead of reading as `posix`/`native`.
         let family =
             crate::orchestration::board_key::board_family(&plan.board).map_err(|e| eyre!("{e}"))?;
-        let image_plan = crate::orchestration::image_priority_plan::plan_for_image(
+        // GitHub #6996 -- an RTIC image keys its levels on `rtic`, as the macro
+        // keys them, whatever its board's family.
+        let overlay = match &args.model {
+            Some(m) => nros_orchestration_ir::overlay::load_beside(m)
+                .map_err(|e| eyre!("codegen entry: {e}"))?,
+            None => Default::default(),
+        };
+        let sched_key = entry_codegen::image_sched_task_key(
+            &overlay,
+            args.image.as_deref(),
+            &plan.board,
             family.sched_task_rtos_key(),
+        );
+        let image_plan = crate::orchestration::image_priority_plan::plan_for_image(
+            sched_key,
             args.dotconfig.as_deref(),
             "codegen entry",
         )?;
@@ -725,7 +738,7 @@ fn run_entry(args: EntryArgs) -> Result<()> {
         };
         let derivation = entry_codegen::resolve_plan_sched_recorded(
             &mut plan,
-            family.sched_task_rtos_key(),
+            sched_key,
             image_plan.as_ref(),
             &rt,
             timing,
@@ -756,9 +769,8 @@ fn run_entry(args: EntryArgs) -> Result<()> {
             let plan_ref = match image_plan.as_ref() {
                 Some(p) => p,
                 None => {
-                    projection = nros_orchestration_ir::priority_plan::PriorityPlan::for_target(
-                        family.sched_task_rtos_key(),
-                    );
+                    projection =
+                        nros_orchestration_ir::priority_plan::PriorityPlan::for_target(sched_key);
                     &projection
                 }
             };
@@ -777,7 +789,7 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                 })
                 .collect();
             let record = entry_codegen::priority_record::PriorityRecord {
-                sched_task_key: family.sched_task_rtos_key(),
+                sched_task_key: sched_key,
                 plan: plan_ref,
                 from_image: image_plan.is_some(),
                 sched_tasks: plan.resolved_sched_tasks.as_ref(),

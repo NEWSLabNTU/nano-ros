@@ -1098,11 +1098,12 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
 
         // phase-562 W10 -- an RTIC image's levels are RTIC software tasks, so it
         // has a sched-task key of its own whatever RTOS family its board has.
-        let rtos = if matches!(framework, Framework::Rtic) {
-            "rtic".to_string()
-        } else {
-            derive_target_rtos(deploy_for_framework.as_deref(), board_family)
-        };
+        // GitHub #6996 -- one rule, shared with the CLI's entry plan.
+        let rtos = nros_entry_lower::image_sched_task_key(
+            framework_name(framework),
+            &derive_target_rtos(deploy_for_framework.as_deref(), board_family),
+        )
+        .to_string();
         let board_key = deploy_for_framework.as_deref().unwrap_or("linux");
 
         // Slice: keep the nodes this Entry's board deploys. No deploy layer =
@@ -5791,30 +5792,12 @@ fn rtic_single_level_run_body(
 }
 
 /// phase-562 W10 -- the priorities an RTIC board's derived levels are
-/// allocated from.
-///
-/// Each level is one RTIC software task, at RTIC priority 1 and up (bigger is
-/// more urgent). The level count is capped by the board's dispatchers (one per
-/// software-task priority) and by its NVIC priorities less one, which the
-/// hardware tasks take above the top level. `rtic_level_plan` checks the
+/// allocated from: the board type's shared RTIC facts
+/// (`nros_orchestration_ir::priority_plan::RticBoard::priority_plan`), which
+/// the CLI's entry plan derives out of too. `rtic_level_plan` checks the
 /// derived table against the same two numbers.
 fn rtic_priority_plan(spec: &RticBoardSpec) -> nros_orchestration_ir::priority_plan::PriorityPlan {
-    use nros_orchestration_ir::priority_plan::{Band, Direction, PriorityPlan};
-    let nvic = 1i64 << spec.nvic_prio_bits;
-    let levels = (spec.dispatchers.len() as i64).min(nvic - 1).max(1);
-    let mut reserved = BTreeMap::new();
-    reserved.insert("hardware".to_string(), Band::new(levels + 1, nvic));
-    PriorityPlan {
-        direction: Direction::BiggerIsUrgent,
-        range: Band::new(1, nvic),
-        reserved,
-        app: Band::new(1, levels),
-        source:
-            "the RTIC board's dispatchers and NVIC priorities (nros-macros `rtic_board_spec_for`)"
-                .into(),
-        max_levels: Some(levels as u16),
-        cores: Default::default(),
-    }
+    spec.facts.priority_plan()
 }
 
 /// phase-562 W10 -- one derived level of an RTIC image.
@@ -6121,6 +6104,9 @@ struct RticBoardSpec {
     level_wake_irq: Option<Ident>,
     /// phase-562 W10 -- `NVIC_PRIO_BITS`: RTIC priorities run 1..=2^bits.
     nvic_prio_bits: u8,
+    /// The board type's shared RTIC facts (GitHub #6996), which the CLI reads
+    /// too; `dispatchers` and `nvic_prio_bits` above are taken from them.
+    facts: &'static nros_orchestration_ir::priority_plan::RticBoard,
 }
 
 /// The RTIC facts of an RTIC board TYPE (the canonical path
@@ -6128,35 +6114,35 @@ struct RticBoardSpec {
 /// reaches the type with `framework = "rtic"` (or the transitional RTIC board
 /// word) gets one spec.
 fn rtic_board_spec_for(board_type: &str) -> Option<RticBoardSpec> {
-    // phase-562 W10 -- `dispatchers` restates `RticBoardEntry::DISPATCHERS`
+    // phase-562 W10 -- the dispatchers restate `RticBoardEntry::DISPATCHERS`
     // (an expansion cannot read a const of the crate it targets); the emitted
     // app asserts at compile time that the two agree, so they cannot drift.
-    let (device, dispatchers, consumer, tick_irq, rx_irq, level_wake_irq, nvic_prio_bits) =
-        match board_type {
-            "::nros_board_mps2_an385::RticMps2An385" => (
-                "mps2_an385_pac",
-                &["UARTRX0", "UARTTX0", "I2S", "TSC"][..],
-                // phase-337 W6.a — folded into `nros-board-mps2-an385`'s `rtic`
-                // feature, which re-exports the queue accessors at the crate root.
-                "::nros_board_mps2_an385::take_dispatch_consumer",
-                // phase-521 W6 (RFC-0113 D2) — no periodic tick: it woke an idle
-                // image every millisecond. The run task parks in the port's wake
-                // object (a SysTick one-shot at the deadline) and the LAN9118 RX
-                // interrupt below ends the park on an arrival. (The tick was the
-                // dual timer, issue 1804: TIMER0 is the monotonic clock and
-                // TIMER1 the sporadic-server timer.)
-                None,
-                Some("ETHERNET"),
-                // phase-562 W10 -- the CMSDK dual timer's one-shot (the board's
-                // `arm_level_wake`); NVIC 10.
-                Some("DUALTIMER"),
-                3u8,
-            ),
-            _ => return None,
-        };
+    // GitHub #6996 -- they and the NVIC bits are the shared RTIC facts.
+    let facts = nros_orchestration_ir::priority_plan::rtic_board(board_type)?;
+    let (device, consumer, tick_irq, rx_irq, level_wake_irq) = match board_type {
+        "::nros_board_mps2_an385::RticMps2An385" => (
+            "mps2_an385_pac",
+            // phase-337 W6.a — folded into `nros-board-mps2-an385`'s `rtic`
+            // feature, which re-exports the queue accessors at the crate root.
+            "::nros_board_mps2_an385::take_dispatch_consumer",
+            // phase-521 W6 (RFC-0113 D2) — no periodic tick: it woke an idle
+            // image every millisecond. The run task parks in the port's wake
+            // object (a SysTick one-shot at the deadline) and the LAN9118 RX
+            // interrupt below ends the park on an arrival. (The tick was the
+            // dual timer, issue 1804: TIMER0 is the monotonic clock and
+            // TIMER1 the sporadic-server timer.)
+            None,
+            Some("ETHERNET"),
+            // phase-562 W10 -- the CMSDK dual timer's one-shot (the board's
+            // `arm_level_wake`); NVIC 10.
+            Some("DUALTIMER"),
+        ),
+        _ => return None,
+    };
     Some(RticBoardSpec {
         device_path: syn::parse_str::<SynPath>(device).ok()?,
-        dispatchers: dispatchers
+        dispatchers: facts
+            .dispatchers
             .iter()
             .map(|name| Ident::new(name, Span::call_site()))
             .collect(),
@@ -6164,7 +6150,8 @@ fn rtic_board_spec_for(board_type: &str) -> Option<RticBoardSpec> {
         tick_irq: tick_irq.map(|name: &str| Ident::new(name, Span::call_site())),
         rx_irq: rx_irq.map(|name: &str| Ident::new(name, Span::call_site())),
         level_wake_irq: level_wake_irq.map(|name: &str| Ident::new(name, Span::call_site())),
-        nvic_prio_bits,
+        nvic_prio_bits: facts.nvic_prio_bits,
+        facts,
     })
 }
 

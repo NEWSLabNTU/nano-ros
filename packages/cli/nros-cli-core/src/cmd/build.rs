@@ -6774,8 +6774,22 @@ fn generate_entry(
     // table that did not resolve is then a compile error naming the missing
     // `run_sched_tasks`, which is the loud half of the asymmetry that function
     // describes.
-    let plan_rtos = nros_entry_lower::sched_task_rtos_key_for(&plan.board);
-    if let Err(e) = crate::codegen::entry::resolve_plan_sched(&mut plan, plan_rtos) {
+    //
+    // GitHub #6996 -- an RTIC image's levels are keyed on `rtic`, as the macro
+    // keys them.
+    let overlay = nros_orchestration_ir::overlay::load_beside(&model_path)
+        .map_err(|e| eyre::eyre!("nros build: image `{image_id}`: {e}"))?;
+    let plan_rtos = crate::codegen::entry::image_sched_task_key(
+        &overlay,
+        Some(image_id),
+        &plan.board,
+        nros_entry_lower::sched_task_rtos_key_for(&plan.board),
+    );
+    let rtic_plan =
+        crate::codegen::entry::rtic_priority_plan(&plan.board, plan_rtos, &descriptor.entry_types);
+    if let Err(e) =
+        crate::codegen::entry::resolve_plan_sched_in(&mut plan, plan_rtos, rtic_plan.as_ref())
+    {
         eprintln!("nros build: warning: cannot resolve sched tasks for `{image_id}`: {e}");
     }
 
