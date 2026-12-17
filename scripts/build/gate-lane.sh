@@ -121,6 +121,12 @@ export NROS_GATE_JOBS="$jobs" NROS_GATE_LANE="$lane" GIT_OPTIONAL_LOCKS=0
 export NROS_GATE_RUN="${lane}-$$-$(date +%s)"
 
 out_dir="$(mktemp -d "${TMPDIR:-/tmp}/nros-gate-lane.XXXXXX")"
+# The harness writes one file here per gate it had to stop on a signal
+# (nextest's timeout), and the pool owner names them at the end next to the
+# tokens the pool did not get back (scripts/build/pool-token-leak.py). A
+# nested lane joins its parent's pool, so it keeps the parent's directory,
+# which is the one that pool's report reads.
+export NROS_GATE_TERMINATED_DIR="${NROS_GATE_TERMINATED_DIR:-$out_dir/terminated}"
 trap 'rm -rf "$out_dir" "${NROS_GATE_PRECONDITIONS:-}"' EXIT
 
 # Tracked: a content hash of each file that differs from HEAD, so an edit that
