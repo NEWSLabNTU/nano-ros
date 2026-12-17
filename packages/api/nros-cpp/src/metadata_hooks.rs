@@ -908,7 +908,13 @@ mod census_string_array_params {
             )
         };
         assert_eq!(rc, NROS_CPP_RET_OK, "exactly the packed size fits");
-        assert_eq!(exact.map(|b| b as u8), *b"ab\0c\0");
+        // GitHub #7012 -- `c_char` is `i8` on x86_64 and `u8` on aarch64, so a
+        // cast to `u8` is needed on one and an unnecessary cast on the other.
+        // The byte's own representation is the same on both.
+        assert_eq!(
+            exact.map(|b| u8::from_ne_bytes(b.to_ne_bytes())),
+            *b"ab\0c\0"
+        );
     }
 
     #[test]
