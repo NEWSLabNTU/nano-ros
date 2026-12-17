@@ -243,15 +243,22 @@ fn check_bringup_row(
     let image = format!("{bringup}:{}", s("image"));
     let ws = dir.to_string_lossy();
     // #6577 -- a WEST row is built with `-d <zephyr_build_root>/<west_build_name>`,
-    // so its descriptor is in that build dir. `nros image show --derived` names
-    // the descriptor of `nros build`'s own build dir under the leaf, which the
-    // west lane never writes, so asking it read every built west row as "no
-    // derived configuration yet". The entry is `<image>_entry`, the name
-    // `host_census` resolves a host image's program by.
+    // so its descriptor is read from that build dir. `nros image show --derived`
+    // names the descriptor of `nros build`'s own build dir under the leaf, which
+    // the west lane never writes, so asking it read every built west row as "no
+    // derived configuration yet".
+    //
+    // GitHub #7033 -- and it is the descriptor the west configure NAMED TO
+    // CARGO, never `<image>_entry.toml`. Only a C/C++ application has an entry
+    // writing that file into the west build; a Rust one calls no
+    // `nano_ros_entry()`, and `nros build`'s resolve phase composes its
+    // descriptor in the resolve dir. Both roads copy the one they pick to the
+    // same place and record it in the same fragment, so one rule reads both.
     let descriptor = match west_build {
-        Some(build) => {
-            nros_sizing_descriptor::descriptor_path(build, &format!("{}_entry", s("image")))
-        }
+        Some(build) => match west_named_descriptor(build) {
+            Ok(p) => p,
+            Err(v) => return v,
+        },
         None => match derived_descriptor(cli, &image, &ws) {
             Ok(p) => p,
             Err(v) => return v,
@@ -287,6 +294,44 @@ fn check_bringup_row(
         }
     };
     read_and_check(&descriptor, &declared)
+}
+
+/// The descriptor a west configure named to cargo, as its own fragment
+/// (`nros_sizing_descriptor_west_fragment`, `<build>/nros/sizing/
+/// west-cargo-descriptor.cmake`) records it: `set(NROS_SIZING_DESCRIPTOR_FOR_CARGO
+/// "<path>")`, the path empty when the configure named none. The C/C++ entry
+/// and the Rust resolve phase both write it, so it is the one answer for every
+/// west language (GitHub #7033).
+fn west_named_descriptor(build: &Path) -> Result<PathBuf, Verdict> {
+    let fragment = build.join("nros/sizing/west-cargo-descriptor.cmake");
+    let text = std::fs::read_to_string(&fragment).map_err(|e| {
+        Verdict::Fail(format!(
+            "no sizing-descriptor decision at {}: the west configure recorded none ({e})",
+            fragment.display()
+        ))
+    })?;
+    let named = text
+        .lines()
+        .filter_map(|l| {
+            l.trim()
+                .strip_prefix("set(NROS_SIZING_DESCRIPTOR_FOR_CARGO ")
+        })
+        .filter_map(|rest| rest.strip_suffix(')'))
+        .map(|v| v.trim().trim_matches('"'))
+        .next_back()
+        .ok_or_else(|| {
+            Verdict::Fail(format!(
+                "{}: no `NROS_SIZING_DESCRIPTOR_FOR_CARGO` line",
+                fragment.display()
+            ))
+        })?;
+    if named.is_empty() {
+        return Err(Verdict::Fail(format!(
+            "{}: the west configure named no sizing descriptor to cargo",
+            fragment.display()
+        )));
+    }
+    Ok(PathBuf::from(named))
 }
 
 /// The descriptor `nros image show --derived` names for `image`: the one its
