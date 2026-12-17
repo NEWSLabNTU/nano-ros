@@ -550,7 +550,9 @@ zpico-tx-split-lock:
             "missing:$_missing (\`nros locate zenoh-pico --why\`; git submodule update --init packages/rmw/zenoh/zpico-sys/zenoh-pico)"
         exit 0
     fi
-    BD="$(nros_build_dir "$NROS_KIND_ZPICO_SPLIT_LOCK_CHECK")"
+    # Keyed by the located tree: the ladder can move between runs (a store
+    # copy appears after `nros setup`) and cmake refuses a foreign cache.
+    BD="$(nros_located_source_build_dir "$NROS_KIND_ZPICO_SPLIT_LOCK_CHECK" "$zp")"
     cmake -S "$zp" -B "$BD" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
         -DBUILD_EXAMPLES=OFF -DCMAKE_C_FLAGS="-DZ_FEATURE_TX_SPLIT_LOCK=1" >/dev/null
     cmake --build "$BD" --parallel --target z_tx_split_lock_order_test >/dev/null
