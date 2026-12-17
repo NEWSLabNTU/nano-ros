@@ -39,7 +39,7 @@
 {%- for f in factory_classes %}
 {{ f.forward }}
 template <>
-::rclcpp::Node* nros_ament_component_detail::construct_static< ::{{ f.class }}>(const ::rclcpp::NodeHandle& handle);
+::rclcpp::Node* nros_ament_component_detail::construct_static< ::{{ f.class }}>(const ::rclcpp::NodeHandle& handle, const char* name);
 {%- endfor %}
 {%- endif %}
 #include <nros_px4/sched_task_work_item.hpp>

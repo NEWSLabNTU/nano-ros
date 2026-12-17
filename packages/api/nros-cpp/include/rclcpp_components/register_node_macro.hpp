@@ -38,7 +38,9 @@ namespace nros_ament_component_detail {
 // The image entry's factory, declared once here for the entry's call and the
 // component's specialization alike; defined per registered class by
 // `RCLCPP_COMPONENTS_REGISTER_NODE`.
-template <typename T>::rclcpp::Node* construct_static(const ::rclcpp::NodeHandle& handle);
+// `name` is the node's name, which a `Class(std::string)` component is given.
+template <typename T>
+::rclcpp::Node* construct_static(const ::rclcpp::NodeHandle& handle, const char* name);
 
 } // namespace nros_ament_component_detail
 
@@ -50,15 +52,10 @@ template <typename T>::rclcpp::Node* construct_static(const ::rclcpp::NodeHandle
 #define _NROS_RCLCPP_COMPONENT_CONSTRUCT_STATIC(NodeClass)                                         \
     template <>                                                                                    \
     ::rclcpp::Node* nros_ament_component_detail::construct_static<NodeClass>(                      \
-        const ::rclcpp::NodeHandle& handle) {                                                      \
+        const ::rclcpp::NodeHandle& handle, const char* name) {                                    \
         alignas(NodeClass) static unsigned char _nros_storage[sizeof(NodeClass)];                  \
-        ::rclcpp::detail::DeclaredCallbackGroups _nros_groups{_NROS_COMP_DECLARED_GROUPS, 0u};     \
-        ::rclcpp::detail::declared_callback_groups_scope() = &_nros_groups;                        \
-        NodeClass* _nros_node =                                                                    \
-            ::rclcpp::detail::construct_component<NodeClass>(_nros_storage, handle);               \
-        ::rclcpp::detail::declared_callback_groups_scope() = nullptr;                              \
-        ::rclcpp::detail::finish_declared_callback_groups(*_nros_node, _nros_groups);              \
-        return _nros_node;                                                                         \
+        return ::rclcpp::detail::construct_registered_component<NodeClass>(                        \
+            _nros_storage, handle, name, _NROS_COMP_DECLARED_GROUPS);                              \
     }
 
 // Components exist only on the std-shaped surface (the ament verbs ask for it),

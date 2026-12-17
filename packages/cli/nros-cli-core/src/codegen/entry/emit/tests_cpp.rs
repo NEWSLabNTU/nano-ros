@@ -2672,7 +2672,7 @@ fn a_component_registered_by_name_is_constructed_through_its_factory() {
     ] {
         assert_eq!(src.matches(fwd).count(), 1, "{fwd}\n{src}");
         let decl = format!(
-            "::rclcpp::Node* nros_ament_component_detail::construct_static< ::{class}>(const ::rclcpp::NodeHandle& handle);"
+            "::rclcpp::Node* nros_ament_component_detail::construct_static< ::{class}>(const ::rclcpp::NodeHandle& handle, const char* name);"
         );
         assert_eq!(src.matches(&decl).count(), 1, "{decl}\n{src}");
         assert!(
@@ -2689,7 +2689,7 @@ fn a_component_registered_by_name_is_constructed_through_its_factory() {
         "{src}"
     );
     assert!(
-        src.contains("__nros_comp_0 = ::nros_ament_component_detail::construct_static< ::autoware::cmd::Decider>(__h);"),
+        src.contains("__nros_comp_0 = ::nros_ament_component_detail::construct_static< ::autoware::cmd::Decider>(__h, \"decider\");"),
         "{src}"
     );
     // The header-registered one keeps its own storage, as before.

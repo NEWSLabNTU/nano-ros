@@ -88,7 +88,7 @@
 {%- for f in factory_classes %}
 {{ f.forward }}
 template <>
-::rclcpp::Node* nros_ament_component_detail::construct_static< ::{{ f.class }}>(const ::rclcpp::NodeHandle& handle);
+::rclcpp::Node* nros_ament_component_detail::construct_static< ::{{ f.class }}>(const ::rclcpp::NodeHandle& handle, const char* name);
 {%- endfor %}
 {%- endif %}{% if c_pkgs %}
 // C component factory + configure seam (RCLC_C_COMPONENT); the

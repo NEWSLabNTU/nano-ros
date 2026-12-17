@@ -744,16 +744,27 @@ constexpr ::rclcpp::QoS qos_from_declared(int depth, int reliability, int durabi
 
 namespace rclcpp {
 namespace detail {
-/// Construct a component in `storage` for the image entry, in whichever of
-/// the two shapes its class has:
+/// Construct a component in `storage` for the image entry, in the first of
+/// these shapes its class has:
 ///
-/// - `Class(rclcpp::NodeHandle)`, the nano-ros component shape;
-/// - otherwise upstream's `Class(const rclcpp::NodeOptions&)`, the shape
-///   `RCLCPP_COMPONENTS_REGISTER_NODE` registers. Its `Node` base opens on
-///   `handle` through `component_handle_scope`, so the launch's executor,
-///   name, namespace and QoS overrides apply to it as they do to the first.
+/// 1. `Class(rclcpp::NodeHandle)`, the nano-ros component shape;
+/// 2. upstream's `Class(const rclcpp::NodeOptions&)`, the shape
+///    `RCLCPP_COMPONENTS_REGISTER_NODE` registers;
+/// 3. `Class()`;
+/// 4. hosted only, `Class(std::string)`, given the node's name.
 ///
-/// A class with neither is a compile error naming both.
+/// The hosted `make_component` factory (the generated main's) takes the same
+/// four, so a class either factory accepts, the other accepts. Its ORDER
+/// differs on purpose: it tries `NodeOptions` first and the handle last,
+/// because the generated main reproduces an upstream program, where
+/// `NodeOptions` is the shape. The entry tries the handle first because the
+/// handle IS this image's node (the launch's name, namespace, executor and
+/// QoS overrides) and the handle constructor is nano-ros's own shape, so a
+/// class written with both is built the native way in an image.
+/// `component_entry_shape` names the shape the entry picks. In those three
+/// the class's `Node` base opens on `handle` through `component_handle_scope`,
+/// so the launch's executor, name, namespace and QoS overrides apply to it as
+/// they do to the first. A class with none is a compile error naming them.
 ///
 /// The probes are spelled with `decltype` rather than `std::is_constructible`,
 /// which Zephyr's minimal C++ library does not have.
@@ -767,21 +778,124 @@ template <typename Class> struct component_takes_options {
     template <typename T> static long probe(...);
     static const bool value = sizeof(probe<Class>(nullptr)) == sizeof(char);
 };
+
+/// `component_handle_scope()` set for one constructor, and cleared on every
+/// way out of it, a throw included (a hosted port builds with exceptions).
+class ComponentHandleScope {
+  public:
+    explicit ComponentHandleScope(const ::rclcpp::NodeHandle& handle) {
+        component_handle_scope() = &handle;
+    }
+    ~ComponentHandleScope() { component_handle_scope() = nullptr; }
+    ComponentHandleScope(const ComponentHandleScope&) = delete;
+    ComponentHandleScope& operator=(const ComponentHandleScope&) = delete;
+};
+
+/// The shapes in order: a higher rank is tried first, and a lower one is
+/// reached only when the higher's construction does not compile. The order
+/// lives in `component_shape_of` alone; construction dispatches on its
+/// answer, so the trait and the constructor called cannot disagree.
+template <unsigned N> struct component_rank : component_rank<N - 1> {};
+template <> struct component_rank<0u> {};
+
+/// The shape the entry constructs `Class` through, as `construct_component_as`
+/// ranks it: 4 the handle, 3 `NodeOptions`, 2 `Class()`, 1 `Class(std::string)`,
+/// 0 none. Unevaluated: it builds nothing.
+template <unsigned N> struct component_shape {
+    static const unsigned value = N;
+};
 template <typename Class>
-typename std::enable_if<component_takes_handle<Class>::value, Class*>::type
-construct_component(void* storage, const ::rclcpp::NodeHandle& handle) {
+auto component_shape_of(component_rank<4u>)
+    -> decltype(Class(::rclcpp::NodeHandle()), component_shape<4u>());
+template <typename Class>
+auto component_shape_of(component_rank<3u>)
+    -> decltype(Class(::rclcpp::NodeOptions()), component_shape<3u>());
+template <typename Class>
+auto component_shape_of(component_rank<2u>) -> decltype(Class(), component_shape<2u>());
+#if defined(NROS_CPP_HAS_STD_STRING) // hosted-family: string-interop
+template <typename Class>
+auto component_shape_of(component_rank<1u>)
+    -> decltype(Class(std::string()), component_shape<1u>());
+#endif
+template <typename Class> component_shape<0u> component_shape_of(component_rank<0u>);
+template <typename Class> struct component_entry_shape {
+    static const unsigned value = decltype(component_shape_of<Class>(component_rank<4u>()))::value;
+};
+
+template <typename Class>
+Class* construct_component_as(void* storage, const ::rclcpp::NodeHandle& handle, const char*,
+                              component_shape<4u>) {
     return new (storage) Class(handle);
 }
 template <typename Class>
-typename std::enable_if<!component_takes_handle<Class>::value, Class*>::type
-construct_component(void* storage, const ::rclcpp::NodeHandle& handle) {
-    static_assert(component_takes_options<Class>::value,
+Class* construct_component_as(void* storage, const ::rclcpp::NodeHandle& handle, const char*,
+                              component_shape<3u>) {
+    ComponentHandleScope scope(handle);
+    return new (storage) Class(::rclcpp::NodeOptions());
+}
+template <typename Class>
+Class* construct_component_as(void* storage, const ::rclcpp::NodeHandle& handle, const char*,
+                              component_shape<2u>) {
+    ComponentHandleScope scope(handle);
+    return new (storage) Class();
+}
+#if defined(NROS_CPP_HAS_STD_STRING) // hosted-family: string-interop
+template <typename Class>
+Class* construct_component_as(void* storage, const ::rclcpp::NodeHandle& handle, const char* name,
+                              component_shape<1u>) {
+    ComponentHandleScope scope(handle);
+    return new (storage) Class(std::string(handle.resolve_name(name != nullptr ? name : "")));
+}
+#endif
+template <typename Class> struct component_has_no_entry_constructor {
+    static const bool value = false;
+};
+template <typename Class>
+Class* construct_component_as(void*, const ::rclcpp::NodeHandle&, const char*,
+                              component_shape<0u>) {
+    static_assert(component_has_no_entry_constructor<Class>::value,
                   "a component class needs a constructor the image entry can call: "
-                  "Class(rclcpp::NodeHandle) or upstream's Class(const rclcpp::NodeOptions&)");
-    component_handle_scope() = &handle;
-    Class* node = new (storage) Class(::rclcpp::NodeOptions());
-    // Cleared even if the class never constructed a `Node` from a name.
-    component_handle_scope() = nullptr;
+                  "Class(rclcpp::NodeHandle), upstream's Class(const rclcpp::NodeOptions&), "
+                  "Class(), or (hosted) Class(std::string)");
+    return nullptr;
+}
+
+/// `name` is the node's name, for the `Class(std::string)` shape alone; the
+/// launch's name, when the handle carries one, wins as it does for the
+/// others.
+template <typename Class>
+Class* construct_component(void* storage, const ::rclcpp::NodeHandle& handle,
+                           const char* name = nullptr) {
+    return construct_component_as<Class>(storage, handle, name,
+                                         component_shape<component_entry_shape<Class>::value>());
+}
+
+/// `declared_callback_groups_scope()` set for one constructor, and cleared on
+/// every way out of it, a throw included.
+class DeclaredGroupsScope {
+  public:
+    explicit DeclaredGroupsScope(DeclaredCallbackGroups& groups) {
+        declared_callback_groups_scope() = &groups;
+    }
+    ~DeclaredGroupsScope() { declared_callback_groups_scope() = nullptr; }
+    DeclaredGroupsScope(const DeclaredGroupsScope&) = delete;
+    DeclaredGroupsScope& operator=(const DeclaredGroupsScope&) = delete;
+};
+
+/// A registered component, constructed in `storage` and held to the
+/// callback groups its registration declares (`declared`, the `|a|b|` list,
+/// or null): a group created but not declared latches in
+/// `create_callback_group`, a declared group never created latches here.
+template <typename Class>
+::rclcpp::Node* construct_registered_component(void* storage, const ::rclcpp::NodeHandle& handle,
+                                               const char* name, const char* declared) {
+    DeclaredCallbackGroups groups{declared, 0u};
+    Class* node;
+    {
+        DeclaredGroupsScope scope(groups);
+        node = construct_component<Class>(storage, handle, name);
+    }
+    finish_declared_callback_groups(*node, groups);
     return node;
 }
 } // namespace detail
@@ -790,13 +904,8 @@ construct_component(void* storage, const ::rclcpp::NodeHandle& handle) {
 #define NROS_COMPONENT(Class)                                                                      \
     extern "C" ::rclcpp::Node* _NROS_COMP_FACTORY_SYM(NROS_PKG_NAME)(void* storage,                \
                                                                      void* node_handle) {          \
-        ::rclcpp::detail::DeclaredCallbackGroups _nros_groups{_NROS_COMP_DECLARED_GROUPS, 0u};     \
-        ::rclcpp::detail::declared_callback_groups_scope() = &_nros_groups;                        \
-        Class* _nros_node = ::rclcpp::detail::construct_component<Class>(                          \
-            storage, ::rclcpp::NodeHandle(node_handle));                                           \
-        ::rclcpp::detail::declared_callback_groups_scope() = nullptr;                              \
-        ::rclcpp::detail::finish_declared_callback_groups(*_nros_node, _nros_groups);              \
-        return _nros_node;                                                                         \
+        return ::rclcpp::detail::construct_registered_component<Class>(                            \
+            storage, ::rclcpp::NodeHandle(node_handle), nullptr, _NROS_COMP_DECLARED_GROUPS);      \
     }                                                                                              \
     extern "C" const char _NROS_COMP_CLASS_SYM(NROS_PKG_NAME)[] =                                  \
         _NROS_COMP_STR(NROS_PKG_NAME) "::" _NROS_COMP_STR(Class);                                  \

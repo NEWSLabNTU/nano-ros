@@ -89,7 +89,7 @@
         if (!__h.valid()) return static_cast<int32_t>(::rclcpp::ErrorCode::NotInitialized);
 {%- if n.factory %}
         /* The class's own factory; it holds the callback groups to the registration. */
-        __nros_comp_{{ idx }} = ::nros_ament_component_detail::construct_static< ::{{ n.class }}>(__h);
+        __nros_comp_{{ idx }} = ::nros_ament_component_detail::construct_static< ::{{ n.class }}>(__h, "{{ n.name | c_str }}");
 {%- else %}
 {%- if n.declared_callback_groups %}
         /* phase-459 W6 -- the registration's CALLBACK_GROUPS, held against the code. */
