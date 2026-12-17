@@ -387,6 +387,17 @@ diagnostics! {
         lint: ("rt-chain-misses", Warn),
     }
 
+    // #6819, RFC-0151 Q8 as amended 2026-12-16.
+    /// Nothing checks that no timer or guard condition is created after the
+    /// first spin, so a safety image's timing evidence assumes it.
+    0043 RtLateCreation {
+        title: "nothing checks that no timer or guard condition is created after the first spin",
+        surfaces: [Cli, BuildScript],
+        remedy: "create every timer and guard condition before the first spin; the report lists \
+                 this as an unchecked assumption, for a reviewer to confirm in the code",
+        lint: ("rt-late-creation", Warn),
+    }
+
     /// A ROS interface package an image needs cannot be read: it is not on
     /// the search list, declares no interfaces, its own CMake failed in the
     /// recording configure, an interface file does not parse or uses a

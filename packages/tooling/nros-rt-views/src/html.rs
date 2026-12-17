@@ -2,7 +2,7 @@
 //! with its styles inline and no script, so it opens offline and can be
 //! attached to a pull request as it is.
 
-use crate::{Cell, LevelMap, Levels, Share, Table, Utilisation, findings};
+use crate::{Cell, LevelMap, Levels, Share, Table, Utilisation, assumptions, findings};
 use std::fmt::Write as _;
 
 const STYLE: &str = "body{font-family:system-ui,sans-serif;margin:2em;color:#1b1b1b}\
@@ -211,6 +211,16 @@ pub fn report_html(levels: &Levels) -> String {
                 let _ = writeln!(h, "<p class=\"note\">U refused: {}</p>", esc(why));
             }
         }
+    }
+
+    // What the evidence rests on and nothing checks.
+    let assumed = assumptions(levels);
+    if !assumed.is_empty() {
+        h.push_str("<h2>Unchecked assumptions</h2>\n<ul>\n");
+        for a in &assumed {
+            let _ = writeln!(h, "<li>{}</li>", esc(a));
+        }
+        h.push_str("</ul>\n");
     }
 
     // The findings.

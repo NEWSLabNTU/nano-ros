@@ -76,6 +76,8 @@
 #define NROS_DIAG_RT_CHAIN_UNANALYSABLE "NROS-0038"
 /** an event chain's end-to-end bound exceeds its `max_latency` */
 #define NROS_DIAG_RT_CHAIN_MISSES "NROS-0039"
+/** nothing checks that no timer or guard condition is created after the first spin */
+#define NROS_DIAG_RT_LATE_CREATION "NROS-0043"
 /** an interface package the image needs cannot be read */
 #define NROS_DIAG_INTERFACE_PACKAGE_UNREADABLE "NROS-0044"
 
