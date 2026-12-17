@@ -629,7 +629,7 @@ pub struct EntityDecl {
     /// 1319's table shows is a proxy (a C/C++ site with no hint takes `RX_BUF`
     /// exactly like a Rust generic one).
     pub observed_buffered_row: Option<ObservedBufferedRow>,
-    /// GitHub #7030 -- how many times the contract says the code creates
+    /// How many times the contract says the code creates
     /// this endpoint, and when (`count` and `created` on
     /// `contracts.{pub,sub,srv,cli}_endpoints.<ep>`). `None` where nobody
     /// stated either, which every consumer reads as one endpoint created
@@ -778,7 +778,7 @@ impl ObservedBufferedRow {
 }
 
 /// How many endpoints one declared row stands for, and when the code creates
-/// them (GitHub #7030): `created` is [`Created::Init`] (before the first spin,
+/// them: `created` is [`Created::Init`] (before the first spin,
 /// exactly `count` of them) or [`Created::Deferred`] (later, at most `count`).
 ///
 /// A contract states it on the endpoint entry (`count: 2`) when one node

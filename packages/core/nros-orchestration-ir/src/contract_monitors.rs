@@ -469,14 +469,22 @@ pub fn age_rows(model: &SystemModel) -> Result<Vec<AgeRow>, ContractRowError> {
             )));
         };
         let max_outage_ms = c.max_outage_ms.map_or(0, contract_ms_to_row);
+        let max_latency_ms = if latency_judged_at_run_time(model, ep_ref, c)? {
+            c.max_latency_ms.map_or(0, contract_ms_to_row)
+        } else {
+            0
+        };
+        // A row left with nothing to judge at run time (only a latency bound,
+        // over a link whose clocks are not synced, and no deadline) would take
+        // a slot of the executor's monitor table and never fire. Its bound is
+        // still the static check's; the image bakes nothing for it.
+        if max_latency_ms == 0 && max_outage_ms == 0 && deadline == 0 {
+            continue;
+        }
         rows.push(AgeRow {
             topic,
             fqn: ep_ref.clone(),
-            max_latency_ms: if latency_judged_at_run_time(model, c) {
-                c.max_latency_ms.map_or(0, contract_ms_to_row)
-            } else {
-                0
-            },
+            max_latency_ms,
             max_outage_ms,
             discovery_allowance_ms: if max_outage_ms == 0 { 0 } else { allowance },
             deadline_ms: deadline,
@@ -498,13 +506,26 @@ fn contract_ms_to_row(ms: f64) -> u32 {
 /// subscriber whose hop names a link whose clocks are not synced is judged
 /// statically only; one with no link is on the image's own clocks, and the
 /// executor judges it wherever its epoch source reads the stamp's clock.
+///
+/// A link name `contracts.links` does not state is refused, never read as
+/// "not synced": that default would silently drop the run-time latency
+/// check for a typo.
 fn latency_judged_at_run_time(
     model: &SystemModel,
+    ep_ref: &str,
     c: &ros_launch_manifest_model::SubContract,
-) -> bool {
+) -> Result<bool, ContractRowError> {
     match &c.link {
-        None => true,
-        Some(link) => model.contracts.links.get(link).is_some_and(|l| l.synced),
+        None => Ok(true),
+        Some(link) => match model.contracts.links.get(link) {
+            Some(l) => Ok(l.synced),
+            None => Err(ContractRowError(format!(
+                "SystemModel: contracted subscriber '{ep_ref}' names link '{link}', \
+                 which contracts.links does not state — name a link the contract \
+                 declares under `links:`, or drop `link:` for a hop on this image's \
+                 own clocks"
+            ))),
+        },
     }
 }
 
@@ -1739,6 +1760,46 @@ mod sub_row_tests {
             (0, 100)
         );
 
+        m.contracts.links.get_mut("wifi").unwrap().synced = true;
+        assert_eq!(age_rows(&m).unwrap()[0].max_latency_ms, 20);
+    }
+
+    /// A subscriber naming a link the contract does not declare is refused,
+    /// naming the link; it is never read as an unsynced link, which would drop
+    /// the run-time latency check without a word.
+    #[test]
+    fn a_link_the_contract_does_not_declare_is_refused() {
+        let m = model(SubContract {
+            max_latency_ms: Some(20.0),
+            max_outage_ms: Some(100.0),
+            link: Some("wfi".to_string()),
+            ..Default::default()
+        });
+        let err = age_rows(&m).unwrap_err();
+        assert!(
+            err.0.contains("'/det/scan'") && err.0.contains("'wfi'"),
+            "{err:?}"
+        );
+    }
+
+    /// A latency-only subscriber over an unsynced link, with no deadline, has
+    /// nothing the executor could judge, so it bakes no row and takes no slot.
+    #[test]
+    fn a_row_with_nothing_to_judge_at_run_time_is_not_baked() {
+        let mut m = model(SubContract {
+            max_latency_ms: Some(20.0),
+            link: Some("wifi".to_string()),
+            ..Default::default()
+        });
+        m.contracts.links.insert(
+            "wifi".to_string(),
+            LinkContract {
+                max_transport_ms: 15.0,
+                synced: false,
+                ..Default::default()
+            },
+        );
+        assert!(age_rows(&m).unwrap().is_empty());
         m.contracts.links.get_mut("wifi").unwrap().synced = true;
         assert_eq!(age_rows(&m).unwrap()[0].max_latency_ms, 20);
     }
