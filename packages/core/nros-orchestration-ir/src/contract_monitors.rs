@@ -255,7 +255,7 @@ fn rate_tolerance_us(model: &SystemModel, ep_ref: &str) -> Option<u32> {
 }
 
 /// W3b.5 — one contracted-subscriber row (`sub_endpoints.max_latency_ms` /
-/// `max_outage_ms`, rlm contract-semantics 4.3 since v0.3.48; nano-ros #6880).
+/// `max_outage_ms`, rlm contract-semantics 4.3 since v0.3.48).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct AgeRow {
     /// Topic FQN (the wiring name the subscriber creates).

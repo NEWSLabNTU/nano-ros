@@ -98,7 +98,7 @@ pub struct IntegrityStatus {
     ///
     /// A late message counts as lost (rlm contract-semantics 4.3
     /// `sub.max_latency`). It was ~~`stale`~~, judged against ~~`max_age`~~, until
-    /// that key was retired (nano-ros #6880).
+    /// that key was retired in ros-launch-manifest v0.3.48.
     pub late: bool,
 }
 

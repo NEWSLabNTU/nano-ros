@@ -231,8 +231,11 @@ def render(upstream: str, tag: str, commit: str) -> str:
 
 
 # Upstream's ids that `scrub_ids` (written for ours) does not reach.
-UP_CITE = r"(?:play_launch )?[Pp]hase \d{1,3}(?: [A-Z]\d*)?"
-ANY_ID = re.compile(r"\b[Pp]hase[- ]\d{1,4}\b|\b[Ii]ssues?[- ]#?\d{3,4}\b|\bRFC-?\d{4}\b")
+# A nano-ros issue cited upstream (`nano-ros #6880`) is one of them: upstream
+# text that cites our tracker would put our id on our own user surface.
+UP_CITE = r"(?:(?:play_launch )?[Pp]hase \d{1,3}(?: [A-Z]\d*)?|nano-ros #\d{3,5})"
+ANY_ID = re.compile(r"\b[Pp]hase[- ]\d{1,4}\b|\b[Ii]ssues?[- ]#?\d{3,4}\b|\bRFC-?\d{4}\b"
+                    r"|\bnano-ros #\d{3,5}\b")
 
 
 def scrub(text: str) -> str:
@@ -304,6 +307,9 @@ def self_test() -> None:
     assert scrub("Deprecated in v0.3.32 (play_launch phase 107 B): a") == "Deprecated in v0.3.32: a"
     assert scrub("(Harel 1987; v0.3.33, play_launch phase 107 D), a") == "(Harel 1987; v0.3.33), a"
     assert refused(lambda: scrub("since phase 70 the key is gone")), "a remaining id passed"
+    assert scrub("Refused since v0.3.48 (nano-ros #6880): a") == "Refused since v0.3.48: a"
+    assert scrub("(v0.3.48, nano-ros #6880): a") == "(v0.3.48): a"
+    assert refused(lambda: scrub("see nano-ros #6880 for why")), "a remaining nano-ros id passed"
     assert escape_cell_pipes("| `k` | `{ a | b }` |") == "| `k` | `{ a \\| b }` |"
     assert escape_cell_pipes("prose `a | b`") == "prose `a | b`"
     out = render(md, "v1.2.3", "a" * 40)
