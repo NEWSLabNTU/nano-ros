@@ -168,9 +168,7 @@ pub fn register_linked_rmw() {
     // RFC-0140 Decision 5 -- rcutils' console variables, before the sinks
     // print their first line.
     ::nros::env::apply_console_style();
-    if !::nros_log::sinks_installed() {
-        ::nros_platform_cffi::log::init_default();
-    }
+    ::nros_platform_cffi::log::init_default_if_none();
     #[cfg(feature = "rmw-zenoh")]
     {
         let _ = nros_rmw_zenoh::register();

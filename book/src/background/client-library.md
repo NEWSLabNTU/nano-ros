@@ -6,6 +6,7 @@ A nano-ros service client, from the Linux examples, sends one request and
 then keeps the loop in its own hands:
 
 ```rust,ignore
+nros_board_linux::register_linked_rmw(); // the RMW backend and the log sinks
 let mut executor = Executor::open(&config)?;
 let mut node = executor.create_node("add_two_ints_client")?;
 let mut client = node.create_client::<AddTwoInts>("/add_two_ints")?;

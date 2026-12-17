@@ -38,6 +38,8 @@ fn env_u64(key: &str, default: u64) -> u64 {
 
 fn main() {
     env_logger::init();
+    // GitHub #6985 -- no board here, so nothing else installs a log sink.
+    nros_platform_cffi::log::init_default_if_none();
     nros_rmw_zenoh::register().expect("register zenoh backend");
     info!("contract-monitor sub (max_age contract on {HEADER_TOPIC})");
 

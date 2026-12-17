@@ -140,6 +140,23 @@ pub fn init_default() {
     nros_log::init(default_sinks());
 }
 
+/// Install [`default_sinks`] only if no sink is installed yet, and say whether
+/// it did.
+///
+/// For a `main` that opens an executor without a board entry. `nros_log` holds
+/// every record until something installs a sink, and nothing else on that road
+/// does, so the framework's warnings (a full receive ring, a QoS depth cut to
+/// the ring) were never printed. Sinks the program installed itself are kept.
+/// Like [`init_default`], it replays what was held.
+// GitHub #6985.
+pub fn init_default_if_none() -> bool {
+    if nros_log::sinks_installed() {
+        return false;
+    }
+    init_default();
+    true
+}
+
 /// Route the `log` FACADE (`log::info!` in an application body) into the same
 /// sink list [`init_default`] installs, so one funnel carries both.
 ///

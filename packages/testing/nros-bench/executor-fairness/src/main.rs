@@ -106,6 +106,8 @@ fn publish_scenario_1() {
     // Phase 104.A — explicit RMW backend registration. The auto-ctor
     // in `.init_array` doesn't survive Rust's archive-walk linkage
     // when no symbol from the rlib is otherwise referenced.
+    // GitHub #6985 -- no board here, so nothing else installs a log sink.
+    nros_platform_cffi::log::init_default_if_none();
     nros_rmw_zenoh::register().expect("Failed to register RMW backend");
     let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
     let mut node = executor.create_node("pub1").expect("Node");
@@ -149,6 +151,8 @@ fn client_scenario_2() {
     // Phase 104.A — explicit RMW backend registration. The auto-ctor
     // in `.init_array` doesn't survive Rust's archive-walk linkage
     // when no symbol from the rlib is otherwise referenced.
+    // GitHub #6985 -- no board here, so nothing else installs a log sink.
+    nros_platform_cffi::log::init_default_if_none();
     nros_rmw_zenoh::register().expect("Failed to register RMW backend");
     let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
     let mut node = executor.create_node("client2").expect("Node");
@@ -187,6 +191,8 @@ fn publish_scenario_3() {
     // Phase 104.A — explicit RMW backend registration. The auto-ctor
     // in `.init_array` doesn't survive Rust's archive-walk linkage
     // when no symbol from the rlib is otherwise referenced.
+    // GitHub #6985 -- no board here, so nothing else installs a log sink.
+    nros_platform_cffi::log::init_default_if_none();
     nros_rmw_zenoh::register().expect("Failed to register RMW backend");
     let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
     let mut node = executor.create_node("pub3").expect("Node");
@@ -280,6 +286,8 @@ fn scenario_1_asymmetric_subscriptions() {
     // Phase 104.A — explicit RMW backend registration. The auto-ctor
     // in `.init_array` doesn't survive Rust's archive-walk linkage
     // when no symbol from the rlib is otherwise referenced.
+    // GitHub #6985 -- no board here, so nothing else installs a log sink.
+    nros_platform_cffi::log::init_default_if_none();
     nros_rmw_zenoh::register().expect("Failed to register RMW backend");
     let mut executor = Executor::open(&config).expect("Failed to open session");
     let nid = executor.node_builder("sub1").build().expect("Node");
@@ -372,6 +380,8 @@ fn scenario_2_service_burst() {
     // Phase 104.A — explicit RMW backend registration. The auto-ctor
     // in `.init_array` doesn't survive Rust's archive-walk linkage
     // when no symbol from the rlib is otherwise referenced.
+    // GitHub #6985 -- no board here, so nothing else installs a log sink.
+    nros_platform_cffi::log::init_default_if_none();
     nros_rmw_zenoh::register().expect("Failed to register RMW backend");
     let mut executor = Executor::open(&config).expect("Failed to open session");
 
@@ -436,6 +446,8 @@ fn scenario_3_mixed_load() {
     // Phase 104.A — explicit RMW backend registration. The auto-ctor
     // in `.init_array` doesn't survive Rust's archive-walk linkage
     // when no symbol from the rlib is otherwise referenced.
+    // GitHub #6985 -- no board here, so nothing else installs a log sink.
+    nros_platform_cffi::log::init_default_if_none();
     nros_rmw_zenoh::register().expect("Failed to register RMW backend");
     let mut executor = Executor::open(&config).expect("Failed to open session");
     let nid = executor.node_builder("bench3").build().expect("Node");
