@@ -54,7 +54,7 @@
 //!
 //! One more rule runs on the same drain, and it is the other half of
 //! what the contract's `fault_reaction` lowers to:
-//! - `silence-runtime` -- the `max_outage` watchdog (rlm 4.3, nano-ros #6880):
+//! - `silence-runtime` -- the `max_outage` watchdog (rlm contract-semantics 4.3):
 //!   a contracted subscription that has had no ON-TIME take for longer than
 //!   its `max_outage_ms`, on the executor's monotonic clock, from the
 //!   subscription's creation (`check_outage`). It fires with no take at all.
@@ -138,7 +138,7 @@ impl PubMonitorCell {
 /// both (swap 0) per check.
 ///
 /// rlm contract-semantics 4.3 `sub.max_latency` / `sub.max_outage`
-/// (v0.3.48, nano-ros #6880): a take later than `max_latency` counts as lost,
+/// (v0.3.48): a take later than `max_latency` counts as lost,
 /// so it is no evidence against an outage.
 #[derive(Debug, Default)]
 pub struct SubMonitorCell {

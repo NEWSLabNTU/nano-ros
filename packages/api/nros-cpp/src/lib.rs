@@ -6114,7 +6114,7 @@ pub const NROS_CPP_MONITOR_ROW_STORAGE: usize = if core::mem::size_of::<usize>()
 ///
 /// 88 on a 64-bit host: a 56-byte spec beside a 28-byte cell rounded to 32
 /// (the cell carries the latency bound and the creation instant since
-/// #6880); 64 on a 32-bit target (28 + 36). Not exported by cbindgen (it
+/// ros-launch-manifest v0.3.48); 64 on a 32-bit target (28 + 36). Not exported by cbindgen (it
 /// cannot spell the `if`): the header states the same expression with
 /// `sizeof(void *)`, see `cbindgen.toml`.
 #[cfg(feature = "rmw-cffi")]
