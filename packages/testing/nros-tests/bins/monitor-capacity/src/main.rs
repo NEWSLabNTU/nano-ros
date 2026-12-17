@@ -90,6 +90,8 @@ fn main() {
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(14)
         .min(MAX_ROWS);
+    // GitHub #6985 -- no board here, so nothing else installs a log sink.
+    nros_platform_cffi::log::init_default_if_none();
     nros_rmw_zenoh::register().expect("register zenoh backend");
     let ctx = nros::init().expect("nros::init failed");
     let cfg = ctx.config("mc");

@@ -45,6 +45,8 @@ unsafe extern "C" fn on_reaction(ev: *const ReactionEvent, _ctx: *mut core::ffi:
 
 fn main() {
     env_logger::init();
+    // GitHub #6985 -- no board here, so nothing else installs a log sink.
+    nros_platform_cffi::log::init_default_if_none();
     nros_rmw_zenoh::register().expect("register zenoh backend");
     let deadline_ms = env_u64("CM_ROUTE_DEADLINE_MS", 150) as u32;
     let run_ms = env_u64("CM_RUN_MS", 8_000);

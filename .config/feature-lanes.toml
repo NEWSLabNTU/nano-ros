@@ -424,7 +424,8 @@ runner = "required-features-tests"
 crate = "nros-platform-cffi"
 features = ["posix-c-port"]
 targets = ["c_port_posix", "c_port_posix_critical_section", "c_port_posix_net",
-           "c_port_posix_timer", "c_port_posix_wake", "wake_wrapper"]
+           "c_port_posix_timer", "c_port_posix_wake", "wake_wrapper",
+           "default_sinks_if_none_installs", "default_sinks_if_none_keeps_user"]
 
 # phase-521 W6 — a SIGTERM to a hosted image posts every live wake object, so a
 # long park ends on it (the POSIX termination guard).

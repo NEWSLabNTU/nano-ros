@@ -57,6 +57,8 @@ fn epoch_us() -> u64 {
 
 fn main() {
     env_logger::init();
+    // GitHub #6985 -- no board here, so nothing else installs a log sink.
+    nros_platform_cffi::log::init_default_if_none();
     nros_rmw_zenoh::register().expect("register zenoh backend");
     info!("contract-monitor pub (rate contract on {HEADER_TOPIC})");
 

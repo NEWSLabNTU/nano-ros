@@ -105,6 +105,8 @@ fn run_talker() {
     // Phase 104.A — explicit RMW backend registration. The auto-ctor
     // in `.init_array` doesn't survive Rust's archive-walk linkage
     // when no symbol from the rlib is otherwise referenced.
+    // GitHub #6985 -- no board here, so nothing else installs a log sink.
+    nros_platform_cffi::log::init_default_if_none();
     nros_rmw_zenoh::register().expect("Failed to register RMW backend");
     let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
 
@@ -202,6 +204,8 @@ fn listen<const RX: usize>(expected_count: usize, timeout_secs: u64, actual_size
     // Phase 104.A — explicit RMW backend registration. The auto-ctor
     // in `.init_array` doesn't survive Rust's archive-walk linkage
     // when no symbol from the rlib is otherwise referenced.
+    // GitHub #6985 -- no board here, so nothing else installs a log sink.
+    nros_platform_cffi::log::init_default_if_none();
     nros_rmw_zenoh::register().expect("Failed to register RMW backend");
     let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
 
@@ -327,6 +331,8 @@ fn run_ping() {
     // How long a ping waits for its echo before counting it lost.
     let reply_timeout = std::time::Duration::from_millis(env_u64("REPLY_TIMEOUT_MS", 1000));
     let config = ExecutorConfig::from_env().node_name("bench_ping");
+    // GitHub #6985 -- no board here, so nothing else installs a log sink.
+    nros_platform_cffi::log::init_default_if_none();
     nros_rmw_zenoh::register().expect("Failed to register RMW backend");
     let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
     let mut node = executor.create_node("bench_ping").expect("create node");
@@ -419,6 +425,8 @@ fn run_pong() {
     let busy_at = env_u64("BUSY_AT", 50);
     let secs = env_u64("DURATION_SECS", 60);
     let config = ExecutorConfig::from_env().node_name("bench_pong");
+    // GitHub #6985 -- no board here, so nothing else installs a log sink.
+    nros_platform_cffi::log::init_default_if_none();
     nros_rmw_zenoh::register().expect("Failed to register RMW backend");
     let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
     let mut node = executor.create_node("bench_pong").expect("create node");
@@ -485,6 +493,8 @@ fn run_source() {
         "PAYLOAD_SIZE={size} is above {FLOOD_MAX}"
     );
     let config = ExecutorConfig::from_env().node_name("bench_source");
+    // GitHub #6985 -- no board here, so nothing else installs a log sink.
+    nros_platform_cffi::log::init_default_if_none();
     nros_rmw_zenoh::register().expect("Failed to register RMW backend");
     let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
     let mut node = executor.create_node("bench_source").expect("create node");
@@ -537,6 +547,8 @@ fn run_sink() {
     let idle = std::time::Duration::from_secs(env_u64("IDLE_SECS", 2));
     let secs = env_u64("DURATION_SECS", 120);
     let config = ExecutorConfig::from_env().node_name("bench_sink");
+    // GitHub #6985 -- no board here, so nothing else installs a log sink.
+    nros_platform_cffi::log::init_default_if_none();
     nros_rmw_zenoh::register().expect("Failed to register RMW backend");
     let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
     let mut node = executor.create_node("bench_sink").expect("create node");
