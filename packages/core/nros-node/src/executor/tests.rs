@@ -1346,7 +1346,7 @@ const AGE_SEEN_MS: i64 = 42;
 static AGE_SEEN: portable_atomic::AtomicI64 = portable_atomic::AtomicI64::new(0);
 
 #[cfg(feature = "safety-e2e")]
-static STALE_SEEN: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
+static LATE_SEEN: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
 
 #[cfg(feature = "safety-e2e")]
 static PUBLISHER_CHANGED_SEEN: portable_atomic::AtomicU8 = portable_atomic::AtomicU8::new(0);
@@ -1360,11 +1360,11 @@ unsafe extern "C" fn publisher_changed_cb(
     crc_valid: i8,
     publisher_changed: bool,
     age_ms: i64,
-    stale: bool,
+    late: bool,
     _ctx: *mut core::ffi::c_void,
 ) {
     AGE_SEEN.store(age_ms, portable_atomic::Ordering::SeqCst);
-    STALE_SEEN.store(stale, portable_atomic::Ordering::SeqCst);
+    LATE_SEEN.store(late, portable_atomic::Ordering::SeqCst);
     assert_eq!((gap, duplicate, crc_valid), (0, false, 1));
     PUBLISHER_CHANGED_SEEN.store(
         1 + publisher_changed as u8,
@@ -1373,8 +1373,8 @@ unsafe extern "C" fn publisher_changed_cb(
 }
 
 /// The C++ typed handler's callback shape carries the validator's
-/// `publisher_changed`, `age_ms` and `stale` through the executor, so a
-/// restarted publisher and a stale sample are visible to a C++ consumer and
+/// `publisher_changed`, `age_ms` and `late` through the executor, so a
+/// restarted publisher and a late sample are visible to a C++ consumer and
 /// not only to Rust.
 #[cfg(feature = "safety-e2e")]
 #[test]
@@ -1406,7 +1406,7 @@ fn a_validated_c_callback_sees_the_publisher_change() {
             publisher_changed,
             age_ms: Some(AGE_SEEN_MS as u32),
             // Varied with `publisher_changed` so a swapped argument shows.
-            stale: publisher_changed,
+            late: publisher_changed,
         });
         let (data, len) = encode_test_msg(7);
         sub.load(data, len);
@@ -1424,9 +1424,9 @@ fn a_validated_c_callback_sees_the_publisher_change() {
             "the callback must see the age"
         );
         assert_eq!(
-            STALE_SEEN.load(portable_atomic::Ordering::SeqCst),
+            LATE_SEEN.load(portable_atomic::Ordering::SeqCst),
             publisher_changed,
-            "the callback must see stale = {publisher_changed}"
+            "the callback must see late = {publisher_changed}"
         );
     }
 }
@@ -1441,17 +1441,17 @@ fn aged(age_ms: u32) -> nros_rmw::IntegrityStatus {
         crc_valid: Some(true),
         publisher_changed: false,
         age_ms: Some(age_ms),
-        stale: false,
+        late: false,
     }
 }
 
-/// A subscription that states `.max_age(ms)` gets each sample judged by it:
-/// an older one reaches the callback `stale`, a younger one does not.
+/// A subscription that states `.max_latency(ms)` gets each sample judged by it:
+/// an older one reaches the callback `late`, a younger one does not.
 #[cfg(feature = "safety-e2e")]
 #[test]
-fn a_stated_max_age_marks_an_older_sample_stale() {
+fn a_stated_max_latency_marks_a_later_sample_late() {
     let mut executor: Executor = executor_with_clock(MockSession::new());
-    let nid = executor.node_builder("max_age").build().unwrap();
+    let nid = executor.node_builder("max_latency").build().unwrap();
     let seen = alloc::sync::Arc::new(std::sync::Mutex::new(alloc::vec::Vec::new()));
     let seen2 = seen.clone();
     executor
@@ -1459,12 +1459,9 @@ fn a_stated_max_age_marks_an_older_sample_stale() {
         .subscription("/aged")
         .typed::<TestMsg>()
         .safety()
-        .max_age(100)
+        .max_latency(100)
         .build(move |_: &TestMsg, s: &nros_rmw::IntegrityStatus| {
-            seen2
-                .lock()
-                .unwrap()
-                .push((s.age_ms, s.stale, s.is_valid()));
+            seen2.lock().unwrap().push((s.age_ms, s.late, s.is_valid()));
         })
         .unwrap();
 
@@ -1483,11 +1480,11 @@ fn a_stated_max_age_marks_an_older_sample_stale() {
     );
 }
 
-/// With no stated bound and no contract, nothing is stale: the age is
+/// With no stated bound and no contract, nothing is late: the age is
 /// reported and the verdict is what it was before freshness existed.
 #[cfg(feature = "safety-e2e")]
 #[test]
-fn no_bound_and_no_contract_marks_nothing_stale() {
+fn no_bound_and_no_contract_marks_nothing_late() {
     let mut executor: Executor = executor_with_clock(MockSession::new());
     let nid = executor.node_builder("no_bound").build().unwrap();
     let seen = alloc::sync::Arc::new(std::sync::Mutex::new(None));
@@ -1498,7 +1495,7 @@ fn no_bound_and_no_contract_marks_nothing_stale() {
         .typed::<TestMsg>()
         .safety()
         .build(move |_: &TestMsg, s: &nros_rmw::IntegrityStatus| {
-            *seen2.lock().unwrap() = Some((s.age_ms, s.stale));
+            *seen2.lock().unwrap() = Some((s.age_ms, s.late));
         })
         .unwrap();
     let meta = executor.entries[0].as_ref().unwrap();
@@ -1512,21 +1509,22 @@ fn no_bound_and_no_contract_marks_nothing_stale() {
 }
 
 /// A subscription that states no bound takes its topic's contract
-/// `max_age`, on the C callback path too, so a contracted endpoint refuses
+/// `max_latency`, on the C callback path too, so a contracted endpoint refuses
 /// per frame what its monitor reports per window. A bound the subscription
 /// states wins over the contract's.
 #[cfg(feature = "safety-e2e")]
 #[test]
-fn the_contract_max_age_is_the_default_bound() {
+fn the_contract_max_latency_is_the_default_bound() {
     use super::monitor::{AgeMonitorSpec, SubMonitorCell};
     let _g = arming_lock();
     static CELL: SubMonitorCell = SubMonitorCell::new();
     static AGES: [AgeMonitorSpec; 1] = [AgeMonitorSpec {
         topic: "/contracted",
         fqn: "/n/contracted",
-        max_age_ms: 100,
+        max_latency_ms: 100,
+        max_outage_ms: 0,
+        discovery_allowance_ms: 0,
         deadline_ms: 0,
-        detector: true,
         cell: &CELL,
     }];
 
@@ -1549,15 +1547,15 @@ fn the_contract_max_age_is_the_default_bound() {
     let meta = executor.entries[0].as_ref().unwrap();
     let arena_ptr = executor.arena.as_ptr() as *const u8;
     let sub = unsafe { &*(arena_ptr.add(meta.offset) as *const MockSubscriber) };
-    for (age, stale) in [(100, false), (101, true)] {
-        STALE_SEEN.store(!stale, portable_atomic::Ordering::SeqCst);
+    for (age, late) in [(100, false), (101, true)] {
+        LATE_SEEN.store(!late, portable_atomic::Ordering::SeqCst);
         sub.set_integrity(aged(age));
         let (data, len) = encode_test_msg(1);
         sub.load(data, len);
         executor.spin_once(core::time::Duration::from_millis(0));
         assert_eq!(
-            STALE_SEEN.load(portable_atomic::Ordering::SeqCst),
-            stale,
+            LATE_SEEN.load(portable_atomic::Ordering::SeqCst),
+            late,
             "age {age} against the contract's 100 ms"
         );
     }
@@ -1581,15 +1579,15 @@ fn the_contract_max_age_is_the_default_bound() {
     let meta = executor.entries[0].as_ref().unwrap();
     let arena_ptr = executor.arena.as_ptr() as *const u8;
     let sub = unsafe { &*(arena_ptr.add(meta.offset) as *const MockSubscriber) };
-    for (age, stale) in [(500, false), (1_001, true)] {
-        STALE_SEEN.store(!stale, portable_atomic::Ordering::SeqCst);
+    for (age, late) in [(500, false), (1_001, true)] {
+        LATE_SEEN.store(!late, portable_atomic::Ordering::SeqCst);
         sub.set_integrity(aged(age));
         let (data, len) = encode_test_msg(1);
         sub.load(data, len);
         executor.spin_once(core::time::Duration::from_millis(0));
         assert_eq!(
-            STALE_SEEN.load(portable_atomic::Ordering::SeqCst),
-            stale,
+            LATE_SEEN.load(portable_atomic::Ordering::SeqCst),
+            late,
             "age {age} against the stated 1000 ms, over the contract's 100"
         );
     }
@@ -1605,9 +1603,9 @@ fn the_contract_max_age_is_the_default_bound() {
         .subscription("/contracted")
         .typed::<TestMsg>()
         .safety()
-        .max_age(1_000)
+        .max_latency(1_000)
         .build(move |_: &TestMsg, s: &nros_rmw::IntegrityStatus| {
-            *seen2.lock().unwrap() = Some(s.stale);
+            *seen2.lock().unwrap() = Some(s.late);
         })
         .unwrap();
     let meta = executor.entries[0].as_ref().unwrap();
@@ -18911,9 +18909,10 @@ fn a_detected_hazard_starts_its_safe_state_reaction() {
     static AGES: [AgeMonitorSpec; 1] = [AgeMonitorSpec {
         topic: "/h3/scan",
         fqn: "/h3/handler/scan",
-        max_age_ms: 100,
+        max_latency_ms: 0,
+        max_outage_ms: 100,
+        discovery_allowance_ms: 0,
         deadline_ms: 0,
-        detector: true,
         cell: &SUB,
     }];
     static CELL: HazardCell = HazardCell::new();
@@ -19235,17 +19234,19 @@ fn a_contract_deadline_the_backend_does_not_judge_is_judged_by_silence() {
         AgeMonitorSpec {
             topic: "/w5b/unjudged",
             fqn: "/w5b/node/unjudged",
-            max_age_ms: 0,
+            max_latency_ms: 0,
+            max_outage_ms: 0,
+            discovery_allowance_ms: 0,
             deadline_ms: 50,
-            detector: true,
             cell: &UNJUDGED,
         },
         AgeMonitorSpec {
             topic: "/w5b/judged",
             fqn: "/w5b/node/judged",
-            max_age_ms: 0,
+            max_latency_ms: 0,
+            max_outage_ms: 0,
+            discovery_allowance_ms: 0,
             deadline_ms: 50,
-            detector: true,
             cell: &JUDGED,
         },
     ];
@@ -19314,7 +19315,7 @@ private_test_clock!(silence_wake_age_clock);
 /// minute late.
 ///
 /// Both forms of an age row open that window: an armed contract `deadline`
-/// (the window is the deadline) and a `max_age_ms` (the window is the age).
+/// (the window is the deadline) and a `max_outage_ms` (the window is the outage bound).
 #[test]
 fn a_silence_window_ends_the_park() {
     use super::monitor::{AgeMonitorSpec, SubMonitorCell};
@@ -19324,18 +19325,20 @@ fn a_silence_window_ends_the_park() {
     static DEADLINE_ROW: [AgeMonitorSpec; 1] = [AgeMonitorSpec {
         topic: "/silence_wake/input",
         fqn: "/silence_wake/node/input",
-        max_age_ms: 0,
+        max_latency_ms: 0,
+        max_outage_ms: 0,
+        discovery_allowance_ms: 0,
         deadline_ms: 50,
-        detector: true,
         cell: &DEADLINE_CELL,
     }];
     static AGE_CELL: SubMonitorCell = SubMonitorCell::new();
     static AGE_ROW: [AgeMonitorSpec; 1] = [AgeMonitorSpec {
         topic: "/silence_wake/input",
         fqn: "/silence_wake/node/input",
-        max_age_ms: 50,
+        max_latency_ms: 0,
+        max_outage_ms: 50,
+        discovery_allowance_ms: 0,
         deadline_ms: 0,
-        detector: true,
         cell: &AGE_CELL,
     }];
     silence_window_ends_the_park(
@@ -19421,9 +19424,10 @@ fn a_stopped_stream_is_reported_one_window_after_its_last_take() {
     static ROW: [AgeMonitorSpec; 1] = [AgeMonitorSpec {
         topic: "/silence_restart/input",
         fqn: "/silence_restart/node/input",
-        max_age_ms: 0,
+        max_latency_ms: 0,
+        max_outage_ms: 0,
+        discovery_allowance_ms: 0,
         deadline_ms: 50,
-        detector: true,
         cell: &CELL,
     }];
     silence_restart_clock::claim_at_us(1_000_000);
@@ -19493,9 +19497,10 @@ fn the_silence_check_runs_before_the_pass_dispatches() {
     static ROW: [AgeMonitorSpec; 1] = [AgeMonitorSpec {
         topic: "/silence_order/input",
         fqn: "/silence_order/node/input",
-        max_age_ms: 0,
+        max_latency_ms: 0,
+        max_outage_ms: 0,
+        discovery_allowance_ms: 0,
         deadline_ms: 50,
-        detector: true,
         cell: &CELL,
     }];
     silence_order_clock::claim_at_us(1_000_000);
@@ -22856,8 +22861,9 @@ private_test_clock!(raw_stamp_clock);
 /// a 500 ms lease fed every 100 ms is never `silence-runtime`, while the same
 /// stream on an UNBOUND subscription (no stamp offset passed, the pre-2215
 /// C++ path) is reported silent though every sample arrived. A message whose
-/// stamp is zero is not a stamp and feeds nothing; a topic with no age row
-/// binds nothing.
+/// stamp is zero has no latency to judge, so it counts as an on-time take
+/// (#6880: publish and take not comparable); a topic with no sub row binds
+/// nothing.
 #[test]
 fn a_cpp_subscription_feeds_its_age_row_from_the_stamp() {
     use super::monitor::{AgeMonitorSpec, SubMonitorCell};
@@ -22869,9 +22875,10 @@ fn a_cpp_subscription_feeds_its_age_row_from_the_stamp() {
         [AgeMonitorSpec {
             topic: "/stamped",
             fqn: "/n/stamped",
-            max_age_ms: 500,
+            max_latency_ms: 0,
+            max_outage_ms: 500,
+            discovery_allowance_ms: 0,
             deadline_ms: 0,
-            detector: true,
             cell,
         }]
     }
@@ -22893,7 +22900,7 @@ fn a_cpp_subscription_feeds_its_age_row_from_the_stamp() {
     for (n, (bind, sec, ages, silent)) in [
         (true, 1_000, &AGES_A, false),
         (false, 1_000, &AGES_B, true),
-        (true, 0, &AGES_C, true),
+        (true, 0, &AGES_C, false),
     ]
     .into_iter()
     .enumerate()

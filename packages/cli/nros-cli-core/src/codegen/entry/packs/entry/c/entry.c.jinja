@@ -117,7 +117,7 @@ void nros_app_reaction_hook(const nros_cpp_reaction_event_t* event, void* ctx) _
 {%- if m.ages %}
 static const nros_cpp_age_row_t __nros_age_rows[{{ m.ages | length }}] = {
 {%- for r in m.ages %}
-    { .topic = "{{ r.topic | c_str }}", .fqn = "{{ r.fqn | c_str }}", .max_age_ms = {{ r.max_age_ms }}u, .deadline_ms = {{ r.deadline_ms }}u, .detector = {% if r.detector %}1u{% else %}0u{% endif %} },
+    { .topic = "{{ r.topic | c_str }}", .fqn = "{{ r.fqn | c_str }}", .max_latency_ms = {{ r.max_latency_ms }}u, .max_outage_ms = {{ r.max_outage_ms }}u, .discovery_allowance_ms = {{ r.discovery_allowance_ms }}u, .deadline_ms = {{ r.deadline_ms }}u },
 {%- endfor %}
 };
 static uint64_t __nros_age_storage[({{ m.ages | length }}u * NROS_CPP_AGE_ROW_STORAGE + 7u) / 8u];
@@ -196,7 +196,7 @@ static const nros_cpp_mode_row_t __nros_mode_rows_{{ mi }}[{{ md.rows | length }
 {%- if md.ages %}
 static const nros_cpp_mode_age_row_t __nros_mode_ages_{{ mi }}[{{ md.ages | length }}] = {
 {%- for a in md.ages %}
-    { .max_age_ms = {{ a }}u },
+    { .max_latency_ms = {{ a.max_latency_ms }}u, .max_outage_ms = {{ a.max_outage_ms }}u },
 {%- endfor %}
 };
 {%- endif %}

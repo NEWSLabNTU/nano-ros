@@ -1075,9 +1075,9 @@ kconfig_attrs = [
     "default -1",
 ]
 help = '''
-Age contract rows one executor watches (nros-node build.rs
-MAX_AGE_MONITORS): one per contracted subscription
-carrying max_age_ms. A separate knob from NROS_EXECUTOR_MAX_MONITORS
+Subscriber contract rows one executor watches (nros-node build.rs
+MAX_AGE_MONITORS): one per contracted subscription carrying
+max_latency_ms, max_outage_ms or an on-target deadline. A separate knob from NROS_EXECUTOR_MAX_MONITORS
 because it is a separate table, so an image with rate contracts and
 no age contracts pays for one table only. `-1` derives it on the same
 terms, and a longer table is refused naming this knob.

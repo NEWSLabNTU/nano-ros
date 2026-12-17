@@ -6061,8 +6061,9 @@ pub struct nros_cpp_monitor_row_t {
     pub min_rate_tolerance_us: u32,
 }
 
-/// One contracted subscriber age row (`sub_endpoints.max_age_ms`), the C
-/// spelling of `AgeMonitorSpec` minus the cell.
+/// One contracted subscriber row (`sub_endpoints.max_latency_ms` /
+/// `max_outage_ms`, or a contract `deadline`), the C spelling of
+/// `AgeMonitorSpec` minus the cell.
 #[cfg(feature = "rmw-cffi")]
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -6071,16 +6072,18 @@ pub struct nros_cpp_age_row_t {
     pub topic: *const c_char,
     /// Endpoint ref, the violation report key.
     pub fqn: *const c_char,
-    /// Declared max take-age, ms. 0 = the row carries only a deadline.
-    pub max_age_ms: u32,
+    /// Declared one-hop latency bound, publish to take, ms. 0 = not judged
+    /// at run time (none declared, or the link's clocks not comparable).
+    pub max_latency_ms: u32,
+    /// Declared outage bound, ms: the longest interval with no on-time take,
+    /// from the subscription's creation. 0 = none.
+    pub max_outage_ms: u32,
+    /// The target's discovery allowance, ms, added to the first outage
+    /// interval only. 0 = none.
+    pub discovery_allowance_ms: u32,
     /// The contract's `deadline`, ms (0 = none). The executor
-    /// judges it with the silence rule only where the backend cannot.
+    /// judges it with the outage rule only where the backend cannot.
     pub deadline_ms: u32,
-    /// Non-zero when the subscriber states a `fault_reaction`: only then is
-    /// silence past `max_age_ms` judged. A row baked before this field
-    /// existed initialises it to 0, which judges the age of what is taken
-    /// and no silence.
-    pub detector: u8,
 }
 
 /// Bytes of caller storage ONE publisher row needs: its `PubMonitorCell` plus
@@ -6109,14 +6112,14 @@ pub const NROS_CPP_MONITOR_ROW_STORAGE: usize = if core::mem::size_of::<usize>()
 /// Bytes of caller storage ONE age row needs (`SubMonitorCell` +
 /// `AgeMonitorSpec`); same rule as [`NROS_CPP_MONITOR_ROW_STORAGE`].
 ///
-/// 72 on a 64-bit host, where the spec's `detector` flag made it 56 beside
-/// a 16-byte cell; still 64 on a 32-bit target (16 + 32). Not exported by
-/// cbindgen (it cannot spell the `if`): the header states the same
-/// expression with `sizeof(void *)`, see `cbindgen.toml`.
-// The `detector` flag is #6636.
+/// 88 on a 64-bit host: a 56-byte spec beside a 28-byte cell rounded to 32
+/// (the cell carries the latency bound and the creation instant since
+/// #6880); 64 on a 32-bit target (28 + 36). Not exported by cbindgen (it
+/// cannot spell the `if`): the header states the same expression with
+/// `sizeof(void *)`, see `cbindgen.toml`.
 #[cfg(feature = "rmw-cffi")]
 pub const NROS_CPP_AGE_ROW_STORAGE: usize = if core::mem::size_of::<usize>() == 8 {
-    72
+    88
 } else {
     64
 };
@@ -6341,9 +6344,10 @@ unsafe fn install_monitor_tables(
                     AgeMonitorSpec {
                         topic,
                         fqn,
-                        max_age_ms: row.max_age_ms,
+                        max_latency_ms: row.max_latency_ms,
+                        max_outage_ms: row.max_outage_ms,
+                        discovery_allowance_ms: row.discovery_allowance_ms,
                         deadline_ms: row.deadline_ms,
-                        detector: row.detector != 0,
                         cell: &*cell,
                     },
                 );
@@ -6761,12 +6765,14 @@ pub struct nros_cpp_mode_row_t {
     pub route_deadline_ms: u32,
 }
 
-/// One age row of a contract mode: its `max_age_ms`.
+/// One sub row of a contract mode: its `max_latency_ms` and `max_outage_ms`
+/// (a mode with no path publishing the topic states 0: nothing accrues).
 #[cfg(feature = "rmw-cffi")]
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct nros_cpp_mode_age_row_t {
-    pub max_age_ms: u32,
+    pub max_latency_ms: u32,
+    pub max_outage_ms: u32,
 }
 
 /// One contract mode: exactly as many rows (and ages) as the
@@ -6855,15 +6861,15 @@ pub const NROS_CPP_MODE_ROW_STORAGE: usize = if core::mem::size_of::<usize>() ==
     56
 };
 /// Bytes of caller storage one mode's age row needs (`AgeMonitorSpec`).
-/// 32 on a 32-bit target, where the spec's `deadline_ms`
-/// made it 28 (two fat pointers, two `u32`, the cell reference) and its
-/// `detector` flag 29; 56 on a 64-bit host since that flag.
-// #6636.
+/// 36 on a 32-bit target (two fat pointers, four `u32` -- `max_latency_ms`,
+/// `max_outage_ms`, `discovery_allowance_ms`, `deadline_ms` -- and the cell
+/// reference); 56 on a 64-bit host.
+// #6880.
 #[cfg(feature = "rmw-cffi")]
 pub const NROS_CPP_MODE_AGE_STORAGE: usize = if core::mem::size_of::<usize>() == 8 {
     56
 } else {
-    32
+    36
 };
 
 #[cfg(feature = "rmw-cffi")]
@@ -7079,7 +7085,8 @@ unsafe fn carve_mode_tables(
             let ages = unsafe { core::slice::from_raw_parts(m.ages, m.n_ages) };
             for (i, (b, r)) in base_ages.iter().zip(ages).enumerate() {
                 let spec = AgeMonitorSpec {
-                    max_age_ms: r.max_age_ms,
+                    max_latency_ms: r.max_latency_ms,
+                    max_outage_ms: r.max_outage_ms,
                     ..*b
                 };
                 unsafe { core::ptr::write(age_specs.add(i), spec) };
@@ -12083,9 +12090,10 @@ mod mode_alias_tests {
     static AGES: [AgeMonitorSpec; 1] = [AgeMonitorSpec {
         topic: "/mode/in",
         fqn: "/mode/handler/in",
-        max_age_ms: 500,
+        max_latency_ms: 0,
+        max_outage_ms: 500,
+        discovery_allowance_ms: 0,
         deadline_ms: 0,
-        detector: true,
         cell: &AGE_CELL,
     }];
     static RELAXED: [nros_cpp_mode_row_t; 2] = [
@@ -12102,7 +12110,10 @@ mod mode_alias_tests {
             route_deadline_ms: 0,
         },
     ];
-    static LONG_AGE: [nros_cpp_mode_age_row_t; 1] = [nros_cpp_mode_age_row_t { max_age_ms: 900 }];
+    static LONG_AGE: [nros_cpp_mode_age_row_t; 1] = [nros_cpp_mode_age_row_t {
+        max_latency_ms: 0,
+        max_outage_ms: 900,
+    }];
 
     fn aliased(budget: u32) -> nros_cpp_mode_t {
         nros_cpp_mode_t {
@@ -12202,7 +12213,7 @@ mod mode_alias_tests {
             core::ptr::eq(m.monitors[0].cell, &CELL),
             "the cells are shared"
         );
-        assert_eq!(m.ages[0].max_age_ms, 900);
+        assert_eq!(m.ages[0].max_outage_ms, 900);
     }
 
     /// A row count that is neither the base's nor an alias is still refused.

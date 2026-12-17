@@ -1881,7 +1881,9 @@ fn monitor_fixture_rows() -> (Vec<MonitorRow>, Vec<AgeRow>) {
         vec![AgeRow {
             topic: "/chatter".into(),
             fqn: "/listener/chatter".into(),
-            max_age_ms: 150,
+            max_latency_ms: 0,
+            max_outage_ms: 150,
+            discovery_allowance_ms: 0,
             deadline_ms: 0,
             detector: true,
         }],
@@ -1946,16 +1948,17 @@ fn typed_emit_bakes_monitor_table_before_nodes() {
     }
     for a in &ages {
         let cpp_row = format!(
-            "{{ \"{}\", \"{}\", {}u, {}u, {}u }},",
+            "{{ \"{}\", \"{}\", {}u, {}u, {}u, {}u }},",
             a.topic,
             a.fqn,
-            a.max_age_ms,
-            a.deadline_ms,
-            u8::from(a.detector)
+            a.max_latency_ms,
+            a.max_outage_ms,
+            a.discovery_allowance_ms,
+            a.deadline_ms
         );
         let rust_row = format!(
-            "topic: {:?}, fqn: {:?}, max_age_ms: {}u32",
-            a.topic, a.fqn, a.max_age_ms
+            "topic: {:?}, fqn: {:?}, max_latency_ms: {}u32, max_outage_ms: {}u32",
+            a.topic, a.fqn, a.max_latency_ms, a.max_outage_ms
         );
         assert!(
             src.contains(&cpp_row),
@@ -2513,7 +2516,7 @@ fn typed_emit_bakes_a_modes_numbers_after_the_monitors() {
     }
     let mut slow = ages.clone();
     for a in &mut slow {
-        a.max_age_ms = 999;
+        a.max_outage_ms = 999;
     }
     let modes = vec![("degraded-safe".to_string(), relaxed, slow)];
     let (src, _) = super::emit_typed_monitored_lowered(
@@ -2532,7 +2535,10 @@ fn typed_emit_bakes_a_modes_numbers_after_the_monitors() {
         "{src}"
     );
     assert!(src.contains(", 77u, "), "the mode's latency; src:\n{src}");
-    assert!(src.contains("{ 999u },"), "the mode's age; src:\n{src}");
+    assert!(
+        src.contains("{ 0u, 999u },"),
+        "the mode's outage; src:\n{src}"
+    );
     assert!(src.contains("alignas(8) static unsigned char __nros_mode_storage[(1 + 1) * (NROS_CPP_MODE_TABLE_STORAGE + 0 * NROS_CPP_MODE_DEADLINE_STORAGE) + 1 * "), "{src}");
     let monitors = src
         .find("nros_cpp_install_monitors(")

@@ -1509,7 +1509,7 @@ pub use nros_orchestration_ir::contract_monitors::{
 /// contract says what is owed when its assumption is violated.
 ///
 /// It carries the two things that lowering produces, and nothing else: the
-/// SILENCE window the executor leases the input against (`max_age_ms`, the
+/// OUTAGE window the executor watches the input against (`max_outage_ms`, the
 /// same number [`AgeRow`] bakes -- there is no second declaration), and the
 /// ACTION the reaction path runs under, which reaches the executor as the
 /// sched task's `deadline_policy` string. No new baked table: both halves ride
@@ -1519,7 +1519,7 @@ pub use nros_orchestration_ir::contract_monitors::{
 pub struct ViolationRow {
     /// Endpoint ref (`<node FQN>/<endpoint>`) whose assumption this guards.
     pub fqn: String,
-    /// The silence lease, ms -- the endpoint's `max_age_ms`.
+    /// The outage window, ms -- the endpoint's `max_outage_ms`.
     pub silence_ms: u32,
     /// The node path ref `on_violation.reaction` names.
     pub reaction: String,
@@ -1537,11 +1537,10 @@ pub struct ViolationRow {
 /// - `reaction` names no node path -- raised by
 ///   [`nros_orchestration_ir::violation_agreement::node_actions`], which is
 ///   where the same join is made for the sched task lowering.
-/// - the endpoint declares `on_violation` and no `max_age_ms`. Then nothing
-///   can DETECT the violation: the age rule has no bound and the silence lease
-///   has no window, so the declared reaction would never fire and the image
-///   would carry the promise with none of the behaviour. The contract must say
-///   how long is too long.
+/// - the endpoint declares `on_violation` and no `max_outage_ms`. Then nothing
+///   can DETECT the violation: the outage watchdog has no window, so the
+///   declared reaction would never fire and the image would carry the promise
+///   with none of the behaviour. The contract must say how long is too long.
 pub fn violation_rows(model: &SystemModel) -> Result<Vec<ViolationRow>> {
     use nros_orchestration_ir::violation_agreement::{ViolationAction, node_actions};
 
@@ -1553,13 +1552,13 @@ pub fn violation_rows(model: &SystemModel) -> Result<Vec<ViolationRow>> {
         let Some(on_violation) = sub.on_violation.as_ref() else {
             continue;
         };
-        let Some(age) = sub.max_age_ms else {
+        let Some(outage) = sub.max_outage_ms else {
             bail!(
                 "SystemModel: endpoint `{ep_ref}` declares a fault reaction (the contract's \
-                 `fault_reaction:`, reaction `{}`) but no `max_age_ms` -- nothing would \
+                 `fault_reaction:`, reaction `{}`) but no `max_outage_ms` -- nothing would \
                  detect the violation the reaction answers, so the image would carry the \
-                 promise and never run it. Declare the age bound the reaction is owed \
-                 against (the endpoint's `max_age`).",
+                 promise and never run it. Declare the outage bound the reaction is owed \
+                 against (the endpoint's `max_outage`).",
                 on_violation.reaction
             );
         };
@@ -1574,7 +1573,7 @@ pub fn violation_rows(model: &SystemModel) -> Result<Vec<ViolationRow>> {
             .unwrap_or(ViolationAction::Warn);
         rows.push(ViolationRow {
             fqn: ep_ref.clone(),
-            silence_ms: age.round().max(1.0).min(u32::MAX as f64) as u32,
+            silence_ms: outage.round().max(1.0).min(u32::MAX as f64) as u32,
             reaction: on_violation.reaction.clone(),
             action: action.as_sched_task_str().to_string(),
         });
@@ -1665,17 +1664,17 @@ mod monitor_tests {
         m.contracts.sub_endpoints.insert(
             "/perception/detector/scan".to_string(),
             SubContract {
-                max_age_ms: Some(100.0),
+                max_outage_ms: Some(100.0),
                 ..Default::default()
             },
         );
         let ages = age_rows(&m).expect("ages");
         assert_eq!(ages.len(), 1);
         assert_eq!(ages[0].topic, "/sensing/scan");
-        assert_eq!(ages[0].max_age_ms, 100);
+        assert_eq!(ages[0].max_outage_ms, 100);
         let rs = render_monitor_rs(&[], &ages);
         assert!(rs.contains("NROS_AGE_CELL_0"));
-        assert!(rs.contains("max_age_ms: 100u32"));
+        assert!(rs.contains("max_outage_ms: 100u32"));
         assert!(rs.contains("set_age_table(NROS_AGE_MONITORS)"));
 
         // Orphan sub contract: fail loud.
@@ -1843,7 +1842,7 @@ mod monitor_tests {
         m.contracts.sub_endpoints.insert(
             "/perception/detector/scan".to_string(),
             SubContract {
-                max_age_ms: age_ms,
+                max_outage_ms: age_ms,
                 on_violation: Some(ros_launch_manifest_model::OnViolationContract {
                     reaction: "/perception/detector/proc".to_string(),
                     ..Default::default()
@@ -1863,7 +1862,7 @@ mod monitor_tests {
         let rows = violation_rows(&m).expect("rows");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].fqn, "/perception/detector/scan");
-        assert_eq!(rows[0].silence_ms, 100, "the lease is the declared age");
+        assert_eq!(rows[0].silence_ms, 100, "the window is the declared outage");
         assert_eq!(rows[0].reaction, "/perception/detector/proc");
         assert_eq!(rows[0].action, "fault", "abort lowers to the fault hook");
     }
@@ -1885,7 +1884,7 @@ mod monitor_tests {
             None,
         );
         let err = violation_rows(&m).unwrap_err().to_string();
-        assert!(err.contains("max_age_ms"), "{err}");
+        assert!(err.contains("max_outage_ms"), "{err}");
         assert!(err.contains("/perception/detector/scan"), "{err}");
     }
 

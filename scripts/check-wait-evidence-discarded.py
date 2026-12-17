@@ -16,7 +16,7 @@ WHY THIS IS A GATE AND NOT A SWEEP
 The obvious mechanical fix is wrong. Replacing `.unwrap_or_default()` with
 `.unwrap_or_else(|e| e.to_string())` folds the error text into the string the
 test then asserts on — and that text NAMES the pattern it was waiting for
-(``did not print `max-age-runtime` ``), so
+(``did not print `late-take-runtime` ``), so
 
     assert!(seen.contains(RULE), "expected {RULE}, got:\\n{seen}")
 

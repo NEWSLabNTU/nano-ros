@@ -47,7 +47,7 @@ pub trait RosMessage: Sized + nros_serdes::Serialize + nros_serdes::Deserialize 
     /// introspection: CDR here is little-endian with a 4-byte encapsulation
     /// header and `Time { i32 sec; u32 nanosec }` is 4-byte aligned, so a
     /// Header-leading (or Time-leading) type carries `sec` at byte 4 and
-    /// `nanosec` at byte 8. On-target `max_age` monitors peek these two
+    /// `nanosec` at byte 8. On-target `max_latency` monitors peek these two
     /// words from the raw receive buffer before deserialization.
     const STAMP_OFFSET: Option<usize> = None;
 

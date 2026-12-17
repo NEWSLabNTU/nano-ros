@@ -21,7 +21,7 @@ pub enum SourceKind {
     External,
     /// A source its contract states is aperiodic.
     Aperiodic,
-    /// The reaction to a `max_age` or `min_rate` fault.
+    /// The reaction to a `max_outage` or `min_rate` fault.
     FaultTriggered,
     /// A service or action request.
     Request,

@@ -7,7 +7,7 @@
 //! * `contract-monitor-pub` bakes a `min_rate_hz` publisher contract on
 //!   `/cm_header` and publishes a `std_msgs/Header` whose stamp is aged by
 //!   `CM_STALE_MS`.
-//! * `contract-monitor-sub` bakes a `max_age_ms` subscriber contract on the
+//! * `contract-monitor-sub` bakes a `max_latency_ms` subscriber contract on the
 //!   same topic.
 //! * both drain their executor's violation ring through the `nros-diagnostics`
 //!   reporter and publish `DiagnosticArray` on `/diagnostics`; the
@@ -16,7 +16,7 @@
 //!
 //! Violating config (slow 2 Hz publish < the 10 Hz declared minimum + 2 s
 //! stale stamps) must surface BOTH `rate-hierarchy-runtime` (pub side) and
-//! `max-age-runtime` (sub side) on `/diagnostics`; the compliant twin (20 Hz,
+//! `late-take-runtime` (sub side) on `/diagnostics`; the compliant twin (20 Hz,
 //! fresh stamps) stays silent while still delivering. The rule ids are the
 //! play_launch runtime-enforcement vocabulary (RFC-0050), so the SAME contract
 //! reports in the SAME words on the Linux runtime — the cross-runtime parity.
@@ -50,8 +50,8 @@ use nros_tests::{
         build_contract_monitor_sub, build_monitor_capacity, require_zenohd, zenohd_unique,
     },
     output::{
-        CONTRACT_MONITOR_DIAG_PREFIX, CONTRACT_MONITOR_DIAGSINK_READY_MARKER, RULE_MAX_AGE_RUNTIME,
-        RULE_RATE_HIERARCHY_RUNTIME,
+        CONTRACT_MONITOR_DIAG_PREFIX, CONTRACT_MONITOR_DIAGSINK_READY_MARKER,
+        RULE_LATE_TAKE_RUNTIME, RULE_RATE_HIERARCHY_RUNTIME,
     },
 };
 use rstest::rstest;
@@ -74,7 +74,7 @@ fn spawn(
 }
 
 /// Violating pair: the slow + stale publisher trips the rate contract and the
-/// sub's age contract; both rules land on `/diagnostics`.
+/// sub's latency contract; both rules land on `/diagnostics`.
 #[rstest]
 fn contract_monitor_violations_report_on_diagnostics(zenohd_unique: ZenohRouter) {
     require_zenohd();
@@ -123,8 +123,8 @@ fn contract_monitor_violations_report_on_diagnostics(zenohd_unique: ZenohRouter)
     //
     // But it must NOT flow into the string the assertions search: the error
     // text NAMES the pattern it was waiting for (`did not print
-    // `max-age-runtime``), so folding it into `seen` makes
-    // `seen.contains(RULE_MAX_AGE_RUNTIME)` match the complaint about the
+    // `late-take-runtime``), so folding it into `seen` makes
+    // `seen.contains(RULE_LATE_TAKE_RUNTIME)` match the complaint about the
     // missing rule and the test passes exactly when it should fail. Evidence
     // goes in the panic MESSAGE; only real output goes in `seen`.
     // issue 0670 — `collect_until_count` is this closure, promoted to
@@ -140,7 +140,7 @@ fn contract_monitor_violations_report_on_diagnostics(zenohd_unique: ZenohRouter)
         }
         out
     };
-    let age_out = wait_rule(&mut diagsink, RULE_MAX_AGE_RUNTIME, 14);
+    let age_out = wait_rule(&mut diagsink, RULE_LATE_TAKE_RUNTIME, 14);
     let rate_out = wait_rule(&mut diagsink, RULE_RATE_HIERARCHY_RUNTIME, 18);
 
     publisher.kill();
@@ -149,8 +149,8 @@ fn contract_monitor_violations_report_on_diagnostics(zenohd_unique: ZenohRouter)
 
     let seen = format!("{age_out}{rate_out}");
     assert!(
-        seen.contains(RULE_MAX_AGE_RUNTIME),
-        "expected max-age-runtime on /diagnostics (stale stamp), got:\n{seen}{why}"
+        seen.contains(RULE_LATE_TAKE_RUNTIME),
+        "expected late-take-runtime on /diagnostics (stale stamp), got:\n{seen}{why}"
     );
     assert!(
         seen.contains(RULE_RATE_HIERARCHY_RUNTIME),
@@ -186,7 +186,7 @@ fn contract_monitor_compliant_pair_stays_silent(zenohd_unique: ZenohRouter) {
     sub.wait_for_output_pattern("subscribed", Duration::from_secs(8))
         .expect("sub did not become ready");
 
-    // Fast (20 Hz) + fresh (0 ms stale) meets min_rate_hz AND max_age_ms.
+    // Fast (20 Hz) + fresh (0 ms stale) meets min_rate_hz AND max_latency_ms.
     let mut publisher = spawn(
         pub_bin,
         "cm-pub-ok",
@@ -225,7 +225,7 @@ fn contract_monitor_compliant_pair_stays_silent(zenohd_unique: ZenohRouter) {
     // `release-jitter-runtime` and the other executor rules measure how the
     // HOST scheduled the spin loop, which a loaded runner can starve for a
     // period; such a line stays in the printed output, unjudged.
-    for rule in [RULE_MAX_AGE_RUNTIME, RULE_RATE_HIERARCHY_RUNTIME] {
+    for rule in [RULE_LATE_TAKE_RUNTIME, RULE_RATE_HIERARCHY_RUNTIME] {
         assert!(
             !diag_out.contains(rule),
             "compliant pair must not report {rule} on /diagnostics, got:\n{diag_out}"

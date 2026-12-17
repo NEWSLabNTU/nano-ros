@@ -2,7 +2,7 @@
 //! through — ONE implementation for every language.
 //!
 //! A contracted image bakes monitor tables
-//! (`min_rate_hz` / `max_latency_ms` per publisher, `max_age_ms` per
+//! (`min_rate_hz` / `max_latency_ms` per publisher, `max_latency_ms` / `max_outage_ms` per
 //! subscriber), the executor checks them every spin and logs each violation at
 //! detection (the floor every image keeps). A C or C++ image can also
 //! PUBLISH each one as a `DiagnosticArray` on `/diagnostics`, through a

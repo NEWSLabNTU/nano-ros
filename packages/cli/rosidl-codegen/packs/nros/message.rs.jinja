@@ -148,7 +148,7 @@ impl RosMessage for {{ message_name }} {
     const TYPE_HASH: &'static str = "{{ type_hash }}";
 {%- if stamp_offset is not none %}
     // RFC-0052 W3a — Header/Time-leading type: `stamp.sec` at CDR byte
-    // {{ stamp_offset }} (raw-buffer peek for on-target max_age monitors).
+    // {{ stamp_offset }} (raw-buffer peek for on-target max_latency monitors).
     const STAMP_OFFSET: Option<usize> = Some({{ stamp_offset }});
 {%- endif %}
     // Issue 1179 -- the type's bound on `RosMessage`, the one trait every

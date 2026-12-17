@@ -911,7 +911,9 @@ fn golden_monitor_rows() -> (
     let age = |topic: &str, fqn: &str, ms: u32| AgeRow {
         topic: topic.into(),
         fqn: fqn.into(),
-        max_age_ms: ms,
+        max_latency_ms: 0,
+        max_outage_ms: ms,
+        discovery_allowance_ms: 0,
         deadline_ms: 0,
         detector: true,
     };

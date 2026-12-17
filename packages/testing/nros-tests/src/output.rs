@@ -1368,8 +1368,9 @@ pub const CONTRACT_MONITOR_DIAGSINK_READY_MARKER: &str = "diagsink Listener";
 /// Publisher-rate-contract violation rule id (`min_rate_hz` guarantee).
 pub const RULE_RATE_HIERARCHY_RUNTIME: &str = "rate-hierarchy-runtime";
 
-/// Subscriber max-data-age violation rule id (`max_age_ms` assumption).
-pub const RULE_MAX_AGE_RUNTIME: &str = "max-age-runtime";
+/// Subscriber late-take violation rule id (`max_latency_ms` assumption: a
+/// take later than it, publish to take).
+pub const RULE_LATE_TAKE_RUNTIME: &str = "late-take-runtime";
 
 /// Path max-latency violation rule id (a contracted path's `max_latency`).
 pub const RULE_MAX_LATENCY_RUNTIME: &str = "max-latency-runtime";

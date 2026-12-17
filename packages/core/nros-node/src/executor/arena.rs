@@ -318,10 +318,11 @@ pub(crate) struct SubSafetyEntry<M, F> {
     /// Length of pre-sampled LET data (0 = not sampled).
     pub(crate) sampled_len: usize,
     pub(crate) callback: F,
-    /// The maximum age a sample may have, stated by the subscription or by
-    /// its topic's contract; `None` states none. See
+    /// The latency bound (publish to take, ms) a sample may have, stated by
+    /// the subscription or by its topic's contract `max_latency`; `None`
+    /// states none. See
     /// `IntegrityStatus::judged_against`.
-    pub(crate) max_age_ms: Option<u32>,
+    pub(crate) max_latency_ms: Option<u32>,
     pub(crate) _phantom: PhantomData<M>,
 }
 
@@ -732,47 +733,48 @@ impl TrailingBuf {
 /// [SubBufferedEntry<M, F> struct][trailing: slot_count × slot_size bytes]
 ///  ↑ offset                      ↑ buffer managed by BufferStrategy
 /// ```
-/// W3b.5 — a contracted subscriber's age hook: the endpoint's cell plus
-/// the epoch clock, captured at registration. `None` = uncontracted (or
-/// no epoch source / no stamp in the type) — the take path costs one
-/// `Option` branch.
+/// W3b.5 — a contracted subscriber's take hook: the endpoint's cell plus
+/// the epoch clock, captured at registration. `None` = uncontracted — the
+/// take path costs one `Option` branch.
 pub(crate) type AgeMon = (
     &'static crate::executor::monitor::SubMonitorCell,
     Option<fn() -> u64>,
 );
 
-/// Record one stamped take on an age cell: its age when an epoch source is
-/// installed, else the take alone (issue 2215, `observe_unaged`).
+/// Record one take on a sub cell (#6880): timed against `max_latency` when
+/// the type carries a stamp, the stamp is a real time and an epoch source is
+/// installed; otherwise publish and take are not comparable and the take
+/// counts as on time (`observe_untimed`). `off` is `None` for a type with no
+/// stamp.
 #[inline]
 fn observe_stamp(
     cell: &crate::executor::monitor::SubMonitorCell,
     epoch: Option<fn() -> u64>,
     raw: &[u8],
-    off: usize,
+    off: Option<usize>,
 ) {
-    if let Some(stamp_us) = crate::executor::monitor::peek_stamp_us(raw, off) {
-        match epoch {
-            Some(epoch) => cell.observe(stamp_us, epoch()),
-            None => cell.observe_unaged(),
-        }
+    let stamp_us = off.and_then(|off| crate::executor::monitor::peek_stamp_us(raw, off));
+    match (stamp_us, epoch) {
+        (Some(stamp_us), Some(epoch)) => cell.observe(stamp_us, epoch()),
+        _ => cell.observe_untimed(),
     }
 }
 
-/// W3b.5 — peek the message stamp from the raw CDR buffer and record its
-/// take-age. Compiled away per-type when `M::STAMP_OFFSET` is `None`.
+/// W3b.5 — record a take on the subscriber's cell, peeking the message
+/// stamp from the raw CDR buffer when the type has one.
 #[inline]
 pub(crate) fn observe_age<M: RosMessage>(raw: &[u8], mon: &Option<AgeMon>) {
-    if let (Some((cell, epoch)), Some(off)) = (mon, M::STAMP_OFFSET) {
-        observe_stamp(cell, *epoch, raw, off);
+    if let Some((cell, epoch)) = mon {
+        observe_stamp(cell, *epoch, raw, M::STAMP_OFFSET);
     }
 }
 
-/// Issue 2215 — the C/C++ callback path's age hook. That path carries no Rust
+/// Issue 2215 — the C/C++ callback path's take hook. That path carries no Rust
 /// type, so the stamp's CDR offset comes from the registration (the C++
 /// template reads it off the message type, `M::STAMP_OFFSET`, and passes it in
-/// `nros_cpp_subscription_options_t::stamp_offset`). Bound after registration
-/// by `Executor::bind_raw_subscription_stamp`; `None` = no age row on this
-/// topic, or the type carries no stamp.
+/// `nros_cpp_subscription_options_t::stamp_offset`; 0 = the type carries
+/// none). Bound after registration by `Executor::bind_raw_subscription_stamp`;
+/// `None` = no sub row on this topic.
 #[derive(Clone, Copy)]
 pub(crate) struct RawAgeMon {
     pub(crate) cell: &'static crate::executor::monitor::SubMonitorCell,
@@ -780,11 +782,12 @@ pub(crate) struct RawAgeMon {
     pub(crate) stamp_offset: u16,
 }
 
-/// Issue 2215 — record a C/C++ subscription's take on its age row.
+/// Issue 2215 — record a C/C++ subscription's take on its sub row.
 #[inline]
 pub(crate) fn observe_age_raw(raw: &[u8], mon: &Option<RawAgeMon>) {
     if let Some(m) = mon {
-        observe_stamp(m.cell, m.epoch, raw, m.stamp_offset as usize);
+        let off = (m.stamp_offset != 0).then_some(m.stamp_offset as usize);
+        observe_stamp(m.cell, m.epoch, raw, off);
     }
 }
 
@@ -2314,10 +2317,11 @@ pub(crate) struct SubBufferedRawSafetyEntry<F> {
     /// shape reserved the image's closure maximum whatever its own type was.
     pub(crate) buffer: TrailingBuf,
     pub(crate) callback: F,
-    /// The maximum age a sample may have, stated by the subscription or by
-    /// its topic's contract; `None` states none. See
+    /// The latency bound (publish to take, ms) a sample may have, stated by
+    /// the subscription or by its topic's contract `max_latency`; `None`
+    /// states none. See
     /// `IntegrityStatus::judged_against`.
-    pub(crate) max_age_ms: Option<u32>,
+    pub(crate) max_latency_ms: Option<u32>,
 }
 
 /// Dispatch for the generic raw safety subscription: validate-receive into the
@@ -2340,7 +2344,7 @@ where
         // still delivers the sample WITH its status, so this arm is the only
         // callback path; `Ok(None)` / `Err(_)` fire nothing.
         Ok(Some((len, status))) => {
-            let status = status.judged_against(entry.max_age_ms);
+            let status = status.judged_against(entry.max_latency_ms);
             trace_take(desc_idx, &entry.buffer.as_slice()[..len], None);
             trace_cb_start(desc_idx);
             (entry.callback)(&entry.buffer.as_slice()[..len], &status);
@@ -2380,10 +2384,11 @@ pub(crate) struct SubBufferedRawSafetyCEntry {
     pub(crate) buffer: TrailingBuf,
     pub(crate) callback: super::types::SafetyCallbackC,
     pub(crate) context: *mut core::ffi::c_void,
-    /// The maximum age a sample may have, stated by the subscription or by
-    /// its topic's contract; `None` states none. See
+    /// The latency bound (publish to take, ms) a sample may have, stated by
+    /// the subscription or by its topic's contract `max_latency`; `None`
+    /// states none. See
     /// `IntegrityStatus::judged_against`.
-    pub(crate) max_age_ms: Option<u32>,
+    pub(crate) max_latency_ms: Option<u32>,
 }
 
 /// Dispatch for the C-style raw validated subscription: validate-receive into the
@@ -2404,7 +2409,7 @@ pub(crate) unsafe fn sub_buffered_raw_safety_c_try_process(
         // is executor bookkeeping, not user code, so it stays OUTSIDE the
         // span; the pair brackets only the FFI call.
         Ok(Some((len, status))) => {
-            let status = status.judged_against(entry.max_age_ms);
+            let status = status.judged_against(entry.max_latency_ms);
             let crc_valid: i8 = match status.crc_valid {
                 Some(true) => 1,
                 Some(false) => 0,
@@ -2436,7 +2441,7 @@ pub(crate) unsafe fn sub_buffered_raw_safety_c_try_process(
                         crc_valid,
                         status.publisher_changed,
                         status.age_ms.map_or(-1, i64::from),
-                        status.stale,
+                        status.late,
                         entry.context,
                     ),
                 }
@@ -3024,9 +3029,9 @@ where
                 crc_valid: None,
                 publisher_changed: false,
                 age_ms: None,
-                stale: false,
+                late: false,
             }
-            .judged_against(entry.max_age_ms),
+            .judged_against(entry.max_latency_ms),
         );
         trace_cb_end(desc_idx);
         return Ok(true);
@@ -3040,7 +3045,7 @@ where
                 .map_err(|_| TransportError::DeserializationError)?;
             let msg =
                 M::deserialize(&mut reader).map_err(|_| TransportError::DeserializationError)?;
-            let status = status.judged_against(entry.max_age_ms);
+            let status = status.judged_against(entry.max_latency_ms);
             trace_take(
                 desc_idx,
                 &entry.buffer.as_slice()[..len],

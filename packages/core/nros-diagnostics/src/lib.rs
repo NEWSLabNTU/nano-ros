@@ -17,24 +17,22 @@ pub use nros_diagnostic_msgs::msg::{DiagnosticArray, DiagnosticStatus, KeyValue}
 
 /// Publisher rate below the declared `min_rate_hz` (pub-endpoint guarantee).
 pub const RULE_RATE_HIERARCHY: &str = "rate-hierarchy-runtime";
-/// Message age above the declared `max_age_ms` (sub-endpoint assumption).
-pub const RULE_MAX_AGE: &str = "max-age-runtime";
+/// A take later than the declared `max_latency_ms`, publish to take
+/// (sub-endpoint assumption; a late sample counts as lost).
+pub const RULE_LATE_TAKE: &str = "late-take-runtime";
 /// Path latency above the declared `max_latency_ms` (path guarantee).
 pub const RULE_MAX_LATENCY: &str = "max-latency-runtime";
-/// A contracted subscription that took NOTHING for a whole `max_age_ms`
-/// window (sub-endpoint assumption, the on-target form of a liveliness
-/// lease).
+/// A contracted subscription that had no on-time take for longer than its
+/// declared `max_outage_ms` (sub-endpoint assumption: the outage watchdog).
 ///
-/// Distinct from [`RULE_MAX_AGE`], and it has to be: that rule judges a
-/// message that ARRIVED and was too old, so an input that stops entirely
-/// leaves it silent forever -- the very failure a `max_age_ms` promise is
-/// made against. A declared bound on how old data may be is also a bound on
-/// how long there may be none.
+/// Distinct from [`RULE_LATE_TAKE`], and it has to be: that rule judges a
+/// message that ARRIVED, so an input that stops entirely leaves it silent
+/// forever -- the very failure a `max_outage` bound is made against.
 ///
 /// Also the on-target form of a contract `deadline` the subscription's
 /// backend cannot judge (it does not honour `DEADLINE`, or was never handed
-/// the deadline). The window is then the deadline, or the age bound when that
-/// is shorter; declared: the window, in ms.
+/// the deadline). The window is then the deadline, or the outage bound when
+/// that is shorter; declared: the window, in ms.
 pub const RULE_SILENCE: &str = "silence-runtime";
 /// A contracted hazard's guard faulted (`contracts.hazards`): an input the
 /// safety mechanism depends on is gone. play_launch's own spelling, with no
@@ -189,7 +187,7 @@ impl DiagnosticReporter {
 
 /// Which side of the contract a runtime rule judges.
 ///
-/// The rules about what ARRIVES (`max-age-runtime`, `silence-runtime`, and a
+/// The rules about what ARRIVES (`late-take-runtime`, `silence-runtime`, and a
 /// hazard's guard faulting or recovering) are ASSUMPTIONS; every other rule --
 /// a hazard's reaction among them -- judges what this image itself does
 /// (its publish rate, its path latency, its deadlines, its own stack) and is a
@@ -197,7 +195,7 @@ impl DiagnosticReporter {
 /// cannot classify the same rule two ways.
 pub fn kind_for_rule(rule: &str) -> ContractKind {
     match rule {
-        RULE_MAX_AGE | RULE_SILENCE | RULE_HAZARD_DETECTED | RULE_HAZARD_RECOVERED => {
+        RULE_LATE_TAKE | RULE_SILENCE | RULE_HAZARD_DETECTED | RULE_HAZARD_RECOVERED => {
             ContractKind::Assumption
         }
         _ => ContractKind::Guarantee,
@@ -212,7 +210,7 @@ impl DiagnosticReporter {
     ///
     /// `rule` keeps the executor's own spelling — it is already the
     /// play_launch vocabulary — and the message carries both numbers, whose
-    /// unit is the rule's (milli-Hz for rate, ms for age/latency, us for a
+    /// unit is the rule's (milli-Hz for rate, ms for latency, us for a
     /// deadline miss). `level` is the executor's `Violation::level`: the level
     /// a `hazard-level-runtime` report names, `""` otherwise.
     pub fn report_violation(
@@ -435,7 +433,7 @@ mod tests {
             kind_for_rule("deadline-miss-runtime"),
             ContractKind::Guarantee
         );
-        assert_eq!(kind_for_rule(RULE_MAX_AGE), ContractKind::Assumption);
+        assert_eq!(kind_for_rule(RULE_LATE_TAKE), ContractKind::Assumption);
     }
 
     /// phase-560 W8 -- a level report names its level in the message, and is
@@ -490,7 +488,7 @@ mod tests {
         assert!(r
             .report(
                 10,
-                RULE_MAX_AGE,
+                RULE_LATE_TAKE,
                 Severity::Warn,
                 ContractKind::Assumption,
                 "/a",
@@ -500,7 +498,7 @@ mod tests {
         assert!(r
             .report(
                 500_000,
-                RULE_MAX_AGE,
+                RULE_LATE_TAKE,
                 Severity::Warn,
                 ContractKind::Assumption,
                 "/a",
@@ -510,7 +508,7 @@ mod tests {
         assert!(r
             .report(
                 1_100_000,
-                RULE_MAX_AGE,
+                RULE_LATE_TAKE,
                 Severity::Warn,
                 ContractKind::Assumption,
                 "/a",

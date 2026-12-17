@@ -53,7 +53,7 @@ impl RosMessage for DiagnosticArray {
     const TYPE_NAME: &'static str = "diagnostic_msgs::msg::dds_::DiagnosticArray_";
     const TYPE_HASH: &'static str = "TypeHashNotSupported";
     // RFC-0052 W3a — Header/Time-leading type: `stamp.sec` at CDR byte
-    // 4 (raw-buffer peek for on-target max_age monitors).
+    // 4 (raw-buffer peek for on-target max_latency monitors).
     const STAMP_OFFSET: Option<usize> = Some(4);
     // Issue 1179 -- the type's bound on `RosMessage`, the one trait every
     // backend's registration can read. Computed from the schema below, not

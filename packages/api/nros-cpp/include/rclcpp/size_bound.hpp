@@ -271,8 +271,9 @@ constexpr size_t rx_bound_unknown = 0;
 /// (a first field that is a `Header` or a bare `builtin_interfaces/Time`); a type
 /// without the member reads 0. A registration passes it in
 /// `nros_cpp_subscription_options_t::stamp_offset`, which is what lets a C++
-/// subscription feed its topic's contracted age row (`silence-runtime`,
-/// `max-age-runtime`, the hazard observer) as the Rust typed paths do.
+/// subscription's takes be timed against its topic's contracted
+/// `max_latency` (`late-take-runtime`) as the Rust typed paths' are. Without
+/// it every take still feeds the outage rule (`silence-runtime`), on time.
 template <class M, class = void> struct stamp_offset {
     static constexpr uint16_t value = 0;
 };

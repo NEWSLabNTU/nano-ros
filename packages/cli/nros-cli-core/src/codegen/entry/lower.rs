@@ -30,8 +30,8 @@ use nros_entry_lower::{
     AgeRow, ComponentKind, ComponentSeam, FactoryClass, GroupBind, HazardMember, HazardMonitor,
     HazardRow, HazardRung, LoweredBoot, LoweredBootConfig, LoweredEntry, LoweredNode, LoweredProbe,
     LoweredRunners, LoweredSched, LoweredSchedTasks, LoweredServices, LoweredTaskMemory,
-    ModeDeadlineRow, ModeName, ModeRow, ModeVariantRows, MonitorRow, MonitorTable, NodeBind,
-    NodeIdentity, QosOverride, SchedContext, SchedTaskRow, SchedTaskSetup, SetupNode,
+    ModeAgeRow, ModeDeadlineRow, ModeName, ModeRow, ModeVariantRows, MonitorRow, MonitorTable,
+    NodeBind, NodeIdentity, QosOverride, SchedContext, SchedTaskRow, SchedTaskSetup, SetupNode,
 };
 use nros_orchestration_ir::ResolvedSchedTaskTable;
 
@@ -936,7 +936,10 @@ fn monitor_table(
             ages: ages
                 .iter()
                 .filter(|r| keep(row_node_fqn(&r.fqn)))
-                .map(|r| r.max_age_ms)
+                .map(|r| ModeAgeRow {
+                    max_latency_ms: r.max_latency_ms,
+                    max_outage_ms: r.max_outage_ms,
+                })
                 .collect(),
         })
         .collect::<Vec<_>>();
@@ -954,7 +957,13 @@ fn monitor_table(
             route_deadline_ms: r.route_deadline_ms,
         })
         .collect();
-    let base_mode_ages: Vec<u32> = ir_ages.iter().map(|r| r.max_age_ms).collect();
+    let base_mode_ages: Vec<ModeAgeRow> = ir_ages
+        .iter()
+        .map(|r| ModeAgeRow {
+            max_latency_ms: r.max_latency_ms,
+            max_outage_ms: r.max_outage_ms,
+        })
+        .collect();
     for m in &mut modes {
         if m.rows == base_mode_rows {
             m.rows.clear();
@@ -1004,9 +1013,10 @@ fn monitor_table(
             .map(|r| AgeRow {
                 topic: r.topic.clone(),
                 fqn: r.fqn.clone(),
-                max_age_ms: r.max_age_ms,
+                max_latency_ms: r.max_latency_ms,
+                max_outage_ms: r.max_outage_ms,
+                discovery_allowance_ms: r.discovery_allowance_ms,
                 deadline_ms: r.deadline_ms,
-                detector: r.detector,
             })
             .collect(),
     };

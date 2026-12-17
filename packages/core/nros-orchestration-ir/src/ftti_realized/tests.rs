@@ -406,7 +406,7 @@ fn the_check_states_that_it_never_waits() {
 #[test]
 fn a_lateness_detector_carries_the_clock_offset_of_its_stamps() {
     use crate::clock_offset::{OffsetFact, StampCrossing};
-    let late = budget("max-age-runtime", 50.0, 200.0);
+    let late = budget("late-take-runtime", 50.0, 200.0);
     let realize_with_offsets = |b: &HazardBudget, x: &[StampCrossing]| {
         let c = carries();
         let recs = records();
@@ -471,7 +471,7 @@ fn a_lateness_detector_carries_the_clock_offset_of_its_stamps() {
 #[test]
 fn the_offset_is_added_to_detection_once() {
     let d = Detection {
-        rule: "max-age-runtime",
+        rule: "late-take-runtime",
         topic: "/g".into(),
         window: Fact::known(50_000, "w"),
         transport: Fact::known(100, "l"),

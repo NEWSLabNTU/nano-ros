@@ -117,7 +117,7 @@ nros_cpp_ret_t nros_cpp_subscription_register_with_info(
 typedef void (*nros_cpp_subscription_validated_callback_t)(const uint8_t* data, size_t len,
                                                            int64_t gap, bool duplicate,
                                                            int8_t crc_valid, bool publisher_changed,
-                                                           int64_t age_ms, bool stale, void* ctx);
+                                                           int64_t age_ms, bool late, void* ctx);
 
 nros_cpp_ret_t nros_cpp_subscription_register_validated(
     const nros_cpp_node_t* node, const char* topic, const char* type_name, const char* type_hash,
@@ -406,13 +406,13 @@ template <typename M> class Subscription {
 #if defined(NROS_SAFETY_E2E)
     /// Trampoline matching `RawSubscriptionSafetyFullCallback`
     /// (`void(data, len, gap, duplicate, crc_valid, publisher_changed, age_ms,
-    /// stale, ctx)`). Deserializes the CDR sample into `M`, packs the six
+    /// late, ctx)`). Deserializes the CDR sample into `M`, packs the six
     /// integrity scalars into an
     /// `rclcpp::IntegrityStatus`, and runs the user's
     /// `(const M&, const ::rclcpp::IntegrityStatus&)` handler.
     static void message_safety_trampoline(const uint8_t* data, size_t len, int64_t gap,
                                           bool duplicate, int8_t crc_valid, bool publisher_changed,
-                                          int64_t age_ms, bool stale, void* ctx) {
+                                          int64_t age_ms, bool late, void* ctx) {
         auto* self = static_cast<Subscription*>(ctx);
         if (self == nullptr) return;
         M msg;
@@ -424,7 +424,7 @@ template <typename M> class Subscription {
             status.crc_valid = crc_valid;
             status.publisher_changed = publisher_changed;
             status.age_ms = age_ms;
-            status.stale = stale;
+            status.late = late;
             self->user_fn_safety_(msg, status);
         }
     }
@@ -675,7 +675,7 @@ Result Node::create_subscription_with_safety(Subscription<M>& out, const char* t
     // status is computed from them, not received alongside them.
     ffi_options.rx_buffer_hint = static_cast<uint32_t>(::rclcpp::rx_buffer_capacity<M>::value);
     ffi_options.stamp_offset = ::rclcpp::stamp_offset<M>::value;
-    ffi_options.max_age_ms = options.max_age_ms;
+    ffi_options.max_latency_ms = options.max_latency_ms;
     nros_cpp_ret_t ret = nros_cpp_subscription_register_validated(
         &handle_, topic, M::TYPE_NAME, M::TYPE_HASH, ffi_qos,
         &Subscription<M>::message_safety_trampoline, &out, &handle, &ffi_options);

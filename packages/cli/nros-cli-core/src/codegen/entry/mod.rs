@@ -531,7 +531,7 @@ pub fn plan_from_model_for(
         .map_err(|e| eyre::eyre!("model `{}`: {e}", model_path.display()))?;
     // ... and the rows the lowering produces, whose own refusals are about a
     // reaction the image could not run (an unknown reaction path, an
-    // fault reaction with no `max_age_ms` to detect it by).
+    // fault reaction with no `max_outage_ms` to detect it by).
     model_ingest::violation_rows(&model)
         .map_err(|e| eyre::eyre!("model `{}`: {e}", model_path.display()))?;
     let board = board.unwrap_or_else(|| "linux".to_string());

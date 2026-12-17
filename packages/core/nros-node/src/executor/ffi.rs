@@ -382,7 +382,7 @@ pub trait ExecutorFfi<'s>: sealed::Sealed + Sized {
         callback: super::types::SafetyCallbackC,
         context: *mut core::ffi::c_void,
         rx_buffer_hint: usize,
-        max_age_ms: Option<u32>,
+        max_latency_ms: Option<u32>,
     ) -> Result<HandleId, NodeError>;
 
     /// The FFI entry point; see `Executor::add_on_shutdown_callback` in `spin.rs`.
@@ -1276,7 +1276,7 @@ impl<'s> ExecutorFfi<'s> for Executor<'s> {
         callback: super::types::SafetyCallbackC,
         context: *mut core::ffi::c_void,
         rx_buffer_hint: usize,
-        max_age_ms: Option<u32>,
+        max_latency_ms: Option<u32>,
     ) -> Result<HandleId, NodeError> {
         Executor::add_arena_subscription_c_validated_callback::<RX_BUF>(
             self,
@@ -1288,7 +1288,7 @@ impl<'s> ExecutorFfi<'s> for Executor<'s> {
             callback,
             context,
             rx_buffer_hint,
-            max_age_ms,
+            max_latency_ms,
         )
     }
 

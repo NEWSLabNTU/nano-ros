@@ -834,7 +834,8 @@ pub fn lower(
 }
 
 /// The clock offset of every stamped topic the image judges: each lateness
-/// detector's guard topic and each age-monitored subscription, in that order.
+/// detector's guard topic and each subscription whose `max_latency` is judged
+/// at run time, in that order.
 fn stamped_topics_offsets(
     model: &SystemModel,
     hazards: &[nros_orchestration_ir::ftti_budget::HazardBudget],
@@ -843,13 +844,13 @@ fn stamped_topics_offsets(
     let late = hazards
         .iter()
         .filter_map(|h| h.detection.as_ref())
-        .filter(|d| d.rule == "max-age-runtime")
+        .filter(|d| d.rule == "late-take-runtime")
         .map(|d| d.topic.clone());
     // A model whose age rows do not lower is refused by every road first.
     let aged = nros_orchestration_ir::contract_monitors::age_rows(model)
         .unwrap_or_default()
         .into_iter()
-        .filter(|a| a.max_age_ms > 0)
+        .filter(|a| a.max_latency_ms > 0)
         .map(|a| a.topic);
     let topics: Vec<String> = late.chain(aged).collect();
     nros_orchestration_ir::clock_offset::stamp_crossings(

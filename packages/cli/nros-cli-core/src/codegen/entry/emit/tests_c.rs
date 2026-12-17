@@ -736,7 +736,9 @@ fn c_monitor_fixture_rows() -> (Vec<MonitorRow>, Vec<AgeRow>) {
         vec![AgeRow {
             topic: "/chatter".into(),
             fqn: "/listener/chatter".into(),
-            max_age_ms: 150,
+            max_latency_ms: 0,
+            max_outage_ms: 150,
+            discovery_allowance_ms: 0,
             deadline_ms: 0,
             detector: true,
         }],
@@ -778,12 +780,13 @@ fn typed_emit_bakes_monitor_table_before_nodes() {
     }
     for a in &ages {
         let c_row = format!(
-            "{{ .topic = \"{}\", .fqn = \"{}\", .max_age_ms = {}u, .deadline_ms = {}u, .detector = {}u }},",
+            "{{ .topic = \"{}\", .fqn = \"{}\", .max_latency_ms = {}u, .max_outage_ms = {}u, .discovery_allowance_ms = {}u, .deadline_ms = {}u }},",
             a.topic,
             a.fqn,
-            a.max_age_ms,
-            a.deadline_ms,
-            u8::from(a.detector)
+            a.max_latency_ms,
+            a.max_outage_ms,
+            a.discovery_allowance_ms,
+            a.deadline_ms
         );
         assert!(
             src.contains(&c_row),
@@ -1008,7 +1011,7 @@ fn typed_emit_bakes_a_modes_numbers_after_the_monitors() {
     }
     let mut slow = ages.clone();
     for a in &mut slow {
-        a.max_age_ms = 999;
+        a.max_outage_ms = 999;
     }
     let modes = vec![("degraded-safe".to_string(), relaxed, slow)];
     let (src, _) = super::emit_typed_monitored_lowered(
@@ -1031,7 +1034,7 @@ fn typed_emit_bakes_a_modes_numbers_after_the_monitors() {
         "the mode's latency; src:\n{src}"
     );
     assert!(
-        src.contains("{ .max_age_ms = 999u },"),
+        src.contains("{ .max_latency_ms = 0u, .max_outage_ms = 999u },"),
         "the mode's age; src:\n{src}"
     );
     assert!(

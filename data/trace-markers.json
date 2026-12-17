@@ -223,12 +223,12 @@
       "declared": {"unit": "mHz", "meaning": "the declared minimum rate"}
     },
     {
-      "id": "max-age-runtime",
+      "id": "late-take-runtime",
       "code": 2,
       "endpoint": "subscription",
       "stand_in": null,
-      "measured": {"unit": "ms", "meaning": "the largest take age in the check window: the receive wall clock minus the message's stamp"},
-      "declared": {"unit": "ms", "meaning": "the declared maximum age"}
+      "measured": {"unit": "ms", "meaning": "the largest publish-to-take latency in the check window: the receive wall clock minus the message's stamp"},
+      "declared": {"unit": "ms", "meaning": "the declared max_latency"}
     },
     {
       "id": "max-latency-runtime",

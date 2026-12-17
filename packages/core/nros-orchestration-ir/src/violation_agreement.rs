@@ -424,7 +424,7 @@ mod tests {
              pkg: demo\n      exec: control_node\n      node_name: control_node\n      \
              namespace: /ctrl\ncontracts:\n  node_paths:\n    /ctrl/control_node/tick:\n      \
              output: [/ctrl/control_node/cmd]\n      max_latency_ms: 20.0\n{path_miss}\
-             \n  sub_endpoints:\n    /ctrl/control_node/scan:\n      max_age_ms: 100.0\n\
+             \n  sub_endpoints:\n    /ctrl/control_node/scan:\n      max_outage_ms: 100.0\n\
              {on_violation}\nexecution:\n  bindings:\n    /ctrl/control_node: rt\n  tasks:\n    \
              rt:\n      class: real_time\n{sched_task_policy}"
         )

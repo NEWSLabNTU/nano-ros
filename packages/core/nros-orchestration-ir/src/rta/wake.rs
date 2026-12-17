@@ -152,8 +152,8 @@ pub struct DrainLink {
 /// the node the executor runs), rated by that row's window.
 ///
 /// - A monitor window closes at most once per its length: a rate row's
-///   `1 / min_rate`, an age row's `deadline_ms` and, when it is a detector,
-///   its `max_age_ms`, the shorter of the two.
+///   `1 / min_rate`, a sub row's `deadline_ms` and its `max_outage_ms`,
+///   the shorter of the two.
 /// - A supervised route's deadline fires once per take of its trigger: the
 ///   source names the trigger's callback (`trigger_of` the row's trigger
 ///   topic, among this node's subscribers), and the analysis rates it by that
@@ -196,7 +196,7 @@ pub fn resolve_rows(
         if kind == PerRow::MonitorWindow {
             for a in ages {
                 let windows = [
-                    (a.detector && a.max_age_ms > 0).then_some(a.max_age_ms),
+                    (a.max_outage_ms > 0).then_some(a.max_outage_ms),
                     (a.deadline_ms > 0).then_some(a.deadline_ms),
                 ];
                 let Some(ms) = windows.into_iter().flatten().min() else {

@@ -15,13 +15,13 @@
     here before writing it positionally in any C++ template. -#}
 {%- macro order(t) -%}
 {%- if t == "nros_cpp_monitor_row_t" -%}topic fqn min_rate_hz_milli max_latency_ms route_trigger route_max_latency_ms route_deadline_ms reaction_id mechanism min_rate_tolerance_stated min_rate_tolerance_us
-{%- elif t == "nros_cpp_age_row_t" -%}topic fqn max_age_ms deadline_ms detector
+{%- elif t == "nros_cpp_age_row_t" -%}topic fqn max_latency_ms max_outage_ms discovery_allowance_ms deadline_ms
 {%- elif t == "nros_cpp_hazard_member_t" -%}kind row
 {%- elif t == "nros_cpp_hazard_monitor_t" -%}all_of members n_members
 {%- elif t == "nros_cpp_hazard_rung_t" -%}mode output_row route_ms role starts_at n_starts_at level
 {%- elif t == "nros_cpp_hazard_row_t" -%}key ftti_ms settle_ms monitors n_monitors sink reaction_id rungs n_rungs
 {%- elif t == "nros_cpp_mode_row_t" -%}min_rate_hz_milli max_latency_ms route_max_latency_ms route_deadline_ms
-{%- elif t == "nros_cpp_mode_age_row_t" -%}max_age_ms
+{%- elif t == "nros_cpp_mode_age_row_t" -%}max_latency_ms max_outage_ms
 {%- elif t == "nros_cpp_mode_deadline_t" -%}sc deadline_us
 {%- elif t == "nros_cpp_mode_t" -%}rows n_rows ages n_ages deadlines n_deadlines switch_budget_ms reaction
 {%- elif t == "nros_cpp_qos_override_t" -%}topic role policy value

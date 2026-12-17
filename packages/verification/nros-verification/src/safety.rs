@@ -134,26 +134,26 @@ pub open spec fn validate_spec(
         // First message — establish baseline
         (
             SafetyValidatorGhost { expected_seq: (msg_seq + 1) as i64, initialized: true },
-            IntegrityStatusGhost { gap: 0i64, duplicate: false, crc_known, crc_ok, stale: false },
+            IntegrityStatusGhost { gap: 0i64, duplicate: false, crc_known, crc_ok, late: false },
         )
     } else if msg_seq == v.expected_seq {
         // Normal: expected sequence
         (
             SafetyValidatorGhost { expected_seq: (msg_seq + 1) as i64, initialized: true },
-            IntegrityStatusGhost { gap: 0i64, duplicate: false, crc_known, crc_ok, stale: false },
+            IntegrityStatusGhost { gap: 0i64, duplicate: false, crc_known, crc_ok, late: false },
         )
     } else if msg_seq < v.expected_seq {
         // Duplicate or out-of-order — expected_seq unchanged
         (
             v,
-            IntegrityStatusGhost { gap: 0i64, duplicate: true, crc_known, crc_ok, stale: false },
+            IntegrityStatusGhost { gap: 0i64, duplicate: true, crc_known, crc_ok, late: false },
         )
     } else {
         // Gap: msg_seq > expected_seq
         let gap = (msg_seq - v.expected_seq) as i64;
         (
             SafetyValidatorGhost { expected_seq: (msg_seq + 1) as i64, initialized: true },
-            IntegrityStatusGhost { gap, duplicate: false, crc_known, crc_ok, stale: false },
+            IntegrityStatusGhost { gap, duplicate: false, crc_known, crc_ok, late: false },
         )
     }
 }
@@ -162,16 +162,16 @@ pub open spec fn validate_spec(
 ///
 /// Models `IntegrityStatus::is_valid` in nros-rmw/src/safety.rs:
 /// ```ignore
-/// self.gap == 0 && !self.duplicate && self.crc_valid == Some(true) && !self.stale
+/// self.gap == 0 && !self.duplicate && self.crc_valid == Some(true) && !self.late
 /// ```
 ///
 /// Ghost decomposition of `crc_valid == Some(true)`: `crc_known && crc_ok`.
 /// An absent CRC (`!crc_known`) is NOT valid: no check was made.
 ///
-/// `stale` is false unless the subscription states a maximum age, so a
+/// `late` is false unless the subscription states a latency bound, so a
 /// subscription that states none is judged by the first three terms alone.
 pub open spec fn integrity_is_valid(s: IntegrityStatusGhost) -> bool {
-    s.gap == 0 && !s.duplicate && s.crc_known && s.crc_ok && !s.stale
+    s.gap == 0 && !s.duplicate && s.crc_known && s.crc_ok && !s.late
 }
 
 // ======================================================================
@@ -323,7 +323,7 @@ proof fn gap_detection_completeness(v: SafetyValidatorGhost, msg_seq: i64)
 /// - gap == 0 (no missing messages)
 /// - duplicate == false (not a redelivery)
 /// - CRC was checked and matched (`crc_valid == Some(true)`)
-/// - stale == false (not older than a stated maximum age)
+/// - late == false (not later than a stated latency bound)
 ///
 /// This is the boolean decomposition of `crc_valid == Some(true)`:
 /// `crc_known && crc_ok`. An absent CRC was never checked, so it is not
@@ -336,13 +336,13 @@ proof fn gap_detection_completeness(v: SafetyValidatorGhost, msg_seq: i64)
 proof fn is_valid_correctness(s: IntegrityStatusGhost)
     ensures
         // Forward: all conditions met implies valid
-        (s.gap == 0 && !s.duplicate && s.crc_known && s.crc_ok && !s.stale)
+        (s.gap == 0 && !s.duplicate && s.crc_known && s.crc_ok && !s.late)
             ==> integrity_is_valid(s),
         // Reverse: valid implies all conditions met
         integrity_is_valid(s)
-            ==> (s.gap == 0 && !s.duplicate && s.crc_known && s.crc_ok && !s.stale),
-        // Specific cases: known-good CRC on a fresh frame is valid
-        (s.gap == 0 && !s.duplicate && s.crc_known && s.crc_ok && !s.stale)
+            ==> (s.gap == 0 && !s.duplicate && s.crc_known && s.crc_ok && !s.late),
+        // Specific cases: known-good CRC on an on-time frame is valid
+        (s.gap == 0 && !s.duplicate && s.crc_known && s.crc_ok && !s.late)
             ==> integrity_is_valid(s),
         // No CRC means no check was made: never valid
         (!s.crc_known)
@@ -356,8 +356,8 @@ proof fn is_valid_correctness(s: IntegrityStatusGhost)
         // Duplicate is invalid
         (s.duplicate)
             ==> !integrity_is_valid(s),
-        // Stale is invalid
-        (s.stale)
+        // Late is invalid
+        (s.late)
             ==> !integrity_is_valid(s),
 {
     // Boolean tautology — Z3 propositional solver

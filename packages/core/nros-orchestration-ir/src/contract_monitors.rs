@@ -2,7 +2,8 @@
 //! ONE place both producers read.
 //!
 //! A contracted publisher (`min_rate_hz`, a node
-//! path's `max_latency_ms`) and a contracted subscriber (`max_age_ms`) each
+//! path's `max_latency_ms`) and a contracted subscriber (`max_latency_ms`,
+//! `max_outage_ms`) each
 //! become one row of the executor's monitor tables. The CLI's C and C++ entry
 //! emitters bake these rows; the `nros::main!` proc-macro bakes the same rows
 //! into the Rust entry. They lived in `nros-cli-core`, which the proc-macro
@@ -253,24 +254,36 @@ fn rate_tolerance_us(model: &SystemModel, ep_ref: &str) -> Option<u32> {
         .map(|ms| (ms * 1000.0).round().max(0.0).min(u32::MAX as f64) as u32)
 }
 
-/// W3b.5 — one contracted-subscriber age row (`sub_endpoints.max_age_ms`).
+/// W3b.5 — one contracted-subscriber row (`sub_endpoints.max_latency_ms` /
+/// `max_outage_ms`, rlm contract-semantics 4.3 since v0.3.48; nano-ros #6880).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct AgeRow {
     /// Topic FQN (the wiring name the subscriber creates).
     pub topic: String,
     /// Endpoint ref, the violation report key.
     pub fqn: String,
-    /// Declared max take-age, ms. 0 = the row exists for its `deadline_ms`
-    /// alone.
-    pub max_age_ms: u32,
+    /// Declared one-hop latency bound, publish to take, ms, as the executor
+    /// judges it at run time. 0 = not judged there: none declared, or the
+    /// subscriber's link states clocks that are not comparable
+    /// (`synced: false`), where every take counts as on time and the bound is
+    /// judged statically only.
+    pub max_latency_ms: u32,
+    /// Declared outage bound, ms: the longest interval with no on-time take,
+    /// from the subscription's creation. 0 = none.
+    pub max_outage_ms: u32,
+    /// The target's discovery allowance (`Meta::discovery_allowance_ms`), ms,
+    /// added to the first outage interval only. 0 on a row with no outage
+    /// bound, or when the target states none.
+    pub discovery_allowance_ms: u32,
     /// The contract's `deadline` for this endpoint (its own
     /// `qos:` block, else the topic's), in the wire's milliseconds. 0 = none.
     /// The executor judges it only where the subscription's backend cannot.
     pub deadline_ms: u32,
     /// The subscriber states a `fault_reaction` (`on_violation`), which makes
-    /// it a detector: only then is silence past `max_age_ms` judged and only
-    /// then is the row a hazard's detector. rlm contract-semantics 4.3
-    /// `sub.max_age` (register K16): an age bound alone implies no liveness.
+    /// it a hazard's detector. An outage breach is reported either way (rlm
+    /// 4.3: `max_outage` is a silence bound by definition); only a reacting
+    /// subscriber's row is a hazard guard member (register K16). Read by the
+    /// build only: the executor's row does not carry it.
     pub detector: bool,
 }
 
@@ -417,22 +430,29 @@ pub fn monitor_rows(model: &SystemModel) -> Result<Vec<MonitorRow>, ContractRowE
     Ok(rows)
 }
 
-/// W3b.5 — extract the subscriber age rows: every `sub_endpoints` entry
-/// with `max_age_ms`, joined to the topic whose wiring lists it as a
-/// subscriber. Orphans fail loud (same rule as the publisher join).
+/// W3b.5 — extract the subscriber rows: every `sub_endpoints` entry with
+/// `max_latency_ms` or `max_outage_ms`, joined to the topic whose wiring
+/// lists it as a subscriber. Orphans fail loud (same rule as the publisher
+/// join).
 ///
 /// And every one whose contract states a `deadline`, so a
-/// backend that cannot judge it hands it to the silence rule rather than
+/// backend that cannot judge it hands it to the outage rule rather than
 /// refusing it at boot.
 pub fn age_rows(model: &SystemModel) -> Result<Vec<AgeRow>, ContractRowError> {
     let mut rows = Vec::new();
+    let allowance = model
+        .meta
+        .discovery_allowance_ms
+        .map_or(0, contract_ms_to_row);
     for (ep_ref, c) in &model.contracts.sub_endpoints {
         let deadline = contract_deadline_ms(model, ep_ref, c);
-        if c.max_age_ms.is_none() && deadline == 0 {
+        if c.max_latency_ms.is_none() && c.max_outage_ms.is_none() && deadline == 0 {
             continue;
         }
-        let what = if c.max_age_ms.is_some() {
-            "max_age_ms"
+        let what = if c.max_outage_ms.is_some() {
+            "max_outage_ms"
+        } else if c.max_latency_ms.is_some() {
+            "max_latency_ms"
         } else {
             "deadline"
         };
@@ -448,18 +468,44 @@ pub fn age_rows(model: &SystemModel) -> Result<Vec<AgeRow>, ContractRowError> {
                  owning topic in structure.topics — inconsistent model"
             )));
         };
+        let max_outage_ms = c.max_outage_ms.map_or(0, contract_ms_to_row);
         rows.push(AgeRow {
             topic,
             fqn: ep_ref.clone(),
-            max_age_ms: c
-                .max_age_ms
-                .map_or(0, |age| age.round().max(1.0).min(u32::MAX as f64) as u32),
+            max_latency_ms: if latency_judged_at_run_time(model, c) {
+                c.max_latency_ms.map_or(0, contract_ms_to_row)
+            } else {
+                0
+            },
+            max_outage_ms,
+            discovery_allowance_ms: if max_outage_ms == 0 { 0 } else { allowance },
             deadline_ms: deadline,
             detector: c.on_violation.is_some(),
         });
     }
     rows.sort_by(|a, b| a.fqn.cmp(&b.fqn));
     Ok(rows)
+}
+
+/// A contract duration in ms as a row's `u32` ms: rounded, and never 0, since
+/// 0 is the row's "none".
+fn contract_ms_to_row(ms: f64) -> u32 {
+    ms.round().max(1.0).min(u32::MAX as f64) as u32
+}
+
+/// Whether a subscriber's `max_latency` can be judged at run time: publish
+/// and take must be on comparable clocks (rlm 4.3 `sub.max_latency`). A
+/// subscriber whose hop names a link whose clocks are not synced is judged
+/// statically only; one with no link is on the image's own clocks, and the
+/// executor judges it wherever its epoch source reads the stamp's clock.
+fn latency_judged_at_run_time(
+    model: &SystemModel,
+    c: &ros_launch_manifest_model::SubContract,
+) -> bool {
+    match &c.link {
+        None => true,
+        Some(link) => model.contracts.links.get(link).is_some_and(|l| l.synced),
+    }
 }
 
 /// phase-462 W5b -- a subscriber's contract `deadline` in the wire's
@@ -714,13 +760,13 @@ fn topic_members(topic: &str, _rows: &[MonitorRow], ages: &[AgeRow]) -> Vec<Moni
         .enumerate()
         // A deadline-only row detects nothing the build can count on: it
         // judges only where the backend cannot, which is a run-time fact.
-        .filter(|(_, a)| a.topic == topic && a.max_age_ms > 0 && a.detector)
+        .filter(|(_, a)| a.topic == topic && a.max_outage_ms > 0 && a.detector)
         .map(|(i, _)| MonitorMemberRow::Age(i))
         .collect()
 }
 
 /// The endpoints the MODEL contracts a detector on for `topic`, on whichever
-/// board or tier: subscribers with a `max_age_ms` and a `fault_reaction`
+/// board or tier: subscribers with a `max_outage_ms` and a `fault_reaction`
 /// (K16).
 fn topic_detectors_in_model(model: &SystemModel, topic: &str) -> Vec<String> {
     let Some(w) = model.structure.topics.get(topic) else {
@@ -733,7 +779,7 @@ fn topic_detectors_in_model(model: &SystemModel, topic: &str) -> Vec<String> {
                 .contracts
                 .sub_endpoints
                 .get(*s)
-                .is_some_and(|c| c.max_age_ms.is_some() && c.on_violation.is_some())
+                .is_some_and(|c| c.max_outage_ms.is_some() && c.on_violation.is_some())
         })
         .cloned()
         .collect()
@@ -1077,13 +1123,15 @@ pub(crate) fn render_spec_tables(
     out.push_str(&format!("pub static {ages_name}: &[AgeMonitorSpec] = &[\n"));
     for (i, r) in ages.iter().enumerate() {
         out.push_str(&format!(
-            "    AgeMonitorSpec {{ topic: {t:?}, fqn: {f:?}, max_age_ms: {a}u32, \
-             deadline_ms: {d}u32, detector: {x}, cell: &NROS_AGE_CELL_{i} }},\n",
+            "    AgeMonitorSpec {{ topic: {t:?}, fqn: {f:?}, max_latency_ms: {l}u32, \
+             max_outage_ms: {o}u32, discovery_allowance_ms: {da}u32, \
+             deadline_ms: {d}u32, cell: &NROS_AGE_CELL_{i} }},\n",
             t = r.topic,
             f = r.fqn,
-            a = r.max_age_ms,
+            l = r.max_latency_ms,
+            o = r.max_outage_ms,
+            da = r.discovery_allowance_ms,
             d = r.deadline_ms,
-            x = r.detector,
         ));
     }
     out.push_str("];\n\n");
@@ -1327,7 +1375,7 @@ mod hazard_row_tests {
             &format!("{HAZARD}      ftti_ms: 500.0\n"),
         );
         assert_eq!(ages.len(), 1);
-        assert_eq!((ages[0].max_age_ms, ages[0].deadline_ms), (0, 50));
+        assert_eq!((ages[0].max_outage_ms, ages[0].deadline_ms), (0, 50));
         assert!(
             hz.iter()
                 .flat_map(|h| &h.monitors)
@@ -1342,11 +1390,11 @@ mod hazard_row_tests {
     #[test]
     fn a_deadline_rides_the_age_row_and_no_contract_means_no_row() {
         let (_, ages, _) = lowered(
-            "      max_age_ms: 100.0\n      qos:\n        deadline_ms: 40.0\n",
+            "      max_outage_ms: 100.0\n      qos:\n        deadline_ms: 40.0\n",
             HAZARD,
         );
         assert_eq!(ages.len(), 1);
-        assert_eq!((ages[0].max_age_ms, ages[0].deadline_ms), (100, 40));
+        assert_eq!((ages[0].max_outage_ms, ages[0].deadline_ms), (100, 40));
         let (_, none, _) = lowered("      qos:\n        depth: 1\n", HAZARD);
         assert!(none.is_empty(), "{none:?}");
     }
@@ -1403,12 +1451,13 @@ mod hazard_row_tests {
         );
     }
 
-    /// K16 (#6636): an age bound without a `fault_reaction` still gets its
-    /// row (the age of what is taken is judged), but the row judges no
-    /// silence and detects no hazard, so a hazard guarded only by it is not
-    /// lowered.
+    /// K16 (#6636, amended by #6880): an outage bound without a
+    /// `fault_reaction` still gets its row, and the executor reports its
+    /// outage (a silence bound is always a finding), but it starts no
+    /// reaction, so it detects no hazard and a hazard guarded only by it is
+    /// not lowered.
     #[test]
-    fn a_non_reacting_age_row_detects_nothing() {
+    fn a_non_reacting_outage_row_detects_nothing() {
         let (_, ages, hz) = lowered(
             AGE_100_NO_REACTION,
             &format!("{HAZARD}      ftti_ms: 500.0\n"),
@@ -1417,7 +1466,11 @@ mod hazard_row_tests {
         assert!(!ages[0].detector);
         assert!(hz.is_empty(), "{hz:?}");
         let rendered = render_monitor_rs(&[], &ages);
-        assert!(rendered.contains("detector: false"), "{rendered}");
+        assert!(rendered.contains("max_outage_ms: 100u32"), "{rendered}");
+        assert!(
+            !rendered.contains("detector"),
+            "the executor's row carries no detector: {rendered}"
+        );
     }
 
     /// A guard topic with both an age and a rate contract is watched by the
@@ -1631,5 +1684,90 @@ mod hazard_row_tests {
         let age = text.find("set_age_table").unwrap();
         let hzd = text.find("set_hazard_table(NROS_HAZARDS)").unwrap();
         assert!(hzd > age, "{text}");
+    }
+}
+
+#[cfg(test)]
+mod sub_row_tests {
+    use super::*;
+    use ros_launch_manifest_model::{LinkContract, SubContract, TopicWiring};
+
+    fn model(sub: SubContract) -> SystemModel {
+        let mut m = SystemModel::default();
+        m.structure.topics.insert(
+            "/scan".to_string(),
+            TopicWiring {
+                msg_type: "sensor_msgs/msg/LaserScan".to_string(),
+                publishers: vec![],
+                subscribers: vec!["/det/scan".to_string()],
+            },
+        );
+        m.contracts
+            .sub_endpoints
+            .insert("/det/scan".to_string(), sub);
+        m
+    }
+
+    /// #6880 (rlm 4.3 `sub.max_latency`): a latency bound is judged at run
+    /// time only where publish and take are on comparable clocks. A hop over
+    /// a link whose clocks are not synced keeps its bound for the static
+    /// check and bakes 0, which the executor reads as "every take is on time";
+    /// the outage bound bakes either way.
+    #[test]
+    fn latency_is_baked_only_where_the_clocks_compare() {
+        let sub = |link: Option<&str>| SubContract {
+            max_latency_ms: Some(20.0),
+            max_outage_ms: Some(100.0),
+            link: link.map(str::to_string),
+            ..Default::default()
+        };
+        let local = age_rows(&model(sub(None))).unwrap();
+        assert_eq!((local[0].max_latency_ms, local[0].max_outage_ms), (20, 100));
+
+        let mut m = model(sub(Some("wifi")));
+        m.contracts.links.insert(
+            "wifi".to_string(),
+            LinkContract {
+                max_transport_ms: 15.0,
+                synced: false,
+                ..Default::default()
+            },
+        );
+        let unsynced = age_rows(&m).unwrap();
+        assert_eq!(
+            (unsynced[0].max_latency_ms, unsynced[0].max_outage_ms),
+            (0, 100)
+        );
+
+        m.contracts.links.get_mut("wifi").unwrap().synced = true;
+        assert_eq!(age_rows(&m).unwrap()[0].max_latency_ms, 20);
+    }
+
+    /// #6880: the target's discovery allowance rides every outage row, and no
+    /// other; a row with neither bound nor deadline is not baked.
+    #[test]
+    fn the_discovery_allowance_rides_the_outage_rows() {
+        let mut m = model(SubContract {
+            max_outage_ms: Some(100.0),
+            ..Default::default()
+        });
+        m.meta.discovery_allowance_ms = Some(2_000.0);
+        assert_eq!(age_rows(&m).unwrap()[0].discovery_allowance_ms, 2_000);
+
+        let mut m = model(SubContract {
+            max_latency_ms: Some(20.0),
+            ..Default::default()
+        });
+        m.meta.discovery_allowance_ms = Some(2_000.0);
+        let latency_only = age_rows(&m).unwrap();
+        assert_eq!(
+            (
+                latency_only[0].max_outage_ms,
+                latency_only[0].discovery_allowance_ms
+            ),
+            (0, 0)
+        );
+
+        assert!(age_rows(&model(SubContract::default())).unwrap().is_empty());
     }
 }

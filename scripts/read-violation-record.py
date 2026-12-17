@@ -61,7 +61,7 @@ SLOT = ("seq", "rule", "fqn_hash", "measured", "declared", "fqn_addr", "fqn_len"
 # monitor.rs RULE_IDS, in wire order (code = index + 1).
 RULES = (
     "rate-hierarchy-runtime",
-    "max-age-runtime",
+    "late-take-runtime",
     "max-latency-runtime",
     "deadline-miss-runtime",
     "stack-headroom-runtime",

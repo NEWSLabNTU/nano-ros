@@ -45,10 +45,10 @@ after_includes = """
 
 /**
  * Bytes of caller storage ONE age row needs (its `SubMonitorCell` plus its
- * `AgeMonitorSpec`), the same kind of bound: 72 on a 64-bit host, 64 on a
- * 32-bit target (the spec's `detector` flag made it 56 on the host).
+ * `AgeMonitorSpec`), the same kind of bound: 88 on a 64-bit host, 64 on a
+ * 32-bit target.
  */
-#define NROS_CPP_AGE_ROW_STORAGE (sizeof(void *) == 8 ? 72 : 64)
+#define NROS_CPP_AGE_ROW_STORAGE (sizeof(void *) == 8 ? 88 : 64)
 
 /**
  * Bytes of caller storage ONE hazard row needs (its
@@ -74,7 +74,7 @@ after_includes = """
  */
 #define NROS_CPP_MODE_TABLE_STORAGE (sizeof(void *) == 8 ? 72 : 40)
 #define NROS_CPP_MODE_ROW_STORAGE (sizeof(void *) == 8 ? 88 : 56)
-#define NROS_CPP_MODE_AGE_STORAGE (sizeof(void *) == 8 ? 56 : 32)
+#define NROS_CPP_MODE_AGE_STORAGE (sizeof(void *) == 8 ? 56 : 36)
 """
 
 [export]

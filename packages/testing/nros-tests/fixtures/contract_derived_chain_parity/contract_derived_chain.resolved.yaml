@@ -97,7 +97,7 @@ contracts:
   sub_endpoints:
     /control/control_node/points_filtered:
       min_rate_hz: 100.0
-      max_age_ms: 50.0
+      max_outage_ms: 50.0
     /perception/filter_component/points_raw:
       min_rate_hz: 100.0
   node_paths:

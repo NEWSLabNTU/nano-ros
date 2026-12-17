@@ -7298,7 +7298,8 @@ impl EntityInventory {
                     s.push_str(
                         "# Contract-monitor rows: one per contracted publisher with\n\
                          # min_rate_hz (plus latency-only node-path outputs), and one\n\
-                         # per contracted subscriber with max_age_ms -- the counts the\n\
+                         # per contracted subscriber with max_latency_ms, max_outage_ms\n\
+                         # or an on-target deadline -- the counts the\n\
                          # entry emitters bake the two tables from.\n",
                     );
                     s.push_str(&format!("set(NROS_DERIVED_EXECUTOR_MAX_MONITORS {rows})\n"));
@@ -8273,7 +8274,7 @@ mod tests {
     /// CONTRACT, per table, and only a model can say anything about them.
     ///
     /// The Autoware Safety Island's shape: 14 contracted publishers carrying
-    /// `min_rate_hz` on one node and no subscriber declaring `max_age_ms` ->
+    /// `min_rate_hz` on one node and no subscriber declaring `max_outage_ms` ->
     /// 14 rate rows and 0 age rows, counted by the functions the entry
     /// emitters bake the tables with, and carried to cmake. A probe-only
     /// inventory states neither, so the crate default stands.

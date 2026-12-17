@@ -29,8 +29,8 @@ pub const DIAG_TOPIC: &str = "/diagnostics";
 /// Declared publisher rate guarantee (milli-Hz): 10 Hz.
 pub const MIN_RATE_HZ_MILLI: u32 = 10_000;
 
-/// Declared subscriber max data age (ms).
-pub const MAX_AGE_MS: u32 = 200;
+/// Declared subscriber latency bound, publish to take (ms).
+pub const MAX_LATENCY_MS: u32 = 200;
 
 /// Process-monotonic microseconds (the reporter's rate-limit clock).
 pub fn now_us() -> u64 {
