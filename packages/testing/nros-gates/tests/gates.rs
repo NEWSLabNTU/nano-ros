@@ -28,8 +28,11 @@
 
 use std::{
     ffi::OsString,
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Command, ExitCode},
+    process::{Command, ExitCode, ExitStatus},
+    sync::atomic::{AtomicI32, Ordering},
+    time::{Duration, Instant},
 };
 
 /// The checkout this harness was built from: `packages/testing/nros-gates`
@@ -243,11 +246,20 @@ fn run(root: &Path, name: &str, target: &str, unit: Option<&str>) -> ExitCode {
     for k in inherited {
         cmd.env_remove(k);
     }
-    let status = cmd.status();
+    let (status, terminated) = run_own_group(cmd, name);
     let left = leftovers(root, &tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     let skipped = std::fs::read_to_string(&ledger).unwrap_or_default();
     let _ = std::fs::remove_file(&ledger);
+    if let Some(sig) = terminated {
+        return fail(format_args!(
+            "gate `{target}` was stopped by signal {sig} (nextest's timeout, or an \
+             interrupt); the harness killed its process group. A build killed this way \
+             cannot return the jobserver tokens it held, so the lane's pool ends short \
+             by what it held; the lane's last lines name this gate.{}",
+            leak_note(&left)
+        ));
+    }
     if !skipped.trim().is_empty() {
         return fail(format_args!(
             "[UNMET PRECONDITION] `{name}` skipped instead of running:\n{}\n  A skip is \
@@ -275,6 +287,90 @@ fn run(root: &Path, name: &str, target: &str, unit: Option<&str>) -> ExitCode {
         )),
         Err(e) => fail(format_args!("cannot run `just {target}`: {e}")),
     }
+}
+
+/// The signal nextest sent this harness (SIGTERM at a gate's timeout, SIGINT
+/// on an interrupt), 0 while none has arrived.
+static SIGNALLED: AtomicI32 = AtomicI32::new(0);
+
+// The C library's own calls, which std already links: this crate depends on
+// nothing (see Cargo.toml), so no `libc` crate.
+unsafe extern "C" {
+    fn signal(signum: i32, handler: usize) -> usize;
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+const SIGHUP: i32 = 1;
+const SIGINT: i32 = 2;
+const SIGKILL: i32 = 9;
+const SIGTERM: i32 = 15;
+
+extern "C" fn on_signal(sig: i32) {
+    SIGNALLED.store(sig, Ordering::SeqCst);
+}
+
+/// How long the gate's process group gets to exit on SIGTERM before SIGKILL.
+/// nextest's own grace before it SIGKILLs this harness is 10 s, so this has to
+/// end well inside that, with time left to write the record.
+const GROUP_GRACE: Duration = Duration::from_secs(4);
+
+/// Runs the gate in a process group of its own, so the signal nextest sends
+/// to THIS process's group at a timeout reaches the harness alone. The harness
+/// then stops the gate's whole tree itself, records the gate as terminated,
+/// and only then exits. Before, the signal killed the harness together with
+/// the gate, and nothing was left to say which gate a lost jobserver token
+/// went with: a cargo or rustc killed mid-build keeps the tokens it held, and
+/// the lane's pool owner only reports the total when the lane ends.
+///
+/// Returns the gate's status and, when it was stopped this way, the signal.
+fn run_own_group(mut cmd: Command, name: &str) -> (std::io::Result<ExitStatus>, Option<i32>) {
+    // SAFETY: `on_signal` only stores to an atomic, which is async-signal-safe.
+    unsafe {
+        for sig in [SIGHUP, SIGINT, SIGTERM] {
+            signal(sig, on_signal as extern "C" fn(i32) as usize);
+        }
+    }
+    cmd.process_group(0);
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return (Err(e), None),
+    };
+    let group = child.id() as i32;
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) => return (Ok(s), None),
+            Ok(None) => {}
+            Err(e) => return (Err(e), None),
+        }
+        let sig = SIGNALLED.load(Ordering::SeqCst);
+        if sig != 0 {
+            // SAFETY: plain syscalls on a process group this harness created.
+            unsafe { kill(-group, SIGTERM) };
+            let deadline = Instant::now() + GROUP_GRACE;
+            while Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            // Whatever is left of the group, `just` itself included.
+            unsafe { kill(-group, SIGKILL) };
+            let status = child.wait();
+            record_terminated(name, sig);
+            return (status, Some(sig));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// One file per terminated gate in `NROS_GATE_TERMINATED_DIR`, which the lane
+/// wrapper (`scripts/build/gate-lane.sh`) sets and reads back at the lane's
+/// end, next to the count of tokens the pool did not get back. Unset (a gate
+/// run outside a lane): nothing to write.
+fn record_terminated(name: &str, sig: i32) {
+    let Some(dir) = std::env::var_os("NROS_GATE_TERMINATED_DIR") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let file = dir.join(name.replace([':', '/', '#', '@'], "_"));
+    let _ = std::fs::write(file, format!("{name}\tsignal {sig}\n"));
 }
 
 /// Names (or name prefixes) of what concurrent processes must SHARE under

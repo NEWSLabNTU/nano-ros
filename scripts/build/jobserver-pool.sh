@@ -324,11 +324,16 @@ nros_pool_own() {
     # records the command's status and exits 0, so make never reports a
     # failure of its own over it. `MAKELEVEL` is dropped: a make below that
     # sees it acts as a sub-make and prints `Entering directory` lines that
-    # the same command run outside a pool does not.
+    # the same command run outside a pool does not. After the command, while
+    # make still owns the FIFO, `pool-token-leak.py` counts the tokens that
+    # did not come back and names the gates stopped by a signal (it prints
+    # nothing for a whole pool, and never changes the status).
+    local leak_cmd
+    leak_cmd="python3 $(printf '%q' "$_NROS_POOL_LIB_DIR/pool-token-leak.py") $tokens $(printf '%q' "$label")"
     {
         printf '.PHONY: run\nrun:\n'
-        printf '\t+@unset MAKELEVEL MFLAGS; CARGO_MAKEFLAGS="$$MAKEFLAGS" NROS_INHERIT_JOBSERVER=1 %s; echo $$? >%q\n' \
-            "${cmd//\$/\$\$}" "$dir/rc"
+        printf '\t+@unset MAKELEVEL MFLAGS; CARGO_MAKEFLAGS="$$MAKEFLAGS" NROS_INHERIT_JOBSERVER=1 %s; echo $$? >%q; %s || true\n' \
+            "${cmd//\$/\$\$}" "$dir/rc" "${leak_cmd//\$/\$\$}"
     } >"$dir/run.mk"
     echo "$label: token pool: $tokens tokens (make 4.4 fifo jobserver, $make_bin)"
     # issue 1403 — the owner is a jobserver make, so it runs under the stall

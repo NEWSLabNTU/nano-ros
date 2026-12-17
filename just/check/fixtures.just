@@ -208,6 +208,16 @@ gate-scratch:
 gate-units:
     @bash scripts/build/gate-units.sh --self-test
 
+# guideline: none -- a lane's pool reports the tokens it did not get back; no guideline states it yet
+# The count a gate lane prints at its end (`scripts/build/pool-token-leak.py`,
+# run by `nros_pool_own` inside its make recipe): tokens the pool did not get
+# back, next to the gates the harness stopped on a signal. Its controls are a
+# real FIFO counted without taking a byte, the record directory, and each
+# report shape. Buildless, so the fast line.
+[private]
+pool-token-leak:
+    @python3 scripts/build/pool-token-leak.py --self-test
+
 # issue 2664 — the fixture build refuses a native-simulator image linked with
 # no unwind search table (`scripts/build/zephyr-fixture-run-one.sh`). This is
 # the check's own controls: a sound executable, a header with no table, one
