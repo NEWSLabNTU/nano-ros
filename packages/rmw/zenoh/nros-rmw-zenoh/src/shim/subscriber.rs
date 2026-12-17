@@ -637,6 +637,45 @@ const _: () = {
     );
 };
 
+/// Which payload class a receive hint goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PayloadRoute {
+    Small,
+    Large,
+    /// No class in the image holds the hint.
+    Refuse,
+}
+
+/// Route `hint` to a class whose block HOLDS it, preferring the small class
+/// up to its ceiling, then the large class, then the small block if it is the
+/// bigger one; refuse only when no block holds it.
+///
+/// GitHub #6990 -- routing used to send every hint above the small ceiling to
+/// the large class whether or not the large block could hold it. An image may
+/// raise the small block past the large one (the large-message probe's is
+/// 4195328 B against 16384 B), and a hint between the two then got a 16 KiB
+/// block: the create succeeded and every sample was dropped at the transport
+/// with no error. Phase 403 W4 closed the same defect only for the case where
+/// the large block is the bigger one. A pure function of the class
+/// geometry, so a test can state either shape without a special build.
+pub(super) const fn route_payload_class(
+    hint: usize,
+    small_ceiling: usize,
+    small_size: usize,
+    large_size: usize,
+    large_count: usize,
+) -> PayloadRoute {
+    if hint <= small_ceiling && hint <= small_size {
+        PayloadRoute::Small
+    } else if large_count > 0 && hint <= large_size {
+        PayloadRoute::Large
+    } else if hint <= small_size {
+        PayloadRoute::Small
+    } else {
+        PayloadRoute::Refuse
+    }
+}
+
 /// Reserve a payload block for a subscription whose receive-buffer hint is
 /// `rx_buffer_hint` bytes. Returns `(payload_base, payload_stride)` for
 /// `init_ring_desc`, or `None` if that size class is exhausted.
@@ -664,11 +703,18 @@ pub(super) fn alloc_payload_block(rx_buffer_hint: usize) -> Option<(*mut u8, usi
     // This is also what makes `MAX_LARGE_SUBSCRIBERS == 0` safe to declare: the
     // large class does not exist, so a hint past the small block has nowhere
     // legal to go and is refused rather than silently under-served.
-    if rx_buffer_hint > LARGEST_PAYLOAD_CLASS {
+    let route = route_payload_class(
+        rx_buffer_hint,
+        SMALL_CLASS_CEILING,
+        SUBSCRIBER_BUFFER_SIZE,
+        SUBSCRIBER_LARGE_SIZE,
+        MAX_LARGE_SUBSCRIBERS,
+    );
+    if route == PayloadRoute::Refuse {
         record_alloc(rx_buffer_hint, 1);
         return None;
     }
-    if rx_buffer_hint > SMALL_CLASS_CEILING {
+    if route == PayloadRoute::Large {
         let Some(idx) = super::bump::claim(&NEXT_LARGE_PAYLOAD, MAX_LARGE_SUBSCRIBERS) else {
             record_alloc(rx_buffer_hint, 2);
             return None;
@@ -2390,6 +2436,80 @@ pub(super) mod tests {
             "a hint exactly at the ceiling must stay in the small class — \
              rounding it up would double every subscriber's cost"
         );
+    }
+
+    /// GitHub #6990 -- the large-message probe's geometry: the small block
+    /// raised far past the large one (4195328 B against 16384 B, threshold
+    /// 2048). A hint between the two must go to the small block that holds it,
+    /// not to the 16 KiB large block, which lost every sample with no error.
+    #[test]
+    fn a_hint_between_a_small_large_block_and_a_smaller_large_one_routes_small() {
+        let (ceiling, small, large, count) = (2048, 4_195_328, 16_384, 2);
+        let route = |hint| route_payload_class(hint, ceiling, small, large, count);
+        assert_eq!(route(1024), PayloadRoute::Small, "within the ceiling");
+        assert_eq!(route(16_384), PayloadRoute::Large, "fits the large block");
+        assert_eq!(route(20 << 10), PayloadRoute::Small, "probe 16k case");
+        assert_eq!(route(68 << 10), PayloadRoute::Small, "probe 64k case");
+        assert_eq!(
+            route((1 << 20) + 4096),
+            PayloadRoute::Small,
+            "probe 1m case"
+        );
+        assert_eq!(route(small), PayloadRoute::Small, "exactly the small block");
+        assert_eq!(route(small + 1), PayloadRoute::Refuse, "no block holds it");
+    }
+
+    /// The usual geometry (large block bigger than small) routes as before:
+    /// small up to the ceiling, large up to its block, refused above it, and
+    /// refused past the ceiling when the image declares no large blocks.
+    #[test]
+    fn the_usual_geometry_routes_as_it_did() {
+        let route = |hint, count| route_payload_class(hint, 1024, 1024, 16_384, count);
+        assert_eq!(route(1024, 2), PayloadRoute::Small);
+        assert_eq!(route(1025, 2), PayloadRoute::Large);
+        assert_eq!(route(16_384, 2), PayloadRoute::Large);
+        assert_eq!(route(16_385, 2), PayloadRoute::Refuse);
+        assert_eq!(
+            route(1025, 0),
+            PayloadRoute::Refuse,
+            "no large class declared"
+        );
+    }
+
+    /// The property behind both: a routed hint always fits its block, and a
+    /// refusal happens only when no block holds it. Checked over both
+    /// geometries and every hint around each boundary.
+    #[test]
+    fn a_route_always_names_a_block_that_holds_the_hint_or_refuses_only_when_none_does() {
+        let shapes: [(usize, usize, usize, usize); 4] = [
+            (2048, 4_195_328, 16_384, 2),
+            (2048, 1024, 16_384, 2),
+            (1024, 8192, 4096, 1),
+            (2048, 4096, 16_384, 0),
+        ];
+        for (ceiling, small, large, count) in shapes {
+            let marks = [ceiling, small, large, 1];
+            for m in marks {
+                for hint in m.saturating_sub(2)..=m + 2 {
+                    let fits_small = hint <= small;
+                    let fits_large = count > 0 && hint <= large;
+                    match route_payload_class(hint, ceiling, small, large, count) {
+                        PayloadRoute::Small => assert!(
+                            fits_small,
+                            "{hint} routed to a {small}-byte small block ({ceiling}/{small}/{large}/{count})"
+                        ),
+                        PayloadRoute::Large => assert!(
+                            fits_large,
+                            "{hint} routed to a {large}-byte large block ({ceiling}/{small}/{large}/{count})"
+                        ),
+                        PayloadRoute::Refuse => assert!(
+                            !fits_small && !fits_large,
+                            "{hint} refused though a block holds it ({ceiling}/{small}/{large}/{count})"
+                        ),
+                    }
+                }
+            }
+        }
     }
 
     /// Phase 403 W4 — a hint no size class in this image can hold is REFUSED,
