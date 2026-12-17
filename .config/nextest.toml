@@ -447,24 +447,16 @@ slow-timeout = { period = "60s", terminate-after = 2 }
 filter = "binary(isr_wake_rtos) or (binary(emulator) and test(=test_qemu_rtic_levels_preempt_and_wake_on_time))"
 threads-required = "num-test-threads"
 
-# The schedule simulator's search (nros-rt-sim) runs 64 random cases by
-# default. A case whose core the kernel overheads overload makes the analysis
-# iterate to its horizon before it gives up: 1 to 5 s each in a debug build,
-# measured 2026-12-16. Two such cases in one run, on a hosted 2-vCPU runner,
-# passed the default 60 s ceiling. One more period. The long search is an
-# ignored test (`..._long_search`), for a lane with its own budget.
-# Its long search (the same check over 1000 cases, `#[ignore]`d) runs only
-# in the nightly `just test-ignored` lane (`host-tests.yml`), with its own
-# budget: 58 s in a debug build on a 32-core host (2026-12-17), so a
-# 2-vCPU runner needs minutes, past the 120 s the override below allows.
-# Listed FIRST: nextest applies the first override that matches.
+# The schedule simulator's long search (nros-rt-sim, 10000 cases, `#[ignore]`d)
+# runs only in the nightly `just test-ignored` lane (`host-tests.yml`). This is
+# its budget there: about 4 s in a debug build with two test threads
+# (2026-12-17), so a slow hosted runner has wide margin. The package's other
+# tests, the 1000-case search included, fit the default ceiling: the analysis
+# refuses an overloaded core before it iterates (GitHub #6923), so a case no
+# longer runs to its horizon.
 [[profile.default.overrides]]
 filter = "package(nros-rt-sim) and test(=tests::no_run_exceeds_a_bound_the_analysis_claims_long_search)"
 slow-timeout = { period = "300s", terminate-after = 3 }
-
-[[profile.default.overrides]]
-filter = "package(nros-rt-sim)"
-slow-timeout = { period = "60s", terminate-after = 2 }
 
 [[profile.default.overrides]]
 filter = "binary(emulator) or binary(large_msg)"
