@@ -1350,7 +1350,7 @@ impl ManagedProcess {
     ///
     /// Issue 0670. The obvious way to keep a timed-out wait's evidence is
     /// `unwrap_or_else(|e| e.to_string())`, and it is a trap: that text NAMES
-    /// the pattern it was waiting for (``did not print `max-age-runtime` ``),
+    /// the pattern it was waiting for (``did not print `late-take-runtime` ``),
     /// so an assertion of the common shape
     ///
     /// ```ignore

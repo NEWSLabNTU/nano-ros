@@ -1160,12 +1160,12 @@ pub enum ParameterValueGhost {
 ///     pub crc_valid: Option<bool>,
 ///     pub publisher_changed: bool,
 ///     pub age_ms: Option<u32>,
-///     pub stale: bool,
+///     pub late: bool,
 /// }
 /// ```
 ///
 /// `publisher_changed` and `age_ms` are reported facts that `is_valid` does
-/// not read, so the ghost leaves them out; `stale` is read, so it is here.
+/// not read, so the ghost leaves them out; `late` is read, so it is here.
 pub struct IntegrityStatusGhost {
     /// Sequence gap (0 = normal, >0 = messages lost)
     pub gap: i64,
@@ -1175,9 +1175,9 @@ pub struct IntegrityStatusGhost {
     pub crc_known: bool,
     /// Models `crc_valid == Some(true)` (only meaningful when crc_known)
     pub crc_ok: bool,
-    /// Older than the stated maximum age, or of unknown age while one is
+    /// Later than the stated latency bound, or of unknown age while one is
     /// stated
-    pub stale: bool,
+    pub late: bool,
 }
 
 /// Ghost model of `SafetyValidator` (nros-rmw/src/safety.rs).

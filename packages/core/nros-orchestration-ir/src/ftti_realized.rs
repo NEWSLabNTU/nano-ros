@@ -89,7 +89,7 @@ pub struct Detection {
     pub check: Fact,
     /// ε: how far the clock that wrote the stamp may be from the monitor's.
     /// An age monitor judges `now - stamp`, so a stamp from a clock behind
-    /// the monitor's makes it judge up to ε late. Only `max-age-runtime`
+    /// the monitor's makes it judge up to ε late. Only `late-take-runtime`
     /// reads a stamp; for the other rules it does not apply. A clock ahead
     /// makes it trip early, which costs availability, not the FTTI, so ε is
     /// charged once.
@@ -448,7 +448,7 @@ fn detection(d: &Detector, inp: &Inputs<'_>) -> Detection {
             },
         }
     };
-    let offset = if d.rule != "max-age-runtime" {
+    let offset = if d.rule != "late-take-runtime" {
         Fact::NotApplicable {
             why: "the rule judges local take times, not a stamp".to_string(),
         }

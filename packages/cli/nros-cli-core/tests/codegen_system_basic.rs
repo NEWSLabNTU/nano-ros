@@ -513,7 +513,7 @@ contracts:
       min_rate_hz: 10.0
   sub_endpoints:
     /demo/listener/chatter:
-      max_age_ms: 150.0
+      max_outage_ms: 150.0
   node_paths:
     /demo/talker/proc:
       output:
@@ -533,7 +533,7 @@ execution: {}
     assert!(mon.contains("fqn: \"/demo/talker/chatter\""), "{mon}");
     // W3b.5 — latency budget on the output endpoint + subscriber age row.
     assert!(mon.contains("max_latency_ms: 30u32"), "{mon}");
-    assert!(mon.contains("max_age_ms: 150u32"), "{mon}");
+    assert!(mon.contains("max_outage_ms: 150u32"), "{mon}");
     assert!(mon.contains("fqn: \"/demo/listener/chatter\""), "{mon}");
     assert!(mon.contains("set_age_table(NROS_AGE_MONITORS)"), "{mon}");
     let plan = fs::read_to_string(out.join("nros-system/nros-plan.json")).unwrap();

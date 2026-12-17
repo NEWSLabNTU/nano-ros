@@ -958,9 +958,9 @@ Contract-monitor age rows per executor (-1 = derive)
 - **Values:** an integer
 - **Default:** `-1`
 
-Age contract rows one executor watches (nros-node build.rs
-MAX_AGE_MONITORS): one per contracted subscription
-carrying max_age_ms. A separate knob from `executor.max_monitors`
+Subscriber contract rows one executor watches (nros-node build.rs
+MAX_AGE_MONITORS): one per contracted subscription carrying
+max_latency_ms, max_outage_ms or an on-target deadline. A separate knob from `executor.max_monitors`
 because it is a separate table, so an image with rate contracts and
 no age contracts pays for one table only. `-1` derives it on the same
 terms, and a longer table is refused naming this knob.

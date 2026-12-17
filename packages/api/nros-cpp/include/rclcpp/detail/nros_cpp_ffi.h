@@ -35,10 +35,10 @@
 
 /**
  * Bytes of caller storage ONE age row needs (its `SubMonitorCell` plus its
- * `AgeMonitorSpec`), the same kind of bound: 72 on a 64-bit host, 64 on a
- * 32-bit target (the spec's `detector` flag made it 56 on the host).
+ * `AgeMonitorSpec`), the same kind of bound: 88 on a 64-bit host, 64 on a
+ * 32-bit target.
  */
-#define NROS_CPP_AGE_ROW_STORAGE (sizeof(void *) == 8 ? 72 : 64)
+#define NROS_CPP_AGE_ROW_STORAGE (sizeof(void *) == 8 ? 88 : 64)
 
 /**
  * Bytes of caller storage ONE hazard row needs (its
@@ -64,7 +64,7 @@
  */
 #define NROS_CPP_MODE_TABLE_STORAGE (sizeof(void *) == 8 ? 72 : 40)
 #define NROS_CPP_MODE_ROW_STORAGE (sizeof(void *) == 8 ? 88 : 56)
-#define NROS_CPP_MODE_AGE_STORAGE (sizeof(void *) == 8 ? 56 : 32)
+#define NROS_CPP_MODE_AGE_STORAGE (sizeof(void *) == 8 ? 56 : 36)
 
 
 /**
@@ -719,8 +719,9 @@ typedef struct nros_cpp_monitor_row_t {
 } nros_cpp_monitor_row_t;
 
 /**
- * One contracted subscriber age row (`sub_endpoints.max_age_ms`), the C
- * spelling of `AgeMonitorSpec` minus the cell.
+ * One contracted subscriber row (`sub_endpoints.max_latency_ms` /
+ * `max_outage_ms`, or a contract `deadline`), the C spelling of
+ * `AgeMonitorSpec` minus the cell.
  */
 typedef struct nros_cpp_age_row_t {
   /**
@@ -732,21 +733,25 @@ typedef struct nros_cpp_age_row_t {
    */
   const char *fqn;
   /**
-   * Declared max take-age, ms. 0 = the row carries only a deadline.
+   * Declared one-hop latency bound, publish to take, ms. 0 = not judged
+   * at run time (none declared, or the link's clocks not comparable).
    */
-  uint32_t max_age_ms;
+  uint32_t max_latency_ms;
+  /**
+   * Declared outage bound, ms: the longest interval with no on-time take,
+   * from the subscription's creation. 0 = none.
+   */
+  uint32_t max_outage_ms;
+  /**
+   * The target's discovery allowance, ms, added to the first outage
+   * interval only. 0 = none.
+   */
+  uint32_t discovery_allowance_ms;
   /**
    * The contract's `deadline`, ms (0 = none). The executor
-   * judges it with the silence rule only where the backend cannot.
+   * judges it with the outage rule only where the backend cannot.
    */
   uint32_t deadline_ms;
-  /**
-   * Non-zero when the subscriber states a `fault_reaction`: only then is
-   * silence past `max_age_ms` judged. A row baked before this field
-   * existed initialises it to 0, which judges the age of what is taken
-   * and no silence.
-   */
-  uint8_t detector;
 } nros_cpp_age_row_t;
 
 /**
@@ -914,10 +919,12 @@ typedef struct nros_cpp_mode_row_t {
 } nros_cpp_mode_row_t;
 
 /**
- * One age row of a contract mode: its `max_age_ms`.
+ * One sub row of a contract mode: its `max_latency_ms` and `max_outage_ms`
+ * (a mode with no path publishing the topic states 0: nothing accrues).
  */
 typedef struct nros_cpp_mode_age_row_t {
-  uint32_t max_age_ms;
+  uint32_t max_latency_ms;
+  uint32_t max_outage_ms;
 } nros_cpp_mode_age_row_t;
 
 /**
@@ -1285,7 +1292,7 @@ typedef struct nros_cpp_subscription_options_t {
    * (encapsulation header included), or `0` when the type carries no
    * stamp. The C++ templates fill it from the message type's
    * `STAMP_OFFSET`; with it the subscription feeds its topic's contracted
-   * age row (`silence-runtime`, `max-age-runtime`, the hazard observer)
+   * sub row (`silence-runtime`, `late-take-runtime`, the hazard observer)
    * as the Rust typed paths do. Took two of the three reserved bytes, so
    * the struct's size and the other fields' offsets are unchanged.
    */
@@ -1296,15 +1303,15 @@ typedef struct nros_cpp_subscription_options_t {
    */
   const char *callback_group;
   /**
-   * The oldest sample a validated subscription
+   * The latency bound, publish to take, a validated subscription
    * (`nros_cpp_subscription_register_validated`) accepts, in
-   * milliseconds; an older sample, or one of unknown age, reports
-   * `stale`. `0` = no bound of its own: the topic's contract `max_age`
-   * applies when it has one, and otherwise nothing is stale. Appended,
-   * so the fields before it keep their offsets; the other register
-   * variants ignore it.
+   * milliseconds; a later sample, or one of unknown age, reports
+   * `late`. `0` = no bound of its own: the topic's contract
+   * `max_latency` applies when it has one, and otherwise nothing is late.
+   * Appended, so the fields before it keep their offsets; the other
+   * register variants ignore it.
    */
-  uint32_t max_age_ms;
+  uint32_t max_latency_ms;
 } nros_cpp_subscription_options_t;
 
 /**
@@ -1378,10 +1385,11 @@ typedef struct nros_cpp_integrity_status_t {
    */
   int64_t age_ms;
   /**
-   * `true` if the subscription states a maximum age and this sample is
-   * older, or of unknown age. Always `false` when none is stated.
+   * `true` if the subscription states a latency bound and this sample
+   * took longer, publish to take, or is of unknown age. Always `false`
+   * when none is stated. A late sample counts as lost.
    */
-  bool stale;
+  bool late;
 } nros_cpp_integrity_status_t;
 
 /**

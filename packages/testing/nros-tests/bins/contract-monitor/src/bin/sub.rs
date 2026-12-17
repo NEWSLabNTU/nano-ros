@@ -1,9 +1,9 @@
-//! Age-contract subscriber for the contract-monitor parity fixture.
+//! Latency-contract subscriber for the contract-monitor parity fixture.
 //!
-//! Bakes a `max_age_ms` subscriber contract on `/cm_header` and subscribes
+//! Bakes a `max_latency_ms` subscriber contract on `/cm_header` and subscribes
 //! `std_msgs/Header`. When the received message's `header.stamp` is older
 //! than the declared bound (the pub's `CM_STALE_MS` config), the executor's
-//! age monitor fires `max-age-runtime`, which this bin drains through the
+//! sub monitor fires `late-take-runtime`, which this bin drains through the
 //! `nros-diagnostics` reporter and republishes on `/diagnostics`.
 
 use std::time::{Duration, Instant};
@@ -17,15 +17,18 @@ use nros_diagnostic_msgs::msg::DiagnosticArray;
 use nros_diagnostics::DiagnosticReporter;
 use nros_std_msgs::msg::Header;
 
-use contract_monitor::{DIAG_TOPIC, HEADER_TOPIC, MAX_AGE_MS, drain_and_report};
+use contract_monitor::{DIAG_TOPIC, HEADER_TOPIC, MAX_LATENCY_MS, drain_and_report};
 
 static AGE_CELL: SubMonitorCell = SubMonitorCell::new();
 static AGE_MONITORS: &[AgeMonitorSpec] = &[AgeMonitorSpec {
     topic: HEADER_TOPIC,
     fqn: "/cm/sub/cm_header",
-    max_age_ms: MAX_AGE_MS,
+    max_latency_ms: MAX_LATENCY_MS,
+    // No outage bound: the compliant twin must stay silent from its first
+    // spin, before the publisher is discovered.
+    max_outage_ms: 0,
+    discovery_allowance_ms: 0,
     deadline_ms: 0,
-    detector: true,
     cell: &AGE_CELL,
 }];
 
@@ -41,7 +44,7 @@ fn main() {
     // GitHub #6985 -- no board here, so nothing else installs a log sink.
     nros_platform_cffi::log::init_default_if_none();
     nros_rmw_zenoh::register().expect("register zenoh backend");
-    info!("contract-monitor sub (max_age contract on {HEADER_TOPIC})");
+    info!("contract-monitor sub (max_latency contract on {HEADER_TOPIC})");
 
     let ctx = nros::init().expect("nros::init failed");
     let cfg = ctx.config("cm_sub");

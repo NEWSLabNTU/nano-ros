@@ -803,8 +803,8 @@ dependencies = [
 
 [[package]]
 name = "ros-launch-manifest-derive"
-version = "0.26.0"
-source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.47#d9e9de036746bd979d2aa0722acdf59f28898dc0"
+version = "0.27.0"
+source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.48#4c5acecd458a93addc5cd01ace1d9465259ff067"
 dependencies = [
  "ros-launch-manifest-model",
  "ros-launch-manifest-sched",
@@ -813,8 +813,8 @@ dependencies = [
 
 [[package]]
 name = "ros-launch-manifest-model"
-version = "0.26.0"
-source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.47#d9e9de036746bd979d2aa0722acdf59f28898dc0"
+version = "0.27.0"
+source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.48#4c5acecd458a93addc5cd01ace1d9465259ff067"
 dependencies = [
  "indexmap",
  "ros-launch-manifest-sched",
@@ -827,8 +827,8 @@ dependencies = [
 
 [[package]]
 name = "ros-launch-manifest-rlx"
-version = "0.26.0"
-source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.47#d9e9de036746bd979d2aa0722acdf59f28898dc0"
+version = "0.27.0"
+source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.48#4c5acecd458a93addc5cd01ace1d9465259ff067"
 dependencies = [
  "sha2",
  "unicode-normalization",
@@ -836,8 +836,8 @@ dependencies = [
 
 [[package]]
 name = "ros-launch-manifest-sched"
-version = "0.26.0"
-source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.47#d9e9de036746bd979d2aa0722acdf59f28898dc0"
+version = "0.27.0"
+source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.48#4c5acecd458a93addc5cd01ace1d9465259ff067"
 dependencies = [
  "ros-launch-manifest-types",
  "serde",
@@ -847,8 +847,8 @@ dependencies = [
 
 [[package]]
 name = "ros-launch-manifest-types"
-version = "0.26.0"
-source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.47#d9e9de036746bd979d2aa0722acdf59f28898dc0"
+version = "0.27.0"
+source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.48#4c5acecd458a93addc5cd01ace1d9465259ff067"
 dependencies = [
  "ros-launch-manifest-rlx",
  "serde",

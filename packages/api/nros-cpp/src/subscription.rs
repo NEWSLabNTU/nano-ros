@@ -323,21 +323,21 @@ pub struct nros_cpp_subscription_options_t {
     /// (encapsulation header included), or `0` when the type carries no
     /// stamp. The C++ templates fill it from the message type's
     /// `STAMP_OFFSET`; with it the subscription feeds its topic's contracted
-    /// age row (`silence-runtime`, `max-age-runtime`, the hazard observer)
+    /// sub row (`silence-runtime`, `late-take-runtime`, the hazard observer)
     /// as the Rust typed paths do. Took two of the three reserved bytes, so
     /// the struct's size and the other fields' offsets are unchanged.
     pub stamp_offset: u16,
     /// Callback group name; NULL = default. Available on ALL THREE register
     /// variants now, which it was not before.
     pub callback_group: *const c_char,
-    /// The oldest sample a validated subscription
+    /// The latency bound, publish to take, a validated subscription
     /// (`nros_cpp_subscription_register_validated`) accepts, in
-    /// milliseconds; an older sample, or one of unknown age, reports
-    /// `stale`. `0` = no bound of its own: the topic's contract `max_age`
-    /// applies when it has one, and otherwise nothing is stale. Appended,
-    /// so the fields before it keep their offsets; the other register
-    /// variants ignore it.
-    pub max_age_ms: u32,
+    /// milliseconds; a later sample, or one of unknown age, reports
+    /// `late`. `0` = no bound of its own: the topic's contract
+    /// `max_latency` applies when it has one, and otherwise nothing is late.
+    /// Appended, so the fields before it keep their offsets; the other
+    /// register variants ignore it.
+    pub max_latency_ms: u32,
 }
 
 // Not derived: that needs `Default` for a raw pointer, which is Rust 1.88, and
@@ -352,7 +352,7 @@ impl Default for nros_cpp_subscription_options_t {
             _reserved: 0,
             stamp_offset: 0,
             callback_group: core::ptr::null(),
-            max_age_ms: 0,
+            max_latency_ms: 0,
         }
     }
 }
@@ -512,12 +512,11 @@ unsafe fn subscription_register_impl(
             capture_drop,
         );
 
-    // Issue 2215 — feed the topic's contracted age row from this
-    // subscription's stamped takes. No row, or no stamp: nothing to bind.
+    // Issue 2215 — feed the topic's contracted sub row from this
+    // subscription's takes. No row: nothing to bind. No stamp (offset 0):
+    // every take still feeds the outage rule, counted on time (#6880).
     let stamp_offset = unsafe { read_subscription_stamp(options) };
-    if let Ok(handle_id) = &result
-        && stamp_offset != 0
-    {
+    if let Ok(handle_id) = &result {
         ctx.executor
             .bind_raw_subscription_stamp(*handle_id, topic_str, stamp_offset);
     }
@@ -1097,7 +1096,7 @@ impl Drop for CppCapturedInfoSink {
 /// callback:
 /// ```c
 /// void callback(data, len, gap, duplicate, crc_valid, publisher_changed,
-///               age_ms, stale, ctx)
+///               age_ms, late, ctx)
 /// ```
 /// Arena-registered like `nros_cpp_subscription_register`; `sched_context != 0`
 /// binds the handle to the requested scheduling sched task. The C++ `subscription.hpp`
@@ -1131,13 +1130,13 @@ pub unsafe extern "C" fn nros_cpp_subscription_register_validated(
         unsafe { read_subscription_options(options) };
     let _ = callback_group;
     // The validated path's own bound; `0` (or NULL options) = none, so the
-    // topic's contract `max_age` applies.
-    let max_age_ms = if options.is_null() {
+    // topic's contract `max_latency` applies.
+    let max_latency_ms = if options.is_null() {
         0
     } else {
-        unsafe { (*options).max_age_ms }
+        unsafe { (*options).max_latency_ms }
     };
-    let max_age_ms = (max_age_ms != 0).then_some(max_age_ms);
+    let max_latency_ms = (max_latency_ms != 0).then_some(max_latency_ms);
     if node.is_null()
         || topic.is_null()
         || type_name.is_null()
@@ -1201,7 +1200,7 @@ pub unsafe extern "C" fn nros_cpp_subscription_register_validated(
             // phase-408 W5a — the hint reaches the backend's payload
             // classing instead of being destructured and dropped.
             rx_buffer_hint as usize,
-            max_age_ms,
+            max_latency_ms,
         );
 
     match result {
@@ -1298,9 +1297,10 @@ pub struct nros_cpp_integrity_status_t {
     /// be judged: one side has no wall clock. Only as accurate as the sync
     /// between the two clocks.
     pub age_ms: i64,
-    /// `true` if the subscription states a maximum age and this sample is
-    /// older, or of unknown age. Always `false` when none is stated.
-    pub stale: bool,
+    /// `true` if the subscription states a latency bound and this sample
+    /// took longer, publish to take, or is of unknown age. Always `false`
+    /// when none is stated. A late sample counts as lost.
+    pub late: bool,
 }
 
 /// Non-blocking poll that ALSO returns the E2E integrity
@@ -1344,7 +1344,7 @@ pub unsafe extern "C" fn nros_cpp_subscription_take_validated(
                         },
                         publisher_changed: status.publisher_changed,
                         age_ms: status.age_ms.map_or(-1, i64::from),
-                        stale: status.stale,
+                        late: status.late,
                     };
                 }
             }

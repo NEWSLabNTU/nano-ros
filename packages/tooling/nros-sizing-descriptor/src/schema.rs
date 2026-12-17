@@ -1218,7 +1218,7 @@ impl Image {
     }
 
     /// Issue 1655 — Contract-monitor age rows — `max_age_monitors`: contract rows carrying
-    /// `max_age_ms`.
+    /// `max_latency_ms`, `max_outage_ms` or an on-target `deadline`.
     pub fn age_monitor_rows(&self) -> Fact<usize> {
         fact(&self.age_monitor_rows, "age_monitor_rows", &self.refused)
     }

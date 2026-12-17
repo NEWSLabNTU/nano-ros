@@ -431,7 +431,7 @@ pub struct ExecutorConfig<'a> {
     /// Wall-clock µs since the UNIX epoch,
     /// for `now - header.stamp` age monitors. Distinct from the monotonic
     /// `clock_us`: `header.stamp` is ROS (wall) time. `None` = no epoch
-    /// source on this target — a baked `max_age_ms` contract with no
+    /// source on this target — a baked `max_latency_ms` contract with no
     /// epoch source is a BAKE-time error (fail-loud, never a
     /// silently-dead monitor). On `std` targets the executor falls back
     /// to `SystemTime::now()` when unset.
@@ -1609,8 +1609,8 @@ pub type RawSubscriptionSafetyCallback = unsafe extern "C" fn(
 ///   other than the one the validator was tracking (a restart), so the
 ///   validator re-baselined on it instead of reporting a gap or a duplicate
 /// * `age_ms`  — the sample's age in ms, or `-1` when it cannot be judged
-/// * `stale`   — older than the subscription's stated maximum age, or of
-///   unknown age while one is stated
+/// * `late`    — later than the subscription's stated latency bound
+///   (`max_latency`, publish to take), or of unknown age while one is stated
 ///
 /// The C++ typed handler registers through this one; the C
 /// `rclc_subscription_validated_callback_t` keeps the six-argument shape so
@@ -1627,7 +1627,7 @@ pub type RawSubscriptionSafetyFullCallback = unsafe extern "C" fn(
     crc_valid: i8,
     publisher_changed: bool,
     age_ms: i64,
-    stale: bool,
+    late: bool,
     context: *mut core::ffi::c_void,
 );
 
@@ -1637,7 +1637,7 @@ pub type RawSubscriptionSafetyFullCallback = unsafe extern "C" fn(
 pub enum SafetyCallbackC {
     /// Gap, duplicate and CRC verdict only.
     Scalars(RawSubscriptionSafetyCallback),
-    /// The same, plus the publisher change, the age and the stale verdict.
+    /// The same, plus the publisher change, the age and the late verdict.
     Full(RawSubscriptionSafetyFullCallback),
 }
 

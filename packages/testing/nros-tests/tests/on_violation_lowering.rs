@@ -25,11 +25,12 @@
 //! resolutions, so a regression names the field that stopped moving.
 //!
 //! The silence half is the same `on_violation`'s other target and is checked
-//! here as the LEASE the contract states (`max_age_ms`), because a
-//! subscription that takes nothing for that long is the violation the age rule
-//! cannot see. The rule itself is exercised against a real
-//! `SubMonitorCell` in `nros-node`'s `executor::monitor` tests
+//! here as the OUTAGE bound the contract states (`max_outage_ms`), because a
+//! subscription that has no on-time take for that long is the violation a
+//! check made at take time cannot see. The watchdog itself is exercised
+//! against a real `SubMonitorCell` in `nros-node`'s `executor::monitor` tests
 //! (`a_silent_subscription_fires_once_until_it_is_fed`,
+//! `the_outage_watchdog_fires_with_no_take_at_all`,
 //! `silence_needs_a_contract_a_gap_and_a_clock`); this crate cannot build an
 //! executor without the optional `trigger-test` dependency set, and a gate
 //! that compiles to nothing under the command the phase names would be worse
@@ -77,7 +78,7 @@ contracts:
 {miss}
   sub_endpoints:
     /perception/detector/scan:
-      max_age_ms: 100.0
+      max_outage_ms: 100.0
       on_violation:
         on: [omission]
         reaction: /perception/detector/proc
@@ -194,13 +195,13 @@ fn a_sched_task_table_that_contradicts_the_contract_refuses() {
     }
 }
 
-/// The silence half: the lease the executor holds the input against is the
-/// endpoint's own `max_age_ms`, and it needs no second declaration.
+/// The silence half: the window the executor watches the input against is
+/// the endpoint's own `max_outage_ms`, and it needs no second declaration.
 ///
 /// `silence-runtime` is the rule id (`nros-diagnostics::RULE_SILENCE`); the
-/// runtime that fires it is `nros-node`'s `check_age` / `check_silence`.
+/// runtime that fires it is `nros-node`'s `check_outage` / `check_silence`.
 #[test]
-fn the_silence_lease_is_the_declared_age_bound() {
+fn the_silence_window_is_the_declared_outage_bound() {
     let m = model(&fixture(MISS_ABORT, ""));
     let ep = m
         .contracts
@@ -212,10 +213,10 @@ fn the_silence_lease_is_the_declared_age_bound() {
         "the endpoint declares what is owed when its assumption is violated"
     );
     assert_eq!(
-        ep.max_age_ms,
+        ep.max_outage_ms,
         Some(100.0),
-        "and the window the executor leases it against -- data that never arrives is \
-         older than `max_age_ms` by the same clock"
+        "and the window the executor watches it against -- no on-time take for longer \
+         than `max_outage_ms` is the outage"
     );
 }
 

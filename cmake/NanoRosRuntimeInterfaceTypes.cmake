@@ -192,7 +192,7 @@ function(nros_runtime_interface_types features)
                     "the image's contract has monitor rows, so the runtime "
                     "publishes its violations on /diagnostics with this "
                     "package's types")
-                set(_out "or remove the contract's min_rate_hz / max_age_ms rules")
+                set(_out "or remove the contract's min_rate_hz / max_outage_ms rules")
             else()
                 set(_why
                     "[system].features `${features}`: the runtime creates the "

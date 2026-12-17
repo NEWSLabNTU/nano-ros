@@ -392,7 +392,7 @@ fn every_age_monitored_topic_has_a_clock_crossing() {
              node_name: handler\n      namespace: /\n  topics:\n    /scan:\n      \
              type: std_msgs/msg/Header\n      pub: [/sensor/scan]\n      sub: [/handler/scan]\n\
              {sensor_sub}contracts:\n  sub_endpoints:\n    /handler/scan:\n      \
-             max_age_ms: 100.0\n"
+             max_latency_ms: 100.0\n"
         ))
         .expect("fixture parses")
     };

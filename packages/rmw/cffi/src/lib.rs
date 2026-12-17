@@ -1041,7 +1041,7 @@ impl MessageInfoSlot {
                 crc_valid: None,
                 publisher_changed: false,
                 age_ms: None,
-                stale: false,
+                late: false,
             }),
         }
     }
@@ -5604,7 +5604,7 @@ impl nros_rmw::Subscription for CffiSubscription {
                         crc_valid: None,
                         publisher_changed: false,
                         age_ms: None,
-                        stale: false,
+                        late: false,
                     }),
                 )
             })

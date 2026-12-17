@@ -2387,14 +2387,14 @@ mod ghost_checks {
     }
 
     /// The age comes from the attachment's source timestamp against the
-    /// receiver's wall clock, and a stated maximum age turns an old sample,
-    /// or one from a publisher with no wall clock, into a stale one.
+    /// receiver's wall clock, and a stated latency bound turns an old sample,
+    /// or one from a publisher with no wall clock, into a late one.
     #[cfg(feature = "safety-e2e")]
     #[test]
     fn test_safety_validate_frame_age_through_the_attachment() {
         let now: i64 = nros_rmw::FRESHNESS_STAMP_FLOOR_NS + 3_600_000_000_000;
         let mut validator = nros_rmw::SafetyValidator::new();
-        validator.set_max_age(Some(100));
+        validator.set_max_latency(Some(100));
         let mut judge = |seq: i64, stamp: i64| {
             let payload = seq.to_le_bytes();
             let att = build_safety_attachment(seq, stamp, &payload);
@@ -2403,16 +2403,16 @@ mod ghost_checks {
 
         let fresh = judge(1, now - 40_000_000);
         assert_eq!(fresh.age_ms, Some(40));
-        assert!(!fresh.stale && fresh.is_valid(), "{fresh:?}");
+        assert!(!fresh.late && fresh.is_valid(), "{fresh:?}");
 
         let old = judge(2, now - 250_000_000);
         assert_eq!(old.age_ms, Some(250));
-        assert!(old.stale && !old.is_valid(), "{old:?}");
+        assert!(old.late && !old.is_valid(), "{old:?}");
 
         // A publisher with no wall clock stamps its counter: no judgeable age.
         let counter = judge(3, 3 * 1_000_000);
         assert_eq!(counter.age_ms, None);
-        assert!(counter.stale, "{counter:?}");
+        assert!(counter.late, "{counter:?}");
     }
 
     /// With no stated maximum, an old sample is reported with its age and is
@@ -2427,7 +2427,7 @@ mod ghost_checks {
         let att = build_safety_attachment(1, now - 9_000_000_000, &payload);
         let status = super::subscriber::validate_attachment(&payload, &att, &mut validator, now);
         assert_eq!(status.age_ms, Some(9_000));
-        assert!(!status.stale && status.is_valid(), "{status:?}");
+        assert!(!status.late && status.is_valid(), "{status:?}");
     }
 
     #[cfg(feature = "safety-e2e")]
