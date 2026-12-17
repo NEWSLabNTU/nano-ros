@@ -2029,6 +2029,7 @@
       "board_key": null,
       "type": "enum",
       "range": null,
+      "unit": null,
       "choices": [
         "text",
         "compact"
@@ -6117,6 +6118,7 @@
         512,
         16777216
       ],
+      "unit": "bytes",
       "choices": [],
       "default": {
         "from": "kconfig",
