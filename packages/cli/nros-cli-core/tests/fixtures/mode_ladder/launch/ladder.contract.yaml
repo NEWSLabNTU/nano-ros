@@ -116,14 +116,22 @@ nodes:
           emits: pullover_ref
           settle: 20s
       # The dwell's owner notices its deadline on its own tick, and takes
-      # the next level from there (`dwell-expiry`).
+      # the next level from there (`dwell-expiry`): `on_timer` holds the
+      # pull-over on `pullover_ref`, and `expire` escalates to the blind stop
+      # on `escalate`. They are two paths because a reaction leaves a path
+      # that declares a `safe_state` through its `emits` alone, so one path
+      # publishing both would never reach the brake.
       on_timer:
         trigger: { timer: { rate: 50Hz } }
-        output: [pullover_ref, escalate]
+        output: [pullover_ref]
         max_latency: 1ms
         safe_state:
           emits: pullover_ref
           settle: 20s
+      expire:
+        trigger: { timer: { rate: 50Hz } }
+        output: [escalate]
+        max_latency: 1ms
     sub:
       hpc_state: {}
       radar_state: {}
