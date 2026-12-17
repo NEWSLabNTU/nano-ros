@@ -677,12 +677,17 @@ impl<'a> NodeHandle<'a> {
         let qos = crate::declared_qos::honour(topic.type_name, topic.name, qos)?;
         // phase-519 W3b — and the declared arrival rate, likewise.
         let topic = crate::declared_qos::with_declared_arrival_rate(topic);
-        // The receive buffer this subscription copies into, so a
-        // size-classing backend (zenoh-pico) gives it a slot that holds a
-        // sample of that size; without it the backend picks its small class
-        // and drops every larger sample (#6456). As the executor's
-        // registration does in `spin.rs`.
-        let topic = topic.with_rx_buffer_hint(RX_BUF);
+        // The largest sample of `M`, so a size-classing backend (zenoh-pico)
+        // gives this subscription a slot that holds one; without a hint it
+        // picks its small class and drops every larger sample (#6456). The
+        // same helper as the executor's registration in `spin.rs`: the type's
+        // bound when it has one, `RX_BUF` only for an unbounded type. Handing
+        // `RX_BUF` itself described the caller's buffer, not the message, and
+        // an `Int32` read into a 64 KiB buffer was refused by an image whose
+        // largest class is 16 KiB (GitHub #6984, the class #6639 fixed for the
+        // raw path).
+        let topic =
+            topic.with_rx_buffer_hint(crate::rmw_type_registry::subscription_rx_hint::<M>(RX_BUF));
         // The declared endpoint inventory, before anything exists.
         let claim = crate::declared_inventory::admit(
             crate::declared_inventory::InventoryKind::Subscription,
@@ -4611,6 +4616,53 @@ mod builder_tests {
                 (std::string::String::from("unsized"), 0)
             ]
         );
+    }
+
+    /// A type with a stated bound: 12 bytes, like a CDR `Int32` with its
+    /// encapsulation header.
+    struct BoundedMsg;
+    impl RosMessage for BoundedMsg {
+        const TYPE_NAME: &'static str = "test/msg/BoundedMsg";
+        const TYPE_HASH: &'static str = "test_hash";
+        const MAX_SERIALIZED_BOUND: Option<usize> = Some(12);
+    }
+    impl Serialize for BoundedMsg {
+        fn serialize(&self, _w: &mut CdrWriter) -> Result<(), SerError> {
+            Ok(())
+        }
+    }
+    impl Deserialize for BoundedMsg {
+        fn deserialize(_r: &mut CdrReader) -> Result<Self, DeserError> {
+            Ok(Self)
+        }
+    }
+    impl nros_serdes::schema::Message for BoundedMsg {
+        const TYPE_NAME: &'static str = "test/msg/BoundedMsg";
+        const FIELDS: &'static [nros_serdes::schema::Field] = &[nros_serdes::schema::Field {
+            name: "data",
+            ty: nros_serdes::schema::FieldType::Uint8,
+            offset: 0,
+        }];
+    }
+
+    /// A typed polling subscription hints the TYPE's bound, not the caller's
+    /// buffer. A 12-byte type read into a 64 KiB buffer must not ask the
+    /// backend for a 64 KiB slot: zenoh refuses a hint above its largest class,
+    /// so every stress-zenoh listener and five large_msg tests failed at
+    /// create (GitHub #6984). The executor's registration (`spin.rs`) already
+    /// used this rule; the polling path now uses the same helper.
+    #[test]
+    fn a_typed_polling_subscription_hints_the_type_bound_not_its_buffer() {
+        let mut exec: Executor = Executor::from_session(MockSession::new());
+        let mut node = exec.create_node("listener").expect("node");
+        let _typed = node
+            .create_polling_subscription_with_qos::<BoundedMsg, 65536>(
+                "bounded",
+                QoSProfile::default(),
+            )
+            .expect("bounded subscription");
+        let hints = exec.session().rx_hints.borrow().clone();
+        assert_eq!(hints, [(std::string::String::from("bounded"), 12)]);
     }
 
     #[test]
