@@ -106,8 +106,10 @@ producer = "declaration"
 
 # --- West -------------------------------------------------------------------
 
-# zephyr-lang-rust builds its own cargo command (issue 0460). Whether its
-# descriptor states the counts was not recorded anywhere before this gate.
+# zephyr-lang-rust builds its own cargo command (issue 0460). A Rust west
+# application calls no `nano_ros_entry()`, so `nros build`'s resolve phase
+# composes its descriptor; the west configure copies it to the path it names to
+# cargo, which is where the runtime half reads every west row (GitHub #7033).
 [[image]]
 road = "West"
 lang = "rust"
