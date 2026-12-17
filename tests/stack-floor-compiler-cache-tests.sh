@@ -50,6 +50,11 @@ export SCCACHE_DIR="$TMP/cache"
 export SCCACHE_IDLE_TIMEOUT=0
 export SCCACHE_ERROR_LOG="$TMP/sccache-server.log"
 unset RUSTC_WRAPPER SCCACHE_GHA_ENABLED SCCACHE_BUCKET SCCACHE_REDIS SCCACHE_GCS_BUCKET
+# A gate lane's private server is addressed by SCCACHE_SERVER_UDS, which
+# sccache prefers to any port. This test starts and stops its OWN server on a
+# probed port, so it must not inherit the lane's socket, or its --stop-server
+# would stop the server every other gate of the lane is compiling through.
+unset SCCACHE_SERVER_UDS SCCACHE_INHERIT_JOBSERVER
 # The justfile exports CMAKE_<LANG>_COMPILER_LAUNCHER (#5203). CMake applies an
 # environment launcher to its own compiler-detection compile too, and a
 # detection compile is the same command every time, so it is a cache hit in

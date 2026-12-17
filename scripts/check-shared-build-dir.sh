@@ -206,7 +206,9 @@ nested_build 900 "$work/nested.out" \
     || { cat "$work/nested.out" >&2; fail "nested: a build script's cargo through nested_cargo() did not finish under the shared build-dir"; }
 rc=0
 nested_build 20 "$work/nested-raw.out" NROS_NESTED_RAW=1 || rc=$?
-[ "$rc" -eq 124 ] || { cat "$work/nested-raw.out" >&2; \
+# `timeout -k 5` exits 124 when cargo honours the TERM and 137 when it has to be
+# KILLed 5 s later: both are the deadlock this control exists to produce.
+[ "$rc" -eq 124 ] || [ "$rc" -eq 137 ] || { cat "$work/nested-raw.out" >&2; \
     fail "nested: the negative control (a raw \$CARGO under the shared build-dir) exited $rc instead of deadlocking into the 20 s timeout -- this scenario can no longer tell the fix from its absence"; }
 # The rebuild gets the first build's budget, not a shorter one: the control
 # killed cargo mid-build, so this run recompiles what was interrupted, and on a
@@ -215,7 +217,7 @@ nested_build 20 "$work/nested-raw.out" NROS_NESTED_RAW=1 || rc=$?
 # timeout, and the two outcomes are reported apart.
 rc=0
 nested_build 900 "$work/nested-again.out" || rc=$?
-if [ "$rc" -eq 124 ]; then
+if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
     cat "$work/nested-again.out" >&2
     fail "nested: after the control's timeout the rebuild did not finish in 900 s -- the build-dir lock was not freed when the control's process group was killed"
 elif [ "$rc" -ne 0 ]; then
