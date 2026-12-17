@@ -156,8 +156,11 @@ python3 scripts/build/run-load-sampler.py sample "$out_dir/load" --interval "$sa
     --pool "$tokens" &
 sampler=$!
 rc=0
+# The lane's own sccache server runs INSIDE the pool, so the compilers it runs
+# take the pool's tokens too, and stops before the pool's owner exits
+# (scripts/build/lane-sccache.sh).
 nros_guard_lane "gates-$lane" nros_pool_own "gate lane \`$lane\`" "$tokens" \
-    just check nextest-gates "$@" || rc=$?
+    bash scripts/build/lane-sccache.sh just check nextest-gates "$@" || rc=$?
 kill "$sampler" 2>/dev/null
 wait "$sampler" 2>/dev/null
 python3 scripts/build/run-load-sampler.py report "$out_dir/load" "$tokens" || true

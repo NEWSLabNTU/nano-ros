@@ -554,6 +554,8 @@ lane-scope-consumers:
 [group("ci")]
 [metadata("tier", "gate")]
 [group('uses:root-target')]
+[group('cpu:2')]
+[metadata("cpu-basis", "default")]
 out-of-lane-deselected:
     @python3 scripts/test/check-out-of-lane-deselected.py
 
