@@ -158,6 +158,7 @@ producer at all, so the diagnostic named a knob nobody could set.
 
 [[knob]]
 key = "zephyr.rust_level_stack_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 only_on = "zephyr"
