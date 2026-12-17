@@ -93,7 +93,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # Issue 1419 / 1556 item 1 -- the hooks live in `nros`, the crate all three
 # node APIs sit on. `nros-cpp`'s `metadata_hooks.rs` keeps only the dump entry
 # point and the fixture census, and is held to the layer rule as an adapter.
-HOOKS = "packages/api/nros/src/census_hooks.rs"
+HOOKS = "packages/core/nros-metadata/src/census_hooks.rs"
 CPP_ADAPTER = "packages/api/nros-cpp/src/metadata_hooks.rs"
 BACKEND = "packages/rmw/metadata/src/lib.rs"
 TIMER = "packages/api/nros-cpp/src/timer.rs"

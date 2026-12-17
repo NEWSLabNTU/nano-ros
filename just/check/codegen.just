@@ -374,7 +374,7 @@ census-hooks-complete:
     gen_no_store="$(nros_scoped_target_dir check-census-hooks-no-store)"
     export CARGO_TARGET_DIR="$gen"
     python3 scripts/check-census-hooks-complete.py
-    bash scripts/test/gate-nextest.sh census-metadata-mode -p nros --lib --features alloc,metadata-mode metadata_mode
+    bash scripts/test/gate-nextest.sh census-metadata-mode -p nros-metadata --lib --features alloc,metadata-mode metadata_mode
     bash scripts/test/gate-nextest.sh census-rmw-metadata -p nros-rmw-metadata
     cargo test -p nros-rmw-metadata --doc --quiet
     # issue 1532 — `census`, not `census_fixture`. The narrower filter left

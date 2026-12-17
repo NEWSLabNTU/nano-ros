@@ -40,6 +40,8 @@ members = [
     "packages/core/nros-log",
     # The one run-time reader of environment variables (RFC-0140 D11).
     "packages/core/nros-env",
+    # Node source metadata: schema, recorder, census hooks (below the facade).
+    "packages/core/nros-metadata",
     "packages/core/nros-log-macros",
     "packages/core/nros-log-wire",
     # Shared per-sched-task orchestration schema + resolver (RFC-0015). Leaf crate
@@ -531,6 +533,7 @@ nros-rmw-cffi = { version = "0.6.0", path = "packages/rmw/cffi", default-feature
 nros-node = { version = "0.6.0", path = "packages/core/nros-node", default-features = false }
 nros-log = { version = "0.6.0", path = "packages/core/nros-log" }
 nros-env = { version = "0.6.0", path = "packages/core/nros-env" }
+nros-metadata = { version = "0.6.0", path = "packages/core/nros-metadata", default-features = false }
 nros-log-macros = { version = "0.6.0", path = "packages/core/nros-log-macros" }
 nros-log-wire = { version = "0.6.0", path = "packages/core/nros-log-wire" }
 nros-build-helpers = { version = "0.6.0", path = "packages/tooling/nros-build-helpers" }

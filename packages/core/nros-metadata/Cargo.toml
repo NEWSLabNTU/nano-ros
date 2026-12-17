@@ -1,0 +1,45 @@
+[package]
+name = "nros-metadata"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Node source metadata: the schema, the process-global recorder and the census hooks every language's node API calls"
+authors.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+keywords = ["ros2", "metadata", "no-std", "embedded"]
+categories = ["embedded", "no-std"]
+
+# The recorder and the schema emitter live ONCE, here, at the core layer, so
+# both the `nros` facade and the recording RMW backend (`nros-rmw-metadata`)
+# depend down on them (GL-0016). `nros` re-exports the three modules at their
+# old paths (`nros::node_metadata`, `nros::metadata_mode`, `nros::census_hooks`).
+[features]
+default = []
+# Capabilities REQUIRE the heap, they do not enable it (issue 0594 rule):
+# `metadata-mode` without `alloc` is a `compile_error!` in `src/lib.rs`.
+alloc = []
+# The process-global recorder (`metadata_mode`). Host probe only.
+metadata-mode = ["nros-rmw/sync-spin", "nros-node/registration-observer", "nros-rmw-cffi?/recorder-slot"]
+rmw-cffi = ["dep:nros-rmw-cffi", "nros-node/rmw-cffi"]
+profile-mode = ["nros-node/profile-mode"]
+param-store = ["nros-node/param-store"]
+lifecycle-services = ["nros-node/lifecycle-services"]
+# A subscription's declared shape carries the E2E safety flag.
+safety-e2e = ["nros-node/safety-e2e", "nros-rmw/safety-e2e"]
+# The census asks the process environment which RMW was selected.
+env = []
+
+[dependencies]
+nros-core = { version = "0.6.0", path = "../nros-core", default-features = false }
+nros-node = { version = "0.6.0", path = "../nros-node", default-features = false }
+nros-rmw = { version = "0.6.0", path = "../nros-rmw", default-features = false }
+nros-params = { version = "0.6.0", path = "../nros-params", default-features = false }
+nros-log = { version = "0.6.0", path = "../nros-log" }
+nros-env = { version = "0.6.0", path = "../nros-env" }
+nros-rmw-cffi = { version = "0.6.0", path = "../../rmw/cffi", default-features = false, optional = true }
+
+[lints]
+workspace = true
