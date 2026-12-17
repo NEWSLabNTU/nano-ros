@@ -479,7 +479,7 @@ pub struct ModeRow {
 
 /// The numbers one mode gives one sub row (`nros_cpp_mode_age_row_t`). A mode
 /// with no path publishing the topic states `max_outage_ms` 0, so no outage
-/// accrues in it (rlm 4.3 `sub.max_outage`, nano-ros #6880).
+/// accrues in it (rlm contract-semantics 4.3, `sub.max_outage`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ModeAgeRow {
     pub max_latency_ms: u32,
