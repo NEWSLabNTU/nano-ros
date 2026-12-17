@@ -3341,7 +3341,7 @@ fn describe(action: &InstallAction, version: &str, host: &str) -> String {
             refused: Some(why), ..
         } => format!("source build {version} ({why})"),
         InstallAction::Source { .. } => format!("source build {version} (no prebuilt for {host})"),
-        InstallAction::Refused { reason } => format!("REFUSED {version} ({reason}; no source)"),
+        InstallAction::Refused { reason } => format!("REFUSED {version} ({reason})"),
         InstallAction::Unavailable => {
             format!("UNAVAILABLE {version} (no prebuilt for {host}, no source)")
         }
