@@ -151,7 +151,7 @@ pub struct SubMonitorCell {
     pub takes: AtomicU32,
     /// The latency bound (ms) the take path judges "on time" against: the
     /// installed row's `max_latency_ms`, written when a table is installed
-    /// or a mode entered ([`publish_latency_bounds`]). 0 = every take is on
+    /// or a mode entered (`publish_latency_bounds`). 0 = every take is on
     /// time (no bound stated, or the link's clocks are not comparable).
     pub latency_bound_ms: AtomicU32,
     /// The monotonic ms at which the subscription this cell feeds was
