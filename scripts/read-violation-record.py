@@ -29,6 +29,9 @@ Layout (version 1, little-endian u32 words):
 only). `fqn_hash` is 32-bit FNV-1a of the endpoint ref; `fqn_addr`/`fqn_len`
 point at its text in the image's rodata, which the ELF holds.
 
+`--json` prints the record as one JSON document (`report_json`). Users reach
+this script through `nros image violations`; the path is not an interface.
+
 `--self-test` checks the decoder against a synthetic record.
 """
 
@@ -165,6 +168,46 @@ def report(hdr, slots, elf: Path | None, helpers=None) -> str:
     return "\n".join(lines)
 
 
+# `nros image violations --json` (issue #6096). Adding a key keeps the
+# version; removing or renaming one is a new version.
+JSON_SCHEMA = "nros.image.violations.v1"
+JSON_HEADER = ("version", "capacity", "total", "dropped", "suppressed_before_arm", "armed")
+
+
+def report_json(hdr, slots, elf: Path | None, helpers=None) -> dict:
+    """The record as one JSON document: the header, then the stored
+    violations newest first. A slot being written or overwritten is
+    `{"seq": N, "torn": true}`; `fqn` is null when the ELF does not hold the
+    endpoint's text, and `fqn_hash` (FNV-1a) still names it."""
+    items = []
+    for seq, s in newest_first(hdr, slots):
+        if s is None:
+            items.append({"seq": seq, "torn": True})
+            continue
+        fqn = None
+        if helpers is not None and elf is not None and s["fqn_len"]:
+            raw = helpers.elf_bytes(elf, s["fqn_addr"], s["fqn_len"])
+            if raw is not None:
+                fqn = raw.decode("utf-8", "replace")
+        items.append(
+            {
+                "seq": seq,
+                "torn": False,
+                "rule": rule_name(s["rule"]),
+                "rule_code": s["rule"],
+                "fqn": fqn,
+                "fqn_hash": f"{s['fqn_hash']:08x}",
+                "measured": s["measured"],
+                "declared": s["declared"],
+            }
+        )
+    return {
+        "schema": JSON_SCHEMA,
+        "record": {k: hdr[k] for k in JSON_HEADER},
+        "items": items,
+    }
+
+
 def make_record(cap: int, entries: list[tuple[str, str, int, int]], **hdr_over: int) -> bytes:
     words = [MAGIC, KNOWN_VERSION, cap, SLOT_WORDS, 0, 0, 0, 0, 0, 0] + [0] * (cap * SLOT_WORDS)
     total = 0
@@ -200,6 +243,12 @@ def self_test(quiet: bool = False) -> int:
     assert "suppressed_before_arm=8" in text and "#5: timer-overrun-runtime" in text, text
     hdr, slots = decode(make_record(4, []))
     assert "no violation stored" in report(hdr, slots, None)
+    hdr, slots = decode(make_record(2, entries[:3]))
+    doc = report_json(hdr, slots, None)
+    assert doc["schema"] == JSON_SCHEMA and doc["record"]["total"] == 3, doc
+    assert [i["seq"] for i in doc["items"]] == [3, 2], doc
+    assert doc["items"][0]["rule"] == "timer-overrun-runtime", doc
+    assert doc["items"][0]["fqn_hash"] == f"{fnv1a32('timer'):08x}", doc
     if not quiet:
         print("read-violation-record: self-test ok", file=sys.stderr)
     return 0
@@ -243,6 +292,7 @@ def main() -> int:
     ap.add_argument("elf", type=Path, nargs="?", help="the image the board is running")
     ap.add_argument("dump", type=Path, nargs="?", help="the record's bytes, dumped from the target")
     ap.add_argument("--addr-only", action="store_true", help="print ADDR LEN for savemem")
+    ap.add_argument("--json", action="store_true", help="print the record as one JSON document")
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument(
         "--check-layout",
@@ -268,6 +318,11 @@ def main() -> int:
     if a.dump is None:
         ap.error("dump required (or --addr-only)")
     hdr, slots = decode(a.dump.read_bytes())
+    if a.json:
+        import json
+
+        print(json.dumps(report_json(hdr, slots, a.elf, helpers), indent=2))
+        return 0
     print(report(hdr, slots, a.elf, helpers))
     return 0
 

@@ -11,7 +11,9 @@
 //! (W3) it prints what that configure derived, from the image's sizing
 //! descriptor: each value, with the reason recorded for it. `check
 //! --no-alloc` reads the image `nros build` made and reports every allocation
-//! symbol it links ([`crate::alloc_scan`], issue 2667).
+//! symbol it links ([`crate::alloc_scan`], issue 2667). `check --knobs` and
+//! `check --priority-plan`, `boot-report` and `violations` are the post-build
+//! checks and record decoders ([`super::image_post_build`], issue #6096).
 
 use std::path::{Path, PathBuf};
 
@@ -37,9 +39,18 @@ pub enum Args {
     List(ListArgs),
     /// Show one image: what it declares, and what the build resolves for it.
     Show(ShowArgs),
-    /// Check a built image. `--no-alloc` reports every allocation symbol it
-    /// links, and exits 1 when there is one.
+    /// Check a built image: `--no-alloc` its allocation symbols, `--knobs`
+    /// that every resolved knob reached the compile, `--priority-plan` its
+    /// priorities against the plan derived for it. Exits 1 when the check
+    /// fails, 2 when it cannot run.
     Check(CheckArgs),
+    /// Decode the boot report a target wrote into RAM, from a memory dump and
+    /// the image's ELF. `--addr-only` prints the address and size to dump.
+    BootReport(super::image_post_build::BootReportArgs),
+    /// Decode the contract-violation record a target wrote into RAM, from a
+    /// memory dump and the image's ELF. `--addr-only` prints the address and
+    /// size to dump.
+    Violations(super::image_post_build::ViolationsArgs),
 }
 
 /// What `--no-alloc` holds an image to.
@@ -53,14 +64,32 @@ pub enum Tier {
 }
 
 #[derive(Debug, ClapArgs)]
+#[command(group(
+    clap::ArgGroup::new("what")
+        .required(true)
+        .args(["no_alloc", "knobs", "priority_plan"])
+))]
 pub struct CheckArgs {
     /// The image, as `nros build` names it. Default: the workspace's only
     /// image.
     pub image: Option<String>,
     /// Report every allocation symbol the image links, by family: the C
     /// heap, the Rust allocator, C++ `operator new`, an RTOS heap.
-    #[arg(long, required = true)]
+    #[arg(long)]
     pub no_alloc: bool,
+    /// Check that every knob the build resolved reached the compile with the
+    /// value it resolved. Reads a configured CMake or west build dir.
+    #[arg(long)]
+    pub knobs: bool,
+    /// Check a Zephyr image against the priority plan its entry codegen
+    /// recorded (`nros_priority_plan.json`): the bands it resolves from its
+    /// `.config`, and the task priorities the generated entry runs.
+    #[arg(long)]
+    pub priority_plan: bool,
+    /// With `--knobs` or `--priority-plan`: read this build dir instead of
+    /// the one `nros build` made, for a build `nros build` did not drive.
+    #[arg(long, value_name = "DIR", conflicts_with_all = ["image", "no_alloc"])]
+    pub build_dir: Option<PathBuf>,
     /// What the image is held to.
     #[arg(long, value_enum, default_value = "heap-free")]
     pub tier: Tier,
@@ -229,6 +258,8 @@ pub fn run(args: Args) -> Result<()> {
         Args::List(a) => list(a),
         Args::Show(a) => show(a),
         Args::Check(a) => check(a),
+        Args::BootReport(a) => super::image_post_build::boot_report(a),
+        Args::Violations(a) => super::image_post_build::violations(a),
     }
 }
 
@@ -418,6 +449,8 @@ fn allows(specs: &[String]) -> Result<Vec<String>> {
 struct BuiltImage {
     name: String,
     elf: PathBuf,
+    /// The CMake or west build dir; `None` for cargo.
+    build_dir: Option<PathBuf>,
     objects: PathBuf,
     cmake_build_dir: Option<PathBuf>,
     linked: Option<PathBuf>,
@@ -458,6 +491,11 @@ fn built_image(root: &Path, name: Option<&str>) -> Result<BuiltImage> {
         BuildOutput::CMake { build_dir, .. } => Some(build_dir.clone()),
         _ => None,
     };
+    let build_dir = match output {
+        BuildOutput::CMake { build_dir, .. } => Some(build_dir.clone()),
+        BuildOutput::West { build_dir } => build_dir.clone(),
+        BuildOutput::Cargo { .. } => None,
+    };
     let objects = match output {
         BuildOutput::Cargo {
             target_dir,
@@ -488,6 +526,7 @@ fn built_image(root: &Path, name: Option<&str>) -> Result<BuiltImage> {
     Ok(BuiltImage {
         name: declared_name,
         elf,
+        build_dir,
         objects,
         cmake_build_dir,
         linked,
@@ -539,8 +578,54 @@ fn package_object_dirs(
         .collect()
 }
 
+/// `--knobs` / `--priority-plan`: the build dir `--build-dir` names, or the
+/// one `nros build` made for the image.
+fn check_post_build(args: CheckArgs) -> Result<()> {
+    let flag = if args.knobs {
+        "--knobs"
+    } else {
+        "--priority-plan"
+    };
+    if args.json {
+        cannot_check(&format!(
+            "{flag} prints the checker's text; it has no `--json`"
+        ));
+    }
+    if !args.elf.is_empty() || !args.objects.is_empty() || !args.package.is_empty() {
+        cannot_check(&format!(
+            "{flag} reads a build dir, not `--elf`, `--objects` or `--package`; \
+             name it with `--build-dir <DIR>`"
+        ));
+    }
+    let b = match args.build_dir {
+        Some(b) => b,
+        None => {
+            let built = built_image(&root(args.workspace)?, args.image.as_deref())?;
+            match built.build_dir {
+                Some(b) => b,
+                None => cannot_check(&format!(
+                    "image `{}` is built by cargo, which leaves no configured build dir \
+                     for {flag} to read",
+                    built.name
+                )),
+            }
+        }
+    };
+    let code = super::image_post_build::check_build_dir(&b, args.priority_plan);
+    if code != 0 {
+        std::process::exit(code);
+    }
+    Ok(())
+}
+
 fn check(args: CheckArgs) -> Result<()> {
     use crate::alloc_scan;
+    if args.knobs || args.priority_plan {
+        return check_post_build(args);
+    }
+    if args.build_dir.is_some() {
+        cannot_check("`--build-dir` is the `--knobs` and `--priority-plan` input");
+    }
     let allows = allows(&args.allow)?;
     let from_build = args.elf.is_empty() && args.objects.is_empty();
     let built = if from_build {

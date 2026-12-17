@@ -115,3 +115,27 @@ your own router before you run it.
 `nros run --router own` asks for the same router by hand. Where `nros test`
 falls back and says NOT isolated, `nros run` refuses instead and names the
 reason.
+
+## Check what reached the build
+
+Two checks read a configured CMake or west build dir once it is built,
+before anything runs:
+
+```console
+nros image check <id> --knobs
+nros image check <id> --priority-plan
+```
+
+- `--knobs` holds every knob the build resolved to the value the compiler was
+  handed. A value can be resolved right and still not arrive, for example when
+  a second consumer reads the raw setting. Each knob that did not arrive is
+  printed as `  - NAME=...`.
+- `--priority-plan` holds a Zephyr image to the priority plan its entry
+  codegen recorded in `nros_priority_plan.json`: the bands resolved again from
+  the image's `zephyr/.config`, every derived task in the application band,
+  and the priorities the generated entry runs.
+
+Both exit 0 when the check passes, 1 when it fails and 2 when it cannot run,
+for example on a cargo-built image, which leaves no configured build dir. For
+a build that `nros build` did not drive, such as a project that runs
+`west build` itself, name the directory: `nros image check --knobs --build-dir build`.

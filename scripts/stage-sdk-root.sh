@@ -112,7 +112,10 @@
 #   scripts/           `scripts/nuttx/build-nuttx.sh` (NuttX kernel
 #                       provisioning, invoked by the board overlay) and
 #                       `scripts/check-shared-cargo-dir-used.sh` (build-time
-#                       assertion when NROS_SHARED_CARGO_ROOT is set).
+#                       assertion when NROS_SHARED_CARGO_ROOT is set), and the
+#                       four `nros image` runs (issue #6096): check-knob-delivery.py,
+#                       check-sched-task-priority-plan-image.py (+ lib/),
+#                       read-boot-report.py, read-violation-record.py.
 #   integrations/      the copy-out shells a user's OWN build tree takes in:
 #                       PX4's `module-template/` (EXTERNAL_MODULES_LOCATION),
 #                       NuttX's `apps/external` shell, the PlatformIO and

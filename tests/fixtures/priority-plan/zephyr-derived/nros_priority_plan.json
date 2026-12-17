@@ -1,0 +1,32 @@
+{
+  "sched_task_key": "zephyr",
+  "plan": {
+    "app": [5, 14],
+    "direction": "smaller-is-urgent",
+    "from_image": true,
+    "range": [-16, 14],
+    "reserved": { "transport": [4, 4] },
+    "source": "the image's own .config (fixture)"
+  },
+  "sched_tasks": [
+    {
+      "above_transport": false,
+      "members": [["talker", "main"]],
+      "name": "derived-talker",
+      "origin": "derived",
+      "priority": 5,
+      "spin_period_us": 10000,
+      "stack_bytes": null
+    },
+    {
+      "above_transport": false,
+      "members": [["listener", "main"]],
+      "name": "derived-listener",
+      "origin": "derived",
+      "priority": 6,
+      "spin_period_us": 100000,
+      "stack_bytes": null
+    }
+  ],
+  "supervisor_priority": 3
+}
