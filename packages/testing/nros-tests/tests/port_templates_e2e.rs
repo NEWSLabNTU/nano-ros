@@ -41,9 +41,10 @@ use nros_tests::{
     output::{
         AMENT_WORKSPACE_PORT_TOPIC, AMENT_WORKSPACE_PORT_UP_MARKER,
         CONTRACT_MONITOR_DIAGSINK_READY_MARKER, CPP_PORT_MONITOR_HARDWARE_ID,
-        CPP_PORT_MONITOR_TOPICS, CPP_PORT_MONITOR_UP_MARKER, CPP_PORT_PUBLISH_MARKER,
-        CPP_PORT_SMOKE_DIAG_TASK, CPP_PORT_SMOKE_HARDWARE_ID, CPP_PORT_SMOKE_TOPIC,
-        CPP_PORT_SMOKE_UP_MARKER, DIAG_LEVEL_ERROR, DIAG_LEVEL_OK, INT32_LISTENER_LOG_PREFIX,
+        CPP_PORT_MONITOR_NODE, CPP_PORT_MONITOR_TOPICS, CPP_PORT_MONITOR_UP_MARKER,
+        CPP_PORT_PUBLISH_MARKER, CPP_PORT_SMOKE_DIAG_TASK, CPP_PORT_SMOKE_HARDWARE_ID,
+        CPP_PORT_SMOKE_NODE, CPP_PORT_SMOKE_TOPIC, CPP_PORT_SMOKE_UP_MARKER, DIAG_LEVEL_ERROR,
+        DIAG_LEVEL_OK, INT32_LISTENER_LOG_PREFIX, diagnostic_updater_status_name,
         diagsink_status_line,
     },
     qemu::MPS2_AN385_ZEPHYR,
@@ -417,7 +418,7 @@ fn run_port_smoke(platform: PortPlatform) {
     let (received, why) =
         sink.collect_until_count(INT32_LISTENER_LOG_PREFIX, 3, PORT_TRAFFIC_BUDGET);
     let status = diagsink_status_line(
-        CPP_PORT_SMOKE_DIAG_TASK,
+        &diagnostic_updater_status_name(CPP_PORT_SMOKE_NODE, CPP_PORT_SMOKE_DIAG_TASK),
         CPP_PORT_SMOKE_HARDWARE_ID,
         DIAG_LEVEL_OK,
     );
@@ -444,7 +445,9 @@ fn run_port_smoke(platform: PortPlatform) {
         diags.contains(&status),
         "the ported node's diagnostic_updater task never reached /diagnostics on {} \
          (expected `{status}`). `Updater::update()` rate-limits on \
-         std::chrono::steady_clock, so a clock that never advances publishes nothing.\n\
+         std::chrono::steady_clock, so a clock that never advances publishes nothing. \
+         If the diagsink shows this task under another status name, the name changed, \
+         not the clock.\n\
          --- diagsink ---\n{diags}\n--- guest ---\n{boot}{tail}",
         platform.label()
     );
@@ -497,7 +500,13 @@ fn run_port_monitor(platform: PortPlatform) {
     let lines = |level: u8| -> Vec<String> {
         CPP_PORT_MONITOR_TOPICS
             .iter()
-            .map(|t| diagsink_status_line(t, CPP_PORT_MONITOR_HARDWARE_ID, level))
+            .map(|t| {
+                diagsink_status_line(
+                    &diagnostic_updater_status_name(CPP_PORT_MONITOR_NODE, t),
+                    CPP_PORT_MONITOR_HARDWARE_ID,
+                    level,
+                )
+            })
             .collect()
     };
     let stale = lines(DIAG_LEVEL_ERROR);
@@ -531,7 +540,8 @@ fn run_port_monitor(platform: PortPlatform) {
         stale_seen,
         "with no publisher, the ported monitor on {} never reported both topics stale \
          (expected {stale:?}). Its age is `steady_clock::now() - last_seen`, so a clock \
-         that never advances reports `live` forever.\n--- diagsink ---\n{before}\n\
+         that never advances reports `live` forever. If the diagsink shows level 2 under \
+         another status name, the name changed, not the clock.\n--- diagsink ---\n{before}\n\
          --- guest ---\n{boot}{tail}",
         platform.label()
     );

@@ -709,6 +709,9 @@ pub const CPP_PORT_SMOKE_UP_MARKER: &str = "rclcpp_compat_smoke up";
 /// (`"smoke_topic"`), so it resolves to the root namespace.
 pub const CPP_PORT_SMOKE_TOPIC: &str = "/smoke_topic";
 
+/// The smoke node's name (`rclcpp::Node("rclcpp_compat_smoke")`).
+pub const CPP_PORT_SMOKE_NODE: &str = "rclcpp_compat_smoke";
+
 /// The name of the smoke node's one `diagnostic_updater` task.
 pub const CPP_PORT_SMOKE_DIAG_TASK: &str = "publish_count";
 
@@ -730,6 +733,9 @@ pub const CPP_PORT_MONITOR_UP_MARKER: &str = "topic_state_monitor up";
 /// each one is also the name of its diagnostic task.
 pub const CPP_PORT_MONITOR_TOPICS: [&str; 2] = ["a", "b"];
 
+/// The monitor's node name (`rclcpp::Node("topic_state_monitor")`).
+pub const CPP_PORT_MONITOR_NODE: &str = "topic_state_monitor";
+
 /// The monitor's `Updater::setHardwareID`.
 pub const CPP_PORT_MONITOR_HARDWARE_ID: &str = "topic_state_monitor";
 
@@ -739,6 +745,14 @@ pub const CPP_PORT_MONITOR_HARDWARE_ID: &str = "topic_state_monitor";
 pub const DIAG_LEVEL_OK: u8 = 0;
 /// See [`DIAG_LEVEL_OK`].
 pub const DIAG_LEVEL_ERROR: u8 = 2;
+
+/// The `DiagnosticStatus.name` a `diagnostic_updater::Updater` publishes for
+/// one task: `<node name>: <task name>`, as upstream's updater names it.
+/// GitHub #7031 -- the port tests matched the bare task name, which the
+/// updater stopped publishing once it named statuses the upstream way.
+pub fn diagnostic_updater_status_name(node: &str, task: &str) -> String {
+    format!("{node}: {task}")
+}
 
 /// The `contract-monitor-diagsink` line for one received status:
 /// `DIAG rule=<name> hw=<hardware_id> level=<level>`.
