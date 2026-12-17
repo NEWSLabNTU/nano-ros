@@ -518,7 +518,15 @@ pub fn plan_from_model(
     // `nros::main!` proc-macro, which answers the same Rust keys (issue 1285
     // follow-up). It used to be spelled `unwrap_or("")` here and `"posix"`
     // there.
-    let target_rtos = nros_entry_lower::sched_task_rtos_key_for(&board);
+    //
+    // GitHub #6996 -- and an RTIC image keys its levels on `rtic`, by the rule
+    // `nros::main!` applies to the same image ([`image_sched_task_key`]).
+    let target_rtos = image_sched_task_key(
+        &model.overlay,
+        model.image.as_deref(),
+        &board,
+        nros_entry_lower::sched_task_rtos_key_for(&board),
+    );
 
     // phase-486 W3 — PLACEMENT only, no board slice. A node absent from a
     // non-empty `execution.deploy` was placed on another machine (`[host.*]`
@@ -684,6 +692,65 @@ pub fn plan_from_model(
         resolved_sched_tasks: None,
         session: baked_session(&deploy_facts),
     })
+}
+
+/// The framework image `image` states (its own `[image.<id>]` over
+/// `[image_defaults]`), as the overlay beside its model carries it, else the
+/// one a transitional board word implies (`rtic-mps2-an385`). `None` when
+/// neither says: the board's default framework, which keys no level apart.
+pub fn stated_framework<'a>(
+    overlay: &'a nros_orchestration_ir::overlay::Overlay,
+    image: Option<&str>,
+    board: &str,
+) -> Option<&'a str> {
+    image
+        .and_then(|id| overlay.image_frameworks.get(id))
+        .map(String::as_str)
+        .or_else(|| {
+            nros_orchestration_ir::TRANSITIONAL_FRAMEWORK_KEYS
+                .iter()
+                .find(|(key, _)| *key == board)
+                .and_then(|(_, frameworks)| frameworks.first().copied())
+        })
+}
+
+/// The `[tasks.<name>.<rtos>]` key image `image`'s levels live under, given its
+/// board's own key: `rtic` for an RTIC image, whatever its board's family, else
+/// `board_key`. The rule is [`nros_entry_lower::image_sched_task_key`], which
+/// `nros::main!` applies to the same image, so the CLI and the macro derive one
+/// schedule.
+// GitHub #6996: the CLI keyed an RTIC image on its bare-metal board, whose key
+// is empty, and derived no levels where the macro derived two.
+pub fn image_sched_task_key<'a>(
+    overlay: &nros_orchestration_ir::overlay::Overlay,
+    image: Option<&str>,
+    board: &str,
+    board_key: &'a str,
+) -> &'a str {
+    nros_entry_lower::image_sched_task_key(stated_framework(overlay, image, board), board_key)
+}
+
+/// The plan an image keyed on `rtic` ([`image_sched_task_key`]) derives its
+/// levels out of: its RTIC board type's software-task priorities, the plan
+/// `nros::main!` derives the same image's levels out of. `board` is the image's
+/// board word and `entry_types` its descriptor's per-framework board types.
+/// `None` for any other key, or a board type with no RTIC facts.
+// GitHub #6996: without it the CLI banded every RTIC level into one priority.
+pub fn rtic_priority_plan(
+    board: &str,
+    sched_task_key: &str,
+    entry_types: &BTreeMap<String, String>,
+) -> Option<nros_orchestration_ir::priority_plan::PriorityPlan> {
+    if sched_task_key != nros_entry_lower::RTIC_SCHED_TASK_KEY {
+        return None;
+    }
+    let board_type = nros_orchestration_ir::board_type_for(
+        board,
+        nros_entry_lower::RTIC_SCHED_TASK_KEY,
+        entry_types,
+    )?;
+    nros_orchestration_ir::priority_plan::rtic_board(&board_type)
+        .map(nros_orchestration_ir::priority_plan::RticBoard::priority_plan)
 }
 
 /// Phase 269 (W4): the RTOS key [`resolve_sched_tasks`] recognises, derived from a
@@ -1579,6 +1646,32 @@ contracts: {}
         assert!(body.contains(&format!("{}", dep_a.display())));
         // Space in dep_b should be escaped.
         assert!(body.contains("dir\\ with\\ space"));
+    }
+
+    /// GitHub #6996 -- the framework that keys an image's levels: its own
+    /// stated one, else the one a transitional board word implies; a board
+    /// default keys nothing apart.
+    #[test]
+    fn an_images_levels_are_keyed_by_its_stated_framework() {
+        let overlay = nros_orchestration_ir::overlay::Overlay::from_system_toml_str(
+            "[system]\nname = \"t\"\n\
+             [image.r]\nboard = \"mps2-an385-baremetal\"\nframework = \"rtic\"\n\
+             [image.o]\nboard = \"mps2-an385-baremetal\"\n",
+            std::path::Path::new("system.toml"),
+        )
+        .unwrap();
+        let bare = "mps2-an385-baremetal";
+        assert_eq!(image_sched_task_key(&overlay, Some("r"), bare, ""), "rtic");
+        assert_eq!(image_sched_task_key(&overlay, Some("o"), bare, ""), "");
+        assert_eq!(image_sched_task_key(&overlay, None, bare, ""), "");
+        assert_eq!(
+            image_sched_task_key(&overlay, None, "rtic-mps2-an385", ""),
+            "rtic"
+        );
+        assert_eq!(
+            image_sched_task_key(&overlay, None, "mps2-an385-freertos", "freertos"),
+            "freertos"
+        );
     }
 
     /// Issue 2732 -- the stacks the build states are the ones `nros::main!`

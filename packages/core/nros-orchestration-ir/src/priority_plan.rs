@@ -604,6 +604,65 @@ impl PriorityPlan {
     }
 }
 
+/// The facts of an RTIC board type that size its derived levels. Each level is
+/// one RTIC software task, at RTIC priority 1 and up (bigger is more urgent);
+/// RTIC needs one dispatcher interrupt per software-task priority, and the
+/// hardware tasks sit above the top level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RticBoard {
+    /// The board type, as `crate::board_type_for` names it.
+    pub board_type: &'static str,
+    /// The dispatcher interrupts, one per software-task priority. The board
+    /// crate restates them as `RticBoardEntry::DISPATCHERS`, and the app
+    /// `nros::main!` emits asserts the two agree.
+    pub dispatchers: &'static [&'static str],
+    /// `NVIC_PRIO_BITS`: RTIC priorities run `1..=2^bits`.
+    pub nvic_prio_bits: u8,
+}
+
+/// Every RTIC board type nano-ros boots.
+pub const RTIC_BOARDS: &[RticBoard] = &[RticBoard {
+    board_type: "::nros_board_mps2_an385::RticMps2An385",
+    dispatchers: &["UARTRX0", "UARTTX0", "I2S", "TSC"],
+    nvic_prio_bits: 3,
+}];
+
+/// The RTIC facts of `board_type`, if it is an RTIC board type.
+#[must_use]
+pub fn rtic_board(board_type: &str) -> Option<&'static RticBoard> {
+    RTIC_BOARDS.iter().find(|b| b.board_type == board_type)
+}
+
+impl RticBoard {
+    /// The plan an RTIC image's derived levels are allocated from: one
+    /// software-task priority per level, capped by the dispatchers and by the
+    /// NVIC priorities less one, which the hardware tasks take above the top
+    /// level. `nros::main!` and the CLI's entry plan both derive out of it.
+    // GitHub #6996: the CLI had no RTIC plan and banded every level into one.
+    #[must_use]
+    pub fn priority_plan(&self) -> PriorityPlan {
+        let nvic = 1i64 << self.nvic_prio_bits;
+        let levels = i64::try_from(self.dispatchers.len())
+            .unwrap_or(i64::MAX)
+            .min(nvic - 1)
+            .max(1);
+        let mut reserved = BTreeMap::new();
+        reserved.insert("hardware".to_string(), Band::new(levels + 1, nvic));
+        PriorityPlan {
+            direction: Direction::BiggerIsUrgent,
+            range: Band::new(1, nvic),
+            reserved,
+            app: Band::new(1, levels),
+            source: format!(
+                "the RTIC board's dispatchers and NVIC priorities ({})",
+                self.board_type
+            ),
+            max_levels: Some(u16::try_from(levels).unwrap_or(u16::MAX)),
+            cores: crate::cores::Cores::default(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -927,5 +986,18 @@ mod tests {
             assert_eq!(&plan.range, range, "{key}: range");
             assert_eq!(&plan.app, app, "{key}: pool.app");
         }
+    }
+
+    /// GitHub #6996 -- the RTIC plan both roads derive out of: one priority per
+    /// dispatcher, the hardware tasks above.
+    #[test]
+    fn an_rtic_boards_levels_take_one_priority_per_dispatcher() {
+        let board = rtic_board("::nros_board_mps2_an385::RticMps2An385").expect("mps2-an385");
+        let plan = board.priority_plan();
+        assert_eq!(plan.app, Band::new(1, 4));
+        assert_eq!(plan.range, Band::new(1, 8));
+        assert_eq!(plan.reserved.get("hardware"), Some(&Band::new(5, 8)));
+        assert_eq!(plan.max_levels, Some(4));
+        assert!(rtic_board("::nros_board_mps2_an385::Mps2An385").is_none());
     }
 }
