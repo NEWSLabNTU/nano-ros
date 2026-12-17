@@ -78,6 +78,9 @@ pub struct RegisteredNode {
     pub class: Option<String>,
     /// Header to include (`@NROS_ENTRY_CLASS_HEADER@`). C++ only.
     pub header: Option<String>,
+    /// GitHub #6930 -- construct `class` through the factory its own
+    /// translation unit defines, in place of `header`. C++ only.
+    pub factory: bool,
     /// `"rclcpp"` (the component IS-A node) or `"configure"`. C++ only; this is
     /// `@NROS_ENTRY_SHAPE_RCLCPP@` in its unencoded form — cmake passed a 0/1
     /// that the template turned into a preprocessor branch, and the branch is
@@ -113,6 +116,7 @@ impl RegisteredNode {
                 namespace: None,
                 class_name: self.class.clone(),
                 class_header: self.header.clone(),
+                class_factory: self.factory,
                 lang: Some(self.language),
                 shape: self.shape.clone(),
                 qos_overrides: Vec::new(),
@@ -164,6 +168,7 @@ mod tests {
             language: Lang::Cpp,
             class: Some("talker_pkg::Talker".into()),
             header: Some("talker_pkg/Talker.hpp".into()),
+            factory: false,
             shape: Some("configure".into()),
         }
     }
@@ -176,6 +181,7 @@ mod tests {
             language: Lang::C,
             class: None,
             header: None,
+            factory: false,
             shape: None,
         }
     }

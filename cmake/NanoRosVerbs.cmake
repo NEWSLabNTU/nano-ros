@@ -723,7 +723,7 @@ endfunction()
 # ---------------------------------------------------------------------------
 # nros_components_register_node(<target>                     (RFC-0057 D1)
 #     PLUGIN <ns::Class> EXECUTABLE <node_name>
-#     [HEADER <hdr>] [SHAPE rclcpp|configure] [TYPED]
+#     [HEADER <hdr> | FACTORY] [SHAPE rclcpp|configure] [TYPED]
 #     [DEPLOY <t>…] [PANIC platform|halt|own] [CALLBACK_GROUPS <g>…])
 #
 # Keyword-parity analog of `rclcpp_components_register_node`: PLUGIN is the
@@ -732,9 +732,12 @@ endfunction()
 # `nano_ros_auto_add_library` or plain `add_library`). SHAPE defaults to
 # `rclcpp` — the construct-with-handle IS-A-node shape upstream components
 # have; the legacy `configure(Node&)` shape is the explicit opt-in.
+# FACTORY (GitHub #6930): construct the class through the factory
+# `RCLCPP_COMPONENTS_REGISTER_NODE` defines in its own translation unit, so
+# no header is named; an image then holds one node of the class.
 # ---------------------------------------------------------------------------
 function(nros_components_register_node target)
-    cmake_parse_arguments(_NCR "TYPED" "PLUGIN;EXECUTABLE;HEADER;SHAPE;PANIC" "DEPLOY;CALLBACK_GROUPS" ${ARGN})
+    cmake_parse_arguments(_NCR "TYPED;FACTORY" "PLUGIN;EXECUTABLE;HEADER;SHAPE;PANIC" "DEPLOY;CALLBACK_GROUPS" ${ARGN})
     _nros_entities_retired("nros_components_register_node(${target})" ${ARGN})
     foreach(_req PLUGIN EXECUTABLE)
         if(NOT _NCR_${_req})
@@ -791,6 +794,9 @@ function(nros_components_register_node target)
     endif()
     if(_NCR_TYPED)
         list(APPEND _extra TYPED)
+    endif()
+    if(_NCR_FACTORY)
+        list(APPEND _extra FACTORY LANGUAGE CPP)
     endif()
     if(_NCR_DEPLOY)
         list(APPEND _extra DEPLOY ${_NCR_DEPLOY})

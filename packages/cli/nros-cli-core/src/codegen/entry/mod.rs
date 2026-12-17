@@ -164,6 +164,11 @@ pub struct PlanNode {
     /// Phase 240.2 — the component class header to `#include`
     /// (`"talker_pkg/Talker.hpp"`). Paired with `class_name`.
     pub class_header: Option<String>,
+    /// GitHub #6930 -- the class is constructed through the factory its own
+    /// translation unit defines (`RCLCPP_COMPONENTS_REGISTER_NODE`), because
+    /// the registration named no header: cmake metadata `"construct":
+    /// "factory"`. `class_header` is `None` then.
+    pub class_factory: bool,
     /// Phase 240.4 (RFC-0043) — component implementation language from the
     /// cmake metadata. `None` for the launch-only legacy path. The **typed**
     /// entry emitter branches on it: a [`Lang::C`] node is constructed via its
@@ -578,6 +583,7 @@ pub fn plan_from_model(
             namespace: Some(namespace),
             class_name: None,
             class_header: None,
+            class_factory: false,
             lang: None,
             shape: None,
             qos_overrides,
@@ -1376,6 +1382,7 @@ mod tests {
             namespace: None,
             class_name: None,
             class_header: None,
+            class_factory: false,
             lang: None,
             shape: None,
             qos_overrides: Vec::new(),
@@ -1636,6 +1643,7 @@ contracts: {}
                 namespace: None,
                 class_name: None,
                 class_header: None,
+                class_factory: false,
                 lang: None,
                 shape: None,
                 qos_overrides: Vec::new(),
@@ -1804,6 +1812,7 @@ contracts: {}
                     namespace: None,
                     class_name: None,
                     class_header: None,
+                    class_factory: false,
                     lang: Some(Lang::C),
                     shape: None,
                     qos_overrides: Vec::new(),
@@ -1821,6 +1830,7 @@ contracts: {}
                     namespace: None,
                     class_name: None,
                     class_header: None,
+                    class_factory: false,
                     lang: Some(Lang::C),
                     shape: None,
                     qos_overrides: Vec::new(),
@@ -1934,6 +1944,7 @@ contracts: {}
                     namespace: None,
                     class_name: None,
                     class_header: None,
+                    class_factory: false,
                     lang: Some(Lang::C),
                     shape: None,
                     qos_overrides: Vec::new(),
@@ -1951,6 +1962,7 @@ contracts: {}
                     namespace: None,
                     class_name: None,
                     class_header: None,
+                    class_factory: false,
                     lang: Some(Lang::C),
                     shape: None,
                     qos_overrides: Vec::new(),
@@ -2028,6 +2040,7 @@ contracts: {}
                     namespace: namespace.map(str::to_string),
                     class_name: None,
                     class_header: None,
+                    class_factory: false,
                     lang: Some(Lang::C),
                     shape: None,
                     qos_overrides: Vec::new(),
@@ -2253,6 +2266,7 @@ contracts: {}
                 namespace: None,
                 class_name: None,
                 class_header: None,
+                class_factory: false,
                 lang: Some(Lang::C),
                 shape: None,
                 qos_overrides: Vec::new(),
@@ -2331,6 +2345,7 @@ contracts: {}
             namespace: namespace.map(str::to_string),
             class_name: None,
             class_header: None,
+            class_factory: false,
             lang: Some(Lang::C),
             shape: None,
             qos_overrides: Vec::new(),

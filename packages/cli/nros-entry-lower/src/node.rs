@@ -123,6 +123,14 @@ pub struct LoweredNode {
     /// (`talker_pkg::Talker`). `None` for every other kind.
     #[serde(default)]
     pub class: Option<String>,
+    /// GitHub #6930 -- an `rclcpp` component the entry constructs through the
+    /// factory its own translation unit defines
+    /// (`nros_ament_component_detail::construct_static`, which
+    /// `RCLCPP_COMPONENTS_REGISTER_NODE` emits), because its registration
+    /// names no header. The entry then holds it as the node it is, and the
+    /// factory holds its callback groups to the registration.
+    #[serde(default)]
+    pub factory: bool,
     /// phase-459 W6 — the component registration's `CALLBACK_GROUPS`, as the
     /// `|a|b|` list `rclcpp::detail::DeclaredCallbackGroups` reads, or `None`
     /// when it declared none. A C++ entry installs it around the component's
@@ -205,6 +213,11 @@ pub struct LoweredEntry {
     /// The unique C++ component headers, first-seen order.
     #[serde(default)]
     pub headers: Vec<String>,
+    /// GitHub #6930 -- the classes constructed through their own factory
+    /// (see [`LoweredNode::factory`]), first-seen order: what the entry
+    /// forward-declares in place of a header.
+    #[serde(default)]
+    pub factory_classes: Vec<crate::FactoryClass>,
     /// `Some` when the plan runs one executor per sched task.
     #[serde(default)]
     pub sched_tasks: Option<crate::LoweredSchedTasks>,

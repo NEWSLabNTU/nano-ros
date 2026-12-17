@@ -92,6 +92,7 @@ fn node(pkg: &str, exec: &str, class: Option<(&str, &str)>) -> PlanNode {
         namespace: None,
         class_name: class.map(|(c, _)| c.into()),
         class_header: class.map(|(_, h)| h.into()),
+        class_factory: false,
         lang: None,
         shape: None,
         qos_overrides: Vec::new(),
@@ -765,6 +766,7 @@ pub(super) fn cases() -> Vec<(&'static str, Plan, Emitter)> {
             language: Lang::Cpp,
             class: Some("talker_pkg::Talker".into()),
             header: Some("talker_pkg/Talker.hpp".into()),
+            factory: false,
             shape: Some("configure".into()),
         };
         out.push((
@@ -780,6 +782,7 @@ pub(super) fn cases() -> Vec<(&'static str, Plan, Emitter)> {
             language: Lang::C,
             class: None,
             header: None,
+            factory: false,
             shape: None,
         };
         out.push((
@@ -800,6 +803,7 @@ pub(super) fn cases() -> Vec<(&'static str, Plan, Emitter)> {
         language: Lang::Cpp,
         class: Some("talker_pkg::Talker".into()),
         header: Some("talker_pkg/Talker.hpp".into()),
+        factory: false,
         shape: Some("rclcpp".into()),
     };
     out.push(("node_register_linux_rclcpp", rclcpp.plan(), Emitter::Cpp));
