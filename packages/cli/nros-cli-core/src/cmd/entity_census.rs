@@ -3188,6 +3188,10 @@ fn check_census(args: CheckArgs) -> Result<()> {
         .map(|n| format!("`{n}`"))
         .collect();
     if !never_ran.is_empty() {
+        // GitHub #7040 -- untyped: a census that exists and never ran a node
+        // this image launches is not cured by taking it again (the host
+        // sibling would still not run it), so a configure must not treat it
+        // as a census merely not taken yet.
         return freshness_verdict(
             policy.on_missing,
             "missing",
@@ -3199,7 +3203,8 @@ fn check_census(args: CheckArgs) -> Result<()> {
             ),
             args.entry.as_deref(),
             args.model.as_deref(),
-        );
+        )
+        .map_err(|e| eyre::eyre!("{e}"));
     }
     Ok(())
 }
@@ -3533,6 +3538,49 @@ fn census_remedy(entry: Option<&str>, model: Option<&Path>) -> String {
     )
 }
 
+/// A census that is missing or stale, refused under `[census] on_missing` /
+/// `on_stale = "refuse"`, as a typed error.
+///
+/// It says "the census has not been taken for the code as it is", not "the
+/// contract is wrong": `nros build` takes the census itself before it plans
+/// the image, so the image can still be built. Typed so `nros configure` can
+/// report it for an image the caller did not name without failing, by type
+/// rather than by message text. A census that is fresh and disagrees with its
+/// contract is a different error and stays fatal everywhere.
+// GitHub #7040 -- a bare configure of a workspace with a contracted cross
+// image exited non-zero on a clean tree, so a fixture lane that never builds
+// that image stopped before its own rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CensusNotTaken {
+    /// `missing` or `stale`.
+    pub what: String,
+    /// What freshness found.
+    pub why: String,
+    /// How to take it, naming the image.
+    pub remedy: String,
+}
+
+impl CensusNotTaken {
+    /// One line for a configure notice.
+    #[must_use]
+    pub(crate) fn summary(&self) -> String {
+        format!("census {}: {}", self.what, self.why)
+    }
+}
+
+impl std::fmt::Display for CensusNotTaken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "census {}: {}\n{}", self.what, self.why, self.remedy)
+    }
+}
+
+impl std::error::Error for CensusNotTaken {}
+
+/// The [`CensusNotTaken`] anywhere in `e`'s chain, if there is one.
+pub(crate) fn census_not_taken(e: &eyre::Report) -> Option<&CensusNotTaken> {
+    e.downcast_ref::<CensusNotTaken>()
+}
+
 /// Apply `[census] on_missing` / `on_stale` to what freshness found.
 ///
 /// Both arms say the SAME thing about the census and differ only in whether
@@ -3550,7 +3598,12 @@ fn freshness_verdict(
     // is usually a CROSS image (`threadx_entry`), which has no host binary.
     let remedy = census_remedy(entry, model);
     if policy.refuses() {
-        bail!("census {what}: {why}\n{remedy}");
+        return Err(CensusNotTaken {
+            what: what.to_string(),
+            why: why.to_string(),
+            remedy,
+        }
+        .into());
     }
     // `warn` is an opt-OUT now (issue 1419, 2026-10-03): `refuse` became the
     // default once every unattended build that configures a contracted cross
@@ -4307,6 +4360,26 @@ mod base_paths_flag_tests {
 
 #[cfg(test)]
 mod tests {
+    // GitHub #7040
+    /// `refuse` yields the typed refusal configure sorts by; `warn` passes.
+    #[test]
+    fn a_refused_missing_census_is_typed_and_a_warned_one_passes() {
+        use crate::orchestration::cargo_metadata_schema::CensusPolicy;
+        let e = super::freshness_verdict(
+            CensusPolicy::Refuse,
+            "missing",
+            "no census at `p`",
+            None,
+            None,
+        )
+        .expect_err("refuse refuses");
+        let c = super::census_not_taken(&e).expect("typed");
+        assert_eq!(c.summary(), "census missing: no census at `p`");
+        assert!(format!("{e}").contains("nros configure --census"), "{e}");
+        super::freshness_verdict(CensusPolicy::Warn, "stale", "moved", None, None)
+            .expect("warn passes");
+    }
+
     /// Issue 3109 -- `nros setup --workspace` provisions `CENSUS_HOST_RMW`
     /// for a host census build that inherits the root CMakeLists' default, so
     /// the two have to name the same backend.

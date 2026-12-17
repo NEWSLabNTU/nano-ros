@@ -84,6 +84,11 @@ pub struct Outcome {
     /// non-zero naming these ([`run`]), while `nros build` / `nros run`
     /// ([`ensure_current`]) go on to the image they were asked for.
     pub not_configured: Vec<(String, String)>,
+    /// `(stamp key, reason)` of each image the caller did not name whose
+    /// census is missing or stale. Reported, with no stamp, so the next
+    /// configure checks it again; not an error, because `nros build` of the
+    /// image takes the census before it plans (GitHub #7040).
+    pub census_not_taken: Vec<(String, String)>,
     /// How many times C1 (`ws::run_sync`) ran, counted where it starts. One
     /// when anything ran: a configure that must sync twice to converge is a
     /// defect (phase-530 W1, Ruling R10).
@@ -109,7 +114,8 @@ pub fn run(args: Args) -> Result<()> {
 /// and stamped, so the error only counts them. An image this host cannot
 /// build (`skipped`, a preflight refusal with a stamp) is not one: a
 /// workspace that declares images for SDKs this host lacks still configures
-/// clean.
+/// clean. Nor is an image whose census is not taken yet
+/// (`census_not_taken`): its build takes it.
 fn refuse_not_configured(out: &Outcome) -> Result<()> {
     if out.not_configured.is_empty() {
         return Ok(());
@@ -121,6 +127,44 @@ fn refuse_not_configured(out: &Outcome) -> Result<()> {
         keys.len(),
         keys.join(", ")
     ))
+}
+
+/// What became of an image the caller did not name whose stages 2-4 failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum UnnamedFailure {
+    /// GitHub #7040 -- its census is missing or stale: "not taken yet", not
+    /// "cannot build", because `nros build` takes the census before it plans
+    /// the image. Reported with no stamp, so the next configure checks it
+    /// again, and not an error.
+    CensusNotTaken(String),
+    /// Issue 2909 -- a host refusal (stage 3's `PreflightRefusal`, or
+    /// planning's `ZephyrAbsent`): this host cannot build the image, so it is
+    /// skipped WITH a stamp.
+    Skipped(String),
+    /// Ruling R22 -- any other failure: reported and left unconfigured with no
+    /// stamp, so the next configure tries it again, and `nros configure` then
+    /// exits non-zero naming it (`refuse_not_configured`). A census that
+    /// disagrees with its contract lands here.
+    NotConfigured(String),
+}
+
+/// Sort an unnamed image's failure by its TYPE, never its message text.
+fn classify_unnamed_failure(e: &eyre::Report) -> UnnamedFailure {
+    if let Some(c) = crate::cmd::entity_census::census_not_taken(e) {
+        return UnnamedFailure::CensusNotTaken(c.summary());
+    }
+    if let Some(why) = crate::builder::preflight::host_refusal(e) {
+        return UnnamedFailure::Skipped(why);
+    }
+    // A coded refusal keeps its head line (`error[NROS-…]: …`): the code is
+    // the route to the rest, and `nros build` of the image prints the whole
+    // refusal.
+    let text = format!("{e:#}");
+    UnnamedFailure::NotConfigured(if crate::diag::is_rendered(&text) {
+        text.lines().next().unwrap_or_default().to_string()
+    } else {
+        text.lines().collect::<Vec<_>>().join(" ")
+    })
 }
 
 /// [`run`], returning what it did.
@@ -594,30 +638,20 @@ fn configure_project(
             Err(e) if t.named => {
                 return Err(e.wrap_err(format!("configure: image `{}`", t.key)));
             }
-            // Issue 2909 -- a host refusal is a stage-3 `PreflightRefusal` or
-            // planning's "no Zephyr found" (`ZephyrAbsent`): either way this
-            // host cannot build the image, so it is skipped WITH a stamp.
-            Err(e) => match crate::builder::preflight::host_refusal(&e) {
-                Some(why) => {
+            Err(e) => match classify_unnamed_failure(&e) {
+                UnnamedFailure::CensusNotTaken(why) => {
+                    eprintln!(
+                        "configure: {}: census not taken — {why}; `nros build {}` takes it, \
+                         or run `nros configure --census {}`",
+                        t.key, t.select, t.select
+                    );
+                    out.census_not_taken.push((t.key.clone(), why));
+                }
+                UnnamedFailure::Skipped(why) => {
                     eprintln!("configure: {}: skipped — {why}", t.key);
                     out.skipped.push((t.key.clone(), why));
                 }
-                // Ruling R22: an image nobody named that fails stages 2-4 for
-                // any other reason is reported and left unconfigured, with no
-                // stamp, so the next configure tries it again. The other
-                // images still configure, and `nros configure` then exits
-                // non-zero naming it (`refuse_not_configured`); `nros build`
-                // of that image fails on its own error.
-                None => {
-                    // A coded refusal keeps its head line (`error[NROS-…]: …`): the
-                    // code is the route to the rest, and `nros build` of the
-                    // image prints the whole refusal.
-                    let text = format!("{e:#}");
-                    let chain = if crate::diag::is_rendered(&text) {
-                        text.lines().next().unwrap_or_default().to_string()
-                    } else {
-                        text.lines().collect::<Vec<_>>().join(" ")
-                    };
+                UnnamedFailure::NotConfigured(chain) => {
                     eprintln!("configure: {}: not configured — {chain}", t.key);
                     out.not_configured.push((t.key.clone(), chain));
                 }
@@ -1246,6 +1280,74 @@ pub(crate) fn owned_interface_search_arg_with(
 mod tests {
 
     use super::*;
+
+    fn not_taken(what: &str) -> crate::cmd::entity_census::CensusNotTaken {
+        crate::cmd::entity_census::CensusNotTaken {
+            what: what.into(),
+            why: "no census at `x/system_model.census.json`".into(),
+            remedy: "nros configure --census b:i".into(),
+        }
+    }
+
+    // GitHub #7040
+    /// A census that is missing or stale is "not taken yet" on an unnamed
+    /// image, found by type through the context `plan_builds` wraps it in,
+    /// and it does not fail the verb.
+    #[test]
+    fn an_unnamed_images_missing_census_is_reported_not_failed() {
+        for what in ["missing", "stale"] {
+            let e = eyre::Report::new(not_taken(what))
+                .wrap_err("`b:i`: the census and the contract disagree, or the census no longer describes the code");
+            assert_eq!(
+                classify_unnamed_failure(&e),
+                UnnamedFailure::CensusNotTaken(format!(
+                    "census {what}: no census at `x/system_model.census.json`"
+                )),
+            );
+        }
+        let out = Outcome {
+            census_not_taken: vec![("b:i".into(), "census missing: …".into())],
+            ..Outcome::default()
+        };
+        assert!(refuse_not_configured(&out).is_ok(), "{out:?}");
+    }
+
+    // GitHub #7040
+    /// The other failures keep their categories: a host refusal is skipped,
+    /// and anything else, a census that disagrees with its contract among
+    /// them, is not configured and fails the verb.
+    #[test]
+    fn other_unnamed_failures_keep_their_categories() {
+        let refusal = eyre::Report::new(crate::builder::preflight::PreflightRefusal(vec![
+            crate::builder::preflight::Missing {
+                what: "Rust target `x`".into(),
+                remedy: "rustup target add x".into(),
+            },
+        ]));
+        assert!(matches!(
+            classify_unnamed_failure(&refusal),
+            UnnamedFailure::Skipped(_)
+        ));
+        let disagree = eyre::eyre!("the census and the contract disagree:\n  missing-in-census /a");
+        assert_eq!(
+            classify_unnamed_failure(&disagree),
+            UnnamedFailure::NotConfigured(
+                "the census and the contract disagree:   missing-in-census /a".into()
+            ),
+        );
+        // A census refusal rendered to text loses its type, as the
+        // never-ran-a-launched-node refusal does on purpose.
+        let untyped = eyre::eyre!("{}", not_taken("missing"));
+        assert!(matches!(
+            classify_unnamed_failure(&untyped),
+            UnnamedFailure::NotConfigured(_)
+        ));
+        let out = Outcome {
+            not_configured: vec![("b:i".into(), "x".into())],
+            ..Outcome::default()
+        };
+        assert!(refuse_not_configured(&out).is_err());
+    }
 
     /// Issue 3141 -- with one interface root, the stamp's and sync's default
     /// search path and the owned `-D` are the texts they always were.
