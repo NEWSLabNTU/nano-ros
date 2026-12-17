@@ -54,6 +54,7 @@ import argparse
 import datetime
 import os
 import re
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
@@ -136,6 +137,39 @@ def main_entries():
         return None
 
 
+def issue_closed_at(num):
+    """The issue's `closedAt` from the mirror, or None (see `issue_status.closed_at`)."""
+    return issue_resolver.closed_at(num)
+
+
+def head_time():
+    """When this tree's HEAD was committed, ISO-8601 with offset, or None."""
+    try:
+        out = subprocess.run(["git", "-C", ROOT, "log", "-1", "--format=%cI", "HEAD"],
+                             capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return out.stdout.strip() or None if out.returncode == 0 else None
+
+
+def closed_after_head(num):
+    """(closed, head) when the issue closed AFTER this tree's HEAD was committed,
+    else None. The issues mirror is live and the tree is fixed: a run that
+    started on a base before the merge that closed the issue and removed its
+    entry still holds the entry, and nothing it can do makes that its defect.
+    Unknown either way (no `closedAt`, no HEAD time) is None, so the closed
+    issue stays a failure."""
+    closed, head = issue_closed_at(num), head_time()
+    if not closed or not head:
+        return None
+    try:
+        c = datetime.datetime.fromisoformat(closed.replace("Z", "+00:00"))
+        h = datetime.datetime.fromisoformat(head.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (closed, head) if c > h else None
+
+
 def _same_entry(a, b):
     return (a.get("test"), a.get("binary"), a.get("issue")) == \
         (b.get("test"), b.get("binary"), b.get("issue"))
@@ -210,6 +244,15 @@ def check():
                         stale_base.append(f"{who}: issue {num} is `{status}`, and main "
                                           f"({git_history.main_ref()}) no longer quarantines it")
                         continue
+                    # The local main ref is only as new as this checkout's last
+                    # fetch, so a run that started before the merge cannot see
+                    # it. The closure time can: an issue closed after HEAD was
+                    # committed was closed by a change this tree predates.
+                    after = closed_after_head(num)
+                    if after is not None:
+                        stale_base.append(f"{who}: issue {num} closed at {after[0]}, after "
+                                          f"this tree's HEAD was committed ({after[1]})")
+                        continue
                     errs.append(
                         f"{who}: issue {num} is `{status}`, not open. If the defect is\n"
                         f"      resolved the test should be unquarantined, not left non-blocking."
@@ -233,7 +276,7 @@ def check():
         f"check-flake-quarantine OK — {len(entries)} quarantined test(s), "
         + ("each with an open issue and an unexpired review date."
            if not stale_base else
-           f"{len(stale_base)} of them already removed on main (stale base), the rest "
+           f"{len(stale_base)} of them closed by a merge this tree predates (stale base), the rest "
            "each with an open issue and an unexpired review date.")
     )
     for e in entries:
@@ -385,6 +428,12 @@ def _selftest_body(quiet=False):
     fake = {"0001": "open", "0002": "resolved", "#901": "open", "#902": "closed",
             "#903": issue_resolver.UNVERIFIED}
     issue_status = lambda n: (n in fake, fake.get(n))  # noqa: E731
+    # No closure time unless a case gives one: every case below keeps its
+    # verdict whatever the live mirror and this checkout's HEAD say.
+    global issue_closed_at, head_time
+    real_issue_closed_at, real_head_time = issue_closed_at, head_time
+    issue_closed_at = lambda n: None  # noqa: E731
+    head_time = lambda: "2026-06-01T00:00:00+00:00"  # noqa: E731
     issue_resolver._REPORTED.add("#903")  # keep the skip ledger out of the self-test
     base = {
         "test": "t", "binary": "b", "issue": "0001",
@@ -449,6 +498,27 @@ def _selftest_body(quiet=False):
         ok(desc, rc == want, f"rc={rc}")
         if want == 0 and upstream == []:
             ok("...and says so", "[stale-base]" in out.getvalue(), out.getvalue()[:200])
+
+    (None if quiet else print("\na merge closes the issue while a run on an older base is in flight"))
+    # The live mirror says closed, and the run's local main ref predates the
+    # merge, so it still holds the entry: only the closure time can tell.
+    main_entries = lambda: [dict(closed)]  # noqa: E731
+    for desc, at, want in [
+        ("closed after HEAD was committed: stale base, not a failure", "2026-06-01T00:00:01Z", 0),
+        ("closed before HEAD was committed: a failure", "2026-05-31T23:59:59Z", 1),
+        ("closed at another offset, still after HEAD: stale base", "2026-06-01T09:00:01+09:00", 0),
+        ("no closure time recorded: a failure (fail closed)", None, 1),
+    ]:
+        issue_closed_at = lambda _n, _a=at: _a  # noqa: E731
+        load = lambda _e=closed: [_e]
+        out = io.StringIO()
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(out):
+            rc = check()
+        ok(desc, rc == want, f"rc={rc}")
+        if want == 0:
+            ok("...and says so", "[stale-base]" in out.getvalue() and "after this tree's HEAD"
+               in out.getvalue(), out.getvalue()[:200])
+    issue_closed_at = lambda n: None  # noqa: E731
     main_entries = real_main_entries
     load = real_load
 
@@ -512,6 +582,7 @@ def _selftest_body(quiet=False):
     ok("a different binary does NOT match", not matches(e2, "other", "parent"))
     load = real_load
     issue_status = real_issue_status
+    issue_closed_at, head_time = real_issue_closed_at, real_head_time
 
     if not quiet:
         print(f"\n{passed} passed, {failed} failed")
