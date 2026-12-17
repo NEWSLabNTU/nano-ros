@@ -145,6 +145,7 @@ NROS_DIAG_RT_DEADLINE_INFEASIBLE	NROS_DIAG_RT_DEADLINE_INFEASIBLE	build	a diagno
 NROS_DIAG_RT_EVIDENCE_WEAK	NROS_DIAG_RT_EVIDENCE_WEAK	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_FTTI_REALIZED	NROS_DIAG_RT_FTTI_REALIZED	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_HEADROOM_TIGHT	NROS_DIAG_RT_HEADROOM_TIGHT	build	a diagnostic code, generated from the code list (RFC-0129 D4)
+NROS_DIAG_RT_LATE_CREATION	NROS_DIAG_RT_LATE_CREATION	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_LEVEL_INVALID	NROS_DIAG_RT_LEVEL_INVALID	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_LEVEL_MERGED	NROS_DIAG_RT_LEVEL_MERGED	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_MERGE_MAY_BE_ABSENT	NROS_DIAG_RT_MERGE_MAY_BE_ABSENT	build	a diagnostic code, generated from the code list (RFC-0129 D4)

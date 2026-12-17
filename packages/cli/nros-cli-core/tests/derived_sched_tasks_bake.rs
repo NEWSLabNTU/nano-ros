@@ -606,6 +606,63 @@ fn the_bake_emits_every_level_and_two_bakes_write_the_same_bytes() {
     }
 }
 
+/// A bake whose contract supervises a deadline is a safety image: it builds,
+/// and the report it writes names what nothing checked.
+//
+// The user's ruling on #6819.
+#[test]
+fn a_safety_bake_writes_its_unchecked_assumption() {
+    let fixture = Fixture::copy("bake-safety");
+    fixture.configure(&["main"]);
+    let mut model = resolve_model(&fixture.bringup(), false);
+    let path = model
+        .contracts
+        .node_paths
+        .values_mut()
+        .next()
+        .expect("the fixture's contract states a path");
+    path.supervise = Some(ros_launch_manifest_model::SuperviseContract {
+        route_deadline_ms: 100.0,
+        reaction: "stop".into(),
+        mechanism: ros_launch_manifest_model::SuperviseMechanism::Executor,
+    });
+    let cfg = NrosConfig::from_workspace(&fixture.bake_workspace()).expect("workspace");
+    let mut system = system_toml(&fixture.bringup());
+    // The fixture leaves other premises unstated, which stop a safety image
+    // and are not what this is about.
+    for lint in nros_rt_driver::SAFETY_DENY {
+        system.lints.insert((*lint).into(), "warn".into());
+    }
+    let groups = collect_callback_groups(&cfg, &system.components);
+    let into = fixture.bake_workspace().join("build/nros/rt");
+    let rt = nros_cli_core::codegen::entry::RtRequest {
+        levels: Some(nros_rt_driver::LevelsTo {
+            dir: into.clone(),
+            image: "zephyr".into(),
+        }),
+        ..Default::default()
+    };
+    model_ingest::derive_execution_in_plan(
+        &mut system,
+        &model,
+        TARGET_RTOS,
+        &groups,
+        None,
+        &Default::default(),
+        &rt,
+    )
+    .expect("the assumption does not stop the bake");
+    let report: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(into.join("zephyr.report.json")).expect("the report is written"),
+    )
+    .expect("valid JSON");
+    assert_eq!(report["safety"], true);
+    let assumed = &report["report"]["assumptions"];
+    assert_eq!(assumed.as_array().map(Vec::len), Some(1), "{assumed}");
+    assert_eq!(assumed[0]["checked"], false);
+    assert_eq!(assumed[0]["issue"], 6819);
+}
+
 /// Compare one emitted JSON level with its committed copy under
 /// `tests/golden/rt-emit/`. The JSON is schema version 1, which tools read,
 /// so renaming, adding or dropping an IR field, or moving a value, must not

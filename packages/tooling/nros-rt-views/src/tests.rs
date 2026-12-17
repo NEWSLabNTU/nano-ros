@@ -226,6 +226,21 @@ fn the_report_is_one_self_contained_page() {
     );
 }
 
+/// An unchecked assumption has a place of its own on the page; a report with
+/// none has no such section.
+#[test]
+fn the_report_lists_what_it_assumes_unchecked() {
+    let mut l = levels();
+    assert!(!report_html(&l).contains("Unchecked assumptions"));
+    l.report["assumptions"] = json!([{"text": "no <x>", "checked": false, "issue": 7}]);
+    let html = report_html(&l);
+    assert!(html.contains("<h2>Unchecked assumptions</h2>"));
+    assert!(
+        html.contains("<li>no &lt;x&gt; (unchecked, #7)</li>"),
+        "{html}"
+    );
+}
+
 /// The views of a real bake: the derived-sched-tasks fixture's levels, as
 /// the bake test records them.
 #[test]

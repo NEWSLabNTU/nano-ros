@@ -52,6 +52,7 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0037](#NROS-0037) | an event chain's route has no end-to-end bound |
 | [NROS-0038](#NROS-0038) | an event chain's route holds a construct the analysis cannot bound |
 | [NROS-0039](#NROS-0039) | an event chain's end-to-end bound exceeds its `max_latency` |
+| [NROS-0043](#NROS-0043) | nothing checks that no timer or guard condition is created after the first spin |
 | [NROS-0044](#NROS-0044) | an interface package the image needs cannot be read |
 
 <a id="NROS-0001"></a>
@@ -1209,6 +1210,40 @@ event_chains:
 The refusal's `help` line, unless the site gives a more specific one:
 
 > the reason gives each segment's terms; shorten the largest (a reader's period, a synchroniser's window, a response time), or relax `max_latency`
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0043"></a>
+
+## NROS-0043: nothing checks that no timer or guard condition is created after the first spin
+
+The timing analysis covers the callbacks the image declares. A timer or a
+guard condition created after the first spin adds a callback the analysis
+never saw, and its load can break a bound the report states.
+
+Nothing checks this yet. A safety image (one that supervises a deadline)
+therefore builds on an assumption, and says so: the report lists it under
+"Unchecked assumptions", and the machine-readable report has it in
+`assumptions` with `"checked": false`.
+
+### What to do
+
+Create every timer and guard condition before the first spin, and have a
+reviewer confirm it in the code. Endpoints (publishers, subscriptions,
+services) are checked separately.
+
+The finding is a warning and does not stop the build. To set it for one image:
+
+```toml
+[lints]
+rt-late-creation = "allow"   # or "warn", "deny"
+```
+
+`allow` hides the warning. The assumption stays in the report.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> create every timer and guard condition before the first spin; the report lists this as an unchecked assumption, for a reviewer to confirm in the code
 
 [Back to the list of codes](#diagnostic-codes)
 

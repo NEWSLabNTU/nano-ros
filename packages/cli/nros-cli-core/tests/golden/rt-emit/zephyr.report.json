@@ -1,5 +1,6 @@
 {
   "report": {
+    "assumptions": [],
     "findings": [],
     "passes": [
       "chain-compose",
@@ -394,5 +395,5 @@
   },
   "safety": false,
   "schema": "nros-rt-report",
-  "version": 3
+  "version": 4
 }
