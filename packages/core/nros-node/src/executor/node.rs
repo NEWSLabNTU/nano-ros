@@ -680,14 +680,18 @@ impl<'a> NodeHandle<'a> {
         // The largest sample of `M`, so a size-classing backend (zenoh-pico)
         // gives this subscription a slot that holds one; without a hint it
         // picks its small class and drops every larger sample (#6456). The
-        // same helper as the executor's registration in `spin.rs`: the type's
-        // bound when it has one, `RX_BUF` only for an unbounded type. Handing
-        // `RX_BUF` itself described the caller's buffer, not the message, and
-        // an `Int32` read into a 64 KiB buffer was refused by an image whose
-        // largest class is 16 KiB (GitHub #6984, the class #6639 fixed for the
-        // raw path).
-        let topic =
-            topic.with_rx_buffer_hint(crate::rmw_type_registry::subscription_rx_hint::<M>(RX_BUF));
+        // same helper as the executor's registration in `spin.rs`, with no
+        // fallback: a type with no bound states NO opinion here, so the image's
+        // default class applies, as C and C++ polling do. Handing `RX_BUF`
+        // described the caller's buffer, not the message: an `Int32` read into
+        // a 64 KiB buffer was refused by an image whose largest class is
+        // 16 KiB, and an unbounded `UInt8MultiArray` was routed to a large
+        // block smaller than the image's small one and lost every sample
+        // (GitHub #6984; #6639 is the same class on the raw path).
+        let topic = match crate::rmw_type_registry::subscription_rx_hint::<M>(0) {
+            0 => topic,
+            bound => topic.with_rx_buffer_hint(bound),
+        };
         // The declared endpoint inventory, before anything exists.
         let claim = crate::declared_inventory::admit(
             crate::declared_inventory::InventoryKind::Subscription,
@@ -4588,17 +4592,15 @@ mod builder_tests {
         );
     }
 
-    /// A polling subscription tells the backend the receive buffer it copies
-    /// into, typed and raw alike, so a size-classing backend gives it a slot
-    /// that holds a sample of that size. Without the hint zenoh-pico chose its
-    /// 1 KiB class and dropped every larger sample with no error (#6456).
+    /// A SIZED raw polling subscription tells the backend the receive buffer
+    /// it copies into, so a size-classing backend gives it a slot that holds a
+    /// sample of that size. Without the hint zenoh-pico chose its 1 KiB class
+    /// and dropped every larger sample with no error (#6456). A typed one hints
+    /// its type's bound instead (the two tests below, GitHub #6984).
     #[test]
     fn a_polling_subscription_tells_the_backend_its_receive_buffer() {
         let mut exec: Executor = Executor::from_session(MockSession::new());
         let mut node = exec.create_node("listener").expect("node");
-        let _typed = node
-            .create_polling_subscription_with_qos::<TestMsg, 4352>("typed", QoSProfile::default())
-            .expect("typed subscription");
         let _raw = node
             .create_polling_subscription_raw_sized::<8192>("raw", "test/msg/TestMsg", "test_hash")
             .expect("raw subscription");
@@ -4611,7 +4613,6 @@ mod builder_tests {
         assert_eq!(
             hints,
             [
-                (std::string::String::from("typed"), 4352),
                 (std::string::String::from("raw"), 8192),
                 (std::string::String::from("unsized"), 0)
             ]
@@ -4663,6 +4664,25 @@ mod builder_tests {
             .expect("bounded subscription");
         let hints = exec.session().rx_hints.borrow().clone();
         assert_eq!(hints, [(std::string::String::from("bounded"), 12)]);
+    }
+
+    /// A typed polling subscription of a type with NO bound states no opinion
+    /// (hint 0), whatever buffer it reads into: the buffer is not a claim
+    /// about the samples. Handing the buffer instead routed the large-message
+    /// probe's `UInt8MultiArray` to a zenoh class too small for it, or past
+    /// the largest class (GitHub #6984).
+    #[test]
+    fn a_typed_polling_subscription_of_an_unbounded_type_states_no_size() {
+        let mut exec: Executor = Executor::from_session(MockSession::new());
+        let mut node = exec.create_node("listener").expect("node");
+        let _typed = node
+            .create_polling_subscription_with_qos::<TestMsg, 65536>(
+                "unbounded",
+                QoSProfile::default(),
+            )
+            .expect("unbounded subscription");
+        let hints = exec.session().rx_hints.borrow().clone();
+        assert_eq!(hints, [(std::string::String::from("unbounded"), 0)]);
     }
 
     #[test]
