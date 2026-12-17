@@ -153,6 +153,11 @@ mk ok "demo_ns::inner::Comp"
 rc=0
 out="$(AMENT_PREFIX_PATH= run ok)" || rc=$?
 expect "1. register_node with EXECUTABLE configures" "Generating done" "$out"
+# GitHub #6930 -- and records the component, constructed through the
+# factory its translation unit defines, so a launch file can name it.
+meta="$(cat "$WORK/ok/b/nros-metadata.json" 2>/dev/null || true)"
+expect "1. the component is recorded for an image to construct" \
+    '"name": "comp_node", "pkg": "demo_pkg", "class": "demo_ns::inner::Comp", "construct": "factory", "class_header": ""' "$meta"
 main="$WORK/ok/b/nros_ament_main/comp_node_main.cpp"
 if [ -f "$main" ]; then
     body="$(cat "$main")"

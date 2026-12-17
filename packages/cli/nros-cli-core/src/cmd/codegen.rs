@@ -239,6 +239,12 @@ pub struct EntryNodeArgs {
     #[arg(long, value_name = "PATH")]
     pub header: Option<String>,
 
+    /// Construct `--class` through the factory its own translation unit
+    /// defines (`RCLCPP_COMPONENTS_REGISTER_NODE`), in place of `--header`
+    /// (C++ `rclcpp` shape only).
+    #[arg(long, conflicts_with = "header")]
+    pub factory: bool,
+
     /// `rclcpp` (the component IS-A node) or `configure` (C++ only).
     #[arg(long, value_name = "SHAPE")]
     pub shape: Option<String>,
@@ -1120,14 +1126,14 @@ fn run_entry_node(args: EntryNodeArgs) -> Result<()> {
         ),
     };
 
-    if is_cpp && (args.class.is_none() || args.header.is_none()) {
+    if is_cpp && (args.class.is_none() || (args.header.is_none() && !args.factory)) {
         bail!(
-            "codegen entry-node --lang {}: --class and --header are required \
-             (the entry constructs the component object by name)",
+            "codegen entry-node --lang {}: --class and one of --header or --factory \
+             are required (the entry constructs the component object by name)",
             language.as_str()
         );
     }
-    if !is_cpp && (args.class.is_some() || args.header.is_some()) {
+    if !is_cpp && (args.class.is_some() || args.header.is_some() || args.factory) {
         bail!(
             "codegen entry-node --lang c: --class/--header do not apply — a C \
              component is reached through its `RCLC_C_COMPONENT` \
@@ -1146,6 +1152,7 @@ fn run_entry_node(args: EntryNodeArgs) -> Result<()> {
         language,
         class: args.class,
         header: args.header,
+        factory: args.factory,
         shape: args.shape,
     };
 

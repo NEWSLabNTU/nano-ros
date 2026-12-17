@@ -411,6 +411,7 @@ mod tests {
                     namespace: None,
                     class_name: None,
                     class_header: None,
+                    class_factory: false,
                     lang: None,
                     shape: None,
                     qos_overrides: Vec::new(),

@@ -32,6 +32,11 @@ struct ComponentMeta {
     class: String,
     #[serde(default)]
     class_header: Option<String>,
+    /// GitHub #6930 -- how the entry constructs a C++ class: absent from its
+    /// header, `"factory"` through the factory the class's own translation
+    /// unit defines (a registration that names no header).
+    #[serde(default)]
+    construct: Option<String>,
     /// phase-469 — deserialized as the ENUM, not as a string.
     ///
     /// The wire format does not move: `Language`'s serde repr IS `c` / `cpp` /
@@ -66,6 +71,7 @@ struct MetadataDoc {
 struct ComponentFacts {
     class: String,
     class_header: Option<String>,
+    factory: bool,
     lang: Option<super::Lang>,
     shape: Option<String>,
     /// Phase 269 (W4) — callback group IDs from cmake metadata.
@@ -106,11 +112,21 @@ impl ComponentIndex {
                     prefix.to_string()
                 }
             };
+            let factory = match c.construct.as_deref() {
+                None => false,
+                Some("factory") => true,
+                Some(other) => bail!(
+                    "metadata component `{}` states `construct = \"{other}\"`; the one \
+                     construction it may state is `factory`",
+                    c.name
+                ),
+            };
             by_key.insert(
                 (pkg, c.name.clone()),
                 ComponentFacts {
                     class: c.class.clone(),
                     class_header: c.class_header.clone(),
+                    factory,
                     lang: c.lang,
                     shape: c.shape.clone(),
                     callback_groups: c.callback_groups.clone(),
@@ -163,7 +179,10 @@ pub fn enrich_plan(plan: &mut Plan, index: &ComponentIndex) -> Result<()> {
         // (mangled on pkg) — the entry never `#include`s a class header for it.
         // A C++ component needs its header to construct the class.
         let is_c = facts.lang == Some(super::Lang::C);
-        if !is_c {
+        if !is_c && facts.factory {
+            n.class_factory = true;
+            n.class_header = None;
+        } else if !is_c {
             let Some(header) = &facts.class_header else {
                 bail!(
                     "typed entry: C++ component `{}::{}` (pkg `{}`) has no class_header in metadata",
@@ -211,6 +230,7 @@ mod tests {
                     namespace: None,
                     class_name: None,
                     class_header: None,
+                    class_factory: false,
                     lang: None,
                     shape: None,
                     qos_overrides: Vec::new(),
@@ -320,5 +340,28 @@ mod tests {
         let mut p = plan(&[("talker_pkg", "talker")]);
         let err = enrich_plan(&mut p, &index).unwrap_err().to_string();
         assert!(err.contains("no class_header"), "{err}");
+    }
+
+    // GitHub #6930.
+    #[test]
+    fn a_factory_component_needs_no_header_and_an_unknown_construct_is_refused() {
+        let meta = |construct: &str| {
+            format!(
+                r#"{{"components": [{{"name": "d", "pkg": "p", "class": "a::D",
+                   {construct} "lang": "cpp", "shape": "rclcpp"}}]}}"#
+            )
+        };
+        let idx = ComponentIndex::parse(&meta(r#""construct": "factory","#)).unwrap();
+        let mut plan = plan(&[("p", "d")]);
+        enrich_plan(&mut plan, &idx).unwrap();
+        assert!(plan.nodes[0].class_factory);
+        assert_eq!(plan.nodes[0].class_header, None);
+        let idx = ComponentIndex::parse(&meta("")).unwrap();
+        assert!(
+            enrich_plan(&mut plan, &idx).is_err(),
+            "no header and no factory"
+        );
+        let e = ComponentIndex::parse(&meta(r#""construct": "heap","#)).unwrap_err();
+        assert!(format!("{e:#}").contains("`construct = \"heap\"`"), "{e:#}");
     }
 }

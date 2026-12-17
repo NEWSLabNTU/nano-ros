@@ -408,6 +408,10 @@ endfunction()
 # --- rclcpp_components_register_node ------------------------------------------
 
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosComponentMain.cmake")
+# `nano_ros_node_register`, which records each component (GitHub #6930). At
+# FILE scope: an `include()` in a function would drop the file's directory
+# variables when the frame pops.
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosNodeRegister.cmake")
 
 function(rclcpp_components_register_node component_target)
     cmake_parse_arguments(_RCRN "" "PLUGIN;EXECUTABLE;RESOURCE_INDEX" "" ${ARGN})
@@ -429,6 +433,18 @@ function(rclcpp_components_register_node component_target)
         ${component_target} NanoRos::NanoRosCpp)
     _nros_ament_apply_target_settings(${_RCRN_EXECUTABLE})
     _nros_ament_link_app(${_RCRN_EXECUTABLE})
+    # GitHub #6930 -- also record the component, as `nros_components_register_node`
+    # does, so an image whose launch file names `<pkg>/<EXECUTABLE>` builds it.
+    # The entry knows the class by name alone, like the main above, so it
+    # constructs it through the factory `RCLCPP_COMPONENTS_REGISTER_NODE`
+    # defined in the component's own translation unit (FACTORY).
+    nano_ros_node_register(
+        NAME ${_RCRN_EXECUTABLE}
+        CLASS ${_RCRN_PLUGIN}
+        LANGUAGE CPP
+        SHAPE rclcpp
+        FACTORY
+        EXISTING_TARGET ${component_target})
 endfunction()
 
 # phase-488 — upstream's plural form, `rclcpp_components_register_nodes(<target>

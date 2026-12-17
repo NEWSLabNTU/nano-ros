@@ -80,7 +80,17 @@
 
 {% for h in headers %}#include "{{ h }}"
 {% endfor -%}
-{% if c_pkgs %}
+{%- if factory_classes %}
+// Components constructed through the factory their own translation unit
+// defines (`RCLCPP_COMPONENTS_REGISTER_NODE`): the registration names no
+// header, so the entry knows each class by name alone.
+#include <rclcpp_components/register_node_macro.hpp>
+{%- for f in factory_classes %}
+{{ f.forward }}
+template <>
+::rclcpp::Node* nros_ament_component_detail::construct_static< ::{{ f.class }}>(const ::rclcpp::NodeHandle& handle);
+{%- endfor %}
+{%- endif %}{% if c_pkgs %}
 // C component factory + configure seam (RCLC_C_COMPONENT); the
 // node's `ffi_handle()` is handed to the C `configure` as an opaque
 // `nros_cpp_node_t*` — the C side registers real callbacks on it.
@@ -99,7 +109,9 @@ extern "C" {
 // Static per-node storage (outlives the spin loop; no heap).
 {%- for s in nodes %}
 {%- if s.kind != "rust" %}
-{%- if s.kind == "rclcpp" %}
+{%- if s.kind == "rclcpp" and s.factory %}
+static ::rclcpp::Node* __nros_comp_{{ loop.index0 }} = nullptr;
+{%- elif s.kind == "rclcpp" %}
 alignas(::{{ s.class }}) static unsigned char __nros_comp_buf_{{ loop.index0 }}[sizeof(::{{ s.class }})];
 static ::{{ s.class }}* __nros_comp_{{ loop.index0 }} = nullptr;
 {%- else %}

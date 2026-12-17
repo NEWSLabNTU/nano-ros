@@ -27,8 +27,8 @@
 use std::collections::HashMap;
 
 use nros_entry_lower::{
-    AgeRow, ComponentKind, ComponentSeam, GroupBind, HazardMember, HazardMonitor, HazardRow,
-    HazardRung, LoweredBoot, LoweredBootConfig, LoweredEntry, LoweredNode, LoweredProbe,
+    AgeRow, ComponentKind, ComponentSeam, FactoryClass, GroupBind, HazardMember, HazardMonitor,
+    HazardRow, HazardRung, LoweredBoot, LoweredBootConfig, LoweredEntry, LoweredNode, LoweredProbe,
     LoweredRunners, LoweredSched, LoweredSchedTasks, LoweredServices, LoweredTaskMemory,
     ModeDeadlineRow, ModeName, ModeRow, ModeVariantRows, MonitorRow, MonitorTable, NodeBind,
     NodeIdentity, QosOverride, SchedContext, SchedTaskRow, SchedTaskSetup, SetupNode,
@@ -212,6 +212,7 @@ fn lower_node(n: &PlanNode) -> LoweredNode {
         } else {
             None
         },
+        factory: kind.is_cpp_class() && n.class_factory,
         // phase-459 W6 — the registration's CALLBACK_GROUPS (`enrich_plan`
         // reads them off the cmake metadata), held against the code at
         // construction. A C++ class only: nothing else calls
@@ -279,13 +280,41 @@ pub fn lower_image(plan: &Plan, opts: &LowerOptions<'_>) -> Result<LoweredEntry,
                 n.pkg, n.exec
             ));
         }
-        if kind.is_cpp_class() && n.class_header.is_none() {
+        if n.class_factory && kind != ComponentKind::Rclcpp {
+            return Err(format!(
+                "typed entry emit: node pkg `{}` exec `{}` is constructed through its \
+                 class's factory, which builds an `rclcpp` component only; register it \
+                 with its HEADER",
+                n.pkg, n.exec
+            ));
+        }
+        if kind.is_cpp_class() && !n.class_factory && n.class_header.is_none() {
             return Err(format!(
                 "typed entry emit: C++ node pkg `{}` exec `{}` is missing class_header \
                  — the typed Entry needs the component's class header (cmake metadata)",
                 n.pkg, n.exec
             ));
         }
+    }
+
+    // GitHub #6930 -- a class constructed through its own factory has one
+    // buffer, in its own translation unit, so an image builds one node of it.
+    let mut by_class: Vec<(&str, &PlanNode)> = Vec::new();
+    for n in plan.nodes.iter().filter(|n| n.class_factory) {
+        let class = n.class_name.as_deref().unwrap_or_default();
+        if let Some((_, first)) = by_class.iter().find(|(c, _)| *c == class) {
+            return Err(format!(
+                "typed entry emit: the image builds two nodes of class `{class}`, `{}` \
+                 and `{}`, and its registration names no header, so the class is \
+                 constructed through the factory its own translation unit defines, \
+                 which holds one node. Name the class's header in its registration \
+                 (`nros_components_register_node(... HEADER <pkg>/<header>.hpp)`) \
+                 so the entry gives each node its own storage.",
+                plan_node_fqn(first),
+                plan_node_fqn(n)
+            ));
+        }
+        by_class.push((class, n));
     }
 
     let mut e = lower_entry(plan);
@@ -347,8 +376,17 @@ pub fn lower_image(plan: &Plan, opts: &LowerOptions<'_>) -> Result<LoweredEntry,
                 kind,
             });
         }
-        // One `#include` per unique C++ component header (first-seen order).
-        if kind.is_cpp_class() {
+        // One `#include` per unique C++ component header (first-seen order),
+        // or, for a class constructed through its own factory, one forward
+        // declaration (GitHub #6930).
+        if kind.is_cpp_class() && n.class_factory {
+            let class = n.class_name.as_deref().expect("validated above");
+            let f = FactoryClass::new(class)
+                .map_err(|e| format!("typed entry emit: node pkg `{}`: {e}", n.pkg))?;
+            if !e.factory_classes.iter().any(|x| x.class == f.class) {
+                e.factory_classes.push(f);
+            }
+        } else if kind.is_cpp_class() {
             let h = n.class_header.clone().expect("validated above");
             if !e.headers.contains(&h) {
                 e.headers.push(h);

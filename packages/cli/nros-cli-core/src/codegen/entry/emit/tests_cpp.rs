@@ -41,6 +41,7 @@ fn fixture_plan(nodes: &[(&str, &str)]) -> Plan {
                 namespace: None,
                 class_name: None,
                 class_header: None,
+                class_factory: false,
                 lang: None,
                 shape: None,
                 qos_overrides: Vec::new(),
@@ -80,6 +81,7 @@ fn fixture_plan_typed(nodes: &[(&str, &str, &str, &str, &str)]) -> Plan {
                 namespace: None,
                 class_name: Some((*class).into()),
                 class_header: Some((*header).into()),
+                class_factory: false,
                 lang: Some(Lang::Cpp),
                 shape: Some("configure".into()),
                 qos_overrides: Vec::new(),
@@ -2620,4 +2622,106 @@ fn typed_emit_aliases_a_mode_equal_to_the_base() {
         a = ages.len()
     );
     assert!(src.contains(&storage), "want `{storage}`; src:\n{src}");
+}
+
+/// GitHub #6930 -- an `rclcpp` component whose registration names no header
+/// (upstream's `rclcpp_components_register_node`) is constructed through the
+/// factory its own translation unit defines. Two such classes in one image:
+/// the entry includes no header for either, forward-declares each class and
+/// its `construct_static` specialization once, and holds each node as the
+/// node it is.
+#[test]
+fn a_component_registered_by_name_is_constructed_through_its_factory() {
+    let mut plan = fixture_plan_rclcpp(&[
+        (
+            "decider",
+            "decider_node",
+            "decider",
+            "autoware::cmd::Decider",
+            "",
+        ),
+        ("stop", "stop_node", "stop", "autoware::stop::Stop", ""),
+        (
+            "talker_pkg",
+            "talker",
+            "talker",
+            "talker_pkg::Talker",
+            "talker_pkg/Talker.hpp",
+        ),
+    ]);
+    for n in &mut plan.nodes[..2] {
+        n.class_header = None;
+        n.class_factory = true;
+    }
+    let src = emit_typed(&plan).unwrap();
+    assert!(
+        src.contains("#include <rclcpp_components/register_node_macro.hpp>"),
+        "{src}"
+    );
+    assert!(src.contains("#include \"talker_pkg/Talker.hpp\""), "{src}");
+    assert!(!src.contains("#include \"\""), "{src}");
+    for (fwd, class) in [
+        (
+            "namespace autoware { namespace cmd { class Decider; } }",
+            "autoware::cmd::Decider",
+        ),
+        (
+            "namespace autoware { namespace stop { class Stop; } }",
+            "autoware::stop::Stop",
+        ),
+    ] {
+        assert_eq!(src.matches(fwd).count(), 1, "{fwd}\n{src}");
+        let decl = format!(
+            "::rclcpp::Node* nros_ament_component_detail::construct_static< ::{class}>(const ::rclcpp::NodeHandle& handle);"
+        );
+        assert_eq!(src.matches(&decl).count(), 1, "{decl}\n{src}");
+        assert!(
+            !src.contains(&format!("sizeof(::{class})")),
+            "no entry storage for {class}"
+        );
+    }
+    assert!(
+        src.contains("static ::rclcpp::Node* __nros_comp_0 = nullptr;"),
+        "{src}"
+    );
+    assert!(
+        src.contains("static ::rclcpp::Node* __nros_comp_1 = nullptr;"),
+        "{src}"
+    );
+    assert!(
+        src.contains("__nros_comp_0 = ::nros_ament_component_detail::construct_static< ::autoware::cmd::Decider>(__h);"),
+        "{src}"
+    );
+    // The header-registered one keeps its own storage, as before.
+    assert!(src.contains("sizeof(::talker_pkg::Talker)"), "{src}");
+}
+
+/// GitHub #6930 -- the factory holds ONE node of its class, so an image that
+/// launches two is refused, naming the class, both nodes and the remedy.
+#[test]
+fn two_nodes_of_one_factory_built_class_are_refused() {
+    let mut plan = fixture_plan_rclcpp(&[
+        (
+            "decider",
+            "decider_node",
+            "left",
+            "autoware::cmd::Decider",
+            "",
+        ),
+        (
+            "decider",
+            "decider_node",
+            "right",
+            "autoware::cmd::Decider",
+            "",
+        ),
+    ]);
+    for n in &mut plan.nodes {
+        n.class_header = None;
+        n.class_factory = true;
+    }
+    let e = emit_typed(&plan).unwrap_err();
+    for want in ["`autoware::cmd::Decider`", "`/left`", "`/right`", "HEADER"] {
+        assert!(e.contains(want), "{want} not in {e}");
+    }
 }

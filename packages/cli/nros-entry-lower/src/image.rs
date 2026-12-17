@@ -22,7 +22,7 @@
 //! corpus (`testdata/parity/`, read by both the CLI and the proc-macro) states
 //! none of them, and must keep deserialising.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 
 use crate::{BoardFamily, CAbiRunners};
 
@@ -81,6 +81,51 @@ impl ComponentKind {
 pub struct ComponentSeam {
     pub pkg: String,
     pub kind: ComponentKind,
+}
+
+/// GitHub #6930 -- a C++ component class the entry constructs through the
+/// factory its own translation unit defines, known to the entry by name
+/// alone. `class` is fully qualified (`ns::Class`); `forward` is the
+/// declaration that names it (`namespace ns { class Class; }`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FactoryClass {
+    pub class: String,
+    pub forward: String,
+}
+
+impl FactoryClass {
+    /// The class `qualified` names, or why it cannot be forward-declared:
+    /// every qualifier is taken to be a namespace, so each part must be an
+    /// identifier. A class with no qualifier is at global scope.
+    pub fn new(qualified: &str) -> Result<Self, String> {
+        let parts: Vec<&str> = qualified.trim_start_matches("::").split("::").collect();
+        let ident = |p: &&str| {
+            let mut c = p.chars();
+            c.next()
+                .is_some_and(|f| f.is_ascii_alphabetic() || f == '_')
+                && c.all(|x| x.is_ascii_alphanumeric() || x == '_')
+        };
+        if !parts.iter().all(ident) {
+            return Err(format!(
+                "`{qualified}` is not a C++ class name in namespaces, so the entry \
+                 cannot declare it"
+            ));
+        }
+        let (class, ns) = parts.split_last().expect("split yields one part or more");
+        let open: String = ns.iter().map(|n| format!("namespace {n} {{ ")).collect();
+        let close = "} ".repeat(ns.len());
+        Ok(Self {
+            class: parts.join("::"),
+            forward: format!(
+                "{open}class {class};{}",
+                if ns.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", close.trim_end())
+                }
+            ),
+        })
+    }
 }
 
 /// One node on one executor: which node, and the index that executor's
@@ -638,5 +683,21 @@ mod tests {
                     .collect();
             assert_eq!(rows, [(true, true), (true, false), (false, false)]);
         }
+    }
+
+    // GitHub #6930.
+    #[test]
+    fn a_factory_class_is_declared_in_its_namespaces() {
+        let f = |q| FactoryClass::new(q).map(|f| (f.class, f.forward));
+        assert_eq!(
+            f("a::b::C").unwrap(),
+            (
+                "a::b::C".into(),
+                "namespace a { namespace b { class C; } }".into()
+            )
+        );
+        assert_eq!(f("::C").unwrap(), ("C".into(), "class C;".into()));
+        assert!(f("a-b::C").is_err());
+        assert!(f("a::").is_err());
     }
 }

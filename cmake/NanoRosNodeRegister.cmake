@@ -391,9 +391,13 @@ function(_nros_node_register_entry_tu _board _lang _out)
         --pkg-sym "${NROS_ENTRY_PKG_SYM}"
         --out "${_out}")
     if(_lang STREQUAL "cpp")
-        list(APPEND _nre_args
-            --class "${NROS_ENTRY_CLASS}"
-            --header "${NROS_ENTRY_CLASS_HEADER}")
+        list(APPEND _nre_args --class "${NROS_ENTRY_CLASS}")
+        # GitHub #6930 -- a FACTORY registration names no header.
+        if(NROS_ENTRY_CLASS_FACTORY)
+            list(APPEND _nre_args --factory)
+        else()
+            list(APPEND _nre_args --header "${NROS_ENTRY_CLASS_HEADER}")
+        endif()
         # `NROS_ENTRY_SHAPE_RCLCPP` was a 0/1 the template turned into a
         # preprocessor branch. The branch is now taken in Rust, so the flag
         # carries the shape by name and only the live arm is emitted.
@@ -751,7 +755,7 @@ function(_nros_refuse_second_c_component name class)
 endfunction()
 
 function(nano_ros_node_register)
-    cmake_parse_arguments(_NRC "TYPED" "NAME;CLASS;LANGUAGE;HEADER;SHAPE;EXISTING_TARGET;PANIC;PACKAGE;PACKAGE_DIR" "SOURCES;DEPLOY;CALLBACK_GROUPS" ${ARGN})
+    cmake_parse_arguments(_NRC "TYPED;FACTORY" "NAME;CLASS;LANGUAGE;HEADER;SHAPE;EXISTING_TARGET;PANIC;PACKAGE;PACKAGE_DIR" "SOURCES;DEPLOY;CALLBACK_GROUPS" ${ARGN})
     _nros_entities_retired("nano_ros_node_register(${_NRC_NAME})" ${ARGN})
     # issue 1795 — the RTOS carrier arms below dispatch on the FAMILY. The
     # recipes pass `threadx_riscv64` / `nuttx_armv7a` / `freertos_armcm3`, and
@@ -911,8 +915,10 @@ function(nano_ros_node_register)
     # "${PROJECT_NAME}"`), so CLASS may carry any qualified C++ name
     # (verbatim upstream namespaces, e.g. `autoware::x::Node`). CLASS must
     # still be namespace-qualified — the entry codegen needs a real type name.
+    # A FACTORY class is only ever named, never included, so it may sit at
+    # global scope as an upstream PLUGIN may (GitHub #6930).
     string(FIND "${_NRC_CLASS}" "::" _idx)
-    if(_idx EQUAL -1)
+    if(_idx EQUAL -1 AND NOT _NRC_FACTORY)
         message(FATAL_ERROR
             "nano_ros_node_register: CLASS '${_NRC_CLASS}' must be a "
             "namespace-qualified C++ name (`ns::Class`).")
@@ -924,7 +930,27 @@ function(nano_ros_node_register)
     # (namespace `::` → `/`, `.hpp` suffix), which resolves against the component
     # lib's `include/` (added to its PUBLIC include dirs below). Recorded in the
     # metadata JSON so the codegen can populate `PlanNode.class_header`.
-    if(_NRC_HEADER)
+    #
+    # GitHub #6930 -- FACTORY: the class is constructed through the factory its
+    # own translation unit defines (`RCLCPP_COMPONENTS_REGISTER_NODE`), for a
+    # registration that knows the class by name alone, as upstream's
+    # `rclcpp_components_register_node` does. No header is derived or
+    # included; the metadata row says `"construct": "factory"`.
+    set(_nrc_construct_json "")
+    if(_NRC_FACTORY)
+        if(_NRC_HEADER)
+            message(FATAL_ERROR
+                "nano_ros_node_register(${_NRC_NAME}): FACTORY and HEADER are two ways "
+                "to construct the class; name one.")
+        endif()
+        if(NOT _nrc_lang STREQUAL "CPP" OR NOT _nrc_shape STREQUAL "rclcpp")
+            message(FATAL_ERROR
+                "nano_ros_node_register(${_NRC_NAME}): FACTORY constructs a C++ "
+                "`rclcpp`-shape component (LANGUAGE CPP, SHAPE rclcpp).")
+        endif()
+        set(_nrc_header "")
+        set(_nrc_construct_json "\"construct\": \"factory\", ")
+    elseif(_NRC_HEADER)
         set(_nrc_header "${_NRC_HEADER}")
     else()
         string(REPLACE "::" "/" _nrc_header "${_NRC_CLASS}")
@@ -1280,6 +1306,7 @@ function(nano_ros_node_register)
             if(_nrc_lang STREQUAL "CPP")
                 set(NROS_ENTRY_CLASS "${_NRC_CLASS}")
                 set(NROS_ENTRY_CLASS_HEADER "${_nrc_header}")
+                set(NROS_ENTRY_CLASS_FACTORY "${_NRC_FACTORY}")
                 _nros_node_register_entry_tu(nuttx cpp "${_entry_src}")
             elseif(_nrc_lang STREQUAL "C")
                 # Phase 240.4 — C typed component. The entry TU is C++ but
@@ -1367,6 +1394,7 @@ function(nano_ros_node_register)
         if(_nrc_lang STREQUAL "CPP")
             set(NROS_ENTRY_CLASS "${_NRC_CLASS}")
             set(NROS_ENTRY_CLASS_HEADER "${_nrc_header}")
+            set(NROS_ENTRY_CLASS_FACTORY "${_NRC_FACTORY}")
             _nros_node_register_entry_tu(threadx cpp "${_entry_src}")
         else() # C
             _nros_node_register_entry_tu(threadx c "${_entry_src}")
@@ -1454,6 +1482,7 @@ function(nano_ros_node_register)
         if(_nrc_lang STREQUAL "CPP")
             set(NROS_ENTRY_CLASS "${_NRC_CLASS}")
             set(NROS_ENTRY_CLASS_HEADER "${_nrc_header}")
+            set(NROS_ENTRY_CLASS_FACTORY "${_NRC_FACTORY}")
             _nros_node_register_entry_tu(freertos cpp "${_entry_src}")
         else() # C
             _nros_node_register_entry_tu(freertos c "${_entry_src}")
@@ -1549,6 +1578,7 @@ function(nano_ros_node_register)
         if(_nrc_lang STREQUAL "CPP")
             set(NROS_ENTRY_CLASS "${_NRC_CLASS}")
             set(NROS_ENTRY_CLASS_HEADER "${_nrc_header}")
+            set(NROS_ENTRY_CLASS_FACTORY "${_NRC_FACTORY}")
             _nros_node_register_entry_tu("${NROS_HOST_DEPLOY}" cpp "${_entry_src}")
         else() # C
             _nros_node_register_entry_tu("${NROS_HOST_DEPLOY}" c "${_entry_src}")
@@ -1610,6 +1640,7 @@ function(nano_ros_node_register)
         if(_nrc_lang STREQUAL "CPP")
             set(NROS_ENTRY_CLASS "${_NRC_CLASS}")
             set(NROS_ENTRY_CLASS_HEADER "${_nrc_header}")
+            set(NROS_ENTRY_CLASS_FACTORY "${_NRC_FACTORY}")
             set(NROS_ENTRY_SHAPE_RCLCPP "${_nrc_shape_rclcpp}")
             _nros_node_register_entry_tu(zephyr cpp "${_zephyr_entry_src}")
         else()
@@ -1681,7 +1712,7 @@ function(nano_ros_node_register)
     endif()
     set(_entry
 "${_sep}\n    {\"name\": \"${_NRC_NAME}\", \"pkg\": \"${PROJECT_NAME}\", \"class\": \"${_NRC_CLASS}\", \
-\"class_header\": \"${_nrc_header}\", \"shape\": \"${_nrc_shape}\", \
+${_nrc_construct_json}\"class_header\": \"${_nrc_header}\", \"shape\": \"${_nrc_shape}\", \
 \"sources\": [${_sources_json}], \"deploy\": [${_deploy_json}], \
 \"pkg_dir\": \"${_nrc_pkg_dir}\", \"lang\": \"${_nrc_lang_lc}\", \
 \"callback_groups\": [${_cbgs_json}]}")

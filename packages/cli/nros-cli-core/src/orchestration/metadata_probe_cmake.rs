@@ -384,6 +384,7 @@ fn probe_plan(o: &CmakeProbeOptions, language: nros_lang::Language) -> Plan {
             namespace: None,
             class_name: Some(o.class.clone()),
             class_header: Some(o.header.clone()),
+            class_factory: false,
             lang: Some(language),
             shape: Some(o.shape.clone()),
             qos_overrides: Vec::new(),
