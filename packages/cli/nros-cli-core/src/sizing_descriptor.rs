@@ -632,7 +632,10 @@ fn abi_for_triple(triple: &str) -> Option<(usize, usize)> {
     Some((pointer, HOST_MAX_ALIGN))
 }
 
-/// One row per endpoint the image declares.
+/// One row per endpoint the image's code creates. The runtime's own endpoints
+/// have no row: the image's `infra_families` describe them
+/// ([`infra_registered_types`]), from the image's features rather than the
+/// probe's (GitHub #7032).
 fn endpoint_rows(
     inv: &EntityInventory,
     inputs: &DescriptorInputs<'_>,
@@ -640,10 +643,10 @@ fn endpoint_rows(
 ) -> Vec<Endpoint> {
     let mut rows = Vec::new();
     for comp in inv.components() {
-        let Declaration::Stated(decls) = &comp.declaration else {
+        if !matches!(comp.declaration, Declaration::Stated(_)) {
             continue;
-        };
-        for d in decls {
+        }
+        for d in comp.declaration.code_entities() {
             let Some(kind) = endpoint_kind(d.kind) else {
                 continue;
             };
