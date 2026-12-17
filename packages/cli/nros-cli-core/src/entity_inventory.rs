@@ -121,6 +121,8 @@
 
 use std::collections::BTreeMap;
 
+use nros_sizing_descriptor::Created;
+
 // phase-454 W3 -- the QoS VALUE vocabulary, taken from the module that already
 // owned it for `qos_overrides.*`. Parsing `best_effort` a second time here is
 // how a second vocabulary starts; see that module's header.
@@ -633,6 +635,12 @@ pub struct EntityDecl {
     /// 1319's table shows is a proxy (a C/C++ site with no hint takes `RX_BUF`
     /// exactly like a Rust generic one).
     pub observed_buffered_row: Option<ObservedBufferedRow>,
+    /// GitHub #7030 -- how many times the contract says the code creates
+    /// this endpoint, and when (`count` and `created` on
+    /// `contracts.{pub,sub,srv,cli}_endpoints.<ep>`). `None` where nobody
+    /// stated either, which every consumer reads as one endpoint created
+    /// before the first spin; see [`Self::instances`].
+    pub cardinality: Option<DeclaredCardinality>,
     /// What the metadata PROBE recorded about this row beyond its name: the
     /// language of the sidecar it came from and the QoS the call site asked
     /// for. `None` on every other producer.
@@ -775,6 +783,42 @@ impl ObservedBufferedRow {
     }
 }
 
+/// How many endpoints one declared row stands for, and when the code creates
+/// them (GitHub #7030): `created` is [`Created::Init`] (before the first spin,
+/// exactly `count` of them) or [`Created::Deferred`] (later, at most `count`).
+///
+/// A contract states it on the endpoint entry (`count: 2`) when one node
+/// creates the same `(kind, type, topic)` more than once -- Autoware's
+/// `control_command_gate` subscribes to its odometry from two helpers. The
+/// two creations are ONE endpoint of the contract, so declaring two rows is
+/// refused as a duplicate; the count is the only spelling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeclaredCardinality {
+    pub created: Created,
+    pub count: u32,
+}
+
+impl DeclaredCardinality {
+    /// The model's two keys as one fact: `None` when neither is stated, else
+    /// the stated values with the schema's defaults (`count: 1`,
+    /// `created: init`) for the one left out.
+    fn from_model(
+        count: Option<u32>,
+        created: Option<ros_launch_manifest_model::CreatedContract>,
+    ) -> Option<Self> {
+        if count.is_none() && created.is_none() {
+            return None;
+        }
+        Some(Self {
+            created: match created {
+                Some(ros_launch_manifest_model::CreatedContract::Deferred) => Created::Deferred,
+                Some(ros_launch_manifest_model::CreatedContract::Init) | None => Created::Init,
+            },
+            count: count.unwrap_or(1),
+        })
+    }
+}
+
 impl EntityDecl {
     /// The topic / service / action name this endpoint REGISTERS on — the one
     /// spelling every topic-keyed view of this row means (issue 1602).
@@ -791,6 +835,14 @@ impl EntityDecl {
     /// relative: still the endpoint's own name, never the callback's.
     pub fn topic(&self) -> Option<&str> {
         self.source_topic.as_deref().or(self.name.as_deref())
+    }
+
+    /// How many endpoints this row stands for: the contract's `count`, or
+    /// one where it stated none. Every per-kind total counts a row this many
+    /// times, so a subscription created twice is charged two receive slots.
+    pub fn instances(&self) -> usize {
+        self.cardinality
+            .map_or(1, |c| usize::try_from(c.count).unwrap_or(usize::MAX))
     }
 
     /// A row that states no QoS policy at all.
@@ -822,6 +874,7 @@ impl EntityDecl {
             in_place_capable: None,
             // Issue 1648 -- same rule, same producer.
             observed_buffered_row: None,
+            cardinality: None,
             probe: None,
             timing: TimingQos::default(),
         }
@@ -4513,6 +4566,16 @@ impl EntityInventory {
                 .and_then(|c| c.arrival_curve)
                 .and_then(|i| RateMilliHz::from_hz(i.rate_hz))
         };
+        // GitHub #7030 -- the creation count the contract states on the
+        // endpoint entry. Absent on both keys is `None`, "nobody said".
+        let sub_cardinality_of = |ep: &str| -> Option<DeclaredCardinality> {
+            let c = model.contracts.sub_endpoints.get(ep)?;
+            DeclaredCardinality::from_model(c.count, c.created)
+        };
+        let pub_cardinality_of = |ep: &str| -> Option<DeclaredCardinality> {
+            let c = model.contracts.pub_endpoints.get(ep)?;
+            DeclaredCardinality::from_model(c.count, c.created)
+        };
         let sub_buffer_of = |ep: &str| -> Option<BufferDiscipline> {
             model
                 .contracts
@@ -4715,6 +4778,7 @@ impl EntityInventory {
                     drain_rate: drain_rate_by_node.get(&node_of(ep)).copied(),
                     arrival_rate: sub_arrival_rate_of(ep),
                     timing: TimingQos::from_model_qos(sub_qos(ep)),
+                    cardinality: sub_cardinality_of(ep),
                     ..EntityDecl::bare(
                         EntityKind::Subscription,
                         Some(wiring.msg_type.clone()),
@@ -4736,6 +4800,7 @@ impl EntityInventory {
                     durability,
                     history,
                     timing: TimingQos::from_model_qos(pub_qos(ep)),
+                    cardinality: pub_cardinality_of(ep),
                     ..EntityDecl::bare(
                         EntityKind::Publisher,
                         Some(wiring.msg_type.clone()),
@@ -4763,17 +4828,33 @@ impl EntityInventory {
             for (service, wiring) in wirings {
                 for (kind, eps) in [(server_kind, &wiring.server), (client_kind, &wiring.client)] {
                     for ep in eps {
-                        per_node
-                            .entry(node_of(ep))
-                            .or_default()
-                            .push(EntityDecl::bare(
+                        // GitHub #7030 -- a service's creation count, from its
+                        // server's or client's contract entry. An action's
+                        // contract states none.
+                        let cardinality = match kind {
+                            EntityKind::ServiceServer => model
+                                .contracts
+                                .srv_endpoints
+                                .get(ep.as_str())
+                                .and_then(|c| DeclaredCardinality::from_model(c.count, c.created)),
+                            EntityKind::ServiceClient => model
+                                .contracts
+                                .cli_endpoints
+                                .get(ep.as_str())
+                                .and_then(|c| DeclaredCardinality::from_model(c.count, c.created)),
+                            _ => None,
+                        };
+                        per_node.entry(node_of(ep)).or_default().push(EntityDecl {
+                            cardinality,
+                            ..EntityDecl::bare(
                                 kind,
                                 Some(wiring.srv_type.clone()),
                                 // The SERVICE / ACTION name, for the same reason
                                 // the topic is used above: it is the string the
                                 // call site writes.
                                 Some(service.clone()),
-                            ));
+                            )
+                        });
                     }
                 }
             }
@@ -5775,10 +5856,13 @@ impl EntityInventory {
             let mut count = 0usize;
             let mut cell: BTreeMap<&'static str, usize> = BTreeMap::new();
             for e in c.declaration.entities() {
-                *per_kind.entry(e.kind.tag()).or_insert(0) += 1;
-                slots += e.kind.callback_slots();
+                // GitHub #7030 -- a row the contract says is created `count`
+                // times is `count` entities: each holds its own slot.
+                let k = e.instances();
+                *per_kind.entry(e.kind.tag()).or_insert(0) += k;
+                slots += e.kind.callback_slots() * k;
                 if matches!(e.kind, EntityKind::ActionClient | EntityKind::ActionServer) {
-                    heavy_slots += e.kind.callback_slots();
+                    heavy_slots += e.kind.callback_slots() * k;
                 }
                 if matches!(
                     e.kind,
@@ -5788,10 +5872,10 @@ impl EntityInventory {
                         | EntityKind::ActionClient
                         | EntityKind::ActionServer
                 ) {
-                    *cell.entry(e.kind.tag()).or_insert(0) += 1;
+                    *cell.entry(e.kind.tag()).or_insert(0) += k;
                 }
-                count += 1;
-                tl_decls.push(e.clone());
+                count += k;
+                tl_decls.extend(std::iter::repeat_n(e, k).cloned());
             }
             max_cell_entities = max_cell_entities.max(cell.values().copied().max().unwrap_or(0));
             max_cbs += slots;

@@ -194,11 +194,20 @@ struct Cardinality {
 }
 
 impl Cardinality {
-    /// What every entry is until the contract can state otherwise.
-    const INTERIM: Self = Self {
-        created: Created::Init,
-        count: 1,
-    };
+    /// What the contract states on the entry (GitHub #7030): its `count` and
+    /// `created`, or one endpoint created at init where it states neither.
+    fn of(e: &EntityDecl) -> Self {
+        e.cardinality.map_or(
+            Self {
+                created: Created::Init,
+                count: 1,
+            },
+            |c| Self {
+                created: c.created,
+                count: usize::try_from(c.count).unwrap_or(usize::MAX),
+            },
+        )
+    }
 }
 
 /// One endpoint a contract declares for one node instance.
@@ -525,7 +534,7 @@ fn contract_entries(
             list.push(Entry {
                 key,
                 decl: e.clone(),
-                shape: Cardinality::INTERIM,
+                shape: Cardinality::of(e),
             });
         }
     }
@@ -561,8 +570,9 @@ fn matching_entry(entries: &[Entry], key: &Key) -> Option<usize> {
 /// the build-time check and the table the executor holds every registration
 /// to cannot describe two different declarations.
 ///
-/// Every row is `created: init`, `count: 1` and in no choice group until the
-/// contract can state otherwise ([`Cardinality::INTERIM`]).
+/// Each row carries the `count` and `created` its contract entry states
+/// (`count: 1`, `created: init` where it states neither), and is in no choice
+/// group: the contract cannot state one yet.
 pub fn declared_inventory(
     contract: &EntityInventory,
     model: &nros_orchestration_ir::overlay::LoadedModel,
@@ -2658,6 +2668,166 @@ mod tests {
         assert!(
             r12.contains("`a`") && r12.contains("`b`") && r12.contains("2 time(s)"),
             "{r12}"
+        );
+    }
+
+    /// GitHub #7030: a contract entry states how many times the code creates
+    /// it. Autoware's `control_command_gate` subscribes to its odometry from
+    /// two helpers, so its contract says `count: 2`; two probe rows then take
+    /// the declaration, and the inventory row holds the executor to two. One
+    /// row too many for `count: 1` is the over-count, one too few for
+    /// `count: 3` the under-count, and both refuse naming the counts.
+    #[test]
+    fn a_stated_count_admits_exactly_that_many_creations() {
+        let twice = || {
+            probe(
+                "listener",
+                vec![
+                    probe_sub("std_msgs/msg/String", "a", Some("/chatter")),
+                    probe_sub("std_msgs/msg/String", "b", Some("/chatter")),
+                ],
+            )
+        };
+        let counted = |n: u32| {
+            loaded(&model_yaml_qos(
+                "listener",
+                "/chatter",
+                "std_msgs/msg/String",
+                "",
+                &format!("{QOS_DEPTH_1}\n      count: {n}"),
+            ))
+        };
+
+        let j = join(&twice(), &counted(2));
+        assert!(
+            j.refusals.is_empty(),
+            "count 2 takes both: {:?}",
+            j.refusals
+        );
+        for r in rows_of(&j.inventory) {
+            assert_eq!(r.depth, Some(1), "each row takes the declaration: {r:?}");
+            assert_eq!(r.contract_refusal, None);
+        }
+        let rows = j
+            .inventory
+            .declared_inventory()
+            .expect("the contract's rows");
+        let row = rows
+            .iter()
+            .find(|r| r.topic == "/chatter")
+            .expect("the row");
+        assert_eq!((row.created, row.count), (Created::Init, 2));
+        // The sizing side charges both: two subscriptions, two receive slots.
+        let model_road = EntityInventory::from_model("listener", &counted(2)).expect("a contract");
+        let crate::entity_inventory::Derivation::Derived(k) = model_road.derive() else {
+            panic!("the model road derives")
+        };
+        let crate::entity_inventory::Derivation::Derived(one) =
+            EntityInventory::from_model("listener", &counted(1))
+                .expect("a contract")
+                .derive()
+        else {
+            panic!("the model road derives")
+        };
+        assert_eq!(k.max_subscribers, one.max_subscribers + 1);
+
+        let over = join(&twice(), &counted(1));
+        assert!(
+            over.refusals
+                .iter()
+                .any(|r| r.contains("created 1 time(s)") && r.contains("creates it 2 time(s)")),
+            "count 1 is the over-count: {:?}",
+            over.refusals
+        );
+
+        let under = join(&twice(), &counted(3));
+        assert!(
+            under
+                .refusals
+                .iter()
+                .any(|r| r.contains("created 3 time(s)") && r.contains("creates it 2 time(s)")),
+            "count 3 is the under-count: {:?}",
+            under.refusals
+        );
+    }
+
+    /// GitHub #7030: a service server's and client's contract entries carry
+    /// the count too, and the model road charges each creation.
+    #[test]
+    fn a_service_count_is_charged_per_creation() {
+        let per_kind = |entries: &str| {
+            let text = format!(
+                "meta:\n\
+                 \x20 version: 1\n\
+                 structure:\n\
+                 \x20 nodes:\n\
+                 \x20   /a:\n\
+                 \x20     scope: system.launch.xml\n\
+                 \x20     pkg: demo\n\
+                 \x20     exec: a\n\
+                 \x20     node_name: a\n\
+                 \x20 services:\n\
+                 \x20   /add:\n\
+                 \x20     type: example_interfaces/srv/AddTwoInts\n\
+                 \x20     server: [/a/add]\n\
+                 \x20     client: [/a/call]\n\
+                 contracts:\n\
+                 {entries}"
+            );
+            let m = loaded(&SystemModel::from_yaml_str(&text).expect("fixture model parses"));
+            let crate::entity_inventory::Derivation::Derived(k) =
+                EntityInventory::from_model("a", &m)
+                    .expect("a contract")
+                    .derive()
+            else {
+                panic!("the model road derives")
+            };
+            (
+                k.per_kind[EntityKind::ServiceServer.tag()],
+                k.per_kind[EntityKind::ServiceClient.tag()],
+            )
+        };
+        let unstated = per_kind(
+            "\x20 srv_endpoints:\n\x20   /a/add: {}\n\x20 cli_endpoints:\n\x20   /a/call: {}\n",
+        );
+        assert_eq!(unstated, (1, 1));
+        let counted = per_kind(
+            "\x20 srv_endpoints:\n\x20   /a/add: { count: 2 }\n\
+             \x20 cli_endpoints:\n\x20   /a/call: { count: 3, created: deferred }\n",
+        );
+        assert_eq!(counted, (2, 3));
+    }
+
+    /// GitHub #7030: `created: deferred` bounds the count from above only.
+    /// The probe never spins, so it sees fewer than `count` and that is not a
+    /// refusal; more than `count` at init alone still is.
+    #[test]
+    fn a_deferred_count_is_an_upper_bound() {
+        let rows = |n: usize| {
+            probe(
+                "listener",
+                ["a", "b", "c"][..n]
+                    .iter()
+                    .map(|cb| probe_sub("std_msgs/msg/String", cb, Some("/chatter")))
+                    .collect(),
+            )
+        };
+        let m = loaded(&model_yaml_qos(
+            "listener",
+            "/chatter",
+            "std_msgs/msg/String",
+            "",
+            &format!("{QOS_DEPTH_1}\n      count: 2\n      created: deferred"),
+        ));
+        for n in [0, 1, 2] {
+            let j = join(&rows(n), &m);
+            assert!(j.refusals.is_empty(), "{n} of at most 2: {:?}", j.refusals);
+        }
+        let j = join(&rows(3), &m);
+        assert!(
+            j.refusals.iter().any(|r| r.contains("at most 2 time(s)")),
+            "{:?}",
+            j.refusals
         );
     }
 
