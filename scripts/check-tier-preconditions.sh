@@ -243,6 +243,28 @@ if [ "$cli_stale" -eq 0 ]; then
                 bash -c 'cat "$1"; exit 1' _ "$_lane_boards_err"
         fi
         rm -f "$_lane_boards_err"
+        # 4c. GitHub #7047 -- the platform sources of the rows this lane's
+        #     fixture build reaches. Item 4 checks the build-stage union,
+        #     which holds no platform kernel, so a fresh worktree without the
+        #     NuttX submodule read as ready here and lost a lane=linux build
+        #     an hour in, at the `nuttx_env_probe` row. The sources come from
+        #     the rows (`nros_lane_sources`, the answer the build's own
+        #     preflight checks), so no list is written here.
+        _lane_src_err="$(mktemp)"
+        if _lane_srcs="$(nros_lane_sources "$_fixture_build_lane" 2>"$_lane_src_err")"; then
+            _named=()
+            for _s in $_lane_srcs; do _named+=(--source "$_s"); done
+            if [ "${#_named[@]}" -gt 0 ] && [ "${NROS_SKIP_BUILD_SOURCE_CHECK:-0}" = "0" ]; then
+                probe "a platform source this lane's fixture rows build against is not provisioned" \
+                    "nros setup --source <name>   (bypass: NROS_SKIP_BUILD_SOURCE_CHECK=1)" \
+                    "$cli" setup --check "${_named[@]}"
+            fi
+        else
+            probe "could not read which sources this lane's fixtures need" \
+                "fix the error below (the fixture manifest or lane-coords); it fails the fixture build too" \
+                bash -c 'cat "$1"; exit 1' _ "$_lane_src_err"
+        fi
+        rm -f "$_lane_src_err"
     fi
 fi
 probe "test fixtures not ready for this lane (missing, or stale under the stamp)" \

@@ -286,6 +286,8 @@ enum Route {
     System,
     BuildSources,
     CheckTools,
+    /// `--source <name> --check`: is each named source provisioned?
+    CheckSources,
     CheckAll,
     /// `--tool` and/or `--source` — both halves run.
     Install,
@@ -303,6 +305,7 @@ impl Route {
             Route::System => "`--system` (the [system.*] OS-package closure)",
             Route::BuildSources => "`--build-sources` (the build-stage source union)",
             Route::CheckTools => "`--tool <name> --check` (is each named tool at its pin?)",
+            Route::CheckSources => "`--source <name> --check` (is each named source provisioned?)",
             Route::CheckAll => "`--check` (the whole-index doctor walk)",
             Route::Install => "`--tool`/`--source` (install the named packages)",
             Route::Board => "`<board>` (the board's package set)",
@@ -415,6 +418,8 @@ fn route(args: &Args) -> Result<Route> {
         Route::BuildSources
     } else if args.check && !args.tools.is_empty() {
         Route::CheckTools
+    } else if args.check && !args.sources.is_empty() {
+        Route::CheckSources
     } else if args.check {
         Route::CheckAll
     } else if !args.tools.is_empty() || !args.sources.is_empty() {
@@ -441,6 +446,7 @@ fn route(args: &Args) -> Result<Route> {
         // narrowed run needs; the arm checks (or provisions) only those.
         Route::BuildSources => &["--build-sources", "--check", "--source"],
         Route::CheckTools => &["--check", "--tool"],
+        Route::CheckSources => &["--check", "--source"],
         // The board is RESOLVED there (phase-422 W7), not dropped.
         Route::CheckAll => &["--check", "<board>"],
         // `--prefix` places a TOOL; with no `--tool` it has nothing to place.
@@ -485,6 +491,7 @@ fn sudo_refusal(route: Route, args: &Args) -> Option<String> {
         | Route::OfflineDirs
         | Route::BuildSources
         | Route::CheckTools
+        | Route::CheckSources
         | Route::CheckAll => false,
     };
     if installs {
@@ -824,6 +831,9 @@ fn run_setup(args: Args) -> Result<()> {
             );
         }
         return Ok(());
+    }
+    if route == Route::CheckSources {
+        return run_check_sources(&index, &index_path, &args.sources);
     }
     if route == Route::CheckAll {
         // phase-422 W7 — a BOARD given here must still resolve, even though the
@@ -2273,6 +2283,65 @@ fn run_build_sources(
 
     let names: Vec<String> = index.build_sources.clone();
     provision_named_sources(index, index_path, &names, dry_run, shallow)
+}
+
+/// GitHub #7047 -- `nros setup --source <name>... --check`: is each NAMED
+/// source provisioned? The same presence rule as `--build-sources --check`
+/// ([`build_source_present`]), for any `[source.*]` entry, so a caller that
+/// derives the sources a build needs (a fixture lane building a NuttX row
+/// needs the NuttX kernel and apps) can ask about exactly those up front,
+/// instead of meeting the gap as a build failure an hour in. An unknown name
+/// is refused, never reported present.
+fn run_check_sources(index: &SdkIndex, index_path: &Path, names: &[String]) -> Result<()> {
+    if let Some(stray) = names
+        .iter()
+        .find(|n| !index.source.contains_key(n.as_str()))
+    {
+        bail!("nros setup --source {stray} --check: the index has no [source.{stray}]");
+    }
+    let workspace = index_workspace(index_path);
+    let missing = missing_sources(index, names, &|name, src| {
+        build_source_present(index, name, src, &workspace)
+    });
+    if missing.is_empty() {
+        eprintln!(
+            "nros setup --source --check: all {} named source(s) present",
+            names.len()
+        );
+        return Ok(());
+    }
+    eprintln!(
+        "nros setup: {} named source(s) not provisioned:",
+        missing.len()
+    );
+    for name in &missing {
+        eprintln!("  [MISSING] {name}    run: nros setup --source {name}");
+    }
+    bail!(
+        "{} source(s) missing -- see the `nros setup --source` line(s) above",
+        missing.len()
+    );
+}
+
+/// The names in `names` that `present` says are not provisioned, in order and
+/// without repeats. Split out so the selection is testable without a checkout.
+fn missing_sources<'a>(
+    index: &SdkIndex,
+    names: &'a [String],
+    present: &dyn Fn(&str, &crate::orchestration::sdk_index::SourcePackage) -> bool,
+) -> Vec<&'a str> {
+    let mut out: Vec<&str> = Vec::new();
+    for name in names {
+        if out.contains(&name.as_str()) {
+            continue;
+        }
+        if let Some(src) = index.source.get(name.as_str())
+            && !present(name, src)
+        {
+            out.push(name);
+        }
+    }
+    out
 }
 
 /// Phase 187.6 — lazy install support: resolve the
@@ -6229,6 +6298,29 @@ mod tests {
         assert_eq!(build_stage_report(&index, &ws)[0].1, ProbeResult::Present);
     }
 
+    /// GitHub #7047 -- `--source <name> --check` reports exactly the named
+    /// sources that are absent, once each and in the order asked, and says
+    /// nothing about a source nobody named.
+    #[test]
+    fn check_sources_reports_only_the_named_sources_that_are_absent() {
+        let index = SdkIndex::parse(
+            "[source.kernel]\nversion = \"1\"\ngit = \"https://example/k\"\nref = \"a\"\ndest = \"k\"\n\
+             [source.apps]\nversion = \"1\"\ngit = \"https://example/a\"\nref = \"b\"\ndest = \"a\"\n\
+             [source.other]\nversion = \"1\"\ngit = \"https://example/o\"\nref = \"c\"\ndest = \"o\"\n",
+        )
+        .unwrap();
+        let names: Vec<String> = ["kernel", "apps", "kernel"].map(String::from).to_vec();
+        let only_apps = |n: &str, _: &crate::orchestration::sdk_index::SourcePackage| n == "apps";
+        assert_eq!(missing_sources(&index, &names, &only_apps), vec!["kernel"]);
+        let none = |_: &str, _: &crate::orchestration::sdk_index::SourcePackage| false;
+        assert_eq!(
+            missing_sources(&index, &names, &none),
+            vec!["kernel", "apps"]
+        );
+        let all = |_: &str, _: &crate::orchestration::sdk_index::SourcePackage| true;
+        assert!(missing_sources(&index, &names, &all).is_empty());
+    }
+
     /// phase-508 — a `location = "store"` row checked out in THIS repo is
     /// present when the checkout holds it, even with no store copy for the ref.
     /// That is the local-edit workflow the zenoh-pico row documents: the
@@ -8694,7 +8786,9 @@ need = "opt-in"
         let cases: &[(&[&str], &str)] = &[
             (&["linux", "--tool", "ninja"], "<board>"),
             (&["linux", "--source", "lwip"], "<board>"),
-            (&["--check", "--source", "lwip"], "--source"),
+            // GitHub #7047 -- `--check --source` is its own arm now, so a
+            // board beside it is what that arm would drop.
+            (&["--check", "--source", "lwip", "linux"], "<board>"),
             (
                 &["--check", "--tool", "ninja", "--source", "lwip"],
                 "--source",
@@ -8735,6 +8829,17 @@ need = "opt-in"
                 Route::BuildSources,
             ),
             (&["--check"], Route::CheckAll),
+            // GitHub #7047 -- a lane's derived sources, checked by name.
+            (
+                &[
+                    "--check",
+                    "--source",
+                    "nuttx-kernel",
+                    "--source",
+                    "nuttx-apps",
+                ],
+                Route::CheckSources,
+            ),
             (
                 &["--check", "--tool", "ninja", "--tool", "make"],
                 Route::CheckTools,

@@ -89,6 +89,26 @@ else
     echo "ok   lane-boards scope (refused without one; --every-row holds every lane's boards)"
 fi
 
+# GitHub #7047 -- `lane-sources` derives a build's platform sources from its
+# rows. The `linux` module lane builds the compile-check stage unnarrowed, so
+# its `nuttx_env_probe` row needs the NuttX kernel and apps; a lane holding
+# only linux coordinates needs no platform source (the negative control); and
+# a lane holding a nuttx coordinate needs both.
+printf 'nuttx,c,zenoh\n' > "$WORK/nuttx-coords"
+linux_mod="$(python3 "$manifest_py" lane-sources --platform linux)"
+linux_coords="$(python3 "$manifest_py" lane-sources --coords-from "$WORK/coords")"
+nuttx_coords="$(python3 "$manifest_py" lane-sources --coords-from "$WORK/nuttx-coords")"
+want_nuttx() { nros_grep_q -x nuttx-kernel <<< "$1" && nros_grep_q -x nuttx-apps <<< "$1"; }
+if ! want_nuttx "$linux_mod" || ! want_nuttx "$nuttx_coords" || [ -n "$linux_coords" ]; then
+    echo "FAIL: lane-sources does not follow the rows:" >&2
+    echo "       --platform linux: $(tr '\n' ' ' <<< "$linux_mod")" >&2
+    echo "       linux,rust,zenoh: $(tr '\n' ' ' <<< "$linux_coords")" >&2
+    echo "       nuttx,c,zenoh: $(tr '\n' ' ' <<< "$nuttx_coords")" >&2
+    fail=1
+else
+    echo "ok   lane-sources (a NuttX row needs the NuttX sources; a linux-only lane needs none)"
+fi
+
 if [ "$fail" -ne 0 ]; then
     exit 1
 fi

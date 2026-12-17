@@ -1661,6 +1661,38 @@ def compile_check_platform(entry):
     return "linux"
 
 
+def platform_sources(tokens, root):
+    """The index sources a build of rows on `tokens` needs. GitHub #7047.
+
+    A fixture platform token is one of a board descriptor's `names`
+    (`packages/boards/**/nros-board.toml`), and so is the index board key
+    beside it: `nuttx` sits with `qemu-armv7a-nuttx`, `nuttx-riscv` with
+    `rv-virt-nuttx`. Each such `[board.<key>]` lists in `packages` the
+    `[source.*]` entries its build reads, so a token's sources are the
+    source-named packages of the index boards its descriptor names. Nothing
+    is authored here: a new platform's sources come from its descriptor and
+    its index board. A token no descriptor names (`zephyr-cortex-m`, `fvp`)
+    contributes nothing, and neither does a board whose packages are all
+    tools (`linux`, `zephyr`).
+    """
+    import board_registry
+
+    index = board_registry.load(root / "nros-sdk-index.toml")
+    sources = index.get("source", {})
+    boards = index.get("board", {})
+    descriptors = board_registry.descriptor_index(root)
+    out = []
+    for token in tokens:
+        key = descriptors["by_name"].get(token)
+        if key is None:
+            continue
+        for name in descriptors["entries"][key].get("names") or []:
+            for pkg in (boards.get(name) or {}).get("packages", []):
+                if pkg in sources and pkg not in out:
+                    out.append(pkg)
+    return out
+
+
 def compile_check_in_coords(entry, coords):
     """Is this compile-check row in the lane `coords` describes? Issue 2510.
 
@@ -2650,6 +2682,9 @@ def main():
             # (`[board_example_lanes]`), so the scope's setup can provision
             # each with `nros setup <board>` (the board states its own needs).
             "lane-boards",
+            # GitHub #7047 -- the index sources the rows a lane builds need,
+            # so the build's preflight can require them up front.
+            "lane-sources",
         ],
     )
     p.add_argument("--manifest", default=DEFAULT_MANIFEST)
@@ -2730,6 +2765,43 @@ def main():
         }
         for key in sorted(boards):
             sys.stdout.write(f"{key}\n")
+        return
+
+    if a.command == "lane-sources":
+        # GitHub #7047 -- one source name per line: every `[source.*]` an
+        # index board of the rows this build reaches lists in its `packages`
+        # (`platform_sources`). The rows are the build's own selection:
+        # `--coords-from` for a coordinate lane; `--platform` for a module
+        # lane, whose fixture rows are that platform's while its compile-check
+        # stage, unnarrowed by coordinates, builds every row; neither for
+        # `all`. `--id` / `--builder` narrow further, as they narrow the build.
+        coords = _coords_for(a.coords_from) if a.coords_from else None
+        rows = []
+        for kind, entries in (
+            ("fixture", load(a.manifest)),
+            ("fixture", load_workspace_fixtures(a.manifest)),
+        ):
+            for e in entries:
+                if e.get("skip_build") or not e.get("platform"):
+                    continue
+                if coords is not None and not row_in_coords(e, coords):
+                    continue
+                if a.platform and e["platform"] != a.platform:
+                    continue
+                rows.append(e)
+        for e in load_compile_check_fixtures(a.manifest):
+            if not compile_check_modules_supplied(e):
+                continue
+            if coords is not None and not compile_check_in_coords(e, coords):
+                continue
+            rows.append({**e, "platform": compile_check_platform(e)})
+        rows = [
+            e for e in rows
+            if (not a.id or e.get("id") == a.id) and (not a.builder or e.get("builder") == a.builder)
+        ]
+        tokens = sorted({e["platform"] for e in rows})
+        for name in platform_sources(tokens, Path(a.manifest).resolve().parent.parent):
+            sys.stdout.write(f"{name}\n")
         return
 
     if a.command == "list-platforms":
