@@ -91,11 +91,11 @@ first-boot time.
    composable plugin), merged topics/services/actions with types, endpoint
    wiring, the scope tree (kept for diagnostics + budget attribution).
 2. **Contracts** — the ros-launch-manifest fields verbatim, post-merge:
-   per-endpoint `min_rate_hz`/`max_rate_hz`/`max_age_ms`/`jitter_ms`,
+   per-endpoint `min_rate_hz`/`max_rate_hz`/`max_latency_ms`/`max_outage_ms`/`jitter_ms`,
    `state`/`required` subscriber modes, `max_response_ms`, node paths
    (`max_latency_ms`, `correlation`/`tolerance_ms`), topic
-   `rate_hz`/`max_transport_ms`/`max_drop_rate`/`max_consecutive`/QoS,
-   scope paths (E2E latency + drop budgets).
+   `rate_hz`/`max_transport_ms`/`lossless`/`depends_on`/QoS (loss is stated in time on the subscribers since rlm v0.3.48),
+   scope paths (E2E latency budgets).
 3. **Execution/deployment** — the nano-ros extension, integrator-owned:
    - `deploy`: node → target assignment (`linux` process vs `mcu:<board>`
      image), host/domain/locator;
@@ -183,14 +183,16 @@ Consequences for anything added later:
    config (RFC-0045 baked rung), wiring → topic names. The existing
    `system.toml`-driven flow becomes the degenerate no-contracts case.
 2. **Runtime side**: the executor gains cheap on-target monitors driven by
-   layer-2 numbers baked into the image — `max_age_ms` check at take (needs
-   `header.stamp`), publish-rate/jitter accounting per callback-group tick.
+   layer-2 numbers baked into the image — a `max_latency_ms` check at take
+   (needs `header.stamp`) and a `max_outage_ms` watchdog that fires with no
+   take at all, publish-rate/jitter accounting per callback-group tick.
    This replaces play_launch's rcl interception on targets where no rcl
    exists. Violations surface through the existing diagnostics path.
 3. **Cross-machine budgets**: a scope path spanning MCU and Linux nodes is
    checked statically by the resolver's graph traversal; at run time each
-   side monitors its local slice, and `max_age_ms` at the Linux subscriber
-   catches the end-to-end total (age is E2E by construction).
+   side monitors its local slice, and the Linux subscriber's `max_outage_ms`
+   (and `max_latency_ms` on a synced link) bounds the end-to-end result: the
+   data age there is at most `max_latency + max_outage`.
 
 ### Input model; causality + execution modeling per consumer (2026-07-20)
 
@@ -227,8 +229,9 @@ structure* (chains + per-path ranks) into the model. That is **reverted**
   the parser gathers; they stay in `execution:`. nano-ros reads them and
   models its RTOS execution on top (it does not treat them as a finished
   scheduling plan).
-- **Runtime E2E monitoring stays stamp-based, no chain-id.** `age = now −
-  header.stamp` at the sink (`sub_endpoints.max_age_ms`); the subscription
+- **Runtime E2E monitoring stays stamp-based, no chain-id.** `latency = now −
+  header.stamp` at the sink (`sub_endpoints.max_latency_ms`, since rlm v0.3.48;
+  `max_age_ms` before); the subscription
   topic disambiguates the budget; the message carries its own origin time. The
   one behavioral dependency is **stamp preservation**: a relay forwards the
   incoming `header.stamp`; a re-stamping node is modeled periodic
@@ -264,6 +267,17 @@ W5); play_launch keeps `sched_derive` + the Linux realizer.
   neighborhood) — image size vs diagnosability.
 - Whether `nros plan` (launch → orchestration plan) folds into SystemModel
   consumption or stays a separate lighter path during migration.
+
+## Amendment (2026-12-17): transmission quality stated in time
+
+ros-launch-manifest v0.3.48 (nano-ros #6880) retired the subscriber's
+`max_age` and the topic's and event chain's `drop`. A subscriber states
+`max_latency` (one hop, publish to take; a later sample counts as lost),
+`max_outage` (the longest interval with no on-time take, a silence bound) and
+`availability`; a topic states `lossless` and `depends_on`; a link states
+`loss`. The model fields this RFC names are amended above in place. The
+runtime side's age check at take is now the latency check, and the silence it
+could never see is the outage watchdog.
 
 ## Review note (2026-11-13, phase-555 W2)
 

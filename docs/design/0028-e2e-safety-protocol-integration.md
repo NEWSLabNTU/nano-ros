@@ -260,7 +260,13 @@ through `nros-rmw`. Neither held. Amended 2026-11-13 (issue 2487).
 
 ### Per-frame freshness
 
-Amended 2026-12-03 (phase-597).
+Amended 2026-12-03 (phase-597). Amended 2026-12-17 (nano-ros #6880): the
+contract's `max_age` was retired by ros-launch-manifest v0.3.48 and split into
+`max_latency` (one hop, publish to take; a later sample counts as lost) and
+`max_outage` (a silence bound). The per-frame bound below judges the frame's
+own delay, so it is `max_latency`: the verdict `stale` became `late`, and every
+`max_age` spelling of the API became `max_latency`. The silence half is the
+executor's outage watchdog (`silence-runtime`), not this verdict.
 
 - **The age is a fact on every validated sample.** `IntegrityStatus::age_ms`
   is the receiver's wall clock minus the source timestamp in the attachment
@@ -276,26 +282,32 @@ Amended 2026-12-03 (phase-597).
   `FRESHNESS_STAMP_FLOOR_NS` (2020-01-01T00:00:00Z) is read as "no wall
   clock". No wire field says so.
 - **The verdict is per frame, and only against a stated bound.** A frame
-  older than the bound, or of unknown age, is `stale`, and `is_valid()`
-  requires `!stale`. With no bound, nothing is stale and `is_valid()` means
-  what it did before. One rule decides it, `IntegrityStatus::judged_against`.
+  that took longer than the bound, or of unknown age, is `late`, and
+  `is_valid()` requires `!late`. With no bound, nothing is late and
+  `is_valid()` means what it did before. One rule decides it,
+  `IntegrityStatus::judged_against`. An unknown age stays fail-closed here
+  even though the contract monitor counts such a take as on time: this
+  verdict vouches for one frame, and a bound the subscription stated cannot
+  be shown met.
 - **Where the bound comes from.** A subscription states it
-  (`.safety().max_age(ms)` on the typed builder). One that states none takes
-  its topic's contract `max_age` (the age-monitor row), so a contracted
-  endpoint refuses per frame what its monitor reports per window. The
+  (`.safety().max_latency(ms)` on the typed builder). One that states none
+  takes its topic's contract `max_latency` (the sub monitor row, where the
+  link's clocks are comparable), so a contracted endpoint refuses per frame
+  what its monitor reports per check. The
   executor holds the bound and judges the age the backend reports, on every
   validated callback path (Rust typed, Rust raw, C/C++ callback). A
-  `SafetyValidator` used directly takes it with `set_max_age`. C and C++
-  state it in the subscription options (`rcl_subscription_options_t::max_age_ms`,
-  `rclcpp::SubscriptionOptions::max_age_ms`; `0` = none of its own), a
+  `SafetyValidator` used directly takes it with `set_max_latency`. C and C++
+  state it in the subscription options (`rcl_subscription_options_t::max_latency_ms`,
+  `rclcpp::SubscriptionOptions::max_latency_ms`; `0` = none of its own), a
   field appended so every earlier field keeps its offset. The polling takes
   have no executor and so no contract row; they report `age_ms` and leave
   the comparison to the caller.
 - **Arrival timeouts are not this.** "Nothing arrived for N ms" is the
-  deadline QoS event's job. A per-frame verdict judges a frame that did
-  arrive.
+  contract's `max_outage`, judged by the executor's outage watchdog with no
+  frame at all, or the deadline QoS event. A per-frame verdict judges a frame
+  that did arrive.
 - C and C++ carry the same two facts: `age_ms` (`-1` when unknown) and
-  `stale`.
+  `late`.
 
 ### Rulings (2026-12-03)
 
@@ -361,12 +373,12 @@ Unstated, it is `0`. How it is stated:
 - C: `rcl_subscription_options_t` and `rcl_publisher_options_t` each have two
   reserved bytes at an aligned offset, so `data_id` (`uint16_t`) takes them
   and neither struct changes size.
-- C++: `nros_cpp_subscription_options_t` takes `data_id` after `max_age_ms`.
+- C++: `nros_cpp_subscription_options_t` takes `data_id` after `max_latency_ms`.
   On a 64-bit target it fits the tail padding, so the size does not change.
   `nros_cpp_publisher_create` has no options struct, so it gains one, on the
   subscription's precedent (a NULLable pointer, NULL meaning all defaults).
 - The contract: an endpoint row may state `data_id`. It is the default for an
-  endpoint that states none, as the contract `max_age` is for freshness.
+  endpoint that states none, as the contract `max_latency` is for freshness.
 - The backend gets it in `TopicInfo::data_id`. The cffi seam does not carry it
   yet: no backend behind the seam has a CRC carrier (piece 3).
 
@@ -388,7 +400,7 @@ Unstated, it is `0`. How it is stated:
 - **A frame whose CRC fails does not advance the tracker.** With the header
   covered, a failing CRC means the sequence number and the GID cannot be
   trusted either. The frame reports no gap and no duplicate, its age is
-  unknown (so it is `stale` under a bound), and the next good frame is judged
+  unknown (so it is `late` under a bound), and the next good frame is judged
   against the last good one.
 
 **What an older receiver does with a version 2 frame.** The zenoh-pico

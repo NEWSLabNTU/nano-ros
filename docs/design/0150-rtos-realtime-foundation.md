@@ -13,6 +13,11 @@ superseded-by: null
 
 # RFC-0150 — The RTOS real-time foundation
 
+> Amended 2026-12-17 (nano-ros #6880): ros-launch-manifest v0.3.48 retired the subscriber's `max_age` and
+> the loss count `drop`; their successors `max_latency`, `max_outage`, `availability` and a topic's
+> `lossless` replace them where this RFC names them, and the data age at a subscriber is bounded by
+> `max_latency + max_outage`.
+
 **Status:** Draft (2026-12-10). The scope, goals and units (sections 0 to 2) are agreed with the user; the
 transport design (section 6) is ruled, its component model and evidence levels accepted for now; the resolutions in
 section 7 are proposed. The rules of S1, S2, S3, S7 and S8 are written (section 3); S4 to S6 are written under
@@ -43,7 +48,7 @@ This document takes from rlm, and does not redefine: the meaning of every contra
 
 **G2. End-to-end bounds.** For every event chain with a latency requirement, derive an upper bound by composing G1's per-callback bounds with the sampling delay at each timer boundary and the transport delay on each hop, using rlm's composition rules. Reaction time is the default meaning of a chain's `max_latency`; data age is bounded wherever a contract states it.
 
-**G3. Reliability bounds.** For every loss or miss requirement (`drop`, `miss`: at most N in any W, no more than K consecutive), decide whether the image can meet it, deterministically and conservatively, from the per-hop and per-callback guarantees and the transport facts.
+**G3. Reliability bounds.** For every loss or miss requirement (`miss`: at most N in any W, no more than K consecutive; a topic's `lossless` and a subscriber's `max_outage`, which replaced the loss count `drop` in rlm v0.3.48), decide whether the image can meet it, deterministically and conservatively, from the per-hop and per-callback guarantees and the transport facts.
 
 **G4. Composition rules are the core.** G1 to G3 are reached through composition rules: callback to path, path to chain, hop to chain, task to core. The platform-agnostic rules are rlm's. The rules this document adds are the RTOS ones: how kernel scheduling, executor dispatch and transport tasks enter the per-callback bound. Each rule states its assumptions and is shown sound. A rule is taken from published analysis where one exists, and proved here only where none does.
 
@@ -781,7 +786,7 @@ S7.R11 and S7.R12 say when the guarantee begins (#6309). Every verdict above is 
  ───────────────────────────────────────────────────────  [S8.R5r]
   D_r + waited + release + R_κ + settle ≤ its deadline (FTTI, or the level's within),  else refuse on a safety image,
   report otherwise;
-  D_r = L + R_take + W + ε + g + R_mon     (the realized detection, below; ε only on a max-age row)
+  D_r = L + R_take + W + ε + g + R_mon     (the realized detection, below; ε only on a row judging max_latency)
   R_κ = S7's response time of the one callback κ that carries the level's reaction path (M1's carries relation),
         measured from κ's nominal release, so κ's own release jitter is inside it and is not charged again;
   release = how long κ may wait to be released after the verdict: a timer's period T, else the period of the
@@ -789,8 +794,11 @@ S7.R11 and S7.R12 say when the guarantee begins (#6309). Every verdict above is 
   waited, settle = as S8.R5 (each dwelling level run above, and the safe state's settle)
 ```
 
-**The realized detection term.** A monitor judged by the clock rather than by an arrival (`silence-runtime`
-over an age row's window, `max-age-runtime` over the same window, `min-rate-runtime` over its rate window)
+**The realized detection term.** (Amended 2026-12-17, nano-ros #6880: rlm v0.3.48 retired the subscriber's
+`max_age`; the window below is its successor `max_outage`, and the rule that reads a stamp is the one judging
+`max_latency`, `late-take-runtime`, whose late takes do not restart the window.) A monitor judged by the clock
+rather than by an arrival (`silence-runtime` over a sub row's outage window, `min-rate-runtime` over its rate
+window)
 reports on the first check after its window closes, and the executor checks at the start of a spin, before it
 dispatches. The window restarts at the last
 sample the executor took, not at the fault: the last sample sent before the fault may still be in flight, and then
@@ -801,7 +809,7 @@ queued until a pass takes it. A pass credits what it took at its end (#6586). So
 - **R_take, the take:** the pass that takes that sample ends at most R_take after the arrival. The credit is at the
   pass's end, after every callback it dispatches, so R_take is the largest S7 response time among the callbacks of
   the monitored executor's level.
-- **W, the window:** the row's silence window (its `max_age_ms`, or an armed contract `deadline` when shorter),
+- **W, the window:** the row's outage window (its `max_outage_ms`, or an armed contract `deadline` when shorter),
   or two rate windows for `min-rate-runtime`, since a stream that stops just after meeting its quota for one
   window is judged short only when the next one closes.
 - **g, the park's wake granularity:** the window's close is one of the park's deadline sources (#6586), so the
@@ -811,8 +819,8 @@ queued until a pass takes it. A pass credits what it took at its end (#6586). So
   execution time C_check (the check, a timing-profile term), release jitter g, and the level's own blocking. The
   executor may be in the middle of one of its own callbacks when the window closes, and the check waits for it,
   which is the level's non-preemptive blocking, B(κ).
-- **ε, the clock offset (a `max-age-runtime` row only):** a lateness detector also judges each taken sample's
-  age as the image's epoch clock minus the sample's `header.stamp`, so it reads the stamp of a clock that may not
+- **ε, the clock offset (a row whose `max_latency` is judged at run time only):** a lateness detector also
+  judges each taken sample's latency as the image's epoch clock minus the sample's `header.stamp`, so it reads the stamp of a clock that may not
   be its own (#6308). If the stamping clock is behind the monitor's by up to ε, a sample is judged late up to ε
   after it is. ε is zero only when the stamp is provably the image's own epoch clock:
   - every node upstream of the topic is a node of the image's model, on its real-time clock (`use_sim_time` as
@@ -842,7 +850,7 @@ voice: no realized FTTI is shown), when any term has no bound:
 - any callback at the monitored executor's level has a verdict without a bound (Misses, MeetsWeaklyHard or
   Unanalysable). R_take is a maximum over all of them, so one unbounded member leaves it unbounded. The finding
   names that callback, and the maximum is never taken over the bounded ones alone;
-- L, g or C_check is unstated, or ε for a `max-age-runtime` row.
+- L, g or C_check is unstated, or ε for a row whose `max_latency` is judged at run time.
 
 S8.R5 still holds as the necessary check on the declared terms. S8.R5r is the sufficient one on the realized
 terms. A realized total can be lower than the declared one (R_κ ≤ D_κ, and the declared max_latency is D_κ),
@@ -865,7 +873,7 @@ or higher (the declared check charges W alone for detection).
 - **L8.2 Mode soundness.** A requirement in mode Construction holds on the running image under A1 to A3 (L7.1, L7.4). One in mode Runtime holds up to the stated sacrifice. One in mode Monitored has each violation detected within its detection time, provided the monitor's own requirement is met (S8.R4).
 - **L8.3 FTTI.** If S8.R5 passes, a fault is detected and its reaction completes within the hazard's FTTI, under the same assumptions as its terms.
 - **L8.4 Realized FTTI.** If S8.R5r passes for a level, then for a fault at t₀ the level is entered by t₀ + its total, under A1 to A3. *Argument.*
-  1. The last sample sent before the fault leaves by t₀ and arrives by t₀ + L. The pass that takes it ends by t₀ + L + R_take, and credits it there, so the window restarts by then and closes by t₀ + L + R_take + W. A sample sent before the fault can only restart the window earlier, and none is sent after it. On a `max-age-runtime` row a sample that is late is also judged late by its stamp at most ε after it is, so its verdict is due by the same close plus ε.
+  1. The last sample sent before the fault leaves by t₀ and arrives by t₀ + L. The pass that takes it ends by t₀ + L + R_take, and credits it there, so the window restarts by then and closes by t₀ + L + R_take + W. A sample sent before the fault can only restart the window earlier, and none is sent after it. On a row whose `max_latency` is judged at run time a sample that is late is also judged late by its stamp at most ε after it is, so its verdict is due by the same close plus ε.
   2. The close is a deadline source of the park, so the executor's task is ready by t₀ + L + R_take + W + g.
   3. The check is the first thing its spin does. Once ready, it waits for at most the callback of its own level already running, plus the higher levels' interference. That's a job at that level with cost C_check and jitter g, so by S7 (L7.1) the verdict is out by t₀ + D_r.
   4. The verdict requests the reaction. κ is released within `release` of it and completes within R_κ of its nominal release (L7.1; R_κ counts from the nominal release, jitter included).
@@ -922,7 +930,7 @@ nano-ros's aim is that the system guarantees things end to end. So the guarantee
 | View | Written by | What it says | Portable |
 |---|---|---|---|
 | **Node** | the node author, in code | ROS QoS: reliability, history and depth, durability, deadline, lifespan, liveliness | yes: the same node on any RMW and link |
-| **System** | the integrator, in the contract | end-to-end requirements: a chain's `max_latency`, `max_age`, and `drop` and `miss` | yes: they state outcomes, not mechanisms |
+| **System** | the integrator, in the contract | end-to-end requirements: a chain's `max_latency` and `miss`, a subscriber's `max_latency`, `max_outage` and `availability`, a topic's `lossless` (`max_age` and `drop` until rlm v0.3.48) | yes: they state outcomes, not mechanisms |
 | **Realization** | derived, from the RMW profile, the link profile and the board's facts | for every hop, the components that actually run: queues, the tasks that drain them, retransmission, fragmentation, relays, the medium | no, by design: it is per deployment |
 
 Neither the node author nor the integrator writes the realization. The derivation builds it, and **every guarantee rests only on the realization**. QoS shapes the realization (a depth becomes a queue size, "reliable" selects a retransmission stage) but is not itself a guarantee.
@@ -994,7 +1002,7 @@ This extends what exists: each backend already states the policies it honours (`
 - A Conditional status carries its condition as a boolean expression over facts, with conjunction and simple arithmetic, for example `ceil(max_message / fragment.mtu) <= queue.depth`.
 - A `link` on a shared medium says `medium = "shared"` and names the bus facts table it is analysed with (6.5).
 
-**Two checks, deliberately separate.** QoS conformance protects the node author's expectation that the policy they asked for holds. The end-to-end check (S3, S7, S8) protects the system's requirements, and depends only on the realization, not on whether QoS was honoured literally: a `drop` requirement can hold over a link the integrator states is loss-free even with best-effort QoS, and fail over a lossy link even with reliable QoS.
+**Two checks, deliberately separate.** QoS conformance protects the node author's expectation that the policy they asked for holds. The end-to-end check (S3, S7, S8) protects the system's requirements, and depends only on the realization, not on whether QoS was honoured literally: a `lossless` requirement can hold over a link the integrator states is loss-free even with best-effort QoS, and fail over a lossy link even with reliable QoS.
 
 ### 6.5 Shared media, relays and loss (ruled)
 
@@ -1179,7 +1187,7 @@ Each decision below states what was chosen, the alternatives, the argument that 
 
 **Alternative.** Derive guarantees from the requested QoS.
 
-**Argument, by two counterexamples.** RELIABLE over TCP on a lossy link promises eventual delivery but no delivery time: a QoS-based guarantee would be unsound. BEST_EFFORT over a loss-free shared-memory link loses nothing: a QoS-based check would refuse a system that meets its `drop` requirement. So guarantees from QoS are neither sound nor complete, while the realization decides both cases correctly.
+**Argument, by two counterexamples.** RELIABLE over TCP on a lossy link promises eventual delivery but no delivery time: a QoS-based guarantee would be unsound. BEST_EFFORT over a loss-free shared-memory link loses nothing: a QoS-based check would refuse a system that meets its `lossless` requirement. So guarantees from QoS are neither sound nor complete, while the realization decides both cases correctly.
 
 ### 9.11 A transport is a composition of components
 

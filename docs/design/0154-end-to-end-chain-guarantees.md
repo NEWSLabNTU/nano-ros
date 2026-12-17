@@ -13,6 +13,11 @@ superseded-by: null
 
 # RFC-0154 — End-to-end chain guarantees
 
+> Amended 2026-12-17 (nano-ros #6880): ros-launch-manifest v0.3.48 retired the subscriber's `max_age` and
+> the loss count `drop`; their successors `max_latency`, `max_outage`, `availability` and a topic's
+> `lossless` replace them where this RFC names them, and the data age at a subscriber is bounded by
+> `max_latency + max_outage`.
+
 **Status:** Draft (proposed 2026-12-14 at the user's direction; the questions at the end await rulings).
 Tracking: #6647; its work items become sub-issues once the questions are ruled.
 
@@ -61,7 +66,7 @@ The RFC settles six things RFC-0150 and RFC-0151 leave open or state only in out
   rlm to compose; S7.R7 says a chain missing either is unbounded and names the step. Neither is
   implemented. Arrival models along topics (S3) are not built either, so sporadic and event-triggered hops
   have no propagated model.
-- **Measured at run time.** The executor's monitors check `max_age`, `max_latency`, deadline misses and
+- **Measured at run time.** The executor's monitors check `max_outage`, `max_latency`, deadline misses and
   route latency on the target.
 - **Proved in writing, in rlm.** rlm defines a contract semantics over timed traces
   ([contract-semantics.md](https://github.com/NEWSLabNTU/ros-launch-manifest/blob/fa4ae3a/docs/design/contract-semantics.md), section 4.3) and proves each composition rule it uses against it, in
@@ -109,7 +114,7 @@ certificate later shrinks what has to be trusted to the Lean definitions and a s
 | `Unbounded` | no finite bound follows from what is stated | every missing fact, each as an `Absent` premise naming the path or endpoint, the field, and which segment it would bound |
 | `Unanalysable` | a construct the analysis has no sound rule for (a plain mutex, an unanalysed multi-core cluster, an unbounded self-suspension) | the construct and the rule that refuses it |
 
-`Bounded` against the chain's `max_latency` or `max_age` gives meets or misses. A bound that rests on a
+`Bounded` against the chain's `max_latency` or its end's `max_latency + max_outage` (`max_age` until rlm v0.3.48) gives meets or misses. A bound that rests on a
 premise of kind `Absent` is never `Bounded`; RFC-0151's lint levels decide whether `Unbounded` warns or
 denies (deny on a safety image, as RFC-0151 Q8 ruled for the other real-time lints).
 
@@ -277,7 +282,7 @@ service-triggered path and an external event input). The analysis needs, per sou
 | periodic (`timer`) | `rate` | `rate`, `jitter` | none beyond `jitter` (0 when unstated, as rlm reads it) |
 | sporadic or event-triggered from outside (`input` from no publisher in the image), its keys read on the **receiving subscription** (the resolver refuses `min_rate` and `max_rate` on `topics.<name>`) | `arrival_curve.min_interarrival` or `max_rate` | `min_rate` (its **longest** gap: a sampled reader of a source that may fall silent has no age bound) | `min_rate` for age; `max_rate` for interference |
 | `aperiodic` | as above | as above | both, named |
-| fault-triggered (a `max_age` or `min_rate` fault's reaction) | the detection's rate | the detection time: the monitor's period plus its response time | the monitor's period |
+| fault-triggered (a `max_outage` or `min_rate` fault's reaction) | the detection's rate | the detection time: the monitor's period plus its response time | the monitor's period |
 | a service or action request | the client's rate, through the request topic | the client's rate and the server's `R⁺` | the client's rate |
 | `once` | none | out of the steady-state analysis (RFC-0150 S7.R11 covers start-up) | none |
 
@@ -304,7 +309,7 @@ For each chain route:
      `τ`, plus the fusing callback's `R⁺`.
 4. **One bound for both metrics.** Günzel et al. (ECRTS 2023) prove that the maximum reaction time and the
    maximum data age of a cause-effect chain are equal under almost any scheduler, so the bound answers both
-   `max_latency` and `max_age`. The rule's premises are recorded with the verdict, and a chain outside them
+   `max_latency` and `max_outage`. The rule's premises are recorded with the verdict, and a chain outside them
    is analysed for each metric apart.
 5. **Emit the certificate** (D8).
 
@@ -472,7 +477,7 @@ rlm's written semantics so the two cannot drift. Q1 asks where it lives.
 | L-c Model-checking cross-check | small examples modelled exactly as timed automata in UPPAAL, so an over-approximation that is not a bound shows up | medium, small examples only | for the worked examples |
 | L-d Per-build certificate | rlm emits each bounded chain's route, cuts, lemma per segment, numbers and fixed-point values; a checker proved in Lean accepts it or the build fails. Every shipped answer is then sound whatever the analyser's bugs (the POET approach: Maida, Bozhko and Brandenburg, ECRTS 2022; CertiCAN did the same for an industrial CAN tool, RTAS 2019) | medium: a certificate format and a small checker, run from Lean or as a Verus-verified Rust twin | yes once composition settles; Q6 |
 | L-e Verified implementation | translate the Rust analyser into Lean (Aeneas, Ho and Protzenko, ICFP 2022) and prove it equal to the algorithm | high while the code still changes | deferred |
-| L-f Run-time premise checks | monitors on the target for what every proof assumes: arrival curves (Neukirchner et al., RTSS 2012), `min_rate`, `max_age`, execution budgets; Copilot and its Ogma front end generate RTOS monitors and already target ROS 2 | low to medium; the executor already has the age, rate and deadline monitors | yes: G9 |
+| L-f Run-time premise checks | monitors on the target for what every proof assumes: arrival curves (Neukirchner et al., RTSS 2012), `min_rate`, `max_latency`, `max_outage`, execution budgets; Copilot and its Ogma front end generate RTOS monitors and already target ROS 2 | low to medium; the executor already has the latency, outage, rate and deadline monitors | yes: G9 |
 
 The base plus L-a, L-b and L-f is the plan the user's aim needs. L-d is what makes each build's answer
 provably sound rather than tested, and is recommended once the composition stops moving. L-e is deferred.
@@ -512,7 +517,7 @@ published work that combines assume-guarantee contracts with ROS 2 timing: rlm f
 
 **Vocabulary.** rlm keeps its own semantics as the normative one and publishes a mapping to the automotive
 timing standards, so users coming from them can read a contract: `max_latency` to AUTOSAR TIMEX's latency
-constraint (reaction), `max_age` to its age constraint, `sync:` to its synchronisation constraint, triggers to
+constraint (reaction), `max_latency + max_outage` to its age constraint, `sync:` to its synchronisation constraint, triggers to
 its event-triggering constraint, with EAST-ADL TADL2 alongside. CCSL (MARTE's clock constraint language) is a
 useful reference semantics for the `sync:` policies only.
 
@@ -615,7 +620,7 @@ names the premises it rests on, with their kind.
 | G6 | A requirement of at most m misses in K jobs that is met holds over every window of K | RFC-0150 S7.R8-wh | `rta` |
 | G7 | Every coupling between two chains is reported with its cause; a chain inside a reservation keeps its verdict whatever another chain inside its own reservation does | D6 | `chain-coupling`, `reservations` |
 | G8 | Verdicts hold from the start-up horizon, and after a mode change from its horizon | RFC-0150 S7.R11, S7.R12 | `horizons` |
-| G9 | A requirement in mode Monitored has each violation detected within its detection time, which is how a premise that turns out false on the target is caught | RFC-0150 S8, L8.2 | the executor's monitors (`max_age`, rate, latency, deadline) |
+| G9 | A requirement in mode Monitored has each violation detected within its detection time, which is how a premise that turns out false on the target is caught | RFC-0150 S8, L8.2 | the executor's monitors (`max_outage`, `max_latency`, rate, latency, deadline) |
 
 **Not promised, and reported as such:**
 
