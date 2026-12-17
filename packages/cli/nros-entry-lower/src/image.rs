@@ -444,8 +444,8 @@ pub struct ModeVariantRows {
     /// The mode's numbers for each rate/latency row; EMPTY when they are the
     /// base's, row for row (the install then aliases the base table).
     pub rows: Vec<ModeRow>,
-    /// Each age row's `max_age_ms`; EMPTY when they are the base's.
-    pub ages: Vec<u32>,
+    /// Each sub row's mode numbers; EMPTY when they are the base's.
+    pub ages: Vec<ModeAgeRow>,
     /// phase-462 W4c -- this mode's deadline for each context of
     /// [`MonitorTable::base_deadlines`], in its order.
     #[serde(default)]
@@ -475,6 +475,15 @@ pub struct ModeRow {
     pub max_latency_ms: u32,
     pub route_max_latency_ms: u32,
     pub route_deadline_ms: u32,
+}
+
+/// The numbers one mode gives one sub row (`nros_cpp_mode_age_row_t`). A mode
+/// with no path publishing the topic states `max_outage_ms` 0, so no outage
+/// accrues in it (rlm 4.3 `sub.max_outage`, nano-ros #6880).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ModeAgeRow {
+    pub max_latency_ms: u32,
+    pub max_outage_ms: u32,
 }
 
 /// phase-462 W3b -- one hazard of a [`MonitorTable`], in the shape the C/C++
@@ -577,14 +586,19 @@ pub struct MonitorRow {
 pub struct AgeRow {
     pub topic: String,
     pub fqn: String,
-    pub max_age_ms: u32,
+    /// One-hop latency bound, publish to take, ms; 0 = not judged at run
+    /// time.
+    #[serde(default)]
+    pub max_latency_ms: u32,
+    /// Outage bound, ms; 0 = none.
+    #[serde(default)]
+    pub max_outage_ms: u32,
+    /// The target's discovery allowance, ms, on the first outage interval.
+    #[serde(default)]
+    pub discovery_allowance_ms: u32,
     /// phase-462 W5b -- the contract's `deadline`, ms; 0 = none.
     #[serde(default)]
     pub deadline_ms: u32,
-    /// The subscriber states a `fault_reaction`: only then is silence past
-    /// `max_age_ms` judged (rlm register K16).
-    #[serde(default)]
-    pub detector: bool,
 }
 
 /// phase-308 — a metadata probe's tail: the identity it stamps into the

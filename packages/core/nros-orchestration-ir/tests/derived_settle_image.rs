@@ -9,7 +9,7 @@
 //! speed 30 km/h, the brake controller's `target_acceleration` -2.5 and
 //! `target_jerk` -1.5, a 256 ms response), `written.yaml` with the
 //! `vehicle.braking` keys replaced by `duration: 4166.666667ms`; both with
-//! `max_age: 100ms` on the detector's `scan` input, so the hazard's guard
+//! `max_outage: 100ms` on the detector's `scan` input, so the hazard's guard
 //! has a detector this executor observes and the hazard is lowered. The
 //! extension is never evaluated here: the model carries the derived settle
 //! as a number, with its source beside it.

@@ -12,11 +12,11 @@
 #   radar_loss   removes `radar` only, so it skips `lane_keep_hold`, which is
 #                available only once the HPC is lost (`requires_lost`).
 #
-# Every detector is a `max_age` evaluated on the node's own clock
+# Every detector is a `max_outage` evaluated on the node's own clock
 # (`mechanism: application`, stated in `ladder.system.posix.yaml` since rlm
 # v0.3.34 moved how a target realizes the contract to its platform file), the
 # one detector nano-ros's image and play_launch's checker both count as the
-# subscriber's age limit, so the two realizers' rows have the same terms.
+# subscriber's outage bound, so the two realizers' rows have the same terms.
 
 capabilities:
   hpc_alive: [/hpc/heartbeat]
@@ -83,15 +83,15 @@ nodes:
     sub:
       heartbeat:
         min_rate: 100Hz
-        max_age: 30ms
+        max_outage: 30ms
         fault_reaction: { on: [omission], reaction: declare_hpc_lost }
       lanes:
         min_rate: 20Hz
-        max_age: 150ms
+        max_outage: 150ms
         fault_reaction: { on: [omission], reaction: declare_blind }
       tracks:
         min_rate: 20Hz
-        max_age: 150ms
+        max_outage: 150ms
         fault_reaction: { on: [omission], reaction: declare_radar_lost }
     pub:
       hpc_state: { aperiodic: true }

@@ -486,9 +486,9 @@ impl<'s> Executor<'s> {
             // (`Some(default_epoch_us)`), and `ExecutorConfig::new` — the path
             // `nros::init_*` + `ctx.config()` takes — leaves `epoch_us: None`,
             // so EVERY hosted node built that way silently lost its wall clock.
-            // With no epoch, `Node::subscription` never attaches the age cell
-            // (it needs `(STAMP_OFFSET, epoch)` both `Some`), so a baked
-            // `max_age_ms` contract becomes a silently-dead monitor — the exact
+            // With no epoch, `Node::subscription` never attached the age cell
+            // (it needed `(STAMP_OFFSET, epoch)` both `Some`), so a baked
+            // take-age contract (since #6880 `max_latency_ms`) became a silently-dead monitor — the exact
             // outcome RFC-0052 says must never happen. The rate monitor rides
             // the GUARDED `clock_us_fn` and kept working, which is why only the
             // age half went quiet.
@@ -838,9 +838,9 @@ impl<'s> Executor<'s> {
             // (`Some(default_epoch_us)`), and `ExecutorConfig::new` — the path
             // `nros::init_*` + `ctx.config()` takes — leaves `epoch_us: None`,
             // so EVERY hosted node built that way silently lost its wall clock.
-            // With no epoch, `Node::subscription` never attaches the age cell
-            // (it needs `(STAMP_OFFSET, epoch)` both `Some`), so a baked
-            // `max_age_ms` contract becomes a silently-dead monitor — the exact
+            // With no epoch, `Node::subscription` never attached the age cell
+            // (it needed `(STAMP_OFFSET, epoch)` both `Some`), so a baked
+            // take-age contract (since #6880 `max_latency_ms`) became a silently-dead monitor — the exact
             // outcome RFC-0052 says must never happen. The rate monitor rides
             // the GUARDED `clock_us_fn` and kept working, which is why only the
             // age half went quiet.
@@ -3570,7 +3570,7 @@ pub enum WakeSourceId {
     /// park ends there so `route-deadline-runtime` judges it on time.
     RouteDeadline,
     /// The earliest close of an open contract-monitor window: an age row's
-    /// silence window (its `max_age_ms` or armed contract `deadline`) or a
+    /// outage window (its `max_outage_ms` or armed contract `deadline`) or a
     /// `min-rate-runtime` window. The park ends there so a rule judged by the
     /// clock, not by an arrival, judges on time (#6586).
     MonitorWindow,
@@ -4552,6 +4552,7 @@ impl<'s> Executor<'s> {
         super::monitor::check_table_capacity(table.len(), ages.len())?;
         self.monitor_table = table;
         self.age_table = ages;
+        super::monitor::publish_latency_bounds(ages);
         Ok(())
     }
 
@@ -4590,6 +4591,7 @@ impl<'s> Executor<'s> {
             panic!("set_age_table: {full}");
         }
         self.age_table = table;
+        super::monitor::publish_latency_bounds(table);
     }
 
     /// The installed age table (empty unless the entry set one).
@@ -4678,7 +4680,17 @@ impl<'s> Executor<'s> {
         match self.mode_tables.get(usize::from(want)) {
             Some(t) => {
                 self.monitor_table = t.monitors;
+                // #6880 -- outage accrues only while the mode has a path
+                // publishing the topic: a row that starts to accrue starts
+                // its clock at the mode's entry.
+                super::monitor::enter_mode_ages(
+                    self.age_table,
+                    t.ages,
+                    &mut self.age_states,
+                    now_us,
+                );
                 self.age_table = t.ages;
+                super::monitor::publish_latency_bounds(t.ages);
                 for d in t.deadlines {
                     if let Some(Some(sc)) = self.sched_contexts.get_mut(usize::from(d.sc)) {
                         sc.deadline_us = super::sched_context::OptUs::from_us(d.deadline_us);
@@ -4720,29 +4732,39 @@ impl<'s> Executor<'s> {
         self.epoch_us_fn = Some(epoch_us);
     }
 
-    /// W3b.5 — resolve a subscription's age hook at registration time:
-    /// exact topic match against the baked age table, only for stamped
-    /// types (`M::STAMP_OFFSET`). Issue 2215: with no epoch source the hook
-    /// still records the stamped take (the silence rule's evidence), and the
-    /// age is judged only once an epoch is installed.
-    fn age_lookup<M: RosMessage>(&self, topic: &str) -> Option<super::arena::AgeMon> {
-        M::STAMP_OFFSET?;
-        self.age_table
-            .iter()
-            .find(|a| a.topic == topic)
-            .map(|a| (a.cell, self.epoch_us_fn))
+    /// W3b.5 — resolve a subscription's take hook at registration time:
+    /// exact topic match against the baked sub table. Every take feeds the
+    /// outage rule; a stamped type's take is also timed against
+    /// `max_latency` when an epoch source is installed (issue 2215), and any
+    /// other take counts as on time (#6880: publish and take not comparable).
+    ///
+    /// The registration is the subscription's creation, so the row's outage
+    /// clock starts here.
+    fn age_lookup(&self, topic: &str) -> Option<super::arena::AgeMon> {
+        let row = self.age_table.iter().find(|a| a.topic == topic)?;
+        self.mark_sub_created(row.cell);
+        Some((row.cell, self.epoch_us_fn))
     }
 
-    /// The maximum age `topic`'s contract states for its subscriber, if its
-    /// age row states one. A validated subscription that states no bound of
+    /// #6880 -- note a contracted subscription's creation on its cell, on
+    /// this executor's monotonic clock (`max_outage`'s clock starts there).
+    /// With no clock nothing is noted, and the outage rule abstains anyway.
+    fn mark_sub_created(&self, cell: &super::monitor::SubMonitorCell) {
+        if let Some(clock) = self.clock_us_fn {
+            cell.mark_created((clock() / 1_000) as u32);
+        }
+    }
+
+    /// The latency bound (`max_latency`, publish to take) `topic`'s contract
+    /// states for its subscriber, if its sub row judges one at run time. A validated subscription that states no bound of
     /// its own judges each sample by this one, so a contracted endpoint
     /// refuses per frame what its monitor reports per window.
     #[cfg(feature = "safety-e2e")]
-    pub(crate) fn contract_max_age(&self, topic: &str) -> Option<u32> {
+    pub(crate) fn contract_max_latency(&self, topic: &str) -> Option<u32> {
         self.age_table
             .iter()
-            .find(|a| a.topic == topic && a.max_age_ms != 0)
-            .map(|a| a.max_age_ms)
+            .find(|a| a.topic == topic && a.max_latency_ms != 0)
+            .map(|a| a.max_latency_ms)
     }
 
     /// Bind a C/C++ callback subscription to its topic's
@@ -4762,6 +4784,7 @@ impl<'s> Executor<'s> {
         let Some(row) = self.age_table.iter().find(|a| a.topic == topic) else {
             return false;
         };
+        self.mark_sub_created(row.cell);
         let mon = Some(super::arena::RawAgeMon {
             cell: row.cell,
             epoch: self.epoch_us_fn,
@@ -6488,6 +6511,9 @@ impl<'s> Executor<'s> {
         for st in self.age_states.iter_mut() {
             *st = super::monitor::AgeState::default();
         }
+        // #6880 -- arming judges from now: a subscription created before the
+        // monitors armed starts its outage clock at the arming, not at its
+        // creation, since start-up is what the arming policy exempts.
         for spec in self.monitor_table.iter() {
             spec.cell
                 .max_latency_us
@@ -6497,8 +6523,11 @@ impl<'s> Executor<'s> {
         super::monitor::route_reset(self.monitor_table);
         for spec in self.age_table.iter() {
             spec.cell
-                .max_age_ms
+                .max_latency_ms
                 .store(0, core::sync::atomic::Ordering::Relaxed);
+            spec.cell
+                .created
+                .store(false, core::sync::atomic::Ordering::Relaxed);
             spec.cell
                 .takes
                 .store(0, core::sync::atomic::Ordering::Relaxed);
@@ -6742,7 +6771,8 @@ impl<'s> Executor<'s> {
                 .take(super::monitor::MAX_AGE_MONITORS)
                 .enumerate()
             {
-                if let Some(v) = super::monitor::check_age(spec, &mut self.age_states[i], now_us) {
+                if let Some(v) = super::monitor::check_outage(spec, &mut self.age_states[i], now_us)
+                {
                     self.violations.record(v);
                 }
             }
@@ -10821,7 +10851,7 @@ impl<'s> Executor<'s> {
         crate::rmw_type_registry::register_type::<M>()?;
 
         // W3b.5 — contracted-endpoint age hook (None = free).
-        let age_mon = self.age_lookup::<M>(topic_name);
+        let age_mon = self.age_lookup(topic_name);
 
         // Phase 403 W2 -- one number for the whole allocation. The region size,
         // the strategy's slot size and the pointer arithmetic must agree, so
@@ -11311,7 +11341,7 @@ impl<'s> Executor<'s> {
             sub_buffered_raw_safety_try_process,
         };
         type Entry<F> = SubBufferedRawSafetyEntry<F>;
-        let max_age_ms = self.contract_max_age(topic_name);
+        let max_latency_ms = self.contract_max_latency(topic_name);
 
         let SubscriptionOpen {
             slot,
@@ -11349,7 +11379,7 @@ impl<'s> Executor<'s> {
                     handle,
                     buffer,
                     callback,
-                    max_age_ms,
+                    max_latency_ms,
                 },
             );
         }
@@ -11573,14 +11603,14 @@ impl<'s> Executor<'s> {
         // Issue 1860 -- as `register_subscription_with_info_sized_inner`.
         rx_bytes: Option<usize>,
         // The bound the caller states; `None` falls back to the contract's.
-        max_age_ms: Option<u32>,
+        max_latency_ms: Option<u32>,
     ) -> Result<HandleId, NodeError>
     where
         M: crate::rmw_type_registry::MessageForRmw + 'static,
         F: FnMut(&M, &nros_rmw::IntegrityStatus) + 'static,
     {
         type Entry<M, F> = SubSafetyEntry<M, F>;
-        let max_age_ms = max_age_ms.or_else(|| self.contract_max_age(topic_name));
+        let max_latency_ms = max_latency_ms.or_else(|| self.contract_max_latency(topic_name));
 
         // Phase 212.K.7.6.b — see `create_publisher_on`.
         crate::rmw_type_registry::register_type::<M>()?;
@@ -11617,7 +11647,7 @@ impl<'s> Executor<'s> {
                     buffer,
                     sampled_len: 0,
                     callback,
-                    max_age_ms,
+                    max_latency_ms,
                     _phantom: PhantomData,
                 },
             );
@@ -13001,15 +13031,15 @@ impl<'s> Executor<'s> {
         // is exactly its role on the plain C path.
         rx_buffer_hint: usize,
         // The oldest sample this subscription accepts, in milliseconds. `None`
-        // = the topic's contract `max_age`, if it has one; a stated bound wins.
-        max_age_ms: Option<u32>,
+        // = the topic's contract `max_latency`, if it has one; a stated bound wins.
+        max_latency_ms: Option<u32>,
     ) -> Result<HandleId, NodeError> {
         use super::arena::{
             SubBufferedRawSafetyCEntry, TrailingBuf, sub_buffered_raw_safety_c_has_data,
             sub_buffered_raw_safety_c_try_process,
         };
         type Entry = SubBufferedRawSafetyCEntry;
-        let max_age_ms = max_age_ms.or_else(|| self.contract_max_age(topic_name));
+        let max_latency_ms = max_latency_ms.or_else(|| self.contract_max_latency(topic_name));
 
         let SubscriptionOpen {
             slot,
@@ -13048,7 +13078,7 @@ impl<'s> Executor<'s> {
                     buffer: buf,
                     callback,
                     context,
-                    max_age_ms,
+                    max_latency_ms,
                 },
             );
         }

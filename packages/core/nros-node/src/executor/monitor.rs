@@ -14,9 +14,12 @@
 //! the `nros-diagnostics` reporter.
 //!
 //! W3b.5 adds three more rules on the same drain:
-//! - `max-age-runtime` — subscriber take-age (epoch_now - header.stamp
-//!   peeked from the raw CDR buffer at `RosMessage::STAMP_OFFSET`,
-//!   recorded into a [`SubMonitorCell`] on the take path).
+//! - `late-take-runtime` — a subscriber's take later than its contract
+//!   `max_latency` (rlm 4.3, one hop, publish to take: epoch_now -
+//!   header.stamp peeked from the raw CDR buffer at `RosMessage::STAMP_OFFSET`,
+//!   recorded into a [`SubMonitorCell`] on the take path). Judged only where
+//!   the stamp and the receive clock are comparable; a late take counts as
+//!   lost.
 //! - `max-latency-runtime` — node-path (take → publish) latency: the
 //!   dispatch elapsed time is attributed to every monitored publisher
 //!   whose counter advanced during that dispatch (an upper bound on
@@ -51,17 +54,19 @@
 //!
 //! One more rule runs on the same drain, and it is the other half of
 //! what the contract's `fault_reaction` lowers to:
-//! - `silence-runtime` -- a contracted subscription that took NOTHING for a
-//!   whole `max_age_ms` window (`check_silence`). A violation is either "the
-//!   callback ran too long", which is the deadline action, or "the input
-//!   stopped coming", which is this; the four rules above can only see the
-//!   first kind.
+//! - `silence-runtime` -- the `max_outage` watchdog (rlm 4.3, nano-ros #6880):
+//!   a contracted subscription that has had no ON-TIME take for longer than
+//!   its `max_outage_ms`, on the executor's monotonic clock, from the
+//!   subscription's creation (`check_outage`). It fires with no take at all.
+//!   A violation is either "the callback ran too long", which is the deadline
+//!   action, or "the input stopped coming", which is this; the four rules
+//!   above can only see the first kind.
 
 use core::sync::atomic::Ordering;
 // portable-atomic: RMW ops (fetch_add/fetch_max/swap) exist even on
 // riscv32imc / Cortex-M0+ that lack native CAS (same choice as
 // `SporadicState` / `AtomicSporadicState` in sched_context.rs).
-use portable_atomic::AtomicU32;
+use portable_atomic::{AtomicBool, AtomicU32};
 
 /// One contracted publisher's counters. Baked as a `static` by codegen
 /// (or declared by the fixture); the publisher handle bumps `count` on
@@ -80,7 +85,7 @@ pub struct PubMonitorCell {
     /// take→publish work. This says how old the DATA is that the node just
     /// published, which is the quantity a chain is made of.
     ///
-    /// It exists to answer a question `max-age-runtime` cannot. That rule
+    /// It exists to answer a question `late-take-runtime` cannot. That rule
     /// measures epoch_now - stamp on the TAKE path, so if every node in a
     /// chain propagates the original stamp -- the usual ROS convention, each
     /// node copying its input's stamp to its output -- the age at the final
@@ -127,25 +132,42 @@ impl PubMonitorCell {
     }
 }
 
-/// One contracted subscriber's take-age accumulator (W3b.5). The take
-/// path records epoch_now - header.stamp per message (fetch_max); the
-/// age check drains it (swap 0) per window.
+/// One contracted subscriber's take accumulator. The take path records
+/// each take's publish-to-take latency (the epoch clock minus `header.stamp`,
+/// fetch_max) and counts the takes that were ON TIME; the outage check drains
+/// both (swap 0) per check.
+///
+/// rlm contract-semantics 4.3 `sub.max_latency` / `sub.max_outage`
+/// (v0.3.48, nano-ros #6880): a take later than `max_latency` counts as lost,
+/// so it is no evidence against an outage.
 #[derive(Debug, Default)]
 pub struct SubMonitorCell {
-    /// Max observed take-age (ms) in the current check window.
-    pub max_age_ms: AtomicU32,
-    /// Observations recorded since the last check, drained
-    /// (swap 0) by `check_age`. The age itself cannot answer "did anything
-    /// arrive": a window with no take and a window whose only take was
-    /// perfectly fresh both leave `max_age_ms` at 0.
+    /// Max observed publish-to-take latency (ms) since the last check.
+    pub max_latency_ms: AtomicU32,
+    /// ON-TIME takes recorded since the last check, drained (swap 0) by
+    /// `check_outage`: the outage rule's evidence. The latency alone cannot
+    /// answer "did anything arrive": a check with no take and a check whose
+    /// only take was perfectly fresh both leave `max_latency_ms` at 0.
     pub takes: AtomicU32,
+    /// The latency bound (ms) the take path judges "on time" against: the
+    /// installed row's `max_latency_ms`, written when a table is installed
+    /// or a mode entered ([`publish_latency_bounds`]). 0 = every take is on
+    /// time (no bound stated, or the link's clocks are not comparable).
+    pub latency_bound_ms: AtomicU32,
+    /// The monotonic ms at which the subscription this cell feeds was
+    /// created, valid when [`Self::created`] is set. `max_outage`'s clock
+    /// starts there, not at the first check, so a first sample that never
+    /// comes is charged from creation.
+    pub created_ms: AtomicU32,
+    /// [`Self::created_ms`] holds a creation instant.
+    pub created: AtomicBool,
     /// The executor slot + 1 whose readiness is this
     /// endpoint's arrival evidence, set when the contract's `deadline` is
     /// judged here rather than by the backend ([`admit_contract_deadline`]).
     /// 0 = not armed: the backend judges the deadline, or none is declared.
     pub deadline_slot: AtomicU32,
     /// Spins on which the armed slot had data, drained by
-    /// `check_age`. Counted for ANY message type, stamped or not, because a
+    /// `check_outage`. Counted for ANY message type, stamped or not, because a
     /// deadline is a promise about arrival and says nothing about stamps.
     pub arrivals: AtomicU32,
 }
@@ -153,39 +175,68 @@ pub struct SubMonitorCell {
 impl SubMonitorCell {
     pub const fn new() -> Self {
         Self {
-            max_age_ms: AtomicU32::new(0),
+            max_latency_ms: AtomicU32::new(0),
             takes: AtomicU32::new(0),
+            latency_bound_ms: AtomicU32::new(0),
+            created_ms: AtomicU32::new(0),
+            created: AtomicBool::new(false),
             deadline_slot: AtomicU32::new(0),
             arrivals: AtomicU32::new(0),
         }
     }
 
-    /// Take-path hook: record one message's age. `stamp_us` is the
-    /// peeked `header.stamp` as µs since the UNIX epoch, `epoch_now_us`
-    /// the receive-side wall clock. A stamp from the future clamps to 0.
+    /// Take-path hook: record one stamped take. `stamp_us` is the peeked
+    /// `header.stamp` as µs since the UNIX epoch, `epoch_now_us` the
+    /// receive-side wall clock, so their difference is the publish-to-take
+    /// latency. A stamp from the future clamps to 0.
     ///
-    /// Also the silence rule's only evidence that this
-    /// endpoint is being fed. It counts what the AGE rule can see, which is
-    /// stamped takes on a type that carries a stamp: a contracted endpoint
-    /// whose messages carry no readable stamp records nothing here and is
-    /// reported silent. That is the intended verdict rather than a gap --
-    /// its `max_age_ms` cannot be judged either, and an unjudgeable promise
-    /// reported as met is the silent class this phase exists to remove.
+    /// The take is ON TIME, and so evidence against an outage, when no
+    /// latency bound is installed or the latency is within it. A late take
+    /// counts as lost: it is recorded for `late-take-runtime` and does not
+    /// reset the outage clock.
     pub fn observe(&self, stamp_us: u64, epoch_now_us: u64) {
-        let age_ms = (epoch_now_us.saturating_sub(stamp_us) / 1_000).min(u32::MAX as u64) as u32;
-        self.max_age_ms.fetch_max(age_ms, Ordering::Relaxed);
+        let latency_ms =
+            (epoch_now_us.saturating_sub(stamp_us) / 1_000).min(u32::MAX as u64) as u32;
+        self.max_latency_ms.fetch_max(latency_ms, Ordering::Relaxed);
+        let bound = self.latency_bound_ms.load(Ordering::Relaxed);
+        if bound == 0 || latency_ms <= bound {
+            self.takes.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// A take whose latency cannot be judged: the type carries no stamp,
+    /// the stamp is not a real time, or the image has no epoch source on
+    /// the stamp's clock. Where publish and take are not comparable every
+    /// take is on time (rlm 4.3 `sub.max_latency`), so it is the outage
+    /// rule's evidence and `max_latency_ms` is left alone.
+    pub fn observe_untimed(&self) {
         self.takes.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// A stamped take on an image with NO epoch source: the
-    /// stamp was read (the type carries one and it is a real time), so the
-    /// take is the silence rule's evidence exactly as [`Self::observe`]'s is,
-    /// but its age cannot be computed against a clock that is not on the
-    /// stamp's epoch, so `max_age_ms` is left alone and `max-age-runtime`
-    /// judges nothing on such an image. An unstamped take is still not
-    /// evidence: nothing here counts arrivals.
-    pub fn observe_unaged(&self) {
-        self.takes.fetch_add(1, Ordering::Relaxed);
+    /// Note the instant (monotonic ms) the subscription this cell feeds was
+    /// created: the start of its first outage interval.
+    pub fn mark_created(&self, now_ms: u32) {
+        self.created_ms.store(now_ms, Ordering::Relaxed);
+        self.created.store(true, Ordering::Relaxed);
+    }
+
+    /// The creation instant, if one was noted.
+    fn creation_ms(&self) -> Option<u32> {
+        self.created
+            .load(Ordering::Relaxed)
+            .then(|| self.created_ms.load(Ordering::Relaxed))
+    }
+}
+
+/// Write each row's `max_latency_ms` into its cell, where the take path reads
+/// it to tell an on-time take from a late one. Called when a table is
+/// installed and when a mode is entered, so the bound a take is judged by is
+/// always the CURRENT mode's.
+pub(crate) fn publish_latency_bounds(table: &[AgeMonitorSpec]) {
+    for spec in table {
+        spec.cell
+            .latency_bound_ms
+            .store(spec.max_latency_ms, Ordering::Relaxed);
     }
 }
 
@@ -317,32 +368,36 @@ pub struct ReactionEvent {
 pub type ReactionHookFn =
     unsafe extern "C" fn(event: *const ReactionEvent, ctx: *mut core::ffi::c_void);
 
-/// One monitored subscriber endpoint (W3b.5 age contracts). Separate
-/// table from [`MonitorSpec`] — sub contracts key different endpoints
-/// and need no publish counter.
+/// One monitored subscriber endpoint (rlm 4.3 `sub.max_latency` /
+/// `sub.max_outage`, plus an armed contract `deadline`). Separate table from
+/// [`MonitorSpec`] — sub contracts key different endpoints and need no
+/// publish counter.
 #[derive(Debug, Clone, Copy)]
 pub struct AgeMonitorSpec {
     /// Topic name EXACTLY as the node passes it to `create_subscription`.
     pub topic: &'static str,
     /// Endpoint ref for violation reports (the SystemModel contract key).
     pub fqn: &'static str,
-    /// Declared max take-age (ms). 0 = no age contract.
-    pub max_age_ms: u32,
+    /// Declared one-hop latency bound, publish to take (ms). A take later
+    /// than it counts as lost (`late-take-runtime`, and no evidence against
+    /// an outage). 0 = not judged at run time: none declared, or the link's
+    /// clocks are not comparable, where every take counts as on time.
+    pub max_latency_ms: u32,
+    /// Declared outage bound (ms): the longest interval, on this executor's
+    /// monotonic clock, with no on-time take. Judged WITHOUT a take
+    /// (`silence-runtime`), from the subscription's creation. 0 = none.
+    pub max_outage_ms: u32,
+    /// The target's discovery allowance (ms), added to the FIRST outage
+    /// interval only (creation to the first on-time take). 0 = the first
+    /// interval is judged strictly from creation.
+    pub discovery_allowance_ms: u32,
     /// The contract's `deadline` for this endpoint, in the
     /// wire's milliseconds. 0 = none declared. Judged HERE only when the
     /// subscription's backend cannot judge it (see
     /// [`admit_contract_deadline`]); otherwise the backend's own deadline
     /// event is the detector and this row carries the number unread.
     pub deadline_ms: u32,
-    /// The subscriber states a `fault_reaction`, which makes it a detector:
-    /// silence past `max_age_ms` is an omission it reports
-    /// (`silence-runtime`). A subscriber without one is judged on the age of
-    /// what it takes and on no silence, since a subscriber that takes nothing
-    /// satisfies its age bound. An armed `deadline` judges silence either way:
-    /// that is what a deadline is.
-    // rlm contract-semantics 4.3 `sub.max_age`, register K16 (#6636).
-    pub detector: bool,
-    /// The endpoint's age accumulator.
+    /// The endpoint's take accumulator.
     pub cell: &'static SubMonitorCell,
 }
 
@@ -566,7 +621,7 @@ pub const MAX_VIOLATIONS: usize = crate::config::MAX_VIOLATIONS;
 /// A detected contract violation, in the play_launch rule-id vocabulary.
 #[derive(Debug, Clone)]
 pub struct Violation {
-    /// `"rate-hierarchy-runtime"` | `"max-age-runtime"` |
+    /// `"rate-hierarchy-runtime"` | `"late-take-runtime"` |
     /// `"max-latency-runtime"` | `"deadline-miss-runtime"` |
     /// `"stack-headroom-runtime"` | `"alive-supervision-runtime"` |
     /// `"silence-runtime"` | `"route-latency-runtime"` |
@@ -578,7 +633,7 @@ pub struct Violation {
     /// deadline misses).
     pub fqn: &'static str,
     /// Measured value. Unit is per-rule: milli-Hz for the rate rule, ms
-    /// for age/latency, µs for deadline misses, dropped activations for
+    /// for take latency/latency, µs for deadline misses, dropped activations for
     /// the timer-overrun rule.
     pub measured: u32,
     /// Declared bound, same unit as `measured`.
@@ -610,7 +665,10 @@ pub struct Violation {
 /// callback-trace marker ids are frozen against (`callback_trace.rs`).
 pub const RULE_IDS: [&str; 17] = [
     "rate-hierarchy-runtime",
-    "max-age-runtime",
+    // Code 2 was the take-age rule until rlm v0.3.48 retired the ~~`max_age`~~
+    // key (nano-ros #6880); its successor judges the same quantity (receive
+    // clock minus the stamp) against `max_latency`, so it keeps the code.
+    "late-take-runtime",
     "max-latency-runtime",
     "deadline-miss-runtime",
     "stack-headroom-runtime",
@@ -1789,102 +1847,127 @@ pub(crate) fn route_reset(table: &[MonitorSpec]) {
     }
 }
 
-/// Per-age-spec dedup state.
+/// Per-sub-row state: the outage clock and the report-once flags.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct AgeState {
+    /// `late-take-runtime` fired on the previous check (report once until a
+    /// check sees no late take).
     pub(crate) violated_last_window: bool,
-    /// phase-462 W2 -- the silence rule's window. `opened` is a plain bool for
+    /// phase-462 W2 -- the outage clock is running. A plain bool for
     /// the same reason [`MonitorState`]'s is: `now_us == 0` is a legitimate
     /// first sample.
     pub(crate) silence_opened: bool,
     /// Report-once-until-recovery, matching every other rule here.
     pub(crate) silence_reported: bool,
-    /// Monotonic MILLISECONDS of the last check that saw a take (or of the
-    /// first check, which starts the lease rather than judging it).
+    /// The current interval is the FIRST one (from creation, or from the
+    /// clock's opening, to the first on-time take): the row's
+    /// `discovery_allowance_ms` is added to it.
+    pub(crate) first_interval: bool,
+    /// Monotonic MILLISECONDS of the last on-time take (or of the interval's
+    /// start: the subscription's creation, else the first check).
     ///
     /// Milliseconds and `u32`, not the uss the clock hands out, because this
     /// array is INLINE in the `Executor` value (`[AgeState; MAX_AGE_MONITORS]`) and
     /// that value has a byte budget a knob-scaled table must not blow (issue
     /// 0961 / `storage.rs`'s `the_executor_value_does_not_scale_with_the_knobs`
     /// -- a `u64` here costs 8 rows x 16 B and fails it). The unit is the
-    /// contract's own (`max_age_ms`), the comparison is a wrapping delta, so
-    /// the 49-day rollover is not a discontinuity, and a silence window is
+    /// contract's own (`max_outage_ms`), the comparison is a wrapping delta, so
+    /// the 49-day rollover is not a discontinuity, and an outage window is
     /// never shorter than a millisecond.
     pub(crate) last_take_ms: u32,
 }
 
-/// phase-462 W2 -- the on-target liveliness lease: a contracted subscription
-/// that has taken NOTHING for a whole `max_age_ms` window.
+/// The outage watchdog (rlm contract-semantics 4.3 `sub.max_outage`, nano-ros
+/// #6880; `silence-runtime`): a contracted subscription that has had NO
+/// on-time take for longer than its window.
 ///
-/// The bound needs no new declaration and deliberately does not invent one.
-/// `max_age_ms` already says how old this input's data may be; data that never
-/// arrives is older than that by the same clock, so the window IS the declared
-/// bound. (`fault_reaction` selects what the executor then DOES about it; the
-/// reaction beyond reporting is the fault hook phase-462 W3 owns.)
-///
-/// Why this is not `max-age-runtime` with a longer arm: that rule judges a
-/// message that arrived. An input that stops entirely produces no message to
-/// judge, so it leaves the age rule silent forever -- the exact failure a
-/// `max_age_ms` promise is made against, and the one play_launch's reaction
-/// engine catches on the Linux side of the same contract.
+/// It needs no take to fire, and that is the point: an input that stops
+/// entirely produces no message to judge, so a check made at take time stays
+/// silent forever -- the omission `max_outage` exists to catch. The clock
+/// starts when the subscription was created ([`SubMonitorCell::mark_created`]),
+/// or at the first check when the cell noted no creation, and the first
+/// interval gets `allowance_ms` on top. A late take (past `max_latency`)
+/// counts as lost, so the take path does not count it in `took`.
 ///
 /// `now_us` is the executor's monotonic clock, `None` on a build with no clock
 /// at all. Then nothing is judged: a clock that never moves is a window that
 /// never elapses, and guessing a window from spin counts would put a tolerance
 /// nobody declared into a safety rule.
 ///
-/// phase-462 W5b -- `window_ms` is [`silence_window`]'s: the age bound, or the
-/// contract's `deadline` when the row is armed for one and it is shorter.
-fn check_silence(window_ms: u32, state: &mut AgeState, took: u32, now_us: u64) -> bool {
+/// phase-462 W5b -- `window_ms` is [`silence_window`]'s: the outage bound, or
+/// the contract's `deadline` when the row is armed for one and it is shorter.
+fn check_silence(
+    window_ms: u32,
+    allowance_ms: u32,
+    state: &mut AgeState,
+    took: u32,
+    now_us: u64,
+    created_ms: Option<u32>,
+) -> bool {
     let now_ms = (now_us / 1_000) as u32;
     if !state.silence_opened {
         state.silence_opened = true;
-        state.last_take_ms = now_ms;
-        return false;
+        state.first_interval = true;
+        state.last_take_ms = created_ms.unwrap_or(now_ms);
     }
     if took > 0 {
         state.last_take_ms = now_ms;
         state.silence_reported = false;
+        state.first_interval = false;
         return false;
     }
-    if now_ms.wrapping_sub(state.last_take_ms) < window_ms {
+    let limit = if state.first_interval {
+        window_ms.saturating_add(allowance_ms)
+    } else {
+        window_ms
+    };
+    // Judged in whole milliseconds, so a window that has run its full length
+    // counts as breached: the clock's own granularity, never a tolerance.
+    if now_ms.wrapping_sub(state.last_take_ms) < limit {
         return false;
     }
     if state.silence_reported {
-        return false; // still silent -- already reported
+        return false; // still in the outage -- already reported
     }
     state.silence_reported = true;
     true
 }
 
-/// Pure age check: drains the sub cell's window-max take-age and fires
-/// when it exceeds the declared bound. Report-once-until-recovery.
+/// phase-462 W5b -- the outage window and its evidence for one row:
+/// `(window_ms, evidence)`, or `None` when the row judges no outage at all.
 ///
-/// phase-462 W2 -- also the silence rule's tick, because the two verdicts read
-/// ONE observation (what this endpoint took since the last check) and reading
-/// it twice would let one rule's drain hide the other's evidence. They cannot
-/// both fire: with no takes the drained age is 0, so `max-age-runtime` has
-/// nothing to judge.
-/// phase-462 W5b -- the silence rule's window and its evidence for one row:
-/// `(window_ms, evidence)`, or `None` when the row judges no silence at all.
-///
-/// An age contract keeps W2's evidence (stamped takes, so an endpoint whose
-/// type carries no stamp still reads as unjudgeable) and an armed deadline
-/// shortens the window when it is the tighter bound. A row armed for a
-/// deadline ALONE counts arrivals, since a deadline promises arrival and
-/// nothing about stamps. Both counters are drained either way, so neither
-/// carries a stale window into the next check.
+/// A `max_outage` row counts on-time takes; an armed deadline shortens the
+/// window when it is the tighter bound. A row armed for a deadline ALONE
+/// counts arrivals, since a deadline promises arrival and nothing about
+/// stamps. Both counters are drained either way, so neither carries a stale
+/// window into the next check.
 fn silence_window(spec: &AgeMonitorSpec) -> Option<(u32, u32)> {
     let took = spec.cell.takes.swap(0, Ordering::Relaxed);
     let arrived = spec.cell.arrivals.swap(0, Ordering::Relaxed);
     let window = silence_window_ms(spec)?;
-    // A row armed for a deadline alone counts arrivals; an age contract
-    // counts stamped takes.
-    Some((window, if spec.max_age_ms == 0 { arrived } else { took }))
+    Some((
+        window,
+        if spec.max_outage_ms == 0 {
+            arrived
+        } else {
+            took
+        },
+    ))
 }
 
-/// Credit the silence evidence this pass's dispatch produced, at the end of
-/// the pass (#6586). The age check runs at the START of a pass, before
+/// The discovery allowance a row's first interval gets: only an outage row's
+/// (a deadline is a promise about arrivals between samples, and starts at the
+/// first one).
+fn first_allowance_ms(spec: &AgeMonitorSpec) -> u32 {
+    if spec.max_outage_ms == 0 {
+        0
+    } else {
+        spec.discovery_allowance_ms
+    }
+}
+
+/// Credit the outage evidence this pass's dispatch produced, at the end of
+/// the pass (#6586). The check runs at the START of a pass, before
 /// dispatch, so a take in pass k would otherwise be credited at pass k+1,
 /// and with the stream stopped that is the park ending at the OLD window's
 /// close: the window restarted there and a stopped stream was reported two
@@ -1907,34 +1990,39 @@ pub(crate) fn credit_silence_evidence(
         {
             st.last_take_ms = now_ms;
             st.silence_reported = false;
+            st.first_interval = false;
         }
     }
 }
 
-/// The silence window of one row, ms, or `None` when the row judges no
-/// silence: the age bound, or the armed contract `deadline` when it is the
+/// The outage window of one row, ms, or `None` when the row judges no
+/// outage: its `max_outage`, or the armed contract `deadline` when it is the
 /// tighter one. Reads no counter, so the park can ask it as often as it
 /// likes; [`silence_window`] (the judging side) reads the same window here.
+///
+/// Every `max_outage` row is judged, whether or not its subscriber states a
+/// `fault_reaction`: the bound is a silence bound by definition, so a breach
+/// is always a finding (rlm 4.3, register K16 as amended in v0.3.48). What a
+/// breach STARTS is the hazard table's business, and only a reacting
+/// subscriber is a hazard's detector there.
 fn silence_window_ms(spec: &AgeMonitorSpec) -> Option<u32> {
     let armed = spec.deadline_ms > 0 && spec.cell.deadline_slot.load(Ordering::Relaxed) != 0;
-    // Only a detector's age bound is a silence window (K16).
-    let age = if spec.detector { spec.max_age_ms } else { 0 };
-    match (age, armed) {
+    match (spec.max_outage_ms, armed) {
         (0, false) => None,
         (0, true) => Some(spec.deadline_ms),
-        (age, false) => Some(age),
-        (age, true) => Some(age.min(spec.deadline_ms)),
+        (outage, false) => Some(outage),
+        (outage, true) => Some(outage.min(spec.deadline_ms)),
     }
 }
 
-/// Time from now to the earliest close of an open silence window, in
+/// Time from now to the earliest close of an open outage window, in
 /// microseconds (0 when one is already due), or `None` when no row has a
 /// window waiting to be judged. This is the executor's wake source for the
-/// silence rule (#6586), the twin of [`route_next_due_us`]: without it a
+/// outage rule (#6586), the twin of [`route_next_due_us`]: without it a
 /// silent input on an executor with no timer was judged only when something
 /// else woke the loop, up to the entry's idle budget later.
 ///
-/// It covers every age row, an armed `deadline` and a `max_age_ms` alike,
+/// It covers every sub row, an armed `deadline` and a `max_outage_ms` alike,
 /// because both judge silence over [`silence_window_ms`]. A row whose window
 /// has not opened yet (no check has run) opens on the next check, which the
 /// first spin is; a row already reported waits for a take, which wakes the
@@ -1954,48 +2042,91 @@ pub(crate) fn silence_next_due_us(
         let Some(window) = silence_window_ms(spec) else {
             continue;
         };
+        let limit = if st.first_interval {
+            window.saturating_add(first_allowance_ms(spec))
+        } else {
+            window
+        };
         // The same wrapping delta `check_silence` judges by.
         let elapsed = now_ms.wrapping_sub(st.last_take_ms);
-        let due_us = u64::from(window.saturating_sub(elapsed)) * 1_000;
+        let due_us = u64::from(limit.saturating_sub(elapsed)) * 1_000;
         best = Some(best.map_or(due_us, |b| b.min(due_us)));
     }
     best
 }
 
-pub(crate) fn check_age(
+/// phase-462 W4 / #6880 -- entering a mode: a row on which outage starts to
+/// accrue (no window in the mode left, one in the mode entered) starts its
+/// clock NOW, since nothing accrued while no path published the topic; a row
+/// on which it stops accruing forgets its clock. Rows judged in both keep
+/// theirs.
+pub(crate) fn enter_mode_ages(
+    old: &[AgeMonitorSpec],
+    new: &[AgeMonitorSpec],
+    states: &mut [AgeState],
+    now_us: Option<u64>,
+) {
+    for (i, st) in states.iter_mut().enumerate().take(new.len()) {
+        let before = old.get(i).is_some_and(|s| s.max_outage_ms != 0);
+        let after = new[i].max_outage_ms != 0;
+        match (before, after) {
+            (false, true) => {
+                *st = AgeState::default();
+                if let Some(now_us) = now_us {
+                    st.silence_opened = true;
+                    st.last_take_ms = (now_us / 1_000) as u32;
+                }
+            }
+            (true, false) => *st = AgeState::default(),
+            _ => {}
+        }
+    }
+}
+
+/// One check of a sub row: the outage watchdog first, then the latency of
+/// what was taken since the last check. They read ONE observation (what this
+/// endpoint took since the last check), so a drain by one cannot hide the
+/// other's evidence.
+pub(crate) fn check_outage(
     spec: &AgeMonitorSpec,
     state: &mut AgeState,
     now_us: Option<u64>,
 ) -> Option<Violation> {
-    // A row with no silence window (a non-detector's age bound, K16) still
-    // judges the age of what it takes, below.
     if let Some((window_ms, took)) = silence_window(spec)
         && let Some(now_us) = now_us
-        && check_silence(window_ms, state, took, now_us)
+        && check_silence(
+            window_ms,
+            first_allowance_ms(spec),
+            state,
+            took,
+            now_us,
+            spec.cell.creation_ms(),
+        )
     {
         return Some(Violation {
             rule: "silence-runtime",
             fqn: spec.fqn,
-            // Takes in the window, against the window the contract declares.
+            // On-time takes in the window, against the window the contract
+            // declares.
             measured: 0,
             declared: window_ms,
             level: "",
         });
     }
-    if spec.max_age_ms == 0 {
+    let max_ms = spec.cell.max_latency_ms.swap(0, Ordering::Relaxed);
+    if spec.max_latency_ms == 0 {
         return None;
     }
-    let max_ms = spec.cell.max_age_ms.swap(0, Ordering::Relaxed);
-    if max_ms > spec.max_age_ms {
+    if max_ms > spec.max_latency_ms {
         if state.violated_last_window {
             return None;
         }
         state.violated_last_window = true;
         Some(Violation {
-            rule: "max-age-runtime",
+            rule: "late-take-runtime",
             fqn: spec.fqn,
             measured: max_ms,
-            declared: spec.max_age_ms,
+            declared: spec.max_latency_ms,
             level: "",
         })
     } else {
@@ -2572,9 +2703,10 @@ mod hazard_tests {
     static AGE_ROW: AgeMonitorSpec = AgeMonitorSpec {
         topic: "/scan",
         fqn: "/handler/scan",
-        max_age_ms: 100,
+        max_latency_ms: 0,
+        max_outage_ms: 100,
+        discovery_allowance_ms: 0,
         deadline_ms: 0,
-        detector: true,
         cell: &SUB_CELL,
     };
 
@@ -2791,9 +2923,10 @@ mod hazard_tests {
         pub static NROS_AGE_MONITORS: &[AgeMonitorSpec] = &[AgeMonitorSpec {
             topic: "/scan",
             fqn: "/handler/scan",
-            max_age_ms: 100u32,
+            max_latency_ms: 0,
+            max_outage_ms: 100,
+            discovery_allowance_ms: 0,
             deadline_ms: 0,
-            detector: true,
             cell: &NROS_AGE_CELL_0,
         }];
 
@@ -3579,105 +3712,155 @@ mod tests {
     }
 
     #[test]
-    fn stale_take_fires_age_once_until_recovery() {
+    fn a_late_take_fires_once_until_recovery() {
         static SC: SubMonitorCell = SubMonitorCell::new();
         let s = AgeMonitorSpec {
             topic: "/scan",
             fqn: "/perc/detector/scan",
-            max_age_ms: 100,
+            max_latency_ms: 100,
+            max_outage_ms: 0,
+            discovery_allowance_ms: 0,
             deadline_ms: 0,
-            detector: true,
             cell: &SC,
         };
+        publish_latency_bounds(core::slice::from_ref(&s));
         let mut st = AgeState::default();
 
-        // Fresh message: stamped 5 ms ago -- silent. Every tick here SEES a
-        // take, so the silence rule never opens a window (phase-462 W2).
+        // On time: stamped 5 ms ago -- silent.
         SC.observe(1_000_000_000, 1_000_005_000);
-        assert!(check_age(&s, &mut st, Some(0)).is_none());
-        // Stale: 250 ms old — fires with the measured age.
+        assert!(check_outage(&s, &mut st, Some(0)).is_none());
+        // Late: 250 ms publish to take -- fires with the measured latency.
         SC.observe(1_000_000_000, 1_000_250_000);
-        let v = check_age(&s, &mut st, Some(1_000)).expect("fires");
-        assert_eq!(v.rule, "max-age-runtime");
+        let v = check_outage(&s, &mut st, Some(1_000)).expect("fires");
+        assert_eq!(v.rule, "late-take-runtime");
         assert_eq!(v.fqn, "/perc/detector/scan");
         assert_eq!(v.measured, 250);
         assert_eq!(v.declared, 100);
-        // Still stale next window — suppressed.
+        // Still late next check -- suppressed.
         SC.observe(1_000_000_000, 1_000_300_000);
-        assert!(check_age(&s, &mut st, Some(2_000)).is_none());
-        // Recovers — clean window resets; stale again refires.
+        assert!(check_outage(&s, &mut st, Some(2_000)).is_none());
+        // Recovers -- an on-time check resets; late again refires.
         SC.observe(1_000_000_000, 1_000_010_000);
-        assert!(check_age(&s, &mut st, Some(3_000)).is_none());
+        assert!(check_outage(&s, &mut st, Some(3_000)).is_none());
         SC.observe(1_000_000_000, 1_000_999_000);
-        assert!(check_age(&s, &mut st, Some(4_000)).is_some());
+        assert!(check_outage(&s, &mut st, Some(4_000)).is_some());
     }
 
-    /// K16 (#6636) -- an age bound on a subscriber with no `fault_reaction`
-    /// implies no liveness: a subscriber that takes nothing satisfies it. Its
-    /// row judges the age of what it takes and never silence, and opens no
-    /// silence window for the executor to wake on.
+    /// rlm 4.3 (#6880): a take later than `max_latency` counts as lost, so it
+    /// is no evidence against an outage -- a stream of late samples is an
+    /// outage, and it is reported as one.
     #[test]
-    fn a_non_detector_age_row_judges_age_and_never_silence() {
-        static SC3: SubMonitorCell = SubMonitorCell::new();
+    fn a_late_take_does_not_reset_the_outage_clock() {
+        static SC: SubMonitorCell = SubMonitorCell::new();
         let s = AgeMonitorSpec {
             topic: "/scan",
             fqn: "/perc/detector/scan",
-            max_age_ms: 100,
+            max_latency_ms: 20,
+            max_outage_ms: 100,
+            discovery_allowance_ms: 0,
             deadline_ms: 0,
-            detector: false,
-            cell: &SC3,
+            cell: &SC,
         };
+        publish_latency_bounds(core::slice::from_ref(&s));
         let mut st = AgeState::default();
-        SC3.observe(1_000_000_000, 1_000_005_000);
-        assert!(check_age(&s, &mut st, Some(0)).is_none());
-        for t in [120_000, 10_000_000, 100_000_000] {
-            assert!(
-                check_age(&s, &mut st, Some(t)).is_none(),
-                "silent for {t} us is no violation"
-            );
-        }
-        assert_eq!(
-            silence_next_due_us(core::slice::from_ref(&s), core::slice::from_ref(&st), 0),
-            None
-        );
-        SC3.observe(1_000_000_000, 1_000_250_000);
-        let v = check_age(&s, &mut st, Some(100_001_000)).expect("a stale take fires");
-        assert_eq!(v.rule, "max-age-runtime");
+        // An on-time take opens the clock at t=0.
+        SC.observe(1_000_000_000, 1_000_005_000);
+        assert!(check_outage(&s, &mut st, Some(0)).is_none());
+        // Late takes only: the first check reports the lateness ...
+        SC.observe(1_000_000_000, 1_000_050_000);
+        let v = check_outage(&s, &mut st, Some(50_000)).expect("late take");
+        assert_eq!(v.rule, "late-take-runtime");
+        // ... and the outage clock kept running through them.
+        SC.observe(1_000_000_000, 1_000_050_000);
+        let v = check_outage(&s, &mut st, Some(101_000)).expect("outage");
+        assert_eq!(v.rule, "silence-runtime");
+        assert_eq!(v.declared, 100);
     }
 
-    /// phase-462 W2 -- an input that stops coming is a violation of the same
-    /// `max_age_ms` promise, and the age rule cannot see it.
+    /// The outage watchdog judges the time since the last on-time take.
     #[test]
     fn a_silent_subscription_fires_once_until_it_is_fed() {
         static SC2: SubMonitorCell = SubMonitorCell::new();
         let s = AgeMonitorSpec {
             topic: "/scan",
             fqn: "/perc/detector/scan",
-            max_age_ms: 100,
+            max_latency_ms: 0,
+            max_outage_ms: 100,
+            discovery_allowance_ms: 0,
             deadline_ms: 0,
-            detector: true,
             cell: &SC2,
         };
         let mut st = AgeState::default();
 
-        // t=0 opens the lease; a first check is never a verdict.
+        // A take at t=0 restarts the clock there.
         SC2.observe(1_000_000_000, 1_000_005_000);
-        assert!(check_age(&s, &mut st, Some(0)).is_none());
+        assert!(check_outage(&s, &mut st, Some(0)).is_none());
         // 50 ms of nothing, inside the declared 100 ms window.
-        assert!(check_age(&s, &mut st, Some(50_000)).is_none());
-        // 120 ms of nothing: the lease is up.
-        let v = check_age(&s, &mut st, Some(120_000)).expect("silence fires");
+        assert!(check_outage(&s, &mut st, Some(50_000)).is_none());
+        // 120 ms of nothing: the outage is past its bound.
+        let v = check_outage(&s, &mut st, Some(120_000)).expect("outage fires");
         assert_eq!(v.rule, "silence-runtime");
         assert_eq!(v.fqn, "/perc/detector/scan");
         assert_eq!(v.measured, 0, "nothing was taken");
         assert_eq!(v.declared, 100, "the window the contract declares");
         // Still silent -- one fault, not one per tick.
-        assert!(check_age(&s, &mut st, Some(500_000)).is_none());
-        // Fed again: the lease restarts and a later silence reports afresh.
+        assert!(check_outage(&s, &mut st, Some(500_000)).is_none());
+        // Fed again: the clock restarts and a later outage reports afresh.
         SC2.observe(1_000_000_000, 1_000_005_000);
-        assert!(check_age(&s, &mut st, Some(600_000)).is_none());
-        assert!(check_age(&s, &mut st, Some(650_000)).is_none());
-        assert!(check_age(&s, &mut st, Some(800_000)).is_some());
+        assert!(check_outage(&s, &mut st, Some(600_000)).is_none());
+        assert!(check_outage(&s, &mut st, Some(650_000)).is_none());
+        assert!(check_outage(&s, &mut st, Some(800_000)).is_some());
+    }
+
+    /// #6880 -- the outage watchdog fires with NO take at all: its clock
+    /// starts at the subscription's creation, so a first sample that never
+    /// comes is charged, and the discovery allowance stretches only that
+    /// first interval.
+    #[test]
+    fn the_outage_watchdog_fires_with_no_take_at_all() {
+        static NEVER: SubMonitorCell = SubMonitorCell::new();
+        let s = AgeMonitorSpec {
+            topic: "/scan",
+            fqn: "/perc/detector/scan",
+            max_latency_ms: 0,
+            max_outage_ms: 100,
+            discovery_allowance_ms: 0,
+            deadline_ms: 0,
+            cell: &NEVER,
+        };
+        // Created at t=10 ms; the first check is well after it, and nothing
+        // was ever taken.
+        NEVER.mark_created(10);
+        let mut st = AgeState::default();
+        assert!(check_outage(&s, &mut st, Some(60_000)).is_none());
+        assert_eq!(
+            silence_next_due_us(
+                core::slice::from_ref(&s),
+                core::slice::from_ref(&st),
+                60_000
+            ),
+            Some(50_000),
+            "the park ends at creation + max_outage"
+        );
+        let v = check_outage(&s, &mut st, Some(111_000)).expect("no take ever: an outage");
+        assert_eq!(v.rule, "silence-runtime");
+        assert_eq!(v.declared, 100);
+
+        // With a discovery allowance the FIRST interval is longer ...
+        static LATE_PEER: SubMonitorCell = SubMonitorCell::new();
+        let a = AgeMonitorSpec {
+            discovery_allowance_ms: 400,
+            cell: &LATE_PEER,
+            ..s
+        };
+        LATE_PEER.mark_created(0);
+        let mut st = AgeState::default();
+        assert!(check_outage(&a, &mut st, Some(450_000)).is_none());
+        assert!(check_outage(&a, &mut st, Some(501_000)).is_some());
+        // ... and only the first: once fed, the bound is max_outage alone.
+        LATE_PEER.observe_untimed();
+        assert!(check_outage(&a, &mut st, Some(600_000)).is_none());
+        assert!(check_outage(&a, &mut st, Some(701_000)).is_some());
     }
 
     /// The negative control for the same rule, in three parts: an
@@ -3685,40 +3868,48 @@ mod tests {
     #[test]
     fn silence_needs_a_contract_a_gap_and_a_clock() {
         static SC3: SubMonitorCell = SubMonitorCell::new();
-        // No age contract: nothing is promised, so nothing is judged.
+        // No outage bound: nothing is promised, so nothing is judged, and no
+        // window is opened for the executor to wake on.
         let uncontracted = AgeMonitorSpec {
             topic: "/t",
             fqn: "/n/t",
-            max_age_ms: 0,
+            max_latency_ms: 0,
+            max_outage_ms: 0,
+            discovery_allowance_ms: 0,
             deadline_ms: 0,
-            detector: true,
             cell: &SC3,
         };
         let mut st = AgeState::default();
-        assert!(check_age(&uncontracted, &mut st, Some(0)).is_none());
-        assert!(check_age(&uncontracted, &mut st, Some(10_000_000)).is_none());
+        assert!(check_outage(&uncontracted, &mut st, Some(0)).is_none());
+        assert!(check_outage(&uncontracted, &mut st, Some(10_000_000)).is_none());
+        assert_eq!(
+            silence_next_due_us(
+                core::slice::from_ref(&uncontracted),
+                core::slice::from_ref(&st),
+                0
+            ),
+            None
+        );
 
         // Contracted and fed on every tick: silent rule, silent drain.
         let s = AgeMonitorSpec {
-            max_age_ms: 100,
-            deadline_ms: 0,
-            detector: true,
+            max_outage_ms: 100,
             ..uncontracted
         };
         let mut st = AgeState::default();
         for tick in 0..10u64 {
             SC3.observe(1_000_000_000, 1_000_001_000);
             assert!(
-                check_age(&s, &mut st, Some(tick * 1_000_000)).is_none(),
-                "a fed endpoint never reports silence"
+                check_outage(&s, &mut st, Some(tick * 1_000_000)).is_none(),
+                "a fed endpoint never reports an outage"
             );
         }
 
         // No clock: degrade, never guess. A window measured in spins would be
         // a tolerance nobody declared.
         let mut st = AgeState::default();
-        assert!(check_age(&s, &mut st, None).is_none());
-        assert!(check_age(&s, &mut st, None).is_none());
+        assert!(check_outage(&s, &mut st, None).is_none());
+        assert!(check_outage(&s, &mut st, None).is_none());
     }
 
     #[test]
@@ -4823,9 +5014,10 @@ mod unserved_deadline_tests {
     static ROWS: [AgeMonitorSpec; 1] = [AgeMonitorSpec {
         topic: "/scan",
         fqn: "/h/scan",
-        max_age_ms: 0,
+        max_latency_ms: 0,
+        max_outage_ms: 0,
+        discovery_allowance_ms: 0,
         deadline_ms: 50,
-        detector: true,
         cell: &CELL,
     }];
     const ALL: QoSPolicyMask = QoSPolicyMask(u32::MAX);
@@ -4873,9 +5065,10 @@ mod unserved_deadline_tests {
         static T: [AgeMonitorSpec; 1] = [AgeMonitorSpec {
             topic: "/t",
             fqn: "/n/t",
-            max_age_ms: 0,
+            max_latency_ms: 0,
+            max_outage_ms: 0,
+            discovery_allowance_ms: 0,
             deadline_ms: 10,
-            detector: true,
             cell: &C,
         }];
         use crate::executor::slot_mask::SlotMask;
@@ -4901,9 +5094,10 @@ mod unserved_deadline_tests {
         static T: [AgeMonitorSpec; 1] = [AgeMonitorSpec {
             topic: "/t",
             fqn: "/n/t",
-            max_age_ms: 0,
+            max_latency_ms: 0,
+            max_outage_ms: 0,
+            discovery_allowance_ms: 0,
             deadline_ms: 10,
-            detector: true,
             cell: &C,
         }];
         C.deadline_slot.store(101, Ordering::Relaxed);
@@ -4921,26 +5115,30 @@ mod unserved_deadline_tests {
         let spec = AgeMonitorSpec {
             topic: "/t",
             fqn: "/n/t",
-            max_age_ms: 0,
+            max_latency_ms: 0,
+            max_outage_ms: 0,
+            discovery_allowance_ms: 0,
             deadline_ms: 10,
-            detector: true,
             cell: &C,
         };
         let mut st = AgeState::default();
-        assert!(check_age(&spec, &mut st, Some(1_000_000)).is_none());
+        assert!(check_outage(&spec, &mut st, Some(1_000_000)).is_none());
         assert!(
-            check_age(&spec, &mut st, Some(1_050_000)).is_none(),
+            check_outage(&spec, &mut st, Some(1_050_000)).is_none(),
             "unarmed"
         );
         C.deadline_slot.store(1, Ordering::Relaxed);
         let mut st = AgeState::default();
         assert!(
-            check_age(&spec, &mut st, Some(2_000_000)).is_none(),
+            check_outage(&spec, &mut st, Some(2_000_000)).is_none(),
             "opens"
         );
         C.arrivals.store(1, Ordering::Relaxed);
-        assert!(check_age(&spec, &mut st, Some(2_020_000)).is_none(), "fed");
-        let v = check_age(&spec, &mut st, Some(2_040_000)).expect("silent past 10 ms");
+        assert!(
+            check_outage(&spec, &mut st, Some(2_020_000)).is_none(),
+            "fed"
+        );
+        let v = check_outage(&spec, &mut st, Some(2_040_000)).expect("silent past 10 ms");
         assert_eq!((v.rule, v.declared), ("silence-runtime", 10));
     }
 }

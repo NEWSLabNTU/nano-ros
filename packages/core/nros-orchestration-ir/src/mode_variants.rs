@@ -265,7 +265,8 @@ pub fn apply_mode(model: &SystemModel, mode: &str) -> Result<ModeVariant, ModeEr
             OverrideTable::SubEndpoints => {
                 let e = c.sub_endpoints.get_mut(key).ok_or_else(missing)?;
                 match field.as_str() {
-                    "max_age" => e.max_age_ms = Some(ms()?),
+                    "max_outage" => e.max_outage_ms = Some(ms()?),
+                    "max_latency" => e.max_latency_ms = Some(ms()?),
                     "min_rate_hz" => {
                         e.min_rate_hz = Some(rate()?);
                         skip("a subscriber's rate NEED is judged on its publisher's row");
@@ -993,7 +994,7 @@ contracts:
       min_rate_hz: 10.0
   sub_endpoints:
     /listener/cmd:
-      max_age_ms: 200.0
+      max_outage_ms: 200.0
   node_paths:
     /talker/tick:
       output: [/talker/cmd]
@@ -1036,11 +1037,11 @@ contracts:
                 "max_latency"
             ),
             ov(
-                "nodes.listener.sub.cmd.max_age",
+                "nodes.listener.sub.cmd.max_outage",
                 "1s",
                 "sub_endpoints",
                 "/listener/cmd",
-                "max_age"
+                "max_outage"
             ),
             ov(
                 "event_chains.e2e.max_latency",
@@ -1060,7 +1061,7 @@ contracts:
         assert_eq!(rows[0].min_rate_hz_milli, 5_000);
         assert_eq!(rows[0].max_latency_ms, 50);
         assert_eq!(ages.len(), 1);
-        assert_eq!(ages[0].max_age_ms, 1_000);
+        assert_eq!(ages[0].max_outage_ms, 1_000);
         assert_eq!(
             v.not_lowered,
             [

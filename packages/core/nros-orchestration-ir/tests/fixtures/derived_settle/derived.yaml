@@ -89,7 +89,7 @@ structure:
 contracts:
   sub_endpoints:
     /safety/brake_controller/obstacles:
-      max_age_ms: 60.0
+      max_outage_ms: 60.0
       on_violation:
         on:
         - late
@@ -99,7 +99,7 @@ contracts:
         mechanism: qos
     /safety/obstacle_detector/scan:
       min_rate_hz: 50.0
-      max_age_ms: 100.0
+      max_outage_ms: 100.0
       qos:
         liveliness: manual_by_topic
         lease_duration_ms: 100.0

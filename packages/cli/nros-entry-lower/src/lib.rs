@@ -35,9 +35,9 @@ pub mod zephyr_image;
 pub use image::{
     AgeRow, ComponentKind, ComponentSeam, FactoryClass, GroupBind, HazardMember, HazardMonitor,
     HazardRow, HazardRung, LoweredBoot, LoweredBootConfig, LoweredProbe, LoweredRunners,
-    LoweredSched, LoweredSchedTasks, LoweredServices, LoweredTaskMemory, ModeDeadlineRow, ModeName,
-    ModeRow, ModeVariantRows, MonitorRow, MonitorTable, NodeBind, SchedContext, SchedTaskRow,
-    SchedTaskSetup, SetupNode, TaskStackRow, family_from_str,
+    LoweredSched, LoweredSchedTasks, LoweredServices, LoweredTaskMemory, ModeAgeRow,
+    ModeDeadlineRow, ModeName, ModeRow, ModeVariantRows, MonitorRow, MonitorTable, NodeBind,
+    SchedContext, SchedTaskRow, SchedTaskSetup, SetupNode, TaskStackRow, family_from_str,
 };
 pub use node::{LoweredEntry, LoweredNode, NodeIdentity, QosOverride, sanitize_pkg};
 

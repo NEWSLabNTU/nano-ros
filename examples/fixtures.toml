@@ -3274,7 +3274,7 @@ dir = "packages/testing/nros-tests/bins/safety-chatter-listener"
 # RFC-0052 / phase-296 W3b.4/.5 — the contract-monitor parity fixture. One
 # crate, three bins (contract-monitor-{pub,sub,diagsink}); building the crate
 # produces all three. Consumed by tests/contract_monitor_parity.rs (the
-# W3b.4/.5 cross-runtime "done-when": min_rate_hz + max_age violations report
+# W3b.4/.5 cross-runtime "done-when": min_rate_hz + max_latency violations report
 # on /diagnostics in the play_launch rule vocabulary; compliant twin silent).
 # phase-482 W3 gave it an `id`: the diagsink bin is also the `/diagnostics`
 # observer of the port-template cells (tests/port_templates_e2e.rs), and an id

@@ -4100,7 +4100,7 @@ impl<'c, 'e, 't, 's, M: MessageForRmw + 'static, const RX: usize>
             qos: self.qos,
             sched: self.sched,
             rx_explicit: self.rx_explicit,
-            max_age_ms: None,
+            max_latency_ms: None,
             _phantom: PhantomData,
         }
     }
@@ -4275,9 +4275,9 @@ pub struct TypedSubSafetyBuilder<
     /// Issue 1860 -- did the consumer NAME `RX` (`.rx_buffer::<N>()`), or is it
     /// the default the type's bound is clamped to? As `TypedSubscriptionBuilder`.
     rx_explicit: bool,
-    /// The maximum age stated with [`Self::max_age`]; `None` falls back to
+    /// The latency bound stated with [`Self::max_latency`]; `None` falls back to
     /// the topic's contract.
-    max_age_ms: Option<u32>,
+    max_latency_ms: Option<u32>,
     _phantom: PhantomData<M>,
 }
 
@@ -4285,16 +4285,17 @@ pub struct TypedSubSafetyBuilder<
 impl<'c, 'e, 't, 's, M: MessageForRmw + 'static, const RX: usize>
     TypedSubSafetyBuilder<'c, 'e, 't, 's, M, RX>
 {
-    /// The maximum age, in ms, a sample may have when it is received. An
-    /// older sample, or one whose age cannot be judged, reaches the callback
-    /// with `IntegrityStatus::stale` set, and `is_valid()` refuses it.
+    /// The latency bound, in ms, publish to take, a sample may have when it
+    /// is received (the contract's `max_latency`). A later sample, or one
+    /// whose age cannot be judged, reaches the callback with
+    /// `IntegrityStatus::late` set, and `is_valid()` refuses it.
     ///
     /// The age compares the publisher's wall clock with this host's, so it
     /// is only as good as the sync between them. Without this call the
-    /// topic's contract `max_age`, if it has one, is the bound; with neither,
-    /// nothing is stale.
-    pub fn max_age(mut self, max_age_ms: u32) -> Self {
-        self.max_age_ms = Some(max_age_ms);
+    /// topic's contract `max_latency`, if it has one, is the bound; with
+    /// neither, nothing is late.
+    pub fn max_latency(mut self, max_latency_ms: u32) -> Self {
+        self.max_latency_ms = Some(max_latency_ms);
         self
     }
 
@@ -4315,7 +4316,7 @@ impl<'c, 'e, 't, 's, M: MessageForRmw + 'static, const RX: usize>
             qos: self.qos,
             sched: self.sched,
             rx_explicit: true,
-            max_age_ms: self.max_age_ms,
+            max_latency_ms: self.max_latency_ms,
             _phantom: PhantomData,
         }
     }
@@ -4333,7 +4334,7 @@ impl<'c, 'e, 't, 's, M: MessageForRmw + 'static, const RX: usize>
                 self.qos,
                 callback,
                 if self.rx_explicit { Some(RX) } else { None },
-                self.max_age_ms,
+                self.max_latency_ms,
             )?;
         if let Some(sc) = self.sched {
             self.ctx.executor.bind_handle_to_sched_context(handle, sc)?;

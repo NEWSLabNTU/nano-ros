@@ -3,7 +3,7 @@
 //! Subscribes the `DiagnosticArray` topic both monitor sides publish to and
 //! prints one `DIAG rule=<rule-id> hw=<endpoint>` line per status. The test
 //! greps these lines: a violating pair must surface `rate-hierarchy-runtime`
-//! and `max-age-runtime`; a compliant twin must stay silent.
+//! and `late-take-runtime`; a compliant twin must stay silent.
 
 use std::time::{Duration, Instant};
 

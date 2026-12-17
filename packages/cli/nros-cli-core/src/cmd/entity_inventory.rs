@@ -1395,7 +1395,7 @@ contracts:
     /listener/chatter:
       qos: { depth: 1 }
     /other/chatter:
-      max_age_ms: 100.0
+      max_outage_ms: 100.0
 "#,
         )
         .expect("model fixture parses");

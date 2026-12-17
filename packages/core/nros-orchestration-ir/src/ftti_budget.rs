@@ -51,13 +51,17 @@
 //! guard's topic ([`crate::contract_monitors`]), and only on a subscriber
 //! that states a `fault_reaction`:
 //!
-//! | fault class        | rule                  | bound                       |
-//! | ---                | ---                   | ---                         |
-//! | omission, loss     | `silence-runtime`     | the subscriber's `max_age_ms` |
-//! | late               | `max-age-runtime`     | the subscriber's `max_age_ms` |
+//! | fault class          | rule              | bound                            |
+//! | ---                  | ---               | ---                              |
+//! | omission, loss, late | `silence-runtime` | the subscriber's `max_outage_ms` |
 //!
-//! A subscriber's `max_age` without a `fault_reaction` bounds what it takes
-//! and implies no liveness, and a publisher's `min_rate` is never a hazard's
+//! A late take counts as lost (rlm 4.3 `sub.max_latency`, v0.3.48), so it
+//! does not reset the outage clock: a guard whose samples arrive late is
+//! detected by the same watchdog, within the same bound, as one whose samples
+//! stop. `late-take-runtime` reports each late take earlier, but nothing
+//! bounds when a late sample is taken, so it is no detection bound.
+//! A subscriber's `max_outage` without a `fault_reaction` is reported but
+//! starts no reaction, and a publisher's `min_rate` is never a hazard's
 //! detector (rlm contract-semantics 4.3, register K16), so neither is offered.
 //! The fastest applicable row wins for each member. `overrun`, `reported`
 //! and rlm v0.3.13's `repetition`, `resequencing` and `insertion` have no
@@ -454,7 +458,7 @@ impl fmt::Display for FttiBudgetError {
                     "{} hazard(s) cannot meet a deadline on this image: a level of the \
                      fallback sequence is entered later than the hazard's `ftti_ms` or the \
                      level's own `within` (detection, the dwelling levels waited above it, \
-                     its route and its settle). Shorten a term (a tighter `max_age_ms` on the \
+                     its route and its settle). Shorten a term (a tighter `max_outage` on the \
                      guard, a faster reaction, a shorter period or dwell) or relax the \
                      deadline.",
                     bs.len()
@@ -481,8 +485,7 @@ fn detector(model: &SystemModel, topic: &str, kind: FaultKind) -> Option<Detecto
         }
     };
     let age_rule = match kind {
-        FaultKind::Omission | FaultKind::Loss => Some("silence-runtime"),
-        FaultKind::Late => Some("max-age-runtime"),
+        FaultKind::Omission | FaultKind::Loss | FaultKind::Late => Some("silence-runtime"),
         // rlm v0.3.13's communication classes need the previous stamp of
         // each publisher (repetition, resequencing) or the set of publishers
         // the contract names (insertion); the executor tracks neither, so
@@ -496,13 +499,13 @@ fn detector(model: &SystemModel, topic: &str, kind: FaultKind) -> Option<Detecto
     if let Some(rule) = age_rule {
         for sub in &wiring.subscribers {
             // K16 (#6636): only a subscriber that states a `fault_reaction`
-            // judges silence, so only it is a detector.
+            // reacts, so only it is a detector.
             let Some(age) = model
                 .contracts
                 .sub_endpoints
                 .get(sub)
                 .filter(|c| c.on_violation.is_some())
-                .and_then(|c| c.max_age_ms)
+                .and_then(|c| c.max_outage_ms)
             else {
                 continue;
             };
@@ -518,8 +521,8 @@ fn detector(model: &SystemModel, topic: &str, kind: FaultKind) -> Option<Detecto
 }
 
 /// What would give `topic` an executor-side detector (rlm register K16): a
-/// subscriber's `max_age` with a `fault_reaction`. Names the subscriber that
-/// states a `max_age` without one when there is such a subscriber, since
+/// subscriber's `max_outage` with a `fault_reaction`. Names the subscriber that
+/// states a `max_outage` without one when there is such a subscriber, since
 /// adding the reaction is then the whole change.
 fn detector_remedy_for(model: &SystemModel, topic: &str) -> String {
     let subs: Vec<&String> = model
@@ -535,20 +538,20 @@ fn detector_remedy_for(model: &SystemModel, topic: &str) -> String {
                 .contracts
                 .sub_endpoints
                 .get(s.as_str())
-                .is_some_and(|c| c.max_age_ms.is_some() && c.on_violation.is_none())
+                .is_some_and(|c| c.max_outage_ms.is_some() && c.on_violation.is_none())
         })
         .map(|s| s.as_str())
         .collect();
     if aged.is_empty() {
         format!(
-            "no subscriber on `{topic}` states a `max_age` with a `fault_reaction`, and a \
+            "no subscriber on `{topic}` states a `max_outage` with a `fault_reaction`, and a \
              publisher's `min_rate` is never a detector: give a subscriber on `{topic}` a \
-             `max_age` and a `fault_reaction`, and its `max_age` becomes the detector"
+             `max_outage` and a `fault_reaction`, and its `max_outage` becomes the detector"
         )
     } else {
         format!(
-            "`{}` states a `max_age` on `{topic}` but no `fault_reaction`, so it judges no \
-             silence: add a `fault_reaction` and its `max_age` becomes the detector",
+            "`{}` states a `max_outage` on `{topic}` but no `fault_reaction`, so its outage \
+             starts no reaction: add a `fault_reaction` and its `max_outage` becomes the detector",
             aged.join("`, `")
         )
     }
@@ -1018,10 +1021,10 @@ pub(crate) mod tests {
     }
 
     /// A reacting subscriber: its age bound is a silence window (K16).
-    pub(crate) const AGE_100: &str = "      max_age_ms: 100.0\n      on_violation:\n        \
+    pub(crate) const AGE_100: &str = "      max_outage_ms: 100.0\n      on_violation:\n        \
                                       on: [omission]\n        reaction: /handler/stop_path\n";
     /// The same bound with no `fault_reaction`: no detector.
-    pub(crate) const AGE_100_NO_REACTION: &str = "      max_age_ms: 100.0\n";
+    pub(crate) const AGE_100_NO_REACTION: &str = "      max_outage_ms: 100.0\n";
     pub(crate) const HAZARD: &str = "      monitors:\n        - members: [/scan]\n      on: omission\n      \
                           reaction: /handler/stop_path\n";
 
@@ -1073,7 +1076,7 @@ pub(crate) mod tests {
     }
 
     /// K16 (#6636): a publisher's `min_rate` is never a hazard's detector,
-    /// and neither is a subscriber's `max_age` without a `fault_reaction`.
+    /// and neither is a subscriber's `max_outage` without a `fault_reaction`.
     /// Either way the guard is unobserved and the budget abstains.
     #[test]
     fn only_a_reacting_subscriber_is_a_detector() {
@@ -1087,7 +1090,7 @@ pub(crate) mod tests {
             assert!(text.contains("fault_reaction"), "{sub:?}: {text}");
             assert!(text.contains("`/scan`"), "{sub:?}: {text}");
         }
-        // A subscriber stating a bare `max_age` is named: the reaction is
+        // A subscriber stating a bare `max_outage` is named: the reaction is
         // the whole change.
         let m = parse(&model_yaml(
             AGE_100_NO_REACTION,
@@ -1097,7 +1100,9 @@ pub(crate) mod tests {
         ));
         let text = hazard_budgets(&m).expect("resolves")[0].to_string();
         assert!(
-            text.contains("`/handler/scan` states a `max_age` on `/scan` but no `fault_reaction`"),
+            text.contains(
+                "`/handler/scan` states a `max_outage` on `/scan` but no `fault_reaction`"
+            ),
             "{text}"
         );
     }

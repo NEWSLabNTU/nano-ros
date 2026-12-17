@@ -6,7 +6,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
-description = "RFC-0052 / phase-296 W3b.4/.5 cross-runtime parity fixture. Three bins exercise the on-target contract monitors end-to-end over zenoh: `contract-monitor-pub` bakes a publisher rate contract (min_rate_hz) + publishes a stale-stamped std_msgs/Header, `contract-monitor-sub` bakes a subscriber max_age contract, and both drain their violations through the nros-diagnostics reporter onto /diagnostics; `contract-monitor-diagsink` observes /diagnostics and prints the rule ids. The test drives a violating pair (slow + stale) that must report rate-hierarchy-runtime / max-age-runtime and a compliant twin (fast + fresh) that must stay silent — the same contract play_launch enforces on the Linux runtime (RFC-0050 rule vocabulary)."
+description = "RFC-0052 / phase-296 W3b.4/.5 cross-runtime parity fixture. Three bins exercise the on-target contract monitors end-to-end over zenoh: `contract-monitor-pub` bakes a publisher rate contract (min_rate_hz) + publishes a stale-stamped std_msgs/Header, `contract-monitor-sub` bakes a subscriber max_latency contract, and both drain their violations through the nros-diagnostics reporter onto /diagnostics; `contract-monitor-diagsink` observes /diagnostics and prints the rule ids. The test drives a violating pair (slow + stale) that must report rate-hierarchy-runtime / late-take-runtime and a compliant twin (fast + fresh) that must stay silent — the same contract play_launch enforces on the Linux runtime (RFC-0050 rule vocabulary)."
 
 [[bin]]
 name = "contract-monitor-pub"

@@ -1407,7 +1407,7 @@ pub const KNOBS: &[KnobRow] = &[
         class: crate::KnobClass::Public,
         carries: None,
         prompt: Some("Contract-monitor age rows per executor (-1 = derive)"),
-        help: Some("Age contract rows one executor watches (nros-node build.rs\nMAX_AGE_MONITORS): one per contracted subscription\ncarrying max_age_ms. A separate knob from NROS_EXECUTOR_MAX_MONITORS\nbecause it is a separate table, so an image with rate contracts and\nno age contracts pays for one table only. `-1` derives it on the same\nterms, and a longer table is refused naming this knob."),
+        help: Some("Subscriber contract rows one executor watches (nros-node build.rs\nMAX_AGE_MONITORS): one per contracted subscription carrying\nmax_latency_ms, max_outage_ms or an on-target deadline. A separate knob from NROS_EXECUTOR_MAX_MONITORS\nbecause it is a separate table, so an image with rate contracts and\nno age contracts pays for one table only. `-1` derives it on the same\nterms, and a longer table is refused naming this knob."),
         default: crate::KnobDefault::Kconfig(&[
             crate::KconfigDefault { value: "-1", when: None },
         ]),

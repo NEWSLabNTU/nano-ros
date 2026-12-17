@@ -2335,15 +2335,15 @@ typedef struct rcl_subscription_options_t {
    */
   uint8_t _reserved[2];
   /**
-   * The oldest sample a validated subscription
+   * The latency bound, publish to take, a validated subscription
    * (`rclc_executor_add_subscription_raw_validated`) accepts, in
-   * milliseconds; an older sample, or one of unknown age, reports
-   * `stale`. `0` = no bound of its own: the topic's contract `max_age`
-   * applies when it has one, and otherwise nothing is stale. Appended,
-   * so the fields before it keep their offsets; a plain subscription
-   * ignores it.
+   * milliseconds; a later sample, or one of unknown age, reports
+   * `late`. `0` = no bound of its own: the topic's contract
+   * `max_latency` applies when it has one, and otherwise nothing is late.
+   * Appended, so the fields before it keep their offsets; a plain
+   * subscription ignores it.
    */
-  uint32_t max_age_ms;
+  uint32_t max_latency_ms;
 } rcl_subscription_options_t;
 
 /**
@@ -3571,10 +3571,11 @@ typedef struct rclc_integrity_status_t {
    */
   int64_t age_ms;
   /**
-   * `true` if the subscription states a maximum age and this sample is
-   * older, or of unknown age. Always `false` when none is stated.
+   * `true` if the subscription states a latency bound and this sample
+   * took longer, publish to take, or is of unknown age. Always `false`
+   * when none is stated. A late sample counts as lost.
    */
-  bool stale;
+  bool late;
 } rclc_integrity_status_t;
 
 /**
@@ -10048,7 +10049,7 @@ NROS_PUBLIC struct rcl_subscription_t rcl_get_zero_initialized_subscription(void
  * ADOPT-BOUNDED: nano-ros's options carry the scheduling context and the message-info flag, not rcl's `qos`,
  * `allocator` or rmw-specific options, so a ported `->qos` does not compile;
  * the handle's QoS is the one it was created with. They also carry the
- * validated path's maximum sample age (`max_age_ms`).
+ * validated path's latency bound (`max_latency_ms`).
  *
  * # Safety
  * `subscription` must be NULL or point to a valid `rcl_subscription_t`.

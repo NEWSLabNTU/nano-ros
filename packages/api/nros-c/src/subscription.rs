@@ -330,14 +330,14 @@ pub struct rcl_subscription_options_t {
     pub message_info: u8,
     /// Reserved for future use; must be zero.
     pub _reserved: [u8; 2],
-    /// The oldest sample a validated subscription
+    /// The latency bound, publish to take, a validated subscription
     /// (`rclc_executor_add_subscription_raw_validated`) accepts, in
-    /// milliseconds; an older sample, or one of unknown age, reports
-    /// `stale`. `0` = no bound of its own: the topic's contract `max_age`
-    /// applies when it has one, and otherwise nothing is stale. Appended,
-    /// so the fields before it keep their offsets; a plain subscription
-    /// ignores it.
-    pub max_age_ms: u32,
+    /// milliseconds; a later sample, or one of unknown age, reports
+    /// `late`. `0` = no bound of its own: the topic's contract
+    /// `max_latency` applies when it has one, and otherwise nothing is late.
+    /// Appended, so the fields before it keep their offsets; a plain
+    /// subscription ignores it.
+    pub max_latency_ms: u32,
 }
 
 impl rcl_subscription_options_t {
@@ -348,7 +348,7 @@ impl rcl_subscription_options_t {
             sched_context: 0,
             message_info: 0,
             _reserved: [0; 2],
-            max_age_ms: 0,
+            max_latency_ms: 0,
         }
     }
 }
@@ -360,7 +360,7 @@ impl rcl_subscription_options_t {
 /// ADOPT-BOUNDED: nano-ros's options carry the scheduling context and the message-info flag, not rcl's `qos`,
 /// `allocator` or rmw-specific options, so a ported `->qos` does not compile;
 /// the handle's QoS is the one it was created with. They also carry the
-/// validated path's maximum sample age (`max_age_ms`).
+/// validated path's latency bound (`max_latency_ms`).
 ///
 /// # Safety
 /// `subscription` must be NULL or point to a valid `rcl_subscription_t`.
@@ -1008,9 +1008,10 @@ pub struct rclc_integrity_status_t {
     /// be judged: one side has no wall clock. Only as accurate as the sync
     /// between the two clocks.
     pub age_ms: i64,
-    /// `true` if the subscription states a maximum age and this sample is
-    /// older, or of unknown age. Always `false` when none is stated.
-    pub stale: bool,
+    /// `true` if the subscription states a latency bound and this sample
+    /// took longer, publish to take, or is of unknown age. Always `false`
+    /// when none is stated. A late sample counts as lost.
+    pub late: bool,
 }
 
 /// Non-blocking poll that ALSO returns the E2E
@@ -1069,7 +1070,7 @@ pub unsafe extern "C" fn rclc_polling_subscription_take_validated(
                         },
                         publisher_changed: status.publisher_changed,
                         age_ms: status.age_ms.map_or(-1, i64::from),
-                        stale: status.stale,
+                        late: status.late,
                     };
                 }
                 to_copy as i32
