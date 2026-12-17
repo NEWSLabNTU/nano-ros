@@ -43,8 +43,17 @@ const SET_PREFIX: &str = ".env(\"NROS_";
 
 /// The `.env("NROS_…"` calls in one source text.
 pub fn env_sets(file: &str, text: &str) -> Vec<EnvSet> {
+    env_sets_in_lines(file, text.lines().enumerate().map(|(i, l)| (i + 1, l)))
+}
+
+/// The `.env("NROS_…"` calls in some of a file's lines, each with its 1-based
+/// line number.
+pub fn env_sets_in_lines<'a>(
+    file: &str,
+    lines: impl IntoIterator<Item = (usize, &'a str)>,
+) -> Vec<EnvSet> {
     let mut out = Vec::new();
-    for (i, line) in text.lines().enumerate() {
+    for (line_no, line) in lines {
         let mut rest = line;
         while let Some(at) = rest.find(SET_PREFIX) {
             let tail = &rest[at + ".env(\"".len()..];
@@ -55,7 +64,7 @@ pub fn env_sets(file: &str, text: &str) -> Vec<EnvSet> {
             if tail[name.len()..].starts_with('"') {
                 out.push(EnvSet {
                     file: file.to_string(),
-                    line: i + 1,
+                    line: line_no,
                     name: name.clone(),
                 });
             }
@@ -306,40 +315,45 @@ mod tests {
     /// tests names a variable something in the checkout reads at run time.
     #[test]
     fn every_runtime_env_a_test_sets_is_read_by_something() {
+        // Only a line naming an `NROS_` variable can set one or read one, so
+        // the corpus is those lines, read through the packs rather than with a
+        // seek per file (crate::repo_lines: 38 s cold on a spinning disk the
+        // other way, against a 60 s timeout).
         let root = crate::project_root();
-        let out = std::process::Command::new("git")
-            .args(["ls-files", "-z"])
-            .current_dir(&root)
-            .output()
-            .expect("git ls-files");
-        assert!(out.status.success(), "git ls-files failed");
-        let code_ext = [
-            "rs", "c", "h", "cpp", "hpp", "cc", "py", "sh", "just", "cmake",
+        let pathspecs = [
+            "*.rs",
+            "*.c",
+            "*.h",
+            "*.cpp",
+            "*.hpp",
+            "*.cc",
+            "*.py",
+            "*.sh",
+            "*.just",
+            "*.cmake",
+            "*justfile",
+            ":(exclude)docs/",
         ];
-        let mut corpus = Vec::new();
-        for path in String::from_utf8_lossy(&out.stdout).split('\0') {
-            let ext_ok = path
-                .rsplit_once('.')
-                .is_some_and(|(_, e)| code_ext.contains(&e))
-                || path.ends_with("justfile");
-            if !ext_ok || path.starts_with("docs/") {
-                continue;
-            }
-            if let Ok(text) = std::fs::read_to_string(root.join(path)) {
-                corpus.push((path.to_string(), text));
-            }
-        }
+        let files = crate::repo_lines::lines_containing(&root, "NROS_", &pathspecs)
+            .expect("read the checkout's NROS_ lines");
         let tests_dir = "packages/testing/nros-tests/";
-        let sets: Vec<EnvSet> = corpus
+        let sets: Vec<EnvSet> = files
             .iter()
-            .filter(|(p, _)| p.starts_with(tests_dir))
-            .flat_map(|(p, t)| env_sets(p, t))
+            .filter(|f| f.path.starts_with(tests_dir))
+            .flat_map(|f| env_sets_in_lines(&f.path, f.lines.iter().map(|(n, l)| (*n, l.as_str()))))
             .collect();
         assert!(
             sets.len() > 100,
             "found only {} `.env(\"NROS_…\"` calls: the scan is not reading the tests",
             sets.len()
         );
+        let corpus: Vec<(String, String)> = files
+            .iter()
+            .map(|f| {
+                let text: Vec<&str> = f.lines.iter().map(|(_, l)| l.as_str()).collect();
+                (f.path.clone(), text.join("\n"))
+            })
+            .collect();
         let bad = unread(&sets, corpus.iter().map(|(p, t)| (p.as_str(), t.as_str())));
         assert!(
             bad.is_empty(),
