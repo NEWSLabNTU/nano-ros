@@ -410,6 +410,64 @@ mod tests {
         assert_eq!(m["CYCLONEDDS_MAX_DESCRIPTOR_TYPES"][2], "yes");
     }
 
+    /// Build scripts the CMAKE road never runs, each with the configure-time
+    /// file that does its job there. The coverage table counts a Rust reader
+    /// as reached on that road because the image-env file goes to every cargo
+    /// command, but the FreeRTOS kernel on that road is `freertos_kernel`,
+    /// built by CMake, so the board build script that sizes it never runs:
+    /// a knob read only there (`NROS_MEMORY_HEAP_BYTES`) read `yes` while the
+    /// kernel kept the board's default heap.
+    // GitHub #7028.
+    const CMAKE_ROAD_UNRUN_SCRIPTS: &[(&str, &str)] = &[(
+        "packages/boards/nros-board-freertos/build.rs",
+        "cmake/platform/nano-ros-freertos.cmake",
+    )];
+
+    /// Every knob an unrun build script reads by its env name is read by its
+    /// CMake counterpart through `nros_image_env_value`, the one function that
+    /// sees the image's row on this road.
+    #[test]
+    fn the_cmake_road_reads_what_its_unrun_build_scripts_read() {
+        let root = repo_root();
+        let mut missing = Vec::new();
+        for (script, counterpart) in CMAKE_ROAD_UNRUN_SCRIPTS {
+            let rs = code(
+                &std::fs::read_to_string(root.join(script)).expect(script),
+                "//",
+            );
+            let cm = cmake_uses(&code(
+                &std::fs::read_to_string(root.join(counterpart)).expect(counterpart),
+                "#",
+            ));
+            let asked = |env: &str| {
+                cm.split("nros_image_env_value(")
+                    .skip(1)
+                    .any(|rest| names_word(rest.split(')').next().unwrap_or(""), env))
+            };
+            let read: Vec<&str> = nros_zephyr_build::KNOBS
+                .iter()
+                .filter(|r| r.retired.is_none())
+                .map(|r| r.env)
+                .filter(|env| rs.contains(&format!("\"{env}\"")))
+                .collect();
+            assert!(
+                !read.is_empty(),
+                "{script}: no knob read by name; the pairing is stale"
+            );
+            for env in read {
+                if !asked(env) {
+                    missing.push(format!("{env}: read by {script}, not by {counterpart}"));
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "the cmake road never runs these build scripts, so their knobs need a CMake \
+             reader (nros_image_env_value) in the file that does their job:\n  {}",
+            missing.join("\n  ")
+        );
+    }
+
     /// The rule's two halves on fixed text, so a change in a file's wording
     /// cannot quietly turn the measurement into one that never says `no`.
     #[test]

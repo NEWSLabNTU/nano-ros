@@ -283,6 +283,46 @@ if(NOT "${_nros_task_stack_guard}" STREQUAL "")
     endif()
 endif()
 
+# The image's explicit heap (`[image.<id>.knobs.memory] heap_bytes`,
+# `NROS_MEMORY_HEAP_BYTES`, in bytes) as the KiB `FreeRTOSConfig.h` takes
+# (`NROS_FREERTOS_HEAP_KB`). The cargo road converts in
+# nros-board-freertos/build.rs (`kib_of_heap_bytes`); this road had no
+# carrier, so the row reached nros-image-env.toml and stopped there and the
+# kernel kept the board's default heap. Same precedence as the stack guard
+# above: a `-D` wins, then the environment, then the image row. A size that is
+# not whole KiB is refused, as the cargo road refuses it: the header cannot
+# hold it, and rounding would build a heap nobody stated. It wins over the
+# per-RMW default selector above and is never adjusted (FreeRTOSConfig.h).
+# On `freertos_config`, so every TU agrees on `configTOTAL_HEAP_SIZE`
+# (issue 1197).
+# GitHub #7028.
+if(DEFINED NROS_MEMORY_HEAP_BYTES AND NOT "${NROS_MEMORY_HEAP_BYTES}" STREQUAL "")
+    set(_nros_heap_bytes "${NROS_MEMORY_HEAP_BYTES}")
+else()
+    nros_image_env_value(_nros_heap_bytes NROS_MEMORY_HEAP_BYTES)
+endif()
+string(STRIP "${_nros_heap_bytes}" _nros_heap_bytes)
+if(NOT "${_nros_heap_bytes}" STREQUAL "")
+    if(NOT _nros_heap_bytes MATCHES "^[0-9]+$")
+        message(FATAL_ERROR
+            "nano-ros: NROS_MEMORY_HEAP_BYTES='${_nros_heap_bytes}': expected a byte count "
+            "([image.<id>.knobs.memory] heap_bytes)")
+    endif()
+    math(EXPR _nros_heap_rem "${_nros_heap_bytes} % 1024")
+    if(NOT _nros_heap_rem EQUAL 0)
+        math(EXPR _nros_heap_below "${_nros_heap_bytes} - ${_nros_heap_rem}")
+        math(EXPR _nros_heap_above "${_nros_heap_below} + 1024")
+        message(FATAL_ERROR
+            "nano-ros: NROS_MEMORY_HEAP_BYTES=${_nros_heap_bytes} is not a whole number of KiB: "
+            "the FreeRTOS heap is configured in KiB, so state a multiple of 1024 (the nearest "
+            "are ${_nros_heap_below} or ${_nros_heap_above})")
+    endif()
+    if(TARGET freertos_config)
+        math(EXPR _nros_heap_kb "${_nros_heap_bytes} / 1024")
+        nros_freertos_config_define("NROS_FREERTOS_HEAP_KB=${_nros_heap_kb}")
+    endif()
+endif()
+
 # ---------------------------------------------------------------------------
 # Native-C platform shim (`packages/platform/nros-platform-freertos`). The
 # board overlay must have declared `freertos_kernel` + `lwip` (the shim
