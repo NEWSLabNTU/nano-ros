@@ -61,7 +61,7 @@ macros = ["dep:nros-macros"]
 # store. Gate: `check-size-markers-unlinked`.
 ffi-size-markers = []
 # phase-308 — the process-global recorder non-Rust adapters feed (see
-# `src/metadata_mode.rs`). Host probe only: it never ships in firmware, and a
+# `nros-metadata`'s `src/metadata_mode.rs`). Host probe only: it never ships in firmware, and a
 # build that enables it also replaces the RMW with a backend that transports
 # nothing. REQUIRES `alloc` (issue 0687 follow-up: a heap-allocated global,
 # not a file — the file write is `nros-cpp`'s `metadata_hooks`); the
@@ -71,7 +71,7 @@ ffi-size-markers = []
 # executor tells this recorder what each subscription registration says about
 # its own delivery shape. That is the only producer of the feature: a firmware
 # image never names it and never carries the global.
-metadata-mode = ["nros-rmw/sync-spin", "nros-node/registration-observer", "nros-rmw-cffi?/recorder-slot"]
+metadata-mode = ["nros-metadata/metadata-mode", "nros-rmw/sync-spin", "nros-node/registration-observer", "nros-rmw-cffi?/recorder-slot"]
 # Issue 2650 -- the Rust source-metadata harness (the CLI's generated
 # `render_harness_main`) records into its OWN recorder, not `metadata_mode`'s
 # global one, so it needs the parameter-prose observer alone: this compiles
@@ -91,7 +91,7 @@ probe-param-watch = ["nros-node/registration-observer"]
 # (`check-rtos-feature-set-excludes-analysis`). It needs the heap (`nros-node`
 # says so) and nothing else: the thread key and the file sink come from the
 # hosted edge that reads `$NROS_PROFILE_OUT`.
-profile-mode = ["nros-node/profile-mode"]
+profile-mode = ["nros-metadata/profile-mode", "nros-node/profile-mode"]
 # phase-359 W10 / issue 0687 — a CAPABILITY, not the `std` flavour, and it
 # lives HERE now: `src/env.rs` is the one place in the tree that reads the
 # process environment. It forwards to nothing, because there is nothing below
@@ -106,7 +106,7 @@ profile-mode = ["nros-node/profile-mode"]
 # C library is linked (`target_os = "linux"` on this tree) and is a
 # `compile_error!` elsewhere. It needs `alloc` (`Context` owns its strings) and
 # says so with a `compile_error!` rather than enabling it (clause (a)).
-env = []
+env = ["nros-metadata/env"]
 
 # phase-427 W10 — forwards `nros-node`'s armed `#[deprecated]` on
 # `ExecutorConfig::node_name` so a consumer of the FACADE can find its own call
@@ -122,6 +122,7 @@ deprecate-node-name-setter = ["nros-node/deprecate-node-name-setter"]
 #   diagnostics reach whatever `log` logger the program installs).
 log = ["nros-node/log", "nros-rmw/log"]
 alloc = [
+    "nros-metadata/alloc",
     "dep:portable-atomic-util",
     "nros-core/alloc",
     "nros-node/alloc",
@@ -142,7 +143,7 @@ alloc = [
 # Issue 1676 — `nros-diagnostics` rides with the vtable runtime: the contract
 # reporter (`contract::DiagSink`) maps a monitor violation to a
 # `DiagnosticArray` through it, for the Rust entry and for nros-cpp alike.
-rmw-cffi = ["dep:nros-rmw-cffi", "nros-node/rmw-cffi", "dep:nros-diagnostics"]
+rmw-cffi = ["nros-metadata/rmw-cffi", "dep:nros-rmw-cffi", "nros-node/rmw-cffi", "dep:nros-diagnostics"]
 # Phase 128.C.3 — `rmw-{zenoh,xrce,dds,cyclonedds}-cffi` features
 # deleted. Selection lives entirely in the manifest: depend on
 # `nros-rmw-<name>` directly and the `RMW_INIT_ENTRIES` walker
@@ -221,6 +222,7 @@ lending = ["rmw-cffi", "nros-rmw-cffi/lending"]
 
 # E2E safety protocol (CRC-32 + sequence tracking).
 safety-e2e = [
+    "nros-metadata/safety-e2e",
     "nros-node/safety-e2e",
     "nros-rmw/safety-e2e",
     "nros-rmw-cffi?/safety-e2e",
@@ -243,13 +245,13 @@ safety-e2e = [
 # phase-461 W6 — the parameter STORE: `declare_parameter`, launch seeds,
 # `--ros-args -p`, `ctx.parameter`. No queryable, and none of the service code
 # (issue 1897).
-param-store = ["nros-node/param-store"]
+param-store = ["nros-metadata/param-store", "nros-node/param-store"]
 # Parameter services for ROS 2 interop (ros2 param list/get/set): the store
 # plus `apply_param_services`, which registers the six servers per node.
 param-services = ["param-store", "nros-node/param-services"]
 
 # Lifecycle services for ROS 2 interop (ros2 lifecycle set|get|list|nodes — REP-2002).
-lifecycle-services = ["nros-node/lifecycle-services"]
+lifecycle-services = ["nros-metadata/lifecycle-services", "nros-node/lifecycle-services"]
 
 # phase-467 Q4 / ledger row `c:logging_rosout_enabled` — the `/rosout` log
 # bridge: `nros_log`'s queueing sink plus `nros_node::rosout`'s pump. A
@@ -292,6 +294,7 @@ nros-log = { version = "0.6.0", path = "../../core/nros-log" }
 # RFC-0140 D11 -- the one run-time reader of environment variables; `env`
 # below is the boot-config ladder built on it.
 nros-env = { version = "0.6.0", path = "../../core/nros-env" }
+nros-metadata = { version = "0.6.0", path = "../../core/nros-metadata", default-features = false }
 nros-rmw = { version = "0.6.0", path = "../../core/nros-rmw", default-features = false }
 nros-rmw-cffi = { version = "0.6.0", path = "../../rmw/cffi", default-features = false, optional = true }
 # Phase 248 C5c — the optional concrete-backend deps (`nros-rmw-zenoh`,

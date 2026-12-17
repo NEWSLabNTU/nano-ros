@@ -372,6 +372,7 @@ dependencies = [
  "nros-core",
  "nros-env",
  "nros-log",
+ "nros-metadata",
  "nros-node",
  "nros-params",
  "nros-platform",
@@ -465,6 +466,18 @@ version = "0.6.0"
 [[package]]
 name = "nros-log-wire"
 version = "0.6.0"
+
+[[package]]
+name = "nros-metadata"
+version = "0.6.0"
+dependencies = [
+ "nros-core",
+ "nros-env",
+ "nros-log",
+ "nros-node",
+ "nros-params",
+ "nros-rmw",
+]
 
 [[package]]
 name = "nros-node"

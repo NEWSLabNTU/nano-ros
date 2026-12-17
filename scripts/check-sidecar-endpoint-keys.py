@@ -4,7 +4,7 @@ issue 1522, and issue 0518 before it.
 
 THE FAILURE, TWICE
 ------------------
-`nros`'s `node_metadata.rs` writes each component's sidecar
+`nros-metadata`'s `node_metadata.rs` writes each component's sidecar
 (`metadata/<component>.json`); the CLI reads it back into the
 `deny_unknown_fields` structs of
 `nros-cli-core/src/orchestration/source_metadata.rs`. `deny_unknown_fields`
@@ -62,7 +62,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 
-EMITTER = REPO / "packages/api/nros/src/node_metadata.rs"
+EMITTER = REPO / "packages/core/nros-metadata/src/node_metadata.rs"
 READER = REPO / "packages/cli/nros-cli-core/src/orchestration/source_metadata.rs"
 
 _WRITER_FN = re.compile(r"^fn (write_([a-z0-9_]+)_json)\s*\(", re.M)

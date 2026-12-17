@@ -25,8 +25,8 @@
 //! # Layer discipline
 //!
 //! This crate is an ADAPTER. It contains no JSON, no schema struct and no slot
-//! arithmetic — all three live once, in `nros::node_metadata`, reached through
-//! `nros::metadata_mode`. If any of them appears here, the layer boundary has
+//! arithmetic — all three live once, in `nros_metadata::node_metadata`, reached through
+//! `nros_metadata::metadata_mode`. If any of them appears here, the layer boundary has
 //! been crossed and the count this whole mechanism exists to produce has two
 //! definitions again.
 //!
@@ -58,7 +58,7 @@
 
 #![cfg_attr(not(test), no_std)]
 
-use nros::node_metadata::EntityKind;
+use nros_metadata::node_metadata::EntityKind;
 use nros_rmw::{
     ClientTrait, Publisher, Rmw, RmwConfig, ServiceInfo, ServiceRequest, ServiceTrait, Session,
     Subscription, TopicInfo, TransportError,
@@ -93,12 +93,12 @@ pub struct MetadataClient {
     row: Option<RowSlot>,
 }
 
-type RowSlot = nros::metadata_mode::RecordedRow;
+type RowSlot = nros_metadata::metadata_mode::RecordedRow;
 
 /// Mark the row a handle's creation wrote, or say why not.
 fn mark(row: Option<RowSlot>) -> Result<(), TransportError> {
     match row {
-        Some(slot) if nros::metadata_mode::mark_runtime_created(slot) => Ok(()),
+        Some(slot) if nros_metadata::metadata_mode::mark_runtime_created(slot) => Ok(()),
         _ => Err(TransportError::InvalidArgument),
     }
 }
@@ -110,7 +110,7 @@ impl Rmw for MetadataRmw {
     fn open(self, _config: &RmwConfig<'_>) -> Result<Self::Session, Self::Error> {
         // No node is opened here. The session's config names ONE node, but a
         // component may declare several, and the ABI's `nros_cpp_node_create*`
-        // hook is what opens each — see `nros::metadata_mode::begin_node`.
+        // hook is what opens each — see `nros_metadata::metadata_mode::begin_node`.
         //
         // #5778 -- but the observers are armed here, not only when the first
         // node opens: a timer or guard condition is reported by the executor
@@ -118,7 +118,7 @@ impl Rmw for MetadataRmw {
         // node (`rclc_timer_init_default` takes no node). Every executor over
         // this backend opens this session before it has a slot, so nothing
         // it registers is missed.
-        nros::metadata_mode::listen_for_registrations();
+        nros_metadata::metadata_mode::listen_for_registrations();
         Ok(MetadataSession)
     }
 }
@@ -148,15 +148,15 @@ fn record(
     // Issue 2518 -- the seam names the node the entity is created on (it is
     // what the other backends key liveliness on), so the census files it
     // there rather than on the node opened last.
-    let rec = nros::metadata_mode::EntityRecord {
+    let rec = nros_metadata::metadata_mode::EntityRecord {
         qos: Some(qos),
         owner,
         // Who created it: the runtime for its own use, or the application.
         // A census checks only the application's against a contract.
         runtime_created,
-        ..nros::metadata_mode::EntityRecord::new(kind, name, type_name)
+        ..nros_metadata::metadata_mode::EntityRecord::new(kind, name, type_name)
     };
-    nros::metadata_mode::record_row(rec).ok_or(TransportError::PublisherCreationFailed)
+    nros_metadata::metadata_mode::record_row(rec).ok_or(TransportError::PublisherCreationFailed)
 }
 
 impl Session for MetadataSession {
@@ -168,7 +168,7 @@ impl Session for MetadataSession {
 
     /// nros-qos-exempt: this session carries no traffic, so no policy can be
     /// honoured OR violated — it exists to RECORD which entities an image
-    /// declares (`nros::metadata_mode`) and never opens a transport.
+    /// declares (`nros_metadata::metadata_mode`) and never opens a transport.
     ///
     /// phase-428 W9 — it inherited the trait's old `CORE` default, which was
     /// the wrong answer in both directions: it claimed four policies it does
@@ -410,18 +410,22 @@ mod tests {
 
     use super::*;
 
-    /// The recorder is process-global by design (see `nros::metadata_mode`), so
+    /// The recorder is process-global by design (see `nros_metadata::metadata_mode`), so
     /// tests touching it cannot run concurrently under cargo's thread-per-test
     /// harness.
     static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     /// The backend records through the shared recorder and nothing else — the
-    /// entities land in `nros::metadata_mode`, not in any local state here.
+    /// entities land in `nros_metadata::metadata_mode`, not in any local state here.
     #[test]
     fn session_creates_record_entities() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        nros::metadata_mode::reset();
-        assert!(nros::metadata_mode::begin_node("cpp_talker", "/", 0));
+        nros_metadata::metadata_mode::reset();
+        assert!(nros_metadata::metadata_mode::begin_node(
+            "cpp_talker",
+            "/",
+            0
+        ));
 
         let mut session = MetadataRmw.open(&RmwConfig::default()).expect("open");
         let topic = TopicInfo::new("/chatter", "std_msgs/msg/Int32", "");
@@ -439,8 +443,8 @@ mod tests {
             .create_client(&service, Default::default())
             .expect("cli");
 
-        assert_eq!(nros::metadata_mode::entity_count(), 4);
-        nros::metadata_mode::reset();
+        assert_eq!(nros_metadata::metadata_mode::entity_count(), 4);
+        nros_metadata::metadata_mode::reset();
     }
 
     /// phase-463 W1 -- the QoS the session is handed is the QoS the sidecar
@@ -449,8 +453,12 @@ mod tests {
     #[test]
     fn the_qos_received_is_the_qos_recorded() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        nros::metadata_mode::reset();
-        assert!(nros::metadata_mode::begin_node("cpp_talker", "/", 0));
+        nros_metadata::metadata_mode::reset();
+        assert!(nros_metadata::metadata_mode::begin_node(
+            "cpp_talker",
+            "/",
+            0
+        ));
 
         let mut session = MetadataRmw.open(&RmwConfig::default()).expect("open");
         let depth_one = nros_rmw::QoSProfile {
@@ -467,9 +475,9 @@ mod tests {
         let service = ServiceInfo::new("/operate", "tier4_system_msgs/srv/OperateMrm", "");
         session.create_service(&service, depth_one).expect("srv");
 
-        let export =
-            nros::node_metadata::SourceMetadataExport::new("pkg", "cpp_talker").language("cpp");
-        let json = nros::metadata_mode::to_json(&export).expect("serialize");
+        let export = nros_metadata::node_metadata::SourceMetadataExport::new("pkg", "cpp_talker")
+            .language("cpp");
+        let json = nros_metadata::metadata_mode::to_json(&export).expect("serialize");
         for array in ["\"subscribers\":", "\"services\":"] {
             let rows = &json[json.find(array).expect("array present")..];
             let rows = &rows[..rows.find(']').unwrap()];
@@ -482,7 +490,7 @@ mod tests {
                 "a default is not an observation: {rows}"
             );
         }
-        nros::metadata_mode::reset();
+        nros_metadata::metadata_mode::reset();
     }
 
     /// The staging slot this backend's spelling crosses the vtable through.
@@ -516,8 +524,8 @@ mod tests {
     #[test]
     fn the_written_name_is_recorded_when_one_is_stated() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        nros::metadata_mode::reset();
-        assert!(nros::metadata_mode::begin_node("talker", "/ns", 0));
+        nros_metadata::metadata_mode::reset();
+        assert!(nros_metadata::metadata_mode::begin_node("talker", "/ns", 0));
 
         let mut session = MetadataRmw.open(&RmwConfig::default()).expect("open");
         let written =
@@ -535,9 +543,10 @@ mod tests {
             .create_subscription(&unstated, Default::default())
             .expect("sub");
 
-        let export = nros::node_metadata::SourceMetadataExport::new("pkg", "talker").language("c");
-        let json = nros::metadata_mode::to_json(&export).expect("serialize");
-        nros::metadata_mode::reset();
+        let export =
+            nros_metadata::node_metadata::SourceMetadataExport::new("pkg", "talker").language("c");
+        let json = nros_metadata::metadata_mode::to_json(&export).expect("serialize");
+        nros_metadata::metadata_mode::reset();
         for needle in [
             "\"unresolved_topic\":{\"value\":\"chatter\",\"kind\":\"relative\"}",
             "\"unresolved_name\":{\"value\":\"~/reset\",\"kind\":\"private\"}",
@@ -552,7 +561,7 @@ mod tests {
     #[test]
     fn creating_without_an_open_node_fails_loudly() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        nros::metadata_mode::reset();
+        nros_metadata::metadata_mode::reset();
         let mut session = MetadataRmw.open(&RmwConfig::default()).expect("open");
         let topic = TopicInfo::new("/chatter", "std_msgs/msg/Int32", "");
         assert!(
@@ -560,6 +569,6 @@ mod tests {
                 .create_publisher(&topic, Default::default())
                 .is_err()
         );
-        nros::metadata_mode::reset();
+        nros_metadata::metadata_mode::reset();
     }
 }

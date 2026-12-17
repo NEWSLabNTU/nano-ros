@@ -2669,7 +2669,7 @@ pub fn newest_source_mtime(package_root: &Path) -> Option<SystemTime> {
 /// against.
 ///
 /// The SSoT is `nros::node_metadata::SOURCE_METADATA_SCHEMA_VERSION` in
-/// `packages/api/nros/src/node_metadata.rs`; the two workspaces do not share a
+/// `packages/core/nros-metadata/src/node_metadata.rs`; the two workspaces do not share a
 /// crate, so the number is restated here and pinned by
 /// `the_recorder_schema_version_matches_the_recorder` below rather than left
 /// to drift. A census whose recorder schema is not this one is STALE by
@@ -3845,8 +3845,8 @@ mod tests {
     /// because the two live in workspaces that share no crate.
     #[test]
     fn the_recorder_schema_version_matches_the_recorder() {
-        let recorder =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../api/nros/src/node_metadata.rs");
+        let recorder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../core/nros-metadata/src/node_metadata.rs");
         // Issue 1552 — this crate is built from the checkout, never packaged, so
         // the sibling is always there; its absence is a moved file, and a test
         // that returned here PASSED having compared nothing.

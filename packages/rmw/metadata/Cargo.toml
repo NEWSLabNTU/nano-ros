@@ -19,9 +19,10 @@ host-only = true
 host-only-reason = "host-only recording backend for the source-metadata probe (phase-308)"
 
 [dependencies]
-# The ONE recorder + schema emitter (phase-308's layer constraint). This crate
+# The ONE recorder + schema emitter (phase-308's layer constraint), in the
+# core-layer crate below both this backend and the facade (GL-0016). This crate
 # is an adapter; it must never serialize anything itself.
-nros = { path = "../../api/nros", default-features = false, features = ["metadata-mode", "alloc", "log"] }
+nros-metadata = { path = "../../core/nros-metadata", default-features = false, features = ["metadata-mode", "alloc"] }
 # Issue 1577 — the recording backend takes the trait default
 # `supports_process_in_place() == false`, i.e. it BUFFERS. Declared, so a probe
 # build is sized conservatively rather than from an in-place row.

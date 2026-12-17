@@ -54,10 +54,10 @@ cd "$repo_root" || exit 2
 # wrong schema would assert the opposite of what it exists to assert.
 recorder_schema="$(sed -n \
     's/^pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = \([0-9]*\);/\1/p' \
-    packages/api/nros/src/node_metadata.rs)"
+    packages/core/nros-metadata/src/node_metadata.rs)"
 if [ -z "$recorder_schema" ]; then
     echo "check-entity-census: cannot read SOURCE_METADATA_SCHEMA_VERSION out of" \
-        "packages/api/nros/src/node_metadata.rs" >&2
+        "packages/core/nros-metadata/src/node_metadata.rs" >&2
     exit 2
 fi
 # EXPORTED, because the stub probe below is written by a QUOTED heredoc (so the

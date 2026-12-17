@@ -631,7 +631,7 @@ pub struct EntityMetadata {
     /// A subscription that opted into E2E message-integrity
     /// validation (`.safety()`): the runtime registers it via
     /// `create_generic_subscription_with_integrity` and surfaces
-    /// [`IntegrityStatus`](crate::IntegrityStatus) through `CallbackCtx::integrity()`.
+    /// [`IntegrityStatus`](nros_rmw::IntegrityStatus) through `CallbackCtx::integrity()`.
     /// Ungated (a plain flag) — only the runtime branch that reads it is gated on
     /// `safety-e2e`, so when the capability is off the flag is simply ignored
     /// (the subscription registers as a basic one). `false` for every other entity.
@@ -639,7 +639,7 @@ pub struct EntityMetadata {
     /// A subscription that asked for the message's metadata
     /// (`create_subscription_for_callback_name_with_message_info`): the
     /// runtime registers it on the info path and surfaces
-    /// [`MessageInfo`](crate::MessageInfo) through
+    /// [`MessageInfo`](nros_core::MessageInfo) through
     /// `CallbackCtx::message_info()`. `false` for every other entity.
     pub message_info: bool,
     /// Can THIS subscription's registration dispatch out of the
@@ -834,7 +834,10 @@ pub(crate) fn copy_str_keep_tail(value: &str) -> Result<MetadataString, NodeMeta
     Ok(out)
 }
 
-pub(crate) fn copy_str(value: &str) -> Result<MetadataString, NodeMetadataError> {
+/// Copy `value` into a [`MetadataString`], refusing one that does not fit.
+/// Public for `nros::node`, which builds metadata from the crate above.
+#[doc(hidden)]
+pub fn copy_str(value: &str) -> Result<MetadataString, NodeMetadataError> {
     let mut out = MetadataString::new();
     out.push_str(value)
         .map_err(|_| NodeMetadataError::NameTooLong)?;
@@ -1326,7 +1329,11 @@ impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usi
             .map_err(|_| NodeMetadataError::Capacity)
     }
 
-    pub(crate) fn push_callback_effect(
+    /// Record one callback effect. Public for `nros`'s registration sink
+    /// (`nros::node`), which records through this recorder from the crate
+    /// above; not an API of its own.
+    #[doc(hidden)]
+    pub fn push_callback_effect(
         &mut self,
         callback_id: CallbackId<'_>,
         kind: CallbackEffectKind,
