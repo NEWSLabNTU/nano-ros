@@ -140,7 +140,7 @@ pub fn workspace_root_from(start: &std::path::Path) -> Option<PathBuf> {
             remember(known, &passed, &ws);
             return Some(ws);
         }
-        WORKSPACE_WALK_STEPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        WORKSPACE_WALK_STEPS.with(|n| n.set(n.get() + 1));
         let src = dir.join("src"); // source-root: workspace-recognition
         if nros_pkg_index::is_workspace_src(&src, &|d| d.join("system.toml").is_file()) {
             let ws = dir.to_path_buf();
@@ -175,10 +175,17 @@ fn remember(
     }
 }
 
-/// How many directories [`workspace_root_from`] has examined in this process
-/// (one `src/` read each), for a test that holds the walk's cost.
-static WORKSPACE_WALK_STEPS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    /// How many directories [`workspace_root_from`] has examined on this
+    /// thread (one `src/` read each), for a test that holds the walk's cost.
+    ///
+    /// Per THREAD, not per process: `cargo test` runs a crate's tests as
+    /// threads of one process, so a process-wide count also counted every
+    /// other test's walks inside the window a test measured (measured:
+    /// 13 read where 3 were, under a full `--lib` run on 32 threads). The
+    /// remembered answers stay process-wide; only the count is the caller's.
+    static WORKSPACE_WALK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// The workspace `dir` is in: the nearest ancestor whose `src/` holds a
 /// bringup; else `dir` itself when it holds a `system.toml` (a single-package
@@ -732,7 +739,6 @@ mod tests {
     /// is found.
     #[test]
     fn the_walk_to_a_workspace_is_paid_once_per_directory() {
-        use std::sync::atomic::Ordering::Relaxed;
         let tmp = tempfile::tempdir().unwrap();
         let ws = tmp.path().join("ws");
         let bringup = ws.join("src/demo_bringup");
@@ -745,7 +751,7 @@ mod tests {
         let ws = ws.canonicalize().unwrap();
 
         assert_eq!(workspace_root_from(&deep), Some(ws.clone()));
-        let after_first = WORKSPACE_WALK_STEPS.load(Relaxed);
+        let after_first = WORKSPACE_WALK_STEPS.with(|n| n.get());
         for _ in 0..100 {
             for d in [&deep, &other, &bringup] {
                 assert_eq!(workspace_root_from(d), Some(ws.clone()));
@@ -754,7 +760,7 @@ mod tests {
         // Only the three directories the first walk did not pass are read
         // (`pkg_b/include`, `pkg_b`, `demo_bringup`); `src/` above them is
         // remembered, and every later question is answered from memory.
-        let more = WORKSPACE_WALK_STEPS.load(Relaxed) - after_first;
+        let more = WORKSPACE_WALK_STEPS.with(|n| n.get()) - after_first;
         assert_eq!(more, 3, "directories read for 300 questions");
 
         let later = tmp.path().join("later");
