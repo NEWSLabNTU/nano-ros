@@ -318,14 +318,8 @@ pub fn declaration_disagreements(
         // GitHub #6745 -- a declaration states what the CODE creates, so the
         // rows the runtime created for its own use (each node's `/rosout`
         // writer, a parameter service, `/clock`) are not compared with it.
-        // They stay in the inventory, which sizes the pools that hold them.
-        let code: Vec<EntityDecl> = row
-            .declaration
-            .entities()
-            .iter()
-            .filter(|e| !e.probe.is_some_and(|p| p.runtime_created))
-            .cloned()
-            .collect();
+        // The image's own features size those (GitHub #7032).
+        let code: Vec<EntityDecl> = row.declaration.code_entities().cloned().collect();
         let got = counts(&code);
         if want != got {
             out.push(format!(
@@ -1006,6 +1000,25 @@ impl Declaration {
             Declaration::Absent => "absent",
             Declaration::NotLaunched => "not-launched",
         }
+    }
+
+    /// The entities the component's CODE creates: [`Self::entities`] without
+    /// the rows the runtime created for its own use
+    /// ([`ProbeFacts::runtime_created`]: each node's `/rosout` writer, the
+    /// parameter and lifecycle services, `/clock`).
+    ///
+    /// GitHub #7032 -- a runtime row is what the PROBE's build created, and the
+    /// probe is one host build per workspace on its own features, so it says
+    /// nothing about which runtime interfaces an IMAGE builds. The image's own
+    /// features say that, through [`InfraServices`] (the descriptor's
+    /// `infra_families`), which sizes every runtime family already. Counting
+    /// the probe's rows as well sized a `node_interfaces = "none"` image for a
+    /// `/rosout` writer it does not build, and every other image for its
+    /// runtime endpoints twice.
+    pub fn code_entities(&self) -> impl Iterator<Item = &EntityDecl> {
+        self.entities()
+            .iter()
+            .filter(|e| !e.probe.is_some_and(|p| p.runtime_created))
     }
 
     /// The declared entities; empty for both `None` and `Absent`. Callers must
@@ -5774,7 +5787,8 @@ impl EntityInventory {
             let mut slots = 0usize;
             let mut count = 0usize;
             let mut cell: BTreeMap<&'static str, usize> = BTreeMap::new();
-            for e in c.declaration.entities() {
+            // GitHub #7032 -- the code's rows; the runtime's are the families'.
+            for e in c.declaration.code_entities() {
                 *per_kind.entry(e.kind.tag()).or_insert(0) += 1;
                 slots += e.kind.callback_slots();
                 if matches!(e.kind, EntityKind::ActionClient | EntityKind::ActionServer) {
