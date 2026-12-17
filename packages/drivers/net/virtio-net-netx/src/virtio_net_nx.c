@@ -77,6 +77,15 @@ static uint8_t tx_buffer[BUFFER_SIZE]
 /* MAC address read from device */
 static uint8_t device_mac[6];
 
+/* GitHub #7007 -- the TX descriptor the device has not yet completed, or -1.
+ * `tx_buffer` is the only TX buffer, so it may be written only when this is
+ * -1: a frame the device still reads must never be overwritten. */
+static int tx_in_flight = -1;
+
+/* How long one transmit waits for the device, in ThreadX ticks: a second, a
+ * time and not a spin count, so a loaded host cannot exhaust it early. */
+#define TX_COMPLETION_TICKS ((ULONG)NX_IP_PERIODIC_RATE)
+
 /* --------------------------------------------------------------------------
  * Forward declarations
  * ----------------------------------------------------------------------- */
@@ -248,6 +257,7 @@ static void driver_initialize(NX_IP_DRIVER *driver_req)
         driver_req->nx_ip_driver_status = NX_NOT_SUCCESSFUL;
         return;
     }
+    tx_in_flight = -1; /* a fresh queue holds no frame */
 
     /* 5. DRIVER_OK -- device is live */
     virtio_mmio_set_status(base, VIRTIO_STATUS_DRIVER_OK);
@@ -325,11 +335,49 @@ static void driver_disable(NX_IP_DRIVER *driver_req)
  * NX_LINK_PACKET_SEND (+ BROADCAST, ARP_SEND, ARP_RESPONSE_SEND, RARP_SEND)
  * ----------------------------------------------------------------------- */
 
+/* GitHub #7007 -- reclaim every completed TX descriptor, and wait (yielding,
+ * up to TX_COMPLETION_TICKS) until `tx_in_flight` has completed. Returns 1
+ * when nothing is in flight. A completion that arrives after a timeout is
+ * reclaimed here on the next call, so the queue never runs a completion
+ * behind. */
+static int tx_reap(void)
+{
+    ULONG start = tx_time_get();
+    for (;;) {
+        uint32_t len;
+        int done;
+        while ((done = virtqueue_get_used(&txq, &len)) >= 0) {
+            virtqueue_free_desc(&txq, (uint16_t)done);
+            if (done == tx_in_flight) {
+                tx_in_flight = -1;
+            }
+        }
+        if (tx_in_flight < 0) {
+            return 1;
+        }
+        if ((ULONG)(tx_time_get() - start) >= TX_COMPLETION_TICKS) {
+            return 0;
+        }
+        tx_thread_relinquish();
+    }
+}
+
 static void driver_packet_send(NX_IP_DRIVER *driver_req)
 {
     NX_PACKET    *packet_ptr = driver_req->nx_ip_driver_packet;
     NX_INTERFACE *iface      = driver_req->nx_ip_driver_interface;
     uint32_t      offset     = 0;
+
+    /* 0. GitHub #7007 -- the previous frame must be off `tx_buffer` before this
+     * one is written there. If the device still holds it, drop this frame:
+     * TCP retransmits it, and overwriting a buffer in flight sends a corrupt
+     * frame instead. */
+    if (!tx_reap()) {
+        uart_puts("[TX] BUSY: previous frame not completed, dropping\n");
+        driver_req->nx_ip_driver_status = NX_NOT_SUCCESSFUL;
+        nx_packet_transmit_release(packet_ptr);
+        return;
+    }
 
     /* 1. Build virtio-net header (all zeros for simple TX) */
     memset(tx_buffer, 0, virtio_net_hdr_size);
@@ -405,18 +453,11 @@ static void driver_packet_send(NX_IP_DRIVER *driver_req)
     /* 5. Notify device */
     virtqueue_kick(&txq);
 
-    /* 6. Busy-wait for TX completion (single packet in flight) */
-    uint32_t _unused_len;
-    int completed;
-    int spin;
-    for (spin = 0; spin < 100000; spin++) {
-        completed = virtqueue_get_used(&txq, &_unused_len);
-        if (completed >= 0) {
-            virtqueue_free_desc(&txq, (uint16_t)completed);
-            break;
-        }
-    }
-    if (spin >= 100000) {
+    /* 6. Wait for THIS frame's completion (single frame in flight). On a
+     * timeout the descriptor stays in flight and is reclaimed by the next
+     * call's tx_reap(), before `tx_buffer` is written again (GitHub #7007). */
+    tx_in_flight = desc_idx;
+    if (!tx_reap()) {
         uart_puts("[TX] TIMEOUT: no completion\n");
     }
 
