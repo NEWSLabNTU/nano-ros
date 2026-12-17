@@ -2391,8 +2391,11 @@ build-test-fixtures-leaves lane="all": (_require-owned-provisioned-roots lane) (
     # into, so taking it from inside a cross stage would race that stage; done
     # first and serially it is a plain build, and every stage after it finds the
     # census fresh (NROS_CENSUS_PREPASS=done turns their own pre-pass off).
-    # Only for a lane that configures some cross image -- the native module
-    # configures none.
+    # Only for a lane that BUILDS some cross image. The native module builds
+    # none, but its workspace configure still visits every image a workspace
+    # declares (B16), cross ones included; a census not taken for those is
+    # reported and does not fail that configure (GitHub #7040), because the
+    # lane never builds them and `nros build` of one takes its own census.
     census_lane=0
     for _m in zephyr qemu freertos nuttx threadx_linux threadx_riscv64 px4; do
         if in_lane "$_m"; then census_lane=1; fi
