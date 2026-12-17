@@ -2914,6 +2914,24 @@ cpp-runtime:
     test -f "$_rq" || { echo "ERROR: $_rq is MISSING -- this check would pass on absence." >&2; exit 1; }
     echo "  - rmw_qos_profile_t has upstream's fields and values, and converts to and from QoS (issue 2054)"
     "$_cxx" "${_ps_flags[@]}" -fsyntax-only "$_rq"
+    # GitHub #6930 -- every constructor shape `RCLCPP_COMPONENTS_REGISTER_NODE`
+    # accepts: the macro defines the image entry's factory, a non-template
+    # function compiled wherever the macro is used, so a shape it cannot
+    # construct fails a plain hosted build that never builds an image. Hosted
+    # (the four shapes, `Class(std::string)` included) and freestanding (three);
+    # the negative control is a class with none, which must not compile.
+    _cf=packages/api/nros-cpp/tests/compile/component_factory_shapes.cpp
+    test -f "$_cf" || { echo "ERROR: $_cf is MISSING -- this check would pass on absence." >&2; exit 1; }
+    echo "  - every constructor shape a registered component may have builds its image factory, hosted and freestanding"
+    "$_cxx" "${_ps_flags[@]}" -fsyntax-only "$_cf"
+    "$_cxx" -std=c++17 -ffreestanding -fno-exceptions -fno-rtti -Wall -Wextra -Werror \
+        -I"$cppgen" -I"$cgen" -Ipackages/api/nros-cpp/include -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include -Ipackages/platform/nros-platform-api/include \
+        -fsyntax-only "$_cf"
+    if "$_cxx" "${_ps_flags[@]}" -DNROS_PROBE_NO_SHAPE -fsyntax-only "$_cf" 2>/dev/null; then
+        echo "ERROR: a component class with no constructor the entry can call compiled -- the factory's refusal is gone." >&2
+        exit 1
+    fi
     # issue 1456 — an `rclcpp`-shape component's IDENTITY. The shape constructs
     # its own node, so the launch-declared name and namespace reach it only
     # through the `NodeHandle` the entry hands it; before the fix they reached
