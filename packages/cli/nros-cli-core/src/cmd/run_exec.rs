@@ -1032,8 +1032,10 @@ fn guest_forward(plan: &RunPlan, endpoint: &str, relay: &str) -> Option<RunPlan>
 /// A loopback endpoint nothing listens on, for a run's own router.
 ///
 /// The kernel picks the port; it is released before the router binds it, so
-/// another process can take it in between. The router's start check names
-/// that case ("is the port taken?").
+/// another process can take it in between. The router is a separate program
+/// that takes no inherited socket, so the window cannot be closed here:
+/// [`start_own_router`] checks who answers on the port and picks another one
+/// when it was taken.
 fn free_loopback_endpoint() -> Result<String, String> {
     let l = std::net::TcpListener::bind(("127.0.0.1", 0))
         .map_err(|e| format!("finding a free port for this run's router: {e}"))?;
@@ -1042,6 +1044,183 @@ fn free_loopback_endpoint() -> Result<String, String> {
         .map_err(|e| format!("finding a free port for this run's router: {e}"))?
         .port();
     Ok(format!("tcp/127.0.0.1:{port}"))
+}
+
+/// How a router start ended.
+#[derive(Debug, PartialEq, Eq)]
+enum RouterUp {
+    /// The router listens on its port (or this host cannot tell who does).
+    Listening,
+    /// Another process answers on the port the router was given.
+    Lost(String),
+    /// The router failed for another reason.
+    Failed(String),
+}
+
+/// Start `cmd` in `group` as `name`, a router listening on `endpoint`, and
+/// wait up to `within` for it to listen.
+///
+/// A port that answers is not enough: when another process took it between
+/// the choice and the bind, the router exits on the bind while the other
+/// process answers the probe, and the image would reach a stranger's router
+/// or no router at all. So on Linux the listening socket must be the
+/// router's own ([`tcp_listener_owned_by`]); a host that cannot say is taken
+/// at the probe's word, as before.
+fn start_router_on(
+    group: &mut ProcessGroup,
+    name: &str,
+    cmd: Command,
+    endpoint: &str,
+    dir: &Path,
+    within: Duration,
+) -> RouterUp {
+    if let Err(e) = start_member(group, name, cmd, dir) {
+        return RouterUp::Failed(e);
+    }
+    let Some(port) = endpoint
+        .starts_with("tcp/")
+        .then(|| split_locator(endpoint).map(|(_, _, p)| p))
+        .flatten()
+    else {
+        return RouterUp::Listening;
+    };
+    let pid = group.member(name).map(|m| m.child.id());
+    if wait_for_tcp(port, within) {
+        return match pid.and_then(|pid| tcp_listener_owned_by(Path::new("/proc"), pid, port)) {
+            Some(false) => RouterUp::Lost(format!(
+                "port {port} answers, but not from the zenoh router this run started \
+                 (log: {})",
+                dir.join(format!("{name}.log")).display()
+            )),
+            Some(true) => RouterUp::Listening,
+            None => {
+                eprintln!(
+                    "nros: port {port} answers; whether it is this run's zenoh router \
+                     cannot be checked on this host (no readable /proc), so it is taken \
+                     as the router"
+                );
+                RouterUp::Listening
+            }
+        };
+    }
+    let died = group.poll(name).is_some();
+    RouterUp::Failed(format!(
+        "the zenoh router {} on {endpoint} (log: {}); is the port taken?",
+        if died { "exited" } else { "is not listening" },
+        dir.join(format!("{name}.log")).display()
+    ))
+}
+
+/// How many ports a run's own router tries before the run fails.
+const OWN_ROUTER_ATTEMPTS: u32 = 3;
+
+/// Why [`start_own_router`] started no router.
+#[derive(Debug)]
+enum OwnStart {
+    /// The run cannot be isolated ([`own_router_for`]'s refusal).
+    Refused(String),
+    /// The router did not start.
+    Failed(String),
+}
+
+/// `--router own`: pick a free port, start the run's router on it, and pick
+/// again when another process took the port first. The plan (with an
+/// emulator's guest forward to the port) is derived per attempt, so the
+/// image is always told the port the router holds.
+///
+/// A lost attempt's router is stopped and its log kept as
+/// `router-lost-<n>.log`; the router that serves the run is `router`.
+fn start_own_router(
+    plan: &RunPlan,
+    mode: &RouterMode,
+    group: &mut ProcessGroup,
+    dir: &Path,
+) -> Result<Option<(OwnRouter, Option<RunPlan>)>, OwnStart> {
+    for attempt in 1..=OWN_ROUTER_ATTEMPTS {
+        let Some((own, forwarded)) = own_router_for(plan, mode).map_err(OwnStart::Refused)? else {
+            return Ok(None);
+        };
+        let cmd =
+            zenoh_router(std::slice::from_ref(&own.endpoint), &[]).map_err(OwnStart::Failed)?;
+        eprintln!(
+            "nros {}: starting the zenoh router on {}",
+            verb_word(plan.verb),
+            own.endpoint
+        );
+        match start_router_on(
+            group,
+            "router",
+            cmd,
+            &own.endpoint,
+            dir,
+            Duration::from_secs(10),
+        ) {
+            RouterUp::Listening => return Ok(Some((own, forwarded))),
+            RouterUp::Failed(e) => return Err(OwnStart::Failed(e)),
+            RouterUp::Lost(why) => {
+                let kept = format!("router-lost-{attempt}");
+                if let Some(m) = group.member("router") {
+                    m.name.clone_from(&kept);
+                    let _ = m.child.kill();
+                }
+                let _ = std::fs::rename(dir.join("router.log"), dir.join(format!("{kept}.log")));
+                eprintln!(
+                    "nros {}: {why}; another process took the port, so trying another \
+                     ({attempt} of {OWN_ROUTER_ATTEMPTS})",
+                    verb_word(plan.verb)
+                );
+            }
+        }
+    }
+    Err(OwnStart::Failed(format!(
+        "the run's own zenoh router lost its port to another process \
+         {OWN_ROUTER_ATTEMPTS} times (logs: {})",
+        dir.display()
+    )))
+}
+
+/// Whether the TCP socket listening on `port` belongs to process `pid`,
+/// read from the procfs at `proc` (`/proc` outside tests).
+///
+/// `None` means this host cannot say: no procfs (macOS and the other
+/// non-Linux hosts the CLI builds for have none, and a Linux container may
+/// hide it), or nothing listens on the port now. The caller then takes the
+/// port's answer as the router's and says so; `None` is never a loss.
+fn tcp_listener_owned_by(proc: &Path, pid: u32, port: u16) -> Option<bool> {
+    let mut inodes = Vec::new();
+    let mut read_any = false;
+    for table in ["net/tcp", "net/tcp6"] {
+        if let Ok(text) = std::fs::read_to_string(proc.join(table)) {
+            read_any = true;
+            inodes.extend(listening_inodes_in(&text, port));
+        }
+    }
+    if !read_any || inodes.is_empty() {
+        return None;
+    }
+    let fds = std::fs::read_dir(proc.join(pid.to_string()).join("fd")).ok()?;
+    let held = |target: &str| inodes.iter().any(|i| target == format!("socket:[{i}]"));
+    Some(fds.flatten().any(|e| {
+        std::fs::read_link(e.path())
+            .ok()
+            .is_some_and(|t| t.to_str().is_some_and(held))
+    }))
+}
+
+/// The socket inodes in a `/proc/net/tcp{,6}` table that LISTEN (state
+/// `0A`) on `port`.
+fn listening_inodes_in(table: &str, port: u16) -> Vec<u64> {
+    table
+        .lines()
+        .skip(1)
+        .filter_map(|l| {
+            let c: Vec<&str> = l.split_whitespace().collect();
+            let local = u16::from_str_radix(c.get(1)?.rsplit(':').next()?, 16).ok()?;
+            (local == port && *c.get(3)? == "0A")
+                .then(|| c.get(9)?.parse().ok())
+                .flatten()
+        })
+        .collect()
 }
 
 fn wait_for_tcp(port: u16, within: Duration) -> bool {
@@ -1639,11 +1818,22 @@ pub fn execute_report_gated(
     // guest forward the plan's QEMU line carries. Asked for, a run that
     // cannot be isolated is refused; chosen by default (`nros test`), it is
     // served as `auto` serves it, and the report says it was not isolated.
+    let dir = run_dir(x.ws, &plan.image);
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return fail(
+            exit::RUNNER_FAILED,
+            &format!("creating {}: {e}", dir.display()),
+        );
+    }
+    ts::install_interrupt_handler();
+    let mut group = ProcessGroup::new();
+    // GitHub #7046: the run's own router starts here, before the plan is
+    // written, because the port is only known once a router holds it.
     let mut own: Option<OwnRouter> = None;
     let mut not_isolated: Option<String> = None;
     let forwarded;
     let plan: &RunPlan = if mode == RouterMode::Own {
-        match own_router_for(plan, &mode) {
+        match start_own_router(plan, &mode, &mut group, &dir) {
             Ok(None) => plan,
             Ok(Some((o, p))) => {
                 own = Some(o);
@@ -1655,7 +1845,8 @@ pub fn execute_report_gated(
                     None => plan,
                 }
             }
-            Err(why) if x.exec.own_is_default => {
+            Err(OwnStart::Failed(e)) => return fail(exit::RUNNER_FAILED, &e),
+            Err(OwnStart::Refused(why)) if x.exec.own_is_default => {
                 eprintln!(
                     "nros {}: NOT isolated: {why}; serving the link as `--router auto` does",
                     verb_word(plan.verb)
@@ -1663,7 +1854,7 @@ pub fn execute_report_gated(
                 not_isolated = Some(why);
                 plan
             }
-            Err(why) => {
+            Err(OwnStart::Refused(why)) => {
                 return fail(
                     exit::PLAN_UNRESOLVED,
                     &format!(
@@ -1677,13 +1868,6 @@ pub fn execute_report_gated(
         plan
     };
 
-    let dir = run_dir(x.ws, &plan.image);
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        return fail(
-            exit::RUNNER_FAILED,
-            &format!("creating {}: {e}", dir.display()),
-        );
-    }
     let plan_path = dir.join(if gate.is_some() {
         "console-plan.json"
     } else {
@@ -1707,9 +1891,7 @@ pub fn execute_report_gated(
         Err(e) => return fail(exit::RUNNER_FAILED, &format!("creating {log_name}: {e}")),
     };
 
-    ts::install_interrupt_handler();
     let started = Instant::now();
-    let mut group = ProcessGroup::new();
     let mut required = Vec::new();
 
     // ---- the host side of the link, when it can start first -------------
@@ -1722,16 +1904,12 @@ pub fn execute_report_gated(
             }
         }
         HostSide::ZenohListen(endpoint) => 'router: {
-            let endpoint = own.as_ref().map_or(endpoint, |o| &o.endpoint);
-            let planned = if own.is_some() {
-                Ok(RouterStart::Start {
-                    listen: vec![endpoint.clone()],
-                    connect: Vec::new(),
-                })
-            } else {
-                plan_router(endpoint)
-            };
-            let (listen, connect) = match planned {
+            if own.is_some() {
+                // Started, and holding its port, before the plan was written.
+                required.push("router".to_string());
+                break 'router;
+            }
+            let (listen, connect) = match plan_router(endpoint) {
                 Ok(RouterStart::Reuse(at)) => {
                     eprintln!(
                         "nros {}: reusing the zenoh router already listening on {at} (it \
@@ -1751,23 +1929,18 @@ pub fn execute_report_gated(
                 "nros {}: starting the zenoh router on {endpoint}",
                 verb_word(plan.verb)
             );
-            if let Err(e) = start_member(&mut group, "router", cmd, &dir) {
-                return fail(exit::RUNNER_FAILED, &e);
-            }
-            let port = split_locator(endpoint).map(|(_, _, p)| p);
-            if endpoint.starts_with("tcp/")
-                && let Some(port) = port
-                && !wait_for_tcp(port, Duration::from_secs(10))
-            {
-                let died = group.poll("router").is_some();
-                return fail(
-                    exit::RUNNER_FAILED,
-                    &format!(
-                        "the zenoh router {} on {endpoint} (log: {}); is the port taken?",
-                        if died { "exited" } else { "is not listening" },
-                        dir.join("router.log").display()
-                    ),
-                );
+            match start_router_on(
+                &mut group,
+                "router",
+                cmd,
+                endpoint,
+                &dir,
+                Duration::from_secs(10),
+            ) {
+                RouterUp::Listening => {}
+                RouterUp::Lost(e) | RouterUp::Failed(e) => {
+                    return fail(exit::RUNNER_FAILED, &e);
+                }
             }
             required.push("router".to_string());
         }
@@ -2429,13 +2602,82 @@ mod tests {
         );
     }
 
+    /// Only the shape: the port was free when it was chosen, and nothing
+    /// can promise it still is (another test thread may hold it by now).
+    /// A taken port is [`start_router_on`]'s case, tested below.
     #[test]
-    fn a_free_loopback_endpoint_is_bindable() {
+    fn a_free_loopback_endpoint_is_a_loopback_tcp_port() {
         let ep = free_loopback_endpoint().unwrap();
         let (proto, host, port) = split_locator(&ep).unwrap();
         assert_eq!((proto.as_str(), host.as_str()), ("tcp", "127.0.0.1"));
         assert_ne!(port, 0);
-        std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    }
+
+    #[test]
+    fn a_proc_tcp_table_yields_the_listeners_on_a_port() {
+        let table = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 4242 1 0000000000000000 100 0 0 10 0
+   1: 0100007F:1F90 0100007F:D431 01 00000000:00000000 00:00000000 00000000  1000        0 4343 1 0000000000000000 20 4 30 10 -1
+   2: 0100007F:1F91 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 4444 1 0000000000000000 100 0 0 10 0
+";
+        // 0x1F90 = 8080: the listener, not the established connection.
+        assert_eq!(listening_inodes_in(table, 8080), vec![4242]);
+        assert!(listening_inodes_in(table, 9).is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_listener_is_attributed_to_the_process_holding_it() {
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        let proc = Path::new("/proc");
+        assert_eq!(
+            tcp_listener_owned_by(proc, std::process::id(), port),
+            Some(true)
+        );
+        let mut other = Command::new("sleep").arg("5").spawn().unwrap();
+        assert_eq!(tcp_listener_owned_by(proc, other.id(), port), Some(false));
+        let _ = other.kill();
+        let _ = other.wait();
+        drop(l);
+    }
+
+    /// A host with no procfs (macOS) cannot attribute a listener: the answer
+    /// is "cannot say", never a loss, so a router there is not refused.
+    #[test]
+    fn a_host_without_procfs_cannot_attribute_a_listener() {
+        let empty = tempfile::tempdir().unwrap();
+        assert_eq!(
+            tcp_listener_owned_by(empty.path(), std::process::id(), 8080),
+            None
+        );
+    }
+
+    /// GitHub #7046: a port another process took between the choice and the
+    /// router's bind answers the probe, and is not the router's.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_router_whose_port_was_taken_has_lost_it() {
+        let thief = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = thief.local_addr().unwrap().port();
+        let dir = tempfile::tempdir().unwrap();
+        let mut group = ProcessGroup::new();
+        let mut router = Command::new("sleep");
+        router.arg("5");
+        let up = start_router_on(
+            &mut group,
+            "router",
+            router,
+            &format!("tcp/127.0.0.1:{port}"),
+            dir.path(),
+            Duration::from_secs(2),
+        );
+        group.teardown(Duration::from_secs(1));
+        assert!(
+            matches!(&up, RouterUp::Lost(why) if why.contains(&port.to_string())),
+            "{up:?}"
+        );
+        drop(thief);
     }
 
     #[test]
