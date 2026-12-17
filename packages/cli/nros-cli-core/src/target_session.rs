@@ -1197,7 +1197,7 @@ fn queued_forbidden(rx: &Receiver<Event>) -> Option<Outcome> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::process::Stdio;
+    use std::{path::Path, process::Stdio};
 
     // The interrupt flag is process-global, so the tests touching it share
     // one lock.
@@ -1279,6 +1279,59 @@ pub(crate) mod tests {
                 return (tx2, rx2, seen);
             }
         }
+    }
+
+    /// A shell that prints the match, then waits for `go` to exist before it
+    /// prints a forbidden line. With [`queue_match_then_forbidden`] the match
+    /// is queued before the forbidden line is even written, so "after the
+    /// match" is a fact of the test, not a race between a sleep and the
+    /// capture's reader: a 0.3 s sleep let one read take both lines, forbidden
+    /// first, on a loaded host.
+    fn match_then_forbidden_on(go: &Path) -> String {
+        format!(
+            "echo 'tests passed'; while [ ! -e '{}' ]; do sleep 0.02; done; \
+             echo 'ZEPHYR FATAL ERROR'; sleep 30",
+            go.display()
+        )
+    }
+
+    /// Read the capture's events through its [`Event::Matched`], then create
+    /// `go` (see [`match_then_forbidden_on`]) and read on through its first
+    /// [`Event::Forbidden`], queueing all of them, in order, as
+    /// [`queue_through_forbidden`] does. A forbidden line before the match
+    /// fails here: the shell cannot have written it yet. Bounds setup only,
+    /// so it is long.
+    fn queue_match_then_forbidden(
+        rx: &Receiver<Event>,
+        go: &Path,
+    ) -> (Sender<Event>, Receiver<Event>, Vec<Event>) {
+        let (tx2, rx2) = channel();
+        let mut seen = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let ev = rx
+                .recv_timeout(left)
+                .expect("the capture never sent the match");
+            assert!(
+                !matches!(ev, Event::Forbidden { .. }),
+                "a forbidden line arrived before the shell was released: {ev:?}"
+            );
+            let matched = matches!(ev, Event::Matched(_));
+            seen.push(ev.clone());
+            tx2.send(ev).unwrap();
+            if matched {
+                break;
+            }
+        }
+        File::create(go).unwrap();
+        let (_, rx_rest, rest) = queue_through_forbidden(rx);
+        drop(rx_rest);
+        for ev in rest {
+            seen.push(ev.clone());
+            tx2.send(ev).unwrap();
+        }
+        (tx2, rx2, seen)
     }
 
     /// A runner that starts `chain` as a group of its own (`setsid`, as the
@@ -1730,12 +1783,15 @@ pub(crate) mod tests {
         // GitHub #6553 -- "after the match, inside the window" is proved by
         // ORDER: both events are queued, the match first, before `watch`
         // opens the window. Comparing a 0.3 s sleep with a 3 s window read
-        // Matched after 3.5 s under load.
+        // Matched after 3.5 s under load. The shell writes the forbidden line
+        // only once the match is queued (`match_then_forbidden_on`).
+        let gate = tempfile::tempdir().unwrap();
+        let go = gate.path().join("go");
         let (mut s, rx, _dir) = start_graded(
-            "echo 'tests passed'; sleep 0.3; echo 'ZEPHYR FATAL ERROR'; sleep 30",
+            &match_then_forbidden_on(&go),
             graded(Some("tests passed"), &["FATAL"]),
         );
-        let (_tx, rx, _) = queue_through_forbidden(&rx);
+        let (_tx, rx, _) = queue_match_then_forbidden(&rx, &go);
         s.settle = Some(Duration::from_secs(3));
         let o = s.watch(&rx, Instant::now(), |_, _| Ok(()));
         s.group.teardown(TEARDOWN_GRACE);
@@ -1758,13 +1814,18 @@ pub(crate) mod tests {
         let _g = FLAG
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // The match must be queued first (one chunk would send the forbidden
+        // line first and pass without the drain). The shell writes the
+        // forbidden line only once the match is queued, so the order holds
+        // however slowly the host runs: a 0.3 s sleep here read both lines
+        // in one chunk, forbidden first, under load.
+        let gate = tempfile::tempdir().unwrap();
+        let go = gate.path().join("go");
         let (mut s, rx, _dir) = start_graded(
-            "echo 'tests passed'; sleep 0.3; echo 'ZEPHYR FATAL ERROR'; sleep 30",
+            &match_then_forbidden_on(&go),
             graded(Some("tests passed"), &["FATAL"]),
         );
-        // The match must be queued first (one chunk would send the forbidden
-        // line first and pass without the drain).
-        let (_tx, rx, seen) = queue_through_forbidden(&rx);
+        let (_tx, rx, seen) = queue_match_then_forbidden(&rx, &go);
         assert!(
             matches!(seen.first(), Some(Event::Matched(_))),
             "the match was not queued first: {seen:?}"
