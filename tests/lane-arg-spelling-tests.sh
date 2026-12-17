@@ -7,13 +7,15 @@
 # `nros_lane_modules`, every scheduled tier 2 run stopped at
 # `fixture-lane: unknown lane 'lane=tier2'` before building anything.
 #
-# Two checks:
+# Three checks:
 #   1. structural: every function in fixture-lane.sh that validates a lane
 #      (`nros_lane_validate "$lane"`) first set it through `nros_lane_arg`;
 #   2. the recipe the scheduled run died in, with both spellings, on the
 #      `linux` lane (it resolves its modules without cargo, so the check is
 #      buildless). Negative control: a copy of the helper with the normaliser
 #      removed refuses the `lane=` spelling, so check 2 can fail.
+#   3. (GitHub #7005) every `{{lane}}` in a recipe body reaches a helper
+#      that normalises it, or is only printed.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 fail=0
@@ -40,6 +42,54 @@ if bad:
     sys.exit(1)
 print("  ok   every lane-validating helper normalises through nros_lane_arg")
 PY
+
+# 3. GitHub #7005: a recipe body may use `{{lane}}` only as the argument of a
+#    fixture-lane.sh helper that normalises it, or in text it only prints.
+#    `_require-fixture-disk-floor` built `fixtures-{{lane}}` from the raw
+#    value, so every scheduled fixture lane asked for
+#    `[floor.fixtures-lane=tier1]` and stopped before building anything.
+#    Negative control: that line, fed back in, is refused.
+cat > "${TMPDIR:-/tmp}/lane-raw-use.py.$$" <<'PY'
+import re, sys
+lib = open(sys.argv[1]).read()
+normalising = set()
+for m in re.finditer(r'^(nros_[a-z_]+)\(\) \{\n(.*?)^\}', lib, re.S | re.M):
+    if 'nros_lane_arg' in m.group(2) or m.group(1) == "nros_lane_arg":
+        normalising.add(m.group(1))
+use = re.compile(r'\{\{\s*lane\s*\}\}')
+ok_arg = re.compile(r'(nros_[a-z_]+)\s+["\']?\{\{\s*lane\s*\}\}')
+bad = []
+for path in sys.argv[2:]:
+    for n, line in enumerate(open(path), 1):
+        code = line.strip()
+        if not use.search(code) or code.startswith("#"):
+            continue
+        if re.match(r'echo\b|printf\b', code) or code.startswith(">&2"):
+            continue
+        rest = code
+        for m in ok_arg.finditer(code):
+            if m.group(1) in normalising:
+                rest = rest.replace(m.group(0), "")
+        if use.search(rest):
+            bad.append(f"{path}:{n}: {code}")
+if bad:
+    print("  FAIL these use {{lane}} raw, outside a helper that normalises it "
+          "(nros_lane_arg); `lane=tier1` reaches them verbatim:")
+    for b in bad:
+        print("       " + b)
+    sys.exit(1)
+print(f"  ok   every {{{{lane}}}} in a recipe goes through a normalising helper "
+      f"({len(normalising)} helpers)")
+PY
+python3 "${TMPDIR:-/tmp}/lane-raw-use.py.$$" "$lib" justfile just/*.just just/*/*.just || fail=1
+neg="$(mktemp)"
+printf 'x lane="all":\n    nros_start_floor build-test-fixtures "fixtures-{{lane}}" X 60\n' > "$neg"
+if python3 "${TMPDIR:-/tmp}/lane-raw-use.py.$$" "$lib" "$neg" >/dev/null; then
+    bad "negative control: the raw floor key was not refused"
+else
+    ok "negative control: a raw \`fixtures-{{lane}}\` is refused"
+fi
+rm -f "$neg" "${TMPDIR:-/tmp}/lane-raw-use.py.$$"
 
 # 2. The helper and the recipe take both spellings.
 for spelling in linux lane=linux; do
