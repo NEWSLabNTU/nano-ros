@@ -657,13 +657,16 @@ fn no_run_exceeds_a_claimed_bound(
     Ok(())
 }
 
-// The search, sized for a hosted unit-test lane: 64 cases. Most of a
-// case's time is the analysis itself: on a core the kernel overheads
-// overload, it iterates to its horizon before it gives up, which takes
-// seconds in a debug build, so 500 cases passed a hosted runner's 60 s.
+// The search, sized for a hosted unit-test lane: 1000 cases. Since the
+// analysis refuses an overloaded core before it iterates (GitHub #6923), a
+// case takes well under a millisecond: 0.4 to 0.5 s for the 1000 in a debug
+// build with two test threads, measured 2026-12-17. About a quarter of the
+// generated cases claim no bound and are rejected, so the reject budget is
+// raised past proptest's default of 1024.
 proptest! {
     #![proptest_config(ProptestConfig {
-        cases: 64,
+        cases: 1000,
+        max_global_rejects: 4096,
         ..ProptestConfig::default()
     })]
     #[test]
@@ -672,18 +675,19 @@ proptest! {
     }
 }
 
-// The long search: the same check over 1000 cases. It runs nightly in
+// The long search: the same check over 10000 cases. It runs nightly in
 // `host-tests.yml`'s `just test-ignored` step (cron 0 3), under its own
 // nextest budget in `.config/nextest.toml`. Locally:
-// `cargo test -p nros-rt-sim -- --ignored`. 58 s in a debug build on a
-// 32-core host, measured 2026-12-17.
+// `cargo test -p nros-rt-sim -- --ignored`. About 4 s in a debug build with
+// two test threads, measured 2026-12-17.
 proptest! {
     #![proptest_config(ProptestConfig {
-        cases: 1000,
+        cases: 10000,
+        max_global_rejects: 16384,
         ..ProptestConfig::default()
     })]
     #[test]
-    #[ignore = "the long search: minutes in a debug build; run with --ignored"]
+    #[ignore = "the long search: 10000 cases; runs nightly, or with --ignored"]
     fn no_run_exceeds_a_bound_the_analysis_claims_long_search(case in arb_case()) {
         no_run_exceeds_a_claimed_bound(case)?;
     }
