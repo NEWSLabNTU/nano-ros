@@ -2,6 +2,13 @@
 //! entry as name segments, as rcl's YAML parser reads them:
 //! `inputs_names: {11: stop}` is the parameter `inputs_names.11`.
 //!
+//! A COMPOSABLE node given the same file is refused instead (GitHub #6964):
+//! its parameters reach it in a LoadNode request, and launch_ros's
+//! parameter normalisation raises `TypeError` while building it from a
+//! non-string key, so stock `ros2 launch` fails on such a file. The resolver
+//! refuses it the same way, naming the dotted key and saying to quote it,
+//! before anything is baked.
+//!
 //! Produced the way a build does: the pinned `nros-launch-resolve` over a
 //! launch file that loads a parameter file, then `baked_params`, the one
 //! projection a firmware entry, `nros::main!` and the metadata probe read.
@@ -41,7 +48,52 @@ fn integer_and_boolean_keys_are_baked_as_name_segments() {
     assert_eq!(get("flags.true"), Some("enabled"), "{baked:?}");
 }
 
+// GitHub #6964 -- the composable half of the same file.
+#[test]
+fn a_composable_node_refuses_a_non_string_key() {
+    let output = run_resolver("gate_composable");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "the resolver must refuse an integer key for a composable node, \
+         as ros2 launch does; it succeeded:\nstderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("`inputs_names.11`"),
+        "the refusal must name the dotted key:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("composable node '/control_command_gate'"),
+        "the refusal must name the node:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("Quote the key"),
+        "the refusal must say how to keep the parameter:\n{stderr}"
+    );
+}
+
 fn resolve(stem: &str) -> SystemModel {
+    let (output, model, out) = run_resolver_into(stem);
+    assert!(
+        output.status.success(),
+        "nros-launch-resolve failed for {stem}:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = fs::read_to_string(&model).expect("read the resolved model");
+    let _ = fs::remove_dir_all(&out);
+    SystemModel::from_yaml_str(&text).expect("the resolved model parses")
+}
+
+fn run_resolver(stem: &str) -> std::process::Output {
+    let (output, _, out) = run_resolver_into(stem);
+    let _ = fs::remove_dir_all(&out);
+    output
+}
+
+/// The pinned resolver over `launch/<stem>.launch.xml`: its output, the model
+/// path it was told to write, and the scratch dir holding it.
+fn run_resolver_into(stem: &str) -> (std::process::Output, PathBuf, PathBuf) {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(3)
@@ -59,15 +111,7 @@ fn resolve(stem: &str) -> SystemModel {
         .arg(&model)
         .output()
         .expect("spawn nros-launch-resolve");
-    assert!(
-        output.status.success(),
-        "nros-launch-resolve failed for {stem}:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let text = fs::read_to_string(&model).expect("read the resolved model");
-    let _ = fs::remove_dir_all(&out);
-    SystemModel::from_yaml_str(&text).expect("the resolved model parses")
+    (output, model, out)
 }
 
 /// Unique scratch dir under the repo's gitignored `tmp/`.
