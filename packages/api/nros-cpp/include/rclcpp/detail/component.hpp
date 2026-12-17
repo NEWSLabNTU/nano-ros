@@ -751,7 +751,11 @@ namespace detail {
 /// 2. upstream's `Class(const rclcpp::NodeOptions&)`, the shape
 ///    `RCLCPP_COMPONENTS_REGISTER_NODE` registers;
 /// 3. `Class()`;
-/// 4. hosted only, `Class(std::string)`, given the node's name.
+/// 4. hosted only, `Class(std::string)`, given the node's name: the
+///    launch's, else the `name` the caller passes. The image entry always
+///    passes the node's name; `NROS_COMPONENT` passes none, so there the
+///    launch's name is the only source, and with neither the node is named
+///    "" and its `ok()` is false, which halts the image naming the component.
 ///
 /// The hosted `make_component` factory (the generated main's) takes the same
 /// four, so a class either factory accepts, the other accepts. Its ORDER
@@ -761,23 +765,14 @@ namespace detail {
 /// handle IS this image's node (the launch's name, namespace, executor and
 /// QoS overrides) and the handle constructor is nano-ros's own shape, so a
 /// class written with both is built the native way in an image.
-/// `component_entry_shape` names the shape the entry picks. In those three
-/// the class's `Node` base opens on `handle` through `component_handle_scope`,
-/// so the launch's executor, name, namespace and QoS overrides apply to it as
-/// they do to the first. A class with none is a compile error naming them.
+/// `component_entry_shape` names the shape the entry picks. In shapes 2, 3
+/// and 4 the class's `Node` base opens on `handle` through
+/// `component_handle_scope`, so the launch's executor, name, namespace and QoS
+/// overrides apply to it as they do to shape 1. A class with none is a compile
+/// error naming them.
 ///
 /// The probes are spelled with `decltype` rather than `std::is_constructible`,
 /// which Zephyr's minimal C++ library does not have.
-template <typename Class> struct component_takes_handle {
-    template <typename T> static char probe(decltype(T(::rclcpp::NodeHandle()))*);
-    template <typename T> static long probe(...);
-    static const bool value = sizeof(probe<Class>(nullptr)) == sizeof(char);
-};
-template <typename Class> struct component_takes_options {
-    template <typename T> static char probe(decltype(T(::rclcpp::NodeOptions()))*);
-    template <typename T> static long probe(...);
-    static const bool value = sizeof(probe<Class>(nullptr)) == sizeof(char);
-};
 
 /// `component_handle_scope()` set for one constructor, and cleared on every
 /// way out of it, a throw included (a hosted port builds with exceptions).

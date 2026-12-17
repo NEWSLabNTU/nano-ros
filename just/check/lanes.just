@@ -2936,10 +2936,21 @@ cpp-runtime:
         -I"$cppgen" -I"$cgen" -Ipackages/api/nros-cpp/include -Ipackages/api/nros-c/include \
         -Ipackages/core/nros-rmw-abi/include -Ipackages/platform/nros-platform-api/include \
         -fsyntax-only "$_cf"
-    if "$_cxx" "${_ps_flags[@]}" -DNROS_PROBE_NO_SHAPE -fsyntax-only "$_cf" 2>/dev/null; then
-        echo "ERROR: a component class with no constructor the entry can call compiled -- the factory's refusal is gone." >&2
-        exit 1
-    fi
+    # The control must fail with the factory's own refusal, hosted and
+    # freestanding: an unrelated error would satisfy an exit code alone.
+    _cf_free=(-std=c++17 -ffreestanding -fno-exceptions -fno-rtti
+        -I"$cppgen" -I"$cgen" -Ipackages/api/nros-cpp/include -Ipackages/api/nros-c/include
+        -Ipackages/core/nros-rmw-abi/include -Ipackages/platform/nros-platform-api/include)
+    for _mode in hosted freestanding; do
+        if [ "$_mode" = hosted ]; then _cf_flags=("${_ps_flags[@]}"); else _cf_flags=("${_cf_free[@]}"); fi
+        _cf_rc=0
+        _cf_out="$("$_cxx" "${_cf_flags[@]}" -DNROS_PROBE_NO_SHAPE -fsyntax-only "$_cf" 2>&1)" || _cf_rc=$?
+        if [ "$_cf_rc" -eq 0 ] || [[ "$_cf_out" != *"a component class needs a constructor the image entry can call"* ]]; then
+            echo "ERROR: ($_mode) a component class with no constructor the entry can call was not refused by the factory's own static_assert:" >&2
+            printf '%s\n' "$_cf_out" | head -20 >&2
+            exit 1
+        fi
+    done
     # issue 1456 — an `rclcpp`-shape component's IDENTITY. The shape constructs
     # its own node, so the launch-declared name and namespace reach it only
     # through the `NodeHandle` the entry hands it; before the fix they reached
