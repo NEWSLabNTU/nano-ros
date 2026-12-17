@@ -222,6 +222,35 @@ nros_fixture_coords_export() {
     fi
 }
 
+# nros_lane_sources <lane> -- GitHub #7047. The index `[source.*]` names the
+# rows this lane's fixture build reaches need, one per line, derived by
+# `fixtures-manifest.py lane-sources` from each row's platform (the board
+# descriptor that names it, and the index board beside it). The build's own
+# selection, so the preflight and the build cannot disagree: `all` reads every
+# row, `linux` the linux rows plus the compile-check stage (which no
+# coordinate narrows there), a coordinate lane its coordinate file. A narrowed
+# build (NROS_FIXTURE_ID / NROS_FIXTURE_BUILDER) narrows the rows the same way.
+# An EMPTY argument is no fixture build at all (a recipe that names no lane),
+# and prints nothing, which is not the same as `all`.
+nros_lane_sources() {
+    local lane f
+    [ -n "${1:-}" ] || return 0
+    lane="$(nros_lane_arg "$1")"
+    nros_lane_validate "$lane" || return 2
+    local -a scope=()
+    case "$lane" in
+        all) ;;
+        linux) scope=(--platform linux) ;;
+        *)
+            f="$(nros_lane_coords_file "$lane")" || return $?
+            scope=(--coords-from "$f")
+            ;;
+    esac
+    if [ -n "${NROS_FIXTURE_ID:-}" ]; then scope+=(--id "$NROS_FIXTURE_ID"); fi
+    if [ -n "${NROS_FIXTURE_BUILDER:-}" ]; then scope+=(--builder "$NROS_FIXTURE_BUILDER"); fi
+    python3 scripts/build/fixtures-manifest.py lane-sources "${scope[@]}"
+}
+
 nros_lane_coords_file() {
     local lane
     lane="$(nros_lane_arg "$1")"

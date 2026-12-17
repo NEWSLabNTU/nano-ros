@@ -2222,7 +2222,7 @@ _require-fixture-disk-floor lane="all":
 # tracked edits, whose HEAD a successful `gate` run already checked. Then it
 # names that run and skips. Every other case, including any doubt, runs it.
 [group("full-matrix")]
-build-test-fixtures lane="all": (_require-owned-provisioned-roots lane) (_require-fixture-disk-floor lane) _shared-cache-pull _check-fast-unless-green-gate _require-build-sources _clear-fixture-stamp (_codegen lane) build-zenoh-posix-fixture (build-test-fixtures-leaves lane)
+build-test-fixtures lane="all": (_require-owned-provisioned-roots lane) (_require-fixture-disk-floor lane) _shared-cache-pull _check-fast-unless-green-gate (_require-build-sources lane) _clear-fixture-stamp (_codegen lane) build-zenoh-posix-fixture (build-test-fixtures-leaves lane)
     #!/usr/bin/env bash
     set -e
     source scripts/build/fixture-lane.sh
@@ -2923,7 +2923,7 @@ _require-owned-provisioned-roots lane="all":
     python3 scripts/check-zephyr-pin-drift.py --line "${NROS_ZEPHYR_VERSION:-3.7}"
 
 [private]
-_require-build-sources:
+_require-build-sources lane="":
     #!/usr/bin/env bash
     if [ "${NROS_SKIP_BUILD_SOURCE_CHECK:-0}" != "0" ]; then
         exit 0
@@ -2938,7 +2938,25 @@ _require-build-sources:
     for m in $(nros_build_sources_for_run "$(pwd)"); do
         only+=(--source "$m")
     done
-    "$(nros_cli_bin)" setup --build-sources --check "${only[@]}"
+    rc=0
+    "$(nros_cli_bin)" setup --build-sources --check "${only[@]}" || rc=$?
+    # GitHub #7047 -- a fixture build (`lane` given) also needs the platform
+    # sources of the rows it builds: a lane building a NuttX row needs the
+    # NuttX kernel and apps, which are in no build-stage union. Derived from
+    # the rows, never listed here, and checked before an hour of building
+    # rather than at the row that reads them. No lane (the default) is no
+    # fixture build, and `nros_lane_sources` prints nothing for it.
+    source scripts/build/fixture-lane.sh
+    if ! lane_srcs="$(nros_lane_sources "{{lane}}")"; then
+        echo "build sources: cannot derive the sources of lane {{lane}}'s rows" >&2
+        exit 1
+    fi
+    named=()
+    for m in $lane_srcs; do named+=(--source "$m"); done
+    if [ "${#named[@]}" -gt 0 ]; then
+        "$(nros_cli_bin)" setup --check "${named[@]}" || rc=$?
+    fi
+    exit "$rc"
 
 # Warn (non-fatal) about prebuilt fixture cells whose inputs changed since the
 # binary was built — sources edited without re-running build-fixtures. Runs the
