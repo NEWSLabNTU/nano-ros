@@ -301,6 +301,39 @@ def issue_status(num, root: str = ROOT) -> str | None:
     return states.get(int(c[1:]))
 
 
+def closed_at(num, root: str = ROOT) -> str | None:
+    """When the GitHub issue `num` names was closed, as the mirror's ISO-8601
+    `closedAt` (`2026-12-17T12:20:14Z`), or None: open, not in the mirror, not
+    a GitHub issue, no `closedAt` recorded, or the mirror unreadable.
+
+    A gate holding a FIXED tree against this LIVE mirror can ask whether a
+    closure is newer than the tree, which is the question a closed issue in an
+    in-flight run's tree really poses (`quarantine.py --check`).
+    """
+    c = canonical(num)
+    if c is None:
+        return None
+    if not c.startswith("#"):
+        new = migrated(root).get(c)
+        if new is None:
+            return None
+        c = f"#{new}"
+    if root not in _CLOSED_AT:
+        text = mirror_text(root)
+        rows: dict[int, str] = {}
+        for line in (text or "").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            at = row.get("closedAt")
+            if isinstance(row.get(KEY_NUMBER), int) and isinstance(at, str):
+                rows[row[KEY_NUMBER]] = at
+        _CLOSED_AT[root] = rows
+    return _CLOSED_AT[root].get(int(c[1:]))
+
+
+_CLOSED_AT: dict[str, dict[int, str]] = {}
+
 _REPORTED: set[str] = set()
 
 
@@ -425,12 +458,23 @@ def self_test() -> list[str]:
                 fh.write('{"mirror": 1, "generatedAt": "2026-12-02T00:00:00Z", '
                          '"repo": "o/n", "count": 3}\n'
                          '{"number": 900, "state": "OPEN", "title": "a"}\n'
-                         '{"number": 901, "state": "CLOSED", "title": "b"}\n'
+                         '{"number": 901, "state": "CLOSED", "title": "b", '
+                         '"closedAt": "2026-12-17T12:20:14Z"}\n'
                          '{"number": 902, "state": "OPEN", "title": "c"}\n')
             os.environ["NROS_ISSUES_MIRROR"] = mfile
             _MIGRATED.clear()
             _MIRROR.clear()
+            _CLOSED_AT.clear()
             st = lambda n: issue_status(n, root)  # noqa: E731
+
+            # When a closed issue closed, for a gate that holds a fixed tree
+            # against this live mirror (`quarantine.py --check`).
+            chk("a closed issue's closedAt is read",
+                closed_at("#901", root) == "2026-12-17T12:20:14Z")
+            chk("an old id migrated to a closed issue reads its closedAt",
+                closed_at("issue 0103", root) == "2026-12-17T12:20:14Z")
+            chk("an open issue has no closedAt", closed_at("#900", root) is None)
+            chk("an issue not in the mirror has no closedAt", closed_at("#999", root) is None)
 
             # An old issue file's PATH, live, archived or relative (W11f).
             chk("a migrated issue path resolves to its GitHub issue",
@@ -491,6 +535,7 @@ def self_test() -> list[str]:
             # The mirror unreadable: UNVERIFIED, never a verdict either way.
             os.environ["NROS_ISSUES_MIRROR"] = os.path.join(root, "absent.jsonl")
             _MIRROR.clear()
+            _CLOSED_AT.clear()
             chk("no mirror: a GitHub issue is UNVERIFIED", st("#902") == UNVERIFIED)
             chk("no mirror: a moved old id is UNVERIFIED", st("0102") == UNVERIFIED)
             chk("no mirror: an unmoved old id still reads its file", st("0100") == "open")
@@ -536,6 +581,7 @@ def self_test() -> list[str]:
                 os.environ[k] = v
         _MIGRATED.clear()
         _MIRROR.clear()
+        _CLOSED_AT.clear()
         _REPORTED.discard("#902")
         _SLUG.clear()
     return fails
