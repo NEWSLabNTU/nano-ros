@@ -593,10 +593,19 @@ pub fn run(args: Args) -> Result<()> {
             .map_err(|e| eyre::eyre!("codegen-system: model `{}`: {e}", model_path.display()))?;
         nros_orchestration_ir::ftti_budget::check_model(&model)
             .map_err(|e| eyre::eyre!("codegen-system: model `{}`: {e}", model_path.display()))?;
+        // issue 2432 - whether this bake derives the schedule, which runs the
+        // real-time driver; asked once, here and below.
+        let declined =
+            nros_orchestration_ir::entry_groups::declined(&model, &target_rtos, &callback_groups);
         // phase-509 P4 (RFC-0108 D1) -- an unanalysable callback on a safety
-        // image, the same refusal the entry road makes.
-        nros_orchestration_ir::callback_record::check_model(&model)
-            .map_err(|e| eyre::eyre!("codegen-system: model `{}`: {e}", model_path.display()))?;
+        // image, the same refusal the entry road makes. GitHub #6812 -- a
+        // release derived later is left to the driver when this bake runs
+        // it: its fixed point bounds it, or the driver re-makes this refusal.
+        nros_orchestration_ir::callback_record::check_model(
+            &model,
+            nros_orchestration_ir::callback_record::FixedPointFollows::when(declined.is_none()),
+        )
+        .map_err(|e| eyre::eyre!("codegen-system: model `{}`: {e}", model_path.display()))?;
         call_model = Some(model.model.clone());
         // R1-N1 — contracted-publisher monitors ride the bake.
         model_monitors = crate::orchestration::model_ingest::monitor_rows(&model)?;
@@ -734,8 +743,6 @@ pub fn run(args: Args) -> Result<()> {
         //
         // issue 2432 - and a bake that declines says why, in the line every
         // road prints (`entry_groups::declined` asks `placement_is_unauthored`).
-        let declined =
-            nros_orchestration_ir::entry_groups::declined(&model, &target_rtos, &callback_groups);
         if let Some(why) = &declined {
             eprintln!("codegen-system: {why}");
         }

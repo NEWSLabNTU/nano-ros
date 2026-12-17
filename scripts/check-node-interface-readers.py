@@ -68,7 +68,7 @@ ROUTED = re.compile(r"\b(effective_features|image_features|image_features_over)\
 # Issue 2700 -- loads that bind a model or a system to an image.
 IMAGE_LOADS = re.compile(
     r"(?<![\w:])(?:\w+::)*(?:LoadedModel::with_overlay_beside|LoadedModel::load|"
-    r"load_model|plan_from_model|leaf_model|leaf_env|with_leaf_frame|"
+    r"load_model|plan_from_model_for|plan_from_model|leaf_model|leaf_env|with_leaf_frame|"
     r"with_image_features)\s*\("
 )
 DERIVE = re.compile(r"\}\s*=\s*derive\(")
@@ -101,13 +101,11 @@ IMAGELESS_ALLOWED: dict[tuple[str, str], str] = {
         "packages/cli/nros-cli-core/src/codegen/entry/mod.rs",
         "load_model(&plan.launch_file, None)",
     ): "sched tasks, spin periods and blocking calls: the plan already holds the switches",
+    # Both launch-closure reads (`launch_closure_for` and the image's closure);
+    # the entry generation's read binds its image and starts `let mut plan`.
     (
         "packages/cli/nros-cli-core/src/cmd/build.rs",
-        "plan_from_model(model_path, board, None)",
-    ): "the launch closure only (which packages), never a switch",
-    (
-        "packages/cli/nros-cli-core/src/cmd/build.rs",
-        "plan_from_model(&model, image.board.clone(), None)",
+        "let plan = crate::codegen::entry::plan_from_model_for(",
     ): "the launch closure only (which packages), never a switch",
 }
 

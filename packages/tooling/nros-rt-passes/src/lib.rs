@@ -277,9 +277,40 @@ pub const FIXED_POINT: Pass = Pass {
                 help: help_for("merge-release"),
             });
         }
+        // GitHub #6812 -- a release derived later is reported here, not at
+        // S1: a sampled subscription whose arrivals the iteration could not
+        // bound has no bounded release, as an unanalysable input at S1 has,
+        // under the same code, on every image whether or not anything it
+        // delays states a requirement. On a safety image the driver also
+        // re-makes S1's refusal of it, which no `[lints]` table lowers.
+        for r in fp.records.iter().filter(|r| {
+            r.release == ReleaseKind::Unanalysable
+                && ir
+                    .tir
+                    .callback_records
+                    .iter()
+                    .any(|b| b.callback == r.callback && b.release_derived_later())
+        }) {
+            findings.push(Finding {
+                diag: Diag::RtUnboundedRelease,
+                subject: r.callback.clone(),
+                message: format!(
+                    "[unanalysable] this sampled subscription takes its in-image publishers' \
+                     releases, and {}",
+                    r.reason.as_deref().unwrap_or("its arrivals have no bound")
+                ),
+                help: Some(DERIVED_RELEASE_HELP),
+            });
+        }
         Box::new(Some(fp))
     },
 };
+
+/// What bounds a sampled subscription whose in-image publishers' releases
+/// reach it with no bound.
+const DERIVED_RELEASE_HELP: &str = "bound what reaches it: have a path of its node read it, and \
+     bound the response of each path that publishes its topic; or declare \
+     `arrival_curve: { min_interarrival: <duration> }` (or `max_rate`) on the subscription";
 
 /// The response time of every callback on every core: the realized level's
 /// task set per core, analysed on the arrivals `fixed-point` settled on. Its
@@ -886,6 +917,12 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
              or the path's `sync:` settings; a publisher that misses its deadline releases \
              nothing bounded downstream, so bound it first"
         }
+        "topic-rate" => {
+            "bound each publisher the reason names, so its release has a least spacing: a \
+             timer's `rate`, or its inputs' `arrival_curve: { min_interarrival }` or \
+             `max_rate`; or drop the topic's stated `rate`, which the image's own publishers \
+             decide"
+        }
         "served-release" => {
             "state the served callback's own release on its input in the contract: \
              `arrival_curve: { min_interarrival }` or `max_rate`"
@@ -976,10 +1013,10 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         "priority" | "deadline" | "budget" | "placement" | "cores" | "sched_task"
         | "no_task_binding" => Diag::RtNotRealized,
         "kernel-overhead" | "rmw-backend" | "pass-facts" | "slot-rmw" | "floating-work"
-        | "served-release" | "merge-release" | "rmw-locks" | "rmw-lock-io" | "self-suspension"
-        | "interrupts" | "queue-depth" | "level-order" | "tick" | "transport-delay"
-        | "wake-granularity" | "monitor-check-cost" | "clock-offset" | "startup"
-        | "mode-change" | "pass-tail-lock" => Diag::RtPremiseUnstated,
+        | "served-release" | "merge-release" | "topic-rate" | "rmw-locks" | "rmw-lock-io"
+        | "self-suspension" | "interrupts" | "queue-depth" | "level-order" | "tick"
+        | "transport-delay" | "wake-granularity" | "monitor-check-cost" | "clock-offset"
+        | "startup" | "mode-change" | "pass-tail-lock" => Diag::RtPremiseUnstated,
         "execution-time-evidence" => Diag::RtEvidenceWeak,
         "execution-time-headroom" => Diag::RtHeadroomTight,
         _ => return None,

@@ -40,7 +40,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nros_orchestration_ir::{
-    callback_record::{CallbackKind, CallbackRecord, ReleaseKind},
+    callback_record::{CallbackKind, CallbackRecord, ReleaseKind, ReleaseSource},
     evidence::Evidence,
     guard_hops::SettledRelease,
     rta::{self, CoreVerdicts, Outcome, Overheads, SessionDrive, Verdict},
@@ -73,6 +73,9 @@ pub struct FixedPoint {
     pub verdicts: Vec<CoreVerdicts>,
     /// Whether the iteration settled within [`MAX_ROUNDS`].
     pub settled: bool,
+    /// The records the last round's verdicts were analysed on: one per arrival
+    /// stream of a subscription, and every release derived later resolved.
+    pub records: Vec<CallbackRecord>,
 }
 
 impl FixedPoint {
@@ -85,6 +88,18 @@ impl FixedPoint {
             .iter()
             .find(|(c, _)| c == path)
             .map(|(_, r)| r)
+    }
+
+    /// Whether the last round bounds `callback`'s release: it has a record
+    /// there, and every arrival stream's record is bounded.
+    #[must_use]
+    pub fn bounds(&self, callback: &str) -> bool {
+        let mut streams = self
+            .records
+            .iter()
+            .filter(|r| r.callback == callback)
+            .peekable();
+        streams.peek().is_some() && streams.all(|r| r.release != ReleaseKind::Unanalysable)
     }
 }
 
@@ -144,6 +159,25 @@ impl<'a> Facts<'a> {
                 .into_iter()
                 .collect(),
         }
+    }
+
+    /// The least spacing of `path`'s releases before any response time moves
+    /// them: a merging path's release on the timing level, any other path's
+    /// from its record. Its period when periodic, else its least distance;
+    /// `None` when neither is known and positive.
+    fn publisher_period(&self, path: &CallbackRef) -> Option<u64> {
+        let release = match self.ir.tir.merges.iter().find(|m| &m.callback == path) {
+            Some(m) => match m.release() {
+                Released::Model { release, .. } => release,
+                Released::Missing { .. } | Released::Refused { .. } => return None,
+            },
+            None => self.base_release(path)?,
+        };
+        release
+            .period_us
+            .or_else(|| release.d_min_us.known())
+            .map(|p| p.us)
+            .filter(|t| *t > 0)
     }
 
     /// The release of a path that is not a merge, from its runner's record:
@@ -206,6 +240,146 @@ pub(crate) fn timer_model(
             EventModel::sporadic(source, Fact::Absent(a.clone()), Fact::Absent(a))
         }
     })
+}
+
+// GitHub #6789, as ruled by the rta owner.
+/// Why a topic's stated `rate` below its in-image publishers' releases is
+/// refused rather than taken: their messages arrive whatever it says.
+const STATED_RATE_RULE: &str = "a topic's stated rate holds only when it is at least as \
+                                frequent as the releases of its in-image publishers, whose \
+                                messages arrive whatever it states";
+
+/// An input whose topic states a `rate` LESS frequent than its in-image
+/// publishers release (the sum of their rates) states a wrong fact: its
+/// subscription callback's verdict is refused, naming the stated rate and
+/// each publisher with its period. A stated rate at least as frequent
+/// stands, and the arrivals stay the publishers', the tighter true model.
+/// The rates are read before any response time moves them (a response time
+/// widens a stream's jitter, never its rate), so the check is the same in
+/// every round. A publisher whose rate cannot be decided (no bounded
+/// release, or one whose events may coincide) leaves the comparison unable
+/// to run: the callback gets a `topic-rate` gap naming it, a missing fact,
+/// never a refusal and never a silent pass. Its arrivals stay the
+/// publishers' either way, so a stated rate never replaces a derived model,
+/// an unbounded one included.
+fn check_stated_rates(f: &Facts<'_>, cores: &mut [CoreVerdicts]) {
+    for i in f.ir.tir.merges.iter().flat_map(|m| &m.inputs) {
+        let Some(stated) = i.topic_period_us.filter(|_| !i.publishers.is_empty()) else {
+            continue;
+        };
+        let periods: Vec<(String, Option<u64>)> = i
+            .publishers
+            .iter()
+            .map(|p| (key(p), f.publisher_period(p)))
+            .collect();
+        let undecided: Vec<&str> = periods
+            .iter()
+            .filter(|(_, t)| t.is_none())
+            .map(|(p, _)| p.as_str())
+            .collect();
+        if !undecided.is_empty() {
+            let gap = rta::Gap {
+                dim: "topic-rate",
+                reason: format!(
+                    "the stated rate of `{}` is unchecked: {} no decidable rate",
+                    i.topic,
+                    match undecided.as_slice() {
+                        [one] => format!("`{one}` has"),
+                        many => format!(
+                            "{} have",
+                            many.iter()
+                                .map(|p| format!("`{p}`"))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    }
+                ),
+            };
+            for v in cores
+                .iter_mut()
+                .flat_map(|c| &mut c.verdicts)
+                .filter(|v| v.callback == i.callback)
+                .filter(|v| !v.gaps.contains(&gap))
+            {
+                v.gaps.push(gap.clone());
+            }
+            continue;
+        }
+        let periods: Vec<(String, u64)> = periods
+            .into_iter()
+            .filter_map(|(p, t)| t.map(|t| (p, t)))
+            .collect();
+        // Messages per stated period, summed over the publishers, compared
+        // exactly: a refusal is never decided by a float's rounding.
+        match stated_rate_covers(stated, periods.iter().map(|(_, t)| *t)) {
+            Some(true) => continue,
+            Some(false) => {}
+            None => {
+                let gap = rta::Gap {
+                    dim: "topic-rate",
+                    reason: format!(
+                        "the stated rate of `{}` is unchecked: its publishers' periods are too \
+                         large to compare exactly",
+                        i.topic
+                    ),
+                };
+                for v in cores
+                    .iter_mut()
+                    .flat_map(|c| &mut c.verdicts)
+                    .filter(|v| v.callback == i.callback)
+                    .filter(|v| !v.gaps.contains(&gap))
+                {
+                    v.gaps.push(gap.clone());
+                }
+                continue;
+            }
+        }
+        let publishers = periods
+            .iter()
+            .map(|(p, t)| format!("`{p}` every {t} µs"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let refused = Outcome::Refused {
+            construct: format!(
+                "`topics.{topic}.rate`, one message every {stated} µs, less frequent than the \
+                 in-image publishers of `{topic}` release it: {publishers}",
+                topic = i.topic
+            ),
+            rule: STATED_RATE_RULE,
+        };
+        for v in cores
+            .iter_mut()
+            .flat_map(|c| &mut c.verdicts)
+            .filter(|v| v.callback == i.callback)
+        {
+            v.rule = "S3.R2";
+            v.outcome = refused.clone();
+        }
+    }
+}
+
+/// Whether a stated topic period `stated` (µs) admits publishers with
+/// `periods` (µs): Σ stated/Tᵢ ≤ 1, decided exactly over the integers as
+/// Σ stated·(L/Tᵢ) ≤ L with L the periods' least common multiple. `None`
+/// when that does not fit in a `u128`, or a period is 0.
+// GitHub #6789 -- 241's review: no epsilon decides a refusal.
+fn stated_rate_covers(stated: u64, periods: impl Iterator<Item = u64> + Clone) -> Option<bool> {
+    fn gcd(a: u128, b: u128) -> u128 {
+        if b == 0 { a } else { gcd(b, a % b) }
+    }
+    let mut l: u128 = 1;
+    for t in periods.clone() {
+        let t = u128::from(t);
+        if t == 0 {
+            return None;
+        }
+        l = (l / gcd(l, t)).checked_mul(t)?;
+    }
+    let mut sum: u128 = 0;
+    for t in periods {
+        sum = sum.checked_add(u128::from(stated).checked_mul(l / u128::from(t))?)?;
+    }
+    Some(sum <= l)
 }
 
 /// A bounded response time, with the evidence of the execution times it rests
@@ -702,19 +876,45 @@ const STREAM: &str = rta::STREAM;
 /// subscription callback's record replaced by one record per
 /// arrival stream (one per publisher of its topic), or by an unanalysable
 /// one when its arrivals have no bound.
+///
+/// A release derived later (a sampled subscription that inherits its
+/// in-image publishers', which S1 leaves unanalysable) is resolved here:
+/// each stream is a sporadic release at that stream's period and jitter, so
+/// the analysis charges the sum of the streams, or it stays unanalysable
+/// with what is missing, and is derived later no more.
 fn records_for(base: &[CallbackRecord], arrivals: &Arrivals) -> Vec<CallbackRecord> {
     let mut out = Vec::with_capacity(base.len());
     for r in base {
-        let Some(a) = arrivals.get(&r.callback) else {
-            out.push(r.clone());
-            continue;
+        // GitHub #6812 -- the fixed point has run, so its verdict on a
+        // release derived later is final: sporadic per stream, or a plain
+        // unanalysable one.
+        let source = if r.release_derived_later() {
+            ReleaseSource::None
+        } else {
+            r.source
         };
         let unanalysable = |why: String| CallbackRecord {
             release: ReleaseKind::Unanalysable,
+            source,
             reason: Some(format!("its arrivals have no bound: {why}")),
             period_us: None,
             jitter_us: None,
             ..r.clone()
+        };
+        let Some(a) = arrivals.get(&r.callback) else {
+            // GitHub #6789: an inherited release states its publishers'
+            // spacing only; their J + R reach it as arrivals, through a merge
+            // of its node's paths. With none, its jitter is not known.
+            out.push(if r.source == ReleaseSource::Publishers {
+                unanalysable(
+                    "no path of its node reads it, so its publishers' jitter and response \
+                     times are not carried to it"
+                        .to_string(),
+                )
+            } else {
+                r.clone()
+            });
+            continue;
         };
         let streams = a
             .as_ref()
@@ -725,19 +925,28 @@ fn records_for(base: &[CallbackRecord], arrivals: &Arrivals) -> Vec<CallbackReco
             Ok(s) => {
                 // GitHub #6764 -- the streams fill one queue together.
                 let shared = u32::try_from(s.len()).ok().filter(|&n| n > 1);
-                out.extend(s.into_iter().enumerate().map(|(k, (t, j))| CallbackRecord {
-                    // Each stream after the first is its own task, so the
-                    // analysis charges it as interference on the others; the
-                    // verdicts are joined again under the callback's id.
-                    callback: if k == 0 {
-                        r.callback.clone()
-                    } else {
-                        format!("{}{STREAM}{k}", r.callback)
-                    },
-                    period_us: Some(t),
-                    jitter_us: Some(j),
-                    queue_shared_by: shared,
-                    ..r.clone()
+                out.extend(s.into_iter().enumerate().map(|(k, (t, j))| {
+                    let mut stream = CallbackRecord {
+                        // Each stream after the first is its own task, so the
+                        // analysis charges it as interference on the others; the
+                        // verdicts are joined again under the callback's id.
+                        callback: if k == 0 {
+                            r.callback.clone()
+                        } else {
+                            format!("{}{STREAM}{k}", r.callback)
+                        },
+                        period_us: Some(t),
+                        jitter_us: Some(j),
+                        queue_shared_by: shared,
+                        ..r.clone()
+                    };
+                    if r.release_derived_later() {
+                        // GitHub #6812 -- each publisher's stream is a sporadic
+                        // release at its (T, J + R).
+                        stream.release = ReleaseKind::Sporadic;
+                        stream.reason = None;
+                    }
+                    stream
                 }))
             }
         }
@@ -1251,6 +1460,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             &ir.tir.tail,
             &loads,
         ));
+        check_stated_rates(&f, &mut cores);
         inherit_refusals(&f, arrivals, &mut cores);
         cores
     };
@@ -1333,6 +1543,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
         rounds,
         verdicts,
         settled,
+        records: records_for(&ir.tir.callback_records, &arrivals),
     };
     sampled_backlog(&f, &arrivals, &mut fp);
     Some(fp)

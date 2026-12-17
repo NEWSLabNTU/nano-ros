@@ -195,6 +195,7 @@ fn every_denied_dimension_has_help() {
         "interrupts",
         "tick",
         "queue-depth",
+        "topic-rate",
         "priority",
         "deadline",
         "budget",
@@ -881,4 +882,135 @@ fn every_enum_in_a_level_has_a_stable_wire_name() {
     for (got, want) in cases {
         assert_eq!(got, want);
     }
+}
+
+/// An image where `/r` samples `/x` (`sampled: true`, no key of its own),
+/// which `/a/fast`, a 100 Hz timer, publishes: its release is derived later,
+/// from `/a/fast`'s release and response time. No execution time is stated,
+/// so the fixed point cannot bound it. With `safety`, `/r/read` supervises a
+/// deadline.
+fn sampled_subscription_image(safety: bool) -> SystemModel {
+    let timer = |hz: u32| {
+        format!("      trigger:\n        kind: timer\n        value:\n          rate_hz: {hz}\n")
+    };
+    let supervise = if safety {
+        "      supervise:\n        route_deadline_ms: 30.0\n        reaction: /r/read\n\
+         \x20       mechanism: timer\n"
+    } else {
+        ""
+    };
+    let yaml = format!(
+        "meta:\n  version: 1\nstructure:\n  scopes:\n    /: {{}}\n  nodes:\n\
+         \x20   /a:\n      scope: /\n      pkg: a_pkg\n      exec: a\n\
+         \x20   /r:\n      scope: /\n      pkg: r_pkg\n      exec: r\n\
+         \x20 topics:\n    /x:\n      type: std_msgs/msg/Empty\n      pub: [/a/out]\n\
+         \x20     sub: [/r/x]\n\
+         execution: {{}}\ncontracts:\n  node_paths:\n\
+         \x20   /a/fast:\n      output: [/a/out]\n{}\
+         \x20   /r/read:\n      output: []\n{}{supervise}\
+         \x20 sub_endpoints:\n    /r/x:\n      state: true\n",
+        timer(100),
+        timer(10)
+    );
+    SystemModel::from_yaml_str(&yaml).expect("the model parses")
+}
+
+/// [`sampled_subscription_image`] compiled with each node in group `main`,
+/// under the `[lints]` table `lints`.
+fn compile_sampled(safety: bool, lints: &[(&str, &str)]) -> Compilation {
+    let model = sampled_subscription_image(safety);
+    let groups = nros_orchestration_ir::entry_groups::model_node_groups(
+        &model,
+        |_| true,
+        |_, _| vec!["main".to_string()],
+    );
+    let raw: BTreeMap<String, String> = lints
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    compile(
+        &Inputs {
+            model: &model,
+            callback_groups: &groups,
+            facts: &ImageFacts::default(),
+        },
+        &Target {
+            rtos: "zephyr",
+            priority_plan: None,
+        },
+        &Options {
+            lints: lint_table(&raw, "system.toml").expect("a valid table"),
+            ..Default::default()
+        },
+    )
+}
+
+// GitHub #6812.
+/// A safety image whose release derived later the fixed point leaves with no
+/// bound is refused by the driver with S1's own refusal, the one the S1 stop
+/// skipped for it: a hard refusal, so lowering `rt-unbounded-release` in
+/// `[lints]` does not build the image. The internal reason never shows.
+#[test]
+fn a_safety_images_unbounded_derived_release_is_refused_whatever_its_lints_say() {
+    use nros_orchestration_ir::{
+        callback_record::DERIVED_LATER,
+        derive::{RefusalKind, refusal_message},
+    };
+    for lints in [
+        &[][..],
+        &[("rt-unbounded-release", "warn")][..],
+        &[("rt-unbounded-release", "allow")][..],
+    ] {
+        let c = compile_sampled(true, lints);
+        let refusals = &c.schedule.refusals;
+        assert_eq!(refusals.len(), 1, "{lints:?}: {refusals:?}");
+        let r = &refusals[0];
+        assert_eq!(r.kind, RefusalKind::Unanalysable, "{lints:?}");
+        assert!(r.subject.contains("/r/x"), "{lints:?}: {r:?}");
+        assert!(
+            r.reason.starts_with("no release bound on ")
+                && r.reason
+                    .contains("nodes.r.sub.x.arrival_curve.min_interarrival"),
+            "{lints:?}: {r:?}"
+        );
+        let msg = refusal_message("road", refusals);
+        assert!(!msg.contains(DERIVED_LATER), "{msg}");
+    }
+}
+
+// GitHub #6812.
+/// On an image that supervises nothing, the same unbounded release is the
+/// `rt-unbounded-release` lint alone: at `warn` the image builds and says
+/// so; at `allow` it builds silently.
+#[test]
+fn a_plain_images_unbounded_derived_release_is_the_lint_alone() {
+    let warned = compile_sampled(false, &[("rt-unbounded-release", "warn")]);
+    assert!(
+        warned.schedule.refusals.is_empty(),
+        "{:?}",
+        warned.schedule.refusals
+    );
+    let report = warned.report("road");
+    assert_eq!(report.error, None);
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|l| l.starts_with("road: warning") && l.contains("rt-unbounded-release")),
+        "{:?}",
+        report.lines
+    );
+
+    let allowed = compile_sampled(false, &[("rt-unbounded-release", "allow")]);
+    assert!(allowed.schedule.refusals.is_empty());
+    let report = allowed.report("road");
+    assert_eq!(report.error, None);
+    assert!(
+        !report
+            .lines
+            .iter()
+            .any(|l| l.contains("rt-unbounded-release")),
+        "{:?}",
+        report.lines
+    );
 }

@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::fixed_point::timer_model;
 use nros_orchestration_ir::{
-    callback_record::{M1, keep_last_depth},
+    callback_record::{M1, keep_last_depth, producing_paths},
     evidence::Evidence,
     ros_launch_manifest_model::{
         BufferContract, PathContract, SubContract, SyncPolicy as Policy, SystemModel,
@@ -112,6 +112,7 @@ fn lower_timed(
                 publishers: g.publishers_of(s),
                 source,
                 queue_depth: g.queue_depth(s),
+                topic_period_us: g.topic_period(s),
             })
             .collect();
         for (s, buffer) in sampled {
@@ -122,6 +123,7 @@ fn lower_timed(
                 publishers: g.publishers_of(s),
                 source: g.source_model(s, &mut models),
                 queue_depth: g.queue_depth(s),
+                topic_period_us: g.topic_period(s),
             });
         }
         merges.push(CallbackMerge {
@@ -299,8 +301,6 @@ struct Graph<'a> {
     timers: &'a Timers,
     /// Endpoint ref to topic.
     topic_of: BTreeMap<&'a str, &'a str>,
-    /// Publisher endpoint ref to the paths that output it.
-    producers: BTreeMap<&'a str, Vec<&'a str>>,
 }
 
 impl<'a> Graph<'a> {
@@ -311,17 +311,10 @@ impl<'a> Graph<'a> {
                 topic_of.insert(e.as_str(), topic.as_str());
             }
         }
-        let mut producers: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        for (key, p) in &model.contracts.node_paths {
-            for o in &p.output {
-                producers.entry(o.as_str()).or_default().push(key.as_str());
-            }
-        }
         Self {
             model,
             timers,
             topic_of,
-            producers,
         }
     }
 
@@ -393,20 +386,11 @@ impl<'a> Graph<'a> {
             .collect()
     }
 
-    /// The paths whose output reaches `topic`, in path key order.
+    /// The paths whose output reaches `topic`, in path key order: S1's own
+    /// reading ([`producing_paths`]), so the timing level and the callback
+    /// records agree on which topics the image publishes.
     fn producers_of(&self, topic: &str) -> Vec<&'a str> {
-        let mut out: Vec<&str> = self
-            .model
-            .structure
-            .topics
-            .get(topic)
-            .into_iter()
-            .flat_map(|w| &w.publishers)
-            .flat_map(|p| self.producers.get(p.as_str()).cloned().unwrap_or_default())
-            .collect();
-        out.sort_unstable();
-        out.dedup();
-        out
+        producing_paths(self.model, topic)
     }
 
     /// The merge rule of `path`.
@@ -472,8 +456,9 @@ impl<'a> Graph<'a> {
     // RFC-0154 D4, with its correction: read on the subscription.
     /// A source outside the image, as the receiving subscription states it:
     /// its minimum distance from
-    /// `arrival_curve.min_interarrival`, its arrival curve or `max_rate`, and
-    /// its longest gap from `min_rate`.
+    /// `arrival_curve.min_interarrival`, its arrival curve or `max_rate`,
+    /// else the topic's `rate` (S1.R5's order), and its longest gap from
+    /// `min_rate`.
     fn external(&self, sub: &str) -> EventModel {
         let c = self.sub(sub);
         let d = Evidence::Declared;
@@ -496,11 +481,16 @@ impl<'a> Graph<'a> {
                 max_rate_hz: Some(r),
                 ..
             }) => Fact::Known(Premised::new(floor_us(1000.0 / r), d)),
-            _ => Fact::Absent(Absent::on(
-                sub,
-                "max_rate",
-                "its load on other callbacks (or `arrival_curve.min_interarrival`)",
-            )),
+            // GitHub #6789: the topic's rate decides alone for a source
+            // outside the image.
+            _ => match self.topic_period(sub) {
+                Some(t) => Fact::Known(Premised::new(t, d)),
+                None => Fact::Absent(Absent::on(
+                    sub,
+                    "max_rate",
+                    "its load on other callbacks (or `arrival_curve.min_interarrival`)",
+                )),
+            },
         };
         let max_gap = match c.and_then(|c| c.min_rate_hz) {
             Some(r) => Fact::Known(Premised::new(ceil_us(1000.0 / r), d)),
@@ -545,6 +535,22 @@ impl<'a> Graph<'a> {
         models.visiting.remove(key);
         models.outputs.insert(key.to_string(), m.clone());
         m
+    }
+
+    /// The stated `rate` of the topic `sub` receives, as a period rounded
+    /// down: never longer than stated.
+    fn topic_period(&self, sub: &str) -> Option<u64> {
+        self.topic_rate(sub).map(|r| floor_us(1000.0 / r))
+    }
+
+    /// The stated `rate` of the topic `sub` receives, when it is positive.
+    fn topic_rate(&self, sub: &str) -> Option<f64> {
+        self.model
+            .contracts
+            .topics
+            .get(self.topic(sub))
+            .and_then(|t| t.rate_hz)
+            .filter(|r| r.is_finite() && *r > 0.0)
     }
 
     /// The KEEP_LAST depth the subscription `sub` states, if any: the same

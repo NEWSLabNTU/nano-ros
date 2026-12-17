@@ -128,6 +128,50 @@ pub struct BuildRefusal {
     pub reason: String,
 }
 
+impl BuildRefusal {
+    /// The refusal S1 makes on a safety image of an unanalysable callback:
+    /// its reason, and the contract keys that would bound it.
+    #[must_use]
+    pub fn unanalysable(r: &crate::dispatch::Refusal) -> Self {
+        BuildRefusal {
+            subject: r.callback.clone(),
+            kind: RefusalKind::Unanalysable,
+            reason: format!(
+                "{}{}",
+                r.reason,
+                if r.missing_keys.is_empty() {
+                    String::new()
+                } else {
+                    format!("; state {} to bound it", r.missing_keys.join(" or "))
+                }
+            ),
+        }
+    }
+}
+
+/// The refusal S1 makes of each release derived later in `m1` that
+/// `unbounded` says the realized-level fixed point left with no bound, made
+/// by the caller that ran that fixed point on a safety image. It is the
+/// refusal the S1 stop skipped for it, with the same kind and text, so the
+/// build stops on it whatever the image's `[lints]` table says.
+#[must_use]
+pub fn derived_release_refusals(
+    m1: &crate::callback_record::M1,
+    unbounded: impl Fn(&str) -> bool,
+) -> Vec<BuildRefusal> {
+    use crate::callback_record::FixedPointFollows;
+    crate::dispatch::safety_refusals(m1, FixedPointFollows::No)
+        .iter()
+        .filter(|r| {
+            m1.callbacks
+                .iter()
+                .any(|c| c.callback == r.callback && c.release_derived_later())
+                && unbounded(&r.callback)
+        })
+        .map(BuildRefusal::unanalysable)
+        .collect()
+}
+
 /// The kinds of [`BuildRefusal`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RefusalKind {
@@ -576,27 +620,21 @@ fn derive_sched_tasks_with_caps(
     // On a safety image an unanalysable callback refuses the build (S1/S2);
     // elsewhere it is reported.
     let mut refusals: Vec<BuildRefusal> = Vec::new();
-    let unanalysable =
-        if supervised_nodes(model).is_empty() {
-            crate::callback_record::unanalysable_degradations(&callback_records)
-        } else {
-            refusals.extend(crate::dispatch::safety_refusals(&m1).into_iter().map(|r| {
-                BuildRefusal {
-                    subject: r.callback.clone(),
-                    kind: RefusalKind::Unanalysable,
-                    reason: format!(
-                        "{}{}",
-                        r.reason,
-                        if r.missing_keys.is_empty() {
-                            String::new()
-                        } else {
-                            format!("; state {} to bound it", r.missing_keys.join(" or "))
-                        }
-                    ),
-                }
-            }));
-            Vec::new()
-        };
+    let unanalysable = if supervised_nodes(model).is_empty() {
+        crate::callback_record::unanalysable_degradations(&callback_records)
+    } else {
+        // GitHub #6812 -- the derivation is lowered by the real-time
+        // driver, whose fixed point follows on this image, so a release
+        // derived later is its: the driver refuses one it leaves unbounded
+        // (`derived_release_refusals`).
+        let follows = crate::callback_record::FixedPointFollows::Yes;
+        refusals.extend(
+            crate::dispatch::safety_refusals(&m1, follows)
+                .iter()
+                .map(BuildRefusal::unanalysable),
+        );
+        Vec::new()
+    };
     let ranked = chain_aware_rank(input);
     // RFC-0150 S4: the callbacks' urgency, projected from the path ranking,
     // and the one rank per node the runtime binds today.

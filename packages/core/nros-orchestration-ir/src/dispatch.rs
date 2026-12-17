@@ -27,7 +27,7 @@ use serde::Serialize;
 
 use crate::{
     CallbackGroupDecl, DEFAULT_SCHED_TASK,
-    callback_record::{CallbackKind, CallbackRecord, M1, ReleaseKind, Rule, RuleDegradation},
+    callback_record::{CallbackKind, CallbackRecord, FixedPointFollows, M1, Rule, RuleDegradation},
     rtos_realizer::{SchedCaps, sched_caps_for},
     wcet::WcetProfile,
 };
@@ -382,12 +382,13 @@ pub struct Refusal {
 
 /// Every unanalysable callback of `m1`, as the refusal a safety image (a
 /// path carries `supervise:`) makes of it: the rule, the reason and the
-/// contract keys that would bound it.
+/// contract keys that would bound it. With [`FixedPointFollows::Yes`] a
+/// release derived later is left to the fixed point that follows.
 #[must_use]
-pub fn safety_refusals(m1: &M1) -> Vec<Refusal> {
+pub fn safety_refusals(m1: &M1, follows: FixedPointFollows) -> Vec<Refusal> {
     m1.callbacks
         .iter()
-        .filter(|r| r.release == ReleaseKind::Unanalysable)
+        .filter(|r| follows.stops(r))
         .map(|r| Refusal {
             callback: r.callback.clone(),
             kind: r.kind,
@@ -408,6 +409,12 @@ fn unanalysable_reason(r: &CallbackRecord) -> String {
             None => format!("no release bound on {}", r.callback),
         },
         Rule::S1R6 => format!("no release bound on {}", r.callback),
+        // GitHub #6812 -- its record's reason is internal to the analysis.
+        Rule::S1R7 if r.release_derived_later() => format!(
+            "no release bound on {} before the realized-level analysis, which derives it \
+             from its in-image publishers",
+            r.callback
+        ),
         _ => r
             .reason
             .clone()
@@ -579,7 +586,8 @@ pub fn outcome_with_levels(
     if !supervised.is_empty() {
         // #6264 - a build road does not call this yet, so the refusal does
         // not stop a build; `derive` prints it as "would refuse this build".
-        let refusals = safety_refusals(&m1);
+        // Steps S1 and S2 alone run no fixed point after them.
+        let refusals = safety_refusals(&m1, FixedPointFollows::No);
         if !refusals.is_empty() {
             return Outcome::Refused {
                 supervised,
