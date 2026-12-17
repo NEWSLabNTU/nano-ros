@@ -145,7 +145,7 @@ pub const RECORDER_RMW: &str = "metadata";
 pub fn recording_run() -> bool {
     #[cfg(all(feature = "metadata-mode", feature = "env"))]
     {
-        crate::env::rmw_selector().is_some_and(|s| s.as_str() == RECORDER_RMW)
+        nros_env::get(&nros_env::NROS_RMW).is_some_and(|s| s == RECORDER_RMW)
     }
     #[cfg(not(all(feature = "metadata-mode", feature = "env")))]
     {

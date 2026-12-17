@@ -19,6 +19,7 @@ packages/core/nros-log
 packages/core/nros-log-macros
 packages/core/nros-log-wire
 packages/core/nros-macros
+packages/core/nros-metadata
 packages/core/nros-node
 packages/core/nros-orchestration-ir
 packages/core/nros-params

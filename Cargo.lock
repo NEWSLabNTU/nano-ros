@@ -1134,6 +1134,7 @@ dependencies = [
  "nros-env",
  "nros-log",
  "nros-macros",
+ "nros-metadata",
  "nros-node",
  "nros-params",
  "nros-platform",
@@ -1518,6 +1519,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nros-metadata"
+version = "0.6.0"
+dependencies = [
+ "nros-core",
+ "nros-env",
+ "nros-log",
+ "nros-node",
+ "nros-params",
+ "nros-rmw",
+ "nros-rmw-cffi",
+]
+
+[[package]]
 name = "nros-node"
 version = "0.6.0"
 dependencies = [
@@ -1744,6 +1758,7 @@ name = "nros-rmw-metadata"
 version = "0.6.0"
 dependencies = [
  "nros",
+ "nros-metadata",
  "nros-node",
  "nros-platform-cffi",
  "nros-rmw",

@@ -77,7 +77,7 @@ SHAPE_RS = REPO / "packages/core/nros-node/src/executor/declared_shape.rs"
 SPIN_RS = REPO / "packages/core/nros-node/src/executor/spin.rs"
 RUNTIME_RS = REPO / "packages/api/nros/src/node_runtime.rs"
 RECORDER_RS = REPO / "packages/api/nros/src/node.rs"
-METADATA_RS = REPO / "packages/api/nros/src/node_metadata.rs"
+METADATA_RS = REPO / "packages/core/nros-metadata/src/node_metadata.rs"
 
 ENUM_NAME = "DeclaredSubscriptionShape"
 CLASSIFIER = "declared_subscription_shape"

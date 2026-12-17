@@ -32,13 +32,6 @@ reason = "uses nros-board-common's build-helpers"
 issue = "#6842"
 
 # core -> host: the entry macro lowers through CLI crates.
-# rmw -> api
-[[edge]]
-from = "nros-rmw-metadata"
-to = "nros"
-reason = "the recorder and schema emitter live once, in nros"
-issue = "#6898"
-
 # hal -> rmw: zenoh-pico's allocator and serial link.
 [[edge]]
 from = "nros-platform"

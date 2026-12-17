@@ -162,11 +162,11 @@ pub mod config;
 // Issue 1419 / issue 1556 item 1 — the census hooks every language's node API
 // calls (unconditionally; the bodies exist only under `metadata-mode`).
 #[doc(hidden)]
-pub mod census_hooks;
+pub use nros_metadata::census_hooks;
 pub mod dispatch_tag;
 pub mod guide;
 #[cfg(feature = "metadata-mode")]
-pub mod metadata_mode;
+pub use nros_metadata::metadata_mode;
 /// The host profile (`nros_node::executor::profile`), for the
 /// hosted edges that read `$NROS_PROFILE_OUT` (`nros-cpp`, `nros-board-linux`).
 #[cfg(all(feature = "profile-mode", feature = "rmw-cffi"))]
@@ -179,7 +179,10 @@ pub mod level_wake;
 #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
 pub mod levels;
 pub mod node;
-pub mod node_metadata;
+// The schema, the recorder and the census hooks live once, in the core-layer
+// `nros-metadata`, so the recording backend depends down on them rather than
+// up on this facade (GL-0016). Re-exported at their old paths.
+pub use nros_metadata::node_metadata;
 /// Executor-backed component runtime.
 ///
 /// Binds [`Node`] / [`ExecutableNode`] to a live
