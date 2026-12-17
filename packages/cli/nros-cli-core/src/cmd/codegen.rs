@@ -581,7 +581,12 @@ fn run_entry(args: EntryArgs) -> Result<()> {
     let mut plan = if let Some(model_path) = &args.model {
         // phase-460 W1 (issue 1420) -- verify at this door before the bake.
         crate::model_gate::verify(model_path, None).map_err(|e| eyre!("codegen entry: {e}"))?;
-        entry_codegen::plan_from_model(model_path, board, args.image.as_deref())?
+        // GitHub #6812 -- a typed entry resolves its schedule below, which
+        // runs the real-time driver or, when it derives nothing, makes the
+        // safety stop for a release derived later itself; an untyped one
+        // runs neither, so the stop is made here.
+        let follows = nros_orchestration_ir::callback_record::FixedPointFollows::when(args.typed);
+        entry_codegen::plan_from_model_for(model_path, board, args.image.as_deref(), follows)?
     } else if args.launch.is_some() {
         // phase-296 R-code.1 — the launch-XML entry bake is REMOVED. The
         // canonical input is a play_launch-resolved SystemModel.

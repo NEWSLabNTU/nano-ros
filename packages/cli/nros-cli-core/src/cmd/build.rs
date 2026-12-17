@@ -6793,10 +6793,15 @@ fn generate_entry(
         return Ok(GeneratedEntry::default());
     }
 
-    let mut plan = match crate::codegen::entry::plan_from_model(
+    // GitHub #6812 -- the entry this generates is `nros::main!`, which makes
+    // the safety stop for its own road, and the schedule is resolved below,
+    // which runs the real-time driver or makes the stop when it derives
+    // nothing; a release derived later is not refused before either.
+    let mut plan = match crate::codegen::entry::plan_from_model_for(
         &model_path,
         image.board.clone(),
         Some(image_id),
+        nros_orchestration_ir::callback_record::FixedPointFollows::Yes,
     ) {
         Ok(p) => p,
         Err(e) => {
@@ -8068,9 +8073,16 @@ fn registered_population(
     let packages: std::collections::BTreeSet<String> = match scope {
         RegisteredScope::RootPackages(names) => names,
         RegisteredScope::LaunchClosure => {
-            // The launch closure only: which packages, never a switch.
-            let plan = crate::codegen::entry::plan_from_model(model_path, board, None)
-                .map_err(|e| format!("cannot plan the launch: {e}"))?;
+            // The launch closure only: which packages, never a switch. It
+            // bakes no image, so it leaves a release derived later to the road
+            // that does (GitHub #6812).
+            let plan = crate::codegen::entry::plan_from_model_for(
+                model_path,
+                board,
+                None,
+                nros_orchestration_ir::callback_record::FixedPointFollows::Yes,
+            )
+            .map_err(|e| format!("cannot plan the launch: {e}"))?;
             let packages: std::collections::BTreeSet<String> =
                 launch_closure(root, base_paths, &plan)?
                     .into_iter()
@@ -9434,9 +9446,16 @@ fn image_launch_node_dirs(
         ModelDoor::Refused(r) => r.to_string(),
         ModelDoor::Unresolved(e) => format!("cannot resolve the SystemModel: {e}"),
     })?;
-    // The launch closure only: which packages, never a switch.
-    let plan = crate::codegen::entry::plan_from_model(&model, image.board.clone(), None)
-        .map_err(|e| format!("cannot plan the launch: {e}"))?;
+    // The launch closure only: which packages, never a switch. It bakes no
+    // image, so it leaves a release derived later to the road that does
+    // (GitHub #6812).
+    let plan = crate::codegen::entry::plan_from_model_for(
+        &model,
+        image.board.clone(),
+        None,
+        nros_orchestration_ir::callback_record::FixedPointFollows::Yes,
+    )
+    .map_err(|e| format!("cannot plan the launch: {e}"))?;
     Ok(launch_closure(root, base_paths, &plan)?
         .into_iter()
         .map(|(_, d)| d)

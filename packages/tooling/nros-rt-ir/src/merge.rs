@@ -657,6 +657,11 @@ pub struct MergeInput {
     /// callback has not taken yet (S3.R7).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub queue_depth: Option<u32>,
+    /// The topic's stated `rate`, as a period in µs rounded down; `None` when
+    /// it states none. With publishers in the image it is a claim about
+    /// their releases, checked against them, never a source of arrivals.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topic_period_us: Option<u64>,
 }
 
 /// A callback with its inputs and the rule that combines them.

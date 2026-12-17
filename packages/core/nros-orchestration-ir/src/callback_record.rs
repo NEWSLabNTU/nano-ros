@@ -10,7 +10,7 @@
 //! | sporadic | T_min; D | `arrival_curve.min_interarrival` on the input, or a rate (`max_rate`, the topic's `rate`) |
 //! | served | Q per P; D | `budget` + `budget_period` on the input (deprecated in rlm v0.3.31: a reservation is the platform file's) |
 //! | one-shot | none | a `once` path: out of the steady-state analysis |
-//! | unanalysable | none | an event input with none of these |
+//! | unanalysable | none | an event input with none of these, or a sampled subscription's in-image publishers (derived later) |
 //!
 //! This is the real-time derivation's step S1 ([`s1`](crate::callback_record::s1)): every
 //! record names the rule that built it (`CallbackRecord::rule`) and, for an
@@ -31,6 +31,16 @@
 //!   entity; the path IS the timer);
 //! - a subscription and a service server: an INPUT, the place the new keys
 //!   go (rlm v0.1.68);
+//! - a sampled subscription (`sampled: true`) with no release key of its
+//!   own, on a topic the image itself publishes: it inherits the release of
+//!   those publishing paths, as a client response does below. That release
+//!   is a fixed-point fact, never an S1 one: its arrivals are the
+//!   publishers' releases after their response times, which S1 does not
+//!   know. Its record is unanalysable with source
+//!   [`ReleaseSource::Publishers`](crate::callback_record::ReleaseSource::Publishers), the mark "derived later"
+//!   ([`CallbackRecord::release_derived_later`](crate::callback_record::CallbackRecord::release_derived_later)), and keeps the publishers
+//!   and the implicit D the fixed point needs. The topic's `rate` does not
+//!   release it; the realized-level fixed point checks it against them;
 //! - a service client: its response callback. A response follows the node's
 //!   own request, so it inherits the release of the paths that issue the
 //!   request (`output: [<client>]`): the least T among them, each issuing path
@@ -50,6 +60,11 @@
 //! callback and the two keys that would fix it. On any other image it is
 //! REPORTED: [`unanalysable_degradations`](crate::callback_record::unanalysable_degradations), which the derived schedule
 //! carries in its degradation record.
+//!
+//! A release derived later is neither: where the real-time driver runs on the
+//! image after this step ([`FixedPointFollows::Yes`](crate::callback_record::FixedPointFollows::Yes)), its fixed point bounds
+//! it or reports it, and on a safety image the driver makes this refusal of
+//! one it leaves unbounded; elsewhere it is refused here like any other.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -241,6 +256,10 @@ pub enum ReleaseSource {
     /// With an unanalysable release, the issuers are bounded but the
     /// response's arrivals are not derived, which the analysis refuses.
     Request,
+    /// A sampled subscription: the release of the image's own paths that
+    /// publish its topic. With an unanalysable release, those paths are
+    /// bounded and only the fixed point derives its arrivals from them.
+    Publishers,
     /// A `once` trigger.
     Once,
     /// Nothing: the callback is unanalysable.
@@ -260,7 +279,8 @@ pub struct CallbackRecord {
     /// The derivation rule that built this callback: S1.R1, R2, R7, R8, R9 or
     /// R10.
     pub rule: Rule,
-    /// For an input (S1.R2), the rule that gave it its release: S1.R3 to R6.
+    /// For an input (S1.R2), the rule that gave it its release: S1.R3 to R6,
+    /// or S1.R7 for a sampled subscription that inherits its publishers'.
     pub release_rule: Option<Rule>,
     pub release: ReleaseKind,
     pub source: ReleaseSource,
@@ -300,7 +320,9 @@ pub struct CallbackRecord {
     /// P (served only).
     pub budget_period_us: Option<u64>,
     /// A client response's I (S1.R7): the callbacks that carry the paths
-    /// issuing its requests. Empty for every other callback.
+    /// issuing its requests. For a sampled subscription that inherits its
+    /// release the same way, the callbacks that carry the image's own paths
+    /// publishing its topic. Empty for every other callback.
     pub inherited_from: Vec<String>,
     /// A subscription's KEEP_LAST depth, the bound of the queue it reads
     /// ([`keep_last_depth`]). `None` for every other callback, and for a
@@ -321,6 +343,57 @@ impl CallbackRecord {
         self.release == ReleaseKind::Periodic
     }
 }
+
+impl CallbackRecord {
+    /// Whether its release is derived later: a sampled subscription whose
+    /// in-image publishers are bounded, whose arrivals only the realized-level
+    /// fixed point derives (their releases after their response times). S1
+    /// states no release for it; a consumer that runs before the fixed point
+    /// charges it as unbounded.
+    #[must_use]
+    pub fn release_derived_later(&self) -> bool {
+        self.release == ReleaseKind::Unanalysable && self.source == ReleaseSource::Publishers
+    }
+}
+
+/// Whether the real-time driver runs on the image after a check, so a release
+/// derived later is left to its realized-level fixed point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FixedPointFollows {
+    /// It runs on this image after the check: its fixed point bounds a
+    /// release derived later, or reports it, and on a safety image the driver
+    /// makes the refusal this check skipped. A caller that bakes no image
+    /// says the same, leaving the stop to the road that bakes it.
+    Yes,
+    /// Nothing after the check derives it: it is refused like any other
+    /// unanalysable release.
+    No,
+}
+
+impl FixedPointFollows {
+    /// [`FixedPointFollows::Yes`] when `follows`.
+    #[must_use]
+    pub fn when(follows: bool) -> Self {
+        if follows {
+            FixedPointFollows::Yes
+        } else {
+            FixedPointFollows::No
+        }
+    }
+
+    /// Whether `t` stops the build here: unanalysable, and not a release the
+    /// fixed point that follows derives.
+    pub(crate) fn stops(self, t: &CallbackRecord) -> bool {
+        t.release == ReleaseKind::Unanalysable
+            && !(self == FixedPointFollows::Yes && t.release_derived_later())
+    }
+}
+
+/// The internal reason of a release derived later. Only consumers that run
+/// before the fixed point see it, and no report carries it.
+// GitHub #6812 -- 142's ruling: an inherited release is a fixed-point fact.
+pub const DERIVED_LATER: &str = "its arrivals are its publishers' releases after their \
+                                 responses, which only the fixed point derives";
 
 /// S1's output, M1: the callbacks, ordered by callback id, and the carries
 /// relation `(callback, "<node>/<path>")`.
@@ -416,6 +489,9 @@ struct Release {
     jitter_ms: Option<f64>,
     budget_ms: Option<f64>,
     budget_period_ms: Option<f64>,
+    /// A release derived later: the least spacing it inherits, which a
+    /// release that inherits from it reads in turn, and its implicit D.
+    inherited_ms: Option<f64>,
 }
 
 impl Release {
@@ -429,6 +505,17 @@ impl Release {
             jitter_ms: None,
             budget_ms: None,
             budget_period_ms: None,
+            inherited_ms: None,
+        }
+    }
+
+    /// A release only the fixed point derives, from bounded publishers whose
+    /// least spacing is `t_ms` (S1.R7 for a sampled subscription).
+    fn derived_later(t_ms: f64) -> Release {
+        Release {
+            source: ReleaseSource::Publishers,
+            inherited_ms: Some(t_ms),
+            ..Release::unanalysable(Some(Rule::S1R7), DERIVED_LATER.to_string())
         }
     }
 
@@ -445,12 +532,14 @@ impl Release {
     /// The least time between two releases, for a client that inherits it:
     /// T, T_min, or a server's period (it releases at most once per P when
     /// its budget covers one callback; a looser reading would be unsafe the
-    /// other way, so a served input passes its P on).
+    /// other way, so a served input passes its P on). A release derived later
+    /// passes on the spacing it inherited.
     fn spacing_ms(&self) -> Option<f64> {
         match self.kind {
             ReleaseKind::Periodic | ReleaseKind::Sporadic => self.period_ms,
             ReleaseKind::Served => self.budget_period_ms,
-            ReleaseKind::OneShot | ReleaseKind::Unanalysable => None,
+            ReleaseKind::Unanalysable => self.inherited_ms,
+            ReleaseKind::OneShot => None,
         }
     }
 }
@@ -478,6 +567,7 @@ fn input_release(
             jitter_ms: None,
             budget_ms: Some(q),
             budget_period_ms: Some(p),
+            inherited_ms: None,
         };
     }
     // RFC-0150 S1.R4 - `min_interarrival` gives Sporadic(Tmin).
@@ -491,6 +581,53 @@ fn input_release(
     }
     // RFC-0150 S1.R6 - none of the above: unanalysable.
     Release::unanalysable(Some(Rule::S1R6), format!("no release bound on {ep}"))
+}
+
+/// The image's own paths that publish `topic`: each path whose `output`
+/// names a publisher endpoint of it, in path key order. Empty when the topic
+/// is published only from outside the image.
+pub fn producing_paths<'m>(model: &'m SystemModel, topic: &str) -> Vec<&'m str> {
+    let Some(w) = model.structure.topics.get(topic) else {
+        return Vec::new();
+    };
+    model
+        .contracts
+        .node_paths
+        .iter()
+        .filter(|(_, p)| p.output.iter().any(|o| w.publishers.contains(o)))
+        .map(|(k, _)| k.as_str())
+        .collect()
+}
+
+/// RFC-0150 S1.R7's inheritance: I, the callbacks built so far that carry
+/// `paths`, and the least spacing among their releases. The spacing is `None`
+/// when I is empty, when a path in `paths` is carried by no callback built so
+/// far (its trigger names a client response, or an endpoint the model does
+/// not wire, so it has no bounded release), or when a member of I has none.
+fn inherit<P: AsRef<str>>(
+    paths: &[P],
+    carries: &BTreeSet<(String, String)>,
+    built: &BTreeMap<String, Built>,
+) -> (BTreeSet<String>, Option<f64>) {
+    let wanted = |p: &str| paths.iter().any(|q| q.as_ref() == p);
+    let members: BTreeSet<String> = carries
+        .iter()
+        .filter(|(_, p)| wanted(p))
+        .map(|(k, _)| k.clone())
+        .collect();
+    let all_carried = paths
+        .iter()
+        .all(|p| carries.iter().any(|(_, q)| q == p.as_ref()));
+    let spacing = if members.is_empty() || !all_carried {
+        None
+    } else {
+        members
+            .iter()
+            .map(|k| built.get(k).and_then(|b| b.release.spacing_ms()))
+            .collect::<Option<Vec<f64>>>()
+            .and_then(|ts| ts.into_iter().reduce(f64::min))
+    };
+    (members, spacing)
 }
 
 /// One callback before D and C are attached.
@@ -541,6 +678,7 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
                     jitter_ms: Some(p.timer_jitter_ms.unwrap_or(0.0)),
                     budget_ms: None,
                     budget_period_ms: None,
+                    inherited_ms: None,
                 };
                 built.insert(
                     key.clone(),
@@ -625,20 +763,31 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
 
     // RFC-0150 S1.R2 - one callback per subscription and service server,
     // its release by S1.R3 to R6.
+    // GitHub #6789: a sampled subscription whose topic the image itself
+    // publishes takes no release from the topic's `rate`; with no key of its
+    // own it inherits its publishers' release, below.
+    let mut sampled: Vec<(String, &str)> = Vec::new();
     for (topic, w) in &model.structure.topics {
         let topic_rate = c.topics.get(topic).and_then(|t| t.rate_hz);
+        let published_here = !producing_paths(model, topic).is_empty();
         for ep in &w.subscribers {
             let sc = c.sub_endpoints.get(ep);
+            let inherits = published_here && sc.is_some_and(|s| s.state);
             let rate = sc
                 .and_then(|s| s.max_rate_hz)
                 .map(|hz| (ReleaseSource::MaxRate, hz))
-                .or(topic_rate.map(|hz| (ReleaseSource::TopicRate, hz)));
+                .or(topic_rate
+                    .filter(|_| !inherits)
+                    .map(|hz| (ReleaseSource::TopicRate, hz)));
             let release = input_release(
                 ep,
                 sc.and_then(|s| s.min_interarrival_ms),
                 sc.and_then(|s| s.budget_ms.zip(s.budget_period_ms)),
                 rate,
             );
+            if inherits && release.rule == Some(Rule::S1R6) {
+                sampled.push((ep.clone(), topic.as_str()));
+            }
             built.insert(
                 ep.clone(),
                 Built {
@@ -715,24 +864,7 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
     for w in model.structure.services.values() {
         for ep in &w.client {
             let issuers = issued_by.get(ep.as_str()).map(Vec::as_slice).unwrap_or(&[]);
-            let members: BTreeSet<String> = carries
-                .iter()
-                .filter(|(_, p)| issuers.contains(&p.as_str()))
-                .map(|(k, _)| k.clone())
-                .collect();
-            // An issuing path no built callback carries (its trigger names a
-            // client response, or an endpoint the model does not wire) has
-            // no bounded release, so the client inherits nothing bounded.
-            let all_carried = issuers.iter().all(|p| carries.iter().any(|(_, q)| q == p));
-            let spacing = if members.is_empty() || !all_carried {
-                None
-            } else {
-                members
-                    .iter()
-                    .map(|k| built.get(k).and_then(|b| b.release.spacing_ms()))
-                    .collect::<Option<Vec<f64>>>()
-                    .and_then(|ts| ts.into_iter().reduce(f64::min))
-            };
+            let (members, spacing) = inherit(issuers, &carries, &built);
             // GitHub #6813 -- the least spacing among I, with no jitter, is
             // low: the responses are the union of every issuer's stream, each
             // late by the issuer's response, both transport hops and the
@@ -779,6 +911,34 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
         built.insert(ep, b);
     }
 
+    // GitHub #6789: a sampled subscription with no release key of its own
+    // inherits, by S1.R7's rule, the release of the callbacks that carry the
+    // image's own paths publishing its topic. A sampled subscription carries
+    // no path unless a path names it as an input; a member of I that is one
+    // still unresolved here counts as unbounded, never as bounded. The
+    // realized-level fixed point then gives it one stream per publisher, each
+    // moved by that publisher's J + R, and refuses a topic `rate` stated below
+    // them.
+    // GitHub #6812 -- S1 states no release for it: the union of several
+    // streams may release twice at once, and S1 knows no R, so any S1 number
+    // under-bounds what it charges. It keeps I, the source and the implicit
+    // D for the fixed point, and the spacing for a release inheriting from it.
+    for (ep, topic) in sampled {
+        let paths = producing_paths(model, topic);
+        let (members, spacing) = inherit(&paths, &carries, &built);
+        let release = match spacing {
+            Some(t) => Release::derived_later(t),
+            None => Release::unanalysable(
+                Some(Rule::S1R7),
+                format!("a path publishing {topic} has no bounded release"),
+            ),
+        };
+        if let Some(b) = built.get_mut(&ep) {
+            b.release = release;
+            b.inherited_from = members.into_iter().collect();
+        }
+    }
+
     // D and C are functions of carried(κ) (RFC-0150 S1, "the deadline and
     // the cost").
     let mut callbacks = Vec::with_capacity(built.len());
@@ -816,7 +976,10 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
         let implicit = match b.release.kind {
             ReleaseKind::Periodic | ReleaseKind::Sporadic => b.release.period_ms,
             ReleaseKind::Served => b.release.budget_period_ms,
-            ReleaseKind::OneShot | ReleaseKind::Unanalysable => None,
+            // A release derived later keeps the implicit D of what it
+            // inherits, which its arrival streams take in the fixed point.
+            ReleaseKind::Unanalysable => b.release.inherited_ms,
+            ReleaseKind::OneShot => None,
         };
         // GitHub #6788 -- a callback that carries no path (a sampled
         // subscription) has no path boundary to sum, so it states its C,
@@ -948,10 +1111,24 @@ pub fn missing_keys(m1: &M1, t: &CallbackRecord) -> Vec<String> {
         .unwrap_or(&t.callback);
     let node = t.node.rsplit('/').next().unwrap_or(&t.node);
     match t.kind {
-        CallbackKind::Subscription => vec![
-            format!("nodes.{node}.sub.{local}.arrival_curve.min_interarrival"),
-            format!("nodes.{node}.sub.{local}.max_rate"),
-        ],
+        CallbackKind::Subscription => {
+            // A sampled subscription that inherits its publishers' release is
+            // bounded by their keys too.
+            let mut keys: Vec<String> = t
+                .inherited_from
+                .iter()
+                .filter_map(|k| m1.get(k))
+                .filter(|r| r.release == ReleaseKind::Unanalysable)
+                .flat_map(|r| missing_keys(m1, r))
+                .collect();
+            keys.push(format!(
+                "nodes.{node}.sub.{local}.arrival_curve.min_interarrival"
+            ));
+            keys.push(format!("nodes.{node}.sub.{local}.max_rate"));
+            keys.sort();
+            keys.dedup();
+            keys
+        }
         CallbackKind::ServiceServer => {
             vec![format!(
                 "nodes.{node}.srv.{local}.arrival_curve.min_interarrival"
@@ -980,11 +1157,13 @@ pub fn missing_keys(m1: &M1, t: &CallbackRecord) -> Vec<String> {
 
 /// S1's reports as rule-tagged degradations: one per unanalysable callback
 /// (S1.R6, R7, R8, R10), and one per one-shot callback (S1.R9: out of the
-/// steady-state analysis).
+/// steady-state analysis). A release derived later is no degradation of S1:
+/// the fixed point bounds it or reports it.
 pub fn s1_degradations(m1: &M1) -> Vec<RuleDegradation> {
     let mut out: Vec<RuleDegradation> = Vec::new();
     for t in &m1.callbacks {
         match t.release {
+            ReleaseKind::Unanalysable if t.release_derived_later() => {}
             ReleaseKind::Unanalysable => out.push(RuleDegradation {
                 subject: t.callback.clone(),
                 rule: t.release_rule.unwrap_or(t.rule),
@@ -1019,6 +1198,15 @@ fn fix_for(t: &CallbackRecord) -> String {
     // The contract keys a node by its name, not its FQN.
     let node = t.node.rsplit('/').next().unwrap_or(&t.node);
     match t.kind {
+        // GitHub #6812 -- only a road that runs no fixed point refuses it.
+        CallbackKind::Subscription if t.release_derived_later() => format!(
+            "its arrivals are the releases of the image's own paths that publish its \
+             topic, after their response times, which only the realized-level analysis \
+             derives, and this build does not run it for this image (no callback group \
+             reaches the derived schedule, or every placement is authored): let the \
+             schedule be derived, or declare `arrival_curve: {{ min_interarrival: <duration> }}` \
+             (or `max_rate`) on `nodes.{node}.sub.{ep}`"
+        ),
         CallbackKind::Subscription => format!(
             "declare `arrival_curve: {{ min_interarrival: <duration> }}` on \
              `nodes.{node}.sub.{ep}` (or a rate bound, `max_rate` or the topic's `rate`)"
@@ -1053,11 +1241,13 @@ fn fix_for(t: &CallbackRecord) -> String {
 }
 
 /// One `unanalysable` degradation per unanalysable callback:
-/// what an image WITHOUT `supervise:` reports.
+/// what an image WITHOUT `supervise:` reports. The derived schedule reads
+/// it, and the realized-level fixed point follows it, so a release derived
+/// later is left to that: it reports one it cannot bound.
 pub fn unanalysable_degradations(records: &[CallbackRecord]) -> Vec<Degradation> {
     records
         .iter()
-        .filter(|t| t.release == ReleaseKind::Unanalysable)
+        .filter(|t| FixedPointFollows::Yes.stops(t))
         .map(|t| Degradation {
             node: t.callback.clone(),
             dim: "unanalysable",
@@ -1112,12 +1302,19 @@ fn render_refusal(supervised: &BTreeSet<String>, unanalysable: &[CallbackRecord]
 /// `Ok` with the records on every image that supervises nothing, or whose
 /// callbacks are all analysable. The report for the first case is
 /// [`unanalysable_degradations`]; the derived schedule carries it.
-pub fn check_model(model: &SystemModel) -> Result<Vec<CallbackRecord>, UnanalysableOnSafetyImage> {
+///
+/// `follows` is the caller's road: with [`FixedPointFollows::Yes`] a release
+/// derived later is not refused here, because the fixed point and the safety
+/// lints that run on the image afterwards bound it or stop the build.
+pub fn check_model(
+    model: &SystemModel,
+    follows: FixedPointFollows,
+) -> Result<Vec<CallbackRecord>, UnanalysableOnSafetyImage> {
     let records = callback_records(model, None);
     let supervised = crate::derive::supervised_nodes(model);
     let unanalysable: Vec<CallbackRecord> = records
         .iter()
-        .filter(|t| t.release == ReleaseKind::Unanalysable)
+        .filter(|t| follows.stops(t))
         .cloned()
         .collect();
     if supervised.is_empty() || unanalysable.is_empty() {
@@ -1602,7 +1799,8 @@ mod tests {
     #[test]
     fn an_unbounded_input_is_reported_by_name_without_supervise() {
         let model = fixture();
-        let records = check_model(&model).expect("no supervise: reported, not refused");
+        let records = check_model(&model, FixedPointFollows::No)
+            .expect("no supervise: reported, not refused");
         let mut d = unanalysable_degradations(&records);
         // The fixture's client is reported too: its response arrivals are not
         // derived (GitHub #6813).
@@ -1634,7 +1832,8 @@ mod tests {
             reaction: s("/n/tick"),
             mechanism: SuperviseMechanism::Timer,
         });
-        let err = check_model(&model).expect_err("a safety image refuses it");
+        let err =
+            check_model(&model, FixedPointFollows::No).expect_err("a safety image refuses it");
         assert_eq!(err.supervised, BTreeSet::from([s("/n")]));
         assert_eq!(
             err.unanalysable
@@ -1664,7 +1863,8 @@ mod tests {
             .min_interarrival_ms = Some(100.0);
         // The input is bounded now; what still stops the safety image is the
         // client, and the refusal says no key bounds it (GitHub #6813).
-        let err = check_model(&model).expect_err("the client still stops it");
+        let err =
+            check_model(&model, FixedPointFollows::No).expect_err("the client still stops it");
         assert_eq!(
             err.unanalysable
                 .iter()
@@ -1722,6 +1922,209 @@ mod tests {
             ask.reason.contains("no contract key bounds it yet"),
             "{}",
             ask.reason
+        );
+    }
+
+    /// `/r` samples `/x` (`sampled: true`) and reads it from a 10 Hz timer
+    /// path; each `(path, hz)` of `publishers` is a timer path of `/src`
+    /// publishing `/x`, and `rate` is the topic's stated rate.
+    fn sampled_fixture(publishers: &[(&str, f64)], rate: Option<f64>) -> SystemModel {
+        let mut m = SystemModel::default();
+        m.structure.topics.insert(
+            s("/x"),
+            TopicWiring {
+                msg_type: s("std_msgs/msg/Empty"),
+                publishers: publishers
+                    .iter()
+                    .map(|(p, _)| format!("/src/{p}_out"))
+                    .collect(),
+                subscribers: vec![s("/r/x")],
+            },
+        );
+        let c = &mut m.contracts;
+        for (p, hz) in publishers {
+            c.node_paths.insert(
+                format!("/src/{p}"),
+                PathContract {
+                    trigger: Some(EffectiveTrigger::Timer { rate_hz: *hz }),
+                    output: vec![format!("/src/{p}_out")],
+                    ..Default::default()
+                },
+            );
+        }
+        c.node_paths.insert(
+            s("/r/read"),
+            PathContract {
+                trigger: Some(EffectiveTrigger::Timer { rate_hz: 10.0 }),
+                ..Default::default()
+            },
+        );
+        c.sub_endpoints.insert(
+            s("/r/x"),
+            SubContract {
+                state: true,
+                ..Default::default()
+            },
+        );
+        if let Some(hz) = rate {
+            c.topics.insert(
+                s("/x"),
+                TopicContract {
+                    rate_hz: Some(hz),
+                    ..Default::default()
+                },
+            );
+        }
+        m
+    }
+
+    /// A sampled subscription with no key of its own inherits the release of
+    /// the image's paths that publish its topic, by S1.R7's rule, but S1
+    /// states no release for it: its arrivals are the publishers' releases
+    /// after their response times, which only the fixed point derives. It
+    /// keeps the publishers, the source that marks it derived later and the
+    /// implicit D of the least spacing among them. A stated topic rate does
+    /// not replace them; the fixed point checks it against them.
+    #[test]
+    fn a_sampled_subscription_with_bounded_in_image_publishers_is_derived_later() {
+        for rate in [None, Some(50.0)] {
+            let r = callback_records(&sampled_fixture(&[("fast", 100.0)], rate), None);
+            let x = get(&r, "/r/x");
+            assert_eq!(
+                (x.release, x.source, x.release_rule, x.period_us),
+                (
+                    ReleaseKind::Unanalysable,
+                    ReleaseSource::Publishers,
+                    Some(Rule::S1R7),
+                    None
+                ),
+                "rate {rate:?}"
+            );
+            assert!(x.release_derived_later());
+            assert_eq!(x.reason.as_deref(), Some(DERIVED_LATER));
+            assert_eq!(x.inherited_from, vec![s("/src/fast")]);
+            assert_eq!((x.deadline_us, x.deadline_stated), (Some(10_000), false));
+        }
+        let r = callback_records(
+            &sampled_fixture(&[("fast", 100.0), ("slow", 40.0)], None),
+            None,
+        );
+        let x = get(&r, "/r/x");
+        assert_eq!(x.period_us, None, "no S1 number");
+        assert_eq!(
+            x.deadline_us,
+            Some(10_000),
+            "D implicit in the least spacing"
+        );
+        assert_eq!(x.inherited_from, vec![s("/src/fast"), s("/src/slow")]);
+        // A release that inherits from it in turn reads the spacing it
+        // inherited.
+        assert_eq!(Release::derived_later(10.0).spacing_ms(), Some(10.0));
+        assert_eq!(
+            Release::unanalysable(None, String::new()).spacing_ms(),
+            None
+        );
+    }
+
+    /// [`sampled_fixture`] with its timer path `/r/read` supervising a
+    /// deadline: a safety image.
+    fn supervised_sampled_fixture(publishers: &[(&str, f64)]) -> SystemModel {
+        let mut m = sampled_fixture(publishers, None);
+        m.contracts.node_paths.get_mut("/r/read").unwrap().supervise = Some(SuperviseContract {
+            route_deadline_ms: 30.0,
+            reaction: s("/r/read"),
+            mechanism: SuperviseMechanism::Timer,
+        });
+        m
+    }
+
+    /// The S1 safety stop leaves a release derived later to the fixed point
+    /// only where the caller says one follows; elsewhere it refuses it, with a
+    /// reason a user can act on, never the internal one. No S1 report carries
+    /// it either way.
+    #[test]
+    fn the_safety_stop_leaves_a_derived_release_to_a_fixed_point_that_follows() {
+        let model = supervised_sampled_fixture(&[("fast", 100.0)]);
+        let records = check_model(&model, FixedPointFollows::Yes).expect("left to the fixed point");
+        assert!(get(&records, "/r/x").release_derived_later());
+        let err = check_model(&model, FixedPointFollows::No).expect_err("nothing derives it");
+        assert_eq!(
+            err.unanalysable
+                .iter()
+                .map(|t| t.callback.as_str())
+                .collect::<Vec<_>>(),
+            ["/r/x"]
+        );
+        let msg = err.to_string();
+        assert!(msg.contains("nodes.r.sub.x"), "{msg}");
+        assert!(!msg.contains(DERIVED_LATER), "{msg}");
+
+        // The dispatch view's refusal, by the same rule.
+        let m1 = s1(&model, None);
+        assert!(crate::dispatch::safety_refusals(&m1, FixedPointFollows::Yes).is_empty());
+        let refused = crate::dispatch::safety_refusals(&m1, FixedPointFollows::No);
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(
+            !refused[0].reason.contains(DERIVED_LATER),
+            "{}",
+            refused[0].reason
+        );
+
+        // S1's reports name nothing: the fixed point bounds it or reports it.
+        assert!(unanalysable_degradations(&records).is_empty());
+        assert!(s1_degradations(&m1).is_empty());
+
+        // A publisher with no bounded release is no release derived later: it
+        // stops the safety image whatever follows.
+        let model = supervised_sampled_fixture(&[("dead", 0.0)]);
+        let err = check_model(&model, FixedPointFollows::Yes).expect_err("nothing bounds it");
+        assert!(
+            err.unanalysable.iter().any(|t| t.callback == "/r/x"),
+            "{err}"
+        );
+    }
+
+    /// Published only from outside the image, a sampled subscription takes
+    /// the topic's rate (S1.R5), and with none it stays a gap (S1.R6). An
+    /// in-image publisher with no bounded release leaves it unanalysable,
+    /// naming the topic; the topic's rate does not stand in for it.
+    #[test]
+    fn a_sampled_subscription_published_from_outside_keeps_the_topic_rate_or_the_gap() {
+        let r = callback_records(&sampled_fixture(&[], Some(50.0)), None);
+        let x = get(&r, "/r/x");
+        assert_eq!(
+            (x.release, x.source, x.release_rule, x.period_us),
+            (
+                ReleaseKind::Sporadic,
+                ReleaseSource::TopicRate,
+                Some(Rule::S1R5),
+                Some(20_000)
+            )
+        );
+        assert!(x.inherited_from.is_empty());
+
+        let r = callback_records(&sampled_fixture(&[], None), None);
+        let x = get(&r, "/r/x");
+        assert_eq!(
+            (x.release, x.release_rule),
+            (ReleaseKind::Unanalysable, Some(Rule::S1R6))
+        );
+
+        let r = callback_records(&sampled_fixture(&[("dead", 0.0)], Some(50.0)), None);
+        let x = get(&r, "/r/x");
+        assert_eq!(
+            (x.release, x.release_rule, x.reason.as_deref()),
+            (
+                ReleaseKind::Unanalysable,
+                Some(Rule::S1R7),
+                Some("a path publishing /x has no bounded release")
+            )
+        );
+        let m1 = s1(&sampled_fixture(&[("dead", 0.0)], None), None);
+        let keys = missing_keys(&m1, m1.get("/r/x").unwrap());
+        assert!(
+            keys.contains(&s("nodes.src.paths.dead.trigger.timer.rate")),
+            "{keys:?}"
         );
     }
 }

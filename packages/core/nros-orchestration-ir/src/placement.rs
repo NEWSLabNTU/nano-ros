@@ -763,6 +763,171 @@ mod tests {
         assert!(!unchosen(&p), "{:#?}", p.degradations);
     }
 
+    // GitHub #6812.
+    /// A sampled subscription whose release only the fixed point derives is
+    /// unbounded to the placement trial, which runs before it. Free, it
+    /// leaves the placement underived, naming it; pinned to a core, that core
+    /// is refused, never judged to fit by ignoring its load. The same
+    /// callback with its least publisher spacing as a sporadic release (the
+    /// under-bound the mark replaced) would be placed both times.
+    #[test]
+    fn a_core_holding_a_derived_release_is_never_judged_to_fit_by_ignoring_it() {
+        use crate::callback_record::{
+            CallbackKind, CallbackRecord, DERIVED_LATER, ReleaseKind, ReleaseSource, Rule,
+        };
+        let tick = CallbackRecord {
+            suspension: None,
+            callback: "/p/tick".into(),
+            node: "/p".into(),
+            kind: CallbackKind::Timer,
+            rule: Rule::S1R1,
+            release_rule: None,
+            release: ReleaseKind::Periodic,
+            source: ReleaseSource::TimerRate,
+            reason: None,
+            period_us: Some(10_000),
+            jitter_us: Some(0),
+            deadline_us: Some(10_000),
+            deadline_stated: true,
+            exec_us: Some(100),
+            exec_evidence: None,
+            budget_us: None,
+            budget_period_us: None,
+            inherited_from: vec![],
+            miss: None,
+            exec_refused: None,
+            queue_depth: None,
+            queue_shared_by: None,
+        };
+        let derived = CallbackRecord {
+            callback: "/r/x".into(),
+            node: "/r".into(),
+            kind: CallbackKind::Subscription,
+            rule: Rule::S1R2,
+            release_rule: Some(Rule::S1R7),
+            release: ReleaseKind::Unanalysable,
+            source: ReleaseSource::Publishers,
+            reason: Some(DERIVED_LATER.into()),
+            period_us: None,
+            jitter_us: None,
+            deadline_stated: false,
+            exec_us: Some(500),
+            inherited_from: vec!["/src/fast".into()],
+            ..tick.clone()
+        };
+        assert!(derived.release_derived_later());
+        let least_spacing = CallbackRecord {
+            release: ReleaseKind::Sporadic,
+            reason: None,
+            period_us: Some(10_000),
+            ..derived.clone()
+        };
+        let node = |n: &str, priority| crate::levels::LevelNode {
+            node: n.into(),
+            groups: Vec::new(),
+            priority,
+            protected: None,
+        };
+        // GitHub #6820 -- a pass tail that costs nothing, stated for every
+        // node, so the bound is about the release alone.
+        use crate::rta::{
+            ExecutorFacts, Handoff, PassTail, PieceKind, Suspension, TailLock, TailPiece, Term,
+            TermEvidence,
+        };
+        let free = || {
+            Some(Term {
+                us: 0,
+                evidence: TermEvidence::Stated,
+            })
+        };
+        let overheads = crate::rta::Overheads {
+            pass_chores: free(),
+            idle_poll: free(),
+            monitor_check: free(),
+            ..Default::default()
+        };
+        let nodes = ["/p", "/q", "/r"];
+        let mut executors = ExecutorFacts::new();
+        for n in nodes {
+            executors.entry(n.into()).or_default().pass_tail = Some(PassTail {
+                tail: TailLock::PerPiece,
+                handoff: Handoff::PriorityHandoff,
+            });
+        }
+        let tail: Vec<TailPiece> = nodes
+            .iter()
+            .flat_map(|n| {
+                PieceKind::ALL.map(|kind| TailPiece {
+                    c_us: Some(0),
+                    suspension: Some(Suspension::None),
+                    ..TailPiece::unstated(n, kind)
+                })
+            })
+            .collect();
+        let analysis = |m1| Analysis {
+            executors: Some(&executors),
+            m1,
+            max_levels: 8,
+            cap_source: "test",
+            low_number_is_high: false,
+            time_slicing: false,
+            ranked_priorities: &[1, 5, 9],
+            budget_native: false,
+            slot_rmw: Some(false),
+            overheads: overheads.clone(),
+            rmw: Default::default(),
+            tail: &tail,
+        };
+        let internal = |p: &Placed| {
+            p.degradations
+                .iter()
+                .any(|d| d.reason.contains(DERIVED_LATER))
+        };
+
+        // Free: nothing is placed, and the reason names it.
+        let free = [node("/p", 5), node("/r", 9)];
+        let records = [tick.clone(), derived.clone()];
+        let p = place_by_analysis(&free, &[], 2, &analysis(&records));
+        assert!(p.cores.is_empty(), "{:#?}", p.cores);
+        assert!(
+            p.degradations
+                .iter()
+                .any(|d| d.dim == "placement" && d.reason.contains("/r/x")),
+            "{:#?}",
+            p.degradations
+        );
+        assert!(!internal(&p), "{:#?}", p.degradations);
+        let under = [tick.clone(), least_spacing.clone()];
+        let p = place_by_analysis(&free, &[], 2, &analysis(&under));
+        assert!(!p.cores.is_empty(), "{:#?}", p.degradations);
+
+        // Pinned to core 0, which is the less loaded (core 1 carries `/q`,
+        // half a processor): the trial refuses core 0 for `/p`.
+        let busy = CallbackRecord {
+            callback: "/q/tick".into(),
+            node: "/q".into(),
+            exec_us: Some(5_000),
+            ..tick.clone()
+        };
+        let band = |name: &str, n: &str, priority| crate::levels::PinnedBand {
+            sched_task: name.into(),
+            priority,
+            members: vec![node(n, priority)],
+        };
+        let pinned = [
+            (Some(0), band("rt", "/r", 9)),
+            (Some(1), band("bg", "/q", 1)),
+        ];
+        let free = [node("/p", 5)];
+        let records = [tick.clone(), derived.clone(), busy.clone()];
+        let p = place_by_analysis(&free, &pinned, 2, &analysis(&records));
+        assert_eq!(p.cores.get("/p"), Some(&1), "{:#?}", p.degradations);
+        assert!(!internal(&p), "{:#?}", p.degradations);
+        let under = [tick.clone(), least_spacing.clone(), busy.clone()];
+        let p = place_by_analysis(&free, &pinned, 2, &analysis(&under));
+        assert_eq!(p.cores.get("/p"), Some(&0), "{:#?}", p.degradations);
+    }
+
     #[test]
     fn identical_inputs_give_an_identical_placement() {
         let u = BTreeMap::from([("/a", 0.4), ("/b", 0.4), ("/c", 0.4), ("/d", 0.4)]);

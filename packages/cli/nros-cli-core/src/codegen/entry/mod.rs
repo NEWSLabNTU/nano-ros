@@ -462,10 +462,35 @@ fn non_qos_params(params: &[(String, String)]) -> Vec<(String, String)> {
 /// `image` is the `[image.<id>]` the plan is for: its own `features` and
 /// `node_interfaces` decide what the entry registers (`param_services`,
 /// `safety`), the same list the image's sizing reads.
+///
+/// A safety image with a release derived later stops here: nothing on this
+/// road is known to run the real-time driver afterwards. A road that does
+/// calls [`plan_from_model_for`].
 pub fn plan_from_model(
     model_path: &Path,
     board: Option<String>,
     image: Option<&str>,
+) -> Result<Plan> {
+    plan_from_model_for(
+        model_path,
+        board,
+        image,
+        nros_orchestration_ir::callback_record::FixedPointFollows::No,
+    )
+}
+
+/// [`plan_from_model`], where `follows` says whether the caller's road runs
+/// the real-time driver on the image afterwards, or makes the safety stop
+/// itself when it does not ([`resolve_plan_sched_recorded`] does when it
+/// derives nothing). Only with [`FixedPointFollows::Yes`] is a release
+/// derived later left out of the stop here.
+///
+/// [`FixedPointFollows::Yes`]: nros_orchestration_ir::callback_record::FixedPointFollows::Yes
+pub fn plan_from_model_for(
+    model_path: &Path,
+    board: Option<String>,
+    image: Option<&str>,
+    follows: nros_orchestration_ir::callback_record::FixedPointFollows,
 ) -> Result<Plan> {
     use crate::orchestration::model_ingest;
 
@@ -492,7 +517,9 @@ pub fn plan_from_model(
     // refuses a callback with nothing that bounds its arrivals, for the
     // reason the QoS check above gives. Elsewhere the derived schedule
     // reports it (`unanalysable`).
-    nros_orchestration_ir::callback_record::check_model(&model)
+    // GitHub #6812 -- a release derived later only where the caller says the
+    // fixed point follows.
+    nros_orchestration_ir::callback_record::check_model(&model, follows)
         .map_err(|e| eyre::eyre!("model `{}`: {e}", model_path.display()))?;
     // phase-462 W2 -- the same ruling for `fault_reaction` (the model's
     // `on_violation`): the contract's word
@@ -1213,8 +1240,48 @@ impl RtRequest {
 
 /// [`resolve_plan_sched_in`], returning what the derivation did (if anything)
 /// for the priority record.
+///
+/// When it derives nothing, the real-time driver did not run on the image,
+/// so the safety stop [`plan_from_model`] left to it is made here: a safety
+/// image with a release derived later stops.
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_plan_sched_recorded(
+    plan: &mut Plan,
+    target_rtos: &str,
+    priority_plan: Option<&nros_orchestration_ir::priority_plan::PriorityPlan>,
+    rt: &RtRequest,
+    timing: Option<&crate::orchestration::cargo_metadata_schema::TimingProfile>,
+    wcet: Option<crate::orchestration::image_facts::SelectedWcet<'_>>,
+    clocks: &nros_orchestration_ir::clock_offset::ClockFacts,
+    lifecycle_activation_us: Option<u64>,
+) -> Result<Option<EntryDerivation>> {
+    let derived = resolve_plan_sched_deriving(
+        plan,
+        target_rtos,
+        priority_plan,
+        rt,
+        timing,
+        wcet,
+        clocks,
+        lifecycle_activation_us,
+    )?;
+    // GitHub #6812 -- no fixed point ran, so nothing derives a release
+    // derived later: the stop is this road's.
+    if derived.is_none() && plan.bringup == "system-model" {
+        let model = crate::orchestration::model_ingest::load_model(&plan.launch_file, None)?;
+        nros_orchestration_ir::callback_record::check_model(
+            &model,
+            nros_orchestration_ir::callback_record::FixedPointFollows::No,
+        )
+        .map_err(|e| eyre::eyre!("model `{}`: {e}", plan.launch_file.display()))?;
+    }
+    Ok(derived)
+}
+
+/// [`resolve_plan_sched_recorded`] before its safety stop: `Some` exactly when
+/// the real-time driver ran on the image.
+#[allow(clippy::too_many_arguments)]
+fn resolve_plan_sched_deriving(
     plan: &mut Plan,
     target_rtos: &str,
     priority_plan: Option<&nros_orchestration_ir::priority_plan::PriorityPlan>,
@@ -1444,6 +1511,141 @@ fn escape_make(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An image where `/r` samples `/x` (`sampled: true`, no key of its
+    /// own), which `/a/fast`, a 100 Hz timer, publishes: its release is
+    /// derived later, from `/a/fast`'s release and response time. No
+    /// execution time is stated, so the fixed point cannot bound it. With
+    /// `safety`, `/r/read` supervises a deadline.
+    fn image_with_a_sampled_subscription(dir: &Path, safety: bool) -> PathBuf {
+        let timer = |hz: u32| {
+            format!(
+                "      trigger:\n        kind: timer\n        value:\n          rate_hz: {hz}\n"
+            )
+        };
+        let supervise = if safety {
+            "      supervise:\n        route_deadline_ms: 30.0\n        reaction: /r/read\n\
+             \x20       mechanism: timer\n"
+        } else {
+            ""
+        };
+        let yaml = format!(
+            "meta:\n  version: 1\nstructure:\n  scopes:\n    /: {{}}\n  nodes:\n\
+             \x20   /a:\n      scope: /\n      pkg: a_pkg\n      exec: a\n\
+             \x20   /r:\n      scope: /\n      pkg: r_pkg\n      exec: r\n\
+             \x20 topics:\n    /x:\n      type: std_msgs/msg/Empty\n      pub: [/a/out]\n\
+             \x20     sub: [/r/x]\n\
+             execution: {{}}\ncontracts:\n  node_paths:\n\
+             \x20   /a/fast:\n      output: [/a/out]\n{}\
+             \x20   /r/read:\n      output: []\n{}{supervise}\
+             \x20 sub_endpoints:\n    /r/x:\n      state: true\n",
+            timer(100),
+            timer(10)
+        );
+        let path = dir.join("system_model.yaml");
+        std::fs::write(&path, yaml).unwrap();
+        path
+    }
+
+    /// [`resolve_plan_sched_recorded`] with each node in group `main`, under
+    /// the `[lints]` table `lints`.
+    fn derive_grouped(plan: &mut Plan, lints: &[(&str, &str)]) -> Result<()> {
+        for n in &mut plan.nodes {
+            n.callback_groups = vec!["main".into()];
+        }
+        let raw: std::collections::BTreeMap<String, String> = lints
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let rt = RtRequest {
+            options: nros_rt_driver::Options {
+                lints: nros_rt_driver::lint_table(&raw, "system.toml").unwrap(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        resolve_plan_sched_recorded(
+            plan,
+            "zephyr",
+            None,
+            &rt,
+            None,
+            None,
+            &Default::default(),
+            None,
+        )
+        .map(drop)
+    }
+
+    // GitHub #6812.
+    /// The entry road's S1 stop for a release derived later. An untyped
+    /// entry runs no real-time driver, so it stops at once. A typed one
+    /// leaves it to the driver: when the schedule is derived, the driver
+    /// re-makes the S1 refusal for the release its fixed point cannot bound,
+    /// which no `[lints]` table lowers; when the road declines to derive (no
+    /// callback group), the stop is made after all. The build fails either
+    /// way, never by the stop moving away.
+    #[test]
+    fn a_safety_image_whose_derived_release_is_unbounded_stops_on_the_entry_road() {
+        use nros_orchestration_ir::callback_record::{DERIVED_LATER, FixedPointFollows};
+        let tmp = tempfile::TempDir::new().unwrap();
+        let model = image_with_a_sampled_subscription(tmp.path(), true);
+
+        let untyped =
+            plan_from_model(&model, Some("zephyr".into()), None).expect_err("no driver follows");
+        let msg = format!("{untyped:#}");
+        assert!(
+            msg.contains("`/r/x`") && msg.contains("nodes.r.sub.x"),
+            "{msg}"
+        );
+        assert!(!msg.contains(DERIVED_LATER), "{msg}");
+
+        let typed = || {
+            plan_from_model_for(&model, Some("zephyr".into()), None, FixedPointFollows::Yes)
+                .expect("left to the driver")
+        };
+        // Declined: no node states a callback group.
+        let mut plan = typed();
+        let declined = resolve_plan_sched(&mut plan, "zephyr").expect_err("stopped after all");
+        let msg = format!("{declined:#}");
+        assert!(msg.contains("`/r/x`"), "{msg}");
+        assert!(!msg.contains(DERIVED_LATER), "{msg}");
+
+        // Derived: the driver's fixed point cannot bound it, and the driver
+        // refuses it as S1 does, whatever the lint table says.
+        for lints in [
+            &[][..],
+            &[("rt-unbounded-release", "warn")][..],
+            &[("rt-unbounded-release", "allow")][..],
+        ] {
+            let mut plan = typed();
+            let refused = derive_grouped(&mut plan, lints).expect_err("refused by the driver");
+            let msg = format!("{refused:#}");
+            assert!(
+                msg.contains("its derived schedule cannot back that guarantee")
+                    && msg.contains("[unbounded arrivals]")
+                    && msg.contains("no release bound on /r/x")
+                    && msg.contains("nodes.r.sub.x.arrival_curve.min_interarrival"),
+                "{lints:?}: {msg}"
+            );
+            assert!(!msg.contains(DERIVED_LATER), "{lints:?}: {msg}");
+        }
+    }
+
+    // GitHub #6812.
+    /// On an image that supervises nothing, a release derived later that the
+    /// fixed point cannot bound is the `rt-unbounded-release` lint alone:
+    /// at `warn` the entry road builds.
+    #[test]
+    fn a_plain_image_whose_derived_release_is_unbounded_builds_on_the_entry_road() {
+        use nros_orchestration_ir::callback_record::FixedPointFollows;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let model = image_with_a_sampled_subscription(tmp.path(), false);
+        let mut plan =
+            plan_from_model_for(&model, Some("zephyr".into()), None, FixedPointFollows::Yes)
+                .expect("nothing supervised");
+        derive_grouped(&mut plan, &[("rt-unbounded-release", "warn")]).expect("a warning only");
+    }
 
     #[test]
     fn sanitize_pkg_dash_to_underscore() {
