@@ -20,6 +20,29 @@
  * (cmake/board/nano-ros-board-s32z270-freertos.cmake). */
 #define configUSE_TASK_FPU_SUPPORT 2
 
+/* Heap for a DDS (Cyclone / XRCE) image: 1 MiB, not the family's 640 KiB.
+ *
+ * MEASURED on this board's emulated twin (mps3-an536-freertos: the same
+ * Cortex-R52, kernel port and C++ entry), with the Autoware Safety Island
+ * controller (MPC + PID, Cyclone DDS) in a closed loop with Autoware's
+ * planning simulator over a tap, so remote participants and their proxy
+ * state were present, 2026-12-17:
+ *
+ *     nros: heap peak 688872 of 33554432 bytes
+ *
+ * That is 33,512 bytes past the family default, which was measured with no
+ * remote participant on the LAN (nros_freertos_family_config.h). 1024 KiB is
+ * 1.52x the measured peak, the family default's own margin (1.54x). It fits:
+ * a Cyclone controller image links at about 1.2 MB of this board's 3.5 MiB RAM
+ * with the 640 KiB heap, so the extra 384 KiB leaves room for the lwIP pools
+ * below. An image that states `memory.heap_bytes` still wins (the define is
+ * then on the command line); a zenoh image keeps its own default. */
+/* GitHub #7029. */
+#if !defined(NROS_FREERTOS_HEAP_KB) && defined(NROS_FREERTOS_HEAP_DEFAULT_DDS) &&                \
+    NROS_FREERTOS_HEAP_DEFAULT_DDS
+#define NROS_FREERTOS_HEAP_KB 1024
+#endif
+
 #include "nros_freertos_family_config.h"
 
 /* GCC/ARM_CRx_No_GIC tick seam — board hooks, weak-stubbed in

@@ -52,6 +52,17 @@ FREERTOS_CONFIG_DIR = { value = "${workspace}/packages/boards/nros-board-s32z270
 # RFC-0135 D8 -- the memory an image may use, in bytes, read from this
 # board's linker script (config/s32z270_rtu.ld: its RAM region; SRAM_NC is
 # not counted). `nros build` compares the image against it.
+#
+# What a DDS image spends of that RAM is sized for a live ROS 2 graph, not an
+# empty LAN (GitHub #7029). Measured on the emulated twin (mps3-an536-freertos:
+# same Cortex-R52, kernel port and C++ entry), with an Autoware controller in a
+# closed loop with Autoware's planning simulator, 2026-12-17: heap peak
+# 688,872 B, past the family's 640 KiB DDS default. So this board's DDS heap is
+# 1 MiB (config/FreeRTOSConfig.h, 1.52x the peak), and lwIP takes the AN536
+# board's sizing for ~13 KiB trajectory bursts and a real peer's discovery
+# (cmake/board/nano-ros-board-s32z270-freertos.cmake, issue 0836). Together
+# about 800 KiB more than the defaults; a Cyclone controller image linked at
+# about 1.2 MB of this RAM before them.
 [board.memory]
 flash = 4194304
 ram = 3670016

@@ -115,6 +115,27 @@ nros_freertos_config_define(configFPU_D32=1)
 # is stated in FreeRTOSConfig.h, never as a compile definition here: it changes
 # the layout of every kernel object, and a `-D` on this target never reached the
 # cargo-built C that embeds those objects (issue 1657).
+# lwIP sizing for real ROS payloads: the same values, and the same reasons, as
+# cmake/board/nano-ros-board-mps3-an536-freertos.cmake (this board's emulated
+# twin). An Autoware trajectory is ~13 KiB, about 10 back-to-back datagrams;
+# the family defaults (32 KiB heap, 24-pbuf pool, 8-deep mailboxes) drop the
+# tail of every such burst, so the sample never reassembles, and drop SEDP
+# announcements from a real ROS 2 peer at boot (issue 0836, where
+# MEMP_NUM_TCPIP_MSG_INPKT was the one pool that failed). The family defaults
+# exist for 4 MiB parts; this one has 3.5 MiB of RAM, and a Cyclone controller
+# image used about 1.2 MB of it at link time, so these ~420 KiB fit.
+# Set BEFORE nros_freertos_build_lwip() so the lwIP TUs compile with them.
+# GitHub #7029.
+add_compile_definitions(
+    MEM_SIZE=262144
+    MEMP_NUM_PBUF=128
+    MEMP_NUM_NETBUF=64
+    PBUF_POOL_SIZE=128
+    TCPIP_MBOX_SIZE=64
+    MEMP_NUM_TCPIP_MSG_INPKT=64
+    DEFAULT_UDP_RECVMBOX_SIZE=64
+    DEFAULT_TCP_RECVMBOX_SIZE=32
+    DEFAULT_RAW_RECVMBOX_SIZE=32)
 if(NOT TARGET lwip)
     nros_freertos_build_lwip()
 endif()
