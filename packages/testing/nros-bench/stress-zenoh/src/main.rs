@@ -340,9 +340,10 @@ fn run_ping() {
         .create_publisher_with_qos::<std_msgs::msg::Int32>("/nros_ping", nros::QoSProfile::RELIABLE)
         .expect("ping publisher");
     let mut pong = node
-        .create_polling_subscription_with_qos::<std_msgs::msg::Int32, FLOOD_MAX>(
+        .create_polling_subscription_raw_sized::<FLOOD_MAX>(
             "/nros_pong",
-            nros::QoSProfile::RELIABLE,
+            <std_msgs::msg::Int32 as RosMessage>::TYPE_NAME,
+            <std_msgs::msg::Int32 as RosMessage>::TYPE_HASH,
         )
         .expect("pong subscription");
     let settle = Instant::now();
@@ -434,9 +435,10 @@ fn run_pong() {
         .create_publisher_with_qos::<std_msgs::msg::Int32>("/nros_pong", nros::QoSProfile::RELIABLE)
         .expect("pong publisher");
     let mut ping = node
-        .create_polling_subscription_with_qos::<std_msgs::msg::Int32, FLOOD_MAX>(
+        .create_polling_subscription_raw_sized::<FLOOD_MAX>(
             "/nros_ping",
-            nros::QoSProfile::RELIABLE,
+            <std_msgs::msg::Int32 as RosMessage>::TYPE_NAME,
+            <std_msgs::msg::Int32 as RosMessage>::TYPE_HASH,
         )
         .expect("ping subscription");
     println!("Ready: pong");
@@ -477,6 +479,11 @@ fn run_pong() {
 /// `MODE=pong` carry: each receive buffer is sized for it. A payload above
 /// the zenoh fragment cap (`NROS_ZENOH_FRAG_MAX_BYTES`, 2048 by default) also needs
 /// that cap raised at build time on both sides.
+// The flood and ping/pong payloads are raw bytes up to this size on topics
+// typed `Int32`, so their subscriptions are RAW and state this size to the
+// backend: a typed subscription now hints the type's 12-byte bound, which
+// would put them in the small class and drop every sample above it
+// (GitHub #6984; the size class is #6456's).
 const FLOOD_MAX: usize = 4096 + 256;
 
 /// Open-loop publisher for the saturation-throughput half of the threading-mode
@@ -553,9 +560,10 @@ fn run_sink() {
     let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
     let mut node = executor.create_node("bench_sink").expect("create node");
     let mut flood = node
-        .create_polling_subscription_with_qos::<std_msgs::msg::Int32, FLOOD_MAX>(
+        .create_polling_subscription_raw_sized::<FLOOD_MAX>(
             "/nros_flood",
-            nros::QoSProfile::RELIABLE,
+            <std_msgs::msg::Int32 as RosMessage>::TYPE_NAME,
+            <std_msgs::msg::Int32 as RosMessage>::TYPE_HASH,
         )
         .expect("flood subscription");
     println!("Ready: sink");
