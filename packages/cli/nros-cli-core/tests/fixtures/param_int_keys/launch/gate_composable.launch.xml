@@ -1,0 +1,11 @@
+<launch>
+  <!-- The same parameter file given to a composable node. Its parameters
+       reach the node in a LoadNode request, which launch_ros builds with
+       normalize_parameter_dict; that raises TypeError on an integer key, so
+       stock ros2 launch fails here and the resolver refuses the file too. -->
+  <node_container pkg="rclcpp_components" exec="component_container" name="container" namespace="">
+    <composable_node pkg="gate_pkg" plugin="gate_pkg::ControlCommandGate" name="control_command_gate">
+      <param from="$(dirname)/../config/default.param.yaml"/>
+    </composable_node>
+  </node_container>
+</launch>
