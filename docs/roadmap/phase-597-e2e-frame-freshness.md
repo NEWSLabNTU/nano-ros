@@ -4,6 +4,12 @@
 
 Progress: see the tracking issue #6031
 
+> **Renamed 2026-12-17 (nano-ros #6880).** ros-launch-manifest v0.3.48 retired the contract's
+> `max_age`. The per-frame bound this phase names `max_age` (`.max_age(ms)`, `max_age_ms`,
+> `set_max_age`) is now `max_latency` (`.max_latency(ms)`, `max_latency_ms`, `set_max_latency`),
+> and the verdict `stale` is `late`; RFC-0028 §7 carries the amendment. The text below keeps the
+> names it shipped with.
+
 Implements the
 "Per-frame freshness" amendment of
 [RFC-0028](../design/0028-e2e-safety-protocol-integration.md) §7 (2026-12-03). The first

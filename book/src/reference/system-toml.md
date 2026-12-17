@@ -167,7 +167,7 @@ takes `10.0.2.15`. The resolved answer is written to
 `build/nros/net/<image>.toml`.
 
 The clock bound matters wherever a time stamp written on one device is judged on
-another: a contract monitor that measures a message's age (`max_age_ms`) reads
+another: a contract monitor that measures a message's latency (`max_latency`) reads
 the image's own clock against the stamp. A stamp counts as the image's own only
 when every node upstream of the topic runs in the image, on its real-time clock
 rather than simulated time, and no other image of the bringup may run at the same

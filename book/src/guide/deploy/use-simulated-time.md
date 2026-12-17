@@ -174,9 +174,11 @@ ros2 bag play my_bag --clock
 
   Publish `/clock`, or turn `use_sim_time` off. The warning comes once;
   `Executor::sim_time_silence_warnings()` answers the same question in code.
-- **Message ages are enormous.** The `max-age-runtime` rule compares
-  `header.stamp` with the epoch clock, not ROS time. Stamp from the epoch
-  clock, or leave that rule off for the topic under simulation.
+- **Every take is late.** The `late-take-runtime` rule compares
+  `header.stamp` with the epoch clock, not ROS time, against the topic's
+  `max_latency`. Stamp from the epoch clock, or leave `max_latency` off for
+  the topic under simulation. A late take also counts as lost, so the
+  topic's `max_outage` reports an outage too.
 
 ## See also
 
