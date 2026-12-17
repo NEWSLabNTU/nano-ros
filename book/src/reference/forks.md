@@ -34,11 +34,11 @@ nano-ros builds `packages/rmw/zenoh/zpico-sys/zenoh-pico` from the fork [jerry73
 | | |
 | --- | --- |
 | Upstream base | `1.10.1` (merge base [e1ab223a28aa](https://github.com/eclipse-zenoh/zenoh-pico/commit/e1ab223a28aaebb5dec1e70d98eab152332f777a)) |
-| Commits on top | 110 |
+| Commits on top | 111 |
 | Upstream commits the pin lacks | 0 |
-| Files changed | 133, +12273/−324 |
+| Files changed | 133, +12335/−324 |
 
-**Pinned commit:** `a85eb8058770ec6a1efe276bef4637c359d9bcf8`
+**Pinned commit:** `65ca7fe8b898df5221295ea3f274a0968313f6ee`
 
 ### Commits on top of upstream
 
@@ -154,12 +154,13 @@ nano-ros builds `packages/rmw/zenoh/zpico-sys/zenoh-pico` from the fork [jerry73
 | [de18f06f14](https://github.com/jerry73204/zenoh-pico/commit/de18f06f14cb1011f6ee2d1c4c5332fbe487ac56) | test(runtime): next_wake_ms may read one millisecond over |
 | [fc87c473fc](https://github.com/jerry73204/zenoh-pico/commit/fc87c473fcc149fc44641c3c252d14c634663f4e) | test(transport): a keep-alive that meets a busy link leaves publishers' tx-mutex wait bounded |
 | [a85eb80587](https://github.com/jerry73204/zenoh-pico/commit/a85eb8058770ec6a1efe276bef4637c359d9bcf8) | test(transport): the split-lock timing cases hold the link 200 ms a write and allow a call 50 ms |
+| [65ca7fe8b8](https://github.com/jerry73204/zenoh-pico/commit/65ca7fe8b898df5221295ea3f274a0968313f6ee) | test(transport): the split-lock cases measure order, not a wall-clock allowance |
 
 Reproduce:
 
 ```bash
 base=1.10.1
-head=jerry73204:zenoh-pico:a85eb8058770ec6a1efe276bef4637c359d9bcf8
+head=jerry73204:zenoh-pico:65ca7fe8b898df5221295ea3f274a0968313f6ee
 gh api "repos/eclipse-zenoh/zenoh-pico/compare/$base...$head" --jq '.ahead_by'
 ```
 
