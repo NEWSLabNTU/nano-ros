@@ -236,6 +236,31 @@ dist-runtime-deps:
 dist-floors:
     @python3 scripts/check-dist-floors.py
 
+# guideline: none -- an SDK store directory's name and its asset agree; no guideline states it yet
+# A tool's version in nros-sdk-index.toml moves only together with its prebuilt
+# assets: no `dist.*` sha256 of a tool whose version changed may equal one of
+# the baseline's for that tool. Otherwise `nros setup` would install the old
+# asset under the new version's store directory, which every reader trusts by
+# name. Compared against ONE baseline commit, the one `submodule-pins` uses
+# (pin-baseline.sh), read bounded. No baseline locally: NOT VERIFIED, exit 78
+# into the skip ledger; in CI a failure naming `pin-baseline.sh provide`.
+# Buildless, ~0.1 s, self-tests first.
+[group("checks")]
+[group('needs:git-history')]
+sdk-asset-moves-with-version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rc=0
+    out="$(python3 scripts/check/check-sdk-asset-moves-with-version.py)" || rc=$?
+    if [ "$rc" -eq 78 ]; then
+        # shellcheck source=scripts/build/check-skip.sh
+        source scripts/build/check-skip.sh
+        nros_check_skip sdk-asset-moves-with-version "$out"
+        exit 0
+    fi
+    printf '%s\n' "$out"
+    exit "$rc"
+
 # guideline: none -- Zephyr patch sets stay additive in one store; no guideline states it yet
 # Issue 3090 -- Zephyr patch sets stay additive across the releases that share
 # one store workspace: every marker a release checks for stays written, and

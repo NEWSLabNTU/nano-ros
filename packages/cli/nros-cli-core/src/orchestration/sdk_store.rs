@@ -838,8 +838,11 @@ pub enum InstallAction {
         /// the ordinary "no dist row for this host" source build.
         refused: Option<String>,
     },
-    /// A prebuilt exists, this host is below its floor, and there is no source
-    /// recipe to fall back to (phase-447 D1). Nothing was downloaded.
+    /// Nothing may be installed, and nothing was downloaded: a prebuilt exists,
+    /// this host is below its floor, and there is no source recipe to fall
+    /// back to (phase-447 D1); or the prefix, or the asset, disagrees with the
+    /// version label it would sit under (the store's name and its asset must
+    /// agree). `reason` says which.
     Refused { reason: String },
     /// Unpacked here, but the `[tool.*.post_install]` step has not completed —
     /// issue 1259. Only the missing half runs; nothing is re-downloaded.
@@ -884,6 +887,17 @@ pub fn plan_install_on(
         // provenance marker alone proves. Compare against the command the index
         // states TODAY: that covers the prefix whose post-install failed, and
         // the prefix unpacked before the key existed (whose marker has `None`).
+        // A store directory's name and its asset must agree. A prebuilt
+        // marker records the sha256 it was verified against; when the index
+        // pins the same version to a DIFFERENT asset, the directory holds
+        // something else under this name (an index whose version moved while
+        // its dist rows did not installed it), and `Present` would keep
+        // serving it. Refused, naming both, rather than replaced: other
+        // checkouts sharing the store may be running a binary from it. A
+        // marker without a sha256 predates the field and cannot be judged.
+        if let Some(reason) = mislabeled_prefix(&prov, tool, host, prefix) {
+            return InstallAction::Refused { reason };
+        }
         if let Some(post) = &tool.post_install
             && prov.post_install.as_deref() != Some(post.run.as_str())
         {
@@ -898,6 +912,13 @@ pub fn plan_install_on(
     if let Some(d) = tool.dist_for(host) {
         // The floor is decided in the PLAN, which runs before any fetch: a
         // refusal here means `execute` is never handed the URL at all.
+        // The same rule before anything is written: an asset that a sibling
+        // version directory of this tool already holds is the previous
+        // version's, so installing it here would create the mislabeled
+        // directory the check above refuses.
+        if let Some(reason) = asset_installed_as_other_version(prefix, &tool.version, &d.sha256) {
+            return InstallAction::Refused { reason };
+        }
         match super::host_floor::refusal(d, &tool.system_deps, facts) {
             None => {
                 return InstallAction::Prebuilt {
@@ -909,9 +930,11 @@ pub fn plan_install_on(
             Some(reason) => refused = Some(format!("the {host} prebuilt was refused: {reason}")),
         }
     }
-    if refused.is_some() && tool.source.is_none() {
+    if let Some(why) = &refused
+        && tool.source.is_none()
+    {
         return InstallAction::Refused {
-            reason: refused.unwrap_or_default(),
+            reason: format!("{why}; the index has no source recipe to fall back to"),
         };
     }
     if let Some(s) = &tool.source {
@@ -938,6 +961,67 @@ pub fn plan_install_on(
         };
     }
     InstallAction::Unavailable
+}
+
+/// Why `prefix`'s prebuilt marker does not hold the asset the index pins for
+/// `host`, or `None` when it does or cannot be told (no recorded sha256, no
+/// dist row for this host, not a prebuilt).
+fn mislabeled_prefix(
+    prov: &Provenance,
+    tool: &ToolPackage,
+    host: &str,
+    prefix: &Path,
+) -> Option<String> {
+    if prov.kind != ProvenanceKind::Prebuilt {
+        return None;
+    }
+    let have = prov.sha256.as_deref()?;
+    let want = &tool.dist_for(host)?.sha256;
+    if have.eq_ignore_ascii_case(want) {
+        return None;
+    }
+    Some(format!(
+        "{} is marked version {} but holds a different asset than the index pins for it: \
+         sha256 {have} installed, {want} pinned for {host}. A version label whose dist rows \
+         did not move installs the old asset under the new name; remove {} and run \
+         `nros setup` again once the index's rows are right",
+        prefix.display(),
+        prov.version,
+        prefix.display()
+    ))
+}
+
+/// Why installing the asset `sha256` at `prefix` (as `version`) would put an
+/// asset already installed as ANOTHER version of the same tool under a new
+/// name, or `None`. The store lays a tool out as `<tool>/<version>`, so the
+/// candidates are `prefix`'s siblings that carry a prebuilt marker.
+fn asset_installed_as_other_version(prefix: &Path, version: &str, sha256: &str) -> Option<String> {
+    let parent = prefix.parent()?;
+    let mut siblings: Vec<PathBuf> = std::fs::read_dir(parent)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.as_path() != prefix && p.is_dir())
+        .collect();
+    siblings.sort();
+    siblings.into_iter().find_map(|dir| {
+        let prov = Provenance::read(&dir)?;
+        (prov.kind == ProvenanceKind::Prebuilt
+            && prov.version != version
+            && prov
+                .sha256
+                .as_deref()
+                .is_some_and(|h| h.eq_ignore_ascii_case(sha256)))
+        .then(|| {
+            format!(
+                "the asset pinned for version {version} (sha256 {sha256}) is already installed \
+                 at {} as version {}: the index moved the version without moving its dist rows, \
+                 so this would install the old asset under the new name. Give the new version \
+                 its own asset (url and sha256) in nros-sdk-index.toml",
+                dir.display(),
+                prov.version
+            )
+        })
+    })
 }
 
 /// Execute an install action into `prefix`, returning the recorded provenance.
@@ -1304,10 +1388,7 @@ fn execute_install(
             Ok(p)
         }
         InstallAction::Refused { reason } => {
-            bail!(
-                "{tool} {version}: {reason}\n  Nothing was downloaded, and the index has no \
-                 source recipe for {tool} to fall back to."
-            )
+            bail!("{tool} {version}: {reason}\n  Nothing was downloaded.")
         }
         InstallAction::Unavailable => {
             bail!("{tool} {version}: no prebuilt for this host and no source recipe in the index")
@@ -4440,6 +4521,105 @@ mod tests {
             InstallAction::Prebuilt { .. }
         ));
         std::fs::remove_dir_all(&stale).ok();
+    }
+
+    fn prebuilt_marker(version: &str, sha256: &str, prefix: &Path) {
+        Provenance {
+            kind: ProvenanceKind::Prebuilt,
+            version: version.into(),
+            sha256: Some(sha256.into()),
+            post_install: None,
+            git_ref: None,
+            git: None,
+        }
+        .write(prefix)
+        .unwrap();
+    }
+
+    /// The store's directory name and its asset must agree. The incident: an
+    /// index whose sccache `version` moved from nros3 to nros4 while its dist
+    /// rows still named nros3's asset. Installing would put nros3's asset in
+    /// `sccache/0.17.0-nros4`, and once that directory exists, the real nros4
+    /// (a new sha256) would be skipped as `Present` and the old binary kept.
+    #[test]
+    fn a_store_directory_and_its_asset_must_agree() {
+        const OLD: &str = "551a7511d765ae01e9b580a38117a2482a78de6fc16b4dd183e15c31ca0d70e0";
+        const NEW: &str = "1bf6e56281cf7cb7fe84aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let store = tmp("mislabel-store");
+        let _ = std::fs::remove_dir_all(&store);
+        let nros3 = store.join("sccache/0.17.0-nros3");
+        let nros4 = store.join("sccache/0.17.0-nros4");
+        prebuilt_marker("0.17.0-nros3", OLD, &nros3);
+
+        // The authoring mistake: the label moved, the asset did not.
+        let moved_label = SdkIndex::parse(&format!(
+            "[tool.sccache]\nversion=\"0.17.0-nros4\"\n\
+             dist.linux-x86_64={{url=\"u/sccache-0.17.0-nros3.tar.zst\",sha256=\"{OLD}\"}}\n"
+        ))
+        .unwrap();
+        let action = plan_install(&moved_label.tool["sccache"], "linux-x86_64", &nros4);
+        let InstallAction::Refused { reason } = &action else {
+            panic!("the old asset under the new label must be refused, got {action:?}");
+        };
+        assert!(
+            reason.contains(OLD)
+                && reason.contains("0.17.0-nros3")
+                && reason.contains(&nros3.display().to_string()),
+            "{reason}"
+        );
+        let err = execute_install(&action, "sccache", "0.17.0-nros4", &nros4, None).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("Nothing was downloaded"),
+            "{err:#}"
+        );
+        assert!(
+            !nros4.exists(),
+            "a refused install must not create its prefix"
+        );
+
+        // The directory it would have left: nros4's name, nros3's asset. With
+        // the real nros4 pinned (a new sha256), it is not Present.
+        prebuilt_marker("0.17.0-nros4", OLD, &nros4);
+        let real = SdkIndex::parse(&format!(
+            "[tool.sccache]\nversion=\"0.17.0-nros4\"\n\
+             dist.linux-x86_64={{url=\"u/sccache-0.17.0-nros4.tar.zst\",sha256=\"{NEW}\"}}\n"
+        ))
+        .unwrap();
+        let action = plan_install(&real.tool["sccache"], "linux-x86_64", &nros4);
+        let InstallAction::Refused { reason } = &action else {
+            panic!("a directory holding another asset must not be Present, got {action:?}");
+        };
+        assert!(reason.contains(OLD) && reason.contains(NEW), "{reason}");
+
+        // Agreement is Present, as before; a marker with no sha256 (written
+        // before the field existed) cannot be judged and stays Present; and
+        // the agreeing directory is not refused because a sibling differs.
+        prebuilt_marker("0.17.0-nros4", NEW, &nros4);
+        assert_eq!(
+            plan_install(&real.tool["sccache"], "linux-x86_64", &nros4),
+            InstallAction::Present
+        );
+        Provenance {
+            kind: ProvenanceKind::Prebuilt,
+            version: "0.17.0-nros4".into(),
+            sha256: None,
+            post_install: None,
+            git_ref: None,
+            git: None,
+        }
+        .write(&nros4)
+        .unwrap();
+        assert_eq!(
+            plan_install(&real.tool["sccache"], "linux-x86_64", &nros4),
+            InstallAction::Present
+        );
+        // A fresh nros4 next to nros3 with its OWN asset installs normally.
+        std::fs::remove_dir_all(&nros4).unwrap();
+        assert!(matches!(
+            plan_install(&real.tool["sccache"], "linux-x86_64", &nros4),
+            InstallAction::Prebuilt { .. }
+        ));
+        std::fs::remove_dir_all(&store).ok();
     }
 
     /// phase-447 D1 — a host below a dist's floor is refused IN THE PLAN, so
