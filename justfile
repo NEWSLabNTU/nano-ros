@@ -2161,10 +2161,16 @@ _require-fixture-disk-floor lane="all":
     set -euo pipefail
     source scripts/build/disk-floor.sh
     source scripts/build/start-floor.sh
+    source scripts/build/fixture-lane.sh
     # GitHub #6735: the lane's measured floor plus this host's run guard
     # (`[floor.fixtures-<lane>]`), or the old fixed 60 G while the lane is
     # unmeasured; a budgets file it cannot read refuses.
-    nros_start_floor build-test-fixtures "fixtures-{{lane}}" NROS_FIXTURE_MIN_FREE_GIB 60
+    # GitHub #7005: the lane arrives as `lane=tier1` from
+    # `just build-test-fixtures lane=tier1`, so it is normalised before it
+    # names a floor; the raw value asked for `[floor.fixtures-lane=tier1]`.
+    lane="$(nros_lane_arg "{{lane}}")"
+    nros_lane_validate "$lane" || exit 2
+    nros_start_floor build-test-fixtures "fixtures-$lane" NROS_FIXTURE_MIN_FREE_GIB 60
     nros_disk_floor build-test-fixtures "${TMPDIR:-/tmp}" 4 NROS_FIXTURE_MIN_FREE_TMP_GIB
 
 # Pre-build every example binary the test suite reaches.

@@ -121,20 +121,41 @@ else echo "  FAIL \`ci gate\` checks its start floor before the lock and again u
 if nros_grep_q -F 'nros_start_floor "ci quick" quick' <<<"$(body _quick-inner "$ci_just")"; then
     echo "  ok   \`ci quick\` checks its start floor under its lock"
 else echo "  FAIL \`ci quick\` checks its start floor under its lock"; fail=1; fi
-if nros_grep_q -F 'nros_start_floor build-test-fixtures "fixtures-{{lane}}"' <<<"$(body _require-fixture-disk-floor "$here/justfile")"; then
+if nros_grep_q -F 'nros_start_floor build-test-fixtures "fixtures-$lane"' <<<"$(body _require-fixture-disk-floor "$here/justfile")"; then
     echo "  ok   the fixture build checks its lane's start floor"
 else echo "  FAIL the fixture build checks its lane's start floor"; fail=1; fi
+# GitHub #7005: `just build-test-fixtures lane=tier1` hands the recipe the
+# string `lane=tier1`, and the floor key was built from it raw, so every
+# scheduled fixture lane asked for `[floor.fixtures-lane=tier1]` and stopped.
+# Both spellings must name the same floor; an unknown lane refuses as a lane.
+printf '[floor.fixtures-tier1]\nfree_gib = 1\nsource = "test"\n' > "$bud/lane.toml"
+for sp in tier1 lane=tier1; do
+    rc=0
+    out="$(cd "$here" && NROS_CACHE_BUDGETS_FILE="$bud/lane.toml" NROS_DISK_GUARD_MIN_FREE_GIB=0 \
+        NROS_QUIET_ACTIVATE=1 just _require-fixture-disk-floor "$sp" 2>&1)" || rc=$?
+    case "$rc:$out" in
+    0:*"[floor.fixtures-tier1]"*) echo "  ok   the fixture build's floor for \`$sp\` is [floor.fixtures-tier1]" ;;
+    *) echo "  FAIL the fixture build's floor for \`$sp\` (rc $rc)"; echo "$out" | sed 's/^/       /'; fail=1 ;;
+    esac
+done
+rc=0
+out="$(cd "$here" && NROS_CACHE_BUDGETS_FILE="$bud/lane.toml" NROS_DISK_GUARD_MIN_FREE_GIB=0 \
+    NROS_QUIET_ACTIVATE=1 just _require-fixture-disk-floor lane=bogus 2>&1)" || rc=$?
+case "$out" in
+*"unknown lane 'bogus'"*) echo "  ok   an unknown lane refuses as a lane, not as a missing floor" ;;
+*) echo "  FAIL an unknown lane refuses as a lane (rc $rc)"; echo "$out" | sed 's/^/       /'; fail=1 ;;
+esac
 # Every run kind a start check names has a stated entry, and no entry is
 # unused. The kinds are read from the call sites (`nros_start_floor <who>
-# <kind>`), with the fixture build's `{{lane}}` expanded over the lane list
+# <kind>`), with the fixture build's `$lane` expanded over the lane list
 # that `build-test-fixtures` validates against (scripts/build/fixture-lane.sh).
 lanes="$(sed -n 's/^_NROS_LANES="\(.*\)"$/\1/p' "$here/scripts/build/fixture-lane.sh")"
-called="$(grep -ho 'nros_start_floor  *[^ ]*  *"\{0,1\}[A-Za-z0-9{}_.-]*' "$here/justfile" "$here"/just/*.just \
+called="$(grep -ho 'nros_start_floor  *[^ ]*  *"\{0,1\}[A-Za-z0-9{}$_.-]*' "$here/justfile" "$here"/just/*.just \
     | awk '{print $3}' | tr -d '"' | sort -u)"
 kinds=""
 for k in $called; do
     case "$k" in
-    *"{{lane}}"*) for l in $lanes; do kinds="$kinds ${k//\{\{lane\}\}/$l}"; done ;;
+    *'$lane'*) for l in $lanes; do kinds="$kinds ${k//\$lane/$l}"; done ;;
     *) kinds="$kinds $k" ;;
     esac
 done
