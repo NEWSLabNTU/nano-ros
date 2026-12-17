@@ -1663,6 +1663,16 @@ compile-smoke:
     # A `check`, not a build: the header generation `check-c` needs from the
     # build stays where it is.
     cargo check -p nros-c -p nros-cpp --no-default-features --features "{{C_API_SHIPPED_FEATURES}}" --quiet
+    # GitHub #7020 -- and nros-cpp in its DEFAULT shape, with no RMW. Every other
+    # check here selects `rmw-cffi`, and nros-cpp is `HOST_UNCHECKABLE`, so no
+    # merge-gating lane compiled it without one: an executor export that
+    # exists only under nros-node's `has_rmw`, called ungated, reached main and
+    # broke `ci quick`'s per-package clippy. nros-cpp ALONE: checked in one
+    # command with nros-c, cargo unifies the two crates' features, an RMW
+    # reaches nros-cpp's graph and the call compiles (measured: 0 errors
+    # together, 1 for nros-cpp alone). nros-c's default shape is the test-target
+    # build below (issue 1177).
+    cargo check -p nros-cpp --all-targets --quiet
     # Issue 1260 -- and once more WITH `param-services`, the capability every
     # image that calls declare_parameter needs since phase-426 W4. Its arms in
     # the `nros` facade are `#[cfg(feature = "param-services")]`, and the only
@@ -1761,6 +1771,7 @@ compile-smoke:
         cargo test --no-run -p nros-c --quiet
     echo "compile smoke: workspace + all targets check clean (no lints; see check-build);"
     echo "  nros-c + nros-cpp check clean in the shipped shape ({{C_API_SHIPPED_FEATURES}}),"
+    echo "  nros-cpp with no RMW (GitHub #7020),"
     echo "  with param-services (issue 1260), nros-cpp with param-store alone"
     echo "  (issue 1529), nros-cpp heap-free with a carved store (issue 2115), nros-node per module-gating"
     echo "  feature alone (issue 1468), nros-node param-services heap-free (issue 1812),"

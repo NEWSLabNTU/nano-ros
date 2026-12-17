@@ -2846,7 +2846,11 @@ pub unsafe extern "C" fn nros_cpp_census_finish(session_name: *const c_char) -> 
 /// Install the hosted termination guard, and have a parked spin return on it.
 fn install_termination_guard() -> usize {
     // GitHub #6832 -- the signal posts the wake object; only this tells the
-    // executor that the wake was for the loop around the spin.
+    // executor that the wake was for the loop around the spin. GitHub #7020 --
+    // the executor (and its spin) exists only with an RMW, which is nros-node's
+    // `has_rmw` and nros-cpp's `rmw-cffi`; without one there is no spin to stop,
+    // and the guard below is all a signal needs.
+    #[cfg(feature = "rmw-cffi")]
     nros_node::executor::set_spin_stop_query(nros_platform::termination::requested);
     nros_platform::termination::install_guard()
 }
