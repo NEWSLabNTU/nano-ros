@@ -218,6 +218,32 @@ nros_build_dir() {
     printf '%s' "$out"
 }
 
+# nros_located_source_build_dir <kind> <source-dir>
+# `<root>/<kind>/src-<digest>`, for a cmake project whose SOURCE directory is
+# LOCATED (scripts/lib/source_locate.py, RFC-0103 D3) rather than fixed in the
+# tree. The ladder may answer differently from one run to the next with no
+# source edit (a store copy appears after `nros setup`, a local edit is added),
+# and cmake refuses a cache generated from another source directory. Keyed by
+# kind alone, that refusal turned the check red over an environment change.
+# The digest is of the source's real path, so each located tree gets its own
+# cache and the previous one stays on disk as evidence; nothing is deleted.
+# A project whose `-S` is in the tree and which only READS a located path
+# (passed as `-D`, or resolved as a non-cache variable) does not need this.
+nros_located_source_build_dir() {
+    local kind="$1" src="$2"
+    [ -n "$kind" ] && [ -n "$src" ] || {
+        echo "nros_located_source_build_dir: kind and source dir are required" >&2
+        return 2
+    }
+    local real digest
+    real="$(cd "$src" && pwd -P)" || {
+        echo "nros_located_source_build_dir: no source dir at $src" >&2
+        return 2
+    }
+    digest="$(printf '%s' "$real" | sha256sum)"
+    nros_build_dir "$kind" "src-${digest:0:12}"
+}
+
 # Issue 2192 — a west fixture is a function of the Zephyr LINE it was built
 # for, so the line is a coordinate of its directory, the way it already is of
 # `zephyr-workspace-builds/<ver>`. Keyed by id alone, a 3.7 bake sat in the
