@@ -23,7 +23,7 @@ use std::path::Path;
 
 use eyre::{Result, WrapErr};
 use nros_orchestration_ir::{
-    DEFAULT_SCHED_TASK, ResolvedSchedTaskTable,
+    DEFAULT_SCHED_TASK, ResolvedSchedTask, ResolvedSchedTaskTable,
     priority_plan::{Direction, PriorityPlan},
 };
 use serde_json::{Value, json};
@@ -82,15 +82,23 @@ impl PriorityRecord<'_> {
         }
     }
 
-    /// Does the sched task host a node allocated above the transport?
-    fn above_transport(&self, members: &[(String, String)]) -> bool {
-        self.derivation.is_some_and(|d| {
-            members.iter().any(|(n, _)| {
+    /// Does the sched task run above the transport?
+    ///
+    /// Either the derivation lifted one of its members there, or its priority,
+    /// however it was decided, is one the plan places above the reserved
+    /// `transport` band. GitHub #7058 -- this asked only the derivation, so an
+    /// AUTHORED `above = "transport"` task at priority 7 over a transport at 4
+    /// was recorded `false`: an authored priority is never derived, and the
+    /// record denied a placement the image runs.
+    fn above_transport(&self, r: &ResolvedSchedTask) -> bool {
+        let lifted = self.derivation.is_some_and(|d| {
+            r.members.iter().any(|(n, _)| {
                 d.above_transport
                     .iter()
                     .any(|f| f.rsplit('/').next() == Some(n.as_str()))
             })
-        })
+        });
+        lifted || self.plan.slots_above_transport().contains(&r.priority)
     }
 
     /// The sched tasks that run, `(name, priority)`, skipping the synthesised
@@ -175,7 +183,7 @@ impl PriorityRecord<'_> {
                         "name": r.name,
                         "priority": r.priority,
                         "origin": self.origin(&r.name),
-                        "above_transport": self.above_transport(&r.members),
+                        "above_transport": self.above_transport(r),
                         "spin_period_us": r.spin_period_us,
                         // phase-509 P9 -- an authored `stack_bytes` (the
                         // expert override); `null` means the level's stack is
@@ -322,8 +330,8 @@ impl PriorityRecord<'_> {
                     r.name,
                     r.priority,
                     self.origin(&r.name),
-                    if self.above_transport(&r.members) {
-                        ", above the transport: the sched task names it"
+                    if self.above_transport(r) {
+                        ", above the transport"
                     } else {
                         ""
                     }
@@ -417,7 +425,6 @@ fn macro_name(s: &str) -> String {
 mod tests {
     use super::*;
     use nros_orchestration_ir::{
-        ResolvedSchedTask,
         priority_plan::Band,
         rtos_realizer::{DimRealization, RealizedNode},
     };
@@ -497,6 +504,45 @@ mod tests {
         assert_eq!(
             derivation.node_ranks(Direction::SmallerIsUrgent)[2].0,
             "/mrm_handler"
+        );
+    }
+
+    /// GitHub #7058 -- authored priorities are never derived, so the record
+    /// read `above_transport: false` for every one of them, even at 7 over a
+    /// FreeRTOS transport at 4. It now states where the task actually runs.
+    #[test]
+    fn an_authored_task_above_the_transport_is_recorded_above_it() {
+        let plan = PriorityPlan::for_target("freertos");
+        let table = ResolvedSchedTaskTable {
+            sched_tasks: vec![
+                sched_task("p0", 7),
+                sched_task("p2", 5),
+                sched_task("p3", 3),
+            ],
+        };
+        let rec = PriorityRecord {
+            sched_task_key: "freertos",
+            plan: &plan,
+            from_image: false,
+            sched_tasks: Some(&table),
+            derivation: None,
+            nodes: &[],
+            member_stacks: &[],
+        };
+        let j = rec.to_json();
+        assert_eq!(j["sched_tasks"][0]["origin"], "authored");
+        assert_eq!(j["sched_tasks"][0]["above_transport"], true, "7 over 4");
+        assert_eq!(j["sched_tasks"][1]["above_transport"], true, "5 over 4");
+        assert_eq!(j["sched_tasks"][2]["above_transport"], false, "3 under 4");
+        let summary = rec.summary_lines().join("\n");
+        assert!(
+            summary.contains("sched task p0: priority 7 (authored, above the transport)"),
+            "{summary}"
+        );
+        assert!(
+            summary.contains("sched task p3: priority 3 (authored)\n")
+                || summary.ends_with("sched task p3: priority 3 (authored)"),
+            "{summary}"
         );
     }
 
