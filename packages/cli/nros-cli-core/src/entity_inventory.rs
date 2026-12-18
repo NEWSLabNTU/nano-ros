@@ -6282,7 +6282,9 @@ impl EntityInventory {
                     continue;
                 }
                 match &e.type_name {
-                    Some(t) => *counts.entry(t.clone()).or_insert(0) += 1,
+                    // GitHub #7030 -- one per entity, and a row the contract
+                    // says is created `count` times is `count` entities.
+                    Some(t) => *counts.entry(t.clone()).or_insert(0) += e.instances(),
                     None => untyped.push(format!(
                         "    {}::{} declares a `{}`{} with no type",
                         c.pkg,
