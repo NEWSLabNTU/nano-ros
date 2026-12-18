@@ -69,6 +69,9 @@ pub enum Event {
         t_ns: u64,
         handle: u32,
         duration_ns: Option<u64>,
+        /// A capture flush ran while this span was open, so the duration
+        /// may include what capturing cost.
+        overlaps_drain: bool,
     },
     Take {
         t_ns: u64,
@@ -106,6 +109,8 @@ pub struct Callback {
     pub total_ns: u64,
     /// Starts with no end (the capture ended, or a gap fell in between).
     pub unbalanced: u32,
+    /// Spans a capture flush overlapped (their duration may include it).
+    pub with_flush: u32,
 }
 
 /// A decoded capture.
@@ -231,6 +236,10 @@ pub fn decode(b: &[u8], table: &Value) -> Result<Decoded> {
     // The id of the event before this one, for the "binds to what it
     // follows" rule; a drain entry is the file's own and is transparent.
     let mut prev: Option<u32> = None;
+    // Capture flush windows, and closed spans as (event index, handle, start,
+    // end), for the overlap check after the loop.
+    let mut drains: Vec<(u64, u64)> = Vec::new();
+    let mut spans: Vec<(usize, u32, u64, u64)> = Vec::new();
 
     for i in 0..n {
         let e = &body[i * ENTRY_BYTES..(i + 1) * ENTRY_BYTES];
@@ -241,6 +250,7 @@ pub fn decode(b: &[u8], table: &Value) -> Result<Decoded> {
         );
         match id {
             DRAIN => {
+                drains.push((t, t.saturating_add(u64::from(arg))));
                 d.flushes += 1;
                 d.flush_max_ns = d.flush_max_ns.max(u64::from(arg));
                 d.flush_total_ns += u64::from(arg);
@@ -303,7 +313,11 @@ pub fn decode(b: &[u8], table: &Value) -> Result<Decoded> {
                     handle,
                     ..Default::default()
                 });
-                let duration_ns = open.remove(&handle).map(|s| t.saturating_sub(s));
+                let started = open.remove(&handle);
+                let duration_ns = started.map(|s| t.saturating_sub(s));
+                if let Some(s) = started {
+                    spans.push((d.events.len(), handle, s, t));
+                }
                 match duration_ns {
                     Some(dn) => {
                         cb.runs += 1;
@@ -317,6 +331,7 @@ pub fn decode(b: &[u8], table: &Value) -> Result<Decoded> {
                     t_ns: t,
                     handle,
                     duration_ns,
+                    overlaps_drain: false,
                 });
             }
             21 => d.events.push(Event::Violation {
@@ -376,6 +391,19 @@ pub fn decode(b: &[u8], table: &Value) -> Result<Decoded> {
             ),
         }
         prev = Some(id);
+    }
+    // A flush's drain entry is written after the events it carried, so
+    // whether one ran inside a span is a question about times, asked once all
+    // of them are read.
+    for (at, handle, s, e) in spans {
+        if drains.iter().any(|&(ds, de)| ds <= e && de >= s) {
+            if let Some(Event::End { overlaps_drain, .. }) = d.events.get_mut(at) {
+                *overlaps_drain = true;
+            }
+            if let Some(cb) = cbs.get_mut(&handle) {
+                cb.with_flush += 1;
+            }
+        }
     }
     for h in open.into_keys() {
         cbs.entry(h)
@@ -477,12 +505,18 @@ pub fn render(d: &Decoded) -> String {
                 t_ns,
                 handle,
                 duration_ns,
+                overlaps_drain,
             } => writeln!(
                 o,
-                "{}  end       {}  {}",
+                "{}  end       {}  {}{}",
                 rel(*t_ns),
                 label(*handle),
-                duration_ns.map_or("(no start)".to_string(), |dn| duration(dn, res))
+                duration_ns.map_or("(no start)".to_string(), |dn| duration(dn, res)),
+                if *overlaps_drain {
+                    "  (a capture flush may have run during it)"
+                } else {
+                    ""
+                }
             ),
             Event::Take {
                 t_ns,
@@ -541,10 +575,11 @@ pub fn render(d: &Decoded) -> String {
             f(c.min_ns),
             f(mean),
             f(c.max_ns),
-            if c.unbalanced > 0 {
-                format!("  ({} unbalanced)", c.unbalanced)
-            } else {
-                String::new()
+            match (c.unbalanced, c.with_flush) {
+                (0, 0) => String::new(),
+                (u, 0) => format!("  ({u} unbalanced)"),
+                (0, w) => format!("  ({w} may overlap a capture flush)"),
+                (u, w) => format!("  ({u} unbalanced; {w} may overlap a capture flush)"),
             }
         );
     }
@@ -666,6 +701,31 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("marker    3 arg 7"), "{text}");
+    }
+
+    /// A flush's drain entry comes after the events it carried, so a span it
+    /// overlapped is found by time, not by file order.
+    #[test]
+    fn a_span_a_capture_flush_overlapped_is_flagged() {
+        let e = [
+            (18, 0, 1_000),
+            (19, 0, 5_000),
+            (18, 0, 10_000),
+            (19, 0, 12_000),
+            (DRAIN, 1_000, 4_000),
+        ];
+        let d = decode(&capture(1, true, &e), &table()).unwrap();
+        let flags: Vec<bool> = d
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                Event::End { overlaps_drain, .. } => Some(*overlaps_drain),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(flags, [true, false]);
+        assert_eq!(d.callbacks[0].with_flush, 1);
+        assert!(render(&d).contains("(1 may overlap a capture flush)"));
     }
 
     #[test]
