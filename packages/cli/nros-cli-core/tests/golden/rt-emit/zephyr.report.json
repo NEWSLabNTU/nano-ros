@@ -88,7 +88,15 @@
                 },
                 {
                   "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the component tick on `/mrm_emergency_stop_operator`: the WCET profile states no bound under `[pieces.\"/mrm_emergency_stop_operator\".tick]`"
+                },
+                {
+                  "dim": "execution-time",
                   "reason": "no execution time (C) is stated for the component tick on `/mrm_handler`: the WCET profile states no bound under `[pieces.\"/mrm_handler\".tick]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the component tick on `/stop_mode_operator`: the WCET profile states no bound under `[pieces.\"/stop_mode_operator\".tick]`"
                 },
                 {
                   "dim": "execution-time",
@@ -137,6 +145,38 @@
                 {
                   "dim": "pass-tail-lock",
                   "reason": "the executor states no pass-tail behaviour (whether it releases its lock between the pieces at the end of a pass, and whether a release hands the lock to the most urgent waiter), so the blocking a less urgent level's pass tail causes has no bound"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the lifecycle transition callbacks of `/mrm_comfortable_stop_operator` run once per request, and the contract states no least spacing between requests to `/mrm_comfortable_stop_operator/change_state`, `/mrm_comfortable_stop_operator/get_available_states`, `/mrm_comfortable_stop_operator/get_available_transitions`, `/mrm_comfortable_stop_operator/get_state`, `/mrm_comfortable_stop_operator/get_transition_graph`: state `nodes.mrm_comfortable_stop_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the lifecycle transition callbacks of `/mrm_emergency_stop_operator` run once per request, and the contract states no least spacing between requests to `/mrm_emergency_stop_operator/change_state`, `/mrm_emergency_stop_operator/get_available_states`, `/mrm_emergency_stop_operator/get_available_transitions`, `/mrm_emergency_stop_operator/get_state`, `/mrm_emergency_stop_operator/get_transition_graph`: state `nodes.mrm_emergency_stop_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the lifecycle transition callbacks of `/mrm_handler` run once per request, and the contract states no least spacing between requests to `/mrm_handler/change_state`, `/mrm_handler/get_available_states`, `/mrm_handler/get_available_transitions`, `/mrm_handler/get_state`, `/mrm_handler/get_transition_graph`: state `nodes.mrm_handler.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the lifecycle transition callbacks of `/stop_mode_operator` run once per request, and the contract states no least spacing between requests to `/stop_mode_operator/change_state`, `/stop_mode_operator/get_available_states`, `/stop_mode_operator/get_available_transitions`, `/stop_mode_operator/get_state`, `/stop_mode_operator/get_transition_graph`: state `nodes.stop_mode_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the set-parameter callbacks of `/mrm_comfortable_stop_operator` run once per request, and the contract states no least spacing between requests to `/mrm_comfortable_stop_operator/describe_parameters`, `/mrm_comfortable_stop_operator/get_parameter_types`, `/mrm_comfortable_stop_operator/get_parameters`, `/mrm_comfortable_stop_operator/list_parameters`, `/mrm_comfortable_stop_operator/set_parameters`, `/mrm_comfortable_stop_operator/set_parameters_atomically`: state `nodes.mrm_comfortable_stop_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the set-parameter callbacks of `/mrm_emergency_stop_operator` run once per request, and the contract states no least spacing between requests to `/mrm_emergency_stop_operator/describe_parameters`, `/mrm_emergency_stop_operator/get_parameter_types`, `/mrm_emergency_stop_operator/get_parameters`, `/mrm_emergency_stop_operator/list_parameters`, `/mrm_emergency_stop_operator/set_parameters`, `/mrm_emergency_stop_operator/set_parameters_atomically`: state `nodes.mrm_emergency_stop_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the set-parameter callbacks of `/mrm_handler` run once per request, and the contract states no least spacing between requests to `/mrm_handler/describe_parameters`, `/mrm_handler/get_parameter_types`, `/mrm_handler/get_parameters`, `/mrm_handler/list_parameters`, `/mrm_handler/set_parameters`, `/mrm_handler/set_parameters_atomically`: state `nodes.mrm_handler.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the set-parameter callbacks of `/stop_mode_operator` run once per request, and the contract states no least spacing between requests to `/stop_mode_operator/describe_parameters`, `/stop_mode_operator/get_parameter_types`, `/stop_mode_operator/get_parameters`, `/stop_mode_operator/list_parameters`, `/stop_mode_operator/set_parameters`, `/stop_mode_operator/set_parameters_atomically`: state `nodes.stop_mode_operator.srv.<service>.arrival_curve.min_interarrival` for each"
                 }
               ]
             },
@@ -213,7 +253,15 @@
                 },
                 {
                   "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the component tick on `/mrm_emergency_stop_operator`: the WCET profile states no bound under `[pieces.\"/mrm_emergency_stop_operator\".tick]`"
+                },
+                {
+                  "dim": "execution-time",
                   "reason": "no execution time (C) is stated for the component tick on `/mrm_handler`: the WCET profile states no bound under `[pieces.\"/mrm_handler\".tick]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the component tick on `/stop_mode_operator`: the WCET profile states no bound under `[pieces.\"/stop_mode_operator\".tick]`"
                 },
                 {
                   "dim": "execution-time",
@@ -262,6 +310,38 @@
                 {
                   "dim": "pass-tail-lock",
                   "reason": "the executor states no pass-tail behaviour (whether it releases its lock between the pieces at the end of a pass, and whether a release hands the lock to the most urgent waiter), so the blocking a less urgent level's pass tail causes has no bound"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the lifecycle transition callbacks of `/mrm_comfortable_stop_operator` run once per request, and the contract states no least spacing between requests to `/mrm_comfortable_stop_operator/change_state`, `/mrm_comfortable_stop_operator/get_available_states`, `/mrm_comfortable_stop_operator/get_available_transitions`, `/mrm_comfortable_stop_operator/get_state`, `/mrm_comfortable_stop_operator/get_transition_graph`: state `nodes.mrm_comfortable_stop_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the lifecycle transition callbacks of `/mrm_emergency_stop_operator` run once per request, and the contract states no least spacing between requests to `/mrm_emergency_stop_operator/change_state`, `/mrm_emergency_stop_operator/get_available_states`, `/mrm_emergency_stop_operator/get_available_transitions`, `/mrm_emergency_stop_operator/get_state`, `/mrm_emergency_stop_operator/get_transition_graph`: state `nodes.mrm_emergency_stop_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the lifecycle transition callbacks of `/mrm_handler` run once per request, and the contract states no least spacing between requests to `/mrm_handler/change_state`, `/mrm_handler/get_available_states`, `/mrm_handler/get_available_transitions`, `/mrm_handler/get_state`, `/mrm_handler/get_transition_graph`: state `nodes.mrm_handler.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the lifecycle transition callbacks of `/stop_mode_operator` run once per request, and the contract states no least spacing between requests to `/stop_mode_operator/change_state`, `/stop_mode_operator/get_available_states`, `/stop_mode_operator/get_available_transitions`, `/stop_mode_operator/get_state`, `/stop_mode_operator/get_transition_graph`: state `nodes.stop_mode_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the set-parameter callbacks of `/mrm_comfortable_stop_operator` run once per request, and the contract states no least spacing between requests to `/mrm_comfortable_stop_operator/describe_parameters`, `/mrm_comfortable_stop_operator/get_parameter_types`, `/mrm_comfortable_stop_operator/get_parameters`, `/mrm_comfortable_stop_operator/list_parameters`, `/mrm_comfortable_stop_operator/set_parameters`, `/mrm_comfortable_stop_operator/set_parameters_atomically`: state `nodes.mrm_comfortable_stop_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the set-parameter callbacks of `/mrm_emergency_stop_operator` run once per request, and the contract states no least spacing between requests to `/mrm_emergency_stop_operator/describe_parameters`, `/mrm_emergency_stop_operator/get_parameter_types`, `/mrm_emergency_stop_operator/get_parameters`, `/mrm_emergency_stop_operator/list_parameters`, `/mrm_emergency_stop_operator/set_parameters`, `/mrm_emergency_stop_operator/set_parameters_atomically`: state `nodes.mrm_emergency_stop_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the set-parameter callbacks of `/mrm_handler` run once per request, and the contract states no least spacing between requests to `/mrm_handler/describe_parameters`, `/mrm_handler/get_parameter_types`, `/mrm_handler/get_parameters`, `/mrm_handler/list_parameters`, `/mrm_handler/set_parameters`, `/mrm_handler/set_parameters_atomically`: state `nodes.mrm_handler.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the set-parameter callbacks of `/stop_mode_operator` run once per request, and the contract states no least spacing between requests to `/stop_mode_operator/describe_parameters`, `/stop_mode_operator/get_parameter_types`, `/stop_mode_operator/get_parameters`, `/stop_mode_operator/list_parameters`, `/stop_mode_operator/set_parameters`, `/stop_mode_operator/set_parameters_atomically`: state `nodes.stop_mode_operator.srv.<service>.arrival_curve.min_interarrival` for each"
                 }
               ]
             },
@@ -323,6 +403,98 @@
                 {
                   "dim": "execution-time",
                   "reason": "`/stop_mode_operator/on_timer` states no execution time (C)"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the component tick on `/mrm_comfortable_stop_operator`: the WCET profile states no bound under `[pieces.\"/mrm_comfortable_stop_operator\".tick]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the component tick on `/mrm_emergency_stop_operator`: the WCET profile states no bound under `[pieces.\"/mrm_emergency_stop_operator\".tick]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the component tick on `/mrm_handler`: the WCET profile states no bound under `[pieces.\"/mrm_handler\".tick]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the component tick on `/stop_mode_operator`: the WCET profile states no bound under `[pieces.\"/stop_mode_operator\".tick]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the lifecycle transition callbacks of `/mrm_comfortable_stop_operator`: the WCET profile states no bound under `[pieces.\"/mrm_comfortable_stop_operator\".lifecycle]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the lifecycle transition callbacks of `/mrm_emergency_stop_operator`: the WCET profile states no bound under `[pieces.\"/mrm_emergency_stop_operator\".lifecycle]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the lifecycle transition callbacks of `/mrm_handler`: the WCET profile states no bound under `[pieces.\"/mrm_handler\".lifecycle]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the lifecycle transition callbacks of `/stop_mode_operator`: the WCET profile states no bound under `[pieces.\"/stop_mode_operator\".lifecycle]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the set-parameter callbacks of `/mrm_comfortable_stop_operator`: the WCET profile states no bound under `[pieces.\"/mrm_comfortable_stop_operator\".parameters]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the set-parameter callbacks of `/mrm_emergency_stop_operator`: the WCET profile states no bound under `[pieces.\"/mrm_emergency_stop_operator\".parameters]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the set-parameter callbacks of `/mrm_handler`: the WCET profile states no bound under `[pieces.\"/mrm_handler\".parameters]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the set-parameter callbacks of `/stop_mode_operator`: the WCET profile states no bound under `[pieces.\"/stop_mode_operator\".parameters]`"
+                },
+                {
+                  "dim": "kernel-overhead",
+                  "reason": "the board's timing profile states no `idle_poll_us`, the cost of one idle poll of a service server under the lock at the end of a pass"
+                },
+                {
+                  "dim": "kernel-overhead",
+                  "reason": "the board's timing profile states no `pass_chores_us`, the executor's chores under the lock at the end of a pass"
+                },
+                {
+                  "dim": "monitor-check-cost",
+                  "reason": "the timing profile states no `monitor_check_us`, the contract-monitor check at the head of the boot level's pass, under the same lock"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the lifecycle transition callbacks of `/mrm_comfortable_stop_operator` run once per request, and the contract states no least spacing between requests to `/mrm_comfortable_stop_operator/change_state`, `/mrm_comfortable_stop_operator/get_available_states`, `/mrm_comfortable_stop_operator/get_available_transitions`, `/mrm_comfortable_stop_operator/get_state`, `/mrm_comfortable_stop_operator/get_transition_graph`: state `nodes.mrm_comfortable_stop_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the lifecycle transition callbacks of `/mrm_emergency_stop_operator` run once per request, and the contract states no least spacing between requests to `/mrm_emergency_stop_operator/change_state`, `/mrm_emergency_stop_operator/get_available_states`, `/mrm_emergency_stop_operator/get_available_transitions`, `/mrm_emergency_stop_operator/get_state`, `/mrm_emergency_stop_operator/get_transition_graph`: state `nodes.mrm_emergency_stop_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the lifecycle transition callbacks of `/mrm_handler` run once per request, and the contract states no least spacing between requests to `/mrm_handler/change_state`, `/mrm_handler/get_available_states`, `/mrm_handler/get_available_transitions`, `/mrm_handler/get_state`, `/mrm_handler/get_transition_graph`: state `nodes.mrm_handler.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the lifecycle transition callbacks of `/stop_mode_operator` run once per request, and the contract states no least spacing between requests to `/stop_mode_operator/change_state`, `/stop_mode_operator/get_available_states`, `/stop_mode_operator/get_available_transitions`, `/stop_mode_operator/get_state`, `/stop_mode_operator/get_transition_graph`: state `nodes.stop_mode_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the set-parameter callbacks of `/mrm_comfortable_stop_operator` run once per request, and the contract states no least spacing between requests to `/mrm_comfortable_stop_operator/describe_parameters`, `/mrm_comfortable_stop_operator/get_parameter_types`, `/mrm_comfortable_stop_operator/get_parameters`, `/mrm_comfortable_stop_operator/list_parameters`, `/mrm_comfortable_stop_operator/set_parameters`, `/mrm_comfortable_stop_operator/set_parameters_atomically`: state `nodes.mrm_comfortable_stop_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the set-parameter callbacks of `/mrm_emergency_stop_operator` run once per request, and the contract states no least spacing between requests to `/mrm_emergency_stop_operator/describe_parameters`, `/mrm_emergency_stop_operator/get_parameter_types`, `/mrm_emergency_stop_operator/get_parameters`, `/mrm_emergency_stop_operator/list_parameters`, `/mrm_emergency_stop_operator/set_parameters`, `/mrm_emergency_stop_operator/set_parameters_atomically`: state `nodes.mrm_emergency_stop_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the set-parameter callbacks of `/mrm_handler` run once per request, and the contract states no least spacing between requests to `/mrm_handler/describe_parameters`, `/mrm_handler/get_parameter_types`, `/mrm_handler/get_parameters`, `/mrm_handler/list_parameters`, `/mrm_handler/set_parameters`, `/mrm_handler/set_parameters_atomically`: state `nodes.mrm_handler.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the set-parameter callbacks of `/stop_mode_operator` run once per request, and the contract states no least spacing between requests to `/stop_mode_operator/describe_parameters`, `/stop_mode_operator/get_parameter_types`, `/stop_mode_operator/get_parameters`, `/stop_mode_operator/list_parameters`, `/stop_mode_operator/set_parameters`, `/stop_mode_operator/set_parameters_atomically`: state `nodes.stop_mode_operator.srv.<service>.arrival_curve.min_interarrival` for each"
                 }
               ]
             },
@@ -384,6 +556,98 @@
                 {
                   "dim": "execution-time",
                   "reason": "`/stop_mode_operator/on_timer` states no execution time (C)"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the component tick on `/mrm_comfortable_stop_operator`: the WCET profile states no bound under `[pieces.\"/mrm_comfortable_stop_operator\".tick]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the component tick on `/mrm_emergency_stop_operator`: the WCET profile states no bound under `[pieces.\"/mrm_emergency_stop_operator\".tick]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the component tick on `/mrm_handler`: the WCET profile states no bound under `[pieces.\"/mrm_handler\".tick]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the component tick on `/stop_mode_operator`: the WCET profile states no bound under `[pieces.\"/stop_mode_operator\".tick]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the lifecycle transition callbacks of `/mrm_comfortable_stop_operator`: the WCET profile states no bound under `[pieces.\"/mrm_comfortable_stop_operator\".lifecycle]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the lifecycle transition callbacks of `/mrm_emergency_stop_operator`: the WCET profile states no bound under `[pieces.\"/mrm_emergency_stop_operator\".lifecycle]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the lifecycle transition callbacks of `/mrm_handler`: the WCET profile states no bound under `[pieces.\"/mrm_handler\".lifecycle]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the lifecycle transition callbacks of `/stop_mode_operator`: the WCET profile states no bound under `[pieces.\"/stop_mode_operator\".lifecycle]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the set-parameter callbacks of `/mrm_comfortable_stop_operator`: the WCET profile states no bound under `[pieces.\"/mrm_comfortable_stop_operator\".parameters]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the set-parameter callbacks of `/mrm_emergency_stop_operator`: the WCET profile states no bound under `[pieces.\"/mrm_emergency_stop_operator\".parameters]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the set-parameter callbacks of `/mrm_handler`: the WCET profile states no bound under `[pieces.\"/mrm_handler\".parameters]`"
+                },
+                {
+                  "dim": "execution-time",
+                  "reason": "no execution time (C) is stated for the set-parameter callbacks of `/stop_mode_operator`: the WCET profile states no bound under `[pieces.\"/stop_mode_operator\".parameters]`"
+                },
+                {
+                  "dim": "kernel-overhead",
+                  "reason": "the board's timing profile states no `idle_poll_us`, the cost of one idle poll of a service server under the lock at the end of a pass"
+                },
+                {
+                  "dim": "kernel-overhead",
+                  "reason": "the board's timing profile states no `pass_chores_us`, the executor's chores under the lock at the end of a pass"
+                },
+                {
+                  "dim": "monitor-check-cost",
+                  "reason": "the timing profile states no `monitor_check_us`, the contract-monitor check at the head of the boot level's pass, under the same lock"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the lifecycle transition callbacks of `/mrm_comfortable_stop_operator` run once per request, and the contract states no least spacing between requests to `/mrm_comfortable_stop_operator/change_state`, `/mrm_comfortable_stop_operator/get_available_states`, `/mrm_comfortable_stop_operator/get_available_transitions`, `/mrm_comfortable_stop_operator/get_state`, `/mrm_comfortable_stop_operator/get_transition_graph`: state `nodes.mrm_comfortable_stop_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the lifecycle transition callbacks of `/mrm_emergency_stop_operator` run once per request, and the contract states no least spacing between requests to `/mrm_emergency_stop_operator/change_state`, `/mrm_emergency_stop_operator/get_available_states`, `/mrm_emergency_stop_operator/get_available_transitions`, `/mrm_emergency_stop_operator/get_state`, `/mrm_emergency_stop_operator/get_transition_graph`: state `nodes.mrm_emergency_stop_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the lifecycle transition callbacks of `/mrm_handler` run once per request, and the contract states no least spacing between requests to `/mrm_handler/change_state`, `/mrm_handler/get_available_states`, `/mrm_handler/get_available_transitions`, `/mrm_handler/get_state`, `/mrm_handler/get_transition_graph`: state `nodes.mrm_handler.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the lifecycle transition callbacks of `/stop_mode_operator` run once per request, and the contract states no least spacing between requests to `/stop_mode_operator/change_state`, `/stop_mode_operator/get_available_states`, `/stop_mode_operator/get_available_transitions`, `/stop_mode_operator/get_state`, `/stop_mode_operator/get_transition_graph`: state `nodes.stop_mode_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the set-parameter callbacks of `/mrm_comfortable_stop_operator` run once per request, and the contract states no least spacing between requests to `/mrm_comfortable_stop_operator/describe_parameters`, `/mrm_comfortable_stop_operator/get_parameter_types`, `/mrm_comfortable_stop_operator/get_parameters`, `/mrm_comfortable_stop_operator/list_parameters`, `/mrm_comfortable_stop_operator/set_parameters`, `/mrm_comfortable_stop_operator/set_parameters_atomically`: state `nodes.mrm_comfortable_stop_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the set-parameter callbacks of `/mrm_emergency_stop_operator` run once per request, and the contract states no least spacing between requests to `/mrm_emergency_stop_operator/describe_parameters`, `/mrm_emergency_stop_operator/get_parameter_types`, `/mrm_emergency_stop_operator/get_parameters`, `/mrm_emergency_stop_operator/list_parameters`, `/mrm_emergency_stop_operator/set_parameters`, `/mrm_emergency_stop_operator/set_parameters_atomically`: state `nodes.mrm_emergency_stop_operator.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the set-parameter callbacks of `/mrm_handler` run once per request, and the contract states no least spacing between requests to `/mrm_handler/describe_parameters`, `/mrm_handler/get_parameter_types`, `/mrm_handler/get_parameters`, `/mrm_handler/list_parameters`, `/mrm_handler/set_parameters`, `/mrm_handler/set_parameters_atomically`: state `nodes.mrm_handler.srv.<service>.arrival_curve.min_interarrival` for each"
+                },
+                {
+                  "dim": "release",
+                  "reason": "the set-parameter callbacks of `/stop_mode_operator` run once per request, and the contract states no least spacing between requests to `/stop_mode_operator/describe_parameters`, `/stop_mode_operator/get_parameter_types`, `/stop_mode_operator/get_parameters`, `/stop_mode_operator/list_parameters`, `/stop_mode_operator/set_parameters`, `/stop_mode_operator/set_parameters_atomically`: state `nodes.stop_mode_operator.srv.<service>.arrival_curve.min_interarrival` for each"
                 }
               ]
             },

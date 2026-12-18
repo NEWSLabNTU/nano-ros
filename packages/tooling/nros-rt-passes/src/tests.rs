@@ -575,8 +575,10 @@ fn a_refused_verdict_is_named_by_the_horizon_under_a_denied_code() {
 
 /// `ir` with every node of its levels' executors stating a pass tail that
 /// costs nothing: released per piece with priority handoff, each piece, the
-/// chores, the idle polls and the monitor check stated at 0 µs. A fixture
-/// about something other than the tail states it so, and keeps its bounds.
+/// chores, the idle polls and the monitor check stated at 0 µs, each built-in
+/// service's requests a second apart, and P-wake stated with no periodic
+/// source. A fixture about something other than the tail states it so, and
+/// keeps its bounds.
 pub(crate) fn with_a_free_pass_tail(mut ir: Ir) -> Ir {
     use nros_orchestration_ir::rta::{
         Handoff, PassTail, PieceKind, Suspension, TailLock, TailPiece, Term, TermEvidence,
@@ -601,7 +603,8 @@ pub(crate) fn with_a_free_pass_tail(mut ir: Ir) -> Ir {
     rir.overheads.monitor_check = free();
     let executors = rir.executors.get_or_insert_with(Default::default);
     for n in &nodes {
-        executors.entry(n.clone()).or_default().pass_tail = Some(PassTail {
+        let e = executors.entry(n.clone()).or_default();
+        e.pass_tail = Some(PassTail {
             tail: TailLock::PerPiece,
             handoff: Handoff::PriorityHandoff,
         });
@@ -609,10 +612,16 @@ pub(crate) fn with_a_free_pass_tail(mut ir: Ir) -> Ir {
     ir.tir.tail = nodes
         .iter()
         .flat_map(|n| {
-            PieceKind::ALL.map(|kind| TailPiece {
-                c_us: Some(0),
-                suspension: Some(Suspension::None),
-                ..TailPiece::unstated(n, kind)
+            PieceKind::ALL.map(|kind| {
+                let mut p = TailPiece {
+                    c_us: Some(0),
+                    suspension: Some(Suspension::None),
+                    ..TailPiece::unstated(n, kind)
+                };
+                for r in &mut p.requests {
+                    r.min_interarrival_us = Some(1_000_000);
+                }
+                p
             })
         })
         .collect();

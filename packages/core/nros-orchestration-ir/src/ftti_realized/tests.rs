@@ -64,6 +64,9 @@ fn plan() -> LevelPlan {
     }
 }
 
+/// The nodes [`plan`] places.
+const NODES: [&str; 3] = ["/react", "/mon", "/busy"];
+
 fn records() -> Vec<CallbackRecord> {
     vec![
         record(
@@ -177,11 +180,14 @@ fn realized_with(
 ) -> RealizedFtti {
     let c = carries();
     let plans = [plan()];
+    // The pass's own work stated, so the terms under test alone decide.
+    let tail = crate::rta::stated::pieces(&NODES);
+    let executors = crate::rta::stated::executors(&NODES);
     realize(
         b,
         &Inputs {
-            executors: None,
-            tail: &[],
+            executors: Some(&executors),
+            tail: &tail,
             reaction_hook: &Default::default(),
             carries: &c,
             records: recs,
@@ -354,8 +360,8 @@ fn the_check_waits_for_a_running_level_mate() {
         &overheads(),
         1,
         Default::default(),
-        None,
-        &[],
+        Some(&crate::rta::stated::executors(&NODES)),
+        &crate::rta::stated::pieces(&NODES),
         &Default::default(),
         "/mon",
         "/mon/g",

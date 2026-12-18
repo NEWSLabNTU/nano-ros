@@ -1,7 +1,12 @@
 // GitHub #6820 -- the work a pass runs after its callbacks, under the
 // executor's lock: its blocking on more urgent levels (R1, with the handoff
 // addendum), each piece's cost from the WCET profile's pieces table, kept out
-// of the path key space (R2, ruling option d), and which pieces exist (R4).
+// of the path key space (R2, ruling option d), which pieces exist (R4), and
+// their own load on their level and below (R3, as re-ruled by 142 under the
+// user's direction that every wake has a named source: a tick is released by
+// its component's own callbacks, a parameter or lifecycle piece is Sporadic
+// in its service's `min_interarrival`, and a pass's own work is charged per
+// release; a wake that releases nothing is #6832's, in `wake`).
 //! The pass tail: the work a level's pass runs after its callbacks while it
 //! holds the executor's lock.
 //!
@@ -13,6 +18,24 @@
 //! overrun, jitter, stack and liveness checks, queued reports), the idle polls
 //! of the service servers it serves, and, on the boot level, the
 //! contract-monitor check at the head of the pass.
+//!
+//! Each piece is also a job of its level: it interferes with its own level's
+//! callbacks and preempts less urgent levels' ([`piece_loads`]). A component
+//! ticks once at the end of a pass in which one of its own callbacks ran, and
+//! at no other time, so a tick is charged once per release of each of its
+//! component's callbacks, each at that callback's own release. A parameter or
+//! lifecycle piece runs once per request to one of the node's built-in
+//! services, so its release is that service's `min_interarrival` in the
+//! contract (`srv_endpoints."<node>/<service>"`); unstated, a missing fact
+//! naming the service. A piece has no deadline of its own in the model, so it
+//! gets no verdict of its own: what the analysis owes it is its load.
+//!
+//! A pass's own work (its chores, idle polls and monitor check) runs once
+//! per wake of its level, so it is charged once per release of every source
+//! that wakes the level ([`pass_overhead_loads`]). That needs the runner's
+//! premise that every wake has a named source with a stated rate
+//! ([`PassWake`]); while the runner does not state it, that term alone is
+//! refused.
 //!
 //! A more urgent level that waits for the lock waits for that hold. How long
 //! depends on two stated facts of the executor that runs the core
@@ -33,7 +56,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Core, Evidence, Gap, Refusal, Task, TermEvidence, effective_c, gap, unstated_c, us};
+use super::{
+    Arrival, Core, Evidence, Gap, Load, Refusal, Task, TermEvidence, effective_c, gap, unstated_c,
+};
 
 /// How the executor holds its lock across a pass's tail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,7 +121,8 @@ impl PassTail {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PieceKind {
-    /// A component's `tick`: once per pass of the level that runs it.
+    /// A component's `tick`: once at the end of a pass of the level that
+    /// runs it in which one of the component's own callbacks ran.
     Tick,
     /// One set-parameter request: the sum of its on-set callbacks, served on
     /// the boot level.
@@ -116,6 +142,32 @@ impl PieceKind {
             PieceKind::Tick => "tick",
             PieceKind::Parameters => "parameters",
             PieceKind::Lifecycle => "lifecycle",
+        }
+    }
+
+    /// The node's built-in services whose requests run it, each named under
+    /// the node (`<node_fqn>/<service>`); none for a tick. Each is one
+    /// service server the executor polls for it at the end of each pass of
+    /// the level that serves it.
+    #[must_use]
+    pub fn services(self) -> &'static [&'static str] {
+        match self {
+            PieceKind::Tick => &[],
+            PieceKind::Parameters => &[
+                "describe_parameters",
+                "get_parameter_types",
+                "get_parameters",
+                "list_parameters",
+                "set_parameters",
+                "set_parameters_atomically",
+            ],
+            PieceKind::Lifecycle => &[
+                "change_state",
+                "get_available_states",
+                "get_available_transitions",
+                "get_state",
+                "get_transition_graph",
+            ],
         }
     }
 
@@ -158,10 +210,26 @@ pub struct TailPiece {
     /// Its wait mid-run as its entry states it; `None` when unstated.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suspension: Option<super::Suspension>,
+    /// The request streams that release it, one per built-in service of its
+    /// node ([`PieceKind::services`]); empty for a tick, which its
+    /// component's own callbacks release.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub requests: Vec<PieceRequests>,
+}
+
+/// One built-in service whose requests run a parameter or lifecycle piece.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PieceRequests {
+    /// The service's endpoint ref, `<node_fqn>/<service>`.
+    pub service: String,
+    /// The least time between two of its requests, µs, as the contract
+    /// states it (`min_interarrival`); `None` when unstated.
+    pub min_interarrival_us: Option<u64>,
 }
 
 impl TailPiece {
-    /// The piece of `node` of `kind`, its cost unstated.
+    /// The piece of `node` of `kind`, its cost and its requests' spacing
+    /// unstated.
     #[must_use]
     pub fn unstated(node: &str, kind: PieceKind) -> Self {
         Self {
@@ -170,14 +238,23 @@ impl TailPiece {
             c_us: None,
             evidence: None,
             suspension: None,
+            requests: kind
+                .services()
+                .iter()
+                .map(|s| PieceRequests {
+                    service: format!("{node}/{s}"),
+                    min_interarrival_us: None,
+                })
+                .collect(),
         }
     }
 }
 
 /// Every node's tail pieces with the cost `wcet` states for each in its
-/// pieces table. No source yet observes a piece absent (a component without
-/// a `tick`, a node without parameter or lifecycle services), so every node
-/// has all three.
+/// pieces table, and each request stream with the `min_interarrival` the
+/// model's contract states for its service. No source yet observes a piece
+/// absent (a component without a `tick`, a node without parameter or
+/// lifecycle services), so every node has all three.
 #[must_use]
 pub fn tail_pieces(
     model: &ros_launch_manifest_model::SystemModel,
@@ -192,10 +269,422 @@ pub fn tail_pieces(
                 p.evidence = cost.evidence;
                 p.suspension = cost.suspension;
             }
+            for r in &mut p.requests {
+                r.min_interarrival_us = model
+                    .contracts
+                    .srv_endpoints
+                    .get(&r.service)
+                    .and_then(|c| c.min_interarrival_ms)
+                    .filter(|t| *t > 0.0)
+                    .map(crate::callback_record::us_up);
+            }
             out.push(p);
         }
     }
     out
+}
+
+/// A piece's C with a bounded wait counted, as a callback's is read
+/// (suspension-oblivious). `Ok(None)` when its cost is unstated, with the
+/// gap naming its entry in `missing`; a wait it does not state is a gap in
+/// `gaps`; a wait with no bound is refused.
+fn piece_c(
+    p: &TailPiece,
+    missing: &mut Vec<Gap>,
+    gaps: &mut Vec<Gap>,
+) -> Result<Option<u64>, Refusal> {
+    let shown = p.kind.shown(&p.node);
+    Ok(match (p.c_us, p.suspension) {
+        (_, Some(super::Suspension::Unbounded)) => {
+            return Err(Refusal {
+                construct: format!("a wait mid-run with no bound in {shown}"),
+                rule: "a wait mid-run is charged as execution time, so it needs a bound",
+            });
+        }
+        (None, _) => {
+            missing.push(gap(
+                "execution-time",
+                &format!(
+                    "no execution time (C) is stated for {shown}: the WCET profile states no \
+                     bound under `[pieces.\"{}\".{}]`",
+                    p.node,
+                    p.kind.key()
+                ),
+            ));
+            None
+        }
+        (Some(c), Some(super::Suspension::Bounded { s_us })) => Some(c + s_us),
+        (Some(c), s) => {
+            if s.is_none() {
+                gaps.push(gap(
+                    "self-suspension",
+                    &format!(
+                        "whether {shown} waits mid-run is not stated (`suspension` beside its \
+                         bound), so a wait is not in the bound"
+                    ),
+                ));
+            }
+            Some(c)
+        }
+    })
+}
+
+/// Load on `me` from the work a pass runs besides its callbacks: the tail
+/// pieces ([`piece_loads`]) or a pass's own work ([`pass_overhead_loads`]).
+#[derive(Default)]
+pub(super) struct PieceLoad {
+    /// Work that runs before `me` starts: every stream of `me`'s level or a
+    /// more urgent one.
+    pub before: Vec<Load>,
+    /// Of those, the ones that preempt `me` once it runs: a more urgent
+    /// level's.
+    pub preempt: Vec<Load>,
+    pub evidence: Option<Evidence>,
+    /// The measuring runs of the overheads it charged.
+    pub runs: Vec<String>,
+    /// Facts the bound left out (a piece's unstated wait).
+    pub gaps: Vec<Gap>,
+    /// Why the load has no bound.
+    pub missing: Vec<Gap>,
+}
+
+impl PieceLoad {
+    fn push(&mut self, load: Load, more_urgent: bool) {
+        if more_urgent {
+            self.preempt.push(load.clone());
+        }
+        self.before.push(load);
+    }
+}
+
+/// The level that runs `lp`: its own, or the boot level for a boot-only
+/// piece; while the boot level is not known, the most urgent, which reaches
+/// every callback on the core.
+fn piece_level(core: &Core, lp: &LevelPiece) -> usize {
+    lp.level.unwrap_or(core.boot_level.unwrap_or(0))
+}
+
+/// The load the tail pieces of `me`'s level and of more urgent levels put
+/// on `me`: each piece is a job of its level, so it runs ahead of `me` on
+/// `me`'s own level and preempts `me` from a more urgent one. `os` is what
+/// every job costs, `preemption` what a more urgent one adds.
+///
+/// A tick runs at the end of a pass in which one of its component's own
+/// callbacks ran, so it is charged once per release of each of them, at
+/// that callback's own release (several in one pass still give one tick, so
+/// this is an upper bound). It rides its callback's job, which already pays
+/// the job's overheads. A callback with no release of its own (unstated, or
+/// served by a budget) leaves the tick's release a missing `release`; a
+/// component whose callbacks all run once ticks in no steady state. A
+/// parameter or lifecycle piece is Sporadic in each of its node's built-in
+/// services' stated `min_interarrival`, one stream per service; an unstated
+/// one is a missing `release` naming the service and the contract key. A
+/// piece's cost unstated is the `execution-time` gap naming its entry.
+pub(super) fn piece_loads(
+    core: &Core,
+    me: &Task,
+    os: u64,
+    preemption: u64,
+) -> Result<PieceLoad, Refusal> {
+    let mut out = PieceLoad::default();
+    let mut evidence = Vec::new();
+    for lp in &core.tail_pieces {
+        let level = piece_level(core, lp);
+        if level > me.level {
+            continue;
+        }
+        let more_urgent = level < me.level;
+        let p = &lp.piece;
+        let c = piece_c(p, &mut out.missing, &mut out.gaps)?;
+        if let Some(e) = p.evidence {
+            evidence.push(e);
+        } else if c.is_some() {
+            evidence.push(Evidence::Declared);
+        }
+        if p.kind == PieceKind::Tick {
+            for cb in &lp.callbacks {
+                // A callback that runs once is out of the steady state
+                // (S1.R9), and so is the tick it causes.
+                let Some(t) = core.tasks.iter().find(|t| t.name == *cb) else {
+                    continue;
+                };
+                let shown = format!(
+                    "{} runs after {}",
+                    p.kind.shown(&p.node),
+                    super::shown_callback(cb)
+                );
+                match (t.service, t.arrival) {
+                    (super::Service::Direct, Some(a)) if a.period_us > 0 => {
+                        if let Some(c) = c {
+                            let load = Load {
+                                c,
+                                arrival: a,
+                                carry_in: 0,
+                            };
+                            out.push(load, more_urgent);
+                        }
+                    }
+                    (super::Service::Direct, Some(_)) => {
+                        return Err(super::invalid(
+                            format!("the period of {}", super::shown_callback(cb)),
+                            super::PERIOD_BACKSTOP_RULE,
+                        ));
+                    }
+                    (super::Service::Direct, None) => out.missing.push(gap(
+                        "release",
+                        &format!("{shown}, which states no release, so the tick's has none"),
+                    )),
+                    _ => out.missing.push(gap(
+                        "release",
+                        &format!(
+                            "{shown}, which is served by a budget and states no release of its \
+                             own, so how often the tick runs has no bound"
+                        ),
+                    )),
+                }
+            }
+            continue;
+        }
+        let charge = if more_urgent { os + preemption } else { os };
+        let mut unstated = Vec::new();
+        for r in &p.requests {
+            match r.min_interarrival_us {
+                Some(t) if t > 0 => {
+                    if let Some(c) = c {
+                        let load = Load {
+                            c: c + charge,
+                            arrival: Arrival {
+                                period_us: t,
+                                jitter_us: 0,
+                            },
+                            carry_in: 0,
+                        };
+                        out.push(load, more_urgent);
+                    }
+                }
+                _ => unstated.push(r.service.as_str()),
+            }
+        }
+        if !unstated.is_empty() {
+            out.missing.push(unspaced_requests(p, &unstated));
+        }
+    }
+    out.evidence = Evidence::weakest(evidence);
+    Ok(out)
+}
+
+/// The missing `release` of `p`'s requests to the `unstated` services.
+fn unspaced_requests(p: &TailPiece, unstated: &[&str]) -> Gap {
+    let name = p.node.rsplit('/').next().unwrap_or(&p.node);
+    gap(
+        "release",
+        &format!(
+            "{} run once per request, and the contract states no least spacing between \
+             requests to {}: state `nodes.{name}.srv.<service>.arrival_curve.min_interarrival` \
+             for each",
+            p.kind.shown(&p.node),
+            unstated
+                .iter()
+                .map(|s| format!("`{s}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    )
+}
+
+/// The load a pass's own work puts on `me`: on `me`'s level and every more
+/// urgent one, the hold's own work ([`hold_work`]: chores, idle polls, and on
+/// the boot level the monitor check and its reaction-hook calls), once per
+/// release of the level: a release of one of its callbacks or a request to a
+/// built-in service it serves, each at its own rate, riding a job already
+/// charged its overheads. A wake that releases none of the level's members is
+/// a named source the executor states, charged as a job of its own by
+/// [`super::wake`]. A core with no tail piece runs no executor pass and gets
+/// none.
+pub(super) fn pass_overhead_loads(core: &Core, me: &Task) -> Result<PieceLoad, Refusal> {
+    let mut out = PieceLoad::default();
+    if core.tail_pieces.is_empty() {
+        return Ok(out);
+    }
+    let levels: BTreeSet<usize> = core
+        .tasks
+        .iter()
+        .map(|t| t.level)
+        .chain(core.tail_pieces.iter().map(|lp| piece_level(core, lp)))
+        .filter(|l| *l <= me.level)
+        .collect();
+    let mut evidence = Vec::new();
+    let mut charged = Vec::new();
+    for l in levels {
+        let more_urgent = l < me.level;
+        let pieces: Vec<&TailPiece> = core
+            .tail_pieces
+            .iter()
+            .filter(|lp| piece_level(core, lp) == l)
+            .map(|lp| &lp.piece)
+            .collect();
+        let pass = hold_work(
+            core,
+            l,
+            &pieces,
+            &mut out.missing,
+            &mut out.gaps,
+            &mut evidence,
+            &mut charged,
+        )?;
+        for t in core.tasks.iter().filter(|t| t.level == l) {
+            match (t.service, t.arrival) {
+                (super::Service::Direct, Some(a)) if a.period_us > 0 => out.push(
+                    Load {
+                        c: pass,
+                        arrival: a,
+                        carry_in: 0,
+                    },
+                    more_urgent,
+                ),
+                // A zero period is refused by the callback's own load.
+                (super::Service::Direct, Some(_)) => {}
+                (super::Service::Direct, None) => out.missing.push(gap(
+                    "release",
+                    &format!(
+                        "{} wakes level {l} and states no release, so how often its pass runs \
+                         has no bound",
+                        super::shown_callback(&t.name)
+                    ),
+                )),
+                _ => out.missing.push(gap(
+                    "release",
+                    &format!(
+                        "{} wakes level {l} and is served by a budget with no release of its \
+                         own, so how often its pass runs has no bound",
+                        super::shown_callback(&t.name)
+                    ),
+                )),
+            }
+        }
+        for p in &pieces {
+            let mut unstated = Vec::new();
+            for r in &p.requests {
+                match r.min_interarrival_us {
+                    Some(t) if t > 0 => out.push(
+                        Load {
+                            c: pass,
+                            arrival: Arrival {
+                                period_us: t,
+                                jitter_us: 0,
+                            },
+                            carry_in: 0,
+                        },
+                        more_urgent,
+                    ),
+                    _ => unstated.push(r.service.as_str()),
+                }
+            }
+            if !unstated.is_empty() {
+                out.missing.push(unspaced_requests(p, &unstated));
+            }
+        }
+    }
+    out.evidence = Evidence::weakest(evidence);
+    out.runs = measured_runs(charged);
+    Ok(out)
+}
+
+/// The work one hold of level `l`'s lock does besides its pieces: its
+/// chores, its idle polls of the servers its `pieces` serve, and, on the
+/// boot level, the contract-monitor check and every call to the reaction
+/// hook that check can make. Each unstated term is named in `missing` and
+/// counted as 0 here; the terms it charged are added to `charged`.
+fn hold_work<'a>(
+    core: &'a Core,
+    l: usize,
+    pieces: &[&TailPiece],
+    missing: &mut Vec<Gap>,
+    gaps: &mut Vec<Gap>,
+    evidence: &mut Vec<Evidence>,
+    charged: &mut Vec<&'a Option<super::Term>>,
+) -> Result<u64, Refusal> {
+    let ov = &core.overheads;
+    let is_boot = core.boot_level.is_none_or(|b| b == l);
+    let chores = match &ov.pass_chores {
+        Some(t) => {
+            charged.push(&ov.pass_chores);
+            t.us
+        }
+        None => {
+            missing.push(gap(
+                "kernel-overhead",
+                "the board's timing profile states no `pass_chores_us`, the executor's chores \
+                 under the lock at the end of a pass",
+            ));
+            0
+        }
+    };
+    // The servers this level polls when idle, each once per hold: the
+    // parameter and lifecycle services of each node it serves them for,
+    // counted as the executor's pools are sized.
+    let servers: u64 = pieces.iter().map(|p| p.kind.servers()).sum();
+    let polls = match (&ov.idle_poll, servers) {
+        (_, 0) => 0,
+        (Some(t), n) => {
+            charged.push(&ov.idle_poll);
+            t.us * n
+        }
+        (None, _) => {
+            missing.push(gap(
+                "kernel-overhead",
+                "the board's timing profile states no `idle_poll_us`, the cost of one idle poll \
+                 of a service server under the lock at the end of a pass",
+            ));
+            0
+        }
+    };
+    // GitHub #6820 -- the check is charged here beside the chores, which
+    // exclude it, so one measured number feeds this term and the realized
+    // FTTI check.
+    let check = if is_boot {
+        match &ov.monitor_check {
+            Some(t) => {
+                charged.push(&ov.monitor_check);
+                t.us
+            }
+            None => {
+                missing.push(gap(
+                    "monitor-check-cost",
+                    "the timing profile states no `monitor_check_us`, the contract-monitor \
+                     check at the head of the boot level's pass, under the same lock",
+                ));
+                0
+            }
+        }
+    } else {
+        0
+    };
+    // GitHub #6820 R6 -- the reaction hook the same check can call, once
+    // per supervised route and hazard that can fire in it, in the same hold.
+    let reactions = if is_boot {
+        super::reaction::at_check(core, missing, gaps, evidence)?
+    } else {
+        0
+    };
+    Ok(chores + polls + check + reactions)
+}
+
+/// The measuring runs of the `charged` terms, each once.
+fn measured_runs(charged: Vec<&Option<super::Term>>) -> Vec<String> {
+    let mut runs: Vec<String> = charged
+        .into_iter()
+        .filter_map(|t| match t {
+            Some(super::Term {
+                evidence: TermEvidence::Measured { run },
+                ..
+            }) => Some(run.clone()),
+            _ => None,
+        })
+        .collect();
+    runs.sort();
+    runs.dedup();
+    runs
 }
 
 /// A tail piece on a core: the level that runs it, `None` for the boot level.
@@ -204,12 +693,21 @@ pub struct LevelPiece {
     pub level: Option<usize>,
     #[serde(flatten)]
     pub piece: TailPiece,
+    /// For a tick, the callbacks of its component, which release it, by
+    /// task name; empty otherwise. A component runs as one node, so they are
+    /// its node's callbacks.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub callbacks: Vec<String>,
 }
 
 /// The tail pieces of the nodes `plan` places, each counted as present: a
-/// tick on its node's level, the parameter and lifecycle requests on the
-/// boot level. Their costs are unstated until [`apply_tail_costs`].
-pub(crate) fn plan_pieces(plan: &crate::levels::LevelPlan) -> Vec<LevelPiece> {
+/// tick on its node's level with the node's callbacks in `records`, the
+/// parameter and lifecycle requests on the boot level. Their costs are
+/// unstated until [`apply_tail_costs`].
+pub(crate) fn plan_pieces(
+    plan: &crate::levels::LevelPlan,
+    records: &[crate::callback_record::CallbackRecord],
+) -> Vec<LevelPiece> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for level in &plan.levels {
@@ -221,6 +719,15 @@ pub(crate) fn plan_pieces(plan: &crate::levels::LevelPlan) -> Vec<LevelPiece> {
                 out.push(LevelPiece {
                     level: (!kind.boot_only()).then_some(level.index),
                     piece: TailPiece::unstated(&m.node, kind),
+                    callbacks: if kind == PieceKind::Tick {
+                        records
+                            .iter()
+                            .filter(|r| r.node == m.node)
+                            .map(|r| r.callback.clone())
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
                 });
             }
         }
@@ -300,7 +807,6 @@ pub(super) fn pass_tail_blocking(core: &Core, me: &Task) -> Result<Option<TailCh
     if on.is_empty() {
         return Ok(None);
     }
-    let ov = &core.overheads;
     let mut missing = Vec::new();
     let mut gaps = Vec::new();
     let whole = match core.pass_tail {
@@ -317,107 +823,30 @@ pub(super) fn pass_tail_blocking(core: &Core, me: &Task) -> Result<Option<TailCh
             None
         }
     };
-    if ov.pass_chores.is_none() {
-        missing.push(gap(
-            "kernel-overhead",
-            "the board's timing profile states no `pass_chores_us`, the executor's chores \
-             under the lock at the end of a pass",
-        ));
-    }
     let mut evidence = Vec::new();
-    let mut charged: Vec<&Option<super::Term>> = vec![&ov.pass_chores];
+    let mut charged = Vec::new();
     let mut worst = 0u64;
     for (&l, pieces) in &on {
         let mut sum = 0u64;
         let mut max = 0u64;
         for p in pieces {
-            let shown = p.kind.shown(&p.node);
-            let c = match (p.c_us, p.suspension) {
-                (_, Some(super::Suspension::Unbounded)) => {
-                    return Err(TailStop::Refused(Refusal {
-                        construct: format!("a wait mid-run with no bound in {shown}"),
-                        rule: "a wait mid-run is charged as execution time, so it needs a bound",
-                    }));
-                }
-                (None, _) => {
-                    missing.push(gap(
-                        "execution-time",
-                        &format!(
-                            "no execution time (C) is stated for {shown}: the WCET profile \
-                             states no bound under `[pieces.\"{}\".{}]`",
-                            p.node,
-                            p.kind.key()
-                        ),
-                    ));
-                    continue;
-                }
-                (Some(c), Some(super::Suspension::Bounded { s_us })) => c + s_us,
-                (Some(c), s) => {
-                    if s.is_none() {
-                        gaps.push(gap(
-                            "self-suspension",
-                            &format!(
-                                "whether {shown} waits mid-run is not stated (`suspension` \
-                                 beside its bound), so a wait is not in the bound"
-                            ),
-                        ));
-                    }
-                    c
-                }
+            let Some(c) = piece_c(p, &mut missing, &mut gaps).map_err(TailStop::Refused)? else {
+                continue;
             };
             evidence.push(p.evidence.unwrap_or(Evidence::Declared));
             sum += c;
             max = max.max(c);
         }
-        // The servers this level polls when idle, each once per hold: the
-        // parameter and lifecycle services of each node it serves them for,
-        // counted as the executor's pools are sized.
-        let servers: u64 = pieces.iter().map(|p| p.kind.servers()).sum();
-        let polls = match (&ov.idle_poll, servers) {
-            (_, 0) => 0,
-            (Some(t), n) => {
-                charged.push(&ov.idle_poll);
-                t.us * n
-            }
-            (None, _) => {
-                missing.push(gap(
-                    "kernel-overhead",
-                    "the board's timing profile states no `idle_poll_us`, the cost of one idle \
-                     poll of a service server under the lock at the end of a pass",
-                ));
-                0
-            }
-        };
-        // GitHub #6820 -- the check is charged here beside the chores, which
-        // exclude it, so one measured number feeds this term and the realized
-        // FTTI check.
-        let check = if is_boot(l) {
-            match &ov.monitor_check {
-                Some(t) => {
-                    charged.push(&ov.monitor_check);
-                    t.us
-                }
-                None => {
-                    missing.push(gap(
-                        "monitor-check-cost",
-                        "the timing profile states no `monitor_check_us`, the contract-monitor \
-                         check at the head of the boot level's pass, under the same lock",
-                    ));
-                    0
-                }
-            }
-        } else {
-            0
-        };
-        // GitHub #6820 R6 -- the reaction hook the same check can call, once
-        // per supervised route and hazard that can fire in it, in the same
-        // hold.
-        let reactions = if is_boot(l) {
-            super::reaction::at_check(core, &mut missing, &mut gaps, &mut evidence)
-                .map_err(TailStop::Refused)?
-        } else {
-            0
-        };
+        let hold = hold_work(
+            core,
+            l,
+            pieces,
+            &mut missing,
+            &mut gaps,
+            &mut evidence,
+            &mut charged,
+        )
+        .map_err(TailStop::Refused)?;
         let pieces_us = match whole {
             Some(true) => {
                 // The callback of this level in progress when the tail began.
@@ -433,23 +862,21 @@ pub(super) fn pass_tail_blocking(core: &Core, me: &Task) -> Result<Option<TailCh
             }
             _ => max,
         };
-        worst = worst.max(pieces_us + us(&ov.pass_chores) + polls + check + reactions);
+        worst = worst.max(pieces_us + hold);
     }
     if !missing.is_empty() {
+        // Each level's hold names the same unstated overhead: once.
+        let mut seen = Vec::new();
+        missing.retain(|g| {
+            let fresh = !seen.contains(g);
+            if fresh {
+                seen.push(g.clone());
+            }
+            fresh
+        });
         return Err(TailStop::Missing(missing));
     }
-    let mut runs: Vec<String> = charged
-        .into_iter()
-        .filter_map(|t| match t {
-            Some(super::Term {
-                evidence: TermEvidence::Measured { run },
-                ..
-            }) => Some(run.clone()),
-            _ => None,
-        })
-        .collect();
-    runs.sort();
-    runs.dedup();
+    let runs = measured_runs(charged);
     gaps.sort();
     gaps.dedup();
     Ok(Some(TailCharge {
@@ -459,4 +886,122 @@ pub(super) fn pass_tail_blocking(core: &Core, me: &Task) -> Result<Option<TailCh
         runs,
         gaps,
     }))
+}
+
+/// The facts a pass's own work needs, stated at no cost, for tests about
+/// something else: every piece at 0 µs with its requests a second apart, an
+/// executor that states P-wake with no source of its own, and the hold's own
+/// work at 0 µs.
+#[cfg(test)]
+pub(crate) mod stated {
+    use super::{PieceKind, TailPiece};
+    use crate::rta::{
+        ExecutorFacts, ExecutorPass, Overheads, PassWake, Suspension, Term, TermEvidence,
+    };
+
+    /// Every node's pieces at 0 µs, each request a second apart.
+    pub(crate) fn pieces(nodes: &[&str]) -> Vec<TailPiece> {
+        let mut out = Vec::new();
+        for node in nodes {
+            for kind in PieceKind::ALL {
+                let mut p = TailPiece {
+                    c_us: Some(0),
+                    suspension: Some(Suspension::None),
+                    evidence: Some(crate::evidence::Evidence::Measured),
+                    ..TailPiece::unstated(node, kind)
+                };
+                for r in &mut p.requests {
+                    r.min_interarrival_us = Some(1_000_000);
+                }
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    /// An executor that states P-wake with no source of its own.
+    pub(crate) fn waking() -> ExecutorPass {
+        ExecutorPass {
+            pass_wake: Some(PassWake {
+                complete: true,
+                unattributed: Vec::new(),
+                sources: Vec::new(),
+            }),
+            ..ExecutorPass::default()
+        }
+    }
+
+    /// Each of `nodes` run by a [`waking`] executor.
+    pub(crate) fn executors(nodes: &[&str]) -> ExecutorFacts {
+        nodes.iter().map(|n| (n.to_string(), waking())).collect()
+    }
+
+    /// `o` with the hold's own work stated at 0 µs.
+    pub(crate) fn overheads(mut o: Overheads) -> Overheads {
+        let zero = || {
+            Some(Term {
+                us: 0,
+                evidence: TermEvidence::Stated,
+            })
+        };
+        o.pass_chores = zero();
+        o.idle_poll = zero();
+        o.monitor_check = zero();
+        o
+    }
+
+    /// The same for a model: each node of `m` launched from its own
+    /// component, every built-in service's requests a second apart in the
+    /// contract, its pieces at 0 cycles in `profile`, and the image facts
+    /// that state P-wake and the hold's own work at 0 µs.
+    pub(crate) fn image(
+        m: &mut ros_launch_manifest_model::SystemModel,
+        profile: &mut crate::wcet::WcetProfile,
+    ) -> crate::image_facts::ImageFacts {
+        let zero = || crate::wcet::BoundaryWcet {
+            suspension: Some(Suspension::None),
+            min_observed_cycles: 0,
+            max_observed_cycles: 0,
+            iterations: 1,
+            bound_cycles: None,
+            bound_method: None,
+        };
+        let mut executors = std::collections::BTreeMap::new();
+        for (fqn, n) in &mut m.structure.nodes {
+            let exe = fqn.trim_start_matches('/').replace('/', "_");
+            n.pkg = Some("test".into());
+            n.exec = Some(exe.clone());
+            executors.insert(crate::rta::component_key("test", &exe), waking());
+            profile.pieces.insert(
+                fqn.clone(),
+                crate::wcet::NodePieces {
+                    tick: Some(zero()),
+                    parameters: Some(zero()),
+                    lifecycle: Some(zero()),
+                },
+            );
+            for kind in PieceKind::ALL {
+                for s in kind.services() {
+                    m.contracts.srv_endpoints.insert(
+                        format!("{fqn}/{s}"),
+                        ros_launch_manifest_model::SrvContract {
+                            min_interarrival_ms: Some(1000.0),
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+        }
+        crate::image_facts::ImageFacts {
+            executors: Some(executors),
+            timing: Some(
+                toml::from_str(
+                    "board = \"test\"\nsource = \"stated\"\npass_chores_us = 0\n\
+                     idle_poll_us = 0\nmonitor_check_us = 0\n",
+                )
+                .expect("a timing profile"),
+            ),
+            ..Default::default()
+        }
+    }
 }

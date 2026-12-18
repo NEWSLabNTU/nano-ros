@@ -640,9 +640,12 @@ mod tests {
             priority: 5,
             protected: None,
         }];
+        // The pass's own work stated, so the callback alone decides.
+        let tail = crate::rta::stated::pieces(&["/s"]);
+        let executors = crate::rta::stated::executors(&["/s"]);
         let a = Analysis {
-            executors: None,
-            tail: &[],
+            executors: Some(&executors),
+            tail: &tail,
             reaction_hook: &Default::default(),
             m1: std::slice::from_ref(&served),
             max_levels: 8,
@@ -652,7 +655,7 @@ mod tests {
             ranked_priorities: &[5],
             budget_native: false,
             slot_rmw: Some(false),
-            overheads: crate::rta::Overheads::default(),
+            overheads: crate::rta::stated::overheads(crate::rta::Overheads::default()),
             rmw: Default::default(),
         };
         let p = place_by_analysis(&free, &[], 2, &a);
@@ -732,9 +735,12 @@ mod tests {
             }],
         }];
         let quiet = crate::rta::ReactionHook::default();
+        // The pass's own work stated, so the lock alone decides.
+        let tail = crate::rta::stated::pieces(&["/p"]);
+        let executors = crate::rta::stated::executors(&["/p"]);
         let analysis = |locks| Analysis {
-            executors: None,
-            tail: &[],
+            executors: Some(&executors),
+            tail: &tail,
             reaction_hook: &quiet,
             m1: std::slice::from_ref(&tick),
             max_levels: 8,
@@ -744,7 +750,7 @@ mod tests {
             ranked_priorities: &[5],
             budget_native: false,
             slot_rmw: Some(false),
-            overheads: crate::rta::Overheads::default(),
+            overheads: crate::rta::stated::overheads(crate::rta::Overheads::default()),
             rmw: crate::rta::RmwFacts { locks, tasks: None },
         };
         let unchosen = |p: &Placed| {
@@ -836,10 +842,7 @@ mod tests {
         };
         // GitHub #6820 -- a pass tail that costs nothing, stated for every
         // node, so the bound is about the release alone.
-        use crate::rta::{
-            ExecutorFacts, Handoff, PassTail, PieceKind, Suspension, TailLock, TailPiece, Term,
-            TermEvidence,
-        };
+        use crate::rta::{ExecutorFacts, Handoff, PassTail, TailLock, Term, TermEvidence};
         let free = || {
             Some(Term {
                 us: 0,
@@ -860,16 +863,7 @@ mod tests {
                 handoff: Handoff::PriorityHandoff,
             });
         }
-        let tail: Vec<TailPiece> = nodes
-            .iter()
-            .flat_map(|n| {
-                PieceKind::ALL.map(|kind| TailPiece {
-                    c_us: Some(0),
-                    suspension: Some(Suspension::None),
-                    ..TailPiece::unstated(n, kind)
-                })
-            })
-            .collect();
+        let tail = crate::rta::stated::pieces(&nodes);
         let quiet = crate::rta::ReactionHook::default();
         let analysis = |m1| Analysis {
             executors: Some(&executors),

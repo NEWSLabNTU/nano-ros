@@ -1915,6 +1915,7 @@ mod tests {
             (format!("/{r}/loop"), (u * 1_000_000.0 / hz) as u64)
         }));
         edit(&mut profile);
+        let facts = crate::rta::stated::image(&mut m, &mut profile);
         derive_sched_tasks_with_caps(
             &m,
             "zephyr",
@@ -1924,7 +1925,7 @@ mod tests {
             Some(&profile),
             &input,
             &caps,
-            &ImageFacts::default(),
+            &facts,
         )
     }
 
@@ -2227,13 +2228,21 @@ mod tests {
         max_levels: Option<u16>,
         with_wcet: bool,
     ) -> DerivedSchedule {
-        let (m, g, profile) = rate_nodes(nodes);
+        let (mut m, g, mut profile) = rate_nodes(nodes);
         let caps = SchedCaps {
             n_cores,
             ..sched_caps_for("zephyr")
         };
         let mut plan = island_plan();
         plan.max_levels = max_levels;
+        let input = mapper_input_from_model(&m);
+        // With the profile, the pass's own work is stated too, so the
+        // callbacks alone decide the placement.
+        let facts = if with_wcet {
+            crate::rta::stated::image(&mut m, &mut profile)
+        } else {
+            ImageFacts::default()
+        };
         derive_sched_tasks_with_caps(
             &m,
             "zephyr",
@@ -2241,9 +2250,9 @@ mod tests {
             &plan,
             &BTreeSet::new(),
             with_wcet.then_some(&profile),
-            &mapper_input_from_model(&m),
+            &input,
             &caps,
-            &ImageFacts::default(),
+            &facts,
         )
     }
 
@@ -2401,6 +2410,8 @@ mod tests {
             n_cores: Some(2),
             ..sched_caps_for("zephyr")
         };
+        let input = mapper_input_from_model(&m);
+        let facts = crate::rta::stated::image(&mut m, &mut profile);
         let d = derive_sched_tasks_with_caps(
             &m,
             "zephyr",
@@ -2408,9 +2419,9 @@ mod tests {
             &island_plan(),
             &BTreeSet::new(),
             Some(&profile),
-            &mapper_input_from_model(&m),
+            &input,
             &caps,
-            &ImageFacts::default(),
+            &facts,
         );
         let core = |n: &str| d.realized.iter().find(|r| r.name == n).and_then(|r| r.core);
         assert_eq!(core("/a"), None, "{:?}", cores_of(&d));

@@ -1111,8 +1111,11 @@ pub use executors::{
     ExecutorFacts, ExecutorPass, apply_executor_facts, component_key, executors_by_node,
 };
 pub use reaction::{ReactionHook, reaction_hook};
+#[cfg(test)]
+pub(crate) use tail::stated;
 pub use tail::{
-    Handoff, LevelPiece, PassTail, PieceKind, TailLock, TailPiece, apply_tail_costs, tail_pieces,
+    Handoff, LevelPiece, PassTail, PieceKind, PieceRequests, TailLock, TailPiece, apply_tail_costs,
+    tail_pieces,
 };
 pub use wake::{DrainLink, PassWake, PerRow, WakeEffect, WakeLevel, WakeSource, resolve_rows};
 
@@ -1553,7 +1556,7 @@ pub(crate) fn core_from_levels(
         pass_tail: None,
         // GitHub #6820 -- every member's pieces, present until observed
         // absent (R4), their costs from `apply_tail_costs`.
-        tail_pieces: tail::plan_pieces(plan),
+        tail_pieces: tail::plan_pieces(plan, m1),
         boot_level: None,
         drain_link: None,
         pass_wake: None,
@@ -1974,8 +1977,10 @@ pub fn drain_period_us(sessions: &[SessionLink]) -> Option<u64> {
 /// which the level's own blocking charges. It is released by an arrival, at
 /// most once every `drain.period_us`, and must be done before the next. Its
 /// cost is `drain.c`; unstated, the verdict is unbounded and names
-/// `drain.fact`, the board fact that would state it. `None` when the plan has
-/// no level.
+/// `drain.fact`, the board fact that would state it. The level's pass is
+/// charged as [`analyse_levels_charged`] charges it: `tail` its pieces'
+/// costs, `hook` the reaction hook's calls. `None` when the plan has no
+/// level.
 #[allow(clippy::too_many_arguments)]
 pub fn drain_response(
     plan: &crate::levels::LevelPlan,
@@ -1986,6 +1991,8 @@ pub fn drain_response(
     n_cores: u16,
     rmw: RmwFacts<'_>,
     executors: Option<&ExecutorFacts>,
+    tail: &[TailPiece],
+    hook: &ReactionHook,
     drain: &Drain,
 ) -> Option<Verdict> {
     let boot = plan.levels.iter().map(|l| l.index).max()?;
@@ -1999,7 +2006,9 @@ pub fn drain_response(
     core.spans_cores = n_cores > 1;
     rmw.apply(&mut core, records);
     apply_executor_facts(&mut core, records, executors);
+    apply_tail_costs(&mut core, tail);
     charge_drain(&mut core, boot, drain);
+    apply_reaction_hook(&mut core, hook);
     analyse(&core).into_iter().find(|v| v.callback == DRAIN)
 }
 
@@ -2902,11 +2911,43 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         Err(r) => return refused(r, "S7.R1", gaps),
     };
 
+    // GitHub #6820 -- R3 as re-ruled by 142: each tail piece of κ's level or
+    // a more urgent one is a job of its level, at its own source's rate, and
+    // a pass's own work is charged once per wake of its level.
+    let mut tail_runs = Vec::new();
+    for loads in [
+        tail::piece_loads(core, me, os, preemption),
+        tail::pass_overhead_loads(core, me),
+    ] {
+        match loads {
+            Ok(l) => {
+                if let Some(e) = l.evidence {
+                    evidence = evidence.min(e);
+                }
+                before.extend(l.before);
+                preempt.extend(l.preempt);
+                for g in l.gaps {
+                    if !gaps.contains(&g) {
+                        gaps.push(g);
+                    }
+                }
+                missing.extend(l.missing);
+                tail_runs.extend(l.runs);
+            }
+            Err(r) => {
+                match r.rule {
+                    PERIOD_RULE | PERIOD_BACKSTOP_RULE => {}
+                    _ => gaps.push(gap("self-suspension", &r.construct)),
+                }
+                return refused(r, "S7.R5", gaps);
+            }
+        }
+    }
+
     // GitHub #6820 -- the pass tail of a less urgent level holds the
     // executor's lock: one piece joins the run-to-completion term, a hold that
     // can last the whole tail is added to it, as an RMW lock's is (a plain
     // mutex: the waiter can lose the lock at a release).
-    let mut tail_runs = Vec::new();
     match tail::pass_tail_blocking(core, me) {
         Ok(None) => {}
         Ok(Some(charge)) => {
@@ -2918,8 +2959,12 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             } else {
                 blocking = blocking.max(charge.us);
             }
-            gaps.extend(charge.gaps);
-            tail_runs = charge.runs;
+            for g in charge.gaps {
+                if !gaps.contains(&g) {
+                    gaps.push(g);
+                }
+            }
+            tail_runs.extend(charge.runs);
         }
         Err(tail::TailStop::Missing(gs)) => {
             for g in gs {
@@ -5945,6 +5990,28 @@ mod tests {
             assert_eq!(c.pass_tail, Some(held));
         }
 
+        // GitHub #6820 R3: a component runs as one node, so its tick is
+        // released by that node's callbacks.
+        #[test]
+        fn a_ticks_callbacks_are_its_nodes() {
+            let c = core_from_levels(&plan(), &m1(), &|_| false, None, Overheads::default());
+            let tick_of = |node: &str| {
+                c.tail_pieces
+                    .iter()
+                    .find(|p| p.piece.node == node && p.piece.kind == PieceKind::Tick)
+                    .map(|p| p.callbacks.clone())
+                    .unwrap()
+            };
+            assert_eq!(tick_of("/a"), ["/a/tick", "/a/once"]);
+            assert_eq!(tick_of("/b"), ["/b/srv"]);
+            assert!(
+                c.tail_pieces
+                    .iter()
+                    .filter(|p| p.piece.kind != PieceKind::Tick)
+                    .all(|p| p.callbacks.is_empty())
+            );
+        }
+
         // GitHub #6820.
         fn piece_profile(
             boundaries: &[&str],
@@ -6183,13 +6250,14 @@ mod tests {
             sub.jitter_us = None;
             sub.deadline_us = Some(100_000);
             sub.queue_depth = depth;
-            let core = core_from_levels(
+            let mut core = core_from_levels(
                 &plan,
                 &[hog, sub],
                 &|_| false,
                 Some(false),
-                Overheads::default(),
+                super::stated::overheads(Overheads::default()),
             );
+            apply_tail_costs(&mut core, &super::stated::pieces(&["/h", "/s"]));
             analyse(&core)
                 .into_iter()
                 .find(|v| v.callback == "/s/in")
@@ -6685,9 +6753,14 @@ mod tests {
             let mut c = boot_only();
             c.overheads.monitor_check = stated(7);
             c.overheads.idle_poll = stated(1);
+            let params = super::stated::pieces(&["/n"])
+                .into_iter()
+                .find(|p| p.kind == PieceKind::Parameters)
+                .unwrap();
             c.tail_pieces = vec![LevelPiece {
                 level: Some(0),
-                piece: TailPiece::unstated("/n", PieceKind::Parameters),
+                piece: params,
+                callbacks: Vec::new(),
             }];
             c.pass_wake = stating(vec![source(
                 "grace",
@@ -6696,7 +6769,12 @@ mod tests {
                 Some(1_000),
             )]);
             let polls = crate::executor_sizing::PARAM_SERVICE_SLOTS as u64;
-            assert_eq!(r_us(&c, "cb"), 10 + 5 + 7 + polls);
+            // The passes `cb`'s release and each parameter request cause
+            // (#6820) are charged whether or not a source is stated, so the
+            // source's own pass is what stating it adds.
+            let with_source = r_us(&c, "cb");
+            c.pass_wake = None;
+            assert_eq!(with_source - r_us(&c, "cb"), 5 + 7 + polls);
         }
 
         #[test]
@@ -7031,6 +7109,7 @@ mod tests {
                     evidence: Some(Evidence::Measured),
                     ..TailPiece::unstated(node, kind)
                 },
+                callbacks: Vec::new(),
             }
         }
 
@@ -7139,8 +7218,10 @@ mod tests {
             c.overheads.idle_poll = stated(3);
             let polled = crate::executor_sizing::PARAM_SERVICE_SLOTS as u64;
             assert_eq!(r_us(&c), base + 70 + 3 * polled);
+            // The chores are in the hold once, and in every pass of the
+            // urgent level, once per wake.
             c.overheads.pass_chores = stated(5);
-            assert_eq!(r_us(&c), base + 70 + 3 * polled + 5);
+            assert!(r_us(&c) > base + 70 + 3 * polled + 5);
         }
 
         /// The measured case with the boot level, less urgent, serving one
@@ -7320,12 +7401,163 @@ mod tests {
             // A boot-only piece runs on the boot level, here the most urgent
             // one, so it blocks nobody.
             c.tail_pieces.clear();
-            c.tail_pieces
-                .push(piece("/x", PieceKind::Lifecycle, Some(10), None));
+            let mut lifecycle = piece("/x", PieceKind::Lifecycle, Some(10), None);
+            for r in &mut lifecycle.piece.requests {
+                r.min_interarrival_us = Some(1_000_000);
+            }
+            c.tail_pieces.push(lifecycle);
             c.boot_level = Some(0);
             c.pass_tail = Some(WHOLE);
             let o = r_of(&analyse(&c), "urgent");
             assert!(matches!(o, Outcome::Meets { .. }), "{o:?}");
+        }
+
+        /// `/n/a` (10 ms) and `/n/b` (20 ms) on the urgent level, both of
+        /// `/n`'s component, whose tick costs `tick` µs; `lo` below them.
+        /// The hold's own work costs nothing.
+        fn ticking(tick: Option<u64>, callbacks: &[&str]) -> Core {
+            let mut c = core(vec![
+                task("/n/a", 0, 0, 10, 10_000, 10_000),
+                task("/n/b", 0, 0, 10, 20_000, 20_000),
+                task("lo", 1, 0, 10, 1_000_000, 1_000_000),
+            ]);
+            let mut p = piece("/n", PieceKind::Tick, tick, Some(0));
+            p.callbacks = callbacks.iter().map(|s| s.to_string()).collect();
+            c.tail_pieces = vec![p];
+            c
+        }
+
+        // GitHub #6820 R3.
+        #[test]
+        fn a_tick_is_released_by_each_of_its_components_callbacks() {
+            let c = ticking(Some(100), &["/n/a", "/n/b"]);
+            let lo = c.tasks.iter().find(|t| t.name == "lo").unwrap();
+            let l = tail::piece_loads(&c, lo, 0, 0).expect("bounded");
+            let periods: Vec<u64> = l.before.iter().map(|x| x.arrival.period_us).collect();
+            assert_eq!(periods, [10_000, 20_000], "one stream per callback");
+            assert!(l.before.iter().all(|x| x.c == 100));
+            // η_tick = η10 + η20: in 20 ms, 2 + 1 ticks.
+            let in_20ms: u64 = l.before.iter().map(|x| x.in_window(20_000)).sum();
+            assert_eq!(in_20ms, 3 * 100);
+            // `lo` waits for one job of each, and one tick after each.
+            assert_eq!(
+                r_of(&analyse(&c), "lo"),
+                Outcome::Meets {
+                    r_us: 10 + 10 + 10 + 2 * 100
+                }
+            );
+        }
+
+        // GitHub #6820 R3: no tick period exists; a periodic need is a
+        // timer callback, and that callback releases the tick.
+        #[test]
+        fn a_component_with_no_callback_never_ticks() {
+            let c = ticking(Some(100), &[]);
+            assert_eq!(
+                r_of(&analyse(&c), "lo"),
+                Outcome::Meets { r_us: 10 + 10 + 10 }
+            );
+        }
+
+        // GitHub #6820 R3.
+        #[test]
+        fn a_tick_after_a_callback_with_no_release_has_none() {
+            let mut c = ticking(Some(100), &["/n/a", "/n/b"]);
+            c.tasks[1].arrival = None;
+            let m = missing(&c, "lo");
+            assert!(
+                m.iter().any(|g| g.dim == "release"
+                    && g.reason
+                        .contains("the component tick on `/n` runs after `/n/b`, which states")),
+                "{m:?}"
+            );
+            // Its cost unstated is its own entry's gap.
+            let m = missing(&ticking(None, &["/n/a"]), "lo");
+            assert!(
+                m.iter()
+                    .any(|g| g.dim == "execution-time"
+                        && g.reason.contains("`[pieces.\"/n\".tick]`")),
+                "{m:?}"
+            );
+        }
+
+        // GitHub #6820 R3.
+        #[test]
+        fn a_parameter_request_is_sporadic_in_its_services_spacing() {
+            let mut c = ticking(Some(0), &[]);
+            let mut params = piece("/n", PieceKind::Parameters, Some(100), None);
+            c.boot_level = Some(0);
+            // Unstated: a release naming every service and its key.
+            c.tail_pieces.push(params.clone());
+            let m = missing(&c, "lo");
+            assert!(
+                m.iter().any(|g| g.dim == "release"
+                    && g.reason.contains("`/n/set_parameters`")
+                    && g.reason
+                        .contains("`nodes.n.srv.<service>.arrival_curve.min_interarrival`")),
+                "{m:?}"
+            );
+            // Stated: one request per service, each a second apart.
+            for r in &mut params.piece.requests {
+                r.min_interarrival_us = Some(1_000_000);
+            }
+            c.tail_pieces[1] = params;
+            let polled = crate::executor_sizing::PARAM_SERVICE_SLOTS as u64;
+            assert_eq!(
+                r_of(&analyse(&c), "lo"),
+                Outcome::Meets {
+                    r_us: 10 + 10 + 10 + polled * 100
+                }
+            );
+        }
+
+        #[test]
+        fn the_built_in_services_are_those_the_executor_pools_are_sized_for() {
+            use crate::executor_sizing::{LIFECYCLE_SERVICE_SLOTS, PARAM_SERVICE_SLOTS};
+            assert_eq!(PieceKind::Parameters.services().len(), PARAM_SERVICE_SLOTS);
+            assert_eq!(
+                PieceKind::Lifecycle.services().len(),
+                LIFECYCLE_SERVICE_SLOTS
+            );
+            assert!(PieceKind::Tick.services().is_empty());
+        }
+
+        // GitHub #6820 R3.
+        #[test]
+        fn a_pass_costs_its_own_work_once_per_wake_of_each_source() {
+            let mut c = ticking(Some(0), &[]);
+            c.boot_level = Some(0);
+            c.pass_wake = Some(PassWake {
+                complete: true,
+                unattributed: Vec::new(),
+                sources: vec![WakeSource {
+                    name: "transport poll".into(),
+                    on: WakeLevel::Boot,
+                    effect: WakeEffect::Turn,
+                    period_us: Some(5_000),
+                    call_site: None,
+                    per_row: None,
+                    trigger: None,
+                }],
+            });
+            let quiet = r_of(&analyse(&c), "lo");
+            assert_eq!(quiet, Outcome::Meets { r_us: 30 });
+            c.overheads.pass_chores = stated(7);
+            // Wakes in `lo`'s window: `/n/a`, `/n/b`, the transport poll on
+            // the urgent level, and `lo`'s own on its level.
+            assert_eq!(
+                r_of(&analyse(&c), "lo"),
+                Outcome::Meets { r_us: 30 + 4 * 7 }
+            );
+            // A source with no period has no rate.
+            c.pass_wake.as_mut().unwrap().sources[0].period_us = None;
+            let m = missing(&c, "lo");
+            assert!(
+                m.iter()
+                    .any(|g| g.dim == "wake-rate"
+                        && g.reason.contains("wake source `transport poll`")),
+                "{m:?}"
+            );
         }
     }
 

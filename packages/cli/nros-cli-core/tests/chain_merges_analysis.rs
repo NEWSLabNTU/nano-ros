@@ -438,12 +438,17 @@ fn the_sampled_inputs_inherit_their_in_image_publishers_release() {
             missing.iter().all(|g| g.dim != "relative-deadline"),
             "{sub}: {missing:?}"
         );
+        // Its own release waits on the publisher's response. The passes
+        // other callbacks and service requests cause have release gaps of
+        // their own (#6820), which are not this subscription's.
         let cause = format!("a response time of `{publisher}`");
+        let own = format!("`{sub}` has no bounded release");
+        let own_release: Vec<_> = missing
+            .iter()
+            .filter(|g| g.dim == "release" && g.reason.starts_with(&own))
+            .collect();
         assert!(
-            missing
-                .iter()
-                .filter(|g| g.dim == "release")
-                .all(|g| g.reason.contains(&cause)),
+            !own_release.is_empty() && own_release.iter().all(|g| g.reason.contains(&cause)),
             "{sub}: {missing:?}"
         );
     }

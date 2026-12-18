@@ -1398,6 +1398,7 @@ fn drain_loads(rir: &nros_rt_ir::Rir, drained: &BTreeSet<usize>) -> BTreeMap<usi
 fn drains_of(
     dir: &nros_rt_ir::Dir,
     rir: &nros_rt_ir::Rir,
+    tir: &nros_rt_ir::Tir,
     records: &[CallbackRecord],
     drained: &BTreeSet<usize>,
     prev: &Drains,
@@ -1417,6 +1418,8 @@ fn drains_of(
             rir.cores.n_cores.unwrap_or(1),
             rir.rmw(),
             rir.executors.as_ref(),
+            &tir.tail,
+            &tir.reaction_hook,
             &drain,
         ) else {
             continue;
@@ -1466,7 +1469,14 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
         cores
     };
     let next_drains = |arrivals: &Arrivals, drains: &Drains| {
-        drains_of(dir, rir, &records_of(arrivals, drains), &drained, drains)
+        drains_of(
+            dir,
+            rir,
+            &ir.tir,
+            &records_of(arrivals, drains),
+            &drained,
+            drains,
+        )
     };
     let as_map = |r: &[(CallbackRef, Released)]| -> BTreeMap<String, Released> {
         r.iter().map(|(c, rel)| (key(c), rel.clone())).collect()

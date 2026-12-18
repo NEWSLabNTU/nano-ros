@@ -190,12 +190,60 @@
       {
         "c_us": null,
         "kind": "parameters",
-        "node": "/mrm_emergency_stop_operator"
+        "node": "/mrm_emergency_stop_operator",
+        "requests": [
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_emergency_stop_operator/describe_parameters"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_emergency_stop_operator/get_parameter_types"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_emergency_stop_operator/get_parameters"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_emergency_stop_operator/list_parameters"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_emergency_stop_operator/set_parameters"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_emergency_stop_operator/set_parameters_atomically"
+          }
+        ]
       },
       {
         "c_us": null,
         "kind": "lifecycle",
-        "node": "/mrm_emergency_stop_operator"
+        "node": "/mrm_emergency_stop_operator",
+        "requests": [
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_emergency_stop_operator/change_state"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_emergency_stop_operator/get_available_states"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_emergency_stop_operator/get_available_transitions"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_emergency_stop_operator/get_state"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_emergency_stop_operator/get_transition_graph"
+          }
+        ]
       },
       {
         "c_us": null,
@@ -205,12 +253,60 @@
       {
         "c_us": null,
         "kind": "parameters",
-        "node": "/mrm_comfortable_stop_operator"
+        "node": "/mrm_comfortable_stop_operator",
+        "requests": [
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_comfortable_stop_operator/describe_parameters"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_comfortable_stop_operator/get_parameter_types"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_comfortable_stop_operator/get_parameters"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_comfortable_stop_operator/list_parameters"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_comfortable_stop_operator/set_parameters"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_comfortable_stop_operator/set_parameters_atomically"
+          }
+        ]
       },
       {
         "c_us": null,
         "kind": "lifecycle",
-        "node": "/mrm_comfortable_stop_operator"
+        "node": "/mrm_comfortable_stop_operator",
+        "requests": [
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_comfortable_stop_operator/change_state"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_comfortable_stop_operator/get_available_states"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_comfortable_stop_operator/get_available_transitions"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_comfortable_stop_operator/get_state"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_comfortable_stop_operator/get_transition_graph"
+          }
+        ]
       },
       {
         "c_us": null,
@@ -220,12 +316,60 @@
       {
         "c_us": null,
         "kind": "parameters",
-        "node": "/stop_mode_operator"
+        "node": "/stop_mode_operator",
+        "requests": [
+          {
+            "min_interarrival_us": null,
+            "service": "/stop_mode_operator/describe_parameters"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/stop_mode_operator/get_parameter_types"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/stop_mode_operator/get_parameters"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/stop_mode_operator/list_parameters"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/stop_mode_operator/set_parameters"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/stop_mode_operator/set_parameters_atomically"
+          }
+        ]
       },
       {
         "c_us": null,
         "kind": "lifecycle",
-        "node": "/stop_mode_operator"
+        "node": "/stop_mode_operator",
+        "requests": [
+          {
+            "min_interarrival_us": null,
+            "service": "/stop_mode_operator/change_state"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/stop_mode_operator/get_available_states"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/stop_mode_operator/get_available_transitions"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/stop_mode_operator/get_state"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/stop_mode_operator/get_transition_graph"
+          }
+        ]
       },
       {
         "c_us": null,
@@ -235,12 +379,60 @@
       {
         "c_us": null,
         "kind": "parameters",
-        "node": "/mrm_handler"
+        "node": "/mrm_handler",
+        "requests": [
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_handler/describe_parameters"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_handler/get_parameter_types"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_handler/get_parameters"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_handler/list_parameters"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_handler/set_parameters"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_handler/set_parameters_atomically"
+          }
+        ]
       },
       {
         "c_us": null,
         "kind": "lifecycle",
-        "node": "/mrm_handler"
+        "node": "/mrm_handler",
+        "requests": [
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_handler/change_state"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_handler/get_available_states"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_handler/get_available_transitions"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_handler/get_state"
+          },
+          {
+            "min_interarrival_us": null,
+            "service": "/mrm_handler/get_transition_graph"
+          }
+        ]
       }
     ]
   },
