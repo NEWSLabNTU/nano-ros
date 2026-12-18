@@ -1,0 +1,1 @@
+Hosted CI's compile cache is larger (5 GB, up from 2 GB) and is now pre-filled on `main` with the builds two slow check jobs repeat: the embedded clippy pass and the unit tests. Both jobs ran into the old size limit and found under a third of their compiles in the cache.
