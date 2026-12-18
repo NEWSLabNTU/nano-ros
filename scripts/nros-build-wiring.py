@@ -121,7 +121,7 @@ ROLES = [
         lambda t, ctx: (
             # phase-484 W4b-2 — `board_net::emit_for_crate` is the same
             # shape: the board's `[board.net]` recipe lives in the shared crate.
-            re.search(r"nros_board_common::\w+_build::|nros_board_common::\w+_link::"
+            re.search(r"nros_board_build::\w+_build::|nros_board_build::\w+_link::"
                       r"|nros_board_build::board_net::"
                       r"|nros_zpico_build::|zephyr_build::export_kconfig", t)
             and not re.search(r"cc::Build|cmake::Config", t)
@@ -544,7 +544,7 @@ def readers() -> dict[str, int]:
     """Crates reaching each shared resolution surface."""
     surfaces = [
         "nros_platform_config",
-        "nros_board_common",
+        "nros_board_build",
         "nros_zephyr_build",
         "nros_sizing_descriptor",
         "nros_build_paths",

@@ -928,6 +928,7 @@ mod walk_race_tests {
         let root = scratch("target");
         std::fs::create_dir_all(root.join("src/real")).unwrap();
         std::fs::write(root.join("src/real/package.xml"), pkg_xml("real")).unwrap();
+        // profile-literal-ok: a scratch tree naming build output to skip, not a build site.
         let out = root.join("target-fixtures/debug/deps/x");
         std::fs::create_dir_all(&out).unwrap();
         std::fs::write(out.join("package.xml"), pkg_xml("real")).unwrap();

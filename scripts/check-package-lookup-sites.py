@@ -33,7 +33,7 @@ CMAKE_PRODUCER = "cmake/NanoRosInterfacePackages.cmake"
 
 # (file, function): why it is not a second walk.
 ALLOWED: dict[tuple[str, str], str] = {
-    ("packages/cli/nros-pkg-index/src/lib.rs", "package_dirs_with"): "the walk",
+    ("packages/tooling/nros-pkg-index/src/lib.rs", "package_dirs_with"): "the walk",
     ("packages/cli/cargo-nano-ros/src/interface_paths.rs", "packages_in"):
         "the producer: an installed `share/` is flat, so it is listed, not walked",
     ("packages/cli/cargo-nano-ros/src/lib.rs", "bundled_interface_packages"):
