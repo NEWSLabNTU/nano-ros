@@ -3,7 +3,7 @@
 #
 # `threadx_hooks.c` sizes the byte pool (the port's whole allocator) from three
 # defines; the cargo road's board build passes them through
-# `nros_board_common::threadx_sources::define_byte_pool`, and this is the same
+# `nros_board_build::threadx_sources::define_byte_pool`, and this is the same
 # answer for a board compiled by CMake:
 #
 #   NROS_THREADX_APP_STACK_BYTES  the app thread's stack, which the pool holds

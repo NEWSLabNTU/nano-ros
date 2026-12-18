@@ -98,7 +98,7 @@ _Static_assert(sizeof(ULONG) == 4,
  * Issue 2732 -- the image's SPAWNED sched tasks take their stacks from here
  * too. The build that resolved the image's sched-task table states their
  * total as `NROS_THREADX_SCHED_TASK_STACK_BYTES` (the cargo road, from the
- * sizing descriptor: `nros_board_common::threadx_sources::define_byte_pool`).
+ * sizing descriptor: `nros_board_build::threadx_sources::define_byte_pool`).
  * A build with no such statement adds 0 and says so; a task that then does
  * not fit is refused at boot (`nros_tx_pool_refuse`), naming the knob, before
  * it runs. The cmake road builds C/C++ entries, whose ThreadX runner spawns

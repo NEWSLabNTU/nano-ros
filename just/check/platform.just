@@ -1332,7 +1332,7 @@ nuttx-rust-triple:
 # tree. Both arches build in one in-tree checkout, so `staging/` belongs to
 # whichever built last; a consumer that links it silently stales the OTHER
 # architecture's fixtures. Consumers resolve the per-arch export snapshot
-# through `nros_board_common::nuttx_export` instead. Source grep, buildless.
+# through `nros_board_build::nuttx_export` instead. Source grep, buildless.
 [private]
 nuttx-links-snapshot:
     @bash scripts/check-nuttx-links-snapshot.sh

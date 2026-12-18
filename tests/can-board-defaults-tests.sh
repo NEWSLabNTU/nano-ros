@@ -13,7 +13,7 @@
 # and one line naming the board -- not fail at link, and not silently. The
 # cmake road compiles the defaults into every entry on such a board
 # (`nros_entry_can_defaults`, `cmake/NanoRosCanImage.cmake`); the cargo road
-# compiles them in the board glue runners (`nros_board_common::can_unsupported`).
+# compiles them in the board glue runners (`nros_board_build::can_unsupported`).
 # A tiny host project drives the cmake function `nano_ros_entry` calls, with
 # the board's stack read from its own descriptor (standing in for the CLI's
 # `nros_board_net_c`):

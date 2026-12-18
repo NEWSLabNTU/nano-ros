@@ -325,7 +325,7 @@ __attribute__((weak, used)) void zpico_set_task_config(uint32_t read_priority,
 }
 
 /* NROS_APP_CONFIG's scheduling priorities are RAW FreeRTOS values as of issue
- * 0623 — `nros_board_common::freertos_build` converts the normalized 0–31 band
+ * 0623 — `nros_board_build::freertos_build` converts the normalized 0–31 band
  * ONCE, when it emits this TU. This is now only a bounds guard.
  *
  * It used to be the C half of the conversion, and it disagreed with the Rust

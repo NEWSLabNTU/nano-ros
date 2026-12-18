@@ -1013,7 +1013,7 @@ pub fn nuttx_export_snapshot(nuttx_dir: &std::path::Path, id: &str) -> PathBuf {
 pub fn nuttx_include_root(nuttx_dir: &std::path::Path) -> PathBuf {
     let shared = nuttx_dir.join("include");
     // issue 0750 (B) — `$NUTTX_EXPORT_DIR` FIRST, matching
-    // `nros_board_common::nuttx_export::snapshot_root`'s resolution order.
+    // `nros_board_build::nuttx_export::snapshot_root`'s resolution order.
     //
     // These two functions answer halves of one question: that one picks the
     // `libs/` a kernel image links, this one picks the `include/` its code

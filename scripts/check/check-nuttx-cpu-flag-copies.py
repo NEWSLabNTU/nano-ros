@@ -5,7 +5,7 @@ A NuttX kernel states the CPU it was built for in its export's
 `scripts/Make.defs` (`ARCHCPUFLAGS = -mcpu=cortex-a7 -mfloat-abi=hard ...`).
 Every nano-ros compile and link for NuttX takes those flags from there:
 
-  - the board build scripts read them (`nros_board_common::nuttx_export`);
+  - the board build scripts read them (`nros_board_build::nuttx_export`);
   - cargo reads them from the `nros-cargo.toml` the kernel step writes beside
     the export, passed with `--config` by `nros build` and the cmake road;
   - the make road uses `$(ARCHCPUFLAGS)` itself.
@@ -107,7 +107,7 @@ def main() -> int:
     if found:
         print("check-nuttx-cpu-flag-copies: a NuttX build file restates a CPU flag. "
               "NuttX states them once, in its export's scripts/Make.defs "
-              "(ARCHCPUFLAGS); read them from there (nros_board_common::nuttx_export, "
+              "(ARCHCPUFLAGS); read them from there (nros_board_build::nuttx_export, "
               "the export's nros-cargo.toml, or $(ARCHCPUFLAGS) on the make road):",
               file=sys.stderr)
         for line in found:

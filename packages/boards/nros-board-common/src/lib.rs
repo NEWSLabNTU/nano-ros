@@ -1,35 +1,21 @@
 //! # nros-board-common
 //!
-//! **Shared helpers for nano-ros board crates.**
+//! **Shared runtime code for nano-ros board crates**, `no_std` and
+//! dependency-light:
 //!
-//! Two distinct surfaces under one crate name:
+//! - [`ThreadxConfig`], the ThreadX boards' configuration trait;
+//! - the board facts every board's runtime reads (the network core
+//!   [`BaseConfig`] and its overlay merge, the image network decoder, the CAN
+//!   row, the FreeRTOS scheduling defaults, the ThreadX pool size),
+//!   re-exported from `nros-board-facts`;
+//! - the C sources the boards' glue compiles (`c/`).
 //!
-//! - the kernel-agnostic per-board init contract. The
-//!   `BoardInit` trait itself has MOVED and this crate no longer
-//!   declares one: it is `nros_platform::BoardInit` as of phase
-//!   212.N.1. (Not a link, because this crate's `nros-platform` dep is
-//!   optional, behind `deploy-overlay`.) What survives here is the
-//!   dependency-free half a bare-metal firmware crate can pull under
-//!   `default-features = false`.
-//! - `build-helpers` (default-on feature) — manifest parser +
-//!   link-feature policy + ThreadX source helpers. Used from
-//!   `build.rs` files; pulls `serde` + `toml` + `cc` transitively.
-//!   Disable when only the trait is needed.
-//!
-//! ## Use
-//!
-//! Trait-only consumer (overlay's runtime `lib.rs`):
+//! The per-board init contract is `nros_platform::BoardInit`. Build scripts
+//! use `nros-board-build`, not this crate.
 //!
 //! ```toml
 //! [dependencies]
-//! nros-board-common = { path = "...", default-features = false }
-//! ```
-//!
-//! Build-helper consumer (`build.rs`):
-//!
-//! ```toml
-//! [build-dependencies]
-//! nros-board-common = { path = "..." }  # default features include build-helpers
+//! nros-board-common = { path = "..." }
 //! ```
 
 #![forbid(unsafe_code)]
@@ -70,14 +56,3 @@ pub use nros_board_facts::can_image;
 pub use nros_board_facts::{FreertosScheduling, freertos_config};
 
 pub use nros_board_facts::NUTTX_SCHED_TASK_STACK_DEFAULT_BYTES;
-
-// GitHub #6842 -- the helpers moved to nros-board-build.
-/// The build-script helpers, now `nros-board-build`,
-/// re-exported at their old paths until every caller names that crate.
-#[cfg(feature = "build-helpers")]
-pub use nros_board_build::{
-    arch_flags, board_net, can_socketcan, can_unsupported, freertos_build, host_probe,
-    hosted_runtime, manifest, nros_build_paths, nuttx_export, nuttx_ffi_build, nuttx_image_link,
-    nuttx_platform_build, nuttx_toolchain, platform_config, platform_port, policy, service_heap,
-    stack_stated, threadx_qemu_riscv64_build, threadx_sources,
-};

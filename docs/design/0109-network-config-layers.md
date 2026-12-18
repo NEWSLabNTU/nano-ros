@@ -685,7 +685,7 @@ against the alternative named:
   follow-up).** This implements RFC-0103 D10's "derived router on `qemu`",
   which this RFC kept as a fallback and did not turn into a board fact. A
   locator stays the image's selection (D6). An image that states none falls
-  back to `nros_board_common::board_net::default_locator`:
+  back to `nros_board_build::board_net::default_locator`:
   - `stack = "host"`: `tcp/127.0.0.1:7447`.
   - `stack = "os"` with no `kernel_config` (Zephyr): nothing. The RTOS's
     Kconfig (`CONFIG_NROS_ZENOH_LOCATOR`) owns it.

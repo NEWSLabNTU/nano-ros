@@ -194,7 +194,7 @@ pub struct PortRow {
     #[serde(default)]
     pub compiled_by: Option<CompiledBy>,
     /// The default-off links (the schemes of
-    /// `nros_board_common::policy::LINK_BUILD_KNOBS` that need a platform
+    /// `nros_board_build::policy::LINK_BUILD_KNOBS` that need a platform
     /// arm: `can`, `isotp`) this port compiles an arm for. A link the row
     /// does not list has no `_z_open_<link>` on this platform, so an image
     /// dialling it is refused at configure, not at the final link. Read by

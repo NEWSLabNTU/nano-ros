@@ -746,7 +746,7 @@ road.
   on a board whose stack is not "host" (`nros_entry_can_defaults`, a
   per-entry TU naming the board, an object of the image), and the FreeRTOS
   and ThreadX RISC-V glue runners compile them on the cargo road
-  (`nros_board_common::can_unsupported`). Every board that is neither host
+  (`nros_board_build::can_unsupported`). Every board that is neither host
   nor Zephyr had the gap (mps2-an385 in both forms, mps3-an536,
   rv-virt-threadx, NuttX); a host stack's SocketCAN and Zephyr's backend are
   never shadowed. `s32z270-freertos`'s own TU is removed. D6's mock is

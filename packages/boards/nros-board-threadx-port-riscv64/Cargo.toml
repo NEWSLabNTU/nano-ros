@@ -31,6 +31,6 @@ name = "nros_board_threadx_port_riscv64"
 # forked arch port (`port/src/*.S` + `port/inc/tx_port.h`) has one owner, and
 # so build scripts can locate it by crate rather than by a hand-written
 # relative path. Everything here is `build.rs`-side, hence no dependencies:
-# consumers pass their own `cc::Build`, exactly as `nros-board-common`'s
+# consumers pass their own `cc::Build`, exactly as `nros-board-build`'s
 # `threadx_sources` helpers do.
 [dependencies]

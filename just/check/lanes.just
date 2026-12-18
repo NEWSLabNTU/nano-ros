@@ -5536,14 +5536,14 @@ node-std-tests:
     ran_tests "zpico-alloc stats tests (issue 1370)" \
         bash scripts/test/gate-nextest.sh zpico-alloc-stats -p zpico-alloc --features stats --lib --tests
 
-    # Issue 1155 — the same class again: `nros-board-common` is `no_std` unless
-    # `build-helpers` is on, and its host-only modules — `arch_flags`, the
-    # resolver every `[arch.*]` profile goes through — sit behind it. No
-    # workspace member enables it, so `--workspace` ran none of their tests;
-    # measured `cargo nextest list -p nros-board-common`: 0 `arch_flags` cases,
-    # 6 with the feature. Issue 1154's bare-metal cortex-m4f test is one of them.
-    ran_tests "nros-board-common build-helpers tests (issue 1155)" \
-        bash scripts/test/gate-nextest.sh board-common-build-helpers -p nros-board-common --features build-helpers --lib
+    # Issue 1155 — the same class again: the board facts (`nros-board-facts`,
+    # out of `nros-board-common` since GitHub #6842) are `no_std` unless `std` is
+    # on, and their encoder and service-heap tests sit behind it. The build
+    # helpers that issue named (`arch_flags`, the resolver every `[arch.*]`
+    # profile goes through) are `nros-board-build` now, a host crate with no
+    # feature, so `--workspace` runs them.
+    ran_tests "nros-board-facts std tests (issue 1155)" \
+        bash scripts/test/gate-nextest.sh board-facts-std -p nros-board-facts --features std --lib
 
     # phase-412 #4 — the arena's host oracle, seen to FIRE. `arena_oracle` holds
     # the default arena to the declared model in a `const` item, and a const
