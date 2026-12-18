@@ -1,0 +1,24 @@
+# The `noio` backend's descriptor (RFC-0071 D1/D7): only what the response-time
+# analysis reads. It states every fact a callback's bound rests on, so that the
+# chain of this workspace's image is bounded by what the compiler derives, not
+# by a fact somebody left out (RFC-0154 D1).
+[rmw]
+cpp_define = "NROS_RMW_NOIO"
+
+[rmw.host]
+peer = "none"
+
+[rmw.provides.cargo]
+crate = "noio-rmw"
+
+[rmw.link]
+rlib_dep = "noio-rmw"
+needs_cxx_linker = false
+
+[rmw.facts]
+# A callback's arrival is dispatched on the pass it arrives in.
+arrival_waits_a_pass = false
+# No task of its own, and no lock a callback takes: nothing it does blocks or
+# preempts a callback, and no socket write sits under a lock.
+tasks = []
+locks = []

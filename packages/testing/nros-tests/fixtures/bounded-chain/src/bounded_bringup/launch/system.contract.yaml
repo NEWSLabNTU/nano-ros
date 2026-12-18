@@ -1,0 +1,45 @@
+# Node interface contract for system.launch.xml (RFC-0154 D1 acceptance).
+#
+# One chain, `tick.out`: a 50 Hz timer publishes /bounded/tick, and a 20 Hz
+# timer of the same node reads its latest value (`sampled: true`) and
+# publishes /bounded/out. Its route is a source gap, one sampling wait and one
+# response, with no subscription queue on the path. One node is one level, so
+# no less urgent level's pass tail blocks the chain.
+#
+# A contract does not say which path of a node reads a sampled subscription,
+# so the analysis takes every path to read it: the chain has a second input
+# route, through `on_tick` and back over /bounded/tick, which is bounded too.
+# `nodes:` keys are LOCAL endpoint names.
+
+version: 1
+
+nodes:
+  bounded:
+    paths:
+      on_tick:
+        trigger: { timer: { rate: 50Hz } }
+        output: [tick]
+      on_sample:
+        trigger: { timer: { rate: 20Hz } }
+        output: [out]
+    sub:
+      tick_in: { sampled: true, qos: { history: keep_last, depth: 1 } }
+    pub:
+      tick: {}
+      out: {}
+
+topics:
+  /bounded/tick:
+    type: std_msgs/msg/Int32
+    pub: [bounded/tick]
+    sub: [bounded/tick_in]
+  /bounded/out:
+    type: std_msgs/msg/Int32
+    external: sub
+    pub: [bounded/out]
+
+event_chains:
+  tick.out:
+    trigger: { input: [/bounded/tick] }
+    output: [/bounded/out]
+    max_latency: 200ms

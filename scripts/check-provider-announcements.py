@@ -265,6 +265,14 @@ REACH_EXEMPT = (
         "through the provider scan, which is the check its announcement gets",
         None,
     ),
+    (
+        "packages/testing/nros-tests/fixtures/bounded-chain/src/noio_rmw/*",
+        "RFC-0154 D1's acceptance image's `noio` provider (GitHub #6766): a "
+        "descriptor-only backend that states no tasks and no locks, never "
+        "built; `chain_merges_analysis` resolves it through the provider scan, "
+        "which is the check its announcement gets",
+        None,
+    ),
 )
 
 # SELF-TEST ONLY, prepended to [`REACH_EXEMPT`] for the duration of the control
@@ -542,6 +550,13 @@ def self_test(quiet=False):
             os.path.join(
                 tmp,
                 "packages/testing/nros-tests/fixtures/zephyr-module-rmw/src/x/nros-rmw.toml",
+            ),
+            "[rmw]\n",
+        )
+        _write(
+            os.path.join(
+                tmp,
+                "packages/testing/nros-tests/fixtures/bounded-chain/src/noio_rmw/nros-rmw.toml",
             ),
             "[rmw]\n",
         )

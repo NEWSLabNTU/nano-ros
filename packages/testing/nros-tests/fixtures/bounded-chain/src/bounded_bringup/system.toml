@@ -1,0 +1,104 @@
+[system]
+name = "bounded"
+rmw = "noio"
+domain_id = 0
+
+# RFC-0154 D1 acceptance: one image whose descriptor and profiles state every
+# fact the chain `tick.out` (launch/system.contract.yaml) rests on, so
+# `chain-compose` bounds it. One node, so the road derives one level on one
+# core: no less urgent level's pass tail blocks it.
+#
+# `stub` runs on `noio` (src/noio_rmw), which states no tasks and no locks.
+# `zenoh` is the same image on zenoh, whose stated facts leave the chain with
+# no bound; the test pins exactly which.
+[[component]]
+pkg = "bounded_pkg"
+class = "bounded_pkg::Bounded"
+name = "bounded"
+
+[image.stub]
+board = "linux"
+rmw = "noio"
+
+[image.zenoh]
+board = "linux"
+rmw = "zenoh"
+
+# The kernel facts the analysis charges, stated for the image's board, and
+# the executor's own work under its lock. Each cost is in microseconds; the
+# board has no interrupt source of its own.
+[timing.profiles.linux-1khz]
+board = "linux"
+source = "stated"
+tick_us = 1000
+release_us = 4
+scheduling_us = 2
+context_switch_us = 3
+tick_handler_us = 2
+interrupt_us = 1
+crpd_us = 5
+pass_chores_us = 6
+idle_poll_us = 2
+monitor_check_us = 3
+interrupts = []
+
+[timing.select]
+stub = "linux-1khz"
+zenoh = "linux-1khz"
+
+# Each callback's execution-time bound, and that none waits mid-run; the
+# node's pass-tail pieces (its component tick, parameter and lifecycle
+# services) likewise.
+[wcet.profiles.x86-100mhz]
+cpu = "x86_64"
+clock_hz = 100000000
+profile = "release"
+measured_at_commit = "stated"
+counter_valid = true
+source = "stated"
+
+[wcet.profiles.x86-100mhz.boundaries."/bounded/on_tick"]
+min_observed_cycles = 10000
+max_observed_cycles = 15000
+iterations = 1000
+bound_cycles = 20000
+suspension = "none"
+
+[wcet.profiles.x86-100mhz.boundaries."/bounded/tick_in"]
+min_observed_cycles = 2000
+max_observed_cycles = 4000
+iterations = 1000
+bound_cycles = 5000
+suspension = "none"
+
+[wcet.profiles.x86-100mhz.boundaries."/bounded/on_sample"]
+min_observed_cycles = 20000
+max_observed_cycles = 40000
+iterations = 1000
+bound_cycles = 50000
+suspension = "none"
+
+[wcet.profiles.x86-100mhz.pieces."/bounded".tick]
+min_observed_cycles = 500
+max_observed_cycles = 800
+iterations = 1000
+bound_cycles = 1000
+suspension = "none"
+
+[wcet.profiles.x86-100mhz.pieces."/bounded".parameters]
+min_observed_cycles = 3000
+max_observed_cycles = 6000
+iterations = 1000
+bound_cycles = 8000
+suspension = "none"
+
+[wcet.profiles.x86-100mhz.pieces."/bounded".lifecycle]
+min_observed_cycles = 3000
+max_observed_cycles = 6000
+iterations = 1000
+bound_cycles = 8000
+suspension = "none"
+
+[wcet.select]
+stub = "x86-100mhz"
+zenoh = "x86-100mhz"
