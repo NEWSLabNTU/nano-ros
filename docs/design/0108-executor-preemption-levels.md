@@ -158,7 +158,7 @@ at one priority on a FIFO kernel behave like one thread with both groups. The
 | DTCM ceiling (131,072 B minus the 8 KiB guard) | 122,880 B | [C] island `linker/dtcm-headroom.ld:8` |
 | spawned-sched-task stack on Zephyr | 16,384 B (SRAM) | [C] `zephyr/Kconfig:435` `NROS_ZEPHYR_SCHED_TASK_STACK_SIZE` |
 | island SRAM in use | 280,680 of 327,680 B | [M] island board build |
-| spawned-sched-task stack on FreeRTOS (default) | 262,144 B | [C] `packages/cli/nros-entry-lower/src/lib.rs:201` |
+| spawned-sched-task stack on FreeRTOS (default) | 262,144 B | [C] `packages/tooling/nros-entry-lower/src/lib.rs:201` |
 | RFC-0107's baseline (d5fe58a518): one / two sched tasks | 112,464 / 127,400 B | [M] RFC-0107 |
 
 RFC-0107 steps 1-3 removed most of the duplicated image-wide state. What is

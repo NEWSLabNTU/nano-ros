@@ -13,7 +13,7 @@ name = "nros_launch_parser"
 [dependencies]
 eyre = "0.6"
 quick-xml = "0.41"
-nros-pkg-index = { path = "../nros-pkg-index" }
+nros-pkg-index = { path = "../../tooling/nros-pkg-index" }
 
 [dev-dependencies]
 tempfile = "3.10"

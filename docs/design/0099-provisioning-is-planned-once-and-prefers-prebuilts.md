@@ -80,6 +80,8 @@ actually reads was established by BUILDING one with no checkout present
   compiling anything. The carve-back set is DERIVED at staging time from every
   relative `path = "../../cli/<x>"` outside `packages/cli`, not listed by hand.
   The exclusion still earns its keep: 75.9 MB tracked stays out.
+  Both crates now live in `packages/tooling/` (GitHub #6842), staged with
+  `packages/`, so neither needs a carve-back any more.
 * The root `Cargo.lock` ships. The SDK root IS a cargo workspace — corrosion
   builds `nros-c`/`nros-cpp` from it — so without the lock a first build either
   re-resolves into the install prefix or fails under the project-wide `--locked`

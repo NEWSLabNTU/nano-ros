@@ -914,7 +914,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
     //
     // `LoweredNode` also makes the facts SHAREABLE: `nros codegen entry`'s
     // Rust renderer builds the same type from its own `Plan`, and the parity
-    // corpus at `packages/cli/nros-entry-lower/testdata/parity/` is rendered
+    // corpus at `packages/tooling/nros-entry-lower/testdata/parity/` is rendered
     // by both and compared (see `entry_parity` below). Empty in the
     // self-bringup arm, where the node has no launch facts at all.
     let mut lowered_nodes: Vec<LoweredNode> = Vec::new();

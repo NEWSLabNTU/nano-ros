@@ -33,7 +33,7 @@ pathdiff = "0.2"
 nros-launcher = { path = "../nros-launcher" }
 # The one ignore-marker predicate: a search-path entry's ignored package is not
 # indexed, as `nros configure`'s scan does not find it.
-nros-pkg-index = { path = "../nros-pkg-index" }
+nros-pkg-index = { path = "../../tooling/nros-pkg-index" }
 
 [dev-dependencies]
 tempfile = "3.8"

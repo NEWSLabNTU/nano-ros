@@ -91,6 +91,11 @@ members = [
     # Phase 221.A.2 — shared build-script helpers for nros-c/nros-cpp.
     "packages/tooling/nros-build-helpers",
     "packages/tooling/nros-cbindgen-headers",
+    # GitHub #6842 — the two leaves `nros-macros` path-deps, moved out of the
+    # CLI workspace (phase-262 split them out of nros-cli-core): the package
+    # walk, and entry Stage 2 (RFC-0091 §4). Dependency-light on purpose.
+    "packages/tooling/nros-pkg-index",
+    "packages/tooling/nros-entry-lower",
     # Phase 149.5 — shared build-script helpers (manifest parser +
     # link-feature policy) consumed by zpico-sys + the per-kernel
     # generic board crates as `[build-dependencies]`.

@@ -46,24 +46,22 @@
 #                       `packages/verification`, which no build reads but whose
 #                       absence makes the workspace manifest unloadable, and
 #                       therefore every Rust user project unbuildable.
-#   packages/cli       EXCLUDED, then five paths carved back. The directory is
+#   packages/cli       EXCLUDED, then three paths carved back. The directory is
 #                       75.9 MB tracked and mostly ships as a binary, so the
 #                       exclusion is worth having — but "nothing in a user's
 #                       graph reaches it" was FALSE, and staging is the only
 #                       place that could have found out. What is carved back,
 #                       each MEASURED by building a scaffolded workspace against
 #                       a staged prefix rather than read off a manifest:
-#                         nros-entry-lower, nros-pkg-index — `packages/core/
-#                           nros-macros` PATH-DEPS both (`../../cli/…`), and
-#                           every Rust user project compiles `nros-macros`. Their
-#                           absence is not a missing feature: cargo cannot LOAD
-#                           the graph, so `_cargo-build_nros_c` and
-#                           `_cargo-build_nros_cpp` fail before compiling
-#                           anything — i.e. the C++ quick start too, not just
-#                           Rust.
-#                         Cargo.toml — both carry `version.workspace = true`, so
-#                           cargo must find the CLI workspace manifest above them
-#                           to parse either one.
+#                         Cargo.toml — `nros-entry-lower` and `nros-pkg-index`
+#                           inherited their version from it while they lived
+#                           here. `packages/core/nros-macros` path-deps both,
+#                           every Rust user project compiles it, and without
+#                           them cargo cannot LOAD the graph (the C and C++
+#                           quick starts too). GitHub #6842 moved both to
+#                           `packages/tooling/`, staged with `packages/`; this
+#                           carve-back stays until a staged build shows nothing
+#                           else reads the manifest.
 #                         interfaces/ — the bundled ROS `.msg` share dirs
 #                           `bundled_interfaces_dir` resolves, which the shipped
 #                           C++ workspace template needs for its
@@ -243,14 +241,9 @@ examples/qemu-armv7a-nuttx/rust-toolchain.toml
 # beside the exclusion drops them anyway (measured — the first version of this
 # script staged nothing under `packages/cli`).
 #
-# Each is justified in the header. The two crates are reached by a PATH DEP from
-# `packages/core/nros-macros`, which every Rust user project compiles and which
-# both the C and C++ quick starts reach through `nros-c` / `nros-cpp`; the
-# manifest is what their `version.workspace = true` inherits from.
+# Each is justified in the header.
 CARVED="packages/cli/interfaces
 packages/cli/Cargo.toml
-packages/cli/nros-entry-lower
-packages/cli/nros-pkg-index
 packages/cli/probe-source-dirs.txt"
 
 if [ "$prefix" = "--list" ]; then
@@ -327,7 +320,7 @@ need -f config/rust-targets.txt "the stage-3 preflight's rustup-target-vs-build-
 need -d packages/boards "the board catalog BoardCatalog::load_with_packages reads"
 need -d packages/interfaces "the pre-generated msg packages core crates need before codegen runs"
 need -d packages/cli/interfaces/std_msgs "the bundled ROS .msg share dirs"
-need -f packages/cli/Cargo.toml "the CLI workspace the carved-back crates inherit their version from"
+need -f packages/cli/Cargo.toml "the CLI workspace manifest (see the header)"
 need -f packages/cli/probe-source-dirs.txt "the probe closure a sidecar's freshness key hashes"
 refuse -d packages/cli/nros-cli-core "the CLI's own source ships as a binary"
 need -f nros-sdk-index.toml "the Corrosion + cross-toolchain pins, read from the SDK root's own position"
