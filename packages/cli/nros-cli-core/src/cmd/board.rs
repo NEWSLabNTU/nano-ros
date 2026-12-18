@@ -834,7 +834,7 @@ pub(crate) fn board_check_in(catalog: &BoardCatalog, root: &Path, name: &str) ->
         format!("package.xml announces {announced:?}, as the descriptor declares"),
     );
 
-    use nros_board_common::board_net::{ResolvedNet, resolve as resolve_net};
+    use nros_board_build::board_net::{ResolvedNet, resolve as resolve_net};
     let n = resolve_net(&descriptor, Some(name), ResolvedNet::platform_default())
         .map_err(|e| eyre!("{}: {e}", descriptor.display()))?;
     let dotted = |o: &[u8]| o.iter().map(u8::to_string).collect::<Vec<_>>().join(".");
@@ -984,7 +984,7 @@ pub(crate) fn board_road(
 }
 
 fn net(args: NetArgs) -> Result<()> {
-    use nros_board_common::board_net::{ResolvedNet, resolve as resolve_net};
+    use nros_board_build::board_net::{ResolvedNet, resolve as resolve_net};
     let root = catalog_root(args.workspace)?;
     let (_board, dir) = resolve(&root, &args.name)?;
     let n = resolve_net(
@@ -997,7 +997,7 @@ fn net(args: NetArgs) -> Result<()> {
     // from the same text by the same codec the board crates use at boot, for
     // the cmake road's hand-off (`nros_entry_can_image`).
     let can_device = match args.image_net.as_deref().filter(|t| !t.is_empty()) {
-        Some(t) => nros_board_common::can_image::device(t)
+        Some(t) => nros_board_facts::can_image::device(t)
             .map_err(|e| eyre!("--image-net: {e}"))?
             .map(str::to_string),
         None => None,
@@ -1006,11 +1006,11 @@ fn net(args: NetArgs) -> Result<()> {
     // cmake road links the `udp` backend for a `udp` row ("" when derived).
     let can_driver = match args.image_net.as_deref().filter(|t| !t.is_empty()) {
         Some(t) => {
-            match nros_board_common::image_net::can(t).map_err(|e| eyre!("--image-net: {e}"))? {
+            match nros_board_facts::image_net::can(t).map_err(|e| eyre!("--image-net: {e}"))? {
                 Some(row) => match row.driver {
-                    nros_board_common::image_net::CanDriver::Derived => "",
-                    nros_board_common::image_net::CanDriver::Mock => "mock",
-                    nros_board_common::image_net::CanDriver::Udp => "udp",
+                    nros_board_facts::image_net::CanDriver::Derived => "",
+                    nros_board_facts::image_net::CanDriver::Mock => "mock",
+                    nros_board_facts::image_net::CanDriver::Udp => "udp",
                 },
                 None => "",
             }
@@ -1018,7 +1018,7 @@ fn net(args: NetArgs) -> Result<()> {
         None => "",
     };
     let n = match args.image_net.as_deref().filter(|t| !t.is_empty()) {
-        Some(t) => match nros_board_common::image_net::primary(t) {
+        Some(t) => match nros_board_facts::image_net::primary(t) {
             Ok(Some(i)) => n.with_interface(&i),
             Ok(None) => n,
             Err(e) => eyre::bail!("--image-net: {e}"),
@@ -1049,7 +1049,7 @@ fn net(args: NetArgs) -> Result<()> {
             // RTOS's own configuration owns it (Zephyr).
             let desc = dir.join("nros-board.toml");
             let locator =
-                nros_board_common::board_net::default_locator_over(&desc, Some(&args.name), &n)
+                nros_board_build::board_net::default_locator_over(&desc, Some(&args.name), &n)
                     .map_err(|e| eyre!("{}: {e}", desc.display()))?;
             println!(
                 "set(NROS_BOARD_NET_DEFAULT_LOCATOR \"{}\")",
@@ -1066,7 +1066,7 @@ fn net(args: NetArgs) -> Result<()> {
             println!("set(NROS_BOARD_NET_CAN_DRIVER \"{can_driver}\")");
             // RFC-0132 D4 -- the board's stack, which picks the backend the
             // device goes to (`socketcan` on "host").
-            let stack = nros_board_common::board_net::stack(&desc, Some(&args.name))
+            let stack = nros_board_build::board_net::stack(&desc, Some(&args.name))
                 .map_err(|e| eyre!("{}: {e}", desc.display()))?;
             println!(
                 "set(NROS_BOARD_NET_STACK \"{}\")",

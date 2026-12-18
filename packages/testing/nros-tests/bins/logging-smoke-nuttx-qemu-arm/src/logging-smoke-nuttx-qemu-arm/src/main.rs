@@ -8,7 +8,7 @@
 //!
 //! #127 — this bin previously carried its OWN `nsh_main` + a build.rs copy
 //! of the NuttX image link. Both are gone: the board dep supplies the init
-//! entrypoint and (via `nros_board_common::nuttx_image_link`) the
+//! entrypoint and (via `nros_board_build::nuttx_image_link`) the
 //! propagating link directives; `.cargo/config.toml` carries the static
 //! link args.
 

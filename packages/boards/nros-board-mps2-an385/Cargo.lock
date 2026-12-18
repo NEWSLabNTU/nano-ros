@@ -848,7 +848,7 @@ name = "nros-zpico-build"
 version = "0.6.0"
 dependencies = [
  "cc",
- "nros-board-common",
+ "nros-board-build",
  "nros-build-paths",
  "nros-cc-flags",
  "nros-sizing-descriptor",

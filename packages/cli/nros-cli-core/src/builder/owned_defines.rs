@@ -199,11 +199,11 @@ pub const USER_SET: &[OwnedDefine] = &[
 pub const COMPILER_DEFINES: &[OwnedDefine] = &[
     exact(
         "__KERNEL__",
-        "nros-board-common's NuttX helpers, to the cross compiler (linker-script cpp and the builtins stub)",
+        "nros-board-build's NuttX helpers, to the cross compiler (linker-script cpp and the builtins stub)",
     ),
     exact(
         "__NuttX__",
-        "nros-board-common's NuttX helpers, to the cross compiler (linker-script cpp and the builtins stub)",
+        "nros-board-build's NuttX helpers, to the cross compiler (linker-script cpp and the builtins stub)",
     ),
 ];
 
@@ -558,6 +558,6 @@ mod tests {
 
     #[test]
     fn the_image_net_marker_names_the_value_it_formats() {
-        assert_eq!(nros_board_common::image_net::ENV, "NROS_IMAGE_NET");
+        assert_eq!(nros_board_facts::image_net::ENV, "NROS_IMAGE_NET");
     }
 }

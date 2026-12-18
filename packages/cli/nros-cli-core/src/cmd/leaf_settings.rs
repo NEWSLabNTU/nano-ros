@@ -552,7 +552,7 @@ pub(crate) fn may_name_rmw_file(dir: &Path) -> bool {
 }
 
 /// Issue 2096 — imply the zenoh-pico link build knobs an endpoint needs
-/// (`nros_board_common::policy::LINK_BUILD_KNOBS`: `can/…` → `NROS_LINK_CAN`,
+/// (`nros_board_build::policy::LINK_BUILD_KNOBS`: `can/…` → `NROS_LINK_CAN`,
 /// `isotp/…` → `NROS_LINK_ISOTP`), the way [`transport_implications_of`] implies
 /// `NROS_LINK_IP=0` for a serial link.
 ///
@@ -563,7 +563,7 @@ pub(crate) fn may_name_rmw_file(dir: &Path) -> bool {
 /// environment already holds is left alone, and the image's own `[image.<id>]
 /// env` (applied after) still outranks it.
 pub(crate) fn link_build_implications(endpoint: Option<&str>, env: &mut BTreeMap<String, String>) {
-    for knob in nros_board_common::policy::link_build_knobs(endpoint) {
+    for knob in nros_board_build::policy::link_build_knobs(endpoint) {
         env.entry(knob.to_string())
             .or_insert_with(|| "1".to_string());
     }
@@ -779,7 +779,7 @@ pub fn board_rung_from_file(
     carries: BoardRungCarries,
     pkgs: BoardPackages<'_>,
 ) -> Result<BoardRung> {
-    use nros_board_common::platform_config::{BoardKnobsFile, is_board_only_knob};
+    use nros_board_build::platform_config::{BoardKnobsFile, is_board_only_knob};
     use nros_orchestration_ir::leaf_system::KnobValue;
     let file = BoardKnobsFile::load_for_board(path, Some(board))
         .map_err(|e| eyre!("board `{board}`: {e}"))?;
@@ -1379,6 +1379,10 @@ fn unsupported_board_crates(root: &Path) -> Vec<String> {
     out
 }
 
+/// `nros-board-*` crates that are shared support, not boards (GitHub #6842).
+#[cfg(test)]
+const NOT_BOARDS: &[&str] = &["nros-board-common", "nros-board-build", "nros-board-facts"];
+
 /// The `nros-board-*` crates a manifest names, in any dependency table
 /// (target-scoped ones included), by crate (`package = "…"` when renamed).
 /// The in-tree walk's question about a manifest with no image (issue 1305).
@@ -1399,12 +1403,13 @@ fn named_board_crates(doc: &toml::Table) -> Vec<String> {
                         .and_then(|p| p.as_str())
                         .unwrap_or(k.as_str())
                         .replace('_', "-");
-                    // `nros-board-common` is the boards' shared support
-                    // crate (build helpers, the `NROS_IMAGE_NET` codec), not a
-                    // board: a host tool may use it with no image at all
-                    // (`nros-tests` renders a QEMU `-nic` with it, phase-497 W3).
+                    // The boards' shared support crates are not boards: a host
+                    // tool may use them with no image at all (`nros-tests`
+                    // renders a QEMU `-nic` with the `NROS_IMAGE_NET` codec,
+                    // phase-497 W3). GitHub #6842 split the build helpers and
+                    // the facts out of `nros-board-common`.
                     if krate.starts_with("nros-board-")
-                        && krate != "nros-board-common"
+                        && !NOT_BOARDS.contains(&krate.as_str())
                         && !out.contains(&krate)
                     {
                         out.push(krate);
@@ -1704,7 +1709,7 @@ pub fn write_shared(
         {
             crate::orchestration::image_net::write(&leaf.join("build"), &img.image_id, &n)
                 .map_err(|e| eyre!("{e}"))?;
-            env.insert(nros_board_common::image_net::ENV.to_string(), n.text());
+            env.insert(nros_board_facts::image_net::ENV.to_string(), n.text());
         }
     }
 

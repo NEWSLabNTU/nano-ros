@@ -14,7 +14,7 @@
 
 use std::path::Path;
 
-use nros_board_common::manifest::{PORT_LINKS, PortRows};
+use nros_board_build::manifest::{PORT_LINKS, PortRows};
 
 /// The `connect` / `listen` endpoints of a lowered RMW file
 /// (`nros_orchestration_ir::session_properties` text).
@@ -116,7 +116,7 @@ pub fn check_image(
         return Ok(());
     };
     let path = rmw.package_dir.join("nros-rmw.toml");
-    let ports = nros_board_common::manifest::load_port_rows(&path)?;
+    let ports = nros_board_build::manifest::load_port_rows(&path)?;
     if ports.is_empty() {
         return Ok(());
     }
@@ -126,7 +126,7 @@ pub fn check_image(
     else {
         return Ok(());
     };
-    use nros_board_common::platform_config::PlatformsTree;
+    use nros_board_build::platform_config::PlatformsTree;
     let tree = PlatformsTree::load_search_path(&PlatformsTree::default_search_path(
         &root,
         std::env::var("NROS_PLATFORMS_DIR").ok().as_deref(),
@@ -146,14 +146,14 @@ mod tests {
     }
 
     fn zenoh_rows() -> PortRows {
-        nros_board_common::manifest::load_port_rows(
+        nros_board_build::manifest::load_port_rows(
             &repo().join("packages/rmw/zenoh/nros-rmw-zenoh/nros-rmw.toml"),
         )
         .unwrap()
     }
 
     fn run(board: &str, platform: &str, endpoint: &str) -> Result<(), String> {
-        use nros_board_common::platform_config::PlatformsTree;
+        use nros_board_build::platform_config::PlatformsTree;
         let tree =
             PlatformsTree::load_search_path(&PlatformsTree::default_search_path(&repo(), None))
                 .unwrap();
@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn a_port_row_link_outside_the_vocabulary_is_refused() {
         let rows =
-            nros_board_common::manifest::parse_port_rows("[port.posix]\nlinks = [\"tcp\"]\n", "t")
+            nros_board_build::manifest::parse_port_rows("[port.posix]\nlinks = [\"tcp\"]\n", "t")
                 .unwrap();
         let endpoints = vec!["can/vcan0".to_string()];
         let e = check(

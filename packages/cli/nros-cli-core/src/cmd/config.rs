@@ -101,7 +101,7 @@ pub struct ExplainArgs {
 
 /// phase-290 (RFC-0049) — the porter's debugging surface: every knob, its
 /// final value, and WHICH ladder rung set it. Reads the same loader +
-/// resolver the build scripts use (`nros_board_common::platform_config`),
+/// resolver the build scripts use (`nros_board_build::platform_config`),
 /// including live env overrides, so the printout matches what the next
 /// build will bake.
 fn explain(args: ExplainArgs) -> Result<()> {
@@ -155,7 +155,7 @@ pub fn ladder_get(ladder: &Ladder, key: &str) -> Result<String> {
         ));
     };
     if key == "log.max_level" {
-        let levels = nros_board_common::platform_config::LOG_LEVELS;
+        let levels = nros_board_build::platform_config::LOG_LEVELS;
         if let Some(i) = levels.iter().position(|l| *l == v.value) {
             return Ok(i.to_string());
         }
@@ -222,7 +222,7 @@ pub fn ladder_for(
     ws: Option<&Path>,
     env_get: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Ladder> {
-    use nros_board_common::platform_config::{
+    use nros_board_build::platform_config::{
         BoardKnobsFile, KnobSource, PlatformsTree, registry_env,
     };
 
@@ -448,7 +448,7 @@ pub fn ladder_for(
         .map_err(|e| eyre!("{e}"))?
     {
         let value = if name == "max_level" {
-            nros_board_common::platform_config::LOG_LEVELS
+            nros_board_build::platform_config::LOG_LEVELS
                 .get(r.value)
                 .map_or_else(|| r.value.to_string(), |l| (*l).to_string())
         } else {
@@ -605,7 +605,7 @@ pub fn ladder_for(
         // bool that outranks it; one resolver in nros-platform-config.
         (
             "connect_timeout_ms",
-            nros_board_common::platform_config::BUILTIN_ZENOH_CONNECT_TIMEOUT_MS,
+            nros_board_build::platform_config::BUILTIN_ZENOH_CONNECT_TIMEOUT_MS,
         ),
         ("connect_forever", 0),
     ];
@@ -635,7 +635,7 @@ pub fn ladder_for(
             env_get,
             &[(
                 "timeout_ms",
-                nros_board_common::platform_config::BUILTIN_SERVICE_TIMEOUT_MS,
+                nros_board_build::platform_config::BUILTIN_SERVICE_TIMEOUT_MS,
             )],
         )
         .map_err(|e| eyre!("{e}"))?
@@ -1001,7 +1001,7 @@ mod tests {
         // The env rung outranks the board's; this test is about the board.
         // The name comes from the ladder's own table, so this crate holds no
         // second literal reader of the knob (`check-knob-single-reader`).
-        let env_key = nros_board_common::platform_config::log_env_key("max_level");
+        let env_key = nros_board_build::platform_config::log_env_key("max_level");
         assert!(
             std::env::var_os(env_key).is_none(),
             "unset {env_key} to run this test: it outranks the board rung"

@@ -612,7 +612,7 @@ pub fn qemu_nic(args: QemuNicArgs) -> Result<()> {
     .map_err(|e| eyre!(e))?
     .ok_or_else(|| eyre!("{}: declares no deployment", dir.display()))?;
     if leaf.network.net.is_empty() {
-        println!("{}", nros_board_common::image_net::slirp_nic(&args.model));
+        println!("{}", nros_board_facts::image_net::slirp_nic(&args.model));
         return Ok(());
     }
     let board = leaf.board.clone().ok_or_else(|| {
@@ -638,14 +638,14 @@ pub fn qemu_nic(args: QemuNicArgs) -> Result<()> {
         .ok_or_else(|| eyre!("{}: resolved no interface", leaf.origin_path().display()))?;
     let text = net.text();
     let i = match &args.interface {
-        Some(name) => nros_board_common::image_net::interface(&text, name)
+        Some(name) => nros_board_facts::image_net::interface(&text, name)
             .map_err(|e| eyre!("{e}"))?
             .ok_or_else(|| eyre!("the image has no interface `{name}`"))?,
-        None => nros_board_common::image_net::primary(&text)
+        None => nros_board_facts::image_net::primary(&text)
             .map_err(|e| eyre!("{e}"))?
             .ok_or_else(|| eyre!("the image resolved no interface"))?,
     };
-    let nic = nros_board_common::image_net::qemu_nic(&i, &args.model)
+    let nic = nros_board_facts::image_net::qemu_nic(&i, &args.model)
         .map_err(|e| eyre!("{}: {e}", leaf.origin_path().display()))?;
     println!("{nic}");
     Ok(())

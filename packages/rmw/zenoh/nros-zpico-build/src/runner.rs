@@ -10,10 +10,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-// Phase 149.5 — shared manifest/policy parser moved to
-// `nros-board-common`. Re-import as local module aliases so every
+// Phase 149.5 — the shared manifest/policy parser, now in
+// `nros-board-build` (GitHub #6842). Re-import as local module aliases so every
 // `manifest::*` / `policy::*` reference below stays unchanged.
-use nros_board_common::{manifest, platform_config, policy};
+use nros_board_build::{manifest, platform_config, policy};
 
 use policy::{LinkFeatures, LinkPolicy};
 
@@ -1435,18 +1435,18 @@ fn zenoh_buffer_config_from_env(posix: bool) -> ZenohBufferConfig {
     // C off; rerun the build script when it changes.
     println!("cargo:rerun-if-env-changed=NROS_LINK_IP");
     // Issue 2096 / 2452 — the CAN / ISO-TP / custom knobs `LinkFeatures::from_env` reads
-    // (`nros_board_common::policy::LINK_BUILD_KNOBS`, one row each).
+    // (`nros_board_build::policy::LINK_BUILD_KNOBS`, one row each).
     println!(
         "cargo:rerun-if-env-changed={}",
-        nros_board_common::policy::LINK_CAN_KNOB
+        nros_board_build::policy::LINK_CAN_KNOB
     );
     println!(
         "cargo:rerun-if-env-changed={}",
-        nros_board_common::policy::LINK_ISOTP_KNOB
+        nros_board_build::policy::LINK_ISOTP_KNOB
     );
     println!(
         "cargo:rerun-if-env-changed={}",
-        nros_board_common::policy::LINK_CUSTOM_KNOB
+        nros_board_build::policy::LINK_CUSTOM_KNOB
     );
     let link = LinkFeatures::from_env();
     let (default_frag, default_batch_uni, default_batch_multi) = if posix {
@@ -3803,7 +3803,7 @@ fn build_zenoh_pico_unified(
     // time. The kernel's TU states its own (`kernel_layout_definition`). The
     // shim rides in this build on FreeRTOS, so it is covered too.
     if freertos {
-        nros_board_common::freertos_build::require_kernel_layout(&mut build);
+        nros_board_build::freertos_build::require_kernel_layout(&mut build);
     }
     nros_cc_flags::header_deps::track_header_deps(&mut build);
     nros_cc_flags::compile_commands::compile(&mut build, "zenohpico");
@@ -3814,7 +3814,7 @@ fn build_zenoh_pico_unified(
     // them after us, platform then kernel, so the link no longer depends on
     // which members something earlier happened to pull.
     if freertos {
-        nros_board_common::freertos_build::link_board_archives_after_users();
+        nros_board_build::freertos_build::link_board_archives_after_users();
     }
     nros_cc_flags::header_deps::emit_header_deps(out_dir);
 
@@ -3888,7 +3888,7 @@ fn generate_embedded_version_header(zenoh_pico_src: &Path, include_dir: &Path) {
 
 #[cfg(test)]
 mod platform_watch_tests {
-    use nros_board_common::platform_config::platform_descriptor_files as platform_manifests_to_watch;
+    use nros_board_build::platform_config::platform_descriptor_files as platform_manifests_to_watch;
     use std::path::PathBuf;
 
     /// A unique scratch dir, without a `tempfile` dev-dependency: adding one

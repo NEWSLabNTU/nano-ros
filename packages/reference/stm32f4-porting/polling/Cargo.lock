@@ -400,14 +400,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nros-board-common"
-version = "0.6.0"
-dependencies = [
- "nros-board-build",
- "nros-board-facts",
-]
-
-[[package]]
 name = "nros-board-facts"
 version = "0.6.0"
 dependencies = [
@@ -628,7 +620,7 @@ name = "nros-zpico-build"
 version = "0.6.0"
 dependencies = [
  "cc",
- "nros-board-common",
+ "nros-board-build",
  "nros-build-paths",
  "nros-cc-flags",
  "nros-sizing-descriptor",

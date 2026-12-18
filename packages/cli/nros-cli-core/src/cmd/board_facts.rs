@@ -31,7 +31,7 @@ use crate::orchestration::{
     board_descriptor::{BoardCatalog, BoardDescriptor},
     site_config::SiteConfig,
 };
-use nros_board_common::platform_config::PLATFORM_CONFIG_FILENAME;
+use nros_board_build::platform_config::PLATFORM_CONFIG_FILENAME;
 
 #[derive(Debug, ClapArgs)]
 pub struct BoardFactsArgs {

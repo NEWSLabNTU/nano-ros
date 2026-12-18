@@ -17,7 +17,7 @@ use clap::{Args as ClapArgs, Subcommand};
 use eyre::{Result, eyre};
 use serde::Serialize;
 
-use nros_board_common::platform_config::PlatformsTree;
+use nros_board_build::platform_config::PlatformsTree;
 
 use crate::{
     cmd::{

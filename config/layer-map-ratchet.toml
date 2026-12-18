@@ -5,13 +5,6 @@
 #
 # One `[[edge]]` per (crate, dependency), keyed by crate name.
 
-# rmw -> boards: the build-helpers modules in nros-board-common.
-[[edge]]
-from = "nros-zpico-build"
-to = "nros-board-common"
-reason = "uses nros-board-common's build-helpers"
-issue = "#6842"
-
 # core -> host: the entry macro lowers through CLI crates.
 # hal -> rmw: zenoh-pico's allocator and serial link.
 [[edge]]

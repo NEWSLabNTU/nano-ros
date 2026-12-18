@@ -15,7 +15,7 @@
 //! `nros-board-nuttx-qemu` shim. Their standalone `[[bin]]` link used to fail on
 //! unresolved NuttX libc/syscall symbols (issue 0127). The board-centric image
 //! link (RFC-0032's "third leg": dynamic link pieces propagate from the board
-//! dep's build.rs via `nros_board_common::nuttx_image_link`, static args in each
+//! dep's build.rs via `nros_board_build::nuttx_image_link`, static args in each
 //! entry's `.cargo/config.toml`) makes each a real, bootable NuttX flat-build
 //! ELF with ZERO entry build.rs. Since phase-535 W5 only the talker is still a
 //! leaf (the board's road witness); the other five roles resolve to the

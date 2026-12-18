@@ -3406,7 +3406,7 @@ fn heap_budget(
     board: &str,
 ) -> Option<usize> {
     let toml = path_env.get("NROS_BOARD_TOML")?;
-    nros_board_common::platform_config::BoardKnobsFile::load_for_board(toml, Some(board))
+    nros_board_build::platform_config::BoardKnobsFile::load_for_board(toml, Some(board))
         .ok()?
         .knobs
         .memory

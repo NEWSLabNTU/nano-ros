@@ -562,7 +562,7 @@ pub fn count_callbacks_with_metadata(
 /// to the documented default. A platform with no tree entry of its own
 /// (`esp32`, `stm32`) takes the same fallback.
 fn resolve_max_cbs_through_ladder(platform: &str) -> Option<usize> {
-    use nros_board_common::platform_config::PlatformsTree;
+    use nros_board_build::platform_config::PlatformsTree;
     use nros_orchestration_ir::executor_sizing as sz;
 
     // The one SDK-root ladder (RFC-0103 D6): a checkout enclosing cwd, then
@@ -657,7 +657,7 @@ pub fn check_executor_capacity(
     // (an out-of-tree consumer, or no platform named), because a capacity check
     // that refuses to run is worse than one using the built-in default.
     let build_default = resolve_max_cbs_through_ladder(platform.kebab()).unwrap_or_else(|| {
-        nros_board_common::platform_config::executor_env_only("max_cbs", sz::DEFAULT_MAX_CBS)
+        nros_board_build::platform_config::executor_env_only("max_cbs", sz::DEFAULT_MAX_CBS)
     });
     let (capacity, fix) = match declared {
         Some(n) => (
@@ -1154,7 +1154,7 @@ mod executor_capacity_tests {
     /// tree at all.
     #[test]
     fn the_ladder_is_handed_a_name_the_platforms_tree_knows() {
-        use nros_board_common::platform_config::PlatformsTree;
+        use nros_board_build::platform_config::PlatformsTree;
 
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         // No `$NROS_PLATFORMS_DIR` root: env is process-global and racy under a

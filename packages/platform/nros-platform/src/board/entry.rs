@@ -57,7 +57,7 @@ pub struct DeployOverlay {
     /// `NROS_IMAGE_NET` text `nros sync` rendered from `[image.<id>.net.<if>]`,
     /// `[network.<name>]` and the board's `[board.net]`, baked verbatim.
     /// `None` → the image states no interface; keep the board default. Decoded
-    /// by `nros_board_common::image_net` — this crate carries it, it does not
+    /// by `nros_board_facts::image_net` — this crate carries it, it does not
     /// read it.
     ///
     /// It replaced three fields (`ip`, `gateway`, `netmask`) that `nros::main!`
