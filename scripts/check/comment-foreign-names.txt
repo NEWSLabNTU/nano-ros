@@ -93,6 +93,7 @@ configUSE_NEWLIB_REENTRANT
 errCOULD_NOT_ALLOCATE_REQUIRED_MEMORY
 pcHead
 portENTER_CRITICAL
+portSIZE_OF_TASK_STACK_USE_FPU
 prvIsFreeRTOSThread
 pvPortRealloc
 pxPortInitialiseStack
