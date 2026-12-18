@@ -41,6 +41,12 @@ const CELLS_GENERATED: &[Cell] = &[
     // `docs/reference/source-timestamps.md`).
     cell(Linux, Rust, Cyclonedds, Pubsub, Example, Runtime).with(&[Config::ClockBoard]),
     cell(Linux, Rust, Xrce, Pubsub, Example, Runtime).with(&[Config::ClockBoard]),
+    // GitHub #7096 -- the board's OWN wall clock on an RTOS: the mps3-an536
+    // FreeRTOS C++ talker with `source = "board"` and no stub hook, so the
+    // board's PL031 RTC answers and the clock is host UTC. The board has no axis
+    // of its own (issue #6439), so it sits on the FreeRTOS coordinate.
+    // `tests/freertos_an536_board_clock.rs` runs it.
+    cell(FreertosMps2, Cpp, Cyclonedds, Pubsub, Example, Runtime).with(&[Config::ClockBoard]),
     // issue 1384 — `examples/linux/c/custom-platform`, the one in-tree caller
     // of `rclc_executor_node_init` that creates an eager entity. Its
     // fixtures.toml row was BUILD-ONLY, so nothing ran the binary and its

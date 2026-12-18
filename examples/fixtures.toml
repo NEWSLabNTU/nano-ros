@@ -1465,6 +1465,19 @@ image = "mps3_an536_slirp"
 # not a `cmake_defs` row: since issue 1946 the CMake road carries it.
 cmake_defs = { NROS_PLATFORM = "freertos", NROS_BOARD = "mps3-an536-freertos" }
 
+# GitHub #7096 -- the mps3-an536 talker whose wall clock is the board's own
+# PL031 RTC (`[knobs.clock] source = "board"`, no stub hook linked);
+# `tests/freertos_an536_board_clock.rs` holds its reports against host UTC.
+[[workspace_fixture]]
+id = "workspace-cpp-mps3-an536-freertos-clock-board"
+platform = "freertos"
+lang = "cpp"
+rmw = "cyclonedds"
+dir = "examples/workspaces/cpp"
+bringup = "src/pubsub_bringup"
+image = "an536_talker_board_clock"
+cmake_defs = { NROS_PLATFORM = "freertos", NROS_BOARD = "mps3-an536-freertos" }
+
 # phase-441 W6, fragmented leg (issue 0917) — the same bringup's second image,
 # a LISTENER for an 8-fragment `std_msgs/String`, for a host rclpy publisher
 # over the same slirp recipe. Same bringup, so the same configure and the same
