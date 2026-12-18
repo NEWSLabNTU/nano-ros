@@ -23,7 +23,13 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tmp="$(mktemp -d)"
 cargo_pid=""
 cleanup() {
-    [ -n "$cargo_pid" ] && kill "$cargo_pid" 2>/dev/null || true
+    # Release the build script before killing cargo: it is cargo's child, and
+    # a SIGTERM to cargo does not reach it.
+    : >"$tmp/release" 2>/dev/null || true
+    if [ -n "$cargo_pid" ]; then
+        kill "$cargo_pid" 2>/dev/null || true
+        wait "$cargo_pid" 2>/dev/null || true
+    fi
     rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -39,32 +45,54 @@ mkdir -p "$crate/src"
 printf '%s\n' '[package]' 'name = "trimlive"' 'version = "0.0.0"' 'edition = "2021"' \
     'build = "build.rs"' '[workspace]' >"$crate/Cargo.toml"
 printf '%s\n' 'fn main() {}' >"$crate/src/main.rs"
-# The build script signals it is running, then holds the build until released
-# (bounded, so a failed test can never leave a build behind).
+# The build script signals it is running, then holds the build until the test
+# releases it. The hold is not a time budget: a report that runs long under
+# load must still see the build held, so the only bound (30 min) is a backstop
+# for a test killed before its cleanup could release it.
 printf '%s\n' \
     'fn main() {' \
     '    let dir = std::env::var("TRIMLIVE_DIR").unwrap();' \
     '    std::fs::write(format!("{dir}/started"), b"").unwrap();' \
-    '    for _ in 0..1200 {' \
+    '    for _ in 0..18000 {' \
     '        if std::path::Path::new(&format!("{dir}/release")).exists() { return; }' \
     '        std::thread::sleep(std::time::Duration::from_millis(100));' \
     '    }' \
     '}' >"$crate/build.rs"
 
+# The scratch crate lives outside the checkout, so rustup would build it with
+# the host's DEFAULT toolchain, not the one the trim is written against: a
+# newer cargo lays out its build dir differently (no `.fingerprint/`), and the
+# report then reads zero units whatever holds them. Name the pinned channel.
+pinned="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$root/rust-toolchain.toml")"
+[ -n "$pinned" ] || { echo "  FAIL no channel in $root/rust-toolchain.toml"; exit 1; }
+
 target="$tmp/target"
-(cd "$crate" && TRIMLIVE_DIR="$tmp" RUSTC_WRAPPER= \
-    exec cargo build --target-dir "$target" >"$tmp/cargo.log" 2>&1) &
+# The scratch build runs outside the pools a gate shares: no inherited
+# jobserver (a gate's parallel cargo builds hold every token, so a client
+# waits for one before it compiles anything), its own CARGO_HOME (no wait on
+# the shared package-cache lock), and offline (it has no dependencies).
+(cd "$crate" && exec env -u MAKEFLAGS -u MFLAGS -u CARGO_MAKEFLAGS \
+    TRIMLIVE_DIR="$tmp" RUSTC_WRAPPER= CARGO_HOME="$tmp/cargo-home" RUSTUP_TOOLCHAIN="$pinned" \
+    cargo build --offline --target-dir "$target" >"$tmp/cargo.log" 2>&1) &
 cargo_pid=$!
-for _ in $(seq 1 600); do
-    [ -e "$tmp/started" ] && break
+# Wait on the build script's signal for as long as cargo is alive; how long
+# compiling build.rs takes is the host's load, not something under test. The
+# bound only keeps a wedged cargo from hanging the gate, and says so.
+waited=0
+until [ -e "$tmp/started" ]; do
     if ! kill -0 "$cargo_pid" 2>/dev/null; then
         echo "  FAIL cargo exited before its build script ran:"
         sed 's/^/       /' "$tmp/cargo.log"
         exit 1
     fi
+    if [ "$waited" -ge 9000 ]; then
+        echo "  FAIL cargo is alive but its build script has not started after 15 min:"
+        sed 's/^/       /' "$tmp/cargo.log"
+        exit 1
+    fi
     sleep 0.1
+    waited=$((waited + 1))
 done
-[ -e "$tmp/started" ] || { echo "  FAIL the build script never started"; exit 1; }
 
 printf '%s\n' '[area.live]' 'budget_gib = 0' 'unit = "artifacts"' >"$tmp/budgets.toml"
 
