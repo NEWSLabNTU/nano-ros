@@ -392,6 +392,22 @@ A capture is written in one of two forms:
   the lowest priority appends new entries every flush. A run that is killed
   keeps everything up to its last flush.
 
+**What streaming costs, measured.** Each flush's drain entry is the
+measurement (GitHub #7073, a talker image with one 1 s timer):
+
+| image | flush every | cost of one flush |
+| --- | --- | --- |
+| Linux, a host thread | 100 ms | 0.7–94 µs |
+| FreeRTOS on POSIX | 100 ms | 0 (below the 1 ms tick) |
+| MPS3-AN536 under QEMU, over semihosting | 100 ms | 0–1 ms, at the 1 ms tick |
+
+On MPS3-AN536 a flush can cost up to about 1 ms of every 100 ms, and while
+it runs the guest is stopped in a semihosting call. That is the same order as
+the timing an island measures: a 4 ms release-to-egress path, for example.
+So a streamed capture there perturbs what it measures, and the drain entries
+show by how much. For timing work under QEMU, use the zero-perturbation path
+below, which reads the ring after the run and adds nothing to it.
+
 **Still to come, in later steps of GitHub #7073:**
 - the writers: a file on Linux and FreeRTOS on POSIX, semihosting on
   MPS3-AN536, and `nros run --trace`, which puts the file next to the run's

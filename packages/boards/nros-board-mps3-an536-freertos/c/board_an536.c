@@ -451,3 +451,53 @@ void nros_board_eth_isr(void) {
     lan9118_lwip_rx_irq_mask(&lan9118_netif);
     nros_freertos_net_wake_from_isr();
 }
+
+/* ---- Trace capture over semihosting (GitHub #7073) ----------------------
+ *
+ * The family's drain task (`freertos_trace_capture.c`) streams the trace ring
+ * through these. This board runs under QEMU with semihosting on
+ * (`nros-board.toml`), so the capture is a host file: `nros run --trace` puts
+ * its path on semihosting's command line as `nros-trace=<path>` (the QEMU
+ * runner adds it), and the image opens it only when asked. Without that
+ * argument nothing is opened and the ring records in RAM only.
+ */
+#define SH_SYS_OPEN 0x01
+#define SH_SYS_WRITE 0x05
+#define SH_SYS_GET_CMDLINE 0x15
+#define SH_MODE_WB 5 /* "wb" */
+
+int nros_freertos_semihost(int op, void *args);
+
+static int trace_fd = -1;
+static char trace_cmdline[256];
+
+int nros_trace_capture_open(void) {
+    uint32_t get[2] = {(uint32_t)(uintptr_t)trace_cmdline, sizeof(trace_cmdline) - 1};
+    if (nros_freertos_semihost(SH_SYS_GET_CMDLINE, get) != 0) {
+        return -1;
+    }
+    trace_cmdline[get[1] < sizeof(trace_cmdline) ? get[1] : sizeof(trace_cmdline) - 1] = '\0';
+    static const char key[] = "nros-trace=";
+    char *path = strstr(trace_cmdline, key);
+    if (path == NULL) {
+        return -1;
+    }
+    path += sizeof(key) - 1;
+    char *end = path;
+    while (*end != '\0' && *end != ' ') {
+        end++;
+    }
+    *end = '\0';
+    uint32_t open[3] = {(uint32_t)(uintptr_t)path, SH_MODE_WB, (uint32_t)(end - path)};
+    trace_fd = nros_freertos_semihost(SH_SYS_OPEN, open);
+    return trace_fd >= 0 ? 0 : -1;
+}
+
+void nros_trace_capture_write(void *ctx, const uint8_t *data, uint32_t len) {
+    (void)ctx;
+    if (trace_fd < 0) {
+        return;
+    }
+    uint32_t write[3] = {(uint32_t)trace_fd, (uint32_t)(uintptr_t)data, len};
+    (void)nros_freertos_semihost(SH_SYS_WRITE, write);
+}

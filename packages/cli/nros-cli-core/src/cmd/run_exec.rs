@@ -1470,6 +1470,34 @@ pub fn trace_file(trace: Option<Option<&Path>>, run_dir: &Path, image: &str) -> 
     })
 }
 
+/// The plan with the trace file on its semihosting command line, for a
+/// guest that has one; `None` for a plan without semihosting.
+///
+/// A target has no environment, and opening a host file over semihosting on
+/// a board with no debugger attached stops the core, so an image may only
+/// open one when it is ASKED: `arg=nros-trace=<path>` on
+/// `-semihosting-config`, which the image reads with the semihosting
+/// command-line call. QEMU splits that option on commas and the guest's
+/// command line on spaces, so a path holding either is refused.
+pub fn with_trace_argument(plan: &RunPlan, path: &Path) -> Result<Option<RunPlan>, String> {
+    let Some(cfg) = plan.args.get("semihosting") else {
+        return Ok(None);
+    };
+    let p = path.display().to_string();
+    if p.contains([',', ' ', '\t', '\n']) {
+        return Err(format!(
+            "`--trace`: the file `{p}` holds a comma or a space, which QEMU's \
+             semihosting command line cannot carry; name a path without them"
+        ));
+    }
+    let mut traced = plan.clone();
+    traced.args.insert(
+        "semihosting".to_string(),
+        format!("{cfg},arg=nros,arg=nros-trace={p}"),
+    );
+    Ok(Some(traced))
+}
+
 /// Where a session writes its plan and logs: `<ws>/build/nros/run/<image>/`.
 #[must_use]
 pub fn run_dir(ws: &Path, image: &str) -> PathBuf {
@@ -1897,6 +1925,31 @@ pub fn execute_report_gated(
         plan
     };
 
+    // GitHub #7073 -- where the image streams its trace ring. A file left by
+    // an earlier run is removed first, so what is there afterwards is this
+    // run's. A semihosting guest has no environment, so it is told on
+    // semihosting's command line instead (`with_trace_argument`).
+    let trace_out = trace_file(
+        x.exec.trace.as_ref().map(|t| t.as_deref()),
+        &dir,
+        &plan.image,
+    );
+    let traced;
+    let plan: &RunPlan = match &trace_out {
+        Some(t) => {
+            let _ = std::fs::remove_file(t);
+            match with_trace_argument(plan, t) {
+                Ok(Some(p)) => {
+                    traced = p;
+                    &traced
+                }
+                Ok(None) => plan,
+                Err(e) => return fail(exit::PLAN_UNRESOLVED, &e),
+            }
+        }
+        None => plan,
+    };
+
     let plan_path = dir.join(if gate.is_some() {
         "console-plan.json"
     } else {
@@ -2005,16 +2058,8 @@ pub fn execute_report_gated(
     if let RouterMode::External(l) = &mode {
         cmd.env("NROS_LOCATOR", l);
     }
-    // GitHub #7073 -- where the image streams its trace ring. A file left by
-    // an earlier run is removed first, so what is there afterwards is this
-    // run's.
-    let trace_out = trace_file(
-        x.exec.trace.as_ref().map(|t| t.as_deref()),
-        &dir,
-        &plan.image,
-    );
+    // GitHub #7073 -- a host image streams its trace ring to this file.
     if let Some(t) = &trace_out {
-        let _ = std::fs::remove_file(t);
         cmd.env("NROS_TRACE_OUT", t);
     }
     if let Some(o) = own.as_ref().filter(|o| o.image_env) {
@@ -2445,6 +2490,31 @@ mod tests {
 
     fn declared(peer: HostPeer) -> DeclaredPeer {
         Ok((peer, "rmw `test` (test)".into()))
+    }
+
+    /// GitHub #7073 -- a semihosting guest is told the trace file on its
+    /// command line; a plan without semihosting is unchanged, and a path QEMU
+    /// cannot carry is refused.
+    #[test]
+    fn a_semihosting_plan_carries_the_trace_file() {
+        let mut p = plan(false, None);
+        assert_eq!(
+            with_trace_argument(&p, Path::new("/r/t.trace"))
+                .unwrap()
+                .map(|_| ()),
+            None
+        );
+        p.args
+            .insert("semihosting".into(), "enable=on,target=native".into());
+        let t = with_trace_argument(&p, Path::new("/r/t.trace"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            t.args["semihosting"],
+            "enable=on,target=native,arg=nros,arg=nros-trace=/r/t.trace"
+        );
+        assert!(with_trace_argument(&p, Path::new("/r/a b.trace")).is_err());
+        assert!(with_trace_argument(&p, Path::new("/r/a,b.trace")).is_err());
     }
 
     /// GitHub #7073 -- `--trace` alone puts the trace beside the run's logs;
