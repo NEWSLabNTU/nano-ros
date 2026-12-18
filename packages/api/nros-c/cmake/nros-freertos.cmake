@@ -576,13 +576,18 @@ function(nros_freertos_build_lwip)
     set(_lwip_sources
         ${_core} ${_core4} ${_api}
         "${LWIP_DIR}/src/netif/ethernet.c"
-        # FreeRTOS sys_arch
-        "${_NFL_CONTRIB_DIR}/sys_arch.c"
+        # FreeRTOS sys_arch: the contrib file compiled through the family's
+        # wrapper, which moves lwIP's TLS slot off the port's and creates its
+        # threads FPU-aware. The wrapper includes "sys_arch.c" from the
+        # contrib directory (a PRIVATE include below).
+        # GitHub #7104.
+        "${_NROS_FREERTOS_FAMILY_CONFIG_DIR}/../c/nros_lwip_sys_arch.c"
         ${_NFL_EXTRA_SOURCES})
 
     add_library(lwip STATIC ${_lwip_sources})
     target_include_directories(lwip PUBLIC
         ${NROS_FREERTOS_INCLUDES} ${_lwip_includes})
+    target_include_directories(lwip PRIVATE "${_NFL_CONTRIB_DIR}")
     target_compile_options(lwip PRIVATE -O2 -w)
 
     set(NROS_FREERTOS_LWIP_INCLUDES "${_lwip_includes}" PARENT_SCOPE)
