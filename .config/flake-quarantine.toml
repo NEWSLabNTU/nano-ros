@@ -104,3 +104,12 @@ reason = """
 one-record gap between the console and Zephyr's drop notices, seen only under
 about 25 times CI's drop pressure. Its cause is not settled: the kept console
 logs hold only their last 256 KiB. #7078 repros with full logs."""
+
+[[quarantined]]
+test = "realtime_sched_tasks"
+binary = "nros-tests::realtime_sched_tasks_e2e"
+issue = "#7100"
+added = "2026-12-18"
+expires = "2027-01-01"
+evidence = "failed in run-matrix / tier 1 (cells) (https://github.com/NEWSLabNTU/nano-ros/actions/runs/50238558315) after 155.0 s, row zephyr/rust-a53 missing 'sched task high is dispatching'; passed solo (--test-threads=1) in 79.5 s; no per-test timeout override, so the margin is the lane default, and the red was a missing marker, not a timeout"
+reason = "start race or load flake: passes solo, fails under load"
