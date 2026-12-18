@@ -410,7 +410,16 @@ fn mtime_nanos(p: &Path) -> Option<u128> {
     )
 }
 
-fn write_srcbaseline(path: &Path, binary_path: &Path, bin_hash: u64, files: &[PathBuf]) {
+/// `carried` are entries of the previous baseline kept as they were: an input
+/// the unchanged image was built from that is missing right now (GitHub #7077,
+/// see [`changed_content_input`]).
+fn write_srcbaseline(
+    path: &Path,
+    binary_path: &Path,
+    bin_hash: u64,
+    files: &[PathBuf],
+    carried: &[(PathBuf, (u128, u64, u64))],
+) {
     if any_simulated_edit() {
         return;
     }
@@ -441,6 +450,9 @@ fn write_srcbaseline(path: &Path, binary_path: &Path, bin_hash: u64, files: &[Pa
         };
         out.push_str(&format!("{mtime} {} {h} {}\n", meta.len(), f.display()));
     }
+    for (f, (mtime, size, h)) in carried {
+        out.push_str(&format!("{mtime} {size} {h} {}\n", f.display()));
+    }
     // Atomic: write a pid-unique temp then rename, so parallel test processes
     // sharing a fixture never read a half-written baseline.
     let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
@@ -460,6 +472,22 @@ pub(crate) fn candidates_changed_content_policy(
     candidates: &[PathBuf],
     first_sight_is_fresh: bool,
 ) -> Option<bool> {
+    changed_content_input(binary_path, candidates, first_sight_is_fresh).map(|d| d.is_some())
+}
+
+/// [`candidates_changed_content_policy`], naming the input that decided a
+/// STALE answer: `Some(Some(path))` is stale because of `path`, `Some(None)`
+/// is fresh, `None` is inconclusive.
+///
+/// GitHub #7077: a STALE verdict printed the leaf directory as `newer:`, a
+/// directory older than the image, and not the input whose bytes moved, so
+/// the reader went looking in the wrong place. A rebuilt binary whose baseline
+/// may not be trusted is decided by the binary itself.
+pub(crate) fn changed_content_input(
+    binary_path: &Path,
+    candidates: &[PathBuf],
+    first_sight_is_fresh: bool,
+) -> Option<Option<PathBuf>> {
     let bin_hash = hash_file_content(binary_path)?;
 
     let mut files = Vec::new();
@@ -563,24 +591,41 @@ pub(crate) fn candidates_changed_content_policy(
     // forever. Measured at five consecutive STALE verdicts on
     // `build-cortex-m-c-talker-zenoh` across two full rebuilds, with nothing
     // under any watched path newer than the image.
+    let rebuilt = match (stored_bin_mtime, bin_mtime) {
+        (Some(stored), Some(now)) => stored_bin != Some(bin_hash) || stored != now,
+        _ => stored_bin != Some(bin_hash),
+    };
+    // GitHub #7077 — an input the UNCHANGED image was built from, missing right
+    // now, keeps its recorded entry when the baseline is refreshed. Dropping it
+    // made its return read as a new input: deleting `packages/cli/target` (the
+    // `nros` CLI is a configure input), running a test, then `just setup-cli`
+    // rebuilding the CLI byte-for-byte turned the image STALE. Kept, the
+    // returning file is judged by its bytes like any other. A rebuilt image
+    // records only what it was rebuilt from.
+    let carried: Vec<(PathBuf, (u128, u64, u64))> = if rebuilt {
+        Vec::new()
+    } else {
+        stored
+            .iter()
+            .filter(|(p, _)| !p.exists())
+            .map(|(p, e)| (p.clone(), *e))
+            .collect()
+    };
+
     if let Some(bin_m) = bin_mtime
         && files
             .iter()
             .filter_map(|f| mtime_nanos(f))
             .all(|src_m| src_m <= bin_m)
     {
-        write_srcbaseline(&baseline_path, binary_path, bin_hash, &files);
-        return Some(false);
+        write_srcbaseline(&baseline_path, binary_path, bin_hash, &files, &carried);
+        return Some(None);
     }
 
-    let rebuilt = match (stored_bin_mtime, bin_mtime) {
-        (Some(stored), Some(now)) => stored_bin != Some(bin_hash) || stored != now,
-        _ => stored_bin != Some(bin_hash),
-    };
     if rebuilt {
         if first_sight_is_fresh {
-            write_srcbaseline(&baseline_path, binary_path, bin_hash, &files);
-            return Some(false);
+            write_srcbaseline(&baseline_path, binary_path, bin_hash, &files, &[]);
+            return Some(None);
         }
         // A stale verdict verifies NOTHING, so it must not leave a baseline
         // behind: doing so made the very next call compare against bytes that
@@ -588,7 +633,7 @@ pub(crate) fn candidates_changed_content_policy(
         // into a permanent pass. Caught by
         // `a_stale_verdict_reports_its_own_reasoning_and_its_age`, which probes
         // the same artifact three times.
-        return Some(true);
+        return Some(Some(binary_path.to_path_buf()));
     }
 
     // Binary unchanged: only content-hash files whose (mtime,size) moved.
@@ -597,7 +642,7 @@ pub(crate) fn candidates_changed_content_policy(
         let Some((mtime, size, _)) = file_meta(f) else {
             // Unreadable now but tracked before → treat as a change.
             if stored.contains_key(f) {
-                return Some(true);
+                return Some(Some(f.clone()));
             }
             continue;
         };
@@ -609,18 +654,18 @@ pub(crate) fn candidates_changed_content_policy(
                 // (mtime,size) moved — disambiguate by content.
                 match hash_file_content(f) {
                     Some(h) if h == sh => refreshed = true, // mtime artifact only
-                    Some(_) => return Some(true),           // real content change
-                    None => return Some(true),
+                    Some(_) => return Some(Some(f.clone())), // real content change
+                    None => return Some(Some(f.clone())),
                 }
             }
             // A watched file that did not exist at baseline time → real add.
-            None => return Some(true),
+            None => return Some(Some(f.clone())),
         }
     }
     if refreshed {
-        write_srcbaseline(&baseline_path, binary_path, bin_hash, &files);
+        write_srcbaseline(&baseline_path, binary_path, bin_hash, &files, &carried);
     }
-    Some(false)
+    Some(None)
 }
 
 // ---------------------------------------------------------------------------
@@ -1085,6 +1130,89 @@ mod tests {
 
     /// Issue 1849 — a simulated edit is seen by the content probe, changes no
     /// byte on disk, writes no baseline, and is gone when the closure returns.
+    /// GitHub #7077 — a STALE verdict names the input whose bytes moved, not a
+    /// directory, so the reader is sent to the file that decided it.
+    #[test]
+    fn a_stale_verdict_names_the_input_that_decided_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let quiet = dir.path().join("prj.conf");
+        let edited = dir.path().join("CMakeLists.txt");
+        fs::write(&quiet, b"CONFIG_A=y\n").expect("write source");
+        fs::write(&edited, b"project(x)\n").expect("write source");
+        let bin = dir.path().join("zephyr.exe");
+        fs::write(&bin, b"image").expect("write binary");
+        let files = vec![quiet.clone(), edited.clone()];
+
+        assert_eq!(
+            changed_content_input(&bin, &files, true),
+            Some(None),
+            "a binary newer than its sources is fresh"
+        );
+        let decided = with_simulated_edit(&edited, b"project(y)\n".to_vec(), || {
+            changed_content_input(&bin, &files, true)
+        });
+        assert_eq!(
+            decided,
+            Some(Some(edited.clone())),
+            "the verdict must name the edited input"
+        );
+        assert_eq!(
+            with_simulated_edit(&edited, b"project(y)\n".to_vec(), || {
+                candidates_changed_content_policy(&bin, &files, true)
+            }),
+            Some(true),
+            "the boolean form agrees"
+        );
+    }
+
+    /// GitHub #7077 — an input missing for a while, then restored with the
+    /// same bytes, is not an edit. Measured: deleting `packages/cli/target`
+    /// (the `nros` CLI is a configure input of every Zephyr image), running a
+    /// test, then `just setup-cli` rebuilding the CLI byte-for-byte turned the
+    /// image STALE, because the refreshed baseline had dropped the CLI and its
+    /// return read as a new input.
+    #[test]
+    fn an_input_restored_with_the_same_bytes_is_not_an_edit() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let kept = dir.path().join("prj.conf");
+        let tool = dir.path().join("nros");
+        fs::write(&kept, b"CONFIG_A=y\n").expect("write source");
+        fs::write(&tool, b"tool v1").expect("write tool");
+        let bin = dir.path().join("zephyr.exe");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&bin, b"image").expect("write binary");
+        let files = vec![kept.clone(), tool.clone()];
+        assert_eq!(changed_content_input(&bin, &files, true), Some(None));
+
+        // The tool is deleted, and a probe in between refreshes the baseline.
+        fs::remove_file(&tool).unwrap();
+        assert_eq!(
+            changed_content_input(&bin, &files, true),
+            Some(None),
+            "a missing input does not make the image stale by itself"
+        );
+
+        // Rebuilt byte-for-byte: a newer mtime, the same content.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&tool, b"tool v1").unwrap();
+        assert_eq!(
+            changed_content_input(&bin, &files, true),
+            Some(None),
+            "the same bytes back under a new mtime are not an edit"
+        );
+
+        // Back with different bytes, it is, and the verdict names it.
+        fs::remove_file(&tool).unwrap();
+        assert_eq!(changed_content_input(&bin, &files, true), Some(None));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&tool, b"tool v2").unwrap();
+        assert_eq!(
+            changed_content_input(&bin, &files, true),
+            Some(Some(tool.clone())),
+            "different bytes are an edit, named"
+        );
+    }
+
     #[test]
     fn a_simulated_edit_is_seen_by_the_probe_and_touches_nothing() {
         let dir = tempfile::tempdir().expect("tempdir");

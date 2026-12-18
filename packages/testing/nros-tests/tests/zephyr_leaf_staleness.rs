@@ -12,7 +12,7 @@
 //! which sent two sessions debugging code that was already fixed.
 //!
 //! The assertion drives the REAL resolvers, not the probe underneath them. The
-//! probe (`source_dir_is_stale`) has worked since #147; the defect was that the
+//! probe (`source_dir_stale_input`) has worked since #147; the defect was that the
 //! resolvers never called it. A test that reached past them would have passed on
 //! the broken tree, which is the whole trap.
 
@@ -63,7 +63,7 @@ fn assert_conf_edit_is_seen(build_dir: &str, leaf: &str, resolve: fn() -> TestRe
     let original = fs::read(&conf).expect("read prj.conf");
 
     // Drive the REAL resolver, not the probe underneath it. The bug was never
-    // in the probe — `source_dir_is_stale` has worked since #147; it was that
+    // in the probe — `source_dir_stale_input` has worked since #147; it was that
     // the resolvers did not call it. A test that reached past them would have
     // passed on the broken tree.
     assert!(
