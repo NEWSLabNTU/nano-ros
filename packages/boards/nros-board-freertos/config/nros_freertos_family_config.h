@@ -252,7 +252,15 @@ extern void freertos_assert_failed(const char *file, int line);
 #endif
 #define configUSE_MALLOC_FAILED_HOOK            1
 #define configCHECK_FOR_STACK_OVERFLOW          2
-#define configNUM_THREAD_LOCAL_STORAGE_POINTERS 1
+/* Two thread-local storage slots: slot 0 is left to the port (NXP's
+ * GCC/ARM_CR52_GIC port keeps each task's FPU-context pointer there), and
+ * lwIP's per-thread netconn semaphore takes slot nrosconfigLWIP_TLS_BASE
+ * (c/nros_lwip_sys_arch.c, which refuses a configuration where they meet).
+ * GitHub #7104. */
+#define configNUM_THREAD_LOCAL_STORAGE_POINTERS 2
+#ifndef nrosconfigLWIP_TLS_BASE
+#define nrosconfigLWIP_TLS_BASE 1
+#endif
 
 /* ---- Task stack guard (issue 2507) ----
  * A board that defines NROS_BOARD_TASK_STACK_GUARD to 1 supplies

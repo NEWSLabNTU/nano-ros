@@ -382,12 +382,18 @@ fn main() {
         "src/api/netifapi.c",
         "src/api/sockets.c",
         "src/api/tcpip.c",
-        // Netif + FreeRTOS sys_arch
+        // Netif
         "src/netif/ethernet.c",
-        "contrib/ports/freertos/sys_arch.c",
     ] {
         lwip.file(lwip_dir.join(src));
     }
+    // FreeRTOS sys_arch: lwIP's own contrib file, compiled through the
+    // family's wrapper, which moves lwIP's TLS slot off the port's and creates
+    // its threads FPU-aware. The wrapper includes "sys_arch.c" from the
+    // contrib directory.
+    // GitHub #7104.
+    lwip.include(lwip_dir.join("contrib/ports/freertos"));
+    lwip.file(manifest_dir.join("c/nros_lwip_sys_arch.c"));
     // issue 0478 — cc-rs would hand arm-none-eabi-gcc the clang-only
     // `-mno-omit-leaf-frame-pointer`, which gcc REJECTS. These sites route
     // through neither shared helper, so the policy has to be named here.
