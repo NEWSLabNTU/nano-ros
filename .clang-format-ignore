@@ -27,3 +27,7 @@ packages/api/nros-cpp/tests/compile/rclcpp-examples/upstream/**
 # GitHub #6969 -- autoware_utils_rclcpp's headers, unmodified fixtures.
 packages/api/nros-cpp/tests/compile/autoware-utils-upstream/**
 packages/api/nros-cpp/tests/compile/rclcpp-examples/ported/**
+# GitHub #7080 -- Autoware's rcutils call sites, carried unchanged.
+packages/api/nros-cpp/tests/compile/rcutils-autoware/autoware/**
+packages/api/nros-cpp/tests/compile/rcutils-autoware/autoware_utils_logging/**
+packages/api/nros-cpp/tests/compile/rcutils-autoware/ros_log_writer.cpp

@@ -2382,6 +2382,48 @@ cpp-runtime:
         "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o \
         "$nros_cpp_lib" -lpthread -ldl -lm
     "$gen/nros-cpp-tests-runtime"/logger_names_and_levels_runtime
+    # GitHub #7080 -- `<rcutils/logging.h>` / `<rcutils/allocator.h>`: the rcutils
+    # calls Autoware makes, by logger name, answer as Humble's librcutils does
+    # (the test passes against it too, measured); then the two Autoware files
+    # that make them (carried unchanged under rcutils-autoware/) compile, and
+    # the headers parse as freestanding C11.
+    for _rc_f in rcutils_logging_runtime.cpp rcutils-autoware/ros_log_writer.cpp \
+                 rcutils-autoware/logger_level_configure_instantiation.cpp; do
+        test -f "packages/api/nros-cpp/tests/compile/$_rc_f" || { echo "ERROR: $_rc_f is MISSING -- this check would pass on absence." >&2; exit 1; }
+    done
+    echo "  - rcutils logging by name answers as upstream's; Autoware's rcutils call sites compile (GitHub #7080)"
+    "$_cxx" -std=c++17 -DNROS_CPP_STD=1 -fno-exceptions -fno-rtti -Wall -Wextra -Werror \
+        -I"$cppgen" \
+        -I"$cgen" \
+        -Ipackages/api/nros-cpp/include \
+        -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include \
+        -Ipackages/platform/nros-platform-api/include \
+        -Ipackages/api/nros-c/tests/run \
+        -o "$gen/nros-cpp-tests-runtime"/rcutils_logging_runtime \
+        packages/api/nros-cpp/tests/compile/rcutils_logging_runtime.cpp \
+        "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o \
+        "$nros_cpp_lib" -lpthread -ldl -lm
+    "$gen/nros-cpp-tests-runtime"/rcutils_logging_runtime
+    for _rc_f in ros_log_writer.cpp logger_level_configure_instantiation.cpp; do
+        "$_cxx" -std=c++17 -DNROS_CPP_STD=1 -Wall -Wextra -Werror \
+            -Ipackages/api/nros-cpp/tests/compile/rcutils-autoware \
+            -I"$cppgen" -I"$cgen" \
+            -Ipackages/api/nros-cpp/include \
+            -Ipackages/api/nros-c/include \
+            -Ipackages/core/nros-rmw-abi/include \
+            -Ipackages/platform/nros-platform-api/include \
+            -c -o "$gen/nros-cpp-tests-runtime/rcutils_autoware_${_rc_f%.cpp}.o" \
+            "packages/api/nros-cpp/tests/compile/rcutils-autoware/$_rc_f"
+    done
+    printf '#include <rcutils/allocator.h>\n#include <rcutils/logging.h>\n' \
+        > "$gen/nros-cpp-tests-runtime/rcutils_c_parse.c"
+    "${CC:-cc}" -std=c11 -ffreestanding -Wall -Wextra -Werror -pedantic \
+        -I"$cgen" \
+        -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include \
+        -Ipackages/platform/nros-platform-api/include \
+        -fsyntax-only "$gen/nros-cpp-tests-runtime/rcutils_c_parse.c"
     # issue 1975 -- the four accessors Jazzy's rclcpp added. A RUN because each
     # would compile as an inert stub (a `clock_type` nothing reads, a timer
     # `get_clock` answering the node's clock); the question is what a created
