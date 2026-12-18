@@ -120,6 +120,14 @@ FAMILY = {
         "`declare_parameters`, over the freestanding `nros::Seq<T, N>` and "
         "`const char*` forms",
     ),
+    "array-interop": (
+        {"NROS_CPP_STD"},
+        "a message's fixed-size array field, `rclcpp::msg_array<T, N>` (GitHub "
+        "#7081): `std::array<T, N>` on the porting surface, so ported code may pass "
+        "it where upstream takes a `std::array`, and a same-layout aggregate with "
+        "std::array's members freestanding, where `<array>` is absent. Both hold "
+        "exactly `T[N]`, so no layout follows the flag",
+    ),
     "bridge-hosted": (
         {"NROS_CPP_STD"},
         "`nros::MultiExecutor` (`bridge.hpp`) is constructed from a "

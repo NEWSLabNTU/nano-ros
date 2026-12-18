@@ -351,6 +351,14 @@ pub const NROS_CODEGEN_VERSION: u32 = CODEGEN_RANGE.1;
 /// member (the Rust mirror reads the count through its own field, by layout),
 /// so every tree from 18 up still compiles and runs.
 ///
+/// 24, MIN unchanged: a generated C++ message spells a
+/// fixed-size array field `rclcpp::msg_array<T, N>` (rosidl's `std::array`,
+/// same `T[N]` layout) and carries rosidl's builder; sequences gain
+/// `emplace_back` / `reserve` and std::vector's member types. A tree from 18
+/// to 23 spells the field `T name[N]`, and the runtime keeps the C-array
+/// `msg_field_eq` overload its `operator==` needs, so it still compiles and
+/// runs.
+///
 /// The range `[NROS_CODEGEN_VERSION_MIN, NROS_CODEGEN_VERSION]` is expressed to
 /// C and C++ as a SET OF DEFINED SYMBOLS rather than as a comparison — see
 /// `nros-build-helpers`' codegen-version anchor — so there is no range check on

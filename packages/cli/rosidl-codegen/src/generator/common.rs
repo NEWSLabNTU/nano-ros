@@ -1014,8 +1014,8 @@ pub(super) fn build_cpp_field(
     let escaped_name = escape_cpp_keyword(&field.name);
     let capped = field.storage_type();
     let field_type: &FieldType = capped.as_ref();
-    // phase-335 step 2 — CppField carries the NEUTRAL facts; the `cpp_type` /
-    // `cpp_array_suffix` pack filters compose the C++ type string. The borrowed
+    // phase-335 step 2 — CppField carries the NEUTRAL facts; the `cpp_type`
+    // pack filter composes the C++ type string. The borrowed
     // VIEW type (`rclcpp::StringView` / `Span<T>` / `LeSpan<T>`) stays computed here
     // (it derives from the CppViewKind, not `field_type`).
     let cp = current_package.unwrap_or("").to_string();

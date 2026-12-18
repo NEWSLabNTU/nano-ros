@@ -24,11 +24,14 @@
 #include "rclcpp/fixed_string.hpp"
 #include "rclcpp/heap_sequence.hpp"
 #include "rclcpp/heap_string.hpp"
+#include "rclcpp/msg_array.hpp"
 
 namespace rclcpp {
 namespace detail {
 
 template <typename T> inline bool msg_field_eq(const T& a, const T& b);
+template <typename T, size_t N>
+inline bool msg_field_eq(const msg_array<T, N>& a, const msg_array<T, N>& b);
 template <typename T, size_t N> inline bool msg_field_eq(const T (&a)[N], const T (&b)[N]);
 template <size_t N> inline bool msg_field_eq(const FixedString<N>& a, const FixedString<N>& b);
 inline bool msg_field_eq(const HeapString& a, const HeapString& b);
@@ -60,7 +63,21 @@ template <typename T> inline bool msg_field_eq(const T& a, const T& b) {
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
+/// A fixed-size array field. Element-wise, so a float element
+/// keeps upstream's `==` and a string element compares by text. Every array
+/// field of a generated message reaches this from its `operator==`, which is
+/// also where its layout against the Rust mirror's `[T; N]` is checked.
+// A tree generated before codegen version 24 spells an array
+// field `T name[N]`. Without this overload its `operator==` would take the
+// generic one above and compare the arrays' addresses.
 template <typename T, size_t N> inline bool msg_field_eq(const T (&a)[N], const T (&b)[N]) {
+    for (size_t i = 0; i < N; ++i)
+        if (!msg_field_eq(a[i], b[i])) return false;
+    return true;
+}
+template <typename T, size_t N>
+inline bool msg_field_eq(const msg_array<T, N>& a, const msg_array<T, N>& b) {
+    static_assert(msg_array_layout_check<T, N>::value, "msg_array layout");
     for (size_t i = 0; i < N; ++i)
         if (!msg_field_eq(a[i], b[i])) return false;
     return true;

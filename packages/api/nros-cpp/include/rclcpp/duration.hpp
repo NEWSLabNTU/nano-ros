@@ -42,6 +42,35 @@ constexpr int64_t NANOSECONDS_PER_SECOND = 1000000000LL;
 
 } // namespace rclcpp
 
+namespace rclcpp {
+namespace detail {
+
+/// Constant-expression C-string equality, for matching a generated message's
+/// `TYPE_NAME` at compile time.
+constexpr bool type_name_eq(const char* a, const char* b) {
+    return *a == *b && (*a == '\0' || type_name_eq(a + 1, b + 1));
+}
+
+/// Whether `M` is the generated `builtin_interfaces/msg/Duration`. Matched by its `TYPE_NAME`, not
+/// by shape: a generated `Time` has the same `{sec, nanosec}` members, and converting one to a
+/// `Duration` would make `now() - msg.header.stamp` ambiguous between `Time - Time` and `Time -
+/// Duration`. Matched by name, not by naming the type, because this header cannot include a
+/// generated package.
+template <typename M, typename = void> struct is_duration_msg {
+    static constexpr bool value = false;
+};
+template <typename M> struct is_duration_msg<M, decltype(static_cast<void>(M::TYPE_NAME))> {
+    static constexpr bool value =
+        type_name_eq(M::TYPE_NAME, "builtin_interfaces::msg::dds_::Duration_");
+};
+template <bool B> struct enable_if_c {};
+template <> struct enable_if_c<true> {
+    using type = void;
+};
+
+} // namespace detail
+} // namespace rclcpp
+
 // ============================================================================
 // `rclcpp::Duration` — DEFINED here (rclcpp:: is the home)
 // ============================================================================
@@ -74,6 +103,16 @@ class Duration {
     constexpr Duration(int32_t seconds, uint32_t nanoseconds)
         : ns_(static_cast<int64_t>(seconds) * ::rclcpp::NANOSECONDS_PER_SECOND +
               static_cast<int64_t>(nanoseconds)) {}
+
+    /// From a generated `builtin_interfaces/msg/Duration`, implicitly, as
+    /// upstream's `Duration(const builtin_interfaces::msg::Duration&)` is:
+    /// `rclcpp::Duration timeout = msg.timeout;`.
+    template <typename DurationMsgT, typename = typename detail::enable_if_c<
+                                         detail::is_duration_msg<DurationMsgT>::value>::type>
+    // NOLINTNEXTLINE(google-explicit-constructor)
+    constexpr Duration(const DurationMsgT& msg)
+        : ns_(static_cast<int64_t>(msg.sec) * ::rclcpp::NANOSECONDS_PER_SECOND +
+              static_cast<int64_t>(msg.nanosec)) {}
 
     /// Build from a raw signed nanosecond count.
     static constexpr Duration from_nanoseconds(int64_t nanoseconds) {
@@ -149,6 +188,19 @@ class Duration {
         rcl_duration_t d = rclc_duration_from_nanoseconds(ns_);
         out.sec = d.sec;
         out.nanosec = d.nanosec;
+    }
+
+    /// Upstream's implicit `operator builtin_interfaces::msg::Duration()`:
+    /// `msg.lifespan = rclcpp::Duration::from_seconds(0.1);`.
+    /// Only the generated `Duration` message converts, as the constructor
+    /// above, through `to_msg`.
+    template <typename DurationMsgT, typename = typename detail::enable_if_c<
+                                         detail::is_duration_msg<DurationMsgT>::value>::type>
+    // NOLINTNEXTLINE(google-explicit-constructor)
+    operator DurationMsgT() const {
+        DurationMsgT out{};
+        to_msg(out);
+        return out;
     }
 
   private:
