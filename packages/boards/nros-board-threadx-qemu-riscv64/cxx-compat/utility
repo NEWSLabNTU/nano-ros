@@ -6,6 +6,9 @@
 // It lives in `<type_traits>` now and this header consumes it, so there is one
 // definition and it is in the right place.
 #include <type_traits>
+// The standard's <utility> synopsis includes <initializer_list>, and a port
+// spells `std::initializer_list` with only <utility> in sight.
+#include <initializer_list>
 
 namespace std {
 
@@ -13,6 +16,45 @@ template <class T>
 constexpr typename remove_reference<T>::type&& move(T&& value) noexcept {
     return static_cast<typename remove_reference<T>::type&&>(value);
 }
+
+// The rest of what a ported library takes from a freestanding
+// `<utility>`: `forward`, `swap`, `exchange`, and `addressof`, which the
+// standard puts in `<memory>` but which libstdc++'s `<utility>` makes
+// visible too, and tl_expected relies on that.
+template <class T>
+constexpr T&& forward(typename remove_reference<T>::type& value) noexcept {
+    return static_cast<T&&>(value);
+}
+template <class T>
+constexpr T&& forward(typename remove_reference<T>::type&& value) noexcept {
+    return static_cast<T&&>(value);
+}
+
+template <class T>
+void swap(T& a, T& b) noexcept(is_nothrow_move_constructible<T>::value &&
+                               is_nothrow_move_assignable<T>::value) {
+    T tmp = move(a);
+    a = move(b);
+    b = move(tmp);
+}
+template <class T, decltype(sizeof(0)) N>
+void swap(T (&a)[N], T (&b)[N]) noexcept(noexcept(swap(*a, *b))) {
+    for (decltype(sizeof(0)) i = 0; i < N; ++i) swap(a[i], b[i]);
+}
+
+template <class T, class U = T>
+T exchange(T& obj, U&& new_value) {
+    T old = move(obj);
+    obj = forward<U>(new_value);
+    return old;
+}
+
+template <class T>
+constexpr T* addressof(T& arg) noexcept {
+    return __builtin_addressof(arg);
+}
+template <class T>
+const T* addressof(const T&&) = delete;
 
 } // namespace std
 

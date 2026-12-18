@@ -75,6 +75,7 @@ C_INCLUDE = "packages/api/nros-c/include"
 # need in order to be written without leaning on the shim's shape (RFC-0096 D3
 # says the API carries its own; this says the shim should still be honest).
 PROBE = r"""
+#include <exception>
 #include <new>
 #include <type_traits>
 #include <utility>
@@ -105,10 +106,77 @@ static_assert(std::is_same<std::decay<void(int)>::type, void (*)(int)>::value,
 static_assert(std::is_convertible<int, long>::value, "is_convertible");
 static_assert(std::enable_if<true, int>::type(0) == 0, "enable_if");
 
+// GitHub #7075 (RFC-0156 D5) -- what a ported library takes from
+// `<type_traits>` / `<utility>` / `<exception>` (tl_expected 1.3.2 uses all of
+// it; Eigen the same set). Each trait is asserted both ways, and this probe is
+// also compiled against the HOST's libstdc++, so a shim answer that differs
+// from the standard library's fails there rather than here.
+struct Trivial { int x; };
+struct NoCopy {
+    NoCopy() = default;
+    NoCopy(const NoCopy&) = delete;
+    NoCopy(NoCopy&&) noexcept {}
+    NoCopy& operator=(const NoCopy&) = delete;
+    NoCopy& operator=(NoCopy&&) { return *this; }
+    ~NoCopy() {}
+};
+struct ThrowingMove {
+    ThrowingMove() {}
+    ThrowingMove(ThrowingMove&&) {}
+    ThrowingMove& operator=(ThrowingMove&&) noexcept { return *this; }
+};
+enum class Colour { red };
+struct WithMember { int m; void f(); };
+
+static_assert(std::is_void<const void>::value && !std::is_void<int>::value, "is_void");
+static_assert(std::is_reference<int&>::value && std::is_reference<int&&>::value &&
+              !std::is_reference<int>::value, "is_reference");
+static_assert(std::is_member_pointer<int WithMember::*>::value &&
+              std::is_member_pointer<void (WithMember::*)()>::value &&
+              !std::is_member_pointer<int*>::value, "is_member_pointer");
+static_assert(std::is_scalar<int>::value && std::is_scalar<Colour>::value &&
+              std::is_scalar<int*>::value && std::is_scalar<decltype(nullptr)>::value &&
+              !std::is_scalar<Trivial>::value, "is_scalar");
+static_assert(std::is_integral<const unsigned long>::value && !std::is_integral<float>::value,
+              "is_integral");
+static_assert(std::is_constructible<Trivial>::value && std::is_constructible<long, int>::value &&
+              !std::is_constructible<NoCopy, const NoCopy&>::value, "is_constructible");
+static_assert(std::is_default_constructible<NoCopy>::value, "is_default_constructible");
+static_assert(!std::is_copy_constructible<NoCopy>::value &&
+              std::is_move_constructible<NoCopy>::value, "copy/move constructible");
+static_assert(!std::is_copy_assignable<NoCopy>::value && std::is_move_assignable<NoCopy>::value &&
+              std::is_assignable<int&, long>::value, "assignable");
+static_assert(std::is_trivially_destructible<Trivial>::value &&
+              !std::is_trivially_destructible<NoCopy>::value, "is_trivially_destructible");
+static_assert(std::is_trivially_copy_constructible<Trivial>::value &&
+              std::is_trivially_move_constructible<Trivial>::value &&
+              !std::is_trivially_move_constructible<NoCopy>::value, "trivially constructible");
+static_assert(std::is_trivially_copy_assignable<Trivial>::value &&
+              std::is_trivially_move_assignable<Trivial>::value &&
+              !std::is_trivially_move_assignable<NoCopy>::value, "trivially assignable");
+static_assert(std::is_nothrow_move_constructible<NoCopy>::value &&
+              !std::is_nothrow_move_constructible<ThrowingMove>::value &&
+              std::is_nothrow_copy_constructible<Trivial>::value &&
+              std::is_nothrow_constructible<int, int>::value, "nothrow constructible");
+static_assert(std::is_nothrow_move_assignable<ThrowingMove>::value &&
+              !std::is_nothrow_move_assignable<NoCopy>::value, "nothrow assignable");
+static_assert(std::conjunction<std::true_type, std::true_type>::value &&
+              !std::conjunction<std::true_type, std::false_type>::value, "conjunction");
+static_assert(std::is_same<decltype(std::declval<int>()), int&&>::value, "declval");
+static_assert(std::is_same<decltype(std::forward<int&>(std::declval<int&>())), int&>::value,
+              "forward");
+
+struct Failure : std::exception {
+    const char* what() const noexcept override { return "failure"; }
+};
+
 extern "C" int nros_shim_facilities_probe() {
     int a = 1;
     int b = static_cast<int>(std::move(a)); // <utility> still provides move
-    return make()->v + b;
+    int c = 3;
+    std::swap(a, c);
+    const Failure f;
+    return make()->v + b + a + (*std::addressof(c)) + (f.what()[0] == 'f' ? 0 : 1);
 }
 """
 
@@ -206,6 +274,30 @@ def drop_decay(text):
     return text[:start] + text[end:]
 
 
+def drop_nothrow_move(text):
+    """GitHub #7075 -- a trait a ported library needs, gone."""
+    start = text.find("template <class T>\nstruct is_nothrow_move_constructible")
+    if start < 0:
+        return text
+    end = text.find("};", start) + len("};\n")
+    return text[:start] + text[end:]
+
+
+def compile_host_parity(cc, workdir):
+    """The same probe against the HOST's own standard library (GitHub #7075).
+
+    Every trait assertion in PROBE is a claim about the standard's answer, not
+    the shim's. Compiled against libstdc++ with no shim, a wrong expectation
+    fails here, so a shim cannot pass by agreeing with a wrong assertion.
+    """
+    src = os.path.join(workdir, "host_parity_probe.cpp")
+    with open(src, "w", encoding="utf8") as fh:
+        fh.write(PROBE)
+    cmd = [cc, "-fsyntax-only", "-std=c++17", "-fno-exceptions", "-fno-rtti", src]
+    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    return proc.returncode, proc.stdout + proc.stderr
+
+
 def selftest(cc, workdir):
     """Both gaps this gate exists for, re-introduced into a COPY of the shim.
 
@@ -215,11 +307,13 @@ def selftest(cc, workdir):
     correctly rejected.
     """
     failures = []
-    for label, header, transform in (
+    for index, (label, header, transform) in enumerate((
         ("placement operator new removed", "new", drop_placement_new),
         ("std::decay removed", "type_traits", drop_decay),
-    ):
-        mutated = mutate(THREADX_SHIM, workdir, "mutant_" + header, (header, transform))
+        ("std::is_nothrow_move_constructible removed", "type_traits", drop_nothrow_move),
+    )):
+        mutated = mutate(THREADX_SHIM, workdir, "mutant%d_%s" % (index, header),
+                         (header, transform))
         if mutated is None:
             failures.append("SELFTEST BROKEN: the '%s' mutation changed nothing, so the "
                             "control proves nothing. The shim's text moved; update the "
@@ -287,6 +381,17 @@ def main():
                 "cxx-compat-shim-facilities",
                 "zephyr arm: %s absent (west workspace not checked out)" % ZEPHYR_MINIMAL)
 
+        # --- parity: the probe's assertions are the standard library's --------
+        host_cc = first_available(["c++", "g++", "clang++"])
+        rc, out = compile_host_parity(host_cc, workdir)
+        if rc != 0:
+            failures.append("host parity (%s, its own libstdc++): the probe's trait "
+                            "assertions are NOT the standard library's answers, so a shim "
+                            "agreeing with them proves nothing.\n%s" % (host_cc, out.strip()))
+        else:
+            notes.append("host parity: the probe's assertions hold against %s's own library"
+                         % host_cc)
+
         # --- the negative controls, on the normal path -----------------------
         failures.extend(selftest(threadx_cc, workdir))
 
@@ -303,7 +408,7 @@ def main():
         return 1
 
     print("check-cxx-compat-shim-facilities: OK -- freestanding <new> placement forms and the "
-          "trait set both shims must carry, measured by compiling a probe, with 2 negative "
+          "trait set both shims must carry, measured by compiling a probe, with 3 negative "
           "control(s) that ran and failed as required")
     return skipped
 

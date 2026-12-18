@@ -1,0 +1,29 @@
+// A system header to the compiler: `#include_next` is a GCC extension (see
+// <cmath> beside this file).
+#pragma GCC system_header
+// `<exception>` for Zephyr targets: the toolchain's own when there is one.
+// On Zephyr's minimal libcpp, which has none, the `std::exception` class only.
+// It is one of the headers the C++ standard requires of a freestanding
+// implementation, and a ported library derives its error type from it
+// (tl_expected's `bad_expected_access`) whether or not the build throws.
+// `terminate`, `exception_ptr` and `uncaught_exceptions` need a runtime the
+// minimal libcpp does not provide. Mirrors the ThreadX board shim.
+#if defined(__has_include_next) && __has_include_next(<exception>)
+#  include_next <exception>
+#elif !defined(NROS_ZEPHYR_CXX_COMPAT_EXCEPTION)
+#define NROS_ZEPHYR_CXX_COMPAT_EXCEPTION
+
+namespace std {
+
+class exception {
+  public:
+    exception() noexcept = default;
+    exception(const exception&) noexcept = default;
+    exception& operator=(const exception&) noexcept = default;
+    virtual ~exception() = default;
+    virtual const char* what() const noexcept { return "std::exception"; }
+};
+
+} // namespace std
+
+#endif
