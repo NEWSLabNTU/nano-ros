@@ -95,6 +95,57 @@ function(_nros_package_interface_files pkg_dir out_var)
     set(${out_var} "${_all}" PARENT_SCOPE)
 endfunction()
 
+# _nros_interface_package_dir(<interface_file> <out_var>)
+#   The package <interface_file> belongs to: the nearest folder above it that
+#   holds a `package.xml`, the inverse of the walk in `_nros_interface_files`.
+#   `<pkg>/msg/X.msg` and a grouped `<pkg>/common/msg/X.msg` both answer
+#   `<pkg>`, as does an installed `<prefix>/share/<pkg>/msg/X.msg`. Never "the
+#   parent of the kind folder": that is the group folder for a grouped package
+#   (GitHub #7115, the Cyclone typesupport). "" when no folder above the file
+#   holds a `package.xml`; the caller says what that means for it.
+function(_nros_interface_package_dir interface_file out_var)
+    get_filename_component(_dir "${interface_file}" ABSOLUTE)
+    get_filename_component(_dir "${_dir}" DIRECTORY)
+    while(TRUE)
+        if(EXISTS "${_dir}/package.xml")
+            set(${out_var} "${_dir}" PARENT_SCOPE)
+            return()
+        endif()
+        get_filename_component(_up "${_dir}" DIRECTORY)
+        if(_up STREQUAL _dir OR _up STREQUAL "")
+            set(${out_var} "" PARENT_SCOPE)
+            return()
+        endif()
+        set(_dir "${_up}")
+    endwhile()
+endfunction()
+
+# _nros_interface_files_package_dir(<pkg_name> <out_var> <interface_file>...)
+#   The package root for a target's interface files: the first file's
+#   `_nros_interface_package_dir` whose `package.xml` names <pkg_name>, else
+#   the first one found at all. The name matters because an explicit file list
+#   may carry a consumer's patched copy of one message, whose nearest
+#   `package.xml` is the consumer's. "" when no file has a package above it.
+function(_nros_interface_files_package_dir pkg_name out_var)
+    set(_fallback "")
+    foreach(_f IN LISTS ARGN)
+        _nros_interface_package_dir("${_f}" _dir)
+        if(NOT _dir)
+            continue()
+        endif()
+        file(READ "${_dir}/package.xml" _text)
+        if(_text MATCHES "<name>[ \t\r\n]*([^< \t\r\n]+)"
+           AND CMAKE_MATCH_1 STREQUAL pkg_name)
+            set(${out_var} "${_dir}" PARENT_SCOPE)
+            return()
+        endif()
+        if(NOT _fallback)
+            set(_fallback "${_dir}")
+        endif()
+    endforeach()
+    set(${out_var} "${_fallback}" PARENT_SCOPE)
+endfunction()
+
 # _nros_dir_has_interfaces(<dir> <out_var>)
 #   TRUE iff the package at <dir> holds at least one definition — the one
 #   "is this an interface package by its files" probe.
