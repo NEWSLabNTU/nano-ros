@@ -9,8 +9,11 @@
 //!
 //! Provenance. Both files under
 //! `fixtures/contract_derived_chain_parity/` are copies of
-//! ros-launch-manifest TAG v0.1.37 - the tag this repository pins
-//! (phase-495 W1) - byte for byte:
+//! ros-launch-manifest TAG v0.3.51 - the tag this repository pins
+//! (phase-495 W1) - byte for byte, with one exception: the resolved model
+//! spells the subscriber bound `max_outage_ms` where rlm's copy still says
+//! `max_age_ms`, because nano-ros retired that key (#6880). The ranking does
+//! not read it, so the snapshot is unaffected:
 //!
 //! - `contract_derived_chain.resolved.yaml` <-
 //!   `derive/tests/fixtures/contract_derived_chain.system_model.yaml`
@@ -53,7 +56,7 @@ const ISLAND_FIXTURE: &str =
 
 /// The rlm tag both copies came from. Named here so a pin bump that forgets
 /// to re-copy them is visible in the diff of this file.
-const RLM_TAG: &str = "v0.1.37";
+const RLM_TAG: &str = "v0.3.51";
 
 fn model(yaml: &str) -> SystemModel {
     SystemModel::from_yaml_str(yaml).expect("the fixture parses as a SystemModel")
@@ -94,7 +97,9 @@ fn assert_matches_snapshot(actual: &str, expected: &str) {
 /// `rank_from_model` over rlm's fixture is rlm's snapshot, byte for byte:
 /// one chain drained toward its sink (`control` above `filter`, one event
 /// segment), the 100 Hz timer boundary below both, no other item, and a
-/// feasibility verdict that names the boundary it took on trust.
+/// no feasibility warning: since rlm v0.3.50 the timer boundary is the
+/// chain's stimulus, which is charged nothing, so its absent WCET is not
+/// reported (ros-launch-manifest#18).
 #[test]
 fn the_shared_contract_ranks_to_the_snapshot_rlm_ships() {
     let plan = rank_from_model(&model(CONTRACT_FIXTURE));
@@ -186,7 +191,9 @@ fn the_snapshot_is_a_ranked_plan_of_three_items() {
     assert!(SNAPSHOT.starts_with("RankedPlan {\n"), "{SNAPSHOT}");
     assert!(SNAPSHOT.ends_with("}\n"), "the file ends in one newline");
     assert_eq!(SNAPSHOT.matches("RankItem {").count(), 3);
-    assert_eq!(SNAPSHOT.matches("ChainFeasibleWithoutWcet").count(), 1);
+    // rlm v0.3.50: the stimulus boundary is charged nothing, so the plan
+    // carries no ChainFeasibleWithoutWcet (ros-launch-manifest#18).
+    assert!(SNAPSHOT.contains("warnings: [],"), "{SNAPSHOT}");
     assert!(SNAPSHOT.is_ascii(), "the snapshot is keyboard ASCII");
     assert!(
         CONTRACT_FIXTURE.contains("trigger:"),
