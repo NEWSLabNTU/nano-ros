@@ -92,6 +92,16 @@ and publishes on the wire only while a remote subscriber is matched:
   included. Caveat for W2: `REMOTE` turns off zenoh-pico's own session-local
   loopback for that publisher, so the backend's local delivery must cover
   every same-image subscriber. (W0 findings: #3372, issuecomment-6746458575.)
+  **Amended 2026-12-19 (#7108):** the backend-side local delivery cost more
+  than the knob saved whenever anything was matched (a clone plus a second
+  `z_put` on every publish: measured on an536, 259 → 1151 µs with no
+  subscriber and 1441 → 1963 µs with a local and a remote one). The narrowing
+  moved into the zenoh-pico fork behind `Z_FEATURE_MATCHED_ONLY_WIRE`:
+  publishers stay declared ANY, and a put whose write filter holds no remote
+  target but at least one local one is written `Z_LOCALITY_SESSION_LOCAL`.
+  Any other match leaves the put exactly as it is with the knob off.
+  Multi-threaded builds only, since a single-threaded filter starts open
+  with no targets.
 - **Cyclone DDS:** same-participant delivery is already local; the wire send
   is skipped when no remote reader is matched (`dds_get_publication_matched_status`).
 - **XRCE:** the agent owns matching; Tier 1 is not available, and the
