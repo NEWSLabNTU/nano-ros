@@ -80,3 +80,25 @@ max runs of about 690 us. The loop's window line now prints `worst_pub_us`,
 the longest single publish, so the next red says whether the loop was stuck
 in its publish or was never released. Re-decide on the next red or at expiry;
 the expiry spans about 35 daily runs, against one red in the previous 25."""
+
+[[quarantined]]
+test = "concurrent_loggers_and_an_interrupt_lose_no_record"
+binary = "nros-tests::log_stress"
+issue = "#7065"
+added = "2026-12-18"
+expires = "2027-01-01"
+evidence = """
+Failed in run-matrix / tier 2 (1-wise matrix),
+https://github.com/NEWSLabNTU/nano-ros/actions/runs/50238558315 (main
+acccbced15), after 6.2 s; passed solo (--test-threads=1) in 6.4 s. Margin: the
+solo run takes 6.4 s against the lane's 60 s budget (about 9x), and the red
+was no timeout: the image finished (`log-stress: done, records 6500`) and the
+console was missing its `log-stress: start` line, beside
+`--- 2 messages dropped ---` at 0.030 s and a missing `t00 r0000`."""
+reason = """
+2026-12-18: the start marker is a `printk` in a deferred-logging image, so it
+waits in Zephyr's log buffer. The 1 ms timer ISR cannot block, and under
+CONFIG_LOG_MODE_OVERFLOW it evicts the oldest pending message, which can be the
+marker while the 32 priority-5 loggers keep the log thread from printing it. A
+lost evidence line, not a lost record: the fix drains the log buffer before the
+loggers and the timer start (#7065)."""
