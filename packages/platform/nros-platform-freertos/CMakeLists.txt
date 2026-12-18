@@ -111,6 +111,19 @@ target_include_directories(nros_platform_freertos PUBLIC ${NROS_PLATFORM_CFFI_IN
 # `nros_zephyr_build::clock_selection`: an image can link both copies.
 include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/NanoRosClockSelection.cmake")
 nros_clock_selection_apply(nros_platform_freertos "${NROS_PLATFORM_CFFI_INCLUDE}")
+# GitHub #7062 -- a bare-metal port keeps no wall clock of its own, so an image
+# that does not select `board` stamps nothing an epoch reader can use. Said at
+# build time, as the boot says it.
+if(NOT "${FREERTOS_PORT}" STREQUAL "GCC_POSIX" AND COMMAND nros_image_env_value)
+    nros_image_env_value(_nros_clock_src NROS_CLOCK_SOURCE)
+    if(NOT "${_nros_clock_src}" MATCHES "(^|,)[ ]*board")
+        message(WARNING
+            "nano-ros: this FreeRTOS image has no wall clock: the port keeps none, and "
+            "`[knobs.clock] source` is \"${_nros_clock_src}\" (empty: platform), so "
+            "header.stamp reads 0. For epoch stamps select `source = \"board\"` on a board "
+            "that defines `nros_board_wall_clock_ns` (mps3-an536-freertos: its PL031 RTC).")
+    endif()
+endif()
 
 # phase-370 — the heap scheme, which `platform.c`'s heap-stat pair depends on.
 # `xPortGetFreeHeapSize` exists on heap_4/heap_5 and NOT on heap_3, which is a

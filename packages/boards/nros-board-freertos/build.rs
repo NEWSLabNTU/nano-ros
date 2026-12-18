@@ -428,7 +428,8 @@ fn main() {
     // (`nros_clock_selection_apply`, NanoRosClockSelection.cmake), and an image
     // can link both: copies with different defines would make the wall clock
     // depend on which archive the linker scanned first.
-    if let Some(sel) = nros_zephyr_build::clock_selection::clock_selection() {
+    let clock = nros_zephyr_build::clock_selection::clock_selection();
+    if let Some(sel) = &clock {
         for (name, value) in sel.c_defines() {
             platform.define(name, value.as_str());
         }
@@ -437,6 +438,18 @@ fn main() {
                 &nros_platform_cffi_include,
             ));
         }
+    }
+    // GitHub #7062 -- a bare-metal port keeps no wall clock of its own (the
+    // POSIX port is another crate), so an image that does not select `board`
+    // stamps nothing an epoch reader can use. Said at build time, as the boot
+    // says it.
+    if !clock.as_ref().is_some_and(|s| s.board()) {
+        println!(
+            "cargo:warning=nano-ros: this FreeRTOS image has no wall clock: the port keeps \
+             none and `[knobs.clock] source` does not name `board`, so header.stamp reads 0. \
+             For epoch stamps select `source = \"board\"` on a board that defines \
+             `nros_board_wall_clock_ns` (mps3-an536-freertos: its PL031 RTC)."
+        );
     }
     // issue 0478 — cc-rs would hand arm-none-eabi-gcc the clang-only
     // `-mno-omit-leaf-frame-pointer`, which gcc REJECTS. These sites route

@@ -65,7 +65,8 @@ fn main() {
             "nros-board-mps3-an536-freertos",
             "an536.ld",
             "GCC_ARM_CRX_NOGIC",
-            &["c/board_an536.c"],
+            // GitHub #7062 -- the PL031 wall clock, its own (weak) object.
+            &["c/board_an536.c", "c/board_an536_rtc.c"],
         )
     });
 }
