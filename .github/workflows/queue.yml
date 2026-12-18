@@ -145,7 +145,17 @@ jobs:
             echo "::error::the job workspace is not empty at job start (#5203): ${ws[*]} ${up[*]}"
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - name: Checkout
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        uses: actions/checkout@v4
       # Issue 2191 -- sweep BEFORE building. The sweep at the end of this job
       # cannot run once a build fills the volume (each step's script is
       # written to `_temp` first, so every later step dies on ENOSPC without
@@ -285,7 +295,17 @@ jobs:
     # stalled runner fails fast instead of holding the merge queue for 6 h.
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        uses: actions/checkout@v4
       - name: Report whether the interlocked lane ran
         env:
           GH_TOKEN: ${{ github.token }}

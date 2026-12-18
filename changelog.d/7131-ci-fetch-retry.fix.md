@@ -1,0 +1,1 @@
+Hosted CI no longer fails a run over a brief GitHub outage. The repository checkout, submodule fetches and `nros setup` provisioning now try again after 30–120 s, and each attempt has a time limit, so a fetch that hangs fails within minutes instead of after curl's 5-minute connect timeout. Each retry shows as a warning on the run summary.
