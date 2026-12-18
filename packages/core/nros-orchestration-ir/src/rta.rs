@@ -6652,6 +6652,7 @@ mod tests {
                 logical_execution_time: true,
                 narrow_trigger: false,
                 opens_own_executor: false,
+                registers_wake_source: false,
                 pass_tail: None,
                 pass_wake: None,
             };
@@ -6659,6 +6660,7 @@ mod tests {
                 logical_execution_time: true,
                 narrow_trigger: true,
                 opens_own_executor: false,
+                registers_wake_source: false,
                 pass_tail: None,
                 pass_wake: None,
             };
@@ -6702,6 +6704,25 @@ mod tests {
             );
             let why = gap_of(&core(&own), "/a/tick").expect("level 0 keeps its gap");
             assert!(why.contains("opens an executor of its own"), "{why}");
+            // GitHub #7140 -- a wake source level 1's node registered runs its
+            // next-deadline function in every pass of the core's one
+            // executor: every level keeps the gap and names it.
+            let mut waker = all.clone();
+            waker.insert(
+                "/b".into(),
+                ExecutorPass {
+                    registers_wake_source: true,
+                    ..ExecutorPass::default()
+                },
+            );
+            let c = core(&waker);
+            for task in ["/b/srv", "/a/tick"] {
+                let why = gap_of(&c, task).expect("every level keeps its gap");
+                assert!(
+                    why.contains("`/b`") && why.contains("registers a wake source"),
+                    "{why}"
+                );
+            }
             // A node nobody observed leaves its level unstated, by name.
             let mut missing = all;
             missing.remove("/a");

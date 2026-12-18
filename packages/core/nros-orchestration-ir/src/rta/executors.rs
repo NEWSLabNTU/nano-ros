@@ -34,6 +34,12 @@ pub struct ExecutorPass {
     /// that runs this node.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub opens_own_executor: bool,
+    // GitHub #7140.
+    /// Its node's code registered a wake source on an executor, whose
+    /// next-deadline function the executor calls on every pass under its
+    /// lock: application code no timing profile measures.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub registers_wake_source: bool,
     // GitHub #6820 -- an executor fact read through this channel: the
     // executor states it, not the node's code, so it is the same for every
     // node one executor runs.
@@ -170,6 +176,13 @@ pub fn apply_executor_facts(
             Some(p) if p.narrow_trigger => why.push(format!(
                 "the executor that runs `{node}` has a trigger that can hold a ready \
                  callback back, which the analysis does not bound"
+            )),
+            // GitHub #7140 -- the function runs in every pass of every level on
+            // the core, so its cost is in every level's response time.
+            Some(p) if p.registers_wake_source => why.push(format!(
+                "the code of `{node}` registers a wake source, whose next-deadline \
+                 function the executor calls on every pass under its lock: a cost no \
+                 timing profile states"
             )),
             Some(p) if p.logical_execution_time => lets = true,
             Some(_) => {}

@@ -5898,6 +5898,13 @@ impl<'s> Executor<'s> {
         if self.worker.wake_source_count as usize >= MAX_WAKE_SOURCES {
             return Err(NodeError::ExecutorFull);
         }
+        // GitHub #7140 -- `next` runs on every pass, under the lock. A board's
+        // is part of the chores its timing profile measures; one the
+        // component's own code registers is not, so the probe is told.
+        #[cfg(feature = "registration-observer")]
+        super::registration_observer::observe_executor_setting(
+            super::registration_observer::ObservedExecutorSetting::WakeSource,
+        );
         let idx = self.worker.wake_source_count as usize;
         self.worker.wake_sources[idx] = Some(WakeSourceSlot { next, ctx });
         self.worker.wake_source_count += 1;

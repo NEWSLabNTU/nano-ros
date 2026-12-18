@@ -28,6 +28,11 @@ Each entry states its class:
   chore         the executor's own work, or a call into nano-ros code
                 reached through a pointer (a has-data probe, a drop glue)
   outside-hold  runs with the lock not held (registration, teardown)
+  refused       user code under the lock the analysis does not charge, and
+                does not need to: the metadata probe reports it, and the
+                analysis leaves every level of its core a gap. Its reason
+                names the `ExecutorPass::<fact>` it is reported through,
+                which must exist
   uncharged     user code under the lock the analysis does not count yet;
                 its reason names the tracking issue
 
@@ -75,7 +80,13 @@ def E(name: str) -> str:
     return f"{EXECUTOR}/{name}"
 
 
-CLASSES = ("callback", "tail-piece", "reaction-hook", "chore", "outside-hold", "uncharged")
+CLASSES = (
+    "callback", "tail-piece", "reaction-hook", "chore", "outside-hold", "refused", "uncharged",
+)
+
+# Where the `ExecutorPass` facts a `refused` site is reported through are
+# declared.
+EXECUTOR_PASS = "packages/core/nros-orchestration-ir/src/rta/executors.rs"
 
 # (file, enclosing function, callee): (class, count, why). A class may name
 # two (`callback|tail-piece`) when one site runs both; `uncharged` names the
@@ -98,7 +109,7 @@ SITES: dict[tuple[str, str, str], tuple[str, int, str]] = {
     (SPIN, "flush_violation_reports", "sink"): ("chore", 1, "the violation sink at the end of a pass; `set_violation_sink` is `pub unsafe`, and nano-ros's `/diagnostics` publisher (`nros::contract`) is the only in-tree installer"),
     (SPIN, "for_each_argv_param_override_on", "f"): ("outside-hold", 1, "startup: `--ros-args` parameter overrides"),
     (SPIN, "merge_mid_pass", "(meta.has_data)"): ("chore", 1, "the entry's own readiness probe, nano-ros code"),
-    (SPIN, "next_wake_bound_attributed_us", "(slot.next)"): ("uncharged", 1, "a wake source's next-deadline function, asked every pass; public C++ API (`nros_cpp_executor_register_wake_source`), so application code: #7140"),
+    (SPIN, "next_wake_bound_attributed_us", "(slot.next)"): ("chore|refused", 1, "a wake source's next-deadline function, asked every pass: a board's is a chore its timing profile measures; one the component's code registers (public C++ API, `nros_cpp_executor_register_wake_source`) is reported as `ExecutorPass::registers_wake_source`"),
     (SPIN, "one_piece", "f"): ("tail-piece", 1, "a parameter or lifecycle request served at the end of a pass"),
     (SPIN, "open_on_primary_node", "hook"): ("outside-hold", 1, "startup: the primary-node hook, before any node runs"),
     (SPIN, "owned_prelude", "park"): ("chore", 1, "the port's park hook: a wait, not work; a shared pass opens the lock window around it"),
@@ -106,8 +117,8 @@ SITES: dict[tuple[str, str, str], tuple[str, int, str]] = {
     (SPIN, "pass", "(meta.pre_sample)"): ("chore", 1, "the entry's own pre-sample, nano-ros code"),
     (SPIN, "pass", "(meta.try_process)"): ("callback", 1, "a callback's dispatch"),
     (SPIN, "pass", "try_process"): ("callback", 1, "a callback's dispatch, the band road"),
-    (SPIN, "pass", "f"): ("uncharged", 1, "`Trigger::Predicate`, the application's trigger, at the head of every pass: #7140"),
-    (SPIN, "pass", "callback"): ("uncharged", 1, "`Trigger::RawPredicate`, a C application's trigger, at the head of every pass: #7140"),
+    (SPIN, "pass", "f"): ("refused", 1, "`Trigger::Predicate`, the application's trigger, at the head of every pass; `set_trigger` reports every one as `ExecutorPass::narrow_trigger`"),
+    (SPIN, "pass", "callback"): ("chore|refused", 1, "`Trigger::RawPredicate`, the C API's bridge: over `rclc_executor_trigger_any` a chore (nano-ros code, reported as the any-trigger), over any other trigger reported as `ExecutorPass::narrow_trigger`"),
     (SPIN, "put_lc_srv", "create"): ("outside-hold", 1, "registration: a lifecycle service's server"),
     (SPIN, "register_subscription_buffered_raw_msg_info_on", "make"): ("outside-hold", 1, "registration: builds the entry's callback"),
     (SPIN, "register_timer_entry_with", "make"): ("outside-hold", 1, "registration: builds the entry's callback"),
@@ -366,6 +377,13 @@ def code_lines(blanked: str) -> list[tuple[int, str]]:
     return out
 
 
+def executor_pass_facts() -> set[str]:
+    """The fields of `ExecutorPass`, as its declaration states them."""
+    text = (ROOT / EXECUTOR_PASS).read_text()
+    body = re.search(r"pub struct ExecutorPass \{(.*?)\n\}", text, re.S)
+    return set(re.findall(r"\bpub (\w+):", body.group(1))) if body else set()
+
+
 def without_attributes(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
     """`lines` with every attribute (`#[cfg(..)]`, `#![..]`, an inline
     `#[allow(..)]` in a tuple struct) blanked to its brackets' end, across
@@ -466,6 +484,12 @@ def scan(read=lambda f: (ROOT / f).read_text()) -> tuple[list[str], Counter]:
             bad.append(f"{key}: unknown class `{cls}`")
         if cls == "uncharged" and not re.search(r"#\d+", why):
             bad.append(f"{key}: an uncharged site names its tracking issue")
+        if "refused" in cls.split("|"):
+            fact = re.search(r"`ExecutorPass::(\w+)`", why)
+            if fact is None:
+                bad.append(f"{key}: a refused site names the `ExecutorPass::<fact>` it is reported through")
+            elif fact.group(1) not in executor_pass_facts():
+                bad.append(f"{key}: `ExecutorPass::{fact.group(1)}` is not a field of `ExecutorPass`")
         if not why.strip():
             bad.append(f"{key}: no reason")
         if key not in found:
@@ -526,6 +550,13 @@ def self_test() -> None:
         # An uncharged site names its issue.
         SITES[("x.rs", "spin", "f")] = ("uncharged", 1, "not counted")
         assert any("names its tracking issue" in b for b in scan(lambda f: src)[0])
+        # A refused site names a fact `ExecutorPass` declares.
+        SITES[("x.rs", "spin", "f")] = ("refused", 1, "reported somehow")
+        assert any("names the `ExecutorPass::<fact>`" in b for b in scan(lambda f: src)[0])
+        SITES[("x.rs", "spin", "f")] = ("refused", 1, "as `ExecutorPass::no_such_fact`")
+        assert any("not a field of `ExecutorPass`" in b for b in scan(lambda f: src)[0])
+        SITES[("x.rs", "spin", "f")] = ("refused", 1, "as `ExecutorPass::narrow_trigger`")
+        assert scan(lambda f: src)[0] == []
     finally:
         SITES, FILES = saved
     # The negative control on the real files: a pointer call seeded into the

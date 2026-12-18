@@ -243,6 +243,25 @@ impl Component for LetComponent {
     }
 }
 
+// GitHub #7140 -- a registration that registers a wake source on the executor
+// its node runs on: the sidecar says so, because the source's next-deadline
+// function runs on every pass under the executor's lock.
+struct WakeSourceComponent;
+impl Component for WakeSourceComponent {
+    const NAME: &'static str = "wake_source_component";
+    fn register(context: &mut NodeContext<'_>) -> NodeResult<()> {
+        extern "C" fn never(_: *mut core::ffi::c_void) -> u64 {
+            u64::MAX
+        }
+        let mut node =
+            context.create_node_with_id(NodeId::new("node"), NodeOptions::new("waker"))?;
+        node.__executor_mut()
+            .register_wake_source(never, core::ptr::null_mut())
+            .expect("a wake source slot");
+        Ok(())
+    }
+}
+
 // A registration that opens an executor of its own: the sidecar says so, and
 // the build attributes none of its settings.
 struct SecondExecutorComponent;
@@ -309,12 +328,18 @@ fn the_harness_states_what_the_components_code_set_on_the_executor() {
     assert_eq!(
         executor_key::<PlainExecutorComponent>(),
         "\"executor\":{\"whole_program\":false,\"opened\":false,\"semantics\":\"standard\",\
-         \"trigger\":\"any\"}"
+         \"trigger\":\"any\",\"registers_wake_source\":false}"
     );
     assert_eq!(
         executor_key::<LetComponent>(),
         "\"executor\":{\"whole_program\":false,\"opened\":false,\
-         \"semantics\":\"logical_execution_time\",\"trigger\":\"narrow\"}"
+         \"semantics\":\"logical_execution_time\",\"trigger\":\"narrow\",\
+         \"registers_wake_source\":false}"
+    );
+    assert_eq!(
+        executor_key::<WakeSourceComponent>(),
+        "\"executor\":{\"whole_program\":false,\"opened\":false,\"semantics\":\"standard\",\
+         \"trigger\":\"any\",\"registers_wake_source\":true}"
     );
 }
 

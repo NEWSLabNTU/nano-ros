@@ -140,6 +140,14 @@ use alloc::{format, string::String as StdString, vec::Vec as StdVec};
 ///   that places callbacks by group must refuse the row rather than read it
 ///   as the default group.
 ///
+/// Version 13 is additive again:
+///
+/// * `"executor"` gains `"registers_wake_source": B` -- `true` when the code
+///   registered a wake source on an executor while the probe watched
+///   ([`ExecutorWatch::registers_wake_source`]). Its next-deadline function
+///   runs on every pass under the executor's lock, and no timing profile
+///   measures it, so the analysis leaves the core's levels a gap.
+///
 /// Serialised in exactly one place (this module), as the census layer rule
 /// requires: the adapters that feed the recorder contain no JSON.
 ///
@@ -149,7 +157,8 @@ use alloc::{format, string::String as StdString, vec::Vec as StdVec};
 // Version 10: GitHub #6713 (the executor's pass settings).
 // Version 11: GitHub #6832 (the executor's wake sources).
 // Version 12: GitHub #6693 (the group each callback was placed in).
-pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 12;
+// Version 13: GitHub #7140 (`executor.registers_wake_source`).
+pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 13;
 
 /// What a probe saw the code set on its executors (schema v10's `executor`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -165,6 +174,9 @@ pub struct ExecutorWatch {
     pub logical_execution_time: bool,
     /// Some executor was given a trigger other than the any-trigger.
     pub narrow_trigger: bool,
+    /// The code registered a wake source on some executor: a next-deadline
+    /// function the executor calls on every pass, under its lock.
+    pub registers_wake_source: bool,
 }
 
 /// The BUFFERED registration row a subscription claimed, as the
@@ -1052,6 +1064,9 @@ impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usi
         }
         self.observe_executor_semantics(seen.logical_execution_time);
         self.observe_executor_trigger(!seen.narrow_trigger);
+        if seen.registers_wake_source {
+            self.observe_executor_wake_source();
+        }
     }
 
     /// The code opened an executor. Ignored unless the watch is armed.
@@ -1072,6 +1087,13 @@ impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usi
     pub fn observe_executor_trigger(&mut self, any: bool) {
         if let Some(w) = self.executor_watch.as_mut() {
             w.narrow_trigger |= !any;
+        }
+    }
+
+    /// The code registered a wake source on an executor. Ignored unless armed.
+    pub fn observe_executor_wake_source(&mut self) {
+        if let Some(w) = self.executor_watch.as_mut() {
+            w.registers_wake_source = true;
         }
     }
 
@@ -1298,7 +1320,7 @@ impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usi
             write!(
                 out,
                 "\"executor\":{{\"whole_program\":{},\"opened\":{},\"semantics\":\"{}\",\
-                 \"trigger\":\"{}\",",
+                 \"trigger\":\"{}\",\"registers_wake_source\":{},",
                 w.whole_program,
                 w.opened,
                 if w.logical_execution_time {
@@ -1307,6 +1329,7 @@ impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usi
                     "standard"
                 },
                 if w.narrow_trigger { "narrow" } else { "any" },
+                w.registers_wake_source,
             )?;
             out.write_str("\"wake\":")?;
             write_wake_json(out)?;
@@ -3302,6 +3325,8 @@ mod tests {
         recorder.observe_executor_opened();
         recorder.observe_executor_semantics(false);
         recorder.observe_executor_trigger(false);
+        // v13 (GitHub #7140): and saw a wake source registered on it.
+        recorder.observe_executor_wake_source();
 
         // v8: endpoints the runtime created for its own use carry
         // `"creator": "runtime"`; the application's above carry nothing.
