@@ -1463,3 +1463,44 @@ fn a_sched_contexts_plan_names_why_it_runs_on_one_executor() {
     assert_eq!(spawned.cause, None);
     assert_eq!(spawned.warning(), None);
 }
+
+/// GitHub #7061, the user's ruling of 2026-12-18: the single-executor shape
+/// warns on an ordinary image and stops the build on a safety image (or one
+/// whose `[lints]` table denies `rt-realization`), naming the node and each
+/// group's task. A plan that spawns its tasks is never refused.
+#[test]
+fn a_sched_contexts_plan_stops_a_safety_image_and_warns_elsewhere() {
+    use nros_diagnostic_codes::Level;
+
+    let split = group_split(cpp_sched_task_plan("linux")).executor_report();
+    assert_eq!(split.level(&[], false), Some(Level::Warn));
+    assert_eq!(split.refusal(&[], false), None, "an ordinary image builds");
+
+    let refusal = split
+        .refusal(&[], true)
+        .expect("a safety image stops on the split node");
+    assert!(refusal.contains("rt-realization"), "{refusal}");
+    assert!(
+        refusal.contains("node `ctrl` (`ctrl_grp` -> `high`, `telem_grp` -> `low`)"),
+        "{refusal}"
+    );
+    assert!(refusal.contains("no task preempts another"), "{refusal}");
+    assert!(refusal.contains("supervises a deadline"), "{refusal}");
+
+    let denied = vec![("rt-realization".to_string(), Level::Deny)];
+    let refusal = split
+        .refusal(&denied, false)
+        .expect("a [lints] deny stops it too");
+    assert!(refusal.contains("`[lints]` table denies"), "{refusal}");
+
+    let accepted = vec![("rt-realization".to_string(), Level::Warn)];
+    assert_eq!(
+        split.refusal(&accepted, true),
+        None,
+        "an explicit [lints] warn accepts it for one image (RFC-0151 Q8)"
+    );
+
+    let spawned = cpp_sched_task_plan("freertos").executor_report();
+    assert_eq!(spawned.level(&[], true), None);
+    assert_eq!(spawned.refusal(&denied, true), None);
+}

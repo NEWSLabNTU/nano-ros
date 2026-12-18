@@ -633,10 +633,14 @@ fn run_entry(args: EntryArgs) -> Result<()> {
     // phase-462 W4c -- and, when there are modes, the model their switch budget
     // is checked against once the sched tasks (whose spin periods bound it) resolve.
     let mut switch_model: Option<ros_launch_manifest_model::SystemModel> = None;
+    // GitHub #7061 -- a safety image (its contract supervises a deadline)
+    // denies a scheduling plan the entry does not run.
+    let mut safety_image = false;
     let (monitor_rows, age_rows, hazard_model, mode_rows) = match &args.model {
         Some(model_path) => {
             let model =
                 crate::orchestration::model_ingest::load_model(model_path, args.image.as_deref())?;
+            safety_image = !nros_orchestration_ir::derive::supervised_nodes(&model).is_empty();
             let modes = nros_orchestration_ir::mode_variants::all_variants(&model)
                 .map_err(|e| eyre!("codegen entry: model `{}`: {e}", model_path.display()))?
                 .into_iter()
@@ -819,6 +823,11 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                 .filter(|d| !d.as_os_str().is_empty())
                 .unwrap_or_else(|| std::path::Path::new("."));
             record.write(dir)?;
+            // GitHub #7061 -- after the record is written, so the artifact
+            // states the shape the build refused.
+            if let Some(refusal) = executor.refusal(&rt.options.lints, safety_image) {
+                bail!("codegen entry: {refusal}");
+            }
         }
         // phase-462 W4c -- a mode's deadlines on the sched tasks derived above, and
         // its switch, refused when the slowest sched task's spin outlasts its budget.

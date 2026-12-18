@@ -364,10 +364,10 @@ impl ExecutorReport {
         }
     }
 
-    /// The warning a single-executor multi-sched-task entry prints, in plain
+    /// What a single-executor multi-sched-task entry does and why, in plain
     /// words: which nodes or which board, and that no task preempts another.
     /// `None` for every other shape.
-    pub fn warning(&self) -> Option<String> {
+    fn finding(&self) -> Option<String> {
         let cause = self.cause.as_ref()?;
         let why = match cause {
             SchedContextsCause::SplitNodes(nodes) => {
@@ -387,10 +387,65 @@ impl ExecutorReport {
                  thread per task"
             ),
         };
-        // GitHub #7056.
         Some(format!(
-            "WARNING: the sched tasks run on ONE executor, as priority contexts: no task \
-             thread is started and no task preempts another. {why}."
+            "the sched tasks run on ONE executor, as priority contexts: no task thread is \
+             started and no task preempts another. {why}"
+        ))
+    }
+
+    /// The level this image gives the finding: `rt-realization` (the board
+    /// does not realize what the plan states), which a safety image (one whose
+    /// contract supervises a deadline) raises to `deny` (RFC-0151 Q8) and the
+    /// image's `[lints]` table sets. `None` for every shape but the fallback.
+    pub fn level(
+        &self,
+        lints: &[(String, nros_diagnostic_codes::Level)],
+        safety_image: bool,
+    ) -> Option<nros_diagnostic_codes::Level> {
+        self.cause.as_ref()?;
+        let table: Vec<(&str, nros_diagnostic_codes::Level)> =
+            lints.iter().map(|(n, l)| (n.as_str(), *l)).collect();
+        let deny: &[&str] = if safety_image {
+            nros_rt_driver::SAFETY_DENY
+        } else {
+            &[]
+        };
+        Some(nros_diagnostic_codes::level(
+            nros_diagnostic_codes::Diag::RtNotRealized.entry(),
+            &table,
+            deny,
+        ))
+    }
+
+    /// The warning printed when the finding is at `warn`, or `None`.
+    pub fn warning(&self) -> Option<String> {
+        self.finding().map(|f| format!("WARNING: {f}."))
+    }
+
+    /// The refusal when this image denies the finding: a safety image, or a
+    /// `[lints] rt-realization` at `deny` or `forbid`. `None` when the build
+    /// goes on.
+    // GitHub #7061 -- the user's ruling of 2026-12-18 (option 3).
+    pub fn refusal(
+        &self,
+        lints: &[(String, nros_diagnostic_codes::Level)],
+        safety_image: bool,
+    ) -> Option<String> {
+        let level = self.level(lints, safety_image)?;
+        if level < nros_diagnostic_codes::Level::Deny {
+            return None;
+        }
+        let finding = self.finding()?;
+        let why = if safety_image {
+            "This image supervises a deadline (a safety image), so a scheduling plan it does \
+             not run stops the build"
+        } else {
+            "The image's `[lints]` table denies `rt-realization`"
+        };
+        Some(format!(
+            "error[{}] rt-realization: {finding}.\n  {why}. To accept it for this image, \
+             set `[lints] rt-realization = \"warn\"` in its system.toml.",
+            nros_diagnostic_codes::Diag::RtNotRealized.code()
         ))
     }
 }
