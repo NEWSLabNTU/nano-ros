@@ -384,7 +384,7 @@ jobs:
 
       - name: Configure sccache (compiling events)
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
-        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 2G --log /tmp/sccache-server.log --what 'the CLI build'
+        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 5G --log /tmp/sccache-server.log --what 'the CLI build'
 
       - name: Build the in-tree nros CLI and share it with this run
         uses: ./.github/actions/setup-nros-cli
@@ -569,7 +569,7 @@ jobs:
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
         # issue 0874's contract, one spelling (issue 2930): prove the server
         # starts and publish to $GITHUB_ENV only if it did; otherwise warn.
-        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 2G --log /tmp/sccache-server.log --what 'the compile tier'
+        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 5G --log /tmp/sccache-server.log --what 'the compile tier'
 
       # ----- the in-tree nros CLI: EVERY event -----
       #
@@ -899,7 +899,7 @@ jobs:
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
         # issue 0874's contract, one spelling (issue 2930): prove the server
         # starts and publish to $GITHUB_ENV only if it did; otherwise warn.
-        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 2G --log /tmp/sccache-server.log --what 'the compile tier'
+        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 5G --log /tmp/sccache-server.log --what 'the compile tier'
 
       # The one CLI build road (`.github/actions/setup-nros-cli`): binary cache
       # keyed on the whole source stamp, `just setup-cli`, the stamp assertion.
@@ -1031,7 +1031,7 @@ jobs:
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
         # issue 0874's contract, one spelling (issue 2930): prove the server
         # starts and publish to $GITHUB_ENV only if it did; otherwise warn.
-        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 2G --log /tmp/sccache-server.log --what 'the compile tier'
+        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 5G --log /tmp/sccache-server.log --what 'the compile tier'
 
       # The one CLI build road (`.github/actions/setup-nros-cli`): binary cache
       # keyed on the whole source stamp, `just setup-cli`, the stamp assertion.
@@ -1300,7 +1300,7 @@ jobs:
         # justfile's size (`--skip-self-hosted`; see `check-workspace-all`).
         # issue 0874's contract, one spelling (issue 2930): prove the server
         # starts and publish to $GITHUB_ENV only if it did; otherwise warn.
-        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 2G --log /tmp/sccache-server.log --skip-self-hosted --what 'the compile tier'
+        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 5G --log /tmp/sccache-server.log --skip-self-hosted --what 'the compile tier'
 
       # `cli-tests` compiles the CLI sub-workspace's TEST targets, which the
       # binary cache does not hold, so this sibling alone also restores the full
@@ -1617,7 +1617,7 @@ jobs:
         # justfile's size (`--skip-self-hosted`; see `check-workspace-all`).
         # issue 0874's contract, one spelling (issue 2930): prove the server
         # starts and publish to $GITHUB_ENV only if it did; otherwise warn.
-        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 2G --log /tmp/sccache-server.log --skip-self-hosted --what 'the compile tier'
+        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 5G --log /tmp/sccache-server.log --skip-self-hosted --what 'the compile tier'
 
       # `cli-tests` compiles the CLI sub-workspace's TEST targets, which the
       # binary cache does not hold, so this sibling alone also restores the full
@@ -1862,7 +1862,7 @@ jobs:
         # justfile's size (`--skip-self-hosted`; see `check-workspace-all`).
         # issue 0874's contract, one spelling (issue 2930): prove the server
         # starts and publish to $GITHUB_ENV only if it did; otherwise warn.
-        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 2G --log /tmp/sccache-server.log --skip-self-hosted --what 'the compile tier'
+        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 5G --log /tmp/sccache-server.log --skip-self-hosted --what 'the compile tier'
 
       # The one CLI build road (`.github/actions/setup-nros-cli`): binary cache
       # keyed on the whole source stamp, `just setup-cli`, the stamp assertion.
@@ -2137,7 +2137,7 @@ jobs:
         # justfile's size (`--skip-self-hosted`; see `check-workspace-all`).
         # issue 0874's contract, one spelling (issue 2930): prove the server
         # starts and publish to $GITHUB_ENV only if it did; otherwise warn.
-        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 2G --log /tmp/sccache-server.log --skip-self-hosted --what 'the compile tier'
+        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 5G --log /tmp/sccache-server.log --skip-self-hosted --what 'the compile tier'
 
       # The one CLI build road (`.github/actions/setup-nros-cli`): binary cache
       # keyed on the whole source stamp, `just setup-cli`, the stamp assertion.
@@ -2347,7 +2347,7 @@ jobs:
 
       - name: Configure sccache (compiling events)
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
-        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 2G --log /tmp/sccache-server.log --skip-self-hosted --what 'the compile tier'
+        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 5G --log /tmp/sccache-server.log --skip-self-hosted --what 'the compile tier'
 
       - name: Build the in-tree nros CLI (every event)
         uses: ./.github/actions/setup-nros-cli
@@ -2561,7 +2561,7 @@ jobs:
         # justfile's size (`--skip-self-hosted`; see `check-workspace-all`).
         # issue 0874's contract, one spelling (issue 2930): prove the server
         # starts and publish to $GITHUB_ENV only if it did; otherwise warn.
-        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 2G --log /tmp/sccache-server.log --skip-self-hosted --what 'the compile tier'
+        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 5G --log /tmp/sccache-server.log --skip-self-hosted --what 'the compile tier'
 
       # The one CLI build road (`.github/actions/setup-nros-cli`): binary cache
       # keyed on the whole source stamp, `just setup-cli`, the stamp assertion.
@@ -2827,7 +2827,7 @@ jobs:
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
         # issue 0874's contract, one spelling (issue 2930): prove the server
         # starts and publish to $GITHUB_ENV only if it did; otherwise warn.
-        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 2G --log /tmp/sccache-server.log --what 'the compile tier'
+        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 5G --log /tmp/sccache-server.log --what 'the compile tier'
 
       # The one CLI build road (`.github/actions/setup-nros-cli`): binary cache
       # keyed on the whole source stamp, `just setup-cli`, the stamp assertion.
@@ -3054,9 +3054,12 @@ jobs:
     name: warm the compile-tier cache (main only)
     if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-22.04
-    # Longest successful run measured 2026-11-12: 22 min (n=4). Twice that, so a
-    # stalled runner fails fast instead of holding the merge queue for 6 h.
-    timeout-minutes: 45
+    # Longest successful run measured 2026-11-12: 22 min (n=4). GitHub #7131
+    # adds `check workspace-all` (21.3 min in merge-group run 50363633819) and
+    # `test-unit` (9.2 min there): ~53 min, an estimate until a run measures
+    # it. Twice that, rounded, so a stalled runner fails fast instead of
+    # holding the merge queue for 6 h.
+    timeout-minutes: 110
     permissions:
       contents: read
       packages: read
@@ -3159,7 +3162,7 @@ jobs:
         # the cache dir either way, so the save below never warns.
         # issue 0874's contract, one spelling (issue 2930): prove the server
         # starts and publish to $GITHUB_ENV only if it did; otherwise warn.
-        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 2G --log /tmp/sccache-server.log --wrapper --what 'this job, which then warms nothing'
+        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 5G --log /tmp/sccache-server.log --wrapper --what 'this job, which then warms nothing'
 
       # phase-489 W3 — the binary cache the `check-*` siblings restore, through
       # the same composite (`check-gate-cache-keys-agree`). `cache: lookup`:
@@ -3283,8 +3286,44 @@ jobs:
           source ./activate.sh
           just check api-parity
 
+      # GitHub #7131 -- the two compile tiers no warm step covered. On the
+      # merge group that prompted this, workspace-all hit 31.75 % and
+      # test-unit 29.15 %: both ended at the 2 G limit with most of their
+      # compiles never seen on main. Under `cargo clippy` only the workspace
+      # members go through clippy-driver; their dependencies (the embedded
+      # target's whole dependency layer) compile through RUSTC_WRAPPER, so
+      # sccache can hold them. Warming steps, not gates: a red here must not
+      # cost the save below, so each continues on error.
+      - name: Provision the island-shaped workspace's FreeRTOS toolchain + sources (warms `workspace-all`)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          source ./activate.sh
+          nros setup --tool arm-none-eabi-gcc
+          nros setup --source freertos-kernel --source lwip
+
+      - name: just check workspace-all (warms `check-workspace-all`'s host + embedded clippy)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          source ./activate.sh
+          just setup-launch-resolve
+          just check workspace-all
+
+      - name: just test-unit (warms `check-test-unit`'s compiles)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          source ./activate.sh
+          just test-unit
+
       - name: Save sccache directory
-        if: ${{ !cancelled() && steps.sccache-cache.outputs.cache-hit != 'true' }}
+        # GitHub #7131 -- the one sccache SAVE in the workflow, and on `main`
+        # only. Every other job restores. A `workflow_dispatch` from a branch
+        # runs this job too, and its entry would be scoped to that branch:
+        # restorable by nothing else, and at 5 G enough to evict main's
+        # entries from the 10 GB budget.
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.sccache-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: /tmp/sccache
@@ -3700,7 +3739,7 @@ jobs:
       - name: Configure sccache
         # issue 0874's contract, one spelling (issue 2930): prove the server
         # starts and publish to $GITHUB_ENV only if it did; otherwise warn.
-        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 2G --log /tmp/sccache-server.log --what 'the link smoke'
+        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 5G --log /tmp/sccache-server.log --what 'the link smoke'
 
       # `nros locate artifact` names the generated header dir the link reads.
       - name: Build the in-tree nros CLI
