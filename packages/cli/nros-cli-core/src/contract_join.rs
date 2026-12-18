@@ -2730,6 +2730,18 @@ mod tests {
             panic!("the model road derives")
         };
         assert_eq!(k.max_subscribers, one.max_subscribers + 1);
+        // And the payload pools: each creation is a subscription that
+        // receives the type, so the per-type count is charged per creation.
+        let per_type = |inv: &EntityInventory| -> usize {
+            inv.subscribed_types()
+                .types()
+                .expect("the model road's types resolve")
+                .iter()
+                .map(|(_, n)| n)
+                .sum()
+        };
+        let one_road = EntityInventory::from_model("listener", &counted(1)).expect("a contract");
+        assert_eq!(per_type(&model_road), per_type(&one_road) + 1);
 
         let over = join(&twice(), &counted(1));
         assert!(
