@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Load an S32Z2 RTU0 Cortex-R52 image into RAM over JTAG and start it, through
+# the NXP S32 Debug Probe. The flash method of the `s32z270-freertos` boards
+# (`[board.flash] command = "{tool:s32z-jtag-load} {elf} {probe}"`).
+# GitHub #5490.
+#
+#   s32z-jtag-load <image.elf> <probe-ip>
+#
+# Nothing is written to the board's flash: a power cycle brings it back to
+# whatever its QSPI boots. The code RAM the image loads into is RTU0's
+# 0x3210_0000 window (`config/s32z270_rtu.ld`).
+#
+# The probe's tools are NXP's and are not shipped with nano-ros: they come
+# from the user's own S32 Design Studio install, named by
+#   S32DEBUGGER_DIR  <S32DS>/S32DS/tools/S32Debugger/Debugger
+#                    (its CCS and gta servers and the S32Z2/E2 scripts)
+#   S32_GDB          a Python-enabled arm gdb (S32DS arm-none-eabi-gdb-py)
+# Optional: S32_SOC (default S32Z270, what SIUL2 MIDR1 reports), S32_CORE
+# (R52_0_0), S32_JTAG_KHZ (4000), S32_GTA_PORT (45000).
+#
+# The start is NXP's RAM-debug sequence (`s32z2e2_generic_bareboard`, as S32
+# Design Studio runs it): reset the SoC, power RTU0 partition 0, release the
+# core parked on a branch-to-self, halt and attach. Then gdb writes the
+# image's loadable sections, sets the PC to the ELF's entry and detaches,
+# leaving the core running. The gta server listens on all interfaces while it
+# runs (it has no bind option); it is started for this one session and
+# stopped after it.
+
+set -euo pipefail
+
+me="s32z-jtag-load"
+die() {
+    echo "$me: $*" >&2
+    exit 1
+}
+
+ELF="${1:-}"
+PROBE="${2:-}"
+[ -n "$ELF" ] && [ -n "$PROBE" ] || die "usage: $me <image.elf> <probe-ip>"
+[ -f "$ELF" ] || die "no such file: $ELF"
+ELF="$(realpath "$ELF")"
+SOC="${S32_SOC:-S32Z270}"
+CORE="${S32_CORE:-R52_0_0}"
+JTAG_KHZ="${S32_JTAG_KHZ:-4000}"
+GTA_PORT="${S32_GTA_PORT:-45000}"
+CCS_PORT=41475 # NXP's gta_lib reaches CCS on this fixed port
+
+[ -n "${S32DEBUGGER_DIR:-}" ] ||
+    die "set S32DEBUGGER_DIR to <S32DS>/S32DS/tools/S32Debugger/Debugger (NXP's S32 Design Studio; not shipped with nano-ros)"
+[ -n "${S32_GDB:-}" ] ||
+    die "set S32_GDB to a Python-enabled arm gdb (S32 Design Studio's arm-none-eabi-gdb-py)"
+CCS_BIN="$S32DEBUGGER_DIR/Server/CCS/bin"
+GTA_BIN="$S32DEBUGGER_DIR/Server/gta"
+SCRIPTS="$S32DEBUGGER_DIR/scripts"
+[ -x "$CCS_BIN/ccs" ] || die "no CCS server at $CCS_BIN/ccs"
+[ -x "$GTA_BIN/gta" ] || die "no gta server at $GTA_BIN/gta"
+[ -f "$SCRIPTS/s32z2e2/s32z2e2_generic_bareboard.py" ] ||
+    die "no S32Z2/E2 debugger scripts under $SCRIPTS"
+"$S32_GDB" --batch -nx -ex "python print('py-ok')" 2>/dev/null | grep -q py-ok ||
+    die "$S32_GDB has no Python; use the -py gdb"
+
+# Not `ss | grep -q`: under pipefail grep's early exit SIGPIPEs ss and the
+# pipeline reads as failed even when the port is there.
+listening() { [ -n "$(ss -Hltn "sport = :$1" 2>/dev/null)" ]; }
+for p in "$CCS_PORT" "$GTA_PORT"; do
+    if listening "$p"; then die "port $p is already in use (another debug session?)"; fi
+done
+
+WORK="$(mktemp -d)"
+CCS_PID=""
+GTA_PID=""
+stop() {
+    if [ -n "$GTA_PID" ]; then kill "$GTA_PID" 2>/dev/null || true; fi
+    if [ -n "$CCS_PID" ]; then kill "$CCS_PID" 2>/dev/null || true; fi
+    wait 2>/dev/null || true
+    rm -rf "$WORK"
+}
+trap stop EXIT
+
+(cd "$CCS_BIN" && exec ./ccs -nogfx -noportquit -port "$CCS_PORT" -client local) \
+    >"$WORK/ccs.log" 2>&1 &
+CCS_PID=$!
+(cd "$GTA_BIN" && exec ./gta -p "$GTA_PORT") >"$WORK/gta.log" 2>&1 &
+GTA_PID=$!
+up=""
+for _ in $(seq 150); do
+    if listening "$CCS_PORT" && listening "$GTA_PORT"; then
+        up=1
+        break
+    fi
+    sleep 0.2
+done
+if [ -z "$up" ]; then
+    tail -n 5 "$WORK/ccs.log" "$WORK/gta.log" >&2 || true
+    die "the CCS or gta server did not start in 30 s"
+fi
+
+# Which state the entry's code is in, from the ELF's ARM mapping symbols
+# ($a, $t) at the entry address, not from bit 0 of the entry: NXP's startup
+# assembly is Thumb but does not mark its entry as a Thumb function, so its
+# entry address is even.
+NM="${S32_GDB%gdb-py}nm"
+[ -x "$NM" ] || NM="arm-none-eabi-nm"
+command -v "$NM" >/dev/null 2>&1 || die "no arm nm next to $S32_GDB or on PATH"
+# Read nm's output whole: an awk that exits early would SIGPIPE nm, and under
+# pipefail the script would stop without a word.
+syms="$("$NM" "$ELF")"
+special="$("$NM" --special-syms -n "$ELF")"
+# nm prints fixed-width lowercase hex, so addresses compare as strings (no
+# gawk-only strtonum). The entry's own bit 0 is ignored here.
+entry_hex="$(awk '$3 == "Reset_Handler" && !f {print $1; f = 1}' <<<"$syms")"
+[ -n "$entry_hex" ] || die "$ELF has no Reset_Handler"
+THUMB="$(awk -v e="$entry_hex" '
+    $3 ~ /^\$[at](\.|$)/ && $1 <= e { t = ($3 ~ /^\$t/) ? 1 : 0 }
+    END { print t + 0 }' <<<"$special")"
+
+cat >"$WORK/load.py" <<EOF
+import sys, gdb
+sys.path.insert(0, "$SCRIPTS/s32z2e2")
+sys.path.insert(0, "$SCRIPTS/utils")
+import s32z2e2_generic_bareboard as bb
+
+bb._PROBE_IP = "$PROBE"
+bb._SOC_NAME = "$SOC"
+bb._CORE_NAME = "${SOC}_${CORE}"
+bb._JTAG_SPEED = $JTAG_KHZ
+bb._GDB_SERVER_PORT = $GTA_PORT
+bb.core_init()
+gdb.write("=== attached ${SOC}_${CORE} ===\n")
+
+gdb.execute("file $ELF")
+gdb.execute("load")
+# The core is parked in Thumb state; the entry's code sets the state it
+# starts in (THUMB, above). Without this an ARM-state entry runs as Thumb and
+# takes an undefined-instruction exception at once.
+entry = int(gdb.parse_and_eval("(unsigned int)Reset_Handler"))
+thumb = $THUMB or (entry & 1)
+cpsr = int(gdb.parse_and_eval("\$CPSR")) & 0xffffffff
+cpsr = (cpsr | 0x20) if thumb else (cpsr & ~0x20)
+gdb.execute("set \$CPSR = %d" % cpsr)
+gdb.execute("set \$pc = %d" % (entry & ~1))
+gdb.write("=== loaded; pc = 0x%08x cpsr = 0x%08x ===\n"
+          % (int(gdb.parse_and_eval("\$pc")) & 0xffffffff,
+             int(gdb.parse_and_eval("\$CPSR")) & 0xffffffff))
+gdb.execute("detach")
+gdb.write("=== running ===\n")
+EOF
+
+# The debugger's optional gdb extensions may fail to load (they want a full
+# Python stdlib); this script needs none of them.
+"$S32_GDB" --batch -nx -ex "source $WORK/load.py" >"$WORK/gdb.log" 2>&1 || true
+if ! grep -q "=== running ===" "$WORK/gdb.log"; then
+    grep -vE '^(  File|    |Traceback|ModuleNotFoundError|Warning: Loading)' "$WORK/gdb.log" |
+        tail -n 25 >&2
+    die "the load or start failed (gdb's output above)"
+fi
+grep -E "^=== |Loading section|Start address|Transfer rate" "$WORK/gdb.log"

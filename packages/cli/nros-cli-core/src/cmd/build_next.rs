@@ -635,7 +635,7 @@ pub fn next_steps(
                         west_note(&mut out);
                     }
                 }
-                _ => flash_line(plan, &mut out),
+                _ => flash_line(plan, &p.qualified, &mut out),
             }
         }
         if out.commands.is_empty() {
@@ -697,7 +697,7 @@ pub fn next_steps(
         Err(e) => unresolved = Some(e.to_string()),
     }
     if let Ok(plan) = &flash {
-        flash_line(plan, &mut out);
+        flash_line(plan, &p.qualified, &mut out);
     }
     if out.commands.is_empty() {
         see_chapter(
@@ -728,10 +728,28 @@ fn renode_line(qualified: &str, out: &mut NextSteps) {
 
 /// A flash plan's line, for a runner that is not `west`: a command template
 /// expanded from the plan, or a note naming the runner to come.
-fn flash_line(plan: &nros_extension::plan::RunPlan, out: &mut NextSteps) {
+///
+/// A template that needs what only the flash itself resolves (`{probe}` or
+/// `{port}` from the bench, a shipped script's `{tool:…}`) is shown as the
+/// `nros flash` that resolves it, with a note naming what it needs.
+/// GitHub #5490.
+fn flash_line(plan: &nros_extension::plan::RunPlan, qualified: &str, out: &mut NextSteps) {
+    use nros_extension::plan::ExpandError;
     match (plan.runner.name.as_str(), plan.args.get("command")) {
         ("command", Some(t)) => match plan.expand(t) {
             Ok(line) => out.commands.push(("flash".into(), line)),
+            Err(ExpandError::Missing(name)) => {
+                out.commands.push((
+                    "flash".into(),
+                    format!("nros flash {}", shell_word(qualified)),
+                ));
+                if name == "probe" || name == "port" {
+                    out.notes.push(format!(
+                        "the flash command needs {{{name}}}: pass --{name}, or state it in this \
+                         machine's bench file (`nros bench scan`)"
+                    ));
+                }
+            }
             Err(e) => out.notes.push(format!("the flash command template: {e}")),
         },
         // `nros flash` is phase-529's.

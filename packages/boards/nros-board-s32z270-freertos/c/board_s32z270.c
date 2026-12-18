@@ -16,12 +16,14 @@
  *     (`configSETUP_TICK_INTERRUPT` / `configCLEAR_TICK_INTERRUPT` map here).
  *     The NXP GCC/ARM_CR52_GIC port brings its own tick and ignores these.
  *
- * BOOT-COMPLETENESS CAVEAT (deliberate, phase-372 W5): this startup is the
- * LINK-COMPLETE skeleton. EL2->EL1 drop, MPU regions (including the
- * non-cacheable NETC window), cache enable and FPU access (cp15) are the
- * consumer's early-init today — ASI's Apache-licensed `cp15_arm.S` +
- * `board_init.c` are the proven seed and migrate here when W5 brings
- * hardware to the lane.
+ * BOOT-COMPLETENESS CAVEAT (deliberate, phase-372 W5): Reset_Handler drops
+ * from Hyp to SVC, points VBAR at this table and turns FP/SIMD on, so an
+ * image loaded over JTAG reaches main() and starts the scheduler (measured on
+ * an S32Z280-400EVB). MPU regions (including the non-cacheable NETC window),
+ * cache enable and the tick timer are still the consumer's: the in-tree
+ * GCC/ARM_CRx_No_GIC port's tick hooks below are placeholders, so nothing
+ * here ticks on silicon. ASI's Apache-licensed `cp15_arm.S` + `board_init.c`
+ * are the proven seed for the rest.
  */
 
 #include <stdint.h>
@@ -74,6 +76,39 @@ void Default_Handler(void) {
  */
 __attribute__((naked, used)) void Reset_Handler(void) {
     __asm volatile(
+        /* GitHub #5490 -- RTU0's cores start in Hyp mode (EL2), where `cps`
+         * to another mode is undefined and FP/SIMD may be trapped to EL2.
+         * Measured on an S32Z280-400EVB: an image loaded over JTAG entered
+         * here with CPSR 0x1fa. Untrap FP/SIMD (HCPTR), then drop to SVC
+         * with IRQ/FIQ masked, ARM state, by an exception return. From SVC
+         * this is skipped. */
+        "mrs r0, cpsr                  \n"
+        "and r1, r0, #0x1f             \n"
+        "cmp r1, #0x1a                 \n" /* Hyp? */
+        "bne 1f                        \n"
+        "mov r1, #0                    \n"
+        "mcr p15, 4, r1, c1, c1, 2     \n" /* HCPTR = 0 */
+        "bic r0, r0, #0x3f             \n" /* mode bits and T */
+        "orr r0, r0, #0xd3             \n" /* SVC, I and F set */
+        "msr spsr_hyp, r0              \n"
+        "adr r1, 1f                    \n"
+        "msr elr_hyp, r1               \n"
+        "eret                          \n"
+        "1:                            \n"
+        /* EL1 exceptions go to this image's vector table, in ARM state
+         * (SCTLR.TE clear: the table is A32). */
+        "ldr r0, =vector_table         \n"
+        "mcr p15, 0, r0, c12, c0, 0    \n" /* VBAR */
+        "mrc p15, 0, r0, c1, c0, 0     \n"
+        "bic r0, r0, #0x40000000       \n" /* SCTLR.TE */
+        "mcr p15, 0, r0, c1, c0, 0     \n"
+        /* FP/SIMD on: CPACR cp10/cp11 full access, then FPEXC.EN. */
+        "mrc p15, 0, r0, c1, c0, 2     \n"
+        "orr r0, r0, #0x00f00000       \n"
+        "mcr p15, 0, r0, c1, c0, 2     \n"
+        "isb                           \n"
+        "mov r0, #0x40000000           \n"
+        "vmsr fpexc, r0                \n"
         /* SVC-mode stack = top of RAM (the shared layout's _estack). */
         "ldr sp, =_estack              \n"
         /* IRQ-mode stack: carve 4 KiB below the SVC stack. */

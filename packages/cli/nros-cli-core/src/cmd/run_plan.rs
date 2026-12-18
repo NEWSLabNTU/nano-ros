@@ -1592,6 +1592,53 @@ pub fn attach_tools(
     notes
 }
 
+/// Where a `{tool:<name>}` of a command template is looked up when it names a
+/// script nano-ros ships rather than an emulator: `scripts/runners/<name>`
+/// under the nano-ros checkout or installed SDK.
+pub const SCRIPT_TOOLS_DIR: &str = "scripts/runners";
+
+/// Put the scripts a `command` plan's template names as `{tool:<name>}` in
+/// `plan.tools`, from [`SCRIPT_TOOLS_DIR`] under `root` (the nano-ros
+/// checkout or SDK). A name already resolved (an emulator, by
+/// [`attach_tools`]) is left alone. Returns a note for each name that is not
+/// there; the plan is then left without it and expanding the template
+/// refuses, naming it.
+/// GitHub #5490.
+pub fn attach_script_tools(plan: &mut RunPlan, root: Option<&Path>) -> Vec<String> {
+    let Some(template) = plan.args.get("command").cloned() else {
+        return Vec::new();
+    };
+    let mut notes = Vec::new();
+    let mut rest = template.as_str();
+    while let Some(at) = rest.find("{tool:") {
+        let after = &rest[at + "{tool:".len()..];
+        let Some(end) = after.find('}') else { break };
+        let name = &after[..end];
+        rest = &after[end..];
+        if name.is_empty() || plan.tools.contains_key(name) {
+            continue;
+        }
+        let found = root
+            .map(|r| r.join(SCRIPT_TOOLS_DIR).join(name))
+            .filter(|p| p.is_file());
+        match found {
+            Some(path) => {
+                plan.tools.insert(name.to_string(), path);
+                plan.provenance
+                    .insert(format!("tools.{name}"), METHOD.to_string());
+            }
+            None => notes.push(format!(
+                "the command's `{{tool:{name}}}` is not under {SCRIPT_TOOLS_DIR}/ of {}",
+                root.map_or_else(
+                    || "the nano-ros checkout (none found)".to_string(),
+                    |r| r.display().to_string()
+                )
+            )),
+        }
+    }
+    notes
+}
+
 /// RFC-0144 D4 -- a dynamic image under QEMU's user mode needs the device's
 /// loader and libraries, which are under its sysroot: the plan carries the
 /// sysroot the build located as `args["ld_prefix"]`, with the rung that
@@ -3065,6 +3112,30 @@ runner = "method"
             vec!["install it".to_string()]
         );
         assert!(twin.tools.is_empty());
+    }
+
+    /// GitHub #5490 -- a command template's `{tool:<name>}` resolves to the
+    /// script nano-ros ships under `scripts/runners/`; a missing one is a note.
+    #[test]
+    fn a_command_templates_tool_resolves_to_a_shipped_script() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(SCRIPT_TOOLS_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("load-it"), "#!/bin/sh\n").unwrap();
+        let mut p = crate::cmd::monitor::bare_plan("/dev/null");
+        p.args.insert(
+            "command".into(),
+            "{tool:load-it} {elf} {probe} {tool:gone}".into(),
+        );
+        let notes = attach_script_tools(&mut p, Some(root.path()));
+        assert_eq!(p.tools["load-it"], dir.join("load-it"));
+        assert_eq!(p.provenance["tools.load-it"], METHOD);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("{tool:gone}"), "{notes:?}");
+        assert!(!p.tools.contains_key("gone"));
+
+        let mut bare = crate::cmd::monitor::bare_plan("/dev/null");
+        assert!(attach_script_tools(&mut bare, Some(root.path())).is_empty());
     }
 
     /// The flash runner has one reader in nros, [`flash_runner`]: no other

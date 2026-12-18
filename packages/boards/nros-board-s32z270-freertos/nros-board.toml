@@ -50,8 +50,8 @@ FREERTOS_CONFIG_DIR = { value = "${workspace}/packages/boards/nros-board-s32z270
 [board.entry]
 
 # RFC-0135 D8 -- the memory an image may use, in bytes, read from this
-# board's linker script (config/s32z270_rtu.ld: its RAM region; SRAM_NC is
-# not counted). `nros build` compares the image against it.
+# board's linker script (config/s32z270_rtu.ld: its FLASH and RAM regions in
+# RTU0's 7 MiB code RAM; SRAM_NC is not counted). `nros build` compares the image against it.
 #
 # What a DDS image spends of that RAM is sized for a live ROS 2 graph, not an
 # empty LAN (GitHub #7029). Measured on the emulated twin (mps3-an536-freertos:
@@ -64,8 +64,25 @@ FREERTOS_CONFIG_DIR = { value = "${workspace}/packages/boards/nros-board-s32z270
 # about 800 KiB more than the defaults; a Cyclone controller image linked at
 # about 1.2 MB of this RAM before them.
 [board.memory]
-flash = 4194304
-ram = 3670016
+flash = 3145728
+ram = 4194304
+
+# GitHub #5490 -- programmed over JTAG through the NXP S32 Debug Probe: the
+# image is loaded into RTU0's code RAM and started; nothing is written to the
+# QSPI flash. The script is nano-ros's (scripts/runners/s32z-jtag-load); the
+# probe's servers and gdb are NXP's, from the user's S32 Design Studio, named
+# by S32DEBUGGER_DIR and S32_GDB. `{probe}` is the probe's IP (`--probe`, or
+# the bench file). The same for both variants: loading does not depend on
+# which kernel port the image runs.
+[board.flash]
+command = "{tool:s32z-jtag-load} {elf} {probe}"
+
+# The console is LINFlexD 9 (GPIO150 TX, GPIO151 RX), wired to the
+# daughtercard's FTDI USB-UART, 115200 8N1. The USB id is not stated: not yet
+# measured on a bench (GitHub #5490 stays open for the console half).
+[board.console]
+kind = "serial"
+baud = 115200
 
 [board.capabilities]
 heap = true
@@ -122,10 +139,18 @@ FREERTOS_CONFIG_DIR = { value = "${workspace}/packages/boards/nros-board-s32z270
 
 [board.entry]
 
-# The same linker script as the board above, so the same budget.
+# The same linker script as the board above, so the same budget, flash
+# method and console.
 [board.memory]
-flash = 4194304
-ram = 3670016
+flash = 3145728
+ram = 4194304
+
+[board.flash]
+command = "{tool:s32z-jtag-load} {elf} {probe}"
+
+[board.console]
+kind = "serial"
+baud = 115200
 
 [board.capabilities]
 heap = true
