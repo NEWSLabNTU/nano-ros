@@ -308,14 +308,8 @@ pub fn pins_loopback_for(rmw: &str) -> bool {
 // LAN's multicast group either.
 
 /// DDSI 2.1 §9.6.1 unicast ports `(meta, data)` for `domain` and a FIXED
-/// `participant_index`, with the default `Discovery/Ports` constants the
-/// pinned Cyclone 0.10.5 uses (`Base` 7400, `DomainGain` 250,
-/// `ParticipantGain` 2, `UnicastMetaOffset` 10, `UnicastDataOffset` 11).
-#[must_use]
-pub const fn ddsi_unicast_ports(domain: u32, participant_index: u32) -> (u32, u32) {
-    let base = 7400 + 250 * domain + 2 * participant_index;
-    (base + 10, base + 11)
-}
+/// participant index: the rule `nros run` forwards a QEMU guest's ports by.
+pub use nros_orchestration_ir::target_exec::ddsi_unicast_ports;
 
 /// A Cyclone pair whose nano side is a slirp guest and whose peer is a host
 /// process (issue 1251).
@@ -438,6 +432,17 @@ impl CycloneSlirpPair {
         )
     }
 
+    /// QEMU `-nic` clauses forwarding the guest's two unicast ports, by the
+    /// rule `nros run` uses
+    /// (`nros_orchestration_ir::target_exec::udp_host_forwards`). For a
+    /// network `nros run` does not start (the wire leg's); a user-mode guest
+    /// boots through `QemuProcess::start_as_nros_run`, which takes the CLI's
+    /// own forwards.
+    pub fn qemu_hostfwd(&self, guest_ip: &str) -> String {
+        let (m, d) = self.guest_ports();
+        nros_orchestration_ir::target_exec::udp_host_forwards(&[m, d], guest_ip)
+    }
+
     /// `file://` URI of the host half, written once per (domain, tag, iface).
     pub fn host_config_uri(&self, host_iface: &str) -> String {
         let name = format!(
@@ -455,15 +460,6 @@ impl CycloneSlirpPair {
     pub fn guest_config_uri(&self) -> String {
         let name = format!("nros-slirp-guest-{}-{}.xml", self.domain, self.tag);
         format!("file://{}", write_once(&name, &self.guest_xml()).display())
-    }
-
-    /// The QEMU `-netdev user` clauses that forward the guest's two ports.
-    /// `guest_ip` follows the BOARD's baked address (`10.0.2.10` on
-    /// mps2-an385's `Config::qemu_slirp()`), not this pair.
-    #[must_use]
-    pub fn qemu_hostfwd(&self, guest_ip: &str) -> String {
-        let (m, d) = self.guest_ports();
-        format!("hostfwd=udp::{m}-{guest_ip}:{m},hostfwd=udp::{d}-{guest_ip}:{d}")
     }
 }
 

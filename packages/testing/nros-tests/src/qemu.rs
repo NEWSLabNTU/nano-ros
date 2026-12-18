@@ -560,22 +560,70 @@ impl QemuProcess {
         )
     }
 
-    /// Start QEMU `mps3-an536` (Cortex-R52) on user-mode networking (slirp),
-    /// forwarding the host UDP ports a Cyclone guest receives on.
+    /// Boot `built` the way `nros run <image>` would: the plan the CLI
+    /// resolves for `image` in `workspace` (`nros run --dry-run --json`), its
+    /// QEMU args as they are, so the harness spells no part of the line.
+    /// The plan must name `built` as its kernel: a plan for some other build
+    /// of the image is refused rather than booted with this one's ELF.
     ///
-    /// phase-441 W6 — the shape a live ROS 2 peer on the HOST can reach with
-    /// no `sudo` and no tap. Slirp carries no multicast, so the guest's
-    /// Cyclone config must be unicast-only and name its peer; `hostfwd` is the
-    /// clause list `CycloneSlirpPair::qemu_hostfwd` writes for the guest's two
-    /// unicast ports. The guest's address is the board's QEMU network plan
-    /// (`10.0.2.15`, gateway `10.0.2.2`).
-    pub fn start_mps3_an536_slirp(binary: &Path, hostfwd: &str) -> TestResult<Self> {
-        let model = MPS3_AN536.nic_model()?;
+    /// GitHub #7116 -- what a guest's network needs (a Cyclone guest's
+    /// forwarded ports, from its baked config and domain) is the CLI's to
+    /// derive, so a test that typed them could pass while `nros run` could
+    /// not reach the same image.
+    pub fn start_as_nros_run(image: &str, workspace: &Path, built: &Path) -> TestResult<Self> {
+        let nros = crate::run::nros_cli_path()?;
+        let out = std::process::Command::new(&nros)
+            .args(["run", image, "--dry-run", "--json", "--workspace"])
+            .arg(workspace)
+            .arg("--nano-ros-path")
+            .arg(crate::project_root())
+            .output()?;
+        if !out.status.success() {
+            return Err(TestError::ProcessFailed(format!(
+                "`nros run {image} --dry-run --json` failed ({}):\n{}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            )));
+        }
+        let plan: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| {
+            TestError::ProcessFailed(format!("`nros run {image} --dry-run --json`: {e}"))
+        })?;
+        let elf = plan
+            .pointer("/artifacts/elf")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                TestError::ProcessFailed(format!("the plan names no `elf`:\n{plan:#}"))
+            })?;
+        let same = std::fs::canonicalize(elf).ok() == std::fs::canonicalize(built).ok();
+        if !same {
+            return Err(TestError::ProcessFailed(format!(
+                "`nros run {image}` would boot {elf}, not the fixture {}",
+                built.display()
+            )));
+        }
+        let args = plan["args"]
+            .as_object()
+            .map(|m| {
+                m.iter()
+                    .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let passthrough = plan["passthrough"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
         Self::start(
-            binary,
-            MPS3_AN536
-                .boot()?
-                .arg("nic", &format!("user,model={model},{hostfwd}")),
+            built,
+            crate::run::QemuBoot {
+                args,
+                passthrough,
+                zephyr_board: None,
+            },
         )
     }
 
@@ -597,7 +645,7 @@ impl QemuProcess {
     /// Start QEMU `mps3-an536` with its LAN9118 on a 100 Mbps
     /// [`crate::wire::WireLink`] whose far end is QEMU's user network with
     /// `hostfwd`, so a host peer reaches the guest exactly as through
-    /// [`Self::start_mps3_an536_slirp`], but a burst reaches the NIC at line
+    /// [`Self::start_as_nros_run`] on the slirp Cyclone image, but a burst reaches the NIC at line
     /// rate and a frame the NIC cannot take is lost (issue 0917).
     #[cfg(unix)]
     pub fn start_mps3_an536_wire(

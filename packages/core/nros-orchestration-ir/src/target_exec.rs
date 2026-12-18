@@ -859,6 +859,44 @@ pub fn require_icount(
 /// The plan's `icount` value for "no `-icount`".
 pub const PLAN_ICOUNT_OFF: &str = "off";
 
+/// The guest address of QEMU's user-mode network: where a `hostfwd` rule
+/// delivers what reaches the host port.
+pub const QEMU_USER_GUEST: &str = "10.0.2.15";
+
+/// DDSI 2.1 §9.6.1 unicast ports `(meta, data)` of the participant with the
+/// fixed index `participant_index` on `domain`, with the default
+/// `Discovery/Ports` constants of the pinned CycloneDDS (`Base` 7400,
+/// `DomainGain` 250, `ParticipantGain` 2, `UnicastMetaOffset` 10,
+/// `UnicastDataOffset` 11). The one rule for `nros run`'s forwards and the
+/// test harness's host peer.
+#[must_use]
+pub const fn ddsi_unicast_ports(domain: u32, participant_index: u32) -> (u32, u32) {
+    let base = 7400 + 250 * domain + 2 * participant_index;
+    (base + 10, base + 11)
+}
+
+/// The fixed `<Discovery><ParticipantIndex>` a CycloneDDS XML states, or
+/// `None` when it states none, or `auto` / `none`: then the participant's
+/// ports are chosen at run time and nothing outside the image can know them.
+#[must_use]
+pub fn cyclone_participant_index(xml: &str) -> Option<u32> {
+    let open = "<ParticipantIndex>";
+    let start = xml.find(open)? + open.len();
+    let len = xml[start..].find("</ParticipantIndex>")?;
+    xml[start..start + len].trim().parse().ok()
+}
+
+/// QEMU `-nic user` clauses forwarding each UDP `port` on the host to the
+/// same port on the guest at `guest`.
+#[must_use]
+pub fn udp_host_forwards(ports: &[u32], guest: &str) -> String {
+    ports
+        .iter()
+        .map(|p| format!("hostfwd=udp::{p}-{guest}:{p}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 impl BoardRun {
     /// `(kind, machine)` of `emulator`, when it is well formed.
     #[must_use]
@@ -1127,6 +1165,30 @@ mod tests {
         assert_eq!(
             require_icount(&plan(Some("shift=4")), IcountNeed::Deterministic),
             Ok(Icount::Shift(4))
+        );
+    }
+
+    #[test]
+    fn the_ddsi_unicast_ports_follow_the_default_rule() {
+        // Domain 54, index 118: the slirp Cyclone cell's guest.
+        assert_eq!(super::ddsi_unicast_ports(54, 118), (21146, 21147));
+        assert_eq!(super::ddsi_unicast_ports(0, 0), (7410, 7411));
+    }
+
+    #[test]
+    fn a_fixed_participant_index_is_read_and_auto_is_not() {
+        let fixed = "<Discovery>\n  <ParticipantIndex> 118 </ParticipantIndex>\n</Discovery>";
+        assert_eq!(super::cyclone_participant_index(fixed), Some(118));
+        let auto = "<Discovery><ParticipantIndex>auto</ParticipantIndex></Discovery>";
+        assert_eq!(super::cyclone_participant_index(auto), None);
+        assert_eq!(super::cyclone_participant_index("<Discovery/>"), None);
+    }
+
+    #[test]
+    fn udp_forwards_name_the_guest() {
+        assert_eq!(
+            super::udp_host_forwards(&[21146, 21147], super::QEMU_USER_GUEST),
+            "hostfwd=udp::21146-10.0.2.15:21146,hostfwd=udp::21147-10.0.2.15:21147"
         );
     }
 

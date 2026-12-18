@@ -103,6 +103,12 @@ pub struct ImageTables {
     /// over the board's. `None`: the board's.
     // GitHub #7144.
     pub icount: Option<nros_orchestration_ir::target_exec::Icount>,
+    /// The UDP ports the image receives DDS on, when its RMW file fixes them
+    /// (a CycloneDDS participant with a fixed index). A QEMU user-mode
+    /// network forwards each from the host to the guest: it carries no
+    /// multicast, and the host cannot dial the guest any other way.
+    // GitHub #7116.
+    pub guest_udp_ports: Vec<u32>,
 }
 
 // Issue 3052's class -- the effective flash runner was read in two places
@@ -172,6 +178,7 @@ impl ImageTables {
             ros_edition: b.ros_edition.clone(),
             test: b.test.clone(),
             icount: b.run.icount,
+            guest_udp_ports: Vec::new(),
         }
     }
 
@@ -198,6 +205,7 @@ impl ImageTables {
             ros_edition: l.ros_edition.clone(),
             test: l.test.clone(),
             icount: l.network.run.icount,
+            guest_udp_ports: Vec::new(),
         }
     }
 }
@@ -715,6 +723,16 @@ fn resolve_run(i: Inputs<'_>) -> Result<RunPlan, ResolveError> {
                     ),
                     None => (nros_board_common::image_net::slirp_nic(model), BOARD),
                 };
+                // GitHub #7116 -- a user-mode network has no multicast and
+                // no route in from the host, so a DDS guest is reachable only
+                // on ports forwarded to it: the ones its RMW file fixes.
+                let nic = match user_forwards(&nic, &i.tables.guest_udp_ports) {
+                    Some(n) => {
+                        prov.set("args.nic.hostfwd", IMAGE);
+                        n
+                    }
+                    None => nic,
+                };
                 plan.args.insert("nic".into(), nic);
                 prov.set("args.nic", rung);
             }
@@ -742,6 +760,24 @@ fn resolve_run(i: Inputs<'_>) -> Result<RunPlan, ResolveError> {
     finish(&mut plan, &mut prov, &i, None)?;
     plan.provenance = prov.0;
     Ok(plan)
+}
+
+/// `nic` with a `hostfwd` clause for each of `ports`, when `nic` is a
+/// user-mode network and there are ports; else `None`. The guest is the one
+/// the network names (`guest=`), else user mode's default address.
+// GitHub #7116.
+fn user_forwards(nic: &str, ports: &[u32]) -> Option<String> {
+    if ports.is_empty() || !(nic == "user" || nic.starts_with("user,")) {
+        return None;
+    }
+    let guest = nic
+        .split(',')
+        .find_map(|o| o.strip_prefix("guest="))
+        .unwrap_or(nros_orchestration_ir::target_exec::QEMU_USER_GUEST);
+    Some(format!(
+        "{nic},{}",
+        nros_orchestration_ir::target_exec::udp_host_forwards(ports, guest)
+    ))
 }
 
 /// QEMU's `-nic` value for the primary interface of an image's resolved
@@ -2104,6 +2140,47 @@ mod tests {
         assert_eq!(p.provenance["args.icount"], INVOCATION);
         let line = qemu_line(&p).unwrap().argv("K").join(" ");
         assert!(!line.contains("-icount"), "{line}");
+    }
+
+    /// A DDS guest on a user-mode network gets its fixed ports forwarded
+    /// from the host, to the address its network names; with no fixed ports,
+    /// or on a network that is not user mode, the NIC is left alone.
+    // GitHub #7116.
+    #[test]
+    fn a_dds_guest_on_a_user_network_has_its_ports_forwarded() {
+        let cat = BoardCatalog::load(&repo_root()).unwrap();
+        let d = board(&cat, "mps3-an536-freertos");
+        let tables = ImageTables {
+            guest_udp_ports: vec![21146, 21147],
+            ..ImageTables::default()
+        };
+        let out = cargo_out(Some("armv8r-none-eabihf"));
+        let p = go(Verb::Run, &d, &out, &tables, &Invocation::default()).unwrap();
+        assert_eq!(
+            p.args["nic"],
+            "user,model=lan9118,hostfwd=udp::21146-10.0.2.15:21146,\
+             hostfwd=udp::21147-10.0.2.15:21147"
+        );
+        assert_eq!(p.provenance["args.nic.hostfwd"], IMAGE);
+
+        let p = go(
+            Verb::Run,
+            &d,
+            &out,
+            &ImageTables::default(),
+            &Invocation::default(),
+        )
+        .unwrap();
+        assert_eq!(p.args["nic"], "user,model=lan9118");
+
+        assert_eq!(
+            user_forwards("socket,model=lan9118,mcast=230.0.0.1:1234", &[1]),
+            None
+        );
+        assert_eq!(
+            user_forwards("user,model=lan9118,net=10.9.0.0/24,guest=10.9.0.7", &[5]).as_deref(),
+            Some("user,model=lan9118,net=10.9.0.0/24,guest=10.9.0.7,hostfwd=udp::5-10.9.0.7:5")
+        );
     }
 
     /// The board rung: `[board.run]` and `[board.run.qemu]` give the target,

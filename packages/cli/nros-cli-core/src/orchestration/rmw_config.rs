@@ -247,6 +247,71 @@ pub fn session_text(dir: &Path, image_id: &str) -> Result<Option<String>, String
         .map(|f| nros_orchestration_ir::session_properties::encode(&f.properties)))
 }
 
+/// The UDP ports image `image_id` of the `system.toml` in `dir` receives DDS
+/// on, when its RMW file fixes them
+/// ([`crate::orchestration::cargo_metadata_schema::SystemToml::dds_guest_ports`]);
+/// empty when there is no `system.toml`.
+///
+/// # Errors
+///
+/// The `system.toml` does not parse, or the file is refused or unreadable.
+// GitHub #7116.
+pub fn dds_guest_ports(dir: &Path, image_id: &str) -> Result<Vec<u32>, String> {
+    let path = dir.join("system.toml");
+    let Ok(raw) = nros_system_include::read_to_string(&path) else {
+        return Ok(Vec::new());
+    };
+    let sys: crate::orchestration::cargo_metadata_schema::SystemToml =
+        toml::from_str(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
+    sys.dds_guest_ports(dir, image_id)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The UDP ports a participant reading `file` receives DDS on, on `domain`:
+/// the two unicast ports of the fixed `<ParticipantIndex>` a CycloneDDS XML
+/// states. Empty for no file, another format, or an index chosen at run time.
+///
+/// # Errors
+///
+/// The file cannot be read.
+// GitHub #7116 -- one derivation for the workspace and the leaf roads.
+pub fn guest_ports_of(file: Option<&RmwFile>, domain: u32) -> Result<Vec<u32>, String> {
+    let Some(file) = file.filter(|f| f.format == "verbatim-xml") else {
+        return Ok(Vec::new());
+    };
+    let xml =
+        std::fs::read_to_string(&file.path).map_err(|e| format!("{}: {e}", file.path.display()))?;
+    let Some(index) = nros_orchestration_ir::target_exec::cyclone_participant_index(&xml) else {
+        return Ok(Vec::new());
+    };
+    let (meta, data) = nros_orchestration_ir::target_exec::ddsi_unicast_ports(domain, index);
+    Ok(vec![meta, data])
+}
+
+/// [`dds_guest_ports`] for a single-package leaf, whose `system.toml` is read
+/// by its own grammar (`decl`), not the workspace one: the leaf's RMW file,
+/// found by convention beside it, on the leaf's domain.
+///
+/// # Errors
+///
+/// The file is refused ([`resolve`]) or cannot be read.
+// GitHub #7116.
+pub fn leaf_dds_guest_ports(
+    dir: &Path,
+    decl: &nros_orchestration_ir::leaf_system::LeafSystem,
+) -> Result<Vec<u32>, String> {
+    let domain = decl.network.domain_id.unwrap_or(0);
+    let file = resolve(
+        dir,
+        decl.rmw.as_deref(),
+        None,
+        decl.network.locator.as_deref(),
+        domain,
+        "system",
+    )?;
+    guest_ports_of(file.as_ref(), domain)
+}
+
 /// Issue 2051 — hand a Zephyr RUST west application its session properties:
 /// write the table `text` (none: an empty one) lowers to, as
 /// `<resolved_dir>/`[`nros_orchestration_ir::session_properties::WEST_FILE`],
