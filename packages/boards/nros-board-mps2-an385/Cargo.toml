@@ -180,5 +180,5 @@ dds-heap = ["nros-platform-mps2-an385/dds-heap"]
 # host-only, so this edge adds one compile unit and nothing behind it.
 nros-build-paths = { path = "../../tooling/nros-build-paths" }
 # phase-484 W4b-2 (RFC-0103 D10) — the board's network defaults, generated from
-# its `[board.net]` by the one resolver (`nros_board_common::board_net`).
+# its `[board.net]` by the one resolver (`nros_board_build::board_net`).
 nros-board-build = { path = "../../tooling/nros-board-build" }

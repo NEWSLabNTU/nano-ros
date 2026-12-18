@@ -135,8 +135,8 @@ def board_flavour(crate, _seen=None):
         return None
     # The ROOT check is the served board's own, not its dependencies': a
     # dependency's root is a library compiled into an image whose root decides,
-    # and `nros-board-common`'s `cfg_attr(not(build-helpers), no_std)` would
-    # otherwise read every board as std.
+    # and a support crate's `cfg_attr(not(std), no_std)` (`nros-board-facts`)
+    # would otherwise read every board as std.
     if _seen is None and _root_is_std(crate):
         return "std"
     deps = []

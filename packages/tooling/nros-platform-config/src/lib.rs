@@ -7,7 +7,7 @@
 //! reaches. See this crate's `Cargo.toml` for the cycle.
 //!
 //! `nros-board-common` re-exports both modules, so consumers spelling
-//! `nros_board_common::platform_config::…` keep working unchanged.
+//! `nros_board_build::platform_config::…` keep working unchanged.
 
 #![forbid(unsafe_code)]
 

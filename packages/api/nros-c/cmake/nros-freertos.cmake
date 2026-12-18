@@ -118,7 +118,7 @@ endfunction()
 # for the sizes IT sees. A TU that read a different FreeRTOSConfig.h branch
 # than the kernel then fails the image's LINK, naming its sizes, instead of
 # overrunning a kernel object at run time (issue 1657). The cargo road's twin
-# is `nros_board_common::freertos_build::kernel_layout_definition`.
+# is `nros_board_build::freertos_build::kernel_layout_definition`.
 #
 # The TU goes INTO the kernel when this configure compiles it, so it reads the
 # kernel's own flags. A kernel this configure only has headers for (an

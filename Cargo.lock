@@ -1180,7 +1180,6 @@ version = "0.6.0"
 name = "nros-board-common"
 version = "0.6.0"
 dependencies = [
- "nros-board-build",
  "nros-board-facts",
 ]
 

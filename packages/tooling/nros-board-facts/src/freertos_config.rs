@@ -10,7 +10,7 @@
 //!
 //! This module is `no_std` and dependency-free so the runtime `Config` and the
 //! `build.rs` emitter can share it — the emitter itself is in
-//! `nros_board_common::freertos_build`, behind its `build-helpers`.
+//! `nros_board_build::freertos_build`, behind its `build-helpers`.
 
 /// FreeRTOS's `configMAX_PRIORITIES` in the shared `FreeRTOSConfig.h`. Usable
 /// task priorities are `0..=FREERTOS_MAX_PRIORITY - 1`; `xTaskCreate` asserts

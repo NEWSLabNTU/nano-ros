@@ -11,7 +11,7 @@
 //!
 //! Use from `build.rs`:
 //! ```ignore
-//! use nros_board_common::policy::{LinkFeatures, LinkPolicy};
+//! use nros_board_build::policy::{LinkFeatures, LinkPolicy};
 //! let link = LinkFeatures::from_env().apply(&LinkPolicy::posix());
 //! ```
 

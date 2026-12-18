@@ -4864,7 +4864,7 @@ STATED_FILE = "nros-stack-stated.json"
 def stated_by_build(lines: list[str]) -> tuple[list[dict], list[str]]:
     """The stack a board's build STATED (issue 2400 W5): the rows of the one
     `nros-stack-stated.json` a build script of this image wrote into its
-    `OUT_DIR` (`nros_board_common::stack_stated`), found through cargo's own
+    `OUT_DIR` (`nros_board_build::stack_stated`), found through cargo's own
     JSON messages, and the files that held one. No file: the board states no
     stack. Two: two crates claim one stack, which is refused by the caller."""
     import cargo_out_dir  # the one reader of cargo's JSON stream

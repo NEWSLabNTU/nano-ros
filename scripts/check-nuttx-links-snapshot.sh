@@ -99,7 +99,7 @@ fi
 
 if [ "$fail" != 0 ]; then
     echo "" >&2
-    echo "  Resolve kernel inputs through \`nros_board_common::nuttx_export\`:" >&2
+    echo "  Resolve kernel inputs through \`nros_board_build::nuttx_export\`:" >&2
     echo "  it returns the per-arch export snapshot and falls back to the live" >&2
     echo "  tree in ONE place. Linking \`staging/\` directly reintroduces issue" >&2
     echo "  0433 — the other architecture's build silently stales this one." >&2

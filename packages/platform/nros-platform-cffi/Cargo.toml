@@ -18,7 +18,7 @@ categories = ["embedded", "no-std", "os"]
 # compiles its own C port asks it first, so a host build that feature
 # unification gave the POSIX port (`cargo test --workspace`) does not link a
 # second definition of every symbol. Read through
-# `nros_board_common::platform_port`, never directly.
+# `nros_board_build::platform_port`, never directly.
 links = "nros_platform_cffi"
 
 [features]

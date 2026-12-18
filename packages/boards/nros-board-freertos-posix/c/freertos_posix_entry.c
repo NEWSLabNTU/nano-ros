@@ -96,7 +96,7 @@ static void board_log_flush(void) {
 }
 
 /* NROS_APP_CONFIG's scheduling priorities are RAW FreeRTOS values (issue 0623),
- * converted once by `nros_board_common::freertos_build` when it emits the
+ * converted once by `nros_board_build::freertos_build` when it emits the
  * config TU. This is a bounds guard, kept for the same reason the family file
  * keeps its copy: an out-of-tree config still holding a normalized 0–31 value
  * would otherwise trip `configASSERT(uxPriority < configMAX_PRIORITIES)` inside

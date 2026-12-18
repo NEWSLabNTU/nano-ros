@@ -54,7 +54,7 @@ conditional row names (`FREERTOS_DIR`) says nothing about the netstack and is
 left alone.
 
 Rule 3 keeps the two halves of 1143 wired to one string: the Rust selector
-(`LinkPolicy::for_board`, keyed on `nros_board_common::policy::IP_STACK`) and
+(`LinkPolicy::for_board`, keyed on `nros_board_build::policy::IP_STACK`) and
 the manifest rows have to name the same capability, and a rename on one side
 that leaves the other alone is exactly the silent-inert shape rule 1 describes.
 

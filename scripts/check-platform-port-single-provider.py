@@ -14,7 +14,7 @@ CI worktree and red on a provisioned checkout.
 The fix is a protocol: `nros-platform-cffi` STATES the provider it compiled
 (`links = "nros_platform_cffi"` + `cargo:abi_provider=…`), and every other
 compile of a port ASKS first through
-`nros_board_common::platform_port::defer_to_graph_provider`. This gate keeps
+`nros_board_build::platform_port::defer_to_graph_provider`. This gate keeps
 the protocol complete. Every Rust file under `packages/` that compiles an
 `nros_platform_*` archive (`compile_commands::compile(&mut b, "nros_platform_…")`,
 or cc-rs's bare `.compile(…)`) must call that helper
@@ -136,7 +136,7 @@ def self_test() -> int:
     if not violations("packages/boards/x/build.rs", late):
         fails.append("an ask AFTER the compile was not reported")
     good = (
-        'fn main() { if nros_board_common::platform_port::defer_to_graph_provider("x", "y")'
+        'fn main() { if nros_board_build::platform_port::defer_to_graph_provider("x", "y")'
         ' { return; }\n b.compile("nros_platform_nuttx"); }'
     )
     if violations("packages/boards/x/build.rs", good):

@@ -8,7 +8,7 @@ WHAT PHASE-385 W1 FOUND, AND WHY A GATE
 ---------------------------------------
 `[arch.cortex-r52]` landed with phase-372 W1 and was never added to the
 platform's `arch_profiles` list. The resolver
-(`nros_board_common::arch_flags::cflags_for_target`) walks THAT list, in
+(`nros_board_build::arch_flags::cflags_for_target`) walks THAT list, in
 declared order, first match wins — so the block was unreachable and an
 `armv8r-none-eabihf` cargo build panicked with "no [arch.*] profile … admits
 TARGET", naming only m3 and m7. The S32Z270 board never noticed, because its
@@ -248,7 +248,7 @@ def parse_platform_file(text: str) -> tuple[dict, list[str], bool]:
 
 
 def arch_matches(profile: dict, target: str) -> bool:
-    """Mirror of `nros_board_common::arch_flags::arch_matches`.
+    """Mirror of `nros_board_build::arch_flags::arch_matches`.
 
     Both predicates are SUBSTRING tests: `target_match` must be present in the
     triple, `target_exclude` must not. Pinned by the self-test.

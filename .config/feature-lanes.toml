@@ -151,10 +151,6 @@ reason = "the cffi RMW the crate's tests drive"
 
 # #5327 — features that gate LIB tests (`#[cfg(feature)]` on a `#[test]` or a
 # test module in `src/`), which `scripts/feature-lanes.py check` reaches too.
-[feature.build-helpers]
-class = "harness"
-reason = "nros-board-common's build-script helpers, whose unit tests are behind them"
-
 [feature.lifecycle-services]
 class = "harness"
 reason = "the lifecycle service servers; their lib unit tests compile only with them"

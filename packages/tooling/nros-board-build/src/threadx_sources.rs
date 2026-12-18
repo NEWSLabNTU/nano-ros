@@ -8,7 +8,7 @@
 //!
 //! Use from `build.rs`:
 //! ```ignore
-//! use nros_board_common::threadx_sources::{
+//! use nros_board_build::threadx_sources::{
 //!     add_threadx_kernel_sources, add_threadx_port_sources,
 //! };
 //!
@@ -70,7 +70,7 @@ pub fn add_threadx_port_sources(
 /// configure_arch(&mut platform);
 /// add_threadx_includes(&mut platform, &threadx_dir, &port_dir, &config_dir);
 /// add_netx_includes(&mut platform, &netx_dir);
-/// nros_board_common::threadx_sources::add_nros_platform_threadx_build(&mut platform);
+/// nros_board_build::threadx_sources::add_nros_platform_threadx_build(&mut platform);
 /// nros_cc_flags::compile_commands::compile(&mut platform, "nros_platform_threadx");
 /// ```
 /// Generic `tx_application_define` stub +
@@ -102,7 +102,7 @@ pub fn add_threadx_port_sources(
 /// let mut glue = cc::Build::new();
 /// configure_arch(&mut glue);
 /// add_threadx_includes(&mut glue, &threadx_dir, &port_dir, &config_dir);
-/// nros_board_common::threadx_sources::add_threadx_hooks_source(&mut glue, 64 * 1024);
+/// nros_board_build::threadx_sources::add_threadx_hooks_source(&mut glue, 64 * 1024);
 /// glue.file(manifest_dir.join("c/board_threadx_linux.c"));
 /// nros_cc_flags::compile_commands::compile(&mut glue, "glue");
 /// ```

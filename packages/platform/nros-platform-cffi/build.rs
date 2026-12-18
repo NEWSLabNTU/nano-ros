@@ -40,7 +40,7 @@ fn main() {
     // this into `DEP_NROS_PLATFORM_CFFI_ABI_PROVIDER`). The two features below
     // are mutually exclusive inside THIS crate; the same rule across crates —
     // one provider per linked graph — is enforced by the board build scripts
-    // that read this (`nros_board_common::platform_port`).
+    // that read this (`nros_board_build::platform_port`).
     let provider = if cfg!(feature = "posix-c-port") {
         "posix"
     } else if cfg!(feature = "c-stub-test") {
