@@ -260,6 +260,12 @@ fn plans(args: &Args) -> (RunPlan, Option<String>) {
         .unwrap_or_default();
     let peer = run_exec::declared_host_peer(&ws, one.rmw.as_deref());
     run_exec::attach_host_peer(&mut plan, one.rmw.as_deref(), &peer);
+    // GitHub #5490 -- a command template's `{tool:<name>}` names a script
+    // nano-ros ships (`scripts/runners/`).
+    let root = crate::orchestration::nano_ros_root::resolve(args.nano_ros_path.clone(), &ws);
+    for note in run_plan::attach_script_tools(&mut plan, root.as_deref()) {
+        eprintln!("nros flash: {note}");
+    }
     (plan, port_note)
 }
 
