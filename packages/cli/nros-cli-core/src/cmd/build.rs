@@ -3893,7 +3893,15 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 == Some(crate::orchestration::image::StackFloorMode::Raise),
             output,
             descriptor: Some(descriptor.clone()),
-            run_tables: crate::cmd::run_plan::ImageTables::from_block(&image, image_net.as_ref()),
+            run_tables: crate::cmd::run_plan::ImageTables {
+                // GitHub #7116.
+                guest_udp_ports: crate::orchestration::rmw_config::dds_guest_ports(
+                    &bringup_dir,
+                    &image_id,
+                )
+                .map_err(|e| eyre::eyre!("{e}"))?,
+                ..crate::cmd::run_plan::ImageTables::from_block(&image, image_net.as_ref())
+            },
             package_depends: None,
         });
     }
@@ -4409,7 +4417,14 @@ fn plan_leaf_image(
         stack_floor_raise: img.decl.stack_floor_raise,
         output: Some(output),
         descriptor: Some(descriptor.clone()),
-        run_tables: crate::cmd::run_plan::ImageTables::from_leaf(&img.decl, image_net.as_ref()),
+        run_tables: crate::cmd::run_plan::ImageTables {
+            // GitHub #7116.
+            guest_udp_ports: crate::orchestration::rmw_config::leaf_dds_guest_ports(
+                root, &img.decl,
+            )
+            .map_err(|e| eyre::eyre!("{e}"))?,
+            ..crate::cmd::run_plan::ImageTables::from_leaf(&img.decl, image_net.as_ref())
+        },
         sizing_descriptor: Some(crate::sizing_descriptor::descriptor_path_for_leaf(
             &img.leaf,
             &img.image_id,
@@ -4666,7 +4681,12 @@ fn plan_single_package_cmake(
             owned_entry: None,
         }),
         descriptor: Some(descriptor.clone()),
-        run_tables: crate::cmd::run_plan::ImageTables::from_leaf(&decl, image_net.as_ref()),
+        run_tables: crate::cmd::run_plan::ImageTables {
+            // GitHub #7116.
+            guest_udp_ports: crate::orchestration::rmw_config::leaf_dds_guest_ports(root, &decl)
+                .map_err(|e| eyre::eyre!("{e}"))?,
+            ..crate::cmd::run_plan::ImageTables::from_leaf(&decl, image_net.as_ref())
+        },
         sizing_descriptor: Some(sizing_descriptor),
         package_depends: None,
     }]))

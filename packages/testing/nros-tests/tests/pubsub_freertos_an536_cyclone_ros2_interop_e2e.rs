@@ -8,7 +8,7 @@
 //! | half | what it carries |
 //! | --- | --- |
 //! | guest | `examples/workspaces/cpp/src/slirp_bringup/rmw/cyclonedds.xml`, baked into the mps3-an536 FreeRTOS C++ talker: unicast only, advertises `127.0.0.1`, fixed participant index, peers with the host's meta port through `10.0.2.2`, a `<Discovery><Tag>` |
-//! | QEMU | `-nic user,model=lan9118,hostfwd=…` for the guest's two unicast ports |
+//! | QEMU | the plan `nros run <image>` resolves: `-nic user,model=lan9118,hostfwd=…` for the guest's two unicast ports, derived from the baked config's participant index and the image's domain (GitHub #7116) |
 //! | host | `rmw_cyclonedds_cpp` + `ros2 topic echo`, on `CycloneSlirpPair::host_xml` (issue 1251) |
 //!
 //! So the crossing puts lwIP over the emulated LAN9118, a 32-bit Cortex-R52,
@@ -103,6 +103,22 @@ const HOLD: Duration = Duration::from_secs(75);
 /// would have been expired by every peer well before.
 const LATE_SAMPLE_GAP: i64 = 45;
 
+/// The workspace the slirp images are built in.
+fn cpp_workspace() -> std::path::PathBuf {
+    nros_tests::project_root().join("examples/workspaces/cpp")
+}
+
+/// The line `nros run` booted forwards the guest's two unicast ports, the
+/// ones the host half names as its peer.
+fn assert_forwards_the_guest_ports(guest: &QemuProcess, pair: &CycloneSlirpPair) {
+    let line = guest.command_line();
+    let want = pair.qemu_hostfwd(GUEST_IP);
+    assert!(
+        line.contains(&want),
+        "`nros run` does not forward the guest's DDS ports ({want}):\n{line}"
+    );
+}
+
 fn pair() -> CycloneSlirpPair {
     CycloneSlirpPair::new(u32::from(DOMAIN), TAG)
 }
@@ -147,8 +163,15 @@ fn nros_freertos_an536_cyclone_publisher_stays_reachable_from_ros2() {
         build_freertos_workspace_cpp_an536_slirp_entry().require("mps3-an536 slirp Cyclone entry");
     let pair = pair();
 
-    let mut guest = QemuProcess::start_mps3_an536_slirp(entry, &pair.qemu_hostfwd(GUEST_IP))
-        .unwrap_or_else(|e| panic!("boot freertos QEMU (mps3-an536, slirp): {e}"));
+    // GitHub #7116 -- booted as `nros run slirp_bringup:mps3_an536_slirp` boots it: the CLI's plan,
+    // whose forwards come from the image's baked config and domain. They must
+    // be the ports the host half's `Peers` names.
+    let mut guest =
+        QemuProcess::start_as_nros_run("slirp_bringup:mps3_an536_slirp", &cpp_workspace(), entry)
+            .unwrap_or_else(|e| {
+                panic!("boot freertos QEMU (mps3-an536, slirp) as `nros run`: {e}")
+            });
+    assert_forwards_the_guest_ports(&guest, &pair);
 
     let mut echo_cmd = Command::new("bash");
     echo_cmd.args(["-c"]).arg(format!(
@@ -289,8 +312,16 @@ fn nros_freertos_an536_cyclone_listener_keeps_receiving_a_fragmented_sample() {
         .require("mps3-an536 slirp Cyclone bulk-listener entry");
     let pair = pair();
 
-    let mut guest = QemuProcess::start_mps3_an536_slirp(entry, &pair.qemu_hostfwd(GUEST_IP))
-        .unwrap_or_else(|e| panic!("boot freertos QEMU (mps3-an536, slirp): {e}"));
+    // GitHub #7116 -- booted as `nros run slirp_bringup:mps3_an536_slirp_bulk` boots it: the CLI's plan,
+    // whose forwards come from the image's baked config and domain. They must
+    // be the ports the host half's `Peers` names.
+    let mut guest = QemuProcess::start_as_nros_run(
+        "slirp_bringup:mps3_an536_slirp_bulk",
+        &cpp_workspace(),
+        entry,
+    )
+    .unwrap_or_else(|e| panic!("boot freertos QEMU (mps3-an536, slirp) as `nros run`: {e}"));
+    assert_forwards_the_guest_ports(&guest, &pair);
 
     let mut pub_cmd = Command::new("bash");
     pub_cmd.args(["-c"]).arg(format!(

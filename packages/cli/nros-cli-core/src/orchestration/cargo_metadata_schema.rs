@@ -1661,6 +1661,31 @@ impl SystemToml {
         )
     }
 
+    /// The UDP ports image `id` receives DDS on, when its RMW file fixes
+    /// them: a CycloneDDS XML ([`Self::rmw_file_for`]) whose
+    /// `<ParticipantIndex>` is a number gives the participant's two unicast
+    /// ports on the image's domain. Empty when the image has no such file, or
+    /// its file leaves the index to run time (then no one outside the image
+    /// can know the ports). `nros run` forwards these to a QEMU user-mode
+    /// guest, which has no multicast and which the host cannot otherwise dial.
+    ///
+    /// # Errors
+    ///
+    /// The file is refused ([`Self::rmw_file_for`]) or cannot be read.
+    // GitHub #7116.
+    pub fn dds_guest_ports(&self, dir: &std::path::Path, id: &str) -> Result<Vec<u32>, String> {
+        let domain = self
+            .resolved_images()
+            .into_iter()
+            .find(|(i, _)| i == id)
+            .and_then(|(_, img)| img.domain_id)
+            .unwrap_or(self.system.domain_id);
+        crate::orchestration::rmw_config::guest_ports_of(
+            self.rmw_file_for(dir, id)?.as_ref(),
+            domain,
+        )
+    }
+
     /// Every image folded over `[image_defaults]` ([`ImageBlock::with_base`]).
     #[must_use]
     pub fn resolved_images(&self) -> Vec<(String, ImageBlock)> {
