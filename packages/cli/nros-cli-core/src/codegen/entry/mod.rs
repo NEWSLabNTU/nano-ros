@@ -272,6 +272,26 @@ impl Plan {
             .is_some_and(|t| !t.is_single_sched_task())
     }
 
+    /// [`Self::executor_shape`] with its cause (GitHub #7056).
+    pub fn executor_report(&self) -> ExecutorReport {
+        let shape = self.executor_shape();
+        let cause = (shape == ExecutorShape::SchedContexts).then(|| {
+            let split = self
+                .resolved_sched_tasks
+                .as_ref()
+                .map(|t| t.group_split_nodes())
+                .unwrap_or_default();
+            if split.is_empty() {
+                SchedContextsCause::NoSchedTaskRunner {
+                    board: self.board.clone(),
+                }
+            } else {
+                SchedContextsCause::SplitNodes(split)
+            }
+        });
+        ExecutorReport { shape, cause }
+    }
+
     /// The executor branch every entry pack takes for this plan. The packs
     /// consume it; none re-derives it (issue 1283).
     ///
@@ -291,6 +311,87 @@ impl Plan {
         } else {
             ExecutorShape::SchedTasks
         }
+    }
+}
+
+/// Why a multi-sched-task plan runs on ONE executor ([`ExecutorShape::SchedContexts`]).
+///
+/// GitHub #7056 -- the entry took that shape silently, so an image whose plan
+/// listed six tasks booted with no task thread at all, and nothing said so: a
+/// P3 hog held P0's 10 ms period to 18-139 ms. The shape stays (RFC-0047 keeps
+/// the single-executor fallback, and `realtime-cpp-subnode-portable` is its
+/// proof), but the cause is now printed and recorded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SchedContextsCause {
+    /// Nodes whose callback groups run on more than one sched task: a per-task
+    /// executor builds whole nodes, so their groups cannot be split between
+    /// task threads.
+    SplitNodes(Vec<nros_orchestration_ir::GroupSplitNode>),
+    /// The board family exports no `run_sched_tasks` runner.
+    NoSchedTaskRunner {
+        /// The board key.
+        board: String,
+    },
+}
+
+/// The executor shape an entry runs, and why when it is the single-executor
+/// fallback for a multi-sched-task plan (GitHub #7056).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExecutorReport {
+    /// The shape the entry packs emit.
+    pub shape: ExecutorShape,
+    /// `Some` exactly when `shape` is [`ExecutorShape::SchedContexts`].
+    pub cause: Option<SchedContextsCause>,
+}
+
+impl ExecutorShape {
+    /// The name the priority record states it by.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ExecutorShape::Single => "single",
+            ExecutorShape::SchedContexts => "sched_contexts",
+            ExecutorShape::SchedTasks => "sched_tasks",
+        }
+    }
+}
+
+impl ExecutorReport {
+    /// One executor and no sched tasks.
+    pub fn single() -> Self {
+        ExecutorReport {
+            shape: ExecutorShape::Single,
+            cause: None,
+        }
+    }
+
+    /// The warning a single-executor multi-sched-task entry prints, in plain
+    /// words: which nodes or which board, and that no task preempts another.
+    /// `None` for every other shape.
+    pub fn warning(&self) -> Option<String> {
+        let cause = self.cause.as_ref()?;
+        let why = match cause {
+            SchedContextsCause::SplitNodes(nodes) => {
+                let list = nodes
+                    .iter()
+                    .map(|n| format!("node `{}` ({})", n.node, n.describe_bindings()))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                format!(
+                    "{list} binds its callback groups to more than one sched task, and a \
+                     per-task executor builds whole nodes. Give each group its own node, or \
+                     bind all of a node's groups to one task, to get one thread per task"
+                )
+            }
+            SchedContextsCause::NoSchedTaskRunner { board } => format!(
+                "board `{board}` has no `run_sched_tasks` runner, so it cannot start one \
+                 thread per task"
+            ),
+        };
+        // GitHub #7056.
+        Some(format!(
+            "WARNING: the sched tasks run on ONE executor, as priority contexts: no task \
+             thread is started and no task preempts another. {why}."
+        ))
     }
 }
 

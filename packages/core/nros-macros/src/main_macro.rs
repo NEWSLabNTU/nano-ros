@@ -6578,24 +6578,9 @@ pub(crate) fn sched_task_guarded_register_calls(
 /// GitHub #6664 -- the refusal for a node whose callback groups the table puts
 /// on more than one sched task, or `None`.
 pub(crate) fn split_node_refusal(table: &ResolvedSchedTaskTable) -> Option<String> {
-    let mut tasks_of: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
-    for t in &table.sched_tasks {
-        for (node, group) in &t.members {
-            tasks_of
-                .entry(node.as_str())
-                .or_default()
-                .push((group.as_str(), t.name.as_str()));
-        }
-    }
-    let (node, bindings) = tasks_of.into_iter().find(|(_, b)| {
-        let first = b[0].1;
-        b.iter().any(|(_, t)| *t != first)
-    })?;
-    let list = bindings
-        .iter()
-        .map(|(g, t)| format!("`{g}` -> `{t}`"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let split = table.group_split_nodes().into_iter().next()?;
+    let node = split.node.as_str();
+    let list = split.describe_bindings();
     Some(format!(
         "nros::main!: node `{node}` binds its callback groups to more than one sched task \
          ({list}). A Rust entry builds a node once on each task it runs on and cannot \
