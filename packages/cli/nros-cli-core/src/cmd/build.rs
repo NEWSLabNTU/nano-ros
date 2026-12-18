@@ -1110,6 +1110,11 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
         eyre::bail!("{msg}");
     }
 
+    // GitHub #6760.
+    let burst_images: BTreeSet<(String, String)> = resolved
+        .iter()
+        .map(|(b, _, id, _)| (b.clone(), id.clone()))
+        .collect();
     let mut out = Vec::new();
     // phase-530 W3 -- each shared cmake configure's union, by
     // `SharedConfigure`, so it is composed once per plan.
@@ -3890,6 +3895,20 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
             run_tables: crate::cmd::run_plan::ImageTables::from_block(&image, image_net.as_ref()),
             package_depends: None,
         });
+    }
+    // GitHub #6760.
+    if planning == Planning::Generate {
+        // A build plans more than once; each warning is said once.
+        static SAID: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
+        for line in batch_burst_warnings(&root, &bringups, &burst_images, stale) {
+            if SAID
+                .lock()
+                .map(|mut s| s.insert(line.clone()))
+                .unwrap_or(true)
+            {
+                eprintln!("nros: warning: {line}");
+            }
+        }
     }
     // Issue #5456 -- `--all` on a line no image of the workspace builds on
     // selects nothing, which is a refusal, never an empty success.
@@ -10130,6 +10149,96 @@ pub(crate) struct CoordinateMembers {
 pub(crate) fn read_coordinate_members(dir: &Path) -> Option<CoordinateMembers> {
     let raw = std::fs::read_to_string(dir.join(COORDINATE_MEMBERS_NAME)).ok()?;
     toml::from_str(&raw).ok()
+}
+
+// GitHub #6760.
+/// Each zenoh topic whose publishing image batches faster than a subscribing
+/// image's ring keeps ([`crate::batch_burst::findings`]), as warning lines,
+/// for the pairs that involve an image in `wanted` (bringup, image id). It
+/// reads every image of those bringups, built or not, since the other side is
+/// often another image. A topic is seen through the contract that wires it
+/// (`topics.<t>.pub` / `sub`), which also states its rate. An image whose
+/// model or knobs do not resolve is left out: building it reports that on its
+/// own terms, and this check never stops a build.
+fn batch_burst_warnings(
+    root: &Path,
+    bringups: &[(String, PathBuf, plan::ImageSet)],
+    wanted: &BTreeSet<(String, String)>,
+    stale: StaleModel,
+) -> Vec<String> {
+    use crate::batch_burst::{ImageSide, findings};
+    use crate::cmd::image_knobs::{KnobValue, resolve_image_knobs};
+    let mut out = Vec::new();
+    for (bringup, bringup_dir, _) in bringups
+        .iter()
+        .filter(|(b, ..)| wanted.iter().any(|(w, _)| w == b))
+    {
+        let built = |id: &str| wanted.contains(&(bringup.clone(), id.to_string()));
+        let system_path = bringup_dir.join("system.toml");
+        let Ok(raw) = nros_system_include::read_to_string(&system_path) else {
+            continue;
+        };
+        let Ok(sys) =
+            toml::from_str::<crate::orchestration::cargo_metadata_schema::SystemToml>(&raw)
+        else {
+            continue;
+        };
+        let mut sides = Vec::new();
+        for (b, bd, id, img) in plan::all_images(bringups) {
+            if &b != bringup || img.rmw.clone().unwrap_or_else(|| sys.system.rmw.clone()) != "zenoh"
+            {
+                continue;
+            }
+            let Ok((_, loaded)) = coordinate_member_model(&bd, &id, &img, stale) else {
+                continue;
+            };
+            let Ok(knobs) =
+                resolve_image_knobs(root, &system_path, &sys, &id, |n| std::env::var(n).ok())
+            else {
+                continue;
+            };
+            let int = |key: &str| match knobs.values.get(key).map(|k| &k.value) {
+                Some(KnobValue::Int(v)) => u64::try_from(*v).ok(),
+                _ => None,
+            };
+            let model = &loaded.model;
+            let mut side = ImageSide {
+                id: id.clone(),
+                tx_batch: match knobs.values.get("zenoh.tx_batch").map(|k| &k.value) {
+                    Some(KnobValue::Bool(v)) => Some(*v),
+                    Some(KnobValue::Int(v)) => Some(*v != 0),
+                    _ => None,
+                },
+                flush_ms: int("zenoh.tx_batch_flush_ms"),
+                ring_depth: int("zenoh.subscriber_ring_depth"),
+                ..Default::default()
+            };
+            for (topic, wiring) in &model.structure.topics {
+                if !wiring.publishers.is_empty() {
+                    side.publishes.insert(topic.clone());
+                }
+                if !wiring.subscribers.is_empty() {
+                    side.subscribes.insert(topic.clone());
+                }
+                if let Some(r) = crate::entity_inventory::topic_publish_rate(model, topic, wiring) {
+                    side.rates.insert(topic.clone(), r);
+                }
+            }
+            sides.push(side);
+        }
+        let together = |a: &str, b: &str| {
+            !sys.image_alternatives
+                .values()
+                .any(|g| g.iter().any(|m| m == a) && g.iter().any(|m| m == b))
+        };
+        out.extend(
+            findings(&sides, together)
+                .iter()
+                .filter(|f| built(&f.publisher) || built(&f.subscriber))
+                .map(|f| format!("`{bringup}`: {}", f.message())),
+        );
+    }
+    out
 }
 
 /// One member's resolved model, through the door every resolve uses, and held
