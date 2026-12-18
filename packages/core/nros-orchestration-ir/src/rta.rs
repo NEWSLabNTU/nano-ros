@@ -596,6 +596,62 @@ pub struct Core {
     /// place the executor calls it from can make ([`reaction_hook`]).
     #[serde(skip_serializing_if = "ReactionHook::is_quiet")]
     pub reaction_hook: ReactionHook,
+    /// When each callback that releases a tick completes, from the round
+    /// before ([`completions`]): a tick is released at its callback's
+    /// completion, so its release jitter is the callback's J + R. A callback
+    /// not listed is taken at R = 0, where the iteration starts.
+    #[serde(skip)]
+    pub completions: Completions,
+}
+
+/// When a callback's job completes after its nominal release.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Completion {
+    /// Within this response time, µs.
+    Within(u64),
+    /// With no bound, and why.
+    Unbounded(String),
+}
+
+/// Each callback's [`Completion`], by callback id.
+pub type Completions = std::collections::BTreeMap<String, Completion>;
+
+// GitHub #6820 -- the tick's release is its callback's completion, joined
+// to the fixed point's J + R iteration as a topic's arrivals are.
+/// The completion of every callback in `records` that releases a tick whose
+/// cost is above zero (its node's tick in `tail`), read off `cores`: a bound
+/// a verdict meets (or meets weakly-hard) is its R; any other outcome has
+/// none. A tick that costs nothing moves nothing, so its callbacks are not
+/// listed, and an image with no such tick needs no second round.
+#[must_use]
+pub fn completions(
+    cores: &[CoreVerdicts],
+    records: &[crate::callback_record::CallbackRecord],
+    tail: &[TailPiece],
+) -> Completions {
+    let ticking = |node: &str| {
+        tail.iter()
+            .any(|p| p.node == node && p.kind == PieceKind::Tick && p.takes_time())
+    };
+    let mut out = Completions::new();
+    for r in records.iter().filter(|r| ticking(&r.node)) {
+        let Some(v) = cores
+            .iter()
+            .flat_map(|c| &c.verdicts)
+            .find(|v| v.callback == r.callback)
+        else {
+            continue;
+        };
+        let c = match &v.outcome {
+            Outcome::Meets { r_us } | Outcome::MeetsWeaklyHard { r_us, .. } => {
+                Completion::Within(*r_us)
+            }
+            Outcome::Misses { why, .. } => Completion::Unbounded(format!("it misses: {why}")),
+            o => Completion::Unbounded(o.no_bound().unwrap_or_default()),
+        };
+        out.insert(r.callback.clone(), c);
+    }
+    out
 }
 
 /// The protocol that realizes a lock, which decides its blocking term.
@@ -994,6 +1050,11 @@ pub enum Outcome {
     Refused {
         construct: String,
         rule: &'static str,
+        /// The facts the analysis also found unstated, listed under the
+        /// refusal: stating them does not lift it, but each is still needed
+        /// once it is lifted. Each is among the verdict's gaps too.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        also_missing: Vec<Gap>,
     },
 }
 
@@ -1011,8 +1072,23 @@ impl Outcome {
                     .collect::<Vec<_>>()
                     .join("; ")
             )),
-            Outcome::Refused { construct, rule } => {
-                Some(format!("the analysis has no rule for {construct}: {rule}"))
+            Outcome::Refused {
+                construct,
+                rule,
+                also_missing,
+            } => {
+                let mut why = format!("the analysis has no rule for {construct}: {rule}");
+                if !also_missing.is_empty() {
+                    why.push_str("; also missing: ");
+                    why.push_str(
+                        &also_missing
+                            .iter()
+                            .map(|g| g.reason.as_str())
+                            .collect::<Vec<_>>()
+                            .join("; "),
+                    );
+                }
+                Some(why)
             }
             _ => None,
         }
@@ -1095,6 +1171,7 @@ pub mod test_support {
             drain_link: None,
             pass_wake: None,
             reaction_hook: super::ReactionHook::default(),
+            completions: Default::default(),
         }
     }
 }
@@ -1561,6 +1638,7 @@ pub(crate) fn core_from_levels(
         drain_link: None,
         pass_wake: None,
         reaction_hook: ReactionHook::default(),
+        completions: Completions::new(),
     }
 }
 
@@ -1634,6 +1712,8 @@ impl RmwFacts<'_> {
 /// - `tail`: the cost of each node's pass-tail pieces ([`tail_pieces`]); a
 ///   piece it does not list keeps its cost unstated.
 /// - `hook`: the contract monitors' reaction hook ([`reaction_hook`]).
+/// - `completions`: when each callback that releases a tick completes, from
+///   the round before ([`completions`]); empty in the first.
 #[allow(clippy::too_many_arguments)]
 pub fn analyse_levels(
     plans: &[crate::levels::LevelPlan],
@@ -1646,6 +1726,7 @@ pub fn analyse_levels(
     executors: Option<&ExecutorFacts>,
     tail: &[TailPiece],
     hook: &ReactionHook,
+    completions: &Completions,
 ) -> Vec<CoreVerdicts> {
     analyse_levels_charged(
         plans,
@@ -1658,6 +1739,7 @@ pub fn analyse_levels(
         executors,
         tail,
         hook,
+        completions,
         &std::collections::BTreeMap::new(),
     )
 }
@@ -1678,6 +1760,7 @@ pub fn analyse_levels_charged(
     executors: Option<&ExecutorFacts>,
     tail: &[TailPiece],
     hook: &ReactionHook,
+    completions: &Completions,
     drains: &std::collections::BTreeMap<usize, Drain>,
 ) -> Vec<CoreVerdicts> {
     plans
@@ -1701,6 +1784,7 @@ pub fn analyse_levels_charged(
                 charge_drain(&mut core, boot, d);
             }
             apply_reaction_hook(&mut core, hook);
+            core.completions = completions.clone();
             CoreVerdicts {
                 core: plan.core,
                 verdicts: analyse(&core)
@@ -1758,7 +1842,9 @@ pub fn level_callbacks(
 /// first in its pass, so it takes the level's most urgent rank, and it waits
 /// for a callback of its level already running, which the level's own
 /// blocking charges. Its cost is the profile's `monitor_check`; unstated, the
-/// verdict is unbounded. `None` when no level plan places `node`.
+/// verdict is unbounded. A tick ahead of it is released at its callback's
+/// completion in `completions` ([`completions`]). `None` when no level plan
+/// places `node`.
 #[allow(clippy::too_many_arguments)]
 pub fn check_response(
     plans: &[crate::levels::LevelPlan],
@@ -1771,6 +1857,7 @@ pub fn check_response(
     executors: Option<&ExecutorFacts>,
     tail: &[TailPiece],
     hook: &ReactionHook,
+    completions: &Completions,
     node: &str,
     row: &str,
     window_us: u64,
@@ -1790,6 +1877,7 @@ pub fn check_response(
     apply_executor_facts(&mut core, records, executors);
     apply_tail_costs(&mut core, tail);
     apply_reaction_hook(&mut core, hook);
+    core.completions = completions.clone();
     let name = format!("monitor check of `{row}`");
     let check = overheads.monitor_check.as_ref();
     core.tasks.push(Task {
@@ -1979,8 +2067,8 @@ pub fn drain_period_us(sessions: &[SessionLink]) -> Option<u64> {
 /// cost is `drain.c`; unstated, the verdict is unbounded and names
 /// `drain.fact`, the board fact that would state it. The level's pass is
 /// charged as [`analyse_levels_charged`] charges it: `tail` its pieces'
-/// costs, `hook` the reaction hook's calls. `None` when the plan has no
-/// level.
+/// costs, `hook` the reaction hook's calls, `completions` its ticks'
+/// releases. `None` when the plan has no level.
 #[allow(clippy::too_many_arguments)]
 pub fn drain_response(
     plan: &crate::levels::LevelPlan,
@@ -1993,6 +2081,7 @@ pub fn drain_response(
     executors: Option<&ExecutorFacts>,
     tail: &[TailPiece],
     hook: &ReactionHook,
+    completions: &Completions,
     drain: &Drain,
 ) -> Option<Verdict> {
     let boot = plan.levels.iter().map(|l| l.index).max()?;
@@ -2009,6 +2098,7 @@ pub fn drain_response(
     apply_tail_costs(&mut core, tail);
     charge_drain(&mut core, boot, drain);
     apply_reaction_hook(&mut core, hook);
+    core.completions = completions.clone();
     analyse(&core).into_iter().find(|v| v.callback == DRAIN)
 }
 
@@ -2720,6 +2810,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             Outcome::Refused {
                 construct: r.construct,
                 rule: r.rule,
+                also_missing: Vec::new(),
             },
             rule,
             gaps,
@@ -2886,7 +2977,11 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
     }
     // GitHub #6832 -- the passes the executor's wake sources run with
     // nothing released (RFC-0150 P-wake): each firing is one more job of the
-    // level it wakes, on top of the passes releases cause.
+    // level it wakes, on top of the passes releases cause. An executor that
+    // cannot name a wake refuses the verdict, but only once every other fact
+    // is read, so the verdict lists what else is unstated under it (GitHub
+    // #6820); a refusal found on the way wins over it.
+    let mut wake_refused = None;
     let wake_runs = match wake::pass_wake_loads(core, me, os, preemption) {
         Ok(w) => {
             for l in w.loads {
@@ -2908,7 +3003,10 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             }
             w.runs
         }
-        Err(r) => return refused(r, "S7.R1", gaps),
+        Err(r) => {
+            wake_refused = Some(r);
+            Vec::new()
+        }
     };
 
     // GitHub #6820 -- R3 as re-ruled by 142: each tail piece of κ's level or
@@ -3029,9 +3127,27 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             }
         }
     }
+    missing.sort();
+    missing.dedup();
+    if let Some(r) = wake_refused {
+        // GitHub #6820 -- the refusal first, then every missing fact, each
+        // kept as a gap so a reader keyed on its dim still sees it.
+        for g in &missing {
+            if !gaps.contains(g) {
+                gaps.push(g.clone());
+            }
+        }
+        return verdict(
+            Outcome::Refused {
+                construct: r.construct,
+                rule: r.rule,
+                also_missing: missing,
+            },
+            "S7.R1",
+            gaps,
+        );
+    }
     if !missing.is_empty() {
-        missing.sort();
-        missing.dedup();
         return verdict(Outcome::Unbounded { missing }, "S7.R5", gaps);
     }
     // Its own release jitter, on every path: R is measured from the nominal
@@ -3486,6 +3602,7 @@ fn busy_period_jobs(
         return Err(Outcome::Refused {
             construct: "an invalid fact: its period".into(),
             rule: PERIOD_BACKSTOP_RULE,
+            also_missing: Vec::new(),
         });
     }
     // GitHub #6923: an overloaded level is answered here, exactly, rather
@@ -3592,6 +3709,7 @@ fn server_schedulable(
         return Err(Outcome::Refused {
             construct: format!("an invalid fact: {what}"),
             rule: BUDGET_RULE,
+            also_missing: Vec::new(),
         });
     }
     let server = Arrival {
@@ -3669,6 +3787,7 @@ fn executor_server(
                 "a server whose response exceeds its period (R = {r} µs, T = {t} µs)"
             ),
             rule: "the debt term covers one previous job, so it needs R <= T",
+            also_missing: Vec::new(),
         };
     }
     settle(r, d)
@@ -4320,7 +4439,9 @@ mod tests {
 
     fn refusal_of(v: &[Verdict], name: &str) -> String {
         match &v.iter().find(|x| x.callback == name).unwrap().outcome {
-            Outcome::Refused { construct, rule } => format!("{construct}: {rule}"),
+            Outcome::Refused {
+                construct, rule, ..
+            } => format!("{construct}: {rule}"),
             other => panic!("{name}: expected a refusal, got {other:?}"),
         }
     }
@@ -4737,7 +4858,7 @@ mod tests {
         let v = analyse(&c);
         let hi = v.iter().find(|x| x.callback == "hi").unwrap();
         assert!(
-            matches!(&hi.outcome, Outcome::Refused { construct, rule }
+            matches!(&hi.outcome, Outcome::Refused { construct, rule, .. }
                 if construct.contains("`lo`") && *rule == SECTION_WITHIN_C_RULE),
             "{:?}",
             hi.outcome
@@ -4809,7 +4930,7 @@ mod tests {
         let v = analyse(&nested_chain(Some(true)));
         let hi = v.iter().find(|x| x.callback == "hi").unwrap();
         assert!(
-            matches!(&hi.outcome, Outcome::Refused { construct, rule }
+            matches!(&hi.outcome, Outcome::Refused { construct, rule, .. }
                 if construct.contains("`A`") && *rule == NESTED_LOCK_RULE),
             "{:?}",
             hi.outcome
@@ -5716,13 +5837,17 @@ mod tests {
             jitter_us: 0,
         });
         let v = analyse(&core(vec![z, task("B", 1, 0, 2, 6, 6)]));
-        assert!(matches!(r_of(&v, "B"), Outcome::Refused { construct, rule }
-                if construct.contains("`zero`") && rule == PERIOD_BACKSTOP_RULE));
+        assert!(
+            matches!(r_of(&v, "B"), Outcome::Refused { construct, rule, .. }
+                if construct.contains("`zero`") && rule == PERIOD_BACKSTOP_RULE)
+        );
         let mut s = task("srv", 0, 0, 1, 4, 4);
         s.service = Service::ExecutorServer { q: 1, p: 0 };
         let v = analyse(&core(vec![s, task("B", 1, 0, 2, 6, 6)]));
-        assert!(matches!(r_of(&v, "B"), Outcome::Refused { construct, rule }
-                if construct.contains("`srv`") && rule == BUDGET_RULE));
+        assert!(
+            matches!(r_of(&v, "B"), Outcome::Refused { construct, rule, .. }
+                if construct.contains("`srv`") && rule == BUDGET_RULE)
+        );
     }
 
     #[test]
@@ -5881,7 +6006,7 @@ mod tests {
             let v = analyse(&c);
             let mine = v.iter().find(|v| v.callback == me).unwrap();
             assert!(
-                matches!(&mine.outcome, Outcome::Refused { construct, rule }
+                matches!(&mine.outcome, Outcome::Refused { construct, rule, .. }
                     if construct.contains(&me) && *rule == CLIENT_RESPONSE_RULE),
                 "{:?}",
                 mine.outcome
@@ -6138,6 +6263,7 @@ mod tests {
                 None,
                 &[],
                 &ReactionHook::default(),
+                &Completions::new(),
             );
             let names = |cv: &CoreVerdicts| {
                 cv.verdicts
@@ -6172,6 +6298,7 @@ mod tests {
                 None,
                 &[],
                 &ReactionHook::default(),
+                &Completions::new(),
             );
             alone.spans_cores = false;
             assert_eq!(single[0].verdicts, analyse(&alone));
@@ -6840,6 +6967,38 @@ mod tests {
                 }
                 o => panic!("{o:?}"),
             }
+        }
+
+        // GitHub #6820: the refusal waits for every other fact, so it does
+        // not hide what the user can state.
+        #[test]
+        fn a_refused_wake_still_names_every_missing_fact() {
+            let mut c = boot_only();
+            c.overheads.pass_chores = None;
+            c.tasks[0].c_us = None;
+            c.pass_wake = Some(PassWake {
+                complete: false,
+                unattributed: vec!["eth0".into()],
+                sources: Vec::new(),
+            });
+            let v = analyse(&c);
+            let cb = v.iter().find(|v| v.callback == "cb").unwrap();
+            let Outcome::Refused { also_missing, .. } = &cb.outcome else {
+                panic!("{:?}", cb.outcome);
+            };
+            assert_eq!(cb.rule, "S7.R1");
+            assert!(
+                also_missing.iter().any(|g| g.dim == "execution-time"),
+                "{also_missing:?}"
+            );
+            // Each is a gap too, so a reader keyed on its dim sees it.
+            assert!(
+                cb.gaps.iter().any(|g| g.dim == "execution-time"),
+                "{:?}",
+                cb.gaps
+            );
+            let why = cb.outcome.no_bound().unwrap();
+            assert!(why.contains("also missing"), "{why}");
         }
 
         #[test]
@@ -7520,6 +7679,36 @@ mod tests {
                 LIFECYCLE_SERVICE_SLOTS
             );
             assert!(PieceKind::Tick.services().is_empty());
+        }
+
+        // GitHub #6820 R3: a tick is released at its callback's completion.
+        #[test]
+        fn a_ticks_release_jitter_is_its_callbacks_response_time_more() {
+            let mut c = ticking(Some(100), &["/n/a"]);
+            let lo = c.tasks.iter().find(|t| t.name == "lo").unwrap().clone();
+            let jitter = |c: &Core| {
+                tail::piece_loads(c, &lo, 0, 0)
+                    .expect("bounded")
+                    .before
+                    .iter()
+                    .map(|x| x.arrival.jitter_us)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(jitter(&c), [0], "R = 0 where the iteration starts");
+            c.completions
+                .insert("/n/a".into(), Completion::Within(4_000));
+            assert_eq!(jitter(&c), [4_000]);
+            c.completions.insert(
+                "/n/a".into(),
+                Completion::Unbounded("it misses its deadline".into()),
+            );
+            let m = missing(&c, "lo");
+            assert!(
+                m.iter()
+                    .any(|g| g.dim == "release"
+                        && g.reason.contains("whose response time has no bound")),
+                "{m:?}"
+            );
         }
 
         // GitHub #6820 R3.

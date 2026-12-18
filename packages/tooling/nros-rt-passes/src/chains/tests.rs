@@ -815,6 +815,7 @@ fn a_refused_step_refuses_the_route_with_its_construct() {
         v.outcome = Outcome::Refused {
             construct: "a level ordered by earliest deadline".into(),
             rule: "the level analysis covers fixed-priority levels only",
+            also_missing: Vec::new(),
         };
     }
     let routes = compose(&ir, &fp);

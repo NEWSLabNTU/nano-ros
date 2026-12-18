@@ -341,8 +341,12 @@ pub(crate) fn place_by_analysis(
                 // so it says nothing about this one. Refusing the core would
                 // leave every image on such an RMW with no placement; its
                 // verdict stays refused and its gap is carried below.
-                crate::rta::Outcome::Refused { .. }
-                    if v.gaps.iter().any(|g| g.dim == "rmw-lock-io") =>
+                // The gap that carries the refusal's construct names it: a
+                // verdict refused on something else keeps refusing the core.
+                crate::rta::Outcome::Refused { construct, .. }
+                    if v.gaps
+                        .iter()
+                        .any(|g| g.dim == "rmw-lock-io" && g.reason == *construct) =>
                 {
                     None
                 }

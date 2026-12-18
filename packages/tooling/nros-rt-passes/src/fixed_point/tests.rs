@@ -221,6 +221,7 @@ fn with_no_merge_it_is_one_round_of_the_plain_analysis() {
             rir.executors.as_ref(),
             &ir.tir.tail,
             &ir.tir.reaction_hook,
+            &rta::Completions::new(),
         )
     );
 }
@@ -1734,6 +1735,7 @@ fn a_sampled_subscriptions_interference_counts_every_publishers_stream() {
         rir.executors.as_ref(),
         &ir.tir.tail,
         &ir.tir.reaction_hook,
+        &rta::Completions::new(),
     ));
     let r_one = one
         .iter()
@@ -1813,4 +1815,48 @@ fn a_sampled_subscription_the_fixed_point_cannot_bound_is_an_unbounded_release()
         "{}",
         found[0].message
     );
+}
+
+/// `/h/tick` (C = `h_c`), `/n/tick` and `/lo/tick`, each on its own level,
+/// most urgent first; `/n`'s component tick costs 500 µs, every other piece
+/// nothing.
+fn ticking(h_c: u64) -> Ir {
+    use nros_orchestration_ir::rta::PieceKind;
+    let mut ir = ir(
+        vec![
+            timer_rec("/h", 10_000, 0, h_c, 10_000),
+            timer_rec("/n", 10_000, 0, 1_000, 10_000),
+            timer_rec("/lo", 100_000, 0, 5_000, 100_000),
+        ],
+        &[],
+        vec![],
+    );
+    for p in ir
+        .tir
+        .tail
+        .iter_mut()
+        .filter(|p| p.node == "/n" && p.kind == PieceKind::Tick)
+    {
+        p.c_us = Some(500);
+    }
+    ir
+}
+
+// GitHub #6820: a tick is released at its callback's completion, so its
+// release jitter is J + R, iterated with the response times.
+#[test]
+fn a_tick_released_at_a_slower_completion_delays_a_less_urgent_callback_more() {
+    let fp = iterate(&ticking(1_000)).expect("built");
+    assert!(fp.settled, "{fp:?}");
+    // R(/n/tick) = 1 + 1 + 0.5 ms; J + R = 2.5 ms keeps one tick of `/n` in
+    // `/lo`'s window.
+    assert_eq!(r_of(&fp, "/n/tick"), Some(2_500));
+    assert_eq!(r_of(&fp, "/lo/tick"), Some(7_500));
+    // `/h` slower: R(/n/tick) = 3 + 1 + 0.5 ms, and J + R = 4.5 ms lets a
+    // second tick into `/lo`'s window. On J alone it would be 9.5 ms.
+    let fp = iterate(&ticking(3_000)).expect("built");
+    assert!(fp.settled, "{fp:?}");
+    assert!(fp.rounds.len() > 1, "R moved the tick: {}", fp.rounds.len());
+    assert_eq!(r_of(&fp, "/n/tick"), Some(4_500));
+    assert_eq!(r_of(&fp, "/lo/tick"), Some(10_000));
 }
