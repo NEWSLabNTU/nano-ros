@@ -29,6 +29,7 @@ fsp = "the NVIDIA Orin SPE FSP tree (NV_SPE_FSP_DIR)"
 freertos-kernel = "the provisioned FreeRTOS kernel source (nros locate freertos-kernel); claimed by no lane, run where a job provisions it"
 build-tree = "artifacts a fixture or image build produced"
 arm-gcc = "the pinned arm-none-eabi-gcc dist ([tool.arm-none-eabi-gcc], nros setup --tool arm-none-eabi-gcc)"
+qemu = "the pinned qemu-system-arm ([tool.qemu], nros setup --tool qemu); claimed by no lane, run where a host provisions it"
 tiarmclang = "a TI Arm Clang install named by TI_ARM_CLANG_ROOT ([gated.ti-arm-clang]: licence-gated, never fetched)"
 zsh = "zsh on PATH (ci/docker/apt-packages.txt), for the completion glue gate"
 fish = "fish on PATH (ci/docker/apt-packages.txt), for the completion glue gate"
@@ -167,6 +168,7 @@ zephyr = { remedy = "just zephyr setup" }
 west = { remedy = "just zephyr setup" }
 fsp = { remedy = "provision NV_SPE_FSP_DIR (not on any runner)" }
 freertos-kernel = { remedy = "nros setup --source freertos-kernel" }
+qemu = { remedy = "nros setup --tool qemu" }
 build-tree = { remedy = "just build-test-fixtures" }
 zsh = { remedy = "install zsh (apt install zsh; the CI images carry it)" }
 fish = { remedy = "install fish (apt install fish; the CI images carry it)" }
@@ -204,6 +206,11 @@ reads = "xrce-vendored-versions"
 path = "third-party/nuttx/nuttx-apps"
 tiers = ["fast"]
 reads = "nuttx-rust-triple (upstream's tools/Rust.mk triple table)"
+
+[[provision.submodule]]
+path = "third-party/eigen/eigen"
+tiers = ["fast", "build"]
+reads = "cmake-ament-surface (find_package(Eigen3)), cpp-runtime (the Eigen probe), ported-upstream (the pin's checkout)"
 
 [[provision.submodule]]
 path = "third-party/dds/cyclonedds"

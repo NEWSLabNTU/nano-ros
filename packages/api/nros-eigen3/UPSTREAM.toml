@@ -1,0 +1,31 @@
+# RFC-0156 D2 -- Eigen is carried WHOLE, so it is a submodule of the upstream
+# repository at the release tag, untouched, rather than files copied here with
+# hashes. `scripts/check-ported-upstream.py` checks the gitlink is the commit
+# recorded below, that `.gitmodules` sets no `branch`, and that a checkout has
+# no local edits.
+#
+# Version: ROS Humble builds against Ubuntu 22.04's libeigen3-dev
+# 3.4.0-2ubuntu2. Its Eigen/ differs from upstream 3.4.0 in exactly three
+# files, none of which changes behaviour on a nano-ros target (measured with
+# `diff -r` against /usr/include/eigen3/Eigen):
+#   - Eigen/src/Core/DenseBase.h, Eigen/src/SparseCore/SparseSelfAdjointView.h:
+#     assertion-message wording ("allow to resize" -> "allow one to resize");
+#   - Eigen/src/Core/arch/AltiVec/MatrixProduct.h: defines
+#     EIGEN_ALTIVEC_DISABLE_MMA under __PPC64__ only.
+# Upstream's Eigen/ is also identical to its own 3.4.0 release archive
+# (sha256 8586084f71f9bde545ee7fa6d00288b264a2b7ac3607b974e54d13e7162c1c72).
+
+package = "eigen3"
+version = "3.4.0"
+distro = "humble"
+source = "https://gitlab.com/libeigen/eigen, tag 3.4.0"
+license = "MPL-2.0 (COPYING.MPL2; a few files carry BSD, Apache-2.0 or MINPACK notices, see COPYING.README)"
+
+[submodule]
+path = "third-party/eigen/eigen"
+tag = "3.4.0"
+commit = "3147391d946bb4b6c68edd901f2add6ac1f31f8c"
+
+[carried]
+
+[authored]
