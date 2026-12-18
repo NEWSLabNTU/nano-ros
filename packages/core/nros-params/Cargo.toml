@@ -45,11 +45,9 @@ workspace = true
 nros-zephyr-build = { path = "../../tooling/nros-zephyr-build" }
 
 # phase-400 W6 — the RFC-0049 knob ladder, so the five parameter bounds get
-# their platform and board rungs. Host-only (`build-helpers` gates serde/toml)
-# and build-only; no cycle, `nros-board-common` does not depend on this crate.
-nros-board-common = { path = "../../boards/nros-board-common", features = [
-    "build-helpers",
-], default-features = false }
+# their platform and board rungs. Host-only and build-only. GitHub #6842: the
+# ladder's own leaf crate, not the board crate that re-exports it.
+nros-platform-config = { path = "../../tooling/nros-platform-config" }
 
 # phase-454 (issue 1408) — RFC-0100 D4's `[params]`, the descriptor road for the
 # five parameter-store facts the contract derives. Build-only and host-only, the

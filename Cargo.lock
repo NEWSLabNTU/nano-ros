@@ -1538,7 +1538,6 @@ dependencies = [
  "heapless",
  "libc",
  "log",
- "nros-board-common",
  "nros-build-paths",
  "nros-core",
  "nros-executor-layout",
@@ -1548,6 +1547,7 @@ dependencies = [
  "nros-params",
  "nros-platform-api",
  "nros-platform-cffi",
+ "nros-platform-config",
  "nros-rcl-interfaces",
  "nros-rmw",
  "nros-rmw-cffi",
@@ -1587,8 +1587,8 @@ name = "nros-params"
 version = "0.6.0"
 dependencies = [
  "heapless",
- "nros-board-common",
  "nros-ghost-types",
+ "nros-platform-config",
  "nros-sizing-descriptor",
  "nros-zephyr-build",
 ]
@@ -1716,10 +1716,10 @@ name = "nros-rmw-cffi"
 version = "0.6.0"
 dependencies = [
  "cc",
- "nros-board-common",
  "nros-cc-flags",
  "nros-env",
  "nros-log",
+ "nros-platform-config",
  "nros-rmw",
  "nros-sizing-descriptor",
  "nros-zephyr-build",

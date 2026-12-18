@@ -5,26 +5,7 @@
 #
 # One `[[edge]]` per (crate, dependency), keyed by crate name.
 
-# core -> boards: the `platform_config` re-export of nros-platform-config.
-[[edge]]
-from = "nros-node"
-to = "nros-board-common"
-reason = "build-dependency, for nros-board-common's platform_config re-export"
-issue = "#6842"
-
-[[edge]]
-from = "nros-params"
-to = "nros-board-common"
-reason = "build-dependency, for nros-board-common's platform_config re-export"
-issue = "#6842"
-
 # rmw -> boards: the build-helpers modules in nros-board-common.
-[[edge]]
-from = "nros-rmw-cffi"
-to = "nros-board-common"
-reason = "build-dependency on nros-board-common's build-helpers"
-issue = "#6842"
-
 [[edge]]
 from = "nros-zpico-build"
 to = "nros-board-common"

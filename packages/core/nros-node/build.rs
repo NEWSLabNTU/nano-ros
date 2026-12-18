@@ -1877,8 +1877,8 @@ fn emit_executor_backing(out_dir: &str) {
 ///
 /// Absent pointer (a bare `cargo build` with no lane) → every rung is `None`
 /// and the front-end below decides, exactly as before.
-fn executor_rungs() -> nros_board_common::platform_config::ExecutorKnobs {
-    nros_board_common::platform_config::BuildRungs::from_build_env()
+fn executor_rungs() -> nros_platform_config::platform_config::ExecutorKnobs {
+    nros_platform_config::platform_config::BuildRungs::from_build_env()
         .map(|r| r.executor_rungs())
         .unwrap_or_default()
 }
@@ -1886,10 +1886,10 @@ fn executor_rungs() -> nros_board_common::platform_config::ExecutorKnobs {
 /// The knob a front-end env name belongs to, derived from the one table that
 /// maps the other way rather than retyped.
 fn knob_for_env(name: &str) -> Option<&'static str> {
-    nros_board_common::platform_config::EXECUTOR_KNOBS
+    nros_platform_config::platform_config::EXECUTOR_KNOBS
         .iter()
         .copied()
-        .find(|k| nros_board_common::platform_config::executor_env_key(k) == name)
+        .find(|k| nros_platform_config::platform_config::executor_env_key(k) == name)
 }
 
 /// phase-448 W5 — this WAS a third hand-written copy of the field list (the
@@ -1898,7 +1898,7 @@ fn knob_for_env(name: &str) -> Option<&'static str> {
 /// its builtin with no diagnostic, which is `check-knob-single-reader`'s
 /// subject. It reads the struct's own accessor now.
 fn rung_value(
-    rungs: &nros_board_common::platform_config::ExecutorKnobs,
+    rungs: &nros_platform_config::platform_config::ExecutorKnobs,
     knob: &str,
 ) -> Option<usize> {
     rungs.get(knob)
@@ -2047,7 +2047,7 @@ fn env_usize(name: &str, default: usize) -> usize {
 /// of an unanswered `NROS_PLATFORM_NAME` firing rather than being skipped.
 fn descriptor_rung(name: &str) -> Option<usize> {
     let knob = knob_for_env(name)?;
-    static RUNGS: std::sync::OnceLock<nros_board_common::platform_config::ExecutorKnobs> =
+    static RUNGS: std::sync::OnceLock<nros_platform_config::platform_config::ExecutorKnobs> =
         std::sync::OnceLock::new();
     rung_value(RUNGS.get_or_init(executor_rungs), knob)
 }
