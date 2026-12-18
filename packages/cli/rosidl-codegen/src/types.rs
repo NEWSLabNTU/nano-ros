@@ -389,6 +389,120 @@ pub fn escape_keyword(name: &str) -> String {
     }
 }
 
+/// C++ keywords and alternative tokens (C++20), plus C's `restrict`, that a
+/// field may not be named in a C or C++ header.
+///
+/// GitHub #7082: the C and C++ surfaces used [`escape_keyword`], the RUST
+/// list, so a field named `type` (`visualization_msgs/msg/Marker`) came out as
+/// `type_`, and upstream code writing `marker.type` did not compile. The C
+/// list is the C++ one because a generated C header is also included from C++.
+const CPP_KEYWORDS: &[&str] = &[
+    "alignas",
+    "alignof",
+    "and",
+    "and_eq",
+    "asm",
+    "auto",
+    "bitand",
+    "bitor",
+    "bool",
+    "break",
+    "case",
+    "catch",
+    "char",
+    "char8_t",
+    "char16_t",
+    "char32_t",
+    "class",
+    "compl",
+    "concept",
+    "const",
+    "consteval",
+    "constexpr",
+    "constinit",
+    "const_cast",
+    "continue",
+    "co_await",
+    "co_return",
+    "co_yield",
+    "decltype",
+    "default",
+    "delete",
+    "do",
+    "double",
+    "dynamic_cast",
+    "else",
+    "enum",
+    "explicit",
+    "export",
+    "extern",
+    "false",
+    "float",
+    "for",
+    "friend",
+    "goto",
+    "if",
+    "inline",
+    "int",
+    "long",
+    "mutable",
+    "namespace",
+    "new",
+    "noexcept",
+    "not",
+    "not_eq",
+    "nullptr",
+    "operator",
+    "or",
+    "or_eq",
+    "private",
+    "protected",
+    "public",
+    "register",
+    "reinterpret_cast",
+    "requires",
+    "restrict",
+    "return",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "static_assert",
+    "static_cast",
+    "struct",
+    "switch",
+    "template",
+    "this",
+    "thread_local",
+    "throw",
+    "true",
+    "try",
+    "typedef",
+    "typeid",
+    "typename",
+    "union",
+    "unsigned",
+    "using",
+    "virtual",
+    "void",
+    "volatile",
+    "wchar_t",
+    "while",
+    "xor",
+    "xor_eq",
+];
+
+/// Escape a field name for a C or C++ header by appending an underscore, only
+/// when it is a C++ keyword. rosidl spells every other name as written, and so
+/// do these surfaces (GitHub #7082).
+pub fn escape_cpp_keyword(name: &str) -> String {
+    if CPP_KEYWORDS.contains(&name) {
+        format!("{}_", name)
+    } else {
+        name.to_string()
+    }
+}
+
 /// Get the Rust type string for a field type
 /// If `rmw_layer` is true, returns RMW types (rosidl_runtime_rs::*), else idiomatic types
 /// `current_package` is used to detect self-references and use `crate::` instead of `pkg::`

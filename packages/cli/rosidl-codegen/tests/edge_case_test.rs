@@ -242,6 +242,61 @@ int32 normal_field
     Ok(())
 }
 
+/// GitHub #7082: the C and C++ headers spell a field as rosidl does, escaping
+/// only a C++ keyword. `visualization_msgs/msg/Marker` has a field `type`,
+/// which is a Rust keyword and not a C++ one, so upstream code writes
+/// `marker.type = Marker::ARROW;`. The Rust surface keeps `type_`.
+#[test]
+fn c_and_cpp_headers_escape_only_cpp_keywords() {
+    let msg = parse_message("int32 type\nint32 match\nint32 class\nint32 ref\n").unwrap();
+    let resolver = rosidl_codegen::CapacityResolver::empty();
+
+    let cpp = rosidl_codegen::generate_cpp_message_package(
+        "visualization_msgs",
+        "Marker",
+        &msg,
+        "h",
+        &resolver,
+    )
+    .unwrap();
+    for spelled in [" type = {};", " match = {};", " class_ = {};", " ref = {};"] {
+        assert!(
+            cpp.header.contains(spelled),
+            "C++ header lacks `{spelled}`:\n{}",
+            cpp.header
+        );
+    }
+    for wrong in [" type_ = {};", " match_ = {};", " ref_ = {};"] {
+        assert!(
+            !cpp.header.contains(wrong),
+            "C++ header renames a non-keyword: `{wrong}`"
+        );
+    }
+
+    let c = rosidl_codegen::generate_c_message_package(
+        "visualization_msgs",
+        "Marker",
+        &msg,
+        "h",
+        &resolver,
+    )
+    .unwrap();
+    for spelled in [" type;", " match;", " class_;", " ref;"] {
+        assert!(
+            c.header.contains(spelled),
+            "C header lacks `{spelled}`:\n{}",
+            c.header
+        );
+    }
+
+    // The Rust FFI mirror of the C++ struct keeps Rust's escape.
+    assert!(
+        cpp.ffi.types_rs.contains("pub type_:"),
+        "{}",
+        cpp.ffi.types_rs
+    );
+}
+
 #[test]
 fn test_field_names_with_numbers() -> Result<(), GeneratorError> {
     let msg_def = r#"int32 field1
