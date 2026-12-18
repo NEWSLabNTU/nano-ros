@@ -45,6 +45,17 @@ void semihosting_write0(const char *s) {
                      : "r0", "r1", "memory");
 }
 
+/* GitHub #7073 -- one semihosting call, `op` with its argument block, for a
+ * board's own semihosting use (the trace capture's file). Returns r0. Only
+ * for a board that runs under a debugger or QEMU: on silicon with nothing
+ * attached the trap stops the core. */
+int nros_freertos_semihost(int op, void *args) {
+    register int r0 __asm__("r0") = op;
+    register void *r1 __asm__("r1") = args;
+    __asm__ volatile(NROS_SEMIHOST_TRAP : "+r"(r0) : "r"(r1) : "memory");
+    return r0;
+}
+
 /* The family console (below); the helpers here write through it. */
 void nros_board_freertos_console_write(const char *s);
 

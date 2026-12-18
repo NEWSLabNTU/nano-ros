@@ -1,0 +1,1 @@
+`nros run --trace` also captures the callback trace of an MPS3-AN536 FreeRTOS image under QEMU. The image streams it to the host file over semihosting, and only when the run asks for a trace, so an image built with tracing runs unchanged otherwise.
