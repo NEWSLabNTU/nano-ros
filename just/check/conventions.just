@@ -556,3 +556,14 @@ built-feature-sets-linted:
 ffi-executor-derive:
     @python3 scripts/check-ffi-executor-derive.py
 
+
+# RFC-0156 D2 (GitHub #7067) -- a ported ROS library's CARRIED upstream files
+# are upstream's, byte for byte: each `packages/api/nros-<pkg>/UPSTREAM.toml`
+# records the release and the SHA-256 of every carried file, and every file
+# under the package's `include/` is classified carried or authored. An edit to
+# a carried file fails here. Self-tests an edit and an unlisted file on the
+# normal path. Buildless.
+# guideline: GL-0063
+[private]
+ported-upstream:
+    @python3 scripts/check-ported-upstream.py

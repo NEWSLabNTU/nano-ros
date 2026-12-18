@@ -1,0 +1,8 @@
+// C++ compat for picolibc. <cfloat> is one of the headers the
+// C++ standard requires of a freestanding implementation, and a ported
+// library carried unchanged (tf2's LinearMath/Scalar.hpp) includes it. It
+// declares nothing in namespace std, only <float.h>'s macros.
+#ifndef _CXX_CFLOAT
+#define _CXX_CFLOAT
+#include <float.h>
+#endif
