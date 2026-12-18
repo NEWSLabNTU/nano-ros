@@ -322,6 +322,57 @@ jobs:
           fi
 
   # ----- fast gate (always) -----
+  # GitHub #7131 -- the CLI, built once for the run. Every check job below
+  # took 3-7 min building the same binary, because the binary cache's key
+  # moves with the sources a pull request edits and so misses on every one.
+  # This job builds it (the cache still answers when it can) and shares it;
+  # the consumers unpack it and assert its stamp, falling back to their own
+  # build if the artifact is absent or not this tree's. Not a gate: a
+  # failure here costs the consumers time, not a verdict.
+  cli-share:
+    name: build the nros CLI once for this run
+    needs: changes
+    if: >-
+      ${{ always() && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
+          && (github.event_name != 'push' || needs.changes.outputs.queue_verified != 'true') }}
+    runs-on: ubuntu-22.04
+    # The CLI step measured 2.4-6.9 min across 13 jobs of merge-group run
+    # 50330830641, plus ~1.6 min of container start. Twice the worst, rounded.
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout nano-ros
+        uses: actions/checkout@v4
+
+      - name: Cache sccache directory (compiling events)
+        if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/sccache
+          key: sccache-${{ runner.os }}-check-${{ github.sha }}
+          restore-keys: |
+            sccache-${{ runner.os }}-check-
+
+      - name: Configure sccache (compiling events)
+        if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
+        run: scripts/ci/sccache-configure.sh --dir /tmp/sccache --size 2G --log /tmp/sccache-server.log --what 'the CLI build'
+
+      - name: Build the in-tree nros CLI and share it with this run
+        uses: ./.github/actions/setup-nros-cli
+        with:
+          launch-resolve: 'false'
+          share-as: nros-cli
+
   check-fast:
     name: check / fast (every event)
     # phase-489 W1 — the old single `check` job, split into parallel siblings.
@@ -361,7 +412,7 @@ jobs:
     # instead: the same "a failed `changes` still runs me" meaning, except that a
     # cancelled run (a queue ejection, an operator's cancel) stops them rather
     # than holding the runner (`check-workflow-self-hosted-cancel`).
-    needs: changes
+    needs: [changes, cli-share]
     if: >-
       ${{ always() && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
           && (github.event_name != 'push' || needs.changes.outputs.queue_verified != 'true') }}
@@ -522,6 +573,7 @@ jobs:
         uses: ./.github/actions/setup-nros-cli
         with:
           launch-resolve: 'false'
+          from-artifact: nros-cli
 
       # ----- shared setup -----
       #
@@ -771,7 +823,7 @@ jobs:
   # steps these two gates read, whose comments explain each.
   check-fast-compile:
     name: check / fast compile gates (every event)
-    needs: changes
+    needs: [changes, cli-share]
     if: >-
       ${{ always() && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
           && (github.event_name != 'push' || needs.changes.outputs.queue_verified != 'true') }}
@@ -818,6 +870,7 @@ jobs:
         uses: ./.github/actions/setup-nros-cli
         with:
           launch-resolve: 'false'
+          from-artifact: nros-cli
 
       - name: Provision Corrosion (pinned by [tool.corrosion])
         run: |
@@ -887,7 +940,7 @@ jobs:
 
   check-compile-smoke:
     name: check / compile-smoke + rustdoc (pull request only)
-    needs: changes
+    needs: [changes, cli-share]
     if: >-
       ${{ always() && github.event_name == 'pull_request'
           && needs.changes.outputs.code == 'true' }}
@@ -940,6 +993,7 @@ jobs:
         uses: ./.github/actions/setup-nros-cli
         with:
           launch-resolve: 'false'
+          from-artifact: nros-cli
 
       - name: Provision clang-format (pinned by [tool.clang-format])
         run: |
@@ -1103,7 +1157,7 @@ jobs:
 
   check-cli-tests:
     name: check / cli-tests + launch-resolve-fresh
-    needs: changes
+    needs: [changes, cli-share]
     if: >-
       ${{ !cancelled() && contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name)
           && needs.changes.outputs.code != 'false' }}
@@ -1215,6 +1269,7 @@ jobs:
         uses: ./.github/actions/setup-nros-cli
         with:
           launch-resolve: 'false'
+          from-artifact: nros-cli
 
       - name: Provision clang-format (pinned by [tool.clang-format])
         run: |
@@ -1409,7 +1464,7 @@ jobs:
     # 27-42 min against a 45 min ceiling, and #6146 (a Cargo.lock bump) was
     # cancelled at 45:00 inside the clippy step and ejected. Run in parallel,
     # the two jobs share the setup cost and the critical path is the longer one.
-    needs: changes
+    needs: [changes, cli-share]
     if: >-
       ${{ !cancelled() && contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name)
           && needs.changes.outputs.code != 'false' }}
@@ -1522,6 +1577,7 @@ jobs:
         uses: ./.github/actions/setup-nros-cli
         with:
           launch-resolve: 'false'
+          from-artifact: nros-cli
 
       - name: Provision clang-format (pinned by [tool.clang-format])
         run: |
@@ -1645,7 +1701,7 @@ jobs:
     #
     # A self-hosted checkout persists, so the first step after checkout is
     # `scripts/ci/self-hosted-clean-tree.sh` — see its header.
-    needs: changes
+    needs: [changes, cli-share]
     if: >-
       ${{ !cancelled() && contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name)
           && needs.changes.outputs.code != 'false' }}
@@ -1741,6 +1797,7 @@ jobs:
         uses: ./.github/actions/setup-nros-cli
         with:
           launch-resolve: 'false'
+          from-artifact: nros-cli
 
       - name: Provision clang-format (pinned by [tool.clang-format])
         run: |
@@ -1907,7 +1964,7 @@ jobs:
 
   check-test-unit:
     name: check / test-unit (merge group + nightly/manual)
-    needs: changes
+    needs: [changes, cli-share]
     if: >-
       ${{ !cancelled() && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name)
           && needs.changes.outputs.code != 'false' }}
@@ -2006,6 +2063,7 @@ jobs:
         uses: ./.github/actions/setup-nros-cli
         with:
           launch-resolve: 'false'
+          from-artifact: nros-cli
 
       - name: Provision clang-format (pinned by [tool.clang-format])
         run: |
@@ -2140,7 +2198,7 @@ jobs:
   # reads them.
   check-cpp-lanes:
     name: check / cpp lanes, gcc + clang (merge group + nightly/manual)
-    needs: changes
+    needs: [changes, cli-share]
     if: >-
       ${{ !cancelled() && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name)
           && needs.changes.outputs.code != 'false' }}
@@ -2204,6 +2262,7 @@ jobs:
         uses: ./.github/actions/setup-nros-cli
         with:
           launch-resolve: 'false'
+          from-artifact: nros-cli
 
       - name: Provision compile-tier sources
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
@@ -2323,7 +2382,7 @@ jobs:
   # its weight (`NROS_TEMPLATE_COPY_OUT_PRELOAD_LAST`).
   check-template-copy-out:
     name: check / template-copy-out [${{ matrix.shard }}/3] (merge group + manual)
-    needs: changes
+    needs: [changes, cli-share]
     strategy:
       fail-fast: false
       matrix:
@@ -2410,6 +2469,7 @@ jobs:
         uses: ./.github/actions/setup-nros-cli
         with:
           launch-resolve: 'false'
+          from-artifact: nros-cli
 
       # Issue 2369 — the store prefixes this job fetches or builds
       # (arm-none-eabi-gcc, Corrosion), restored as one entry keyed on exactly
@@ -2604,7 +2664,7 @@ jobs:
 
   check-lane-contracts:
     name: check / test-lane-contracts (every PR + merge group + nightly/manual)
-    needs: changes
+    needs: [changes, cli-share]
     # phase-489 W9 — on the PULL REQUEST too. Of the merge group's six
     # failures from 2026-11-13 12:00Z to 2026-11-14 17:30Z, four were this job
     # (#3766, #3805, #3787, #3807), and the last three were one defect ejecting
@@ -2666,6 +2726,7 @@ jobs:
         uses: ./.github/actions/setup-nros-cli
         with:
           launch-resolve: 'false'
+          from-artifact: nros-cli
 
       - name: Provision clang-format (pinned by [tool.clang-format])
         run: |
@@ -3200,8 +3261,15 @@ jobs:
       # step above for the measurement. `if: always()` is deliberately NOT
       # set: a failed build leaves a target dir that should not become the
       # entry every later run restores from.
+      #
+      # ON `main` ONLY (GitHub #7131, as merge-runtime.yml and issues 2141,
+      # 2412): a pull request's entry is scoped to its own merge ref, so no
+      # other ref restores it, and each one only adds eviction pressure on the
+      # repository's 10 GB budget. Measured 2026-12-19: 18 `nros-cli-Linux-*`
+      # entries held 6.6 of the 9.2 GB in use, ~0.24 GB per pull request, and
+      # left the compile tier's sccache no room to grow past 2 G.
       - name: Save CLI build cache (Phase 218)
-        if: steps.cli-cache.outputs.cache-hit != 'true'
+        if: ${{ github.ref == 'refs/heads/main' && steps.cli-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: packages/cli/target
