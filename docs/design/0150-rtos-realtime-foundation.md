@@ -535,6 +535,10 @@ kind; S2.R7 and S2.R9 on a target without affinity) complete the set.
   κ reads t with KEEP_LAST(d)
  ───────────────────────────────────────────────────────  [S3.R7]
   no queue-overwrite loss iff η_κ(R(κ)) ≤ d                               (at most d samples arrive while one is being served)
+
+  κ reads t with KEEP_LAST(d), and t's publishers' streams i fill it, one copy κᵢ of κ per stream
+ ───────────────────────────────────────────────────────  [S3.R7, shared queue]
+  no queue-overwrite loss iff Σᵢ ηᵢ(R) ≤ d,  R = maxᵢ R(κᵢ)             (every stream fills the one queue while any copy is served)
 ```
 
 S3.R1 refines S1's release of a subscription callback when the contract states no key on it (#6066): the subscriber of a 10 Hz timer path is sporadic with T = 100 ms and the publisher's response-time jitter, not unanalysable.
@@ -551,6 +555,8 @@ S3.R1 refines S1's release of a subscription callback when the contract states n
 - **L3.3 Overwrite loss.** Under L3.1, a KEEP_LAST(d) queue on a callback that meets S3.R7 never overwrites an unread sample.
 
 **S3.R7 in the analysis (#6304).** The check runs with S7, which holds both of its inputs: η_κ is the callback's arrival and R(κ) its bound. A queue whose depth is stated and fails η_κ(R(κ)) ≤ d is a finding with the dim `queue-depth`: up to η_κ(R(κ)) − d unread samples in a row are overwritten, which is the m of the drop requirement's (m, K) that S7.R9 reads. A finding is not a refusal and does not change the verdict on R: the deadline can be met while samples are lost. A subscription whose depth, arrivals or R is unknown is a gap of the same dim, never a silent pass. On a plain image the gap is reported; a safety image holds both the gap and the finding to deny. RMW read and write buffers are the same check one stage earlier (section 6.7a's queue row) and are not yet wired to an image.
+
+A subscription with several in-image publishers is analysed as one copy per publisher's stream, each with that stream's arrivals, and every copy drains the one queue (#6784). Judging a copy's ηᵢ(R(κᵢ)) alone against d would under-check that queue, so a shared queue takes the summed form: while any copy is served, samples arrive on every stream, so the backlog is Σᵢ ηᵢ(R) with R the worst response over the copies, and it must fit d. An overflow is a finding on every copy, up to Σᵢ ηᵢ(R) − d samples overwritten in a row; a copy with no R, a stream with no stated arrivals, or a stated stream no copy analyses is the gap `queue-depth`. The per-copy form never runs on a shared queue.
 
 **Evidence.** L3.1 and L3.2: holistic analysis (Tindell and Clark 1994) and arrival curves from real-time calculus (Thiele, Chakraborty and Naedele 2000). L3.3 is direct from L3.1. Property tests over generated topic graphs, including cycles (W4). Golden examples with a publisher, a subscriber and a hop, computed by hand (W5).
 

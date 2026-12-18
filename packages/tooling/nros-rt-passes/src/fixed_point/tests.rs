@@ -357,12 +357,18 @@ fn a_topic_with_two_publishers_is_two_streams_and_one_verdict() {
 /// GitHub #6764: `/b/sub_x` with a stated KEEP_LAST depth of 4, fed by the
 /// timers of `pubs`, and the `queue-depth` gaps on its one verdict.
 fn queue_depth_gaps(pubs: &[&str]) -> Vec<String> {
+    queue_depth(pubs, 4).0
+}
+
+/// `/b/sub_x` with a stated KEEP_LAST depth of `depth`, fed by the timers
+/// of `pubs`: the `queue-depth` gaps and findings on its one verdict.
+fn queue_depth(pubs: &[&str], depth: u32) -> (Vec<String>, Vec<String>) {
     let mut records: Vec<CallbackRecord> = pubs
         .iter()
         .map(|n| timer_rec(n, 10_000, 0, 500, 10_000))
         .collect();
     let mut sub = sub_rec("/b", "sub_x", 10_000, 2_000, 10_000);
-    sub.queue_depth = Some(4);
+    sub.queue_depth = Some(depth);
     records.push(sub);
     let carries: Vec<(String, String)> = pubs
         .iter()
@@ -396,20 +402,45 @@ fn queue_depth_gaps(pubs: &[&str]) -> Vec<String> {
         .find(|v| v.callback == "/b/sub_x")
         .expect("a verdict");
     assert!(bounded_response(v).is_some(), "{v:?}");
-    v.gaps
+    let gaps = v
+        .gaps
         .iter()
         .filter(|g| g.dim == "queue-depth")
         .map(|g| g.reason.clone())
-        .collect()
+        .collect();
+    let findings = v
+        .findings
+        .iter()
+        .filter(|f| f.dim == "queue-depth")
+        .map(|f| f.reason.clone())
+        .collect();
+    (gaps, findings)
 }
 
+// GitHub #6784 -- a depth two publishers' streams share is judged by their
+// summed backlog: four slots hold both streams' samples within the
+// reader's response.
 #[test]
-fn a_depth_shared_by_two_publishers_streams_keeps_a_queue_depth_gap() {
-    let gaps = queue_depth_gaps(&["/a", "/z"]);
+fn a_depth_shared_by_two_publishers_streams_that_holds_their_sum_is_judged_with_no_gap() {
+    assert_eq!(queue_depth(&["/a", "/z"], 4), (Vec::new(), Vec::new()));
+}
+
+// One slot holds either stream's one sample, but not both: the summed
+// backlog overflows it, a finding, though no one stream would.
+#[test]
+fn a_depth_each_stream_fits_but_their_sum_does_not_is_a_queue_depth_finding() {
+    assert_eq!(
+        queue_depth(&["/a"], 1),
+        (Vec::new(), Vec::new()),
+        "one stream fits"
+    );
+    let (gaps, findings) = queue_depth(&["/a", "/z"], 1);
+    assert!(gaps.is_empty(), "{gaps:?}");
     assert!(
-        gaps.iter()
-            .any(|g| g.contains("depth 4 of `/b/sub_x` is shared by 2")),
-        "{gaps:?}"
+        findings
+            .iter()
+            .any(|f| f.contains("on the 2 publishers' streams of `/b/sub_x`")),
+        "{findings:?}"
     );
 }
 

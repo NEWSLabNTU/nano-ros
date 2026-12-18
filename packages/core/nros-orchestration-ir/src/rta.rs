@@ -2074,15 +2074,22 @@ pub const DRAIN: &str = "session drain";
 
 pub fn analyse(core: &Core) -> Vec<Verdict> {
     let core = &with_tick_jitter(core);
-    core.tasks
+    let mut verdicts: Vec<Verdict> = core
+        .tasks
         .iter()
         .map(|t| {
             let mut v = verdict_of(core, t);
             queue_holds_its_backlog(t, &mut v);
-            losses_void_tolerance(&mut v);
             v
         })
-        .collect()
+        .collect();
+    // A shared queue needs every copy's response, so it is judged once all
+    // of them are known, and before a loss it finds voids a tolerance.
+    shared_queues_hold_their_backlog(&core.tasks, &mut verdicts);
+    for v in &mut verdicts {
+        losses_void_tolerance(v);
+    }
+    verdicts
 }
 
 /// The core with the kernel tick in every tick-released task's release
@@ -2257,28 +2264,15 @@ fn queue_holds_its_backlog(me: &Task, v: &mut Verdict) {
             ));
             return;
         }
-        // GitHub #6764 -- the summed backlog of the streams is not
-        // checked, so a shared queue is a gap, never a pass.
-        Queue::Shared { depth, streams } => {
-            let endpoint = me.name.split(STREAM).next().unwrap_or(&me.name);
-            v.gaps.push(gap(
-                "queue-depth",
-                &format!(
-                    "the KEEP_LAST depth {depth} of `{endpoint}` is shared by {streams} \
-                     publishers' streams, and their summed backlog is not checked yet"
-                ),
-            ));
-            return;
-        }
+        // GitHub #6784 -- judged over all its streams together
+        // ([`shared_queues_hold_their_backlog`]), never by one copy's own
+        // arrivals against the whole depth.
+        Queue::Shared { .. } => return,
         Queue::KeepLast { depth } => u64::from(depth),
     };
-    let r = match &v.outcome {
-        Outcome::Meets { r_us }
-        | Outcome::MeetsWeaklyHard { r_us, .. }
-        | Outcome::Misses {
-            r_us: Some(r_us), ..
-        } => *r_us,
-        _ => {
+    let r = match response_bound(&v.outcome) {
+        Some(r) => r,
+        None => {
             v.gaps.push(gap(
                 "queue-depth",
                 "it has no response bound, so the backlog its queue must hold is not bounded",
@@ -2304,6 +2298,97 @@ fn queue_holds_its_backlog(me: &Task, v: &mut Verdict) {
                 backlog - depth
             ),
         });
+    }
+}
+
+/// The response bound a verdict states, met or missed; `None` when it has
+/// none.
+fn response_bound(o: &Outcome) -> Option<u64> {
+    match o {
+        Outcome::Meets { r_us }
+        | Outcome::MeetsWeaklyHard { r_us, .. }
+        | Outcome::Misses {
+            r_us: Some(r_us), ..
+        } => Some(*r_us),
+        _ => None,
+    }
+}
+
+// GitHub #6784 -- RFC-0150 S3.R7 for a shared queue.
+/// S3.R7 for a KEEP_LAST(d) queue that several publishers' streams fill
+/// together, each stream held by its own copy of the draining callback
+/// ([`Queue::Shared`]). While the callback serves one sample, samples arrive
+/// on every stream, so the backlog is Σᵢ ηᵢ(R) over the streams, with R the
+/// worst response over the copies, and it must fit d. An overflow is a
+/// finding on every copy; a copy with no response bound or no stated
+/// arrivals, or a stream with no copy, leaves the backlog unbounded, a gap.
+fn shared_queues_hold_their_backlog(tasks: &[Task], verdicts: &mut [Verdict]) {
+    let mut queues: std::collections::BTreeMap<&str, Vec<usize>> =
+        std::collections::BTreeMap::new();
+    for (i, t) in tasks.iter().enumerate() {
+        if matches!(t.queue, Queue::Shared { .. }) {
+            let endpoint = t.name.split(STREAM).next().unwrap_or(&t.name);
+            queues.entry(endpoint).or_default().push(i);
+        }
+    }
+    for (endpoint, copies) in queues {
+        let Queue::Shared { depth, streams } = tasks[copies[0]].queue else {
+            continue;
+        };
+        let missing = if (copies.len() as u64) < u64::from(streams) {
+            Some(format!(
+                "only {} of the {streams} publishers' streams of `{endpoint}` are analysed, \
+                 so the backlog its shared KEEP_LAST depth {depth} must hold is not bounded",
+                copies.len()
+            ))
+        } else if copies.iter().any(|&i| tasks[i].arrival.is_none()) {
+            Some(format!(
+                "the arrivals of a stream of `{endpoint}` are not stated, so the backlog its \
+                 shared KEEP_LAST depth {depth} must hold is not bounded"
+            ))
+        } else if copies
+            .iter()
+            .any(|&i| response_bound(&verdicts[i].outcome).is_none())
+        {
+            Some(format!(
+                "a stream of `{endpoint}` has no response bound, so the backlog its shared \
+                 KEEP_LAST depth {depth} must hold is not bounded"
+            ))
+        } else {
+            None
+        };
+        if let Some(why) = missing {
+            for &i in &copies {
+                verdicts[i].gaps.push(gap("queue-depth", &why));
+            }
+            continue;
+        }
+        let r = copies
+            .iter()
+            .filter_map(|&i| response_bound(&verdicts[i].outcome))
+            .max()
+            .unwrap_or(0);
+        let backlog: u64 = copies
+            .iter()
+            .filter_map(|&i| tasks[i].arrival)
+            .map(|a| a.eta(r))
+            .sum();
+        let depth = u64::from(depth);
+        if backlog > depth {
+            let reason = format!(
+                "up to {backlog} sample(s) arrive on the {} publishers' streams of `{endpoint}` \
+                 within its worst response time of {r} µs against a shared KEEP_LAST depth of \
+                 {depth}: up to {} unread sample(s) in a row are overwritten",
+                copies.len(),
+                backlog - depth
+            );
+            for &i in &copies {
+                verdicts[i].findings.push(Finding {
+                    dim: "queue-depth",
+                    reason: reason.clone(),
+                });
+            }
+        }
     }
 }
 
@@ -3730,6 +3815,112 @@ mod tests {
             "{}",
             short.findings[0].reason
         );
+    }
+
+    // GitHub #6784 -- S3.R7 for a shared queue: `sub`'s KEEP_LAST queue is
+    // filled by two publishers' streams, one copy of `sub` per stream (C 1,
+    // every 8 each), below `hi` (C 6, every 10). The backlog is the SUM of
+    // the streams' arrivals over the worst response of the copies.
+    fn shared_sub(depth: u32, streams: u32) -> Vec<Verdict> {
+        let copy = |name: &str| {
+            let mut t = task(name, 1, 0, 1, 8, 100);
+            t.queue = Queue::Shared { depth, streams };
+            t
+        };
+        analyse(&core(vec![
+            task("hi", 0, 0, 6, 10, 10),
+            copy("sub"),
+            copy(&format!("sub{STREAM}1")),
+        ]))
+        .into_iter()
+        .filter(|v| v.callback.starts_with("sub"))
+        .collect()
+    }
+
+    /// η(R) of one copy: what one stream alone puts in the queue.
+    fn one_streams_backlog() -> u32 {
+        let v = shared_sub(64, 2);
+        let r = v
+            .iter()
+            .filter_map(|x| super::response_bound(&x.outcome))
+            .max()
+            .unwrap_or_else(|| panic!("the copies are bounded: {v:?}"));
+        let each = r.div_ceil(8) as u32;
+        assert!(each >= 1, "R = {r}");
+        each
+    }
+
+    #[test]
+    fn a_shared_queue_that_fits_each_stream_but_not_their_sum_is_a_finding() {
+        let each = one_streams_backlog();
+        // Each stream alone fits a depth of `each`; the two together do not.
+        let v = shared_sub(each, 2);
+        assert_eq!(v.len(), 2);
+        for copy in &v {
+            assert_eq!(copy.findings.len(), 1, "{:?}", copy.findings);
+            assert_eq!(copy.findings[0].dim, "queue-depth");
+            assert!(
+                copy.findings[0].reason.contains(&format!(
+                    "up to {} sample(s) arrive on the 2 publishers' streams of `sub`",
+                    2 * each
+                )) && copy.findings[0]
+                    .reason
+                    .contains(&format!("up to {each} unread sample(s)")),
+                "{}",
+                copy.findings[0].reason
+            );
+            assert!(copy.gaps.iter().all(|g| g.dim != "queue-depth"));
+        }
+    }
+
+    #[test]
+    fn a_shared_queue_that_holds_the_summed_backlog_has_no_gap_and_no_finding() {
+        let v = shared_sub(2 * one_streams_backlog(), 2);
+        for copy in &v {
+            assert!(copy.findings.is_empty(), "{:?}", copy.findings);
+            assert!(
+                copy.gaps.iter().all(|g| g.dim != "queue-depth"),
+                "{:?}",
+                copy.gaps
+            );
+        }
+    }
+
+    // The per-copy check never judges a shared queue: one copy's own
+    // arrivals against the whole depth would under-check it.
+    #[test]
+    fn a_shared_queue_never_takes_the_per_copy_check() {
+        let mut t = task("sub", 0, 0, 1, 4, 100);
+        t.queue = Queue::Shared {
+            depth: 1,
+            streams: 2,
+        };
+        let mut v = Verdict {
+            callback: "sub".into(),
+            rule: "S7.R1",
+            outcome: Outcome::Meets { r_us: 100 },
+            evidence: Evidence::Measured,
+            gaps: Vec::new(),
+            findings: Vec::new(),
+            runs: Vec::new(),
+        };
+        super::queue_holds_its_backlog(&t, &mut v);
+        assert!(v.findings.is_empty() && v.gaps.is_empty(), "{v:?}");
+    }
+
+    #[test]
+    fn a_shared_queue_with_a_stream_nobody_analyses_is_a_gap() {
+        // Three streams are stated, two copies analysed.
+        for copy in &shared_sub(64, 3) {
+            assert!(copy.findings.is_empty());
+            assert!(
+                copy.gaps
+                    .iter()
+                    .any(|g| g.dim == "queue-depth" && g.reason.contains("only 2 of the 3")),
+                "{:?}",
+                copy.gaps
+            );
+        }
     }
 
     // #6304: with no response bound the backlog is not bounded: a gap, not
