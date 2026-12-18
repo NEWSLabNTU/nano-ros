@@ -15,7 +15,8 @@
 ///
 /// The window opens at the first expiry, once the session is up, and closes
 /// WINDOW_FIRES expiries later; the result is one line the test parses:
-///   idle-wake: switch_ins=N wakes=K fires=F window_ms=W max_late_us=L max_early_us=E
+///   idle-wake: switch_ins=N wakes=K rx_wakes=R rx_irqs=I fires=F window_ms=W max_late_us=L
+///   max_early_us=E
 ///
 /// The same subscription measures arrival→dispatch (phase-521 W7 a): with a
 /// host talker publishing on `/chatter`, the image stamps the last LAN9118
@@ -94,10 +95,12 @@ static void on_tick(rcl_timer_t* timer, int64_t last_call_time) {
     }
     if (self->fires == WINDOW_FIRES) {
         uint32_t switch_ins = witness_board_close_window();
-        printf("idle-wake: switch_ins=%u wakes=%u fires=%d window_ms=%d max_late_us=%lld "
-               "max_early_us=%lld\n",
-               (unsigned)switch_ins, (unsigned)witness_board_wakes(), WINDOW_FIRES, (int)((t - self->first_us) / 1000),
-               (long long)self->max_late_us, (long long)self->max_early_us);
+        printf("idle-wake: switch_ins=%u wakes=%u rx_wakes=%u rx_irqs=%u fires=%d window_ms=%d "
+               "max_late_us=%lld max_early_us=%lld\n",
+               (unsigned)switch_ins, (unsigned)witness_board_wakes(),
+               (unsigned)witness_board_rx_wakes(), (unsigned)witness_board_rx_irqs(), WINDOW_FIRES,
+               (int)((t - self->first_us) / 1000), (long long)self->max_late_us,
+               (long long)self->max_early_us);
     }
     self->fires++;
 }
