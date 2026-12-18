@@ -214,7 +214,8 @@ impl Hooks {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NodePieces {
-    /// The component's `tick`, once per pass of the level that runs it.
+    /// The component's `tick`, once at the end of a pass in which one of
+    /// its own callbacks ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tick: Option<BoundaryWcet>,
     /// One set-parameter request: the sum of its on-set callbacks.

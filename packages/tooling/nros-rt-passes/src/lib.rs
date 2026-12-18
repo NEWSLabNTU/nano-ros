@@ -881,6 +881,10 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
              the lock to the most urgent waiter); until the executor states it, a level image \
              has no bound here: run the image's work on one level per core, or accept the gap"
         }
+        "wake-rate" => {
+            "state the period of the wake source the reason names, where its requester is \
+             configured (the RMW's polling or keepalive knob, or the monitor row's period)"
+        }
         "tick" => {
             "state the kernel's tick period, `tick_us`, in the timing profile this image \
              selects: `[timing.profiles.<name>]` and `[timing.select]` in `system.toml`"
@@ -1019,7 +1023,7 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         | "served-release" | "merge-release" | "topic-rate" | "rmw-locks" | "rmw-lock-io"
         | "self-suspension" | "interrupts" | "queue-depth" | "level-order" | "tick"
         | "transport-delay" | "wake-granularity" | "monitor-check-cost" | "clock-offset"
-        | "startup" | "mode-change" | "pass-tail-lock" => Diag::RtPremiseUnstated,
+        | "startup" | "mode-change" | "pass-tail-lock" | "wake-rate" => Diag::RtPremiseUnstated,
         "execution-time-evidence" => Diag::RtEvidenceWeak,
         "execution-time-headroom" => Diag::RtHeadroomTight,
         _ => return None,

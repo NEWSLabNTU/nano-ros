@@ -170,7 +170,8 @@ pub struct TimingProfile {
     /// The executor's chores under its lock at the end of a pass (timer
     /// overrun, jitter, stack and liveness checks, queued reports), once per
     /// hold, without the contract-monitor check (`monitor_check_us`). A more
-    /// urgent level waiting for the lock waits for them.
+    /// urgent level waiting for the lock waits for them, and every wake of a
+    /// level runs them once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pass_chores_us: Option<u64>,
     /// One idle poll of a service server under the executor's lock at the end
