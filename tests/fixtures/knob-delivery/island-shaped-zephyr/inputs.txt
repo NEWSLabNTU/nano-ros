@@ -86,6 +86,8 @@ cmake/cpp_ffi_Cargo.toml.in
 cmake/ffi_lib_rs.in
 cmake/find/Findstd_msgs.cmake
 cmake/find/_NrosFindRosMsgPackage.cmake
+config/bare-metal/nros-platform.toml
+config/generic/nros-platform.toml
 examples/workspaces/island-shaped/src/c_controller_pkg/CMakeLists.txt
 examples/workspaces/island-shaped/src/c_controller_pkg/package.xml
 examples/workspaces/island-shaped/src/island_bringup/launch/system.contract.yaml
@@ -103,8 +105,13 @@ packages/boards/nros-board-mps2-an385-freertos/nros-board.toml
 packages/boards/zephyr/nros-board.toml
 packages/core/nros-core/src/codegen_version.range
 packages/platform/nros-platform-freertos/nros-knobs.toml
+packages/platform/nros-platform-freertos/nros-platform.toml
+packages/platform/nros-platform-nuttx/nros-platform.toml
+packages/platform/nros-platform-posix/nros-platform.toml
 packages/platform/nros-platform-threadx/nros-knobs.toml
+packages/platform/nros-platform-threadx/nros-platform.toml
 packages/platform/nros-platform-zephyr/nros-knobs.toml
+packages/platform/nros-platform-zephyr/nros-platform.toml
 packages/rmw/cyclonedds/nros-rmw-cyclonedds/nros-knobs.toml
 packages/rmw/cyclonedds/nros-rmw-cyclonedds/nros-rmw.toml
 packages/rmw/cyclonedds/nros-rmw-cyclonedds/package.xml
@@ -144,5 +151,7 @@ zephyr/snippets/nros-nsos/nsos.conf
 zephyr/snippets/nros-nsos/snippet.yml
 zephyr/snippets/nros-xrce/snippet.yml
 zephyr/snippets/nros-zenoh/snippet.yml
+listing config/*/nros-platform.toml
 listing examples/workspaces/island-shaped/src/*/package.xml
 listing packages/boards/**/nros-board.toml
+listing packages/platform/*/nros-platform.toml
