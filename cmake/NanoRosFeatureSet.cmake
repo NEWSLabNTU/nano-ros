@@ -27,6 +27,8 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosRmwDispatch.cmake")
 # the one platform whose `nros-platform/platform-*` name is board-specific, so
 # the ladder below resolves it rather than spelling it.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosBareMetalPlatform.cmake")
+# GitHub #7073 -- the image's trace knobs, read as cargo will see them.
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosImageEnv.cmake")
 
 # nros_platform_hosted_cxx_runtime(<out> <platform>)
 #
@@ -338,6 +340,27 @@ function(nros_feature_set out_var)
     # through its own cargo command rather than through this function.
     nros_capability_features(_cap_feats RMW "${_FS_RMW}" CAPABILITIES "${_FS_CAPABILITIES}")
     list(APPEND _feats ${_cap_feats})
+
+    # ---- callback trace (GitHub #7073) --------------------------------------
+    # `trace.callbacks` turns on the executor's trace hooks; with a non-zero
+    # `trace.ring_bytes` (default 8192) also the portable timestamped ring,
+    # which becomes the default trace sink. Every platform this function serves
+    # lacks a platform recorder for callback events (Zephyr, which records
+    # them in CTF, never calls it), so the ring is the recorder here. Read
+    # through `nros_image_env_value`, the value the build scripts will see, so
+    # the feature and `NROS_TRACE_RING_BYTES` in nros-node cannot disagree.
+    # The cargo road's twin is `apply_image_trace` in the CLI's facade.
+    nros_image_env_value(_fs_trace NROS_TRACE_CALLBACKS)
+    string(STRIP "${_fs_trace}" _fs_trace)
+    string(TOLOWER "${_fs_trace}" _fs_trace)
+    if(_fs_trace MATCHES "^\"?(1|y|yes|true|on)\"?$")
+        list(APPEND _feats trace-callbacks)
+        nros_image_env_value(_fs_ring NROS_TRACE_RING_BYTES)
+        string(STRIP "${_fs_ring}" _fs_ring)
+        if(NOT _fs_ring STREQUAL "0")
+            list(APPEND _feats trace-ring)
+        endif()
+    endif()
 
     # ---- consumer extension point -----------------------------------------
     # Applied ONCE, by construction. This is the hook whose per-path duplication

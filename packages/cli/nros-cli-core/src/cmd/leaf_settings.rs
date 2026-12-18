@@ -2078,6 +2078,26 @@ mod tests {
         assert!(refuse_off_platform_knobs("t", ordinary.iter(), "posix").is_ok());
     }
 
+    /// GitHub #7073 -- `trace.callbacks` is an image knob on every platform.
+    /// Before, a posix or freertos image stating it was refused with
+    /// "`[image.host.knobs.trace] callbacks` does nothing on a posix image: it
+    /// applies to zephyr images only, because the Zephyr module reads it as a
+    /// Kconfig symbol, and no build script on another platform reads it." Now
+    /// the cargo and CMake roads carry it there too.
+    #[test]
+    fn trace_callbacks_is_accepted_on_every_platform() {
+        let keys = [
+            "trace.callbacks".to_string(),
+            "trace.ring_bytes".to_string(),
+        ];
+        for platform in ["posix", "freertos", "threadx", "zephyr"] {
+            assert!(
+                refuse_off_platform_knobs("host", keys.iter(), platform).is_ok(),
+                "{platform}"
+            );
+        }
+    }
+
     #[test]
     fn baked_ros_args_carry_files_then_arguments_as_hex() {
         let td = tempfile::tempdir().unwrap();

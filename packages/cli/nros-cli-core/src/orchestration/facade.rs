@@ -613,6 +613,16 @@ impl AdapterSite<'_> {
         if let Some((_, bd)) = &deps.board {
             apply_image_link(image_id, sys, &declared_rmw, bd, &mut board_features);
         }
+        // GitHub #7073 -- the callback trace the image's knobs ask for.
+        let mut nros_features = nros_features;
+        apply_image_trace(
+            image_id,
+            sys,
+            nros_path.as_deref(),
+            deps.board.as_ref().map(|(_, p)| p.as_path()),
+            &mut nros_features,
+            &mut board_features,
+        );
         // Issue 1340 / 1419 -- the host board's census and profile producers,
         // on unless the image states `producers = false`: the same rule the
         // generated entry's board line follows (`image_dependency_lines`), so
@@ -982,6 +992,16 @@ pub fn entry_selection_in(
             &mut board_features,
         );
     }
+    // GitHub #7073 -- the callback trace the image's knobs ask for.
+    let mut nros_features = nros_features;
+    apply_image_trace(
+        claimed.as_deref(),
+        sys,
+        Some(&nros_path),
+        board_dir,
+        &mut nros_features,
+        &mut board_features,
+    );
     let mut linked = backends;
     linked.push(declared_rmw);
     let image_backends = backend_link::image_backends(
@@ -1385,6 +1405,70 @@ fn apply_image_link(
     board_features.sort();
     board_features.dedup();
 }
+
+/// The callback-trace features an image's knobs turn on (GitHub #7073).
+///
+/// `trace.callbacks` (`NROS_TRACE_CALLBACKS`) turns on `nros/trace-callbacks`,
+/// the hooks. With a non-zero `trace.ring_bytes` (`NROS_TRACE_RING_BYTES`, by
+/// default 8192) the BOARD's `trace-ring` is turned on too, which links the
+/// portable timestamped ring and makes it the default sink. Only a board with
+/// no platform recorder of its own declares `trace-ring`, so asking the crate,
+/// as for the RMW, is what keeps the ring off Zephyr (whose recorder is CTF).
+///
+/// The value is the image's own (`[image.<id>.knobs]` over
+/// `[image_defaults.knobs]`), with the environment above it, the knob ladder's
+/// order. A value that is not a bool or an integer is left for the build's own
+/// knob reader to refuse.
+fn apply_image_trace(
+    image_id: Option<&str>,
+    sys: &SystemToml,
+    nros_path: Option<&Path>,
+    board_dir: Option<&Path>,
+    nros_features: &mut Vec<String>,
+    board_features: &mut Vec<String>,
+) {
+    let rows = image_id
+        .and_then(|id| sys.image_for(id))
+        .and_then(|image| crate::cmd::leaf_settings::image_block_layers(None, &image, None).ok())
+        .unwrap_or_default();
+    let read = |name: &str| -> Option<String> {
+        std::env::var(name)
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| rows.get(name).cloned())
+    };
+    let callbacks = read("NROS_TRACE_CALLBACKS").is_some_and(|v| knob_bool(&v));
+    if !callbacks {
+        return;
+    }
+    if nros_path.is_some_and(|p| crate_declares_feature(p, TRACE_CALLBACKS)) {
+        nros_features.push(TRACE_CALLBACKS.to_string());
+        nros_features.sort();
+        nros_features.dedup();
+    }
+    let ring_bytes = read("NROS_TRACE_RING_BYTES")
+        .map(|v| v.trim().parse::<u64>().unwrap_or(1))
+        .unwrap_or(1);
+    if ring_bytes > 0 && board_dir.is_some_and(|p| crate_declares_feature(p, TRACE_RING)) {
+        board_features.push(TRACE_RING.to_string());
+        board_features.sort();
+        board_features.dedup();
+    }
+}
+
+/// A knob bool as the build reads one: `1`, `y`, `yes`, `true` or `on`.
+fn knob_bool(v: &str) -> bool {
+    matches!(
+        v.trim().trim_matches('"').to_ascii_lowercase().as_str(),
+        "1" | "y" | "yes" | "true" | "on"
+    )
+}
+
+/// `nros`'s callback-trace hooks (GitHub #7073).
+const TRACE_CALLBACKS: &str = "trace-callbacks";
+/// A board's portable trace ring, declared only by a board with no platform
+/// recorder (GitHub #7073).
+const TRACE_RING: &str = "trace-ring";
 
 /// Does the crate at `dir` declare `feature` in its `[features]` table?
 ///
@@ -2074,6 +2158,79 @@ mod tests {
         assert!(e.contains("image `linux_acme`"), "{e}");
         assert!(e.contains("rmw `acme`"), "{e}");
         assert!(e.contains("searched:"), "{e}");
+    }
+
+    /// GitHub #7073 -- the image's `trace.callbacks` turns on the trace hooks,
+    /// and the ring on a board that declares one; nothing when it is off.
+    fn trace_features(knobs: &str, board: &str) -> (Vec<String>, Vec<String>) {
+        let sys: SystemToml = toml::from_str(&format!(
+            "[system]\nname = \"demo\"\nrmw = \"zenoh\"\ndomain_id = 0\n\n\
+             [image.img]\nboard = \"linux\"\n{knobs}"
+        ))
+        .unwrap();
+        let root = cargo_nano_ros::rmw_resolver::test_support::checkout();
+        let mut nros = Vec::new();
+        let mut boards = Vec::new();
+        apply_image_trace(
+            Some("img"),
+            &sys,
+            Some(&root.join("packages/api/nros")),
+            Some(&root.join("packages/boards").join(board)),
+            &mut nros,
+            &mut boards,
+        );
+        (nros, boards)
+    }
+
+    #[test]
+    fn an_image_without_trace_callbacks_gets_no_trace_feature() {
+        assert_eq!(trace_features("", "nros-board-linux"), (vec![], vec![]));
+        assert_eq!(
+            trace_features(
+                "[image.img.knobs]\ntrace = { callbacks = false }\n",
+                "nros-board-linux"
+            ),
+            (vec![], vec![])
+        );
+    }
+
+    #[test]
+    fn trace_callbacks_turns_on_the_hooks_and_the_boards_ring() {
+        let on = "[image.img.knobs]\ntrace = { callbacks = true }\n";
+        for board in [
+            "nros-board-linux",
+            "nros-board-freertos-posix",
+            "nros-board-mps3-an536-freertos",
+            "nros-board-s32z270-freertos",
+        ] {
+            assert_eq!(
+                trace_features(on, board),
+                (
+                    vec!["trace-callbacks".to_string()],
+                    vec!["trace-ring".to_string()]
+                ),
+                "{board}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_board_with_its_own_recorder_gets_the_hooks_and_no_ring() {
+        // Zephyr records the trace in CTF; its board crate declares no ring.
+        let on = "[image.img.knobs]\ntrace = { callbacks = true }\n";
+        assert_eq!(
+            trace_features(on, "nros-board-zephyr"),
+            (vec!["trace-callbacks".to_string()], vec![])
+        );
+    }
+
+    #[test]
+    fn a_zero_ring_size_keeps_the_hooks_and_drops_the_ring() {
+        let on = "[image.img.knobs]\ntrace = { callbacks = true, ring_bytes = 0 }\n";
+        assert_eq!(
+            trace_features(on, "nros-board-linux"),
+            (vec!["trace-callbacks".to_string()], vec![])
+        );
     }
 
     /// RFC-0071 D14 — the facade answers from the scan: an `acme` image whose

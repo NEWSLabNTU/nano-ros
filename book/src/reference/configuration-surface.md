@@ -2471,13 +2471,17 @@ tracer sees the carrier and not the payload.
 Where the events GO is the consumer's business, not this symbol's.
 The core calls an installed sink (`set_trace_sink`) whose signature is
 a plain `extern "C" fn(uint32_t, uint32_t)`; nothing here presumes CTF.
-On a Zephyr image that also sets CONFIG_TRACING_CTF, the sink that the
-entry path installs (`nros_zephyr_trace_marker`, in
-`nros_platform_zephyr_shims.c`) forwards to the `app_marker` CTF
-event, which nano-ros's Zephyr patch set adds to the workspace (stock
-Zephyr has none); without CONFIG_TRACING_CTF that shim is empty and the events
-cost a call and a return. Enabling this alone therefore instruments the
-executor but records nothing — pair it with a tracing backend.
+Where they are recorded depends on the platform. On Zephyr, with
+CONFIG_TRACING_CTF, the sink the entry path installs
+(`nros_zephyr_trace_marker`, in `nros_platform_zephyr_shims.c`) forwards
+them to the `app_marker` CTF event, which nano-ros's Zephyr patch set adds
+to the workspace (stock Zephyr has none); without CONFIG_TRACING_CTF that
+shim is empty and the events cost a call and a return. On a board with no
+platform recorder (Linux, and FreeRTOS on POSIX, MPS3-AN536 and S32Z270)
+the build also links the portable trace ring, sized by
+`trace.ring_bytes`, which keeps the latest events with a timestamp from
+the board's monotonic clock; set `trace.ring_bytes` to 0 to record
+nothing there.
 
 Cost, stated honestly: two events per dispatch, none in steady state
 for registration. The per-event cost has NOT been measured in isolation

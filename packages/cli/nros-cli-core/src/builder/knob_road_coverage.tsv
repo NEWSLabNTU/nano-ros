@@ -112,7 +112,7 @@ SNTP_SERVER	?	?	yes
 SNTP_TIMEOUT_MS	?	?	yes	
 SUBSCRIBER_BUFFER_BYTES	yes	yes	yes	
 THREADX_BYTE_POOL_BYTES	yes	yes	yes	
-TRACE_CALLBACKS	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
+TRACE_CALLBACKS	yes	yes	yes	
 TRACE_RING_BYTES	yes	yes	yes	
 TRACE_TAKES	yes	yes	yes	
 TRACE_TIMER_EVERY	yes	yes	yes	

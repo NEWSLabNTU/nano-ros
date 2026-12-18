@@ -27,6 +27,10 @@ nros-cc-flags = { path = "../../tooling/nros-cc-flags" }
 nros-build-paths = { path = "../../tooling/nros-build-paths" }
 
 [features]
+# GitHub #7073 -- the portable timestamped trace ring, the default trace sink
+# on a board with no platform recorder. `nros build` turns it on when the
+# image states `trace.callbacks` (and a non-zero `trace.ring_bytes`).
+trace-ring = ["nros-board-freertos/trace-ring"]
 default = ["rmw-zenoh"]
 # Issue 2017 -- a level image's kernel does not time-slice (nros-board-freertos).
 level-image = ["nros-board-freertos/level-image"]
