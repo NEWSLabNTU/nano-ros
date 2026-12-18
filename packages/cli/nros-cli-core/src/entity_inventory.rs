@@ -2013,10 +2013,17 @@ impl ImageFrame {
 /// to the declaration -- rows that carry no QoS at all.
 fn floor_by_declaration(model: &[EntityDecl], declared: &[EntityDecl]) -> Vec<EntityDecl> {
     let mut out: Vec<EntityDecl> = model.to_vec();
-    if declared.len() <= model.len() {
+    // GitHub #7030 -- the count is of ENDPOINTS, and a contract row stated
+    // `count: N` is N of them, while a probe row is one creation. Comparing
+    // row counts appended a probe row for an endpoint the counted contract
+    // row already charges, so a subscription created twice was sized three
+    // times.
+    let have: usize = model.iter().map(EntityDecl::instances).sum();
+    let want: usize = declared.iter().map(EntityDecl::instances).sum();
+    if want <= have {
         return out;
     }
-    let need = declared.len() - model.len();
+    let mut need = want - have;
     let named = |r: &EntityDecl| {
         let topic = r.source_topic.as_deref().or(r.name.as_deref());
         topic.is_some()
@@ -2026,8 +2033,27 @@ fn floor_by_declaration(model: &[EntityDecl], declared: &[EntityDecl]) -> Vec<En
     };
     let (unnamed, named_rows): (Vec<&EntityDecl>, Vec<&EntityDecl>) =
         declared.iter().partition(|r| !named(r));
-    out.extend(unnamed.into_iter().chain(named_rows).take(need).cloned());
+    for r in unnamed.into_iter().chain(named_rows) {
+        if need == 0 {
+            break;
+        }
+        need = need.saturating_sub(r.instances());
+        out.push(r.clone());
+    }
     out
+}
+
+/// Each row as many times as it stands for endpoints
+/// ([`EntityDecl::instances`]). GitHub #7030 -- a contract row stated
+/// `count: N` is N endpoints, while a probe records one row per creation, so
+/// a walk that TALLIES rows (a count, a per-endpoint table a consumer counts)
+/// walks this, and the two roads sum the same. A walk that takes a maximum,
+/// a flag or a diagnostic per endpoint walks the rows as they are.
+pub fn each_instance<'a>(
+    rows: impl IntoIterator<Item = &'a EntityDecl>,
+) -> impl Iterator<Item = &'a EntityDecl> {
+    rows.into_iter()
+        .flat_map(|e| std::iter::repeat_n(e, e.instances()))
 }
 
 /// MIRRORS of the action multipliers in
@@ -6422,7 +6448,8 @@ impl EntityInventory {
         let mut undeclared_subscriptions = 0usize;
         let mut undeclared_publishers = 0usize;
         for c in self.components() {
-            for e in c.declaration.entities() {
+            // GitHub #7030 -- a row per endpoint, as the probe road has one.
+            for e in each_instance(c.declaration.entities()) {
                 if !e.kind.carries_qos_depth() {
                     continue;
                 }
@@ -6593,7 +6620,8 @@ impl EntityInventory {
         let mut undeclared_subscriptions = [0usize; 3];
         let mut undeclared_publishers = [0usize; 3];
         for c in self.components() {
-            for e in c.declaration.entities() {
+            // GitHub #7030 -- per endpoint, as the depth view walks.
+            for e in each_instance(c.declaration.entities()) {
                 // The same population the depth view walks: a timer and a guard
                 // condition carry no QoS at all, so counting them as "did not
                 // state a reliability" would pin every consumer on its worst
@@ -8307,6 +8335,144 @@ mod tests {
     }
 
     use super::*;
+
+    /// GitHub #7030 -- every tally over entity rows charges a counted row per
+    /// creation. One row of each endpoint kind; with that row at `count: 2`
+    /// (the rest at 1) each derived total must move by exactly one creation of
+    /// that kind, and a total the kind does not feed must not move. The
+    /// per-type receive count was the first tally found charging a counted
+    /// row once; this table is what finds the next one.
+    #[test]
+    fn a_counted_row_moves_every_tally_by_one_creation() {
+        const MSG: &str = "std_msgs/msg/String";
+        const SRV: &str = "example_interfaces/srv/AddTwoInts";
+        let rows = |doubled: Option<EntityKind>| -> EntityInventory {
+            let row = |kind: EntityKind, ty: &str, name: &str| {
+                let mut e = EntityDecl::bare(kind, Some(ty.into()), Some(name.into()));
+                e.depth = Some(1);
+                e.reliability = Some(QoSReliabilityPolicy::Reliable);
+                e.history = Some(QoSHistoryPolicy::KeepLast);
+                e.durability = Some(QoSDurabilityPolicy::TransientLocal);
+                e.cardinality = Some(DeclaredCardinality {
+                    created: Created::Init,
+                    count: if doubled == Some(kind) { 2 } else { 1 },
+                });
+                e
+            };
+            let mut inv = EntityInventory::new("model");
+            inv.insert(ComponentEntities {
+                pkg: "demo".into(),
+                component: "node".into(),
+                class: "node".into(),
+                declaration: Declaration::Stated(vec![
+                    row(EntityKind::Publisher, MSG, "/out"),
+                    row(EntityKind::Subscription, MSG, "/in"),
+                    row(EntityKind::ServiceServer, SRV, "/add"),
+                    row(EntityKind::ServiceClient, SRV, "/call"),
+                ]),
+            });
+            inv
+        };
+        // Every tally a counted row can reach, as one comparable row.
+        let tallies = |inv: &EntityInventory| -> BTreeMap<&'static str, usize> {
+            let Derivation::Derived(k) = inv.derive() else {
+                panic!("the fixture derives")
+            };
+            let sum = |t: ReceivedTypes| -> usize {
+                t.types()
+                    .expect("every fixture row is typed")
+                    .iter()
+                    .map(|(_, n)| n)
+                    .sum()
+            };
+            let mut m = BTreeMap::new();
+            for (kind, n) in &k.per_kind {
+                m.insert(*kind, *n);
+            }
+            m.insert("max_cbs", k.max_cbs);
+            m.insert("entity_total", k.entity_total);
+            m.insert("max_subscribers", k.max_subscribers);
+            m.insert("max_liveliness", k.max_liveliness);
+            m.insert("max_cell_entities", k.max_cell_entities);
+            m.insert("tl_publishers", *k.tl_publishers.stated().expect("stated"));
+            m.insert("tl_slots", k.tl_slots);
+            m.insert("subscribed_types", sum(inv.subscribed_types()));
+            m.insert("received_types", sum(inv.received_types()));
+            m.insert(
+                "declared_depths",
+                inv.declared_depths().rows().expect("resolves").len(),
+            );
+            m.insert(
+                "declared_qos",
+                inv.declared_qos().rows().expect("resolves").len(),
+            );
+            m
+        };
+        let base = tallies(&rows(None));
+        for kind in [
+            EntityKind::Publisher,
+            EntityKind::Subscription,
+            EntityKind::ServiceServer,
+            EntityKind::ServiceClient,
+        ] {
+            let got = tallies(&rows(Some(kind)));
+            let moved: BTreeMap<&str, usize> = got
+                .iter()
+                .filter(|(t, n)| base.get(*t) != Some(*n))
+                .map(|(t, n)| (*t, n - base[t]))
+                .collect();
+            let tl = usize::from(kind == EntityKind::Publisher);
+            let mut want: BTreeMap<&str, usize> = BTreeMap::from([
+                (kind.tag(), 1),
+                ("max_cbs", kind.callback_slots()),
+                ("entity_total", 1),
+                ("declared_depths", 1),
+                ("declared_qos", 1),
+                ("received_types", usize::from(kind.receives())),
+                (
+                    "subscribed_types",
+                    usize::from(kind.receives_topic_sample()),
+                ),
+                (
+                    "max_subscribers",
+                    usize::from(kind == EntityKind::Subscription),
+                ),
+                ("tl_publishers", tl),
+            ]);
+            // The terms whose arithmetic is a pool's own, not a plain count:
+            // asserted to MOVE, by whatever the pool charges one endpoint.
+            for t in ["max_liveliness", "max_cell_entities", "tl_slots"] {
+                if let Some(n) = moved.get(t) {
+                    want.insert(t, *n);
+                }
+            }
+            want.retain(|_, n| *n != 0);
+            assert_eq!(moved, want, "{} at count 2", kind.tag());
+            assert!(
+                kind == EntityKind::Subscription || moved.contains_key("max_liveliness"),
+                "{}: a counted endpoint is a liveliness token per creation: {moved:?}",
+                kind.tag()
+            );
+        }
+
+        // The merge with the probe: two probe rows are the two creations a
+        // `count: 2` contract row already charges, so nothing is appended.
+        let mut probe = EntityInventory::new("metadata");
+        probe.insert(ComponentEntities {
+            pkg: "demo".into(),
+            component: "node".into(),
+            class: "node".into(),
+            declaration: Declaration::Stated(vec![
+                EntityDecl::bare(EntityKind::Subscription, Some(MSG.into()), Some("a".into())),
+                EntityDecl::bare(EntityKind::Subscription, Some(MSG.into()), Some("b".into())),
+            ]),
+        });
+        let merged = probe.merged_per_kind_max(&rows(Some(EntityKind::Subscription)));
+        let Derivation::Derived(k) = merged.derive() else {
+            panic!("the merge derives")
+        };
+        assert_eq!(k.per_kind[EntityKind::Subscription.tag()], 2);
+    }
 
     fn stated(pkg: &str, comp: &str, specs: &[&str]) -> ComponentEntities {
         let mut decls = Vec::new();

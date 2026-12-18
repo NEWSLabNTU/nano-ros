@@ -646,7 +646,10 @@ fn endpoint_rows(
         if !matches!(comp.declaration, Declaration::Stated(_)) {
             continue;
         }
-        for d in comp.declaration.code_entities() {
+        // GitHub #7030 -- one `[[endpoint]]` per endpoint: a contract row
+        // stated `count: N` is N of them, and every consumer of this table
+        // (transient-local publishers, service queryables) counts its rows.
+        for d in crate::entity_inventory::each_instance(comp.declaration.code_entities()) {
             let Some(kind) = endpoint_kind(d.kind) else {
                 continue;
             };
@@ -4148,6 +4151,41 @@ mod tests {
             floor.describe().contains("not counted: heap ("),
             "{}",
             floor.describe()
+        );
+    }
+
+    /// GitHub #7030 -- the `[[endpoint]]` table holds one row per ENDPOINT,
+    /// because its consumers count rows: a transient-local publisher the
+    /// contract says is created twice is two cache queryables. A probe records
+    /// one row per creation, so the counted contract row must read the same.
+    #[test]
+    fn a_counted_row_is_one_endpoint_row_per_creation() {
+        let tl_pub = |count: u32| {
+            let mut e = crate::entity_inventory::EntityDecl::bare(
+                EntityKind::Publisher,
+                Some("std_msgs/msg/String".into()),
+                Some("/latched".into()),
+            );
+            e.durability = Some(QoSDurabilityPolicy::TransientLocal);
+            e.cardinality = Some(crate::entity_inventory::DeclaredCardinality {
+                created: nros_sizing_descriptor::Created::Init,
+                count,
+            });
+            e
+        };
+        let one = inventory(vec![tl_pub(1)]);
+        let two = inventory(vec![tl_pub(2)]);
+        let (d1, d2) = (build(&base(&one)), build(&base(&two)));
+        assert_eq!(d2.endpoints.len(), d1.endpoints.len() + 1);
+        assert_eq!(
+            nros_sizing_descriptor::transient_local_publishers(&d2).stated(),
+            Some(
+                &(nros_sizing_descriptor::transient_local_publishers(&d1)
+                    .stated()
+                    .copied()
+                    .expect("stated")
+                    + 1)
+            )
         );
     }
 
