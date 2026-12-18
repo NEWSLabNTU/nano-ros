@@ -622,6 +622,141 @@ impl RealtimeProfile {
     }
 }
 
+// ------------------------------------------------------------ hop stages
+
+// GitHub #6597.
+/// A parameter's value on a build, or the facts it reads that nobody states.
+/// A knob is `knob.<key>` and a board fact `board.<key>` to `fact`.
+pub fn param_value(param: &Param, fact: &dyn Fn(&str) -> Option<f64>) -> Result<f64, Vec<String>> {
+    let v = match param {
+        Param::Knob(k) => fact(&format!("knob.{k}")).ok_or_else(|| vec![format!("knob.{k}")])?,
+        Param::Board(k) => fact(&format!("board.{k}")).ok_or_else(|| vec![format!("board.{k}")])?,
+        Param::Expr(e) => e.value(fact).map_err(|u| u.0)?,
+    };
+    if v.is_finite() && v >= 0.0 {
+        Ok(v)
+    } else {
+        Err(vec![format!(
+            "{param:?} is not a non-negative number ({v})"
+        )])
+    }
+}
+
+// GitHub #6597.
+/// One direction's components (`tx`, `rx` or `local` of a profile) present
+/// on a build, as the hop stages the delay analysis reads, in order.
+///
+/// - A component whose `when` holds, or that has none, is present; one whose
+///   `when` fails is absent; one whose `when` reads an unstated fact is an
+///   `Unstated` stage naming it, since it may be there.
+/// - A parameter that reads an unstated fact makes its component `Unstated`,
+///   never zero. A time parameter is in ms, as the profiles state them.
+/// - A `link` component is `link()`'s stage, or nothing when `link` returns
+///   `None` (the caller emits the one link of a remote hop itself).
+///
+/// `whose` prefixes each missing fact (`the sender's`), since a remote hop's
+/// `tx` is another image's build.
+pub fn hop_stages(
+    components: &[Component],
+    fact: &dyn Fn(&str) -> Option<f64>,
+    whose: &str,
+    link: &mut dyn FnMut() -> Option<nros_orchestration_ir::guard_hops::HopStage>,
+) -> Vec<nros_orchestration_ir::guard_hops::HopStage> {
+    use nros_orchestration_ir::guard_hops::{HopStage, QueueFull};
+    let name = |missing: Vec<String>| -> Vec<String> {
+        missing
+            .into_iter()
+            .map(|m| {
+                if whose.is_empty() {
+                    m
+                } else {
+                    format!("{whose} {m}")
+                }
+            })
+            .collect()
+    };
+    let unstated = |c: &Component, missing: Vec<String>| HopStage::Unstated {
+        component: c.kind().to_string(),
+        missing: name(missing),
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let count = |v: f64| v.floor() as u64;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let us = |ms: f64| (ms * 1000.0).ceil() as u64;
+    let mut out = Vec::new();
+    for c in components {
+        if let Some(when) = c.when() {
+            match when.holds(fact) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(u) => {
+                    out.push(unstated(c, u.0));
+                    continue;
+                }
+            }
+        }
+        let stage = (|| -> Result<Option<HopStage>, Vec<String>> {
+            Ok(Some(match c {
+                Component::Queue { depth, on_full, .. } => HopStage::Queue {
+                    depth: count(param_value(depth, fact)?),
+                    on_full: match on_full {
+                        OnFull::OverwriteOldest => QueueFull::OverwriteOldest,
+                        OnFull::RefuseWrite => QueueFull::RefuseWrite,
+                        OnFull::Block => QueueFull::Block,
+                    },
+                },
+                Component::Server { drive, task, .. } => match drive {
+                    Drive::Task => HopStage::ServerTask {
+                        task: task.clone().unwrap_or_default(),
+                        // The best case is not stated; 0 only widens the
+                        // jitter the stage adds.
+                        rmin_us: 0,
+                    },
+                    Drive::ExecutorPolled => HopStage::ServerInLevel {},
+                    Drive::Publisher => HopStage::ServerInPublisher {},
+                },
+                Component::Link { .. } => return Ok(link()),
+                Component::Retransmit { period, rounds, .. } => HopStage::Retransmit {
+                    round_us: us(param_value(period, fact)?),
+                    limit: match rounds {
+                        Some(r) => Some(count(param_value(r, fact)?)),
+                        None => None,
+                    },
+                },
+                Component::Fragment { mtu, .. } => HopStage::Fragment {
+                    payload: count(param_value(mtu, fact)?),
+                },
+                Component::Relay { turnaround, .. } => HopStage::Relay {
+                    turnaround_us: match turnaround {
+                        Some(t) => Some(us(param_value(t, fact)?)),
+                        None => None,
+                    },
+                },
+                Component::BlackBox {
+                    delay_min,
+                    delay_max,
+                    ..
+                } => HopStage::BlackBox {
+                    min_us: match delay_min {
+                        Some(d) => us(param_value(d, fact)?),
+                        None => 0,
+                    },
+                    max_us: match delay_max {
+                        Some(d) => Some(us(param_value(d, fact)?)),
+                        None => None,
+                    },
+                },
+            }))
+        })();
+        match stage {
+            Ok(Some(st)) => out.push(st),
+            Ok(None) => {}
+            Err(missing) => out.push(unstated(c, missing)),
+        }
+    }
+    out
+}
+
 // ------------------------------------------------------------ link profile
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -2410,6 +2545,94 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
         assert!(
             parse_rmw_realtime(&format!("{base}[rmw.realtime.startup]\nsession = 1\n"), "x")
                 .is_err()
+        );
+    }
+
+    // GitHub #6597.
+    #[test]
+    fn hop_stages_read_the_build_and_never_default_a_missing_fact() {
+        use nros_orchestration_ir::guard_hops::{HopStage, QueueFull};
+        let p = parse_rmw_realtime(XRCE, "t").unwrap().unwrap();
+        let knobs = |f: &str| match f {
+            "knob.xrce.stream_history" => Some(4.0),
+            "knob.xrce.transport_mtu" => Some(120.0),
+            "knob.xrce.heartbeat_ms" => Some(2.5),
+            _ => None,
+        };
+        let mut links = 0;
+        let got = hop_stages(&p.tx, &knobs, "", &mut || {
+            links += 1;
+            Some(HopStage::BlackBox {
+                min_us: 0,
+                max_us: Some(1),
+            })
+        });
+        assert_eq!(links, 1);
+        assert_eq!(
+            got,
+            [
+                HopStage::ServerInLevel {},
+                HopStage::Queue {
+                    depth: 4,
+                    on_full: QueueFull::RefuseWrite
+                },
+                HopStage::Fragment { payload: 120 },
+                // 2.5 ms, in µs.
+                HopStage::Retransmit {
+                    round_us: 2500,
+                    limit: None
+                },
+                HopStage::BlackBox {
+                    min_us: 0,
+                    max_us: Some(1)
+                },
+                // No turnaround stated: unbounded, not zero.
+                HopStage::Relay {
+                    turnaround_us: None
+                },
+            ]
+        );
+        // With no knob, each component that reads one is a gap naming it,
+        // with whose build it is; a `link` the caller skips is nothing.
+        let got = hop_stages(&p.tx, &|_| None, "the sender's", &mut || None);
+        assert_eq!(got.len(), 5, "{got:?}");
+        assert_eq!(
+            got[1],
+            HopStage::Unstated {
+                component: "queue".into(),
+                missing: vec!["the sender's knob.xrce.stream_history".into()],
+            }
+        );
+    }
+
+    // GitHub #6597.
+    #[test]
+    fn a_when_decides_presence_and_an_unstated_one_is_a_gap() {
+        use nros_orchestration_ir::guard_hops::HopStage;
+        let text = "[rmw.realtime]\nstatus = \"profiled\"\n\
+            [[rmw.realtime.tx]]\nkind = \"black-box\"\nwhen = \"knob.a.batch == 1\"\n\
+            delay_min = { expr = \"0\" }\ndelay_max = { knob = \"a.flush_ms\" }\n";
+        let p = parse_rmw_realtime(text, "t").unwrap().unwrap();
+        let on = |f: &str| match f {
+            "knob.a.batch" => Some(1.0),
+            "knob.a.flush_ms" => Some(50.0),
+            _ => None,
+        };
+        let off = |f: &str| (f == "knob.a.batch").then_some(0.0);
+        assert_eq!(
+            hop_stages(&p.tx, &on, "", &mut || None),
+            [HopStage::BlackBox {
+                min_us: 0,
+                max_us: Some(50_000)
+            }]
+        );
+        assert!(hop_stages(&p.tx, &off, "", &mut || None).is_empty());
+        assert_eq!(
+            hop_stages(&p.tx, &|_| None, "", &mut || None),
+            [HopStage::Unstated {
+                component: "black-box".into(),
+                missing: vec!["knob.a.batch".into()],
+            }]
         );
     }
 }
