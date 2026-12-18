@@ -438,6 +438,11 @@ pub fn plan_line(args: &std::collections::BTreeMap<String, String>) -> Result<Pl
         ("nic", "-nic"),
         ("smp", "-smp"),
     ] {
+        // GitHub #7144 -- the plan states `icount = "off"` rather than
+        // dropping the key, so "off" is never read as "unset".
+        if key == "icount" && args.get(key).map(String::as_str) == Some("off") {
+            continue;
+        }
         if let Some(val) = args.get(key) {
             v.extend([flag.to_string(), val.clone()]);
         }
@@ -580,6 +585,25 @@ pub fn board_line(board: Board, net: Net<'_>) -> Line {
 
 #[cfg(test)]
 mod tests {
+    /// GitHub #7144 -- `icount = "off"` renders as no `-icount`, and a shift
+    /// as itself.
+    #[test]
+    fn an_icount_of_off_renders_no_flag() {
+        let mut args: std::collections::BTreeMap<String, String> = [
+            ("system", "arm"),
+            ("machine", "mps3-an536"),
+            ("icount", "off"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let off = plan_line(&args).unwrap().argv("K").join(" ");
+        assert!(!off.contains("-icount"), "{off}");
+        args.insert("icount".into(), "shift=4".into());
+        let on = plan_line(&args).unwrap().argv("K").join(" ");
+        assert!(on.contains("-icount shift=4"), "{on}");
+    }
+
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {

@@ -144,6 +144,24 @@ fn binary_for(bin: nros_qemu_ladder::QemuBin, exe: &str, tool: &str) -> std::ffi
 #[cfg(test)]
 mod harness_policy_tests {
     use super::binary_for;
+
+    /// GitHub #7144 -- a boot whose plan turns icount off is refused; the
+    /// board's `shift=auto`, a fixed shift, and a ladder line (no `icount`
+    /// key) are not.
+    #[test]
+    fn a_boot_with_icount_off_is_refused() {
+        let boot = |v: Option<&str>| {
+            let b = crate::run::QemuBoot::table("arm", "lm3s6965evb");
+            match v {
+                Some(v) => b.arg("icount", v),
+                None => b,
+            }
+        };
+        assert!(super::refuse_icount_off(&boot(Some("off"))).is_err());
+        assert!(super::refuse_icount_off(&boot(Some("shift=auto"))).is_ok());
+        assert!(super::refuse_icount_off(&boot(Some("shift=4"))).is_ok());
+        assert!(super::refuse_icount_off(&boot(None)).is_ok());
+    }
     use nros_qemu_ladder::{QemuBin, system_exe};
 
     /// Issue 2659: a missing pinned QEMU for a target the store builds is an
@@ -396,6 +414,7 @@ impl QemuProcess {
         if let Some(zephyr_board) = boot.zephyr_board {
             refuse_image_of_the_other_kind(binary, zephyr_board)?;
         }
+        refuse_icount_off(&boot)?;
         let mut run = crate::run::qemu_image(binary, &boot)?;
         let mut cmd = run.take_command();
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -1571,6 +1590,34 @@ pub fn is_zephyr_image(binary: &Path) -> std::io::Result<bool> {
     const MARKER: &[u8] = b"\0z_cstart\0";
     let bytes = std::fs::read(binary)?;
     Ok(bytes.windows(MARKER.len()).any(|w| w == MARKER))
+}
+
+/// Refuse a boot whose plan turns QEMU's instruction counting off
+/// (GitHub #7144).
+///
+/// Every harness QEMU cell is written against a guest under `-icount`: the
+/// board descriptors state `shift=auto`, and the measurement launchers a
+/// fixed shift. Without it, WFI advances virtual time instantly, so a
+/// timeout, a latency bound, an idle-wake bound or an RT-tier deadline
+/// would be measured on a different clock and could pass or fail for that
+/// reason alone. No descriptor states `off`: only an image's
+/// `[image.<id>.run] icount` or `nros run --icount` can, and a plan that
+/// carries one into the harness (a cell booting `nros run`'s own plan) is
+/// refused here, at the one place every harness QEMU launch passes, rather
+/// than in each cell. A ladder board line carries no `icount` key and keeps
+/// its own rule.
+fn refuse_icount_off(boot: &crate::run::QemuBoot) -> TestResult<()> {
+    match boot.args.get("icount") {
+        Some(v) if v == nros_orchestration_ir::target_exec::PLAN_ICOUNT_OFF => {
+            Err(TestError::ProcessFailed(
+                "the run plan turns QEMU's icount off; the harness's QEMU cells assert timing \
+                 under -icount, so it refuses the plan. Run the image with `--icount auto` or a \
+                 fixed shift (GitHub #7144)"
+                    .to_string(),
+            ))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Refuse to boot `binary` on a descriptor of the other kind (issue 2977): a

@@ -262,6 +262,7 @@ An image with no deadline reports nothing. `[image_defaults.startup]` sets it fo
 | Table | Key | Meaning |
 | --- | --- | --- |
 | `.run` | `nic` | `"slirp"` (default on `qemu`), `{ bridge = "<dev>" }` or `{ tap = "<dev>" }`, for the first interface under QEMU or an Arm FVP. An FVP has no bridge mode, so it takes `"slirp"` or `{ tap = "<dev>" }` |
+| `.run` | `icount` | QEMU's instruction counting for this image, over the board's default: `"auto"` (the guest clock follows the host's), `"off"` (no instruction counting; the guest runs as fast as the host lets it), or a fixed shift `0`–`10` (one guest instruction is 2^shift ns, so guest time does not depend on host load). `nros run --icount` overrides it for one run, and the run plan always states the mode used. Read only on a QEMU board |
 | `.run.fvp` | `params` | Arm FVP model parameters this image chooses, each as after `-C`: `["bp.pl011_uart1.out_file=trace.log"]`. Read only on a board whose emulator is an FVP, and refused on any other. A parameter cannot hold whitespace or `;`, so an `out_file` path with a space in it cannot be stated |
 | `.flash` | `command` | Replaces the board's flash method; `{hex}` and other placeholders are checked |
 | `.flash` | `prepare` | Human steps before flashing: `{ say = "…", wait_for = "<event>" }` |

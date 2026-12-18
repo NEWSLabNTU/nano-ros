@@ -787,6 +787,9 @@ Options:
       --zephyr-workspace <DIR>
           The Zephyr workspace the implicit `nros build` of a stale image uses, as `nros build --zephyr-workspace` takes it (and resolves it: the flag, then `$NROS_ZEPHYR_WORKSPACE`, then the project's and the store's)
 
+      --icount <auto|off|SHIFT>
+          QEMU's instruction counting for this run: `auto`, `off`, or a fixed shift from 0 to 10 (a guest instruction is 2^shift ns, whatever the host's load). Over the image's `[image.<id>.run] icount` and the board's default. Ignored for a target that is not QEMU
+
       --expect <TEXT>
           Stop with exit 0 as soon as a console line contains TEXT; exit 1 if the target ends, or `--timeout` passes, first. Given more than once, every TEXT must appear, each on some line and in any order, and the run stops on the line that completes the set
 
