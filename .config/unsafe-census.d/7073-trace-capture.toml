@@ -1,0 +1,51 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-board-freertos"
+kind = "block"
+from = 70
+delta = 1
+reason = "the trace capture: the drain and dump C ABIs (nros_trace_ring_stream_drain, nros_trace_ring_dump) call a board writer through a function pointer; the shared stream is an UnsafeCell behind an AtomicBool try-lock (unsafe impl Sync); the board reads the platform clock resolution through its C ABI; libc::atexit registers the final flush on Linux; the FreeRTOS entry starts the C drain task"
+
+[[change]]
+crate = "nros-board-linux"
+kind = "block"
+from = 25
+delta = 1
+reason = "the trace capture: the drain and dump C ABIs (nros_trace_ring_stream_drain, nros_trace_ring_dump) call a board writer through a function pointer; the shared stream is an UnsafeCell behind an AtomicBool try-lock (unsafe impl Sync); the board reads the platform clock resolution through its C ABI; libc::atexit registers the final flush on Linux; the FreeRTOS entry starts the C drain task"
+
+[[change]]
+crate = "nros-core"
+kind = "block"
+from = 3
+delta = 1
+reason = "the trace capture: the drain and dump C ABIs (nros_trace_ring_stream_drain, nros_trace_ring_dump) call a board writer through a function pointer; the shared stream is an UnsafeCell behind an AtomicBool try-lock (unsafe impl Sync); the board reads the platform clock resolution through its C ABI; libc::atexit registers the final flush on Linux; the FreeRTOS entry starts the C drain task"
+
+[[change]]
+crate = "nros-core"
+kind = "extern"
+from = 3
+delta = 1
+reason = "the trace capture: the drain and dump C ABIs (nros_trace_ring_stream_drain, nros_trace_ring_dump) call a board writer through a function pointer; the shared stream is an UnsafeCell behind an AtomicBool try-lock (unsafe impl Sync); the board reads the platform clock resolution through its C ABI; libc::atexit registers the final flush on Linux; the FreeRTOS entry starts the C drain task"
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 3
+reason = "the trace capture: the drain and dump C ABIs (nros_trace_ring_stream_drain, nros_trace_ring_dump) call a board writer through a function pointer; the shared stream is an UnsafeCell behind an AtomicBool try-lock (unsafe impl Sync); the board reads the platform clock resolution through its C ABI; libc::atexit registers the final flush on Linux; the FreeRTOS entry starts the C drain task"
+
+[[change]]
+crate = "nros-node"
+kind = "impl"
+from = 44
+delta = 1
+reason = "the trace capture: the drain and dump C ABIs (nros_trace_ring_stream_drain, nros_trace_ring_dump) call a board writer through a function pointer; the shared stream is an UnsafeCell behind an AtomicBool try-lock (unsafe impl Sync); the board reads the platform clock resolution through its C ABI; libc::atexit registers the final flush on Linux; the FreeRTOS entry starts the C drain task"
+
+[[change]]
+crate = "nros-node"
+kind = "extern"
+from = 204
+delta = 4
+reason = "the trace capture: the drain and dump C ABIs (nros_trace_ring_stream_drain, nros_trace_ring_dump) call a board writer through a function pointer; the shared stream is an UnsafeCell behind an AtomicBool try-lock (unsafe impl Sync); the board reads the platform clock resolution through its C ABI; libc::atexit registers the final flush on Linux; the FreeRTOS entry starts the C drain task"

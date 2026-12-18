@@ -481,6 +481,8 @@ fn main() {
     // phase-370 W1 — the kernel-only half of what `network_glue.c` used to be.
     // Split out so a board with no lwIP can compile it; this lane compiles both.
     glue.file(manifest_dir.join("c/freertos_task_glue.c"));
+    // GitHub #7073 -- the trace ring's drain task, inert without the ring.
+    glue.file(manifest_dir.join("c/freertos_trace_capture.c"));
     glue.file(manifest_dir.join("c/freertos_run_sched_tasks.c"));
     // phase-432 W3.1 — the C-ABI single-executor entry, the C twin of
     // `FreertosBoard::run_components`. SHARED with every other RTOS board

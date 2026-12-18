@@ -254,6 +254,30 @@ fn platform_steady_clock() -> Option<Time> {
     None
 }
 
+/// The resolution of the monotonic clock, in nanoseconds: the smallest
+/// non-zero difference two readings can show (`nros_platform_clock_resolution_ns`).
+/// `None` when no platform port answers the clock. A recorder states it
+/// beside its timestamps, so a zero duration reads as "below this" rather
+/// than as "took no time".
+// GitHub #7073.
+#[cfg(feature = "platform-clock")]
+#[must_use]
+pub fn steady_resolution_ns() -> Option<u64> {
+    unsafe extern "C" {
+        fn nros_platform_clock_resolution_ns() -> u64;
+    }
+    // SAFETY: a constant read with no arguments, defined by whichever port
+    // linked the binary, as `nros_platform_clock_ns` above.
+    Some(unsafe { nros_platform_clock_resolution_ns() })
+}
+
+/// See the `platform-clock` twin: no port, no stated resolution.
+#[cfg(not(feature = "platform-clock"))]
+#[must_use]
+pub fn steady_resolution_ns() -> Option<u64> {
+    None
+}
+
 /// Which source answers the wall clock ([`WallClockState::source`]); the
 /// values of `NROS_WALL_CLOCK_SOURCE_*` in `nros/platform.h`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

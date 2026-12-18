@@ -237,6 +237,45 @@ impl<const N: usize> Ring<N> {
         })
     }
 
+    /// Hand `f` the records from sequence `*next` up to the newest, oldest
+    /// first, and advance `*next` past them. Records a writer has already
+    /// replaced (the reader fell more than a ring behind, or a slot was
+    /// overwritten while it was being read) are not guessed at: `lost(n)` is
+    /// called with how many, in their place. Returns the records handed over.
+    pub fn drain_from(
+        &self,
+        next: &mut u32,
+        mut f: impl FnMut(TraceRecord),
+        mut lost: impl FnMut(u32),
+    ) -> u32 {
+        let end = self.next.load(Ordering::Acquire);
+        let behind = end.wrapping_sub(*next);
+        if behind > N as u32 {
+            lost(behind - N as u32);
+            *next = end.wrapping_sub(N as u32);
+        }
+        let mut handed = 0u32;
+        let mut gap = 0u32;
+        while *next != end {
+            match self.read(*next) {
+                Some(r) => {
+                    if gap > 0 {
+                        lost(gap);
+                        gap = 0;
+                    }
+                    f(r);
+                    handed += 1;
+                }
+                None => gap += 1,
+            }
+            *next = next.wrapping_add(1);
+        }
+        if gap > 0 {
+            lost(gap);
+        }
+        handed
+    }
+
     /// Forget every record (a capture that starts now).
     pub fn clear(&self) {
         for slot in &self.slots {
@@ -260,8 +299,12 @@ pub static RING: Ring<CAPACITY> = Ring::new();
 /// never unwinds.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nros_trace_ring_sink(marker_id: u32, arg: u32) {
-    let now = nros_core::clock::Clock::steady().now().to_nanos();
-    RING.push(marker_id, arg, now.max(0) as u64);
+    RING.push(marker_id, arg, now_ns());
+}
+
+/// The trace clock: the platform monotonic clock, in nanoseconds.
+fn now_ns() -> u64 {
+    nros_core::clock::Clock::steady().now().to_nanos().max(0) as u64
 }
 
 /// Install the ring as the trace sink unless a sink is already installed.
@@ -270,11 +313,276 @@ pub fn install_default() -> bool {
     super::callback_trace::set_trace_sink_if_unset(nros_trace_ring_sink)
 }
 
+// ---------------------------------------------------------------------------
+// The capture file (GitHub #7073, step 2).
+// ---------------------------------------------------------------------------
+
+/// The capture file's magic, `NRTR`.
+pub const DUMP_MAGIC: [u8; 4] = *b"NRTR";
+/// The capture file's format version.
+pub const DUMP_VERSION: u16 = 1;
+/// Bytes of the capture file's header.
+pub const DUMP_HEADER_BYTES: usize = 48;
+/// The header's clock id for the platform monotonic clock, in nanoseconds.
+pub const CLOCK_PLATFORM_MONOTONIC_NS: u32 = 1;
+
+/// Write `RING` as a capture file, through `write`, in pieces.
+///
+/// The format, little-endian throughout, is a 48-byte header and then one
+/// 16-byte entry per record, oldest first:
+///
+/// | bytes  | header field                                          |
+/// |--------|-------------------------------------------------------|
+/// | 0..4   | magic `NRTR`                                          |
+/// | 4..6   | format version (1)                                    |
+/// | 6..8   | entry bytes (16)                                      |
+/// | 8..12  | clock id (1 = platform monotonic, nanoseconds)        |
+/// | 12..16 | ring capacity, records                                |
+/// | 16..20 | events written since the ring was cleared (mod 2^32)  |
+/// | 20..24 | events overwritten (mod 2^32)                         |
+/// | 24..28 | slots skipped because a writer was in them            |
+/// | 28..32 | entries that follow                                   |
+/// | 32..40 | clock resolution, nanoseconds (0 = not stated)        |
+/// | 40..48 | reserved, zero                                        |
+///
+/// | bytes  | entry field                  |
+/// |--------|------------------------------|
+/// | 0..4   | marker id                    |
+/// | 4..8   | arg                          |
+/// | 8..16  | timestamp, nanoseconds       |
+///
+/// The entry count is only known after the snapshot, so the header is
+/// written LAST, as its own piece: `write` gets `(offset, bytes)` and a file
+/// writer seeks, while a stream writer (a UART frame) buffers the header or
+/// uses [`dump_records`] with a header of its own.
+pub fn dump(mut write: impl FnMut(usize, &[u8])) -> RingStats {
+    let mut n: u32 = 0;
+    let stats = RING.snapshot(|r| {
+        write(
+            DUMP_HEADER_BYTES + n as usize * RECORD_BYTES,
+            &encode_record(&r),
+        );
+        n += 1;
+    });
+    write(0, &encode_header(&stats, n));
+    stats
+}
+
+/// The header of a capture holding `entries` records with `stats`.
+#[must_use]
+pub fn encode_header(stats: &RingStats, entries: u32) -> [u8; DUMP_HEADER_BYTES] {
+    let mut h = [0u8; DUMP_HEADER_BYTES];
+    h[0..4].copy_from_slice(&DUMP_MAGIC);
+    h[4..6].copy_from_slice(&DUMP_VERSION.to_le_bytes());
+    h[6..8].copy_from_slice(&(RECORD_BYTES as u16).to_le_bytes());
+    h[8..12].copy_from_slice(&CLOCK_PLATFORM_MONOTONIC_NS.to_le_bytes());
+    h[12..16].copy_from_slice(&stats.capacity.to_le_bytes());
+    h[16..20].copy_from_slice(&stats.written.to_le_bytes());
+    h[20..24].copy_from_slice(&stats.overwritten.to_le_bytes());
+    h[24..28].copy_from_slice(&stats.skipped.to_le_bytes());
+    h[28..32].copy_from_slice(&entries.to_le_bytes());
+    let resolution = nros_core::clock::steady_resolution_ns().unwrap_or(0);
+    h[32..40].copy_from_slice(&resolution.to_le_bytes());
+    h
+}
+
+/// One record as a capture-file entry.
+#[must_use]
+pub fn encode_record(r: &TraceRecord) -> [u8; RECORD_BYTES] {
+    let mut e = [0u8; RECORD_BYTES];
+    e[0..4].copy_from_slice(&r.marker_id.to_le_bytes());
+    e[4..8].copy_from_slice(&r.arg.to_le_bytes());
+    e[8..16].copy_from_slice(&r.t_ns.to_le_bytes());
+    e
+}
+
+/// The records of `RING` as capture-file entries, oldest first, for a
+/// stream writer that frames them itself.
+pub fn dump_records(mut write: impl FnMut(&[u8; RECORD_BYTES])) -> RingStats {
+    RING.snapshot(|r| write(&encode_record(&r)))
+}
+
+/// The header's entry count for a STREAMED capture: entries follow until
+/// the end of the file.
+pub const DUMP_ENTRIES_TO_EOF: u32 = u32::MAX;
+/// A streamed capture's gap entry: `arg` records were lost here (the drain
+/// fell a ring behind). Never a marker id: those are below 255.
+pub const GAP_ENTRY_ID: u32 = u32::MAX;
+
+/// A streamed capture's drain entry, written at the end of each flush so a
+/// reader sees what capturing cost: `t_ns` is when the flush began (on the
+/// trace clock) and `arg` how long it took, in nanoseconds (saturating).
+/// Never a marker id.
+pub const DRAIN_ENTRY_ID: u32 = u32::MAX - 1;
+
+/// A streamed capture of `RING`: the header once, then every record as it is
+/// drained, so a run that is killed keeps everything up to its last drain.
+pub struct Stream {
+    next: u32,
+    started: bool,
+}
+
+impl Default for Stream {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Stream {
+    /// A stream that starts at the oldest record the ring still holds.
+    pub const fn new() -> Self {
+        Self {
+            next: 0,
+            started: false,
+        }
+    }
+
+    /// Write what is new since the last call through `write`, the header
+    /// first on the first call. Returns the entries written (gap entries
+    /// included, the header not).
+    pub fn drain(&mut self, write: impl FnMut(&[u8])) -> u32 {
+        self.drain_ring(&RING, write)
+    }
+
+    /// [`Self::drain`] over any ring (the image's is [`RING`]).
+    pub fn drain_ring<const N: usize>(
+        &mut self,
+        ring: &Ring<N>,
+        mut write: impl FnMut(&[u8]),
+    ) -> u32 {
+        let began = now_ns();
+        let n = self.drain_untimed(ring, &mut write);
+        let took = now_ns().saturating_sub(began);
+        let cost = TraceRecord {
+            marker_id: DRAIN_ENTRY_ID,
+            arg: u32::try_from(took).unwrap_or(u32::MAX),
+            t_ns: began,
+        };
+        write(&encode_record(&cost));
+        n
+    }
+
+    fn drain_untimed<const N: usize>(
+        &mut self,
+        ring: &Ring<N>,
+        mut write: impl FnMut(&[u8]),
+    ) -> u32 {
+        if !self.started {
+            self.started = true;
+            let stats = ring.snapshot(|_| {});
+            self.next = stats
+                .written
+                .wrapping_sub(stats.written.min(stats.capacity));
+            write(&encode_header(&stats, DUMP_ENTRIES_TO_EOF));
+        }
+        let mut n = 0u32;
+        // Both closures write the same sink, so it is shared through a cell.
+        let write = core::cell::RefCell::new(&mut write);
+        ring.drain_from(
+            &mut self.next,
+            |r| {
+                (write.borrow_mut())(&encode_record(&r));
+                n += 1;
+            },
+            |lost| {
+                let gap = TraceRecord {
+                    marker_id: GAP_ENTRY_ID,
+                    arg: lost,
+                    t_ns: 0,
+                };
+                (write.borrow_mut())(&encode_record(&gap));
+            },
+        );
+        n
+    }
+}
+
+/// The image's one streamed capture, shared by every drain caller (a board's
+/// drain task, its exit hook). A try-lock: a caller that finds it taken
+/// skips this flush rather than waiting, so an exit hook never blocks on a
+/// drain task it interrupted.
+struct SharedStream {
+    busy: core::sync::atomic::AtomicBool,
+    stream: core::cell::UnsafeCell<Stream>,
+}
+
+// SAFETY: `stream` is only reached while `busy` is held (see `stream_drain`).
+unsafe impl Sync for SharedStream {}
+
+static STREAM: SharedStream = SharedStream {
+    busy: core::sync::atomic::AtomicBool::new(false),
+    stream: core::cell::UnsafeCell::new(Stream::new()),
+};
+
+/// Drain the image's streamed capture of [`RING`] through `write` (see
+/// [`Stream::drain`]). Returns the records written, or `None` when another
+/// caller is draining right now.
+pub fn stream_drain(write: impl FnMut(&[u8])) -> Option<u32> {
+    if STREAM
+        .busy
+        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        return None;
+    }
+    // SAFETY: `busy` is held, so this is the only reference to the stream.
+    let n = unsafe { (*STREAM.stream.get()).drain(write) };
+    STREAM.busy.store(false, Ordering::Release);
+    Some(n)
+}
+
+/// C ABI of [`stream_drain`]: `write(ctx, data, len)` gets each piece.
+/// Returns the records written, or `u32::MAX` when another caller is
+/// draining right now.
+///
+/// # Safety
+/// `write` must be a valid function pointer, safe to call with `ctx` and a
+/// pointer to `len` readable bytes, and must not unwind.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_trace_ring_stream_drain(
+    write: unsafe extern "C" fn(ctx: *mut core::ffi::c_void, data: *const u8, len: u32),
+    ctx: *mut core::ffi::c_void,
+) -> u32 {
+    stream_drain(|bytes| {
+        // SAFETY: forwarded from this function's contract.
+        unsafe { write(ctx, bytes.as_ptr(), bytes.len() as u32) }
+    })
+    .unwrap_or(u32::MAX)
+}
+
+/// C ABI: write the capture file through `write(ctx, offset, data, len)`
+/// (see [`dump`]); returns the number of entries written.
+///
+/// # Safety
+/// `write` must be a valid function pointer, safe to call with `ctx` and a
+/// pointer to `len` readable bytes, and must not unwind.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_trace_ring_dump(
+    write: unsafe extern "C" fn(
+        ctx: *mut core::ffi::c_void,
+        offset: u32,
+        data: *const u8,
+        len: u32,
+    ),
+    ctx: *mut core::ffi::c_void,
+) -> u32 {
+    let mut entries = 0u32;
+    dump(|off, bytes| {
+        if off >= DUMP_HEADER_BYTES {
+            entries += 1;
+        }
+        // SAFETY: forwarded from this function's contract; `bytes` is live
+        // for the call.
+        unsafe { write(ctx, off as u32, bytes.as_ptr(), bytes.len() as u32) }
+    });
+    entries
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     extern crate std;
-    use std::vec::Vec;
+    use std::{vec, vec::Vec};
 
     fn records<const N: usize>(ring: &Ring<N>) -> (Vec<TraceRecord>, RingStats) {
         let mut out = Vec::new();
@@ -458,6 +766,122 @@ mod tests {
         assert!(
             got[0].t_ns <= got[1].t_ns,
             "timestamps follow the order of recording"
+        );
+    }
+
+    #[test]
+    fn a_capture_file_has_its_header_then_the_records_oldest_first() {
+        let stats = RingStats {
+            capacity: 4,
+            written: 6,
+            overwritten: 2,
+            skipped: 1,
+        };
+        let h = encode_header(&stats, 3);
+        assert_eq!(&h[0..4], b"NRTR");
+        assert_eq!(u16::from_le_bytes([h[4], h[5]]), DUMP_VERSION);
+        assert_eq!(u16::from_le_bytes([h[6], h[7]]), 16);
+        let word = |i: usize| u32::from_le_bytes([h[i], h[i + 1], h[i + 2], h[i + 3]]);
+        assert_eq!(
+            [word(8), word(12), word(16), word(20), word(24), word(28)],
+            [CLOCK_PLATFORM_MONOTONIC_NS, 4, 6, 2, 1, 3]
+        );
+        assert_eq!(h.len(), 48);
+        assert_eq!(&h[40..48], &[0u8; 8], "reserved");
+        let e = encode_record(&TraceRecord {
+            marker_id: 19,
+            arg: 7,
+            t_ns: 0x0102_0304_0506_0708,
+        });
+        assert_eq!(e, [19, 0, 0, 0, 7, 0, 0, 0, 8, 7, 6, 5, 4, 3, 2, 1]);
+    }
+
+    fn drain<const N: usize>(ring: &Ring<N>, next: &mut u32) -> (Vec<u32>, Vec<u32>) {
+        let mut got = Vec::new();
+        let mut lost = Vec::new();
+        ring.drain_from(next, |r| got.push(r.arg), |n| lost.push(n));
+        (got, lost)
+    }
+
+    #[test]
+    fn a_drain_hands_over_each_record_once() {
+        let ring: Ring<8> = Ring::new();
+        let mut next = 0;
+        ring.push(18, 1, 10);
+        ring.push(19, 2, 20);
+        assert_eq!(drain(&ring, &mut next), (vec![1, 2], vec![]));
+        assert_eq!(drain(&ring, &mut next), (vec![], vec![]));
+        ring.push(18, 3, 30);
+        assert_eq!(drain(&ring, &mut next), (vec![3], vec![]));
+    }
+
+    #[test]
+    fn a_drain_that_falls_a_ring_behind_reports_the_gap() {
+        let ring: Ring<4> = Ring::new();
+        let mut next = 0;
+        for i in 0..10u32 {
+            ring.push(18, i, u64::from(i));
+        }
+        assert_eq!(drain(&ring, &mut next), (vec![6, 7, 8, 9], vec![6]));
+    }
+
+    #[test]
+    fn a_slot_overwritten_during_a_drain_is_a_gap_not_a_record() {
+        let ring: Ring<4> = Ring::new();
+        let mut next = 0;
+        ring.push(18, 1, 10);
+        ring.push(18, 2, 20);
+        ring.push(18, 3, 30);
+        ring.slots[1]
+            .head
+            .store((BUSY_ID << 24) | 9, Ordering::Relaxed);
+        assert_eq!(drain(&ring, &mut next), (vec![1, 3], vec![1]));
+    }
+
+    #[test]
+    fn a_stream_writes_the_header_once_then_records_gaps_and_its_cost() {
+        let ring: Ring<4> = Ring::new();
+        let mut stream = Stream::new();
+        let mut out: Vec<u8> = Vec::new();
+        ring.push(18, 1, 10);
+        assert_eq!(stream.drain_ring(&ring, |b| out.extend_from_slice(b)), 1);
+        for i in 2..8u32 {
+            ring.push(19, i, u64::from(i));
+        }
+        assert_eq!(stream.drain_ring(&ring, |b| out.extend_from_slice(b)), 4);
+        assert_eq!(&out[0..4], b"NRTR");
+        assert_eq!(
+            u32::from_le_bytes(out[28..32].try_into().unwrap()),
+            DUMP_ENTRIES_TO_EOF
+        );
+        let ids: Vec<(u32, u32)> = out[DUMP_HEADER_BYTES..]
+            .chunks(RECORD_BYTES)
+            .map(|e| {
+                (
+                    u32::from_le_bytes(e[0..4].try_into().unwrap()),
+                    u32::from_le_bytes(e[4..8].try_into().unwrap()),
+                )
+            })
+            .map(|(id, arg)| {
+                if id == DRAIN_ENTRY_ID {
+                    (id, 0)
+                } else {
+                    (id, arg)
+                }
+            })
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                (18, 1),
+                (DRAIN_ENTRY_ID, 0),
+                (GAP_ENTRY_ID, 2),
+                (19, 4),
+                (19, 5),
+                (19, 6),
+                (19, 7),
+                (DRAIN_ENTRY_ID, 0),
+            ]
         );
     }
 

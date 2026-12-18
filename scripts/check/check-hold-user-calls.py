@@ -250,6 +250,8 @@ SITES: dict[tuple[str, str, str], tuple[str, int, str]] = {
     (E("scheduler.rs"), "signal_from_isr", "(self.wake_from_isr)"): ("chore", 1, "the port's wake hook"),
     (E("scheduler.rs"), "wait_us", "(self.wait)"): ("chore", 1, "the port's wait hook: a wait, not work"),
     (E("session_props.rs"), "with_session_properties", "f"): ("outside-hold", 2, "a query through the API"),
+    (E("trace_ring.rs"), "drain_from", "f"): ("outside-hold", 1, "a reader of the trace ring: the capture stream's record writer, run by a board's drain thread or exit hook behind the stream's own try-lock, never by the executor (#7073)"),
+    (E("trace_ring.rs"), "drain_from", "lost"): ("outside-hold", 3, "a reader of the trace ring: the capture stream's gap-entry writer, same caller as `f` (#7073)"),
     (E("trace_ring.rs"), "snapshot", "f"): ("outside-hold", 1, "a reader of the trace ring"),
     (E("wake_fanout.rs"), "fire", "wake"): ("chore", 1, "the port's wake hook"),
     (E("wake_fanout.rs"), "quiesce", "yield_now"): ("chore", 1, "the port's yield hook"),

@@ -138,6 +138,9 @@ impl BoardExit for LinuxBoard {
     }
 }
 
+#[cfg(feature = "trace-ring")]
+pub mod trace_capture;
+
 /// The board owns the RMW registration on EVERY OS (hosted included), not just
 /// `target_os="none"`. Calling the linked backend's `register()` explicitly
 /// before the executor opens is the one universal trigger; it replaces the
@@ -165,6 +168,10 @@ impl BoardExit for LinuxBoard {
 /// sinks first keeps them; one that installs them later replaces these.
 #[inline]
 pub fn register_linked_rmw() {
+    // GitHub #7073 -- stream the trace ring to `$NROS_TRACE_OUT`, before the
+    // executor opens and starts recording.
+    #[cfg(feature = "trace-ring")]
+    trace_capture::start();
     // RFC-0140 Decision 5 -- rcutils' console variables, before the sinks
     // print their first line.
     ::nros::env::apply_console_style();
