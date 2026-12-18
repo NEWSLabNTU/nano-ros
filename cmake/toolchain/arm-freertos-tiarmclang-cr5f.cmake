@@ -58,7 +58,12 @@ set(CMAKE_AR            "${TI_ARM_CLANG_ROOT}/bin/tiarmar" CACHE FILEPATH "Archi
 # strnlen_s, which zenoh-pico calls by the POSIX name.
 set(_cr5f_flags "-mcpu=cortex-r5 -mfpu=vfpv3-d16 -mfloat-abi=hard -ffunction-sections -fdata-sections -fno-common -D__STDC_WANT_LIB_EXT1__=1")
 set(CMAKE_C_FLAGS_INIT   "${_cr5f_flags}")
-set(CMAKE_CXX_FLAGS_INIT "${_cr5f_flags} -std=c++17")
+# GNU dialect, not strict ISO: newlib and picolibc hide M_PI and other
+# non-ISO names under __STRICT_ANSI__, and the cross g++ does not predefine
+# _GNU_SOURCE as the Linux one does. A project's own CXX_STANDARD still
+# wins: CMake puts its -std after these flags.
+# GitHub #7085.
+set(CMAKE_CXX_FLAGS_INIT "${_cr5f_flags} -std=gnu++17")
 set(CMAKE_ASM_FLAGS_INIT "${_cr5f_flags}")
 # tiarmlnk error 16004-D refuses objects whose Tag_ABI_VFP_args differ. Rust's
 # compiler_builtins assembles `__udivsi3` / `__udivmodsi4` with none (0, the

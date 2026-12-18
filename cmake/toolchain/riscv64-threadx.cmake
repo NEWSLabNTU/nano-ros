@@ -55,7 +55,12 @@ set(CMAKE_AR            ${_NROS_RISCV64_PREFIX}-ar  CACHE FILEPATH "Archiver")
 set(CMAKE_RANLIB        ${_NROS_RISCV64_PREFIX}-ranlib CACHE FILEPATH "Ranlib")
 
 set(CMAKE_C_FLAGS_INIT   "-march=rv64gc -mabi=lp64d -mcmodel=medany -ffunction-sections -fdata-sections -fno-builtin")
-set(CMAKE_CXX_FLAGS_INIT "-march=rv64gc -mabi=lp64d -mcmodel=medany -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -std=c++14 -ffreestanding")
+# GNU dialect, not strict ISO: newlib and picolibc hide M_PI and other
+# non-ISO names under __STRICT_ANSI__, and the cross g++ does not predefine
+# _GNU_SOURCE as the Linux one does. A project's own CXX_STANDARD still
+# wins: CMake puts its -std after these flags.
+# GitHub #7085.
+set(CMAKE_CXX_FLAGS_INIT "-march=rv64gc -mabi=lp64d -mcmodel=medany -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -std=gnu++14 -ffreestanding")
 set(CMAKE_ASM_FLAGS_INIT "-march=rv64gc -mabi=lp64d -mcmodel=medany")
 
 # Phase 155.E — picolibc include dir for every target compiled

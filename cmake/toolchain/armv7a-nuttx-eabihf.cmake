@@ -50,7 +50,12 @@ set(CMAKE_RANLIB        ${_NROS_ARM_PREFIX}-ranlib CACHE FILEPATH "Ranlib")
 # one a reconfigured kernel would leave behind. Do not add one back: there is
 # nothing for it to fix here, and `just check nuttx-cpu-flag-copies` refuses it.
 set(CMAKE_C_FLAGS_INIT   "-ffunction-sections -fdata-sections")
-set(CMAKE_CXX_FLAGS_INIT "-ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -std=c++14")
+# GNU dialect, not strict ISO: newlib and picolibc hide M_PI and other
+# non-ISO names under __STRICT_ANSI__, and the cross g++ does not predefine
+# _GNU_SOURCE as the Linux one does. A project's own CXX_STANDARD still
+# wins: CMake puts its -std after these flags.
+# GitHub #7085.
+set(CMAKE_CXX_FLAGS_INIT "-ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -std=gnu++14")
 
 # Rust target triple — armv7a-nuttx-eabihf for hard-float ABI.
 # This is a Tier 3 target requiring nightly + build-std.

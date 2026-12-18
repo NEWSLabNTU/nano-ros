@@ -53,7 +53,12 @@ set(CMAKE_RANLIB        ${_NROS_ARM_PREFIX}-ranlib CACHE FILEPATH "Ranlib")
 set(_cr52_flags "-mcpu=cortex-r52 -mfpu=neon-fp-armv8 -mfloat-abi=hard -ffunction-sections -fdata-sections -fno-common")
 
 set(CMAKE_C_FLAGS_INIT   "${_cr52_flags}")
-set(CMAKE_CXX_FLAGS_INIT "${_cr52_flags} -fexceptions -frtti -std=c++17")
+# GNU dialect, not strict ISO: newlib and picolibc hide M_PI and other
+# non-ISO names under __STRICT_ANSI__, and the cross g++ does not predefine
+# _GNU_SOURCE as the Linux one does. A project's own CXX_STANDARD still
+# wins: CMake puts its -std after these flags.
+# GitHub #7085.
+set(CMAKE_CXX_FLAGS_INIT "${_cr52_flags} -fexceptions -frtti -std=gnu++17")
 set(CMAKE_ASM_FLAGS_INIT "${_cr52_flags}")
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-Wl,--gc-sections -nostartfiles")
 
