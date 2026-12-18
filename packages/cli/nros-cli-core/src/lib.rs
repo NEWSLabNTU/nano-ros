@@ -41,6 +41,8 @@ pub mod builder;
 // discipline "every other sync-owned file uses"; the metadata sidecar was not
 // using it and died mid-sweep on a half-written read.
 pub mod atomic_file;
+// GitHub #6760.
+pub mod batch_burst;
 // Issue 2332 — what a correct `nros build`/`nros run` prints: detail only on `-v`.
 pub mod build_notes;
 pub mod build_output;

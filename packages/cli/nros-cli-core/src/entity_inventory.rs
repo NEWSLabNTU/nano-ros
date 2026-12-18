@@ -1825,6 +1825,36 @@ impl RxArrivalCheck {
     }
 }
 
+/// A topic's publish rate as `model` states it: the contract's
+/// `topics.<t>.rate`, or else the highest `min_rate` among the endpoints
+/// that publish it. `None` when neither is stated.
+pub fn topic_publish_rate(
+    model: &ros_launch_manifest_model::SystemModel,
+    topic: &str,
+    wiring: &ros_launch_manifest_model::TopicWiring,
+) -> Option<RateMilliHz> {
+    if let Some(r) = model
+        .contracts
+        .topics
+        .get(topic)
+        .and_then(|t| t.rate_hz)
+        .and_then(RateMilliHz::from_hz)
+    {
+        return Some(r);
+    }
+    wiring
+        .publishers
+        .iter()
+        .filter_map(|ep| {
+            model
+                .contracts
+                .pub_endpoints
+                .get(ep)
+                .and_then(|c| c.min_rate_hz)
+        })
+        .filter_map(RateMilliHz::from_hz)
+        .max()
+}
 /// phase-462 W6c (RFC-0074 "What validates a declaration") -- the two
 /// resolve-time constraints, as arithmetic on the declared arrival curve, the
 /// board's per-frame cost and the tightest tier's slack.
@@ -4661,30 +4691,9 @@ impl EntityInventory {
         // which rlm's own doc calls guessing, because it is absent for a timer
         // that publishes nothing and the resolver advises deleting the very
         // promise it reads.
-        let min_rate_of = |ep: &str| -> Option<f64> {
-            model
-                .contracts
-                .pub_endpoints
-                .get(ep)
-                .and_then(|c| c.min_rate_hz)
-        };
         let publish_rate_of =
             |topic: &str, wiring: &ros_launch_manifest_model::TopicWiring| -> Option<RateMilliHz> {
-                if let Some(r) = model
-                    .contracts
-                    .topics
-                    .get(topic)
-                    .and_then(|t| t.rate_hz)
-                    .and_then(RateMilliHz::from_hz)
-                {
-                    return Some(r);
-                }
-                wiring
-                    .publishers
-                    .iter()
-                    .filter_map(|ep| min_rate_of(ep))
-                    .filter_map(RateMilliHz::from_hz)
-                    .max()
+                topic_publish_rate(model, topic, wiring)
             };
         // A node's DRAIN rate: the rate of the TIMER paths it runs, as the
         // author wrote it.
