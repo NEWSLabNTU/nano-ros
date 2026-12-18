@@ -31,12 +31,5 @@ RankedPlan {
             provenance: "derived(chain_aware: points_to_cmd boundary RM period=10ms)",
         },
     ],
-    warnings: [
-        ChainFeasibleWithoutWcet {
-            chain: "points_to_cmd",
-            boundaries_without_wcet: [
-                "/perception/sensor_node/tick",
-            ],
-        },
-    ],
+    warnings: [],
 }
