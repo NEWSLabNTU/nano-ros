@@ -19,6 +19,13 @@ ready, so the only way another marker prints between a `begin=` and its
 inside a `[lazy]` pair, and never a less urgent marker inside a more urgent
 pair. It also checks each spawned level's stack is the derived one.
 
+The `freertos_posix` image runs the same three nodes on the FreeRTOS POSIX
+simulator, where each level is a FreeRTOS task and the long callbacks spin on
+the platform clock. `realtime_sched_tasks_e2e` (cell `freertos-posix/cpp-levels`)
+checks the same order there, that the urgent level missed no activation, and
+reports the period it kept and how often each level was preempted. Its router
+listens on the image's baked locator, port 11291.
+
 ## The real-time verification images
 
 Three more Linux images share this bringup, each with its own launch file.

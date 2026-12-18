@@ -9,13 +9,27 @@
 #include <cstdint>
 #include <cstdio>
 
+#include <nros/platform.h>
+
+namespace {
+
+// GitHub #7064 -- the release time in microseconds, on the clock the level's
+// scheduler runs on.
+unsigned long long now_us() {
+    return static_cast<unsigned long long>(nros_platform_clock_ns() / 1000u);
+}
+
+} // namespace
+
 namespace urgent_pkg {
 
 void Urgent::on_timer() {
     std_msgs::msg::Int32 msg;
     msg.data = count_;
     (void)pub_.publish(msg);
-    std::printf("[urgent] tick=%d\n", count_);
+    // GitHub #7064 -- the release time, so a test can REPORT the period this
+    // level kept (min/mean/max) without asserting a bound on it.
+    std::printf("[urgent] tick=%d t_us=%llu\n", count_, now_us());
     count_++;
 }
 

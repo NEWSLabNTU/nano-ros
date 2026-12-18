@@ -327,6 +327,7 @@ static NATIVE_WORKSPACE_MIXED_ACTION_CLIENT_ENTRY_BINARY: OnceCell<PathBuf> = On
 /// so these are the freertos family's first entries with no QEMU behind them.
 static FREERTOS_POSIX_WORKSPACE_C_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static FREERTOS_POSIX_WORKSPACE_C_ZENOH_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static FREERTOS_POSIX_WORKSPACE_CPP_LEVELS_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static FREERTOS_POSIX_WORKSPACE_CPP_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
 /// phase-263 C2a — cached path to the threadx-linux C workspace EMBEDDED entry
@@ -4036,6 +4037,29 @@ pub fn build_freertos_posix_workspace_c_entry() -> TestResult<&'static Path> {
     FREERTOS_POSIX_WORKSPACE_C_ENTRY_BINARY
         .get_or_try_init(|| {
             build_workspace_cmake_entry("workspace-c-freertos-posix", "c", "freertos_posix_entry")
+        })
+        .map(|p| p.as_path())
+}
+
+/// GitHub #7064 — levels-cpp's three preemption levels on the FreeRTOS POSIX
+/// simulator (`freertos_posix` image). Its locator is baked
+/// (`tcp/127.0.0.1:<port_of>`), so the cell starts a router there.
+pub fn build_freertos_posix_workspace_cpp_levels_entry() -> TestResult<&'static Path> {
+    FREERTOS_POSIX_WORKSPACE_CPP_LEVELS_ENTRY_BINARY
+        .get_or_try_init(|| {
+            crate::fixtures::baked_locator::assert_row_dials_port(
+                "workspace-cpp-freertos-posix-levels",
+                crate::alloc::port_of(
+                    crate::matrix::PlatformId::FreertosPosix,
+                    crate::matrix::Lang::Cpp,
+                    crate::matrix::Workload::RealtimeSchedTasks,
+                ),
+            );
+            build_workspace_cmake_entry(
+                "workspace-cpp-freertos-posix-levels",
+                "cpp",
+                "freertos_posix_entry",
+            )
         })
         .map(|p| p.as_path())
 }

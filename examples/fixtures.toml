@@ -1349,6 +1349,21 @@ bringup = "src/demo_bringup"
 image = "freertos_posix_zenoh"
 cmake_defs = { NROS_PLATFORM = "freertos", NROS_BOARD = "freertos-posix" }
 
+# GitHub #7064 -- levels-cpp's three preemption levels on the FreeRTOS POSIX
+# simulator (`freertos_posix` image). Consumed by
+# `tests/realtime_sched_tasks_e2e.rs` (freertos-posix/cpp-levels), which reads
+# the preemption order and the urgent level's activation count off the
+# console. The router listens on the image's baked locator (11291).
+[[workspace_fixture]]
+id = "workspace-cpp-freertos-posix-levels"
+platform = "freertos-posix"
+lang = "cpp"
+rmw = "zenoh"
+dir = "examples/workspaces/levels-cpp"
+bringup = "src/demo_bringup"
+image = "freertos_posix"
+cmake_defs = { NROS_PLATFORM = "freertos", NROS_BOARD = "freertos-posix" }
+
 # The board's Rust road: the rust workspace's default pair on the POSIX
 # simulator, over zenoh. A host build, so no `target`.
 [[workspace_fixture]]
