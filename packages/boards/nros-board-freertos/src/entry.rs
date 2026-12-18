@@ -54,6 +54,8 @@ use crate::error::{Error, Result as FrResult};
 unsafe extern "C" {
     fn nros_trace_scheduler_started();
     fn nros_trace_trigger_and_dump();
+    /// GitHub #7073 -- `c/freertos_trace_capture.c`.
+    fn nros_trace_capture_start() -> i32;
 
     // lwIP (`c/network_glue.c`) — not linked on the POSIX port.
     #[cfg(not(feature = "posix-port"))]
@@ -539,6 +541,12 @@ where
 
     unsafe {
         nros_trace_scheduler_started();
+    }
+    // GitHub #7073 -- the trace ring's drain task, when the image links the
+    // ring and the board opened a capture (`freertos_trace_capture.c`).
+    // Not fatal: the ring still records in RAM.
+    if unsafe { nros_trace_capture_start() } < 0 {
+        B::println(format_args!("nros: trace capture task not started"));
     }
 
     // The lwIP drain task. The POSIX port has no lwIP: the host kernel

@@ -168,7 +168,10 @@ fn main() {
     let mut glue = cc::Build::new();
     base(&mut glue);
     glue.include(&platform_include)
+        // GitHub #7073 -- `<nros/env.h>`, the one reader of NROS_TRACE_OUT.
+        .include(manifest_dir.join("../../core/nros-env/include"))
         .file(family_c.join("freertos_task_glue.c"))
+        .file(family_c.join("freertos_trace_capture.c"))
         .file(family_c.join("freertos_run_sched_tasks.c"))
         .file(common_c.join("nros_rtos_run_components.c"))
         .file(manifest_dir.join("c/freertos_posix_hooks.c"))

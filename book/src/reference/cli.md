@@ -819,6 +819,9 @@ Options:
       --prefix <CMD>
           Run a host image under this command (`--prefix 'valgrind -q'`)
 
+      --trace [<FILE>]
+          Capture the image's callback trace into FILE (default: `<image>.trace` beside the run's logs). The image must be built with `trace.callbacks`; the file is the `NRTR` capture the trace decoder reads
+
       --plan <FILE>
           Execute this plan file as written: resolve nothing, build nothing
 

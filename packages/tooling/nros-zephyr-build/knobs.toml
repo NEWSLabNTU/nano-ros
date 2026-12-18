@@ -2990,6 +2990,12 @@ retired = [{ spelling = "run:ZENOH_MODE" }]
 help = "client | peer; compared with the zenoh file's `mode`."
 
 [[env]]
+key = "trace.out"
+disposition = "listed"
+parse = "str"
+help = "Tooling: where the image streams its callback trace (`nros run --trace` sets it)."
+
+[[env]]
 name = "RCUTILS_COLORIZED_OUTPUT"
 foreign = "rcutils"
 disposition = "respect"

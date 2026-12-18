@@ -171,6 +171,10 @@ pub use nros_metadata::metadata_mode;
 /// hosted edges that read `$NROS_PROFILE_OUT` (`nros-cpp`, `nros-board-linux`).
 #[cfg(all(feature = "profile-mode", feature = "rmw-cffi"))]
 pub use nros_node::executor::profile;
+// GitHub #7073.
+/// The portable timestamped trace ring and its capture file.
+#[cfg(all(feature = "trace-ring", feature = "rmw-cffi"))]
+pub use nros_node::executor::trace_ring;
 // phase-562 W10.
 /// The run-to-completion level runner's deadlines.
 pub mod level_wake;

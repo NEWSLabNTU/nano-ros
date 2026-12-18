@@ -344,9 +344,61 @@ enables `trace-ring`, because it keeps CTF and its own CTF RAM ring
   scripts will see them (`nros_image_env_value`), and adds `trace-callbacks`
   and `trace-ring` for nros-c and nros-cpp. Zephyr never calls it.
 
+**The capture file, `NRTR` version 1.** This is what moves the ring off the
+target, and what D3's reader for this recorder reads. All fields are
+little-endian. A 48-byte header comes first:
+
+| bytes | field |
+| --- | --- |
+| 0..4 | magic `NRTR` |
+| 4..6 | format version, 1 |
+| 6..8 | entry size in bytes, 16 |
+| 8..12 | clock id: 1 = the platform monotonic clock, in nanoseconds |
+| 12..16 | ring capacity, in records |
+| 16..20 | events written since the ring was cleared, modulo 2^32 |
+| 20..24 | events overwritten, modulo 2^32 |
+| 24..28 | slots skipped because a writer was in them |
+| 28..32 | number of entries that follow; `0xFFFFFFFF` means "to end of file" (a streamed capture) |
+| 32..40 | clock resolution in nanoseconds, the smallest non-zero difference two readings can show; 0 = not stated |
+| 40..48 | reserved, zero |
+
+Then come the entries, oldest first:
+
+| bytes | field |
+| --- | --- |
+| 0..4 | id |
+| 4..8 | arg |
+| 8..16 | timestamp, nanoseconds |
+
+An id below 255 is a marker event from the D1 table. Two ids are entries of
+the file itself and never appear on the sink:
+- **gap**, `0xFFFFFFFF`: `arg` events were lost at this point, because the
+  drain fell a whole ring behind or a slot was overwritten while it was
+  being read. A reader reports the gap. It never pairs a start across one.
+- **drain**, `0xFFFFFFFE`: one flush of a streamed capture ended here. The
+  timestamp is when the flush began, on the trace clock, and `arg` is how
+  long it took, in nanoseconds (saturating). This states what capturing
+  cost, so a reader can tell that cost apart from the timing being measured.
+
+A timestamp is only as fine as the clock. FreeRTOS's monotonic clock, for
+example, counts 1 ms ticks, so a callback that takes 30 µs starts and ends at
+the same reading. The header states the resolution, and a reader shows such
+a duration as "below the resolution", never as zero.
+
+A capture is written in one of two forms:
+- **Snapshot:** the header carries the real entry count. Use this when the
+  ring is read once, at the end.
+- **Stream:** the header says "to end of file", and a drain task running at
+  the lowest priority appends new entries every flush. A run that is killed
+  keeps everything up to its last flush.
+
 **Still to come, in later steps of GitHub #7073:**
-- a `nros run` capture that moves the ring off the target (semihosting or
-  UART framing under QEMU, a file on Linux and FreeRTOS on POSIX);
+- the writers: a file on Linux and FreeRTOS on POSIX, semihosting on
+  MPS3-AN536, and `nros run --trace`, which puts the file next to the run's
+  logs;
+- for QEMU, a zero-perturbation path: `nros run` reads `RING` straight out
+  of guest memory at the end of the run, through its ELF symbol and the QEMU
+  monitor, with no drain task in the image;
 - a reader for the ring in D3's converter.
 
 ## Rulings (2026-11-26)

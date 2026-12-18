@@ -229,6 +229,13 @@ pub struct ExecArgs {
     /// Run a host image under this command (`--prefix 'valgrind -q'`).
     #[arg(long, value_name = "CMD")]
     pub prefix: Option<String>,
+    /// Capture the image's callback trace into FILE (default: `<image>.trace`
+    /// beside the run's logs). The image must be built with
+    /// `trace.callbacks`; the file is the `NRTR` capture the trace decoder
+    /// reads.
+    // GitHub #7073 -- the image streams its trace ring to `NROS_TRACE_OUT`.
+    #[arg(long, value_name = "FILE", num_args = 0..=1)]
+    pub trace: Option<Option<PathBuf>>,
     /// Execute this plan file as written: resolve nothing, build nothing.
     #[arg(long, value_name = "FILE")]
     pub plan: Option<PathBuf>,
@@ -1445,10 +1452,33 @@ pub fn check_runner(exe: &Path, name: &str, verb: Verb) -> Result<Describe, Stri
 
 // ── Executing ───────────────────────────────────────────────────────────
 
+/// The trace file `--trace` asks for, absolute: the named file (against the
+/// current directory), or `<image>.trace` in the run directory when no file
+/// is named. `None` without `--trace`.
+#[must_use]
+pub fn trace_file(trace: Option<Option<&Path>>, run_dir: &Path, image: &str) -> Option<PathBuf> {
+    let path = match trace? {
+        None => run_dir.join(format!("{}.trace", safe_name(image))),
+        Some(t) => t.to_path_buf(),
+    };
+    Some(if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir()
+            .map(|d| d.join(&path))
+            .unwrap_or(path)
+    })
+}
+
 /// Where a session writes its plan and logs: `<ws>/build/nros/run/<image>/`.
 #[must_use]
 pub fn run_dir(ws: &Path, image: &str) -> PathBuf {
-    let safe: String = image
+    ws.join("build/nros/run").join(safe_name(image))
+}
+
+/// An image name as a file name: anything but `[A-Za-z0-9._-]` becomes `_`.
+fn safe_name(image: &str) -> String {
+    image
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
@@ -1457,8 +1487,7 @@ pub fn run_dir(ws: &Path, image: &str) -> PathBuf {
                 '_'
             }
         })
-        .collect();
-    ws.join("build/nros/run").join(safe)
+        .collect()
 }
 
 /// Build the image through `nros build`, with the build's output on stderr so
@@ -1976,6 +2005,18 @@ pub fn execute_report_gated(
     if let RouterMode::External(l) = &mode {
         cmd.env("NROS_LOCATOR", l);
     }
+    // GitHub #7073 -- where the image streams its trace ring. A file left by
+    // an earlier run is removed first, so what is there afterwards is this
+    // run's.
+    let trace_out = trace_file(
+        x.exec.trace.as_ref().map(|t| t.as_deref()),
+        &dir,
+        &plan.image,
+    );
+    if let Some(t) = &trace_out {
+        let _ = std::fs::remove_file(t);
+        cmd.env("NROS_TRACE_OUT", t);
+    }
     if let Some(o) = own.as_ref().filter(|o| o.image_env) {
         cmd.env("NROS_LOCATOR", &o.endpoint);
     }
@@ -2204,6 +2245,18 @@ pub fn execute_report_gated(
             }
         }
     }
+    if let Some(t) = &trace_out {
+        if t.is_file() {
+            eprintln!("nros {}: trace: {}", verb_word(plan.verb), t.display());
+        } else {
+            eprintln!(
+                "nros {}: no trace was written to {} -- was the image built with \
+                 `trace.callbacks`, and does its board capture one?",
+                verb_word(plan.verb),
+                t.display()
+            );
+        }
+    }
     if let Outcome::MemberDied { name, .. } = &outcome {
         eprintln!(
             "nros {}: the {name}'s log: {}",
@@ -2392,6 +2445,29 @@ mod tests {
 
     fn declared(peer: HostPeer) -> DeclaredPeer {
         Ok((peer, "rmw `test` (test)".into()))
+    }
+
+    /// GitHub #7073 -- `--trace` alone puts the trace beside the run's logs;
+    /// a named file is made absolute, since the runner may not share our
+    /// current directory.
+    #[test]
+    fn the_trace_file_defaults_beside_the_logs() {
+        let run = Path::new("/ws/build/nros/run/demo_bringup_linux");
+        assert_eq!(trace_file(None, run, "demo_bringup:linux"), None);
+        assert_eq!(
+            trace_file(Some(None), run, "demo_bringup:linux"),
+            Some(run.join("demo_bringup_linux.trace"))
+        );
+        assert_eq!(
+            trace_file(Some(Some(Path::new("/tmp/t.nrtr"))), run, "x"),
+            Some(PathBuf::from("/tmp/t.nrtr"))
+        );
+        let rel = trace_file(Some(Some(Path::new("t.nrtr"))), run, "x").unwrap();
+        assert!(
+            rel.is_absolute() && rel.ends_with("t.nrtr"),
+            "{}",
+            rel.display()
+        );
     }
 
     #[test]

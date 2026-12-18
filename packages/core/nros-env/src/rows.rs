@@ -193,6 +193,18 @@ pub static NROS_SESSION_MODE: EnvRow = EnvRow {
     ],
 };
 
+/// `NROS_TRACE_OUT`.
+pub static NROS_TRACE_OUT: EnvRow = EnvRow {
+    name: "NROS_TRACE_OUT",
+    disposition: crate::Disposition::Listed,
+    stated: None,
+    condition: None,
+    instead: None,
+    help: "Tooling: where the image streams its callback trace (`nros run --trace` sets it).",
+    silent: &[],
+    retired: &[],
+};
+
 /// `RCUTILS_COLORIZED_OUTPUT`.
 pub static RCUTILS_COLORIZED_OUTPUT: EnvRow = EnvRow {
     name: "RCUTILS_COLORIZED_OUTPUT",
@@ -426,6 +438,7 @@ pub static CORE_ROWS: &[&EnvRow] = &[
     &NROS_RMW,
     &NROS_RMW_TRACE_OPEN,
     &NROS_SESSION_MODE,
+    &NROS_TRACE_OUT,
     &RCUTILS_COLORIZED_OUTPUT,
     &RCUTILS_CONSOLE_OUTPUT_FORMAT,
     &RCUTILS_LOGGING_BUFFERED_STREAM,
