@@ -72,6 +72,17 @@ record-jitter-through-helper:
 semihosting-traps:
     @python3 scripts/check/check-semihosting-traps.py
 
+# GitHub #6820 R7 -- every call into user code inside the executor's hold is
+# classified: the calls through a function pointer or a stored closure in
+# `executor/spin.rs` and `nros/src/node_runtime.rs` (`run_ticks_for`), each a
+# callback, a tail piece, the reaction hook, a chore, outside the hold, or
+# uncharged with its issue. A new site fails until it is classified, so the
+# response-time analysis never misses one. Buildless: reads those two files.
+# guideline: none -- RFC-0150 S7.R1's charge of the hold; no guideline states it yet
+[private]
+hold-user-calls:
+    @python3 scripts/check/check-hold-user-calls.py
+
 # guideline: GL-0031
 # Issue 0481 — a readiness grep naming an AMBIGUOUS literal waits out its whole
 # timeout in silence and still passes. Buildless: reads sources only.
