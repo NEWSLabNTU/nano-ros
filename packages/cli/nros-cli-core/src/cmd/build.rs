@@ -10167,8 +10167,10 @@ fn batch_burst_warnings(
     wanted: &BTreeSet<(String, String)>,
     stale: StaleModel,
 ) -> Vec<String> {
-    use crate::batch_burst::{ImageSide, findings};
-    use crate::cmd::image_knobs::{KnobValue, resolve_image_knobs};
+    use crate::{
+        batch_burst::{ImageSide, findings},
+        cmd::image_knobs::{KnobValue, resolve_image_knobs},
+    };
     let mut out = Vec::new();
     for (bringup, bringup_dir, _) in bringups
         .iter()
