@@ -190,8 +190,23 @@ read  ∈ { triggering, sampled { latest | queue } }      -- the code's InputKin
 - A **triggering** read is both a release edge and a data-flow edge: the consumer is released by the message.
   Its hop is event-triggered (δ⁺ + R⁺ of the reader), and its arrivals are the producer's.
 - A **sampled** read (`buffer: latest` or `queue`) is a data-flow edge only. The reader runs on its own release
-  model, the producer adds no load to it, and its hop is RFC-0154's M2 (one reader period plus jitter).
-  Treating it as triggered would drop M2's term and under-state data age.
+  model and its hop waits for the reader's next release. Treating it as triggered would drop that wait and
+  under-state data age.
+  - **Which path reads it** is a fact the contract states: `paths.<p>.reads: [<sub>]` (rlm v0.3.50). A sampled
+    subscription that no path `reads:` is read by its node's timer paths.
+  - **The wait** is one function, rlm's `consequence::read_wait_ms`. A timer reader waits one period plus
+    jitter (RFC-0154's M2). An input-triggered reader waits for its trigger's worst gap: the triggering
+    subscription's `max_outage`, otherwise the triggering topic's period plus the producer's jitter. With
+    neither, the hop is Absent, naming `max_outage`.
+  - **`queue` changes the reader's cost and the loss, not the hop.** A sampled read drains the queue on each
+    release. The hop's wait and the oldest item's data age are the same as for `latest`. The reader's job
+    handles up to `min(depth, ⌈wait / producer's minimum inter-arrival⌉)` messages, and that count goes into
+    the reader's cost. Arrivals beyond `depth` in one wait are lost. A `queue` read by two paths is refused
+    (`reads-queue-shared`), because the first reader drains it.
+  - **"The producer adds no load" holds only where the runtime buffers without a callback**, as nano-ros's
+    executor buffer does. In rclcpp, a sampled subscription is a callback that stores the message, and other
+    paths read what it stored. That storing callback is a triggering edge and costs one job per arrival. A
+    subscription that is both sampled and triggering is a warning in rlm (`sampled-triggering`), not an error.
 
 For example:
 - `transport.drive --data(/scan): triggering--> callback(/planner/on_scan) --data(/cmd)--> transport.write`;
@@ -472,8 +487,9 @@ three, each with the assumptions it rests on.
    RFC-0154), on both end-to-end latency and data age. Otherwise the chain gets the missing fact, the path and
    the bound it would close (RFC-0154's report). The path's system items are counted where they lie, with
    these rules from 133's review:
-   - **each hop's lemma follows its read**: a triggering hop is event-triggered, and a sampled hop is M2 (one
-     reader period plus jitter). The hand-off overhead is already in each item's R⁺ (D8), so it is not added
+   - **each hop's lemma follows its read**: a triggering hop is event-triggered, and a sampled hop waits for its
+     reading path's next release (D3: M2 for a timer reader, the trigger's worst gap for an input-triggered
+     one). The hand-off overhead is already in each item's R⁺ (D8), so it is not added
      again;
    - **a transport hop inside the image is items, not a cut.** Its segment is R⁺(write item) + δ⁺ +
      R⁺(receive interrupt, where stated) + R⁺(drive). The drive's interference already includes the whole
@@ -945,7 +961,11 @@ runs it is the realizer's.
 **What goes to rlm as a proposal**, through the path-override-then-tag-bump route (D12 point 10), and signed
 off by both realizers:
 1. D2's grammar, including `max_gap`, `once`, `merge`, `count`;
-2. D3's read kinds (`triggering`, `sampled { latest | queue }`; nano-ros's `InputKind` is the model);
+2. D3's read kinds (`triggering`, `sampled { latest | queue }`; nano-ros's `InputKind` is the model). **Taken in
+   rlm v0.3.50**, as one proposal with rlm design issue 65's path-level `reads:`. The kind is spelled
+   `sampled: true` with `buffer: latest | queue` on the subscription, because the cache is one per
+   subscription. This proposal did not wait for the item key (#6879): `reads:` names subscriptions and paths,
+   and the item key maps each path to its callback item later;
 3. the `(m, k)` contract and D14's guarantee kinds;
 4. the premise term list.
 
@@ -1413,6 +1433,18 @@ fold it into the roadmap with a decision point". Each decision below holds until
 
 ## Changelog
 
+- 2026-12-18: D3 and D15 item 2, read kinds and path reads, settled jointly with play_launch and taken in rlm
+  v0.3.50:
+  - a path states what it reads (`reads:`);
+  - the read's wait comes from the reading path's release, through one rlm function;
+  - `queue` adds to the reader's cost and loss, not to the hop;
+  - an rclcpp storing callback is a triggering edge with its own load.
+
+  The same release adds a chain's stimulus publisher as a chain element with the role `stimulus`. It is
+  ranked as before, and charged nothing toward the chain's latency or feasibility.
+
+  rlm v0.3.51 makes both derivations route a storing callback as a triggering hop, and only its cache's
+  readers as sampled hops.
 - 2026-12-16: correction to R4's analysis: a higher release in another elevated R4 thread is charged with
   that thread's longest lower item (inheritance-like term).
 - 2026-12-16: correction to D17's mapping step 3: an R1 miss is not evidence of infeasibility, since full
