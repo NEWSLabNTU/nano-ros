@@ -201,7 +201,7 @@ def cmake_strip_comments(text: str) -> str:
         if c == '"':
             in_str = True; out.append(c); i += 1; continue
         if c == "#":
-            m = re.match(r"#\[(=*)\[", text[i:])
+            m = _CMAKE_BRACKET_OPEN.match(text, i)
             if m:
                 end = text.find("]" + m.group(1) + "]", i)
                 end = n if end < 0 else end + len(m.group(1)) + 2
@@ -297,6 +297,10 @@ def strip_comments(rel: str, text: str) -> str:
     return re.sub(r"(^|\s)#[^\n]*", lambda m: m.group(1), text)
 
 
+_CMAKE_BRACKET_OPEN = re.compile(r"#\[(=*)\[")
+_RUST_CHAR = re.compile(r"'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^\\'])'")
+_RUST_RAW_OPEN = re.compile(r'b?r(#*)"')
+
 # --- D. CLI Rust string literals ----------------------------------------------
 
 def rust_strings(text: str) -> list[tuple[str, list[int]]]:
@@ -311,13 +315,17 @@ def rust_strings(text: str) -> list[tuple[str, list[int]]]:
         if text.startswith("/*", i):
             j = text.find("*/", i + 2); i = n if j < 0 else j + 2; continue
         if c == "'":
-            m = re.match(r"'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^\\'])'", text[i:])
-            i += m.end() if m else 1
+            m = _RUST_CHAR.match(text, i)
+            i = m.end() if m else i + 1
             continue
-        m = re.match(r'b?r(#*)"', text[i:])
+        # Only `r` or `b` can open a raw string, so most characters skip the
+        # match. And it matches AT `i`, never on `text[i:]`: slicing copied
+        # the rest of the file once per character, which made this scan
+        # quadratic (77 s of the fast line's 700 s, 2026-12-19).
+        m = _RUST_RAW_OPEN.match(text, i) if c in "rb" else None
         if m and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
             close = '"' + m.group(1)
-            s = i + m.end()
+            s = m.end()
             j = text.find(close, s)
             j = n if j < 0 else j
             out.append((text[s:j], list(range(s, j))))
