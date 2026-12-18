@@ -410,16 +410,17 @@ mod census_fixture_tests {
                 row(topic)
             );
         }
+        // GitHub #7001 -- the polling create states its own fact, because
+        // nothing registers it: a take copies, so never in place, and a create
+        // with no stated bound has the image-default slot.
         assert!(
-            !row("/control/command/control_cmd").contains("\"buffered\""),
-            "nothing registered it, so nothing observed a row: {}",
+            row("/control/command/control_cmd").contains("\"in_place\":false"),
+            "a polling subscription reports that it is not dispatched in place: {}",
             row("/control/command/control_cmd")
         );
         assert!(
-            !row("/control/command/control_cmd").contains("\"in_place\""),
-            "a subscription nothing REGISTERED carries no registration fact at \
-             all -- the third state, which every consumer reads as a refusal and \
-             never as a `false`: {}",
+            row("/control/command/control_cmd").contains("\"buffered\":\"unbounded\""),
+            "and, created with no bound, the unbounded row: {}",
             row("/control/command/control_cmd")
         );
 
@@ -1666,6 +1667,41 @@ mod census_written_names {
         };
         assert_eq!(rc, NROS_CPP_RET_OK);
 
+        // GitHub #7001 -- two private POLLING subscriptions, which nothing
+        // registers: one whose create states its type's bound (the options
+        // form, as `PollSubscription<M>` calls it for a bounded type) and one
+        // that states none (an unbounded type, or the bare create).
+        let bounded_opts = crate::subscription::nros_cpp_subscription_options_t {
+            rx_buffer_hint: 64,
+            ..Default::default()
+        };
+        let mut polled_bounded = Box::new(MaybeUninit::<nros::internals::RmwSubscriber>::uninit());
+        let rc = unsafe {
+            crate::subscription::nros_cpp_subscription_create_with_options(
+                node,
+                c"~/input/bounded".as_ptr(),
+                c"std_msgs::msg::dds_::Int32_".as_ptr(),
+                c"".as_ptr(),
+                qos,
+                &bounded_opts,
+                polled_bounded.as_mut_ptr().cast::<c_void>(),
+            )
+        };
+        assert_eq!(rc, NROS_CPP_RET_OK);
+        let mut polled_unbounded =
+            Box::new(MaybeUninit::<nros::internals::RmwSubscriber>::uninit());
+        let rc = unsafe {
+            crate::subscription::nros_cpp_subscription_create(
+                node,
+                c"~/input/unbounded".as_ptr(),
+                c"std_msgs::msg::dds_::String_".as_ptr(),
+                c"".as_ptr(),
+                qos,
+                polled_unbounded.as_mut_ptr().cast::<c_void>(),
+            )
+        };
+        assert_eq!(rc, NROS_CPP_RET_OK);
+
         // A service server: info built by the binding.
         let mut service = Box::new(MaybeUninit::<nros::internals::RmwServiceServer>::uninit());
         let rc = unsafe {
@@ -1716,6 +1752,33 @@ mod census_written_names {
             json.contains("\"in_place\":true"),
             "the registration observer found the `~/x` row: {json}"
         );
+        // GitHub #7001 -- each polling row carries the fact its create stated,
+        // joined by the WRITTEN private name, so the contract join can attribute
+        // it through the launch's remap.
+        let subs = &json[json.find("\"subscribers\":").expect("subscribers")..];
+        let subs = &subs[..subs.find(']').expect("array end")];
+        let row = |name: &str| {
+            let needle = written("unresolved_topic", name, "private");
+            String::from(
+                subs.split(",{\"id\":")
+                    .find(|r| r.contains(&needle))
+                    .unwrap_or_else(|| panic!("no row written as {name}: {subs}")),
+            )
+        };
+        for (name, buffered) in [
+            ("~/input/bounded", "typed_bound"),
+            ("~/input/unbounded", "unbounded"),
+        ] {
+            let r = row(name);
+            assert!(
+                r.contains("\"in_place\":false"),
+                "a polling subscription is never dispatched in place: {r}"
+            );
+            assert!(
+                r.contains(&format!("\"buffered\":\"{buffered}\"")),
+                "{name} states the {buffered} row: {r}"
+            );
+        }
     }
 
     #[test]
@@ -1822,6 +1885,20 @@ mod census_written_names {
             assert!(json.contains(&needle), "{needle} missing: {json}");
         }
         assert_no_resolved_name(&json);
+        // GitHub #7001 -- the C polling create states its fact too: never in
+        // place, and the typed-bound row, since its type gives a bound.
+        let subs = &json[json.find("\"subscribers\":").expect("subscribers")..];
+        let subs = &subs[..subs.find(']').expect("array end")];
+        let needle = written("unresolved_topic", "~/x", "private");
+        let polled = subs
+            .split(",{\"id\":")
+            .find(|r| r.contains(&needle))
+            .unwrap_or_else(|| panic!("no `~/x` row: {subs}"));
+        assert!(
+            polled.contains("\"in_place\":false")
+                && polled.contains("\"buffered\":\"typed_bound\""),
+            "the polling `~/x` row carries in_place false and typed_bound: {polled}"
+        );
     }
 }
 

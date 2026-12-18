@@ -235,6 +235,56 @@ pub fn on_device_create() {
     }
 }
 
+// GitHub #7001 -- Autoware's polling subscribers had no registration fact, so
+// the sizing descriptor refused their `registration_path` and fell back to the
+// receive-region budget.
+/// A subscription created for POLLING: its owner reads it with `take()`, and
+/// nothing registers it with the executor.
+///
+/// Its registration fact is stated here because nothing else will observe it.
+/// The executor's registration funnel (`Executor::open_subscription`) is where
+/// every DISPATCHED subscription reports how it receives, and a polling create
+/// never reaches it. So the C and C++ polling creates report the same fact
+/// themselves, once the backend has recorded the row:
+///
+/// - `in_place` is `false`: a take copies the sample out of the backend's slot
+///   into the caller's message, so no sample is ever dispatched in place;
+/// - the buffered row is `typed_bound` when the create stated a receive bound
+///   for its type, and `unbounded` when it stated none and
+///   the backend sized the slot from the image default.
+///
+/// `written_name` is the topic as the code wrote it (`~/input/x`), the key the
+/// recorded row carries; `type_name` is the type the create passed.
+#[inline]
+pub fn on_polling_subscription(_written_name: &str, _type_name: &str, _rx_bound_stated: bool) {
+    #[cfg(feature = "metadata-mode")]
+    {
+        let buffered = if _rx_bound_stated {
+            crate::node_metadata::BufferedRow::TypedBound
+        } else {
+            crate::node_metadata::BufferedRow::Unbounded
+        };
+        // A miss is news only in a census run, as for the executor's
+        // registrations: every host image links `metadata-mode`, and a normal
+        // boot records no subscription rows to join onto.
+        if !crate::metadata_mode::record_subscription_registration(
+            _written_name,
+            _type_name,
+            false,
+            buffered,
+        ) && recording_run()
+        {
+            nros_log::log_warn!(
+                nros_log::get_logger("nros::census_hooks"),
+                "polling subscription `{}` ({}) matched no recorded subscription row; its \
+                 registration path stays refused",
+                _written_name,
+                _type_name
+            );
+        }
+    }
+}
+
 /// A node declared a parameter, with the type and default the code passed.
 ///
 /// Called BEFORE the store answers: an adopted launch seed is still a
