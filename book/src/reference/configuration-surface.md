@@ -17,7 +17,7 @@ A knob has other spellings inside the build, such as an environment
 variable or a Kconfig symbol. Those carry the value between build
 layers. They are not places to set it, so this page does not list them.
 
-190 knobs in 29 groups.
+191 knobs in 29 groups.
 
 ## `action`
 
@@ -2443,6 +2443,7 @@ Knobs for tracing.
 | Knob | Scope | Default | What it is |
 | --- | --- | --- | --- |
 | [`trace.callbacks`](#tracecallbacks) | image | `false` | Emit callback register / start / end trace events |
+| [`trace.ring_bytes`](#tracering_bytes) | image | `8192` | Portable trace ring size in bytes (0 = no ring) |
 | [`trace.takes`](#tracetakes) | image | `false` | Trace every sample a subscription takes (marker 25, stamp 26/27) |
 | [`trace.timer_every`](#tracetimer_every) | image | `1` | Trace one timer tick in N (1 = every tick, 0 = none) |
 
@@ -2481,6 +2482,30 @@ executor but records nothing — pair it with a tracing backend.
 Cost, stated honestly: two events per dispatch, none in steady state
 for registration. The per-event cost has NOT been measured in isolation
 on any target, so this is opt-in and defaults off.
+
+### `trace.ring_bytes`
+
+Portable trace ring size in bytes (0 = no ring)
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.trace] ring_bytes`
+- **Scope:** image
+- **Values:** an integer from 0 to 16777216
+- **Default:** `8192`
+
+With `trace.callbacks` on, keep the last events of the callback trace in a
+RAM ring of this many bytes, each stamped with the board's monotonic clock
+(nanoseconds since boot) when it was recorded. 16 bytes a record, rounded
+down to a power of two records; 0 builds no ring.
+
+This is the recorder for every board that has no platform recorder of its
+own. The executor installs it as the trace sink when it opens, unless the
+application installed a sink first. Zephyr images keep their own recorder,
+the CTF stream (and `zephyr.trace_ring_bytes` for a RAM ring of it), so this
+knob has no effect there.
+
+The ring overwrites its oldest records, so it holds the most recent window:
+size it by how far back a capture needs to reach, at about two records per
+traced callback.
 
 ### `trace.takes`
 

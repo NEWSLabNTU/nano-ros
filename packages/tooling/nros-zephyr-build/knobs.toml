@@ -2701,6 +2701,35 @@ on any target, so this is opt-in and defaults off.
 '''
 
 [[knob]]
+key = "trace.ring_bytes"
+unit = "bytes"
+scope = "image"
+class = "public"
+type = "int"
+prompt = "Portable trace ring size in bytes (0 = no ring)"
+kconfig_attrs = [
+    "depends on NROS_TRACE_CALLBACKS",
+    "default 8192",
+    "range 0 16777216",
+]
+help = '''
+With `trace.callbacks` on, keep the last events of the callback trace in a
+RAM ring of this many bytes, each stamped with the board's monotonic clock
+(nanoseconds since boot) when it was recorded. 16 bytes a record, rounded
+down to a power of two records; 0 builds no ring.
+
+This is the recorder for every board that has no platform recorder of its
+own. The executor installs it as the trace sink when it opens, unless the
+application installed a sink first. Zephyr images keep their own recorder,
+the CTF stream (and `zephyr.trace_ring_bytes` for a RAM ring of it), so this
+knob has no effect there.
+
+The ring overwrites its oldest records, so it holds the most recent window:
+size it by how far back a capture needs to reach, at about two records per
+traced callback.
+'''
+
+[[knob]]
 key = "trace.takes"
 scope = "image"
 class = "public"

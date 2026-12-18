@@ -111,6 +111,9 @@ lending = ["rmw-cffi", "nros/lending"]
 # entry points' callbacks missing). Hooks + sink live in `nros-node`. Off by
 # default.
 trace-callbacks = ["nros/trace-callbacks", "nros-c/trace-callbacks"]
+# GitHub #7073 -- the portable timestamped trace ring; both crates agree, as
+# for `trace-callbacks`.
+trace-ring = ["trace-callbacks", "nros/trace-ring", "nros-c/trace-ring"]
 
 # Phase 241.D3-rev (W8) — expose the param / lifecycle service surfaces through the
 # umbrella. The C++ executor headers call the gated nros-c C entry points

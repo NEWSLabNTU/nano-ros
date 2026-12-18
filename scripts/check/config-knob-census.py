@@ -306,6 +306,10 @@ KNOB_CLASS = {
         "infra",
         "phase-474 I3 take-event toggle for the callback trace; a bool, so it has no rung",
     ),
+    "NROS_TRACE_RING_BYTES": (
+        "sizing",
+        "the portable trace ring's size in bytes (GitHub #7073); one static, linked only with the `trace-ring` feature, and a window a capture chooses, never derivable",
+    ),
     "NROS_TRACE_TIMER_EVERY": (
         "infra",
         "phase-474 I3 timer-tick sampling of the callback trace; a ratio, not a size",

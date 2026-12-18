@@ -102,6 +102,8 @@ lending = ["rmw-cffi", "nros/lending"]
 # platform trace shim already has — so nothing here names a platform. Off by
 # default.
 trace-callbacks = ["nros/trace-callbacks"]
+# GitHub #7073 -- the portable timestamped trace ring; see `nros/trace-ring`.
+trace-ring = ["trace-callbacks", "nros/trace-ring"]
 
 # RFC-0071 D9 (phase-506 W4d) — this crate names NO backend. It used to carry
 # a feature per backend (`rmw-zenoh`, `rmw-xrce`, `rmw-cyclonedds`), three

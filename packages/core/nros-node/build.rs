@@ -740,6 +740,9 @@ fn main() {
         .stated()
         .is_some_and(|v| v != 0);
     let trace_timer_every = env_usize("NROS_TRACE_TIMER_EVERY", 1);
+    // GitHub #7073 -- the portable trace ring's size in bytes (only read with
+    // `trace-ring`): 16 bytes a record, rounded down to a power of two records.
+    let trace_ring_bytes = env_usize("NROS_TRACE_RING_BYTES", 8192);
     // phase-474 I3
     assert!(
         trace_timer_every < u16::MAX as usize,
@@ -1435,6 +1438,11 @@ fn main() {
          /// One timer tick in this many gets its trace start/end pair by \
          default, 0 = none (set via NROS_TRACE_TIMER_EVERY, default 1).\n\
          pub const TRACE_TIMER_EVERY: u16 = {trace_timer_every};\n\
+         \n\
+         /// Bytes of the portable trace ring (`trace-ring`), 16 a record, \
+         rounded down to a power of two records (set via NROS_TRACE_RING_BYTES, \
+         default 8192).\n\
+         pub const TRACE_RING_BYTES: usize = {trace_ring_bytes};\n\
          \n\
          /// The arena derivation's MODEL, as the consts it \
          summed.\n\
