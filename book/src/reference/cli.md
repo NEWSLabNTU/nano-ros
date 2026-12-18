@@ -1944,6 +1944,7 @@ Usage: nros trace <COMMAND>
 
 Commands:
   markers  List the executor's trace markers: each id, what its argument holds, and the contract rules a violation marker names
+  show     Decode a captured trace (`nros run --trace`): the timeline, then each callback's runs and durations, at the capture's clock resolution
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1960,6 +1961,22 @@ Usage: nros trace markers [OPTIONS]
 
 Options:
       --json     Print one JSON object instead of tables
+  -h, --help     Print help
+  -V, --version  Print version
+```
+
+#### `nros trace show`
+
+```text
+Decode a captured trace (`nros run --trace`): the timeline, then each callback's runs and durations, at the capture's clock resolution
+
+Usage: nros trace show [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>  The capture file (`<image>.trace` beside the run's logs)
+
+Options:
+      --json     Print one JSON object instead of text
   -h, --help     Print help
   -V, --version  Print version
 ```
