@@ -44,6 +44,28 @@
 # supply via a pre-set `IDLC_EXECUTABLE`. Accept either.
 # Issue 1663 -- the cmake road's single writer of the descriptor-table cap.
 include("${CMAKE_CURRENT_LIST_DIR}/NrosRmwCycloneddsDescriptorCap.cmake")
+# GitHub #7115 -- where a package keeps its interface files, and which package
+# a file belongs to: one rule, shared with every CMake road.
+include("${CMAKE_CURRENT_LIST_DIR}/../../../../../cmake/NanoRosInterfaceFiles.cmake")
+
+# _nros_cyclonedds_ts_package_dir(<pkg_name> <out_var> <interface_file>...)
+#   The package root `msg_to_cyclone_idl.py --pkg-dir` needs (its
+#   `package.xml` is what rosidl_adapter reads), for the per-message hook and
+#   its Zephyr twin. The configure stops when no folder above the files holds
+#   a `package.xml`, naming the first file, rather than letting the converter
+#   fail later on a folder that was never a package.
+function(_nros_cyclonedds_ts_package_dir pkg_name out_var)
+    _nros_interface_files_package_dir("${pkg_name}" _dir ${ARGN})
+    if(NOT _dir)
+        list(GET ARGN 0 _first)
+        message(FATAL_ERROR
+            "nros_generate_interfaces(${pkg_name}): no folder above ${_first} "
+            "holds a package.xml, so the Cyclone DDS descriptors have no "
+            "package root. An interface file belongs to the package whose "
+            "package.xml is above it.")
+    endif()
+    set(${out_var} "${_dir}" PARENT_SCOPE)
+endfunction()
 
 if(NOT TARGET CycloneDDS::ddsc AND NOT IDLC_EXECUTABLE)
     message(FATAL_ERROR
@@ -1033,11 +1055,11 @@ function(nros_rmw_cyclonedds_typesupport_for_target)
       # native cpp/cyclonedds examples. (enable_language() from inside
       # this function does not reliably register the C toolchain in the
       # caller's directory scope, hence the project()-level requirement.)
-      # PKG_DIR = the package root (parent of msg/ or srv/). All
-      # interface files for one `target` share a package root.
-      list(GET _cyc_ifaces 0 _cyc_first)
-      get_filename_component(_cyc_ifdir "${_cyc_first}" DIRECTORY)
-      get_filename_component(_cyc_pkgdir "${_cyc_ifdir}" DIRECTORY)
+      # PKG_DIR = the package root, from the package (the folder holding its
+      # `package.xml`), never from the interface file's folder: a grouped
+      # package keeps `<pkg>/common/msg/X.msg`, whose kind folder's parent is
+      # the group (GitHub #7115). The one rule for every CMake road.
+      _nros_cyclonedds_ts_package_dir("${target}" _cyc_pkgdir ${_cyc_ifaces})
       # Shared IDL include root for the whole build. Composite messages
       # (`std_msgs/Header` → `builtin_interfaces/Time`, the `*MultiArray`
       # family → `MultiArrayLayout`) `#include` sibling / cross-package

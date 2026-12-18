@@ -100,9 +100,10 @@ function(_nros_zephyr_cyclonedds_typesupport target)
       endif()
     endforeach()
     if(_cyc_ifaces)
-      list(GET _cyc_ifaces 0 _cyc_first)
-      get_filename_component(_cyc_ifdir "${_cyc_first}" DIRECTORY)
-      get_filename_component(_cyc_pkgdir "${_cyc_ifdir}" DIRECTORY)
+      # The package root from its `package.xml`, not the interface file's
+      # folder (GitHub #7115: grouped `<pkg>/common/msg/`). The same helper as
+      # the canonical generator's cyclone stage.
+      _nros_cyclonedds_ts_package_dir("${target}" _cyc_pkgdir ${_cyc_ifaces})
       set(_cyc_idl_root "${CMAKE_BINARY_DIR}/cyclonedds-ts/_idlroot")
       set(_cyc_gen_root "${CMAKE_BINARY_DIR}/cyclonedds-ts/_genroot")
       # phase-306 W2 (issue 0258) — file-level cross-package IDL ordering;

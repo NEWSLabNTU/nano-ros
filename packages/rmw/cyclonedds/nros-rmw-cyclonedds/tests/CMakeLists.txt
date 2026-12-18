@@ -773,6 +773,34 @@ if(NROS_RMW_CYCLONEDDS_MSG_TO_IDL)
     set_tests_properties(nros_rmw_cyclonedds_from_msg_smoke
         PROPERTIES ENVIRONMENT "${_nros_rmw_test_env}")
 
+    # GitHub #7115 -- the per-message hook every CMake road reaches, on a
+    # package that groups its files (`status/msg/`, `routing/srv/`). The hook
+    # found the package root as the parent of the kind folder (the group
+    # folder here), and the converter stopped: "<pkg>/status/package.xml not
+    # found". The files come from the one interface-file rule, as
+    # `nros_generate_interfaces` gets them.
+    set(_grouped_pkg "${CMAKE_CURRENT_SOURCE_DIR}/types/grouped_msgs")
+    _nros_package_interface_files("${_grouped_pkg}" _grouped_files)
+    add_library(nros_rmw_cyclonedds_grouped_msgs INTERFACE)
+    nros_rmw_cyclonedds_typesupport_for_target(
+        TARGET          grouped_msgs
+        LIB_TARGET      nros_rmw_cyclonedds_grouped_msgs
+        INTERFACE_FILES ${_grouped_files})
+    add_executable(nros_rmw_cyclonedds_grouped_pkg_root_smoke
+        grouped_pkg_root_smoke.cpp
+    )
+    target_link_libraries(nros_rmw_cyclonedds_grouped_pkg_root_smoke
+        PRIVATE
+            nros_rmw_cyclonedds
+            nros_rmw_cyclonedds_grouped_msgs
+    )
+    nros_rmw_cyclonedds_add_test(
+        NAME nros_rmw_cyclonedds_grouped_pkg_root_smoke
+        COMMAND nros_rmw_cyclonedds_grouped_pkg_root_smoke
+    )
+    set_tests_properties(nros_rmw_cyclonedds_grouped_pkg_root_smoke
+        PROPERTIES ENVIRONMENT "${_nros_rmw_test_env}")
+
     # Phase 117.12.A: nano-ros pub/sub ↔ stock rmw_cyclonedds_cpp
     # round-trip. Two binaries (publisher + subscriber) drive the
     # codegen-emitted std_msgs::msg::dds_::String_ descriptor; a

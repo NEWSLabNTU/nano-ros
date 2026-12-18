@@ -42,6 +42,10 @@
 #      .msg/.srv/.action only), so only it can reach this reason.
 #  16. two packages whose types nest each other's are one NROS-0044 naming
 #      each field on the cycle, the same text on the three roads.
+#  17. an interface file belongs to the folder holding its package.xml, never
+#      to its kind folder's parent (a grouped `<pkg>/common/msg/` file is
+#      `<pkg>`'s); among several files the root is the package declaring the
+#      target's name (GitHub #7115).
 # A throwaway `project(NONE)` configure per case (CONFIGURE_DEPENDS is refused
 # in script mode); no compiler, seconds.
 set -euo pipefail
@@ -494,6 +498,64 @@ for gen in "$root/cmake/NanoRosGenerateInterfaces.cmake" "$root/zephyr/cmake/nro
         *) check "16. ...and the CMake road prints the same text" "$(says_block "$out")" ;;
     esac
 done
+
+# 17. GitHub #7115 -- the package an interface file belongs to is the folder
+# holding its package.xml, never the parent of its kind folder (the Cyclone
+# typesupport took that, which is the group folder for a grouped package).
+# run_pkgdir <pkg name> <file>... -> rc, out (ONE=<dir per file> ROOT=<dir>)
+run_pkgdir() {
+    local d="$tmp/proj" name="$1"
+    shift
+    rm -rf "$d"
+    mkdir -p "$d"
+    {
+        printf '%s\n' \
+            'cmake_minimum_required(VERSION 3.22)' \
+            'project(interface_pkgdir_probe NONE)' \
+            "include(\"$root/cmake/NanoRosInterfaceFiles.cmake\")" \
+            "set(_files \"$(IFS=';'; echo "$*")\")" \
+            'foreach(_x IN LISTS _files)' \
+            '  _nros_interface_package_dir("${_x}" _one)' \
+            '  message(STATUS "ONE=${_one}")' \
+            'endforeach()'
+        printf '_nros_interface_files_package_dir("%s" _root ${_files})\n' "$name"
+        printf '%s\n' 'message(STATUS "ROOT=${_root}")'
+    } >"$d/CMakeLists.txt"
+    rc=0
+    out="$(cmake -S "$d" -B "$d/b" 2>&1)" || rc=$?
+}
+
+g="$tmp/pkgdir/autoware_like_msgs"
+put "$g/package.xml" '<package format="3"><name>autoware_like_msgs</name></package>'
+put "$g/common/msg/ResponseStatus.msg" 'bool success'
+put "$g/routing/srv/SetRoute.srv" '---'
+run_pkgdir autoware_like_msgs "$g/common/msg/ResponseStatus.msg" "$g/routing/srv/SetRoute.srv"
+check "17. a grouped package's files belong to the package, not the group folder" \
+    "$([ "$rc" -eq 0 ] && [ "$(grep -c -- "-- ONE=$g\$" <<<"$out")" -eq 2 ] \
+        && grep -q -- "-- ROOT=$g\$" <<<"$out"; echo $?)"
+
+s="$tmp/pkgdir/prefix/share/flat_like_msgs"
+put "$s/package.xml" '<package format="3"><name>flat_like_msgs</name></package>'
+put "$s/msg/Point.msg" 'float64 x'
+run_pkgdir flat_like_msgs "$s/msg/Point.msg"
+check "17. ...an installed share dir's file belongs to it" \
+    "$([ "$rc" -eq 0 ] && grep -q -- "-- ROOT=$s\$" <<<"$out"; echo $?)"
+
+# A consumer's patched copy of one message comes first in an explicit list;
+# its nearest package.xml is the consumer's, so the root is the one that
+# declares the target's name.
+o="$tmp/pkgdir/consumer"
+put "$o/package.xml" '<package format="3"><name>consumer</name></package>'
+put "$o/patches/msg/ResponseStatus.msg" 'bool success'
+run_pkgdir autoware_like_msgs "$o/patches/msg/ResponseStatus.msg" "$g/routing/srv/SetRoute.srv"
+check "17. ...the root is the package that declares the target's name" \
+    "$([ "$rc" -eq 0 ] && grep -q -- "-- ROOT=$g\$" <<<"$out"; echo $?)"
+
+n="$tmp/pkgdir/loose/msg/Loose.msg"
+put "$n" 'uint8 a'
+run_pkgdir loose_msgs "$n"
+check "17. ...and a file with no package above it has none" \
+    "$([ "$rc" -eq 0 ] && grep -q -- '-- ROOT=$' <<<"$out"; echo $?)"
 
 [ "$fail" -eq 0 ] || exit 1
 echo "cmake-interface-files: OK"
