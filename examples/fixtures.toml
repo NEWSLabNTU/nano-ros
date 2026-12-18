@@ -1432,6 +1432,20 @@ bringup = "src/demo_bringup"
 image = "mps3_an536"
 cmake_defs = { NROS_PLATFORM = "freertos", NROS_BOARD = "mps3-an536-freertos", NROS_ENTRY_LOCATOR = "tcp/10.0.2.2:7941" }
 
+# GitHub #7064 -- levels-cpp's three preemption levels on mps3-an536 under
+# QEMU (`mps3_an536` image). Consumed by `tests/realtime_sched_tasks_e2e.rs`
+# as a second row of the (freertos, C++, RealtimeSchedTasks) cell, whose router
+# port (8091) the image bakes. The board has no coordinate of its own (#6439).
+[[workspace_fixture]]
+id = "workspace-cpp-mps3-an536-freertos-levels"
+platform = "freertos"
+lang = "cpp"
+rmw = "zenoh"
+dir = "examples/workspaces/levels-cpp"
+bringup = "src/demo_bringup"
+image = "mps3_an536"
+cmake_defs = { NROS_PLATFORM = "freertos", NROS_BOARD = "mps3-an536-freertos", CMAKE_BUILD_TYPE = "Release" }
+
 # phase-441 W6 — the same board's C++ talker as a CycloneDDS guest behind QEMU
 # user-mode networking, for a live `rmw_cyclonedds_cpp` peer on the host
 # (`tests/pubsub_freertos_an536_cyclone_ros2_interop_e2e.rs`). Its own bringup,
