@@ -67,8 +67,10 @@ cond="(github.event_name != 'push' || needs.changes.outputs.queue_verified != 't
     && echo "  ok   gate.yml's queue step asks for a merge_group run" \
     || { echo "  FAIL gate.yml's queue step does not ask with --event merge_group"; fail=1; }
 n="$(grep -cF "$cond" "$wf")"
-if [ "$n" -eq 4 ]; then echo "  ok   four jobs skip on a queue-verified push (check-fast, check-fast-compile, scaffold-journey, colcon-parity)"; else
-    echo "  FAIL expected the queue-verified condition on 4 jobs, found $n"; fail=1; fi
+# GitHub #7131 -- cli-share runs when check-fast and check-fast-compile do,
+# so it skips with them.
+if [ "$n" -eq 5 ]; then echo "  ok   five jobs skip on a queue-verified push (cli-share, check-fast, check-fast-compile, scaffold-journey, colcon-parity)"; else
+    echo "  FAIL expected the queue-verified condition on 5 jobs, found $n"; fail=1; fi
 
 [ "$fail" -eq 0 ] || { echo "green-gate-run: FAILED" >&2; exit 1; }
 echo "green-gate-run: OK"

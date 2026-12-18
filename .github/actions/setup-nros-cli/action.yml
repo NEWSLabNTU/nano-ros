@@ -32,6 +32,13 @@ description: >
     with no resolver, which once aborted five of eight nightly jobs in 2-5 s.
     A job that never syncs passes `launch-resolve: 'false'`.
 
+  - `share-as` / `from-artifact` (GitHub #7131): the binary cache misses on
+    every pull request (its key moves with the sources a change edits), so
+    every job of a run built the same CLI, 3-7 min each. One job builds and
+    shares it; the others unpack it and still run `just setup-cli`, so the
+    stamp assertion above judges the unpacked binary exactly as it judges a
+    cache hit.
+
   PREREQUISITE: `just` must already be on PATH. This action installs nothing.
   Every consumer today runs in a `nano-ros-ci` / `nano-ros-zephyr-ci`
   container, which bakes it. `check-workflow-just-provisioning` expands this
@@ -49,6 +56,22 @@ inputs:
     description: "'true' (default) also builds the nros-launch-resolve helper."
     required: false
     default: "true"
+  share-as:
+    description: >
+      An artifact name: after the build, upload the binaries this action puts
+      in place, so later jobs of the same run take them with `from-artifact`
+      instead of building again. Empty (default): share nothing.
+    required: false
+    default: ""
+  from-artifact:
+    description: >
+      An artifact name another job of this run uploaded with `share-as`:
+      unpack it before the build. The build step still runs and still
+      asserts `nros source-stamp`, so a binary that is not this tree's, or
+      that cannot run here, is rebuilt rather than used. A missing artifact
+      falls back to the binary cache. Empty (default): use the cache only.
+    required: false
+    default: ""
 
 outputs:
   key:
@@ -71,8 +94,25 @@ runs:
         key="$(scripts/ci/cli-bin-cache-key.sh)"
         echo "key=$key" >> "$GITHUB_OUTPUT"
 
+    # GitHub #7131 -- the run's own build, from the job that shared it. A
+    # tarball, because an artifact zip drops the execute bit.
+    - id: fetch
+      if: ${{ inputs.from-artifact != '' }}
+      continue-on-error: true
+      uses: actions/download-artifact@v4
+      with:
+        name: ${{ inputs.from-artifact }}
+        path: ${{ runner.temp }}/this-run-cli-artifact
+
+    - id: unpack
+      if: ${{ inputs.from-artifact != '' && steps.fetch.outcome == 'success' }}
+      shell: bash
+      run: |
+        tar -xzf "$RUNNER_TEMP/this-run-cli-artifact/this-run-cli.tar.gz" -C "$GITHUB_WORKSPACE"
+        echo "unpacked=true" >> "$GITHUB_OUTPUT"
+
     - id: restore
-      if: ${{ inputs.cache == 'restore' }}
+      if: ${{ inputs.cache == 'restore' && steps.unpack.outputs.unpacked != 'true' }}
       uses: actions/cache/restore@v4
       with:
         path: |
@@ -106,3 +146,29 @@ runs:
         if [ "${{ inputs.launch-resolve }}" = "true" ]; then
           just setup-launch-resolve
         fi
+
+    # GitHub #7131 -- hand this run's build to the jobs that need it. The
+    # paths are the binary cache's: what `just setup-cli` reads back.
+    - id: pack
+      if: ${{ inputs.share-as != '' }}
+      shell: bash
+      run: |
+        files=()
+        for f in \
+          packages/cli/target/release/nros \
+          packages/cli/target/release/nros.d \
+          packages/cli/nros-launch-resolve/target/release/nros-launch-resolve \
+          packages/cli/nros-launch-resolve/target/release/nros-launch-resolve.nros-source-stamp \
+          packages/cli/nros-launch-resolve/target/release/libplay_launch_parser_pyexec.so; do
+          [ -e "$f" ] && files+=("$f")
+        done
+        tar -czf "$RUNNER_TEMP/this-run-cli.tar.gz" -C "$GITHUB_WORKSPACE" "${files[@]}"
+        ls -l "$RUNNER_TEMP/this-run-cli.tar.gz"
+
+    - if: ${{ inputs.share-as != '' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.share-as }}
+        path: ${{ runner.temp }}/this-run-cli.tar.gz
+        retention-days: 1
+        if-no-files-found: error
