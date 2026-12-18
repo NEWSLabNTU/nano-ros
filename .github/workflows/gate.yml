@@ -195,7 +195,17 @@ jobs:
       # workflow runs if the workflow is required".
       code: ${{ steps.codeprobe.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
         id: f
         if: ${{ github.event_name != 'merge_group' }}
@@ -352,6 +362,15 @@ jobs:
         shell: bash
     steps:
       - name: Checkout nano-ros
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout nano-ros (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
         uses: actions/checkout@v4
 
       - name: Cache sccache directory (compiling events)
@@ -433,6 +452,15 @@ jobs:
         shell: bash
     steps:
       - name: Checkout nano-ros
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout nano-ros (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
         uses: actions/checkout@v4
 
       # Compiler cache for the COMPILE tier — phase-395. `check-build` compiles
@@ -645,7 +673,7 @@ jobs:
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
         run: |
           source ./activate.sh
-          nros setup \
+          scripts/ci/net-retry.sh -- nros setup \
             --source px4-rs --source zenoh-pico --source mbedtls --source micro-cdr \
             --source micro-xrce-dds-client --source cyclonedds-src
 
@@ -844,6 +872,15 @@ jobs:
         shell: bash
     steps:
       - name: Checkout nano-ros
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout nano-ros (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
         uses: actions/checkout@v4
 
       - name: Cache sccache directory (compiling events)
@@ -881,14 +918,14 @@ jobs:
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
         run: |
           source ./activate.sh
-          nros setup \
+          scripts/ci/net-retry.sh -- nros setup \
             --source px4-rs --source zenoh-pico --source mbedtls --source micro-cdr \
             --source micro-xrce-dds-client --source cyclonedds-src
 
       - name: Provision the sources the fast-line source gates read
         timeout-minutes: 8
         run: |
-          git submodule update --init --depth 1 \
+          scripts/ci/net-retry.sh --timeout 300 -- git submodule update --init --depth 1 \
             packages/rmw/zenoh/zpico-sys/zenoh-pico \
             packages/rmw/xrce/xrce-sys/micro-cdr \
             packages/rmw/xrce/xrce-sys/micro-xrce-dds-client
@@ -961,6 +998,15 @@ jobs:
         shell: bash
     steps:
       - name: Checkout nano-ros
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout nano-ros (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
         uses: actions/checkout@v4
 
       # Setup below is the same as `check-fast`'s, whose comments explain each
@@ -1009,7 +1055,7 @@ jobs:
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
         run: |
           source ./activate.sh
-          nros setup \
+          scripts/ci/net-retry.sh -- nros setup \
             --source px4-rs --source zenoh-pico --source mbedtls --source micro-cdr \
             --source micro-xrce-dds-client --source cyclonedds-src
 
@@ -1212,6 +1258,15 @@ jobs:
             exit 1
           fi
       - name: Checkout nano-ros
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout nano-ros (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
         uses: actions/checkout@v4
 
       # phase-489 W2 — see `check-workspace-all`: a self-hosted checkout
@@ -1285,7 +1340,7 @@ jobs:
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
         run: |
           source ./activate.sh
-          nros setup \
+          scripts/ci/net-retry.sh -- nros setup \
             --source px4-rs --source zenoh-pico --source mbedtls --source micro-cdr \
             --source micro-xrce-dds-client --source cyclonedds-src
 
@@ -1397,7 +1452,7 @@ jobs:
         run: |
           # phase-526 W3 -- the colcon flag parity tests read this workspace;
           # without it `cli-tests` records them as unverified.
-          git submodule update --init --depth 1 packages/cli/testing_workspaces/ros2_rust_examples
+          scripts/ci/net-retry.sh --timeout 300 -- git submodule update --init --depth 1 packages/cli/testing_workspaces/ros2_rust_examples
           source ./activate.sh
           just check cli-tests
 
@@ -1520,6 +1575,15 @@ jobs:
             exit 1
           fi
       - name: Checkout nano-ros
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout nano-ros (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
         uses: actions/checkout@v4
 
       # phase-489 W2 — see `check-workspace-all`: a self-hosted checkout
@@ -1593,7 +1657,7 @@ jobs:
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
         run: |
           source ./activate.sh
-          nros setup \
+          scripts/ci/net-retry.sh -- nros setup \
             --source px4-rs --source zenoh-pico --source mbedtls --source micro-cdr \
             --source micro-xrce-dds-client --source cyclonedds-src
 
@@ -1750,6 +1814,15 @@ jobs:
             exit 1
           fi
       - name: Checkout nano-ros
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout nano-ros (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
         uses: actions/checkout@v4
 
       # phase-489 W2 — a self-hosted checkout PERSISTS between jobs and
@@ -1813,7 +1886,7 @@ jobs:
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
         run: |
           source ./activate.sh
-          nros setup \
+          scripts/ci/net-retry.sh -- nros setup \
             --source px4-rs --source zenoh-pico --source mbedtls --source micro-cdr \
             --source micro-xrce-dds-client --source cyclonedds-src
 
@@ -1911,8 +1984,8 @@ jobs:
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
         run: |
           source ./activate.sh
-          nros setup --tool arm-none-eabi-gcc
-          nros setup --source freertos-kernel --source lwip
+          scripts/ci/net-retry.sh -- nros setup --tool arm-none-eabi-gcc
+          scripts/ci/net-retry.sh -- nros setup --source freertos-kernel --source lwip
 
       - name: just check workspace-all (host + embedded clippy, island-shaped workspace)
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) && !cancelled() }}
@@ -2016,6 +2089,15 @@ jobs:
             exit 1
           fi
       - name: Checkout nano-ros
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout nano-ros (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
         uses: actions/checkout@v4
 
       # phase-489 W2 — a self-hosted checkout PERSISTS between jobs and
@@ -2079,7 +2161,7 @@ jobs:
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
         run: |
           source ./activate.sh
-          nros setup \
+          scripts/ci/net-retry.sh -- nros setup \
             --source px4-rs --source zenoh-pico --source mbedtls --source micro-cdr \
             --source micro-xrce-dds-client --source cyclonedds-src
 
@@ -2236,6 +2318,15 @@ jobs:
             exit 1
           fi
       - name: Checkout nano-ros
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout nano-ros (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
         uses: actions/checkout@v4
 
       - name: Start from a clean tree (self-hosted only)
@@ -2268,7 +2359,7 @@ jobs:
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
         run: |
           source ./activate.sh
-          nros setup \
+          scripts/ci/net-retry.sh -- nros setup \
             --source px4-rs --source zenoh-pico --source mbedtls --source micro-cdr \
             --source micro-xrce-dds-client --source cyclonedds-src
 
@@ -2432,6 +2523,15 @@ jobs:
             exit 1
           fi
       - name: Checkout nano-ros
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout nano-ros (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
         uses: actions/checkout@v4
 
       # phase-489 W2 — see `check-test-unit`'s copy of this step.
@@ -2500,7 +2600,7 @@ jobs:
         if: ${{ contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name) }}
         run: |
           source ./activate.sh
-          nros setup \
+          scripts/ci/net-retry.sh -- nros setup \
             --source px4-rs --source zenoh-pico --source mbedtls --source micro-cdr \
             --source micro-xrce-dds-client --source cyclonedds-src
 
@@ -2520,8 +2620,8 @@ jobs:
           source ./activate.sh
           # Two commands, not one: measured, `nros setup --tool X --source Y`
           # installs X and silently provisions none of the sources (rc 0).
-          nros setup --tool arm-none-eabi-gcc
-          nros setup --source freertos-kernel --source lwip
+          scripts/ci/net-retry.sh -- nros setup --tool arm-none-eabi-gcc
+          scripts/ci/net-retry.sh -- nros setup --source freertos-kernel --source lwip
 
       # Saved right after the two tools are in place, not at the end, so a
       # template that fails later still leaves the next run a hit. Of three
@@ -2694,6 +2794,15 @@ jobs:
         shell: bash
     steps:
       - name: Checkout nano-ros
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout nano-ros (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
         uses: actions/checkout@v4
 
       # Setup below is the same as `check-fast`'s, whose comments explain each
@@ -2742,7 +2851,7 @@ jobs:
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
         run: |
           source ./activate.sh
-          nros setup \
+          scripts/ci/net-retry.sh -- nros setup \
             --source px4-rs --source zenoh-pico --source mbedtls --source micro-cdr \
             --source micro-xrce-dds-client --source cyclonedds-src
 
@@ -2894,6 +3003,15 @@ jobs:
         shell: bash
     steps:
       - name: Checkout nano-ros
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout nano-ros (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
         uses: actions/checkout@v4
 
       - name: Key the SDK-store cache
@@ -2922,7 +3040,7 @@ jobs:
         run: |
           source ./activate.sh
           for t in ${{ steps.store-key.outputs.tools }}; do
-            nros setup --tool "$t"
+            scripts/ci/net-retry.sh -- nros setup --tool "$t"
           done
 
       - name: Save the SDK store (on a miss)
@@ -2954,6 +3072,15 @@ jobs:
         shell: bash
     steps:
       - name: Checkout nano-ros
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout nano-ros (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
         uses: actions/checkout@v4
 
       # Same path + key as `check-cli-tests`' full-tree cache, or this warms nothing.
@@ -3106,7 +3233,7 @@ jobs:
       - name: Provision compile-tier sources
         run: |
           source ./activate.sh
-          nros setup \
+          scripts/ci/net-retry.sh -- nros setup \
             --source px4-rs --source zenoh-pico --source mbedtls --source micro-cdr \
             --source micro-xrce-dds-client --source cyclonedds-src
 
@@ -3222,6 +3349,15 @@ jobs:
         shell: bash
     steps:
       - name: Checkout nano-ros
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout nano-ros (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
         uses: actions/checkout@v4
 
       # RESTORE here, SAVE right after "just scaffold-journey" below —
@@ -3249,7 +3385,7 @@ jobs:
       # ros-launch-manifest-types from it (reached THROUGH ros-launch-resolve,
       # which vendors rlm — phase-312/RFC-0060). Init it before the recipe.
       - name: Init CLI launch-manifest submodule
-        run: git submodule update --init --depth 1 packages/cli/third-party/play_launch
+        run: scripts/ci/net-retry.sh --timeout 300 -- git submodule update --init --depth 1 packages/cli/third-party/play_launch
 
       - name: just scaffold-journey
         run: |
@@ -3319,7 +3455,19 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          submodules: false  # fixture is self-contained; no nano-ros submodules needed
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        uses: actions/checkout@v4
         with:
           submodules: false  # fixture is self-contained; no nano-ros submodules needed
 
@@ -3381,6 +3529,15 @@ jobs:
       NROS_ZEPHYR_VERSION: "3.7"
     steps:
       - name: Checkout nano-ros
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout nano-ros (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
         uses: actions/checkout@v4
 
       - name: Build nros CLI from packages/cli/
@@ -3424,7 +3581,17 @@ jobs:
     # stalled runner fails fast instead of holding the merge queue for 6 h.
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -3506,6 +3673,15 @@ jobs:
         shell: bash
     steps:
       - name: Checkout nano-ros
+        id: checkout
+        # GitHub #7131 -- a GitHub fetch failure gets one more attempt below.
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Wait out a GitHub fetch failure before checking out again
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: sleep 90
+      - name: Checkout nano-ros (second attempt)
+        if: ${{ steps.checkout.outcome == 'failure' }}
         uses: actions/checkout@v4
 
       # Read-only restore, every event (push included: a push on main reads

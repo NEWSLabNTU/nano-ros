@@ -138,7 +138,7 @@ runs:
 
     - shell: bash
       run: |
-        git submodule update --init --depth 1 packages/cli/third-party/play_launch
+        scripts/ci/net-retry.sh --timeout 300 -- git submodule update --init --depth 1 packages/cli/third-party/play_launch
         source ./activate.sh
         just setup-cli
         "$GITHUB_WORKSPACE/packages/cli/target/release/nros" source-stamp >/dev/null
