@@ -13,6 +13,11 @@
 //! - RFC-0154 C3 (#6650): `chain-compose` refuses the external event chain
 //!   with no `min_rate` naming it, and judges the in-tree chain that states a
 //!   requirement with its terms.
+//! - RFC-0154 D1 (GitHub #6766): the image of
+//!   `packages/testing/nros-tests/fixtures/bounded-chain`, whose descriptor
+//!   and selected profiles state every fact, is `Bounded`; removing one
+//!   profile row unbounds it naming that row; and the same image on zenoh is
+//!   refused, for its socket write under `zp.tx` alone.
 //!
 //! Each model is resolved with the pinned in-tree `nros-launch-resolve` into
 //! this process's scratch directory, so the tracked bringups are only read.
@@ -276,6 +281,11 @@ fn the_island_alive_to_diag_route_is_a_chain_of_its_own() {
 /// `model` compiled with one callback group per node, so every node is
 /// placed on a level and each callback gets a response-time verdict.
 fn compile_placed(model: &SystemModel) -> Compilation {
+    compile_placed_with(model, &ImageFacts::default())
+}
+
+/// [`compile_placed`] with the facts a road resolved about the image.
+fn compile_placed_with(model: &SystemModel, facts: &ImageFacts) -> Compilation {
     let groups: BTreeMap<String, Vec<CallbackGroupDecl>> = model
         .structure
         .nodes
@@ -291,7 +301,7 @@ fn compile_placed(model: &SystemModel) -> Compilation {
         &Inputs {
             model,
             callback_groups: &groups,
-            facts: &ImageFacts::default(),
+            facts,
         },
         &Target {
             rtos: "posix",
@@ -466,4 +476,207 @@ fn the_sampled_inputs_inherit_their_in_image_publishers_release() {
             .flat_map(|v| &v.gaps)
             .all(|g| !g.reason.contains(DERIVED_LATER))
     );
+}
+
+/// The acceptance image's bringup (RFC-0154 D1).
+const BOUNDED: &str = "packages/testing/nros-tests/fixtures/bounded-chain/src/bounded_bringup";
+
+/// The facts the system road resolves for `image` of the acceptance
+/// bringup, from its `system.toml` text `sys` (the tracked file, or a copy
+/// with a row removed): the image's RMW through the workspace's provider
+/// scan, which finds the workspace-local `noio` backend, and the timing and
+/// WCET profiles it selects, each held to the image's board and platform.
+///
+/// The executors' pass facts are stated here, not probed: the probe watches
+/// a component's registration, which means building it, and a test never
+/// compiles. They state what a generated entry opens: the standard
+/// semantics and the any-trigger, on every component.
+fn bounded_facts(image: &str, sys: &str) -> ImageFacts {
+    use nros_cli_core::orchestration::{
+        cargo_metadata_schema::SystemToml, image_facts as road, rmw_index,
+    };
+    let sys: SystemToml = toml::from_str(sys).expect("the bringup's system.toml parses");
+    let workspace = repo().join(BOUNDED).join("../..");
+    let rmws = rmw_index::for_workspace(&workspace).expect("the workspace's providers scan");
+    let board = sys
+        .image_for(image)
+        .and_then(|i| i.board)
+        .expect("the image names its board");
+    let timing = road::timing_profile(&sys, Some(image), Some(&board))
+        .expect("the timing selection is valid");
+    let wcet =
+        road::wcet_profile(&sys, Some(image), Some("posix")).expect("the WCET selection is valid");
+    let mut facts = road::image_facts(
+        &rmws,
+        Some(&sys.resolved_rmw(Some(image), None)),
+        timing,
+        wcet,
+        Default::default(),
+        None,
+    );
+    let generated = nros_orchestration_ir::rta::ExecutorPass::default();
+    facts.executors = Some(
+        [("bounded_pkg/bounded".to_string(), generated)]
+            .into_iter()
+            .collect(),
+    );
+    facts
+}
+
+/// The acceptance bringup's `system.toml` as tracked.
+fn bounded_system_toml() -> String {
+    fs::read_to_string(repo().join(BOUNDED).join("system.toml")).expect("read system.toml")
+}
+
+/// Every response-time gap and refusal on the `tick.out` route, as
+/// `(dim, callback)` from each missing fact, and the reason of every other
+/// gap, sorted.
+fn route_gaps(r: &serde_json::Value) -> Vec<String> {
+    let mut out: Vec<String> = r["verdict"]["gaps"]
+        .as_array()
+        .expect("gaps")
+        .iter()
+        .map(|g| {
+            let g = &g[1];
+            match g["kind"].as_str() {
+                Some("fact") => format!("{} on {}", g["field"], g["endpoint"]),
+                _ => g.to_string(),
+            }
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// RFC-0154 D1 acceptance: the image whose descriptor and selected profiles
+/// state everything is `Bounded` through `chain-compose`, by the sum of its
+/// terms: the 50 Hz timer's longest gap, one sampling wait of the 20 Hz
+/// timer, and that timer's response time. The image is one node, so one
+/// level: no less urgent level's pass tail blocks it, which would need the
+/// executor's pass-tail statement no producer makes yet (GitHub #6820).
+#[test]
+fn the_fully_stated_image_bounds_its_chain() {
+    let model = resolve(BOUNDED, "bounded");
+    let c = compile_placed_with(&model, &bounded_facts("stub", &bounded_system_toml()));
+    let r = route_verdict(&c, "tick.out");
+    assert_eq!(r["verdict"]["kind"], "bounded", "{r:#}");
+    let terms: Vec<&str> = r["segments"][0]["terms"]
+        .as_array()
+        .expect("terms")
+        .iter()
+        .map(|t| t["name"].as_str().expect("a term name"))
+        .collect();
+    assert_eq!(terms, vec!["source-gap", "sampling", "response"], "{r:#}");
+    let term = |i: usize| r["segments"][0]["terms"][i]["value"]["known"]["us"].as_u64();
+    let (gap, sampling, response) = (term(0), term(1), term(2));
+    // The 50 Hz timer's period, and one period of the 20 Hz sampling timer,
+    // each released at the next 1 ms kernel tick (RFC-0154 D5, GitHub #6786).
+    assert_eq!(gap, Some(20_000 + 1_000), "{r:#}");
+    assert_eq!(sampling, Some(50_000 + 1_000), "{r:#}");
+    let response = response.expect("the response is known");
+    assert!(
+        response >= 500,
+        "at least the sampling timer's own 500 µs: {r:#}"
+    );
+    assert_eq!(
+        r["verdict"]["bound"]["us"].as_u64(),
+        Some(21_000 + 51_000 + response),
+        "{r:#}"
+    );
+    assert!(chain_findings(&c, "tick.out").is_empty());
+}
+
+/// RFC-0154 D1 fire test: the same image with `crpd_us` removed from its
+/// timing profile has no bound, and the report names `crpd_us`.
+#[test]
+fn removing_one_timing_profile_row_unbounds_the_chain_naming_it() {
+    let sys: String = bounded_system_toml()
+        .lines()
+        .filter(|l| !l.starts_with("crpd_us"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let model = resolve(BOUNDED, "bounded-fire");
+    let c = compile_placed_with(&model, &bounded_facts("stub", &sys));
+    let r = route_verdict(&c, "tick.out");
+    assert_eq!(r["verdict"]["kind"], "unbounded", "{r:#}");
+    assert_eq!(
+        route_gaps(&r),
+        vec!["\"the `kernel-overhead` fact\" on \"/bounded/on_sample\"".to_string()],
+        "{r:#}"
+    );
+    // One finding per input route (the contract's `tick.out` has two; see
+    // its comment), each naming the row.
+    let found = chain_findings(&c, "tick.out");
+    assert_eq!(found.len(), 2, "{found:?}");
+    for f in found {
+        assert_eq!(f.diag, Diag::RtChainUnbounded);
+        assert!(f.message.contains("`crpd_us`"), "{}", f.message);
+    }
+}
+
+/// The same image on zenoh is refused, and for one reason only: zenoh writes
+/// the socket under its `zp.tx` lock, so every callback that publishes holds
+/// an RMW lock across a socket write and its execution time rests on the
+/// network (RFC-0150 S7.R1-lock, GitHub #6767). The chain names that refusal,
+/// and the step's only other gap, `zpico_exec`'s work, traces back to it.
+#[test]
+fn the_same_image_on_zenoh_is_refused_only_for_its_socket_write_under_zp_tx() {
+    use nros_orchestration_ir::rta::{CoreVerdicts, Outcome};
+    let model = resolve(BOUNDED, "bounded-zenoh");
+    let c = compile_placed_with(&model, &bounded_facts("zenoh", &bounded_system_toml()));
+    let under_zp_tx = "holding RMW lock `zp.tx` across a socket write";
+    let r = route_verdict(&c, "tick.out");
+    assert_eq!(r["verdict"]["kind"], "unanalysable", "{r:#}");
+    assert_eq!(
+        r["verdict"]["construct"],
+        format!(
+            "`/bounded/on_sample` {under_zp_tx}, so its own execution time rests on the network"
+        ),
+        "{r:#}"
+    );
+    let found = chain_findings(&c, "tick.out");
+    assert_eq!(found.len(), 2, "one per input route: {found:?}");
+    assert!(
+        found.iter().all(|f| f.diag == Diag::RtChainUnanalysable),
+        "{found:?}"
+    );
+    let rta = c.results.get::<Vec<CoreVerdicts>>("rta").expect("rta ran");
+    for cb in ["/bounded/on_tick", "/bounded/tick_in", "/bounded/on_sample"] {
+        let v = rta
+            .iter()
+            .flat_map(|core| &core.verdicts)
+            .find(|v| v.callback == cb)
+            .unwrap_or_else(|| panic!("no verdict of {cb}"));
+        let Outcome::Refused { construct, .. } = &v.outcome else {
+            panic!("{cb}: {:?}", v.outcome);
+        };
+        assert!(construct.contains(under_zp_tx), "{cb}: {construct}");
+        // The step's gaps are that refusal and the backend task's work it
+        // reaches, and nothing the stub image leaves out.
+        let mut dims: Vec<&str> = v
+            .gaps
+            .iter()
+            .map(|g| g.dim)
+            .filter(|d| *d != "queue-depth")
+            .collect();
+        dims.sort_unstable();
+        dims.dedup();
+        assert_eq!(
+            dims,
+            vec!["rmw-backend", "rmw-lock-io"],
+            "{cb}: {:?}",
+            v.gaps
+        );
+        let backend = v
+            .gaps
+            .iter()
+            .find(|g| g.dim == "rmw-backend")
+            .expect("the backend task's gap");
+        assert!(
+            backend.reason.contains("`zpico_exec`") && backend.reason.contains(under_zp_tx),
+            "{cb}: {}",
+            backend.reason
+        );
+    }
 }

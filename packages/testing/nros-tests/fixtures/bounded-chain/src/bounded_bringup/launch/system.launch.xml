@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<!-- RFC-0154 D1 acceptance image. The node `name` matches system.toml's
+     [[component]].name and the `nodes:` key of system.contract.yaml beside
+     this file. -->
+<launch>
+    <node pkg="bounded_pkg" exec="bounded" name="bounded"/>
+</launch>

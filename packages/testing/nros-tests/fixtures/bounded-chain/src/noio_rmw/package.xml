@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>noio_rmw</name>
+  <version>0.0.0</version>
+  <description>
+    A descriptor-only RMW provider for the analysis: it announces `rmw noio`
+    and states, in the sibling `nros-rmw.toml`, a backend with no tasks of its
+    own and no locks. It is never built.
+  </description>
+  <maintainer email="dev@example.com">Developer</maintainer>
+  <license>Apache-2.0</license>
+  <export>
+    <build_type>nros_cargo</build_type>
+    <nano_ros_provides kind="rmw" name="noio"/>
+  </export>
+</package>
