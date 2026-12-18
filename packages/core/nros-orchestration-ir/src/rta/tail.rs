@@ -31,11 +31,11 @@
 //! gets no verdict of its own: what the analysis owes it is its load.
 //!
 //! A pass's own work (its chores, idle polls and monitor check) runs once
-//! per wake of its level, so it is charged once per release of every source
-//! that wakes the level ([`pass_overhead_loads`]). That needs the runner's
-//! premise that every wake has a named source with a stated rate
-//! ([`PassWake`]); while the runner does not state it, that term alone is
-//! refused.
+//! per wake of its level. A wake that releases a member is charged here, once
+//! per release of one of the level's callbacks and once per request to a
+//! built-in service it serves ([`pass_overhead_loads`]); a wake that
+//! releases no member is a named source the executor states, charged as a
+//! pass of its own by [`super::wake`].
 //!
 //! A more urgent level that waits for the lock waits for that hold. How long
 //! depends on two stated facts of the executor that runs the core
@@ -554,6 +554,12 @@ fn released_at_completion<'c>(core: &'c Core, cb: &str, a: Arrival) -> Result<Ar
 /// wake that releases none of the level's members is a named source the
 /// executor states, charged as a job of its own by [`super::wake`]. A core
 /// with no tail piece runs no executor pass and gets none.
+///
+/// Two cases charge more than happens, and both are upper bounds, so leave
+/// them: a pass that releases several callbacks at once pays its own work
+/// once per release, and on a backend whose link traffic is a turn
+/// (`link_callback` false) a request frame is charged once as a turn by
+/// [`super::wake`] and again here per request.
 pub(super) fn pass_overhead_loads(core: &Core, me: &Task) -> Result<PieceLoad, Refusal> {
     let mut out = PieceLoad::default();
     if core.tail_pieces.is_empty() {
