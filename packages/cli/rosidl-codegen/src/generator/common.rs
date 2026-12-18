@@ -7,8 +7,8 @@ use crate::{
     types::{
         C_DEFAULT_SEQUENCE_CAPACITY, C_DEFAULT_STRING_CAPACITY, CPP_DEFAULT_SEQUENCE_CAPACITY,
         CPP_DEFAULT_STRING_CAPACITY, NrosCodegenMode, c_cdr_read_method_for_op,
-        c_cdr_write_method_for_op, constant_value_to_rust, cpp_type_for_field_heap, escape_keyword,
-        repr_c_type_for_field, to_c_package_name,
+        c_cdr_write_method_for_op, constant_value_to_rust, cpp_type_for_field_heap,
+        escape_cpp_keyword, escape_keyword, repr_c_type_for_field, to_c_package_name,
     },
     utils::to_snake_case,
 };
@@ -796,7 +796,8 @@ pub(super) fn build_c_field(
         };
 
     Ok(CField {
-        name: escape_keyword(name),
+        // GitHub #7082: a C++ keyword escape, not Rust's.
+        name: escape_cpp_keyword(name),
         field_type: field_type.clone(),
         is_configurable: field.configurable,
         cap: field.configured_cap(),
@@ -1007,7 +1008,10 @@ pub(super) fn build_cpp_field(
     current_package: Option<&str>,
     storage: CppStorage,
 ) -> CppField {
-    let escaped_name = escape_keyword(&field.name);
+    // GitHub #7082: a C++ keyword escape, not Rust's. The Rust FFI mirror
+    // (`build_cpp_ffi_field`) keeps Rust's escape; the two structs match by
+    // field ORDER, never by name.
+    let escaped_name = escape_cpp_keyword(&field.name);
     let capped = field.storage_type();
     let field_type: &FieldType = capped.as_ref();
     // phase-335 step 2 — CppField carries the NEUTRAL facts; the `cpp_type` /
