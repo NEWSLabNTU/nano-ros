@@ -493,14 +493,24 @@ def junit_seconds(path: Path | None) -> dict[str, float]:
     return {c.get("name", ""): float(c.get("time") or 0) for c in root.iter("testcase")}
 
 
-def junit_tsv(path: Path) -> str:
-    """`name rc wall_ms cpu_ms` per test, the pre-push log's format."""
+def junit_tsv(path: Path, usage: Path | None = None) -> str:
+    """`name rc wall_ms cpu_ms` per test, the pre-push log's format. The CPU
+    comes from the harness's usage records (`--usage <dir>`, GitHub #7128);
+    a test without one reads 0."""
     import xml.etree.ElementTree as ET
+    cpu = {}
+    if usage is not None and usage.is_dir():
+        for f in usage.iterdir():
+            for line in f.read_text().splitlines():
+                parts = line.split("\t")
+                if len(parts) == 3:
+                    cpu[parts[0]] = parts[2]
     rows = []
     for c in ET.parse(path).getroot().iter("testcase"):
         failed = any(x.tag in ("failure", "error") for x in c)
-        rows.append(f"{c.get('name', '')}\t{1 if failed else 0}\t"
-                    f"{int(float(c.get('time') or 0) * 1000)}\t0")
+        name = c.get('name', '')
+        rows.append(f"{name}\t{1 if failed else 0}\t"
+                    f"{int(float(c.get('time') or 0) * 1000)}\t{cpu.get(name, 0)}")
     return "\n".join(rows) + ("\n" if rows else "")
 
 
@@ -951,7 +961,8 @@ def main(argv: list[str]) -> int:
         print("\n".join(lane_steps(b, argv[1])))
         return 0
     if argv[:1] == ["--junit-tsv"]:
-        print(junit_tsv(Path(argv[1])), end="")
+        usage = Path(argv[argv.index("--usage") + 1]) if "--usage" in argv else None
+        print(junit_tsv(Path(argv[1]), usage), end="")
         return 0
     b, problems = buckets()
 

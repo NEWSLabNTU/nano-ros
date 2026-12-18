@@ -37,6 +37,7 @@ MACHINE_READ = {
     "Island-Snapshot": "scripts/check/check-island-snapshot-inputs.py",
     "Fixes-Lane": "scripts/ci/lane-fix-dispatch.py",
     "Changelog": "scripts/changelog-audit.py",
+    "Gate-Budget": "scripts/check/check-gate-time-budget.py",
 }
 
 _REC, _SEP = "\x01", "\x02"
@@ -168,6 +169,7 @@ def self_test() -> int:
         Commit("a" * 40, "x\n\nIsland-Snapshot: checked 1111\n", True, ["f"]),
         Commit("b" * 40, "y\n\nIsland-Snapshot: checked 2222\nFixes-Lane: nightly\n", False),
         Commit("c" * 40, "z\n\nChangelog: none\n", False),
+        Commit("d" * 40, "w\n\nGate-Budget: default why\n", False),
     ]
     on, empty = values(rows, "Island-Snapshot")
     chk("a value on a commit with files counts", on == ["checked 1111"])

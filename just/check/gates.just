@@ -46,6 +46,17 @@ gate-cache-keys-agree:
 gate-lists:
     @python3 scripts/check/check-gate-lists.py
 
+# GitHub #7128 -- a fast-line gate's time budget is a ratchet: against the
+# branch's base, an entry in .config/gate-time-budgets.toml may be removed or
+# lowered, never added or raised, unless a commit that changes files says why
+# (`Gate-Budget: <gate> <why>`). The budget itself is judged by
+# `nextest-gates` from each gate's measured CPU. Both modes run the
+# script's self-test first.
+# guideline: GL-0162
+[private]
+gate-time-budget-ratchet:
+    @python3 scripts/check/check-gate-time-budget.py --ratchet
+
 # guideline: GL-0057
 [private]
 gate-selftests:
@@ -414,6 +425,11 @@ nextest-gates *args:
     rc=0
     # Never a previous run's: the verdict below reads this file.
     rm -f "$tgt/nextest/default/junit.xml"
+    # Each gate's wall and CPU time, written by the harness (GitHub #7128):
+    # the time budget below and the timings file read them.
+    export NROS_GATE_RUSAGE_DIR="$tgt/nextest/default/gate-usage"
+    rm -rf "$NROS_GATE_RUSAGE_DIR"
+    mkdir -p "$NROS_GATE_RUSAGE_DIR"
     # The proxy's toolchain, as `cargo nextest` would have had it (#5388).
     source scripts/lib/nextest-toolchain.sh
     nros_nextest_toolchain
@@ -425,8 +441,16 @@ nextest-gates *args:
     # under nextest and is 0.
     if [ -n "${NROS_GATE_TIMINGS_FILE:-}" ]; then
         python3 scripts/check/check-gate-lists.py --junit-tsv "$tgt/nextest/default/junit.xml" \
+            --usage "$NROS_GATE_RUSAGE_DIR" \
             > "$NROS_GATE_TIMINGS_FILE" || echo "nextest-gates: could not write $NROS_GATE_TIMINGS_FILE" >&2
     fi
+    # GitHub #7128: a fast-line gate over its CPU budget, or its wall time far
+    # over its hosted median, fails the run by name. Judged from the records
+    # this run wrote, so it costs no second run; a red run is judged as well,
+    # so a slow gate is named beside whatever else failed.
+    budget_rc=0
+    python3 scripts/check/check-gate-time-budget.py --records "$NROS_GATE_RUSAGE_DIR" || budget_rc=$?
+    [ "$rc" -eq 0 ] && [ "$budget_rc" -ne 0 ] && exit "$budget_rc"
     # #5204 — the flake quarantine reaches the gates. A gate whose every
     # failure is in `.config/flake-quarantine.toml` stops blocking, still runs
     # and still reports; anything else keeps nextest's verdict. One decider,

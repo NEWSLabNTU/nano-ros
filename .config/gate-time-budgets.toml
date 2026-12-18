@@ -1,0 +1,178 @@
+# Fast-line gate CPU budgets (GitHub #7128). Judged by
+# scripts/check/check-gate-time-budget.py after every `nextest-gates` run;
+# a ratchet: entries may be removed or lowered, never added or raised
+# without a `Gate-Budget: <gate> <why>` commit trailer.
+
+[fast]
+# Every fast gate without an entry below.
+default_cpu_s = 10
+# The tier's summed CPU, and how many gates it was measured over.
+total_cpu_s = 2041
+total_gates = 756
+# Any one fast gate's wall time, on any host.
+wall_cap_s = 900
+
+[[gate]]
+name = "fast::check::board-examples"
+cpu_s = 80
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::book-audience"
+cpu_s = 27
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::book-links"
+cpu_s = 25
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::book-probe-tracks"
+cpu_s = 38
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::capability-flavour-guards"
+cpu_s = 14
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::cli-old-spellings"
+cpu_s = 29
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::comment-names"
+cpu_s = 13
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::config-reads-through-registry"
+cpu_s = 18
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::cpp-capability-layout"
+cpu_s = 38
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::declared-qos-registration"
+cpu_s = 37
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::default-gates-run-somewhere"
+cpu_s = 19
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::disk-floor"
+cpu_s = 51
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::doc-refs"
+cpu_s = 11
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::fixtures-manifest"
+cpu_s = 18
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::fixtures-manifest-subcommands"
+cpu_s = 28
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::gate-host-lock"
+cpu_s = 18
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::hook-repo-side-effects"
+cpu_s = 169
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::host-platform-vocabulary"
+cpu_s = 14
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::interop-verdict-ledger"
+cpu_s = 24
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::knob-ends"
+cpu_s = 14
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::knob-single-reader"
+cpu_s = 11
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::lane-contracts"
+cpu_s = 14
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::layer-dependencies"
+cpu_s = 11
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::live-peer-board-build"
+cpu_s = 23
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::nros-c-feature-agreement"
+cpu_s = 11
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::pool-inventory"
+cpu_s = 25
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::rmw-ret-sign"
+cpu_s = 11
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::test-precondition-guards"
+cpu_s = 13
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::test-scripts-have-callers"
+cpu_s = 12
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::user-surface-ids"
+cpu_s = 34
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::zenoh-feature-off-compile"
+cpu_s = 12
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::zephyr-fixture-id"
+cpu_s = 18
+reason = "already this slow when the budget landed; lower it as it is fixed"
+
+[[gate]]
+name = "fast::check::zephyr-module-binding"
+cpu_s = 16
+reason = "already this slow when the budget landed; lower it as it is fixed"

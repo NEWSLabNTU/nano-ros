@@ -225,6 +225,9 @@ fn run(root: &Path, name: &str, target: &str, unit: Option<&str>) -> ExitCode {
         // the same domain. Those sites read the host's temp dir from here.
         .env("NROS_HOST_TMPDIR", host_tmpdir())
         .env_remove("NROS_GATE_LIST_UNITS")
+        // The usage records are this run's; a gate that runs a nested gate
+        // lane (pristine-checkout) gives that lane its own directory.
+        .env_remove("NROS_GATE_RUSAGE_DIR")
         .env("NROS_GATE_SKIP_LEDGER", &ledger)
         // The ledger and strict mode belong to THIS checkout's gates; a gate's
         // nested subject in a scratch checkout keeps its own
@@ -246,7 +249,14 @@ fn run(root: &Path, name: &str, target: &str, unit: Option<&str>) -> ExitCode {
     for k in inherited {
         cmd.env_remove(k);
     }
+    let cpu_before = children_cpu_ms();
+    let started = Instant::now();
     let (status, terminated) = run_own_group(cmd, name);
+    record_usage(
+        name,
+        started.elapsed().as_millis(),
+        children_cpu_ms().saturating_sub(cpu_before),
+    );
     let left = leftovers(root, &tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     let skipped = std::fs::read_to_string(&ledger).unwrap_or_default();
@@ -298,6 +308,56 @@ static SIGNALLED: AtomicI32 = AtomicI32::new(0);
 unsafe extern "C" {
     fn signal(signum: i32, handler: usize) -> usize;
     fn kill(pid: i32, sig: i32) -> i32;
+    fn getrusage(who: i32, usage: *mut RUsage) -> i32;
+}
+
+/// `struct rusage` on Linux (glibc and musl, 64-bit and 32-bit time alike up
+/// to the two `timeval`s this reads): `ru_utime`, `ru_stime`, then fourteen
+/// `long`s. Declared at full size so the kernel's write stays in bounds.
+#[repr(C)]
+struct RUsage {
+    utime: TimeVal,
+    stime: TimeVal,
+    rest: [core::ffi::c_long; 14],
+}
+
+#[repr(C)]
+struct TimeVal {
+    sec: core::ffi::c_long,
+    usec: core::ffi::c_long,
+}
+
+const RUSAGE_CHILDREN: i32 = -1;
+
+/// User + system CPU, in ms, of every child this process has WAITED for.
+/// The harness runs one gate per process (nextest's protocol), so the
+/// difference across `run_own_group` is that gate's CPU, whatever else the
+/// host was doing at the time. A grandchild that daemonized away from the
+/// gate's tree is not counted; nothing the gate waits for is missed.
+fn children_cpu_ms() -> u128 {
+    let mut u = RUsage {
+        utime: TimeVal { sec: 0, usec: 0 },
+        stime: TimeVal { sec: 0, usec: 0 },
+        rest: [0; 14],
+    };
+    // SAFETY: `u` is a writable `struct rusage`-sized buffer for the call.
+    if unsafe { getrusage(RUSAGE_CHILDREN, &mut u) } != 0 {
+        return 0;
+    }
+    let ms = |t: &TimeVal| t.sec as u128 * 1000 + t.usec as u128 / 1000;
+    ms(&u.utime) + ms(&u.stime)
+}
+
+/// One `name\twall_ms\tcpu_ms` line per gate in `NROS_GATE_RUSAGE_DIR`, which
+/// `just check nextest-gates` sets to a fresh directory per run and reads
+/// back for the time budget (`scripts/check/check-gate-time-budget.py`,
+/// GitHub #7128). Unset (one gate run by hand): nothing to write.
+fn record_usage(name: &str, wall_ms: u128, cpu_ms: u128) {
+    let Some(dir) = std::env::var_os("NROS_GATE_RUSAGE_DIR") else {
+        return;
+    };
+    let file = PathBuf::from(dir).join(name.replace([':', '/', '#', '@'], "_"));
+    let _ = std::fs::write(file, format!("{name}\t{wall_ms}\t{cpu_ms}\n"));
 }
 const SIGHUP: i32 = 1;
 const SIGINT: i32 = 2;

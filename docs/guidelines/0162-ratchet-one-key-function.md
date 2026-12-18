@@ -4,7 +4,8 @@ title: A ratchet writes and compares its baseline through one key function
 category: K
 status: active
 source: []
-gate: convention
+gate:
+- gate-time-budget-ratchet
 nets: []
 incidents: []
 since: 2026-12
