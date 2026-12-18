@@ -328,6 +328,7 @@ static NATIVE_WORKSPACE_MIXED_ACTION_CLIENT_ENTRY_BINARY: OnceCell<PathBuf> = On
 static FREERTOS_POSIX_WORKSPACE_C_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static FREERTOS_POSIX_WORKSPACE_C_ZENOH_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static FREERTOS_POSIX_WORKSPACE_CPP_LEVELS_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static FREERTOS_AN536_WORKSPACE_CPP_LEVELS_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static FREERTOS_POSIX_WORKSPACE_CPP_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
 /// phase-263 C2a — cached path to the threadx-linux C workspace EMBEDDED entry
@@ -4037,6 +4038,30 @@ pub fn build_freertos_posix_workspace_c_entry() -> TestResult<&'static Path> {
     FREERTOS_POSIX_WORKSPACE_C_ENTRY_BINARY
         .get_or_try_init(|| {
             build_workspace_cmake_entry("workspace-c-freertos-posix", "c", "freertos_posix_entry")
+        })
+        .map(|p| p.as_path())
+}
+
+/// GitHub #7064 — levels-cpp's three preemption levels on FreeRTOS mps3-an536
+/// under QEMU (`mps3_an536` image). It is a row of the (FreertosMps2, Cpp,
+/// RealtimeSchedTasks) cell, since the board has no matrix axis (GitHub #6439),
+/// so it bakes that cell's router port behind the slirp gateway.
+pub fn build_freertos_an536_workspace_cpp_levels_entry() -> TestResult<&'static Path> {
+    FREERTOS_AN536_WORKSPACE_CPP_LEVELS_ENTRY_BINARY
+        .get_or_try_init(|| {
+            crate::fixtures::baked_locator::assert_row_dials_port(
+                "workspace-cpp-mps3-an536-freertos-levels",
+                crate::alloc::port_of(
+                    crate::matrix::PlatformId::FreertosMps2,
+                    crate::matrix::Lang::Cpp,
+                    crate::matrix::Workload::RealtimeSchedTasks,
+                ),
+            );
+            build_workspace_cmake_entry(
+                "workspace-cpp-mps3-an536-freertos-levels",
+                "cpp",
+                "mps3_an536_entry",
+            )
         })
         .map(|p| p.as_path())
 }

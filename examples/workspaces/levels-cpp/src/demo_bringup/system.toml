@@ -135,6 +135,20 @@ launch = "budget.launch.xml"
 board = "freertos-posix"
 locator = "tcp/127.0.0.1:11291"
 
+# GitHub #7064 -- the same three levels on the mps3-an536 (Cortex-R52)
+# FreeRTOS board under QEMU. The board has no test-matrix axis of its own
+# (GitHub #6439), so its row runs inside the mps2 C++ realtime cell and dials
+# that cell's router: `alloc::port_of(FreertosMps2, Cpp, RealtimeSchedTasks)`
+# = 8091, through QEMU's user-network gateway.
+[image.mps3_an536]
+board = "mps3-an536-freertos"
+locator = "tcp/10.0.2.2:8091"
+
+# GitHub #6895 -- the image reaches the router over QEMU's user network, which
+# can drop a handshake frame under load; one connect attempt is not enough.
+[board_config."mps3-an536-freertos"]
+connect_timeout_ms = 10000
+
 [image.zephyr]
 board = "zephyr"
 os_config = ["prj-zenoh.conf"]

@@ -26,6 +26,11 @@ checks the same order there, that the urgent level missed no activation, and
 reports the period it kept and how often each level was preempted. Its router
 listens on the image's baked locator, port 11291.
 
+The `mps3_an536` image runs them on the Cortex-R52 FreeRTOS board under QEMU,
+dialling the host router through the user-network gateway (`10.0.2.2:8091`).
+The same cell reads it as row `freertos/cpp-levels-an536`: the board has no
+matrix axis of its own, so it shares the mps2 C++ realtime cell and its port.
+
 ## The real-time verification images
 
 Three more Linux images share this bringup, each with its own launch file.

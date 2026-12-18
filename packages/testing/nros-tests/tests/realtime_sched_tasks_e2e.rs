@@ -107,6 +107,10 @@ enum Boot {
     /// tasks are pthreads the FreeRTOS scheduler runs one at a time, on the
     /// image's baked loopback locator. Observed on its own output.
     FreertosPosix,
+    /// GitHub #7064 -- FreeRTOS on QEMU mps3-an536 (Cortex-R52), on QEMU's
+    /// user network (the guest dials the router at 10.0.2.2). Observed on its
+    /// serial console.
+    FreertosAn536,
 }
 
 /// GitHub #6753 -- which QEMU target a [`Boot::ZephyrQemu`] row boots.
@@ -417,14 +421,27 @@ fn exec_for(platform: MP, lang: ML) -> Vec<Exec> {
             proof: Proof::CounterRatio3x,
             note: "#199 follow-up: C++ riscv_nuttx_entry over NuttxBoard::run_sched_tasks",
         }],
-        (MP::FreertosMps2, ML::Cpp) => vec![Exec {
-            label: "cpp",
-            resolver: freertos_cpp_entry,
-            port,
-            boot: Boot::FreertosMps2,
-            proof: Proof::SerialTicks(&["ctrl", "aux", "telem"]),
-            note: "phase-274 W3 (#126) + #144 chained sched task spawn: ctrl(10ms)/aux(50ms)/telem(100ms)",
-        }],
+        (MP::FreertosMps2, ML::Cpp) => vec![
+            Exec {
+                label: "cpp",
+                resolver: freertos_cpp_entry,
+                port,
+                boot: Boot::FreertosMps2,
+                proof: Proof::SerialTicks(&["ctrl", "aux", "telem"]),
+                note: "phase-274 W3 (#126) + #144 chained sched task spawn: ctrl(10ms)/aux(50ms)/telem(100ms)",
+            },
+            // GitHub #7064 -- levels-cpp on mps3-an536. The board has no matrix
+            // axis (#6439), so it is a second row of this cell, on its port.
+            Exec {
+                label: "cpp-levels-an536",
+                resolver: freertos_an536_cpp_levels_entry,
+                port,
+                boot: Boot::FreertosAn536,
+                proof: Proof::LevelOrder,
+                note: "#7064: levels-cpp on QEMU mps3-an536 — three levels, one FreeRTOS task each, \
+                   preemption read off the serial console",
+            },
+        ],
         (MP::FreertosMps2, ML::C) => vec![Exec {
             label: "c",
             resolver: freertos_c_entry,
@@ -510,6 +527,10 @@ fn linux_cpp_rclcpp_entry() -> TestResult<PathBuf> {
 fn linux_rust_derived_entry() -> TestResult<PathBuf> {
     build_native_workspace_rust_realtime_derived_entry().map(|p| p.to_path_buf())
 }
+fn freertos_an536_cpp_levels_entry() -> TestResult<PathBuf> {
+    nros_tests::fixtures::build_freertos_an536_workspace_cpp_levels_entry().map(|p| p.to_path_buf())
+}
+
 fn freertos_posix_cpp_levels_entry() -> TestResult<PathBuf> {
     nros_tests::fixtures::build_freertos_posix_workspace_cpp_levels_entry().map(|p| p.to_path_buf())
 }
@@ -693,7 +714,8 @@ fn require_cell_env(boot: Boot) {
         | Boot::NuttxRiscv
         | Boot::FreertosMps2
         | Boot::ThreadxLinux
-        | Boot::FreertosPosix => {
+        | Boot::FreertosPosix
+        | Boot::FreertosAn536 => {
             require_zenohd();
         }
         // The zephyr cells historically gate on the router START (below)
@@ -740,6 +762,16 @@ fn require_cell_env(boot: Boot) {
                 nros_tests::unmet!("qemu-system-arm not found");
             }
         }
+        Boot::FreertosAn536 => {
+            if !freertos::is_freertos_available() {
+                nros_tests::unmet!(
+                    "no FreeRTOS kernel tree provisioned — run `just freertos setup`, or set FREERTOS_DIR"
+                );
+            }
+            if !is_qemu_available() {
+                nros_tests::unmet!("qemu-system-arm not found");
+            }
+        }
         Boot::FreertosPosix => {
             if !freertos::is_freertos_available() {
                 nros_tests::unmet!(
@@ -751,33 +783,47 @@ fn require_cell_env(boot: Boot) {
     }
 }
 
-/// GitHub #7064 -- how many runs of the 5 Hz level the FreeRTOS POSIX image
+/// GitHub #7064 -- how many runs of the 5 Hz level a FreeRTOS level image
 /// gets (about 4 s), so every ordering has occurred many times. The run is
 /// ended by the test: the FreeRTOS level runner does not read
 /// `NROS_ENTRY_SPIN_MS` (GitHub #7106).
-const FREERTOS_POSIX_LAZY_RUNS: u64 = 20;
+const FREERTOS_LAZY_RUNS: u64 = 20;
 
-/// GitHub #7064 -- `levels-cpp` on the FreeRTOS POSIX simulator. The proof is
+/// GitHub #7064 -- `levels-cpp` on FreeRTOS: the POSIX simulator, or QEMU
+/// mps3-an536. The proof is
 /// the zephyr cell's preemption ORDER plus the urgent level's activations:
 /// none missing, and at least half of what its period allows while the lazy
-/// level ran [`FREERTOS_POSIX_LAZY_RUNS`] times (200 ms each), which ties the
+/// level ran [`FREERTOS_LAZY_RUNS`] times (200 ms each), which ties the
 /// floor to the image's own clock rather than the host's. The
 /// period it kept and how often each level was preempted are REPORTED, never
 /// asserted, so a loaded host cannot make them a flake.
-fn freertos_posix_level_order(entry: &std::path::Path, platform: &str, lang: &str, cell: &Exec) {
-    let mut guest = ManagedProcess::spawn_image(Command::new(entry), "freertos-posix-levels")
-        .unwrap_or_else(|e| panic!("spawn the freertos-posix levels image: {e}"));
-    let last = format!("[lazy] end={}", FREERTOS_POSIX_LAZY_RUNS - 1);
-    let console = guest
-        .wait_for_output_pattern(&last, Duration::from_secs(60))
-        .unwrap_or_else(|e| {
+fn freertos_level_order(entry: &std::path::Path, platform: &str, lang: &str, cell: &Exec) {
+    let last = format!("[lazy] end={}", FREERTOS_LAZY_RUNS - 1);
+    let console = match cell.boot {
+        Boot::FreertosPosix => {
+            let mut guest =
+                ManagedProcess::spawn_image(Command::new(entry), "freertos-posix-levels")
+                    .unwrap_or_else(|e| panic!("spawn the freertos-posix levels image: {e}"));
+            let out = guest.wait_for_output_pattern(&last, Duration::from_secs(60));
             guest.kill();
-            panic!(
-                "[{platform} {lang}] the lazy level never reached `{last}` -- {}: {e}",
-                cell.note
-            )
-        });
-    guest.kill();
+            out
+        }
+        Boot::FreertosAn536 => {
+            let mut guest = QemuProcess::start_mps3_an536_user(entry)
+                .unwrap_or_else(|e| panic!("boot the mps3-an536 levels image: {e}"));
+            // Cold boot and the zenoh handshake under `-icount` first.
+            let out = guest.wait_for_output_pattern(&last, Duration::from_secs(180));
+            guest.kill();
+            out
+        }
+        other => unreachable!("{other:?} is not a FreeRTOS level row"),
+    }
+    .unwrap_or_else(|e| {
+        panic!(
+            "[{platform} {lang}] the lazy level never reached `{last}` -- {}: {e}",
+            cell.note
+        )
+    });
     let urgent = activations(&console, "urgent");
     let (u_in_m, u_in_l, m_in_l) = preemption_counts(&console);
     let period = urgent
@@ -816,10 +862,10 @@ fn freertos_posix_level_order(entry: &std::path::Path, platform: &str, lang: &st
         }
         // 20 ms against 200 ms: ten urgent releases per lazy one. Half of
         // that, so only a level that stopped running fails this.
-        let floor = FREERTOS_POSIX_LAZY_RUNS * 10 / 2;
+        let floor = FREERTOS_LAZY_RUNS * 10 / 2;
         if urgent.count < floor {
             return Err(format!(
-                "the urgent level ran {} time(s) over {FREERTOS_POSIX_LAZY_RUNS} lazy runs, \
+                "the urgent level ran {} time(s) over {FREERTOS_LAZY_RUNS} lazy runs, \
                  under the floor of {floor}",
                 urgent.count
             ));
@@ -844,9 +890,11 @@ fn anchor_timeout(boot: Boot) -> Duration {
         Boot::Native | Boot::ThreadxLinux | Boot::FreertosPosix => Duration::from_secs(20),
         Boot::ZephyrNativeSim => Duration::from_secs(60),
         // Freertos cells never take this path (serial proof).
-        Boot::NuttxArm | Boot::NuttxRiscv | Boot::FreertosMps2 | Boot::ZephyrQemu(_) => {
-            Duration::from_secs(90)
-        }
+        Boot::NuttxArm
+        | Boot::NuttxRiscv
+        | Boot::FreertosMps2
+        | Boot::FreertosAn536
+        | Boot::ZephyrQemu(_) => Duration::from_secs(90),
     }
 }
 
@@ -1205,8 +1253,9 @@ fn run_one(pcell: &MCell, cell: &Exec) {
         }
         return;
     }
-    if let (Proof::LevelOrder, Boot::FreertosPosix) = (cell.proof, cell.boot) {
-        freertos_posix_level_order(&entry, platform, lang, cell);
+    if let (Proof::LevelOrder, Boot::FreertosPosix | Boot::FreertosAn536) = (cell.proof, cell.boot)
+    {
+        freertos_level_order(&entry, platform, lang, cell);
         return;
     }
     if let Proof::LevelOrder = cell.proof {
@@ -1351,7 +1400,9 @@ fn run_one(pcell: &MCell, cell: &Exec) {
             )
         }
         Boot::FreertosMps2 => unreachable!("freertos cells use SerialTicks"),
-        Boot::FreertosPosix => unreachable!("freertos-posix cells use LevelOrder"),
+        Boot::FreertosPosix | Boot::FreertosAn536 => {
+            unreachable!("the FreeRTOS level rows use LevelOrder")
+        }
         Boot::ZephyrQemu(_) => unreachable!("zephyr QEMU cells use SerialDispatch"),
     };
 
