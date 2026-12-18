@@ -249,6 +249,11 @@ config NROS_SNTP_TIMEOUT_MS
 config NROS_TRACE_CALLBACKS
     bool
 
+# TRACE_RING_BYTES not stated: the module default (`knobs trace.ring_bytes`, `-DNROS_OVERRIDE_TRACE_RING_BYTES`)
+config NROS_TRACE_RING_BYTES
+    int
+    depends on NROS_TRACE_CALLBACKS
+
 # TRACE_TAKES not stated: the module default (`knobs trace.takes`, `-DNROS_OVERRIDE_TRACE_TAKES`)
 config NROS_TRACE_TAKES
     bool

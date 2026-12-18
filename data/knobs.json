@@ -3411,6 +3411,39 @@
       "prompt": "Emit callback register / start / end trace events"
     },
     {
+      "id": "TRACE_RING_BYTES",
+      "name": "trace.ring_bytes",
+      "table": "trace",
+      "field": "ring_bytes",
+      "surface": "[image.<id>.knobs.trace] ring_bytes",
+      "env": "NROS_TRACE_RING_BYTES",
+      "kconfig": "CONFIG_NROS_TRACE_RING_BYTES",
+      "cmake_override": "NROS_OVERRIDE_TRACE_RING_BYTES",
+      "board_key": null,
+      "type": "int",
+      "range": [
+        0,
+        16777216
+      ],
+      "unit": "bytes",
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "8192",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Portable trace ring size in bytes (0 = no ring)"
+    },
+    {
       "id": "TRACE_TAKES",
       "name": "trace.takes",
       "table": "trace",

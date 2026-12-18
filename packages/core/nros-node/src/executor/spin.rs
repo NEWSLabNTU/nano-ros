@@ -3141,6 +3141,12 @@ impl<'s> Executor<'s> {
     /// left it `None`). The single builder shared by every constructor path.
     fn assemble(session: SessionStore, slices: super::storage::ExecutorSlices<'s>) -> Self {
         // Every constructor passes here, with the defaults set below.
+        // GitHub #7073 -- the portable recorder becomes the trace sink unless the
+        // application installed one before opening its executor. Not in a unit
+        // test: a test's sink is its own thread's, and installing one here
+        // would turn on tracing in tests that assert there is none.
+        #[cfg(all(feature = "trace-ring", not(test)))]
+        super::trace_ring::install_default();
         #[cfg(feature = "registration-observer")]
         super::registration_observer::observe_executor_setting(
             super::registration_observer::ObservedExecutorSetting::Opened,

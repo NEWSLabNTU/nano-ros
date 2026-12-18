@@ -187,6 +187,10 @@ reason = "the executor's simulated clock; its lib unit tests compile only with i
 class = "harness"
 reason = "the executor's per-callback trace hooks; their lib unit tests compile only with them"
 
+[feature.trace-ring]
+class = "harness"
+reason = "the portable timestamped trace ring (the default sink outside Zephyr); its lib unit tests compile only with it"
+
 [feature.rtic]
 class = "config"
 config = "Rtic"
@@ -657,7 +661,7 @@ lib = true
 [[lane]]
 runner = "required-features-tests"
 crate = "nros-node"
-features = ["alloc", "log", "trace-callbacks"]
+features = ["alloc", "log", "trace-callbacks", "trace-ring"]
 lib = true
 
 [[lane]]

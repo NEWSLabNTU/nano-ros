@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "extern"
+from = 204
+delta = 1
+reason = "the portable trace ring's sink, nros_trace_ring_sink, is an extern \"C\" fn so a C image can install it with rclc_set_trace_sink; the TraceSink ABI requires that form"

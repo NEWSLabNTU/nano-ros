@@ -153,6 +153,12 @@ wake-latency-probe = ["portable-atomic/fallback"]
 # core names no platform; the board/app installs one at startup
 # (`executor::callback_trace::set_trace_sink`). Off by default.
 trace-callbacks = []
+# GitHub #7073 (RFC-0142 D7) -- the portable trace recorder: a timestamped
+# overwrite-oldest RAM ring (`executor::trace_ring`), sized by
+# `trace.ring_bytes` (`NROS_TRACE_RING_BYTES`) and installed as the DEFAULT sink
+# when an executor is assembled. For boards with no platform recorder; Zephyr
+# keeps its own (CTF, `zephyr.trace_ring_bytes`).
+trace-ring = ["trace-callbacks"]
 # Phase 128.C.3 — per-backend `rmw-*-cffi` features deleted. The
 # walker (`nros_rmw_cffi_walk_init_section`) discovers whichever
 # backend the manifest pulled in; `rmw-cffi` alone gates the vtable

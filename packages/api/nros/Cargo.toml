@@ -184,6 +184,9 @@ rmw-lending = ["nros-node/rmw-lending"]
 # rationale on `nros-node/trace-callbacks`. Off by default — the hooks sit on
 # the executor's hot path and must vanish in production.
 trace-callbacks = ["nros-node/trace-callbacks"]
+# GitHub #7073 -- the portable timestamped trace ring (RFC-0142 D7), the
+# default sink on boards with no platform recorder. Pure forward.
+trace-ring = ["trace-callbacks", "nros-node/trace-ring"]
 
 # Phase 128.G — bridge surface. `bridge` re-exports `nros_bridge`'s
 # Rust API (PubSubBridge etc.); `config` additionally pulls the TOML

@@ -54,6 +54,10 @@ pub use backing::{
 // paired stubs rather than naming it directly.
 #[cfg(all(any(has_rmw, test), feature = "trace-callbacks"))]
 pub mod callback_trace;
+// GitHub #7073 -- the portable trace recorder (RFC-0142 D7): a timestamped
+// RAM ring, installed as the default sink where no platform recorder is.
+#[cfg(all(any(has_rmw, test), feature = "trace-ring"))]
+pub mod trace_ring;
 // issue 2641 -- the application's trace markers. UNGATED: the id range check
 // runs in every build, and only the emission needs `callback_trace`.
 pub mod trace_marker;

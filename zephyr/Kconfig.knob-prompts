@@ -182,6 +182,10 @@ config NROS_SNTP_TIMEOUT_MS
 config NROS_TRACE_CALLBACKS
     bool "Emit callback register / start / end trace events"
 
+config NROS_TRACE_RING_BYTES
+    int "Portable trace ring size in bytes (0 = no ring)"
+    depends on NROS_TRACE_CALLBACKS
+
 config NROS_TRACE_TAKES
     bool "Trace every sample a subscription takes (marker 25, stamp 26/27)"
     depends on NROS_TRACE_CALLBACKS

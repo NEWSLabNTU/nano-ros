@@ -4,7 +4,7 @@ title: "Executor trace timeline: one event stream, one viewer format"
 status: Stable
 area: runtime-api
 since: 2026-11
-last-reviewed: 2026-11
+last-reviewed: 2026-12
 implements-tracked-by: [phase-578]
 amends: []
 supersedes: []
@@ -284,6 +284,64 @@ every other.
 A Zephyr run of the same image follows, with the same assertions through the
 CTF reader. That is the check that two recorders produce one timeline.
 
+### D7 — a portable recorder: the timestamped RAM ring (2026-12-18, GitHub #7073)
+
+D3 names one recorder per platform and leaves bare metal and POSIX without
+one. In practice only Zephyr (CTF) and the MPS2-AN385 FreeRTOS board
+(Tonbandgeraet, kernel events only) record anything. On MPS3-AN536 FreeRTOS,
+S32Z270 FreeRTOS, FreeRTOS on POSIX and Linux, an image built with
+`trace-callbacks` pays for the events and keeps none.
+
+**The recorder.** `nros_node::executor::trace_ring`, behind the `trace-ring`
+feature (which implies `trace-callbacks`, and is forwarded by `nros`, `nros-c`
+and `nros-cpp`), is an overwrite-oldest ring of 16-byte records in RAM:
+
+| word | content |
+| --- | --- |
+| 0 | `marker_id << 24 \| sequence` (low 24 bits) |
+| 1 | `arg` |
+| 2, 3 | timestamp, nanoseconds, low then high 32 bits |
+
+It is sized by the image knob `trace.ring_bytes` (`NROS_TRACE_RING_BYTES`,
+default 8192), rounded down to a power of two records. It is written in core,
+so it is the same code on every board, and it is lock-free: a writer reserves
+a slot with one `fetch_add`, marks it busy and publishes word 0 last. A reader
+skips a slot that a writer is in or has lapped, and counts it. It never
+guesses.
+
+**The timestamp: the recorder stamps it, on entry.** The sink ABI stays
+`unsafe extern "C" fn(u32, u32)`. The ring's sink, `nros_trace_ring_sink`,
+reads the platform's monotonic clock (`nros_platform_clock_ns`, through
+`Clock::steady`) when it is entered and stores the reading with the event.
+This is D4's rule ("every event's timestamp is the one the recorder put on
+it") applied to the new recorder, so every board follows one rule. Zephyr's
+CTF stamps an `app_marker` the same way.
+
+The alternative was to widen the ABI to `fn(u32, u32, u64)` with a timestamp
+the executor read. It was rejected for two reasons:
+- it would break every sink already installed, by applications and by C shims;
+- Zephyr's CTF event carries its own timestamp anyway, so the field would put a
+  second clock, which can disagree with the first, into that stream.
+
+The clock is the one the executor uses to judge deadlines and timer periods.
+So a callback's release (its start, 18), its completion (19) and a marker the
+application places at actuator-command egress (1..15) can be compared
+directly. The clock is boot-relative and means nothing to a peer.
+
+**Installation.** The executor installs the ring as the DEFAULT sink when it
+is assembled, with `set_trace_sink_if_unset`. A sink the application
+installed before opening its executor is kept. No board code is involved, so
+the cargo, CMake and NuttX roads all get the ring the same way. Zephyr never
+enables `trace-ring`, because it keeps CTF and its own CTF RAM ring
+(`zephyr.trace_ring_bytes`).
+
+**Still to come, in later steps of GitHub #7073:**
+- delivering `trace.callbacks` and `trace.ring_bytes` to non-Zephyr images on
+  the cargo and CMake roads;
+- a `nros run` capture that moves the ring off the target (semihosting or
+  UART framing under QEMU, a file on Linux and FreeRTOS on POSIX);
+- a reader for the ring in D3's converter.
+
 ## Rulings (2026-11-26)
 
 The user ruled all three questions as drafted, relayed by the manager session.
@@ -313,6 +371,9 @@ work item writes their emitters.
 
 ## Changelog
 
+- 2026-12-18 — Added D7: a portable RAM-ring recorder for the boards that
+  have no platform recorder. The recorder stamps each event on entry with the
+  platform monotonic clock, and the sink ABI is unchanged (GitHub #7073).
 - 2026-11-26 — Ruled: all three questions as drafted (a budget overrun is
   its own rule, `budget-overrun-runtime`; Perfetto; `trace_processor_shell`
   provisioned by the SDK for acceptance). Draft to Stable; work is phase-578
