@@ -1863,6 +1863,134 @@ cpp-heap-free-image-link:
     fi
     echo "OK: the heap-free C++ image links on a target with no C library"
 
+# GitHub #7074 (RFC-0156 D9) -- Eigen 3.4.0 (the submodule) through
+# `find_package(Eigen3)` on the pinned arm-none-eabi-gcc the FreeRTOS and
+# NuttX roads compile with, from a CMake project as a ported package reaches it
+# (packages/api/nros-cpp/tests/compile/eigen-embedded/). For Cortex-M3, M4F and
+# R5, -Werror:
+#   - with nano-ros's embedded defaults the probe links neither the heap nor
+#     newlib's `__assert_func` (measured: Eigen's assertions reach it, and its
+#     stdio links `_malloc_r`);
+#   - a target's own EIGEN_NO_DEBUG=7 reaches Eigen untouched (a static_assert
+#     in the probe) with nothing redefined;
+#   - `nros_eigen_defaults(<target> OFF)` leaves that target stock (its
+#     assertions back: `__assert_func` linked);
+#   - NROS_EIGEN_EMBEDDED_DEFAULTS=OFF (Cortex-M3) turns every default off.
+# Prints each target's sizes.
+[private]
+[metadata("tier", "build")]
+[group('needs:arm-gcc')]
+[group('needs:cmake')]
+[group('needs:submodules')]
+[group('cpu:2')]
+[metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "#7074")]
+[metadata("guideline", "none", "a size and symbol check of one ported library on embedded toolchains")]
+eigen-embedded:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source scripts/build/cargo.sh
+    if ! gcc="$(python3 scripts/lib/index_tool.py resolve arm-none-eabi-gcc arm-none-eabi-gcc)"; then
+        echo "ERROR: the pinned arm-none-eabi-gcc is not installed (nros setup --tool arm-none-eabi-gcc)." >&2
+        exit 1
+    fi
+    bin="$(dirname "$gcc")"
+    test -f third-party/eigen/eigen/Eigen/Core || { echo "ERROR: the Eigen submodule is not checked out (git submodule update --init third-party/eigen/eigen)." >&2; exit 1; }
+    out="$(nros_scoped_target_dir check-eigen-embedded)"
+    mkdir -p "$out"
+    # `grep -c`, not `-q`: -q exits at the first match, nm takes SIGPIPE, and
+    # pipefail turns a found symbol into "absent" (measured, intermittently).
+    has() { [ "$("$bin/arm-none-eabi-nm" "$1" | awk '{print $NF}' | grep -cxE "$2")" -gt 0 ]; }
+    build() { # <dir> <knob> <cpu flags>
+        cmake -S packages/api/nros-cpp/tests/compile/eigen-embedded -B "$1" -G Ninja \
+            -DCMAKE_SYSTEM_NAME=Generic -DCMAKE_CXX_COMPILER="$bin/arm-none-eabi-g++" \
+            -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY "-DCMAKE_CXX_FLAGS=$3" \
+            -DNROS_EIGEN_EMBEDDED_DEFAULTS="$2" >"$1.log" 2>&1 \
+            && ninja -C "$1" >>"$1.log" 2>&1 \
+            || { cat "$1.log" >&2; echo "ERROR: the Eigen probe project does not build ($3, defaults $2)." >&2; exit 1; }
+    }
+    for target in "cortex-m3:-mcpu=cortex-m3 -mthumb" \
+                  "cortex-m4f:-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16" \
+                  "cortex-r5:-mcpu=cortex-r5 -mfloat-abi=hard -mfpu=vfpv3-d16"; do
+        name="${target%%:*}"
+        build "$out/$name" ON "${target#*:}"
+        if has "$out/$name/probe_default.elf" '(malloc|_malloc_r|__assert_func)'; then
+            echo "ERROR: Eigen on $name reaches the heap or newlib's assert with the embedded defaults:" >&2
+            "$bin/arm-none-eabi-nm" "$out/$name/probe_default.elf" | grep -E ' (malloc|_malloc_r|__assert_func)$' >&2
+            exit 1
+        fi
+        has "$out/$name/probe_override.elf" '__assert_func' || {
+            echo "ERROR: on $name nros_eigen_defaults(<target> OFF) left the defaults on (no __assert_func linked)." >&2
+            exit 1
+        }
+        if has "$out/$name/probe_own_def.elf" '__assert_func'; then
+            echo "ERROR: on $name a target defining EIGEN_NO_DEBUG itself has Eigen's assertions linked." >&2
+            exit 1
+        fi
+        sizes="$("$bin/arm-none-eabi-size" "$out/$name/probe_default.elf" | tail -1)"
+        read -r text data bss _ <<<"$sizes"
+        echo "  - Eigen 3.4.0 on $name: text $text, data $data, bss $bss bytes; no malloc, no __assert_func; a target's own definition and opt-out both hold"
+    done
+    build "$out/defaults-off" OFF "-mcpu=cortex-m3 -mthumb"
+    has "$out/defaults-off/probe_default.elf" '__assert_func' || {
+        echo "ERROR: NROS_EIGEN_EMBEDDED_DEFAULTS=OFF left the defaults on (no __assert_func linked)." >&2
+        exit 1
+    }
+    echo "OK: Eigen 3.4.0 links for Cortex-M3/M4F/R5 without the heap; a package's own definition, the per-target opt-out and the knob all hold"
+
+# GitHub #7074 -- the same Eigen probe RUN on a Cortex-M3: QEMU's mps2-an385,
+# newlib's semihosting C runtime (rdimon) and a two-word vector table
+# (eigen_mps2_vectors.c). The probe's exit status is QEMU's. Needs the pinned
+# QEMU, which no lane claims, so it runs where a host provisions one.
+[private]
+[metadata("tier", "build")]
+[group('needs:arm-gcc')]
+[group('needs:qemu')]
+[group('needs:submodules')]
+[group('cpu:2')]
+[metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "#7074")]
+[metadata("guideline", "none", "runs one ported library probe under QEMU")]
+eigen-embedded-qemu:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source scripts/build/cargo.sh
+    if ! gcc="$(python3 scripts/lib/index_tool.py resolve arm-none-eabi-gcc arm-none-eabi-gcc)"; then
+        echo "ERROR: the pinned arm-none-eabi-gcc is not installed (nros setup --tool arm-none-eabi-gcc)." >&2
+        exit 1
+    fi
+    # shellcheck source=scripts/lib/qemu-bin.sh
+    . scripts/lib/qemu-bin.sh
+    if ! qemu="$(nros_qemu_bin qemu-system-arm)" || [ -z "$qemu" ]; then
+        echo "ERROR: the pinned QEMU is not installed (nros setup --tool qemu)." >&2
+        exit 1
+    fi
+    # shellcheck source=scripts/lib/deadline.sh
+    . scripts/lib/deadline.sh
+    bin="$(dirname "$gcc")"
+    test -f third-party/eigen/eigen/Eigen/Core || { echo "ERROR: the Eigen submodule is not checked out (git submodule update --init third-party/eigen/eigen)." >&2; exit 1; }
+    out="$(nros_scoped_target_dir check-eigen-embedded)"
+    mkdir -p "$out"
+    "$bin/arm-none-eabi-gcc" -mcpu=cortex-m3 -mthumb -c -o "$out/vectors.o" \
+        packages/api/nros-cpp/tests/compile/eigen_mps2_vectors.c
+    "$bin/arm-none-eabi-g++" -std=c++17 -Os -fno-exceptions -fno-rtti -mcpu=cortex-m3 -mthumb \
+        -include packages/api/nros-eigen3/config/nros_eigen_embedded_defaults.h \
+        -isystem third-party/eigen/eigen -specs=rdimon.specs -Wl,--section-start=.vectors=0x0 \
+        -o "$out/eigen-mps2.elf" packages/api/nros-cpp/tests/compile/eigen_port_runtime.cpp \
+        "$out/vectors.o" -lm
+    rc=0
+    log="$("${NROS_DEADLINE[@]}" 120 "$qemu" -M mps2-an385 -cpu cortex-m3 -nographic -monitor none -serial none \
+        -semihosting-config enable=on,target=native -kernel "$out/eigen-mps2.elf" 2>&1)" || rc=$?
+    printf '%s\n' "$log"
+    matched="$(grep -c 'eigen probe: every value matches' <<<"$log" || true)"
+    if [ "$rc" -ne 0 ] || [ "$matched" -eq 0 ]; then
+        echo "ERROR: the Eigen probe failed on QEMU mps2-an385 (exit $rc)." >&2
+        exit 1
+    fi
+    echo "OK: Eigen 3.4.0 computes the expected values on a Cortex-M3"
+
 # Check C++ headers: formatting + freestanding syntax + nros-cpp clippy. The
 # clippy + syntax probe COMPILE nros-cpp/nros-c → build tier (check-build), NOT
 # the source-free push lane. (The clippy took `rmw-zenoh-cffi` until phase-506
@@ -3092,6 +3220,20 @@ cpp-runtime:
             "${_tf2_shim[@]}" "${_tf2_inc[@]}" -fsyntax-only \
             packages/api/nros-cpp/tests/compile/tf2_freestanding_probe.cpp \
             || { echo "check-cpp: the tf2 port does not parse freestanding (${_tf2_arm:-host libstdc++})" >&2; exit 1; }
+    done
+    # GitHub #7074 (RFC-0156) -- Eigen 3.4.0, the submodule at
+    # third-party/eigen/eigen, as Autoware uses it. Run twice: upstream's
+    # defaults, then the embedded configuration with assertions ON, where
+    # EIGEN_NO_MALLOC turns any heap allocation into a failed assertion.
+    test -f packages/api/nros-cpp/tests/compile/eigen_port_runtime.cpp || { echo "ERROR: eigen_port_runtime.cpp is MISSING -- this check would pass on absence." >&2; exit 1; }
+    test -f third-party/eigen/eigen/Eigen/Core || { echo "ERROR: the Eigen submodule is not checked out (git submodule update --init third-party/eigen/eigen)." >&2; exit 1; }
+    echo "  - Eigen 3.4.0 computes the expected values, and allocates nothing in fixed-size use (GitHub #7074)"
+    for _e3_defs in "" "-DEIGEN_NO_MALLOC -DEIGEN_DONT_VECTORIZE -DEIGEN_NO_IO"; do
+        # shellcheck disable=SC2086 # the defines are words
+        "$_cxx" -std=c++17 -O2 -Wall -Wextra -Werror $_e3_defs -isystem third-party/eigen/eigen \
+            -o "$gen/nros-cpp-tests-runtime/eigen_port_runtime" \
+            packages/api/nros-cpp/tests/compile/eigen_port_runtime.cpp
+        "$gen/nros-cpp-tests-runtime/eigen_port_runtime"
     done
     # issue 2081 -- the three-argument handler's request header carries the
     # request id the backend's take_request_with_info slot reported (a frame-

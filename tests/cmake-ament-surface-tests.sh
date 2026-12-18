@@ -255,6 +255,54 @@ refute "6b. ...each once, however often they are found" \
 expect "6b. ament_target_dependencies links both by upstream name" \
     "consumer LINK=[tf2::tf2;tf2_geometry_msgs::tf2_geometry_msgs]" "$out"
 
+# 6d. GitHub #7074 -- `find_package(Eigen3)` resolves to the pinned Eigen
+#     3.4.0 submodule with the variables and targets upstream's config sets,
+#     and REFUSES, naming the target and the remedy, where Eigen cannot build.
+d="$WORK/e3"; mkdir -p "$d"
+cat > "$d/CMakeLists.txt" <<CML
+cmake_minimum_required(VERSION 3.22)
+project(e3probe CXX)
+add_library(nros_runtime_stand_in INTERFACE)
+add_library(NanoRos::NanoRosCpp ALIAS nros_runtime_stand_in)
+include("$ROOT/cmake/NanoRosAmentSurface.cmake")
+find_package(eigen3_cmake_module REQUIRED)
+find_package(Eigen3 3.3 REQUIRED)
+add_library(consumer INTERFACE)
+ament_target_dependencies(consumer INTERFACE Eigen3)
+get_target_property(_c consumer INTERFACE_LINK_LIBRARIES)
+get_target_property(_d nros-eigen3 INTERFACE_COMPILE_OPTIONS)
+message(STATUS "e3 LINK=[\${_c}] DEFS=[\${_d}] INC=[\${EIGEN3_INCLUDE_DIR}] VER=[\${Eigen3_VERSION}] FOUND=[\${EIGEN3_FOUND}]")
+if(TARGET Eigen3::Eigen)
+    message(STATUS "e3 target Eigen3::Eigen exists")
+endif()
+CML
+out="$(AMENT_PREFIX_PATH= cmake -S "$d" -B "$d/b" 2>&1)" || true
+expect "6d. Eigen3 resolves to the pinned 3.4.0 submodule" \
+    "INC=[$ROOT/third-party/eigen/eigen] VER=[3.4.0] FOUND=[TRUE]" "$out"
+expect "6d. ament_target_dependencies links Eigen3 by name" "e3 LINK=[Eigen3::Eigen3]" "$out"
+expect "6d. upstream's target name Eigen3::Eigen exists" "e3 target Eigen3::Eigen exists" "$out"
+expect "6d. a host build is stock Eigen (no embedded defaults)" "DEFS=[_d-NOTFOUND]" "$out"
+out="$(AMENT_PREFIX_PATH= cmake -S "$d" -B "$d/on" -DNROS_EIGEN_EMBEDDED_DEFAULTS=ON 2>&1)" || true
+expect "6d. the knob ON gives the embedded defaults header" "nros_eigen_embedded_defaults.h" "$out"
+out="$(AMENT_PREFIX_PATH= cmake -S "$d" -B "$d/rtos" -DNROS_PLATFORM=freertos_armcm3 2>&1)" || true
+expect "6d. an RTOS platform takes the embedded defaults" \
+    "Eigen embedded defaults ON (platform family \`freertos\`)" "$out"
+# A cross build to Linux (CMAKE_SYSTEM_NAME set, so CMAKE_CROSSCOMPILING is
+# TRUE) is a hosted platform and stays stock Eigen.
+out="$(AMENT_PREFIX_PATH= cmake -S "$d" -B "$d/linuxcross" -DCMAKE_SYSTEM_NAME=Linux 2>&1)" || true
+expect "6d. a cross build to Linux stays stock Eigen" \
+    "Eigen embedded defaults OFF (platform family \`Linux\`)" "$out"
+# CMake wraps an error at a width the checkout path moves, so the refusals are
+# matched with their whitespace collapsed.
+out="$(AMENT_PREFIX_PATH= cmake -S "$d" -B "$d/zmin" -DCONFIG_CPP=y -DBOARD=mps2/an385 2>&1 | tr -s ' \n' '  ')" || true
+expect "6d. a Zephyr minimal-libcpp image is refused, naming the board" \
+    "Eigen3 is not available for" "$out"
+expect "6d. ...and the remedy" "CONFIG_GLIBCXX_LIBCPP=y" "$out"
+out="$(AMENT_PREFIX_PATH= cmake -S "$d" -B "$d/shim" \
+    "-DCMAKE_CXX_FLAGS=-nostdinc++ -isystem $ROOT/packages/boards/nros-board-threadx-qemu-riscv64/cxx-compat" 2>&1 | tr -s ' \n' '  ')" || true
+expect "6d. a toolchain whose only C++ library is a cxx-compat shim is refused" \
+    "does not compile with this toolchain" "$out"
+
 fi  # have_cli (cases 1-6)
 
 # 7. The default is asked from the nano-ros root's directory, so the probe

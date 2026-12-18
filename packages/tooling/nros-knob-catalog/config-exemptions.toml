@@ -349,6 +349,11 @@ reason = "the S32DS IDE integration's own language choice (integrations/s32ds/CM
 
 [[exempt]]
 list = "cmake"
+name = "NROS_EIGEN_EMBEDDED_DEFAULTS"
+reason = "a build switch of the ported Eigen package's own CMake (packages/api/nros-eigen3, RFC-0156 D9): whether the platform-keyed embedded-defaults header is forced into C++ sources that link Eigen; a compile policy of a carried library, not an image setting"
+
+[[exempt]]
+list = "cmake"
 name = "NROS_STACK_FLOOR"
 reason = "a mode of the build's stack-floor check (CHECK or OFF), which a toolchain file without GCC's -fcallgraph-info turns off; a switch of a build-time check, not an image setting"
 

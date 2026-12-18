@@ -193,6 +193,13 @@ def probe_arm_gcc() -> str | None:
     return None if r.returncode == 0 else "the pinned arm-none-eabi-gcc is not installed"
 
 
+def probe_qemu() -> str | None:
+    """The PINNED qemu-system-arm, the store's dist (GitHub #7074's Eigen run)."""
+    r = subprocess.run(["python3", "scripts/lib/index_tool.py", "resolve", "qemu",
+                        "qemu-system-arm"], cwd=ROOT, capture_output=True, text=True)
+    return None if r.returncode == 0 else "the pinned qemu-system-arm is not installed"
+
+
 def probe_sccache() -> str | None:
     """The pinned sccache (issue 3063): the store's copy, else a PATH copy that
     passes the pin's smoke probe. Asked of the index, not of PATH, so a shell
@@ -242,6 +249,7 @@ PROBES = {
     "west": probe_west,
     "build-tree": probe_build_tree,
     "arm-gcc": probe_arm_gcc,
+    "qemu": probe_qemu,
     "tiarmclang": probe_tiarmclang,
     "zsh": lambda: on_path("zsh"),
     "fish": lambda: on_path("fish"),

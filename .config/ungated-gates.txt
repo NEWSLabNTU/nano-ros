@@ -143,3 +143,12 @@ tiarmclang-image
 # as a build gate it runs in host-tests' nightly `check build`. Putting it on
 # the PR would cost every pull request a toolchain fetch for a ~2 s gate.
 hosted-cxx-opt-in
+
+# eigen-embedded and eigen-embedded-qemu (GitHub #7074) build the Eigen probe
+# with the PINNED arm-none-eabi toolchain (and run it under the pinned QEMU),
+# which only the `build` lane claims (`arm-gcc`; `qemu` no lane claims) and no
+# pull_request job provisions. Like hosted-cxx-opt-in, putting them on the PR
+# would cost every pull request a toolchain fetch; the host-side Eigen checks
+# (cpp-runtime's two configurations, cmake-ament-surface case 6d) run there.
+eigen-embedded
+eigen-embedded-qemu

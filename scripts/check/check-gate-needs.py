@@ -46,6 +46,9 @@ UNCLAIMED_OK = {
     # phase-575 W3 — TI Arm Clang is licence-gated ([gated.ti-arm-clang]): no
     # hosted image may carry it, and the self-hosted runner image claims it
     # only once it does (a private image, user ruling 2026-11-18).
+    # GitHub #7074 -- no lane's image carries the pinned QEMU; the Eigen
+    # Cortex-M3 run (`eigen-embedded-qemu`) runs where a host provisions it.
+    "qemu": "no gate lane provisions the pinned QEMU; `just check eigen-embedded-qemu` runs by name where `nros setup --tool qemu` has",
     "tiarmclang": "TI Arm Clang is licence-gated and never fetched, so no lane's image carries it yet; `just check tiarmclang-image` runs by name where TI_ARM_CLANG_ROOT names an install",
 }
 

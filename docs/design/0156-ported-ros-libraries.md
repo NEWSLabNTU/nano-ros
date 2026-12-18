@@ -57,9 +57,19 @@ recomputes them, so an edit to a carried file fails. A carried file is never
 edited; when one does not compile somewhere, the fix goes around it (D5).
 Carried files keep their licence headers, and `.clang-format-ignore` lists them.
 
-Not a submodule: the files carried are a dozen headers out of a large
-repository, a submodule pins a commit where the rule here pins the ROS
-*release*, and nano-ros carries no patch line for them.
+A SUBSET is copied, and a WHOLE library is a submodule. Copying fits a dozen
+headers out of a large repository (tf2's LinearMath is not a repository of its
+own). A library carried whole (Eigen, ~330 headers, 6.8 MB) is instead a
+submodule of the upstream repository at the release tag, untouched, under
+`third-party/<pkg>/`: nothing large lands in history, and it follows the
+repository's rule for an untouched third-party pin, with no `branch` in
+`.gitmodules`. The package directory still exists for its `UPSTREAM.toml`,
+whose `[submodule]` table records the path, tag and commit; the same gate
+checks that the gitlink is that commit, that `.gitmodules` sets no `branch`,
+and that a checked-out submodule has no local edits. Where the ROS distro
+builds against a distribution's package of the library rather than the
+upstream release, `UPSTREAM.toml` records every byte the two differ in and why
+it does not matter on a nano-ros target.
 
 **D3 — Authored files replace only what cannot be carried.** A header whose
 upstream needs something nano-ros does not provide (`rclcpp`, KDL, exceptions,
@@ -102,6 +112,80 @@ port makes, built with gcc and clang and parsed `-nostdinc++`, in
 `just check cpp-runtime`. A unit test of the values those call sites compute,
 against known answers.
 
+**D9 — Eigen (#7074): which targets build it, and in what configuration.**
+Eigen 3.4.0 needs a C++ standard library (`<cmath>`, `<complex>`, `<limits>`,
+`<algorithm>`, ...), so it is not a candidate for the shim growth D5 allows:
+growing a minimal shim to that is writing a C++ library. `FindEigen3.cmake`
+therefore REFUSES at configure time, naming the target and the remedy, on the
+two targets whose only C++ library is a minimal one: Zephyr against its
+minimal libcpp (remedy: `CONFIG_GLIBCXX_LIBCPP=y`), and any toolchain where
+`<Eigen/Core>` does not compile, such as the rv-virt ThreadX board's
+`cxx-compat` shim. Everywhere else it is the toolchain's answer, asked with a
+`try_compile`.
+
+Packages use Eigen directly, as in ROS 2 (`find_package(Eigen3)` or
+`eigen3_cmake_module`, `Eigen3::Eigen`, `${EIGEN3_INCLUDE_DIR}`), and nano-ros
+wraps none of its API (user ruling, #7074). What nano-ros adds is DEFAULTS:
+`EIGEN_NO_MALLOC`, `EIGEN_DONT_VECTORIZE`, `EIGEN_NO_IO` and `EIGEN_NO_DEBUG`.
+Whether a build takes them is keyed on the nano-ros PLATFORM, not on
+cross-compiling. An RTOS or bare-metal family (freertos, threadx, nuttx, zephyr,
+baremetal, px4) takes them. A hosted one is stock Eigen; that includes posix
+and a cross build to Linux, such as an aarch64 image. With no platform named,
+Zephyr is recognised by `ZEPHYR_BASE` and a `Generic` system as bare metal.
+`-DNROS_EIGEN_EMBEDDED_DEFAULTS=OFF` turns them off for the build, and
+`nros_eigen_defaults(<target> OFF)` for one target.
+
+A package's own definition wins, untouched, so the defaults cannot be `-D`
+flags on the interface. Measured with gcc and clang: `-DM` followed by a
+package's `-DM=<other>` is a hard error under `-Werror` ("redefined"). CMake
+also cannot see a consumer's own definitions from an interface property (the
+genex reads empty). The defaults are therefore a header,
+`packages/api/nros-eigen3/config/nros_eigen_embedded_defaults.h`. It is
+force-included ahead of each C++ source of a target that links Eigen, and it
+defines each default only where the package has not. A header runs after every
+`-D`, so nothing is redefined. As in stock Eigen, which tests these with
+`#ifdef`, a package's `M=0` still means ON. The gate builds a target that
+defines `EIGEN_NO_DEBUG=7` and asserts at compile time that Eigen sees 7, and
+a target opted out, whose assertions must be back. A package that defines one
+of these in a SOURCE file, after the forced header, must spell it as Eigen
+documents it, `#define M` (empty); any other value is a redefinition.
+
+Why `EIGEN_NO_DEBUG` and not `NDEBUG`, measured on the pinned
+arm-none-eabi-gcc 13.2 with newlib-nano: with Eigen's assertions on,
+`eigen_assert` reaches newlib's `__assert_func`, whose `fiprintf` pulls stdio
+and `_malloc_r` into an image whose Eigen code never allocates. With
+`EIGEN_NO_DEBUG` neither symbol is linked; `NDEBUG` would do the same and also
+silence the package's own `assert`s. On the host, the tests run with
+`EIGEN_NO_MALLOC` and assertions on, so any allocation in fixed-size use is a
+failure.
+
+Measured text size of the acceptance probe (fixed-size `Matrix3d`/`Vector3d`,
+`Quaterniond`, `Isometry3d`, a 4x4 LU and LLT solve), `-Os`, `--gc-sections`,
+entry at the probe, the embedded defaults, no malloc linked:
+
+| Toolchain | Target | text | data | bss |
+| --- | --- | ---: | ---: | ---: |
+| arm-none-eabi-gcc 13.2 (FreeRTOS, NuttX) | Cortex-M3 | 20,388 | 80 | 4 |
+| arm-none-eabi-gcc 13.2 | Cortex-M4F | 20,748 | 80 | 4 |
+| arm-none-eabi-gcc 13.2 | Cortex-R5 (VFPv3-D16) | 16,568 | 80 | 4 |
+
+The first three are gated (`just check eigen-embedded`), and the probe runs on
+QEMU's mps2-an385 (`just check eigen-embedded-qemu`). Measured by hand, not
+gated, with assertions still on: the Zephyr SDK 0.16.9 arm-zephyr-eabi
+(Cortex-M3, 41,449 text) and aarch64-zephyr-elf (51,205) toolchains, and
+riscv-none-elf-gcc 14.2 for rv32imac (54,353). riscv64-zephyr-elf compiles it
+only with `zephyr/cxx-compat` ahead of the toolchain's headers, whose `<cmath>`
+supplies the `fabsl` Eigen uses; xtensa (esp32s2) compiles. Measured, `EIGEN_DONT_VECTORIZE` moves the probe's
+text little on these targets (+80 bytes without it on Cortex-M4F, -16 on
+Cortex-R5).
+
+Eigen is MPL-2.0 (a few files carry BSD, Apache-2.0 or MINPACK notices, listed
+in its `COPYING.README`). MPL-2.0 is file-level copyleft: an image that
+includes Eigen's headers unchanged owes Eigen's source, which the submodule's
+URL and pin already name, and nothing for its own files. A change to an Eigen
+file would have to be published under MPL-2.0, which is one more reason D2
+carries it untouched.
+
 ## Alternatives considered
 
 - **Use upstream's headers as they are.** Fails on the first include chain
@@ -113,10 +197,12 @@ against known answers.
 
 ## Open questions
 
-1. `tf2_eigen` (#7070) carries nothing until Eigen reaches the targets. Whether
-   Eigen is a ported library under this RFC, an SDK dependency, or hosted-only is
-   that issue's decision.
+1. `tf2_eigen` (#7070) waited on Eigen. D9 settles where Eigen builds (a
+   ported library carried whole, refused where only a minimal C++ library
+   exists), so `tf2_eigen` follows D1-D7 on the targets D9 allows.
 
 ## Changelog
 
 - 2026-12 — created with #7067 (tf2, tf2_geometry_msgs) as the first library.
+- 2026-12 — D2: a library carried whole is an untouched upstream submodule
+  (Eigen, #7074). D9: Eigen's targets, refusals and embedded configuration.

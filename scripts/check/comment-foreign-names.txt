@@ -599,3 +599,6 @@ CDR_ENC_IS_VALID
 # TI Arm Clang runtime (its C library's lock and boot)
 _c_int00
 _nop
+
+# Eigen (its assertion macro, named in nano-ros's embedded-defaults header)
+eigen_assert
