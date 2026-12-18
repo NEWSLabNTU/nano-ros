@@ -504,8 +504,15 @@ three, each with the assumptions it rests on.
      boards is Absent naming that key. This is correct, not a regression;
    - **a fault-triggered chain starts at the fault**: a chain whose first edge is `violation` adds the
      monitor's period, plus its R⁺, as its source term (RFC-0154 D4), so detection time is not lost;
-   - **cycles**: the chain level never unrolls a cycle past its stated iteration bound (D10 case 1). A
-     feedback loop that crosses images stays refused (RFC-0154 D7);
+   - **cycles**: a release cycle is refused or rate-limited at the item level (D10 case 1), never unrolled
+     here. A **feedback loop** (a data-flow cycle holding at least one sampled edge) is stated as a chain
+     whose input and output are the same single topic X. Its route splits X's publisher into a start copy
+     (charged 0) and an end copy, so the chain traverses the loop exactly once and is composed like any
+     other chain. Its latency is the immediate-forward reading: from a publication of X to the first later
+     publication of X that depends on it or on any newer one, so an overwriting `latest` read does not make
+     the bound unsatisfiable. A release cycle that crosses images stays refused (RFC-0154 D7). A data-flow
+     loop that crosses images is bounded through RFC-0154 D7's cut, which needs each crossing publisher's
+     stated maximum inter-arrival time; without it the verdict is Unanalysable, naming that key;
    - **batching**: a subscription last in one drain's dispatch order waits behind the frame's other
      consumers. D8's within-worker interference already charges that under rank order.
 3. **Whole system.** All worker threads are checked to be schedulable *together*: every item bound and every
@@ -560,10 +567,10 @@ after it is part of the design.
      a reaction hook publishes a message whose late arrival is itself a monitored violation.
    - *Flaw:* every item on the cycle is `triggered` and none has an independent rate, so the release model is
      defined only in terms of itself, and the fixed point diverges or, worse, converges at zero load.
-   - *Rule:* the build finds every cycle (a strongly connected component of the item graph). A cycle is
-     analysable only if some edge on it is rate-limited by a stated periodic or sporadic bound, or the cycle
-     carries a stated iteration bound. Otherwise every item on it is **refused** ("a causal cycle with no
-     stated rate"). No statement other than a rate on the cycle fixes it.
+   - *Rule:* the build finds every cycle (a strongly connected component of D3's release relation). A cycle
+     is analysable only if some edge on it is rate-limited by a stated periodic or sporadic bound. An
+     iteration bound belongs to the chain level (D9), not here. Otherwise every item on it is **refused**
+     ("a causal cycle with no stated rate"). No statement other than a rate on the cycle fixes it.
 
 2. **Fan-in.**
    - *Toy:* one subscription is fed by two publishers. Or a per-wake chore is triggered by every item on its
@@ -680,9 +687,20 @@ after it is part of the design.
         release phase after the producer's bound (phase = R⁺ of the producer, a time-triggered offset), or
         leaves the hop as M2 and the report names the extra period it costs.
 
-      A data-flow **cycle** among co-released items has no precedence order. The build reports it and asks
-      for a stated rank on the cycle. An authored rank that contradicts a precedence is honoured for that
-      fact, and reported with the age it adds (as `placement_is_unauthored` rules).
+      A data-flow **cycle** among co-released items has no topological order, so the build cuts it, and no
+      author sets a rank for it. Every such cycle holds a sampled edge (an all-triggering one is refused
+      under case 1), and the cut always falls on one:
+      - **a loop chain is declared on the cycle** (D9): walking the ring from the publisher of the chain's
+        topic X, the cut is the last sampled edge before the walk returns to X. Every other co-released
+        pair on the ring is ordered topologically from X;
+      - **no loop chain is declared**: the same walk, from the cycle's item with the lowest item key (D6);
+      - **two loop chains on one cycle disagree**: the cut of the chain with the least slack wins, and the
+        report names the age that cut adds to the other chain.
+
+      The build reports which edge it cut and the M2 that edge pays. A loop chain's latency depends on the
+      cut, so RFC-0154 D8's certificate records the cut it was computed under. An authored rank that
+      contradicts a precedence is honoured for that fact, and reported with the age it adds (as
+      `placement_is_unauthored` rules).
     - *Evidence (L4, measured on #6873, which runs a same-session message ahead of a later timer in rank, then
       registration, order):*
       | Case | Median age |
@@ -1433,6 +1451,17 @@ fold it into the roadmap with a decision point". Each decision below holds until
 
 ## Changelog
 
+- 2026-12-19: feedback loops, from the rlm design note `docs/design/feedback-loops.md` (rlm cdb5c7d,
+  implemented in rlm v0.3.52):
+  - D9's cycles bullet: a feedback loop is a chain with equal single-topic ends, routed once through a split
+    of the topic's publisher, with the immediate-forward latency reading. "A feedback loop that crosses
+    images stays refused" now reads "a release cycle"; a data-flow loop across images is bounded through
+    RFC-0154 D7's cut, or Unanalysable naming the crossing's missing inter-arrival time;
+  - D10 case 1: the cycle is a strongly connected component of the release relation, and only a stated rate
+    makes it analysable (the iteration bound moved to the chain level);
+  - D10 case 12: a data-flow cycle among co-released items is cut on a sampled edge, chosen by a walk from
+    the loop chain's topic or, with none declared, from the lowest item key. No stated rank is asked for.
+    The certificate records the cut.
 - 2026-12-18: D3 and D15 item 2, read kinds and path reads, settled jointly with play_launch and taken in rlm
   v0.3.50:
   - a path states what it reads (`reads:`);
