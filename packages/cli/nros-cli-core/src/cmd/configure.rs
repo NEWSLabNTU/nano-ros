@@ -406,6 +406,12 @@ fn migrate(project: &Path) -> Result<()> {
         for m in &f.moved {
             eprintln!("nros configure --migrate: {}: {m}", shown.display());
         }
+        if let Some(why) = &f.refused {
+            eprintln!(
+                "nros configure --migrate: {}{why} -- still refused after migrating",
+                shown.display()
+            );
+        }
     }
     // On an installed SDK the project's `nros-sdk.lock` still pins what the
     // release that last built it had, and a build refuses a source or tool
@@ -425,6 +431,16 @@ fn migrate(project: &Path) -> Result<()> {
     }
     if !moved_any && rewritten.is_empty() && accepted.is_empty() {
         eprintln!("nros configure --migrate: nothing to migrate");
+    }
+    // A contract the passes could not make parse is not migrated, whatever
+    // the notes above said: stop here rather than report success over a
+    // file the next configure refuses.
+    let refused = rewritten.iter().filter(|f| f.refused.is_some()).count();
+    if refused > 0 {
+        eyre::bail!(
+            "nros configure --migrate: {refused} contract(s) still refused after migrating; \
+             edit the lines named above by hand, then rerun"
+        );
     }
     Ok(())
 }
@@ -1508,6 +1524,30 @@ mod tests {
         assert_eq!(stale_note(false, moved), Some(moved));
         let inputs = "inputs changed: system.toml";
         assert_eq!(stale_note(true, inputs), Some(inputs));
+    }
+
+    /// `--migrate` fails, naming the file and line, when a contract it
+    /// rewrote still does not parse. It used to print a "not rewritten" note
+    /// and go on as if the project were migrated.
+    #[test]
+    fn migrate_fails_on_a_contract_still_refused_after_migrating() {
+        let p = crate::test_support::scratch_dir("configure-migrate-still-refused");
+        std::fs::write(
+            p.join("gate.contract.yaml"),
+            "nodes:\n  gate:\n    sub:\n      hb:\n        max_age: \
+             { duration: $(param t) s, source: requirement }\n",
+        )
+        .unwrap();
+        let err = format!("{:#}", migrate(&p).expect_err("a refused contract fails"));
+        assert!(
+            err.contains("1 contract(s) still refused after migrating"),
+            "{err}"
+        );
+        let text = std::fs::read_to_string(p.join("gate.contract.yaml")).unwrap();
+        assert!(
+            text.contains("max_outage"),
+            "the rewrite is still written: {text}"
+        );
     }
 
     /// `--migrate` with no ROS sourced, on a project with messages to
