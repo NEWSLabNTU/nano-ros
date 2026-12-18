@@ -124,7 +124,7 @@ comment = '''
 // of its own (issue #6439), so it sits on the FreeRTOS coordinate.
 // `tests/freertos_an536_board_clock.rs` runs it.
 '''
-at = ["FreertosMps2", "Cpp", "Cyclonedds", "Pubsub", "Example"]
+at = ["FreertosMps2", "Cpp", "Cyclonedds", "Pubsub", "Workspace"]
 status = 'Runtime'
 with = '&[Config::ClockBoard]'
 

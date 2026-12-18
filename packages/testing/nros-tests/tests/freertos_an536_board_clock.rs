@@ -4,11 +4,11 @@
 //! (GitHub #7062, GitHub #7096).
 //!
 //! **Bucket (phase-329 W4): matrix consumer.** The configured cell
-//! `(FreertosMps2, Cpp, Cyclonedds, Pubsub, Example) + [ClockBoard]` of
+//! `(FreertosMps2, Cpp, Cyclonedds, Pubsub, Workspace) + [ClockBoard]` of
 //! `matrix::CELLS`: the mps3-an536 board has no platform axis of its own
 //! (issue #6439), so it sits on the FreeRTOS coordinate, as its Rust pair does.
 //!
-//! The image is the C++ workspace's `an536_talker_board_clock` (the pubsub
+//! The image is the C++ workspace's `an536_talker_board_clock` (the demo
 //! bringup): `[knobs.clock] source = "board"`, re-asking the board every 2 s
 //! because under `-icount` the monotonic clock and the RTC run at different
 //! rates, and a launch running the talker beside `clock_board_pkg`'s
@@ -42,7 +42,7 @@ use nros_tests::{
         QemuProcess, RequireFixture, build_freertos_workspace_cpp_an536_clock_board_entry,
         is_qemu_available,
     },
-    matrix::PlatformId,
+    matrix::{Config, PlatformId},
     output::{CLOCK_BOARD_PREFIX, clock_board_readings, clock_latched_source},
 };
 use std::{
@@ -175,4 +175,26 @@ fn the_an536_board_clock_follows_host_utc() {
             pair[1].0
         );
     }
+}
+
+/// The case above answers exactly the cell `matrix::consumer_of` routes here.
+#[test]
+fn cases_bound_to_matrix_cells() {
+    use nros_tests::matrix::{
+        Consumer, Kind as K, Lang as L, PlatformId as P, Rmw as R, Workload as W,
+        assert_consumer_config_cases,
+    };
+    assert_consumer_config_cases(
+        Consumer::FreertosAn536BoardClock,
+        &[(
+            (
+                P::FreertosMps2,
+                L::Cpp,
+                R::Cyclonedds,
+                W::Pubsub,
+                K::Workspace,
+            ),
+            &[Config::ClockBoard],
+        )],
+    );
 }
