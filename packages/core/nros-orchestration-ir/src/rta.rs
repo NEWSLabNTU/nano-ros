@@ -596,10 +596,11 @@ pub struct Core {
     /// place the executor calls it from can make ([`reaction_hook`]).
     #[serde(skip_serializing_if = "ReactionHook::is_quiet")]
     pub reaction_hook: ReactionHook,
-    /// When each callback that releases a tick completes, from the round
-    /// before ([`completions`]): a tick is released at its callback's
-    /// completion, so its release jitter is the callback's J + R. A callback
-    /// not listed is taken at R = 0, where the iteration starts.
+    /// When each callback that releases work at its completion completes,
+    /// from the round before ([`completions`]): a tick, and the pass's own
+    /// work per callback wake, are released at the callback's completion, so
+    /// their release jitter is the callback's J + R. A callback not listed is
+    /// taken at R = 0, where the iteration starts.
     #[serde(skip)]
     pub completions: Completions,
 }
@@ -616,25 +617,41 @@ pub enum Completion {
 /// Each callback's [`Completion`], by callback id.
 pub type Completions = std::collections::BTreeMap<String, Completion>;
 
-// GitHub #6820 -- the tick's release is its callback's completion, joined
-// to the fixed point's J + R iteration as a topic's arrivals are.
-/// The completion of every callback in `records` that releases a tick whose
-/// cost is above zero (its node's tick in `tail`), read off `cores`: a bound
-/// a verdict meets (or meets weakly-hard) is its R; any other outcome has
-/// none. A tick that costs nothing moves nothing, so its callbacks are not
-/// listed, and an image with no such tick needs no second round.
+// GitHub #6820 -- the tick's release, and that of the pass's own work per
+// callback wake, is its callback's completion, joined to the fixed point's
+// J + R iteration as a topic's arrivals are.
+/// The completion of every callback in `records` whose completion releases
+/// work whose cost is above zero, read off `cores`: its node's tick in
+/// `tail`, or the pass's own work per wake (`overheads`' chores, idle polls
+/// and monitor check, and the calls `hook` makes from that check). A bound a
+/// verdict meets (or meets weakly-hard) is its R; any other outcome has
+/// none. Work that costs nothing moves nothing, so its callbacks are not
+/// listed, and an image with no such work needs no second round.
 #[must_use]
 pub fn completions(
     cores: &[CoreVerdicts],
     records: &[crate::callback_record::CallbackRecord],
     tail: &[TailPiece],
+    overheads: &Overheads,
+    hook: &ReactionHook,
 ) -> Completions {
-    let ticking = |node: &str| {
-        tail.iter()
-            .any(|p| p.node == node && p.kind == PieceKind::Tick && p.takes_time())
+    let above_zero = |t: &Option<Term>| t.as_ref().is_some_and(|t| t.us > 0);
+    let hook_wait = match hook.suspension {
+        Some(Suspension::Bounded { s_us }) => s_us,
+        _ => 0,
+    };
+    let pass_work = above_zero(&overheads.pass_chores)
+        || above_zero(&overheads.idle_poll)
+        || above_zero(&overheads.monitor_check)
+        || (hook.at_check > 0 && hook.c_us.is_some_and(|c| c + hook_wait > 0));
+    let releases_work = |node: &str| {
+        pass_work
+            || tail
+                .iter()
+                .any(|p| p.node == node && p.kind == PieceKind::Tick && p.takes_time())
     };
     let mut out = Completions::new();
-    for r in records.iter().filter(|r| ticking(&r.node)) {
+    for r in records.iter().filter(|r| releases_work(&r.node)) {
         let Some(v) = cores
             .iter()
             .flat_map(|c| &c.verdicts)
@@ -7479,6 +7496,43 @@ mod tests {
                 m.iter()
                     .any(|g| g.dim == "release"
                         && g.reason.contains("whose response time has no bound")),
+                "{m:?}"
+            );
+        }
+
+        // GitHub #6820 R3: the pass's own work per callback wake is
+        // released at the callback's completion, as its tick is.
+        #[test]
+        fn a_pass_works_release_jitter_is_its_callbacks_response_time_more() {
+            let mut c = ticking(Some(0), &[]);
+            c.overheads.pass_chores = stated(7);
+            let lo = c.tasks.iter().find(|t| t.name == "lo").unwrap().clone();
+            let jitter = |c: &Core| {
+                tail::pass_overhead_loads(c, &lo)
+                    .expect("bounded")
+                    .preempt
+                    .iter()
+                    .map(|x| (x.arrival.period_us, x.arrival.jitter_us))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                jitter(&c),
+                [(10_000, 0), (20_000, 0)],
+                "R = 0 where the iteration starts"
+            );
+            c.completions
+                .insert("/n/a".into(), Completion::Within(4_000));
+            assert_eq!(jitter(&c), [(10_000, 4_000), (20_000, 0)]);
+            c.completions.insert(
+                "/n/a".into(),
+                Completion::Unbounded("it misses its deadline".into()),
+            );
+            let m = missing(&c, "lo");
+            assert!(
+                m.iter().any(|g| g.dim == "release"
+                    && g.reason
+                        .contains("the pass work its completion releases has none")
+                    && g.reason.contains("it misses its deadline")),
                 "{m:?}"
             );
         }

@@ -1829,3 +1829,57 @@ fn a_tick_released_at_a_slower_completion_delays_a_less_urgent_callback_more() {
     assert_eq!(r_of(&fp, "/n/tick"), Some(4_500));
     assert_eq!(r_of(&fp, "/lo/tick"), Some(10_000));
 }
+
+/// `/h/tick` (C = `h_c`), `/n/tick` and `/lo/tick`, each on its own level,
+/// most urgent first; a pass's own chores cost 200 µs per wake, every piece
+/// nothing, and no request reaches a built-in service.
+fn chores(h_c: u64) -> Ir {
+    let mut ir = ir(
+        vec![
+            timer_rec("/h", 10_000, 0, h_c, 10_000),
+            timer_rec("/n", 10_000, 0, 1_000, 10_000),
+            timer_rec("/lo", 100_000, 0, 5_000, 100_000),
+        ],
+        &[],
+        vec![],
+    );
+    ir.rir
+        .as_mut()
+        .expect("a realized level")
+        .overheads
+        .pass_chores = Some(nros_orchestration_ir::rta::Term {
+        us: 200,
+        evidence: nros_orchestration_ir::rta::TermEvidence::Stated,
+    });
+    for p in &mut ir.tir.tail {
+        p.requests.clear();
+    }
+    ir
+}
+
+// GitHub #6820: the pass's own work per callback wake is released at the
+// callback's completion, so its release jitter is J + R, iterated with the
+// response times.
+#[test]
+fn a_pass_work_released_at_a_slower_completion_delays_a_less_urgent_callback_more() {
+    let fp = iterate(&chores(1_000)).expect("built");
+    assert!(fp.settled, "{fp:?}");
+    // R(/h) = 1 ms + 0.2 of its own wake's chores + 0.2 blocked by a less
+    // urgent level's hold; R(/n) = 1 + 1 + 3 * 0.2 ms.
+    assert_eq!(r_of(&fp, "/h/tick"), Some(1_400));
+    assert_eq!(r_of(&fp, "/n/tick"), Some(2_600));
+    // `/lo`: 5 + 1 + 1 ms, and the chores of `/h`'s, `/n`'s and its own
+    // wake; `/n`'s at J + R = 2.6 ms lets a second into the window.
+    assert_eq!(r_of(&fp, "/lo/tick"), Some(7_800));
+    // `/h` slower: J + R = 3.4 ms for `/h`'s chores and 4.6 ms for `/n`'s
+    // each let a second into `/lo`'s window. On J alone it would be 9.6 ms.
+    let fp = iterate(&chores(3_000)).expect("built");
+    assert!(fp.settled, "{fp:?}");
+    assert!(
+        fp.rounds.len() > 1,
+        "R moved the chores: {}",
+        fp.rounds.len()
+    );
+    assert_eq!(r_of(&fp, "/h/tick"), Some(3_400));
+    assert_eq!(r_of(&fp, "/lo/tick"), Some(10_000));
+}
