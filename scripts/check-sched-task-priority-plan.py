@@ -39,7 +39,7 @@ def cross_reference(plans, errors):
     plan = plans.get("freertos")
     if plan is None:
         return
-    cfg = (ROOT / "packages/boards/nros-board-common/src/freertos_config.rs")
+    cfg = (ROOT / "packages/tooling/nros-board-facts/src/freertos_config.rs")
     text = cfg.read_text(encoding="utf-8")
     vals = {}
     for key in ("zenoh_read_priority", "poll_priority"):

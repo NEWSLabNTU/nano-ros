@@ -35,6 +35,8 @@
 //! per-board code this type exists to delete. `prefix()` and
 //! [`BaseConfig::with_prefix`] cover the boards that think in CIDR.
 
+pub use nros_board_facts::{netmask_from_prefix, prefix_from_netmask};
+
 /// The configuration core shared by every networked board.
 ///
 /// Board-specific settings do NOT belong here — compose instead of extending,
@@ -113,30 +115,6 @@ impl BaseConfig {
             self.domain_id = domain_id;
         }
     }
-}
-
-/// A dotted-quad netmask as a CIDR prefix length.
-///
-/// Counts leading ones and stops at the first zero, so a discontiguous mask
-/// reports the length of its leading run rather than a popcount —
-/// `255.0.255.0` is a misconfiguration, and `/8` says so more usefully than
-/// `/16` would.
-///
-/// Free function as well as [`BaseConfig::prefix`] because the boards that
-/// think in CIDR need the conversion where they have a bare `[u8; 4]` and no
-/// `BaseConfig` — `nros-board-mps2-an385`'s deploy-overlay merge, for one.
-/// Both MPS2 crates had grown their own popcount ~~`mask_to_prefix`~~;
-/// this is the one spelling they now share.
-pub const fn prefix_from_netmask(netmask: [u8; 4]) -> u8 {
-    let bits = u32::from_be_bytes(netmask);
-    let mut n = 0u8;
-    while n < 32 {
-        if bits & (0x8000_0000 >> n) == 0 {
-            break;
-        }
-        n += 1;
-    }
-    n
 }
 
 // ── nros.toml direct-mode parsing ───────────────────────────────────────
@@ -504,15 +482,6 @@ pub fn parse_direct_toml(
         );
     }
     out
-}
-
-/// A CIDR prefix length as a dotted-quad netmask. Saturates at `/32`.
-pub const fn netmask_from_prefix(prefix: u8) -> [u8; 4] {
-    let p = if prefix > 32 { 32 } else { prefix };
-    // `u32 << 32` is UB-adjacent in Rust (it panics in debug, wraps in
-    // release), so /0 is spelled out rather than shifted.
-    let bits: u32 = if p == 0 { 0 } else { u32::MAX << (32 - p) };
-    bits.to_be_bytes()
 }
 
 #[cfg(test)]

@@ -317,7 +317,7 @@ layer-1 facts a `"board"`-stack package starts its controller from, in the
 carrier RFC-0109 D4 already uses for every interface: `NROS_IMAGE_NET`
 (RFC-0103 D10f), as a `can`-kind row. `nros configure` and `nros build` fold it
 in `system_net::fold_board_net_files` beside the Ethernet rows, and the codec in
-`nros-board-common/src/image_net.rs` stays the carrier's one reader and one
+`nros-board-facts/src/image_net.rs` stays the carrier's one reader and one
 writer, with the new row kind. Per road:
 
 | road | carrier | reader |
@@ -574,7 +574,7 @@ of any image.
 ### A5 -- carriers: the one row, rendered per road
 
 The `can` row of `NROS_IMAGE_NET` gains the driver value `udp` and the
-`peer`, `port` and `local_port` fields; `nros-board-common/src/image_net.rs`
+`peer`, `port` and `local_port` fields; `nros-board-facts/src/image_net.rs`
 stays its one reader and writer. Per road:
 
 | road | carrier | reader |

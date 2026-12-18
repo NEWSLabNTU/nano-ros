@@ -83,7 +83,7 @@ _Static_assert(sizeof(ULONG) == 4,
  * with each working set MEASURED: every image prints its own `nros: byte pool
  * peak` (nros-board-threadx/src/entry.rs), and a working set is that peak less
  * the one app-thread stack. The measurements, their margins and the tests that
- * hold these literals to them are in nros-board-common/src/threadx_pool.rs;
+ * hold these literals to them are in nros-board-facts/src/threadx_pool.rs;
  * the RISC-V board judges them, because its NetX allocates from here and
  * threadx-linux's does not.
  *

@@ -171,7 +171,7 @@ mod tests {
     /// script runs: its literals must be this module's numbers.
     #[test]
     fn the_c_file_states_the_derived_working_sets() {
-        let c = include_str!("../c/threadx_hooks.c");
+        let c = include_str!("../../../boards/nros-board-common/c/threadx_hooks.c");
         let define = |name: &str| -> usize {
             c.lines()
                 .find_map(|l| {
@@ -232,7 +232,7 @@ mod tests {
     /// when no build states it.
     #[test]
     fn the_c_file_counts_the_sched_task_stacks() {
-        let c = include_str!("../c/threadx_hooks.c");
+        let c = include_str!("../../../boards/nros-board-common/c/threadx_hooks.c");
         let block = |start: &str, end: &str| -> &'static str {
             let i = c.find(start).unwrap_or_else(|| panic!("no `{start}`"));
             let j = i + c[i..].find(end).unwrap_or_else(|| panic!("no `{end}`"));
@@ -267,7 +267,7 @@ mod tests {
     /// `cmake/NanoRosRtosServiceHeap.cmake` prices the cmake road with these
     /// remainders; issue 2812.
     #[test]
-    #[cfg(feature = "build-helpers")]
+    #[cfg(feature = "std")]
     fn the_cmake_road_states_these_remainders() {
         let cmake = include_str!("../../../../cmake/NanoRosRtosServiceHeap.cmake");
         let cmake_set = |name: &str| -> usize {

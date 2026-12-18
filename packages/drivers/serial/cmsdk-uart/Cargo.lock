@@ -101,12 +101,20 @@ name = "nros-board-common"
 version = "0.6.0"
 dependencies = [
  "cc",
+ "nros-board-facts",
  "nros-build-paths",
  "nros-cc-flags",
  "nros-platform-config",
  "nros-sizing-descriptor",
  "serde",
  "toml",
+]
+
+[[package]]
+name = "nros-board-facts"
+version = "0.6.0"
+dependencies = [
+ "nros-sizing-descriptor",
 ]
 
 [[package]]

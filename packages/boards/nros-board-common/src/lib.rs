@@ -44,7 +44,7 @@
 pub mod threadx_config;
 pub use threadx_config::ThreadxConfig;
 // Issue 2624 — the ThreadX byte pool's derived size.
-pub mod threadx_pool;
+pub use nros_board_facts::threadx_pool;
 
 // phase-337 W1.b — the `{mac, ip, netmask, gateway, locator, domain_id}` core
 // twelve board `Config` structs re-declare. ADDITIVE: no board adopts it yet;
@@ -58,18 +58,17 @@ pub use base_config::{
 // phase-497 W2 (RFC-0103 D10f) — an image's resolved network as the one text
 // every carrier reads (`NROS_IMAGE_NET`). The decoder is `no_std` and
 // dep-free, because a board decodes at boot.
-pub mod image_net;
+pub use nros_board_facts::image_net;
 
 // RFC-0132 D4 (phase-560 W9.e) -- the board's half of the CAN frame device's
 // delivery: decode the `can` row of the image's network at boot and hand the
 // device to the backend's `open(NULL)` (`c/nros_board_can_image.c`).
-pub mod can_image;
+pub use nros_board_facts::can_image;
 
 // phase-337 W5.d — the FreeRTOS family's scheduling defaults, shared by the
 // runtime `Config` and the `build.rs` `NROS_APP_CONFIG` emitter so the two
 // cannot drift (they had, by 128 KiB of app stack). `no_std`, dep-free.
-pub mod freertos_config;
-pub use freertos_config::FreertosScheduling;
+pub use nros_board_facts::{FreertosScheduling, freertos_config};
 
 #[cfg(feature = "build-helpers")]
 pub mod arch_flags;
@@ -132,14 +131,7 @@ pub mod policy;
 #[cfg(feature = "build-helpers")]
 pub mod stack_stated;
 
-// Issues 0246 (the default) and 2784 (stated to the stack-floor check).
-/// Default pthread stack of a spawned Rust sched task on NuttX, sized at
-/// NuttX's own `CONFIG_PTHREAD_STACK_DEFAULT` (64 KiB): the executor arena
-/// lives on the heap, so this only carries the zenoh-pico/executor call
-/// frames. A task's `stack_bytes` (when non-zero) overrides it. ONE spelling:
-/// `nros-board-nuttx`'s runner spawns with it and the board's build states it
-/// to the stack-floor check.
-pub const NUTTX_SCHED_TASK_STACK_DEFAULT_BYTES: usize = 65536;
+pub use nros_board_facts::NUTTX_SCHED_TASK_STACK_DEFAULT_BYTES;
 #[cfg(feature = "build-helpers")]
 pub mod threadx_qemu_riscv64_build;
 #[cfg(feature = "build-helpers")]

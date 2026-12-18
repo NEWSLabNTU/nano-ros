@@ -841,7 +841,7 @@ mod tests {
     #[test]
     fn the_freertos_pool_stays_below_the_boot_report_floor() {
         let src = std::fs::read_to_string(
-            repo_root().join("packages/boards/nros-board-common/src/freertos_config.rs"),
+            repo_root().join("packages/tooling/nros-board-facts/src/freertos_config.rs"),
         )
         .expect("the FreeRTOS scheduling defaults are readable");
         let field = |name: &str| -> i64 {
