@@ -1465,9 +1465,10 @@ fn a_sched_contexts_plan_names_why_it_runs_on_one_executor() {
 }
 
 /// GitHub #7061, the user's ruling of 2026-12-18: the single-executor shape
-/// warns on an ordinary image and stops the build on a safety image (or one
-/// whose `[lints]` table denies `rt-realization`), naming the node and each
-/// group's task. A plan that spawns its tasks is never refused.
+/// warns on an ordinary image and stops the build on a safety image, which no
+/// `[lints]` table lowers, naming the node and each group's task. An image
+/// whose `[lints]` table denies `rt-realization` stops too, under normal lint
+/// levels. A plan that spawns its tasks is never refused.
 #[test]
 fn a_sched_contexts_plan_stops_a_safety_image_and_warns_elsewhere() {
     use nros_diagnostic_codes::Level;
@@ -1486,18 +1487,32 @@ fn a_sched_contexts_plan_stops_a_safety_image_and_warns_elsewhere() {
     );
     assert!(refusal.contains("no task preempts another"), "{refusal}");
     assert!(refusal.contains("supervises a deadline"), "{refusal}");
+    assert!(
+        refusal.contains("no `[lints]` table lowers it"),
+        "{refusal}"
+    );
+    assert!(
+        !refusal.contains("set it to"),
+        "no lowering hint on a safety image: {refusal}"
+    );
+    assert_eq!(split.level(&[], true), Some(Level::Forbid));
 
     let denied = vec![("rt-realization".to_string(), Level::Deny)];
     let refusal = split
         .refusal(&denied, false)
         .expect("a [lints] deny stops it too");
     assert!(refusal.contains("`[lints]` table denies"), "{refusal}");
+    assert!(refusal.contains("set it to \"warn\""), "{refusal}");
 
     let accepted = vec![("rt-realization".to_string(), Level::Warn)];
+    assert!(
+        split.refusal(&accepted, true).is_some(),
+        "a safety image stops even when [lints] lowers rt-realization"
+    );
     assert_eq!(
-        split.refusal(&accepted, true),
+        split.refusal(&accepted, false),
         None,
-        "an explicit [lints] warn accepts it for one image (RFC-0151 Q8)"
+        "elsewhere an explicit [lints] warn accepts it"
     );
 
     let spawned = cpp_sched_task_plan("freertos").executor_report();

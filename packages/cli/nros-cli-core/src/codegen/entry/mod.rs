@@ -394,26 +394,30 @@ impl ExecutorReport {
     }
 
     /// The level this image gives the finding: `rt-realization` (the board
-    /// does not realize what the plan states), which a safety image (one whose
-    /// contract supervises a deadline) raises to `deny` (RFC-0151 Q8) and the
-    /// image's `[lints]` table sets. `None` for every shape but the fallback.
+    /// does not realize what the plan states). On a safety image (one whose
+    /// contract supervises a deadline) it is `forbid`: a gap that stops the
+    /// build, which no `[lints]` table lowers. Elsewhere the image's `[lints]`
+    /// table sets it, so an image that opts into the analysable restrictions
+    /// with `rt-realization = "deny"` stops too. `None` for every shape but
+    /// the fallback.
+    // GitHub #7061 -- the user's ruling of 2026-12-18: on a safety image it is
+    // "stop the build", not "stop unless lowered" (the 2026-12-14 precedent
+    // for an unstated horizon).
     pub fn level(
         &self,
         lints: &[(String, nros_diagnostic_codes::Level)],
         safety_image: bool,
     ) -> Option<nros_diagnostic_codes::Level> {
         self.cause.as_ref()?;
+        if safety_image {
+            return Some(nros_diagnostic_codes::Level::Forbid);
+        }
         let table: Vec<(&str, nros_diagnostic_codes::Level)> =
             lints.iter().map(|(n, l)| (n.as_str(), *l)).collect();
-        let deny: &[&str] = if safety_image {
-            nros_rt_driver::SAFETY_DENY
-        } else {
-            &[]
-        };
         Some(nros_diagnostic_codes::level(
             nros_diagnostic_codes::Diag::RtNotRealized.entry(),
             &table,
-            deny,
+            &[],
         ))
     }
 
@@ -422,9 +426,9 @@ impl ExecutorReport {
         self.finding().map(|f| format!("WARNING: {f}."))
     }
 
-    /// The refusal when this image denies the finding: a safety image, or a
-    /// `[lints] rt-realization` at `deny` or `forbid`. `None` when the build
-    /// goes on.
+    /// The refusal when this image stops on the finding: always on a safety
+    /// image, and elsewhere when `[lints] rt-realization` is `deny` or
+    /// `forbid`. `None` when the build goes on.
     // GitHub #7061 -- the user's ruling of 2026-12-18 (option 3).
     pub fn refusal(
         &self,
@@ -438,13 +442,15 @@ impl ExecutorReport {
         let finding = self.finding()?;
         let why = if safety_image {
             "This image supervises a deadline (a safety image), so a scheduling plan it does \
-             not run stops the build"
+             not run stops the build; no `[lints]` table lowers it here"
+                .to_string()
         } else {
-            "The image's `[lints]` table denies `rt-realization`"
+            "The image's `[lints]` table denies `rt-realization`; set it to \"warn\" to accept \
+             this for the image"
+                .to_string()
         };
         Some(format!(
-            "error[{}] rt-realization: {finding}.\n  {why}. To accept it for this image, \
-             set `[lints] rt-realization = \"warn\"` in its system.toml.",
+            "error[{}] rt-realization: {finding}.\n  {why}.",
             nros_diagnostic_codes::Diag::RtNotRealized.code()
         ))
     }
