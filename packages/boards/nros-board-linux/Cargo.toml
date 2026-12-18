@@ -109,7 +109,7 @@ nros-rmw-metadata = { path = "../../rmw/metadata", optional = true }
 [build-dependencies]
 # RFC-0132 D3 -- the CAN frame driver's `socketcan` backend (`c/can_socketcan.c`),
 # compiled through the helper the other Linux-process boards share.
-nros-board-common = { version = "0.6.0", path = "../nros-board-common", features = ["build-helpers"] }
+nros-board-build = { version = "0.6.0", path = "../../tooling/nros-board-build" }
 
 [features]
 # GitHub #7073 -- the portable timestamped trace ring, the default trace sink

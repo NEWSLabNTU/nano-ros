@@ -1379,7 +1379,8 @@ fn unsupported_board_crates(root: &Path) -> Vec<String> {
     out
 }
 
-/// `nros-board-*` crates that are shared support, not boards (GitHub #6842).
+// GitHub #6842 -- the build helpers and facts left nros-board-common.
+/// `nros-board-*` crates that are shared support, not boards.
 #[cfg(test)]
 const NOT_BOARDS: &[&str] = &["nros-board-common", "nros-board-build", "nros-board-facts"];
 

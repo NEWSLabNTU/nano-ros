@@ -37,7 +37,7 @@ use std::{env, path::PathBuf};
 
 // issue 0491 — the ONE path-input helper, reached through the build-helper
 // crate this script already deps.
-use nros_board_common::nros_build_paths;
+use nros_board_build::nros_build_paths;
 
 fn main() {
     // Issue 1779 — ONE nros_platform_* provider per linked graph. Asked first,
@@ -45,7 +45,7 @@ fn main() {
     // initialised here: `cargo test --workspace` unifies the POSIX port into
     // this crate's host test binary, and the ThreadX port below (whole-archive)
     // then defined every symbol a second time.
-    if nros_board_common::platform_port::defer_to_graph_provider("nros-board-threadx", "ThreadX") {
+    if nros_board_build::platform_port::defer_to_graph_provider("nros-board-threadx", "ThreadX") {
         println!("cargo:rerun-if-changed=build.rs");
         return;
     }
@@ -246,8 +246,8 @@ fn main() {
     for p in &extra_kernel_includes {
         kernel.include(p);
     }
-    nros_board_common::threadx_sources::add_threadx_kernel_sources(&mut kernel, &threadx_dir);
-    nros_board_common::threadx_sources::add_threadx_port_sources(
+    nros_board_build::threadx_sources::add_threadx_kernel_sources(&mut kernel, &threadx_dir);
+    nros_board_build::threadx_sources::add_threadx_port_sources(
         &mut kernel,
         &threadx_dir,
         &port_subpath,
@@ -300,7 +300,7 @@ fn main() {
     for p in &extra_netx_includes {
         platform.include(p);
     }
-    nros_board_common::threadx_sources::add_nros_platform_threadx_build(&mut platform);
+    nros_board_build::threadx_sources::add_nros_platform_threadx_build(&mut platform);
     // `+whole-archive` on the platform ABI: its only consumers are the RMW
     // shims (zpico's `platform_aliases.o` holds `U nros_platform_udp_open` &c),
     // and those objects arrive BUNDLED INSIDE the zpico-sys rlib rather than as
@@ -392,15 +392,15 @@ fn configure(build: &mut cc::Build) {
         .unwrap_or(false)
     {
         // issue 1562 (RESOLVED) — the compiler, archiver, ISA/ABI flags and the
-        // picolibc probe all come from `nros_board_common::arch_flags::riscv64`
+        // picolibc probe all come from `nros_board_build::arch_flags::riscv64`
         // now. The exemption marker that sat here named this issue; the copy it
         // exempted had already drifted from the original, and in the direction
         // issue 0678 fixed — this one fell back to a hardcoded
         // `/usr/lib/picolibc/riscv64-unknown-elf`, which is what paired the
         // xPack compiler with Debian's picolibc.
-        nros_board_common::arch_flags::riscv64::configure(build);
-        nros_board_common::arch_flags::riscv64::add_picolibc_include(build);
+        nros_board_build::arch_flags::riscv64::configure(build);
+        nros_board_build::arch_flags::riscv64::add_picolibc_include(build);
     }
     // THREADX_CFLAGS hook for further per-overlay extension.
-    nros_board_common::threadx_sources::apply_threadx_cflags(build);
+    nros_board_build::threadx_sources::apply_threadx_cflags(build);
 }

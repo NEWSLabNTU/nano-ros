@@ -27,9 +27,6 @@ nros-board-facts = { path = "../../tooling/nros-board-facts" }
 # GitHub #6842 -- the build-script helpers, moved below core as a host-only
 # crate; `build-helpers` re-exports them at their old paths.
 nros-board-build = { path = "../../tooling/nros-board-build", optional = true }
-# phase-337 W1.b — only for `ApplyOverlay::apply_overlay` (feature
-# `deploy-overlay`); `default-features = false` keeps it no_std.
-nros-platform = { path = "../../platform/nros-platform", default-features = false, optional = true }
 
 [features]
 # `BoardInit` trait is always available (no deps) and no_std. This crate is
@@ -42,9 +39,7 @@ default = []
 # Host-only helper set for build scripts, now `nros-board-build` (GitHub
 # #6842), re-exported at its old paths.
 build-helpers = ["dep:nros-board-build"]
-# phase-337 W1.b — `ApplyOverlay::apply_overlay`, the `DeployOverlay` -> `Config`
-# merge that four board crates had each written out. Optional so the default
-# stays no_std and dep-free: `BaseConfig` itself needs nothing, and only the
-# merge needs the overlay type. Board crates already depend on `nros-platform`,
-# and it does not depend on this crate, so there is no cycle.
-deploy-overlay = ["dep:nros-platform"]
+# phase-337 W1.b — `BaseConfig::apply_overlay` now needs no feature: the
+# merge lives in `nros-board-facts` and `nros-platform` implements its
+# `OverlayFields` (GitHub #6842). Kept, empty, until no board names it.
+deploy-overlay = []

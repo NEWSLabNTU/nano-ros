@@ -37,7 +37,7 @@ nros-platform-cffi = { path = "../../platform/nros-platform-cffi", default-featu
 nros-rmw-cyclonedds-sys = { path = "../../rmw/cyclonedds/nros-rmw-cyclonedds-sys", optional = true, features = ["foreign-wake-bridge"] }
 
 [build-dependencies]
-nros-board-common = { path = "../nros-board-common", features = ["build-helpers"] }
+nros-board-build = { path = "../../tooling/nros-board-build" }
 nros-build-paths = { path = "../../tooling/nros-build-paths" }
 nros-cc-flags = { path = "../../tooling/nros-cc-flags" }
 cc = "1"

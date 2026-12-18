@@ -26,8 +26,8 @@ const STACK_KNOB: &str = "NROS_MEMORY_APP_STACK_BYTES";
 const RAM_BYTES: u32 = 4 * 1024 * 1024;
 
 fn stack_bytes() -> u32 {
-    nros_board_common::platform_config::watch_knob_env(STACK_KNOB);
-    let raw = nros_board_common::platform_config::knob_env(&|k| std::env::var(k).ok(), STACK_KNOB);
+    nros_board_build::platform_config::watch_knob_env(STACK_KNOB);
+    let raw = nros_board_build::platform_config::knob_env(&|k| std::env::var(k).ok(), STACK_KNOB);
     match raw.as_deref().map(str::trim) {
         None | Some("") => DEFAULT_STACK_BYTES,
         Some(v) => match v.parse::<u32>() {
@@ -46,8 +46,8 @@ fn main() {
     // phase-484 W4b-2 (RFC-0103 D10) — the network defaults: this crate's
     // `[board.net]` (`network = "qemu"`) over the platform default, written to
     // `$OUT_DIR/nros_board_net.rs` for `src/config.rs`.
-    nros_board_common::board_net::emit_for_crate(
-        nros_board_common::board_net::ResolvedNet::platform_default(),
+    nros_board_build::board_net::emit_for_crate(
+        nros_board_build::board_net::ResolvedNet::platform_default(),
     );
     nros_build_paths::link_script!("mps2-an385.x" => "memory.x");
     // A C-rooted image (CMake owns the link) links with `-Tc-runtime.x`,
@@ -74,9 +74,9 @@ fn main() {
     // The stack the image is built with, for `nros build`'s floor check
     // (issue 2400). The whole application runs on the main stack, from
     // cortex-m-rt's `main`.
-    nros_board_common::stack_stated::emit(
+    nros_board_build::stack_stated::emit(
         &out_dir,
-        &[nros_board_common::stack_stated::Stated {
+        &[nros_board_build::stack_stated::Stated {
             role: "OPEN",
             root: "main",
             bytes,

@@ -124,13 +124,13 @@ impl Config {
     /// The image's deploy overlay (`system.toml` `[image.<id>]` `locator`,
     /// `domain_id`, `ip`, `netmask`, `gateway`) over this config, field by
     /// field — the one merge every embedded board makes
-    /// (`nros_board_common::ApplyOverlay::apply_overlay`).
+    /// ([`BaseConfig::apply_overlay`]).
     ///
     /// This includes the connect pair, so an image's own locator reaches
     /// its session.
     #[must_use]
     pub fn with_deploy(mut self, deploy: &nros_platform::DeployOverlay) -> Self {
-        nros_board_common::ApplyOverlay::apply_overlay(&mut self.base, deploy);
+        self.base.apply_overlay(deploy);
         self
     }
 

@@ -102,6 +102,22 @@ pub struct DeployOverlay {
     pub boot_config: Option<&'static nros_platform_api::BakedBootConfig>,
 }
 
+// GitHub #6842 -- the fields `BaseConfig::apply_overlay` merges. The trait is
+// the board facts' (`nros-board-facts`), which sit below this crate.
+impl nros_board_facts::OverlayFields for DeployOverlay {
+    fn locator(&self) -> Option<&'static str> {
+        self.locator
+    }
+
+    fn net(&self) -> Option<&'static str> {
+        self.net
+    }
+
+    fn domain_id(&self) -> Option<u32> {
+        self.domain_id
+    }
+}
+
 impl DeployOverlay {
     /// Does the image declare RMW `rmw` riding link `link`? Both halves are
     /// required: the backend is `rmw`, the link is its locator's, and neither

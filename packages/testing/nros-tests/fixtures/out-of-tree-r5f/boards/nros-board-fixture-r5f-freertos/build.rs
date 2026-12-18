@@ -1,6 +1,6 @@
 //! Board glue for `fixture-r5f-freertos`: nano-ros's FreeRTOS overlay runner,
 //! plus the vendor SDK's sources and header from FIXTURE_R5F_SDK_ROOT.
-use nros_board_common::freertos_build::{Overlay, OverlayEnv, run_overlay};
+use nros_board_build::freertos_build::{Overlay, OverlayEnv, run_overlay};
 
 fn main() {
     // RFC-0140 D5 (phase-581 W3) -- this package's own configuration rows

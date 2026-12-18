@@ -10,7 +10,7 @@ fn main() {
     // still records the dependency and a later firmware build is not served a
     // cached object compiled against an older `tx_port.h`.
     nros_board_threadx_port_riscv64::emit_rerun_directives();
-    nros_board_common::threadx_qemu_riscv64_build::run(
+    nros_board_build::threadx_qemu_riscv64_build::run(
         include_bytes!("config/link.lds"),
         &nros_board_threadx_port_riscv64::port_dir(),
     );

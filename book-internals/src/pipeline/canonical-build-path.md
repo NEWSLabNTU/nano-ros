@@ -236,7 +236,7 @@ crate reads generated `BOARD_NET_*` constants rather than restating them.
 
 On the cargo road `nros::main!` bakes the image's selections into a deploy
 overlay, and every board family merges it over its own defaults with
-`ApplyOverlay::apply_overlay` before opening the session. That merge is the
+`BaseConfig::apply_overlay` before opening the session. That merge is the
 only way the image's locator reaches a board, because
 `BootConfig::over_board_defaults` lets the board's value win. NuttX once
 skipped it and every NuttX Rust image dialled an empty locator (issue 1836),

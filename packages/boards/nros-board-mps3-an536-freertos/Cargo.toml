@@ -21,7 +21,7 @@ nros-platform-cffi = { path = "../../platform/nros-platform-cffi", default-featu
 zpico-sys = { path = "../../rmw/zenoh/zpico-sys", default-features = false, features = ["freertos", "platform-aliases"], optional = true }
 
 [build-dependencies]
-nros-board-common = { path = "../nros-board-common", features = ["build-helpers"] }
+nros-board-build = { path = "../../tooling/nros-board-build" }
 cc = "1"
 nros-cc-flags = { path = "../../tooling/nros-cc-flags" }
 nros-build-paths = { path = "../../tooling/nros-build-paths" }

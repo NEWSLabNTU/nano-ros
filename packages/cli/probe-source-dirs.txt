@@ -27,6 +27,7 @@ packages/platform/nros-platform-api
 packages/platform/nros-platform-cffi
 packages/rmw/cffi
 packages/rmw/metadata
+packages/tooling/nros-board-facts
 packages/tooling/nros-build-helpers
 packages/tooling/nros-build-paths
 packages/tooling/nros-cargo-profile

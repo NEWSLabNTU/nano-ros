@@ -1182,7 +1182,6 @@ version = "0.6.0"
 dependencies = [
  "nros-board-build",
  "nros-board-facts",
- "nros-platform",
 ]
 
 [[package]]
@@ -1200,7 +1199,9 @@ dependencies = [
  "cc",
  "log",
  "nros",
+ "nros-board-build",
  "nros-board-common",
+ "nros-board-facts",
  "nros-cc-flags",
  "nros-log",
  "nros-platform",
@@ -1214,6 +1215,7 @@ name = "nros-board-freertos-posix"
 version = "0.4.0"
 dependencies = [
  "cc",
+ "nros-board-build",
  "nros-board-common",
  "nros-board-freertos",
  "nros-build-paths",
@@ -1231,6 +1233,7 @@ dependencies = [
  "libc",
  "log",
  "nros",
+ "nros-board-build",
  "nros-board-common",
  "nros-env",
  "nros-log",
@@ -1262,6 +1265,7 @@ dependencies = [
  "cc",
  "log",
  "nros",
+ "nros-board-build",
  "nros-board-common",
  "nros-board-threadx-port-riscv64",
  "nros-build-paths",
@@ -1625,6 +1629,7 @@ name = "nros-platform"
 version = "0.6.0"
 dependencies = [
  "libc",
+ "nros-board-facts",
  "nros-platform-api",
  "nros-platform-cffi",
  "nros-platform-config",

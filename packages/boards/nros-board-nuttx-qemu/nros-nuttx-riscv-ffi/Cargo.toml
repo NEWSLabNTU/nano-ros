@@ -35,7 +35,7 @@ nros-rmw-zenoh = { path = "../../../rmw/zenoh/nros-rmw-zenoh", features = ["plat
 
 [build-dependencies]
 # NuttX FFI build helper (run_nuttx) + repo path resolution.
-nros-board-common = { path = "../../nros-board-common", features = ["build-helpers"] }
+nros-board-build = { path = "../../../tooling/nros-board-build" }
 
 # #134 follow-up: the cmake glue (packages/api/nros-c/cmake/nros-nuttx.cmake)
 # copies `<triple>/release/nros-nuttx-ffi` — the ARM crate's bin name. Pin the

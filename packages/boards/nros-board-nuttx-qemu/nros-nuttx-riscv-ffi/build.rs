@@ -3,5 +3,5 @@
 // NUTTX_ARCH_INCLUDES, NUTTX_CROSS, NUTTX_VECTORTAB_OBJ="", libgcc flags) come
 // from this crate's .cargo/config.toml [env].
 fn main() {
-    nros_board_common::nuttx_ffi_build::run_nuttx();
+    nros_board_build::nuttx_ffi_build::run_nuttx();
 }

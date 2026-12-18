@@ -7,5 +7,5 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
         return;
     }
-    nros_board_common::can_socketcan::compile_socketcan_backend();
+    nros_board_build::can_socketcan::compile_socketcan_backend();
 }

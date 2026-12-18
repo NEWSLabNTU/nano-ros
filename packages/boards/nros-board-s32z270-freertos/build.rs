@@ -1,7 +1,7 @@
 //! Build script for nros-board-s32z270-freertos (phase-372 W2).
 //!
 //! Per-board wiring only. phase-471 W2 — the recipe itself is
-//! `nros_board_common::freertos_build::run_overlay`, the runner the FreeRTOS
+//! `nros_board_build::freertos_build::run_overlay`, the runner the FreeRTOS
 //! family gained to match the one NuttX and ThreadX-RISCV have had since
 //! phase-337; this file states only what is true of THIS board. Everything
 //! generic (cflag resolution via the `[arch.cortex-r52]` profile, FreeRTOS/lwIP
@@ -19,7 +19,7 @@
 //! path, the only spelling a port with no upstream enum has
 //! (with the Thumb-resume CPSR patch applied — see phase-372).
 
-use nros_board_common::freertos_build::{Overlay, run_overlay};
+use nros_board_build::freertos_build::{Overlay, run_overlay};
 
 // RFC-0132 D3 -- the CAN frame driver's weak fail-loud defaults are compiled
 // by `run_overlay` for every FreeRTOS board (issue 2788), this one included.

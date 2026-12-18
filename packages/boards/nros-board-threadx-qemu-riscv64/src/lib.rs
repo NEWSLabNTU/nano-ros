@@ -400,7 +400,7 @@ macro_rules! app_main {
 /// Fields the deploy block omits keep the board default.
 ///
 /// phase-337 W4.b — the field-by-field merge is
-/// [`nros_board_common::ApplyOverlay::apply_overlay`], which four board crates
+/// [`nros_board_common::BaseConfig::apply_overlay`], which four board crates
 /// had each written out by hand. This board adds no fields of its own, so the
 /// whole merge is that one call.
 fn config_with_overlay(deploy: &nros_platform::DeployOverlay) -> Config {

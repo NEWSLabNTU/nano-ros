@@ -1,7 +1,7 @@
 //! Build script for nros-board-mps2-an385-freertos
 //!
 //! Per-board wiring only. phase-471 W2 — the recipe itself is
-//! `nros_board_common::freertos_build::run_overlay`, the runner the FreeRTOS
+//! `nros_board_build::freertos_build::run_overlay`, the runner the FreeRTOS
 //! family gained to match the one NuttX and ThreadX-RISCV have had since
 //! phase-337; this file states only what is true of THIS board. Everything
 //! generic (cflag resolution, FreeRTOS/lwIP include dirs, the
@@ -21,7 +21,7 @@
 //! Environment: see `nros-board-freertos/build.rs` for `FREERTOS_DIR` /
 //! `FREERTOS_PORT` / `LWIP_DIR` / `FREERTOS_CONFIG_DIR` / `FREERTOS_CFLAGS`.
 
-use nros_board_common::freertos_build::{
+use nros_board_build::freertos_build::{
     Overlay, OverlayEnv, add_freertos_includes, add_lwip_includes, configure_cflags, run_overlay,
 };
 
