@@ -114,7 +114,23 @@ const QEMU_BUDGET: Duration = Duration::from_secs(90);
 /// (bf9fccba83) the same publishes cost 148, 148 and 405 (#5775), and the
 /// growth since arrived unseen because nothing held a number. A change that
 /// legitimately costs more re-measures and raises these, saying why.
-const PUBLISH_COST_CEILING_US: [u32; 3] = [167, 167, 452];
+///
+/// `/t4/avail` raised 452 -> 1261 on 2026-12-19 (GitHub #7041). Bisected to
+/// c154a4b85f, which turned tx batching off on Zephyr: avail 472 at its parent,
+/// 1133 at it and at main 38f7dad9bd, state and answer unchanged. The cause
+/// is the wire send of a topic with a same-image subscriber. zenoh-pico's
+/// publisher write filter skips the send only while NOTHING matches, local or
+/// remote, so avail's local subscriber keeps the filter open and every put
+/// also goes to the router, with no remote subscriber there. Batched, that
+/// send was a copy into the batch, flushed outside this window; unbatched, it
+/// is a TCP send through Zephyr's stack inside the publish. Opting the image
+/// into `matched_only_wire` (RFC-0125 Tier 1) measured avail at 420, so the
+/// send is about 713 us. Tier 1 stays opt-in by RFC-0125 decision 1, so this
+/// cost is the default's. The ceiling is 1201 (the run on the rebuilt
+/// self-hosted runner image, whose toolchain builds a different binary than
+/// 139's 1133) plus 5 %. state and answer have no subscriber anywhere, so the
+/// filter skips their send and their ceilings stand.
+const PUBLISH_COST_CEILING_US: [u32; 3] = [167, 167, 1261];
 
 /// The handler's per-tick publish-cost line (guest microseconds per publish).
 const PUBLISH_COST: &str = "[handler] publish cost tick=";

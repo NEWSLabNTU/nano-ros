@@ -471,6 +471,15 @@ slow-timeout = { period = "120s", terminate-after = 3 }
 # test's own limit is 75 s and the ceiling is a third period (135 s).
 # Issue 1976: a passing run prints how long the resume took, and that line is
 # the distribution the issue needs, so it is shown and kept in junit on PASS.
+# GitHub #7041 -- the Cortex-M violation cell holds each publish's guest cost
+# under a ceiling. Its measured medians print on every run, and are shown and
+# kept in junit on PASS too, so a drift (a runner image that builds a different
+# binary moved avail 1133 -> 1201) is visible before it trips the ceiling.
+[[profile.default.overrides]]
+filter = "binary(violation_channel_e2e) and test(zephyr_cortex_m_cpp_violation_channel_reports_one_overrun_after_arming)"
+success-output = "final"
+junit.store-success-output = true
+
 [[profile.default.overrides]]
 filter = "binary(zenoh_integration) and test(declares_keep_running_across_a_reconnect)"
 slow-timeout = { period = "45s", terminate-after = 3 }
