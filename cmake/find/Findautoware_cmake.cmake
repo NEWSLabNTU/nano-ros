@@ -20,6 +20,13 @@
 #   unmodified code for something it does not control.
 # * No test dependencies: nothing under `if(BUILD_TESTING)` is built for an
 #   image, and nano-ros has no `ament_lint_auto`.
+# * C++ extensions stay at CMake's default (gnu++17). Upstream turns them off;
+#   on Linux that is harmless because g++ predefines _GNU_SOURCE and glibc
+#   keeps M_PI and other non-ISO names visible. A bare-metal cross g++ does
+#   not predefine _GNU_SOURCE, so under strict ISO mode newlib and picolibc
+#   hide those names and unmodified upstream sources (e.g. M_PI in signal
+#   processing) stop compiling.
+#   GitHub #7085.
 # * No ROS_DISTRO_* definition, no Eigen/lanelet2/TinyXML2 workarounds: they
 #   concern packages nano-ros does not provide.
 
@@ -29,7 +36,6 @@ macro(autoware_package)
     if(NOT CMAKE_CXX_STANDARD)
         set(CMAKE_CXX_STANDARD 17)
         set(CMAKE_CXX_STANDARD_REQUIRED ON)
-        set(CMAKE_CXX_EXTENSIONS OFF)
     endif()
     if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         add_compile_options(-Wall -Wextra -Wpedantic)

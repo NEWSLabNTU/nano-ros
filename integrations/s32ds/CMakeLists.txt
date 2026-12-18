@@ -54,7 +54,7 @@ nros_s32ds_probe(PROJECT "${NXP_S32DS_PROJECT}" CONFIG "${NXP_S32DS_CONFIG}")
 # This is deliberately NOT a checked-in `cmake/toolchain/arm-freertos-armcm7.cmake`.
 # A static toolchain file would restate the project's ABI by hand and could
 # drift from it silently — the exact failure RFC-0062 flags in the mps2 CM3
-# toolchain file, which fuses arch with `-fno-exceptions -fno-rtti -std=c++14`.
+# toolchain file, which fuses arch with `-fno-exceptions -fno-rtti -std=gnu++14`.
 # Derived-from-the-project cannot drift.
 # ---------------------------------------------------------------------------
 string(JOIN " " _abi_str ${NROS_S32DS_ABI_FLAGS} ${NROS_S32DS_SPECS})

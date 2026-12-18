@@ -49,7 +49,12 @@ set(CMAKE_RANLIB        ${_NROS_RV32_PREFIX}-ranlib CACHE FILEPATH "Ranlib")
 # (The board defconfig disables the FPU, so the kernel is ilp32 soft-float,
 # matching the soft-float riscv32imac-unknown-nuttx-elf Rust target.)
 set(CMAKE_C_FLAGS_INIT   "-ffunction-sections -fdata-sections")
-set(CMAKE_CXX_FLAGS_INIT "-ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -std=c++14")
+# GNU dialect, not strict ISO: newlib and picolibc hide M_PI and other
+# non-ISO names under __STRICT_ANSI__, and the cross g++ does not predefine
+# _GNU_SOURCE as the Linux one does. A project's own CXX_STANDARD still
+# wins: CMake puts its -std after these flags.
+# GitHub #7085.
+set(CMAKE_CXX_FLAGS_INIT "-ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -std=gnu++14")
 
 # Rust target triple — Tier 3, requires nightly + build-std. Keep the nightly
 # pin in lockstep with the arm NuttX toolchain file / the example's
