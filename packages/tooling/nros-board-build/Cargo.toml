@@ -21,7 +21,7 @@ name = "nros_board_build"
 # can use it without depending on the boards layer. Every dependency is a
 # tooling leaf or a host crate.
 [dependencies]
-nros-board-facts = { path = "../nros-board-facts", features = ["std"] }
+nros-board-facts = { path = "../nros-board-facts", features = ["alloc"] }
 # phase-400 W6 — the ladder reader, a leaf crate so a driver can read it too.
 nros-platform-config = { path = "../nros-platform-config" }
 # Issue 2812 -- the sizing descriptor's service-family counts, and the per-node

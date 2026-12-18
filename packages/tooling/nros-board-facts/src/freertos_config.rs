@@ -609,7 +609,6 @@ mod tests {
     /// `cmake/NanoRosRtosServiceHeap.cmake` prices the cmake road with these
     /// remainders; issue 2812.
     #[test]
-    #[cfg(feature = "std")]
     fn the_cmake_road_states_these_remainders() {
         let cmake = include_str!("../../../../cmake/NanoRosRtosServiceHeap.cmake");
         let cmake_set = |name: &str| -> usize {

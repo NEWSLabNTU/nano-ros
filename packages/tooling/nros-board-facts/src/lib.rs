@@ -16,7 +16,12 @@
 //! unchanged.
 
 #![forbid(unsafe_code)]
-#![cfg_attr(not(feature = "std"), no_std)]
+#![cfg_attr(not(test), no_std)]
+
+// GitHub #6842 -- the encoders need `alloc` and nothing else: a `std` here
+// would reach every no_std dependent through feature unification.
+#[cfg(feature = "alloc")]
+extern crate alloc;
 
 // GitHub #6842 -- moved here from nros-board-common, below core.
 
@@ -57,10 +62,10 @@ impl PlatformNet {
     };
 }
 
-/// The service-family counts and per-node remainders, which the `std` tests
-/// read through the cmake road's cache values.
-#[cfg(feature = "std")]
-pub use nros_sizing_descriptor::service_heap;
+// The service-family counts and per-node remainders, which the tests read
+// through the cmake road's cache values.
+#[cfg(test)]
+use nros_sizing_descriptor::service_heap;
 
 /// A dotted-quad netmask as a CIDR prefix length.
 ///

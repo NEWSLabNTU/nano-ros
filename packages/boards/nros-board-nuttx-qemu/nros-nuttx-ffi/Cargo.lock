@@ -284,9 +284,6 @@ dependencies = [
 [[package]]
 name = "nros-board-facts"
 version = "0.6.0"
-dependencies = [
- "nros-sizing-descriptor",
-]
 
 [[package]]
 name = "nros-board-nuttx"

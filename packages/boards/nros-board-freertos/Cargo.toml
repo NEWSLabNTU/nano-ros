@@ -85,7 +85,7 @@ nros-rmw-zenoh = { path = "../../rmw/zenoh/nros-rmw-zenoh", default-features = f
 # issue 0288 — `host_probe::skip_cross_build`, so a host-tooled build (the
 # source-metadata probe) does not hand ARM flags to the host compiler.
 nros-board-build = { path = "../../tooling/nros-board-build" }
-nros-board-facts = { path = "../../tooling/nros-board-facts", features = ["std"] }
+nros-board-facts = { path = "../../tooling/nros-board-facts", features = ["alloc"] }
 # 152.1.B.4 — generic build.rs compiles FreeRTOS kernel + lwIP +
 # nros-platform-freertos + the board-agnostic glue (freertos_hooks +
 # network_glue). Overlays' build.rs only need to handle their own
