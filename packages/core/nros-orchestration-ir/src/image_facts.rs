@@ -743,6 +743,7 @@ mod tests {
                             logical_execution_time: true,
                             narrow_trigger: true,
                             opens_own_executor: false,
+                            registers_wake_source: false,
                             pass_tail: None,
                             pass_wake: None,
                         },

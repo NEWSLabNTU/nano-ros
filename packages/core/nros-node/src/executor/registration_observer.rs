@@ -621,6 +621,10 @@ pub enum ObservedExecutorSetting {
     /// Its trigger was set; `true` for the any-trigger (the default), `false`
     /// for one that can hold a ready callback back.
     Trigger { any: bool },
+    // GitHub #7140.
+    /// A wake source was registered on it: a next-deadline function the
+    /// executor calls on every pass, under its lock.
+    WakeSource,
 }
 
 /// A sink a metadata probe installs to hear every executor setting.

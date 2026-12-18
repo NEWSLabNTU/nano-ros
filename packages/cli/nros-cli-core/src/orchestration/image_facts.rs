@@ -241,6 +241,9 @@ pub fn executor_facts(
                     // handed, unless its code opens one of its own; the probe
                     // counts that open rather than trust the API to forbid it.
                     opens_own_executor: !seen.whole_program && seen.opened,
+                    // GitHub #7140 -- a wake source the code registered runs
+                    // its next-deadline function in every pass.
+                    registers_wake_source: seen.registers_wake_source,
                     // GitHub #6820 -- the sidecar carries no pass-tail
                     // statement yet: the executor's runtime change states it,
                     // and until then every tail that can block is a gap.
@@ -898,6 +901,7 @@ mod tests {
                 opened: false,
                 semantics,
                 trigger,
+                registers_wake_source: false,
                 wake: None,
             })
         };
@@ -928,7 +932,21 @@ mod tests {
                     opened: true,
                     semantics: Sem::Standard,
                     trigger: Trig::Any,
+                    registers_wake_source: false,
                     wake: Some(wake.clone()),
+                }),
+            ),
+            // GitHub #7140 -- a registration that registered a wake source.
+            row(
+                "demo",
+                "waker",
+                Some(ExecutorSettings {
+                    whole_program: false,
+                    opened: false,
+                    semantics: Sem::Standard,
+                    trigger: Trig::Any,
+                    registers_wake_source: true,
+                    wake: None,
                 }),
             ),
             // Two sidecars for one executable: neither is attributed.
@@ -945,6 +963,7 @@ mod tests {
                         logical_execution_time: true,
                         narrow_trigger: true,
                         opens_own_executor: false,
+                        registers_wake_source: false,
                         pass_tail: None,
                         pass_wake: None,
                     }
@@ -958,6 +977,13 @@ mod tests {
                     },
                 ),
                 ("demo/talker".to_string(), ExecutorPass::default()),
+                (
+                    "demo/waker".to_string(),
+                    ExecutorPass {
+                        registers_wake_source: true,
+                        ..ExecutorPass::default()
+                    },
+                ),
             ]
             .into()
         );

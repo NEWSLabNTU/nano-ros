@@ -598,6 +598,7 @@ fn listen_for_executor_settings() {
                 .recorder
                 .observe_executor_semantics(logical_execution_time),
             S::Trigger { any } => st.recorder.observe_executor_trigger(any),
+            S::WakeSource => st.recorder.observe_executor_wake_source(),
         });
     });
 }

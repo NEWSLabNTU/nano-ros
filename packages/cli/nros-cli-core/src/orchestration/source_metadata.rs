@@ -71,6 +71,12 @@ pub struct ExecutorSettings {
     pub opened: bool,
     pub semantics: ExecutorSemanticsSeen,
     pub trigger: ExecutorTriggerSeen,
+    // GitHub #7140 (schema v13).
+    /// The code registered a wake source on an executor, whose next-deadline
+    /// function runs on every pass under the executor's lock. Absent from an
+    /// older probe, which did not watch for one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub registers_wake_source: bool,
     // GitHub #6832 (schema v11).
     /// The executor's own statement of its sources of wakes that release no
     /// member, as the runtime the probe linked states it. Absent from an older
