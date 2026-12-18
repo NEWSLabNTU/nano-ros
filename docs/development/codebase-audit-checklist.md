@@ -152,7 +152,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0044](../guidelines/0044-packages-are-self-contained.md) | G2 | Packages are self-contained, colcon-style | `template-copy-out`, `example-cargo-dirs` | 3 |
 | [GL-0045](../guidelines/0045-nano-ros-not-found-by-checkout-path.md) | G2 | nano-ros is found by `find_package`, never by a checkout path | `repo-dir-readers` | 1 |
 | [GL-0046](../guidelines/0046-todo-density.md) | G3 | TODO, FIXME and HACK markers name their GitHub issue | convention | 1 |
-| [GL-0063](../guidelines/0063-vendored-trees-untouched.md) | — | Vendored trees and build output are not edited | convention | 0 |
+| [GL-0063](../guidelines/0063-vendored-trees-untouched.md) | — | Vendored trees and build output are not edited | `ported-upstream` | 0 |
 | [GL-0101](../guidelines/0101-submodule-two-shapes.md) | — | A submodule pins an untouched release or tracks our fork's patch branch | `fork-deltas`, `third-party-is-submodules`, `submodule-pinned-locks` | 0 |
 | [GL-0103](../guidelines/0103-vendored-pin-is-a-decision.md) | — | A vendored submodule's pin moves only with a stated reason | convention | 0 |
 | [GL-0126](../guidelines/0126-reroot-inherited-checkout-paths.md) | — | An inherited path into another checkout is re-rooted here | `inherited-checkout-paths` | 0 |

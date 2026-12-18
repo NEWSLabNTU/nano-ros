@@ -223,6 +223,38 @@ expect "6. diagnostic_updater links diagnostic_msgs" ";diagnostic_msgs__nano_ros
 refute "6. ...once, however often it is found" \
     "diagnostic_msgs__nano_ros_cpp;diagnostic_msgs__nano_ros_cpp" "$out"
 
+# 6b. GitHub #7067 (RFC-0156 D6) -- a ported ROS library resolves to
+#     nano-ros's module, carries its message package once and the library it
+#     builds on, and `ament_target_dependencies` reaches it by its upstream name.
+d="$WORK/tf2"; mkdir -p "$d"
+cat > "$d/CMakeLists.txt" <<CML
+cmake_minimum_required(VERSION 3.22)
+project(tf2probe CXX)
+add_library(nros_runtime_stand_in INTERFACE)
+add_library(NanoRos::NanoRosCpp ALIAS nros_runtime_stand_in)
+add_library(geometry_msgs__nano_ros_cpp INTERFACE)
+include("$ROOT/cmake/NanoRosAmentSurface.cmake")
+find_package(tf2_geometry_msgs REQUIRED)
+find_package(tf2 REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
+add_library(consumer INTERFACE)
+ament_target_dependencies(consumer INTERFACE tf2 tf2_geometry_msgs)
+get_target_property(_t nros-tf2 INTERFACE_LINK_LIBRARIES)
+get_target_property(_g nros-tf2-geometry-msgs INTERFACE_LINK_LIBRARIES)
+get_target_property(_c consumer INTERFACE_LINK_LIBRARIES)
+message(STATUS "tf2 LINK=[\${_t}] tgm LINK=[\${_g}] consumer LINK=[\${_c}]")
+CML
+out="$(AMENT_PREFIX_PATH= cmake -S "$d" -B "$d/b" 2>&1)" || true
+# (`::@(...)` / `::@` are CMake's directory-scope markers around a link made
+# from another directory, as in case 6.)
+expect "6b. tf2 carries geometry_msgs" ";geometry_msgs__nano_ros_cpp;::@] tgm" "$out"
+expect "6b. tf2_geometry_msgs carries tf2 and geometry_msgs" \
+    "tgm LINK=[tf2::tf2;::@(" "$out"
+refute "6b. ...each once, however often they are found" \
+    "geometry_msgs__nano_ros_cpp;geometry_msgs__nano_ros_cpp" "$out"
+expect "6b. ament_target_dependencies links both by upstream name" \
+    "consumer LINK=[tf2::tf2;tf2_geometry_msgs::tf2_geometry_msgs]" "$out"
+
 fi  # have_cli (cases 1-6)
 
 # 7. The default is asked from the nano-ros root's directory, so the probe

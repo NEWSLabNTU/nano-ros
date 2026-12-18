@@ -31,3 +31,10 @@ packages/api/nros-cpp/tests/compile/rclcpp-examples/ported/**
 packages/api/nros-cpp/tests/compile/rcutils-autoware/autoware/**
 packages/api/nros-cpp/tests/compile/rcutils-autoware/autoware_utils_logging/**
 packages/api/nros-cpp/tests/compile/rcutils-autoware/ros_log_writer.cpp
+# RFC-0156 (GitHub #7067) -- ported ROS libraries keep UPSTREAM's style: the
+# carried files are byte for byte (`check-ported-upstream` hashes them), and
+# the authored ones stand at upstream's path in upstream's shape. The call-site
+# fixture quotes Autoware as upstream writes it.
+packages/api/nros-tf2/include/**
+packages/api/nros-tf2-geometry-msgs/include/**
+packages/api/nros-cpp/tests/compile/tf2_upstream_call_sites.hpp
