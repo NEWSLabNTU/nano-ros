@@ -3908,6 +3908,43 @@ mod tests {
         assert!(v.findings.is_empty() && v.gaps.is_empty(), "{v:?}");
     }
 
+    // The max over the copies' R bounds every sample's wait only because the
+    // copies interfere: they share a level and a rank, so each copy's
+    // response charges the other's demand once per release in its window,
+    // not once as a blocking job. Below `hi` (C 6, every 20) a copy (C 1,
+    // every 3) waits long enough for the other copy to release several
+    // times, so with both present R exceeds the lone copy's R by more than
+    // one C. If the copies stopped interfering (distinct ranks, or a
+    // callback's own copies kept out of `ahead`), the other copy would
+    // count at most once and R would shrink without the shared check seeing
+    // it.
+    #[test]
+    fn the_copies_of_a_shared_queue_interfere_with_one_another() {
+        let copy = |name: &str| {
+            let mut t = task(name, 1, 0, 1, 3, 100);
+            t.queue = Queue::Shared {
+                depth: 64,
+                streams: 2,
+            };
+            t
+        };
+        let r = |tasks: Vec<Task>| {
+            analyse(&core(tasks))
+                .iter()
+                .filter(|v| v.callback == "sub")
+                .find_map(|v| super::response_bound(&v.outcome))
+                .expect("`sub` is bounded")
+        };
+        let hi = || task("hi", 0, 0, 6, 20, 20);
+        let alone = r(vec![hi(), copy("sub")]);
+        let together = r(vec![hi(), copy("sub"), copy(&format!("sub{STREAM}1"))]);
+        assert!(
+            together > alone + 1,
+            "the other copy counts as interference, not one blocking job: \
+             {alone} µs alone, {together} µs with it"
+        );
+    }
+
     #[test]
     fn a_shared_queue_with_a_stream_nobody_analyses_is_a_gap() {
         // Three streams are stated, two copies analysed.
