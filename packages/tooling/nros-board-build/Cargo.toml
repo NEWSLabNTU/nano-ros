@@ -1,0 +1,42 @@
+[package]
+name = "nros-board-build"
+version.workspace = true
+publish = false
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Host-only helpers board build scripts share: link-feature policy, per-family source and flag builders, the board network resolver and the stated-stack record."
+authors = ["nano-ros contributors"]
+repository = "https://github.com/NEWSLabNTU/nano-ros"
+keywords = ["nano-ros", "build", "board"]
+categories = ["development-tools::build-utils"]
+
+[package.metadata.nros]
+host-only = true
+host-only-reason = "build-script helpers, run on the host"
+
+[lib]
+name = "nros_board_build"
+
+# GitHub #6842 -- moved out of nros-board-common so a core or RMW build script
+# can use it without depending on the boards layer. Every dependency is a
+# tooling leaf or a host crate.
+[dependencies]
+nros-board-facts = { path = "../nros-board-facts", features = ["std"] }
+# phase-400 W6 — the ladder reader, a leaf crate so a driver can read it too.
+nros-platform-config = { path = "../nros-platform-config" }
+# Issue 2812 -- the sizing descriptor's service-family counts, and the per-node
+# heap term shared with the cmake roads (`service_heap`).
+nros-sizing-descriptor = { path = "../nros-sizing-descriptor" }
+# Phase 208.B Track A — repo-relative path resolver consumed by
+# `threadx_sources` (replaces the `direnv allow`-only env vars).
+nros-build-paths = { path = "../nros-build-paths" }
+# issue 0383 — the shared strict-C-diagnostics helper applied at every
+# `cc::Build` this crate drives (nuttx ffi/platform, threadx qemu riscv64).
+nros-cc-flags = { path = "../nros-cc-flags" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+cc = "1.0"
+
+[dev-dependencies]
+# phase-290 — platform_config tree tests build sandboxed config trees.
+tempfile = "3"

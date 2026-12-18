@@ -169,7 +169,7 @@ CARGO_EXEMPT=" nros-board-mps2-an385 nros-board-nuttx-qemu "
 for runner in freertos_build threadx_qemu_riscv64_build; do
     rc=0
     nros_grep_q "can_unsupported::add_defaults" \
-        "packages/boards/nros-board-common/src/$runner.rs" || rc=$?
+        "packages/tooling/nros-board-build/src/$runner.rs" || rc=$?
     if [ "$rc" -eq 0 ]; then
         ok "the $runner glue runner compiles the defaults"
     else

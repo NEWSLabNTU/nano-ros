@@ -89,7 +89,7 @@ except ModuleNotFoundError:  # 3.10 backport, as the sibling gates spell it
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-POLICY_RS = ROOT / "packages/boards/nros-board-common/src/policy.rs"
+POLICY_RS = ROOT / "packages/tooling/nros-board-build/src/policy.rs"
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 from source_locate import located_or_dest  # noqa: E402 — RFC-0103 D5: the tree is located
 

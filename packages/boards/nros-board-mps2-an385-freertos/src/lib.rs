@@ -240,11 +240,11 @@ impl nros_platform::BoardEntry for Mps2An385 {
 /// [`BoardEntry::run_with_deploy`] and the multi-sched-task [`Mps2An385::run_sched_tasks`]
 /// entry paths so both stop ignoring the deploy metadata.
 /// phase-337 W5 — the field-by-field merge is
-/// [`nros_board_common::BaseConfig::apply_overlay`], which four board crates
+/// [`nros_board_common::ApplyOverlay::apply_overlay`], which four board crates
 /// had each written out separately. The board keeps only the call.
 fn config_with_overlay(deploy: &nros_platform::DeployOverlay) -> Config {
     let mut config = Config::default();
-    config.base.apply_overlay(deploy);
+    nros_board_common::ApplyOverlay::apply_overlay(&mut config.base, deploy);
     config
 }
 

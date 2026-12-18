@@ -30,12 +30,12 @@
 //! The 12 structs are split on how they spell the same fact: half store
 //! `prefix: u8` (NuttX, MPS2), half `netmask: [u8; 4]` (ThreadX, FreeRTOS).
 //! `BaseConfig` stores the **netmask**, because that is what
-//! [`nros_platform::DeployOverlay`] carries — a config that stored the
+//! `nros_platform::DeployOverlay` carries — a config that stored the
 //! prefix would have to convert on every overlay merge, which is precisely the
 //! per-board code this type exists to delete. `prefix()` and
 //! [`BaseConfig::with_prefix`] cover the boards that think in CIDR.
 
-pub use nros_board_facts::{netmask_from_prefix, prefix_from_netmask};
+pub use crate::{netmask_from_prefix, prefix_from_netmask};
 
 /// The configuration core shared by every networked board.
 ///
@@ -64,13 +64,13 @@ impl Default for BaseConfig {
     /// boards share. A board on a different network overrides in its own
     /// `Default` — that is a board fact, not a drifted copy.
     fn default() -> Self {
+        let net = crate::PlatformNet::DEFAULT;
         Self {
-            // Locally administered, unicast.
-            mac: [0x02, 0x00, 0x00, 0x00, 0x00, 0x00],
-            ip: [192, 0, 3, 10],
-            netmask: [255, 255, 255, 0],
-            gateway: [192, 0, 3, 1],
-            zenoh_locator: "tcp/192.0.3.1:7447",
+            mac: net.mac,
+            ip: net.ip,
+            netmask: net.netmask,
+            gateway: net.gateway,
+            zenoh_locator: net.zenoh_locator,
             domain_id: 0,
         }
     }
@@ -90,18 +90,24 @@ impl BaseConfig {
         self
     }
 
-    /// Apply a deploy overlay, field by field: `Some` replaces, `None` keeps
-    /// the board default.
+    /// Apply a deploy overlay's fields, one by one: `Some` replaces, `None`
+    /// keeps the board default.
     ///
     /// This merge existed in at least four board crates, each spelled slightly
     /// differently. `transport` and the node name are NOT applied here — they
-    /// are consumed by `BoardEntry`, not by the network config.
-    #[cfg(feature = "deploy-overlay")]
-    pub fn apply_overlay(&mut self, overlay: &nros_platform::DeployOverlay) {
-        if let Some(locator) = overlay.locator {
+    /// are consumed by `BoardEntry`, not by the network config. A board calls
+    /// it through `nros_board_common::ApplyOverlay`, which takes the overlay
+    /// whole.
+    pub fn apply_deploy(
+        &mut self,
+        locator: Option<&'static str>,
+        net: Option<&'static str>,
+        domain_id: Option<u32>,
+    ) {
+        if let Some(locator) = locator {
             self.zenoh_locator = locator;
         }
-        if let Some(i) = crate::image_net::boot_interface(overlay.net) {
+        if let Some(i) = crate::image_net::boot_interface(net) {
             if let Some(ip) = i.ip() {
                 self.ip = ip;
             }
@@ -111,7 +117,7 @@ impl BaseConfig {
             }
             self.mac = i.mac;
         }
-        if let Some(domain_id) = overlay.domain_id {
+        if let Some(domain_id) = domain_id {
             self.domain_id = domain_id;
         }
     }

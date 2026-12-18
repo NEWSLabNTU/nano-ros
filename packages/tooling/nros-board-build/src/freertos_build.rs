@@ -12,7 +12,7 @@
 //! [`emit_app_config_tu`](crate::freertos_build::emit_app_config_tu) is the third de-duplication: the `NROS_APP_CONFIG` C
 //! symbol was a 57-line hand-maintained C string in the overlay's `build.rs`
 //! mirroring `nros_board_freertos::Config::default()` by eye. It now takes a
-//! [`BaseConfig`] and a [`FreertosScheduling`] and writes the same TU from
+//! [`BaseConfig`] and a [`FreertosScheduling`](nros_board_facts::FreertosScheduling) and writes the same TU from
 //! them.
 //!
 //! [`run_overlay`](crate::freertos_build::run_overlay) is the RUNNER the helpers above never added
@@ -35,8 +35,7 @@ use std::{
 };
 
 use crate::{
-    arch_flags,
-    base_config::BaseConfig,
+    BaseConfig, arch_flags,
     freertos_config::{FreertosScheduling, app_stack_bytes},
 };
 

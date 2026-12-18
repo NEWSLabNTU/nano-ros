@@ -140,7 +140,7 @@ grows with every ecosystem nano-ros meets, and a user whose RTOS has a network
 stack nobody has heard of is simply unrepresentable.
 
 nano-ros already has the right shape and has had it since Phase 134.
-`nros-board-common/src/policy.rs`:
+`nros-board-build/src/policy.rs`:
 
 ```rust
 pub struct LinkFeatures {

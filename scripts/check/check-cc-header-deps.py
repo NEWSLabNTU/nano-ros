@@ -69,7 +69,7 @@ DEFINITION = re.compile(r"\bpub fn (track|emit)_header_deps\b|\bpub fn compile\(
 # path -> reason. Every build here goes through one configure closure/fn that
 # calls `track_header_deps`, so the per-site count does not apply.
 TRACKED_BY_CONFIGURATOR = {
-    "packages/boards/nros-board-common/src/nuttx_ffi_build.rs": (
+    "packages/tooling/nros-board-build/src/nuttx_ffi_build.rs": (
         "all five cc::Builds (app_cpp, app_c, app_pkg_N, app_iface_c, "
         "app_iface_cpp) are built through the `configure` closure, which "
         "calls track_header_deps"
@@ -79,7 +79,7 @@ TRACKED_BY_CONFIGURATOR = {
 # path -> reason. Tracks a build that its CALLER compiles; the caller is
 # checked by rule 1.
 TRACK_HELPERS = {
-    "packages/boards/nros-board-common/src/threadx_sources.rs": (
+    "packages/tooling/nros-board-build/src/threadx_sources.rs": (
         "`add_nros_platform_threadx_build` configures the platform-port build "
         "that nros-board-threadx/build.rs compiles and emits for"
     ),

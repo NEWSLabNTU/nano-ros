@@ -138,17 +138,17 @@ pub fn apply_threadx_cflags(build: &mut cc::Build) {
 /// Compile `c/threadx_hooks.c` into `build`, with the byte pool sized for an
 /// image whose app thread takes `app_stack_bytes`.
 pub fn add_threadx_hooks_source(build: &mut cc::Build, app_stack_bytes: usize) {
-    const HOOKS_C: &str = include_str!("../c/threadx_hooks.c");
+    const HOOKS_C: &str = include_str!("../../../boards/nros-board-common/c/threadx_hooks.c");
     let out_dir = std::path::PathBuf::from(
-        std::env::var_os("OUT_DIR").expect("nros-board-common: OUT_DIR not set"),
+        std::env::var_os("OUT_DIR").expect("nros-board-build: OUT_DIR not set"),
     );
     let dest = out_dir.join("nros_threadx_hooks.c");
     std::fs::write(&dest, HOOKS_C)
-        .unwrap_or_else(|e| panic!("nros-board-common: write({}): {e}", dest.display()));
+        .unwrap_or_else(|e| panic!("nros-board-build: write({}): {e}", dest.display()));
     build.file(&dest);
     define_byte_pool(build, app_stack_bytes);
     println!(
-        "cargo:rerun-if-changed={}/c/threadx_hooks.c",
+        "cargo:rerun-if-changed={}/../../boards/nros-board-common/c/threadx_hooks.c",
         env!("CARGO_MANIFEST_DIR")
     );
 }
@@ -325,7 +325,7 @@ pub fn add_nros_platform_threadx_build(build: &mut cc::Build) {
 fn add_c_files_in(build: &mut cc::Build, dir: &Path) -> usize {
     let mut count = 0;
     let entries = std::fs::read_dir(dir)
-        .unwrap_or_else(|e| panic!("nros-board-common: read_dir({}): {e}", dir.display()));
+        .unwrap_or_else(|e| panic!("nros-board-build: read_dir({}): {e}", dir.display()));
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().is_some_and(|e| e == "c") {

@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # The files that build for NuttX, as git pathspecs.
 SCOPE = [
     "packages/boards/nros-board-nuttx-qemu",
-    "packages/boards/nros-board-common/src/nuttx_*.rs",
+    "packages/tooling/nros-board-build/src/nuttx_*.rs",
     "cmake/toolchain/*nuttx*",
     "cmake/board/*nuttx*",
     "cmake/platform/nano-ros-nuttx.cmake",

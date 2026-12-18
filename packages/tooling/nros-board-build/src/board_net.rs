@@ -6,7 +6,7 @@
 //! emitter, and a cmake board module — three copies of one fact. Each copy is
 //! now generated from `[board.net]` in the board's `nros-board.toml`
 //! (`nros_platform_config::BoardNet`): a board on the `qemu` network gets that
-//! network's plan, any other the platform default, [`crate::BaseConfig::default`].
+//! network's plan, any other the platform default, [`nros_board_facts::PlatformNet::DEFAULT`].
 //! An image's own address is applied over it ([`ResolvedNet::with_interface`]),
 //! never stated by the board.
 //!
@@ -29,7 +29,7 @@ impl ResolvedNet {
     /// The platform default, before any board states anything.
     #[must_use]
     pub fn platform_default() -> Self {
-        let b = crate::BaseConfig::default();
+        let b = nros_board_facts::PlatformNet::DEFAULT;
         Self {
             ip: b.ip,
             netmask: b.netmask,
@@ -274,6 +274,11 @@ pub fn emit_for_named_board(fallback: ResolvedNet) -> ResolvedNet {
     emit_from(&descriptor, fallback)
 }
 
+// GitHub #6842 -- `image_net::ENV`, spelled here so the config-read gates can
+// resolve the name this build script reads (they resolve a constant by its
+// own name, and `ENV` is ambiguous across the tree). A test pins the two.
+const IMAGE_NET_ENV: &str = "NROS_IMAGE_NET";
+
 /// For a build script whose C half BAKES the address into a TU the board's
 /// own startup applies (riscv64's `NROS_APP_CONFIG`, read by `startup.c`
 /// before the kernel runs): `net` with the image's resolved network over it,
@@ -285,8 +290,8 @@ pub fn emit_for_named_board(fallback: ResolvedNet) -> ResolvedNet {
 ///
 /// On a text this crate cannot decode — a CLI/board version mismatch.
 pub fn with_image_env(net: ResolvedNet) -> ResolvedNet {
-    println!("cargo:rerun-if-env-changed={}", crate::image_net::ENV);
-    let Ok(text) = std::env::var(crate::image_net::ENV) else {
+    println!("cargo:rerun-if-env-changed={IMAGE_NET_ENV}");
+    let Ok(text) = std::env::var(IMAGE_NET_ENV) else {
         return net;
     };
     match crate::image_net::primary(&text) {
@@ -396,12 +401,17 @@ fn write_consts(source: &str, net: ResolvedNet, locator: &str) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_image_net_name_is_the_decoders() {
+        assert_eq!(IMAGE_NET_ENV, crate::image_net::ENV);
+    }
+
     /// The router default each in-tree board's images fall back to, through
     /// the one rule: loopback for a host stack, the gateway otherwise, and
     /// nothing where the RTOS's own configuration owns it (Zephyr).
     #[test]
     fn each_board_derives_its_router_default() {
-        let boards = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let boards = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../boards");
         for (pkg, board, want) in [
             (
                 "nros-board-threadx-linux",
@@ -492,7 +502,7 @@ mod tests {
     #[test]
     fn the_in_tree_nuttx_defconfigs_state_qemus_plan() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../nros-board-nuttx-qemu/nuttx-config");
+            .join("../../boards/nros-board-nuttx-qemu/nuttx-config");
         for arch in ["arm", "arm-smp", "riscv"] {
             let text = std::fs::read_to_string(dir.join(arch).join("defconfig")).unwrap();
             let got = from_kconfig(&text, ResolvedNet::platform_default()).unwrap();
@@ -511,8 +521,8 @@ mod tests {
     /// `BOARD_NET_*` constants: QEMU's SLIRP plan, never the platform default.
     #[test]
     fn a_nuttx_board_resolves_the_network_its_kernel_config_states() {
-        let crate_dir =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../nros-board-nuttx-qemu");
+        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../boards/nros-board-nuttx-qemu");
         let desc = crate_dir.join("nros-board.toml");
         // (board, the defconfig `nros-board-nuttx-qemu/build.rs` picks for its target)
         for (board, arch) in [("qemu-armv7a-nuttx", "arm"), ("rv-virt-nuttx", "riscv")] {
