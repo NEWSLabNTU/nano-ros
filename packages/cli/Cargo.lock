@@ -1127,7 +1127,7 @@ name = "nros-params"
 version = "0.6.0"
 dependencies = [
  "heapless",
- "nros-board-common",
+ "nros-platform-config",
  "nros-sizing-descriptor",
  "nros-zephyr-build",
 ]

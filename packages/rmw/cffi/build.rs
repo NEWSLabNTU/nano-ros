@@ -41,7 +41,7 @@
 //!    `nros-rmw-cffi` that vendor it without a C toolchain on the
 //!    build host aren't forced through the cc invocation.
 
-use nros_board_common::platform_config::{BuildRungs, RmwKnobs};
+use nros_platform_config::platform_config::{BuildRungs, RmwKnobs};
 use nros_sizing_descriptor::{Fact, SizingDescriptor};
 
 fn main() {

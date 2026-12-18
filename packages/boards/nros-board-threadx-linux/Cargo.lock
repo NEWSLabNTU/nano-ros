@@ -465,13 +465,13 @@ name = "nros-node"
 version = "0.6.0"
 dependencies = [
  "heapless",
- "nros-board-common",
  "nros-build-paths",
  "nros-core",
  "nros-executor-layout",
  "nros-log",
  "nros-params",
  "nros-platform-api",
+ "nros-platform-config",
  "nros-rmw",
  "nros-rmw-cffi",
  "nros-serdes",
@@ -505,7 +505,7 @@ name = "nros-params"
 version = "0.6.0"
 dependencies = [
  "heapless",
- "nros-board-common",
+ "nros-platform-config",
  "nros-sizing-descriptor",
  "nros-zephyr-build",
 ]
@@ -567,10 +567,10 @@ name = "nros-rmw-cffi"
 version = "0.6.0"
 dependencies = [
  "cc",
- "nros-board-common",
  "nros-cc-flags",
  "nros-env",
  "nros-log",
+ "nros-platform-config",
  "nros-rmw",
  "nros-sizing-descriptor",
  "nros-zephyr-build",

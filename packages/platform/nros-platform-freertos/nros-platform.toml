@@ -7,7 +7,7 @@
 # nros-rmw.toml since phase-349 W2b), `[arch.*]` (reusable compiler-flag
 # profiles; may be duplicated across platform files only byte-identically).
 # Resolution ladder: builtin < platform (inherits chain) < board < env.
-# Schema + loader: nros-board-common/src/platform_config.rs.
+# Schema + loader: packages/tooling/nros-platform-config/src/platform_config.rs.
 # phase-349 W1 / RFC-0072 — the names this platform answers to; the
 # directory is just where the file lives. names[0] is canonical.
 # `freertos-lwip` is an ALIAS being retired: the network stack is a fact

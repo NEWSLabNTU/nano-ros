@@ -9,7 +9,6 @@
 packages/api/nros
 packages/api/nros-c
 packages/api/nros-cpp
-packages/boards/nros-board-common
 packages/cli/nros-entry-lower
 packages/cli/nros-pkg-index
 packages/core/nros-core

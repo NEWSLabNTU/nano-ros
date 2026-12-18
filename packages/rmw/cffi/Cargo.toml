@@ -38,11 +38,9 @@ portable-atomic = { version = "1", default-features = false }
 # `nros-params` use; gated by `check-kconfig-knob-forwarding`.
 nros-zephyr-build = { path = "../../tooling/nros-zephyr-build" }
 # phase-400 W6 — the `[knobs.rmw]` platform/board rungs. Build-only, like the
-# helper above; `default-features = false` keeps the board crate's runtime half
-# out of a build script.
-nros-board-common = { path = "../../boards/nros-board-common", features = [
-    "build-helpers",
-], default-features = false }
+# helper above. GitHub #6842: the ladder's own leaf crate, not the board crate
+# that re-exports it, so an RMW build script never reaches the board layer.
+nros-platform-config = { path = "../../tooling/nros-platform-config" }
 # phase-454 W6.e (RFC-0100 D4/D5) — the sizing descriptor `nros configure` writes per
 # entry, and the road three of this crate's four pools now take their DEFAULT
 # from. Read by PATH, never through a knob-per-fact environment: issues 0460 and

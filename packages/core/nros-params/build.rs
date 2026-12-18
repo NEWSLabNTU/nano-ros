@@ -22,7 +22,7 @@ fn main() {
     //
     // `None` when no lane names a platform (a bare `cargo build`), and then
     // every knob below is exactly the env-or-default it always was.
-    let rungs = nros_board_common::platform_config::BuildRungs::from_build_env()
+    let rungs = nros_platform_config::platform_config::BuildRungs::from_build_env()
         .map(|r| r.param_rungs())
         .unwrap_or_default();
 
