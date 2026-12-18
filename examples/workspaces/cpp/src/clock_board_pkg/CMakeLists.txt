@@ -17,3 +17,13 @@ nros_components_register_node(clock_board_lib
     EXECUTABLE clock_board
     SHAPE configure
 )
+
+# GitHub #7096 -- the same report with no hook, in its own library: an image
+# that launches only `clock_report` keeps its board's `nros_board_wall_clock_ns`.
+nano_ros_auto_add_library(clock_report_lib STATIC src/ClockReport.cpp)
+
+nros_components_register_node(clock_report_lib
+    PLUGIN clock_board_pkg::ClockReport
+    EXECUTABLE clock_report
+    SHAPE configure
+)

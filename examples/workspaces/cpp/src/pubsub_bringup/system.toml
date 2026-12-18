@@ -87,6 +87,22 @@ launch = "talker_clock_board.launch.xml"
 [image.linux_talker_clock_board.knobs.clock]
 source = "board"
 
+# GitHub #7096 -- the board's OWN wall clock on hardware-shaped FreeRTOS: the
+# mps3-an536 board answers `nros_board_wall_clock_ns` from its PL031 RTC (QEMU
+# seeds it from host UTC), and `clock_report` prints the clock without linking
+# a stub hook, so the image reads the board's. Under `-icount` the monotonic
+# clock and the RTC run at different rates, so the port re-asks the board every
+# 2 s. `tests/freertos_an536_board_clock.rs` runs it.
+[image.an536_talker_board_clock]
+board = "mps3-an536-freertos"
+rmw = "cyclonedds"
+launch = "talker_clock_report.launch.xml"
+
+[image.an536_talker_board_clock.knobs.clock]
+source = "board"
+fallback_settle_ms = 3000
+board_resync_interval_ms = 2000
+
 [image.linux_listener]
 board = "linux"
 launch = "listener.launch.xml"

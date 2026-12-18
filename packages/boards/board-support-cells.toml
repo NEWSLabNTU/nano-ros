@@ -118,6 +118,18 @@ with = '&[Config::ClockBoard]'
 
 [[cell]]
 comment = '''
+// GitHub #7096 -- the board's OWN wall clock on an RTOS: the mps3-an536
+// FreeRTOS C++ talker with `source = "board"` and no stub hook, so the
+// board's PL031 RTC answers and the clock is host UTC. The board has no axis
+// of its own (issue #6439), so it sits on the FreeRTOS coordinate.
+// `tests/freertos_an536_board_clock.rs` runs it.
+'''
+at = ["FreertosMps2", "Cpp", "Cyclonedds", "Pubsub", "Example"]
+status = 'Runtime'
+with = '&[Config::ClockBoard]'
+
+[[cell]]
+comment = '''
 // issue 1384 — `examples/linux/c/custom-platform`, the one in-tree caller
 // of `rclc_executor_node_init` that creates an eager entity. Its
 // fixtures.toml row was BUILD-ONLY, so nothing ran the binary and its

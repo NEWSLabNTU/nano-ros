@@ -1109,6 +1109,10 @@ pub enum Consumer {
     /// `tests/linux_board_clock.rs` -- a linux talker whose wall clock is the
     /// stub board's fixed instant, in Rust and C++ (phase-582 W1d).
     LinuxBoardClock,
+    /// `tests/freertos_an536_board_clock.rs` -- an mps3-an536 FreeRTOS talker
+    /// whose wall clock is the board's PL031 RTC, held against host UTC.
+    /// GitHub #7096.
+    FreertosAn536BoardClock,
 }
 
 impl Consumer {
@@ -1160,6 +1164,7 @@ impl Consumer {
         Consumer::ZephyrCtfMarkers,
         Consumer::ZephyrClockResolve,
         Consumer::LinuxBoardClock,
+        Consumer::FreertosAn536BoardClock,
     ];
 
     /// The test binary (`tests/<binary>.rs`).
@@ -1211,6 +1216,7 @@ impl Consumer {
             Consumer::ZephyrCtfMarkers => "zephyr_ctf_markers",
             Consumer::ZephyrClockResolve => "zephyr_clock_resolve",
             Consumer::LinuxBoardClock => "linux_board_clock",
+            Consumer::FreertosAn536BoardClock => "freertos_an536_board_clock",
         }
     }
 }
@@ -1766,6 +1772,7 @@ pub fn consumer_of(cell: &Cell) -> Option<Consumer> {
                 | [Config::ClockHalt],
             ) => Some(ZephyrClockResolve),
             (P::Linux, [Config::ClockBoard]) => Some(LinuxBoardClock),
+            (P::FreertosMps2, [Config::ClockBoard]) => Some(FreertosAn536BoardClock),
             _ => None,
         };
     }

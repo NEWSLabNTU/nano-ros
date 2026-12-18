@@ -4431,6 +4431,22 @@ pub fn build_freertos_workspace_cpp_an536_slirp_entry() -> TestResult<&'static P
         .map(|p| p.as_path())
 }
 
+/// GitHub #7096 — the pubsub bringup's `an536_talker_board_clock`: the
+/// mps3-an536 C++ talker beside `clock_report`, its wall clock the board's
+/// PL031 RTC. Row `workspace-cpp-mps3-an536-freertos-clock-board`.
+pub fn build_freertos_workspace_cpp_an536_clock_board_entry() -> TestResult<&'static Path> {
+    static BINARY: OnceCell<PathBuf> = OnceCell::new();
+    BINARY
+        .get_or_try_init(|| {
+            build_workspace_cmake_entry(
+                "workspace-cpp-mps3-an536-freertos-clock-board",
+                "cpp",
+                "an536_talker_board_clock_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
 /// Issue #6315 — the same board's Rust talker: the board's `nros new` talker
 /// node in `an536_talker_bringup`, row `freertos-rust-zenoh-an536-talker`.
 pub fn build_freertos_rust_an536_talker() -> TestResult<&'static Path> {

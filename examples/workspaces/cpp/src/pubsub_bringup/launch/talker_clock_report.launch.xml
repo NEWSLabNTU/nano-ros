@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<!-- The talker with the BOARD's own wall clock (GitHub #7096): the talker
+     publishes, `clock_report` prints the wall clock and its state, and no
+     stub hook is linked. Only the `an536_talker_board_clock` image runs it. -->
+<launch>
+  <node pkg="talker_pkg" exec="talker" name="talker"/>
+  <node pkg="clock_board_pkg" exec="clock_report" name="clock_report"/>
+</launch>
