@@ -50,7 +50,7 @@ import comments, file_kinds, population
 # segment directly after a variable expansion (`${X}/`, `$(X)/`, `$X/`).
 LIVE_RS = re.compile(r'\.join\(\s*"staging"\s*\)|"[^"\n]*\}/staging\b[^"\n]*"')
 LIVE_OTHER = re.compile(r'(?:\$\{[^}\n]*\}|\$\([^)\n]*\)|\$[A-Za-z_]\w*)/staging\b')
-RESOLVER = "packages/boards/nros-board-common/src/nuttx_export.rs"
+RESOLVER = "packages/tooling/nros-board-build/src/nuttx_export.rs"
 
 
 def lang(rel):

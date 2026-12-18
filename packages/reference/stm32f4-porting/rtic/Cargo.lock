@@ -418,7 +418,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nros-board-common"
+name = "nros-board-build"
 version = "0.6.0"
 dependencies = [
  "cc",
@@ -429,6 +429,14 @@ dependencies = [
  "nros-sizing-descriptor",
  "serde",
  "toml",
+]
+
+[[package]]
+name = "nros-board-common"
+version = "0.6.0"
+dependencies = [
+ "nros-board-build",
+ "nros-board-facts",
 ]
 
 [[package]]

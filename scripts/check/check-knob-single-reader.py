@@ -104,13 +104,13 @@ OWNERS: dict[str, str | tuple[str, ...]] = {
     # ladder, the ThreadX one by the riscv64 board's build helper (issue 2400
     # W5b). A tuple names one owner per platform; each still has one reader.
     "NROS_MEMORY_APP_STACK_BYTES": (
-        "packages/boards/nros-board-common/src/freertos_build.rs",
-        "packages/boards/nros-board-common/src/threadx_qemu_riscv64_build.rs",
+        "packages/tooling/nros-board-build/src/freertos_build.rs",
+        "packages/tooling/nros-board-build/src/threadx_qemu_riscv64_build.rs",
     ),
     # Issue 2624 -- the ThreadX byte pool (the `heap_bytes` rung on ThreadX):
     # every cargo-road compile of `threadx_hooks.c` sizes it through
     # `threadx_sources::define_byte_pool`.
-    "NROS_THREADX_BYTE_POOL_BYTES": "packages/boards/nros-board-common/src/threadx_sources.rs",
+    "NROS_THREADX_BYTE_POOL_BYTES": "packages/tooling/nros-board-build/src/threadx_sources.rs",
     # The heap, per platform: the Zephyr heap joined the memory tenant once
     # `nros-platform` could reach the ladder — it could not while the reader
     # lived in `nros-board-common`, which depends on `nros-platform` — and the

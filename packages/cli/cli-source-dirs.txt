@@ -18,6 +18,7 @@ packages/core/nros-rmw
 packages/core/nros-serdes
 packages/rmw/zenoh/nros-zenoh-session-config
 packages/runners/nros-extension
+packages/tooling/nros-board-build
 packages/tooling/nros-board-facts
 packages/tooling/nros-build-paths
 packages/tooling/nros-cargo-profile

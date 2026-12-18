@@ -33,7 +33,7 @@ MIGRATED = {
     ],
     "rv-virt-threadx": [
         "packages/boards/nros-board-threadx-qemu-riscv64/src/config.rs",
-        "packages/boards/nros-board-common/src/threadx_qemu_riscv64_build.rs",
+        "packages/tooling/nros-board-build/src/threadx_qemu_riscv64_build.rs",
         "cmake/board/nano-ros-board-rv-virt-threadx.cmake",
         # phase-497 W2 — the C board's `cfg_ip` / `cfg_mac` statics held a
         # third copy (10.0.2.40, :56) until `nros_threadx_set_config` ran.

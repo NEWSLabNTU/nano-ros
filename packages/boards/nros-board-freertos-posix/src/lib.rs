@@ -156,7 +156,7 @@ fn hand_off_can_device(deploy: &nros_platform::DeployOverlay) {
 fn config_with_overlay(deploy: &nros_platform::DeployOverlay) -> Config {
     hand_off_can_device(deploy);
     let mut config = Config::default();
-    config.base.apply_overlay(deploy);
+    nros_board_common::ApplyOverlay::apply_overlay(&mut config.base, deploy);
     config
 }
 

@@ -109,8 +109,12 @@ TEST_PARTS = ("tests", "benches")
 
 # A package's code may read its own (or another package's) names; D2's rule is
 # about core. `examples/` is user code an application author writes.
+# `nros-board-build` is the boards' build-script helpers: GitHub #6842 moved it
+# under packages/tooling so core and RMW build scripts can use it below the
+# boards layer, but it still reads the board packages' knobs on their behalf.
 PACKAGE_ROOTS = ("packages/rmw/", "packages/platform/", "packages/boards/",
-                 "packages/drivers/", "examples/", "packages/testing/nros-tests/fixtures/")
+                 "packages/drivers/", "examples/", "packages/testing/nros-tests/fixtures/",
+                 "packages/tooling/nros-board-build/")
 
 # RFC-0140 G3: "a variable cargo or the toolchain defines". Exact names and
 # prefixes (a key ending `*`), each with what defines it. The OS group is not in
@@ -187,11 +191,11 @@ FORWARDERS = {
         (0, "file", False, "a string fact, env then $DOTCONFIG"),
     ("packages/rmw/zenoh/nros-rmw-zenoh/build.rs", "declared_usize"):
         (0, "file", False, "a declared count, absent distinct from 0"),
-    ("packages/boards/nros-board-common/src/policy.rs", "knob_on"):
+    ("packages/tooling/nros-board-build/src/policy.rs", "knob_on"):
         (0, "file", False, "a LINK_BUILD_KNOBS flag"),
     ("packages/boards/nros-board-freertos/build.rs", "env_path"):
         (0, "file", False, "the board's required-path reader over `nros_build_paths::env_path`"),
-    ("packages/boards/nros-board-common/src/threadx_qemu_riscv64_build.rs", "env_path_or"):
+    ("packages/tooling/nros-board-build/src/threadx_qemu_riscv64_build.rs", "env_path_or"):
         (0, "file", False, "`nros_build_paths::env_path` with a default"),
     ("packages/boards/nros-board-threadx-linux/build.rs", "env_path_or"):
         (0, "file", False, "`nros_build_paths::env_path` with a default"),
@@ -228,11 +232,11 @@ FORWARDERS = {
 # name it reads comes from.
 READERS = Exemptions(
     {
-        ("packages/boards/nros-board-common/src/freertos_build.rs", "app_stack_bytes_from_build_env", "k"):
+        ("packages/tooling/nros-board-build/src/freertos_build.rs", "app_stack_bytes_from_build_env", "k"):
             "the env closure handed to `platform_config::knob_env`; the call's name (`NROS_MEMORY_APP_STACK_BYTES`) is judged as a forwarder call",
-        ("packages/boards/nros-board-common/src/threadx_qemu_riscv64_build.rs", "app_stack_bytes_from_build_env_or", "k"):
+        ("packages/tooling/nros-board-build/src/threadx_qemu_riscv64_build.rs", "app_stack_bytes_from_build_env_or", "k"):
             "the env closure handed to `platform_config::knob_env`; the call's name (`NROS_MEMORY_APP_STACK_BYTES`) is judged as a forwarder call",
-        ("packages/boards/nros-board-common/src/threadx_sources.rs", "define_byte_pool", "k"):
+        ("packages/tooling/nros-board-build/src/threadx_sources.rs", "define_byte_pool", "k"):
             "the env closure handed to `platform_config::knob_env`; the call's name (`POOL_ENV`) is judged as a forwarder call",
         ("packages/boards/nros-board-freertos/build.rs", "main", "k"):
             "the env closures handed to `platform_config::knob_env`; each call's name is judged as a forwarder call",
@@ -284,7 +288,7 @@ READERS = Exemptions(
             "a loop over two `CARGO_FEATURE_*` literals: cargo's",
         ("packages/core/nros-node/build.rs", "in_place_dispatch_trusted", "key"):
             "a closure called with two `DEP_NROS_RMW_*_DISPATCH` literals: cargo `links` metadata",
-        ("packages/boards/nros-board-common/src/nuttx_ffi_build.rs", "per_build_sizes_includes", "key"):
+        ("packages/tooling/nros-board-build/src/nuttx_ffi_build.rs", "per_build_sizes_includes", "key"):
             "a loop over `DEP_NROS_C_CONFIG_INCLUDE` / `DEP_NROS_CPP_CONFIG_INCLUDE`: cargo `links` metadata",
         ("packages/tooling/nros-build-helpers/src/shared.rs", "probe_rlib", "k"):
             "the closure of `rmw_dispatch_features`: two `DEP_NROS_RMW_*_DISPATCH` literals, cargo `links` metadata",

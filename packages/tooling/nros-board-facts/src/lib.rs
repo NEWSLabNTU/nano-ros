@@ -8,6 +8,8 @@
 //! - [`can_image`]: the board's half of the CAN frame device's delivery;
 //! - [`freertos_config`]: the FreeRTOS family's scheduling defaults;
 //! - [`threadx_pool`]: the ThreadX byte pool's derived size;
+//! - [`base_config`]: the network and locator core every board's `Config`
+//!   shares, and the direct-mode `nros.toml` parser;
 //! - the netmask conversions and the NuttX sched-task stack default.
 //!
 //! `nros-board-common` re-exports all of it, so a board crate's paths are
@@ -16,12 +18,40 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(feature = "std"), no_std)]
 
+pub mod base_config;
 pub mod can_image;
 pub mod freertos_config;
 pub mod image_net;
 pub mod threadx_pool;
 
+pub use base_config::{BaseConfig, DirectConfig, is_interface_section, parse_direct_toml};
 pub use freertos_config::FreertosScheduling;
+
+/// The platform-default network, before any board states one: the
+/// QEMU-bridge scheme (`192.0.3.0/24` on `br-qemu`) the emulated boards
+/// share. `nros_board_common::BaseConfig::default` and the build scripts'
+/// resolver (`nros_board_build::board_net`) both read it, so the two cannot
+/// drift (GitHub #6842).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlatformNet {
+    /// Locally administered, unicast.
+    pub mac: [u8; 6],
+    pub ip: [u8; 4],
+    pub netmask: [u8; 4],
+    pub gateway: [u8; 4],
+    pub zenoh_locator: &'static str,
+}
+
+impl PlatformNet {
+    /// The platform default.
+    pub const DEFAULT: Self = Self {
+        mac: [0x02, 0x00, 0x00, 0x00, 0x00, 0x00],
+        ip: [192, 0, 3, 10],
+        netmask: [255, 255, 255, 0],
+        gateway: [192, 0, 3, 1],
+        zenoh_locator: "tcp/192.0.3.1:7447",
+    };
+}
 
 /// The service-family counts and per-node remainders, which the `std` tests
 /// read through the cmake road's cache values.
@@ -35,7 +65,7 @@ pub use nros_sizing_descriptor::service_heap;
 /// `255.0.255.0` is a misconfiguration, and `/8` says so more usefully than
 /// `/16` would.
 ///
-/// Free function as well as `nros_board_common::BaseConfig::prefix`, because
+/// Free function as well as [`BaseConfig::prefix`], because
 /// the boards that think in CIDR need the conversion where they have a bare `[u8; 4]` and no
 /// `BaseConfig` — `nros-board-mps2-an385`'s deploy-overlay merge, for one.
 /// Both MPS2 crates had grown their own popcount ~~`mask_to_prefix`~~;

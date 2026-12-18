@@ -219,7 +219,7 @@ read it.
 literal-matching probe can see which variables it resolves — which is how issue
 1527's five sites drifted with every gate green. Two such helpers were converted
 to delegate to the shared resolver; a third, `env_path_or` in
-`nros-board-common/src/threadx_qemu_riscv64_build.rs`, is still
+`nros-board-build/src/threadx_qemu_riscv64_build.rs`, is still
 `env::var(name).unwrap_or(default)` one file away from its converted twin, whose
 doc comment warns about exactly this. It is invisible for a second reason: it is
 not in a `build.rs`, and the census reads `build.rs` files. Issue 1560.

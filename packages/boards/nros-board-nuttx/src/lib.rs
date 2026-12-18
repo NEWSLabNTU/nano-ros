@@ -586,7 +586,7 @@ where
     // Locator/domain are the BOARD's connect facts, handed in by the board
     // overlay (`nros-board-nuttx-qemu`): its `[board.net]` default, under a
     // build-time `NROS_ENTRY_LOCATOR` / `NROS_ENTRY_DOMAIN_ID`, under the image's own
-    // `system.toml` (`DeployOverlay`, through `BaseConfig::apply_overlay` —
+    // `system.toml` (`DeployOverlay`, through `ApplyOverlay::apply_overlay` —
     // the merge every other embedded board already makes). Over all of them,
     // the NuttX task's environment (RFC-0140 Decision 9, `resolve_boot`): a
     // variable in it wins (NSH's `set` before starting an app it launches);

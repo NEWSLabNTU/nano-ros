@@ -270,7 +270,7 @@ BOARD_TOML_TARGETS = {
 }
 
 THREADX_POOL_C = "packages/boards/nros-board-common/c/threadx_hooks.c"
-THREADX_FORWARDER = "packages/boards/nros-board-common/src/threadx_sources.rs"
+THREADX_FORWARDER = "packages/tooling/nros-board-build/src/threadx_sources.rs"
 THREADX_POOL_TOKEN = "NROS_THREADX_BYTE_POOL_BYTES"
 THREADX_FORWARD_TOKEN = "define_byte_pool"
 THREADX_KNOB_TOKEN = "NROS_EXECUTOR_BACKING_BYTES"

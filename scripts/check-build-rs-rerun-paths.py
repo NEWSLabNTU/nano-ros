@@ -26,7 +26,7 @@ readers to ignore the warning.
 Only STATIC paths in a file named exactly `build.rs`. Interpolated paths
 (`{var}`, `$…`) cannot be checked without running the script. Helper modules
 under `src/` that a build script calls into (e.g.
-`nros-board-common/src/threadx_qemu_riscv64_build.rs`) are excluded: their
+`nros-board-build/src/threadx_qemu_riscv64_build.rs`) are excluded: their
 relative paths resolve against the CONSUMER crate, not the helper's own
 directory, so checking them here would report four false positives and teach
 people to add exemptions.

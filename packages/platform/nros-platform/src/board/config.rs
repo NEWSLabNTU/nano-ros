@@ -55,7 +55,7 @@ pub trait BoardConfig {
 // carries `ip`, `gateway`, `netmask`, `locator`, `domain_id` and `transport`
 // (a superset — `gateway` is what the removed ~~`set_gateway`~~ was for), it is
 // applied by `BoardEntry::run_with_deploy`, and it is actually READ —
-// `nros-board-common/src/base_config.rs` does it for the whole family, and
+// `nros-board-facts/src/base_config.rs` does it for the whole family, and
 // esp32-qemu, mps2-an385 and nuttx-qemu read it directly.
 //
 // So this was not a seam awaiting a caller; it was the dead twin of a live one.
