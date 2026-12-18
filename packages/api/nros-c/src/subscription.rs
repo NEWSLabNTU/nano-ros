@@ -774,6 +774,14 @@ pub unsafe extern "C" fn rclc_polling_subscription_init_with_qos(
                         as *mut nros_node::RawSubscription<{ crate::config::MESSAGE_BUFFER_SIZE }>,
                     raw,
                 );
+                // GitHub #7001 -- nothing registers a polling subscription
+                // with the executor, so its registration fact is stated here,
+                // onto the row the backend just recorded.
+                nros::census_hooks::on_polling_subscription(
+                    topic_str,
+                    type_str,
+                    type_info_ref.serialized_size_max != 0,
+                );
             }
             // Issue 2304 -- say which subscription and why, not a bare ERROR.
             Err(e) => {

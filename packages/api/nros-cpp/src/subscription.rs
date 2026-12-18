@@ -283,6 +283,10 @@ pub unsafe extern "C" fn nros_cpp_subscription_create_with_options(
             unsafe {
                 core::ptr::write(storage as *mut nros::internals::RmwSubscriber, handle);
             }
+            // GitHub #7001 -- nothing registers a polling subscription with the
+            // executor, so its registration fact is stated here, onto the row
+            // the backend just recorded.
+            nros::census_hooks::on_polling_subscription(topic_str, type_str, rx_buffer_hint > 0);
             NROS_CPP_RET_OK
         }
         Err(e) => crate::transport_error_to_cpp_ret(e),

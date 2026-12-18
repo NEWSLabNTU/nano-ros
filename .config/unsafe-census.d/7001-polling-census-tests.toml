@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 2
+reason = "GitHub #7001: the C++ census test creates two polling subscriptions through the extern C create functions (one with options, one without) to assert their registration rows; each FFI call is an unsafe block, in test code only"

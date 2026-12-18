@@ -100,6 +100,7 @@ TIMER = "packages/api/nros-cpp/src/timer.rs"
 GUARD = "packages/api/nros-cpp/src/guard_condition.rs"
 PARAMS = "packages/api/nros-cpp/src/params_shim.rs"
 NODE = "packages/api/nros-cpp/src/lib.rs"
+CPP_SUB = "packages/api/nros-cpp/src/subscription.rs"
 C_NODE = "packages/api/nros-c/src/node.rs"
 C_EXEC = "packages/api/nros-c/src/executor.rs"
 C_GUARD = "packages/api/nros-c/src/guard_condition.rs"
@@ -117,6 +118,7 @@ SUBJECTS = (
     GUARD,
     PARAMS,
     NODE,
+    CPP_SUB,
     C_NODE,
     C_EXEC,
     C_GUARD,
@@ -133,6 +135,11 @@ ENTRY_HOOKS: tuple[tuple[str, str, str], ...] = (
     # C++ (`nros-cpp`).
     (PARAMS, "nros_cpp_node_declare_param_", "census_hooks::on_param_declare("),
     (NODE, "nros_cpp_node_create", "census_hooks::on_node_create("),
+    # GitHub #7001 -- the polling create, which no executor registration
+    # observes, states its own registration fact. (C's polling create calls
+    # the same hook, but only inside its `rmw-cffi` arm, where the subscription
+    # exists at all, so rule 1's every-arm test cannot hold it.)
+    (CPP_SUB, "nros_cpp_subscription_create_with_options$", "census_hooks::on_polling_subscription("),
     # C (`nros-c`) -- issue 1556 item 1.
     (C_NODE, "rclc_node_init_ex", "census_hooks::on_node_create("),
     (C_EXEC, "rclc_executor_node_init", "census_hooks::on_node_create("),
@@ -174,6 +181,7 @@ HOOK_BODIES = {
     "on_node_create": "metadata_mode::begin_node(",
     "on_callback_slot": "record(",
     "on_param_declare": "metadata_mode::record_parameter(",
+    "on_polling_subscription": "metadata_mode::record_subscription_registration(",
     "record": "metadata_mode::record(",
 }
 
