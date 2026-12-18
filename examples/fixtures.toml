@@ -1474,7 +1474,7 @@ platform = "freertos"
 lang = "cpp"
 rmw = "cyclonedds"
 dir = "examples/workspaces/cpp"
-bringup = "src/pubsub_bringup"
+bringup = "src/demo_bringup"
 image = "an536_talker_board_clock"
 cmake_defs = { NROS_PLATFORM = "freertos", NROS_BOARD = "mps3-an536-freertos" }
 

@@ -4431,7 +4431,7 @@ pub fn build_freertos_workspace_cpp_an536_slirp_entry() -> TestResult<&'static P
         .map(|p| p.as_path())
 }
 
-/// GitHub #7096 — the pubsub bringup's `an536_talker_board_clock`: the
+/// GitHub #7096 — the demo bringup's `an536_talker_board_clock`: the
 /// mps3-an536 C++ talker beside `clock_report`, its wall clock the board's
 /// PL031 RTC. Row `workspace-cpp-mps3-an536-freertos-clock-board`.
 pub fn build_freertos_workspace_cpp_an536_clock_board_entry() -> TestResult<&'static Path> {

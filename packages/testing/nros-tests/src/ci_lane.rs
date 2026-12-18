@@ -38,10 +38,10 @@
 //! | lane | selection | cells | coords | cost |
 //! | --- | --- | --- | --- | --- |
 //! | [`CiLane::Tier1`] | host-exec, 1-wise p,w,k,config + pairwise l × r | 34 | 12 | 21 % |
-//! | [`CiLane::Tier2`] | 1-wise p, l, r, k, config + the violation-channel cell | 20 | 14 | 24 % |
-//! | [`CiLane::Tier2Nightly`] | pairwise p × l × r × k + platform × config + every realtime-tiers cell | 55 | 42 | 72 % |
+//! | [`CiLane::Tier2`] | 1-wise p, l, r, k, config + the violation-channel cell | 20 | 13 | 22 % |
+//! | [`CiLane::Tier2Nightly`] | pairwise p × l × r × k + platform × config + every realtime-tiers cell | 56 | 42 | 72 % |
 //! | [`CiLane::Merge`] | every zenoh Example cell, Rust/C/C++, on each host witness board (not a cover) | 54 | 9 | 16 % |
-//! | tier 3 | everything | 309 | 58 | 100 % |
+//! | tier 3 | everything | 310 | 58 | 100 % |
 //!
 //! Added 2026-11-12 (phase-535 W8, RFC-0122 D8): the merge lane. It is not
 //! a rung of the ladder below: it is the set a per-merge cadence on the host
@@ -62,6 +62,12 @@
 //! Re-measured 2026-12-14 (GitHub #6656): the chain-merges cell (Linux, Rust,
 //! zenoh, Workspace) joined at an existing coordinate. Tier 1 went 33 -> 34
 //! cells over the same 12 coordinates, tier 3 303 -> 304 over the same 57.
+//!
+//! Re-measured 2026-12-19 (GitHub #7096): the mps3-an536 board-clock cell
+//! joined at an existing coordinate (freertos, C++, Cyclone) with the
+//! `clock-board` configuration. Tier 3 went 309 -> 310 cells over the same 58;
+//! the nightly's platform × config cover took it, 55 -> 56 cells; tier 2's
+//! greedy 1-wise cover moved and holds 13 coordinates, not 14 (22 % of 58).
 //!
 //! Re-measured 2026-12-16 (GitHub #6840): four action-layout interop cells
 //! (Linux, Rust, zenoh and Cyclone, both directions) joined at existing
@@ -1511,8 +1517,8 @@ _tier-build:
         // (lane, cells, coords) exactly as the module docs above state them.
         let documented = [
             (CiLane::Tier1, 34, 12),
-            (CiLane::Tier2, 20, 14),
-            (CiLane::Tier2Nightly, 55, 42),
+            (CiLane::Tier2, 20, 13),
+            (CiLane::Tier2Nightly, 56, 42),
             (CiLane::Merge, 54, 9),
         ];
         for (lane, want_cells, want_coords) in documented {
@@ -1535,8 +1541,8 @@ _tier-build:
         // tier-3 row was only ever checked for its coordinates.
         let total_cells = all_runtime_cells().count();
         assert_eq!(
-            total_cells, 309,
-            "the table's tier-3 cell count (309) is stale; recomputed {total_cells}"
+            total_cells, 310,
+            "the table's tier-3 cell count (310) is stale; recomputed {total_cells}"
         );
         assert_eq!(
             total_coords, 58,

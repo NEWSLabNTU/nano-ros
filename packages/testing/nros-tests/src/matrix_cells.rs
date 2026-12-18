@@ -46,7 +46,7 @@ const CELLS_GENERATED: &[Cell] = &[
     // board's PL031 RTC answers and the clock is host UTC. The board has no axis
     // of its own (issue #6439), so it sits on the FreeRTOS coordinate.
     // `tests/freertos_an536_board_clock.rs` runs it.
-    cell(FreertosMps2, Cpp, Cyclonedds, Pubsub, Example, Runtime).with(&[Config::ClockBoard]),
+    cell(FreertosMps2, Cpp, Cyclonedds, Pubsub, Workspace, Runtime).with(&[Config::ClockBoard]),
     // issue 1384 — `examples/linux/c/custom-platform`, the one in-tree caller
     // of `rclc_executor_node_init` that creates an eager entity. Its
     // fixtures.toml row was BUILD-ONLY, so nothing ran the binary and its
