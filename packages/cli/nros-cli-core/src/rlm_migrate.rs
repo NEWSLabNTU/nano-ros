@@ -69,6 +69,12 @@ pub struct FileMigration {
     /// the platform files it was written into, or the entry to write when
     /// the contract has none beside it.
     pub moved: Vec<String>,
+    /// A contract that still does not parse after the passes: `:<line>: `
+    /// (when the refusal names a key the text has) and the checker's
+    /// message. rlm's `skipped` notes cannot answer this, since they mix
+    /// "not rewritten" with "rewritten, check this"; parsing the output
+    /// can, and is what `play_launch migrate` decides its exit code from.
+    pub refused: Option<String>,
 }
 
 impl FileMigration {
@@ -310,15 +316,50 @@ pub fn migrate_tree(root: &Path) -> Result<Vec<FileMigration>> {
             std::fs::write(&file, &output)
                 .wrap_err_with(|| format!("writing {}", file.display()))?;
         }
+        let refused = still_refused(&name, &output);
         done.push(FileMigration {
             file,
             output,
             edits,
             skipped,
             moved,
+            refused,
         });
     }
     Ok(done)
+}
+
+/// Why a migrated contract still does not parse, as `:<line>: <message>`
+/// (the line when the refusal names a key the text has), or `None` when it
+/// parses. A `system.toml` is not a contract and is not judged here.
+fn still_refused(name: &str, output: &str) -> Option<String> {
+    if is_system_toml(name) {
+        return None;
+    }
+    let e = ros_launch_manifest_types::parse_manifest_str(output).err()?;
+    let line = match &e {
+        ros_launch_manifest_types::parse::ParseError::Field { path, .. } => key_line(output, path),
+        _ => None,
+    };
+    Some(format!(
+        "{}: {}",
+        line.map_or(String::new(), |l| format!(":{l}")),
+        name_nros_remedy(&e.to_string())
+    ))
+}
+
+/// The 1-based line of `key` (a dotted contract path), or of its nearest
+/// ancestor the text has.
+fn key_line(src: &str, key: &str) -> Option<usize> {
+    let spans = ros_launch_manifest_types::SpanIndex::build(src);
+    let mut k = key;
+    loop {
+        if let Some(r) = spans.get(k) {
+            // yaml-rust2's marker counts characters, so count, never slice.
+            return Some(src.chars().take(r.start).filter(|c| *c == '\n').count() + 1);
+        }
+        k = k.rsplit_once('.')?.0;
+    }
 }
 
 /// `msg` with the checker's `play_launch migrate ...` remedy replaced by
@@ -469,6 +510,38 @@ topics:
         );
         // A second run finds nothing left.
         assert!(migrate_tree(dir.path()).unwrap().is_empty());
+    }
+
+    /// A contract the passes cannot make parse is reported as still refused,
+    /// with the line of the key the refusal names: a `max_age` read from a
+    /// parameter with `source:` beside it becomes a `max_outage` that is
+    /// still refused for the source. A literal migrates and parses.
+    #[test]
+    fn a_contract_still_refused_after_migrating_names_its_line() {
+        let contract = |age: &str| {
+            format!(
+                "nodes:\n  gate:\n    sub:\n      hb:\n        max_age: {age}\n    \
+                 paths:\n      tick:\n        trigger: {{ timer: {{ rate: 10Hz }} }}\n        \
+                 output: []\n        max_latency: 5ms\n"
+            )
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let refused = dir.path().join("refused.contract.yaml");
+        let fine = dir.path().join("fine.contract.yaml");
+        std::fs::write(
+            &refused,
+            contract("{ duration: $(param t) s, source: requirement }"),
+        )
+        .unwrap();
+        std::fs::write(&fine, contract("50ms")).unwrap();
+        let done = migrate_tree(dir.path()).unwrap();
+        let of = |p: &Path| done.iter().find(|f| f.file == p).expect("migrated");
+        let why = of(&refused).refused.as_deref().expect("still refused");
+        assert!(
+            why.starts_with(":5: at 'nodes.gate.sub.hb.max_outage.source'"),
+            "{why}"
+        );
+        assert_eq!(of(&fine).refused, None, "{:?}", of(&fine));
     }
 
     /// Issue #6232: a detection mechanism leaves the contract, which then

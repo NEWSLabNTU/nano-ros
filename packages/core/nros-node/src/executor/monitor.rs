@@ -665,7 +665,7 @@ pub struct Violation {
 /// callback-trace marker ids are frozen against (`callback_trace.rs`).
 pub const RULE_IDS: [&str; 17] = [
     "rate-hierarchy-runtime",
-    // Code 2 was the take-age rule until rlm v0.3.48 retired the ~~`max_age`~~
+    // Code 2 was the take-age rule until rlm v0.3.48 retired the `max_age`
     // key (nano-ros #6880); its successor judges the same quantity (receive
     // clock minus the stamp) against `max_latency`, so it keeps the code.
     "late-take-runtime",
