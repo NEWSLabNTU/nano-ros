@@ -18,7 +18,7 @@
 //! So the text is the one CARRIER, and this module is its one reader and its
 //! one writer. The decoder is `no_std` and allocation-free, because a board
 //! decodes at boot; the encoder needs `alloc`, so it is behind
-//! `std`, which the CLI enables.
+//! the `alloc` feature, which the CLI enables.
 //!
 //! Format — interfaces separated by `|`, each eight `,`-separated fields:
 //!
@@ -51,6 +51,13 @@
 //! `udp` row's `<device>` is its target, `<peer>:<port>/<local_port>`.
 //! [`interfaces`] and [`primary`] skip the row, so an Ethernet reader never
 //! sees it; [`can`] reads it.
+
+#[cfg(feature = "alloc")]
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
 
 /// The variable the text travels in, on every road.
 pub const ENV: &str = "NROS_IMAGE_NET";
@@ -369,7 +376,7 @@ pub fn boot_interface(text: Option<&'static str>) -> Option<NetIf<'static>> {
 }
 
 /// Encode `ifs` — the CLI's half. Interfaces keep the order given.
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 #[must_use]
 pub fn encode(ifs: &[NetIf<'_>]) -> String {
     let dotted = |o: [u8; 4]| format!("{}.{}.{}.{}", o[0], o[1], o[2], o[3]);
@@ -400,7 +407,7 @@ pub fn encode(ifs: &[NetIf<'_>]) -> String {
 }
 
 /// Encode the CAN row -- the CLI's half of [`can`].
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 #[must_use]
 pub fn encode_can(row: &CanRow<'_>) -> String {
     let rate = |r: Option<u32>| r.map_or_else(|| "-".to_string(), |v| v.to_string());
@@ -421,7 +428,7 @@ pub fn encode_can(row: &CanRow<'_>) -> String {
 /// (SLIRP) network, which is the built-in `qemu` network.
 /// `model` is the board's NIC model (`lan9118`, `open_eth`,
 /// `virtio-net-device`). One spelling for every launcher.
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 #[must_use]
 pub fn slirp_nic(model: &str) -> String {
     format!("user,model={model}")
@@ -437,7 +444,7 @@ pub fn slirp_nic(model: &str) -> String {
 ///
 /// An interface with no attach is physical-only: an emulated image cannot
 /// join it, and launching one anyway would put the guest on no network.
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 pub fn qemu_nic(i: &NetIf<'_>, model: &str) -> Result<String, String> {
     let mac = format_mac(i.mac);
     let dotted = |o: [u8; 4]| format!("{}.{}.{}.{}", o[0], o[1], o[2], o[3]);
@@ -477,7 +484,7 @@ pub fn qemu_nic(i: &NetIf<'_>, model: &str) -> Result<String, String> {
 }
 
 /// `02:00:00:4f:1c:a2`.
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 #[must_use]
 pub fn format_mac(mac: [u8; 6]) -> String {
     mac.iter()
@@ -490,7 +497,7 @@ pub fn format_mac(mac: [u8; 6]) -> String {
 mod tests {
     use super::*;
 
-    #[cfg(feature = "std")]
+    #[cfg(feature = "alloc")]
     const ETH0: NetIf<'static> = NetIf {
         name: "eth0",
         kind: "ethernet",
@@ -502,7 +509,7 @@ mod tests {
         attach: Attach::Slirp,
     };
 
-    #[cfg(feature = "std")]
+    #[cfg(feature = "alloc")]
     #[test]
     fn a_text_round_trips_every_field() {
         let eth1 = NetIf {
@@ -531,7 +538,7 @@ mod tests {
 
     /// phase-497 W3 — the launcher's `-nic` comes from the image's attach
     /// (`run.nic`), and a physical-only network refuses an emulated image.
-    #[cfg(feature = "std")]
+    #[cfg(feature = "alloc")]
     #[test]
     fn qemu_nic_renders_the_attach_and_refuses_a_physical_network() {
         assert_eq!(
@@ -579,7 +586,7 @@ mod tests {
 
     /// phase-560 W9.d -- the CAN row round-trips beside an interface, and
     /// the Ethernet readers never see it.
-    #[cfg(feature = "std")]
+    #[cfg(feature = "alloc")]
     #[test]
     fn a_can_row_round_trips_and_hides_from_the_interface_readers() {
         let host = CanRow {
@@ -649,7 +656,7 @@ mod tests {
         .unwrap();
         assert_eq!(row.driver, CanDriver::Udp);
         assert_eq!(udp_target(row.device), Some(("10.0.0.2", 5555, 5556)));
-        #[cfg(feature = "std")]
+        #[cfg(feature = "alloc")]
         assert_eq!(encode_can(&row), "10.0.0.2:5555/5556,can,udp,-,-");
     }
 

@@ -15,16 +15,16 @@ name = "nros_board_facts"
 
 # GitHub #6842 -- the half of `nros-board-common` that core and rmw crates'
 # build scripts read, moved below core. `no_std` and dependency-free by
-# default, because a board decodes the image network at boot; `std` adds the
-# encoders and the service-heap reader a build script needs.
-[dependencies]
-nros-sizing-descriptor = { path = "../nros-sizing-descriptor", optional = true }
-
+# default, because a board decodes the image network at boot; `alloc` adds
+# the encoders the CLI and build scripts write it with. Never `std`: this crate
+# is a dependency of no_std crates, and a host build would unify it into them.
 [features]
 default = []
-std = ["dep:nros-sizing-descriptor"]
+alloc = []
 
 [dev-dependencies]
+# The cmake road's cache values, which the tests compare these facts with.
+nros-sizing-descriptor = { path = "../nros-sizing-descriptor" }
 # Issue 2687 -- the FreeRTOS family's config dir, for the tests that
 # preprocess a board's FreeRTOSConfig.h the way a build does.
 nros-build-paths = { path = "../nros-build-paths" }

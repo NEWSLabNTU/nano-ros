@@ -10,6 +10,11 @@ description = "Workspace package-index walk for nano-ros (package.xml discovery)
 [lib]
 name = "nros_pkg_index"
 
+
+[package.metadata.nros]
+host-only = true
+host-only-reason = "finds interface packages on disk for the CLI and `nros::main!()`; a proc-macro and host-tool dependency"
+
 [dependencies]
 eyre = "0.6"
 quick-xml = "0.41"

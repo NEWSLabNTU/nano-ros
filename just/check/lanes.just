@@ -5542,8 +5542,8 @@ node-std-tests:
     # helpers that issue named (`arch_flags`, the resolver every `[arch.*]`
     # profile goes through) are `nros-board-build` now, a host crate with no
     # feature, so `--workspace` runs them.
-    ran_tests "nros-board-facts std tests (issue 1155)" \
-        bash scripts/test/gate-nextest.sh board-facts-std -p nros-board-facts --features std --lib
+    ran_tests "nros-board-facts alloc tests (issue 1155)" \
+        bash scripts/test/gate-nextest.sh board-facts-alloc -p nros-board-facts --features alloc --lib
 
     # phase-412 #4 — the arena's host oracle, seen to FIRE. `arena_oracle` holds
     # the default arena to the declared model in a `const` item, and a const
