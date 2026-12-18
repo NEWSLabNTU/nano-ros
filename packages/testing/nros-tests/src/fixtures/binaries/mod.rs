@@ -2446,7 +2446,7 @@ fn ninja_linked_cargo_dep_files(build_root: &Path) -> Vec<PathBuf> {
 /// Gathers EVERY input before deciding (issue 0764's rule; the early-return
 /// helper truncates its list at the first newer entry). Nothing is counted
 /// here: the whole set, exempt inputs included, is handed to
-/// [`crate::zephyr::source_dir_is_stale`], which accounts (and exempts) each
+/// [`crate::zephyr::source_dir_stale_input`], which accounts (and exempts) each
 /// file exactly once, so an exemption shows on the `probe:` line. Only the
 /// "first newer" answer skips an exempt input, by the same shared rule.
 fn zephyr_rust_inputs(
@@ -2604,7 +2604,7 @@ pub(crate) fn require_prebuilt_binary_fresh_zephyr(
             src.dir
         )));
     }
-    if crate::zephyr::source_dir_is_stale(
+    if let Some(decided_by) = crate::zephyr::source_dir_stale_input(
         &resolved,
         &src_dir,
         src.lang,
@@ -2613,10 +2613,11 @@ pub(crate) fn require_prebuilt_binary_fresh_zephyr(
         &measured_inputs,
         rust_newer.is_none(),
     ) {
+        // GitHub #7077 — `newer:` names the input that decided the verdict.
         return Err(staleness::stale_error(
             "Zephyr fixture",
             zephyr_exe,
-            rust_newer.as_deref().unwrap_or(&src_dir),
+            rust_newer.as_deref().unwrap_or(&decided_by),
             "Run `just zephyr build-fixtures` first \
              (or set NROS_SKIP_FIXTURE_CHECK=1 if you built it another way).",
         ));

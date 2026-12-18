@@ -5,9 +5,7 @@
 use crate::{TestError, TestResult, process::kill_process_group, project_root};
 // phase-353 W2 — the content-aware staleness helpers moved to `fixtures::staleness`
 // so the dep-info arm shares them; this module keeps using the same one.
-use crate::fixtures::staleness::{
-    candidates_changed_content_policy, collect_source_files, note_candidate,
-};
+use crate::fixtures::staleness::{changed_content_input, collect_source_files, note_candidate};
 use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -1138,7 +1136,7 @@ pub fn get_prebuilt_zephyr_example(
 /// `<build_root>/build-ws-rs-entry-zenoh/zephyr/zephyr.exe`.
 const ZEPHYR_WORKSPACE_ENTRY_BUILD_DIR: &str = "build-ws-rs-entry-zenoh";
 
-/// Source-tree key handed to `source_dir_is_stale` for the workspace Entry.
+/// Source-tree key handed to `source_dir_stale_input` for the workspace Entry.
 /// It is not a `decode_alias` name (the Entry has no role/RMW alias), so
 /// the decoder falls through to `None` — which makes staleness watch the
 /// whole `examples/workspaces/rust` tree plus every shared core/rmw crate
@@ -1211,7 +1209,9 @@ fn core_crate_is_watched(crate_name: &str, lang_api_crate: Option<&str>) -> bool
 }
 
 /// The one implementation of "is this Zephyr image older than the sources it was
-/// built from", keyed on a source DIRECTORY rather than an example alias.
+/// built from", keyed on a source DIRECTORY rather than an example alias. The
+/// answer is the input that makes it stale (`None` when fresh), so the
+/// verdict can name it (GitHub #7077).
 ///
 /// Issue 0466 — this used to be reachable only through an ~~`is_binary_stale`~~
 /// wrapper keyed on a `decode_alias` NAME, so it covered the per-example leaves and
@@ -1235,7 +1235,7 @@ fn core_crate_is_watched(crate_name: &str, lang_api_crate: Option<&str>) -> bool
 /// core crate, which never under-watches. `rmw` likewise narrows to one backend
 /// package, `None` watches all three. `conf_files` is the `;`-separated
 /// `-DCONF_FILE` value when the leaf uses one.
-pub(crate) fn source_dir_is_stale(
+pub(crate) fn source_dir_stale_input(
     binary_path: &Path,
     example_dir: &Path,
     lang: Option<&str>,
@@ -1251,11 +1251,11 @@ pub(crate) fn source_dir_is_stale(
     // already newer than the image, so an unrecognised artifact is not
     // forgiven for being unrecognised.
     first_sight_is_fresh: bool,
-) -> bool {
+) -> Option<PathBuf> {
     let Ok(binary_mtime) = binary_path.metadata().and_then(|m| m.modified()) else {
         // Can't stat the binary — assume stale so we rebuild and get a
         // real error instead of reusing something mysterious.
-        return true;
+        return Some(binary_path.to_path_buf());
     };
 
     let root = project_root();
@@ -1347,9 +1347,14 @@ pub(crate) fn source_dir_is_stale(
     files.sort();
     files.dedup();
     files.retain(|f| !note_candidate(f));
-    match candidates_changed_content_policy(binary_path, &files, first_sight_is_fresh) {
-        Some(stale) => stale,
-        None => files.iter().any(|p| path_newer_than(p, binary_mtime)),
+    // GitHub #7077 — the answer is the input that decided it, so the STALE
+    // error names that file and not the leaf directory.
+    match changed_content_input(binary_path, &files, first_sight_is_fresh) {
+        Some(decided_by) => decided_by,
+        None => files
+            .iter()
+            .find(|p| path_newer_than(p, binary_mtime))
+            .cloned(),
     }
 }
 
@@ -1396,6 +1401,7 @@ fn path_newer_than(path: &Path, cutoff: std::time::SystemTime) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixtures::staleness::candidates_changed_content_policy;
 
     #[test]
     fn test_core_crate_is_watched_per_language() {
