@@ -2884,6 +2884,16 @@ fn sh_with_toolchain(args: &[&str], cwd: Option<&Path>, toolchain: Option<&str>)
         c.env("RUSTUP_TOOLCHAIN", tc);
     }
     if is_network_fetch(args) {
+        if *cmd == "git" {
+            for (var, value) in [
+                ("GIT_HTTP_LOW_SPEED_LIMIT", GIT_LOW_SPEED_BYTES),
+                ("GIT_HTTP_LOW_SPEED_TIME", GIT_LOW_SPEED_SECS),
+            ] {
+                if std::env::var_os(var).is_none() {
+                    c.env(var, value);
+                }
+            }
+        }
         return run_fetch(args, c);
     }
     // Routed through the step's sink when a session is executing this step
@@ -2898,16 +2908,26 @@ fn sh_with_toolchain(args: &[&str], cwd: Option<&Path>, toolchain: Option<&str>)
 
 /// How many times a fetch that fails on the NETWORK runs before its failure
 /// stands (issue 2129).
-const FETCH_ATTEMPTS: u32 = 3;
+const FETCH_ATTEMPTS: u32 = 4;
 
-/// The wait before the first retry; it doubles after each. Not measured
-/// against anything: it is long enough for a resolver blip to clear and short
-/// enough that three attempts cost under a minute.
+/// The wait before the first retry; it doubles after each, so a network
+/// failure is retried over 10 + 20 + 40 = 70 s. GitHub #7131 measured the
+/// window this has to cover: on 2026-12-18 GitHub refused or stalled fetches
+/// for ~7 min at a stretch, and the old 5 s start (15 s in all) gave up
+/// inside one refusal.
 const FETCH_BACKOFF: std::time::Duration = if cfg!(test) {
     std::time::Duration::from_millis(10)
 } else {
-    std::time::Duration::from_secs(5)
+    std::time::Duration::from_secs(10)
 };
+
+/// A git transfer slower than this many bytes a second for
+/// [`GIT_LOW_SPEED_SECS`] is abandoned, so a stalled fetch ends as a network
+/// failure the retry repairs. GitHub #7131: on 2026-12-18 each stalled clone
+/// held its job for 5 min before git gave up. Applied only when the caller's
+/// environment does not set `GIT_HTTP_LOW_SPEED_*` itself.
+const GIT_LOW_SPEED_BYTES: &str = "1000";
+const GIT_LOW_SPEED_SECS: &str = "60";
 
 /// How long, in total, a fetch keeps waiting out a SERVER-side failure (HTTP
 /// 429 or 5xx) before its failure stands (issue 2369). A GitHub release 504
@@ -2992,6 +3012,13 @@ fn transient_failure(output: &str) -> Option<Transient> {
         "gnutls_handshake() failed",
         "SSL_ERROR_SYSCALL",
         "returned error: 408",
+        // GitHub #7131 -- the 2026-12-18 outage's wording, none of which
+        // matched above, so each failed on its first attempt.
+        "SSL connection timeout",
+        "bad pack header",
+        "GnuTLS recv error",
+        "TLS connection was non-properly terminated",
+        "unexpected disconnect while reading sideband packet",
     ];
     if SERVER.iter().any(|m| output.contains(m)) {
         Some(Transient::ServerOutage)
@@ -3503,7 +3530,10 @@ mod fetch_retry_tests {
         );
         let err = format!("{:#}", r.unwrap_err());
         assert_eq!(attempts, FETCH_ATTEMPTS as usize);
-        assert!(err.contains("after 3 attempts"), "{err}");
+        assert!(
+            err.contains(&format!("after {FETCH_ATTEMPTS} attempts")),
+            "{err}"
+        );
     }
 
     #[test]
@@ -3842,6 +3872,27 @@ mod fetch_retry_tests {
         ] {
             assert_eq!(transient_failure(line), None, "{line}");
         }
+    }
+
+    /// GitHub #7131 -- what GitHub's 2026-12-18 outage printed, each line
+    /// copied from a failed run's log.
+    #[test]
+    fn the_2026_12_18_outage_is_transient() {
+        for line in [
+            "fatal: unable to access 'https://github.com/NEWSLabNTU/netxduo.git/': SSL connection timeout",
+            "fatal: protocol error: bad pack header",
+            "error: RPC failed; curl 56 GnuTLS recv error (-110): The TLS connection was non-properly terminated.",
+            "fatal: unable to access 'https://github.com/NEWSLabNTU/nano-ros/': Failed to connect to github.com port 443 after 23 ms: Couldn't connect to server",
+            "error: RPC failed; curl 92 HTTP/2 stream 3 was not closed cleanly: CANCEL (err 8)",
+        ] {
+            assert_eq!(transient_failure(line), Some(Transient::Network), "{line}");
+        }
+        assert_eq!(
+            transient_failure(
+                "fatal: unable to access 'https://github.com/NEWSLabNTU/nano-ros/': The requested URL returned error: 503"
+            ),
+            Some(Transient::ServerOutage)
+        );
     }
 
     #[test]
