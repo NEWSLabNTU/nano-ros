@@ -1720,6 +1720,7 @@ fn generate_config_header(
     buf: &ZenohBufferConfig,
     tx_batch: bool,
     tx_split_lock: bool,
+    matched_only_wire: bool,
 ) {
     let config_dir = out_dir.join("zenoh-config");
     std::fs::create_dir_all(&config_dir).unwrap();
@@ -1729,6 +1730,7 @@ fn generate_config_header(
         env::var("CARGO_FEATURE_UNSTABLE_ZENOH_API").is_ok(),
         tx_batch,
         tx_split_lock,
+        matched_only_wire,
     );
     std::fs::write(config_dir.join("zenoh_generic_config.h"), header).unwrap();
 }
@@ -2357,6 +2359,7 @@ pub fn run() {
         &buf_config,
         tx_knobs.batch.value,
         tx_knobs.split_lock.value,
+        shim_config.matched_only_wire,
     );
 
     // Phase 136.4 — manifest-driven unified consumer. The TOML
