@@ -468,7 +468,7 @@ kept board needs one. That is RFC-0087 D5's rule: a package nothing uses is a
 fixture, not a proof.
 
 The first board whose silicon is programmed through a debug probe is
-`s32z270-freertos` (and its `-rtd` variant), on an S32Z280-400EVB through the
+`s32z270-freertos-rtd`, on an S32Z280-400EVB through the
 NXP S32 Debug Probe. That probe speaks only to NXP's own S32 Debugger servers
 (CCS and gta, from the user's S32 Design Studio), which neither `probe-rs` nor
 `openocd` drives, so no probe runner package is written for it. The board's
@@ -476,14 +476,16 @@ NXP S32 Debug Probe. That probe speaks only to NXP's own S32 Debugger servers
 
 | Board | Method | Template | Probe | What it does |
 | --- | --- | --- | --- | --- |
-| `s32z270-freertos`, `s32z270-freertos-rtd` | `command` | `{tool:s32z-jtag-load} {elf} {probe}` | NXP S32 Debug Probe (JTAG, over its USB network link) | NXP's RAM-debug start (reset, power RTU0, attach R52_0_0), `load` into the code RAM, PC to the ELF entry, detach. Nothing is written to QSPI. |
+| `s32z270-freertos-rtd` | `command` | `{tool:s32z-jtag-load} {elf} {probe}` | NXP S32 Debug Probe (JTAG, over its USB network link) | NXP's RAM-debug start (reset, power RTU0, attach R52_0_0), `load` into the code RAM, PC to the ELF entry, detach. Nothing is written to QSPI. |
 
 `{tool:<name>}` in a command template resolves a script nano-ros ships under
 `scripts/runners/` (GitHub #5490), so the template names no path. Measured
 on an S32Z280-400EVB:
-- `nros flash demo_bringup:s32z270 --probe <ip>` loads the in-tree image
-  (1.3 MB at 129 KB/s) and starts it in ARM state; it reaches `main` and the
-  scheduler (three tasks, `xSchedulerRunning` 1, read back over JTAG);
+- the script loads the in-tree `s32z270-freertos` image (1.3 MB at 129
+  KB/s) and starts it in ARM state; it reaches `main` and the scheduler
+  (three tasks, `xSchedulerRunning` 1, read back over JTAG), and gets no tick:
+  that variant's port has no tick source on the SoC, so it is link-only and
+  states no flash method (GitHub #7134);
 - the same script loads a downstream Thumb-entry image (2 MB), which runs.
 
 The console half (`--monitor` over the board's FTDI USB-UART) is not yet

@@ -67,22 +67,12 @@ FREERTOS_CONFIG_DIR = { value = "${workspace}/packages/boards/nros-board-s32z270
 flash = 3145728
 ram = 4194304
 
-# GitHub #5490 -- programmed over JTAG through the NXP S32 Debug Probe: the
-# image is loaded into RTU0's code RAM and started; nothing is written to the
-# QSPI flash. The script is nano-ros's (scripts/runners/s32z-jtag-load); the
-# probe's servers and gdb are NXP's, from the user's S32 Design Studio, named
-# by S32DEBUGGER_DIR and S32_GDB. `{probe}` is the probe's IP (`--probe`, or
-# the bench file). The same for both variants: loading does not depend on
-# which kernel port the image runs.
-[board.flash]
-command = "{tool:s32z-jtag-load} {elf} {probe}"
-
-# The console is LINFlexD 9 (GPIO150 TX, GPIO151 RX), wired to the
-# daughtercard's FTDI USB-UART, 115200 8N1. The USB id is not stated: not yet
-# measured on a bench (GitHub #5490 stays open for the console half).
-[board.console]
-kind = "serial"
-baud = 115200
+# GitHub #7134 -- link-only on silicon: no `[board.flash]`. The in-tree
+# GCC/ARM_CRx_No_GIC port has no tick source on the S32Z270 (its tick hooks
+# below are placeholders and the board has no GIC driver), so an image loaded
+# here starts its scheduler and never ticks (measured on an S32Z280-400EVB).
+# Real hardware runs `s32z270-freertos-rtd`, whose NXP port owns the GIC and
+# the tick, and which states the JTAG flash method.
 
 [board.capabilities]
 heap = true
@@ -139,15 +129,23 @@ FREERTOS_CONFIG_DIR = { value = "${workspace}/packages/boards/nros-board-s32z270
 
 [board.entry]
 
-# The same linker script as the board above, so the same budget, flash
-# method and console.
+# The same linker script as the board above, so the same budget.
 [board.memory]
 flash = 3145728
 ram = 4194304
 
+# GitHub #5490 -- programmed over JTAG through the NXP S32 Debug Probe: the
+# image is loaded into RTU0's code RAM and started; nothing is written to the
+# QSPI flash. The script is nano-ros's (scripts/runners/s32z-jtag-load); the
+# probe's servers and gdb are NXP's, from the user's S32 Design Studio, named
+# by S32DEBUGGER_DIR and S32_GDB. `{probe}` is the probe's IP (`--probe`, or
+# the bench file).
 [board.flash]
 command = "{tool:s32z-jtag-load} {elf} {probe}"
 
+# The console is LINFlexD 9 (GPIO150 TX, GPIO151 RX), wired to the
+# daughtercard's FTDI USB-UART, 115200 8N1. The USB id is not stated: not yet
+# measured on a bench (GitHub #5490 stays open for the console half).
 [board.console]
 kind = "serial"
 baud = 115200

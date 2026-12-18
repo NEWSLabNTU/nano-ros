@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Load an S32Z2 RTU0 Cortex-R52 image into RAM over JTAG and start it, through
-# the NXP S32 Debug Probe. The flash method of the `s32z270-freertos` boards
-# (`[board.flash] command = "{tool:s32z-jtag-load} {elf} {probe}"`).
+# the NXP S32 Debug Probe. The flash method of the `s32z270-freertos-rtd`
+# board (`[board.flash] command = "{tool:s32z-jtag-load} {elf} {probe}"`).
 # GitHub #5490.
 #
 #   s32z-jtag-load <image.elf> <probe-ip>
