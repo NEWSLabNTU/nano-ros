@@ -206,6 +206,10 @@ cortex-r = []
 # Trait definitions live in this standalone crate so platform crates can
 # impl them without creating a cycle back through nros-platform.
 nros-platform-api = { version = "0.6.0", path = "../nros-platform-api" }
+# GitHub #6842 -- `DeployOverlay` implements the board facts' `OverlayFields`,
+# so a board merges it with `BaseConfig::apply_overlay`. A no_std leaf below
+# this crate with no dependencies of its own.
+nros-board-facts = { version = "0.6.0", path = "../../tooling/nros-board-facts" }
 # Phase 123.A.1.x.2 — POSIX Rust crate deleted; the directory at
 # `../nros-platform-posix/` now holds the C port only.
 nros-platform-cffi = { version = "0.6.0", path = "../nros-platform-cffi", optional = true }

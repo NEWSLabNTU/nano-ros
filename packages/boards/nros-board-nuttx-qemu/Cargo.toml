@@ -33,7 +33,7 @@ nros-platform-cffi = { path = "../../platform/nros-platform-cffi" }
 # Phase 152.4.B — implements `nros_board_common::BoardInit` so the
 # `nros_board_nuttx` generic crate can drive boot via the
 # `run_generic<B: BoardInit>` shim.
-# `deploy-overlay` for `ApplyOverlay::apply_overlay`, the `DeployOverlay` -> config
+# `deploy-overlay` for `BaseConfig::apply_overlay`, the `DeployOverlay` -> config
 # merge the image's locator/domain/ip reach the session through (issue 1836).
 nros-board-common = { path = "../nros-board-common", features = ["deploy-overlay"] }
 # Phase 212.N.3 — implements the new platform-level board trait
@@ -89,4 +89,4 @@ nros-platform-cffi = { path = "../../platform/nros-platform-cffi", features = ["
 # 194.3c.2 — the NuttX platform-port compile moved to the shared
 # nros-board-common build helper (pulls cc + repo-path resolution via its
 # build-helpers feature); the board no longer drives cc-rs directly.
-nros-board-common = { path = "../nros-board-common", features = ["build-helpers"] }
+nros-board-build = { path = "../../tooling/nros-board-build" }

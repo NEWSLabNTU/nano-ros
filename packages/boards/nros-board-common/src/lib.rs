@@ -54,24 +54,6 @@ pub use nros_board_facts::{
     parse_direct_toml, prefix_from_netmask,
 };
 
-/// A board's deploy overlay, merged into its [`BaseConfig`] (phase-337 W1.b).
-///
-/// The merge itself is [`BaseConfig::apply_deploy`]; this takes the overlay
-/// whole, so a board writes `config.base.apply_overlay(deploy)`.
-#[cfg(feature = "deploy-overlay")]
-pub trait ApplyOverlay {
-    /// Apply `overlay` field by field: `Some` replaces, `None` keeps the
-    /// board default.
-    fn apply_overlay(&mut self, overlay: &nros_platform::DeployOverlay);
-}
-
-#[cfg(feature = "deploy-overlay")]
-impl ApplyOverlay for BaseConfig {
-    fn apply_overlay(&mut self, overlay: &nros_platform::DeployOverlay) {
-        self.apply_deploy(overlay.locator, overlay.net, overlay.domain_id);
-    }
-}
-
 // phase-497 W2 (RFC-0103 D10f) — an image's resolved network as the one text
 // every carrier reads (`NROS_IMAGE_NET`). The decoder is `no_std` and
 // dep-free, because a board decodes at boot.
@@ -89,7 +71,8 @@ pub use nros_board_facts::{FreertosScheduling, freertos_config};
 
 pub use nros_board_facts::NUTTX_SCHED_TASK_STACK_DEFAULT_BYTES;
 
-/// The build-script helpers, now `nros-board-build` (GitHub #6842),
+// GitHub #6842 -- the helpers moved to nros-board-build.
+/// The build-script helpers, now `nros-board-build`,
 /// re-exported at their old paths until every caller names that crate.
 #[cfg(feature = "build-helpers")]
 pub use nros_board_build::{

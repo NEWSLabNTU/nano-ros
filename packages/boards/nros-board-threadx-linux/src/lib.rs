@@ -263,13 +263,13 @@ fn hand_off_can_device(deploy: &nros_platform::DeployOverlay) {
 /// Fields the deploy block omits keep the board default.
 ///
 /// phase-337 W4.c — the field-by-field merge is
-/// [`nros_board_common::ApplyOverlay::apply_overlay`]. `interface` is NOT
+/// [`nros_board_common::BaseConfig::apply_overlay`]. `interface` is NOT
 /// overlaid: `DeployOverlay` carries no such field, and it never did — the
 /// hand-written copy this replaces did not touch it either.
 fn config_with_overlay(deploy: &nros_platform::DeployOverlay) -> Config {
     hand_off_can_device(deploy);
     let mut config = Config::default();
-    nros_board_common::ApplyOverlay::apply_overlay(&mut config.base, deploy);
+    config.base.apply_overlay(deploy);
     config
 }
 

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""A board build script that compiles C routes through `nros-board-common`.
+"""A board build script that compiles C routes through `nros-board-build`.
 
-phase-468 W3.
+phase-468 W3. GitHub #6842 moved the shared build-script crate out of the
+boards layer, from `nros-board-common` (which re-exported it during the move) to
+`packages/tooling/nros-board-build`.
 
-`packages/boards/nros-board-common` is the shared build-script crate: the
+`packages/tooling/nros-board-build` is the shared build-script crate: the
 per-RTOS-family builders (`freertos_build`, `nuttx_platform_build`,
 `threadx_sources`) over shared `arch_flags`, `base_config`, `policy` and
 `host_probe`. A board that reaches for `cc::Build` on its own is choosing its
@@ -14,7 +16,7 @@ things those modules exist to make one answer.
 
 Eight board build scripts compile C. All eight already comply:
 
-    cc::Build directly, plus nros_board_common:
+    cc::Build directly, plus nros_board_common (as measured; now nros_board_build):
       nros-board-freertos              freertos_build, freertos_config,
                                        host_probe, nros_build_paths,
                                        platform_config
@@ -42,7 +44,7 @@ non-goals — so the rule keys on "compiles C", never on "has a build.rs".
 
 ## The second rule: a board may not spell an ISA/ABI flag (phase-471 W2)
 
-The rule above asks whether a board *reaches* `nros-board-common`. Every
+The rule above asks whether a board *reaches* `nros-board-build`. Every
 FreeRTOS overlay already did — while carrying the whole recipe, 149 to 243
 lines of it, so the answer was yes and the duplication was total. Reaching is
 not delegating, and a gate that cannot tell them apart is not measuring what it
@@ -74,7 +76,7 @@ note appears four times in `nros-board-freertos` alone).
 A board that must use `cc::Build` without the shared modules, or must spell its
 own arch flags, says so on the line above it:
 
-    // nros-board-common-exempt: <reason>
+    // nros-board-build-exempt: <reason>
     // nros-board-arch-flags-exempt: <reason>
 
 Next to the code rather than in a distant list, so the reason is read by
@@ -102,8 +104,8 @@ BOARDS = ROOT / "packages/boards"
 
 # The C compiler driver. A board reaching for this is choosing flags.
 CC_RE = re.compile(r"\bcc::Build\b")
-COMMON_RE = re.compile(r"\bnros_board_common::")
-EXEMPT_RE = re.compile(r"//\s*nros-board-common-exempt:\s*(\S.*)")
+COMMON_RE = re.compile(r"\bnros_board_build::")
+EXEMPT_RE = re.compile(r"//\s*nros-board-build-exempt:\s*(\S.*)")
 
 # phase-471 W2 — the flags that decide what the compiler PRODUCES. `-mthumb`
 # takes no `=`; the rest are prefixes of a value.
@@ -186,7 +188,7 @@ def run(list_only: bool) -> int:
                     f"      nor the RFC-0049 rung-1 env override above it. That is how\n"
                     f"      three FreeRTOS boards compiled their C for one CPU and linked\n"
                     f"      another's newlib (phase-471 W2). Take the flags from the same\n"
-                    f"      function the compile does — in `nros-board-common` — or state\n"
+                    f"      function the compile does — in `nros-board-build` — or state\n"
                     f"      why not on the line above:\n"
                     f"      `// nros-board-arch-flags-exempt: <reason, with an issue id>`."
                 )
@@ -198,12 +200,12 @@ def run(list_only: bool) -> int:
         if b.uses_common or b.exempt:
             continue
         bad.append(
-            f"{rel}: uses `cc::Build` and nothing from `nros_board_common`.\n"
+            f"{rel}: uses `cc::Build` and nothing from `nros_board_build`.\n"
             f"      A board that compiles C on its own picks its own compiler flags,\n"
             f"      include set and vendored-source resolution — the three things\n"
             f"      `arch_flags` / `base_config` / the per-family builders exist to\n"
             f"      make ONE answer. Route through them, or state why not on the line\n"
-            f"      above: `// nros-board-common-exempt: <reason>`."
+            f"      above: `// nros-board-build-exempt: <reason>`."
         )
 
     if list_only:
@@ -217,7 +219,7 @@ def run(list_only: bool) -> int:
 
     print(
         f"check-board-build-wiring: OK — {len(scripts)} board build script(s), "
-        f"{compiles} compile C, every one of those routed through nros-board-common; "
+        f"{compiles} compile C, every one of those routed through nros-board-build; "
         f"none spells its own ISA/ABI flags ({arch_exempted} exempted with a reason)."
     )
     return 0
@@ -233,14 +235,14 @@ def self_test() -> bool:
             ok = False
 
     chk("a cc::Build use is detected", bool(CC_RE.search("let mut b = cc::Build::new();")))
-    chk("a helper call is detected", bool(COMMON_RE.search("nros_board_common::freertos_build::run();")))
+    chk("a helper call is detected", bool(COMMON_RE.search("nros_board_build::freertos_build::run();")))
     chk(
         "an exemption is read with its reason",
-        (EXEMPT_RE.search("// nros-board-common-exempt: vendor ships its own flags")
+        (EXEMPT_RE.search("// nros-board-build-exempt: vendor ships its own flags")
          or type("x", (), {"group": lambda *_: ""})()).group(1).strip()
         == "vendor ships its own flags",
     )
-    chk("an exemption with NO reason does not count", EXEMPT_RE.search("// nros-board-common-exempt:") is None)
+    chk("an exemption with NO reason does not count", EXEMPT_RE.search("// nros-board-build-exempt:") is None)
 
     # phase-471 W2 — rule 2. Each case is a shape that existed in this tree.
     for flag in ("-mcpu=cortex-m3", "-mthumb", "-mfpu=neon-fp-armv8",

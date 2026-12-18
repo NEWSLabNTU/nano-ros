@@ -38,7 +38,7 @@ nros-rmw-zenoh = { path = "../../../rmw/zenoh/nros-rmw-zenoh", features = ["plat
 [build-dependencies]
 # Phase 221.A.3 — NuttX FFI build helper; pulls repo path
 # resolution through nros-board-common's build-helper feature.
-nros-board-common = { path = "../../nros-board-common", features = ["build-helpers"] }
+nros-board-build = { path = "../../../tooling/nros-board-build" }
 
 [profile.release]
 opt-level = "s"

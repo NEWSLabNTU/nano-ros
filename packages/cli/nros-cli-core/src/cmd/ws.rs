@@ -8232,6 +8232,12 @@ const fn nros_crate_path_lookup() -> &'static [(&'static str, &'static str)] {
         // bare-metal C talker (a cmake component since phase-553 W5; its
         // `c/*` siblings still are).
         ("nros-cc-flags", "packages/tooling/nros-cc-flags"),
+        // GitHub #6842 -- the boards' shared build helpers and facts, below
+        // core in packages/tooling, so the `nros-board-*` board fallback
+        // (`packages/boards/<name>`) must not answer for them. A board
+        // package outside the tree build-depends on `nros-board-build`.
+        ("nros-board-build", "packages/tooling/nros-board-build"),
+        ("nros-board-facts", "packages/tooling/nros-board-facts"),
         (
             "nros-transport-callbacks",
             "packages/rmw/transport-callbacks",

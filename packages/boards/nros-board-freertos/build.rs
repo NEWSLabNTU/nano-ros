@@ -33,43 +33,42 @@
 //! `c/board_<name>.c` (vector table + Reset + netif registration) + the
 //! `NROS_APP_CONFIG` TU + libc/libgcc discovery +
 //! `cargo:rustc-link-search`. The shared helpers it calls live in
-//! `nros_board_common::freertos_build` (phase-337 W5.d).
+//! `nros_board_build::freertos_build` (phase-337 W5.d).
 
 use std::{env, path::PathBuf};
 
 // phase-337 W5.d — cflags + include-dir setup are SHARED with the per-board
 // overlays. Two copies had already drifted (the overlay hardcoded Cortex-M3
 // while this crate resolved `[arch.*]`), so there is one spelling now.
-use nros_board_common::freertos_build::{
+use nros_board_build::freertos_build::{
     add_freertos_includes, add_lwip_includes, configure_cflags, port_dir,
 };
 // issue 0491 — the ONE path-input helper, reached through the build-helper
 // crate this script already deps (no new edge in any leaf lockfile).
-use nros_board_common::nros_build_paths;
+use nros_board_build::nros_build_paths;
 
 fn main() {
     // phase-484 W4b-2 (RFC-0103 D10) — the network defaults of the board THIS
     // build is for (`NROS_BOARD_TOML`), ONCE and before any early return,
     // because `src/config.rs` `include!`s what it writes. A QEMU board lands on
     // QEMU's SLIRP network; no named board leaves the platform default.
-    nros_board_common::board_net::emit_for_named_board(
-        nros_board_common::board_net::ResolvedNet::platform_default(),
+    nros_board_build::board_net::emit_for_named_board(
+        nros_board_build::board_net::ResolvedNet::platform_default(),
     );
     // issue 0288 — the FREERTOS_DIR guard below does NOT cover host tooling:
     // an example's `.cargo/config.toml [env]` sets that var for a host probe
     // just as for a firmware build, so the guard passes and the ARM flags reach
     // the host compiler (`cc: error: unrecognized command-line option
     // '-mthumb'`). Only the target says what we are building FOR.
-    if nros_board_common::host_probe::skip_cross_build("nros-board-freertos", &["thumb", "arm"]) {
+    if nros_board_build::host_probe::skip_cross_build("nros-board-freertos", &["thumb", "arm"]) {
         return;
     }
     // Issue 1779 — one nros_platform_* provider per linked graph; this script
     // compiles `nros_platform_freertos` below.
-    if nros_board_common::platform_port::defer_to_graph_provider("nros-board-freertos", "FreeRTOS")
-    {
+    if nros_board_build::platform_port::defer_to_graph_provider("nros-board-freertos", "FreeRTOS") {
         // The C library still links here, where the board overlay used to link
         // it. GitHub #6926.
-        nros_board_common::freertos_build::link_newlib();
+        nros_board_build::freertos_build::link_newlib();
         println!("cargo:rerun-if-changed=build.rs");
         return;
     }
@@ -164,7 +163,7 @@ fn main() {
     // env wins:
     //   1. explicit `NROS_MEMORY_HEAP_BYTES` build env (any value), else
     //   2. the `rmw-zenoh` feature (forwarded from the board) → the DERIVATION
-    //      in `nros_board_common::freertos_config::default_heap_bytes`. The
+    //      in `nros_board_facts::freertos_config::default_heap_bytes`. The
     //      FreeRTOS task stacks are allocated *from* this heap (heap_4), so the
     //      budget is a SUM of the things in it — app-sized task stacks (one per
     //      SCHED TASK), a spare-executor term (a sched-task boot's executors past the
@@ -203,38 +202,38 @@ fn main() {
     // reader is not a fallback, it is a disagreement waiting to happen, and
     // `check-knob-single-reader` refuses one. An image that raises its stack
     // therefore raises the heap that hands it out, through one parse.
-    let app_stack_bytes = nros_board_common::freertos_build::app_stack_bytes_from_build_env();
+    let app_stack_bytes = nros_board_build::freertos_build::app_stack_bytes_from_build_env();
     // Issue 2812 -- plus the further parameter-serving nodes and lifecycle
     // machines the sizing descriptor counts: `default_heap_bytes` was measured
     // on one-node images, and each further node puts six servers' buffer pairs
     // on this heap. One node (or no descriptor) adds nothing.
     let zenoh_default_kb = (env::var("CARGO_FEATURE_RMW_ZENOH").is_ok()).then(|| {
-        use nros_board_common::freertos_config as fc;
-        let extra = nros_board_common::service_heap::extra_bytes_from_build_env(
+        use nros_board_facts::freertos_config as fc;
+        let extra = nros_board_build::service_heap::extra_bytes_from_build_env(
             fc::PARAM_NODE_REMAINDER_BYTES,
             fc::LIFECYCLE_MACHINE_REMAINDER_BYTES,
         );
         (fc::default_heap_bytes(app_stack_bytes) + extra) / 1024
     });
-    let heap_kb = match nros_board_common::platform_config::BuildRungs::from_build_env() {
+    let heap_kb = match nros_board_build::platform_config::BuildRungs::from_build_env() {
         Some(rungs) => {
             // No lane default means "leave FreeRTOSConfig.h's default alone",
             // which is not a number this can invent — so only ask the ladder
             // when something below it has an opinion.
             zenoh_default_kb.map(|kb| {
-                nros_board_common::freertos_config::kib_of_heap_bytes(
+                nros_board_facts::freertos_config::kib_of_heap_bytes(
                     rungs.memory_value("heap_bytes", kb * 1024),
                 )
             })
         }
         // phase-484 W5a — rung 1 through the registry, as the ladder arm above
         // reads it: every spelling, and two that disagree refused.
-        None => nros_board_common::platform_config::knob_env(
+        None => nros_board_build::platform_config::knob_env(
             &|k| env::var(k).ok(),
             "NROS_MEMORY_HEAP_BYTES",
         )
         .and_then(|v| v.trim().parse::<usize>().ok())
-        .map(nros_board_common::freertos_config::kib_of_heap_bytes)
+        .map(nros_board_facts::freertos_config::kib_of_heap_bytes)
         .or(zenoh_default_kb),
     };
     // issue 1197 — the define reaches EVERY TU that includes FreeRTOSConfig.h,
@@ -265,7 +264,7 @@ fn main() {
     // board's default from its FreeRTOSConfig.h. It reaches the kernel TUs,
     // which call the guard; the board's own C keeps the guard's code either
     // way, and with the kernel not calling it the guard is never armed.
-    let task_stack_guard_off = match nros_board_common::platform_config::knob_env(
+    let task_stack_guard_off = match nros_board_build::platform_config::knob_env(
         &|k| env::var(k).ok(),
         "NROS_FREERTOS_TASK_STACK_GUARD",
     )
@@ -279,7 +278,7 @@ fn main() {
              (the board's default)"
         ),
     };
-    nros_board_common::platform_config::watch_knob_env("NROS_FREERTOS_TASK_STACK_GUARD");
+    nros_board_build::platform_config::watch_knob_env("NROS_FREERTOS_TASK_STACK_GUARD");
     let apply_heap_kb = |build: &mut cc::Build| {
         if let Some(kb) = heap_kb {
             build.define("NROS_FREERTOS_HEAP_KB", kb.to_string().as_str());
@@ -292,7 +291,7 @@ fn main() {
         }
     };
     apply_heap_kb(&mut freertos);
-    nros_board_common::platform_config::watch_knob_env("NROS_MEMORY_HEAP_BYTES");
+    nros_board_build::platform_config::watch_knob_env("NROS_MEMORY_HEAP_BYTES");
     for src in &[
         "tasks.c",
         "queue.c",
@@ -328,7 +327,7 @@ fn main() {
     // FreeRTOS archive this links (lwIP, platform, glue below, zenoh-pico in
     // zpico-sys) references the symbol for ITS sizes, so a TU that read a
     // different FreeRTOSConfig.h branch fails the link.
-    nros_board_common::freertos_build::kernel_layout_definition(&mut freertos);
+    nros_board_build::freertos_build::kernel_layout_definition(&mut freertos);
     // issue 0478 — cc-rs would hand arm-none-eabi-gcc the clang-only
     // `-mno-omit-leaf-frame-pointer`, which gcc REJECTS. These sites route
     // through neither shared helper, so the policy has to be named here.
@@ -337,7 +336,7 @@ fn main() {
     // GitHub #6795 -- the one kernel-archive name zpico-sys's link edge names.
     nros_cc_flags::compile_commands::compile(
         &mut freertos,
-        nros_board_common::freertos_build::KERNEL_ARCHIVE,
+        nros_board_build::freertos_build::KERNEL_ARCHIVE,
     );
 
     // --- Build lwIP ---
@@ -393,7 +392,7 @@ fn main() {
     // through neither shared helper, so the policy has to be named here.
     nros_cc_flags::gcc_safe_frame_pointer(&mut lwip);
     nros_cc_flags::header_deps::track_header_deps(&mut lwip);
-    nros_board_common::freertos_build::require_kernel_layout(&mut lwip);
+    nros_board_build::freertos_build::require_kernel_layout(&mut lwip);
     nros_cc_flags::compile_commands::compile(&mut lwip, "lwip");
 
     // --- Build nros-platform-freertos C port ---
@@ -456,10 +455,10 @@ fn main() {
     // through neither shared helper, so the policy has to be named here.
     nros_cc_flags::gcc_safe_frame_pointer(&mut platform);
     nros_cc_flags::header_deps::track_header_deps(&mut platform);
-    nros_board_common::freertos_build::require_kernel_layout(&mut platform);
+    nros_board_build::freertos_build::require_kernel_layout(&mut platform);
     nros_cc_flags::compile_commands::compile(
         &mut platform,
-        nros_board_common::freertos_build::PLATFORM_ARCHIVE,
+        nros_board_build::freertos_build::PLATFORM_ARCHIVE,
     );
 
     // --- Generic glue (freertos_hooks + network_glue + freertos_run_sched_tasks) ---
@@ -496,7 +495,7 @@ fn main() {
     // through neither shared helper, so the policy has to be named here.
     nros_cc_flags::gcc_safe_frame_pointer(&mut glue);
     nros_cc_flags::header_deps::track_header_deps(&mut glue);
-    nros_board_common::freertos_build::require_kernel_layout(&mut glue);
+    nros_board_build::freertos_build::require_kernel_layout(&mut glue);
     nros_cc_flags::compile_commands::compile(&mut glue, "freertos_glue");
 
     // issue 1580 — the rebuild edge for all four archives above: every file
@@ -515,18 +514,18 @@ fn main() {
     // --- Link order (link-lib propagates transitively to overlays + final binary) ---
     println!(
         "cargo:rustc-link-lib=static={}",
-        nros_board_common::freertos_build::PLATFORM_ARCHIVE
+        nros_board_build::freertos_build::PLATFORM_ARCHIVE
     );
     println!("cargo:rustc-link-lib=static=freertos_glue");
     println!("cargo:rustc-link-lib=static=lwip");
     println!(
         "cargo:rustc-link-lib=static={}",
-        nros_board_common::freertos_build::KERNEL_ARCHIVE
+        nros_board_build::freertos_build::KERNEL_ARCHIVE
     );
     // Newlib and libgcc AFTER the archives above, so the platform object's
     // strong `__malloc_lock` / `__malloc_unlock` come first on the link line and
     // libc's do-nothing pair is never taken. GitHub #6926.
-    nros_board_common::freertos_build::link_newlib();
+    nros_board_build::freertos_build::link_newlib();
 
     // --- Rerun triggers ---
     // Compiled inputs are declared by `emit_header_deps` above (issue 1580);

@@ -496,7 +496,7 @@ fn hand_off_can_device(deploy: &nros_platform::DeployOverlay) {
 /// * `locator` / `domain_id` — from `DeployOverlay`, i.e. what the image's
 ///   `system.toml` states (`[image.<id>]`, its defaults, `[system]`), and
 ///   `None` when it states nothing. The same source every embedded board
-///   uses (`ApplyOverlay::apply_overlay`), so one `system.toml` means one
+///   uses (`BaseConfig::apply_overlay`), so one `system.toml` means one
 ///   domain on every board. Issue 2714 reversed what was here: these were
 ///   left out "to keep `$NROS_LOCATOR` / `$ROS_DOMAIN_ID` authoritative"
 ///   (issue 0048), which dropped the stated values on this board alone, so a

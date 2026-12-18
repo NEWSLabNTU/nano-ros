@@ -3,13 +3,15 @@
 //! The host-only helpers board crates' build scripts share: the link-feature
 //! policy, the per-family source and flag builders (FreeRTOS, NuttX, ThreadX),
 //! the board network resolver, the CAN defaults and the stated-stack record.
-//! It sits below core in the layer map (GitHub #6842), so an RMW or core
+//! It sits below core in the layer map, so an RMW or core
 //! build script can use it without depending on the boards layer. The board
 //! facts it shares with board runtimes are `nros-board-facts`'.
 //!
 //! Build scripts only: it reads `std::env` and prints `cargo:` lines.
 
 #![forbid(unsafe_code)]
+
+// GitHub #6842 -- moved here from nros-board-common, below core.
 
 // The facts these helpers read, at the paths the helpers name them by.
 pub(crate) use nros_board_facts::{

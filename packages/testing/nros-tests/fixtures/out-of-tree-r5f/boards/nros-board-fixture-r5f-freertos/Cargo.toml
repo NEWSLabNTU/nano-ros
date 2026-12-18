@@ -23,7 +23,7 @@ nros-platform-cffi = { version = "0.6", default-features = false }
 zpico-sys = { version = "0.6", default-features = false, features = ["freertos", "platform-aliases"], optional = true }
 
 [build-dependencies]
-nros-board-common = { version = "0.6", features = ["build-helpers"] }
+nros-board-build = "0.6"
 nros-build-paths = "0.6"
 # RFC-0140 D5 (phase-581 W3) -- reads this package's own `nros-knobs.toml`.
 nros-knob-build = "0.6"

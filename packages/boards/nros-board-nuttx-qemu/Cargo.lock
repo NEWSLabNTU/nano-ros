@@ -278,9 +278,7 @@ dependencies = [
 name = "nros-board-common"
 version = "0.6.0"
 dependencies = [
- "nros-board-build",
  "nros-board-facts",
- "nros-platform",
 ]
 
 [[package]]
@@ -307,6 +305,7 @@ dependencies = [
 name = "nros-board-nuttx-qemu"
 version = "0.4.0"
 dependencies = [
+ "nros-board-build",
  "nros-board-common",
  "nros-board-nuttx",
  "nros-log",
@@ -529,6 +528,7 @@ dependencies = [
 name = "nros-platform"
 version = "0.6.0"
 dependencies = [
+ "nros-board-facts",
  "nros-platform-api",
  "nros-platform-cffi",
  "nros-platform-config",

@@ -80,7 +80,7 @@ nros-build-paths = { path = "../../tooling/nros-build-paths" }
 # board-specific glue stay per-overlay because the NetX
 # variant choice diverges meaningfully (Linux=NSOS shim,
 # RISC-V=full NetX-Duo + virtio-net).
-nros-board-common = { path = "../nros-board-common", features = ["build-helpers"] }
+nros-board-build = { path = "../../tooling/nros-board-build" }
 # phase-337 W4.a — the in-tree ARCH-PORT overrides, keyed by `THREADX_PORT` in
 # `build.rs::port_override_inc_dir`. Only `risc-v64/gnu` has one today. This is
 # a build-side PATH dependency, not the assembly itself: the family driver

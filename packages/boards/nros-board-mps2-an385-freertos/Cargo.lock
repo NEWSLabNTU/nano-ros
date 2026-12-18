@@ -339,9 +339,7 @@ dependencies = [
 name = "nros-board-common"
 version = "0.6.0"
 dependencies = [
- "nros-board-build",
  "nros-board-facts",
- "nros-platform",
 ]
 
 [[package]]
@@ -358,7 +356,9 @@ dependencies = [
  "cc",
  "log",
  "nros",
+ "nros-board-build",
  "nros-board-common",
+ "nros-board-facts",
  "nros-cc-flags",
  "nros-log",
  "nros-platform",
@@ -373,7 +373,7 @@ version = "0.4.0"
 dependencies = [
  "cc",
  "cortex-m-semihosting",
- "nros-board-common",
+ "nros-board-build",
  "nros-board-freertos",
  "nros-build-paths",
  "nros-cc-flags",
@@ -598,6 +598,7 @@ dependencies = [
 name = "nros-platform"
 version = "0.6.0"
 dependencies = [
+ "nros-board-facts",
  "nros-platform-api",
  "nros-platform-cffi",
  "nros-platform-config",

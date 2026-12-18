@@ -1,7 +1,7 @@
 //! # nros-board-facts
 //!
 //! Board facts that a board's runtime and a build script must agree on, in
-//! one place below core (GitHub #6842):
+//! one place below core:
 //!
 //! - [`image_net`]: the image's resolved network as one text, its decoder
 //!   (`no_std`, allocation-free) and, with `std`, its encoder;
@@ -18,20 +18,24 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(feature = "std"), no_std)]
 
+// GitHub #6842 -- moved here from nros-board-common, below core.
+
 pub mod base_config;
 pub mod can_image;
 pub mod freertos_config;
 pub mod image_net;
 pub mod threadx_pool;
 
-pub use base_config::{BaseConfig, DirectConfig, is_interface_section, parse_direct_toml};
+pub use base_config::{
+    BaseConfig, DirectConfig, OverlayFields, is_interface_section, parse_direct_toml,
+};
 pub use freertos_config::FreertosScheduling;
 
 /// The platform-default network, before any board states one: the
 /// QEMU-bridge scheme (`192.0.3.0/24` on `br-qemu`) the emulated boards
 /// share. `nros_board_common::BaseConfig::default` and the build scripts'
 /// resolver (`nros_board_build::board_net`) both read it, so the two cannot
-/// drift (GitHub #6842).
+/// drift.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlatformNet {
     /// Locally administered, unicast.

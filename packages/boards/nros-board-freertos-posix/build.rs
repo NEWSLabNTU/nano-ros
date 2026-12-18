@@ -17,7 +17,7 @@
 
 use std::{env, path::PathBuf};
 
-use nros_board_common::nros_build_paths;
+use nros_board_build::nros_build_paths;
 
 const CRATE: &str = "nros-board-freertos-posix";
 
@@ -35,7 +35,7 @@ fn main() {
         return;
     }
     // Issue 1779 — one `nros_platform_*` provider per linked graph.
-    if nros_board_common::platform_port::defer_to_graph_provider(CRATE, "FreeRTOS") {
+    if nros_board_build::platform_port::defer_to_graph_provider(CRATE, "FreeRTOS") {
         return;
     }
 
@@ -80,7 +80,7 @@ fn main() {
         );
         return;
     }
-    let port_dir = nros_board_common::freertos_build::port_dir(CRATE, &freertos_dir, &port);
+    let port_dir = nros_board_build::freertos_build::port_dir(CRATE, &freertos_dir, &port);
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let family_c = manifest_dir.join("../nros-board-freertos/c");
@@ -128,13 +128,13 @@ fn main() {
     // Issue 3034 -- the kernel states its static object sizes; the platform
     // and glue archives below and zenoh-pico (zpico-sys) reference the symbol
     // for theirs, so a TU on another FreeRTOSConfig.h branch fails the link.
-    nros_board_common::freertos_build::kernel_layout_definition(&mut kernel);
+    nros_board_build::freertos_build::kernel_layout_definition(&mut kernel);
     nros_cc_flags::header_deps::track_header_deps(&mut kernel);
     // GitHub #6795 -- the family's one kernel-archive name, which zpico-sys's
     // FreeRTOS backend names for its own link edge to the kernel.
     nros_cc_flags::compile_commands::compile(
         &mut kernel,
-        nros_board_common::freertos_build::KERNEL_ARCHIVE,
+        nros_board_build::freertos_build::KERNEL_ARCHIVE,
     );
 
     // ---- the FreeRTOS platform C port, host-network shape -----------------
@@ -158,10 +158,10 @@ fn main() {
         }
     }
     nros_cc_flags::header_deps::track_header_deps(&mut platform);
-    nros_board_common::freertos_build::require_kernel_layout(&mut platform);
+    nros_board_build::freertos_build::require_kernel_layout(&mut platform);
     nros_cc_flags::compile_commands::compile(
         &mut platform,
-        nros_board_common::freertos_build::PLATFORM_ARCHIVE,
+        nros_board_build::freertos_build::PLATFORM_ARCHIVE,
     );
 
     // ---- glue: family task glue, board hooks, Rust-only glue --------------
@@ -177,7 +177,7 @@ fn main() {
         .file(manifest_dir.join("c/freertos_posix_hooks.c"))
         .file(manifest_dir.join("c/freertos_posix_rust.c"));
     nros_cc_flags::header_deps::track_header_deps(&mut glue);
-    nros_board_common::freertos_build::require_kernel_layout(&mut glue);
+    nros_board_build::freertos_build::require_kernel_layout(&mut glue);
     nros_cc_flags::compile_commands::compile(&mut glue, "freertos_posix_glue");
 
     nros_cc_flags::header_deps::emit_header_deps(&PathBuf::from(
@@ -189,7 +189,7 @@ fn main() {
     // this image is a Linux process, so its CAN device is a SocketCAN one.
     // Pulled on demand; an image that sends no frames links none of it. After
     // the emit above: the helper declares its own compile's headers.
-    nros_board_common::can_socketcan::compile_socketcan_backend();
+    nros_board_build::can_socketcan::compile_socketcan_backend();
 
     // Dependency order for a single-pass linker: each archive before the ones
     // it calls into (glue -> platform -> kernel), then the host thread library
@@ -197,8 +197,8 @@ fn main() {
     // `compile_commands::compile` emitted each archive's search dir.
     for lib in [
         "freertos_posix_glue",
-        nros_board_common::freertos_build::PLATFORM_ARCHIVE,
-        nros_board_common::freertos_build::KERNEL_ARCHIVE,
+        nros_board_build::freertos_build::PLATFORM_ARCHIVE,
+        nros_board_build::freertos_build::KERNEL_ARCHIVE,
     ] {
         println!("cargo:rustc-link-lib=static={lib}");
     }
@@ -209,5 +209,5 @@ fn main() {
     // C-ABI `main`, and the sysroot `liballoc`'s landing pads need `gcc_s`.
     // GitHub #6830 -- without the unwinder, GNU ld refused a Cyclone image
     // (whose `libstdc++.so` needs `libgcc_s.so`) as "DSO missing".
-    nros_board_common::hosted_runtime::link_no_std_host_runtime();
+    nros_board_build::hosted_runtime::link_no_std_host_runtime();
 }

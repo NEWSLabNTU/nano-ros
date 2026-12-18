@@ -520,6 +520,7 @@ dependencies = [
 name = "nros-platform"
 version = "0.6.0"
 dependencies = [
+ "nros-board-facts",
  "nros-platform-api",
  "nros-platform-config",
  "nros-zephyr-build",

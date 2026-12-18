@@ -37,14 +37,14 @@ use std::{
 
 // issue 0491 — the ONE path-input helper, reached through the build-helper
 // crate this script already deps.
-use nros_board_common::nros_build_paths;
+use nros_board_build::nros_build_paths;
 
 fn main() {
     // phase-484 W4b (RFC-0103 D1) — the network identity defaults, ONCE: this
     // crate's `[board.net]` over the platform default. First, before any early
     // return, because `src/config.rs` `include!`s what it writes.
-    let net = nros_board_common::board_net::emit_for_crate(
-        nros_board_common::board_net::ResolvedNet::platform_default(),
+    let net = nros_board_build::board_net::emit_for_crate(
+        nros_board_build::board_net::ResolvedNet::platform_default(),
     );
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let config_dir = manifest_dir.join("config");
@@ -123,14 +123,14 @@ fn main() {
     // 2800 — resolved on the knob ladder as the riscv64 board's is; this
     // board's default stays `threadx_hooks.c`'s 64 KiB.
     let app_stack =
-        nros_board_common::threadx_qemu_riscv64_build::app_stack_bytes_from_build_env_or(64 * 1024);
-    nros_board_common::threadx_sources::add_threadx_hooks_source(&mut glue, app_stack as usize);
+        nros_board_build::threadx_qemu_riscv64_build::app_stack_bytes_from_build_env_or(64 * 1024);
+    nros_board_build::threadx_sources::add_threadx_hooks_source(&mut glue, app_stack as usize);
     // Issue 2800 — the app thread runs on this stack now (the port's
     // `pthread_attr_setstack`), so it is stated for `nros build`'s stack-floor
     // check, as the riscv64 board states its own.
-    nros_board_common::stack_stated::emit(
+    nros_board_build::stack_stated::emit(
         &PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR")),
-        &[nros_board_common::stack_stated::Stated {
+        &[nros_board_build::stack_stated::Stated {
             role: "OPEN",
             root: "~app_task_entry_",
             bytes: app_stack,
@@ -180,7 +180,7 @@ fn main() {
     // this image is a Linux process, so its CAN device is a SocketCAN one.
     // Pulled on demand; an image that sends no frames links none of it. After
     // the emit above: the helper declares its own compile's headers.
-    nros_board_common::can_socketcan::compile_socketcan_backend();
+    nros_board_build::can_socketcan::compile_socketcan_backend();
 
     // ---- Link order (reverse dependency) ----
     // `libnros_platform_threadx.a` + `libthreadx_kernel.a` come from the
@@ -202,7 +202,7 @@ fn main() {
     // `memcpy`, `socket`, … — the board's own C dependency, stated by the board.
     // GitHub #6830 -- with the unwinder the sysroot `liballoc` needs, which
     // the same missing libstd used to name.
-    nros_board_common::hosted_runtime::link_no_std_host_runtime();
+    nros_board_build::hosted_runtime::link_no_std_host_runtime();
 
     // ---- Rerun triggers ----
     println!("cargo:rerun-if-changed=build.rs");
@@ -241,7 +241,7 @@ fn env_path_or(name: &str, default: PathBuf) -> PathBuf {
 ///
 /// Returns the absolute path of the emitted .c, ready to feed into a
 /// `cc::Build`.
-fn emit_app_config_def(net: &nros_board_common::board_net::ResolvedNet) -> PathBuf {
+fn emit_app_config_def(net: &nros_board_build::board_net::ResolvedNet) -> PathBuf {
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let dst = out_dir.join("nros_app_config_def.c");
 
@@ -275,7 +275,7 @@ const nros_app_config_t NROS_APP_CONFIG = {{
 }};
 "#,
         network = net.c_network_initializer(),
-        locator = nros_board_common::board_net::crate_locator(*net),
+        locator = nros_board_build::board_net::crate_locator(*net),
     );
 
     fs::write(&dst, body).expect("failed to write nros_app_config_def.c into OUT_DIR");
@@ -295,7 +295,7 @@ fn configure_linux(build: &mut cc::Build) {
     // issue 0383 — implicit-function-declaration / int-conversion as errors
     // (`warnings(false)` only omits `-Wall`/`-Wextra`; cc-rs passes no `-w`).
     nros_cc_flags::strict_decls(build);
-    nros_board_common::threadx_sources::apply_threadx_cflags(build);
+    nros_board_build::threadx_sources::apply_threadx_cflags(build);
 }
 
 fn add_threadx_includes(

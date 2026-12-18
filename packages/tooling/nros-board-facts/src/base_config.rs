@@ -59,6 +59,20 @@ pub struct BaseConfig {
     pub domain_id: u32,
 }
 
+/// The fields of a deploy overlay that [`BaseConfig::apply_overlay`] merges.
+///
+/// `nros_platform::DeployOverlay` implements it. The trait lives here, below
+/// the platform crate, so this crate needs no dependency on it.
+pub trait OverlayFields {
+    /// The RMW endpoint the firmware dials; `None` keeps the board default.
+    fn locator(&self) -> Option<&'static str>;
+    /// The image's resolved network as an `NROS_IMAGE_NET` text; `None`
+    /// keeps the board default.
+    fn net(&self) -> Option<&'static str>;
+    /// The ROS 2 domain; `None` keeps the board default.
+    fn domain_id(&self) -> Option<u32>;
+}
+
 impl Default for BaseConfig {
     /// The QEMU-bridge scheme (`192.0.3.0/24` on `br-qemu`) the emulated
     /// boards share. A board on a different network overrides in its own
@@ -90,24 +104,18 @@ impl BaseConfig {
         self
     }
 
-    /// Apply a deploy overlay's fields, one by one: `Some` replaces, `None`
-    /// keeps the board default.
+    /// Apply a deploy overlay, field by field: `Some` replaces, `None` keeps
+    /// the board default.
     ///
     /// This merge existed in at least four board crates, each spelled slightly
     /// differently. `transport` and the node name are NOT applied here — they
-    /// are consumed by `BoardEntry`, not by the network config. A board calls
-    /// it through `nros_board_common::ApplyOverlay`, which takes the overlay
-    /// whole.
-    pub fn apply_deploy(
-        &mut self,
-        locator: Option<&'static str>,
-        net: Option<&'static str>,
-        domain_id: Option<u32>,
-    ) {
-        if let Some(locator) = locator {
+    /// are consumed by `BoardEntry`, not by the network config. The overlay is
+    /// `nros_platform::DeployOverlay`, which implements [`OverlayFields`].
+    pub fn apply_overlay<O: OverlayFields + ?Sized>(&mut self, overlay: &O) {
+        if let Some(locator) = overlay.locator() {
             self.zenoh_locator = locator;
         }
-        if let Some(i) = crate::image_net::boot_interface(net) {
+        if let Some(i) = crate::image_net::boot_interface(overlay.net()) {
             if let Some(ip) = i.ip() {
                 self.ip = ip;
             }
@@ -117,7 +125,7 @@ impl BaseConfig {
             }
             self.mac = i.mac;
         }
-        if let Some(domain_id) = domain_id {
+        if let Some(domain_id) = overlay.domain_id() {
             self.domain_id = domain_id;
         }
     }
