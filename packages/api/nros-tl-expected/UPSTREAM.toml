@@ -1,0 +1,20 @@
+# RFC-0156 D2/D5 -- what this package carries from upstream, and the pin.
+#
+# A `[carried]` file is upstream's, byte for byte, from the released package
+# named below; its SHA-256 is recorded here and
+# `scripts/check-ported-upstream.py` recomputes it, so an edit fails. An
+# `[authored]` file is nano-ros's, at upstream's path; where it mirrors an
+# upstream file, its own comment and the note here list every substitution,
+# and a parity test runs the same checks against the upstream header.
+
+package = "tl_expected"
+version = "1.3.2"
+distro = "humble"
+source = "ros-humble-tl-expected 1.3.2-1jammy.20261031.125103, verified unmodified with dpkg -V before deriving"
+license = "CC0-1.0"
+
+[carried]
+
+[authored]
+"include/tl_expected/expected.hpp" = "mirrors upstream tl_expected/expected.hpp 1.3.2: <functional> removed and its one use (std::mem_fn in detail::invoke) replaced by detail::nros_mem_call_; <cassert> replaced by <assert.h>. Parity: tl_expected_port_runtime.cpp passes against both"
+"include/tl/expected.hpp" = "forwards to tl_expected/expected.hpp, libexpected-dev's include path for the same library"

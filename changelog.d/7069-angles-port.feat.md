@@ -1,0 +1,1 @@
+A ported C++ package can include `<angles/angles.h>` and find it with `find_package(angles)`: upstream angles 1.15.0's functions (`normalize_angle`, `shortest_angular_distance`, `shortest_angular_distance_with_limits`, …) with upstream's names, signatures and results, on every target nano-ros C++ builds for, freestanding ones included.
