@@ -2997,12 +2997,12 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
     // level it wakes, on top of the passes releases cause. An executor that
     // cannot name a wake refuses the verdict, but only once every other fact
     // is read, so the verdict lists what else is unstated under it (GitHub
-    // #6820); a refusal found on the way wins over it.
+    // #6820).
     //
-    // Every refusal from here on waits the same way (142's review of #7139):
-    // the first found is the verdict's, the rest and every missing fact are
-    // listed under it, so no refusal hides another or a fact the user can
-    // state.
+    // Every refusal from here on waits the same way: the first found (the
+    // wake's, when it refuses) is the verdict's, and every later refusal and
+    // every missing fact is listed under it, so no refusal hides another or
+    // a fact the user can state.
     let mut deferred: Vec<(Refusal, &'static str)> = Vec::new();
     let wake_runs = match wake::pass_wake_loads(core, me, os, preemption) {
         Ok(w) => {
