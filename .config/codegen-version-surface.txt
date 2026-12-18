@@ -12,16 +12,18 @@
 #
 # Regenerate after a DELIBERATE surface move (bump the constant first):
 #     python3 scripts/check-codegen-version-surface.py --write-baseline
-version 23
+version 24
 9a40c1a1fadbae06 cpp|fn|rclcpp/detail/component.hpp|bind_subscription_sized
-777d90da2534be5e cpp|struct|rclcpp/fixed_sequence.hpp|FixedSequence
+3f72f8bc6f8334bc cpp|struct|rclcpp/fixed_sequence.hpp|FixedSequence
 05b2ecfd67796b30 cpp|struct|rclcpp/fixed_string.hpp|FixedString
-e37dd3a9a12b9d96 cpp|struct|rclcpp/heap_sequence.hpp|HeapSequence
+5a2c146b461669da cpp|struct|rclcpp/heap_sequence.hpp|HeapSequence
 4ce650fb152a9df1 cpp|struct|rclcpp/heap_string.hpp|HeapString
+41ca79df39c6b104 cpp|struct|rclcpp/msg_array.hpp|msg_array
 5feab3fc0e37c2db cpp|struct|rclcpp/size_bound.hpp|size_bound_dependent_false
 c3a4962bef9b0e39 cpp|struct|rclcpp/span.hpp|LeSpan
 3ac972908fe3dcf7 cpp|struct|rclcpp/span.hpp|Span
 bdb092b497ccb841 cpp|struct|rclcpp/span.hpp|StringView
+575f488b6a96f9ec cpp|using|rclcpp/msg_array.hpp|msg_array
 66e35b9b677dd385 c|fn|rclc/detail/cdr.h|rclc_cdr_align
 77ab80a26e1fc8f1 c|fn|rclc/detail/cdr.h|rclc_cdr_begin_dheader
 f83f01275694600d c|fn|rclc/detail/cdr.h|rclc_cdr_begin_dheader_read

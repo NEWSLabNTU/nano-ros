@@ -1340,9 +1340,14 @@ mod tests {
 
         let pkg = result.unwrap();
 
-        // C++ header: int32_t values[3]
-        assert!(pkg.header.contains("int32_t"));
-        assert!(pkg.header.contains("[3]"));
+        // C++ header: rosidl's `std::array<int32_t, 3>`, spelled
+        // `rclcpp::msg_array` (GitHub #7081).
+        assert!(
+            pkg.header
+                .contains("::rclcpp::msg_array<int32_t, 3> values = {};"),
+            "{}",
+            pkg.header
+        );
 
         // Rust FFI: [i32; 3] and loop with write_i32
         assert!(pkg.ffi.combined().contains("[i32; 3]"));

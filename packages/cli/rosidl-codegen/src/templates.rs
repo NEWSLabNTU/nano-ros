@@ -766,7 +766,7 @@ pub struct CppFfiField {
 #[derive(Clone, serde::Serialize)]
 pub struct CppField {
     pub name: String,
-    /// RFC-0068 step 2 — the `cpp_type` / `cpp_array_suffix` pack filters compose
+    /// RFC-0068 step 2 — the `cpp_type` pack filter composes
     /// the C++ header type from these neutral facts (was the pre-baked `cpp_type`
     /// / `c_array_suffix`). `cap = Some(n)` is an owned-with-capacity string/seq;
     /// `is_heap` the heap bridge; `current_package` the self-ref fallback.

@@ -12,6 +12,7 @@
 
 #include "rclcpp/fixed_string.hpp"
 #include "rclcpp/fixed_sequence.hpp"
+#include "rclcpp/msg_array.hpp" // GitHub #7081 — fixed-size array fields
 #include "rclcpp/heap_sequence.hpp"
 #include "rclcpp/heap_string.hpp"
 #include "rclcpp/size_bound.hpp"
@@ -21,8 +22,8 @@
 
 #include <rclc/detail/nros_config_generated.h>
 
-/* RFC-0090 — emitted by nano-ros codegen version 23. */
-#define NROS_EMITTED_CODEGEN_VERSION 23
+/* RFC-0090 — emitted by nano-ros codegen version 24. */
+#define NROS_EMITTED_CODEGEN_VERSION 24
 
 #ifndef NROS_CODEGEN_VERSION
 #error "nros: the generated config header did not define NROS_CODEGEN_VERSION. This generated artifact cannot tell whether the runtime accepts it; rebuild the nano-ros runtime so its config header is regenerated."
@@ -131,10 +132,60 @@ struct Capped {
     }
 };
 
+// rosidl's builder (GitHub #7081): `fingerprint_corpus::build<fingerprint_corpus::msg::Capped>()`
+// sets every field in declaration order, one call each, and the last call
+// yields the message: `build<Point>().x(1.0).y(2.0).z(3.0)`.
+namespace builder {
+
+class Init_Capped_tags {
+public:
+    explicit Init_Capped_tags(::fingerprint_corpus::msg::Capped& msg) : msg_(static_cast<::fingerprint_corpus::msg::Capped&&>(msg)) {}
+    ::fingerprint_corpus::msg::Capped tags(::fingerprint_corpus::msg::Capped::_tags_type arg) {
+        msg_.tags = static_cast<::fingerprint_corpus::msg::Capped::_tags_type&&>(arg);
+        return static_cast<::fingerprint_corpus::msg::Capped&&>(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Capped msg_;
+};
+
+class Init_Capped_samples {
+public:
+    explicit Init_Capped_samples(::fingerprint_corpus::msg::Capped& msg) : msg_(static_cast<::fingerprint_corpus::msg::Capped&&>(msg)) {}
+    Init_Capped_tags samples(::fingerprint_corpus::msg::Capped::_samples_type arg) {
+        msg_.samples = static_cast<::fingerprint_corpus::msg::Capped::_samples_type&&>(arg);
+        return Init_Capped_tags(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Capped msg_;
+};
+
+class Init_Capped_label {
+public:
+    Init_Capped_label() : msg_() {}
+    Init_Capped_samples label(::fingerprint_corpus::msg::Capped::_label_type arg) {
+        msg_.label = static_cast<::fingerprint_corpus::msg::Capped::_label_type&&>(arg);
+        return Init_Capped_samples(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Capped msg_;
+};
+
+} // namespace builder
+
 // Constants — namespace-level `<Msg>_<NAME>` aliases (legacy shape; prefer
 // the struct-member `<Msg>::<NAME>` above, which matches rosidl C++).
 
 }} // namespace fingerprint_corpus::msg
+
+namespace fingerprint_corpus {
+template <typename MessageType> auto build();
+template <> inline auto build<::fingerprint_corpus::msg::Capped>() {
+    return ::fingerprint_corpus::msg::builder::Init_Capped_label();
+}
+} // namespace fingerprint_corpus
 
 // RFC-0088 D5 — state this type's serialization format.
 //

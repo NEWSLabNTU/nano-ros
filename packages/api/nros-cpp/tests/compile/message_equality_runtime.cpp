@@ -73,13 +73,21 @@ int main() {
     check(a == b, "the same unbounded sequence is equal, whatever its capacity");
 
     // `Shapes` is move-only (it holds a `HeapSequence`), so the nested case is
-    // an array of messages, which a generated `Shapes[N]` field compares the
-    // same way.
-    Shapes ma[2];
-    Shapes mb[2];
+    // an array of messages, the type a generated `Shapes[2]` field has
+    // (`rclcpp::msg_array`, GitHub #7081).
+    rclcpp::msg_array<Shapes, 2> ma;
+    rclcpp::msg_array<Shapes, 2> mb;
     check(rclcpp::detail::msg_field_eq(ma, mb), "an array of messages uses their operator==");
     mb[1].flag = true;
     check(!rclcpp::detail::msg_field_eq(ma, mb), "...and sees a nested field differ");
+
+    // A tree generated before codegen version 24 spells an array field as a C
+    // array; its `operator==` still compares element-wise, never by address.
+    int32_t ca[2] = {1, 2};
+    int32_t cb[2] = {1, 2};
+    check(rclcpp::detail::msg_field_eq(ca, cb), "an older tree's C-array field compares by value");
+    cb[1] = 3;
+    check(!rclcpp::detail::msg_field_eq(ca, cb), "...and sees an element differ");
 
     if (g_failures) {
         std::fprintf(stderr, "message_equality_runtime: %d failure(s)\n", g_failures);

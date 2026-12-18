@@ -11,6 +11,7 @@
 
 #include "rclcpp/fixed_string.hpp"
 #include "rclcpp/fixed_sequence.hpp"
+#include "rclcpp/msg_array.hpp" // GitHub #7081 — fixed-size array fields
 // RFC-0033 `heap` payload fields (phase-492: the first compile of a service
 // or action header on its own, by `repr-memory-agreement`, found these missing).
 #include "rclcpp/heap_sequence.hpp"
@@ -43,7 +44,7 @@ struct {{ service_name }} {
     /// Request structure
     struct Request {
 {%- for field in request_fields %}
-        {{ field | cpp_type }} {{ field.name }}{{ field | cpp_array_suffix }} = {};
+        {{ field | cpp_type }} {{ field.name }} = {};
 {%- endfor %}
 {%- if not has_request_fields %}
         uint8_t _dummy;
@@ -80,7 +81,7 @@ struct {{ service_name }} {
     /// Response structure
     struct Response {
 {%- for field in response_fields %}
-        {{ field | cpp_type }} {{ field.name }}{{ field | cpp_array_suffix }} = {};
+        {{ field | cpp_type }} {{ field.name }} = {};
 {%- endfor %}
 {%- if not has_response_fields %}
         uint8_t _dummy;

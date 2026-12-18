@@ -101,7 +101,7 @@
  *
  * EXACT values, not upper bounds — a version range has no bound to be safe on.
  * Gated by `check-config-fallback-macros`. */
-#define NROS_CODEGEN_VERSION 23
+#define NROS_CODEGEN_VERSION 24
 #define NROS_CODEGEN_VERSION_MIN 18
 
 /* The generator computes

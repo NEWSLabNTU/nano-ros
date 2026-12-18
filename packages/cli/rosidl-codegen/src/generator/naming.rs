@@ -160,6 +160,20 @@ pub fn ros_alias_header(type_name: &str) -> String {
     format!("{}.hpp", to_rosidl_snake_case(type_name))
 }
 
+/// The per-type `detail/` headers rosidl_generator_cpp also writes, which
+/// ported code includes directly (`#include
+/// <geometry_msgs/msg/detail/point__struct.hpp>`, GitHub #7081): the struct and
+/// its builder. Both are already in the one prefixed header, so each is an
+/// alias of it, written beside [`ros_alias_header`]'s, by the same emitters.
+/// Paths are relative to the kind's directory (`msg/`, `srv/`, `action/`).
+pub fn ros_detail_alias_headers(type_name: &str) -> [String; 2] {
+    let stem = to_rosidl_snake_case(type_name);
+    [
+        format!("detail/{stem}__struct.hpp"),
+        format!("detail/{stem}__builder.hpp"),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

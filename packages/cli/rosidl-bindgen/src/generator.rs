@@ -1157,6 +1157,20 @@ fn emit_px4_cpp_headers(
             )
             .wrap_err_with(|| format!("write alias header for {msg_name}"))?;
         }
+        // GitHub #7081 — rosidl's `detail/<snake>__struct.hpp` and
+        // `__builder.hpp`, which ported code also includes.
+        for detail in rosidl_codegen::generator::naming::ros_detail_alias_headers(&msg_name) {
+            let path = msg_dir.join(detail);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)
+                    .wrap_err_with(|| format!("create {}", parent.display()))?;
+            }
+            write_if_changed(
+                &path,
+                format!("#pragma once\n#include \"../{}\"\n", generated.header_name),
+            )
+            .wrap_err_with(|| format!("write detail alias header for {msg_name}"))?;
+        }
         message_count += 1;
     }
 
