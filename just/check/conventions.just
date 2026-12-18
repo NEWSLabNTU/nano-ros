@@ -74,10 +74,11 @@ semihosting-traps:
 
 # GitHub #6820 R7 -- every call into user code inside the executor's hold is
 # classified: the calls through a function pointer or a stored closure in
-# `executor/spin.rs` and `nros/src/node_runtime.rs` (`run_ticks_for`), each a
-# callback, a tail piece, the reaction hook, a chore, outside the hold, or
-# uncharged with its issue. A new site fails until it is classified, so the
-# response-time analysis never misses one. Buildless: reads those two files.
+# every non-test module of nros-node's `executor/` and in
+# `nros/src/node_runtime.rs` (`run_ticks_for`), each a callback, a tail piece,
+# the reaction hook, a chore, outside the hold, or uncharged with its issue.
+# A new site fails until it is classified, so the response-time analysis
+# never misses one. Buildless: reads that one directory and that file.
 # guideline: none -- RFC-0150 S7.R1's charge of the hold; no guideline states it yet
 [private]
 hold-user-calls:

@@ -7,11 +7,14 @@ hook and the executor's own chores (RFC-0150 S7.R1, S7.R1-tail,
 S7.R1-load). User code reaches the executor through function pointers and
 stored closures, so a new call through one is a new cost the analysis does
 not count until somebody classifies it. This gate lists every such call site
-in the files that hold the lock and fails on one SITES does not classify.
+in the modules that hold the lock (every non-test module of nros-node's
+`executor/`, and `nros`'s `node_runtime.rs`) and fails on one SITES does not
+classify.
 
 A call site is a call whose callee is not a named function: a parenthesised
 expression (`(meta.try_process)(..)`, `(slot.tick)(..)`), or a local or
-parameter called by name (`f(&ev, ctx)`, `hook(ctx, arg, self)`). Calls in
+parameter called by name (`f(&ev, ctx)`, `hook(ctx, arg, self)`; only a
+lowercase name, which Rust's naming makes every local). Calls in
 `#[cfg(test)]` modules are not read. A site is keyed by its file, its
 enclosing function and its callee text, never by line, so moving code does
 not move the ledger; two calls with the same key are one entry with a count.
@@ -37,23 +40,42 @@ site, so the ledger and the code move together.
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# The files whose code runs under the executor's hold: the executor's spin
-# loop, and the runtime that ticks the components (`run_ticks_for`).
-FILES = (
-    "packages/core/nros-node/src/executor/spin.rs",
-    "packages/api/nros/src/node_runtime.rs",
-)
+# The files whose code runs under the executor's hold: every module of the
+# executor (one fixed directory, listed, never a tree walk), and the runtime
+# that ticks the components (`run_ticks_for`). A test module is not read.
+EXECUTOR = "packages/core/nros-node/src/executor"
+SPIN = f"{EXECUTOR}/spin.rs"
+RUNTIME = "packages/api/nros/src/node_runtime.rs"
+
+
+def executor_files() -> tuple[str, ...]:
+    """The executor's tracked modules, from the index (never a walk)."""
+    listed = subprocess.run(
+        ["git", "-C", str(ROOT), "ls-files", "--", f"{EXECUTOR}/*.rs"],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()
+    return tuple(
+        p for p in sorted(listed)
+        if not (p.endswith("/tests.rs") or p.endswith("_tests.rs"))
+    ) + (RUNTIME,)
+
+
+FILES = executor_files()
+
+
+def E(name: str) -> str:
+    """An executor module's path."""
+    return f"{EXECUTOR}/{name}"
+
 
 CLASSES = ("callback", "tail-piece", "reaction-hook", "chore", "outside-hold", "uncharged")
-
-SPIN = FILES[0]
-RUNTIME = FILES[1]
 
 # (file, enclosing function, callee): (class, count, why). A class may name
 # two (`callback|tail-piece`) when one site runs both; `uncharged` names the
@@ -73,13 +95,13 @@ SITES: dict[tuple[str, str, str], tuple[str, int, str]] = {
     (SPIN, "drop", "(self.destroy_fn)"): ("outside-hold", 1, "an opaque timer handle's `Drop`"),
     (SPIN, "drop", "(slot.drop)"): ("outside-hold", 1, "the executor's `Drop`: a component's drop trampoline"),
     (SPIN, "epoch_now_us", "f"): ("chore", 1, "the board's wall-clock hook"),
-    (SPIN, "flush_violation_reports", "sink"): ("chore", 1, "nano-ros's `/diagnostics` publisher (`nros::contract::publish_violations`), at the end of a pass"),
+    (SPIN, "flush_violation_reports", "sink"): ("chore", 1, "the violation sink at the end of a pass; `set_violation_sink` is `pub unsafe`, and nano-ros's `/diagnostics` publisher (`nros::contract`) is the only in-tree installer"),
     (SPIN, "for_each_argv_param_override_on", "f"): ("outside-hold", 1, "startup: `--ros-args` parameter overrides"),
     (SPIN, "merge_mid_pass", "(meta.has_data)"): ("chore", 1, "the entry's own readiness probe, nano-ros code"),
-    (SPIN, "next_wake_bound_attributed_us", "(slot.next)"): ("chore", 1, "a port's wake source (`register_wake_source`), asked for its next deadline"),
+    (SPIN, "next_wake_bound_attributed_us", "(slot.next)"): ("uncharged", 1, "a wake source's next-deadline function, asked every pass; public C++ API (`nros_cpp_executor_register_wake_source`), so application code: #7140"),
     (SPIN, "one_piece", "f"): ("tail-piece", 1, "a parameter or lifecycle request served at the end of a pass"),
     (SPIN, "open_on_primary_node", "hook"): ("outside-hold", 1, "startup: the primary-node hook, before any node runs"),
-    (SPIN, "owned_prelude", "park"): ("chore", 1, "the port's park hook; it gives the lock up while parked"),
+    (SPIN, "owned_prelude", "park"): ("chore", 1, "the port's park hook: a wait, not work; a shared pass opens the lock window around it"),
     (SPIN, "pass", "(meta.has_data)"): ("chore", 1, "the entry's own readiness probe, nano-ros code"),
     (SPIN, "pass", "(meta.pre_sample)"): ("chore", 1, "the entry's own pre-sample, nano-ros code"),
     (SPIN, "pass", "(meta.try_process)"): ("callback", 1, "a callback's dispatch"),
@@ -114,6 +136,125 @@ SITES: dict[tuple[str, str, str], tuple[str, int, str]] = {
     (SPIN, "pass", "c"): ("chore", 3, "the board's clock hook, timing a job"),
     (SPIN, "register_timer_c_capturing_with_info", "callback"): ("callback", 1, "a C timer's callback, inside the closure the entry dispatches"),
     (SPIN, "register_timer_entry", "callback"): ("callback", 1, "a timer's callback, inside the closure the entry dispatches"),
+    (E("action.rs"), "active_goal_count", "(self.active_goal_count_fn)"): ("chore", 2, "the action server's type-erased glue, nano-ros code"),
+    (E("action.rs"), "complete_goal", "(self.complete_goal_fn)"): ("chore", 1, "the action server's type-erased glue, nano-ros code"),
+    (E("action.rs"), "complete_goal_raw", "(self.complete_goal_fn)"): ("chore", 1, "the action server's type-erased glue, nano-ros code"),
+    (E("action.rs"), "expire_goals", "(self.expire_goals_fn)"): ("chore", 2, "the action server's type-erased glue, nano-ros code"),
+    (E("action.rs"), "for_each_active_goal", "(self.for_each_active_goal_fn)"): ("chore", 2, "the action server's type-erased glue, nano-ros code"),
+    (E("action.rs"), "goal_exists", "(self.goal_exists_fn)"): ("chore", 2, "the action server's type-erased glue, nano-ros code"),
+    (E("action.rs"), "publish_feedback", "(self.publish_feedback_fn)"): ("chore", 1, "the action server's type-erased glue, nano-ros code"),
+    (E("action.rs"), "publish_feedback_raw", "(self.publish_feedback_fn)"): ("chore", 1, "the action server's type-erased glue, nano-ros code"),
+    (E("action.rs"), "set_goal_status", "(self.set_goal_status_fn)"): ("chore", 2, "the action server's type-erased glue, nano-ros code"),
+    (E("action_core.rs"), "recv_cancel", "drop"): ("chore", 1, "nano-ros's own closure releasing a taken request"),
+    (E("action_core.rs"), "try_handle_cancel", "cancel_handler"): ("callback", 1, "an action server's cancel callback"),
+    (E("action_core.rs"), "try_handle_get_result_with", "default_response"): ("callback", 1, "an action server's result closure"),
+    (E("action_core.rs"), "try_handle_get_result_with", "drop"): ("chore", 1, "nano-ros's own closure releasing a taken request"),
+    (E("action_core.rs"), "try_recv_cancel_request", "drop"): ("chore", 1, "nano-ros's own closure releasing a taken request"),
+    (E("action_core.rs"), "try_recv_goal_request", "drop"): ("chore", 1, "nano-ros's own closure releasing a taken request"),
+    (E("arena.rs"), "action_client_callback_try_process", "(e.on_goal_response)"): ("callback", 1, "an action client's goal-response callback"),
+    (E("arena.rs"), "action_client_callback_try_process", "(e.on_result)"): ("callback", 1, "an action client's result callback"),
+    (E("arena.rs"), "action_client_raw_try_process", "cb"): ("callback", 4, "a C action client's callbacks"),
+    (E("arena.rs"), "action_server_raw_try_process", "cancel_callback"): ("callback", 1, "a C action server's cancel callback"),
+    (E("arena.rs"), "action_server_raw_try_process", "default_response"): ("callback", 1, "a C action server's result closure"),
+    (E("arena.rs"), "action_server_raw_try_process", "goal_callback"): ("callback", 1, "a C action server's goal callback"),
+    (E("arena.rs"), "action_server_raw_try_process", "post"): ("callback", 1, "a C action server's post-accept callback"),
+    (E("arena.rs"), "as_for_each_active_goal", "f"): ("callback", 1, "the caller's closure, from inside a callback"),
+    (E("arena.rs"), "as_raw_for_each_active_goal", "f"): ("callback", 1, "the caller's closure, from inside a callback"),
+    (E("arena.rs"), "call", "(self.callback)"): ("callback", 1, "a callback's dispatch"),
+    (E("arena.rs"), "device_try_process", "(entry.callback)"): ("callback", 1, "a device callback's dispatch"),
+    (E("arena.rs"), "dispatch_feedback", "on_feedback"): ("callback", 1, "an action client's feedback callback"),
+    (E("arena.rs"), "guard_try_process", "(entry.callback)"): ("callback", 1, "a guard condition's callback"),
+    (E("arena.rs"), "observe_stamp", "epoch"): ("chore", 1, "the board's wall-clock hook"),
+    (E("arena.rs"), "on_reply", "info"): ("chore", 1, "nano-ros's own closure reading the reply's info"),
+    (E("arena.rs"), "service_client_raw_try_process", "cb"): ("callback", 2, "a C service client's reply callback"),
+    (E("arena.rs"), "sub_buffered_raw_c_try_process", "(entry.callback)"): ("callback", 2, "a subscription callback's dispatch"),
+    (E("arena.rs"), "sub_buffered_raw_info_c_try_process", "(entry.callback)"): ("callback", 1, "a subscription callback's dispatch"),
+    (E("arena.rs"), "sub_buffered_raw_info_try_process", "(entry.callback)"): ("callback", 1, "a subscription callback's dispatch"),
+    (E("arena.rs"), "sub_buffered_raw_msg_info_try_process", "(entry.callback)"): ("callback", 1, "a subscription callback's dispatch"),
+    (E("arena.rs"), "sub_buffered_raw_safety_c_try_process", "callback"): ("callback", 2, "a subscription callback's dispatch"),
+    (E("arena.rs"), "sub_buffered_raw_safety_try_process", "(entry.callback)"): ("callback", 1, "a subscription callback's dispatch"),
+    (E("arena.rs"), "sub_buffered_raw_try_process", "(entry.callback)"): ("callback", 2, "a subscription callback's dispatch"),
+    (E("arena.rs"), "sub_buffered_try_process", "(entry.callback)"): ("callback", 2, "a subscription callback's dispatch"),
+    (E("arena.rs"), "sub_buffered_view_try_process", "(entry.callback)"): ("callback", 1, "a subscription callback's dispatch"),
+    (E("arena.rs"), "sub_info_try_process", "(entry.callback)"): ("callback", 2, "a subscription callback's dispatch"),
+    (E("arena.rs"), "sub_inplace_raw_c_try_process", "callback"): ("callback", 1, "a subscription callback's dispatch"),
+    (E("arena.rs"), "sub_inplace_raw_try_process", "callback"): ("callback", 1, "a subscription callback's dispatch"),
+    (E("arena.rs"), "sub_safety_try_process", "(entry.callback)"): ("callback", 2, "a subscription callback's dispatch"),
+    (E("arena.rs"), "timer_try_process", "(entry.callback)"): ("callback", 1, "a timer callback's dispatch"),
+    (E("arena.rs"), "typed_dispatch_one", "(entry.callback)"): ("callback", 1, "a callback's dispatch"),
+    (E("arena.rs"), "typed_dispatch_one", "(entry.deserialize)"): ("chore", 1, "the generated deserializer, nano-ros code"),
+    (E("backing.rs"), "drop", "release"): ("outside-hold", 1, "a backing's `Drop`"),
+    (E("callback_trace.rs"), "with_sink", "f"): ("chore", 1, "the trace sink, nano-ros code"),
+    (E("cancel_peer.rs"), "after_with", "before_cancel"): ("outside-hold", 1, "a test peer's hook, on its own thread"),
+    (E("deferred.rs"), "defer_ready", "notify"): ("chore", 1, "the port's notify hook"),
+    (E("deferred.rs"), "dispatch_deferred_slot", "c"): ("chore", 2, "the board's clock hook, timing a job"),
+    (E("deferred.rs"), "dispatch_deferred_slot", "try_process"): ("callback", 1, "a deferred callback's dispatch (`run_deferred`)"),
+    (E("env_identity.rs"), "for_this_thread", "key"): ("chore", 1, "the port's thread-identity hook"),
+    (E("env_identity.rs"), "set_for_tests", "key"): ("outside-hold", 1, "test setup"),
+    (E("exec_lock.rs"), "current_thread", "id"): ("chore", 1, "the port's thread-identity hook"),
+    (E("exec_lock.rs"), "give", "(self.unlock)"): ("chore", 1, "the port's lock primitive"),
+    (E("exec_lock.rs"), "take", "(self.lock)"): ("chore", 1, "the port's lock primitive"),
+    (E("handles.rs"), "chunk_cb", "(ctx.writer)"): ("callback", 1, "the caller's chunk writer, from inside a callback's publish"),
+    (E("handles.rs"), "drop_event_regs", "(reg.drop_fn)"): ("outside-hold", 1, "an event registration's `Drop`"),
+    (E("handles.rs"), "event_trampoline", "(state.dispatch)"): ("callback", 1, "an RMW event callback"),
+    (E("handles.rs"), "liveliness_trampoline", "(state.user_cb)"): ("callback", 1, "a liveliness callback"),
+    (E("handles.rs"), "new", "c"): ("chore", 1, "the board's clock hook"),
+    (E("handles.rs"), "next_spin_interval", "clock"): ("chore", 1, "the board's clock hook"),
+    (E("handles.rs"), "observe_publish_stamp", "epoch"): ("chore", 1, "the board's wall-clock hook"),
+    (E("handles.rs"), "on_incompatible_type", "f"): ("callback", 3, "an RMW event callback, run when its event dispatches"),
+    (E("handles.rs"), "on_liveliness_lost", "f"): ("callback", 1, "an RMW event callback, run when its event dispatches"),
+    (E("handles.rs"), "on_matched", "f"): ("callback", 3, "an RMW event callback, run when its event dispatches"),
+    (E("handles.rs"), "on_message_lost", "f"): ("callback", 2, "an RMW event callback, run when its event dispatches"),
+    (E("handles.rs"), "on_offered_deadline_missed", "f"): ("callback", 1, "an RMW event callback, run when its event dispatches"),
+    (E("handles.rs"), "on_requested_deadline_missed", "f"): ("callback", 2, "an RMW event callback, run when its event dispatches"),
+    (E("handles.rs"), "poll", "on_cancel"): ("callback", 1, "an action server's cancel callback"),
+    (E("handles.rs"), "poll", "on_goal"): ("callback", 1, "an action server's goal callback"),
+    (E("handles.rs"), "process_in_place", "f"): ("callback", 1, "an in-place subscription callback"),
+    (E("handles.rs"), "take_with_info", "(self.parse)"): ("chore", 1, "the generated parser, nano-ros code"),
+    (E("handles.rs"), "tick", "clock"): ("chore", 1, "the board's clock hook"),
+    (E("handles.rs"), "try_accept_goal", "goal_handler"): ("callback", 1, "an action server's goal callback"),
+    (E("handles.rs"), "wait_for_server_visible", "probe"): ("outside-hold", 2, "a blocking wait through the API, outside a pass"),
+    (E("level_liveness.rs"), "sched_task_level_by", "priority_of"): ("outside-hold", 2, "startup: a sched task's level"),
+    (E("monitor.rs"), "arm_rung", "emit"): ("chore", 1, "`spin.rs`'s own report closure"),
+    (E("monitor.rs"), "check_hazard", "emit"): ("reaction-hook", 3, "`spin.rs`'s closure, which calls the reaction hook (`call_hazard_reaction`)"),
+    (E("monitor.rs"), "check_rung", "emit"): ("chore", 1, "`spin.rs`'s own report closure"),
+    (E("monitor.rs"), "drain", "f"): ("outside-hold", 1, "an application's drain of the violation ring"),
+    (E("monitor.rs"), "newest_first", "f"): ("chore", 1, "nano-ros's own visitor"),
+    (E("monitor.rs"), "route_judge", "report"): ("chore", 2, "`spin.rs`'s own report closure"),
+    (E("monitor.rs"), "route_next_due", "now_us"): ("chore", 1, "the board's clock hook"),
+    (E("monitor.rs"), "route_overdue", "react"): ("reaction-hook", 1, "`spin.rs`'s closure, which calls the reaction hook (`call_route_reaction`)"),
+    (E("monitor.rs"), "stamp_publishes", "report"): ("chore", 1, "`spin.rs`'s own report closure"),
+    (E("node.rs"), "create_timer_inert", "callback"): ("callback", 1, "a timer's callback, inside the closure the entry dispatches"),
+    (E("node.rs"), "get_node_names", "visit"): ("outside-hold", 1, "a graph query through the API"),
+    (E("node_record.rs"), "identity_collision", "hash"): ("outside-hold", 2, "registration: a node's identity"),
+    (E("node_wake.rs"), "signal", "hook"): ("chore", 1, "the port's wake hook"),
+    (E("node_wake.rs"), "signal_from_isr", "hook"): ("chore", 1, "the port's wake hook"),
+    (E("profile.rs"), "dispatch_begin", "(st.thread_key)"): ("chore", 1, "the profiler's hook, `profile-mode` only; `nros::profile::install` is the only in-tree installer"),
+    (E("profile.rs"), "dispatch_end", "(st.thread_key)"): ("chore", 1, "the profiler's hook, `profile-mode` only; `nros::profile::install` is the only in-tree installer"),
+    (E("profile.rs"), "dispatch_end", "sink"): ("chore", 1, "the profiler's sink (about once a second), `profile-mode` only; installed by `nros::profile::install`"),
+    (E("profile.rs"), "flush", "sink"): ("chore", 1, "the profiler's sink, `profile-mode` only"),
+    (E("profile.rs"), "label_last", "(st.thread_key)"): ("chore", 1, "the profiler's hook, `profile-mode` only"),
+    (E("profile.rs"), "on_publish", "(st.thread_key)"): ("chore", 1, "the profiler's hook, `profile-mode` only"),
+    (E("profile.rs"), "on_register", "(st.thread_key)"): ("outside-hold", 1, "the profiler's hook at registration"),
+    (E("profile.rs"), "set_current_node", "(st.thread_key)"): ("chore", 1, "the profiler's hook, `profile-mode` only"),
+    (E("registration_observer.rs"), "observe", "sink"): ("outside-hold", 1, "registration: the metadata probe's sink"),
+    (E("registration_observer.rs"), "observe_callback_slot", "sink"): ("outside-hold", 1, "registration: the metadata probe's sink"),
+    (E("registration_observer.rs"), "observe_executor_setting", "sink"): ("outside-hold", 1, "registration: the metadata probe's sink"),
+    (E("registration_observer.rs"), "observe_group", "sink"): ("outside-hold", 1, "registration: the metadata probe's sink"),
+    (E("registration_observer.rs"), "observe_lifecycle", "sink"): ("outside-hold", 1, "registration: the metadata probe's sink"),
+    (E("registration_observer.rs"), "observe_node_create", "sink"): ("outside-hold", 1, "registration: the metadata probe's sink"),
+    (E("registration_observer.rs"), "observe_parameter_declare", "sink"): ("outside-hold", 1, "registration: the metadata probe's sink"),
+    (E("registration_observer.rs"), "observe_undeclared_parameters", "sink"): ("outside-hold", 1, "registration: the metadata probe's sink"),
+    (E("scheduler.rs"), "run", "dispatch"): ("callback", 1, "a band worker's dispatch of a callback"),
+    (E("scheduler.rs"), "signal", "(self.wake)"): ("chore", 1, "the port's wake hook"),
+    (E("scheduler.rs"), "signal_from_isr", "(self.wake_from_isr)"): ("chore", 1, "the port's wake hook"),
+    (E("scheduler.rs"), "wait_us", "(self.wait)"): ("chore", 1, "the port's wait hook: a wait, not work"),
+    (E("session_props.rs"), "with_session_properties", "f"): ("outside-hold", 2, "a query through the API"),
+    (E("trace_ring.rs"), "snapshot", "f"): ("outside-hold", 1, "a reader of the trace ring"),
+    (E("wake_fanout.rs"), "fire", "wake"): ("chore", 1, "the port's wake hook"),
+    (E("wake_fanout.rs"), "quiesce", "yield_now"): ("chore", 1, "the port's yield hook"),
+    (E("wake_probe.rs"), "drain_into", "cycles_to_ns"): ("chore", 1, "the board's cycle-counter conversion"),
+    (E("wake_probe.rs"), "read_cycles", "f"): ("chore", 1, "the board's cycle counter"),
 }
 
 KEYWORDS = {
@@ -124,6 +265,8 @@ KEYWORDS = {
     "unreachable", "todo", "unimplemented", "core", "alloc", "std", "super",
     "crate", "dyn", "pub", "type", "struct", "enum", "trait", "const", "static",
     "use", "mod", "extern", "true", "false",
+    # `cfg!(all(..))` predicates.
+    "all", "any", "not",
 }
 
 FN_DECL = re.compile(
@@ -195,14 +338,13 @@ def blank(text: str) -> str:
     return "".join(out)
 
 
-def code_lines(text: str) -> list[tuple[int, str]]:
-    """Each line outside `#[cfg(test)]` modules, with literals and comments
-    blanked ([`blank`])."""
+def code_lines(blanked: str) -> list[tuple[int, str]]:
+    """Each line of a [`blank`]ed text outside `#[cfg(test)]` modules."""
     out: list[tuple[int, str]] = []
     skip_depth = None
     depth = 0
     pending_test = False
-    for n, line in enumerate(blank(text).split("\n"), 1):
+    for n, line in enumerate(blanked.split("\n"), 1):
         stripped = line.strip()
         if stripped.startswith("#[cfg(test)]"):
             pending_test = True
@@ -222,6 +364,36 @@ def code_lines(text: str) -> list[tuple[int, str]]:
     return out
 
 
+def without_attributes(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """`lines` with every attribute (`#[cfg(..)]`, `#![..]`, an inline
+    `#[allow(..)]` in a tuple struct) blanked to its brackets' end, across
+    lines: an attribute calls nothing."""
+    out = []
+    depth = 0
+    for n, line in lines:
+        if not depth and "#" not in line:
+            out.append((n, line))
+            continue
+        chars = list(line)
+        i = 0
+        while i < len(chars):
+            if depth:
+                c = chars[i]
+                depth += c == "["
+                depth -= c == "]"
+                chars[i] = " "
+            elif line.startswith("#[", i) or line.startswith("#![", i):
+                j = i + (2 if line[i + 1] == "[" else 3)
+                for k in range(i, j):
+                    chars[k] = " "
+                depth = 1
+                i = j
+                continue
+            i += 1
+        out.append((n, "".join(chars)))
+    return out
+
+
 def defined_fns(text: str) -> set[str]:
     return {m.group(1) for line in text.splitlines() if (m := FN_DECL.match(line))}
 
@@ -229,10 +401,11 @@ def defined_fns(text: str) -> set[str]:
 def sites(text: str) -> list[tuple[str, str, int]]:
     """(enclosing function, callee, line) of every call site in `text`."""
     named = defined_fns(text) | KEYWORDS
+    blanked = blank(text)
     # The names a `use` brings into scope: each item's last segment or its
     # alias, never a module on the way (`use a::callback::{f}` imports `f`).
     imported = set()
-    for use in re.findall(r"\buse\b([^;]*);", blank(text), re.S):
+    for use in re.findall(r"\buse\b([^;]*);", blanked, re.S):
         for item in re.split(r"[{},]", use):
             item = item.strip()
             if " as " in item:
@@ -243,15 +416,7 @@ def sites(text: str) -> list[tuple[str, str, int]]:
     # Each function's lines, so a closure it defines itself is told from a
     # pointer it was handed.
     bodies: list[tuple[str, list[tuple[int, str]]]] = [("<module>", [])]
-    in_attr = 0
-    for n, line in code_lines(text):
-        stripped = line.strip()
-        # An attribute (`#[cfg(..)]`, `#[derive(..)]`) calls nothing; one
-        # may span lines.
-        if in_attr or stripped.startswith("#[") or stripped.startswith("#!["):
-            in_attr += line.count("[") - line.count("]")
-            in_attr = max(in_attr, 0)
-            continue
+    for n, line in without_attributes(code_lines(blanked)):
         if m := FN_DECL.match(line):
             bodies.append((m.group(1), []))
             # The declaration's own name and its parameter list are no call.
@@ -330,6 +495,9 @@ def self_test() -> None:
     assert sites('fn g() { log!("a full (b)\\\n  message(s) here"); }\n' + tail) \
         == [("later", "(slot.drop)", 3)]
     assert sites("fn g<'a>(x: &'a u8) { let c = '{'; }\n" + tail) == [("later", "(slot.drop)", 2)]
+    # An attribute calls nothing: inline, or spanning lines.
+    assert sites("struct E(#[allow(dead_code)] u8);\n#[cfg(any(\n  not(all(a, b))))]\n" + tail) \
+        == [("later", "(slot.drop)", 4)]
     # A module on a `use` path is no import of a local of that name.
     assert sites("use a::callback::{x, y as z};\nfn p(callback: F) { callback(1); z(2); }\n") \
         == [("p", "callback", 2)]
@@ -360,11 +528,16 @@ def self_test() -> None:
         SITES, FILES = saved
     # The negative control on the real files: a pointer call seeded into the
     # executor's pass is found and fails, so the gate is not blind to them.
-    spin = (ROOT / FILES[0]).read_text()
+    spin = (ROOT / SPIN).read_text()
     head = re.search(r"\n(\s*)(?:pub\(crate\)\s+)?unsafe fn pass\b[^{]*\{\n", spin)
     assert head, "`Executor::pass` not found: the negative control has no site"
     seeded = spin[:head.end()] + "        unsafe { (meta.seeded_hook)(data_ptr) };\n" + spin[head.end():]
-    bad, _ = scan(lambda f: seeded if f == FILES[0] else (ROOT / f).read_text())
+    saved = FILES
+    try:
+        FILES = (SPIN,)
+        bad, _ = scan(lambda f: seeded)
+    finally:
+        FILES = saved
     assert any("`(meta.seeded_hook)` in `pass` is not classified" in b for b in bad), bad
 
 
