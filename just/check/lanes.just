@@ -2923,10 +2923,14 @@ cpp-runtime:
     # GitHub #6969 -- autoware_utils_rclcpp's polling_subscriber.hpp and
     # parameter.hpp, UNMODIFIED, driven through all three polling policies. With
     # exceptions, as an ament package builds: the header throws on depth > 1.
+    # `-Wno-unused-lambda-capture` is for the upstream copy alone, which is never
+    # edited: its InterProcessPollingSubscriber constructor passes
+    # `[node](...) { assert(false); }`, a capture upstream itself never reads,
+    # and clang's `-Wall` refuses it under `-Werror` (gcc has no such warning).
     _awu=packages/api/nros-cpp/tests/compile/autoware_utils_polling_runtime.cpp
     test -f "$_awu" || { echo "ERROR: $_awu is MISSING -- this check would pass on absence." >&2; exit 1; }
     echo "  - autoware_utils_rclcpp's polling subscriber, unmodified (runtime, GitHub #6969)"
-    "$_cxx" -std=c++17 -DNROS_CPP_STD=1 -Wall -Wextra -Werror \
+    "$_cxx" -std=c++17 -DNROS_CPP_STD=1 -Wall -Wextra -Werror -Wno-unused-lambda-capture \
         -I"$cppgen" -I"$cgen" \
         -Ipackages/api/nros-cpp/include -Ipackages/api/nros-c/include \
         -Ipackages/core/nros-rmw-abi/include -Ipackages/platform/nros-platform-api/include \
