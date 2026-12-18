@@ -1464,6 +1464,70 @@ fn a_sched_contexts_plan_names_why_it_runs_on_one_executor() {
     assert_eq!(spawned.warning(), None);
 }
 
+/// GitHub #7056: a multi-sched-task plan whose every node sits on one task
+/// never runs on one executor in silence, on any board key. On a board with a
+/// task runner the rendered C and C++ entries start one thread per task (they
+/// call `run_sched_tasks` or `run_levels`) and the report carries no warning;
+/// on a board without one, the report names that board and warns. The case
+/// that went unseen was a FreeRTOS host image (`freertos-posix`) whose tasks
+/// all ran on one executor, so P3 was never preempted; that key is pinned to
+/// the spawning road by name as well as by the sweep.
+#[test]
+fn a_multi_task_plan_without_a_split_node_spawns_or_says_why_not_on_every_board() {
+    use super::{ExecutorShape, SchedContextsCause};
+
+    let mut spawning = Vec::new();
+    for (board, _) in nros_entry_lower::BOARD_KEYS {
+        for (lang, p) in [
+            (Lang::C, c_sched_task_plan(board)),
+            (Lang::Cpp, cpp_sched_task_plan(board)),
+        ] {
+            let what = format!("{board} / {lang:?}");
+            let sched_tasks = p.resolved_sched_tasks.as_ref().expect("a sched-task plan");
+            assert!(sched_tasks.sched_tasks.len() > 1, "{what}: two tasks");
+            assert!(
+                !sched_tasks.has_group_split_node(),
+                "{what}: no node spans tasks"
+            );
+            let report = p.executor_report();
+            match report.shape {
+                ExecutorShape::SchedTasks => {
+                    assert_eq!(report.cause, None, "{what}");
+                    assert_eq!(report.warning(), None, "{what}");
+                    let src = super::emit::emit_typed(lang, &p)
+                        .unwrap_or_else(|e| panic!("{what}: the pack refused: {e}"));
+                    assert_eq!(
+                        branch_of(&src),
+                        ExecutorShape::SchedTasks,
+                        "{what}: the rendered entry starts one thread per task"
+                    );
+                    if lang == Lang::C {
+                        spawning.push(*board);
+                    }
+                }
+                ExecutorShape::SchedContexts => {
+                    assert_eq!(
+                        report.cause,
+                        Some(SchedContextsCause::NoSchedTaskRunner {
+                            board: board.to_string()
+                        }),
+                        "{what}: without a split node, only a missing runner explains one executor"
+                    );
+                    let w = report.warning().expect("one executor always warns");
+                    assert!(w.contains(&format!("board `{board}`")), "{what}: {w}");
+                }
+                ExecutorShape::Single => panic!("{what}: a two-task plan took the single road"),
+            }
+        }
+    }
+    for board in ["linux", "zephyr", "nuttx", "freertos", "freertos-posix"] {
+        assert!(
+            spawning.contains(&board),
+            "{board} has a task runner, so its plan must spawn: {spawning:?}"
+        );
+    }
+}
+
 /// GitHub #7061, the user's ruling of 2026-12-18: the single-executor shape
 /// warns on an ordinary image and stops the build on a safety image, which no
 /// `[lints]` table lowers, naming the node and each group's task. An image
