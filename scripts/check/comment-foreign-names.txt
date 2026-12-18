@@ -557,12 +557,15 @@ m_typeSize
 related_sample_identity
 
 # play_launch and ros-launch-manifest
+ChainFeasibleWithoutWcet
 MapperMiss::requires_detection
 UPDATE_RANKED_PLAN_SNAPSHOT
+boundaries_without_wcet
 core_id
 effective_qos
 every_contract_fixture_ranks_to_its_committed_plan
 host_name
+max_age_ms
 node_exec_ms
 pub_contract
 rt_priority_band
