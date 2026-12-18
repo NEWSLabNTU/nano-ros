@@ -556,6 +556,12 @@ fn program_counter(registers: &str) -> Option<u32> {
     u32::from_str_radix(&hex, 16).ok()
 }
 
+/// The receive interrupts an idle cell's session may take per timer period:
+/// three times the most measured (XRCE, 6 over 5 periods; zenoh 2), so a
+/// retransmission or two under load passes and a frame storm does not.
+// GitHub #7150.
+const RX_IRQS_PER_PERIOD: u32 = 4;
+
 /// phase-521 W7 (RFC-0113 D2) — the RTOS idle-wake witness: an idle image
 /// on Zephyr's own IP stack wakes only for its deadlines, and on them.
 ///
@@ -623,22 +629,60 @@ fn run_idle_wake_cell(rmw: Rmw) {
     // switch-in alone also counts a preemption, or a reschedule pass where
     // nothing else ran, while the executor is dispatching. Issue 2666 measured
     // 15 switch-ins and exactly 5 wakes over 5 periods on the XRCE image, so
-    // the switch-in total is printed and not bounded. The `+ 2` is the slack
-    // the old bound carried. It lets one or two frames of the session's own
-    // traffic land while the thread is parked, which wakes it on XRCE, whose
-    // readiness is the socket. None did in the measured runs. The defect this
-    // cell exists for, a sliced wait, reads ~500 here.
+    // the switch-in total is printed and not bounded.
+    //
+    // GitHub #7150 -- a frame of the session's own link traffic wakes the
+    // parked thread (on XRCE, whose readiness is the socket), and 0-1 do in
+    // most windows: a cause on the link, not a stray wake. The witness counts
+    // the wakes with a receive interrupt since the previous wake (`rx_wakes`):
+    // since the previous wake and not since the block, because Zephyr's
+    // network RX thread hands a frame to the socket after its interrupt, so a
+    // frame that lands while the executor runs can wake it after it blocks.
+    // The bound holds the REST to one per expiry. A frame can be credited to
+    // a wake the timer caused (its interrupt came while the executor ran and
+    // it drained the frame then), so the rest can read below `fires`, and in
+    // effect the bound is `wakes <= fires + rx_wakes`, at most `fires` plus
+    // the receive interrupts. The defect this cell exists for, a sliced wait,
+    // reads ~500 wakes here. Measured 2026-12-19, 10 runs on XRCE and 5 on
+    // zenoh: XRCE 5-6 wakes, 3 credited to frames, 6 receive interrupts;
+    // zenoh 5 wakes, 1 credited, 2 receive interrupts.
+    //
+    // The rx side is bounded too. One interrupt explains one wake at most (the
+    // witness clears its flag at every wake), so a thread that spins or
+    // re-wakes on one frame wakes again with no new interrupt, and that wake
+    // counts as stray. What the stray bound cannot see is the link's own rate
+    // growing, so receive interrupts are held to RX_IRQS_PER_PERIOD per
+    // expiry, three times XRCE's measured rate. A frame storm fails here.
+    let stray = r.wakes.saturating_sub(r.rx_wakes);
     eprintln!(
-        "idle-wake ({rmw:?}): {} wakes, {} switch-ins, {} expiries",
-        r.wakes, r.switch_ins, r.fires
+        "idle-wake ({rmw:?}): {} wakes ({} with a frame on the link, {} without), {} \
+         receive interrupts, {} switch-ins, {} expiries",
+        r.wakes, r.rx_wakes, stray, r.rx_irqs, r.switch_ins, r.fires
     );
     assert!(
-        r.wakes <= r.fires + 2,
-        "the executor's thread woke {} times over {} timer periods ({} ms): it is waking on \
-         something other than its deadlines (RFC-0113 D2). Output:\n{output}",
-        r.wakes,
+        r.rx_wakes <= r.rx_irqs,
+        "the witness counted {} wakes with a frame on the link but only {} receive interrupts: \
+         its rx counter is not counting interrupts. Output:\n{output}",
+        r.rx_wakes,
+        r.rx_irqs
+    );
+    assert!(
+        r.rx_irqs <= RX_IRQS_PER_PERIOD * r.fires,
+        "the link delivered {} frames over {} timer periods, over the {} a period this idle \
+         session sends: its own traffic grew. Output:\n{output}",
+        r.rx_irqs,
         r.fires,
-        r.window_ms
+        RX_IRQS_PER_PERIOD
+    );
+    assert!(
+        stray <= r.fires,
+        "the executor's thread woke {} times over {} timer periods ({} ms) with no frame on the \
+         link, {} more than its deadlines: it is waking on something other than its deadlines \
+         and its link (RFC-0113 D2). Output:\n{output}",
+        stray,
+        r.fires,
+        r.window_ms,
+        stray - r.fires
     );
     assert!(
         r.wakes >= r.fires,

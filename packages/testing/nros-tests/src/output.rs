@@ -1697,8 +1697,8 @@ pub const BOOT_REPORT_ARENA_EXHAUSTED: &str = "ARENA EXHAUSTED:";
 pub const IDLE_WAKE_ARMED_MARKER: &str = "idle-wake: armed";
 
 /// phase-521 W7 — the idle-wake witness's result line, printed at the end of
-/// its window: `idle-wake: switch_ins=N wakes=K fires=F window_ms=W
-/// max_late_us=L max_early_us=E`. Parsed by [`parse_idle_wake`].
+/// its window: `idle-wake: switch_ins=N wakes=K rx_wakes=R
+/// rx_irqs=I fires=F window_ms=W max_late_us=L max_early_us=E`. Parsed by [`parse_idle_wake`].
 pub const IDLE_WAKE_RESULT_PREFIX: &str = "idle-wake: switch_ins=";
 
 /// The idle-wake witness's result, parsed from [`IDLE_WAKE_RESULT_PREFIX`]'s
@@ -1712,6 +1712,13 @@ pub struct IdleWake {
     /// Times the executor's thread was switched in after it had BLOCKED:
     /// the wakes RFC-0113 D2.3 bounds.
     pub wakes: u32,
+    /// The wakes with a receive interrupt since the previous wake: a frame
+    /// arrived on the link, so the wake may have had its cause there. One
+    /// interrupt explains one wake at most. A subset of `wakes`.
+    pub rx_wakes: u32,
+    /// Receive interrupts in the window, whatever the thread was doing: the
+    /// link's own frame rate, and at least `rx_wakes`.
+    pub rx_irqs: u32,
     /// Timer expiries inside the window.
     pub fires: u32,
     /// The window's length, first expiry to last.
@@ -1776,6 +1783,8 @@ pub fn parse_idle_wake(out: &str) -> Option<IdleWake> {
     Some(IdleWake {
         switch_ins: u32::try_from(field("switch_ins")?).ok()?,
         wakes: u32::try_from(field("wakes")?).ok()?,
+        rx_wakes: u32::try_from(field("rx_wakes")?).ok()?,
+        rx_irqs: u32::try_from(field("rx_irqs")?).ok()?,
         fires: u32::try_from(field("fires")?).ok()?,
         window_ms: u32::try_from(field("window_ms")?).ok()?,
         max_late_us: field("max_late_us")?,
@@ -2149,13 +2158,15 @@ mod tests {
     #[test]
     fn parse_idle_wake_reads_the_witness_line() {
         let out = "*** Booting Zephyr ***\r\nidle-wake: armed\r\n\
-                   idle-wake: switch_ins=15 wakes=5 fires=5 window_ms=5001 max_late_us=812 \
-                   max_early_us=0\r\n";
+                   idle-wake: switch_ins=15 wakes=7 rx_wakes=2 rx_irqs=4 fires=5 window_ms=5001 \
+                   max_late_us=812 max_early_us=0\r\n";
         assert_eq!(
             parse_idle_wake(out),
             Some(IdleWake {
                 switch_ins: 15,
-                wakes: 5,
+                wakes: 7,
+                rx_wakes: 2,
+                rx_irqs: 4,
                 fires: 5,
                 window_ms: 5001,
                 max_late_us: 812,
@@ -2163,11 +2174,18 @@ mod tests {
             })
         );
         assert_eq!(parse_idle_wake("idle-wake: armed\n"), None);
-        // A witness built before it counted wakes is refused, not read as
-        // zero wakes.
+        // A witness built before it counted wakes, or rx wakes, is refused,
+        // not read as zero of them.
         assert_eq!(
             parse_idle_wake(
                 "idle-wake: switch_ins=6 fires=5 window_ms=5001 max_late_us=0 max_early_us=0\n"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_idle_wake(
+                "idle-wake: switch_ins=6 wakes=5 fires=5 window_ms=5001 max_late_us=0 \
+                 max_early_us=0\n"
             ),
             None
         );

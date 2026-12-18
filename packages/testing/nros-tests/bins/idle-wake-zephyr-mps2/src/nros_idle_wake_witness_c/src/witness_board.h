@@ -29,6 +29,18 @@ uint32_t witness_board_close_window(void);
 /// switch-ins, which also count resumptions after a preemption.
 uint32_t witness_board_wakes(void);
 
+/// The wakes in the last window with a receive interrupt since the thread's
+/// previous wake: a frame arrived on the link (the session's own traffic, on a
+/// backend whose readiness is the socket), so the wake may have had a cause
+/// there. One interrupt explains one wake at most. A subset of the wakes; the
+/// rest are the timer's, or stray.
+uint32_t witness_board_rx_wakes(void);
+
+/// The receive interrupts in the last window, whatever the thread was doing:
+/// the link's own frame rate. At least `witness_board_rx_wakes()`, since each
+/// rx wake needs an interrupt of its own.
+uint32_t witness_board_rx_irqs(void);
+
 /// Microseconds from the last receive interrupt to now, or false when no
 /// interrupt has been seen.
 bool witness_board_arrival_us(uint32_t* us);
