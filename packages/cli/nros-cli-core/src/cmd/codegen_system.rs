@@ -829,6 +829,28 @@ pub fn run(args: Args) -> Result<()> {
             // GitHub #6852 -- who reads the sessions: the backend's rx rows
             // over the image's platform and knobs; unknown when they cannot
             // be read (the boot worker's drain).
+            // GitHub #6597 -- the hops a sample takes into this image: the
+            // backend's profile over the image's platform and knobs.
+            facts.transport = bringup.manifest_path.parent().and_then(|dir| {
+                crate::orchestration::image_facts::transport_on(
+                    &rmws,
+                    &bringup.system,
+                    target.as_deref(),
+                    Some(
+                        &bringup
+                            .system
+                            .resolved_rmw(target.as_deref(), args.rmw.as_deref()),
+                    ),
+                    target_platform.kebab(),
+                    dir,
+                    crate::orchestration::nano_ros_root::resolve(
+                        args.nano_ros_path.clone(),
+                        &workspace,
+                    )
+                    .as_deref(),
+                    &board_catalog,
+                )
+            });
             facts.session_drive = bringup.manifest_path.parent().and_then(|dir| {
                 crate::orchestration::image_facts::session_drive_on(
                     &rmws,

@@ -439,6 +439,132 @@ pub fn session_drive_on(
     drive
 }
 
+// GitHub #6597.
+/// The link stage of a remote hop into an image that dials `locator`. No
+/// hop stage models a shared medium's busy period yet, and no board states
+/// the other flows or background traffic on a link, so it is always a gap,
+/// named for the link the locator selects.
+pub fn remote_link_stage(locator: Option<&str>) -> nros_orchestration_ir::guard_hops::HopStage {
+    let scheme = locator.and_then(|l| l.split_once('/')).map(|(s, _)| s);
+    let why = match (locator, scheme) {
+        (None, _) => {
+            "the image states no locator, so the link a sample crosses is unknown".to_string()
+        }
+        (Some(l), Some("tcp" | "udp")) => format!(
+            "locator `{l}` is an IP link on a shared medium: no hop stage bounds its busy \
+             period, and the other flows and background traffic on it are unstated"
+        ),
+        (Some(l), Some("serial")) => format!(
+            "locator `{l}` is a serial link: its rate and the other flows on it are unstated"
+        ),
+        (Some(l), _) => format!("locator `{l}` names no link class"),
+    };
+    nros_orchestration_ir::guard_hops::HopStage::Unstated {
+        component: "link".to_string(),
+        missing: vec![why],
+    }
+}
+
+// GitHub #6597.
+/// What the image's RMW states about a sample's hop on this build
+/// ([`nros_orchestration_ir::guard_hops::TransportFacts`]), from the
+/// backend's `[rmw.realtime]` profile:
+///
+/// - `local`: its `local` components, read with the image's platform port
+///   and knobs (`fact`, as [`session_drive`] reads them);
+/// - `remote`: the sender's `tx` components, read with no fact of the
+///   sender's build (it is another image, or outside), so a component that
+///   needs one names it; then the one link ([`remote_link_stage`]); then this
+///   image's `rx` components;
+/// - `message_bytes`: empty, so each message's size is a gap. Only a remote
+///   hop's fragment reads it, and that hop is a gap at its link today.
+///
+/// `None` when the RMW or its profile is not known, which leaves every hop a
+/// gap that says the road states no transport facts.
+pub fn transport_facts(
+    rmws: &crate::orchestration::rmw_index::RmwIndex,
+    rmw: Option<&str>,
+    fact: &dyn Fn(&str) -> Option<f64>,
+    locator: Option<&str>,
+) -> Option<nros_orchestration_ir::guard_hops::TransportFacts> {
+    use cargo_nano_ros::transport_profile::hop_stages;
+    use nros_orchestration_ir::guard_hops::TransportFacts;
+    let backend = rmws.resolve(rmw.filter(|r| !r.is_empty())?).ok()?;
+    let p = backend.realtime.as_ref()?;
+    let sender = |_: &str| None;
+    let mut remote = hop_stages(&p.tx, &sender, "the sender's", &mut || None);
+    remote.push(remote_link_stage(locator));
+    remote.extend(hop_stages(&p.rx, fact, "", &mut || None));
+    Some(TransportFacts {
+        local: hop_stages(&p.local, fact, "", &mut || None),
+        remote,
+        message_bytes: Default::default(),
+    })
+}
+
+// GitHub #6597.
+/// [`transport_facts`] for `image_id` on `platform`: its knob rows read over
+/// `catalog` as [`session_drive_on`] reads them, and its locator (image >
+/// system). The system's answer (`image_id` naming no image) reads no rows.
+#[allow(clippy::too_many_arguments)]
+pub fn transport_on(
+    rmws: &crate::orchestration::rmw_index::RmwIndex,
+    sys: &SystemToml,
+    image_id: Option<&str>,
+    rmw: Option<&str>,
+    platform: &str,
+    bringup_dir: &std::path::Path,
+    nano_ros_root: Option<&std::path::Path>,
+    catalog: &crate::orchestration::board_descriptor::BoardCatalog,
+) -> Option<nros_orchestration_ir::guard_hops::TransportFacts> {
+    let image = image_id.filter(|id| sys.image.contains_key(*id));
+    let rows = match image {
+        Some(id) => image_knob_rows(sys, id, bringup_dir, nano_ros_root, Some(catalog))?,
+        None => Default::default(),
+    };
+    let env = |e: &str| nros_zephyr_build::knob(e).stated_str();
+    let fact = |f: &str| {
+        if let Some(port) = f.strip_prefix("platform.") {
+            return Some(if port == platform { 1.0 } else { 0.0 });
+        }
+        knob_value(f.strip_prefix("knob.")?, Some(&rows), &env)
+    };
+    let locator = image
+        .and_then(|id| sys.image_for(id))
+        .and_then(|i| i.locator)
+        .or_else(|| sys.system.locator.clone());
+    transport_facts(rmws, rmw, &fact, locator.as_deref())
+}
+
+// GitHub #6597.
+/// [`transport_on`] for a road that has not resolved the image's platform,
+/// resolved as [`session_drive_for_image`] resolves it.
+pub fn transport_for_image(
+    rmws: &crate::orchestration::rmw_index::RmwIndex,
+    sys: &SystemToml,
+    image_id: Option<&str>,
+    rmw: Option<&str>,
+    bringup_dir: &std::path::Path,
+    nano_ros_root: Option<&std::path::Path>,
+) -> Option<nros_orchestration_ir::guard_hops::TransportFacts> {
+    use crate::orchestration::{board_descriptor::BoardCatalog, sched_task_resolver};
+    let catalog = match sched_task_resolver::target_board_id(sys, image_id) {
+        None => BoardCatalog::default(),
+        Some(_) => crate::cmd::board::catalog_for_dir(nano_ros_root?, bringup_dir).ok()?,
+    };
+    let platform = sched_task_resolver::derive_target_platform(sys, image_id, &catalog).ok()?;
+    transport_on(
+        rmws,
+        sys,
+        image_id,
+        rmw,
+        platform.kebab(),
+        bringup_dir,
+        nano_ros_root,
+        &catalog,
+    )
+}
+
 // GitHub #6861.
 /// The board's `[net.<iface>]` tables (its `nros-net.toml`), or why they are
 /// not known: the board does not resolve, its descriptor is not found, the
@@ -701,8 +827,8 @@ pub fn image_facts_with(
         // GitHub #6852: each road sets it ([`session_drive`]), with the
         // image's platform and knobs this constructor is not handed.
         session_drive: None,
-        // #6597: no road resolves the transport profiles yet, so every guard
-        // hop is a gap that says so (the second part fills this).
+        // GitHub #6597: each road sets it ([`transport_on`]), with the
+        // image's platform and knobs this constructor is not handed.
         transport: None,
         executors: None,
     }
@@ -1304,5 +1430,137 @@ mod tests {
             session_drive(&idx, None, Some("posix"), Some(&empty), &no_env),
             None
         );
+    }
+
+    // GitHub #6597.
+    #[test]
+    fn zenoh_transport_facts_read_the_build_and_name_what_is_missing() {
+        use nros_orchestration_ir::guard_hops::{HopStage, QueueFull};
+        let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
+        let posix_mt = |f: &str| match f {
+            "platform.posix" => Some(1.0),
+            "knob.zenoh.subscriber_ring_depth" => Some(4.0),
+            "knob.zenoh.multi_thread" => Some(1.0),
+            f if f.starts_with("platform.") => Some(0.0),
+            _ => None,
+        };
+        let t = transport_facts(&idx, Some("zenoh"), &posix_mt, Some("tcp/10.0.2.2:7447"))
+            .expect("zenoh states a realtime profile");
+        // Local delivery: inside the publish call, into the ring.
+        assert_eq!(
+            t.local,
+            [
+                HopStage::ServerInPublisher {},
+                HopStage::Queue {
+                    depth: 4,
+                    on_full: QueueFull::OverwriteOldest
+                },
+            ]
+        );
+        // Remote: the sender's batch is a gap naming the sender's knob, the
+        // fragment is a constant, the link is one gap, then this image's
+        // read task and ring.
+        let kinds: Vec<&str> = t
+            .remote
+            .iter()
+            .map(|st| match st {
+                HopStage::Unstated { component, .. } => component.as_str(),
+                HopStage::Fragment { .. } => "fragment",
+                HopStage::ServerTask { .. } => "server-task",
+                HopStage::Queue { .. } => "queue",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            ["black-box", "fragment", "link", "server-task", "queue"],
+            "{t:?}"
+        );
+        let HopStage::Unstated { missing, .. } = &t.remote[0] else {
+            unreachable!()
+        };
+        assert!(
+            missing
+                .iter()
+                .any(|m| m == "the sender's knob.zenoh.tx_batch"),
+            "{missing:?}"
+        );
+        assert_eq!(t.remote[1], HopStage::Fragment { payload: 57 });
+        let HopStage::Unstated { missing, .. } = &t.remote[2] else {
+            unreachable!()
+        };
+        assert!(missing[0].contains("shared medium"), "{missing:?}");
+        assert_eq!(
+            t.remote[3],
+            HopStage::ServerTask {
+                task: "zpico_exec".into(),
+                rmin_us: 0
+            }
+        );
+        assert!(t.message_bytes.is_empty());
+    }
+
+    // GitHub #6597.
+    #[test]
+    fn an_unstated_knob_is_a_named_gap_never_a_default() {
+        use nros_orchestration_ir::guard_hops::HopStage;
+        let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
+        let no_knobs = |f: &str| {
+            f.strip_prefix("platform.")
+                .map(|p| f64::from(u8::from(p == "posix")))
+        };
+        let t = transport_facts(&idx, Some("zenoh"), &no_knobs, None).unwrap();
+        assert_eq!(
+            t.local[1],
+            HopStage::Unstated {
+                component: "queue".into(),
+                missing: vec!["knob.zenoh.subscriber_ring_depth".into()],
+            }
+        );
+        // The read task's condition reads `zenoh.multi_thread` on posix, so
+        // both server rows are gaps rather than either guessed.
+        let servers = t
+            .remote
+            .iter()
+            .filter(
+                |st| matches!(st, HopStage::Unstated { component, .. } if component == "server"),
+            )
+            .count();
+        assert_eq!(servers, 2, "{:?}", t.remote);
+        // No locator: the link is unknown, and says so.
+        assert!(t.remote.iter().any(|st| matches!(
+            st,
+            HopStage::Unstated { component, missing } if component == "link"
+                && missing[0].contains("no locator")
+        )));
+    }
+
+    // GitHub #6597.
+    #[test]
+    fn an_unknown_rmw_states_no_transport_facts() {
+        let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
+        let none = |_: &str| None;
+        assert_eq!(
+            transport_facts(&idx, Some("no-such-rmw"), &none, None),
+            None
+        );
+        assert_eq!(transport_facts(&idx, None, &none, None), None);
+    }
+
+    // GitHub #6597.
+    #[test]
+    fn each_link_class_names_why_it_is_a_gap() {
+        use nros_orchestration_ir::guard_hops::HopStage;
+        let why = |l: Option<&str>| match remote_link_stage(l) {
+            HopStage::Unstated { component, missing } => {
+                assert_eq!(component, "link");
+                missing.join(" ")
+            }
+            other => panic!("a link is a gap today, got {other:?}"),
+        };
+        assert!(why(Some("udp/h:1")).contains("shared medium"));
+        assert!(why(Some("serial/ttyS0")).contains("serial link"));
+        assert!(why(Some("ws/h:1")).contains("names no link class"));
+        assert!(why(None).contains("no locator"));
     }
 }

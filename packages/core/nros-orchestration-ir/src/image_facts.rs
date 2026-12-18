@@ -85,9 +85,7 @@ pub struct ImageFacts {
     // RFC-0150 §6.3, S8.R5r's L; #6597.
     /// What the image's RMW and links state about a guard topic's hop, as
     /// the road resolves them; `None` when the road states nothing, which
-    /// leaves every hop a gap. Not in the facts file yet: no road resolves
-    /// it.
-    // #6597's second part resolves it.
+    /// leaves every hop a gap.
     pub transport: Option<crate::guard_hops::TransportFacts>,
     // GitHub #6713.
     /// What each component's code set on the executor that runs it, keyed
@@ -247,6 +245,14 @@ impl ImageFactsFile {
                     None => format!("{SYSTEM}.session_drive"),
                 };
                 render_table(&mut out, &table, d);
+            }
+            // GitHub #6597 -- read back by the `nros::main!` road.
+            if let Some(tr) = &f.transport {
+                let table = match image {
+                    Some(id) => format!("image.{}.transport", toml_key(id)),
+                    None => format!("{SYSTEM}.transport"),
+                };
+                render_table(&mut out, &table, tr);
             }
             if f.startup != crate::horizons::StartupFacts::default() {
                 let table = match image {
@@ -430,8 +436,17 @@ impl ImageFactsFile {
                     )
                 })?),
             };
+            let transport = match t.get("transport") {
+                None => None,
+                Some(v) => Some(v.clone().try_into().map_err(|e| {
+                    format!(
+                        "{}: `{at}.transport` is not a set of transport facts: {e}",
+                        origin.display()
+                    )
+                })?),
+            };
             Ok(ImageFacts {
-                transport: None,
+                transport,
                 arrival_waits_a_pass,
                 timing,
                 wcet,
@@ -664,7 +679,35 @@ mod tests {
         f.images.insert(
             Some("ticked".into()),
             ImageFacts {
-                transport: None,
+                transport: Some(crate::guard_hops::TransportFacts {
+                    local: vec![
+                        crate::guard_hops::HopStage::ServerInPublisher {},
+                        crate::guard_hops::HopStage::Queue {
+                            depth: 4,
+                            on_full: crate::guard_hops::QueueFull::OverwriteOldest,
+                        },
+                    ],
+                    remote: vec![
+                        crate::guard_hops::HopStage::Fragment { payload: 57 },
+                        crate::guard_hops::HopStage::Unstated {
+                            component: "link".into(),
+                            missing: vec!["the link's background traffic".into()],
+                        },
+                        crate::guard_hops::HopStage::ServerInLevel {},
+                    ],
+                    message_bytes: BTreeMap::from([
+                        (
+                            "/cmd".to_string(),
+                            crate::guard_hops::MessageSize::Known { bytes: 96 },
+                        ),
+                        (
+                            "/odom".to_string(),
+                            crate::guard_hops::MessageSize::Unstated {
+                                reason: "refused".into(),
+                            },
+                        ),
+                    ]),
+                }),
                 session_drive: Some(crate::rta::SessionDrive::Caller {
                     c: Some(crate::rta::Term {
                         us: 12,

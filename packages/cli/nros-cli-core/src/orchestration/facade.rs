@@ -741,6 +741,15 @@ impl AdapterSite<'_> {
                     bringup_dir,
                     crate::orchestration::nano_ros_root::resolve(None, workspace).as_deref(),
                 ),
+                // GitHub #6597 -- the hops a sample takes into this image.
+                transport: crate::orchestration::image_facts::transport_for_image(
+                    rmws,
+                    sys,
+                    image_id,
+                    Some(&declared_rmw),
+                    bringup_dir,
+                    crate::orchestration::nano_ros_root::resolve(None, workspace).as_deref(),
+                ),
                 ..crate::orchestration::image_facts::image_facts(
                     rmws,
                     Some(&declared_rmw),
@@ -2450,6 +2459,21 @@ mod tests {
             // own thread at the knob's default, XRCE's caller with the drain
             // cost no board states.
             let mut system_road = system_road;
+            // GitHub #6597 -- and the hops a sample takes into the image.
+            system_road.transport = crate::orchestration::image_facts::transport_on(
+                &idx,
+                &sys,
+                Some("linux"),
+                Some(&sys.resolved_rmw(Some("linux"), None)),
+                "posix",
+                &bringup,
+                Some(&sdk),
+                &crate::orchestration::board_descriptor::BoardCatalog::load(&sdk).unwrap(),
+            );
+            assert!(
+                system_road.transport.is_some(),
+                "{rmw}: the in-tree backends state a profile"
+            );
             system_road.session_drive = crate::orchestration::image_facts::session_drive_on(
                 &idx,
                 &sys,
