@@ -63,6 +63,76 @@ pub fn level_order_verdict(console: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// GitHub #7064 -- how many of each less urgent level's callbacks a more
+/// urgent level preempted: `(urgent in middle, urgent in lazy, middle in
+/// lazy)`. Reported, so a run states how hard it contended; the order itself
+/// is [`level_order_verdict`]'s.
+pub fn preemption_counts(console: &str) -> (usize, usize, usize) {
+    let middle = callback_runs(console, "middle");
+    let lazy = callback_runs(console, "lazy");
+    (
+        middle
+            .iter()
+            .filter(|r| r.contains("[urgent] tick="))
+            .count(),
+        lazy.iter().filter(|r| r.contains("[urgent] tick=")).count(),
+        lazy.iter()
+            .filter(|r| r.contains("[middle] begin="))
+            .count(),
+    )
+}
+
+/// GitHub #7064 -- a periodic level's activations, from its
+/// `[<node>] tick=N t_us=T` lines.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Activations {
+    /// Distinct tick numbers seen.
+    pub count: u64,
+    /// Tick numbers below the highest seen that never printed: an activation
+    /// that did not complete.
+    pub missing: Vec<u64>,
+    /// The release gaps, in microseconds, between consecutive ticks:
+    /// `(min, mean, max)`, `None` with fewer than two timed ticks.
+    pub period_us: Option<(u64, u64, u64)>,
+}
+
+/// Read `node`'s activations off `console`. The order and the completeness
+/// are judged; the period is only reported, so a loaded host cannot turn it
+/// into the next flake.
+pub fn activations(console: &str, node: &str) -> Activations {
+    let tag = format!("[{node}] tick=");
+    let mut ticks: Vec<(u64, Option<u64>)> = console
+        .lines()
+        .filter_map(|l| {
+            let at = l.find(&tag)?;
+            let line = &l[at..];
+            Some((field(line, "tick")?, field(line, "t_us")))
+        })
+        .collect();
+    ticks.sort();
+    ticks.dedup_by_key(|t| t.0);
+    let Some(&(highest, _)) = ticks.last() else {
+        return Activations::default();
+    };
+    let seen: std::collections::BTreeSet<u64> = ticks.iter().map(|t| t.0).collect();
+    let missing = (0..highest).filter(|n| !seen.contains(n)).collect();
+    let gaps: Vec<u64> = ticks
+        .windows(2)
+        .filter(|w| w[1].0 == w[0].0 + 1)
+        .filter_map(|w| Some(w[1].1?.saturating_sub(w[0].1?)))
+        .collect();
+    let period_us = (!gaps.is_empty()).then(|| {
+        let min = *gaps.iter().min().unwrap();
+        let max = *gaps.iter().max().unwrap();
+        (min, gaps.iter().sum::<u64>() / gaps.len() as u64, max)
+    });
+    Activations {
+        count: seen.len() as u64,
+        missing,
+        period_us,
+    }
+}
+
 /// The value of `key=` in `line`, as an integer.
 fn field(line: &str, key: &str) -> Option<u64> {
     let at = line.find(&format!("{key}="))? + key.len() + 1;
@@ -566,5 +636,29 @@ mod tests {
         // wall time.
         let one_refill: Vec<LoadTick> = (0..10).map(|i| tick(i, 14_000, 3_900)).collect();
         assert_eq!(throttle_verdict(&one_refill, 2_000, 10_000), Ok(()));
+    }
+
+    // GitHub #7064 -- activations are counted, gaps found, and the period
+    // reported only across consecutive timed ticks.
+    #[test]
+    fn activations_count_ticks_name_gaps_and_report_the_period() {
+        let console = "[urgent] tick=0 t_us=1000\n[lazy] begin=0\n[urgent] tick=1 t_us=21000\n\
+                       [urgent] tick=3 t_us=61000\n[urgent] tick=4 t_us=82000\n";
+        let a = activations(console, "urgent");
+        assert_eq!(a.count, 4);
+        assert_eq!(a.missing, vec![2]);
+        assert_eq!(a.period_us, Some((20_000, 20_500, 21_000)));
+        // An untimed console (the zephyr image's old line) still counts.
+        let untimed = activations("[urgent] tick=0\n[urgent] tick=1\n", "urgent");
+        assert_eq!((untimed.count, untimed.period_us), (2, None));
+        assert_eq!(activations("", "urgent"), Activations::default());
+    }
+
+    #[test]
+    fn preemption_counts_count_each_preempted_callback_once() {
+        let console = "[lazy] begin=0\n[urgent] tick=1\n[middle] begin=0\n[urgent] tick=2\n\
+                       [middle] end=0\n[lazy] end=0\n[middle] begin=1\n[urgent] tick=3\n\
+                       [middle] end=1\n[lazy] begin=1\n[lazy] end=1\n";
+        assert_eq!(preemption_counts(console), (2, 1, 1));
     }
 }

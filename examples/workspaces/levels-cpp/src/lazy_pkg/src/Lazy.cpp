@@ -4,7 +4,10 @@
 // `[lazy] end=N`. On Zephyr the run is `k_busy_wait`: the thread stays
 // ready, so only a MORE URGENT level's worker can take the CPU from it, and
 // that level's own markers then print between this pair (phase-509 P9,
-// RFC-0108 D3). Elsewhere (the host census of this image) it is a clock spin.
+// RFC-0108 D3). Elsewhere it spins on the platform's monotonic clock, which
+// keeps the task ready the same way: on FreeRTOS (the freertos-posix and
+// mps3-an536 images, GitHub #7064) only a more urgent level's task can
+// preempt it.
 
 #include "lazy_pkg/Lazy.hpp"
 
@@ -14,7 +17,7 @@
 #if defined(__ZEPHYR__)
 #include <zephyr/kernel.h>
 #else
-#include <chrono>
+#include <nros/platform.h>
 #endif
 
 namespace lazy_pkg {
@@ -25,8 +28,8 @@ void run_for_us(unsigned us) {
 #if defined(__ZEPHYR__)
     k_busy_wait(us);
 #else
-    auto end = std::chrono::steady_clock::now() + std::chrono::microseconds(us);
-    while (std::chrono::steady_clock::now() < end) {
+    const uint64_t end = nros_platform_clock_ns() + static_cast<uint64_t>(us) * 1000u;
+    while (nros_platform_clock_ns() < end) {
     }
 #endif
 }

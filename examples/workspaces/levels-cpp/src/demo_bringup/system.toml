@@ -126,6 +126,15 @@ launch = "s1_flat.launch.xml"
 board = "linux"
 launch = "budget.launch.xml"
 
+# GitHub #7064 -- the three levels on FreeRTOS, on the host simulator: the
+# same nodes and launch as the zephyr image, so the same preemption order is
+# the proof. `realtime_sched_tasks_e2e` (freertos-posix/cpp-levels) starts
+# the router on this port: `alloc::port_of(FreertosPosix, Cpp,
+# RealtimeSchedTasks)` = 11291.
+[image.freertos_posix]
+board = "freertos-posix"
+locator = "tcp/127.0.0.1:11291"
+
 [image.zephyr]
 board = "zephyr"
 os_config = ["prj-zenoh.conf"]

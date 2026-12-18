@@ -669,6 +669,12 @@ const CELLS_GENERATED: &[Cell] = &[
     cell(FreertosMps2, Rust, Zenoh, RealtimeSchedTasks, Workspace, Runtime),
     cell(FreertosMps2, Cpp, Zenoh, RealtimeSchedTasks, Workspace, Runtime),
     cell(FreertosMps2, C, Zenoh, RealtimeSchedTasks, Workspace, Runtime),
+    // GitHub #7064 — levels-cpp's three preemption levels on the FreeRTOS POSIX
+    // simulator: the in-tree proof that FreeRTOS sched tasks preempt one another
+    // (#7056 ran them on one executor, unseen). realtime_sched_tasks_e2e reads the
+    // preemption order and the urgent level's activation count off the console.
+    // Port 11291 = port_of(FreertosPosix, Cpp, RealtimeSchedTasks).
+    cell(FreertosPosix, Cpp, Zenoh, RealtimeSchedTasks, Workspace, Runtime),
     // phase-297 W5 (RFC-0053) — ThreadX multi-sched-task run_sched_tasks acceptance:
     // hosted simulation (pthread-backed ThreadX, host binary + NSOS host
     // sockets), port 9091 = port_of(ThreadxLinux, Rust, RealtimeSchedTasks).
