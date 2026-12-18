@@ -24,6 +24,7 @@
  */
 
 #include <zephyr/kernel.h>
+#include <zephyr/logging/log_ctrl.h>
 #include <zephyr/sys/atomic.h>
 
 #include <rclc/log.h>
@@ -101,6 +102,15 @@ int main(void) {
     printk("log-stress: start, loggers %d, records %d, isr records %d, sink buffers %d, cpus %d\n",
            LOGGERS, RECORDS, ISR_RECORDS, CONFIG_NROS_ZEPHYR_LOG_SINK_BUFFERS,
            CONFIG_MP_MAX_NUM_CPUS);
+    /* GitHub #7065: under CONFIG_LOG_PRINTK the start line is a message in
+     * Zephyr's deferred log buffer, not a console write. The loggers below
+     * outrank Zephyr's log thread, and the timer's interrupt, which cannot
+     * wait for room, evicts the OLDEST pending message under
+     * CONFIG_LOG_MODE_OVERFLOW, so a marker still queued when the flood
+     * starts can be the one it evicts. Let the log thread print it first. */
+    while (log_data_pending()) {
+        k_sleep(K_MSEC(1));
+    }
 
     for (int t = 0; t < LOGGERS; t++) {
         k_thread_create(&logger_threads[t], logger_stacks[t], LOGGER_STACK, logger_entry,

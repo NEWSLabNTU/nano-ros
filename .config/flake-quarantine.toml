@@ -84,21 +84,23 @@ the expiry spans about 35 daily runs, against one red in the previous 25."""
 [[quarantined]]
 test = "concurrent_loggers_and_an_interrupt_lose_no_record"
 binary = "nros-tests::log_stress"
-issue = "#7065"
+issue = "#7078"
 added = "2026-12-18"
 expires = "2027-01-01"
 evidence = """
-Failed in run-matrix / tier 2 (1-wise matrix),
+First red: run-matrix / tier 2 (1-wise matrix),
 https://github.com/NEWSLabNTU/nano-ros/actions/runs/50238558315 (main
-acccbced15), after 6.2 s; passed solo (--test-threads=1) in 6.4 s. Margin: the
-solo run takes 6.4 s against the lane's 60 s budget (about 9x), and the red
-was no timeout: the image finished (`log-stress: done, records 6500`) and the
-console was missing its `log-stress: start` line, beside
-`--- 2 messages dropped ---` at 0.030 s and a missing `t00 r0000`."""
+acccbced15), after 6.2 s, at the missing `log-stress: start` line; passed solo
+(--test-threads=1) in 6.4 s, against the lane's 60 s budget (about 9x). That
+failure was the marker evicted by the timer ISR, #7065, fixed in the same
+change that re-points this entry. Loaded repro on 118 (24 copies in parallel x
+5 rounds, distro qemu-system-aarch64 6.2): main lost the marker in 13 of 120
+runs, the fix in 0 of 120. Both images failed 2 of 120 runs the other way: the
+console was missing exactly one record more than Zephyr reported dropped
+(78/77, 80/79 on main; 82/81, 77/76 with the fix), at about 75 Zephyr drops a
+run against about 3 in CI."""
 reason = """
-2026-12-18: the start marker is a `printk` in a deferred-logging image, so it
-waits in Zephyr's log buffer. The 1 ms timer ISR cannot block, and under
-CONFIG_LOG_MODE_OVERFLOW it evicts the oldest pending message, which can be the
-marker while the 32 priority-5 loggers keep the log thread from printing it. A
-lost evidence line, not a lost record: the fix drains the log buffer before the
-loggers and the timer start (#7065)."""
+2026-12-18: the start-marker loss is fixed (#7065); what remains is the
+one-record gap between the console and Zephyr's drop notices, seen only under
+about 25 times CI's drop pressure. Its cause is not settled: the kept console
+logs hold only their last 256 KiB. #7078 repros with full logs."""
