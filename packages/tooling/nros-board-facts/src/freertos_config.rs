@@ -10,7 +10,7 @@
 //!
 //! This module is `no_std` and dependency-free so the runtime `Config` and the
 //! `build.rs` emitter can share it — the emitter itself is in
-//! [`crate::freertos_build`], behind `build-helpers`.
+//! `nros_board_common::freertos_build`, behind its `build-helpers`.
 
 /// FreeRTOS's `configMAX_PRIORITIES` in the shared `FreeRTOSConfig.h`. Usable
 /// task priorities are `0..=FREERTOS_MAX_PRIORITY - 1`; `xTaskCreate` asserts
@@ -458,7 +458,7 @@ mod tests {
         // This crate is `no_std`; the test harness is not.
         extern crate std;
         use std::string::{String, ToString};
-        let boards = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let boards = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../boards");
         let slicing = |header: &std::path::Path, level: bool| -> String {
             let mut cmd = std::process::Command::new("cc");
             cmd.args(["-E", "-dM", "-x", "c"]);
@@ -509,7 +509,9 @@ mod tests {
     /// project, 251,496 bytes, with the zenoh term's margin.
     #[test]
     fn the_header_states_the_derived_zenoh_default() {
-        let header = include_str!("../../nros-board-freertos/config/nros_freertos_family_config.h");
+        let header = include_str!(
+            "../../../boards/nros-board-freertos/config/nros_freertos_family_config.h"
+        );
         let kb: usize = header
             .lines()
             .find_map(|l| {
@@ -538,7 +540,9 @@ mod tests {
 
     #[test]
     fn the_header_states_the_derived_dds_default() {
-        let header = include_str!("../../nros-board-freertos/config/nros_freertos_family_config.h");
+        let header = include_str!(
+            "../../../boards/nros-board-freertos/config/nros_freertos_family_config.h"
+        );
         let kb: usize = header
             .lines()
             .find_map(|l| {
@@ -605,7 +609,7 @@ mod tests {
     /// `cmake/NanoRosRtosServiceHeap.cmake` prices the cmake road with these
     /// remainders; issue 2812.
     #[test]
-    #[cfg(feature = "build-helpers")]
+    #[cfg(feature = "std")]
     fn the_cmake_road_states_these_remainders() {
         let cmake = include_str!("../../../../cmake/NanoRosRtosServiceHeap.cmake");
         let cmake_set = |name: &str| -> usize {

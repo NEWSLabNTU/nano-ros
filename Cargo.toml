@@ -56,6 +56,7 @@ members = [
     # build` succeed in a fresh shell (the audit blocker P1).
     "packages/tooling/nros-build-paths",
     "packages/tooling/nros-system-include",
+    "packages/tooling/nros-board-facts",
     "packages/tooling/nros-platform-config",
     # phase-581 W3 (RFC-0140 D2/D5) — the ONE loader of `nros-knobs.toml`,
     # shared by the `nros` CLI and a package's build script, and the

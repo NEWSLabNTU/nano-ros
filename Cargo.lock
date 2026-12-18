@@ -1166,6 +1166,7 @@ name = "nros-board-common"
 version = "0.6.0"
 dependencies = [
  "cc",
+ "nros-board-facts",
  "nros-build-paths",
  "nros-cc-flags",
  "nros-platform",
@@ -1174,6 +1175,14 @@ dependencies = [
  "serde",
  "tempfile",
  "toml 0.8.23",
+]
+
+[[package]]
+name = "nros-board-facts"
+version = "0.6.0"
+dependencies = [
+ "nros-build-paths",
+ "nros-sizing-descriptor",
 ]
 
 [[package]]

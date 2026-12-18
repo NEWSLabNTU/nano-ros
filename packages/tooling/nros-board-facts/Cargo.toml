@@ -1,0 +1,30 @@
+[package]
+name = "nros-board-facts"
+version.workspace = true
+publish = false
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Board facts shared by board runtimes and build scripts: the image network text, the CAN frame row, the FreeRTOS scheduling defaults and the ThreadX pool size."
+authors = ["nano-ros contributors"]
+repository = "https://github.com/NEWSLabNTU/nano-ros"
+keywords = ["nano-ros", "board", "no-std"]
+categories = ["no-std"]
+
+[lib]
+name = "nros_board_facts"
+
+# GitHub #6842 -- the half of `nros-board-common` that core and rmw crates'
+# build scripts read, moved below core. `no_std` and dependency-free by
+# default, because a board decodes the image network at boot; `std` adds the
+# encoders and the service-heap reader a build script needs.
+[dependencies]
+nros-sizing-descriptor = { path = "../nros-sizing-descriptor", optional = true }
+
+[features]
+default = []
+std = ["dep:nros-sizing-descriptor"]
+
+[dev-dependencies]
+# Issue 2687 -- the FreeRTOS family's config dir, for the tests that
+# preprocess a board's FreeRTOSConfig.h the way a build does.
+nros-build-paths = { path = "../nros-build-paths" }
