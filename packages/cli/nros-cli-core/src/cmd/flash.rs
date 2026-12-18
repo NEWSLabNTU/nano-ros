@@ -213,6 +213,8 @@ fn plans(args: &Args) -> (RunPlan, Option<String>) {
         probe: args.probe.clone(),
         runner: args.runner.clone(),
         passthrough: args.passthrough.clone(),
+        // A flash target runs on silicon: no QEMU, no icount.
+        icount: None,
     };
     let (bench, port_note) = match crate::cmd::bench::Machine::load() {
         Ok(machine) => bench_or_note(

@@ -699,6 +699,166 @@ pub struct BoardRunRenode {
     pub console: Option<String>,
 }
 
+/// QEMU's instruction counting (`-icount`) for a run: `auto` (`shift=auto`,
+/// the guest clock follows the host's), a fixed `shift` (one guest
+/// instruction is `2^shift` ns, the same virtual time whatever the host's
+/// load), or `off` (no `-icount`: the guest runs as fast as the host lets
+/// it, and its clock is the host's). A board states its default in
+/// `[board.run.qemu] icount`; an image (`[image.<id>.run] icount`) and a run
+/// (`nros run --icount`) may change it.
+// GitHub #7144.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icount {
+    Auto,
+    Shift(u8),
+    Off,
+}
+
+impl Icount {
+    /// The largest shift QEMU accepts.
+    pub const MAX_SHIFT: u8 = 10;
+
+    /// The value the plan's `icount` arg holds: `shift=auto`, `shift=<n>` or
+    /// `off`. The plan always states one, so a reader can tell "off" from
+    /// "unset"; the QEMU line renderer turns `off` into no `-icount`.
+    #[must_use]
+    pub fn plan_arg(self) -> String {
+        match self {
+            Icount::Auto => "shift=auto".to_string(),
+            Icount::Shift(n) => format!("shift={n}"),
+            Icount::Off => PLAN_ICOUNT_OFF.to_string(),
+        }
+    }
+
+    /// Whether the guest's virtual time is decoupled from the host's load
+    /// (a fixed shift): what a cell that needs a deterministic guest clock
+    /// asks for. `auto` and `off` both let host load move it.
+    #[must_use]
+    pub fn is_deterministic(self) -> bool {
+        matches!(self, Icount::Shift(_))
+    }
+
+    /// Whether QEMU stops the vCPU while its monitor runs a command, so a
+    /// memory read sees no write in progress: true under any `-icount`.
+    #[must_use]
+    pub fn stops_vcpu_for_monitor(self) -> bool {
+        !matches!(self, Icount::Off)
+    }
+
+    /// Read a plan's `icount` arg back. `None` when absent (a plan for a board
+    /// with no QEMU facts) or unreadable.
+    #[must_use]
+    pub fn from_plan_arg(v: &str) -> Option<Icount> {
+        match v {
+            PLAN_ICOUNT_OFF => Some(Icount::Off),
+            "shift=auto" | "auto" => Some(Icount::Auto),
+            other => {
+                let n = other
+                    .strip_prefix("shift=")
+                    .unwrap_or(other)
+                    .split(',')
+                    .next()?;
+                n.parse::<u8>()
+                    .ok()
+                    .filter(|n| *n <= Self::MAX_SHIFT)
+                    .map(Icount::Shift)
+            }
+        }
+    }
+}
+
+impl std::str::FromStr for Icount {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "auto" => Ok(Icount::Auto),
+            "off" => Ok(Icount::Off),
+            n => match n.parse::<u8>() {
+                Ok(n) if n <= Self::MAX_SHIFT => Ok(Icount::Shift(n)),
+                _ => Err(format!(
+                    "icount `{s}`: `auto`, `off`, or a shift from 0 to {}",
+                    Self::MAX_SHIFT
+                )),
+            },
+        }
+    }
+}
+
+impl serde::Serialize for Icount {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Icount::Auto => s.serialize_str("auto"),
+            Icount::Off => s.serialize_str("off"),
+            Icount::Shift(n) => s.serialize_u8(*n),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Icount {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            N(u64),
+            S(String),
+        }
+        let text = match Raw::deserialize(d)? {
+            Raw::N(n) => n.to_string(),
+            Raw::S(s) => s,
+        };
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+/// What a reader of a QEMU run needs from its instruction counting.
+// GitHub #7144.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IcountNeed {
+    /// Guest time independent of host load: a fixed shift.
+    Deterministic,
+    /// The vCPU stopped while the monitor runs a command, so a read of guest
+    /// memory sees no write in progress: any icount (the trace ring read
+    /// from guest memory).
+    VcpuStoppedForMonitor,
+}
+
+/// The plan's icount mode, or why it does not meet `need`. A plan that
+/// states no mode is refused too: a cell that relies on icount must never
+/// read a plan that leaves it to whoever ran it.
+// GitHub #7144.
+pub fn require_icount(
+    args: &std::collections::BTreeMap<String, String>,
+    need: IcountNeed,
+) -> Result<Icount, String> {
+    let stated = args
+        .get("icount")
+        .ok_or_else(|| "the run plan states no `icount` mode".to_string())?;
+    let mode = Icount::from_plan_arg(stated)
+        .ok_or_else(|| format!("the run plan's `icount = {stated:?}` is not a mode"))?;
+    let ok = match need {
+        IcountNeed::Deterministic => mode.is_deterministic(),
+        IcountNeed::VcpuStoppedForMonitor => mode.stops_vcpu_for_monitor(),
+    };
+    if ok {
+        return Ok(mode);
+    }
+    Err(match need {
+        IcountNeed::Deterministic => format!(
+            "this needs guest time that host load cannot move, and the plan's icount is \
+             `{stated}`: run with a fixed shift (`nros run --icount 4`, or \
+             `[image.<id>.run] icount = 4`)"
+        ),
+        IcountNeed::VcpuStoppedForMonitor => format!(
+            "this reads guest memory while the guest runs, which is only consistent when \
+             QEMU stops the vCPU for the monitor, and the plan's icount is `{stated}`: run \
+             with `--icount auto` or a shift"
+        ),
+    })
+}
+
+/// The plan's `icount` value for "no `-icount`".
+pub const PLAN_ICOUNT_OFF: &str = "off";
+
 impl BoardRun {
     /// `(kind, machine)` of `emulator`, when it is well formed.
     #[must_use]
@@ -910,6 +1070,66 @@ pub fn board_run_named(text: &str, name: &str) -> Result<Option<BoardRun>, Strin
 
 #[cfg(test)]
 mod tests {
+    use super::{Icount, IcountNeed, require_icount};
+
+    // GitHub #7144.
+    #[test]
+    fn an_icount_mode_parses_and_round_trips_through_the_plan() {
+        for (text, mode, arg) in [
+            ("auto", Icount::Auto, "shift=auto"),
+            ("off", Icount::Off, "off"),
+            ("0", Icount::Shift(0), "shift=0"),
+            ("10", Icount::Shift(10), "shift=10"),
+        ] {
+            let m: Icount = text.parse().unwrap();
+            assert_eq!(m, mode);
+            assert_eq!(m.plan_arg(), arg);
+            assert_eq!(Icount::from_plan_arg(arg), Some(mode));
+        }
+        assert!("11".parse::<Icount>().is_err());
+        assert!("fast".parse::<Icount>().is_err());
+        // A board's own spelling with options after the shift.
+        assert_eq!(
+            Icount::from_plan_arg("shift=4,align=off"),
+            Some(Icount::Shift(4))
+        );
+    }
+
+    #[test]
+    fn an_icount_mode_reads_from_toml_as_a_word_or_a_number() {
+        #[derive(serde::Deserialize)]
+        struct T {
+            icount: Icount,
+        }
+        let t: T = toml::from_str("icount = 4").unwrap();
+        assert_eq!(t.icount, Icount::Shift(4));
+        let t: T = toml::from_str("icount = \"off\"").unwrap();
+        assert_eq!(t.icount, Icount::Off);
+        assert!(toml::from_str::<T>("icount = 99").is_err());
+    }
+
+    #[test]
+    fn a_cell_that_needs_icount_refuses_a_plan_without_it() {
+        let plan = |v: Option<&str>| {
+            v.map(|v| {
+                [("icount".to_string(), v.to_string())]
+                    .into_iter()
+                    .collect()
+            })
+            .unwrap_or_default()
+        };
+        assert!(require_icount(&plan(None), IcountNeed::VcpuStoppedForMonitor).is_err());
+        assert!(require_icount(&plan(Some("off")), IcountNeed::VcpuStoppedForMonitor).is_err());
+        assert!(
+            require_icount(&plan(Some("shift=auto")), IcountNeed::VcpuStoppedForMonitor).is_ok()
+        );
+        assert!(require_icount(&plan(Some("shift=auto")), IcountNeed::Deterministic).is_err());
+        assert_eq!(
+            require_icount(&plan(Some("shift=4")), IcountNeed::Deterministic),
+            Ok(Icount::Shift(4))
+        );
+    }
+
     use super::*;
 
     fn fvp_board(params: &[&str]) -> BoardRun {

@@ -133,6 +133,12 @@ pub struct ImageRun {
     /// ([`crate::target_exec::BoardRun::fvp_extra_flags`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fvp: Option<ImageRunFvp>,
+    /// QEMU's instruction counting for this image, over the board's
+    /// `[board.run.qemu] icount`: `"auto"`, `"off"`, or a fixed shift `0..=10`
+    /// (one guest instruction is `2^shift` ns). Read only on a QEMU board.
+    // GitHub #7144.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icount: Option<crate::target_exec::Icount>,
 }
 
 // Issue 2629.
@@ -182,6 +188,7 @@ impl ImageRun {
     pub fn over(&self, base: &ImageRun) -> ImageRun {
         let how = self.method.is_some() || self.command.is_some();
         ImageRun {
+            icount: self.icount.or(base.icount),
             nic: self.nic.clone().or_else(|| base.nic.clone()),
             method: if how {
                 self.method.clone()

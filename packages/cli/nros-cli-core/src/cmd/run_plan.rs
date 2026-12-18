@@ -99,6 +99,10 @@ pub struct ImageTables {
     /// `[image.<id>.test]`: what the image's console must show to pass as a
     /// test. `None`: the image is not a test.
     pub test: Option<nros_orchestration_ir::image_test::ImageTest>,
+    /// `[image.<id>.run] icount`: QEMU's instruction counting for this image,
+    /// over the board's. `None`: the board's.
+    // GitHub #7144.
+    pub icount: Option<nros_orchestration_ir::target_exec::Icount>,
 }
 
 // Issue 3052's class -- the effective flash runner was read in two places
@@ -167,6 +171,7 @@ impl ImageTables {
             run_command: b.run.command.as_ref().map(|c| c.as_str().to_string()),
             ros_edition: b.ros_edition.clone(),
             test: b.test.clone(),
+            icount: b.run.icount,
         }
     }
 
@@ -192,6 +197,7 @@ impl ImageTables {
                 .map(|c| c.as_str().to_string()),
             ros_edition: l.ros_edition.clone(),
             test: l.test.clone(),
+            icount: l.network.run.icount,
         }
     }
 }
@@ -338,6 +344,10 @@ pub struct Invocation {
     pub runner: Option<String>,
     /// Arguments after `--`, unchanged.
     pub passthrough: Vec<String>,
+    /// `--icount`: QEMU's instruction counting for this run, over the image's
+    /// and the board's.
+    // GitHub #7144.
+    pub icount: Option<nros_orchestration_ir::target_exec::Icount>,
 }
 
 /// D5 rung 3: what THIS machine's bench says for the board — the port and
@@ -671,6 +681,26 @@ fn resolve_run(i: Inputs<'_>) -> Result<RunPlan, ResolveError> {
             for (k, v) in facts {
                 prov.set(&format!("args.{k}"), BOARD);
                 plan.args.insert(k, v);
+            }
+            // GitHub #7144 -- the image's icount, then the run's, over the
+            // board's; and always STATED, `off` included, so a reader of the
+            // plan can tell "no icount" from "nobody said".
+            use nros_orchestration_ir::target_exec::Icount;
+            let (mode, rung) = match (i.invocation.icount, i.tables.icount) {
+                (Some(m), _) => (Some(m), INVOCATION),
+                (None, Some(m)) => (Some(m), IMAGE),
+                (None, None) => (None, BOARD),
+            };
+            match mode {
+                Some(m) => {
+                    plan.args.insert("icount".into(), m.plan_arg());
+                    prov.set("args.icount", rung);
+                }
+                None if !plan.args.contains_key("icount") => {
+                    plan.args.insert("icount".into(), Icount::Off.plan_arg());
+                    prov.set("args.icount", BOARD);
+                }
+                None => {}
             }
             if let Some(model) = &q.nic_model {
                 // The image's network, when it states one, says how the NIC
@@ -1058,6 +1088,13 @@ pub struct Args {
     // Issue 2863.
     #[arg(long, value_name = "DIR")]
     pub zephyr_workspace: Option<PathBuf>,
+    /// QEMU's instruction counting for this run: `auto`, `off`, or a fixed
+    /// shift from 0 to 10 (a guest instruction is 2^shift ns, whatever the
+    /// host's load). Over the image's `[image.<id>.run] icount` and the
+    /// board's default. Ignored for a target that is not QEMU.
+    // GitHub #7144.
+    #[arg(long, value_name = "auto|off|SHIFT")]
+    pub icount: Option<nros_orchestration_ir::target_exec::Icount>,
     /// Arguments for the target, after `--`.
     #[arg(last = true)]
     pub passthrough: Vec<String>,
@@ -1214,6 +1251,7 @@ pub fn prepare(args: &Args) -> eyre::Result<Result<Planned, Unresolved>> {
             .clone()
             .or_else(|| std::env::var("NROS_PORT").ok().filter(|p| !p.is_empty())),
         passthrough: args.passthrough.clone(),
+        icount: args.icount,
         ..Invocation::default()
     };
     // A `run` target is a host process or an emulator: this machine's bench
@@ -2027,6 +2065,45 @@ mod tests {
             p.args.get("command").map(String::as_str),
             Some("my-launcher {elf}")
         );
+    }
+
+    /// The icount mode: the board's, then the image's, then the run's, each
+    /// recorded; and `off` stated, rendered as no `-icount`.
+    // GitHub #7144.
+    #[test]
+    fn the_icount_mode_is_the_runs_then_the_images_then_the_boards() {
+        use nros_orchestration_ir::target_exec::Icount;
+        let cat = BoardCatalog::load(&repo_root()).unwrap();
+        let d = board(&cat, "mps3-an536-freertos");
+        let out = cargo_out(Some("armv8r-none-eabihf"));
+        let p = go(
+            Verb::Run,
+            &d,
+            &out,
+            &ImageTables::default(),
+            &Invocation::default(),
+        )
+        .unwrap();
+        assert_eq!(p.args["icount"], "shift=auto");
+        assert_eq!(p.provenance["args.icount"], BOARD);
+
+        let image = ImageTables {
+            icount: Some(Icount::Shift(4)),
+            ..ImageTables::default()
+        };
+        let p = go(Verb::Run, &d, &out, &image, &Invocation::default()).unwrap();
+        assert_eq!(p.args["icount"], "shift=4");
+        assert_eq!(p.provenance["args.icount"], IMAGE);
+
+        let run = Invocation {
+            icount: Some(Icount::Off),
+            ..Invocation::default()
+        };
+        let p = go(Verb::Run, &d, &out, &image, &run).unwrap();
+        assert_eq!(p.args["icount"], "off");
+        assert_eq!(p.provenance["args.icount"], INVOCATION);
+        let line = qemu_line(&p).unwrap().argv("K").join(" ");
+        assert!(!line.contains("-icount"), "{line}");
     }
 
     /// The board rung: `[board.run]` and `[board.run.qemu]` give the target,
