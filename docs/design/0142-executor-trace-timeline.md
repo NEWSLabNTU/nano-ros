@@ -408,6 +408,20 @@ So a streamed capture there perturbs what it measures, and the drain entries
 show by how much. For timing work under QEMU, use the zero-perturbation path
 below, which reads the ring after the run and adds nothing to it.
 
+**The reader.** `nros trace show <capture>` decodes a capture through the
+marker table that ships with the CLI (`data/trace-markers.json`). It prints
+the timeline, then each callback's runs and its minimum, mean and maximum
+duration, then what capturing cost and what was lost. `--json` gives the same
+as one object. It follows D3's rules:
+- a name binds by its handle;
+- an event that binds to the one before it is dropped, and counted, when
+  that event is missing;
+- a gap ends every open span;
+- an id the table does not know is an error.
+
+It is the D3 reader for this recorder; D3's Perfetto writer can take its
+decoded events as input.
+
 **Still to come, in later steps of GitHub #7073:**
 - the writers: a file on Linux and FreeRTOS on POSIX, semihosting on
   MPS3-AN536, and `nros run --trace`, which puts the file next to the run's

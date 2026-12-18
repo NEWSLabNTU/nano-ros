@@ -105,6 +105,7 @@ pub mod test;
 /// phase-440 W6 — `nros toolchain uninstall` (RFC-0095 D11).
 pub mod toolchain;
 pub mod trace;
+pub mod trace_decode;
 pub mod update;
 pub mod user;
 pub mod version;

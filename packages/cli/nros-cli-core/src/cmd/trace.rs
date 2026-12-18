@@ -32,7 +32,22 @@ pub enum Args {
     /// List the executor's trace markers: each id, what its argument holds,
     /// and the contract rules a violation marker names
     Markers(MarkersArgs),
+    /// Decode a captured trace (`nros run --trace`): the timeline, then each
+    /// callback's runs and durations, at the capture's clock resolution
+    Show(ShowArgs),
 }
+
+#[derive(Debug, ClapArgs)]
+pub struct ShowArgs {
+    /// The capture file (`<image>.trace` beside the run's logs)
+    pub file: std::path::PathBuf,
+    /// Print one JSON object instead of text
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// `nros trace show --json`'s schema name.
+pub const SHOW_SCHEMA: &str = "nros.trace.show.v1";
 
 #[derive(Debug, ClapArgs)]
 pub struct MarkersArgs {
@@ -44,7 +59,26 @@ pub struct MarkersArgs {
 pub fn run(args: Args) -> Result<()> {
     match args {
         Args::Markers(a) => markers(a),
+        Args::Show(a) => show(a),
     }
+}
+
+// GitHub #7073 -- the capture's decoder, over the same compiled-in table.
+fn show(args: ShowArgs) -> Result<()> {
+    let bytes =
+        std::fs::read(&args.file).wrap_err_with(|| format!("reading {}", args.file.display()))?;
+    let d = crate::cmd::trace_decode::decode(&bytes, &table()?)
+        .wrap_err_with(|| format!("decoding {}", args.file.display()))?;
+    if args.json {
+        return frame::print_json(
+            SHOW_SCHEMA,
+            "capture",
+            &serde_json::to_value(&d)?,
+            &[("file", serde_json::json!(args.file.display().to_string()))],
+        );
+    }
+    print!("{}", crate::cmd::trace_decode::render(&d));
+    Ok(())
 }
 
 /// The compiled-in table, parsed.
