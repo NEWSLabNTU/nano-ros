@@ -1803,11 +1803,12 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                         )
                     })?;
                 }
-                // RFC-0098 D9 — a workspace has no root build file. A root the
+                // RFC-0098 D9 — nros writes no root build file. A root the
                 // phase-383 builder left behind (gitignored, so every checkout
-                // that ran it still has one) claims the entry below it and
-                // cargo refuses the entry; it is our output, so it goes. An
-                // AUTHORED `[workspace]` is the user's file and is refused.
+                // that ran it still has one) may list members since deleted,
+                // which cargo refuses at manifest parse; it is our output, so
+                // it goes. An AUTHORED `[workspace]` is the user's file and is
+                // left alone: the entry is its own cargo root (GitHub #7057).
                 if let Some(p) =
                     crate::builder::cargo_root::retire(&root).map_err(|e| eyre::eyre!("{e}"))?
                 {

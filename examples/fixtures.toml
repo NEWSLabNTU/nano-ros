@@ -974,6 +974,21 @@ bringup = "src/demo_bringup"
 image = "linux"
 target_dir = "target-fixtures"
 
+# GitHub #7057 — a pure-Rust image in a repository with its own AUTHORED root
+# cargo `[workspace]`, whose talker depends on `crates/board_hal`, a member
+# that inherits `version`, `edition` and `license` from that root. `nros build`
+# refused the root, and building the image is the acceptance; the build stage
+# is the test (CLAUDE.md "No compilation inside tests").
+[[workspace_fixture]]
+id = "workspace-root-workspace-inherit"
+platform = "linux"
+lang = "rust"
+rmw = "zenoh"
+dir = "packages/testing/fixtures/root-workspace-inherit"
+bringup = "src/demo_bringup"
+image = "linux"
+target_dir = "target-fixtures"
+
 [[workspace_fixture]]
 id = "workspace-c-native"
 platform = "linux"

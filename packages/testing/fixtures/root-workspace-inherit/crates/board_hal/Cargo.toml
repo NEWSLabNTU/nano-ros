@@ -1,0 +1,10 @@
+[package]
+name = "board_hal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "A plain library crate of the repository workspace, with every key inherited."
+
+[lib]
+path = "src/lib.rs"

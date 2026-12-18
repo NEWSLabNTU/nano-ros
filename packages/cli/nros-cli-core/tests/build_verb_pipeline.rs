@@ -404,19 +404,28 @@ fn default_images_removes_the_ambiguity() {
 }
 
 #[test]
-fn an_authored_workspace_root_is_refused_and_never_touched() {
-    // RFC-0098 D9 — a workspace has no root build file. An authored
-    // `[workspace]` above the generated entry claims it, and cargo refuses the
-    // entry ("current package believes it's in a workspace when it's not"). It
-    // is the user's file, so the builder names it and leaves it alone.
+fn an_authored_workspace_root_builds_and_is_never_touched() {
+    // GitHub #7057 — a repository with its own root `[workspace]` is an
+    // ordinary layout. The generated entry carries its own `[workspace]`
+    // table, so the user's root never claims it, and the image plans as it
+    // would without one. The root is the user's file: nothing rewrites it.
+    // (The build itself is the `workspace-root-workspace-inherit` fixture row.)
     let tmp = tempfile::tempdir().unwrap();
     fixture(tmp.path());
     let authored = "[workspace]\nmembers = [\"src/talker_pkg\", \"src/helper\"]\n";
     write(&tmp.path().join("Cargo.toml"), authored);
 
-    let e = plan_builds(&args(tmp.path(), &["linux"])).expect_err("refused");
-    let msg = format!("{e:#}");
-    assert!(msg.contains("a workspace has no root build file"), "{msg}");
+    let plans = plan_builds(&args(tmp.path(), &["linux"])).expect("an authored root is no refusal");
+    assert_eq!(plans[0].driver, Driver::Cargo);
+    // The entry under build/<coord>/ is still the cargo root the handoff
+    // names; the user's root is never handed to cargo. (That the entry carries
+    // its own `[workspace]` table, which is what keeps the user's root from
+    // claiming it, is `builder::entry`'s to pin.)
+    let shown = plans[0].handoff.as_ref().expect("stage 4 ran").display();
+    assert!(
+        shown.contains("--manifest-path build/posix-zenoh/linux_entry/Cargo.toml"),
+        "{shown}"
+    );
     assert_eq!(
         std::fs::read_to_string(tmp.path().join("Cargo.toml")).unwrap(),
         authored,

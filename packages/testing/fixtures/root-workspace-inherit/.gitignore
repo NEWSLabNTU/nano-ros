@@ -1,0 +1,11 @@
+/generated/
+/build/
+/build-*/
+/target/
+/target-*/
+/Cargo.lock
+# `nros configure` writes the central patch include here.
+/.cargo/
+
+# The root `Cargo.toml` is AUTHORED and tracked: it is the shape under test
+# (GitHub #7057), a repository with its own cargo workspace.

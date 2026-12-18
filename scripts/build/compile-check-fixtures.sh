@@ -387,8 +387,7 @@ stage_tree() {
         # settings C1 writes and nothing an image's stages 2-4 do. A full
         # `nros configure` also plans every image and, since issue 3087, exits
         # non-zero when one is refused. `n9_workspace`'s `demo_entry` image is,
-        # by design (#5322): its authored root `[workspace]` is refused by
-        # RFC-0098 D9, and it has no launch file of its own. The
+        # by design (#5322): it has no launch file of its own. The
         # `main_macro_form*` rows never planned it, they only compiled.
         # `nros-cli-core`'s `n9_fixture_image_refused` test pins that shape.
         #
@@ -398,9 +397,8 @@ stage_tree() {
         # without it nros-params carves no parameter store, so `nros::main!`
         # refuses an image that serves the parameter services (issue 2777;
         # the `orch_sched_tasks_*` rows, #5362/#5363). Some build rows hold
-        # an image configure refuses by design (an authored root
-        # `[workspace]`, a bringup with no launch file, unbounded string
-        # parameters) and compile without settings. So the need is DERIVED
+        # an image configure refuses by design (a bringup with no
+        # launch file, unbounded string parameters) and compile without settings. So the need is DERIVED
         # rather than listed: a refused configure falls back to C1 alone and
         # says so, and the compile decides. An image that needed the
         # settings still fails its row loudly, naming the command. The

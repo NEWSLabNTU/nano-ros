@@ -743,3 +743,43 @@ on `linux` (debug profile) and on `mps2-an385-baremetal` (ELF and
 in either. The nano-ros install's own path is still compiled in, so the
 promise is "any project directory", not "any host", and it holds for a
 project whose own relative paths stay inside it.
+
+## Amendment — an authored root `[workspace]` is the user's, and is kept (2026-12-18, GitHub #7057)
+
+D9 still holds for what nano-ros WRITES: `nros build` and `nros configure` produce
+no root build file, and every example workspace has none. What changes is the
+response to a root `[workspace]` the USER wrote. `nros build` refused it,
+which made an ordinary repository layout unbuildable: crates kept outside
+`src/` as members of the repository's own workspace, sharing
+`[workspace.package]` keys through `edition.workspace = true` and the like.
+
+The refusal rested on the negative control in D9 ("adding a root
+`[workspace]` fails with `current package believes it's in a workspace when
+it's not`"). That was measured against an entry with no `[workspace]` table of
+its own. The generated entry has carried one since phase-445 W5, so cargo's
+upward walk stops at the entry and the user's root never claims it. Measured
+2026-12-18 with cargo alone: an entry with its own table and
+`exclude = ["_ws"]`, a `_ws` link to the workspace, a user root listing
+`crates/*` (and, in a second run, `src/*` too), and a member inheriting
+`version`, `edition` and `license`. It builds. A crate reached through `_ws`
+walks up from its own manifest and meets the user's root before the entry's,
+so its inherited keys resolve there. A crate that is not routed (issue 2385)
+is reached by its absolute path and finds the same root.
+
+So `cargo_root::retire` now leaves an authored root alone, and still deletes
+one the phase-383 builder generated. The fixture
+`packages/testing/fixtures/root-workspace-inherit` (fixture row
+`workspace-root-workspace-inherit`) builds a pure-Rust image whose talker
+depends on such a member, and that member refuses to compile unless its
+version and edition came from the fixture's own root.
+
+One cargo behaviour bounds this, measured the same day: when cargo resolves an
+inherited key it first consults the workspace roots it has already loaded, and
+takes any ANCESTOR root whose member list covers the crate's path, even when a
+nearer root exists. An `exclude` does not override an explicit member. So a
+repository nested under a directory that some other loaded workspace lists as
+a member inherits that workspace's keys, and builds with the wrong values
+rather than failing. A user repository outside every other workspace never
+meets this. The fixture first sat under `packages/testing/nros-tests/` (a
+nano-ros member), built, and reported `0.6.0`, edition 2024; that is why it
+lives at `packages/testing/fixtures/root-workspace-inherit` and checks its own keys.

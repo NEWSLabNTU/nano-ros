@@ -4972,9 +4972,10 @@ fn lexically_join(base: &Path, rel: &Path) -> PathBuf {
 /// that names a member since deleted makes cargo refuse the WHOLE workspace at
 /// manifest parse. That surfaced as `cargo metadata` failing for an unrelated
 /// package deep in a fixture-build log. Only a file carrying the generator's
-/// own marker is removed. An authored `[workspace]` is left to `nros build`'s
-/// refusal: a single-package Rust leaf legitimately carries one, and sync must
-/// never delete a file a person wrote.
+/// own marker is removed. An authored `[workspace]` is left alone: a
+/// repository may keep its own cargo workspace (GitHub #7057), a
+/// single-package Rust leaf legitimately carries one, and sync must never
+/// delete a file a person wrote.
 fn retire_generated_workspace_root(ws_root: &Path) -> Result<Option<PathBuf>> {
     use crate::builder::cargo_root::{RootState, retire, state};
     if state(ws_root) != RootState::Generated {
