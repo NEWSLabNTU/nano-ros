@@ -38,3 +38,7 @@ packages/api/nros-cpp/tests/compile/rcutils-autoware/ros_log_writer.cpp
 packages/api/nros-tf2/include/**
 packages/api/nros-tf2-geometry-msgs/include/**
 packages/api/nros-cpp/tests/compile/tf2_upstream_call_sites.hpp
+# RFC-0156 -- `angles` and `tl_expected` mirror upstream's files line for line,
+# so a diff against upstream shows only the recorded substitutions.
+packages/api/nros-angles/include/**
+packages/api/nros-tl-expected/include/**

@@ -1,0 +1,19 @@
+# RFC-0156 D2/D5 -- what this package carries from upstream, and the pin.
+#
+# A `[carried]` file is upstream's, byte for byte, from the released package
+# named below; its SHA-256 is recorded here and
+# `scripts/check-ported-upstream.py` recomputes it, so an edit fails. An
+# `[authored]` file is nano-ros's, at upstream's path; where it mirrors an
+# upstream file, its own comment and the note here list every substitution,
+# and a parity test runs the same checks against the upstream header.
+
+package = "angles"
+version = "1.15.0"
+distro = "humble"
+source = "ros-humble-angles 1.15.0-1jammy.20261031.124026, verified unmodified with dpkg -V before deriving"
+license = "BSD-3-Clause"
+
+[carried]
+
+[authored]
+"include/angles/angles.h" = "mirrors upstream angles/angles.h 1.15.0: <algorithm> and <cmath> (not freestanding) replaced by <math.h>, and std::min/max/swap/fabs by local equivalents; M_PI defined only if <math.h> did not. Parity: angles_port_runtime.cpp passes against both"
