@@ -28,7 +28,7 @@ use nros_orchestration_ir::{
 };
 use serde_json::{Value, json};
 
-use super::EntryDerivation;
+use super::{EntryDerivation, ExecutorReport, SchedContextsCause};
 
 /// The JSON record's file name, beside the generated TU.
 pub const RECORD_JSON: &str = "nros_priority_plan.json";
@@ -55,6 +55,9 @@ pub struct PriorityRecord<'a> {
     /// [[component]] stack_bytes`), by bare name: each sched task's largest member
     /// stack, which `mem-report --levels` derives the level's stack from.
     pub member_stacks: &'a [(&'a str, u32)],
+    /// GitHub #7056 -- the executor shape the entry runs, and why when a
+    /// multi-sched-task plan runs on one executor.
+    pub executor: &'a ExecutorReport,
 }
 
 fn direction_str(d: Direction) -> &'static str {
@@ -79,6 +82,29 @@ impl PriorityRecord<'_> {
             "default"
         } else {
             "authored"
+        }
+    }
+
+    /// `executor_shape_cause`: `null`, or the split nodes with each group's
+    /// task, or the board with no task runner.
+    fn executor_cause_json(&self) -> Value {
+        match &self.executor.cause {
+            None => Value::Null,
+            Some(SchedContextsCause::SplitNodes(nodes)) => json!({
+                "split_nodes": nodes
+                    .iter()
+                    .map(|n| json!({
+                        "node": n.node,
+                        "groups": n.bindings
+                            .iter()
+                            .map(|(g, t)| json!({"group": g, "sched_task": t}))
+                            .collect::<Vec<_>>(),
+                    }))
+                    .collect::<Vec<_>>(),
+            }),
+            Some(SchedContextsCause::NoSchedTaskRunner { board }) => {
+                json!({ "board_without_sched_task_runner": board })
+            }
         }
     }
 
@@ -236,6 +262,10 @@ impl PriorityRecord<'_> {
                 "from_image": self.from_image,
             },
             "sched_tasks": sched_tasks,
+            // GitHub #7056 -- `sched_contexts` is one executor: the tasks are
+            // priority contexts, no task thread runs, and none preempts another.
+            "executor_shape": self.executor.shape.as_str(),
+            "executor_shape_cause": self.executor_cause_json(),
             "most_urgent_sched_task": self.most_urgent_sched_task(),
             "above_transport": self.derivation.map(|d| d.above_transport.clone()).unwrap_or_default(),
             "supervisor_priority": self.derivation.and_then(|d| d.supervisor_priority),
@@ -337,6 +367,9 @@ impl PriorityRecord<'_> {
                     }
                 ));
             }
+        }
+        if let Some(w) = self.executor.warning() {
+            out.push(w);
         }
         if let Some(p) = self.derivation.and_then(|d| d.supervisor_priority) {
             out.push(format!(
@@ -507,6 +540,58 @@ mod tests {
         );
     }
 
+    /// GitHub #7056 -- a node split across tasks puts the whole entry on one
+    /// executor. That used to be silent; the record now states the shape and
+    /// its cause, and the summary warns in plain words.
+    #[test]
+    fn a_single_executor_multi_task_entry_is_recorded_and_warned() {
+        let plan = PriorityPlan::for_target("freertos");
+        let mut fast = sched_task("fast", 3);
+        fast.members = vec![("sub_node".to_string(), "ctrl".to_string())];
+        let mut bulk = sched_task("bulk", 1);
+        bulk.members = vec![("sub_node".to_string(), "telem".to_string())];
+        let table = ResolvedSchedTaskTable {
+            sched_tasks: vec![fast, bulk],
+        };
+        let executor = ExecutorReport {
+            shape: super::super::ExecutorShape::SchedContexts,
+            cause: Some(SchedContextsCause::SplitNodes(table.group_split_nodes())),
+        };
+        let rec = PriorityRecord {
+            sched_task_key: "freertos",
+            plan: &plan,
+            from_image: false,
+            sched_tasks: Some(&table),
+            derivation: None,
+            nodes: &["sub_node"],
+            member_stacks: &[],
+            executor: &executor,
+        };
+        let j = rec.to_json();
+        assert_eq!(j["executor_shape"], "sched_contexts");
+        assert_eq!(
+            j["executor_shape_cause"],
+            json!({"split_nodes": [{"node": "sub_node", "groups": [
+                {"group": "ctrl", "sched_task": "fast"},
+                {"group": "telem", "sched_task": "bulk"},
+            ]}]})
+        );
+        let summary = rec.summary_lines().join("\n");
+        assert!(summary.contains("no task preempts another"), "{summary}");
+        assert!(
+            summary.contains("node `sub_node` (`ctrl` -> `fast`, `telem` -> `bulk`)"),
+            "{summary}"
+        );
+
+        let single = PriorityRecord {
+            executor: &ExecutorReport::single(),
+            ..rec
+        };
+        assert_eq!(single.to_json()["executor_shape"], "single");
+        assert_eq!(single.to_json()["executor_shape_cause"], Value::Null);
+        assert!(!single.summary_lines().join("\n").contains("WARNING"));
+    }
+
     /// GitHub #7058 -- authored priorities are never derived, so the record
     /// read `above_transport: false` for every one of them, even at 7 over a
     /// FreeRTOS transport at 4. It now states where the task actually runs.
@@ -528,6 +613,7 @@ mod tests {
             derivation: None,
             nodes: &[],
             member_stacks: &[],
+            executor: &ExecutorReport::single(),
         };
         let j = rec.to_json();
         assert_eq!(j["sched_tasks"][0]["origin"], "authored");
@@ -572,6 +658,7 @@ mod tests {
             derivation: Some(&derivation),
             nodes: &["mrm_handler"],
             member_stacks: &[],
+            executor: &ExecutorReport::single(),
         };
         let j = rec.to_json();
         assert_eq!(j["plan"]["reserved"]["transport"], json!([4, 4]));
@@ -646,6 +733,7 @@ mod tests {
                 "mrm_comfortable_stop_operator",
             ],
             member_stacks: &[],
+            executor: &ExecutorReport::single(),
         };
         let h = rec.to_header();
         assert!(h.contains("#define NROS_ENTRY_LEVEL_COUNT (2)"), "{h}");
@@ -742,6 +830,7 @@ mod tests {
             derivation: Some(&derivation),
             nodes: &[],
             member_stacks: &[],
+            executor: &ExecutorReport::single(),
         };
         let j = rec.to_json();
         assert_eq!(j["levels"][0]["max_levels"], 2);
@@ -784,6 +873,7 @@ mod tests {
             derivation: None,
             nodes: &[],
             member_stacks: &[],
+            executor: &ExecutorReport::single(),
         };
         assert_eq!(rec.to_json()["sched_tasks"], json!([]));
         let h = rec.to_header();

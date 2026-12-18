@@ -1193,6 +1193,28 @@ pub struct ResolvedSchedTask {
     pub members: Vec<(String, String)>,
 }
 
+// GitHub #7056.
+/// A node whose callback groups run on more than one sched task
+/// ([`ResolvedSchedTaskTable::group_split_nodes`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupSplitNode {
+    /// The node's bare name, as the table names its members.
+    pub node: String,
+    /// `(group, sched task)`, one per binding, in table order.
+    pub bindings: Vec<(String, String)>,
+}
+
+impl GroupSplitNode {
+    /// The bindings as "`group` -> `task`", comma-separated.
+    pub fn describe_bindings(&self) -> String {
+        self.bindings
+            .iter()
+            .map(|(g, t)| format!("`{g}` -> `{t}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
 /// The ordered sched task table for one deploy target.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedSchedTaskTable {
@@ -1245,19 +1267,35 @@ impl ResolvedSchedTaskTable {
     /// keep the single-executor sched-context path (`bind_group_sched`) for
     /// the plan.
     pub fn has_group_split_node(&self) -> bool {
-        let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
-        for (ti, sched_task) in self.sched_tasks.iter().enumerate() {
-            for (node, _group) in &sched_task.members {
-                match seen.get(node.as_str()) {
-                    Some(&first_ti) if first_ti != ti => return true,
-                    Some(_) => {}
-                    None => {
-                        seen.insert(node.as_str(), ti);
-                    }
-                }
+        !self.group_split_nodes().is_empty()
+    }
+
+    /// Every node whose callback groups the table puts on more than one sched
+    /// task, by node name, each with its `(group, sched task)` bindings in table
+    /// order. Empty when no node splits.
+    ///
+    /// The one answer behind [`Self::has_group_split_node`], the Rust entry's
+    /// refusal and the C/C++ entry's single-executor warning, so the three name
+    /// the same nodes and the same bindings.
+    // GitHub #7056.
+    pub fn group_split_nodes(&self) -> Vec<GroupSplitNode> {
+        let mut bindings_of: BTreeMap<&str, Vec<(String, String)>> = BTreeMap::new();
+        for sched_task in &self.sched_tasks {
+            for (node, group) in &sched_task.members {
+                bindings_of
+                    .entry(node.as_str())
+                    .or_default()
+                    .push((group.clone(), sched_task.name.clone()));
             }
         }
-        false
+        bindings_of
+            .into_iter()
+            .filter(|(_, b)| b.iter().any(|(_, t)| *t != b[0].1))
+            .map(|(node, bindings)| GroupSplitNode {
+                node: node.to_string(),
+                bindings,
+            })
+            .collect()
     }
 }
 

@@ -799,6 +799,7 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                         .map(|b| (n.name.as_deref().unwrap_or(n.exec.as_str()), b))
                 })
                 .collect();
+            let executor = plan.executor_report();
             let record = entry_codegen::priority_record::PriorityRecord {
                 sched_task_key: sched_key,
                 plan: plan_ref,
@@ -807,6 +808,7 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                 derivation: derivation.as_ref(),
                 nodes: &node_names,
                 member_stacks: &member_stacks,
+                executor: &executor,
             };
             for line in record.summary_lines() {
                 eprintln!("codegen entry: {line}");

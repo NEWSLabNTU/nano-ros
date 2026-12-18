@@ -1425,3 +1425,41 @@ fn an_unbound_node_is_set_up_on_the_boot_sched_task() {
     let plain = render(&c_sched_task_plan("linux"), Emitter::C).expect("emit");
     assert!(!plain.contains("\"aux\""));
 }
+
+/// GitHub #7056 -- the single-executor shape of a multi-sched-task plan names
+/// its cause: the split node with each group's task, or the board without a
+/// task runner. A plan that spawns its tasks has no cause and no warning.
+#[test]
+fn a_sched_contexts_plan_names_why_it_runs_on_one_executor() {
+    use super::{ExecutorShape, SchedContextsCause};
+
+    let split = group_split(cpp_sched_task_plan("linux")).executor_report();
+    assert_eq!(split.shape, ExecutorShape::SchedContexts);
+    let Some(SchedContextsCause::SplitNodes(nodes)) = &split.cause else {
+        panic!("a split node is the cause: {split:?}");
+    };
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0].node, "ctrl");
+    assert_eq!(
+        nodes[0].describe_bindings(),
+        "`ctrl_grp` -> `high`, `telem_grp` -> `low`"
+    );
+    let w = split.warning().expect("a sched-contexts plan warns");
+    assert!(w.contains("no task preempts another"), "{w}");
+    assert!(w.contains("node `ctrl`"), "{w}");
+
+    let no_runner = cpp_sched_task_plan("threadx").executor_report();
+    assert_eq!(no_runner.shape, ExecutorShape::SchedContexts);
+    assert_eq!(
+        no_runner.cause,
+        Some(SchedContextsCause::NoSchedTaskRunner {
+            board: "threadx".to_string()
+        })
+    );
+    assert!(no_runner.warning().unwrap().contains("board `threadx`"));
+
+    let spawned = cpp_sched_task_plan("freertos").executor_report();
+    assert_eq!(spawned.shape, ExecutorShape::SchedTasks);
+    assert_eq!(spawned.cause, None);
+    assert_eq!(spawned.warning(), None);
+}
