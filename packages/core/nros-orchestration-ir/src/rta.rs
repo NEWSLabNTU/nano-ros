@@ -2913,7 +2913,12 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
     // cannot name a wake refuses the verdict, but only once every other fact
     // is read, so the verdict lists what else is unstated under it (GitHub
     // #6820); a refusal found on the way wins over it.
-    let mut wake_refused = None;
+    //
+    // Every refusal from here on waits the same way (142's review of #7139):
+    // the first found is the verdict's, the rest and every missing fact are
+    // listed under it, so no refusal hides another or a fact the user can
+    // state.
+    let mut deferred: Vec<(Refusal, &'static str)> = Vec::new();
     let wake_runs = match wake::pass_wake_loads(core, me, os, preemption) {
         Ok(w) => {
             for l in w.loads {
@@ -2936,7 +2941,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             w.runs
         }
         Err(r) => {
-            wake_refused = Some(r);
+            deferred.push((r, "S7.R1"));
             Vec::new()
         }
     };
@@ -2969,7 +2974,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
                     PERIOD_RULE | PERIOD_BACKSTOP_RULE => {}
                     _ => gaps.push(gap("self-suspension", &r.construct)),
                 }
-                return refused(r, "S7.R5", gaps);
+                deferred.push((r, "S7.R5"));
             }
         }
     }
@@ -3008,7 +3013,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         }
         Err(tail::TailStop::Refused(r)) => {
             gaps.push(gap("self-suspension", &r.construct));
-            return refused(r, "S7.R1", gaps);
+            deferred.push((r, "S7.R1"));
         }
     }
 
@@ -3028,7 +3033,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         }
         Err((dim, Stop::Refused(r))) => {
             gaps.push(gap(dim, &r.construct));
-            return refused(r, "S7.R1", gaps);
+            deferred.push((r, "S7.R1"));
         }
     }
 
@@ -3043,7 +3048,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
                 construct: "a callback behind the kernel's server that waits one more pass".into(),
                 rule: "the kernel server's bound assumes a job starts within its supply",
             };
-            return refused(r, "S7.R5", gaps);
+            deferred.push((r, "S7.R5"));
         }
         for o in core
             .tasks
@@ -3061,21 +3066,29 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
     }
     missing.sort();
     missing.dedup();
-    if let Some(r) = wake_refused {
-        // GitHub #6820 -- the refusal first, then every missing fact, each
-        // kept as a gap so a reader keyed on its dim still sees it.
-        for g in &missing {
+    if !deferred.is_empty() {
+        // GitHub #6820 -- the refusal found first is the verdict's; every
+        // other refusal (as a `refusal` fact naming its construct and rule)
+        // and every missing fact follow under it, each kept as a gap so a
+        // reader keyed on its dim still sees it.
+        let mut rest = deferred.into_iter();
+        let (first, rule) = rest.next().expect("non-empty");
+        let mut also: Vec<Gap> = rest
+            .map(|(r, _)| gap("refusal", &format!("{}: {}", r.construct, r.rule)))
+            .collect();
+        also.extend(missing);
+        for g in &also {
             if !gaps.contains(g) {
                 gaps.push(g.clone());
             }
         }
         return verdict(
             Outcome::Refused {
-                construct: r.construct,
-                rule: r.rule,
-                also_missing: missing,
+                construct: first.construct,
+                rule: first.rule,
+                also_missing: also,
             },
-            "S7.R1",
+            rule,
             gaps,
         );
     }
@@ -6788,6 +6801,55 @@ mod tests {
             );
             let why = cb.outcome.no_bound().unwrap();
             assert!(why.contains("also missing"), "{why}");
+        }
+
+        // GitHub #6820 (142's review of #7139): a refusal reached after the
+        // wake's is listed under it, not lost, and neither hides a fact.
+        #[test]
+        fn a_wake_and_a_tail_piece_both_refused_are_one_verdict_naming_both() {
+            let mut c = boot_only();
+            c.tasks[0].c_us = None;
+            c.pass_wake = Some(PassWake {
+                complete: false,
+                unattributed: vec!["eth0".into()],
+                sources: Vec::new(),
+            });
+            let mut params = super::stated::pieces(&["/n"])
+                .into_iter()
+                .find(|p| p.kind == PieceKind::Parameters)
+                .unwrap();
+            params.suspension = Some(Suspension::Unbounded);
+            c.tail_pieces = vec![LevelPiece {
+                level: Some(0),
+                piece: params,
+                callbacks: Vec::new(),
+            }];
+            let v = analyse(&c);
+            let cb = v.iter().find(|v| v.callback == "cb").unwrap();
+            let Outcome::Refused {
+                construct,
+                also_missing,
+                ..
+            } = &cb.outcome
+            else {
+                panic!("{:?}", cb.outcome);
+            };
+            // The refusal found first is the verdict's: the wake's.
+            assert!(construct.contains("`eth0`"), "{construct}");
+            assert_eq!(cb.rule, "S7.R1");
+            // The tail piece's refusal follows, as a `refusal` fact.
+            assert!(
+                also_missing.iter().any(
+                    |g| g.dim == "refusal" && g.reason.contains("a wait mid-run with no bound")
+                ),
+                "{also_missing:?}"
+            );
+            // And an unrelated missing fact is still named.
+            assert!(
+                also_missing.iter().any(|g| g.dim == "execution-time"),
+                "{also_missing:?}"
+            );
+            assert!(cb.gaps.iter().any(|g| g.dim == "refusal"), "{:?}", cb.gaps);
         }
 
         #[test]
