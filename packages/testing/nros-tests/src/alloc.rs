@@ -288,6 +288,15 @@ pub const FREERTOS_AN536_PUBSUB_PORT: u16 = aux_port(PlatformId::FreertosMps2, 2
 /// `system.toml` states this port as its locator.
 pub const FREERTOS_C_LOGGING_PORT: u16 = aux_port(PlatformId::FreertosMps2, 4);
 
+/// GitHub #7073 -- the trace-capture acceptance image on FreeRTOS on POSIX
+/// (`packages/testing/fixtures/trace-capture`, image `freertos_posix`).
+pub const TRACE_CAPTURE_FREERTOS_POSIX_PORT: u16 = aux_port(PlatformId::FreertosPosix, 0);
+
+/// GitHub #7073 -- the trace-capture acceptance image on MPS3-AN536 under QEMU
+/// (image `an536`). On `FreertosMps2`'s window, as the board's other cells are
+/// (it has no platform axis of its own).
+pub const TRACE_CAPTURE_AN536_PORT: u16 = aux_port(PlatformId::FreertosMps2, 5);
+
 /// Does this cell's image BAKE its isolation values at build time?
 ///
 /// Native cells are ephemeral (runtime ports, `unique_ros_domain_id`); every

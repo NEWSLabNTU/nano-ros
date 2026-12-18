@@ -1480,22 +1480,15 @@ pub fn trace_file(trace: Option<Option<&Path>>, run_dir: &Path, image: &str) -> 
 /// command-line call. QEMU splits that option on commas and the guest's
 /// command line on spaces, so a path holding either is refused.
 pub fn with_trace_argument(plan: &RunPlan, path: &Path) -> Result<Option<RunPlan>, String> {
-    let Some(cfg) = plan.args.get("semihosting") else {
-        return Ok(None);
-    };
-    let p = path.display().to_string();
-    if p.contains([',', ' ', '\t', '\n']) {
-        return Err(format!(
-            "`--trace`: the file `{p}` holds a comma or a space, which QEMU's \
-             semihosting command line cannot carry; name a path without them"
-        ));
-    }
     let mut traced = plan.clone();
-    traced.args.insert(
-        "semihosting".to_string(),
-        format!("{cfg},arg=nros,arg=nros-trace={p}"),
-    );
-    Ok(Some(traced))
+    match nros_orchestration_ir::target_exec::with_trace_file(
+        &mut traced.args,
+        &path.display().to_string(),
+    ) {
+        Ok(true) => Ok(Some(traced)),
+        Ok(false) => Ok(None),
+        Err(e) => Err(format!("`--trace`: {e}")),
+    }
 }
 
 /// Where a session writes its plan and logs: `<ws>/build/nros/run/<image>/`.

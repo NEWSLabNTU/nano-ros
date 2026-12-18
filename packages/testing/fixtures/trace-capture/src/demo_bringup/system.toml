@@ -1,0 +1,40 @@
+# GitHub #7073 — the trace-capture acceptance: one timer and one application
+# marker, with the callback trace on, on the two boards the acceptance names.
+
+[system]
+name = "trace_capture"
+rmw = "zenoh"
+domain_id = 0
+default_launch = "system.launch.xml"
+
+[[component]]
+pkg = "talker_pkg"
+class = "talker_pkg::Talker"
+name = "talker"
+
+# FreeRTOS on POSIX, a host process: the router is on the loopback, on
+# `alloc::TRACE_CAPTURE_FREERTOS_POSIX_PORT` (= 11300).
+[image.freertos_posix]
+board = "freertos-posix"
+rmw = "zenoh"
+locator = "tcp/127.0.0.1:11300"
+
+[image.freertos_posix.knobs]
+trace = { callbacks = true }
+
+# MPS3-AN536 under QEMU's user network, where the host is 10.0.2.2: the
+# router is on `alloc::TRACE_CAPTURE_AN536_PORT` (= 8150). The trace leaves the
+# guest over semihosting.
+[image.an536]
+board = "mps3-an536-freertos"
+rmw = "zenoh"
+locator = "tcp/10.0.2.2:8150"
+stack_floor_image = "talker/rust/zenoh@mps3-an536-freertos"
+
+[image.an536.knobs]
+trace = { callbacks = true }
+
+# A QEMU user network can drop a handshake frame under host load; the budget
+# retries until the router answers (as the an536 pub/sub cell does).
+[board_config."mps3-an536-freertos"]
+connect_timeout_ms = 10000

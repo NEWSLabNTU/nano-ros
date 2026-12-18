@@ -1,0 +1,1 @@
+`nros trace show` marks a callback run that a capture flush may have overlapped, both on the run's own line and in the callback's summary, so time spent writing the capture is not taken for the callback's own. A new end-to-end test runs a one-timer image with an application marker on FreeRTOS on POSIX and on MPS3-AN536 under QEMU, and checks the decoded trace event by event.

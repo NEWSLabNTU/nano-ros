@@ -4152,6 +4152,33 @@ image = "an536_listener"
 target_dir = "target"
 target = "armv8r-none-eabihf"
 
+# GitHub #7073 -- the trace-capture acceptance: one timer and one application
+# marker with `trace.callbacks` on, so the image links the timestamped trace
+# ring and streams it out (a file on FreeRTOS on POSIX, semihosting on
+# MPS3-AN536). Consumed by `tests/trace_capture_e2e.rs`, which runs each image
+# with a capture asked for and asserts the decoded record sequence. The an536
+# row takes the `freertos` family's coordinate, as the board's other rows do.
+[[workspace_fixture]]
+id = "trace-capture-freertos-posix"
+platform = "freertos-posix"
+lang = "rust"
+rmw = "zenoh"
+dir = "packages/testing/fixtures/trace-capture"
+bringup = "src/demo_bringup"
+image = "freertos_posix"
+target_dir = "target-fixtures/freertos-posix"
+
+[[workspace_fixture]]
+id = "trace-capture-an536"
+platform = "freertos"
+lang = "rust"
+rmw = "zenoh"
+dir = "packages/testing/fixtures/trace-capture"
+bringup = "src/demo_bringup"
+image = "an536"
+target_dir = "target-fixtures/an536"
+target = "armv8r-none-eabihf"
+
 [[workspace_fixture]]
 id = "freertos-logging-smoke-mps2"
 platform = "freertos"

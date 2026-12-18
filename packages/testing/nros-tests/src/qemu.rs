@@ -642,6 +642,30 @@ impl QemuProcess {
         )
     }
 
+    /// [`Self::start_mps3_an536_user`], with the image asked to stream its
+    /// callback trace to `trace` on the host over semihosting: the argument
+    /// `nros run --trace` adds, from the same helper
+    /// ([`nros_orchestration_ir::target_exec::with_trace_file`]).
+    /// GitHub #7073.
+    pub fn start_mps3_an536_user_traced(binary: &Path, trace: &Path) -> TestResult<Self> {
+        let model = MPS3_AN536.nic_model()?;
+        let mut boot = MPS3_AN536
+            .boot()?
+            .arg("nic", &format!("user,model={model}"));
+        let asked = nros_orchestration_ir::target_exec::with_trace_file(
+            &mut boot.args,
+            &trace.display().to_string(),
+        )
+        .map_err(TestError::ProcessFailed)?;
+        if !asked {
+            return Err(TestError::ProcessFailed(format!(
+                "{}: the board states no semihosting, so the image cannot write a trace file",
+                MPS3_AN536.descriptor_path().display()
+            )));
+        }
+        Self::start(binary, boot)
+    }
+
     /// Start QEMU `mps3-an536` with its LAN9118 on a 100 Mbps
     /// [`crate::wire::WireLink`] whose far end is QEMU's user network with
     /// `hostfwd`, so a host peer reaches the guest exactly as through

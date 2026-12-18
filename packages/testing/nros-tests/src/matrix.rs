@@ -1682,6 +1682,13 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
             "the timing suite under an emulator reports a dead cycle counter and the profile writer refuses the run; a bench, not a delivery cell",
         ),
     ),
+    // GitHub #7073 -- one image's streamed callback trace, decoded.
+    (
+        "trace_capture_e2e",
+        NonCell::Probe(
+            "the callback trace a `trace.callbacks` image streams out (a host file on FreeRTOS on POSIX, semihosting on MPS3-AN536), decoded to its record sequence",
+        ),
+    ),
     (
         "trigger_conditions",
         NonCell::Probe("in-process guard and trigger conditions, no RMW"),

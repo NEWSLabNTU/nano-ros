@@ -897,6 +897,37 @@ pub fn udp_host_forwards(ports: &[u32], guest: &str) -> String {
         .join(",")
 }
 
+/// Ask a semihosting QEMU guest for a trace capture: append
+/// `arg=nros,arg=nros-trace=<path>` to the plan's `semihosting` arg, which
+/// the image reads with the semihosting command-line call and then opens
+/// `<path>` on the host. `Ok(false)` when the plan has no semihosting (the
+/// image then has no way to write a host file). QEMU splits the option on
+/// commas and the guest's command line on spaces, so a path holding either is
+/// refused. The one spelling of this argument, for `nros run --trace` and the
+/// test harness alike.
+///
+/// # Errors
+///
+/// `path` holds a comma or white space.
+// GitHub #7073.
+pub fn with_trace_file(
+    args: &mut std::collections::BTreeMap<String, String>,
+    path: &str,
+) -> Result<bool, String> {
+    let Some(cfg) = args.get("semihosting") else {
+        return Ok(false);
+    };
+    if path.contains([',', ' ', '\t', '\n']) {
+        return Err(format!(
+            "the trace file `{path}` holds a comma or a space, which QEMU's \
+             semihosting command line cannot carry; name a path without them"
+        ));
+    }
+    let traced = format!("{cfg},arg=nros,arg=nros-trace={path}");
+    args.insert("semihosting".to_string(), traced);
+    Ok(true)
+}
+
 impl BoardRun {
     /// `(kind, machine)` of `emulator`, when it is well formed.
     #[must_use]
