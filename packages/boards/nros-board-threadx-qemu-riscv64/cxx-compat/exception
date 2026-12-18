@@ -1,0 +1,23 @@
+// C++ compat for picolibc. `<exception>` is one of the headers the C++
+// standard requires of a freestanding implementation. A ported library derives
+// its error type from `std::exception` (tl_expected's `bad_expected_access`)
+// whether or not the build throws, so the class must exist. Only the class:
+// `terminate`, `exception_ptr` and `uncaught_exceptions` need a runtime this
+// target does not link.
+#ifndef NROS_THREADX_RISCV64_CXX_COMPAT_EXCEPTION
+#define NROS_THREADX_RISCV64_CXX_COMPAT_EXCEPTION
+
+namespace std {
+
+class exception {
+  public:
+    exception() noexcept = default;
+    exception(const exception&) noexcept = default;
+    exception& operator=(const exception&) noexcept = default;
+    virtual ~exception() = default;
+    virtual const char* what() const noexcept { return "std::exception"; }
+};
+
+} // namespace std
+
+#endif // NROS_THREADX_RISCV64_CXX_COMPAT_EXCEPTION

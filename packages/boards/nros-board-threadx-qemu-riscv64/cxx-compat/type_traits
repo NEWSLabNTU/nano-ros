@@ -24,6 +24,10 @@
 #ifndef NROS_THREADX_RISCV64_CXX_COMPAT_TYPE_TRAITS
 #define NROS_THREADX_RISCV64_CXX_COMPAT_TYPE_TRAITS
 
+// `std::size_t`, which a port reaching only <type_traits> / <utility> spells:
+// every hosted library makes it visible here, and `extent` is declared in it.
+#include <cstddef>
+
 namespace std {
 
 template <class T, T v>
@@ -175,6 +179,262 @@ struct decay {
 };
 template <class T>
 using decay_t = typename decay<T>::type;
+
+
+// The rest of what a ported library takes from a freestanding
+// `<type_traits>` (tl_expected 1.3.2 uses every trait below; Eigen needs the
+// same set). Each is the standard's definition. Where the language cannot
+// express a trait, it is the compiler's builtin that GCC (>= 9, the oldest
+// toolchain that reaches this shim is riscv64-unknown-elf-g++ 10.2) and Clang
+// both provide. The `nothrow` traits are `noexcept` expressions, not
+// `__is_nothrow_*`, which GCC gained only in 11. `cxx-compat-shim-facilities`
+// asserts each one against this shim, and the same assertions against the
+// host's libstdc++, so the two must agree.
+
+template <class...>
+using void_t = void;
+
+template <bool B>
+using bool_constant = integral_constant<bool, B>;
+
+template <class T>
+using remove_const_t = typename remove_const<T>::type;
+template <class T>
+using remove_volatile_t = typename remove_volatile<T>::type;
+
+template <class T>
+struct is_void : is_same<void, typename remove_cv<T>::type> {};
+
+template <class T>
+struct is_lvalue_reference : false_type {};
+template <class T>
+struct is_lvalue_reference<T&> : true_type {};
+template <class T>
+struct is_rvalue_reference : false_type {};
+template <class T>
+struct is_rvalue_reference<T&&> : true_type {};
+template <class T>
+struct is_reference
+    : bool_constant<is_lvalue_reference<T>::value || is_rvalue_reference<T>::value> {};
+
+template <class T>
+struct is_const : false_type {};
+template <class T>
+struct is_const<const T> : true_type {};
+
+template <class T>
+struct is_pointer_helper_ : false_type {};
+template <class T>
+struct is_pointer_helper_<T*> : true_type {};
+template <class T>
+struct is_pointer : is_pointer_helper_<typename remove_cv<T>::type> {};
+
+template <class T>
+struct is_member_pointer_helper_ : false_type {};
+template <class T, class U>
+struct is_member_pointer_helper_<T U::*> : true_type {};
+template <class T>
+struct is_member_pointer : is_member_pointer_helper_<typename remove_cv<T>::type> {};
+
+template <class T>
+struct is_null_pointer : is_same<decltype(nullptr), typename remove_cv<T>::type> {};
+
+template <class T>
+struct is_enum : bool_constant<__is_enum(T)> {};
+template <class T>
+struct is_class : bool_constant<__is_class(T)> {};
+template <class T>
+struct is_union : bool_constant<__is_union(T)> {};
+
+template <class T>
+struct is_integral_helper_ : false_type {};
+#define NROS_CXX_COMPAT_INTEGRAL_(T) \
+    template <>                      \
+    struct is_integral_helper_<T> : true_type {}
+NROS_CXX_COMPAT_INTEGRAL_(bool);
+NROS_CXX_COMPAT_INTEGRAL_(char);
+NROS_CXX_COMPAT_INTEGRAL_(signed char);
+NROS_CXX_COMPAT_INTEGRAL_(unsigned char);
+NROS_CXX_COMPAT_INTEGRAL_(wchar_t);
+NROS_CXX_COMPAT_INTEGRAL_(char16_t);
+NROS_CXX_COMPAT_INTEGRAL_(char32_t);
+NROS_CXX_COMPAT_INTEGRAL_(short);
+NROS_CXX_COMPAT_INTEGRAL_(unsigned short);
+NROS_CXX_COMPAT_INTEGRAL_(int);
+NROS_CXX_COMPAT_INTEGRAL_(unsigned int);
+NROS_CXX_COMPAT_INTEGRAL_(long);
+NROS_CXX_COMPAT_INTEGRAL_(unsigned long);
+NROS_CXX_COMPAT_INTEGRAL_(long long);
+NROS_CXX_COMPAT_INTEGRAL_(unsigned long long);
+#undef NROS_CXX_COMPAT_INTEGRAL_
+template <class T>
+struct is_integral : is_integral_helper_<typename remove_cv<T>::type> {};
+
+template <class T>
+struct is_floating_point
+    : bool_constant<is_same<float, typename remove_cv<T>::type>::value ||
+                    is_same<double, typename remove_cv<T>::type>::value ||
+                    is_same<long double, typename remove_cv<T>::type>::value> {};
+
+template <class T>
+struct is_arithmetic : bool_constant<is_integral<T>::value || is_floating_point<T>::value> {};
+
+template <class T>
+struct is_scalar
+    : bool_constant<is_arithmetic<T>::value || is_enum<T>::value || is_pointer<T>::value ||
+                    is_member_pointer<T>::value || is_null_pointer<T>::value> {};
+
+template <class T>
+struct add_lvalue_reference_helper_ {
+    using type = T;
+};
+template <class T>
+struct add_lvalue_reference_helper_<T&> {
+    using type = T&;
+};
+namespace _nros_tt_detail {
+template <class T>
+auto try_add_lvalue(int) -> T&;
+template <class T>
+auto try_add_lvalue(...) -> T;
+template <class T>
+auto try_add_rvalue(int) -> T&&;
+template <class T>
+auto try_add_rvalue(...) -> T;
+}  // namespace _nros_tt_detail
+template <class T>
+struct add_lvalue_reference {
+    using type = decltype(_nros_tt_detail::try_add_lvalue<T>(0));
+};
+template <class T>
+struct add_rvalue_reference {
+    using type = decltype(_nros_tt_detail::try_add_rvalue<T>(0));
+};
+template <class T>
+using add_lvalue_reference_t = typename add_lvalue_reference<T>::type;
+template <class T>
+using add_rvalue_reference_t = typename add_rvalue_reference<T>::type;
+
+template <class T>
+typename add_rvalue_reference<T>::type declval() noexcept;
+
+template <class T, class... Args>
+struct is_constructible : bool_constant<__is_constructible(T, Args...)> {};
+template <class T>
+struct is_default_constructible : is_constructible<T> {};
+template <class T>
+struct is_copy_constructible
+    : is_constructible<T, typename add_lvalue_reference<const T>::type> {};
+template <class T>
+struct is_move_constructible
+    : is_constructible<T, typename add_rvalue_reference<T>::type> {};
+
+template <class T, class U>
+struct is_assignable : bool_constant<__is_assignable(T, U)> {};
+template <class T>
+struct is_copy_assignable
+    : is_assignable<typename add_lvalue_reference<T>::type,
+                    typename add_lvalue_reference<const T>::type> {};
+template <class T>
+struct is_move_assignable
+    : is_assignable<typename add_lvalue_reference<T>::type,
+                    typename add_rvalue_reference<T>::type> {};
+
+template <class T, class... Args>
+struct is_trivially_constructible : bool_constant<__is_trivially_constructible(T, Args...)> {};
+template <class T>
+struct is_trivially_default_constructible : is_trivially_constructible<T> {};
+template <class T>
+struct is_trivially_copy_constructible
+    : is_trivially_constructible<T, typename add_lvalue_reference<const T>::type> {};
+template <class T>
+struct is_trivially_move_constructible
+    : is_trivially_constructible<T, typename add_rvalue_reference<T>::type> {};
+
+template <class T, class U>
+struct is_trivially_assignable : bool_constant<__is_trivially_assignable(T, U)> {};
+template <class T>
+struct is_trivially_copy_assignable
+    : is_trivially_assignable<typename add_lvalue_reference<T>::type,
+                              typename add_lvalue_reference<const T>::type> {};
+template <class T>
+struct is_trivially_move_assignable
+    : is_trivially_assignable<typename add_lvalue_reference<T>::type,
+                              typename add_rvalue_reference<T>::type> {};
+
+template <class T>
+struct is_trivially_copyable : bool_constant<__is_trivially_copyable(T)> {};
+
+namespace _nros_tt_detail {
+template <class T, class = void>
+struct is_destructible_ : false_type {};
+template <class T>
+struct is_destructible_<T, decltype(declval<T&>().~T())> : true_type {};
+}  // namespace _nros_tt_detail
+template <class T>
+struct is_destructible
+    : bool_constant<is_reference<T>::value ||
+                    (!is_void<T>::value && !is_function<T>::value &&
+                     _nros_tt_detail::is_destructible_<typename remove_extent<T>::type>::value)> {};
+template <class T>
+struct is_trivially_destructible
+#if defined(__clang__)
+    : bool_constant<__is_trivially_destructible(T)> {};
+#else
+    : bool_constant<is_destructible<T>::value && __has_trivial_destructor(T)> {};
+#endif
+
+namespace _nros_tt_detail {
+template <bool Constructible, class T, class... Args>
+struct nothrow_construct_ : false_type {};
+template <class T, class... Args>
+struct nothrow_construct_<true, T, Args...> : bool_constant<noexcept(T(declval<Args>()...))> {};
+template <class T>
+struct nothrow_construct_<true, T> : bool_constant<noexcept(T())> {};
+template <class T, class A>
+struct nothrow_construct_<true, T&, A> : bool_constant<noexcept(static_cast<T&>(declval<A>()))> {};
+template <bool Assignable, class T, class U>
+struct nothrow_assign_ : false_type {};
+template <class T, class U>
+struct nothrow_assign_<true, T, U> : bool_constant<noexcept(declval<T>() = declval<U>())> {};
+}  // namespace _nros_tt_detail
+template <class T, class... Args>
+struct is_nothrow_constructible
+    : _nros_tt_detail::nothrow_construct_<is_constructible<T, Args...>::value, T, Args...> {};
+template <class T>
+struct is_nothrow_default_constructible : is_nothrow_constructible<T> {};
+template <class T>
+struct is_nothrow_copy_constructible
+    : is_nothrow_constructible<T, typename add_lvalue_reference<const T>::type> {};
+template <class T>
+struct is_nothrow_move_constructible
+    : is_nothrow_constructible<T, typename add_rvalue_reference<T>::type> {};
+template <class T, class U>
+struct is_nothrow_assignable
+    : _nros_tt_detail::nothrow_assign_<is_assignable<T, U>::value, T, U> {};
+template <class T>
+struct is_nothrow_copy_assignable
+    : is_nothrow_assignable<typename add_lvalue_reference<T>::type,
+                            typename add_lvalue_reference<const T>::type> {};
+template <class T>
+struct is_nothrow_move_assignable
+    : is_nothrow_assignable<typename add_lvalue_reference<T>::type,
+                            typename add_rvalue_reference<T>::type> {};
+
+template <class...>
+struct conjunction : true_type {};
+template <class B>
+struct conjunction<B> : B {};
+template <class B, class... Bs>
+struct conjunction<B, Bs...> : conditional<bool(B::value), conjunction<Bs...>, B>::type {};
+template <class...>
+struct disjunction : false_type {};
+template <class B>
+struct disjunction<B> : B {};
+template <class B, class... Bs>
+struct disjunction<B, Bs...> : conditional<bool(B::value), B, disjunction<Bs...>>::type {};
+template <class B>
+struct negation : bool_constant<!bool(B::value)> {};
 
 }  // namespace std
 
