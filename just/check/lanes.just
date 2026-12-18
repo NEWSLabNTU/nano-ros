@@ -3025,6 +3025,32 @@ cpp-runtime:
         -o "$gen/nros-cpp-tests-runtime"/autoware_utils_polling_runtime "$_awu" \
         "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o "$nros_cpp_lib" -lpthread -ldl -lm
     "$gen/nros-cpp-tests-runtime"/autoware_utils_polling_runtime
+    # GitHub #7067 (RFC-0156) -- nano-ros's tf2 port: upstream Autoware's tf2
+    # call sites, as upstream writes them, built and RUN against known values
+    # (the same checks pass against ROS Humble's own tf2, measured), then
+    # parsed for a freestanding target: `-ffreestanding`, and `-nostdinc++`
+    # against both minimal libcpp shims. First, the carried upstream files are
+    # still upstream's.
+    python3 scripts/check-ported-upstream.py
+    _tf2_inc=(-Ipackages/api/nros-tf2/include -Ipackages/api/nros-tf2-geometry-msgs/include
+        -Ipackages/api/nros-cpp/tests/compile/tf2-msgs -Ipackages/api/nros-cpp/tests/compile)
+    for _tf2_f in tf2_port_runtime.cpp tf2_freestanding_probe.cpp tf2_upstream_call_sites.hpp; do
+        test -f "packages/api/nros-cpp/tests/compile/$_tf2_f" || { echo "ERROR: $_tf2_f is MISSING -- this check would pass on absence." >&2; exit 1; }
+    done
+    echo "  - Autoware's tf2 call sites compute upstream's values on nano-ros's tf2 port (runtime, GitHub #7067)"
+    "$_cxx" -std=c++17 -Wall -Wextra -Werror "${_tf2_inc[@]}" \
+        -o "$gen/nros-cpp-tests-runtime"/tf2_port_runtime \
+        packages/api/nros-cpp/tests/compile/tf2_port_runtime.cpp -lm
+    "$gen/nros-cpp-tests-runtime"/tf2_port_runtime
+    echo "  - nano-ros's tf2 port parses freestanding: -ffreestanding, and -nostdinc++ on the ThreadX and Zephyr shims (GitHub #7067)"
+    for _tf2_arm in "" "packages/boards/nros-board-threadx-qemu-riscv64/cxx-compat" "zephyr/cxx-compat"; do
+        _tf2_shim=()
+        if [ -n "$_tf2_arm" ]; then _tf2_shim=(-nostdinc++ -isystem "$_tf2_arm"); fi
+        "$_cxx" -std=c++14 -ffreestanding -fno-exceptions -fno-rtti -Wall -Wextra -Werror \
+            "${_tf2_shim[@]}" "${_tf2_inc[@]}" -fsyntax-only \
+            packages/api/nros-cpp/tests/compile/tf2_freestanding_probe.cpp \
+            || { echo "check-cpp: the tf2 port does not parse freestanding (${_tf2_arm:-host libstdc++})" >&2; exit 1; }
+    done
     # issue 2081 -- the three-argument handler's request header carries the
     # request id the backend's take_request_with_info slot reported (a frame-
     # lent function pointer and an arena-captured lambda), zero when none.

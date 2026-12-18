@@ -1,0 +1,21 @@
+# RFC-0156 D2 -- what this package carries from upstream, and the pin.
+#
+# A `[carried]` file is upstream's, byte for byte, from the released package
+# named below; its SHA-256 is recorded here and
+# `scripts/check-ported-upstream.py` recomputes it, so an edit fails. Never
+# edit one: a carried file that does not compile somewhere is fixed around
+# (RFC-0156 D5). An `[authored]` file is nano-ros's, at upstream's path, for a
+# header whose upstream needs what nano-ros does not carry; its own comment
+# says what it keeps and what it leaves out.
+
+package = "tf2_geometry_msgs"
+version = "0.25.24"
+distro = "humble"
+source = "ros-humble-tf2-geometry-msgs 0.25.24-1jammy.20261110.103251 (geometry2), verified unmodified with dpkg -V before copying"
+license = "BSD-3-Clause"
+
+[carried]
+"include/tf2_geometry_msgs/tf2_geometry_msgs.h" = "8f35a13dd5149b5578acc178ce09a8974e9c82d57881c4d01b79a048bfcdef1c"
+
+[authored]
+"include/tf2_geometry_msgs/tf2_geometry_msgs.hpp" = "upstream tf2_geometry_msgs.hpp: the Vector3, Point, Quaternion, Transform and Pose conversions unchanged; doTransform and every Stamped, covariance, wrench, polygon and Point32 conversion left out"
