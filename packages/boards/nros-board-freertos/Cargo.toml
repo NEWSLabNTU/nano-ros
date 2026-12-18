@@ -100,6 +100,10 @@ nros-cc-flags = { path = "../../tooling/nros-cc-flags" }
 nros-zephyr-build = { path = "../../tooling/nros-zephyr-build" }
 
 [features]
+# GitHub #7073 -- the portable timestamped trace ring, the default trace sink
+# on a board with no platform recorder. `nros build` turns it on when the
+# image states `trace.callbacks` (and a non-zero `trace.ring_bytes`).
+trace-ring = ["nros/trace-ring"]
 default = []
 # Issue 2017 (RFC-0108 D6) -- this image runs LEVELS, so its kernel is built
 # with configUSE_TIME_SLICING 0 (build.rs defines NROS_FREERTOS_LEVEL_IMAGE on

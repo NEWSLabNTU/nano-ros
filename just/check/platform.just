@@ -1767,6 +1767,15 @@ foreign-env-path-inputs:
 rtos-feature-set-excludes-analysis:
     @cmake -P scripts/check/rtos-feature-set-excludes-analysis.cmake
 
+# GitHub #7073 -- the CMake road turns `trace.callbacks` / `trace.ring_bytes`
+# into nros-c / nros-cpp's `trace-callbacks` / `trace-ring`. ASKS
+# `nros_feature_set` for every crate x platform with the knob rows set, and
+# holds the output to the rule; a planted set missing the ring is the
+# negative control, every run. Buildless, under a second.
+# guideline: none -- a feature-assembly rule with one owner, no guideline covers it
+feature-set-trace-knobs:
+    @cmake -P scripts/check/feature-set-trace-knobs.cmake
+
 # Issue 1753 — a crt-free (`-nostartfiles`) board image must define what crt0 /
 # crtbegin would have: a linker script owning `.init_array` owns `.preinit_array`
 # and `.fini_array` with their bounds too (newlib names all three), and every

@@ -335,9 +335,16 @@ the cargo, CMake and NuttX roads all get the ring the same way. Zephyr never
 enables `trace-ring`, because it keeps CTF and its own CTF RAM ring
 (`zephyr.trace_ring_bytes`).
 
+**Delivery.** `trace.callbacks` is an image knob on every platform.
+- On the cargo road, the CLI's facade turns on `nros/trace-callbacks` and, with
+  a non-zero `trace.ring_bytes`, the board crate's `trace-ring`. Only a board
+  with no platform recorder declares `trace-ring` (Linux, and FreeRTOS on POSIX,
+  MPS3-AN536 and S32Z270), so asking the crate keeps the ring off Zephyr.
+- On the CMake road, `nros_feature_set` reads the same two knobs, as the build
+  scripts will see them (`nros_image_env_value`), and adds `trace-callbacks`
+  and `trace-ring` for nros-c and nros-cpp. Zephyr never calls it.
+
 **Still to come, in later steps of GitHub #7073:**
-- delivering `trace.callbacks` and `trace.ring_bytes` to non-Zephyr images on
-  the cargo and CMake roads;
 - a `nros run` capture that moves the ring off the target (semihosting or
   UART framing under QEMU, a file on Linux and FreeRTOS on POSIX);
 - a reader for the ring in D3's converter.
