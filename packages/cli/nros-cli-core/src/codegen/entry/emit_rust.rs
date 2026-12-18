@@ -6,7 +6,7 @@
 //! renderer is its SECOND rendering of the same facts, and phase-432 W2.4
 //! finally made that pay: both now render
 //! [`nros_entry_lower::LoweredEntry`], and a parity corpus
-//! (`packages/cli/nros-entry-lower/testdata/parity/`) is rendered by each and
+//! (`packages/tooling/nros-entry-lower/testdata/parity/`) is rendered by each and
 //! compared. That comparison is the "byte-level diff against the proc-macro
 //! output" this file's doc comment promised from 2024 and never had — RFC-0091
 //! §7, and the reason the file is still here rather than deleted.

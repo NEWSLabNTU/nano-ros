@@ -9,7 +9,7 @@
 //!
 //! So the two renderers stay and the FACTS are shared: both consume
 //! [`nros_entry_lower::LoweredEntry`]. This module renders the shared corpus
-//! at `packages/cli/nros-entry-lower/testdata/parity/*.json` and byte-pins the
+//! at `packages/tooling/nros-entry-lower/testdata/parity/*.json` and byte-pins the
 //! result; `nros-macros`' own `entry_parity` test renders the SAME corpus with
 //! `quote!` and compares against these files, token for token.
 //!
@@ -38,7 +38,7 @@ use nros_entry_lower::LoweredEntry;
 /// side writes for itself can drift into comparing different inputs while
 /// staying green, which is the exact defect class this wave exists to remove.
 pub(crate) fn corpus_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../nros-entry-lower/testdata/parity")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tooling/nros-entry-lower/testdata/parity")
 }
 
 /// Every corpus case, by name, sorted.

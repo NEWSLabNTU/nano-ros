@@ -26,7 +26,7 @@ A chapter the book's table of contents marks `(…, dormant)` or `(…, retired)
 not read — derived from `SUMMARY.md`, the same rule `check-book-links.py` uses.
 
 And the retired host-board words (`RETIRED_BOARD_KEYS` in
-`packages/cli/nros-entry-lower/src/lib.rs`, harvested, not copied) appear as a
+`packages/tooling/nros-entry-lower/src/lib.rs`, harvested, not copied) appear as a
 board nowhere in the book: the CLI's refusal of one names `linux`, and the
 book describes the current release only. "As a board" means: in a board position above,
 as `nros new --platform <word>`, or as an inline `` `<word>` `` on a line that
@@ -67,7 +67,7 @@ except ModuleNotFoundError:  # 3.10 backport, same spelling as the sibling gates
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 INDEX = ROOT / "nros-sdk-index.toml"
-RETIRED_SRC = ROOT / "packages/cli/nros-entry-lower/src/lib.rs"
+RETIRED_SRC = ROOT / "packages/tooling/nros-entry-lower/src/lib.rs"
 
 BEGIN = re.compile(r"<!-- board-names:begin[^>]*-->\n")
 END = "<!-- board-names:end -->"

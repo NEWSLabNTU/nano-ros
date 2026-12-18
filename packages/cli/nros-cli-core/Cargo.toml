@@ -56,7 +56,7 @@ clap_complete = { version = "=4.6.3", features = ["unstable-dynamic"] }
 eyre = "0.6"
 # phase-262 W1/W2 — pkg_index + launch_parser extracted to leaf crates;
 # re-exported as `pkg_index` / `launch_parser`.
-nros-pkg-index = { path = "../nros-pkg-index" }
+nros-pkg-index = { path = "../../tooling/nros-pkg-index" }
 nros-launch-parser = { path = "../nros-launch-parser" }
 # phase-443 W3 (RFC-0097 D4) — the launcher is its own crate and binary now.
 # This crate re-exports its `pin` / `dispatch` / `store_root` / `checkout`

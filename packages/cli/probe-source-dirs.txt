@@ -9,8 +9,6 @@
 packages/api/nros
 packages/api/nros-c
 packages/api/nros-cpp
-packages/cli/nros-entry-lower
-packages/cli/nros-pkg-index
 packages/core/nros-core
 packages/core/nros-env
 packages/core/nros-executor-layout
@@ -34,7 +32,9 @@ packages/tooling/nros-build-paths
 packages/tooling/nros-cargo-profile
 packages/tooling/nros-cc-flags
 packages/tooling/nros-diagnostic-codes
+packages/tooling/nros-entry-lower
 packages/tooling/nros-knob-catalog
+packages/tooling/nros-pkg-index
 packages/tooling/nros-platform-config
 packages/tooling/nros-rt-driver
 packages/tooling/nros-rt-ir

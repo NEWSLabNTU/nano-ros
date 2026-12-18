@@ -37,7 +37,7 @@
 //!
 //! ## Where the inputs live
 //!
-//! The corpus is `packages/cli/nros-entry-lower/testdata/parity/*.json` — in
+//! The corpus is `packages/tooling/nros-entry-lower/testdata/parity/*.json` — in
 //! the crate BOTH producers depend on, not in either producer's own tree, so
 //! neither side can quietly cover a different set. The CLI's rendering is
 //! `packages/cli/nros-cli-core/testdata/entry/parity_<case>.rs.golden`,
@@ -63,7 +63,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn corpus_dir() -> PathBuf {
-    repo_root().join("packages/cli/nros-entry-lower/testdata/parity")
+    repo_root().join("packages/tooling/nros-entry-lower/testdata/parity")
 }
 
 fn cli_golden(case: &str) -> PathBuf {

@@ -213,6 +213,9 @@ jobs:
           filters: |
             scaffold:
               - 'packages/cli/**'
+              # GitHub #6842 — two CLI crates moved to tooling; keep them.
+              - 'packages/tooling/nros-pkg-index/**'
+              - 'packages/tooling/nros-entry-lower/**'
               - 'nros-sdk-index.toml'
               - 'scripts/ci/scaffold-journey-check.sh'
             colcon:

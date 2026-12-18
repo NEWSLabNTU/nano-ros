@@ -29,23 +29,22 @@ proc-macro2 = { workspace = true }
 #     (issue 0083): the macro used to dep `nros-build`, which pulls ALL of
 #     nros-cli-core (planner/codegen/orchestration + the ros-launch-manifest
 #     submodule) just for these two self-contained modules. Depending on the
-#     leaves directly drops the whole CLI from every nros/nros-c/app build. The
-#     paths cross into the `packages/cli/` sub-workspace — fine: a path dep groups
-#     by lockfile, not visibility, and proc-macro deps are host-only at the
-#     consumer's compile time.
+#     leaves directly drops the whole CLI from every nros/nros-c/app build.
+#     GitHub #6842: both leaves live in `packages/tooling/`, members of this
+#     workspace, so this path no longer crosses into `packages/cli/`.
 toml = "0.8"
 # phase-307 W4 (second half) — read the `nros configure`-produced source-metadata
 # sidecars so the macro sizes the executor for the entities the RECORDER saw
 # (timers included), not just the ones the launch wiring names. Host-only, like
 # every other dep here; the reader walks `Value` and mirrors no schema struct.
 serde_json = "1.0"
-nros-pkg-index = { path = "../../cli/nros-pkg-index" }
+nros-pkg-index = { path = "../../tooling/nros-pkg-index" }
 # phase-432 W2.4 (RFC-0091 §4) — Stage 2 of the ENTRY pipeline: the per-node
 # runtime bake this macro and `nros dev codegen entry`'s Rust renderer both emit.
 # `no_std`, `serde` and nothing else, on purpose: this crate exists to be
 # affordable HERE, and a heavy dependency lands in every downstream user's
 # entry build, which is the force behind issue 0083 above.
-nros-entry-lower = { path = "../../cli/nros-entry-lower" }
+nros-entry-lower = { path = "../../tooling/nros-entry-lower" }
 # Issue 2732 -- read the image's sizing descriptor (named by `nros build` as
 # `NROS_SIZING_DESCRIPTOR`) to refuse an image whose own sched-task table spawns
 # stacks the descriptor did not state. serde + toml only.
@@ -59,8 +58,7 @@ nros-rt-driver = { path = "../../tooling/nros-rt-driver" }
 nros-system-include = { path = "../../tooling/nros-system-include" }
 # RFC-0052 / phase-296 R2 — `model = "..."` arm: parse a play_launch-resolved
 # SystemModel at compile time (the canonical bake input). Same vendored crate
-# the CLI uses; path crosses into the cli sub-workspace (host-only proc-macro
-# dep, same rationale as nros-pkg-index / nros-launch-parser above).
+# the CLI uses (a host-only proc-macro dep).
 ros-launch-manifest-model = { git = "https://github.com/NEWSLabNTU/ros-launch-manifest.git", tag = "v0.3.51" }
 
 [lints]

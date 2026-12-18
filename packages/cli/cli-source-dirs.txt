@@ -22,7 +22,9 @@ packages/tooling/nros-build-paths
 packages/tooling/nros-cargo-profile
 packages/tooling/nros-cc-flags
 packages/tooling/nros-diagnostic-codes
+packages/tooling/nros-entry-lower
 packages/tooling/nros-knob-catalog
+packages/tooling/nros-pkg-index
 packages/tooling/nros-platform-config
 packages/tooling/nros-qemu-ladder
 packages/tooling/nros-rt-driver

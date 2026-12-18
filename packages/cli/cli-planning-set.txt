@@ -14,12 +14,10 @@
 + packages/cli/cli-planning-set.txt
 + packages/cli/nros-cli
 + packages/cli/nros-cli-core
-+ packages/cli/nros-entry-lower
 + packages/cli/nros-lang
 + packages/cli/nros-launch-parser
 + packages/cli/nros-launcher
 + packages/cli/nros-msg-to-idl
-+ packages/cli/nros-pkg-index
 + packages/cli/rosidl-bindgen
 + packages/cli/rosidl-codegen
 + packages/cli/rosidl-lower
@@ -37,7 +35,9 @@
 + packages/tooling/nros-cargo-profile
 + packages/tooling/nros-cc-flags
 + packages/tooling/nros-diagnostic-codes
++ packages/tooling/nros-entry-lower
 + packages/tooling/nros-knob-catalog
++ packages/tooling/nros-pkg-index
 + packages/tooling/nros-platform-config
 + packages/tooling/nros-qemu-ladder
 + packages/tooling/nros-rt-driver
@@ -84,7 +84,6 @@
 - packages/cli/nros-cli-core/testdata
 - packages/cli/nros-cli-core/tests
 - packages/cli/nros-cli/tests
-- packages/cli/nros-entry-lower/testdata
 - packages/cli/nros-launcher/tests
 - packages/cli/nros-msg-to-idl/tests
 - packages/cli/rosidl-bindgen/tests
@@ -95,6 +94,7 @@
 - packages/core/nros-core/tests
 - packages/core/nros-orchestration-ir/tests
 - packages/core/nros-rmw/tests
+- packages/tooling/nros-entry-lower/testdata
 - packages/tooling/nros-platform-config/tests
 - packages/tooling/nros-rt-driver/tests
 - packages/tooling/nros-rt-ir/tests
