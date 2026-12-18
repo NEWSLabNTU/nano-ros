@@ -50,7 +50,9 @@ set(_NROS_FREERTOS_SHARED_C
     "${_NROS_BOARDS_COMMON_C_DIR}/nros_rtos_run_components.c"
     "${_NROS_BOARDS_COMMON_C_DIR}/cxx_static_abi.c"  # issue 1753
     "${_NROS_FREERTOS_FAMILY_DIR}/c/freertos_c_entry.c"
-    "${_NROS_BOARD_DIR}/c/board_an536.c")
+    "${_NROS_BOARD_DIR}/c/board_an536.c"
+    # GitHub #7062 -- the PL031 wall clock (`nros_board_wall_clock_ns`, weak).
+    "${_NROS_BOARD_DIR}/c/board_an536_rtc.c")
 
 foreach(_f
         "${_NROS_BOARD_CONFIG_DIR}/FreeRTOSConfig.h"

@@ -1595,6 +1595,15 @@ void nros_platform_freertos_clock_resolve_point(void) {}
 static uint8_t s_wall_clock_phase = NROS_FREERTOS_CLOCK_UNRESOLVED;
 static uint8_t s_wall_clock_latched = NROS_CLOCK_SOURCE_NONE;
 
+static void nros_freertos_clock_report(const char *msg, size_t len, void *ctx) {
+    (void) ctx;
+    nros_platform_log_writer_fn writer = nros_platform_freertos_log_writer;
+    if (writer != NULL) {
+        /* Severity 2 = info. No logger name: the line already says `nros:`. */
+        writer(2, (const uint8_t *) "", 0, (const uint8_t *) msg, (uintptr_t) len);
+    }
+}
+
 static bool nros_freertos_clock_try(uint8_t source, uint32_t settle_ms, void *ctx) {
     (void) settle_ms;
     (void) ctx;
@@ -1604,6 +1613,17 @@ static bool nros_freertos_clock_try(uint8_t source, uint32_t settle_ms, void *ct
         uint64_t ns = 0ULL;
         return nros_freertos_host_realtime_ns(&ns);
     }
+#else
+    case NROS_WALL_CLOCK_SOURCE_PLATFORM: {
+        /* GitHub #7062: bare-metal FreeRTOS keeps no wall clock of its own, so
+         * `platform` never answers here. Say so, and what does answer. */
+        static const char why[] =
+            "nros: this FreeRTOS port has no platform wall clock; for epoch stamps "
+            "select [knobs.clock] source = \"board\" on a board that defines "
+            "nros_board_wall_clock_ns";
+        nros_freertos_clock_report(why, sizeof(why) - 1, ctx);
+        return false;
+    }
 #endif
 #ifdef NROS_CLOCK_HAS_BOARD
     case NROS_WALL_CLOCK_SOURCE_BOARD:
@@ -1611,15 +1631,6 @@ static bool nros_freertos_clock_try(uint8_t source, uint32_t settle_ms, void *ct
 #endif
     default:
         return false;
-    }
-}
-
-static void nros_freertos_clock_report(const char *msg, size_t len, void *ctx) {
-    (void) ctx;
-    nros_platform_log_writer_fn writer = nros_platform_freertos_log_writer;
-    if (writer != NULL) {
-        /* Severity 2 = info. No logger name: the line already says `nros:`. */
-        writer(2, (const uint8_t *) "", 0, (const uint8_t *) msg, (uintptr_t) len);
     }
 }
 
