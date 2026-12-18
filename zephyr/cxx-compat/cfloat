@@ -1,0 +1,13 @@
+// A system header to the compiler: `#include_next` is a GCC extension (see
+// <cmath> beside this file).
+#pragma GCC system_header
+// <cfloat> for Zephyr targets. <cfloat> is one of the headers the
+// C++ standard requires of a freestanding implementation, and a ported library
+// carried unchanged (tf2's LinearMath/Scalar.hpp) includes it. The toolchain's
+// own when there is one; on Zephyr's minimal libcpp, which has none, it is
+// exactly <float.h>'s macros, since <cfloat> declares nothing in namespace std.
+#if defined(__has_include_next) && __has_include_next(<cfloat>)
+#  include_next <cfloat>
+#else
+#  include <float.h>
+#endif

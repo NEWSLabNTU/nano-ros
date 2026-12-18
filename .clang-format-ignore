@@ -27,3 +27,10 @@ packages/api/nros-cpp/tests/compile/rclcpp-examples/upstream/**
 # GitHub #6969 -- autoware_utils_rclcpp's headers, unmodified fixtures.
 packages/api/nros-cpp/tests/compile/autoware-utils-upstream/**
 packages/api/nros-cpp/tests/compile/rclcpp-examples/ported/**
+# RFC-0156 (GitHub #7067) -- ported ROS libraries keep UPSTREAM's style: the
+# carried files are byte for byte (`check-ported-upstream` hashes them), and
+# the authored ones stand at upstream's path in upstream's shape. The call-site
+# fixture quotes Autoware as upstream writes it.
+packages/api/nros-tf2/include/**
+packages/api/nros-tf2-geometry-msgs/include/**
+packages/api/nros-cpp/tests/compile/tf2_upstream_call_sites.hpp

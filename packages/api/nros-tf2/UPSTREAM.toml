@@ -1,0 +1,42 @@
+# RFC-0156 D2 -- what this package carries from upstream, and the pin.
+#
+# A `[carried]` file is upstream's, byte for byte, from the released package
+# named below; its SHA-256 is recorded here and
+# `scripts/check-ported-upstream.py` recomputes it, so an edit fails. Never
+# edit one: a carried file that does not compile somewhere is fixed around
+# (RFC-0156 D5). An `[authored]` file is nano-ros's, at upstream's path, for a
+# header whose upstream needs what nano-ros does not carry; its own comment
+# says what it keeps and what it leaves out.
+
+package = "tf2"
+version = "0.25.24"
+distro = "humble"
+source = "ros-humble-tf2 0.25.24-1jammy.20261105.205742 (geometry2), verified unmodified with dpkg -V before copying"
+license = "BSD-3-Clause; tf2/LinearMath is zlib (Bullet Physics), as each file's header says"
+
+[carried]
+"include/tf2/LinearMath/Matrix3x3.h" = "318b26d7ad7a086fba45855d4e2b8ea2e76c8c1900a7e06aaff798c6342bcea9"
+"include/tf2/LinearMath/Matrix3x3.hpp" = "e44eed6c9f1321863f244391baf83bea72212a114c1af70cf0d7bd53df389619"
+"include/tf2/LinearMath/MinMax.h" = "f713385e6fae951646ce17b829fee808424b92ddaee916fdb5dc5a25b15f4a8f"
+"include/tf2/LinearMath/MinMax.hpp" = "568adcc8baab2d7494c0cd24661fcc5e7891892ea69041c4313305a5e143970a"
+"include/tf2/LinearMath/QuadWord.h" = "b5afccb8da229b590f8f3f4fed2d30a53e36973d7b68129cb520e870e66c626d"
+"include/tf2/LinearMath/QuadWord.hpp" = "5b1bdb013dcb318a4ee962d528fea751abdb17d3deaa831794d1d8032034a231"
+"include/tf2/LinearMath/Quaternion.h" = "f59904042ff2652b1e8902ebeca3e833712cb6b0d3e96eac3a982e77e2228864"
+"include/tf2/LinearMath/Quaternion.hpp" = "cf3fbf86b281f8c1965c3acc5f165061a0f31b2da4ef2d51613394186a1cfc60"
+"include/tf2/LinearMath/Scalar.h" = "5b49f07e1348f2f15220078d3a6eef56ce1fdec58b080a7a921a83ec49de1f83"
+"include/tf2/LinearMath/Scalar.hpp" = "4a623268710d7d58ab4e6edca3998ea19f22749c00563824094e02c401c780f1"
+"include/tf2/LinearMath/Transform.h" = "b252e0f49e012f40d174c5b88459e6f86800f0001d00914c0096ba693287dd0e"
+"include/tf2/LinearMath/Transform.hpp" = "7f9b3ceda58e5a7704b8249872892c61d1bb3fed51ba5885884d63d50cc365c4"
+"include/tf2/LinearMath/Vector3.h" = "5824c57dd580344862846cf5c308447449cf435259cb04e697e2aac2e26054a5"
+"include/tf2/LinearMath/Vector3.hpp" = "8a4d0017a09c61ba709d0784883162792a28c1269257c4587cc6ccb9050ff208"
+"include/tf2/convert.h" = "4324305819a8681dca391e3d4c7e5ef548e17bccb6cac2168c0ebe7aed895e50"
+"include/tf2/impl/convert.h" = "871fb208e81beef01b914c8531bdba679c424c464b04fe096d607b450d2129d6"
+"include/tf2/impl/convert.hpp" = "25e194e8a24e56da5b0886a972c7b5592bb1b5e85958a827be9896c75ef38868"
+"include/tf2/impl/utils.h" = "97e45aeae1692b0af03a96869e7c556657a2d0a3736ba88a91ef026c2ec0c9b0"
+"include/tf2/utils.h" = "3a1243484d88033c9d0a62157bf2857206e6b1dd361051aa4fe9112b72cd4edf"
+"include/tf2/utils.hpp" = "c5398f00318f647e7cdd040f0cc51cc7167f4e7b7b0d0f568041b582a9af8039"
+"include/tf2/visibility_control.h" = "09d28d77e781dffed0b7d3c8c93eae6814bb3e299e19f7a0a440d5dab8a6c182"
+
+[authored]
+"include/tf2/convert.hpp" = "upstream tf2/convert.hpp: toMsg/fromMsg declarations and both convert overloads; doTransform, getTimestamp, getFrameId and the covariance helpers left out"
+"include/tf2/impl/utils.hpp" = "upstream tf2/impl/utils.hpp: getEulerYPR and getYaw unchanged; the Stamped, QuaternionStamped and generic toQuaternion overloads left out"
