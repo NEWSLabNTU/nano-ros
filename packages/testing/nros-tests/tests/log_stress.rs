@@ -95,6 +95,92 @@ fn delivered(out: &str) -> (BTreeSet<(usize, usize)>, BTreeSet<usize>) {
     (threads, isr)
 }
 
+/// GitHub #7078 -- console lines that carry a record marker but do not parse
+/// as a record: a garbled line is a record the console printed and the parser
+/// lost, which is not nros_log's loss.
+fn unparsed_record_lines(out: &str) -> Vec<(usize, &str)> {
+    out.lines()
+        .enumerate()
+        .filter(|(_, l)| {
+            (l.contains(LOG_STRESS_THREAD_RECORD) || l.contains(LOG_STRESS_ISR_RECORD))
+                && delivered(l) == Default::default()
+        })
+        .map(|(i, l)| (i + 1, l))
+        .collect()
+}
+
+/// GitHub #7078 -- where a missing thread record should have been: the lines
+/// from its thread's previous record to its next one, drop notices included.
+/// Bounded, because one record's neighbours can be far apart under load.
+fn neighbourhood(out: &str, (t, r): (usize, usize)) -> String {
+    const MAX_LINES: usize = 40;
+    let lines: Vec<&str> = out.lines().collect();
+    let at = |rec: usize| {
+        let want = format!("{LOG_STRESS_THREAD_RECORD}{t:02} r{rec:04}");
+        lines.iter().position(|l| l.contains(&want))
+    };
+    let from = r.checked_sub(1).and_then(at).unwrap_or(0);
+    let to = at(r + 1).unwrap_or(lines.len().saturating_sub(1));
+    let (from, to) = if from <= to { (from, to) } else { (to, from) };
+    let mut shown: Vec<String> = lines[from..=to.min(lines.len().saturating_sub(1))]
+        .iter()
+        .enumerate()
+        .filter(|(i, l)| {
+            *i == 0
+                || l.contains(ZEPHYR_LOG_MESSAGES_DROPPED)
+                || l.contains(&format!("{LOG_STRESS_THREAD_RECORD}{t:02} "))
+                || *i + from == to
+        })
+        .map(|(i, l)| format!("  {:>6}: {l}", from + i + 1))
+        .collect();
+    if shown.len() > MAX_LINES {
+        let tail = shown.split_off(shown.len() - MAX_LINES / 2);
+        shown.truncate(MAX_LINES / 2);
+        shown.push("  ...".into());
+        shown.extend(tail);
+    }
+    format!(
+        "lines {}..{} of the console:\n{}",
+        from + 1,
+        to + 1,
+        shown.join("\n")
+    )
+}
+
+/// GitHub #7078 -- on a loss beyond Zephyr's count, keep the WHOLE console
+/// (the run harness keeps only a log's last 256 KiB, and the records are
+/// missing across the whole run) and say where each missing record should
+/// have been.
+fn keep_loss_evidence(out: &str, missing_threads: &[(usize, usize)], missing_isr: &[usize]) {
+    let dir = nros_tests::build_dir(nros_tests::kind::FAILED_RUN_LOGS, &[]);
+    let path = dir.join("log_stress--full-console.log");
+    match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, out)) {
+        Ok(()) => eprintln!("log stress: the full console is kept at {}", path.display()),
+        Err(e) => eprintln!("log stress: could not keep the full console: {e}"),
+    }
+    let garbled = unparsed_record_lines(out);
+    eprintln!(
+        "log stress: {} line(s) carry a record marker but do not parse{}",
+        garbled.len(),
+        if garbled.is_empty() { "" } else { ":" }
+    );
+    for (n, l) in garbled.iter().take(8) {
+        eprintln!("  {n:>6}: {l}");
+    }
+    for pair in missing_threads.iter().take(4) {
+        eprintln!(
+            "log stress: missing thread record {pair:?}, {}",
+            neighbourhood(out, *pair)
+        );
+    }
+    if !missing_isr.is_empty() {
+        eprintln!(
+            "log stress: missing interrupt record(s) {:?}",
+            missing_isr.iter().take(16).collect::<Vec<_>>()
+        );
+    }
+}
+
 #[test]
 fn concurrent_loggers_and_an_interrupt_lose_no_record() {
     let binary = build_log_stress_smp().require("the log stress image");
@@ -140,6 +226,9 @@ fn concurrent_loggers_and_an_interrupt_lose_no_record() {
     let missing_isr: Vec<usize> = (0..isr_records).filter(|r| !isr.contains(r)).collect();
     let missing = missing_threads.len() + missing_isr.len();
     eprintln!("log stress: console missing {missing}, Zephyr reported {zephyr_dropped} dropped");
+    if missing > zephyr_dropped {
+        keep_loss_evidence(&out, &missing_threads, &missing_isr);
+    }
     assert!(
         missing <= zephyr_dropped,
         "the re-entrant console sink lost {} thread record(s) (first {:?}) and {} interrupt \
@@ -156,5 +245,27 @@ fn concurrent_loggers_and_an_interrupt_lose_no_record() {
         serial < total,
         "the serialised sink got all {total} records, so the run never contended and the \
          console's full count proves nothing: raise the loggers or the sink's hold time"
+    );
+}
+
+// GitHub #7078 -- the evidence helpers, on a console written by hand.
+#[test]
+fn a_garbled_record_line_is_named_and_a_missing_record_shows_its_neighbours() {
+    let out = "[0.1] <inf> nros: stress: stress t03 r0010\n\
+               --- 2 messages dropped ---\n\
+               [0.2] <inf> nros: stress: stress t05 r0001\n\
+               [0.3] <inf> nros: stress: stress t03 rX\n\
+               [0.4] <inf> nros: stress: stress t03 r0012\n";
+    let garbled = unparsed_record_lines(out);
+    assert_eq!(garbled.len(), 1, "{garbled:?}");
+    assert_eq!(garbled[0].0, 4);
+
+    let near = neighbourhood(out, (3, 11));
+    assert!(near.starts_with("lines 1..5"), "{near}");
+    assert!(near.contains("messages dropped"), "{near}");
+    assert!(near.contains("t03 r0012"), "{near}");
+    assert!(
+        !near.contains("t05"),
+        "another thread's record is noise here: {near}"
     );
 }
