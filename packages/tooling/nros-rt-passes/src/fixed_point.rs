@@ -1488,17 +1488,25 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             completions,
         )
     };
-    // GitHub #6820 -- a tick is released at its callback's completion, so
-    // its release jitter is that callback's J + R: each round reads R off the
-    // verdicts of the round before, as a topic's arrivals do.
-    let completions_of =
-        |cores: &[CoreVerdicts]| rta::completions(cores, &ir.tir.callback_records, &ir.tir.tail);
+    // GitHub #6820 -- a tick, and the pass's own work per callback wake, are
+    // released at the callback's completion, so their release jitter is that
+    // callback's J + R: each round reads R off the verdicts of the round
+    // before, as a topic's arrivals do.
+    let completions_of = |cores: &[CoreVerdicts]| {
+        rta::completions(
+            cores,
+            &ir.tir.callback_records,
+            &ir.tir.tail,
+            &rir.overheads,
+            &ir.tir.reaction_hook,
+        )
+    };
     let as_map = |r: &[(CallbackRef, Released)]| -> BTreeMap<String, Released> {
         r.iter().map(|(c, rel)| (key(c), rel.clone())).collect()
     };
     // Round 0: every input as the timing level states it, each drain
-    // against those inputs, and every tick at its callback's release
-    // (R = 0).
+    // against those inputs, and every tick and pass's own work at its
+    // callback's release (R = 0).
     let (first, mut arrivals) = round(&f, &BTreeMap::new(), None, &Arrivals::new());
     let mut completions = rta::Completions::new();
     let mut drains = next_drains(&arrivals, &Drains::new(), &completions);
